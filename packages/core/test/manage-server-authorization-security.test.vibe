@@ -234,3 +234,25 @@ it("rejects blank requesterEntityId before consulting participant rooms", async 
     "blank requesterEntityId",
   )
 })
+
+it("denial handles null or undefined destination without throwing TypeError", async () => {
+  const runtime = makeRuntime({})
+  await expectDenied(
+    authorizeManageServerDestinationPromise(
+      runtime,
+      REQUESTER_ID,
+      null as unknown as MessageConnectorManageServerDestination,
+    ),
+    "MANAGE_SERVER_DESTINATION_UNBOUND",
+    "null destination",
+  )
+  await expectDenied(
+    authorizeManageServerDestinationPromise(
+      runtime,
+      "   " as UUID,
+      null as unknown as MessageConnectorManageServerDestination,
+    ),
+    "MANAGE_SERVER_DESTINATION_NOT_AUTHORIZED",
+    "blank requester with null destination",
+  )
+})

@@ -13,15 +13,15 @@ import type {
 function denial(
   code: string,
   message: string,
-  destination: MessageConnectorManageServerDestination,
+  destination: MessageConnectorManageServerDestination | null | undefined,
 ): ElizaError {
   return new ElizaError(message, {
     code,
     context: {
-      source: destination.source,
-      accountId: destination.accountId,
-      serverId: destination.serverId,
-      destinationWorldId: destination.destinationWorldId,
+      source: destination?.source,
+      accountId: destination?.accountId,
+      serverId: destination?.serverId,
+      destinationWorldId: destination?.destinationWorldId,
     },
   })
 }
