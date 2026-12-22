@@ -89,7 +89,7 @@ function walkStructured(value: unknown, context: RedactionContext, seen: Set<obj
 }
 
 export function boundedWalkDepth(maxDepth: number | undefined): number {
-  return maxDepth !== undefined && Number.isFinite(maxDepth) ? maxDepth : MAX_WALK_DEPTH
+  return maxDepth !== undefined && Number.isInteger(maxDepth) && maxDepth >= 0 ? maxDepth : MAX_WALK_DEPTH
 }
 
 export function prepareInferenceContent(role: "system" | "user" | "assistant" | "tool", value: unknown, context: RedactionContext = {}): PreparedContent {

@@ -6,5 +6,8 @@ it("NaN walk depth falls back to the default", () => {
   assert.strictEqual(boundedWalkDepth(Number.POSITIVE_INFINITY), 32)
   assert.strictEqual(boundedWalkDepth(undefined), 32)
   assert.strictEqual(boundedWalkDepth(4), 4)
+  assert.strictEqual(boundedWalkDepth(-1), 32)
+  assert.strictEqual(boundedWalkDepth(0.5), 32)
+  assert.strictEqual(boundedWalkDepth(0), 0)
   assert.strictEqual(prepareInferenceContent("user", { a: 1 }, { maxDepth: Number.NaN }).ok, true)
 })
