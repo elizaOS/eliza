@@ -1,6 +1,5 @@
 // spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session"
 import {
-  browserRecognitionConstructor,
   changedSpeechResults,
   type EventCallback,
   type ListenerEntry,
@@ -92,7 +91,9 @@ export function wakeListenerEntry<Name extends "wakeWord" | "transcript", Payloa
 }
 
 export function resolveWakeRecognizer(browser: SpeechRecognitionWindow): SpeechRecognitionCtor | undefined {
-  return browserRecognitionConstructor(browser)
+  if (typeof browser.SpeechRecognition === "function") return browser.SpeechRecognition
+  if (typeof browser.webkitSpeechRecognition === "function") return browser.webkitSpeechRecognition
+  return undefined
 }
 
 export function forwardBrowserWakeSpeech(
