@@ -1,0 +1,95 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, describe, it } from "@effect/vitest"
+import { createSharedTodoSnapshotPromise } from "../src/todo-snapshot.vibe"
+import {
+  readTodoSnapshotIdentifierWord,
+  todoSnapshotIdentifierWordPattern,
+} from "../src/todo-snapshot-identifier-words.vibe"
+
+const UUID = "123e4567-e89b-12d3-a456-426614174000"
+const DIGEST = "a".repeat(64)
+
+function todo(parentTrajectoryStepId: string | null) {
+  return {
+    sourceId: UUID,
+    roomId: null,
+    worldId: null,
+    content: "Ship it",
+    activeForm: "Shipping it",
+    status: "pending",
+    parentSourceId: null,
+    parentTrajectoryStepId,
+    metadata: {},
+    createdAt: "2026-12-22T00:00:00.000Z",
+    updatedAt: "2026-12-22T00:00:00.000Z",
+    completedAt: null,
+  }
+}
+
+function mutation(idempotencyKey: string) {
+  return {
+    version: 1,
+    mutationId: UUID,
+    idempotencyKey,
+    requestDigest: DIGEST,
+    operation: "create",
+    applied: true,
+    resultJson: null,
+    committedAt: "2026-12-22T00:00:00.000Z",
+  }
+}
+
+async function refuses(input: {
+  sourceAgentId: string
+  todos: unknown[]
+  mutations: unknown[]
+}): Promise<boolean> {
+  try {
+    await createSharedTodoSnapshotPromise(input)
+    return false
+  } catch {
+    return true
+  }
+}
+
+describe("todo snapshot identifier words", () => {
+  it("reads shipped identifier words exactly, case preserved", () => {
+    for (const value of [UUID, "agent-1", "step_42", "create:todo-1", "a.b", "café", "x"]) {
+      assert.strictEqual(readTodoSnapshotIdentifierWord(value), value)
+      assert.isTrue(todoSnapshotIdentifierWordPattern.test(value), value)
+    }
+  })
+
+  it("refuses identifier words that render as nothing or carry invisible characters", () => {
+    for (const value of ["\u2800", "\ufe0f", "\u034f", "\u115f", "\u3164", "\ue000", "\u0378", "\u200b", "agent-1\u2800", "a\u202eb", "a\u0001b", "", " agent-1", "agent-1 ", "agent 1", "step_42\u00a0", " ", "\u00a0"]) {
+      assert.strictEqual(readTodoSnapshotIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(todoSnapshotIdentifierWordPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readTodoSnapshotIdentifierWord(42), undefined)
+    assert.strictEqual(readTodoSnapshotIdentifierWord(null), undefined)
+    assert.strictEqual(readTodoSnapshotIdentifierWord(undefined), undefined)
+  })
+
+  it("admits a shipped-shape snapshot and refuses respelled identifier fields", async () => {
+    const snapshot = await createSharedTodoSnapshotPromise({
+      sourceAgentId: "agent-1",
+      todos: [todo("step_42")],
+      mutations: [mutation("create:todo-1")],
+    })
+    assert.strictEqual(snapshot.sourceAgentId, "agent-1")
+    assert.strictEqual(snapshot.todos[0].parentTrajectoryStepId, "step_42")
+    assert.strictEqual(snapshot.mutations[0].idempotencyKey, "create:todo-1")
+
+    for (const bad of [
+      { sourceAgentId: " agent-1", todos: [], mutations: [] },
+      { sourceAgentId: "\u2800", todos: [], mutations: [] },
+      { sourceAgentId: "agent-1", todos: [todo(" step_42")], mutations: [] },
+      { sourceAgentId: "agent-1", todos: [todo("\u200b")], mutations: [] },
+      { sourceAgentId: "agent-1", todos: [], mutations: [mutation("create:todo-1 ")] },
+      { sourceAgentId: "agent-1", todos: [], mutations: [mutation("create:todo-1\u2800")] },
+      { sourceAgentId: "agent-1", todos: [], mutations: [mutation("  ")] },
+    ]) {
+      assert.isTrue(await refuses(bad), JSON.stringify(bad.sourceAgentId))
+    }
+  })
+})

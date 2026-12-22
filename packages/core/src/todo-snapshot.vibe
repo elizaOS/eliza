@@ -95,6 +95,7 @@ module contract {
     type TodoSnapshotJsonValue,
   } from "./todo-snapshot.vibe"
   import { utf8ByteLength } from "./utils/unicode.vibe"
+  import { readTodoSnapshotIdentifierWord } from "./todo-snapshot-identifier-words.vibe"
   import { validateUuid } from "./utils/uuid.vibe"
 
   const MAX_ID_LENGTH = 256
@@ -126,9 +127,14 @@ module contract {
   }
 
   /** @throws {TodoSnapshotContractError} */
-  function nullableString(value: unknown, field: string): string | null {
-    if (value === null) return null
-    return requiredString(value, field, MAX_ID_LENGTH)
+  function identifierWord(value: string, field: string): string {
+    if (readTodoSnapshotIdentifierWord(value) === undefined) {
+      return invalid(
+        "TODO_SNAPSHOT_INVALID_IDENTIFIER_WORD",
+        `${field} must be one visible identifier word with no whitespace or invisible characters`,
+      )
+    }
+    return value
   }
 
   /** @throws {TodoSnapshotContractError} */
@@ -227,7 +233,12 @@ module contract {
       activeForm: requiredString(value.activeForm, `todos[${index}].activeForm`, MAX_ACTIVE_FORM_LENGTH),
       status: value.status as SharedTodoStatus,
       parentSourceId: nullableUuid(value.parentSourceId, `todos[${index}].parentSourceId`),
-      parentTrajectoryStepId: nullableString(value.parentTrajectoryStepId, `todos[${index}].parentTrajectoryStepId`),
+      parentTrajectoryStepId: value.parentTrajectoryStepId === null
+        ? null
+        : identifierWord(
+          requiredString(value.parentTrajectoryStepId, `todos[${index}].parentTrajectoryStepId`, MAX_ID_LENGTH),
+          `todos[${index}].parentTrajectoryStepId`,
+        ),
       metadata: canonicalJsonValue(value.metadata, `todos[${index}].metadata`) as Record<string, TodoSnapshotJsonValue>,
       createdAt: canonicalTimestamp(value.createdAt, `todos[${index}].createdAt`),
       updatedAt: canonicalTimestamp(value.updatedAt, `todos[${index}].updatedAt`),
@@ -248,9 +259,7 @@ module contract {
       `mutations[${index}].idempotencyKey`,
       MAX_IDEMPOTENCY_KEY_LENGTH,
     )
-    if (idempotencyKey.trim().length === 0) {
-      return invalid("TODO_SNAPSHOT_INVALID_FIELD", `mutations[${index}].idempotencyKey must not be blank`)
-    }
+    identifierWord(idempotencyKey, `mutations[${index}].idempotencyKey`)
     const requestDigest = requiredString(value.requestDigest, `mutations[${index}].requestDigest`, 64)
     if (!/^[a-f0-9]{64}$/.test(requestDigest)) {
       return invalid(
@@ -328,7 +337,7 @@ module contract {
     todos: readonly unknown[]
     mutations: readonly unknown[]
   }) {
-    const sourceAgentId = requiredString(input.sourceAgentId, "sourceAgentId", MAX_ID_LENGTH)
+    const sourceAgentId = identifierWord(requiredString(input.sourceAgentId, "sourceAgentId", MAX_ID_LENGTH), "sourceAgentId")
     if (input.todos.length > MAX_SHARED_TODO_SNAPSHOT_COUNT) {
       invalid("TODO_SNAPSHOT_TOO_MANY_RECORDS", `Todo snapshot exceeds ${MAX_SHARED_TODO_SNAPSHOT_COUNT} records`)
     }
