@@ -278,8 +278,8 @@ export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmb
       throw new CloudModelFailed({ stage: "embedding", status: 502, detail: "Cloud embedding response did not match schema." })
     }
     const first = decoded.data[0]
-    if (first === undefined || first.embedding.length === 0) {
-      throw new CloudModelFailed({ stage: "embedding", status: 502, detail: "Cloud embedding response returned no vector." })
+    if (first === undefined || first.embedding.length === 0 || !first.embedding.every((value) => Number.isFinite(value))) {
+      throw new CloudModelFailed({ stage: "embedding", status: 502, detail: "Cloud embedding response returned no usable vector." })
     }
     return [...first.embedding]
   })
