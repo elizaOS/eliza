@@ -673,6 +673,11 @@ describe("PtyService idle-timeout configuration and routes", () => {
     expect((await routeByName("pty-spawn-session")(makeCtx(noSvc.runtime, {}))).status).toBe(503)
     const badKind = makeHarness({ settings: { PTY_ELIZA_CLOUD_API_KEY: "sk" } })
     expect((await routeByName("pty-spawn-session")(makeCtx(badKind.runtime, { kind: "bash" }))).status).toBe(400)
+    const badBody = makeHarness({ settings: { PTY_ELIZA_CLOUD_API_KEY: "sk" } })
+    for (const body of [[], "eliza-code", 42, true]) {
+      expect((await routeByName("pty-spawn-session")(makeCtx(badBody.runtime, body))).status).toBe(400)
+    }
+    expect(badBody.calls).toHaveLength(0)
     const noPrimaryFallback = makeHarness({ settings: { OPENAI_API_KEY: "sk-primary" } })
     expect((await routeByName("pty-spawn-session")(makeCtx(noPrimaryFallback.runtime, { cwd: fsTools.cwd() }))).status).toBe(400)
 

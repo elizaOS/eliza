@@ -210,6 +210,9 @@ module node {
     const body = (ctx.body ?? {}) as Record<string, unknown>
     const rejection = ptyAccessRejection(ctx, body)
     if (rejection) return rejection
+    if (ctx.body !== undefined && ctx.body !== null && (typeof ctx.body !== "object" || Array.isArray(ctx.body))) {
+      return json(400, { error: "PTY spawn body must be a JSON object." })
+    }
     const kind = str(body.kind) ?? "eliza-code"
     const gate = evaluateSpawnGate(
       isStoreBuild(),
