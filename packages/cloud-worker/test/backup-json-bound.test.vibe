@@ -5,4 +5,7 @@ it("NaN backup JSON maximum falls back to the default", () => {
   assert.strictEqual(boundedBackupJsonMaximum(Number.NaN), 8192)
   assert.strictEqual(boundedBackupJsonMaximum(Number.POSITIVE_INFINITY), 8192)
   assert.strictEqual(boundedBackupJsonMaximum(12288), 12288)
+  assert.strictEqual(boundedBackupJsonMaximum(-1), 8192)
+  assert.strictEqual(boundedBackupJsonMaximum(0), 8192)
+  assert.strictEqual(boundedBackupJsonMaximum(0.5), 8192)
 })
