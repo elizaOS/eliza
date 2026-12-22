@@ -28,10 +28,18 @@ module web {
   export function safeWebUrl(raw: string): string | undefined {
     try {
       const parsedUrl = new URL(raw)
-      return parsedUrl.protocol === "https:" || parsedUrl.protocol === "http:" ? parsedUrl.href : undefined
+      return (parsedUrl.protocol === "https:" || parsedUrl.protocol === "http:") && parsedUrl.username === "" && parsedUrl.password === "" && raw.length <= 2048 ? parsedUrl.href : undefined
     } catch {
       return undefined
     }
+  }
+  /** @throws {never} */
+  export function phoneUri(raw: string): string | undefined {
+    const extension = /(?:ext\.?|extension|x)\s*(\d+)\s*$/i.exec(raw)
+    const main = extension === null ? raw : raw.slice(0, extension.index)
+    const digits = main.replace(/[^+0-9]/g, "")
+    if (!/\d/.test(digits)) return undefined
+    return `tel:${digits}${extension === null ? "" : `;ext=${extension[1]}`}`
   }
   /** @throws {never} */
   export function parsed(text: string): unknown {
@@ -42,7 +50,8 @@ module web {
     return new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
   }
 }
-import { arrivalAt, parsed, safeWebUrl } from web
+import { arrivalAt, parsed, phoneUri, safeWebUrl } from web
+export { phoneUri, safeWebUrl }
 
 export error MapsUnanswered { cause: unknown }
 
@@ -451,8 +460,8 @@ effect function handed(place: number, kind: HandOff): void!!(Screen.Machine | Ma
     };
     when "MapsApp": host.open(`geo:${where}?q=${encodeURIComponent(`${where}(${spot.name})`)}`);
     when "Call": effect {
-      const digits = spot.phone?.replace(/[^+0-9]/g, "") ?? ""
-      if (/\d/.test(digits)) try host.open(`tel:${digits}`)
+      const uri = spot.phone === undefined ? undefined : phoneUri(spot.phone)
+      if (uri !== undefined) try host.open(uri)
     };
     when "CopyNumber": Effect.void;
   }
