@@ -60,3 +60,9 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingProviderCauseText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(embeddingProviderCauseText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
+
+it("a selector run before a letter does not backtrack", () => {
+  assert.strictEqual(embeddingProviderCauseText("x" + "\uFE0F".repeat(1000) + "b"), "x" + "\uFE0F".repeat(1000) + "b")
+  assert.strictEqual(embeddingProviderCauseText("x" + "\uFE0F".repeat(1000) + "b\u0301"), "x" + "\uFE0F".repeat(1000) + "b\u0301")
+  assert.strictEqual(embeddingProviderCauseText("x" + "\u034F".repeat(1000) + "b"), "x" + "\u034F".repeat(1000) + "b")
+})
