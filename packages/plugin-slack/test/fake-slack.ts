@@ -139,6 +139,8 @@ export interface FakeSlack {
   clearQueuedLimits(): void;
   failNext(method: string, errors: readonly string[]): void;
   overrideNextUploadUrl(url: string): void;
+  overrideNextUploadPermalink(url: string): void;
+  overrideNextSearchPermalink(url: string): void;
   returnEmptyNextCompleteUpload(): void;
   refuseIn(method: string, channel: string, error: string | undefined): void;
   expireGrantsIn(seconds: number | undefined): void;
@@ -226,6 +228,8 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   const uploadedFiles: FakeUploadedFile[] = [];
   const pendingUploads = new Map<string, { fileName: string; expectedLength: number; bytes?: Buffer; mimeType?: string; hadAuthHeader: boolean }>();
   let nextUploadUrlOverride: string | undefined;
+  let nextUploadPermalinkOverride: string | undefined;
+  let nextSearchPermalinkOverride: string | undefined;
   let emptyNextCompleteUpload = false;
   let mailboxRefusing = false;
   let minted = 0;
@@ -457,13 +461,15 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
             ts: posted.ts,
           };
           uploadedFiles.push(fileRecord);
+          const uploadPermalinkOverride = nextUploadPermalinkOverride;
+          nextUploadPermalinkOverride = undefined;
           return answer({
             files: [{
               id: first.id,
               name: pending.fileName,
               title: first.title ?? pending.fileName,
               mimetype: pending.mimeType ?? "application/octet-stream",
-              permalink: `https://acme.slack.com/files/${user}/${first.id}/${encodeURIComponent(pending.fileName)}`,
+              permalink: uploadPermalinkOverride ?? `https://acme.slack.com/files/${user}/${first.id}/${encodeURIComponent(pending.fileName)}`,
               shares: { [shareKind]: { [targetChannel.id]: [{ ts: posted.ts }] } },
             }],
           });
@@ -501,8 +507,9 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
             .map((message) => ({
               ts: message.ts, ...(message.user === undefined ? {} : { user: message.user }),
               username: message.username ?? slackUsers.find((person) => person.id === message.user)?.name ?? message.user ?? "",
-              text: message.text, channel: { id: candidate.id, name: candidate.name }, permalink: `https://acme.slack.com/archives/${candidate.id}/p${message.ts.replace(".", "")}`,
+              text: message.text, channel: { id: candidate.id, name: candidate.name }, permalink: nextSearchPermalinkOverride ?? `https://acme.slack.com/archives/${candidate.id}/p${message.ts.replace(".", "")}`,
             })));
+          nextSearchPermalinkOverride = undefined;
           const count = Math.min(searchPageLimit, Number(fields.count) || 20);
           const page = Number(fields.page) || 1;
           const start = (page - 1) * count;
@@ -569,6 +576,8 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
     clearQueuedLimits: () => { limits.clear(); },
     failNext: (method, errors) => { failing.set(method, [...errors]); },
     overrideNextUploadUrl: (url) => { nextUploadUrlOverride = url; },
+    overrideNextUploadPermalink: (url) => { nextUploadPermalinkOverride = url; },
+    overrideNextSearchPermalink: (url) => { nextSearchPermalinkOverride = url; },
     returnEmptyNextCompleteUpload: () => { emptyNextCompleteUpload = true; },
     refuseIn: (method, channel, error) => {
       if (error === undefined) refusedIn.delete(`${method} ${channel}`);
