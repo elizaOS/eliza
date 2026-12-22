@@ -3,7 +3,9 @@ import { boundedReceiptLimit } from "../src/coordination.vibe"
 
 it("NaN receipts limit falls back to the default", () => {
   assert.strictEqual(boundedReceiptLimit(Number.NaN), 20)
-  assert.strictEqual(boundedReceiptLimit(Number.POSITIVE_INFINITY), 20)
+  assert.strictEqual(boundedReceiptLimit(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedReceiptLimit(Number.NEGATIVE_INFINITY), 1)
+  assert.strictEqual(boundedReceiptLimit(-5), 1)
   assert.strictEqual(boundedReceiptLimit(5), 5)
   assert.strictEqual(boundedReceiptLimit(0), 1)
 })
