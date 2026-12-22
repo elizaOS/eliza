@@ -1,0 +1,136 @@
+// spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"
+import { assert, it } from "@effect/vitest"
+import type { PluginListenerHandle } from "@capacitor/core"
+
+interface CanvasListenerMap {
+  touch: CanvasTouchEvent
+  render: CanvasRenderEvent
+  webViewReady: WebViewReadyEvent
+  navigationError: NavigationErrorEvent
+  deepLink: DeepLinkEvent
+  a2uiAction: A2UIActionEvent
+}
+type CanvasSubscription = {
+  [K in keyof CanvasListenerMap]: [eventName: K, listener: (event: CanvasListenerMap[K]) => void]
+}[keyof CanvasListenerMap]
+import {
+  CanvasLayerUnavailable,
+  CanvasOperationRefused,
+  clearCanvas,
+  drawCanvasLayer,
+  observeCanvasRender,
+  observeCanvasTouch,
+  pushCanvasUi,
+  resetCanvasUi,
+  snapshotCanvas,
+  type A2UIActionEvent,
+  type CanvasFrame,
+  type CanvasPlugin,
+  type CanvasRenderEvent,
+  type CanvasTouchEvent,
+  type DeepLinkEvent,
+  type NavigationErrorEvent,
+  type WebViewReadyEvent,
+} from "../src/index.vibe"
+import { canvasIdentifierWordsValid, readCanvasIdentifierWord } from "../src/identifier-words.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function createFakeCanvas(initialLayers: readonly string[]) {
+  const calls: string[] = []
+  const port: CanvasPlugin = {
+    create: async () => ({ canvasId: "drawing" }),
+    destroy: async () => {},
+    attach: async () => {},
+    detach: async () => {},
+    resize: async () => {},
+    clear: async ({ canvasId, layerId }) => { calls.push(`clear:${canvasId}:${layerId ?? "all"}`) },
+    createLayer: async () => ({ layerId: "layer_1" }),
+    updateLayer: async () => {},
+    deleteLayer: async () => {},
+    getLayers: async ({ canvasId }) => {
+      calls.push(`getLayers:${canvasId}`)
+      return { layers: initialLayers.map((id, index) => ({ id, visible: true, opacity: 1, zIndex: index })) }
+    },
+    drawRect: async () => {},
+    drawEllipse: async () => {},
+    drawLine: async () => {},
+    drawPath: async () => {},
+    drawText: async () => {},
+    drawImage: async () => {},
+    drawBatch: async ({ canvasId, commands }) => { calls.push(`drawBatch:${canvasId}:${commands.length}`) },
+    getPixelData: async () => ({ data: new Uint8ClampedArray(0), width: 0, height: 0 }),
+    toImage: async () => ({ base64: "", format: "png", width: 800, height: 600 }),
+    setTransform: async () => {},
+    resetTransform: async () => {},
+    setTouchEnabled: async () => {},
+    navigate: async () => {},
+    eval: async () => ({ result: "" }),
+    snapshot: async () => { calls.push("snapshot"); return { base64: "iVBORw0KGgo=", width: 800, height: 600, format: "png" } },
+    a2uiPush: async () => { calls.push("a2uiPush") },
+    a2uiReset: async () => { calls.push("a2uiReset") },
+    addListener: async (..._args: CanvasSubscription): Promise<PluginListenerHandle> => { calls.push("addListener"); return { remove: async () => {} } },
+    removeAllListeners: async () => {},
+  }
+  return { port, calls }
+}
+
+const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+
+it.effect('Canvas and layer identifier words read exact-literal only (spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only")', effect () => {
+  // Shipped spellings read exactly, case and interior spelling preserved.
+  try equal(readCanvasIdentifierWord("drawing", 128), "drawing")
+  try equal(readCanvasIdentifierWord("fg", 128), "fg")
+  try equal(readCanvasIdentifierWord("layer_1", 128), "layer_1")
+  try equal(readCanvasIdentifierWord("Drawing", 128), "Drawing")
+  try equal(canvasIdentifierWordsValid([["drawing", 128], ["fg", 128], [undefined, 128]]), true)
+  try equal(canvasIdentifierWordsValid([[" drawing", 128]]), false)
+
+  // Padded, blank and respelled words are refused, never cleaned.
+  for (const word of [" drawing", "drawing ", "\tdrawing", "", " ", "drawing\u200b", "\u00a0drawing", "draw\u00a0ing", "drawing\u202e", "drawing\u0085", "\ufeffdrawing", "draw ing"]) {
+    try equal(readCanvasIdentifierWord(word, 128), undefined)
+  }
+  try equal(readCanvasIdentifierWord("x".repeat(129), 128), undefined)
+  try equal(readCanvasIdentifierWord(42, 128), undefined)
+})
+
+it.effect('Clean canvas and layer words draw, clear and snapshot; respelled words refuse before the native bridge (spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only")', effect () => {
+  const clean = createFakeCanvas(["fg"])
+  try drawCanvasLayer({ frame, canvasId: "drawing", layerId: "fg", commands: [{ type: "clear", args: { layerId: "fg" } }] }, clean.port)
+  try clearCanvas({ frame, canvasId: "drawing", layerId: "fg" }, clean.port)
+  const snap = try snapshotCanvas({ frame, canvasId: "drawing", options: { maxWidth: 400 } }, clean.port)
+  try equal({ calls: clean.calls, format: snap.format }, {
+    calls: ["getLayers:drawing", "drawBatch:drawing:1", "getLayers:drawing", "clear:drawing:fg", "snapshot"],
+    format: "png",
+  })
+
+  // A canvas word respelled the same way on the frame and the caller
+  // names no canvas this package granted, however equal the two are.
+  const respelled = createFakeCanvas(["fg\u200b"])
+  const badFrame: CanvasFrame = { ...frame, canvasId: "drawing\u200b" }
+  const badDraw = drawCanvasLayer({ frame: badFrame, canvasId: "drawing\u200b", layerId: "fg", commands: [{ type: "clear", args: { layerId: "fg" } }] }, respelled.port) catch (error) => error instanceof CanvasLayerUnavailable ? "layer-refused" : "unexpected"
+  const badClear = clearCanvas({ frame: badFrame, canvasId: "drawing\u200b" }, respelled.port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const badSnap = snapshotCanvas({ frame: badFrame, canvasId: "drawing\u200b" }, respelled.port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const badPush = pushCanvasUi({ frame: badFrame, canvasId: "drawing\u200b", options: { jsonl: "{}" } }, respelled.port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const badReset = resetCanvasUi({ frame: badFrame, canvasId: "drawing\u200b" }, respelled.port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const badTouch = scoped(effect { try observeCanvasTouch(() => badFrame, "drawing\u200b", () => {}, respelled.port) }) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const badRender = scoped(effect { try observeCanvasRender(() => badFrame, "drawing\u200b", () => {}, respelled.port) }) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+
+  // A layer word respelled the same way in the listing, the request
+  // and the command still refuses, as does a padded layer word.
+  const badLayer = drawCanvasLayer({ frame, canvasId: "drawing", layerId: "fg\u200b", commands: [{ type: "clear", args: { layerId: "fg\u200b" } }] }, respelled.port) catch (error) => error instanceof CanvasLayerUnavailable ? "layer-refused" : "unexpected"
+  const paddedLayer = clearCanvas({ frame, canvasId: "drawing", layerId: " fg" }, respelled.port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+
+  try equal({ badDraw, badClear, badSnap, badPush, badReset, badTouch, badRender, badLayer, paddedLayer, calls: respelled.calls }, {
+    badDraw: "layer-refused",
+    badClear: "ClearCanvas",
+    badSnap: "ReadCanvasPixels",
+    badPush: "PushCanvasUi",
+    badReset: "ResetCanvasUi",
+    badTouch: "ObserveCanvasTouch",
+    badRender: "ReadCanvasPixels",
+    badLayer: "layer-refused",
+    paddedLayer: "ClearCanvas",
+    calls: [],
+  })
+})

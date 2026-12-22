@@ -1,0 +1,36 @@
+// spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"
+//
+// One shared reader for the identifier words every native-canvas site
+// binds: the canvas word the frame and the caller name, the layer word
+// a draw or clear targets, and the layer word each draw command
+// carries. The words are matched exactly wherever they are compared
+// (frame against caller, listed layer against requested layer, command
+// against layer) and issued clean by their producers (shipped
+// spellings: "drawing", "fg", "layer_1"), while each site only asked
+// for a non-empty word or plain equality, so a padded, blank or
+// respelled word (zero-width, NBSP, bidi or control characters)
+// respelled the same way on both sides of a comparison was drawn,
+// cleared, snapshotted, pushed, reset or observed as an identity that
+// names a different canvas or layer — or none — and another layer
+// might strip it into the clean word. Case and interior spelling are
+// preserved and nothing folds or trims an identifier word: naming the
+// canvas or layer an operation acts on is granting, so its word reads
+// exact-literal only, and a refused word is refused rather than
+// cleaned into the clean word. Snapshot format and touch type words
+// keep their own handling.
+// eslint-disable-next-line no-control-regex -- Canvas identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readCanvasIdentifierWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function canvasIdentifierWordsValid(
+  identifiers: readonly (readonly [string | undefined, number])[],
+): boolean {
+  return identifiers.every(
+    ([value, limit]) => value === undefined || readCanvasIdentifierWord(value, limit) === value,
+  )
+}
