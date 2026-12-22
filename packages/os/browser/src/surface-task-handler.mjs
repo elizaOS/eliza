@@ -17,7 +17,10 @@ export function surfaceType(value) {
 }
 
 export function surfaceId(value) {
-  const text = surfaceText(value);
+  // Opaque IDs are trimmed (and UUID case/braces canonicalised) but
+  // never stripped inside: a respelled ID is a different ID, so it
+  // fails the stale-document check instead of passing as the same.
+  const text = String(value).trim();
   const plain = text.startsWith("{") && text.endsWith("}") ? text.slice(1, -1) : text;
   return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : plain;
 }
@@ -62,9 +65,14 @@ export function plainMessage(raw) {
 
 const parseUrl = (value) => {
   if (typeof value !== "string") return null;
+  // A respelled hostname must not be attributed to an origin its
+  // actual host does not have: refuse blank-rendering characters
+  // anywhere but the trimmed ends instead of stripping them inside.
+  const trimmed = value.trim();
+  if (surfaceText(trimmed) !== trimmed) return null;
   try {
-    const url = new URL(surfaceText(value));
-    url.hostname = surfaceText(url.hostname).toLowerCase().replace(/\.$/, "");
+    const url = new URL(trimmed);
+    url.hostname = url.hostname.toLowerCase().replace(/\.$/, "");
     return url;
   } catch {
     return null;
@@ -72,7 +80,7 @@ const parseUrl = (value) => {
 };
 const originText = (value) => {
   const url = parseUrl(value);
-  return url ? url.origin : surfaceText(value).toLowerCase().replace(/\.$/, "");
+  return url ? url.origin : String(value).trim().toLowerCase().replace(/\.$/, "");
 };
 const validPageId = (id) =>
   typeof id === "string" && /^[A-Za-z0-9_.:-]{1,128}$/.test(surfaceId(id));

@@ -3,7 +3,9 @@ import { createSurfaceTaskHandler, plainMessage, surfaceErrorCode, surfaceId, su
 
 it("A surface task reads past its spelling", async () => {
   assert.strictEqual(surfaceType(" Current_Page\u2066 "), "current-page")
-  assert.strictEqual(surfaceId(" page-1\u2069 "), "page-1")
+  assert.strictEqual(surfaceId(" page-1 "), "page-1")
+  assert.notStrictEqual(surfaceId("page-1\u2069"), surfaceId("page-1"))
+  assert.strictEqual(surfaceId("{123E4567-E89B-12D3-A456-426614174000}"), "123e4567-e89b-12d3-a456-426614174000")
   assert.strictEqual(surfaceText("req-1\u206a"), "req-1")
   assert.isTrue(surfaceMainFrame(0))
   assert.isTrue(surfaceMainFrame(" 0\u2066 "))
@@ -31,8 +33,8 @@ it("A surface task reads past its spelling", async () => {
     getPage: async () => shop,
     listPages: async () => [shop],
     control: async () => (++step === 1
-      ? { frameScope: " Main\u2066 ", documentId: "doc-1\u2069", result: { complete: true, snapshotId: "00000000-0000-4000-8000-000000000001", url: "https://shop.example/checkout", elements: [{ id: 1 }], blockers: [] } }
-      : { frameScope: "MAIN\u206a", documentId: " doc-1\ufe0f ", result: { validated: true } }),
+      ? { frameScope: " Main\u2066 ", documentId: "doc-1", result: { complete: true, snapshotId: "00000000-0000-4000-8000-000000000001", url: "https://shop.example/checkout", elements: [{ id: 1 }], blockers: [] } }
+      : { frameScope: "MAIN\u206a", documentId: " doc-1 ", result: { validated: true } }),
     cleanup: async () => ({ visible: false }),
     isCurrent: () => true,
   } as never)
