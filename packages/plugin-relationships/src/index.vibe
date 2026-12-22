@@ -248,6 +248,10 @@ export class RelationshipsService extends Service {
   }
 }
 
+function oneLine(value: string): string {
+  return value.replace(/\s+/gu, " ").trim()
+}
+
 function getService(runtime: IAgentRuntime): RelationshipsService | undefined {
   return runtimeServices.get(runtime)
 }
@@ -286,11 +290,11 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
           const graph = await service.addEntity(tenant, input.entityId, input.entityName)
           return {
             filed: [] as const,
-            text: `Added entity "${input.entityName}" (${input.entityId}).`,
+            text: `Added entity "${oneLine(input.entityName)}" (${oneLine(input.entityId)}).`,
             data: { revision: graph.revision, entityId: input.entityId },
           }
         } catch {
-          return { refused: `Entity "${input.entityId}" could not be added.` }
+          return { refused: `Entity "${oneLine(input.entityId)}" could not be added.` }
         }
       }),
     AddRelationship: (input, tools) =>
@@ -304,7 +308,7 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
           })
           return {
             filed: [] as const,
-            text: `Recorded relationship ${input.fromId} -[${input.relation}]-> ${input.toId}.`,
+            text: `Recorded relationship ${oneLine(input.fromId)} -[${oneLine(input.relation)}]-> ${oneLine(input.toId)}.`,
             data: { revision: graph.revision },
           }
         } catch {
@@ -328,7 +332,7 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
         const resolved = await service.resolveIdentity(tenant, input.identitySource, input.identityValue)
         return {
           filed: [] as const,
-          text: resolved ? `Resolved to entity ${resolved}.` : "Identity did not resolve uniquely.",
+          text: resolved ? `Resolved to entity ${oneLine(resolved)}.` : "Identity did not resolve uniquely.",
           data: { entityId: resolved ?? null },
         }
       }),
