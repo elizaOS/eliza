@@ -7,4 +7,6 @@ it("A trailing boundary trims past its zero-width characters", () => {
   assert.strictEqual(trimEndWhitespace("hello \u2060"), "hello")
   assert.strictEqual(trimEndWhitespace("hello \u200e"), "hello")
   assert.strictEqual(trimEndWhitespace("hel\u2060lo "), "hel\u2060lo")
+  assert.strictEqual(trimEndWhitespace("hello \u{E0001}"), "hello")
+  assert.strictEqual(trimEndWhitespace("hello\u{E0020}"), "hello")
 })
