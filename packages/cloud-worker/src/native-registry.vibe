@@ -114,11 +114,11 @@ function returnLine(url: ReturnUrl): string {
 }
 
 export function registrationText(r: Registration): string {
-  return [
-    r.clientId, r.environment, r.displayName, r.androidPackage, r.certFingerprints.join(","),
+  return JSON.stringify([
+    r.clientId, r.environment, r.displayName, r.androidPackage, r.certFingerprints,
     returnLine(r.signInReturn), returnLine(r.billingReturn), r.connectReturn.tag === "ConnectsTo" ? returnLine(r.connectReturn.url) : "",
-    String(r.credentialTtl), String(r.nativeGoogle), String(r.enabled)
-  ].join("\n")
+    r.credentialTtl, r.nativeGoogle, r.enabled
+  ])
 }
 
 export function nativeBackupGoogle(env: NativeRegistryEnv, client: Registration) {
