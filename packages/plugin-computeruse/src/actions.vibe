@@ -623,6 +623,17 @@ export interface ComputerUseAgentDeps {
   readonly onCompactStepProgress?: (content: Content) => Promise<void> | void
 }
 
+export function scrollStepsForDelta(dx: number, dy: number): readonly { readonly direction: "up" | "down" | "left" | "right"; readonly amount: number }[] {
+  const steps: { readonly direction: "up" | "down" | "left" | "right"; readonly amount: number }[] = []
+  if (Number.isFinite(dx) && dx !== 0) {
+    steps.push({ direction: dx > 0 ? "right" : "left", amount: Math.max(1, Math.abs(dx)) })
+  }
+  if (Number.isFinite(dy) && dy !== 0) {
+    steps.push({ direction: dy > 0 ? "up" : "down", amount: Math.max(1, Math.abs(dy)) })
+  }
+  return steps
+}
+
 function serviceAsComputerInterface(service: ComputerUseService, signal?: AbortSignal): ComputerInterface {
   const perform = async (params: DesktopActionParams): Promise<void> => {
     const result = await service.executeDesktopAction(params, signal)
@@ -640,7 +651,11 @@ function serviceAsComputerInterface(service: ComputerUseService, signal?: AbortS
     typeText: ({ text }) => perform({ action: "type", text }),
     pressKey: ({ key }) => perform({ action: "key", key }),
     hotkey: ({ keys }) => perform({ action: "key_combo", key: keys.join("+") }),
-    scroll: (args) => perform({ action: "scroll", coordinate: [args.x, args.y], displayId: args.displayId, scrollDirection: args.dy >= 0 ? "up" : "down", scrollAmount: Math.max(1, Math.abs(args.dy)) }),
+    scroll: async (args) => {
+      for (const step of scrollStepsForDelta(args.dx, args.dy)) {
+        await perform({ action: "scroll", coordinate: [args.x, args.y], displayId: args.displayId, scrollDirection: step.direction, scrollAmount: step.amount })
+      }
+    },
     drag: (args) => perform({ action: "drag", startCoordinate: [args.startX, args.startY], coordinate: [args.endX, args.endY], displayId: args.displayId }),
   }
 }
