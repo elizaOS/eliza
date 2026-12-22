@@ -472,6 +472,35 @@ export async function runEmulateCommand(
     return 0;
   }
 
+  const positionalCommands = new Set(["start", "stop", "ps"]);
+  const noPositionalCommands = new Set(["audit", "status", "capture", "verify"]);
+  if (noPositionalCommands.has(subcommand) && parsed.positionals.length > 0) {
+    return fail(
+      new CliUsageError(`${subcommand} takes no positional arguments (got ${parsed.positionals.join(", ")})`),
+      parsed.booleans.has("json"),
+      2,
+    );
+  }
+  if (positionalCommands.has(subcommand)) {
+    if (parsed.positionals.length > 1) {
+      return fail(
+        new CliUsageError(`${subcommand} takes at most one service name (got ${parsed.positionals.join(", ")})`),
+        parsed.booleans.has("json"),
+        2,
+      );
+    }
+    const serviceFlag = getFlag(parsed, "service");
+    if (serviceFlag !== undefined && parsed.positionals.length === 1 && parsed.positionals[0] !== serviceFlag) {
+      return fail(
+        new CliUsageError(
+          `${subcommand} got two service names: ${parsed.positionals[0]} and --service ${serviceFlag}`,
+        ),
+        parsed.booleans.has("json"),
+        2,
+      );
+    }
+  }
+
   const json = parsed.booleans.has("json");
   const manifestPath = getFlag(parsed, "manifest") ?? DEFAULT_MANIFEST_PATH;
 
