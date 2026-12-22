@@ -106,12 +106,13 @@ export function talkListenerEntry<Name extends "transcript" | "audioFrame" | "pl
   eventName: Name,
   session: () => TalkSession,
   conversationId: string,
-  eventKind: TalkEvent,
+  _eventKind: TalkEvent,
   forward: EventCallback<Payload>,
 ): ListenerEntry<Name, Payload> {
+  const kind: TalkEvent = eventName === "transcript" ? "TalkTranscript" : eventName === "audioFrame" ? "TalkAudioFrame" : "TalkPlaybackFrame"
   return {
     eventName,
-    callback: currentTalkListener(session, conversationId, eventKind, forward),
+    callback: currentTalkListener(session, conversationId, kind, forward),
   }
 }
 
