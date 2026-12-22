@@ -198,7 +198,7 @@ it.effect(`iOS Family Controls requires opaque picker tokens and refuses package
 })
 
 it.effect('The iOS app picker cannot be swipe-dismissed past its completion (spec/nativeAppblocker/index.md, "A block needs the selected app identities and its engine\'s current grants")', effect () => {
-  try equal(iosPickerDismissalGuards(), {
+  try checkEqual(iosPickerDismissalGuards(), {
     swipeDismissDisabled: true,
     cancelCompletes: true,
     doneCompletes: true,
