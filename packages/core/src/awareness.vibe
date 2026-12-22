@@ -76,11 +76,15 @@ export effect function registerAwarenessContributor(
     })
   }
   contributors.ids.add(contributor.id)
-  const idx = contributors.ordered.findIndex((c) => c.position > contributor.position)
+  const position = Number.isNaN(contributor.position) ? 0 : contributor.position
+  const registered = position === contributor.position
+    ? contributor
+    : { ...contributor, position }
+  const idx = contributors.ordered.findIndex((c) => c.position > registered.position)
   if (idx === -1) {
-    contributors.ordered.push(contributor)
+    contributors.ordered.push(registered)
   } else {
-    contributors.ordered.splice(idx, 0, contributor)
+    contributors.ordered.splice(idx, 0, registered)
   }
 }
 
