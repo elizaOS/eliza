@@ -13,6 +13,7 @@ import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plu
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
 import { AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
 import { mapsService, type MapsCloudLink } from "../src/service.vibe"
+import { closeChoice, openChoice, pendingChoice } from "../src/routing.vibe"
 
 const ferry = { latitude: 37.7955, longitude: -122.3937 }
 const tower = { latitude: 37.8024, longitude: -122.4058 }
@@ -1669,4 +1670,16 @@ it.live(`Hear Maps answer in its own words and isolate navigation relays per run
     rerouteDisconnected: [false, "MAPS_DEVICE_UNAVAILABLE"],
     isolated: [200, 409],
   }))
+})
+
+it.effect('Answer an open Maps question only in the conversation that asked it (spec/maps/routing.md, "Only the owner\'s next turn answers an open question, with a listed place\'s id the model passes, within ten minutes")', effect () => {
+  const runtime = {} as IAgentRuntime
+  const asked = { id: "ask-1", roomId: "room|owner", entityId: "entity" } as Memory
+  const other = { id: "answer-1", roomId: "room", entityId: "owner|entity" } as Memory
+  const own = { id: "answer-2", roomId: "room|owner", entityId: "entity" } as Memory
+  const choice = { operation: "route", field: "destinationPlaceId", options: [{ provider: "eliza-cloud", providerPlaceId: "tower", name: "Coit Tower", coordinates: tower }], params: {}, askedAt: 1_000 } as const
+  openChoice(runtime, asked, choice)
+  assert.isUndefined(pendingChoice(runtime, other, 2_000))
+  assert.strictEqual(pendingChoice(runtime, own, 2_000)?.options[0]?.providerPlaceId, "tower")
+  closeChoice(runtime, own)
 })
