@@ -232,17 +232,21 @@ it.live("Warm and scan PII over UDS with UTF-8 byte-to-UTF-16 offset conversion 
       const partial = try outcome(engine.scanPii({ detector, text }))
       running.reply = () => ({ ok: true, routed: true, spans: [{ ...span, value: "wrong" }] })
       const mismatched = try outcome(engine.scanPii({ detector, text }))
+      running.reply = () => ({ ok: true, routed: true, spans: [{ ...span, score: 1.7 }] })
+      const overScored = try outcome(engine.scanPii({ detector, text }))
+      running.reply = () => ({ ok: true, routed: true, routeScores: [0.05, 1.95], spans: [span] })
+      const overRouted = try outcome(engine.scanPii({ detector, text }))
       running.reply = undefined
       try engine.unloadPii()
       const unpinned = try outcome(engine.scanPii({ detector: bundled, text }))
-      return { warmed, scanned, partial, mismatched, unpinned, ops: running.requests.map((request) => request.op) }
+      return { warmed, scanned, partial, mismatched, overScored, overRouted, unpinned, ops: running.requests.map((request) => request.op) }
     }
   }, promise(() => running.close()))
 
   try Effect.try(() => {
     assert.deepStrictEqual(result.warmed, { value: undefined })
-    assert.deepStrictEqual(result.ops, ["warmPii", "scanPii", "scanPii", "scanPii", "unloadPii"])
-    for (const invalid of [result.partial, result.mismatched]) {
+    assert.deepStrictEqual(result.ops, ["warmPii", "scanPii", "scanPii", "scanPii", "scanPii", "scanPii", "unloadPii"])
+    for (const invalid of [result.partial, result.mismatched, result.overScored, result.overRouted]) {
       assert.strictEqual(invalid.value, undefined)
       assert.strictEqual(invalid.failed?.split(":")[0], "EngineFailed")
     }
