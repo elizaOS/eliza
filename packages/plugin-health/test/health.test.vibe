@@ -113,6 +113,25 @@ describe("Health connectors, interval summaries, and screen-time classification 
       ],
     })
 
+    const impossibleDate = try decodeAppleHealthPayload(ownerId, {
+      samples: [
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "asleepDeep",
+          startDate: "2026-02-30T00:00:00.000Z",
+          endDate: "2026-03-03T04:00:00.000Z",
+          sourceName: "Apple Watch",
+        },
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "asleepDeep",
+          startDate: "2024-02-29T00:00:00.000Z",
+          endDate: "2024-02-29T04:00:00.000Z",
+          sourceName: "Apple Watch",
+        },
+      ],
+    })
+
     const android = try decodeHealthConnectPayload(ownerId, {
       sleepSessions: [
         {
@@ -200,6 +219,8 @@ describe("Health connectors, interval summaries, and screen-time classification 
         assert.strictEqual(screen.observations.length, 1)
         assert.strictEqual(screen.coveredMs, 30 * 60_000)
         assert.strictEqual(Exit.isFailure(invalidExit), true)
+        assert.strictEqual(impossibleDate.observations.length, 1)
+        assert.strictEqual(impossibleDate.observations[0]?.span.fromMs, Date.UTC(2024, 1, 29, 0, 0, 0))
       })
     }
   })
