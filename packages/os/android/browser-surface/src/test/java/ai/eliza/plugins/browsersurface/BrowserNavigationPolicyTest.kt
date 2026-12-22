@@ -60,6 +60,28 @@ class BrowserNavigationPolicyTest {
     }
 
     @Test
+    fun anAddressThatChromiumLeavesUnescapedStillHasASecureVersion() {
+        for (rest in listOf("a.test/?q=a|b", "a.test/{id}", "a.test/x^y", "a.test/50%", "my_shop.test/", "a.test", "a.test?q=1", "[2001:db8::1]/", "m\u00fcller.test/"))
+            assertEquals("https://$rest", upgrade("http://$rest"))
+        assertEquals("my_shop.test", BrowserNavigationPolicy.httpHost("http://my_shop.test/{id}"))
+        assertEquals("xn--mller-kva.test", BrowserNavigationPolicy.httpHost("http://m\u00fcller.test/"))
+        assertNull(upgrade("http://my_shop.test:8080/a|b"))
+        assertNull(upgrade("http://user@my_shop.test/a|b"))
+        for (nowhere in listOf("http://", "http:///a", "http://a..test/", "http://a.test\\@b.test/", "http://a b.test/"))
+            assertNull(nowhere, BrowserNavigationPolicy.httpHost(nowhere))
+    }
+
+    @Test
+    fun oneAddressIsTheSameHoweverChromiumWritesIt() {
+        fun same(first: String?, second: String?) = BrowserNavigationPolicy.sameAddress(first, second)
+        assertEquals(true, same("https://a.test", "https://a.test/"))
+        assertEquals(true, same("https://A.test:443?q=a|b", "https://a.test/?q=a|b"))
+        assertEquals(false, same("https://a.test/#one", "https://a.test/#two"))
+        assertEquals(false, same("https://a.test/", "https://b.test/"))
+        assertEquals(false, same(null, null))
+    }
+
+    @Test
     fun aSecureVersionIsTriedOnceForEachLoad() {
         val upgrades = SecureUpgrades()
         fun next(url: String) = upgrades.next(url) { it == "127.0.0.1" }
@@ -89,5 +111,19 @@ class BrowserNavigationPolicyTest {
         assertNull(insecure("https://a.test/", "net::ERR_INTERNET_DISCONNECTED"))
         assertNull(insecure("https://a.test/", "net::ERR_NAME_NOT_RESOLVED"))
         assertNull(insecure("https://a.test/", "net::ERR_CERT_AUTHORITY_INVALID"))
+        for (dropped in listOf("net::ERR_CONNECTION_TIMED_OUT", "net::ERR_CONNECTION_RESET", "net::ERR_CONNECTION_CLOSED",
+                "net::ERR_EMPTY_RESPONSE", "net::ERR_SSL_VERSION_OR_CIPHER_MISMATCH")) {
+            assertEquals(dropped, "http://a.test/", insecure("https://a.test/", dropped))
+            assertNull(dropped, insecure("https://a.test/", dropped, null))
+        }
+        assertEquals("http://A.test", insecure("https://a.test/", "net::ERR_CONNECTION_RESET", "http://A.test" to "https://A.test"))
+    }
+
+    @Test
+    fun aCertificateRefusedOnAnUpgradeMeansNoSecureVersionAndAnywhereElseBlocks() {
+        val upgraded = "http://a.test/shop" to "https://a.test/shop"
+        assertEquals("http://a.test/shop", SecureUpgrades.certificateRefused("https://a.test/shop", upgraded))
+        assertNull(SecureUpgrades.certificateRefused("https://a.test/shop", null))
+        assertNull(SecureUpgrades.certificateRefused("https://login.a.test/", upgraded))
     }
 }

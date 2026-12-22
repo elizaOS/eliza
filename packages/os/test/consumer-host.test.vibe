@@ -225,11 +225,12 @@ const nativeSuites: readonly { name: string; tests: Readonly<Record<string, read
       ],
       "ai.eliza.plugins.browsersurface.BrowserNavigationPolicyTest": [
         "anHttpAddressAndroidRefusesGoesToItsSecureVersionUnchangedOtherwise", "aSecureVersionIsTriedOnceForEachLoad",
-        "onlyAMissingSecureServerMakesAPageInsecureOnly",
+        "onlyAMissingSecureServerMakesAPageInsecureOnly", "anAddressThatChromiumLeavesUnescapedStillHasASecureVersion",
+        "oneAddressIsTheSameHoweverChromiumWritesIt", "aCertificateRefusedOnAnUpgradeMeansNoSecureVersionAndAnywhereElseBlocks",
       ],
       "ai.eliza.plugins.browsersurface.BrowserSurfaceRequestsTest": [
         "theOtherBrowserIsTheDefaultThenOneThatOpensBesideTheAppAndNeverAWebViewShell", "onlyAnUnblockedPageOutsideTheAppOpensInAnotherBrowser",
-        "aFlaggedPageAndAnInsecureSiteSayWhyTheyStopped",
+        "aFlaggedPageAndAnInsecureSiteSayWhyTheyStopped", "onlyTheSignInPagesThatRefuseThisBrowserAreHandedOver",
       ],
     },
   },
@@ -432,7 +433,15 @@ it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Open a page in an
   try instrument("browser-surface", "ai.eliza.plugins.browsersurface", [
     "SurfaceBridgeInstrumentedTest#aFailedPageOpensInTheOtherBrowserAndItsClosingIsReportedOnce",
     "SurfaceBridgeInstrumentedTest#aSignInAddressLoadsNothingAndIsRequestedWhereverASurfaceIsGivenIt",
+    "SurfaceBridgeInstrumentedTest#aWebsiteThatSendsMeToARefusedSignInPageIsWhatOpensInTheBrowser",
+    "SurfaceBridgeInstrumentedTest#aLoadThatEndedWithoutAPageIsNotTheWebsiteThatAsked",
+    "SurfaceBridgeInstrumentedTest#aSignInPageNoWebsiteAskedForOpensNoOtherPage",
+    "SurfaceBridgeInstrumentedTest#eachBrowserIsReportedClosedToTheSurfaceThatOpenedIt",
+    "SurfaceBridgeInstrumentedTest#creatingASurfaceAgainKeepsThePageItAlreadyAskedFor",
+    "SurfaceBridgeInstrumentedTest#aFlaggedPageOrOneWithAFlaggedFrameIsBlockedAndOpensNowhere",
+    "SurfaceBridgeInstrumentedTest#aBlockedPageStaysBlockedUntilItLoadsCleanlyOrAnotherPageStarts",
     "SurfaceBridgeInstrumentedTest#aSiteWithoutASecureVersionStopsAtItsHttpAddress",
+    "SurfaceBridgeInstrumentedTest#aSiteWhoseSecureServerDropsTheConnectionOrIsNotItsOwnStopsAsInsecureOnly",
     "SurfaceBridgeInstrumentedTest#aPageStartsAtTheAppsTextSizeAndOnlyItsOwnRealmChangesIt",
     "SurfaceBridgeInstrumentedTest#theAppEndsAPagesFullScreenOnceAndThePageIsTold",
   ])

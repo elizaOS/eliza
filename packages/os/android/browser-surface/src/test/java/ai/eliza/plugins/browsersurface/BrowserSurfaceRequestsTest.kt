@@ -107,6 +107,21 @@ class BrowserSurfaceRequestsTest {
         assertNull(openable(null, insecure = "http://user:secret@old.test/"))
     }
 
+    // spec/os/browser/surface/pageRequests.md, "Another app opens only for the held link I tapped, and for a refused sign-in page the website that asked opens in a full browser only when I choose"
+    @Test
+    fun onlyTheSignInPagesThatRefuseThisBrowserAreHandedOver() {
+        for (google in listOf("https://accounts.google.com/", "https://ACCOUNTS.google.com:443/o/oauth2/v2/auth?state={a|b}"))
+            assertEquals(google, "google", BrowserPageHandoffs.identityProvider(google))
+        for (facebook in listOf("https://www.facebook.com/dialog/oauth?client_id=1", "https://m.facebook.com/v19.0/dialog/oauth?state={\"a\":1}|2",
+                "https://facebook.com/V2.1/Dialog/OAuth/", "https://www.facebook.com/dialog/oauth"))
+            assertEquals(facebook, "facebook", BrowserPageHandoffs.identityProvider(facebook))
+        for (page in listOf("https://www.facebook.com/grace", "https://www.facebook.com/", "https://www.facebook.com/login?next=/dialog/oauth",
+                "https://www.facebook.com/#/dialog/oauth", "https://notfacebook.com/dialog/oauth", "https://facebook.com.evil.test/dialog/oauth",
+                "https://accounts.google.com.evil.test/", "https://myaccounts.google.com/", "https://google.com/accounts", "https://evil.test/accounts.google.com",
+                "http://accounts.google.com/", "http://www.facebook.com/dialog/oauth", "https://user@accounts.google.com/", "about:blank", null))
+            assertNull(page, BrowserPageHandoffs.identityProvider(page))
+    }
+
     // spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"
     @Test
     fun aFlaggedPageAndAnInsecureSiteSayWhyTheyStopped() {

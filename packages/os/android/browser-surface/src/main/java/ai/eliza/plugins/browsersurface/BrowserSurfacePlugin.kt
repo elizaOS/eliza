@@ -236,7 +236,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         super.handleOnResume()
         helperEntry?.reconcilePermission()
         surfaces.values.forEach { it.signIn?.fields?.retry() }
-        if (openBrowser?.awaitsResult == false) browserClosed()
+        openBrowsers.filter { it.tab == null }.forEach(::browserClosed)
     }
 
     override fun handleOnPause() {
@@ -254,9 +254,8 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         surfaces.clear()
         filePicker?.unregister()
         filePicker = null
-        browserTab?.unregister()
-        browserTab = null
-        openBrowser = null
+        openBrowsers.forEach { it.tab?.unregister() }
+        openBrowsers.clear()
         // Their requests were denied with their surfaces above.
         generateSequence { androidPermissionAsks.removeFirstOrNull() }.forEach(::finishSitePermission)
         androidPermissionPrompt?.unregister()
@@ -507,12 +506,18 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         val upgrades: SecureUpgrades = SecureUpgrades(),
         var upgrading: Pair<String, String>? = null,
         var askedUrl: String? = null,
+        var requestedUrl: String? = null,
+        var leaveDialog: String? = null,
+        var blockRetried: Boolean = false,
+        val mainRequest: AtomicReference<String?> = AtomicReference(),
         var muted: Boolean = false,
     )
 
     private data class InsecureOnly(val address: String, val secure: String?)
 
-    private data class OpenBrowser(val id: String, val surface: Surface, val awaitsResult: Boolean)
+    private class OpenBrowser(val id: String, val surface: Surface) {
+        var tab: ActivityResultLauncher<Intent>? = null
+    }
 
     private data class HistoryObservation(
         val reference: String,
@@ -529,8 +534,10 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         }
     }
 
+    private fun blockedAddress(surface: Surface): String? = surface.securityBlocked?.takeIf { surface.insecureOnly == null }
+
     private fun pageFailure(surface: Surface): String? =
-        BrowserSurfaceRequests.pageFailure(surface.pageError, surface.securityBlocked, surface.flaggedUnsafe, surface.insecureOnly != null)
+        BrowserSurfaceRequests.pageFailure(surface.pageError, blockedAddress(surface), surface.flaggedUnsafe, surface.insecureOnly != null)
 
     private fun historyReady(surface: Surface): Boolean =
         !surface.disposed && surface.foregrounded && !surface.paused && pageFailure(surface) == null &&
@@ -541,8 +548,8 @@ class ElizaSurfaceManagerPlugin : Plugin() {
     private var filePicker: ActivityResultLauncher<Intent>? = null
     /** The surface and file request the open system picker answers. */
     private var pickerFor: Pair<Surface, String>? = null
-    private var browserTab: ActivityResultLauncher<Intent>? = null
-    private var openBrowser: OpenBrowser? = null
+    private val openBrowsers = ArrayList<OpenBrowser>()
+    private var browserSerial = 0L
     private var androidPermissionPrompt: ActivityResultLauncher<Array<String>>? = null
     /** Granted requests in answer order; the first one's Android dialog is up. */
     private val androidPermissionAsks = ArrayDeque<AndroidPermissionAsk>()
@@ -581,9 +588,6 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                 BrowserSurfaceRequests.pickedFiles(picked.map { it.scheme }, held.multiple)
             held.callback.onReceiveValue(if (ok) picked.toTypedArray() else null)
         }
-        browserTab = activity.activityResultRegistry.register(
-            "eliza-surface-browser", ActivityResultContracts.StartActivityForResult(),
-        ) { browserClosed() }
         androidPermissionPrompt = activity.activityResultRegistry.register(
             "eliza-surface-site-permission", ActivityResultContracts.RequestMultiplePermissions(),
         ) { result ->
@@ -857,6 +861,8 @@ class ElizaSurfaceManagerPlugin : Plugin() {
     /** A dialog nobody will answer is dismissed: alert/confirm/prompt cancel, never accept. */
     private fun dismissDialogs(surface: Surface) {
         surface.dialogs.drain().forEach { it.cancel() }
+        if (surface.leaveDialog != null) endAsked(surface)
+        surface.leaveDialog = null
     }
 
     private fun endFullscreen(surface: Surface) {
@@ -899,17 +905,16 @@ class ElizaSurfaceManagerPlugin : Plugin() {
 
     private fun shownUrl(surface: Surface): String? = (surface.failedUrl ?: surface.webView.url)?.takeIf { it.isNotEmpty() && it != "about:blank" }
 
-    private fun loadAsked(id: String, surface: Surface, url: String, userGesture: Boolean) {
-        surface.securityBlocked = null
-        surface.flaggedUnsafe = false
-        surface.insecureOnly = null
-        surface.failedUrl = null
-        surface.upgrades.restart()
-        surface.askedUrl = url
-        loadAddress(id, surface, url, userGesture)
+    private fun endAsked(surface: Surface) {
+        if (shownUrl(surface) != null) surface.askedUrl = null
     }
 
-    private fun loadAddress(id: String, surface: Surface, url: String, userGesture: Boolean) {
+    private fun loadAsked(id: String, surface: Surface, url: String, userGesture: Boolean) {
+        surface.upgrades.restart()
+        loadAddress(id, surface, url, userGesture, true)
+    }
+
+    private fun loadAddress(id: String, surface: Surface, url: String, userGesture: Boolean, asked: Boolean) {
         val next = surface.upgrades.next(url, ::cleartextPermitted)
         if (next is HttpLoad.StopInsecure) {
             surface.webView.stopLoading()
@@ -917,10 +922,18 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             return
         }
         val address = (next as? HttpLoad.Securely)?.address ?: url
+        if (asked) surface.askedUrl = address
         if (surface.signIn == null && BrowserPageHandoffs.identityProvider(address) != null) {
             handOff(id, surface, address, userGesture)
+            endAsked(surface)
             return
         }
+        if (asked) {
+            surface.insecureOnly = null
+            surface.failedUrl = null
+            surface.blockRetried = true
+        }
+        surface.mainRequest.set(address)
         surface.upgrading = null
         if (next is HttpLoad.Securely) {
             surface.upgrades.started(next)
@@ -940,8 +953,12 @@ class ElizaSurfaceManagerPlugin : Plugin() {
     }
 
     private fun reportSecurityBlock(id: String, surface: Surface, address: String, flagged: Boolean) {
+        if (blockedAddress(surface) == address && surface.flaggedUnsafe == flagged && !surface.blockRetried) return
         surface.securityBlocked = address
         surface.flaggedUnsafe = flagged
+        surface.insecureOnly = null
+        surface.blockRetried = false
+        surface.askedUrl = null
         surface.historyObservation = null
         cancelSignIn(surface)
         surface.signIn?.committedUrl = null
@@ -1080,12 +1097,17 @@ class ElizaSurfaceManagerPlugin : Plugin() {
      * refuse embedded WebViews. Each is reported once for the host to handle; returns true when
      * the navigation must be cancelled.
      */
-    private fun handOff(id: String, surface: Surface, target: String, userGesture: Boolean): Boolean {
+    private fun handOff(
+        id: String,
+        surface: Surface,
+        target: String,
+        userGesture: Boolean,
+        from: String? = surface.askedUrl ?: shownUrl(surface),
+    ): Boolean {
         BrowserPageHandoffs.identityProvider(target)?.let { provider ->
             val requestId = UUID.randomUUID().toString()
-            val site = BrowserSurfaceRequests.openableAddress(surface.askedUrl ?: shownUrl(surface), null, false, bridge.webView.url)
+            val site = BrowserSurfaceRequests.openableAddress(from, null, false, bridge.webView.url)
             surface.pendingIdentityProvider = requestId to site
-            if (shownUrl(surface) != null) surface.askedUrl = null
             if (isLive(surface)) {
                 notifyListeners("identityProviderRequested", surfaceEvent(id, surface).apply {
                     put("requestId", requestId)
@@ -1093,7 +1115,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                     put("url", target)
                     put("openUrl", site ?: JSObject.NULL)
                     put("userGesture", userGesture)
-                    put("browserAvailable", site != null && otherBrowser() != null)
+                    put("browserAvailable", otherBrowser() != null)
                 })
             }
             return true
@@ -1144,9 +1166,11 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             !BrowserPageHandoffs.dialogMayWait(isLive(surface), surface.foregrounded && !surface.paused,
                 surface.dialogs.size())) {
             result.cancel()
+            if (kind == BrowserPageHandoffs.DialogKind.BEFORE_UNLOAD) surface?.takeIf { it.webView === view }?.let(::endAsked)
             return true
         }
         val dialogId = surface.dialogs.open(result)
+        if (kind == BrowserPageHandoffs.DialogKind.BEFORE_UNLOAD) surface.leaveDialog = dialogId
         notifyListeners("dialogRequested", surfaceEvent(id, surface).apply {
             put("dialogId", dialogId)
             put("kind", kind.wire)
@@ -1257,7 +1281,9 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                     return@runOnUiThread
                 }
                 textZoom?.let { existing.webView.settings.textZoom = it }
-                if (url != null && existing.webView.url != url) {
+                val repeated = url == existing.requestedUrl
+                if (url != null) existing.requestedUrl = url
+                if (url != null && !repeated && existing.webView.url != url) {
                     cancelSignIn(existing)
                     existing.signIn?.committedUrl = null
                     loadAsked(id, existing, url, false)
@@ -1293,8 +1319,14 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                     if (surface == null || surface.webView !== view) return false
                     val target = request.url.toString()
                     if (request.isForMainFrame && manualSignIn && !admitsSignInAddress(target)) return true
-                    if (request.isForMainFrame && handOff(id, surface, target, request.hasGesture())) return true
-                    if (request.isForMainFrame && request.hasGesture() && surface.upgrading == null) surface.upgrades.restart()
+                    val redirect = request.isRedirect && request.isForMainFrame
+                    val from = if (redirect) surface.askedUrl ?: shownUrl(surface) else shownUrl(surface)
+                    if (request.isForMainFrame && handOff(id, surface, target, request.hasGesture(), from)) {
+                        if (redirect) endAsked(surface)
+                        return true
+                    }
+                    if (request.isForMainFrame && request.hasGesture() && !redirect && surface.upgrading == null) surface.upgrades.restart()
+                    if (redirect) surface.upgrading = null
                     val next = if (request.isForMainFrame) surface.upgrades.next(target, ::cleartextPermitted) else HttpLoad.AsWritten
                     if (next is HttpLoad.StopInsecure) {
                         reportInsecureOnly(id, surface, target, null)
@@ -1302,22 +1334,27 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                     }
                     val address = (next as? HttpLoad.Securely)?.address ?: target
                     fun allow(): Boolean {
+                        if (request.isForMainFrame && !redirect) surface.askedUrl = null
                         if (address == target) return false
-                        loadAddress(id, surface, target, request.hasGesture())
+                        loadAddress(id, surface, target, request.hasGesture(), false)
                         return true
                     }
                     if (request.isForMainFrame) mainRequest.set(address)
                     if (!surface.interceptNavigation) return allow()
-                    val redirect = request.isRedirect && request.isForMainFrame
                     if (redirect && surface.gate.redirect(target)) return allow()
+                    fun hold() {
+                        if (!redirect) return
+                        surface.gate.settle(null)
+                        endAsked(surface)
+                    }
                     return when (BrowserNavigationPolicy.decide(view.url, address, request.isForMainFrame)) {
                         BrowserNavigationPolicy.Decision.ALLOW -> allow()
                         BrowserNavigationPolicy.Decision.BLOCK -> {
-                            if (redirect) surface.gate.settle(null)
+                            hold()
                             true
                         }
                         BrowserNavigationPolicy.Decision.REQUEST -> {
-                            if (redirect) surface.gate.settle(null)
+                            hold()
                             if (isLive(surface)) {
                                 notifyListeners("navigationRequested", surfaceEvent(id, surface).apply {
                                     put("url", target)
@@ -1405,6 +1442,11 @@ class ElizaSurfaceManagerPlugin : Plugin() {
 
                 override fun onPageCommitVisible(view: WebView, url: String) {
                     val surface = surfaces[id]?.takeIf { it.webView === view && isLive(it) } ?: return
+                    if (surface.blockRetried && surface.securityBlocked == url && surface.pageError == null) {
+                        surface.securityBlocked = null
+                        surface.flaggedUnsafe = false
+                        notifyListeners("navigationChanged", surfaceState(id, surface))
+                    }
                     val signIn = surface.signIn ?: return
                     if (view.url == url && admitsSignInAddress(url) && pageFailure(surface) == null) {
                         signIn.committedUrl = url
@@ -1423,7 +1465,9 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                     handler.cancel()
                     val surface = surfaces[id] ?: return
                     if (surface.webView !== view || error.url != mainRequest.get()) return
-                    reportSecurityBlock(id, surface, error.url, false)
+                    val insecure = SecureUpgrades.certificateRefused(error.url, surface.upgrading)
+                    if (insecure == null) reportSecurityBlock(id, surface, error.url, false)
+                    else reportInsecureOnly(id, surface, insecure, error.url)
                 }
 
                 @androidx.annotation.RequiresApi(Build.VERSION_CODES.O_MR1)
@@ -1454,6 +1498,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                     val failed = request.url.toString()
                     surface.pageError = reason
                     surface.failedUrl = failed
+                    surface.askedUrl = null
                     cancelSignIn(surface)
                     surface.signIn?.committedUrl = null
                     if (surface.signIn == null && surface.securityBlocked == null) {
@@ -1464,7 +1509,9 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                 override fun onPageFinished(view: WebView, url: String) {
                     gate.settle(url)
                     val surface = surfaces[id] ?: return
-                    if (surface.webView !== view || surface.disposed || (view.url != url && surface.failedUrl != url)) return
+                    if (surface.webView !== view || surface.disposed) return
+                    if (url == mainRequest.get() || BrowserNavigationPolicy.sameAddress(url, surface.askedUrl)) endAsked(surface)
+                    if (view.url != url && surface.failedUrl != url) return
                     surface.upgrading = null
                     if (!isLive(surface)) return
                     surface.signIn?.fields?.retry()
@@ -1604,7 +1651,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                         mainHandler.post { catcher.stopLoading(); catcher.destroy() }
                         val current = surfaces[id]
                         if (target == null || current !== surface || !isLive(surface)) return
-                        if (handOff(id, surface, target, true)) return
+                        if (handOff(id, surface, target, true, shownUrl(surface))) return
                         if (BrowserPageHandoffs.window(true, target) != BrowserPageHandoffs.WindowDecision.REQUEST) return
                         if (surface.interceptNavigation) {
                             notifyListeners("navigationRequested", surfaceEvent(id, surface).apply {
@@ -1791,11 +1838,13 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                 interceptNavigation = interceptNavigation,
                 answersRequests = answersRequests,
                 gate = gate,
+                mainRequest = mainRequest,
                 profileKey = profileKey,
                 layer = layer,
             )
             surfaces[id] = surface
             if (manualSignIn) protectedSurfaceGeneration += 1
+            surface.requestedUrl = url
             if (url != null) loadAsked(id, surface, url, false)
             call.resolve()
         }
@@ -1921,12 +1970,12 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                 call.reject("This HTTPS page cannot open in the protected sign-in surface", "INVALID_REQUEST")
                 return@runOnUiThread
             }
+            surface.requestedUrl = url
             // A sign-in page that refuses WebViews is reported instead of showing its error page.
             if (BrowserPageHandoffs.identityProvider(url) == null) {
                 loadForHost(id, surface) { loadAsked(id, surface, url, true) }
             } else {
-                surface.askedUrl = url
-                handOff(id, surface, url, true)
+                loadAsked(id, surface, url, true)
             }
             call.resolve()
         }
@@ -1944,8 +1993,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                 ?: return@runOnUiThread
             loadForHost(id, surface) {
                 val insecure = surface.insecureOnly
-                surface.securityBlocked = null
-                surface.flaggedUnsafe = false
+                surface.blockRetried = true
                 if (insecure == null) surface.webView.reload() else loadAsked(id, surface, insecure.address, true)
             }
             call.resolve()
@@ -1966,7 +2014,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             surface.signIn?.committedUrl = null
             surface.historyObservation = null
             surface.webView.stopLoading()
-            if (shownUrl(surface) != null) surface.askedUrl = null
+            endAsked(surface)
             // A navigation stopped before it commits never finishes, so its approval ends here.
             surface.gate.settle(null)
             // onPageFinished may not follow a stop (or may name an address that never
@@ -2114,6 +2162,10 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                 !accept -> result.cancel()
                 result is JsPromptResult -> result.confirm(text ?: "")
                 else -> result.confirm()
+            }
+            if (dialogId == surface.leaveDialog) {
+                surface.leaveDialog = null
+                if (!accept) endAsked(surface)
             }
             call.resolve()
         }
@@ -2325,11 +2377,11 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                 call.reject("This sign-in page is no longer waiting", "IDENTITY_PROVIDER_NOT_PENDING")
                 return@runOnUiThread
             }
-            if (surface.securityBlocked != null) {
+            if (blockedAddress(surface) != null) {
                 call.reject("This page cannot open in another browser", "PAGE_NOT_OPENABLE")
                 return@runOnUiThread
             }
-            surface.pendingIdentityProvider = null
+            if (pending.second != null) surface.pendingIdentityProvider = null
             openInBrowser(call, id, surface, pending.second, "IDENTITY_BROWSER")
         }
     }
@@ -2344,9 +2396,10 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         activity.runOnUiThread {
             val identity = requireActiveIdentity(call, "openPageInBrowser") ?: return@runOnUiThread
             val surface = ownedSurface(call, id, identity, "openPageInBrowser") ?: return@runOnUiThread
-            val page = surface.pendingIdentityProvider?.second ?: shownUrl(surface) ?: surface.askedUrl
-            openInBrowser(call, id, surface, BrowserSurfaceRequests.openableAddress(page, surface.insecureOnly?.address,
-                surface.securityBlocked != null, bridge.webView.url), "BROWSER")
+            val waiting = surface.pendingIdentityProvider
+            val page = if (waiting == null) shownUrl(surface) ?: surface.askedUrl else waiting.second
+            openInBrowser(call, id, surface, BrowserSurfaceRequests.openableAddress(page, if (waiting == null) surface.insecureOnly?.address else null,
+                blockedAddress(surface) != null, bridge.webView.url), "BROWSER")
         }
     }
 
@@ -2385,23 +2438,30 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             Intent(Intent.ACTION_VIEW, Uri.parse(address)).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         intent.setPackage(browser)
+        val opened = OpenBrowser(id, surface)
+        if (beside) {
+            opened.tab = activity.activityResultRegistry.register(
+                "eliza-surface-browser-${browserSerial++}", ActivityResultContracts.StartActivityForResult(),
+            ) { browserClosed(opened) }
+        }
         try {
-            val tab = browserTab
-            if (beside && tab != null) tab.launch(intent) else activity.startActivity(intent)
-            openBrowser = OpenBrowser(id, surface, beside && tab != null)
+            opened.tab?.launch(intent) ?: activity.startActivity(intent)
+            openBrowsers.add(opened)
             call.resolve(JSObject().apply { put("status", "dispatched") })
         } catch (error: android.content.ActivityNotFoundException) {
             // error-policy:J1 The browser may disappear between resolution and launch.
+            opened.tab?.unregister()
             call.reject("No other browser on this device opens this page", "${code}_UNAVAILABLE", error)
         } catch (error: SecurityException) {
             // error-policy:J1 Never broaden permissions to reach a browser.
+            opened.tab?.unregister()
             call.reject("Android prevented opening this page", "${code}_DENIED", error)
         }
     }
 
-    private fun browserClosed() {
-        val closed = openBrowser ?: return
-        openBrowser = null
+    private fun browserClosed(closed: OpenBrowser) {
+        if (!openBrowsers.remove(closed)) return
+        closed.tab?.unregister()
         if (surfaces[closed.id] === closed.surface && isLive(closed.surface)) {
             notifyListeners("browserClosed", surfaceEvent(closed.id, closed.surface))
         }
@@ -2931,7 +2991,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         put("exists", true)
         put("foregrounded", surface.foregrounded)
         put("paused", surface.paused)
-        put("currentUrl", surfaceAddress(surface, surface.securityBlocked ?: surface.insecureOnly?.address ?: surface.failedUrl ?: surface.webView.url) ?: JSObject.NULL)
+        put("currentUrl", surfaceAddress(surface, surface.insecureOnly?.address ?: surface.securityBlocked ?: surface.failedUrl ?: surface.webView.url) ?: JSObject.NULL)
         put("process", surface.process)
         put("storage", surface.storage)
         put("owner", surface.owner)
@@ -2942,8 +3002,8 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         put("canGoForward", surface.webView.canGoForward())
         put("progress", surface.webView.progress)
         put("pageError", pageFailure(surface)?.let { if (surface.signIn == null) it else "The sign-in page failed to load" } ?: JSObject.NULL)
-        put("securityBlocked", surface.securityBlocked != null)
-        put("insecureOnly", surface.securityBlocked == null && surface.insecureOnly != null)
+        put("securityBlocked", blockedAddress(surface) != null)
+        put("insecureOnly", surface.insecureOnly != null)
         put("textZoom", surface.webView.settings.textZoom)
         put("muted", surface.muted)
         put("pageScale", surface.pageScale)
