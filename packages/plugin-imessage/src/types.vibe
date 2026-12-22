@@ -211,6 +211,7 @@ export function normalizeContactHandle(raw: string): string {
   const trimmed = raw.trim()
   if (!trimmed || hasC0Control(trimmed)) return ""
   if (trimmed.includes("@")) return trimmed.toLowerCase()
+  if (/[A-Za-z]/.test(trimmed)) return ""
   const hasPlus = trimmed.startsWith("+")
   const digitsOnly = trimmed.replace(/[^\d]/g, "")
   if (!digitsOnly) return ""
