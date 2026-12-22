@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { makeDeviceDirectory } from "../src/index.vibe"
 
 describe("makeDeviceDirectory trailing-dot name", () => {
-  it.effect("makes the directory the name its trailing dots hide", effect () => {
+  it.effect("refuses a trailing-dot name instead of silently renaming it", effect () => {
     const sent: string[] = []
     const device = {
       storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
@@ -16,10 +16,10 @@ describe("makeDeviceDirectory trailing-dot name", () => {
     const spaceDot = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "My Notes ." }, device as never)
     const refused = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "..." }, device as never)
     try Effect.try(() => {
-      assert.deepStrictEqual(sent, ["Notes", "Notes", "My Notes"])
-      assert.strictEqual(made.path, "/Documents/Notes")
-      assert.strictEqual(dotSpace.path, "/Documents/Notes")
-      assert.strictEqual(spaceDot.path, "/Documents/My Notes")
+      assert.deepStrictEqual(sent, [])
+      assert.strictEqual(made.path, undefined)
+      assert.strictEqual(dotSpace.path, undefined)
+      assert.strictEqual(spaceDot.path, undefined)
       assert.strictEqual(refused.path, undefined)
     })
   })
