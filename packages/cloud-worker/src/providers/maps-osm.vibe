@@ -247,7 +247,7 @@ function reply<A, B>(outcome: Call, read: (json: unknown, status: number) => Par
 }
 
 export function boundedOsmLimit(limit: number | undefined): number {
-  return limit !== undefined && Number.isFinite(limit) ? limit : 10
+  return limit !== undefined && Number.isInteger(limit) && limit > 0 ? Math.min(50, limit) : 10
 }
 
 export function osmMapsProvider(settings: OsmSettings): MapsProvider {
