@@ -69,4 +69,38 @@ describe("capability retrieval ambiguity and input guards", () => {
       ).toThrow(/input must be an object/)
     }),
   )
+
+  it.live("rejects malformed catalog entry fields with INVALID_CAPABILITY_RETRIEVAL_INPUT instead of TypeError", () =>
+    Effect.promise(async () => {
+      const base = CATALOG[0]
+      const sparse = new Array<string>(2)
+      sparse[1] = "send"
+
+      const badEntries: unknown[] = [
+        { capabilityId: "x.send", promptTokenEstimate: 10 },
+        { ...base, domain: 123 },
+        { ...base, summary: null },
+        { ...base, keywords: "send" },
+        { ...base, keywords: ["send", 42] },
+        { ...base, keywords: sparse },
+        { ...base, operations: null },
+        { ...base, operations: ["send", undefined] },
+        { ...base, operations: sparse },
+      ]
+
+      for (const bad of badEntries) {
+        let caught: unknown
+        try {
+          retrieveCapabilitiesOrThrow({
+            catalog: [bad as CapabilityCatalogEntry],
+            intentText: "send",
+          })
+        } catch (err) {
+          caught = err
+        }
+        expect(caught).toBeInstanceOf(Error)
+        expect((caught as { code?: string }).code).toBe("INVALID_CAPABILITY_RETRIEVAL_INPUT")
+      }
+    }),
+  )
 })

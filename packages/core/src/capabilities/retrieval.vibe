@@ -76,7 +76,15 @@ function isValidCapabilityId(entry: unknown): boolean {
 }
 
 function isObjectRecord(value: unknown): boolean {
-  return value !== null && typeof value === "object"
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function isStringArray(value: unknown): boolean {
+  if (!Array.isArray(value)) return false
+  for (let i = 0; i < value.length; i += 1) {
+    if (typeof value[i] !== "string") return false
+  }
+  return true
 }
 
 effect function validateCatalog(catalog: readonly CapabilityCatalogEntry[]): void!ElizaError {
@@ -84,7 +92,8 @@ effect function validateCatalog(catalog: readonly CapabilityCatalogEntry[]): voi
     throw invalidRetrievalInput("Capability catalog must be an array.", {})
   }
   const seen = new Set<string>()
-  for (const entry of catalog) {
+  for (let i = 0; i < catalog.length; i += 1) {
+    const entry = catalog[i]
     if (!isValidCapabilityId(entry)) {
       throw invalidRetrievalInput("Capability catalog entry has an empty capabilityId.", {})
     }
@@ -94,6 +103,26 @@ effect function validateCatalog(catalog: readonly CapabilityCatalogEntry[]): voi
       })
     }
     seen.add(entry.capabilityId)
+    if (typeof entry.domain !== "string") {
+      throw invalidRetrievalInput("Capability catalog entry domain must be a string.", {
+        capabilityId: entry.capabilityId,
+      })
+    }
+    if (typeof entry.summary !== "string") {
+      throw invalidRetrievalInput("Capability catalog entry summary must be a string.", {
+        capabilityId: entry.capabilityId,
+      })
+    }
+    if (!isStringArray(entry.keywords)) {
+      throw invalidRetrievalInput("Capability catalog entry keywords must be an array of strings.", {
+        capabilityId: entry.capabilityId,
+      })
+    }
+    if (!isStringArray(entry.operations)) {
+      throw invalidRetrievalInput("Capability catalog entry operations must be an array of strings.", {
+        capabilityId: entry.capabilityId,
+      })
+    }
     if (!Number.isSafeInteger(entry.promptTokenEstimate) || entry.promptTokenEstimate <= 0) {
       throw invalidRetrievalInput("Capability catalog entry promptTokenEstimate must be a positive safe integer.", {
         capabilityId: entry.capabilityId,
