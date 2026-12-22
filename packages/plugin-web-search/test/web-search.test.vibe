@@ -533,6 +533,8 @@ describe("Authorized browser-first web search", () => {
       { href: "/search?q=rail+map+pdf", heading: "More results" },
       { href: "/url?q=http%3A%2F%2F127.0.0.1%2Fadmin", heading: "Loopback" },
       { href: "/url?q=%2Fadmin", heading: "Relative Target" },
+      { href: "/url?q=%2F%2Frail.example%2Fguide", heading: "Rail Guide" },
+      { href: "/url?q=%2F%2F127.0.0.1%2Fadmin", heading: "Loopback Redirect" },
     ]
     const relativeResult = await webSearchAction.handler(runtime, {} as Memory, undefined, {
       parameters: { query: "train schedules" },
@@ -541,6 +543,7 @@ describe("Authorized browser-first web search", () => {
     const relativeParsed = JSON.parse(relativeResult.text ?? "{}") as { results: Array<{ title: string; url: string }> }
     expect(relativeParsed.results.map(({ title, url }) => ({ title, url }))).toEqual([
       { title: "Official Rail Map", url: "https://rail.example/map" },
+      { title: "Rail Guide", url: "https://rail.example/guide" },
     ])
 
     snapshotLinks = []
