@@ -7,4 +7,6 @@ it("A chat idempotency key reads past its braces", () => {
   assert.strictEqual(chatRequestIdText("{123e4567-e89b-\u206912d3-a456-426614174000}"), "123e4567-e89b-12d3-a456-426614174000")
   assert.strictEqual(chatRequestIdText("123e4567-e89b-12d3-\u206aa456-426614174000"), "123e4567-e89b-12d3-a456-426614174000")
   assert.strictEqual(chatRequestIdText("\ufe0f123e4567-e89b-12d3-a456-426614174000"), "123e4567-e89b-12d3-a456-426614174000")
+  assert.notStrictEqual(chatRequestIdText("{123e4567-e89b-12d3-a456-426614174000"), "123e4567-e89b-12d3-a456-426614174000")
+  assert.notStrictEqual(chatRequestIdText("123e4567-e89b-12d3-a456-426614174000}"), "123e4567-e89b-12d3-a456-426614174000")
 })
