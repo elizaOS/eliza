@@ -1,0 +1,52 @@
+// spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import { relationshipsAction, RelationshipsService } from "../src/index.vibe"
+
+const AGENT_ID = "00000000-0000-0000-0000-000000000301" as UUID
+const ROOM_ID = "00000000-0000-0000-0000-000000000302" as UUID
+const ENTITY_ID = "00000000-0000-0000-0000-000000000303" as UUID
+
+it.effect("Report an exact duplicate entity or relationship add as already recorded", effect () => {
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: AGENT_ID,
+    getSetting: (key: string) => (key === "ELIZA_TENANT_ID" ? "workspace-duplicate" : null),
+  }) as IAgentRuntime
+  const service = new RelationshipsService(runtime)
+  void service
+  const msg: Memory = { entityId: ENTITY_ID, roomId: ROOM_ID, content: { text: "manage graph" } }
+
+  try tryPromise(async () => {
+    const addA = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_entity", entityId: "e1", entityName: "Alice" },
+    })
+    const addAAgain = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_entity", entityId: "e1", entityName: "Alice" },
+    })
+    const addARenamed = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_entity", entityId: "e1", entityName: "Alicia" },
+    })
+    const addB = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_entity", entityId: "e2", entityName: "Bob" },
+    })
+    const addRel = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_relationship", fromId: "e1", toId: "e2", relation: "mentors" },
+    })
+    const addRelAgain = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_relationship", fromId: "e1", toId: "e2", relation: "mentors" },
+    })
+    const addSelfRel = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "add_relationship", fromId: "e1", toId: "e1", relation: "mentors" },
+    })
+
+    assert.isTrue(addA?.success)
+    assert.isTrue(addAAgain?.success)
+    assert.include(addAAgain?.text ?? "", "already recorded")
+    assert.isFalse(addARenamed?.success)
+    assert.isTrue(addB?.success)
+    assert.isTrue(addRel?.success)
+    assert.isTrue(addRelAgain?.success)
+    assert.include(addRelAgain?.text ?? "", "already recorded")
+    assert.isFalse(addSelfRel?.success)
+  })
+})
