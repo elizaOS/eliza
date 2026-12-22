@@ -485,6 +485,8 @@ it.effect('Name what Files shows without leaking or guessing a file (spec/files/
             allowed: [filesContextAllowed({ type: "files_folder_create", parent: "Download", name: "Taxes" }, { view: "home" }), filesContextAllowed({ type: "files_filter", text: "lease" }, { view: "home" })],
             forms: [offeredForms(runtime, []), offeredForms(runtime, [FILES_CAPABILITY]), offeredForms(runtime, both)],
             guided: guidanceFor(runtime, both).includes(FILES_SHOWN_TARGET_GUIDANCE),
+            unguided: guidanceFor(runtime, []),
+            filesOnlyGuided: guidanceFor(runtime, [FILES_CAPABILITY]).length,
           }, {
             rival: "FamilyConflict", asked: { kind: "Grounded", operation: { type: "files_trash", shown: [2, 1] }, grounding: "GroundedForReview" },
             unnegotiated: { code: "FILES_FORM_NOT_NEGOTIATED", forOwner: "Your phone can't do that in Files from chat right now." },
@@ -501,7 +503,7 @@ it.effect('Name what Files shows without leaking or guessing a file (spec/files/
             cardlessChanges: Array.from({ length: 4 }, () => ({ code: "FILES_REVIEW_UNAVAILABLE", forOwner: "Ask me in the chat, so you can review that on your phone." })),
             cards: ["Open Files to review this action.", "Unlock the phone to review this action.", undefined, undefined],
             allowed: [false, true],
-            forms: [0, 6, 9], guided: true,
+            forms: [0, 6, 9], guided: true, unguided: [], filesOnlyGuided: 1,
           })
         })
       }
