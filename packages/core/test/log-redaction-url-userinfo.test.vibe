@@ -1,0 +1,79 @@
+// spec/core/security.md, "Story: Admit content and outbound data"; spec/core/security.md, "A secret never appears in a log line"
+import { assert, it } from "@effect/vitest"
+import { redactSensitiveLogText, redactTrailingArgs } from "../src/security/log-redaction.vibe"
+import { redactSensitiveText } from "../src/security/redact.vibe"
+
+it('redactSensitiveLogText and redactSensitiveText redact full URL userinfo containing @ across log and tool outputs (spec/core/security.md, "A secret never appears in a log line")', () => {
+  const inputs = {
+    emailUserWithPassword: "https://alice@corp.test:SuperSecretPass99@api.example.com/v1/items",
+    passwordWithAt: "postgres://admin:p@sswordSecret99@db.internal:5432/app",
+    passwordWithApostrophe: "https://user:p'ssSecret99@db.internal/app",
+    userAndPassWithApostropheAndAt: "https://o'brien:p@ss'word99@db.internal/app",
+    passwordWithDoubleQuote: 'https://user:p"ssSecret99@db.internal/app',
+    passwordWithBacktick: "https://user:p`ssSecret99@db.internal/app",
+    userAndPassWithQuotesBacktickAndAt: 'https://user:p@ss"word`99@db.internal/app',
+    passwordEndingWithQuoteAndBacktick: 'https://user:p"ss`@db.internal/app',
+    emptyUserMultiAt: "redis://:my@secret@token99@cache.internal:6379/0",
+    credsBeforeQueryAndFragAt: "https://alice@corp.test:s3cr@tPass@api.example.com/v1?email=bob@example.com#team@org",
+    credsWithIpv6Host: "https://admin:p@ssSecret@[2001:db8::1]:8443/hook",
+    standardCredsWithPathAt: "https://user:plainSecret99@example.com/path/@handle",
+  }
+
+  const expected = {
+    emailUserWithPassword: "https://***@api.example.com/v1/items",
+    passwordWithAt: "postgres://***@db.internal:5432/app",
+    passwordWithApostrophe: "https://***@db.internal/app",
+    userAndPassWithApostropheAndAt: "https://***@db.internal/app",
+    passwordWithDoubleQuote: "https://***@db.internal/app",
+    passwordWithBacktick: "https://***@db.internal/app",
+    userAndPassWithQuotesBacktickAndAt: "https://***@db.internal/app",
+    passwordEndingWithQuoteAndBacktick: "https://***@db.internal/app",
+    emptyUserMultiAt: "redis://***@cache.internal:6379/0",
+    credsBeforeQueryAndFragAt: "https://***@api.example.com/v1?email=bob@example.com#team@org",
+    credsWithIpv6Host: "https://***@[2001:db8::1]:8443/hook",
+    standardCredsWithPathAt: "https://***@example.com/path/@handle",
+  }
+
+  assert.deepStrictEqual(
+    Object.fromEntries(Object.entries(inputs).map(([key, value]) => [key, redactSensitiveLogText(value)])),
+    expected,
+  )
+  assert.deepStrictEqual(
+    Object.fromEntries(Object.entries(inputs).map(([key, value]) => [key, redactSensitiveText(value)])),
+    expected,
+  )
+  assert.deepStrictEqual(
+    redactTrailingArgs([{ endpoint: inputs.passwordWithAt, quoted: inputs.passwordWithDoubleQuote, backticked: inputs.passwordWithBacktick }]),
+    [{ endpoint: expected.passwordWithAt, quoted: expected.passwordWithDoubleQuote, backticked: expected.passwordWithBacktick }],
+  )
+})
+
+it('redactSensitiveLogText and redactSensitiveText leave non-userinfo @ outside URL authority unchanged (spec/core/security.md, "A secret never appears in a log line")', () => {
+  const benign = {
+    queryEmail: "https://example.com?email=alice@example.com",
+    fragmentAt: "https://example.com#contact@team",
+    jsonSiblingEmail: '{"url":"https://example.com","contact":"alice@example.com"}',
+    jsonMapKeySiblingEmail: '{"https://example.com":"alice@example.com"}',
+    doubleQuotedKvSiblingEmail: 'url="https://example.com",email="alice@example.com"',
+    doubleQuotedSemicolonSiblingEmail: 'url="https://example.com";email="alice@example.com"',
+    singleQuotedSiblingEmail: "{'url':'https://example.com','contact':'alice@example.com'}",
+    singleQuotedKvSiblingEmail: "url='https://example.com',email='alice@example.com'",
+    singleQuotedMapKeySiblingEmail: "{'https://example.com':'alice@example.com'}",
+    markdownLinkMailto: "[https://example.com](mailto:alice@example.com)",
+    markdownBacktickCommaSiblingEmail: "`https://example.com`,`alice@example.com`",
+    markdownBacktickMapSiblingEmail: "{`https://example.com`:`alice@example.com`}",
+    markdownBacktickLinkMailto: "[`https://example.com`](mailto:alice@example.com)",
+    angleBracketSibling: "<https://example.com><alice@example.com>",
+    escapedNewlineEmail: "url=https://example.com\\nemail=alice@example.com",
+    pathAt: "https://example.com/@org/package",
+  }
+
+  assert.deepStrictEqual(
+    Object.fromEntries(Object.entries(benign).map(([key, value]) => [key, redactSensitiveLogText(value)])),
+    benign,
+  )
+  assert.deepStrictEqual(
+    Object.fromEntries(Object.entries(benign).map(([key, value]) => [key, redactSensitiveText(value)])),
+    benign,
+  )
+})
