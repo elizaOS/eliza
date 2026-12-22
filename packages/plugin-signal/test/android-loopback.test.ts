@@ -1084,3 +1084,32 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it('HTTP Signal registration honours a longer server Retry-After for code resend (spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely")', async () => {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (input) => {
+    const url = input instanceof Request ? input.url : input.toString()
+    if (url.endsWith("/v1/verification/session")) {
+      return Promise.resolve(new Response(JSON.stringify({ id: "sess-1" }), {
+        status: 402,
+        headers: { "content-type": "application/json", "retry-after": "120" },
+      }))
+    }
+    return Promise.resolve(new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "content-type": "application/json", "retry-after": "90" },
+    }))
+  }
+  try {
+    const api = createSignalServiceHttpApi("https://signal.test")
+    const signal = new AbortController().signal
+    const started = await api.registerStart("+15550100", "Sms", signal)
+    assert.strictEqual(started.needsCaptcha, true)
+    assert.strictEqual(started.resendAfterSeconds, 120)
+    const resent = await api.registerResend("Sms", signal)
+    assert.strictEqual(resent.needsCaptcha, false)
+    assert.strictEqual(resent.resendAfterSeconds, 90)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
