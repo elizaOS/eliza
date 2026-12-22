@@ -1,4 +1,5 @@
 // spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery"; spec/assistant/reminderPresentation.md, "Issuance requires a nonblank body and title and a chat text beginning with the body"
+import { readAssistantIdentifierWord } from "./identifier-words.vibe"
 import {
   canIssue,
   initial,
@@ -39,19 +40,21 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
     state: () => machine.get(),
     step,
     issue: (identity, body, chatText, title) => effect {
+      const named = readAssistantIdentifierWord(identity)
+      if (named === undefined) throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
       const bodyPresent = body.trim() !== ""
       const titlePresent = title.trim() !== ""
       const startsWithBody = chatText.startsWith(body)
       const current = try machine.get()
-      if (!canIssue(current, identity, bodyPresent, titlePresent, startsWithBody)) {
+      if (!canIssue(current, named, bodyPresent, titlePresent, startsWithBody)) {
         throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
       }
-      const next = try step({ type: "issue", identity, body, chatText, title, bodyPresent, titlePresent, startsWithBody })
+      const next = try step({ type: "issue", identity: named, body, chatText, title, bodyPresent, titlePresent, startsWithBody })
       if (next === undefined) throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
-      return Object.freeze({ identity, body, chatText, title })
+      return Object.freeze({ identity: named, body, chatText, title })
     },
-    isTrusted: (identity) => map(machine.get(), (state) => presentationTrusted(state, identity)),
-    matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity, chatText)),
+    isTrusted: (identity) => map(machine.get(), (state) => { const named = readAssistantIdentifierWord(identity); return named !== undefined && presentationTrusted(state, named) }),
+    matches: (identity, chatText) => map(machine.get(), (state) => { const named = readAssistantIdentifierWord(identity); return named !== undefined && presentationMatches(state, named, chatText) }),
   }
 }
 

@@ -1,0 +1,99 @@
+// spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"; spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery"
+import { assert, it } from "@effect/vitest"
+import {
+  ReminderPresentationInvalid,
+  ReviewResultRefused,
+  assistantExactIdentifierRefused,
+  assistantIdentifierRefused,
+  foregroundReviewOperationAvailable,
+  foregroundReviewResult,
+  readAssistantExactIdentifierWord,
+  readAssistantIdentifierWord,
+  readForegroundReviewOperation,
+  reminderPresentationAuthority,
+} from "../src/index.vibe"
+
+it.effect('Assistant identifier words read shipped spellings exactly, fold edge padding, refuse blank and respelled (spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery")', () => effect {
+  try Effect.try(() => {
+    for (const value of ["rem-1", "claim-1", "__proto__", "constructor"]) {
+      assert.strictEqual(readAssistantIdentifierWord(value), value)
+      assert.strictEqual(assistantIdentifierRefused(value), false)
+    }
+    assert.strictEqual(readAssistantIdentifierWord("  rem-1  "), "rem-1")
+    assert.strictEqual(readAssistantIdentifierWord("\tclaim-1\t"), "claim-1")
+    assert.strictEqual(readAssistantIdentifierWord("REM-1"), "REM-1")
+    assert.strictEqual(readAssistantIdentifierWord("   "), undefined)
+    assert.strictEqual(readAssistantIdentifierWord(""), undefined)
+    assert.strictEqual(assistantIdentifierRefused("   "), false)
+    assert.strictEqual(assistantIdentifierRefused(undefined), false)
+    for (const value of ["rem-1\u200b", "\u00a0rem-1", "claim-1\u202e", "rem\u00001"]) {
+      assert.strictEqual(readAssistantIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(assistantIdentifierRefused(value), true, JSON.stringify(value))
+    }
+  })
+})
+
+it.effect('Capability words stay exact-literal and are never folded or joined into a grant (spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold")', () => effect {
+  const parsed = readForegroundReviewOperation({ type: "notes_search", query: { kind: "content", text: "groceries" } })
+  try Effect.try(() => {
+    for (const value of ["notes.search.v1", "notes.local-record.v1"]) {
+      assert.strictEqual(readAssistantExactIdentifierWord(value), value)
+      assert.strictEqual(assistantExactIdentifierRefused(value), false)
+    }
+    for (const value of ["  notes.search.v1  ", "\tnotes.search.v1\t", "notes.search.v1\u200b", "notes.search.v1,notes.local-record.v1", "notes search v1"]) {
+      assert.strictEqual(readAssistantExactIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(assistantExactIdentifierRefused(value), true, JSON.stringify(value))
+    }
+    assert.isDefined(parsed)
+    if (parsed !== undefined) {
+      assert.isTrue(foregroundReviewOperationAvailable(parsed, ["notes.local-record.v1", "notes.search.v1"]))
+      assert.isTrue(foregroundReviewOperationAvailable(parsed, ["", "notes.search.v1"]))
+      assert.isFalse(foregroundReviewOperationAvailable(parsed, ["  notes.search.v1  "]))
+      assert.isFalse(foregroundReviewOperationAvailable(parsed, ["notes.search.v1,notes.local-record.v1"]))
+      assert.isFalse(foregroundReviewOperationAvailable(parsed, ["notes.search.v1\u200b"]))
+    }
+  })
+})
+
+it.effect('Reminder presentation identity binds clean across issue, trust and match (spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery")', () => effect {
+  const authority = try reminderPresentationAuthority()
+  const issued = try authority.issue("  rem-1  ", "Take vitamins", "Take vitamins (9:00 AM)", "Reminder")
+  const trustedClean = try authority.isTrusted("rem-1")
+  const trustedPadded = try authority.isTrusted("\trem-1\t")
+  const trustedBlank = try authority.isTrusted("   ")
+  const trustedRespelled = try authority.isTrusted("rem-1\u200b")
+  const trustedCase = try authority.isTrusted("REM-1")
+  const matchedPadded = try authority.matches("  rem-1  ", "Take vitamins (9:00 AM)")
+  const duplicatePadded = try Effect.flip(authority.issue(" rem-1 ", "Take vitamins", "Take vitamins", "Reminder"))
+  const blankIdentity = try Effect.flip(authority.issue("   ", "Take vitamins", "Take vitamins", "Reminder"))
+  const respelledIdentity = try Effect.flip(authority.issue("rem-2\u200b", "Take vitamins", "Take vitamins", "Reminder"))
+
+  try Effect.try(() => {
+    assert.strictEqual(issued.identity, "rem-1")
+    assert.strictEqual(issued.body, "Take vitamins")
+    assert.isTrue(Object.isFrozen(issued))
+    assert.isTrue(trustedClean)
+    assert.isTrue(trustedPadded)
+    assert.isFalse(trustedBlank)
+    assert.isFalse(trustedRespelled)
+    assert.isFalse(trustedCase)
+    assert.isTrue(matchedPadded)
+    assert.instanceOf(duplicatePadded, ReminderPresentationInvalid)
+    assert.instanceOf(blankIdentity, ReminderPresentationInvalid)
+    assert.instanceOf(respelledIdentity, ReminderPresentationInvalid)
+  })
+})
+
+it.effect('Foreground review claim key refuses blank and respelled spellings (spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports")', () => effect {
+  const parsed = readForegroundReviewOperation({ type: "notes_search", query: { kind: "content", text: "groceries" } })
+  const blankClaim = parsed === undefined ? undefined : try Effect.flip(foregroundReviewResult(parsed, { bad: true }, "   "))
+  const respelledClaim = parsed === undefined ? undefined : try Effect.flip(foregroundReviewResult(parsed, { bad: true }, "claim-1\u200b"))
+  const paddedClaim = parsed === undefined ? undefined : try Effect.flip(foregroundReviewResult(parsed, { bad: true }, "  claim-1  "))
+
+  try Effect.try(() => {
+    assert.isDefined(parsed)
+    assert.instanceOf(blankClaim, ReviewResultRefused)
+    assert.instanceOf(respelledClaim, ReviewResultRefused)
+    assert.instanceOf(paddedClaim, ReviewResultRefused)
+  })
+})
