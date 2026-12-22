@@ -28,6 +28,7 @@ import { BillEvidencePort, findBillReceipt, keepObservedBill, personalAssistantP
 import type { BillLookup } from "../src/bill-evidence.vibe"
 import { Schemas as BillSchemas } from "../gen/assistant__billEvidence.effect.vibe"
 import { civilDate, dayStart, longDate, nextDate } from "../src/time.vibe"
+import { settledActionResult } from "../src/replies.vibe"
 import { ports, portsLayer, rowsOf } from "./support/ports.vibe"
 
 const check = (answer: object) => JSON.stringify({ requested: true, clock: "utc", destination: null, alert: "alert", important: false, ...answer })
@@ -1940,4 +1941,12 @@ it.effect('Stale evaluator evidence prepares an audit and retires affected reduc
     try equal([staged.kind, committed.kind, reconciled.kind, retiredIds, issued?.title, issued?.chatText, mismatch, blank],
       ["kept", "kept", "kept", [turn.id], "Reminder", "Check passport — reply done", undefined, undefined])
   }
+})
+
+it.effect('A settled answer that renders as nothing falls back instead of reaching the owner blank (spec/assistant/replies.md, "Story: Hear what this turn proves about my request")', effect () => {
+  try equal(settledActionResult({ success: false, text: "   ", userFacingText: " \n", verifiedUserFacing: true, data: { outcome: "X" } }, "The brief could not be prepared."),
+    { refused: "The brief could not be prepared.", data: { outcome: "X" } })
+  try equal(settledActionResult({ success: true, text: "  ", userFacingText: "", verifiedUserFacing: true }, "fallback"), { filed: [] })
+  try equal(settledActionResult({ success: false, text: "No.", userFacingText: "No, not done.", verifiedUserFacing: true }, "fallback"),
+    { refused: "No.", userFacingText: "No, not done.", verifiedUserFacing: true })
 })
