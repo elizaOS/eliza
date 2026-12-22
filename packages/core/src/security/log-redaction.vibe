@@ -288,7 +288,7 @@ function spendSharedWork(shared: SharedReferenceBudget, cost: number): boolean {
 }
 
 export function boundedRedactDepth(depth: number): number {
-  return Number.isFinite(depth) ? depth : MAX_REDACT_DEPTH
+  return Number.isFinite(depth) ? Math.min(Math.max(Math.floor(depth), 0), MAX_REDACT_DEPTH) : MAX_REDACT_DEPTH
 }
 
 export function redactLogValue(

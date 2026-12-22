@@ -1,9 +1,15 @@
 import { assert, it } from "@effect/vitest"
-import { boundedRedactDepth } from "../src/security/log-redaction.vibe"
+import { boundedRedactDepth, redactLogValue } from "../src/security/log-redaction.vibe"
 
 it("NaN redaction depth fails closed at the cap", () => {
   assert.strictEqual(boundedRedactDepth(Number.NaN), 8)
   assert.strictEqual(boundedRedactDepth(Number.POSITIVE_INFINITY), 8)
   assert.strictEqual(boundedRedactDepth(0), 0)
   assert.strictEqual(boundedRedactDepth(3), 3)
+  assert.strictEqual(boundedRedactDepth(-1000), 0)
+  assert.strictEqual(boundedRedactDepth(7.9), 7)
+  assert.strictEqual(boundedRedactDepth(100), 8)
+  let nest: Record<string, unknown> = { leaf: 1 }
+  for (let i = 0; i < 12; i++) nest = { a: nest }
+  assert.isFalse(JSON.stringify(redactLogValue(nest, new WeakSet(), -1000)).includes("leaf"))
 })
