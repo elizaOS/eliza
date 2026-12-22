@@ -1,0 +1,37 @@
+// spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
+import { assert, it } from "@effect/vitest"
+import { agentSaves, type AgentSavedPlaceStore } from "../src/saves.vibe"
+
+it.effect('A new saved-place change commits after every readable earlier commit, even when the stored history is out of order or carries an unreadable time (spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes")', effect () => {
+  const oldPlace = { provider: "test", providerPlaceId: "old", name: "Old Place", coordinates: { latitude: 1, longitude: 2 } }
+  const oldSaved = {
+    id: "maps-place:old", ownerEntityId: "owner-1", place: oldPlace, label: "Old",
+    createdAt: "2099-01-01T00:00:00.000Z", updatedAt: "2099-01-01T00:00:00.000Z",
+  }
+  let revision = 1
+  let storedText = JSON.stringify({
+    version: 1,
+    ownerEntityId: "owner-1",
+    savedPlaces: [oldSaved],
+    changes: [
+      { key: "old-key", digest: "old-digest", mutationId: "old-mutation", committedAt: "2099-01-01T00:00:00.000Z", result: oldSaved },
+      { key: "garbage-key", digest: "garbage-digest", mutationId: "garbage-mutation", committedAt: "garbage", result: oldSaved },
+    ],
+  })
+  const store: AgentSavedPlaceStore = {
+    read: () => succeed({ revision, text: storedText }),
+    write: (_ownerEntityId, expectedRevision, text) => effect {
+      if (expectedRevision !== revision) return false
+      revision += 1
+      storedText = text
+      return true
+    },
+  }
+  const saves = agentSaves(store)
+  const saved = try saves.save("owner-1", { provider: "test", providerPlaceId: "new", name: "New Place", coordinates: { latitude: 3, longitude: 4 } }, "New")
+  const removed = try saves.remove("owner-1", "maps-place:old")
+  try Effect.try(() => {
+    assert.strictEqual(saved.committedAt, "2099-01-01T00:00:00.001Z")
+    assert.strictEqual(removed?.receipt.observedAt, "2099-01-01T00:00:00.002Z")
+  })
+})
