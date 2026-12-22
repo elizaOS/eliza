@@ -3,6 +3,9 @@ import { providerContentWritten } from "../src/runtime/context-renderer.vibe"
 
 it("No provider content renders as nothing", () => {
   assert.isFalse(providerContentWritten("\u200b"))
+  assert.isFalse(providerContentWritten("\u2060"))
+  assert.isFalse(providerContentWritten("\ufe0f"))
+  assert.isFalse(providerContentWritten("\u00ad"))
   assert.isFalse(providerContentWritten("  "))
   assert.isTrue(providerContentWritten("weather"))
 })
