@@ -1,0 +1,23 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
+import { assert, it } from "@effect/vitest"
+import { clockAlertsClient } from "../../src/bridges/clock-alerts.vibe"
+import type { ClockAlertsPlugin, ClockAlertsProjection } from "../../src/bridges/definitions/clock-alerts.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no clock projection naming one record twice is reconciled", () => effect {
+  const reconciled: ClockAlertsProjection[] = []
+  const plugin = { reconcile: async (input: ClockAlertsProjection) => { reconciled.push(input); return { notificationsEnabled: true, exact: true } } } as unknown as ClockAlertsPlugin
+  const clock = clockAlertsClient(plugin)
+  const timer = (id: number, remoteId: string, title: string) => ({ kind: "timer" as const, id, remoteId, at: 1_700_000_000_000 + id, ringing: false, title, vibrate: true })
+
+  const duplicateAlerts: ClockAlertsProjection = { alerts: [timer(1, "timer-1", "Tea"), timer(2, "timer-1", "Eggs")], known: [], ready: true }
+  assert.strictEqual(try promise(() => failureOf(clock.reconcile(duplicateAlerts))), "MalformedReply")
+  const duplicateKnown: ClockAlertsProjection = { alerts: [], known: [{ kind: "alarm", remoteId: "alarm-1" }, { kind: "alarm", remoteId: "alarm-1" }], ready: true }
+  assert.strictEqual(try promise(() => failureOf(clock.reconcile(duplicateKnown))), "MalformedReply")
+  assert.deepStrictEqual(reconciled, [])
+
+  const distinct: ClockAlertsProjection = { alerts: [timer(1, "timer-1", "Tea"), timer(2, "timer-2", "Eggs")], known: [{ kind: "alarm", remoteId: "same" }, { kind: "timer", remoteId: "same" }], ready: true }
+  assert.deepStrictEqual(try promise(() => clock.reconcile(distinct)), { notificationsEnabled: true, exact: true })
+  assert.deepStrictEqual(reconciled, [distinct])
+})
