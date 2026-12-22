@@ -6,4 +6,8 @@ it("NaN release timeout falls back to the default", () => {
   assert.strictEqual(boundedReleaseTimeoutMs(Number.POSITIVE_INFINITY), 15_000)
   assert.strictEqual(boundedReleaseTimeoutMs(undefined), 15_000)
   assert.strictEqual(boundedReleaseTimeoutMs(5_000), 5_000)
+  assert.strictEqual(boundedReleaseTimeoutMs(0), 15_000)
+  assert.strictEqual(boundedReleaseTimeoutMs(-1), 15_000)
+  assert.strictEqual(boundedReleaseTimeoutMs(1.5), 15_000)
+  assert.strictEqual(boundedReleaseTimeoutMs(9_999_999_999), 2_147_483_647)
 })
