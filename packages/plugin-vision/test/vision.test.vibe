@@ -265,6 +265,12 @@ describe('Name and track an observed subject with current evidence (spec/vision/
       const blankLabel = await service.nameSubject(subject, "   ", true).catch((err: unknown) => err)
       assert.ok(blankLabel instanceof VisionRefused)
 
+      for (const controlLabel of ["Ali\u0007ce", "Bob\u001b[31m Smith"]) {
+        const refusedLabel = await service.nameSubject(subject, controlLabel, true).catch((err: unknown) => err)
+        assert.ok(refusedLabel instanceof VisionRefused)
+      }
+      assert.strictEqual(service.getNamedSubject("person-1"), undefined)
+
       const named = await service.nameSubject(subject, "Alice", true)
       assert.strictEqual(named.label, "Alice")
       assert.strictEqual(service.getNamedSubject("person-1")?.label, "Alice")
