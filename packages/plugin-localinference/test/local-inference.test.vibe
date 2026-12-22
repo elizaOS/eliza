@@ -891,3 +891,24 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
     try promise(() => Promise.resolve(plugin.dispose?.()))
   }
 })
+
+// spec/localInference/models.md, "Removing a model first unloads it and clears every slot that named it"
+it.effect('Unload and deactivate the active model when the local models close (spec/localInference/models.md, "Removing a model first unloads it and clears every slot that named it"; spec/localInference/models.md, "Only an installed model whose evaluations passed is activated")', effect () => {
+  const published = hub()
+  const { engine, calls } = fakeEngine()
+  provide NodeServices.layer, Layer.succeed(HttpClient.HttpClient, published.client), InferenceEngine = engine {
+    const { state } = try modelState("local-inference-close-")
+    published.serve("https://hub.test/e2b/eliza-1.manifest.json", manifest(true))
+    published.serve("https://hub.test/e2b/text/eliza-1-e2b-128k.gguf", textWeights)
+    published.serve("https://hub.test/e2b/tts/voice.gguf", voiceWeights)
+    const models = try openLocalModels(state, testCatalog)
+    try models.download("model1")
+    try settled(models, "model1")
+    assert.strictEqual(try activated(models, "model1"), "ActiveReady")
+    assert.isDefined(try models.textModel())
+    try models.close()
+    assert.include(calls, "unload")
+    assert.deepStrictEqual((try models.view()).active, { model: null, status: "idle", servesText: false })
+    assert.isUndefined(try models.textModel())
+  }
+})
