@@ -162,9 +162,14 @@ function primaryRoleOf(roles: readonly RoleGateRole[]): string {
   return roles[0] ?? "GUEST"
 }
 
+const INVISIBLE_NAME_CLASS = String.raw`[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]`
+
 export function writtenName(value: unknown): string | undefined {
   const written = typeof value === "string" ? value.trim() : ""
-  return written.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\uufeff\uffa0\ufffc]/gu, "") === "" ? undefined : written
+  if (written.replace(new RegExp(INVISIBLE_NAME_CLASS, "gu"), "") === "") return undefined
+  // Edge invisibles are not part of the displayed name either.
+  const edged = written.replace(new RegExp(`^${INVISIBLE_NAME_CLASS}+|${INVISIBLE_NAME_CLASS}+$`, "gu"), "").trim()
+  return edged === "" ? undefined : edged
 }
 
 export function readStringField(record: unknown, keys: readonly string[]): string | undefined {
