@@ -64,11 +64,14 @@ export function extractErrorBodyMessage(responseBody: string | undefined): strin
   try {
     const parsed = JSON.parse(responseBody) as {
       message?: unknown
-      error?: { message?: unknown } | string
+      detail?: unknown
+      error?: { message?: unknown; detail?: unknown } | string
     }
     const candidates = [
       parsed?.message,
       typeof parsed?.error === "object" && parsed.error !== null ? parsed.error.message : parsed?.error,
+      parsed?.detail,
+      typeof parsed?.error === "object" && parsed.error !== null ? parsed.error.detail : undefined,
     ]
     for (const candidate of candidates) {
       if (typeof candidate === "string" && candidate.trim().length > 0) {
