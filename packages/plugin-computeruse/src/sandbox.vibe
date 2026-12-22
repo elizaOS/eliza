@@ -52,14 +52,19 @@ export function sandboxOpToRpc(op: SandboxOp): GuestRpcRequest {
   return { method: kind, params }
 }
 
+export function boundedGuestRpcPort(defaultPort: number): number {
+  return Number.isFinite(defaultPort) ? defaultPort : 8765
+}
+
 export function resolveGuestRpcUrl(rawUrl?: string, defaultPort = 8765): string {
   const value = (rawUrl ?? getEnvValue("COMPUTERUSE_SANDBOX_RPC_URL") ?? "").trim()
   if (value.startsWith("http://") || value.startsWith("https://")) {
     return value
   }
   const portRaw = getEnvValue("COMPUTERUSE_SANDBOX_RPC_PORT")
-  const port = portRaw && /^\d+$/.test(portRaw) ? Number(portRaw) : defaultPort
-  const safePort = port >= 1 && port <= 65535 ? port : defaultPort
+  const fallbackPort = boundedGuestRpcPort(defaultPort)
+  const port = portRaw && /^\d+$/.test(portRaw) ? Number(portRaw) : fallbackPort
+  const safePort = port >= 1 && port <= 65535 ? port : fallbackPort
   return `http://127.0.0.1:${safePort}/rpc`
 }
 
