@@ -329,7 +329,7 @@ export function filterMcpEnv(declared: Readonly<Record<string, string>>): {
   const env: Record<string, string> = {}
   const blocked: string[] = []
   for (const [key, value] of Object.entries(declared)) {
-    if (key === "" || BLOCKED_OBJECT_KEYS.has(key) || isBlockedSpawnEnvKey(key) || key.includes("\0") || value.includes("\0") || mcpFilterEnvReturnName(key) !== key || (value !== "" && mcpFilterEnvReturnText(value) === undefined)) {
+    if (key === "" || BLOCKED_OBJECT_KEYS.has(key) || isBlockedSpawnEnvKey(key) || key.includes("\0") || value.includes("\0") || mcpFilterEnvReturnName(key) !== key || (value !== "" && mcpFilterEnvReturnName(value) !== value)) {
       blocked.push(key)
       continue
     }

@@ -30,6 +30,7 @@ it("return no MCP filtered env with blank-rendering edges", () => {
   assert.strictEqual(mcpFilterEnvReturnId("MODE"), "MODE")
   assert.deepStrictEqual(filterMcpEnv({ MODE: "prod", EMPTY: "", "\u200bTOKEN": "secret", BLANK: "\u2800" }), { env: { MODE: "prod", EMPTY: "" }, blocked: ["​TOKEN", "BLANK"] })
   assert.deepStrictEqual(mcpFilterEnvReturnName("srv\uFE0F"), "srv\uFE0F")
+  assert.deepStrictEqual(filterMcpEnv({ MODE: "\u200bprod\u2800", INTERIOR: "pro\u200bd", GOOD: "prod", EMPTY: "" }), { env: { GOOD: "prod", EMPTY: "" }, blocked: ["MODE", "INTERIOR"] })
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
