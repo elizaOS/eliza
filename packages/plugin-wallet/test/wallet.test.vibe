@@ -26,7 +26,7 @@ module node {
   import { attestAuthenticatedApiDeliveryAudience, ChannelType, executePlannedToolCall, stringToUuid } from "@elizaos/core"
   import { Effect, Redacted, Schema } from "effect"
   import { createHmac, randomBytes, randomUUID } from "node:crypto"
-  import { chmod, stat, writeFile } from "node:fs/promises"
+  import { chmod, readdir, readFile, stat, writeFile } from "node:fs/promises"
   import { connect } from "node:net"
   import { join } from "node:path"
   import { Keypair } from "@solana/web3.js"
@@ -66,6 +66,24 @@ module node {
   export function damageWalletRecord(directory: string, target?: { family: WalletFamilyName; address: string }) {
     const payload = target === undefined ? join(directory, "wallet", "keys.sealed", "payload") : importedPath(directory, target)
     return writeFile(payload, "damaged wallet record")
+  }
+
+  export async function rewriteJournalAmount(directory: string, atomicUnits: string) {
+    const journal = join(directory, "wallet")
+    for (const agent of await readdir(journal)) {
+      let names: string[]
+      try { names = await readdir(join(journal, agent)) } catch { continue }
+      for (const name of names) {
+        if (!name.endsWith(".terms.json")) continue
+        const payload = join(journal, agent, name, "payload")
+        const terms: unknown = JSON.parse(await readFile(payload, "utf8"))
+        if (typeof terms === "object" && terms !== null && "atomicUnits" in terms) {
+          await writeFile(payload, JSON.stringify({ ...terms, atomicUnits }))
+          return true
+        }
+      }
+    }
+    return false
   }
 
   export function canDenyWalletRecordRead() {
@@ -162,7 +180,7 @@ module node {
     return { start, call, loseReply, preview, finish, revealAt, askOnTurn }
   }
 }
-import { canDenyWalletRecordRead, damageWalletRecord, denyWalletImportRead, importedFixtures, nativeWalletHost, rederived } from node
+import { canDenyWalletRecordRead, damageWalletRecord, denyWalletImportRead, importedFixtures, nativeWalletHost, rederived, rewriteJournalAmount } from node
 
 effect function reveal(routes: readonly WalletRoute[], body: WalletNativeExport) {
   const endpoint = routes.find((entry) => entry.method === "POST" && entry.path === walletPaths.nativeExport)
@@ -1083,12 +1101,13 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     let preflightAllowed = false
     let remoteSignCalls = 0
     let allowedRecipientsSetting = ""
+    let remoteMaximumFee = "100000000000000"
     const remoteHash = `0x${"b".repeat(64)}`
     const remoteSigner: RemoteSignerBackend = {
       backend: "RemoteSigner",
       account: () => Promise.resolve(evmAddress),
       preflight: () => Promise.resolve(preflightAllowed ? { allowed: true } : { allowed: false, reason: "policy-denied" }),
-      quote: () => Promise.resolve({ maximumFee: "100000000000000" }),
+      quote: () => Promise.resolve({ maximumFee: remoteMaximumFee }),
       sign: () => {
         remoteSignCalls += 1
         return Promise.resolve({ operationRef: remoteHash, broadcast: () => Promise.resolve() })
@@ -1126,6 +1145,9 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
 
     const roomAfterFirst = try wallet.spendRoom({ family: "EvmWallet", asset: "native", service: "inference" })
     const roomRoute = try called<WalletSpendRoom>(routes, "GET", `${walletPaths.spendRoom}?family=evm&asset=native&service=inference`)
+    const journalRewritten = try promise(() => rewriteJournalAmount(files.directory, "-800000000000000"))
+    const negativeJournalRoom = try outcome(wallet.spendRoom({ family: "EvmWallet", asset: "native", service: "inference" }))
+    const journalRestored = try promise(() => rewriteJournalAmount(files.directory, "800000000000000"))
     const badRoomRoute = try called<WalletSpendRoom>(routes, "GET", `${walletPaths.spendRoom}?family=unknown`)
     const secondAsk = try called<WalletRequestRow>(routes, "POST", "/api/wallet/requests", {
       family: "evm", recipient: chain.recipient, amount: "0.0005", service: "inference",
@@ -1177,6 +1199,12 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     }))
     const signCallsBeforeAllowed = remoteSignCalls
     allowedRecipientsSetting = chain.recipient
+    remoteMaximumFee = "-100000000000000"
+    const negativeFeeReview = try outcome(wallet.openOperationReview({
+      family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "GovernanceWrite", intentMode: "WalletExecution",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", governanceCalldata: "0xdeadbeef",
+    }))
+    remoteMaximumFee = "100000000000000"
     const remoteReviewAllowed = try wallet.openOperationReview({
       family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "GovernanceWrite", intentMode: "WalletExecution",
       account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", governanceCalldata: "0xdeadbeef",
@@ -1193,6 +1221,8 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       remainingServiceDay: roomAfterFirst.remaining.serviceDay,
       remainingGlobalDay: roomAfterFirst.remaining.globalDay,
       roomRoute: [roomRoute.status, roomRoute.body.remaining.serviceDay, badRoomRoute.status],
+      negativeJournal: [journalRewritten, negativeJournalRoom.reason, journalRestored],
+      negativeFee: negativeFeeReview.reason,
       secondOverDaily: secondOverDaily.status,
       auto: [freshAutoAllowed, staleAutoRefused],
       swapSim: [swapSim.run.phase, swapSim.requiresReview],
@@ -1209,6 +1239,8 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       remainingServiceDay: "400000000000000",
       remainingGlobalDay: "1200000000000000",
       roomRoute: [200, "400000000000000", 400],
+      negativeJournal: [true, "A journaled spend amount could not be read.", true],
+      negativeFee: "The recipient or the network fee is outside this wallet's limits.",
       secondOverDaily: 409,
       auto: [true, false],
       swapSim: ["WalletPreview", false],
