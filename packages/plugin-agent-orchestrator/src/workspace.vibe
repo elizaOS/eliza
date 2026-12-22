@@ -390,6 +390,7 @@ export class CodingWorkspaceService extends Service {
       if (
         !localSource
         || localSource.startsWith("-")
+        || /^[\\\/]{2}/u.test(localSource)
         || [...localSource].some((ch) => ch.charCodeAt(0) <= 0x1f || ch.charCodeAt(0) === 0x7f)
         || (colon >= 0 && colon < firstSlash && !windowsDrive)
       ) {

@@ -29,6 +29,8 @@ describe("workspace provisioning (spec/agentOrchestrator/sessionAdmission.md, \"
       "--upload-pack=touch pwned",
       "git@github.com:owner/repo",
       "ssh://git@github.com/owner/repo",
+      "\\\\server\\share\\repo",
+      "//server/share/repo",
     ]) {
       const refused = try Effect.flip(service.provisionWorkspaceEffect({
         repo: "local/demo",
