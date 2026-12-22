@@ -176,3 +176,15 @@ it.effect('Reset without owner confirmation, background handoffs, and unregister
     calls: { getStatus: 0, requestRole: 0, launchApp: 0, getSystemFacts: 0, openSettingsPage: 0, openNotificationShade: 0, getLocaleInfo: 0, resetReview: 0 },
   })
 })
+
+it.effect('A role report or settings result naming a different request is refused instead of reported as the requested handoff (spec/nativeSystem/index.md, "Native availability and approval belong to the requested system surface")', effect () => {
+  const device = {
+    requestRole: async () => ({ role: "sms", answer: "held" }),
+    openSettingsPage: async () => ({ outcome: "Opened", page: "wifi", specific: true }),
+  }
+  const roleMismatch = requestNativeSystemRole("dialer", fullAuthority, device as never) catch (error) =>
+    error instanceof SystemSurfaceRefused ? error.operation : "unexpected"
+  const pageMismatch = openNativeSystemSettings("display", fullAuthority, device as never) catch (error) =>
+    error instanceof SystemSurfaceRefused ? error.operation : "unexpected"
+  try equal({ roleMismatch, pageMismatch }, { roleMismatch: "RequestSystemRole", pageMismatch: "OpenSystemSettings" })
+})
