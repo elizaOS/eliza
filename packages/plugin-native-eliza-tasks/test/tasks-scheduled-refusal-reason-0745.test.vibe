@@ -7,7 +7,7 @@ import {
   type ElizaTasksPlugin,
 } from "../src/index.vibe"
 
-it.effect("no scheduled wake the platform answer also refuses is recorded", effect () => {
+it.effect("a processing refusal keeps the clean refresh wake and records no processing slot", effect () => {
   let reply: Record<string, unknown> = {
     scheduled: true,
     identifier: "ai.eliza.tasks.refresh",
@@ -22,6 +22,7 @@ it.effect("no scheduled wake the platform answer also refuses is recorded", effe
     assert.strictEqual(refused, "BGTaskScheduler refused")
     const afterRefusal = try currentTaskSchedule()
     assert.strictEqual(afterRefusal.refreshAt, 0)
+    assert.strictEqual(afterRefusal.processingAt, 0)
 
     reply = {
       scheduled: true,
@@ -35,17 +36,26 @@ it.effect("no scheduled wake the platform answer also refuses is recorded", effe
       error instanceof TaskScheduleRefused ? error.reason : "other"
     assert.strictEqual(processingRefused, "processing refused")
     const afterProcessingRefusal = try currentTaskSchedule()
-    assert.strictEqual(afterProcessingRefusal.refreshAt, 0)
+    assert.strictEqual(afterProcessingRefusal.refreshAt > 0, true)
     assert.strictEqual(afterProcessingRefusal.processingAt, 0)
+  }
+})
 
-    reply = {
-      scheduled: true,
-      identifier: "ai.eliza.tasks.refresh",
-      earliestBeginAtMs: null,
-      reason: null,
-    }
+it.effect("a processing refusal nobody requested does not refuse the refresh wake", effect () => {
+  const reply: Record<string, unknown> = {
+    scheduled: true,
+    identifier: "ai.eliza.tasks.refresh",
+    earliestBeginAtMs: null,
+    reason: null,
+    processingScheduled: true,
+    processingReason: "processing refused",
+  }
+  const port = { scheduleNext: async () => reply } as unknown as ElizaTasksPlugin
+
+  provide elizaTasksMachine() {
     const scheduled = try scheduleTaskWake({ earliestBeginSec: 15 }, port)
     assert.strictEqual(scheduled.reply.scheduled, true)
     assert.strictEqual(scheduled.schedule.refreshAt > 0, true)
+    assert.strictEqual(scheduled.schedule.processingAt, 0)
   }
 })
