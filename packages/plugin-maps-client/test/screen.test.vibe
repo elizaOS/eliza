@@ -7,7 +7,7 @@ import { savedPlaces } from "../src/client/saved-places.vibe"
 import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
   Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
-  atlasLayer, enteredFromEvent, mapsHandoff, MapsHandoff, mapsReadSelected, mapsReads, mapsScreenRelay, mapsScreenRunning, mapsSelected, openedFromChat, restoredSavedPlaces,
+  atlasLayer, enteredFromEvent, phoneUri, safeWebUrl, mapsHandoff, MapsHandoff, mapsReadSelected, mapsReads, mapsScreenRelay, mapsScreenRunning, mapsSelected, openedFromChat, restoredSavedPlaces,
 } from "../src/screen/index.vibe"
 
 const owner = { id: "owner-1", organization_id: "org-1", organization: { id: "org-1", name: "Owner" } }
@@ -751,4 +751,11 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
       accountReset: ["Stopped", 0, 0],
     })
   }
+})
+
+it.effect('Open a place website only at the host it names, and dial its number with any extension apart (spec/maps/screen/index.md, "The card shares the place or the arrival time, opens its website, or opens it in the phone\'s maps app")', effect () => {
+  assert.deepStrictEqual(
+    [safeWebUrl("https://www.ferrybuildingmarketplace.com/"), safeWebUrl("https://www.ferrybuildingmarketplace.com@evil.example/"), safeWebUrl("https://user:secret@evil.example/"), phoneUri("+1 415 983 8030"), phoneUri("+1 (415) 983-8030 ext. 123"), phoneUri("415-983-8030 x45"), phoneUri("no number")],
+    ["https://www.ferrybuildingmarketplace.com/", undefined, undefined, "tel:+14159838030", "tel:+14159838030;ext=123", "tel:4159838030;ext=45", undefined],
+  )
 })
