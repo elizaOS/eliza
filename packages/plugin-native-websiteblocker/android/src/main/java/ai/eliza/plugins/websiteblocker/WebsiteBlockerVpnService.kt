@@ -99,7 +99,15 @@ class WebsiteBlockerVpnService : VpnService() {
         matchMode = savedBlock.matchMode
         shouldClearStateOnStop = false
         startForegroundNotification()
-        establishVpn()
+        if (!establishVpn()) {
+            // Consent can be revoked (or another VPN take over) between
+            // prepare() and service start; establish() then returns null
+            // and no packet is ever filtered. Do not report an active
+            // block that enforces nothing.
+            Log.e("WebsiteBlockerVpn", "VPN interface could not be established")
+            stopBlocking()
+            return START_NOT_STICKY
+        }
         startTunnelLoop()
         scheduleStop(endsAt)
         return START_STICKY
@@ -120,9 +128,9 @@ class WebsiteBlockerVpnService : VpnService() {
         super.onRevoke()
     }
 
-    private fun establishVpn() {
+    private fun establishVpn(): Boolean {
         if (vpnInterface != null) {
-            return
+            return true
         }
 
         val builder = Builder()
@@ -138,6 +146,7 @@ class WebsiteBlockerVpnService : VpnService() {
         }
 
         vpnInterface = builder.establish()
+        return vpnInterface != null
     }
 
     private fun startTunnelLoop() {
