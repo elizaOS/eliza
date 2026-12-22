@@ -1,0 +1,29 @@
+// spec/browser/inference.md, "Story: Send each model call through my account's route with private text removed, and drop stale results"; spec/browser/inference.md, "Each call binds one route and credential from the current account, and redacts non-system text, before sending"
+import { assert, it } from "@effect/vitest"
+import { makeInferenceSession } from "../src/index.vibe"
+
+it.effect("binds the route its padding and zero-width characters name, and no route that renders as nothing", effect () => {
+  const session = try makeInferenceSession()
+  const prepared = try session.prepare(
+    1,
+    { routeId: 1, endpoint: "  https://api\u200b.example/v1  ", credential: "  acct\u200b-token  " },
+    [{ role: "user", content: "hello" }],
+  )
+  const invisibleSession = try makeInferenceSession()
+  const invisible = try invisibleSession.prepare(
+    2,
+    { routeId: 2, endpoint: "https://api.example/v1", credential: "\u200b\u200d\ufeff" },
+    [{ role: "user", content: "hello" }],
+  )
+  const fractionalSession = try makeInferenceSession()
+  const fractional = try fractionalSession.prepare(
+    3,
+    { routeId: 1.5, endpoint: "https://api.example/v1", credential: "acct-token" },
+    [{ role: "user", content: "hello" }],
+  )
+  try Effect.try(() => {
+    assert.deepStrictEqual(prepared?.route, { routeId: 1, endpoint: "https://api.example/v1", credential: "acct-token" })
+    assert.isUndefined(invisible)
+    assert.isUndefined(fractional)
+  })
+})
