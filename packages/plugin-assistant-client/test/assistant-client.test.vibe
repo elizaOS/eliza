@@ -60,3 +60,22 @@ it.effect('Reminder presentation authority issues frozen identities and rejects 
     assert.instanceOf(mismatchPrefix, ReminderPresentationInvalid)
   })
 })
+
+it.effect('Reminder presentation step recomputes the issuance witnesses instead of trusting the event flags (spec/assistant/reminderPresentation.md, "Issuance requires a nonblank body and title and a chat text beginning with the body")', () => effect {
+  const authority = try reminderPresentationAuthority()
+  const blank = try authority.step({ type: "issue", identity: "rem-blank", body: "", chatText: "forged", title: "", bodyPresent: true, titlePresent: true, startsWithBody: true })
+  const mismatched = try authority.step({ type: "issue", identity: "rem-mismatch", body: "Call mom", chatText: "Text mom", title: "Reminder", bodyPresent: true, titlePresent: true, startsWithBody: true })
+  const blankTrusted = try authority.isTrusted("rem-blank")
+  const mismatchedTrusted = try authority.isTrusted("rem-mismatch")
+  const honest = try authority.step({ type: "issue", identity: "rem-honest", body: "Call mom", chatText: "Call mom now", title: "Reminder", bodyPresent: false, titlePresent: false, startsWithBody: false })
+  const honestTrusted = try authority.isTrusted("rem-honest")
+
+  try Effect.try(() => {
+    assert.isUndefined(blank)
+    assert.isUndefined(mismatched)
+    assert.isFalse(blankTrusted)
+    assert.isFalse(mismatchedTrusted)
+    assert.isDefined(honest)
+    assert.isTrue(honestTrusted)
+  })
+})
