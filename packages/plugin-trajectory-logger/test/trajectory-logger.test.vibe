@@ -168,3 +168,19 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Assign model calls to their canonical phase however the label is cased or separated (spec/trajectoryLogger/index.md, "Known calls and events are assigned to their canonical phase")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-labels", source: "chat" })
+  const stepId = service.startStep(runId, { timestamp: 1000 })
+  for (const purpose of ["Should Respond", "REASONING", "turn-complete"]) {
+    service.logLlmCall({ stepId, model: "gpt-5", response: "ok", purpose, runId })
+  }
+  const inspection = service.inspectTrajectory(runId)
+  try Effect.try(() => {
+    assert.strictEqual(inspection?.groups.HandlePhase.length, 1)
+    assert.strictEqual(inspection?.groups.PlanPhase.length, 1)
+    assert.strictEqual(inspection?.groups.EvaluatePhase.length, 1)
+    assert.strictEqual(inspection?.groups.UnknownPhase.length, 0)
+  })
+})
