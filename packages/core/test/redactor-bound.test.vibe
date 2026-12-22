@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRedactorBound } from "../src/security/known-secret-redactor.vibe"
+
+it("NaN redactor bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedRedactorBound(Number.NaN, 8), 8)
+  assert.strictEqual(boundedRedactorBound(Number.POSITIVE_INFINITY, 4), 4)
+  assert.strictEqual(boundedRedactorBound(6, 8), 6)
+})
