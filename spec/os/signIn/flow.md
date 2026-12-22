@@ -241,30 +241,48 @@ ten digits. A number it cannot read, or one outside the countries the cloud
 serves, is an unusable destination and nothing is sent.
 
 An accepted send reports when the code expires and how many digits it has. A
-refusal reports a wrong code, an expired one, too many tries, a wait with the
-time it ends, or an outage with its time when the cloud gives one. A wrong
-code, a wait and an outage keep the attempt, because the code may still be
-right. Every other refusal ends the attempt and leaves nothing pending. A new
-code replaces the one before it; a send the cloud did not take leaves an
-earlier code for the same destination in use.
+refusal reports a wrong code, an outdated one that was used or replaced, an
+expired one, too many tries, a wait with the time it ends, or an outage with
+its time when the cloud gives one. A wrong code, an outdated one, a wait and
+an outage keep the attempt, because its own code may still be right. Every
+other refusal ends the attempt and leaves nothing pending.
+
+The cloud replaces the earlier code before it delivers the new one. A send
+refused for its destination, a limit or a spent budget came before that, so
+an earlier code for the same destination stays in use. An outage with no
+retry time, or no answer at all, may have come after it: the custodian keeps
+the new attempt, reports the outage with the code's length, and a code that
+arrives signs in.
+
+Once the cloud accepts a code, that code is spent. If the exchange for the
+device key stops before the key is stored, the attempt ends as interrupted
+and the person needs a new code. If only the acknowledgement is missing, the
+stored key waits: sending or checking a code reports that instead, until the
+acknowledgement is finished.
 
 ```quint
-type StandaloneCodeRefusal = StandaloneWrongCode | StandaloneExpired | StandaloneTooManyTries | StandaloneWait | StandaloneOutage | StandaloneBadDestination | StandaloneRefused
+type StandaloneCodeRefusal = StandaloneWrongCode | StandaloneOutdated | StandaloneExpired | StandaloneTooManyTries | StandaloneWait | StandaloneOutage | StandaloneBadDestination | StandaloneInterrupted | StandaloneKeyWaiting | StandaloneRefused
 pure def standaloneCodeRefusal(code: T::RefusalCode, reason: T::RefusalReason): StandaloneCodeRefusal =
   if (code == T::RateLimited) StandaloneWait
   else if (T::statusOf(code) >= 500) StandaloneOutage
   else if (code == T::CredentialProofInvalid) StandaloneWrongCode
+  else if (code == T::AuthenticationRequired and reason == T::CredentialUnknown) StandaloneOutdated
   else if (code == T::AuthenticationRequired) StandaloneExpired
   else if (code == T::AccessDenied and reason == T::ChallengeLocked) StandaloneTooManyTries
   else if (code == T::InvalidRequest) StandaloneBadDestination
   else StandaloneRefused
 pure def standaloneKeepsAttempt(refusal: StandaloneCodeRefusal): bool =
-  refusal == StandaloneWrongCode or refusal == StandaloneWait or refusal == StandaloneOutage
+  Set(StandaloneWrongCode, StandaloneOutdated, StandaloneWait, StandaloneOutage).contains(refusal)
+pure def standaloneNewCodeMayArrive(refusal: StandaloneCodeRefusal, hasRetryTime: bool): bool = refusal == StandaloneOutage and not(hasRetryTime)
+pure def standaloneExchangeStopped(keyStored: bool): StandaloneCodeRefusal = if (keyStored) StandaloneKeyWaiting else StandaloneInterrupted
 pure def lawStandalonePassingTroubleKeepsTheCode(code: T::RefusalCode, reason: T::RefusalReason): bool =
   (T::isRetryable(code) or T::statusOf(code) >= 500) implies Set(StandaloneWait, StandaloneOutage).contains(standaloneCodeRefusal(code, reason))
 pure def lawStandaloneOnlyAWrongCodeMayBeTypedAgainAtOnce(code: T::RefusalCode, reason: T::RefusalReason): bool =
   (T::statusOf(code) < 500 and code != T::RateLimited) implies
-    (standaloneKeepsAttempt(standaloneCodeRefusal(code, reason)) iff code == T::CredentialProofInvalid)
+    (standaloneKeepsAttempt(standaloneCodeRefusal(code, reason)) iff (code == T::CredentialProofInvalid or (code == T::AuthenticationRequired and reason == T::CredentialUnknown)))
+pure def lawStandaloneOnlyAnOutageWithoutATimeKeepsTheNewCode(code: T::RefusalCode, reason: T::RefusalReason, hasRetryTime: bool): bool =
+  standaloneNewCodeMayArrive(standaloneCodeRefusal(code, reason), hasRetryTime) iff (T::statusOf(code) >= 500 and not(hasRetryTime))
+pure def lawStandaloneASpentCodeEndsItsAttempt(keyStored: bool): bool = not(standaloneKeepsAttempt(standaloneExchangeStopped(keyStored)))
 ```
 
 ### The person is signed in only when the credential has the new key acknowledged

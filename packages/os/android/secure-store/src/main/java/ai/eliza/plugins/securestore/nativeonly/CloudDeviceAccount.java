@@ -194,12 +194,14 @@ public final class CloudDeviceAccount {
  }
 
  public enum CodeOutcome {
-  SENT, SIGNED_IN, ADDITIONAL_VERIFICATION, WRONG_CODE, EXPIRED, TOO_MANY_TRIES, WAIT, UNAVAILABLE, INVALID_DESTINATION, REFUSED;
-  private boolean keepsAttempt() { return this == WRONG_CODE || this == WAIT || this == UNAVAILABLE; }
+  SENT, SIGNED_IN, ADDITIONAL_VERIFICATION, WRONG_CODE, OUTDATED_CODE, EXPIRED, TOO_MANY_TRIES, WAIT, UNAVAILABLE, INTERRUPTED,
+  ACKNOWLEDGMENT_PENDING, INVALID_DESTINATION, REFUSED;
+  private boolean keepsAttempt() { return this == WRONG_CODE || this == OUTDATED_CODE || this == WAIT || this == UNAVAILABLE; }
  }
 
  public record CodeAnswer(CodeOutcome outcome, long until, int codeLength) {
   private CodeAnswer(CodeOutcome outcome) { this(outcome, 0, 0); }
+  private boolean codeMayArrive() { return outcome == CodeOutcome.UNAVAILABLE && until == 0; }
  }
 
  public CodeAnswer sendSignInCode(String clientId, String environment, CodeMethod method, String written) throws Exception {
@@ -214,19 +216,24 @@ public final class CloudDeviceAccount {
   String earlier;
   JSONObject pending;
   synchronized (LOCK) {
-   if (credential() != null || slots.read(ACK) != null) throw new IOException("The device account changed");
+   if (slots.read(ACK) != null) return new CodeAnswer(CodeOutcome.ACKNOWLEDGMENT_PENDING);
+   if (credential() != null) throw new IOException("The device account changed");
    earlier = slots.read(PENDING);
    pending = newPending(method.offer, method.lifetime).put(method.field, destination).put("client", client);
    slots.write(PENDING, pending.toString());
   }
   String state = pending.getString("state");
-  boolean sent = false;
+  boolean held = false;
   try {
    var request = new JSONObject().put(method.field, destination).put("clientId", clientId)
      .put("codeChallenge", challenge(pending)).put("codeChallengeMethod", "S256");
    Exchange reply = ask(method.route("send"), request);
-   if (reply == null) return new CodeAnswer(CodeOutcome.UNAVAILABLE);
-   if (reply.status() != 200 && reply.status() != 202) return refusedCode(reply);
+   if (reply == null || (reply.status() != 200 && reply.status() != 202)) {
+    CodeAnswer refusal = refusedCode(reply);
+    held = refusal.codeMayArrive();
+    return held ? new CodeAnswer(CodeOutcome.UNAVAILABLE, 0, CODE_LENGTH) : refusal;
+   }
+   earlier = null;
    var accepted = new JSONObject(reply.body());
    long expires = Math.min(pending.getLong("expiresAt"), accepted.getLong("expiresAt"));
    synchronized (LOCK) {
@@ -235,14 +242,15 @@ public final class CloudDeviceAccount {
     pending.put("expiresAt", expires);
     slots.write(PENDING, pending.toString());
    }
-   sent = true;
+   held = true;
    return new CodeAnswer(CodeOutcome.SENT, expires, CODE_LENGTH);
   } finally {
-   if (!sent) restoreCode(state, earlier, method, destination);
+   if (!held) restoreCode(state, earlier, method, destination);
   }
  }
 
  public CodeAnswer verifySignInCode(CodeMethod method, String written, String code) throws Exception {
+  if (awaitingAcknowledgment()) return new CodeAnswer(CodeOutcome.ACKNOWLEDGMENT_PENDING);
   String destination = method.destination(written), snapshot = slots.read(PENDING);
   var pending = snapshot == null ? null : new JSONObject(snapshot);
   if (destination == null || pending == null || !awaitsCode(pending, method, destination)) return new CodeAnswer(CodeOutcome.EXPIRED);
@@ -252,8 +260,7 @@ public final class CloudDeviceAccount {
   var proof = new JSONObject().put(method.field, destination).put("code", code).put("clientId", client.getString("clientId"))
     .put("codeVerifier", verifier);
   Exchange reply = ask(method.route("verify"), proof);
-  if (reply == null) return new CodeAnswer(CodeOutcome.UNAVAILABLE);
-  if (reply.status() != 200) {
+  if (reply == null || reply.status() != 200) {
    CodeAnswer refusal = refusedCode(reply);
    if (!refusal.outcome().keepsAttempt()) clearPending(method.offer, state);
    return refusal;
@@ -269,6 +276,8 @@ public final class CloudDeviceAccount {
    throw new IOException("Invalid sign-in session");
   try {
    return new CodeAnswer(exchangeSession(method, snapshot, result) ? CodeOutcome.SIGNED_IN : CodeOutcome.REFUSED);
+  } catch (IOException | JSONException interrupted) {
+   return new CodeAnswer(awaitingAcknowledgment() ? CodeOutcome.ACKNOWLEDGMENT_PENDING : CodeOutcome.INTERRUPTED);
   } finally {
    try { post(SESSION_LOGOUT, new JSONObject().put("refreshToken", refresh), null, 204, 401); }
    catch (Exception unavailable) { }
@@ -307,6 +316,7 @@ public final class CloudDeviceAccount {
  }
 
  private static CodeAnswer refusedCode(Exchange reply) {
+  if (reply == null) return new CodeAnswer(CodeOutcome.UNAVAILABLE);
   JSONObject refusal;
   try { refusal = new JSONObject(reply.body()); }
   catch (JSONException unreadable) { refusal = new JSONObject(); }
@@ -315,7 +325,7 @@ public final class CloudDeviceAccount {
   if (reply.status() >= 500) return new CodeAnswer(CodeOutcome.UNAVAILABLE, until, 0);
   return new CodeAnswer(switch (refusal.optString("error")) {
    case "credential_proof_invalid" -> CodeOutcome.WRONG_CODE;
-   case "authentication_required" -> CodeOutcome.EXPIRED;
+   case "authentication_required" -> "credential_unknown".equals(refusal.optString("reason")) ? CodeOutcome.OUTDATED_CODE : CodeOutcome.EXPIRED;
    case "invalid_request" -> CodeOutcome.INVALID_DESTINATION;
    case "access_denied" -> "challenge_locked".equals(refusal.optString("reason")) ? CodeOutcome.TOO_MANY_TRIES : CodeOutcome.REFUSED;
    default -> CodeOutcome.REFUSED;
