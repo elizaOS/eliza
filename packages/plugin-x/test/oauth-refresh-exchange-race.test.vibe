@@ -1,0 +1,59 @@
+// spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, type UUID } from "@elizaos/core"
+import { OAuth2PKCEAuthProvider, type StoredOAuth2Tokens } from "../src/index.vibe"
+
+it.live('A refresh finishing after a code exchange keeps the exchanged tokens (spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts")', () => effect {
+  let releaseRefresh = () => {}
+  const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve })
+  let refreshStarted = () => {}
+  const refreshBegan = new Promise<void>((resolve) => { refreshStarted = resolve })
+  const fetchImpl = (async (_url: unknown, init?: { body?: unknown }) => {
+    const form = new URLSearchParams(String(init?.body ?? ""))
+    if (form.get("grant_type") === "refresh_token") {
+      refreshStarted()
+      await refreshGate
+      return new Response(JSON.stringify({
+        access_token: "access-from-refresh", refresh_token: "refresh-from-refresh", expires_in: 3600,
+      }), { status: 200, headers: { "content-type": "application/json" } })
+    }
+    return new Response(JSON.stringify({
+      access_token: "access-from-exchange", refresh_token: "refresh-from-exchange", expires_in: 3600,
+    }), { status: 200, headers: { "content-type": "application/json" } })
+  }) as typeof globalThis.fetch
+
+  const runtime = new AgentRuntime({
+    agentId: "00000000-0000-0000-0000-000000000001" as UUID,
+    character: { name: "ElizaX", bio: [] },
+    settings: { TWITTER_CLIENT_ID: "cid-1", TWITTER_REDIRECT_URI: "http://127.0.0.1:9999/cb" },
+  })
+  let stored: StoredOAuth2Tokens | null = {
+    access_token: "access-old", refresh_token: "refresh-old", expires_at: Date.now() - 1_000,
+  }
+  const store = {
+    load: async () => stored,
+    save: async (tokens: StoredOAuth2Tokens) => { stored = tokens },
+    clear: async () => { stored = null },
+  }
+  const oauth = new OAuth2PKCEAuthProvider(
+    runtime,
+    { accountId: "oauth-acct", TWITTER_CLIENT_ID: "cid-1", TWITTER_REDIRECT_URI: "http://127.0.0.1:9999/cb" },
+    store,
+    fetchImpl,
+    undefined,
+    undefined,
+    "https://api.twitter.com/2/oauth2/token",
+  )
+
+  const refreshing = oauth.getAccessToken()
+  try promise(() => refreshBegan)
+  const exchanged = try promise(() => oauth.exchangeCodeForToken({ code: "code-1", codeVerifier: "verifier-1" }))
+  releaseRefresh()
+  const refreshed = try promise(() => refreshing)
+  try Effect.try(() => {
+    assert.strictEqual(exchanged.access_token, "access-from-exchange")
+    assert.strictEqual(refreshed, "access-from-exchange")
+    assert.strictEqual(stored?.access_token, "access-from-exchange")
+    assert.strictEqual(stored?.refresh_token, "refresh-from-exchange")
+  })
+})

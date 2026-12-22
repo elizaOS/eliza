@@ -608,6 +608,7 @@ export class OAuth2PKCEAuthProvider {
   }
 
   private async refreshAccessToken(refreshToken: string): Promise<StoredOAuth2Tokens> {
+    const generationAtStart = this.tokenGeneration
     this.machine.step(this.accountId, { type: "beginRefresh" })
     try {
       const clientId = await this.requireClientId()
@@ -626,6 +627,10 @@ export class OAuth2PKCEAuthProvider {
         })
       }
       const next = await this.parseOAuthTokenPayload(res.json, "refresh", refreshToken)
+      if (this.tokenGeneration !== generationAtStart && this.tokens) {
+        this.machine.step(this.accountId, { type: "completeRefresh" })
+        return this.tokens
+      }
       await this.saveTokens(next)
       this.machine.step(this.accountId, { type: "completeRefresh" })
       return next
