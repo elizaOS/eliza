@@ -1,0 +1,73 @@
+// spec/assistant/todos.md, "A mutation is applied once per idempotency key"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import { todosAction, TodosService } from "../src/index.vibe"
+
+const AGENT_ID = "00000000-0000-0000-0000-000000000601" as UUID
+const ROOM_ID = "00000000-0000-0000-0000-000000000602" as UUID
+const ENTITY_ID = "00000000-0000-0000-0000-000000000603" as UUID
+
+function makeRuntime(ownerId: string): IAgentRuntime {
+  return Object.assign(Object.create(null) as object, {
+    agentId: AGENT_ID,
+    getSetting: (key: string) => (key === "ELIZA_OWNER_ID" ? ownerId : null),
+  }) as IAgentRuntime
+}
+
+it.effect(`Report a replayed create or change as already recorded, not as newly applied (spec/assistant/todos.md, "A mutation is applied once per idempotency key")`, effect () => {
+  const runtime = makeRuntime("owner-replay")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000006${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+
+  try tryPromise(async () => {
+    const missed = await todosAction.handler(runtime, msg(30, "complete buy milk"), undefined, {
+      parameters: { action: "complete", target: "Buy milk" },
+    })
+    assert.isFalse(missed?.success)
+    assert.include(missed?.text ?? "", "No to-do matches")
+
+    const created = await todosAction.handler(runtime, msg(31, "add milk"), undefined, {
+      parameters: { action: "create", content: "Buy milk" },
+    })
+    assert.isTrue(created?.success)
+
+    const replayedComplete = await todosAction.handler(runtime, msg(30, "complete buy milk"), undefined, {
+      parameters: { action: "complete", target: "Buy milk" },
+    })
+    assert.include(replayedComplete?.text ?? "", "already recorded")
+    assert.notInclude(replayedComplete?.text ?? "", "now completed")
+
+    const pending = await todosAction.handler(runtime, msg(34, "list pending"), undefined, {
+      parameters: { action: "list_todos", status: "pending" },
+    })
+    assert.include(pending?.text ?? "", "Buy milk")
+
+    const createdCall = await todosAction.handler(runtime, msg(32, "add call"), undefined, {
+      parameters: { action: "create", content: "Call mom" },
+    })
+    assert.isTrue(createdCall?.success)
+
+    const deleted = await todosAction.handler(runtime, msg(33, "delete call"), undefined, {
+      parameters: { action: "delete", target: "t-2" },
+    })
+    assert.isTrue(deleted?.success)
+
+    const replayedCreate = await todosAction.handler(runtime, msg(32, "add call"), undefined, {
+      parameters: { action: "create", content: "Call mom" },
+    })
+    assert.include(replayedCreate?.text ?? "", "already recorded")
+    assert.notInclude(replayedCreate?.text ?? "", "Added")
+
+    const listed = await todosAction.handler(runtime, msg(35, "list"), undefined, {
+      parameters: { action: "list_todos" },
+    })
+    assert.include(listed?.text ?? "", "Buy milk")
+    assert.notInclude(listed?.text ?? "", "Call mom")
+  })
+})

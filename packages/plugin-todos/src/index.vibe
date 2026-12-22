@@ -329,6 +329,9 @@ async function runTodoTargetMutation(
     const { content, todoId } = parseTarget(target, before)
     const key = `${messageId ?? "msg"}:${actionTag}:${todoId || content}`
     const after = await mutate({ service, ownerId, before, content, todoId, key })
+    if (before.mutations.some((mutation) => mutation.key === key)) {
+      return { filed: [] as const, text: "That request was already recorded. Nothing changed.", data: { outcome: "replayed" } }
+    }
     if (after.lastOutcome === "Missed") {
       if (suggestNearMiss) {
         const offered = nearMissTodos(before, content)
@@ -358,8 +361,12 @@ export const todosAction = defineAction(todoActionInstance, {
         const content = input.content.trim()
         if (content === "") return { refused: "To-do content cannot be blank." }
         const key = `${tools.message.id ?? "msg"}:create:${content}`
+        const before = await runPromise(service.getState(ownerId))
         const affirmed = isAffirmativeConfirmationReply(tools.message)
         const after = await service.create(ownerId, key, content, affirmed)
+        if (before.mutations.some((mutation) => mutation.key === key)) {
+          return { filed: [] as const, text: "That request was already recorded. Nothing changed.", data: { outcome: "replayed", count: after.todos.length } }
+        }
         if (after.lastOutcome === "Duplicate") {
           return { asked: `"${content}" is already on your list. Reply yes to add another copy.`, data: { outcome: "duplicate" } }
         }
