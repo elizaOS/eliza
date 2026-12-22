@@ -1625,6 +1625,33 @@ it.live('Cache Cloud Maps capabilities per cloud link for five minutes and retry
   }
 })
 
+it.effect('Read back a place id that names coordinates without asking Cloud (spec/maps/routing.md, "A destination may be a place saved with the assistant, or coordinates the owner names")', effect () => {
+  let calls = 0
+  const link: MapsCloudLink = {
+    async request() {
+      calls += 1
+      return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", place: null } }
+    },
+  }
+  const found = try mapsService(link).detail("coordinates:37.8,-122.4")
+  const invalid = try mapsService(link).detail("coordinates:95,0")
+  try Effect.try(() => assert.deepStrictEqual({
+    providerId: found?.providerId,
+    id: found?.id,
+    name: found?.name,
+    coordinate: found?.coordinate,
+    invalid,
+    calls,
+  }, {
+    providerId: "coordinates",
+    id: "coordinates:37.8,-122.4",
+    name: "37.8, -122.4",
+    coordinate: { latitude: 37.8, longitude: -122.4 },
+    invalid: null,
+    calls: 0,
+  }))
+})
+
 it.live(`Hear Maps answer in its own words and isolate navigation relays per runtime (spec/maps/routing.md, "Story: Hear Maps answer in its own words"; spec/maps/routing.md, "Owner Maps lookup, coverage, and phone control actions are offered in the Maps and general contexts"; spec/maps/relay.md, "A queued command waits for the phone's current offer and survives a new offer it never reached")`, effect () => {
   const { link } = linkFake()
   const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => undefined })
