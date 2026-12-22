@@ -34,5 +34,19 @@ describe("Clef zero-width model", () => {
       ])
       assert.strictEqual(result.model, "@cf/cloudflare/clef-flash")
     })
+    const blank = createCloudflareClefAdapter({
+      accountId: "acct_123", apiToken: "cf-tok",
+      model: "\u200b", fetchFn: fetchFn as never,
+    })
+    const blankResult = try tryPromise(() => blank.decide({
+      state: { msg: "ok" },
+      questions: { q1: { type: "noul", instructions: "Ok?" } },
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(blank.model, "@cf/cloudflare/clef-2")
+      assert.strictEqual(sent[sent.length - 2], "https://api.cloudflare.com/client/v4/accounts/acct_123/ai/run/@cf/cloudflare/clef-2")
+      assert.strictEqual(sent[sent.length - 1], "clef-2")
+      assert.strictEqual(blankResult.model, "@cf/cloudflare/clef-2")
+    })
   })
 })
