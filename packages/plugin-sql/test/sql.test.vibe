@@ -245,3 +245,26 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Refuse a transaction adapter after its transaction ends (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-tx", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    let leakedReady: (() => Promise<boolean>) | undefined
+    let leakedWrite: (() => Promise<boolean>) | undefined
+    await adapter.transaction(async (tx) => {
+      leakedReady = () => tx.isReady()
+      leakedWrite = () => tx.setCaches([{ key: "leaked", value: 1 }])
+      await tx.setCaches([{ key: "inside", value: 1 }])
+    })
+    assert.strictEqual((await adapter.getCaches<number>(["inside"])).get("inside"), 1)
+    assert.isFalse(await leakedReady!())
+    let rejected = false
+    try {
+      await leakedWrite!()
+    } catch {
+      rejected = true
+    }
+    assert.isTrue(rejected)
+    assert.isUndefined((await adapter.getCaches<number>(["leaked"])).get("leaked"))
+  }), orDie(tryPromise(() => adapter.close())))
+})
