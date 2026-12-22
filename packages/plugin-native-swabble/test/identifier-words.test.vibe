@@ -1,0 +1,163 @@
+// spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session"
+import { assert, describe, it } from "@effect/vitest"
+import type { PluginListenerHandle } from "@capacitor/core"
+import type { SpeechRecognitionResultEvent } from "@elizaos/native-plugin-shared-types"
+import {
+  SwabbleLeaseRefused,
+  forwardBrowserWakeSpeech,
+  observeWakeWord,
+  readSwabbleIdentifierWord,
+  readSwabbleWakePhrase,
+  setWakeAudioDevice,
+  startWakeListening,
+  swabbleIdentifierWordsValid,
+  type SwabbleAudioLevelEvent,
+  type SwabbleErrorEvent,
+  type SwabblePermissionStatus,
+  type SwabbleStateEvent,
+  type SwabblePlugin,
+  type SwabbleTranscriptEvent,
+  type SwabbleWakeWordEvent,
+  type WakeLease,
+} from "../src/index.vibe"
+
+const checkEqual = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+interface SwabbleListenerMap {
+  wakeWord: SwabbleWakeWordEvent
+  transcript: SwabbleTranscriptEvent
+  stateChange: SwabbleStateEvent
+  audioLevel: SwabbleAudioLevelEvent
+  error: SwabbleErrorEvent
+}
+
+type SwabbleSubscription = {
+  [K in keyof SwabbleListenerMap]: [eventName: K, listener: (event: SwabbleListenerMap[K]) => void]
+}[keyof SwabbleListenerMap]
+
+function createFakeSwabble(permissions: SwabblePermissionStatus = { microphone: "granted", speechRecognition: "granted" }) {
+  const calls: string[] = []
+  let wakeWordHandler: ((event: SwabbleWakeWordEvent) => void) | undefined
+
+  async function addListener(...args: SwabbleSubscription): Promise<PluginListenerHandle> {
+    if (args[0] === "wakeWord") {
+      wakeWordHandler = args[1]
+      return { remove: async () => { wakeWordHandler = undefined } }
+    }
+    return { remove: async () => {} }
+  }
+
+  const port: SwabblePlugin = {
+    start: async ({ config }) => {
+      calls.push(`start:${config.triggers.join(",")}`)
+      return { started: true }
+    },
+    stop: async () => {
+      calls.push("stop")
+    },
+    isListening: async () => ({ listening: calls.some((entry) => entry.startsWith("start:")) }),
+    getConfig: async () => ({ config: null }),
+    updateConfig: async () => {},
+    checkPermissions: async () => permissions,
+    requestPermissions: async () => permissions,
+    getAudioDevices: async () => ({ devices: [{ id: "mic-1", name: "Built-in", isDefault: true }, { id: "mic-2", name: "Headset", isDefault: false }] }),
+    setAudioDevice: async ({ deviceId }) => {
+      calls.push(`setAudioDevice:${deviceId}`)
+    },
+    addListener,
+    removeAllListeners: async () => {},
+  }
+
+  return {
+    port,
+    calls,
+    emitWakeWord: (event: SwabbleWakeWordEvent) => { wakeWordHandler?.(event) },
+  }
+}
+
+const grantedLease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+
+describe("swabble identifier words", () => {
+  it("reads shipped lease, callback and device words exactly, case preserved", () => {
+    for (const value of ["listener-1", "listener-2", "listener-old", "mic-1", "mic-2", "__proto__"]) {
+      assert.strictEqual(readSwabbleIdentifierWord(value), value)
+    }
+    assert.isTrue(swabbleIdentifierWordsValid(["listener-1", undefined, "mic-2"]))
+    assert.isTrue(swabbleIdentifierWordsValid([]))
+  })
+
+  it("refuses padded, blank and respelled identity words instead of aliasing a clean one", () => {
+    for (const value of [" listener-1", "listener-1 ", "\tmic-2", "", " ", "mic-2\u200b", "\u200b", "\u00a0listener-2", "listener-\u00a02", "mic-2\u202e", "listener-1\u0085", "mic-1\u0007", "listener-1\n", "\ufeffmic-2", "listener-2\u2060", "mic 2"]) {
+      assert.strictEqual(readSwabbleIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readSwabbleIdentifierWord(42), undefined)
+    assert.strictEqual(readSwabbleIdentifierWord(null), undefined)
+    assert.isFalse(swabbleIdentifierWordsValid(["listener-1", "mic-2\u200b"]))
+  })
+
+  it("reads shipped wake phrases exactly and refuses padded or respelled ones", () => {
+    for (const value of ["eliza", "hey eliza", "hey"]) {
+      assert.strictEqual(readSwabbleWakePhrase(value), value)
+    }
+    for (const value of [" hey eliza", "hey eliza ", "hey  eliza", "", " ", "hey\u200beliza", "hey\u00a0eliza", "hey eliza\u202e", "\ufeffhey eliza", "hey\teliza"]) {
+      assert.strictEqual(readSwabbleWakePhrase(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readSwabbleWakePhrase(42), undefined)
+  })
+
+  it("delivers no browser wake speech under a padded or respelled callback word", () => {
+    const forwarded: SwabbleTranscriptEvent[] = []
+    const speechEvent: SpeechRecognitionResultEvent = {
+      resultIndex: 1,
+      results: {
+        length: 3,
+        0: { isFinal: true, 0: { transcript: "old", confidence: 0.9 } },
+        1: { isFinal: false, 0: { transcript: "hey", confidence: 0.8 } },
+        2: { isFinal: true, 0: { transcript: "hey eliza", confidence: 0.95 } },
+      },
+    }
+    const deliveredActive = forwardBrowserWakeSpeech(() => grantedLease, "listener-1", speechEvent, (event) => { forwarded.push(event) })
+    const deliveredPadded = forwardBrowserWakeSpeech(() => grantedLease, " listener-1", speechEvent, (event) => { forwarded.push(event) })
+    const deliveredRespelled = forwardBrowserWakeSpeech(() => grantedLease, "listener-1\u200b", speechEvent, (event) => { forwarded.push(event) })
+    assert.deepStrictEqual(
+      { deliveredActive, deliveredPadded, deliveredRespelled, forwarded: forwarded.map((item) => item.transcript) },
+      { deliveredActive: 2, deliveredPadded: 0, deliveredRespelled: 0, forwarded: ["hey", "hey eliza"] },
+    )
+  })
+
+  it.effect('starts only exact wake phrases, refuses respelled triggers and padded device or next-lease words before the native side, and forwards only exact reported wake words (spec/nativeSwabble/index.md, "Wake observations and transcripts are bound to a current microphone lease")', effect () => {
+    const { port, calls, emitWakeWord } = createFakeSwabble()
+    const wakeEvents: SwabbleWakeWordEvent[] = []
+
+    const started = try startWakeListening(grantedLease, { config: { triggers: ["  hey eliza  ", "hey\u200beliza", "hey\u00a0eliza", "hey eliza", ""] } }, port)
+    const respelledOnly = startWakeListening(grantedLease, { config: { triggers: ["hey\u200beliza"] } }, port) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "other"
+    const paddedDevice = setWakeAudioDevice(grantedLease, " mic-2", "listener-2", port) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "other"
+    const respelledNextLease = setWakeAudioDevice(grantedLease, "mic-2", "listener-2\u200b", port) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "other"
+    const rotated = try setWakeAudioDevice(grantedLease, "mic-2", "listener-2", port)
+
+    try scoped(effect {
+      try observeWakeWord(() => rotated, (event) => { wakeEvents.push(event) }, port)
+      emitWakeWord({ wakeWord: " hey eliza", command: "padded", transcript: "hey eliza padded", postGap: 0.2 })
+      emitWakeWord({ wakeWord: "hey\u200beliza", command: "respelled", transcript: "hey eliza respelled", postGap: 0.2 })
+      emitWakeWord({ wakeWord: "hey eliza", command: "play music", transcript: "hey eliza play music", postGap: 0.35 })
+    })
+
+    try checkEqual({
+      started: started.started,
+      respelledOnly,
+      paddedDevice,
+      respelledNextLease,
+      rotatedLeaseId: rotated.leaseId,
+      calls,
+      wakeCommands: wakeEvents.map((event) => event.command),
+    }, {
+      started: true,
+      respelledOnly: "refused",
+      paddedDevice: "refused",
+      respelledNextLease: "refused",
+      rotatedLeaseId: "listener-2",
+      calls: ["start:hey eliza", "setAudioDevice:mic-2"],
+      wakeCommands: ["play music"],
+    })
+  })
+})

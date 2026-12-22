@@ -1,0 +1,53 @@
+// spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session"
+//
+// One shared reader for the Swabble identity and wake-phrase words:
+// the lease a wake observation is bound to, the callback that may
+// receive it, the audio device a lease switch names, the next lease
+// that switch rotates to, and the wake phrase that starts listening
+// or that the native side reports. Every identity word is matched
+// exactly by the lease check and the native side and issued clean by
+// its producer, so a padded, blank or respelled word (zero-width,
+// NBSP, bidi or control characters) named a lease, callback or
+// device that does not exist, or one another layer might strip into
+// a different one. Case and interior spelling are preserved and
+// nothing folds or trims an identity word: rotating a lease and
+// switching the microphone are granting, so their words read
+// exact-literal only, and a refused word is refused rather than
+// cleaned into the clean word. A wake phrase keeps single interior
+// spaces ("hey eliza") but no edge padding, doubled spacing or
+// respelled character; configured triggers keep their shipped
+// edge-trim before this read, while a reported wake word must
+// already read exact. Commands, transcripts and device names keep
+// their own handling and stay exact.
+// eslint-disable-next-line no-control-regex -- Swabble identity words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+// eslint-disable-next-line no-control-regex -- Swabble wake phrases refuse the same characters except the single interior ASCII space between words.
+const refusedWakePhraseCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readSwabbleIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function readSwabbleWakePhrase(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (
+    value === "" ||
+    value.startsWith(" ") ||
+    value.endsWith(" ") ||
+    value.includes("  ") ||
+    refusedWakePhraseCharacter.test(value)
+  ) {
+    return undefined
+  }
+  return value
+}
+
+export function swabbleIdentifierWordsValid(
+  identifiers: readonly (string | undefined)[],
+): boolean {
+  return identifiers.every(
+    (value) => value === undefined || readSwabbleIdentifierWord(value) === value,
+  )
+}

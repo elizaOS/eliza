@@ -15,7 +15,9 @@ import type {
   SwabbleTranscriptEvent,
   SwabbleWakeWordEvent,
 } from "./native-contract.vibe"
+import { readSwabbleIdentifierWord, readSwabbleWakePhrase } from "./identifier-words.vibe"
 
+export { readSwabbleIdentifierWord, readSwabbleWakePhrase, swabbleIdentifierWordsValid } from "./identifier-words.vibe"
 export type * from "./native-contract.vibe"
 export { mayReportWakeObservation, type WakeLease, type WakeObservation } from "../gen/nativeSwabble.effect.vibe"
 
@@ -74,7 +76,7 @@ effect function callSwabble<A>(method: string, shape: Schema.ConstraintDecoder<A
 
 export function currentWakeListener<T>(lease: () => WakeLease, callbackId: string, observation: WakeObservation, forward: EventCallback<T>): EventCallback<T> {
   return (value) => {
-    if (mayReportWakeObservation(lease(), callbackId, observation)) forward(value)
+    if (readSwabbleIdentifierWord(callbackId) !== undefined && mayReportWakeObservation(lease(), callbackId, observation)) forward(value)
   }
 }
 
@@ -101,6 +103,7 @@ export function forwardBrowserWakeSpeech(
   event: SpeechRecognitionResultEvent,
   forward: EventCallback<SwabbleTranscriptEvent>,
 ): number {
+  if (readSwabbleIdentifierWord(callbackId) === undefined) return 0
   const segments = changedSpeechResults(event)
   let delivered = 0
   for (const segment of segments) {
@@ -119,8 +122,11 @@ export function forwardBrowserWakeSpeech(
 }
 
 export effect function startWakeListening(lease: WakeLease, options: SwabbleStartOptions, port: SwabblePlugin = Swabble) {
-  const triggers = options.config.triggers.map((trigger) => trigger.trim()).filter((trigger) => trigger !== "")
-  if (triggers.length === 0 || !mayReportWakeObservation(lease, lease.leaseId, "WakePhrase")) {
+  const triggers = [...new Set(options.config.triggers.flatMap((trigger) => {
+    const phrase = readSwabbleWakePhrase(trigger.trim())
+    return phrase === undefined ? [] : [phrase]
+  }))]
+  if (triggers.length === 0 || readSwabbleIdentifierWord(lease.leaseId) === undefined || !mayReportWakeObservation(lease, lease.leaseId, "WakePhrase")) {
     throw new SwabbleLeaseRefused()
   }
   const permissions = try callSwabble("checkPermissions", PermissionPayload, () => port.checkPermissions())
@@ -141,28 +147,28 @@ export effect function stopWakeListening(lease: WakeLease, port: SwabblePlugin =
 }
 
 export effect function setWakeAudioDevice(lease: WakeLease, deviceId: string, nextLeaseId: string, port: SwabblePlugin = Swabble): WakeLease!(SwabbleLeaseRefused | SwabbleBridgeError) {
-  const trimmedDevice = deviceId.trim()
-  const trimmedNext = nextLeaseId.trim()
-  if (trimmedDevice === "" || trimmedNext === "" || trimmedNext === lease.leaseId || !mayReportWakeObservation(lease, lease.leaseId, "WakeMicState")) {
+  const device = readSwabbleIdentifierWord(deviceId)
+  const nextLease = readSwabbleIdentifierWord(nextLeaseId)
+  if (device === undefined || nextLease === undefined || readSwabbleIdentifierWord(lease.leaseId) === undefined || nextLease === lease.leaseId || !mayReportWakeObservation(lease, lease.leaseId, "WakeMicState")) {
     throw new SwabbleLeaseRefused()
   }
   try tryPromise({
-    try: () => port.setAudioDevice({ deviceId: trimmedDevice }),
+    try: () => port.setAudioDevice({ deviceId: device }),
     catch: (cause) => new SwabbleBridgeError({ method: "setAudioDevice", cause }),
   })
-  return { ...lease, leaseId: trimmedNext }
+  return { ...lease, leaseId: nextLease }
 }
 
 export effect function observeWakeWord(lease: () => WakeLease, forward: EventCallback<SwabbleWakeWordEvent>, port: SwabblePlugin = Swabble) {
   const leaseId = lease().leaseId
-  if (!mayReportWakeObservation(lease(), leaseId, "WakePhrase")) throw new SwabbleLeaseRefused()
+  if (readSwabbleIdentifierWord(leaseId) === undefined || !mayReportWakeObservation(lease(), leaseId, "WakePhrase")) throw new SwabbleLeaseRefused()
   let retired = false
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("wakeWord", (raw) => {
       const parsed = Schema.decodeUnknownOption(WakeWordPayload)(raw)
       if (retired || Option.isNone(parsed)) return
       const report = parsed.value
-      if (report.wakeWord.trim() === "" || !Number.isFinite(report.postGap) || report.postGap < 0) return
+      if (readSwabbleWakePhrase(report.wakeWord) === undefined || !Number.isFinite(report.postGap) || report.postGap < 0) return
       if (mayReportWakeObservation(lease(), leaseId, "WakePhrase")) forward({ ...report })
     })), (listener) => effect {
       retired = true
@@ -173,6 +179,7 @@ export effect function observeWakeWord(lease: () => WakeLease, forward: EventCal
 
 export effect function observeWakeTranscript(lease: () => WakeLease, forward: EventCallback<SwabbleTranscriptEvent>, port: SwabblePlugin = Swabble) {
   const leaseId = lease().leaseId
+  if (readSwabbleIdentifierWord(leaseId) === undefined) throw new SwabbleLeaseRefused()
   let retired = false
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("transcript", (raw) => {
