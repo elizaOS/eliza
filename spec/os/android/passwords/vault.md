@@ -266,10 +266,11 @@ receives the value, and cannot ask whether a reference is still good. The
 reference opens one new editor of its own kind, within two minutes, for the
 account that was current when the value was held. A newer draft, a lock, a
 sign-out, a change of the host's admission rule or the end of the two minutes
-erases it. An unlock prompt alone does not, because the owner may need to
-unlock before the editor can open. A used, expired, replaced or unknown
-reference, or one whose account has changed, opens an empty editor. Nothing
-is saved until the owner taps Save.
+erases it, and so does an unlock prompt that fails or is cancelled. Starting
+the prompt does not, because the owner may need to unlock before the editor
+can open. A used, expired, replaced or unknown reference, or one whose
+account has changed, opens an empty editor. Nothing is saved until the owner
+taps Save.
 
 ```quint
 type DraftKind = PasswordDraft | CardNumberDraft
