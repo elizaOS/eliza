@@ -1,7 +1,8 @@
 // spec/files/workspace.md, "Story: Keep the agent's working files inside its workspace"; spec/files/workspace.md, "A workspace path is relative, has no parent segment or NUL, and names the root only where a folder is asked for"; spec/files/workspace.md, "A call touches a file only when its real location is inside the workspace, and a write never follows a link"
 module node {
+  import { randomUUID } from "node:crypto"
   import { constants } from "node:fs"
-  import { lstat, mkdir, open, readdir, readFile, realpath, stat } from "node:fs/promises"
+  import { chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, stat, unlink } from "node:fs/promises"
   import * as path from "node:path"
   import type { Resolved } from "../gen/files__workspace.ts"
 
@@ -45,15 +46,28 @@ module node {
   }
 
   export async function writeTarget(target: string, content: string, encoding: "utf8" | "base64"): Promise<void> {
-    const flags = constants.O_WRONLY | constants.O_NOFOLLOW
-    const handle = await open(target, flags).catch((error: unknown) => code(error) === "ENOENT"
-      ? open(target, flags | constants.O_CREAT | constants.O_EXCL).catch((raced: unknown) => code(raced) === "EEXIST" ? open(target, flags) : Promise.reject(raced))
-      : Promise.reject(error))
+    const existing = await lstat(target).catch((error: unknown) => code(error) === "ENOENT" ? undefined : Promise.reject(error))
+    if (existing !== undefined && !existing.isFile()) {
+      throw Object.assign(new Error(`Workspace target is not a regular file: ${target}`), { code: "EISDIR" })
+    }
+    const temporary = `${target}.tmp-${randomUUID()}`
+    const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW
+    const handle = await open(temporary, flags, existing === undefined ? 0o666 : existing.mode & 0o7777)
     try {
-      await handle.truncate(0)
       await handle.writeFile(content, encoding)
-    } finally {
-      await handle.close()
+      await handle.sync()
+    } catch (error) {
+      await handle.close().catch(() => undefined)
+      await unlink(temporary).catch(() => undefined)
+      throw error
+    }
+    await handle.close()
+    try {
+      if (existing !== undefined) await chmod(temporary, existing.mode & 0o7777)
+      await rename(temporary, target)
+    } catch (error) {
+      await unlink(temporary).catch(() => undefined)
+      throw error
     }
   }
 
