@@ -56,10 +56,11 @@ export const formContextProvider: Provider = defineProvider(formContextInstance,
     if (service === null) return { text: "", values: {}, data: {} }
     const ownerId = String(message.entityId)
     const sessions = await service.listSessions(ownerId)
-    const active = sessions.find((record) => record.session.formPhase === "WorkingForm")
+    const working = sessions.filter((record) => record.session.formPhase === "WorkingForm")
+    const active = working[0]
     const stashed = sessions.filter((record) => record.session.formPhase === "StashedForm")
     if (active === undefined && stashed.length === 0) {
-      return { text: "", values: { hasActiveForm: false, stashedFormCount: 0 }, data: { active: null, stashed: [] } }
+      return { text: "", values: { hasActiveForm: false, workingFormCount: 0, stashedFormCount: 0 }, data: { active: null, working: [], stashed: [] } }
     }
     const lines: string[] = []
     if (active !== undefined) {
@@ -78,6 +79,9 @@ export const formContextProvider: Provider = defineProvider(formContextInstance,
         lines.push(`Needs confirmation: ${suggested.map((a) => a.question).join(", ")}`)
       }
     }
+    if (working.length > 1) {
+      lines.push(`Other active forms: ${working.slice(1).map((record) => `${record.session.formId} (session ${record.sessionId})`).join(", ")}`)
+    }
     if (stashed.length > 0) {
       lines.push(`Stashed forms: ${stashed.map((record) => `${record.session.formId} (session ${record.sessionId})`).join(", ")}`)
     }
@@ -85,11 +89,12 @@ export const formContextProvider: Provider = defineProvider(formContextInstance,
       text: lines.join("\n"),
       values: {
         hasActiveForm: active !== undefined,
+        workingFormCount: working.length,
         activeFormId: active?.session.formId ?? "",
         activeSessionId: active?.sessionId ?? "",
         stashedFormCount: stashed.length,
       },
-      data: { active: active ?? null, stashed },
+      data: { active: active ?? null, working, stashed },
     }
   },
 })
