@@ -144,7 +144,8 @@ export function mapsService(link: MapsCloudLink) {
       ...(offline === undefined ? {} : { offline: offline.map || offline.search || offline.routing }),
       recipients: answer.disclosure?.recipients ?? [],
     }
-    if (latest()) offerCache.set(link, { offer: offered, expiresAt: (try Clock.currentTimeMillis) + offerCacheTtlMs })
+    const expiresAt = (try Clock.currentTimeMillis) + offerCacheTtlMs
+    if (latest()) offerCache.set(link, { offer: offered, expiresAt })
     return offered
   }
 
