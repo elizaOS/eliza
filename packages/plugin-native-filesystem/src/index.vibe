@@ -107,7 +107,7 @@ effect function runDeviceRowOperation(
     return { outcome: deviceFileOutcome(fence, op, "FileDenied"), rows: emptyRows }
   }
   const reply = tryPromise(invoke) catch () => undefined
-  const observed: FileEffect = reply === undefined ? "FileUnavailable" : outcomeRowsToEffect(reply.status, reply.outcomes)
+  const observed: FileEffect = reply === undefined ? "FileUnavailable" : outcomeRowsToEffect(reply.status, reply.outcomes, input.paths)
   return {
     outcome: deviceFileOutcome(fence, op, observed),
     rows: reply?.outcomes ?? emptyRows,
