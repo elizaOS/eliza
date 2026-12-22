@@ -71,3 +71,34 @@ it.effect(`Report a replayed create or change as already recorded, not as newly 
     assert.notInclude(listed?.text ?? "", "Call mom")
   })
 })
+
+it.effect(`Two concurrent deliveries of one create report one apply and one already recorded (spec/assistant/todos.md, "A mutation is applied once per idempotency key")`, effect () => {
+  const runtime = makeRuntime("owner-replay-concurrent")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000006${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+
+  try tryPromise(async () => {
+    const [first, second] = await Promise.all([
+      todosAction.handler(runtime, msg(50, "add milk"), undefined, {
+        parameters: { action: "create", content: "Buy milk" },
+      }),
+      todosAction.handler(runtime, msg(50, "add milk"), undefined, {
+        parameters: { action: "create", content: "Buy milk" },
+      }),
+    ])
+    const texts = [first?.text ?? "", second?.text ?? ""]
+    assert.strictEqual(texts.filter((text) => text.includes("Added")).length, 1)
+    assert.strictEqual(texts.filter((text) => text.includes("already recorded")).length, 1)
+
+    const listed = await todosAction.handler(runtime, msg(51, "list"), undefined, {
+      parameters: { action: "list_todos" },
+    })
+    assert.strictEqual((listed?.text?.match(/Buy milk/gu) ?? []).length, 1)
+  })
+})

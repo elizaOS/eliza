@@ -226,6 +226,7 @@ export class TodosService extends Service {
   capabilityDescription = "Owner-scoped persistent to-do list backed by the idempotent assistant to-do machine"
 
   private readonly store: TodoStore.Shape
+  private readonly ownerQueues = new Map<string, Promise<unknown>>()
 
   constructor(runtime?: IAgentRuntime, store?: TodoStore.Shape) {
     super(runtime)
@@ -247,6 +248,16 @@ export class TodosService extends Service {
 
   getStore(): TodoStore.Shape {
     return this.store
+  }
+
+  runExclusive<R>(ownerId: string, run: () => Promise<R>): Promise<R> {
+    const previous = this.ownerQueues.get(ownerId) ?? Promise.resolve()
+    const next = previous.catch(() => undefined).then(run)
+    this.ownerQueues.set(ownerId, next)
+    void next.catch(() => undefined).then(() => {
+      if (this.ownerQueues.get(ownerId) === next) this.ownerQueues.delete(ownerId)
+    })
+    return next
   }
 
   effect step(ownerId: string, event: Event) {
@@ -324,7 +335,8 @@ async function runTodoTargetMutation(
   formatSuccess: (content: string) => string,
   suggestNearMiss = false,
 ) {
-  return withOwnerTodos(runtime, async (service, ownerId) => {
+  return withOwnerTodos(runtime, (service, ownerId) =>
+    service.runExclusive(ownerId, async () => {
     const before = await runPromise(service.getState(ownerId))
     const { content, todoId } = parseTarget(target, before)
     const key = `${messageId ?? "msg"}:${actionTag}:${todoId || content}`
@@ -342,7 +354,8 @@ async function runTodoTargetMutation(
       return { refused: `No to-do matches "${target}".` }
     }
     return { filed: [] as const, text: formatSuccess(content), data: { outcome: after.lastOutcome } }
-  })
+    }),
+  )
 }
 
 export const todosAction = defineAction(todoActionInstance, {
@@ -357,7 +370,8 @@ export const todosAction = defineAction(todoActionInstance, {
   },
   handle: {
     Create: (input, tools) =>
-      withOwnerTodos(tools.runtime, async (service, ownerId) => {
+      withOwnerTodos(tools.runtime, (service, ownerId) =>
+        service.runExclusive(ownerId, async () => {
         const content = input.content.trim()
         if (content === "") return { refused: "To-do content cannot be blank." }
         const key = `${tools.message.id ?? "msg"}:create:${content}`
@@ -371,7 +385,8 @@ export const todosAction = defineAction(todoActionInstance, {
           return { asked: `"${content}" is already on your list. Reply yes to add another copy.`, data: { outcome: "duplicate" } }
         }
         return { filed: [] as const, text: `Added "${content}".`, data: { outcome: "applied", count: after.todos.length } }
-      }),
+        }),
+      ),
     Start: (input, tools) =>
       runTodoTargetMutation(
         tools.runtime,
