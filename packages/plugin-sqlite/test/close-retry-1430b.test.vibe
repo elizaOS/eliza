@@ -1,0 +1,34 @@
+import { assert, it } from "@effect/vitest"
+import type { UUID } from "@elizaos/core"
+import type { DatabaseSync } from "node:sqlite"
+import { SqliteDatabaseAdapter } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000001" as UUID
+
+it.effect(`a failed adapter close can be retried instead of stranding its database open (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  try tryPromise(async () => {
+    let closes = 0
+    const database = {
+      exec: () => {},
+      prepare: () => ({ get: () => undefined }),
+      close: () => {
+        closes += 1
+        if (closes === 1) throw new Error("database is busy")
+      },
+    } as DatabaseSync
+    const adapter = new SqliteDatabaseAdapter(database, AGENT)
+    let refused = false
+    try {
+      await adapter.close()
+    } catch {
+      refused = true
+    }
+    assert.isTrue(refused)
+    assert.isTrue(await adapter.isReady())
+    await adapter.close()
+    assert.strictEqual(closes, 2)
+    assert.isFalse(await adapter.isReady())
+    await adapter.close()
+    assert.strictEqual(closes, 2)
+  })
+})
