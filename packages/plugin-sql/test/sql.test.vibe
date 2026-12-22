@@ -37,11 +37,13 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
     await adapter.createWorlds([{ id: WORLD_1, agentId: AGENT_A, name: "Workspace" }])
     await adapter.createRooms([{ id: ROOM_1, agentId: AGENT_A, worldId: WORLD_1, name: "Main", source: "api", type: ChannelType.DM }])
     await adapter.createEntities([
-      { id: ENTITY_1, agentId: AGENT_A, names: ["Alice"] },
+      { id: ENTITY_1, agentId: AGENT_A, names: ["José Ángel", "Alice"] },
       { id: ENTITY_2, agentId: AGENT_A, names: ["Bob"] },
     ])
     await adapter.createRoomParticipants([ENTITY_1, ENTITY_2], ROOM_1)
     assert.deepStrictEqual(await adapter.areRoomParticipants([{ roomId: ROOM_1, entityId: ENTITY_1 }]), [true])
+    assert.deepStrictEqual((await adapter.searchEntitiesByName({ query: "jose", agentId: AGENT_A })).map((ent) => ent.id), [ENTITY_1])
+    assert.deepStrictEqual((await adapter.getEntitiesByNames({ names: ["JOSE ANGEL"], agentId: AGENT_A })).map((ent) => ent.id), [ENTITY_1])
 
     await adapter.ensureEmbeddingDimension(3)
     await adapter.createMemories([
@@ -51,15 +53,17 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
       },
       {
         tableName: "messages",
-        memory: { id: MEM_2, agentId: AGENT_A, entityId: ENTITY_2, roomId: ROOM_1, worldId: WORLD_1, content: { text: "pgvector beta" }, embedding: [0, 1, 0], createdAt: 20 },
+        memory: { id: MEM_2, agentId: AGENT_A, entityId: ENTITY_2, roomId: ROOM_1, worldId: WORLD_1, content: { text: "Reunión mañana" }, embedding: [0, 1, 0], createdAt: 20 },
       },
     ])
     const ranked = await adapter.searchMemories({ tableName: "messages", embedding: [0.9, 0.1, 0], match_threshold: 0.5, count: 1 })
     assert.strictEqual(ranked.length, 1)
     assert.strictEqual(ranked[0]?.id, MEM_1)
+    assert.deepStrictEqual((await adapter.getMemories({ tableName: "messages", textContains: "reunion" })).map((mem) => mem.id), [MEM_2])
+    assert.deepStrictEqual((await adapter.searchMessages({ query: "manana", roomIds: [ROOM_1] })).map((hit) => hit.memory.id), [MEM_2])
 
-    await adapter.createTasks([{ id: TASK_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, entityId: ENTITY_1, name: "sync", tags: ["sql"], createdAt: 100 }])
-    assert.strictEqual((await adapter.getTasksByName("sync")).length, 1)
+    await adapter.createTasks([{ id: TASK_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, entityId: ENTITY_1, name: "Revisión diaria", tags: ["sql"], createdAt: 100 }])
+    assert.strictEqual((await adapter.getTasksByName("revision diaria")).length, 1)
 
     assert.isTrue(await adapter.compareAndSetCache("state", undefined, { v: 1 }))
     assert.isFalse(await adapter.compareAndSetCache("state", undefined, { v: 2 }))
