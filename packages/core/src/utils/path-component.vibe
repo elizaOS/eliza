@@ -15,7 +15,15 @@ export function pathComponentValue(value: string): string {
 }
 export function decodeUrlPathComponent(raw: string): PathComponentDecodeResult {
   try {
-    return { ok: true, value: pathComponentValue(decodeURIComponent(pathComponentText(raw))) }
+    // Decode exactly: stripping before decoding would reassemble
+    // obfuscated sequences (an obfuscated dot segment into ../) and
+    // stripping after would corrupt legitimate ZWJ/VS components.
+    // A component carrying C0/C1 controls, raw or percent-encoded,
+    // is malformed rather than silently rewritten.
+    const value = decodeURIComponent(raw.trim())
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) return { ok: false, reason: "malformed-encoding" }
+    return { ok: true, value }
   } catch {
     return { ok: false, reason: "malformed-encoding" }
   }
