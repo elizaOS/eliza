@@ -377,7 +377,6 @@ effect function setTurnActionConstraint(
   if (
     existing?.disposition === "deny"
     && constraint.disposition === "allow"
-    && constraint.operations.some((op) => existing.operations.includes(op))
   ) {
     throw new ElizaError(
       "Turn action constraint cannot downgrade an existing deny disposition to allow",

@@ -184,6 +184,22 @@ it.effect("setTurnActionConstraint refuses downgrading an existing deny constrai
       downgradeFailed = true
     }
     assert.isTrue(downgradeFailed)
+    let disjointDowngradeFailed = false
+    try {
+      setTurnActionConstraintOrThrow({
+        messageId: "msg-deny-1",
+        roomId: "room-1",
+        actorId: "actor-1",
+        action: "DELETE_FILE",
+        operations: ["read"],
+        disposition: "allow",
+        reason: "attempting disjoint override",
+      })
+    } catch {
+      disjointDowngradeFailed = true
+    }
+    assert.isTrue(disjointDowngradeFailed)
+
     const active = getTurnActionConstraint(
       {
         messageId: "msg-deny-1",
