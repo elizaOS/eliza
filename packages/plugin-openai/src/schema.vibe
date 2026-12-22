@@ -19,6 +19,7 @@ type ToolCallArgsObject = Exclude<ToolCall["arguments"], string>
 import { openAiBatchToolsStrict } from "../gen/openai.effect.vibe"
 import { OpenAiFailure } from "./errors.vibe"
 import { getSetting, isCerebrasMode, isOpenCodeGoMode } from "./config.vibe"
+import { readOpenAiConfigWord, readOpenAiDescriptiveWord, readOpenAiIdentifierWord } from "./identifier-words.vibe"
 
 export const MAX_CEREBRAS_SCHEMA_WALK_DEPTH = 64
 export const MAX_CEREBRAS_SCHEMA_WALK_NODES = 100000
@@ -55,7 +56,7 @@ export interface CerebrasReasoningPart extends GenerateTextContentPart {
 }
 
 export function sanitizeFunctionNameForCerebras(name: string): string {
-  return name.replace(FUNCTION_NAME_PATTERN, "_")
+  return (readOpenAiIdentifierWord(name) ?? "").replace(FUNCTION_NAME_PATTERN, "_")
 }
 
 export function isCerebrasSchemaUnbounded(error: unknown): boolean {
@@ -562,9 +563,7 @@ export function cerebrasReasoningContent(reasoning: string | null | undefined, m
 }
 
 function normalizeCerebrasModelId(modelName: string): string {
-  return modelName
-    .trim()
-    .toLowerCase()
+  return (readOpenAiConfigWord(modelName) ?? "")
     .replace(/^cerebras[:/]/, "")
     .replace(/^openai\//, "")
     .replace(/:(?!free$).+$/, "")
@@ -577,7 +576,7 @@ function resolveThinkingOffReasoningEffort(runtime: IAgentRuntime, modelName: st
     if (cerebrasId === "gpt-oss-120b") return "low"
     if (cerebrasId === "zai-glm-4.7" || cerebrasId === "gemma-4-31b" || cerebrasId === "qwen-3.8-27b") return "none"
   }
-  if (modelName.trim().toLowerCase() === "deepseek-v4-flash" && isOpenCodeGoMode(runtime)) return "none"
+  if (readOpenAiConfigWord(modelName) === "deepseek-v4-flash" && isOpenCodeGoMode(runtime)) return "none"
   return undefined
 }
 
@@ -634,20 +633,15 @@ export function resolveWireProviderExtraFields(
   const cerebras = isCerebrasMode(runtime)
 
   const promptCacheKey = cerebras && cerebrasOpts
-    ? (typeof cerebrasOpts.promptCacheKey === "string"
-      ? cerebrasOpts.promptCacheKey
-      : typeof cerebrasOpts.prompt_cache_key === "string"
-      ? cerebrasOpts.prompt_cache_key
-      : undefined)
-    : typeof openaiOpts?.promptCacheKey === "string"
-    ? openaiOpts.promptCacheKey
+    ? (readOpenAiIdentifierWord(cerebrasOpts.promptCacheKey)
+      ?? readOpenAiIdentifierWord(cerebrasOpts.prompt_cache_key))
+    : readOpenAiIdentifierWord(openaiOpts?.promptCacheKey)
+
+  const promptCacheRetention = !cerebras && !forOpenRouter
+    ? readOpenAiIdentifierWord(openaiOpts?.promptCacheRetention)
     : undefined
 
-  const promptCacheRetention = !cerebras && !forOpenRouter && typeof openaiOpts?.promptCacheRetention === "string"
-    ? openaiOpts.promptCacheRetention
-    : undefined
-
-  const explicitReasoning = typeof openaiOpts?.reasoningEffort === "string" ? openaiOpts.reasoningEffort : undefined
+  const explicitReasoning = readOpenAiIdentifierWord(openaiOpts?.reasoningEffort)
   const envEffort = resolveReasoningEffort(runtime, modelName)
   const rawConfigured = getSetting(runtime, "OPENAI_REASONING_EFFORT")
   const normalizedConfigured = typeof rawConfigured === "string" ? rawConfigured.trim().toLowerCase() : ""
@@ -707,19 +701,21 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 function attachmentToWirePart(attachment: { data: string | Uint8Array | URL; mediaType: string; filename?: string }): Record<string, unknown> {
+  const mediaType = readOpenAiConfigWord(attachment.mediaType) ?? "application/octet-stream"
+  const filename = readOpenAiDescriptiveWord(attachment.filename)
   const rawData = attachment.data instanceof URL
     ? attachment.data.toString()
     : attachment.data instanceof Uint8Array
-    ? `data:${attachment.mediaType};base64,${bytesToBase64(attachment.data)}`
+    ? `data:${mediaType};base64,${bytesToBase64(attachment.data)}`
     : attachment.data
-  if (attachment.mediaType.startsWith("image/")) {
+  if (mediaType.startsWith("image/")) {
     return { type: "image_url", image_url: { url: rawData } }
   }
   return {
     type: "file",
     file: {
       file_data: rawData,
-      ...(attachment.filename ? { filename: attachment.filename } : {}),
+      ...(filename ? { filename } : {}),
     },
   }
 }
@@ -750,7 +746,7 @@ function normalizeMessageContentToWire(
       for (const part of message.content) {
         const record = asOptionalRecord(part)
         if (record?.type === "tool-result") {
-          const id = typeof record.toolCallId === "string" ? record.toolCallId : (message.toolCallId ?? "tool-call")
+          const id = readOpenAiIdentifierWord(record.toolCallId) ?? readOpenAiIdentifierWord(message.toolCallId) ?? "tool-call"
           const output = asOptionalRecord(record.output)
           const rawVal = output && "value" in output ? output.value : record.content
           results.push({
@@ -764,7 +760,7 @@ function normalizeMessageContentToWire(
     }
     return [{
       role: "tool",
-      tool_call_id: message.toolCallId ?? "tool-call",
+      tool_call_id: readOpenAiIdentifierWord(message.toolCallId) ?? "tool-call",
       content: contentToWireString(message.content),
     }]
   }
@@ -785,8 +781,8 @@ function normalizeMessageContentToWire(
             reasoning += toWellFormedUnicode(record.text)
           }
         } else if (record.type === "tool-call") {
-          const id = typeof record.toolCallId === "string" ? record.toolCallId : typeof record.id === "string" ? record.id : ""
-          const rawName = typeof record.toolName === "string" ? record.toolName : typeof record.name === "string" ? record.name : ""
+          const id = readOpenAiIdentifierWord(record.toolCallId) ?? readOpenAiIdentifierWord(record.id) ?? ""
+          const rawName = readOpenAiIdentifierWord(record.toolName) ?? readOpenAiIdentifierWord(record.name) ?? ""
           if (id && rawName) {
             const wireName = toolNameMap.get(rawName) ?? rawName
             wireCalls.push({
@@ -802,15 +798,24 @@ function normalizeMessageContentToWire(
       }
     }
     for (const call of message.toolCalls ?? []) {
-      const wireName = toolNameMap.get(call.name) ?? call.name
+      const callId = readOpenAiIdentifierWord(call.id)
+      const callName = readOpenAiIdentifierWord(call.name)
+      if (callId === undefined || callName === undefined) continue
+      const wireName = toolNameMap.get(callName) ?? callName
       wireCalls.push({
-        id: call.id,
+        id: callId,
         type: "function",
         function: {
           name: toWellFormedUnicode(wireName),
           arguments: serializeToolCallArguments(call.arguments),
         },
       })
+    }
+    const seenCallIds = new Set<string>()
+    for (let i = wireCalls.length - 1; i >= 0; i--) {
+      const callId = wireCalls[i]?.id ?? ""
+      if (seenCallIds.has(callId)) wireCalls.splice(i, 1)
+      else seenCallIds.add(callId)
     }
     const contentValue = text.length > 0
       ? text
@@ -832,14 +837,14 @@ function normalizeMessageContentToWire(
         return { type: "text", text: toWellFormedUnicode(record.text) }
       }
       if (record.type === "image" && record.image !== undefined) {
-        const mediaType = typeof record.mediaType === "string" ? record.mediaType : "image/png"
+        const mediaType = readOpenAiConfigWord(record.mediaType) ?? "image/png"
         return attachmentToWirePart({ data: record.image as string | Uint8Array | URL, mediaType })
       }
       if (record.type === "file" && record.data !== undefined && typeof record.mediaType === "string") {
         return attachmentToWirePart({
           data: record.data as string | Uint8Array | URL,
           mediaType: record.mediaType,
-          filename: typeof record.filename === "string" ? record.filename : undefined,
+          filename: readOpenAiDescriptiveWord(record.filename),
         })
       }
       return deepSanitizeUnicode(record)
@@ -866,14 +871,16 @@ export function repairToolMessagePairing(messages: WireMessage[]): WireMessage[]
       const node: AssistantNode = { kind: "assistant", message, responses: [] }
       nodes.push(node)
       for (const call of message.tool_calls) {
-        if (typeof call.id === "string" && call.id.length > 0) {
-          announcerById.set(call.id, node)
+        const callId = readOpenAiIdentifierWord(call.id)
+        if (callId !== undefined) {
+          announcerById.set(callId, node)
         }
       }
       continue
     }
     if (message.role === "tool") {
-      const announcer = typeof message.tool_call_id === "string" ? announcerById.get(message.tool_call_id) : undefined
+      const resultId = readOpenAiIdentifierWord(message.tool_call_id)
+      const announcer = resultId !== undefined ? announcerById.get(resultId) : undefined
       if (announcer !== undefined) {
         announcer.responses.push(message)
         continue
@@ -959,18 +966,25 @@ export effect function normalizeWireTools(
   )
   const wireTools: NonNullable<NormalizedWireTools["tools"]> = []
   for (const tool of tools) {
-    const wellFormedName = toWellFormedUnicode(tool.name)
-    const wireName = cerebrasMode ? sanitizeFunctionNameForCerebras(wellFormedName) : wellFormedName
-    const existingOriginal = reverseToolNameMap.get(wireName)
-    if (existingOriginal !== undefined && existingOriginal !== tool.name) {
-      throw new ElizaError("[OpenAI] Native tool names collide after provider normalization.", {
-        code: "OPENAI_TOOL_NAME_COLLISION",
-        context: { registeredName: wireName, toolNames: [existingOriginal, tool.name] },
+    const toolName = readOpenAiIdentifierWord(tool.name)
+    if (toolName === undefined) {
+      throw new ElizaError("[OpenAI] Native tool name could not be read.", {
+        code: "OPENAI_TOOL_NAME_UNREADABLE",
         severity: "ephemeral",
       })
     }
-    toolNameMap.set(tool.name, wireName)
-    reverseToolNameMap.set(wireName, tool.name)
+    const wellFormedName = toWellFormedUnicode(toolName)
+    const wireName = cerebrasMode ? sanitizeFunctionNameForCerebras(wellFormedName) : wellFormedName
+    const existingOriginal = reverseToolNameMap.get(wireName)
+    if (existingOriginal !== undefined && existingOriginal !== toolName) {
+      throw new ElizaError("[OpenAI] Native tool names collide after provider normalization.", {
+        code: "OPENAI_TOOL_NAME_COLLISION",
+        context: { registeredName: wireName, toolNames: [existingOriginal, toolName] },
+        severity: "ephemeral",
+      })
+    }
+    toolNameMap.set(toolName, wireName)
+    reverseToolNameMap.set(wireName, toolName)
     let parameters: unknown = tool.parameters
     if (parameters !== undefined) {
       parameters = deepSanitizeUnicode(parameters)
@@ -1032,8 +1046,9 @@ export function normalizeWireToolChoice(
   toolNameMap: ReadonlyMap<string, string>,
 ): unknown {
   if (toolChoice === undefined) return undefined
-  if (typeof toolChoice === "string") return toolChoice
-  const rawName = "function" in toolChoice ? toolChoice.function.name : toolChoice.name
+  if (typeof toolChoice === "string") return readOpenAiIdentifierWord(toolChoice)
+  const rawName = readOpenAiIdentifierWord("function" in toolChoice ? toolChoice.function.name : toolChoice.name)
+  if (rawName === undefined) return undefined
   const wireName = toolNameMap.get(rawName) ?? rawName
   return { type: "function", function: { name: wireName } }
 }
@@ -1062,17 +1077,16 @@ export function parseWireToolCalls(
 ): ToolCall[] {
   if (!rawToolCalls || rawToolCalls.length === 0) return []
   const calls: ToolCall[] = []
+  const seenIds = new Set<string>()
   for (let index = 0; index < rawToolCalls.length; index++) {
     const raw = asOptionalRecord(rawToolCalls[index])
     if (!raw) continue
     const fn = asOptionalRecord(raw.function)
-    const id = typeof raw.id === "string" && raw.id.length > 0 ? raw.id : `call_${index}`
-    const wireName = typeof fn?.name === "string"
-      ? fn.name
-      : typeof raw.name === "string"
-      ? raw.name
-      : ""
+    const id = readOpenAiIdentifierWord(raw.id) ?? `call_${index}`
+    if (seenIds.has(id)) continue
+    const wireName = readOpenAiIdentifierWord(fn?.name) ?? readOpenAiIdentifierWord(raw.name) ?? ""
     if (!wireName) continue
+    seenIds.add(id)
     const name = reverseToolNameMap.get(wireName) ?? wireName
     const args = parseToolCallArguments(fn !== undefined ? fn.arguments : raw.arguments)
     calls.push({ id, name, arguments: args })
@@ -1096,7 +1110,7 @@ export function prepareResponseFormat(params: GenerateTextParams, cerebrasMode: 
   const wrapped = "schema" in raw && typeof raw.schema === "object" && raw.schema !== null
     ? {
       schema: raw.schema as Record<string, unknown>,
-      name: typeof raw.name === "string" ? raw.name : "response",
+      name: readOpenAiIdentifierWord(raw.name) ?? "response",
       description: typeof raw.description === "string" ? raw.description : undefined,
     }
     : { schema: raw, name: "response", description: undefined }

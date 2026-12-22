@@ -16,6 +16,7 @@ import {
 } from "@elizaos/core"
 import { openAiCooldownHoldMs, openAiErrorRetryable, openAiSelectModel } from "../gen/openai.effect.vibe"
 import { credentialSlot, getApiKey, getBaseURL, getTrimmedSetting, getUsageProvider, type OpenAiUsageProvider } from "./config.vibe"
+import { readOpenAiIdentifierWord, readOpenAiTrimmedIdentifierWord } from "./identifier-words.vibe"
 
 export const MODEL_ATTEMPT_IDLE_TIMEOUT = "MODEL_ATTEMPT_IDLE_TIMEOUT"
 export const RATE_LIMIT_MAX_HOLD_MS = 4000
@@ -213,6 +214,8 @@ export function runtimeRateLimitCooldowns(
   endpoint = getBaseURL(runtime),
   credential = credentialSlot(getApiKey(runtime)),
 ): Map<string, number> {
+  endpoint = readOpenAiTrimmedIdentifierWord(endpoint, 2048) ?? ""
+  credential = readOpenAiIdentifierWord(credential)
   let endpoints = rateLimitCooldowns.get(runtime)
   if (!endpoints) {
     endpoints = new Map()
@@ -240,27 +243,31 @@ export function runtimeRateLimitCooldowns(
 }
 
 export function isModelCoolingDown(models: Map<string, number>, modelName: string): boolean {
-  const until = models.get(modelName)
+  const model = readOpenAiTrimmedIdentifierWord(modelName)
+  if (model === undefined) return false
+  const until = models.get(model)
   if (until === undefined) return false
   if (until <= Date.now()) {
-    models.delete(modelName)
+    models.delete(model)
     return false
   }
   return true
 }
 
 export function cooldownErrorForModel(models: Map<string, number>, modelName: string): ProviderRateLimitCooldownError | undefined {
-  const until = models.get(modelName)
+  const model = readOpenAiTrimmedIdentifierWord(modelName)
+  if (model === undefined) return undefined
+  const until = models.get(model)
   if (until === undefined) return undefined
   const now = Date.now()
   const remaining = until - now
   if (remaining <= 0) {
-    models.delete(modelName)
+    models.delete(model)
     return undefined
   }
-  const resetAt = providerWindowResets.get(models)?.get(modelName) ?? until
+  const resetAt = providerWindowResets.get(models)?.get(model) ?? until
   return new ProviderRateLimitCooldownError({
-    modelName,
+    modelName: model,
     retryAfterMs: Math.max(remaining, resetAt - now),
     status: 429,
     statusCode: 429,
@@ -274,6 +281,8 @@ export function noteRateLimitCooldown(
   error: unknown,
   boundHold: boolean,
 ): void {
+  const model = readOpenAiTrimmedIdentifierWord(modelName)
+  if (model === undefined) return
   const status = readErrorStatus(error)
   if (status !== 429 || isPermanentQuotaError(error)) return
   const retryAfterMs = readRetryAfterMs(error)
@@ -281,19 +290,19 @@ export function noteRateLimitCooldown(
   const holdMs = openAiCooldownHoldMs(Math.ceil(retryAfterMs), RATE_LIMIT_MAX_HOLD_MS, boundHold)
   const now = Date.now()
   const untilMs = now + holdMs
-  const existing = models.get(modelName) ?? 0
-  if (untilMs > existing) models.set(modelName, untilMs)
+  const existing = models.get(model) ?? 0
+  if (untilMs > existing) models.set(model, untilMs)
   let resets = providerWindowResets.get(models)
   if (!resets) {
     resets = new Map()
     providerWindowResets.set(models, resets)
   }
   const resetAt = now + retryAfterMs
-  if (resetAt > (resets.get(modelName) ?? 0)) resets.set(modelName, resetAt)
+  if (resetAt > (resets.get(model) ?? 0)) resets.set(model, resetAt)
   logger.warn(
     {
       src: "plugin:openai",
-      model: modelName,
+      model,
       retryAfterSeconds: retryAfterMs / 1000,
       ...(holdMs < retryAfterMs ? { heldSeconds: holdMs / 1000 } : {}),
     },
@@ -304,7 +313,7 @@ export function noteRateLimitCooldown(
 export function resolveFallbackModelName(runtime: IAgentRuntime, primaryModelName: string): string | undefined {
   const fallback = getTrimmedSetting(runtime, "OPENAI_FALLBACK_MODEL")
     || getTrimmedSetting(runtime, "CEREBRAS_FALLBACK_MODEL")
-  if (!fallback || fallback === primaryModelName) return undefined
+  if (!fallback || fallback === readOpenAiTrimmedIdentifierWord(primaryModelName)) return undefined
   return fallback
 }
 
@@ -313,9 +322,9 @@ export function selectRequestModelName(
   primaryModelName: string,
   fallbackModelName: string | undefined,
 ): string {
-  const fallback = fallbackModelName ?? ""
+  const fallback = readOpenAiTrimmedIdentifierWord(fallbackModelName) ?? ""
   return openAiSelectModel(
-    primaryModelName,
+    readOpenAiTrimmedIdentifierWord(primaryModelName) ?? primaryModelName,
     fallback,
     isModelCoolingDown(models, primaryModelName),
     fallback !== "" && isModelCoolingDown(models, fallback),
@@ -340,17 +349,19 @@ export function getExhaustedEndpointError(
     models = new Map()
     endpoints.set(endpointIdentity, models)
   }
-  const prior = models.has(model)
-    ? models.get(model)
-    : heldFallback !== undefined && models.has(heldFallback)
-    ? models.get(heldFallback)
+  const modelWord = readOpenAiTrimmedIdentifierWord(model)
+  const heldWord = readOpenAiTrimmedIdentifierWord(heldFallback)
+  const prior = modelWord !== undefined && models.has(modelWord)
+    ? models.get(modelWord)
+    : heldWord !== undefined && models.has(heldWord)
+    ? models.get(heldWord)
     : undefined
   return {
     prior,
     record: (error: unknown) => {
       const status = readErrorStatus(error)
       if (status === 429 || (status !== undefined && status >= 500 && status < 600)) {
-        models.set(model, error)
+        if (modelWord !== undefined) models.set(modelWord, error)
       }
     },
   }
@@ -367,8 +378,8 @@ export function emitModelUsageEvent(
 ): void {
   const emitEvent = (runtime as { emitEvent?: IAgentRuntime["emitEvent"] }).emitEvent
   if (typeof emitEvent !== "function") return
-  const model = modelName.trim()
-  if (!model) return
+  const model = readOpenAiTrimmedIdentifierWord(modelName)
+  if (model === undefined) return
   const normalized = normalizeProviderUsage(usage)
   const payload: ModelEventPayload & Record<string, unknown> = {
     runtime,

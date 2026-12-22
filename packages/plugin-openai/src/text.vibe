@@ -84,6 +84,7 @@ import {
   type NormalizedWireTools,
 } from "./schema.vibe"
 import { openAiJsonPost, openAiPost, resolveAllowKeyless } from "./transport.vibe"
+import { readOpenAiConfigWord, readOpenAiTrimmedIdentifierWord } from "./identifier-words.vibe"
 
 const CEREBRAS_STREAM_IDLE_TIMEOUT_MS = 60000
 const DEFAULT_HTTP_TIMEOUT_MS = 120000
@@ -581,7 +582,7 @@ interface AttemptExecutionBase {
 }
 
 function isEventStreamResponse(response: Response): boolean {
-  const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()
+  const mediaType = readOpenAiConfigWord(response.headers.get("content-type")?.split(";", 1)[0])
   return response.body !== null && mediaType === "text/event-stream"
 }
 
@@ -967,7 +968,7 @@ effect function executeTextRequest(
   const baseAddress = getBaseURL(runtime)
   const primaryKey = getApiKey(runtime)
   const primaryCooldowns = runtimeRateLimitCooldowns(runtime, baseAddress, credentialSlot(primaryKey))
-  const requestedModel = openAiModelId((params.model ?? "").trim(), resolveTierModel(runtime), "gpt-5.6-luna")
+  const requestedModel = openAiModelId(readOpenAiTrimmedIdentifierWord(params.model) ?? "", resolveTierModel(runtime), "gpt-5.6-luna")
   const configuredFallbackModel = resolveFallbackModelName(runtime, requestedModel)
   const selectedPrimaryModel = selectRequestModelName(primaryCooldowns, requestedModel, configuredFallbackModel)
   const openRouterKey = getOpenRouterApiKey(runtime)

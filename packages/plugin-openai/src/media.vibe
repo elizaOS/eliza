@@ -44,6 +44,7 @@ import {
 } from "./config.vibe"
 import { emitModelUsageEvent, OpenAiFailure } from "./errors.vibe"
 import { openAiJsonPost, resolveAllowKeyless } from "./transport.vibe"
+import { readOpenAiDescriptiveWord, readOpenAiIdentifierWord, readOpenAiTrimmedIdentifierWord } from "./identifier-words.vibe"
 
 const TEXT_EMBEDDING_TIMEOUT_MS = 30000
 const IMAGE_GENERATION_TIMEOUT_MS = 120000
@@ -192,7 +193,7 @@ export function handleImageGeneration(
       throw new OpenAiFailure({ reason: "IMAGE count must be between 1 and 10.", retryable: false })
     }
     const model = getImageModel(runtime)
-    const size = params.size ?? "1024x1024"
+    const size = readOpenAiIdentifierWord(params.size) ?? "1024x1024"
     const baseURL = getBaseURL(runtime)
     const raw = try openAiJsonPost({
       baseURL,
@@ -203,8 +204,8 @@ export function handleImageGeneration(
         prompt: params.prompt,
         n: count,
         size,
-        ...(params.quality ? { quality: params.quality } : {}),
-        ...(params.style ? { style: params.style } : {}),
+        ...(params.quality === "standard" || params.quality === "hd" ? { quality: params.quality } : {}),
+        ...(params.style === "vivid" || params.style === "natural" ? { style: params.style } : {}),
       },
       timeoutMs: IMAGE_GENERATION_TIMEOUT_MS,
       allowKeyless: resolveAllowKeyless(runtime, baseURL),
@@ -215,15 +216,16 @@ export function handleImageGeneration(
     if (parsed.data.length === 0) {
       throw new OpenAiFailure({ reason: "OpenAI API returned no images.", retryable: false })
     }
-    const mimeType = `image/${parsed.output_format ?? "png"}`
+    const mimeType = `image/${readOpenAiIdentifierWord(parsed.output_format) ?? "png"}`
     const results: ExtendedImageGenerationResult[] = []
     for (const item of parsed.data) {
-      if (item.url !== undefined && item.url.length > 0) {
+      const itemUrl = readOpenAiIdentifierWord(item.url, 4096)
+      if (itemUrl !== undefined) {
         results.push({
-          url: item.url,
+          url: itemUrl,
           ...(item.revised_prompt !== undefined ? { revisedPrompt: item.revised_prompt } : {}),
         })
-      } else if (item.b64_json !== undefined && item.b64_json.length > 0) {
+      } else if (readOpenAiIdentifierWord(item.b64_json, 16777216) !== undefined) {
         results.push({
           url: `data:${mimeType};base64,${item.b64_json}`,
           ...(item.revised_prompt !== undefined ? { revisedPrompt: item.revised_prompt } : {}),
@@ -250,7 +252,7 @@ export function parseImageDescriptionResponse(content: string): ImageDescription
   if (remainder.length > 0) {
     const description = remainder.replace(LEADING_DESCRIPTION_LABEL, "").trim()
     return {
-      title: titleText.length > 0 ? titleText : DEFAULT_IMAGE_TITLE,
+      title: readOpenAiDescriptiveWord(titleText) ?? DEFAULT_IMAGE_TITLE,
       description,
     }
   }
@@ -264,7 +266,8 @@ export function handleImageDescription(
   const params = typeof input === "string" ? { imageUrl: input } : input
   const signal = "signal" in params ? params.signal : undefined
   return runPromise(effect {
-    if (!params.imageUrl || params.imageUrl.trim().length === 0) {
+    const imageUrl = readOpenAiIdentifierWord(params.imageUrl, 4096)
+    if (imageUrl === undefined) {
       throw new OpenAiFailure({ reason: "IMAGE_DESCRIPTION requires a valid image URL.", retryable: false })
     }
     const model = getImageDescriptionModel(runtime)
@@ -281,7 +284,7 @@ export function handleImageDescription(
             role: "user",
             content: [
               { type: "text", text: promptText },
-              { type: "image_url", image_url: { url: params.imageUrl } },
+              { type: "image_url", image_url: { url: imageUrl } },
             ],
           },
         ],
@@ -341,7 +344,7 @@ function researchString(value: unknown): string | undefined {
 }
 
 function researchUrl(value: unknown): string | undefined {
-  const raw = researchString(value)?.trim()
+  const raw = readOpenAiTrimmedIdentifierWord(value, 4096)
   if (raw === undefined || !/^https?:\/\//i.test(raw)) return undefined
   const url = URL.parse(raw)
   return url !== null && url.hostname !== "" && url.username === "" && url.password === "" ? raw : undefined
@@ -359,7 +362,7 @@ function extractUrlAnnotations(raw: unknown): ResearchAnnotation[] {
     const startIndex = researchOffset(entry.start_index)
     const endIndex = researchOffset(entry.end_index)
     if (url === undefined || startIndex === undefined || endIndex === undefined || endIndex < startIndex) return []
-    return [{ url, title: researchString(entry.title) ?? "", startIndex, endIndex }]
+    return [{ url, title: readOpenAiDescriptiveWord(entry.title) ?? "", startIndex, endIndex }]
   })
 }
 
@@ -376,22 +379,22 @@ function convertResearchTool(tool: ResearchTool): Record<string, unknown> {
     case "web_search_preview":
       return { type: "web_search_preview" }
     case "file_search":
-      return { type: "file_search", vector_store_ids: tool.vectorStoreIds }
+      return { type: "file_search", vector_store_ids: tool.vectorStoreIds.flatMap((id) => { const word = readOpenAiIdentifierWord(id); return word === undefined ? [] : [word] }) }
     case "code_interpreter":
       return { type: "code_interpreter", container: tool.container ?? { type: "auto" } }
     case "mcp":
       return {
         type: "mcp",
-        server_label: tool.serverLabel,
-        server_url: tool.serverUrl,
-        require_approval: tool.requireApproval ?? "never",
+        server_label: readOpenAiDescriptiveWord(tool.serverLabel) ?? "",
+        server_url: readOpenAiIdentifierWord(tool.serverUrl, 4096) ?? "",
+        require_approval: tool.requireApproval === "always" || tool.requireApproval === "never" ? tool.requireApproval : "never",
       }
   }
 }
 
 function convertResearchOutputItem(raw: unknown): ResearchOutputItem | null {
   if (!isPlainObject(raw)) return null
-  const common = { id: researchString(raw.id) ?? "", status: raw.status === "failed" ? "failed" as const : "completed" as const }
+  const common = { id: readOpenAiIdentifierWord(raw.id) ?? "", status: raw.status === "failed" ? "failed" as const : "completed" as const }
   switch (raw.type) {
     case "web_search_call": {
       const action = isPlainObject(raw.action) ? raw.action : undefined
@@ -412,7 +415,7 @@ function convertResearchOutputItem(raw: unknown): ResearchOutputItem | null {
         query: researchString(raw.query) ?? "",
         results: Array.isArray(raw.results) ? raw.results.flatMap((entry) =>
           isResearchFileResult(entry) && Number.isFinite(entry.score)
-            ? [{ fileId: entry.file_id, fileName: entry.file_name, score: entry.score }]
+            ? [{ fileId: readOpenAiIdentifierWord(entry.file_id) ?? "", fileName: readOpenAiDescriptiveWord(entry.file_name) ?? "", score: entry.score }]
             : []) : undefined,
       } satisfies ResearchFileSearchCall
     case "code_interpreter_call":
@@ -426,8 +429,8 @@ function convertResearchOutputItem(raw: unknown): ResearchOutputItem | null {
       return {
         ...common,
         type: "mcp_tool_call",
-        serverLabel: researchString(raw.server_label) ?? "",
-        toolName: researchString(raw.tool_name) ?? "",
+        serverLabel: readOpenAiDescriptiveWord(raw.server_label) ?? "",
+        toolName: readOpenAiIdentifierWord(raw.tool_name) ?? "",
         arguments: isPlainObject(raw.arguments) && isResearchJson(raw.arguments)
           ? raw.arguments as ResearchMcpToolCall["arguments"] : {},
         result: isResearchJson(raw.result) ? raw.result as ResearchMcpToolCall["result"] : undefined,
@@ -451,7 +454,7 @@ export function handleResearch(runtime: IAgentRuntime, params: ResearchParams): 
         code: "OPENAI_API_KEY_MISSING",
       })
     }
-    const model = params.model ?? getResearchModel(runtime)
+    const model = readOpenAiTrimmedIdentifierWord(params.model) ?? getResearchModel(runtime)
     const timeoutMs = getResearchTimeout(runtime)
     const inputTools = params.tools ?? []
     const hasDataSource = inputTools.some(
@@ -467,7 +470,7 @@ export function handleResearch(runtime: IAgentRuntime, params: ResearchParams): 
       ...(params.instructions ? { instructions: params.instructions } : {}),
       ...(params.background !== undefined ? { background: params.background } : {}),
       ...(params.maxToolCalls !== undefined ? { max_tool_calls: params.maxToolCalls } : {}),
-      ...(params.reasoningSummary ? { reasoning: { summary: params.reasoningSummary } } : {}),
+      ...(readOpenAiIdentifierWord(params.reasoningSummary) ? { reasoning: { summary: readOpenAiIdentifierWord(params.reasoningSummary) } } : {}),
     }
     const raw = try openAiJsonPost({
       baseURL,
@@ -482,7 +485,7 @@ export function handleResearch(runtime: IAgentRuntime, params: ResearchParams): 
     }
     if (raw.error) {
       const error = isPlainObject(raw.error) ? raw.error : undefined
-      const code = researchString(error?.code)
+      const code = readOpenAiIdentifierWord(error?.code)
       throw new OpenAiFailure({
         reason: `Deep research error: ${researchString(error?.message) ?? code ?? "unknown error"}`,
         retryable: false,
@@ -507,7 +510,7 @@ export function handleResearch(runtime: IAgentRuntime, params: ResearchParams): 
     }
     const status = raw.status
     return {
-      id: researchString(raw.id) ?? "",
+      id: readOpenAiIdentifierWord(raw.id) ?? "",
       text: researchString(raw.output_text) ?? fallbackText,
       annotations,
       outputItems,

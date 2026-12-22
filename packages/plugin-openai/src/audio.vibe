@@ -4,6 +4,7 @@ import { Schema } from "effect"
 import { getApiKey, getBaseURL, getTranscriptionModel, getTTSInstructions, getTTSModel, getTTSVoice } from "./config.vibe"
 import { OpenAiFailure } from "./errors.vibe"
 import { fetchAudioMedia, openAiPost, resolveAllowKeyless } from "./transport.vibe"
+import { readOpenAiConfigWord, readOpenAiDescriptiveWord, readOpenAiIdentifierWord, readOpenAiTrimmedIdentifierWord } from "./identifier-words.vibe"
 
 export type AudioMimeType =
   | "audio/wav"
@@ -142,7 +143,7 @@ export function detectAudioMimeType(buffer: Uint8Array): AudioMimeType {
 
 export function normalizeAudioMimeType(raw: string | null | undefined): AudioMimeType {
   if (!raw) return "application/octet-stream"
-  const base = raw.split(";")[0]?.trim().toLowerCase() ?? ""
+  const base = readOpenAiConfigWord(raw.split(";")[0]) ?? ""
   return AUDIO_MIME_ALIASES[base] ?? "application/octet-stream"
 }
 
@@ -176,7 +177,8 @@ schema TranscriptionJsonReply {
 const decodeTranscriptionJson = Schema.decodeUnknownEffect(TranscriptionJsonReply)
 
 function toAudioBlob(bytes: Uint8Array, contentType?: string | null): Blob {
-  const mimeType = contentType?.startsWith("audio/") ? contentType : detectAudioMimeType(bytes)
+  const declared = readOpenAiConfigWord(contentType?.split(";")[0])
+  const mimeType = declared?.startsWith("audio/") ? declared : detectAudioMimeType(bytes)
   return makeAudioBlob(bytes, mimeType)
 }
 
@@ -224,37 +226,39 @@ export function handleTranscription(runtime: IAgentRuntime, input: Transcription
     let timestampGranularities: Array<"word" | "segment"> | undefined
 
     if (typeof input === "string") {
-      if (input.trim().length === 0) {
+      if (readOpenAiIdentifierWord(input, 4096) === undefined) {
         throw new OpenAiFailure({ reason: "TRANSCRIPTION requires a valid audio URL.", retryable: false })
       }
-      blob = try fetchTranscriptionBlob(input)
+      blob = try fetchTranscriptionBlob(readOpenAiIdentifierWord(input, 4096) ?? input)
     } else if (isBlobInstance(input)) {
       blob = input
     } else if (input instanceof Uint8Array) {
       blob = makeAudioBlob(input, detectAudioMimeType(input))
     } else if (typeof input === "object" && input !== null) {
       const record = input as Partial<LocalTranscriptionParams> & Partial<TranscriptionParams>
-      if (record.model) modelName = record.model
-      language = record.language
+      modelName = readOpenAiTrimmedIdentifierWord(record.model) ?? modelName
+      language = readOpenAiIdentifierWord(record.language)
       responseFormat = record.responseFormat
       prompt = record.prompt
       temperature = record.temperature
-      timestampGranularities = record.timestampGranularities
+      timestampGranularities = record.timestampGranularities?.filter(
+        (granularity) => granularity === "word" || granularity === "segment",
+      )
 
       if (isBlobInstance(record.audio)) {
         blob = record.audio
       } else if (record.audio instanceof Uint8Array || record.audio instanceof ArrayBuffer) {
         const bytes = record.audio instanceof ArrayBuffer ? new Uint8Array(record.audio) : record.audio
-        const mimeType = record.mimeType ?? detectAudioMimeType(bytes)
+        const mimeType = readOpenAiConfigWord(record.mimeType?.split(";")[0]) ?? detectAudioMimeType(bytes)
         blob = makeAudioBlob(bytes, mimeType)
       } else if (typeof record.audioUrl === "string") {
-        if (record.audioUrl.trim().length === 0) {
+        if (readOpenAiIdentifierWord(record.audioUrl, 4096) === undefined) {
           throw new OpenAiFailure({
             reason: "TRANSCRIPTION requires audio bytes or a non-empty audioUrl; received an empty audioUrl with no audio.",
             retryable: false,
           })
         }
-        blob = try fetchTranscriptionBlob(record.audioUrl)
+        blob = try fetchTranscriptionBlob(readOpenAiIdentifierWord(record.audioUrl, 4096) ?? record.audioUrl)
       } else {
         throw new OpenAiFailure({
           reason: "TRANSCRIPTION expects Blob, File, Uint8Array, URL string, or TranscriptionParams object.",
@@ -269,8 +273,8 @@ export function handleTranscription(runtime: IAgentRuntime, input: Transcription
     }
 
     const declaredMime = blob.type || "audio/webm"
-    const providedName = "name" in blob && typeof (blob as { name?: unknown }).name === "string"
-      ? (blob as { name: string }).name
+    const providedName = "name" in blob
+      ? (readOpenAiDescriptiveWord((blob as { name?: unknown }).name) ?? "")
       : ""
     const filename = providedName || getFilenameForMimeType(try resolveUploadMimeType(blob, declaredMime))
     const formData = buildTranscriptionFormData({
@@ -326,8 +330,8 @@ export function handleTextToSpeech(
     if (text.length > 4096) {
       throw new OpenAiFailure({ reason: "TEXT_TO_SPEECH text exceeds 4096 character limit.", retryable: false })
     }
-    const model = request.model ?? getTTSModel(runtime)
-    const voice = request.voice ?? getTTSVoice(runtime)
+    const model = readOpenAiTrimmedIdentifierWord(request.model) ?? getTTSModel(runtime)
+    const voice = readOpenAiTrimmedIdentifierWord(request.voice) ?? getTTSVoice(runtime)
     const format: TTSOutputFormat = request.format ?? "mp3"
     const instructions = request.instructions ?? getTTSInstructions(runtime)
     const payload: Record<string, string | number> = {
