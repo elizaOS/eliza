@@ -1,0 +1,27 @@
+// spec/core/diagnostics.md, "A structured failure retains its identity and an unclassified one gets a code"
+import { assert, it } from "@effect/vitest"
+import { ElizaError, isElizaError, toElizaError } from "../src/errors.vibe"
+
+it('ElizaError rejects prototype/spoofed non-Error brand objects and freezes context snapshot (spec/core/diagnostics.md, "A structured failure retains its identity and an unclassified one gets a code")', () => {
+  // Prototype itself must not pass instanceof / isElizaError
+  assert.strictEqual(ElizaError.prototype instanceof ElizaError, false)
+  assert.strictEqual(isElizaError(ElizaError.prototype), false)
+
+  // Plain object carrying global Symbol.for brand must not spoof ElizaError
+  const spoof = { [Symbol.for("elizaos.core.ElizaError")]: true }
+  assert.strictEqual(spoof instanceof ElizaError, false)
+  assert.strictEqual(isElizaError(spoof), false)
+  const wrapped = toElizaError(spoof, "SPOOF_FALLBACK")
+  assert.strictEqual(wrapped instanceof ElizaError, true)
+  assert.strictEqual(wrapped.code, "SPOOF_FALLBACK")
+
+  // Real ElizaError passes and freezes a defensive copy of context
+  const inputCtx: Record<string, unknown> = { roomId: "r1" }
+  const real = new ElizaError("boom", { code: "E_TEST", context: inputCtx })
+  assert.strictEqual(real instanceof ElizaError, true)
+  assert.strictEqual(isElizaError(real), true)
+  assert.strictEqual(toElizaError(real), real)
+  inputCtx.roomId = "mutated"
+  assert.strictEqual(real.context?.roomId, "r1")
+  assert.strictEqual(Object.isFrozen(real.context), true)
+})
