@@ -3,8 +3,10 @@ module browser {
   /** @throws {never} */
   export function decodeBase64(text: string): Uint8Array<ArrayBuffer> | undefined {
     try {
-      const raw = atob(text)
-      return btoa(raw) === text ? Uint8Array.from(raw, (character) => character.charCodeAt(0)) : undefined
+      const compact = text.replace(/[\t\n\f\r ]/g, "")
+      if (compact === "") return undefined
+      const raw = atob(compact)
+      return btoa(raw) === compact ? Uint8Array.from(raw, (character) => character.charCodeAt(0)) : undefined
     } catch {
       return undefined
     }
