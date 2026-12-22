@@ -7,7 +7,7 @@ export const noteIdPattern = /^(?:[a-z][a-z0-9-]{2,127}|[0-9a-fA-F]{8}-[0-9a-fA-
 
 export const recordingIdPattern = /^[A-Za-z0-9_-]{1,100}$/
 
-export const noteLimits = { title: 240, body: 20_001, content: 20_241, trash: 10_000, cleanup: 10_000, creationId: 200, checklistItems: 100, checklistItem: 240 } as const
+export const noteLimits = { title: 240, body: 20_001, content: 20_241, notes: 10_000, trash: 10_000, cleanup: 10_000, creationId: 200, checklistItems: 100, checklistItem: 240 } as const
 
 export const NoteId = Schema.String.check(Schema.isPattern(noteIdPattern))
 
@@ -100,7 +100,7 @@ const CreationKey = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLengt
 const DocumentWire = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   revision: Revision,
-  notes: Schema.Array(NoteRow),
+  notes: Schema.Array(NoteRow).check(Schema.isMaxLength(noteLimits.notes)),
   trash: Schema.Array(TrashRow).check(Schema.isMaxLength(noteLimits.trash)),
   creations: Schema.Record(CreationKey, NoteId),
   recordingCleanup: Schema.Array(CleanupReceipt).check(Schema.isMaxLength(noteLimits.cleanup)),
@@ -108,7 +108,7 @@ const DocumentWire = Schema.Struct({
 }).check(Schema.makeFilter((document) => {
   const ids = [...document.notes.map((note) => note.id), ...document.trash.map((entry) => entry.note.id)]
   const known = new Set(ids)
-  return known.size === ids.length && Object.values(document.creations).every((id) => known.has(id))
+  return known.size === ids.length && Object.keys(document.creations).length <= noteLimits.notes && Object.values(document.creations).every((id) => known.has(id))
 }))
 
 const DocumentSeed = Schema.Struct({
