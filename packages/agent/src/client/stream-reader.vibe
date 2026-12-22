@@ -101,6 +101,8 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
   let data: string[] | undefined
   let ending: ReplyOutcome | undefined
   let refused: ReplyOutcome | undefined
+  let acknowledged = false
+  let progressed = false
   const deliver = (payload: string): void => {
     if (ending !== undefined) {
       refused = afterEnd
@@ -116,17 +118,26 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
     const frame = decoded.value
     switch (frame.type) {
       case "token": {
+        progressed = true
         const wire = textFrame(frame)
         shown = applyFrame(shown, wire)
         provisional = markOf(wire) || (wire.tag === "Token" && provisional)
         hooks.onPreview?.(textOf(shown), provisional)
         break
       }
-      case "acknowledgment": hooks.onAcknowledgment?.(frame.text); break
-      case "status": hooks.onStatus?.(frame.activity); break
-      case "tool": hooks.onTool?.(frame.name, frame.label); break
-      case "steps": hooks.onSteps?.(frame.steps); break
-      case "reply_ready": hooks.onReady?.(frame.fullText, frame.actionResults); break
+      case "acknowledgment": {
+        if (acknowledged || progressed) {
+          refused = malformed
+          break
+        }
+        acknowledged = true
+        hooks.onAcknowledgment?.(frame.text)
+        break
+      }
+      case "status": progressed = true; hooks.onStatus?.(frame.activity); break
+      case "tool": progressed = true; hooks.onTool?.(frame.name, frame.label); break
+      case "steps": progressed = true; hooks.onSteps?.(frame.steps); break
+      case "reply_ready": progressed = true; hooks.onReady?.(frame.fullText, frame.actionResults); break
       case "done": ending = done(frame); break
       case "error": ending = { kind: "Failed", code: frame.code, message: frame.message }; break
     }
