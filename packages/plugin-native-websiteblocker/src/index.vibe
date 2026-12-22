@@ -10,9 +10,11 @@ import {
   type WebsiteMode,
   type WebsiteWindow,
 } from "../gen/nativeWebsiteblocker.effect.vibe"
+import { readWebsiteDomainWord, websiteDomainRefused } from "./identifier-words.vibe"
 import type { WebsiteBlockerPlugin } from "./native-contract.vibe"
 
 export type * from "./native-contract.vibe"
+export { readWebsiteDomainWord, websiteDomainRefused } from "./identifier-words.vibe"
 export {
   activeWebsiteWindow,
   mayInstallWebsitePolicy,
@@ -113,12 +115,16 @@ const Engines = {
 export error WebsiteBlockSelectionRefused
 
 function normalizeDomain(raw: string): string {
-  const trimmed = raw.trim().toLowerCase().replace(/^\.+|\.+$/g, "")
-  if (trimmed === "" || /[\s/:?#@[\]\\]/u.test(trimmed)) return ""
-  const parsed = URL.parse(`https://${trimmed}`)
-  if (parsed === null) return ""
-  const domain = parsed.hostname.replace(/^\.+|\.+$/g, "")
-  return domain === "" || domain.includes("..") ? "" : domain
+  return readWebsiteDomainWord(raw) ?? ""
+}
+
+function listedWebsiteDomains(values: readonly string[]): string[] {
+  const domains: string[] = []
+  for (const value of values) {
+    const domain = readWebsiteDomainWord(value)
+    if (domain !== undefined && !domains.includes(domain)) domains.push(domain)
+  }
+  return domains
 }
 
 export function classifyDomainRelation(candidateDomain: string, ruleDomain: string): DomainRelation {
@@ -147,11 +153,20 @@ export effect function getStatus(port: WebsiteBlockerPlugin = WebsiteBlocker) {
   const inForce = activeWebsiteWindow(websiteWindow(status.endsAt), nowMs)
   const active = status.active && inForce
   const normalizedStatus = status.status === "active" && !active ? "inactive" : status.status
-  return { ...status, active, status: normalizedStatus }
+  return {
+    ...status,
+    websites: listedWebsiteDomains(status.websites),
+    requestedWebsites: listedWebsiteDomains(status.requestedWebsites),
+    blockedWebsites: listedWebsiteDomains(status.blockedWebsites),
+    allowedWebsites: listedWebsiteDomains(status.allowedWebsites),
+    active,
+    status: normalizedStatus,
+  }
 }
 
 export effect function applyWebsiteBlock(options: { domains: readonly string[]; durationMinutes?: number }, port: WebsiteBlockerPlugin = WebsiteBlocker) {
-  const domains = [...new Set(options.domains.map(normalizeDomain))].filter((domain) => domain !== "")
+  if (options.domains.some((domain) => websiteDomainRefused(domain))) throw new WebsiteBlockSelectionRefused()
+  const domains = listedWebsiteDomains(options.domains)
   const permission = try nativeReply("ElizaWebsiteBlocker", "checkPermissions", WebPermission, () => port.checkPermissions())
   const nowMs = try Clock.currentTimeMillis
   const delta = (options.durationMinutes ?? 0) * 60000
@@ -162,9 +177,11 @@ export effect function applyWebsiteBlock(options: { domains: readonly string[]; 
   if (!mayInstallWebsitePolicy(Engines[permission.engine], permission.status === "granted", domains.length, window, nowMs)) {
     throw new WebsiteBlockSelectionRefused()
   }
-  return try nativeReply("ElizaWebsiteBlocker", "startBlock", WebBlockResult, () => port.startBlock({
+  const result = try nativeReply("ElizaWebsiteBlocker", "startBlock", WebBlockResult, () => port.startBlock({
     websites: domains, durationMinutes: options.durationMinutes ?? null,
   }))
+  if (result.success) return { ...result, request: { ...result.request, websites: listedWebsiteDomains(result.request.websites) } }
+  return result.status === undefined ? result : { ...result, status: { ...result.status, websites: listedWebsiteDomains(result.status.websites) } }
 }
 
 export effect function stopBlock(port: WebsiteBlockerPlugin = WebsiteBlocker) {
@@ -172,7 +189,8 @@ export effect function stopBlock(port: WebsiteBlockerPlugin = WebsiteBlocker) {
   if (!status.available || (status.active && !status.canUnblockEarly)) {
     throw new WebsiteBlockSelectionRefused()
   }
-  return try nativeReply("ElizaWebsiteBlocker", "stopBlock", StopBlockResult, () => port.stopBlock())
+  const result = try nativeReply("ElizaWebsiteBlocker", "stopBlock", StopBlockResult, () => port.stopBlock())
+  return result.status === undefined ? result : { ...result, status: { ...result.status, websites: listedWebsiteDomains(result.status.websites) } }
 }
 
 export effect function blockWebsite(domain: string, port: WebsiteBlockerPlugin = WebsiteBlocker) {

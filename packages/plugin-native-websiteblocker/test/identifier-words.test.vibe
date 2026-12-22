@@ -1,0 +1,181 @@
+// spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking"; spec/nativeWebsiteblocker/index.md, "A block is authorized only by the selected engine and its normalized domain scope"
+import { assert, it } from "@effect/vitest"
+import {
+  WebsiteBlockSelectionRefused,
+  applyWebsiteBlock,
+  blockWebsite,
+  getStatus,
+  matchesDomain,
+  readWebsiteDomainWord,
+  stopBlock,
+  websiteDomainRefused,
+  type WebsiteBlockerPlugin,
+  type WebsiteBlockerStatus,
+} from "../src/index.vibe"
+
+const checkEqual = <A>(got: A, want: A) => Effect.try(() => assert.deepStrictEqual(got, want))
+
+function buildStatus(patch: Partial<WebsiteBlockerStatus> = {}): WebsiteBlockerStatus {
+  return {
+    status: "inactive",
+    available: true,
+    active: false,
+    hostsFilePath: null,
+    endsAt: null,
+    websites: [],
+    requestedWebsites: [],
+    blockedWebsites: [],
+    allowedWebsites: [],
+    matchMode: "subdomain",
+    canUnblockEarly: true,
+    requiresElevation: false,
+    engine: "vpn-dns",
+    platform: "android",
+    supportsElevationPrompt: false,
+    elevationPromptMethod: "vpn-consent",
+    permissionStatus: "granted",
+    ...patch,
+  }
+}
+
+function createFake(initial: WebsiteBlockerStatus) {
+  let current = initial
+  const calls: string[] = []
+  const port: WebsiteBlockerPlugin = {
+    getStatus: async () => {
+      calls.push("getStatus")
+      return current
+    },
+    startBlock: async (options) => {
+      const list = Array.isArray(options.websites) ? options.websites : []
+      calls.push(`startBlock:${list.join(",")}`)
+      current = { ...current, status: "active", active: true, websites: list, requestedWebsites: list, blockedWebsites: list }
+      return {
+        success: true,
+        endsAt: null,
+        request: { websites: [...list, "EXAMPLE.com.", "example.com,evil.example", "exam\u200bple.com"], durationMinutes: null },
+      }
+    },
+    stopBlock: async () => {
+      calls.push("stopBlock")
+      return {
+        success: true,
+        removed: true,
+        status: { active: false, endsAt: null, websites: ["Example.COM", "example.com", "a_b.example"], canUnblockEarly: true, requiresElevation: false },
+      }
+    },
+    checkPermissions: async () => {
+      calls.push("checkPermissions")
+      return { status: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null, engine: "vpn-dns" }
+    },
+    requestPermissions: async () => ({ status: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null, engine: "vpn-dns" }),
+    openSettings: async () => ({ opened: true, target: "vpn", actualTarget: "vpn", reason: null }),
+  }
+  return { port, calls }
+}
+
+it.effect('Website domain words keep shipped normalization and refuse respelled, comma-carrying and aliasing words (spec/nativeWebsiteblocker/index.md, "A block is authorized only by the selected engine and its normalized domain scope")', () => effect {
+  try Effect.try(() => {
+    const positives: readonly (readonly [string, string])[] = [
+      ["example.com", "example.com"],
+      [" Social.Example ", "social.example"],
+      ["social.example.", "social.example"],
+      [".example.com", "example.com"],
+      ["Example.COM.", "example.com"],
+      ["m\u00fcnchen.de", "xn--mnchen-3ya.de"],
+      ["xn--mnchen-3ya.de", "xn--mnchen-3ya.de"],
+      ["example\u3002com", "example.com"],
+      ["sub.example.co.uk", "sub.example.co.uk"],
+      ["1.2.3.4", "1.2.3.4"],
+      ["localhost", "localhost"],
+    ]
+    for (const [value, want] of positives) {
+      assert.strictEqual(readWebsiteDomainWord(value), want, JSON.stringify(value))
+      assert.strictEqual(websiteDomainRefused(value), false, JSON.stringify(value))
+    }
+    assert.strictEqual(readWebsiteDomainWord(""), undefined)
+    assert.strictEqual(readWebsiteDomainWord("   "), undefined)
+    assert.strictEqual(websiteDomainRefused("   "), false)
+    assert.strictEqual(websiteDomainRefused(undefined), false)
+    for (const value of [
+      "example.com,evil.example",
+      "%65xample.com",
+      "example%2ecom",
+      "a_b.example.com",
+      "*.example.com",
+      "example.com*",
+      "-example.com",
+      "example-.com",
+      "exam\u200bple.com",
+      "example\u00ad.com",
+      "exam\u2060ple.com",
+      "\u00a0example.com",
+      "example.com\u202e",
+      "exam ple.com",
+      "example..com",
+      "127.1",
+      "01.2.3.4",
+      "0x7f.0.0.1",
+      "123.456",
+      `${"a".repeat(64)}.example`,
+    ]) {
+      assert.strictEqual(readWebsiteDomainWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(websiteDomainRefused(value), true, JSON.stringify(value))
+    }
+    assert.strictEqual(matchesDomain("sub.example.com", "example.com", "IncludeSubdomains"), true)
+    assert.strictEqual(matchesDomain("Example.COM.", "example.com", "ExactDomain"), true)
+    assert.strictEqual(matchesDomain("exam\u200bple.com", "example.com", "ExactDomain"), false)
+    assert.strictEqual(matchesDomain("example.com", "example.com,evil.example", "ExactDomain"), false)
+    assert.strictEqual(matchesDomain("example.com", "*.example.com", "IncludeSubdomains"), false)
+  })
+})
+
+it.effect('Applying, listing and stopping a website block read every domain list through the one reader (spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking")', effect () => {
+  const { port, calls } = createFake(buildStatus({
+    status: "active",
+    active: true,
+    websites: ["Example.COM.", "example.com", "example.com,evil.example", "exam\u200bple.com"],
+    requestedWebsites: [" Social.Example ", "social.example."],
+    blockedWebsites: ["example.com", "a_b.example"],
+    allowedWebsites: ["docs.example.com", "*.example.com"],
+  }))
+  const status = try getStatus(port)
+  const blocked = try blockWebsite("news.example.com", port)
+  const allowed = try blockWebsite("docs.example.com", port)
+
+  const refusedCalls: string[] = []
+  for (const domains of [["example.com", "example.com,evil.example"], ["exam\u200bple.com"], ["127.1"]]) {
+    const outcome = applyWebsiteBlock({ domains }, port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+    refusedCalls.push(outcome)
+  }
+  const callsAfterRefusals = [...calls]
+
+  const started = try applyWebsiteBlock({ domains: [" Social.Example ", "social.example.", "", "m\u00fcnchen.de"] }, port)
+  const stopped = try stopBlock(port)
+
+  try checkEqual({
+    websites: status.websites,
+    requestedWebsites: status.requestedWebsites,
+    blockedWebsites: status.blockedWebsites,
+    allowedWebsites: status.allowedWebsites,
+    blocked,
+    allowed,
+    refusedCalls,
+    callsAfterRefusals,
+    startedWebsites: started.success ? started.request.websites : [],
+    stoppedWebsites: stopped.status?.websites,
+    calls,
+  }, {
+    websites: ["example.com"],
+    requestedWebsites: ["social.example"],
+    blockedWebsites: ["example.com"],
+    allowedWebsites: ["docs.example.com"],
+    blocked: true,
+    allowed: false,
+    refusedCalls: ["refused", "refused", "refused"],
+    callsAfterRefusals: ["getStatus", "getStatus", "getStatus"],
+    startedWebsites: ["social.example", "xn--mnchen-3ya.de", "example.com"],
+    stoppedWebsites: ["example.com"],
+    calls: ["getStatus", "getStatus", "getStatus", "checkPermissions", "startBlock:social.example,xn--mnchen-3ya.de", "getStatus", "stopBlock"],
+  })
+})
