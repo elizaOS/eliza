@@ -1054,8 +1054,8 @@ module mtproto {
             case "updateEditChannelMessage":
               if (update.message._ !== "messageEmpty") receive({ kind: "changed", chat: keyOf(update.message.peerId) })
               return
-            case "updateReadHistoryInbox": receive({ kind: "read", chat: keyOf(update.peer) }); return
-            case "updateReadChannelInbox": receive({ kind: "read", chat: `channel:${update.channelId}` }); return
+            case "updateReadHistoryInbox": receive({ kind: "read", chat: keyOf(update.peer), ...("stillUnreadCount" in update && typeof update.stillUnreadCount === "number" ? { unread: update.stillUnreadCount } : {}) }); return
+            case "updateReadChannelInbox": receive({ kind: "read", chat: `channel:${update.channelId}`, ...("stillUnreadCount" in update && typeof update.stillUnreadCount === "number" ? { unread: update.stillUnreadCount } : {}) }); return
             case "updateNotifySettings":
               if (update.peer._ === "notifyPeer") {
                 receive({ kind: "changed", chat: keyOf(update.peer.peer) })

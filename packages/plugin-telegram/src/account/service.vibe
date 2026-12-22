@@ -281,7 +281,7 @@ effect function publishTo(host: AccountHost, event: AccountEvent): void!! {
 interface Updates {
   start(credentialRev: number): void!!
   stop(): void!!
-  read(chat: string): void!!
+  read(chat: string, unread?: number): void!!
   front(chat: string): void!!
   changed(chat: string): void!!
   close(): void!!
@@ -424,7 +424,7 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
         try publish({ kind: "chats" })
         return
       case "read": {
-        try notices.chatRead(update.chat)
+        if (update.unread === undefined || update.unread === 0) try notices.chatRead(update.chat)
         try publish({ kind: "chats" })
         return
       }
@@ -464,8 +464,8 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
   return {
     start: startSync,
     stop: stopSync,
-    effect read(chat) {
-      try notices.chatRead(chat)
+    effect read(chat, unread) {
+      if (unread === undefined || unread === 0) try notices.chatRead(chat)
       try publish({ kind: "chats" })
     },
     effect front(chat) {
@@ -692,7 +692,7 @@ function accountOperations(deps: AccountOpsDeps): Omit<TelegramAccount, "configu
     requestWebApp: (request) => guarded((api, signal) => api.requestWebApp(request, signal)),
     effect markRead(chat, upTo) {
       const read = try guarded((api, signal) => api.markRead(chat, upTo, signal))
-      try updates.read(chat)
+      try updates.read(chat, read.unread)
       return { chat, unread: read.unread, readUpTo: read.readUpTo }
     },
     effect mute(chat, muted) {
