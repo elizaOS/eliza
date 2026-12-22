@@ -172,6 +172,7 @@ module node {
     const smartModel = trimmed(opts.smartModel) ?? DEFAULT_MODEL
     const tier = opts.tier ?? "fast"
     const runner = trimmed(opts.runner) ?? "node"
+    const binPath = opts.binPath.trim()
     const cwd = path.resolve(opts.cwd)
     const smallModel = tier === "smart" ? smartModel : fastModel
     const env: Record<string, string | undefined> = {
@@ -187,7 +188,7 @@ module node {
     }
     return {
       command: runner,
-      args: [opts.binPath, "--interactive", "--coding-only"],
+      args: [binPath, "--interactive", "--coding-only"],
       cwd,
       env,
       credentials: { OPENAI_API_KEY: apiKey },
