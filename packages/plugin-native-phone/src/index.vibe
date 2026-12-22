@@ -50,13 +50,25 @@ export effect function readNativePhoneStatus(
   return try authorizePhoneOperation(device, options, "PhoneStatus")
 }
 
+const unicodeDigitZeros = [0xff10, 0x0660, 0x06f0, 0x0966, 0x09e6, 0x0e50, 0x0ed0, 0x0f20, 0x1040, 0x17e0]
+
+function asciiDigits(number: string): string {
+  return number
+    .replace(/\uFF0B/g, "+")
+    .replace(/[\uFF10-\uFF19\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\u09E6-\u09EF\u0E50-\u0E59\u0ED0-\u0ED9\u0F20-\u0F29\u1040-\u1049\u17E0-\u17E9]/g, (digit) => {
+      const code = digit.codePointAt(0) ?? 0
+      const zero = unicodeDigitZeros.find((start) => code >= start && code <= start + 9) ?? code
+      return String(code - zero)
+    })
+}
+
 export effect function openNativePhoneDialer(
   number: string,
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
   try authorizePhoneOperation(device, options, "OpenPhoneDialer")
-  return try tryPromise(() => device.dial(number))
+  return try tryPromise(() => device.dial(asciiDigits(number)))
 }
 
 export effect function placeNativePhoneCall(
@@ -65,7 +77,7 @@ export effect function placeNativePhoneCall(
   options: PhoneAuthorityOptions = {},
 ) {
   try authorizePhoneOperation(device, options, "PlaceNativeCall")
-  return try tryPromise(() => device.placeCall(number))
+  return try tryPromise(() => device.placeCall(asciiDigits(number)))
 }
 
 export effect function readNativeCallHistory(
@@ -77,5 +89,6 @@ export effect function readNativeCallHistory(
   if (ask.limit !== undefined && (!Number.isSafeInteger(ask.limit) || ask.limit < 1 || ask.limit > TELEPHONY_CALL_LOG_MAX)) {
     throw new NativePhoneRefused({ operation: "ReadCallHistory", authority })
   }
-  return try tryPromise(() => device.recentCalls(ask))
+  const readableAsk = ask.number === undefined ? ask : { ...ask, number: asciiDigits(ask.number) }
+  return try tryPromise(() => device.recentCalls(readableAsk))
 }
