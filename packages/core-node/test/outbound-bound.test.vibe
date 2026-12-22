@@ -5,4 +5,6 @@ it("NaN outbound bounds fall back to the defaults", () => {
   assert.strictEqual(boundedOutboundBound(Number.NaN, 30_000), 30_000)
   assert.strictEqual(boundedOutboundBound(Number.POSITIVE_INFINITY, 1_024), 1_024)
   assert.strictEqual(boundedOutboundBound(5_000, 30_000), 5_000)
+  assert.strictEqual(boundedOutboundBound(-1, 30_000), 0)
+  assert.strictEqual(boundedOutboundBound(1.5, 30_000), 1)
 })
