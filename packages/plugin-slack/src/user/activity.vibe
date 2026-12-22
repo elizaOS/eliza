@@ -134,6 +134,15 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
       system: slackIsSystem(message.subtype), muted: try ports.accounts.muted(accountId, message.channel),
       onScreen: shown !== undefined && shown.until > now && shown.accountId === accountId && shown.channel === message.channel,
     })
+    if (at > 0) {
+      delivered.add(at)
+      while (delivered.size > remembered) {
+        const oldest = delivered.values().next().value
+        if (oldest === undefined) break
+        delivered.delete(oldest)
+      }
+      arrivedEvents.set(key, delivered)
+    }
     seen.set(key, Math.max(seenThrough, at))
     try ports.workspaces.noteActivity(accountId, message.channel, message.ts, ownerInThread)
     if (slackConversationShade({ tag: "SlackMessageArrived", notice }) === "SlackShadeShows") {
