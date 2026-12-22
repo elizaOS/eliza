@@ -45,8 +45,12 @@ effect function foreign<A>(reason: string, call: () => Promise<A>): A!NotesUnava
   return try tryPromise({ try: () => call(), catch: (cause) => new NotesUnavailable({ code: "NOTES_STORE_UNAVAILABLE", reason, cause }) })
 }
 
+function freshEmptyDocument(): NotesDocument {
+  return { ...emptyNotesDocument, notes: [], trash: [], creations: {}, recordingCleanup: [] }
+}
+
 effect function decode(raw: unknown): NotesDocument!NotesUnavailable {
-  if (raw === undefined || raw === null) return emptyNotesDocument
+  if (raw === undefined || raw === null) return freshEmptyDocument()
   const stored = decodeStored(raw)
   if (Option.isNone(stored)) throw new NotesUnavailable({ code: "NOTES_STORE_UNAVAILABLE", reason: "The stored Notes document needs review; nothing was read." })
   const value = stored.value
@@ -80,11 +84,11 @@ export function notesStore(storage: NotesStorage, sourceImport?: NoteImport): No
     switch (importStep("NothingSaved", found === undefined ? "SourceAbsent" : document === undefined ? "SourceInvalid" : "SourceValid")) {
       case "KeepCollection":
       case "StartEmpty":
-        return emptyNotesDocument
+        return freshEmptyDocument()
       case "ImportNeedsReview":
         throw new NotesUnavailable({ code: "NOTES_STORE_UNAVAILABLE", reason: "The saved Notes document needs review; nothing was imported and Notes did not start empty." })
       case "ImportSource": {
-        if (document === undefined) return emptyNotesDocument
+        if (document === undefined) return freshEmptyDocument()
         const outcome = try commit(plain(document))
         if (!importSettled(outcome === "CommitSaved", outcome === "CommitUnknownApplied")) {
           storeReady = false
