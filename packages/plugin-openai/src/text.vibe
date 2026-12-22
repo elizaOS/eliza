@@ -560,6 +560,9 @@ effect function finalizeStreamState(args: {
     }
   }
   const finalText = restoredText ?? state.text
+  if (finalText.trim().length === 0 && toolCalls.length === 0) {
+    throw new OpenAiFailure({ reason: "OpenAI returned an empty completion.", retryable: false })
+  }
   stepOpenAiRun(model, { type: "acceptOpenAi", attempt, terminal: true, shapeMatches: !needsSchema || finalText.length > 0 }) catch effect () => {
     throw new OpenAiFailure({ reason: "OpenAI stream completion rejected by state machine.", retryable: false })
   }
@@ -733,8 +736,8 @@ effect function runCompleteAttempt(
     })
   }
   const toolCalls = parseWireToolCalls(choice.message.tool_calls ?? undefined, reverseToolNameMap)
-  const hasContent = choice.message.content !== null && choice.message.content !== undefined
-  const hasToolCalls = choice.finish_reason === "tool_calls" && toolCalls.length > 0
+  const hasContent = typeof choice.message.content === "string" && choice.message.content.trim().length > 0
+  const hasToolCalls = toolCalls.length > 0
   const rawText = choice.message.content ?? ""
   const restoredText = needsSchema ? restoreText(rawText) : rawText
   let shapeMatches = hasContent || hasToolCalls
