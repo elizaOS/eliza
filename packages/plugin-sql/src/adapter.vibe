@@ -373,26 +373,50 @@ module node {
 
   function applyPatchOps(base: Record<string, unknown>, ops: readonly PatchOp[]): Record<string, unknown> {
     const next: Record<string, unknown> = structuredClone(base)
+    const isIndex = (segment: string): boolean => /^(0|[1-9]\d*)$/.test(segment) && Number.isSafeInteger(Number(segment))
     for (const op of ops) {
       const segments = op.path.split(".").filter((s) => s.length > 0)
       if (segments.length === 0) continue
-      let target = next
+      let target: Record<string, unknown> | unknown[] = next
       for (let i = 0; i < segments.length - 1; i += 1) {
         const key = segments[i]
-        const child = target[key]
-        if (child === null || typeof child !== "object" || Array.isArray(child)) target[key] = {}
-        target = target[key] as Record<string, unknown>
+        const child = Array.isArray(target) && isIndex(key) ? target[Number(key)] : (target as Record<string, unknown>)[key]
+        const keepArray = Array.isArray(child) && isIndex(segments[i + 1])
+        if (child === null || typeof child !== "object" || (Array.isArray(child) && !keepArray)) {
+          const replacement: Record<string, unknown> | unknown[] = isIndex(segments[i + 1]) ? [] : {}
+          if (Array.isArray(target) && isIndex(key)) target[Number(key)] = replacement
+          else (target as Record<string, unknown>)[key] = replacement
+          target = replacement
+        } else {
+          target = child as Record<string, unknown> | unknown[]
+        }
       }
       const leaf = segments[segments.length - 1]
-      if (op.op === "set") target[leaf] = op.value
-      else if (op.op === "remove") delete target[leaf]
+      if (Array.isArray(target) && isIndex(leaf)) {
+        const index = Number(leaf)
+        if (op.op === "set") target[index] = op.value
+        else if (op.op === "remove") {
+          if (index < target.length) target.splice(index, 1)
+        } else if (op.op === "increment") {
+          const current = typeof target[index] === "number" ? target[index] : 0
+          target[index] = current + (typeof op.value === "number" ? op.value : 1)
+        } else if (op.op === "push") {
+          const existing = Array.isArray(target[index]) ? [...target[index]] : []
+          existing.push(op.value)
+          target[index] = existing
+        }
+        continue
+      }
+      const record = target as Record<string, unknown>
+      if (op.op === "set") record[leaf] = op.value
+      else if (op.op === "remove") delete record[leaf]
       else if (op.op === "increment") {
-        const current = typeof target[leaf] === "number" ? target[leaf] : 0
-        target[leaf] = current + (typeof op.value === "number" ? op.value : 1)
+        const current = typeof record[leaf] === "number" ? record[leaf] : 0
+        record[leaf] = current + (typeof op.value === "number" ? op.value : 1)
       } else if (op.op === "push") {
-        const existing = Array.isArray(target[leaf]) ? [...target[leaf]] : []
+        const existing = Array.isArray(record[leaf]) ? [...record[leaf]] : []
         existing.push(op.value)
-        target[leaf] = existing
+        record[leaf] = existing
       }
     }
     return next
