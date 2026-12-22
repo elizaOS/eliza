@@ -1,0 +1,44 @@
+// spec/agentOrchestrator/sessionAdmission.md, "Disk budget and subscription attendance fail closed"
+module node {
+  import { mkdtempSync, readdirSync, rmSync } from "node:fs"
+  import * as os from "node:os"
+  import * as path from "node:path"
+
+  export function makeTempRoot(): string {
+    return mkdtempSync(path.join(os.tmpdir(), "orch-local-source-"))
+  }
+
+  export function listNames(dir: string): readonly string[] {
+    return readdirSync(dir)
+  }
+
+  export function removeTempRoot(dir: string): void {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+import { listNames, makeTempRoot, removeTempRoot } from node
+import { assert, describe, it } from "@effect/vitest"
+import { CodingWorkspaceService } from "../src/workspace.vibe"
+
+describe("workspace provisioning (spec/agentOrchestrator/sessionAdmission.md, \"Disk budget and subscription attendance fail closed\")", () => {
+  it.effect("a local source naming a git transport, clone option, or remote is refused before cloning", effect {
+    const rootDir = makeTempRoot()
+    const service = new CodingWorkspaceService(undefined, { rootDir })
+    for (const localSourcePath of [
+      "ext::sh -c id",
+      "--upload-pack=touch pwned",
+      "git@github.com:owner/repo",
+      "ssh://git@github.com/owner/repo",
+    ]) {
+      const refused = try Effect.flip(service.provisionWorkspaceEffect({
+        repo: "local/demo",
+        baseBranch: "main",
+        branchName: "feat/demo",
+        localSourcePath,
+      }))
+      try Effect.try(() => assert.strictEqual(refused.code, "UNSAFE_LOCAL_SOURCE"))
+    }
+    try Effect.try(() => assert.deepStrictEqual(listNames(rootDir), []))
+    removeTempRoot(rootDir)
+  })
+})

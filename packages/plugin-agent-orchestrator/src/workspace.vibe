@@ -381,6 +381,25 @@ export class CodingWorkspaceService extends Service {
     const branchName = assertSafeGitRef(opts.branchName ?? `agent-${makeWorkspaceId()}`) catch effect (err) => {
       throw new WorkspaceOperationError({ workspaceId: opts.repo, code: "UNSAFE_GIT_REF", reason: err.reason })
     }
+    if (opts.localSourcePath !== undefined) {
+      const localSource = opts.localSourcePath.trim()
+      const colon = localSource.indexOf(":")
+      const slashes = [localSource.indexOf("/"), localSource.indexOf("\\")].filter((index) => index >= 0)
+      const firstSlash = slashes.length > 0 ? Math.min(...slashes) : Number.POSITIVE_INFINITY
+      const windowsDrive = /^[A-Za-z]:[\\/]/u.test(localSource)
+      if (
+        !localSource
+        || localSource.startsWith("-")
+        || [...localSource].some((ch) => ch.charCodeAt(0) <= 0x1f || ch.charCodeAt(0) === 0x7f)
+        || (colon >= 0 && colon < firstSlash && !windowsDrive)
+      ) {
+        throw new WorkspaceOperationError({
+          workspaceId: opts.repo,
+          code: "UNSAFE_LOCAL_SOURCE",
+          reason: "A local workspace source must be a plain local path, not a git transport, URL, or clone option.",
+        })
+      }
+    }
     const id = makeWorkspaceId()
     const targetPath = joinWs(this.rootDir, id)
     try tryPromise({
@@ -410,7 +429,7 @@ export class CodingWorkspaceService extends Service {
       return try this.registerWorkspace(created)
     }
     const cloneSource = opts.localSourcePath
-      ? opts.localSourcePath
+      ? opts.localSourcePath.trim()
       : assertSafeGitRemote(opts.repo) catch effect (err) => {
           throw new WorkspaceOperationError({ workspaceId: opts.repo, code: "UNSAFE_GIT_REMOTE", reason: err.reason })
         }
