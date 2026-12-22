@@ -256,3 +256,22 @@ it.effect('Call occupancy suspends capture and playback and shared-types browser
     missingRecognizer: undefined,
   })
 })
+
+it.effect('Speak refuses text that is not well-formed Unicode instead of handing it to native TTS (spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation")', effect () => {
+  const { port, calls } = createFakeTalkMode()
+  const session: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: true,
+    captureLease: true,
+    outputFocus: true,
+    onCall: false,
+  }
+  const malformed = speakTalkMode(session, { text: "Great job \uD83D" }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const spoken = try speakTalkMode(session, { text: "Great job" }, port)
+  try equal({ malformed, spokenCompleted: spoken.completed, calls }, {
+    malformed: "TalkPlaybackFrame",
+    spokenCompleted: true,
+    calls: ["speak:Great job"],
+  })
+})
