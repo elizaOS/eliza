@@ -181,3 +181,51 @@ it.effect(`iOS Family Controls requires opaque picker tokens and refuses package
     deniedRefused: "refused",
   })
 })
+
+it.effect(`A locked active app block cannot be replaced by a shorter block, but an expired locked block can (spec/nativeAppblocker/index.md, "Block only the apps I selected for a chosen interval")`, effect () => {
+  const locked = createFakeAppBlocker(buildAppBlockerStatus({
+    status: "active",
+    active: true,
+    blockedCount: 1,
+    blockedPackageNames: ["com.example.social"],
+    capabilities: {
+      canSelectApps: true,
+      canBlockApps: true,
+      canScheduleTimedBlocks: true,
+      canUnblockEarly: false,
+      requiresFamilyControls: false,
+      requiresUsageAccess: true,
+      requiresOverlay: true,
+    },
+  }))
+  const replaceRefused = applyAppBlock({ packageNames: ["com.example.other"], durationMinutes: 1 }, locked.port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+
+  const expired = createFakeAppBlocker(buildAppBlockerStatus({
+    status: "active",
+    active: true,
+    blockedCount: 1,
+    blockedPackageNames: ["com.example.social"],
+    endsAt: new Date(5 * 60000).toISOString(),
+    capabilities: {
+      canSelectApps: true,
+      canBlockApps: true,
+      canScheduleTimedBlocks: true,
+      canUnblockEarly: false,
+      requiresFamilyControls: false,
+      requiresUsageAccess: true,
+      requiresOverlay: true,
+    },
+  }))
+  try TestClock.adjust("5 minutes")
+  const afterExpiry = try applyAppBlock({ packageNames: ["com.example.other"], durationMinutes: 1 }, expired.port)
+
+  try checkEqual({
+    replaceRefused,
+    lockedBlockCalls: locked.calls.filter((call) => call.startsWith("blockApps:")).length,
+    afterExpirySuccess: afterExpiry.success,
+  }, {
+    replaceRefused: "refused",
+    lockedBlockCalls: 0,
+    afterExpirySuccess: true,
+  })
+})
