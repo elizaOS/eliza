@@ -235,7 +235,7 @@ function parseGroupCommand(raw: string): ParsedGroupCommand {
       const members = Array.isArray(obj.members)
         ? obj.members.filter((m): m is string => typeof m === "string" && m.trim() !== "").map((m) => m.trim())
         : []
-      return { op, target, members }
+      return { op, target: target.trim(), members }
     } catch {
       return { op: "", target: "", members: [] }
     }
@@ -244,7 +244,7 @@ function parseGroupCommand(raw: string): ParsedGroupCommand {
   if (sep < 0) return { op: trimmed, target: "", members: [] }
   const op = trimmed.slice(0, sep)
   const rest = trimmed.slice(sep + 1)
-  return { op, target: rest, members: rest.split(",").map((s) => s.trim()).filter(Boolean) }
+  return { op, target: rest.trim(), members: rest.split(",").map((s) => s.trim()).filter(Boolean) }
 }
 
 function outcomeForAccountError(err: SignalAccountRefused): "not-delivered" | "unknown" {
@@ -301,6 +301,8 @@ effect function dispatchOp(
     }
     case "ManageGroup": {
       const cmd = parseGroupCommand(eff.text)
+      if ((cmd.op === "rename" || cmd.op === "remove" || cmd.op === "promote" || cmd.op === "demote") && cmd.target === "") return "not-delivered"
+      if (cmd.op === "add" && cmd.members.length === 0) return "not-delivered"
       if (cmd.op === "leave") return map(account.leaveGroup(eff.chat), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
       if (cmd.op === "rename") return map(account.updateGroup(eff.chat, { title: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
       if (cmd.op === "add") return map(account.addGroupMembers(eff.chat, cmd.members), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
@@ -893,13 +895,22 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
       description: "Propose a Signal group update (create, rename, add/remove member, admin role, admin-only, leave); always owner reviewed.",
       describe: { chat: "Group ID.", groupAction: "Group operation.", target: "New title, admin-only flag, or member ID.", members: "Member IDs." },
       handle: {
-        ProposeSignalManageGroup: ({ chat, groupAction, target, members }) => signedIn(() => {
+        ProposeSignalManageGroup: ({ chat, groupAction, target, members }) => signedIn(effect () => {
+          const op = groupActionWire[groupAction] ?? "rename"
+          const targetText = target.tag === "SomeText" ? target.given.trim() : ""
+          const memberList = members.tag === "SomeTexts" ? members.given.map((member) => member.trim()).filter(Boolean) : []
+          if ((op === "rename" || op === "remove" || op === "promote" || op === "demote") && targetText === "") {
+            return refused("Provide the new title or member ID for that Signal group update.", "bounds")
+          }
+          if (op === "add" && memberList.length === 0) {
+            return refused("Provide at least one member ID to add to the Signal group.", "bounds")
+          }
           const payload = JSON.stringify({
-            op: groupActionWire[groupAction] ?? "rename",
-            ...(target.tag === "SomeText" ? { target: target.given.trim() } : {}),
-            ...(members.tag === "SomeTexts" ? { members: members.given } : {}),
+            op,
+            ...(targetText === "" ? {} : { target: targetText }),
+            ...(members.tag === "SomeTexts" ? { members: memberList } : {}),
           })
-          return stage((p) => signalManageGroup.receipt("signal.propose_manage_group", p), { opKind: "ManageGroup", chat: chat.trim(), targetMsg: 0, text: payload }, "Group update")
+          return try stage((p) => signalManageGroup.receipt("signal.propose_manage_group", p), { opKind: "ManageGroup", chat: chat.trim(), targetMsg: 0, text: payload }, "Group update")
         }) as Promise<Handled<FiledOn<typeof signalManageGroup, "ProposeSignalManageGroup">> | Refused>,
       },
     }),
