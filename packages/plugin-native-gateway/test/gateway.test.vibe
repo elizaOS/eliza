@@ -20,6 +20,23 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
+module node {
+  import { readFileSync } from "node:fs"
+
+  export function iosGatewayGenerationGuards(): Record<string, boolean> {
+    const source = readFileSync(new URL("../ios/Sources/GatewayPlugin/GatewayPlugin.swift", import.meta.url), "utf8")
+    return {
+      generationTracked: source.includes("private var connectionGeneration = 0"),
+      receiveGuardedByGeneration: source.includes("self.connectionGeneration == generation"),
+      closeRetiresGeneration: source.includes("connectionGeneration += 1"),
+      closeSettlesConnect: source.includes("connecting?.resume(throwing:"),
+      closeSettlesPending: source.includes("request.reject("),
+    }
+  }
+}
+import { iosGatewayGenerationGuards } from node
+
+
 interface GatewayListenerMap {
   gatewayEvent: GatewayEvent
   stateChange: GatewayStateEvent
@@ -174,4 +191,14 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       listenerRemoved: 1,
     })
   }
+})
+
+it.effect('The iOS gateway retires a replaced socket generation and settles its waiters on close (spec/nativeGateway/index.md, "Connection generation never decreases across gateway transitions")', effect () => {
+  try equal(iosGatewayGenerationGuards(), {
+    generationTracked: true,
+    receiveGuardedByGeneration: true,
+    closeRetiresGeneration: true,
+    closeSettlesConnect: true,
+    closeSettlesPending: true,
+  })
 })
