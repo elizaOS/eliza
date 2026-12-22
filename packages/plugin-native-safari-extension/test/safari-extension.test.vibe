@@ -650,3 +650,32 @@ it.effect('Managed Safari action machine enforces propose, approve, execute, dis
     })
   }
 })
+
+it.effect('Generated Safari action identifiers stay distinct across a dismissed and reset slot (spec/nativeSafariExtension/index.md, "A Safari action starts pending on an allowed domain and executes only after owner approval")', effect () => {
+  const { port, queued } = createFakeSafariPort()
+  provide safariExtensionMachine() {
+    const first = try proposeManagedSafariAction({
+      kind: "click",
+      targetDomain: "amazon.com",
+      selector: "#compare",
+      reason: "First generated identifier",
+    }, port)
+    try dismissManagedSafariAction(first.id)
+    try resetManagedSafariSlot()
+    const second = try proposeManagedSafariAction({
+      kind: "click",
+      targetDomain: "amazon.com",
+      selector: "#compare",
+      reason: "Second generated identifier",
+    }, port)
+    try equal({
+      distinct: first.id !== second.id,
+      queuedIds: queued.map((payload) => payload.id),
+      returnedIds: [first.id, second.id],
+    }, {
+      distinct: true,
+      queuedIds: [first.id, second.id],
+      returnedIds: [first.id, second.id],
+    })
+  }
+})
