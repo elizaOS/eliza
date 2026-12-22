@@ -9,10 +9,12 @@ const tokens = {
 
 it("A design token reads past its spelling", () => {
   assert.strictEqual(designText(" brand\u2066 "), "brand")
-  assert.deepStrictEqual(designTokens({ "brand\u2069": " #fff\u206a " }), { brand: "#fff\u206a" })
+  assert.deepStrictEqual(designTokens({ "brand\u2069": " #fff\u206a " }), { brand: "#fff" })
+  assert.deepStrictEqual(designTokens({ font: { sans: "Inter\u2066 Sans" } }), { font: { sans: "Inter\u2066 Sans" } })
   const css = tokensCss(tokens)
-  assert.include(css, "--brand: #fff\u2069;")
-  assert.include(css, "--brand: #000\u206a;")
+  assert.include(css, "--brand: #fff;")
+  assert.include(css, "--brand: #000;")
+  assert.include(css, "--radius: 8px;")
   assert.include(syncDoc("<!-- tokens:start\u2066 -->\nold\n<!-- tokens:end -->", tokens), "`brand`")
   const prose = "Family \u{1f468}\u200d\u{1f469}\u200d\u{1f467} prose\n<!-- tokens:start -->\nold\n<!-- tokens:end -->\ntail \u200d end"
   const synced = syncDoc(prose, tokens)

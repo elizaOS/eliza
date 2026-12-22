@@ -4,18 +4,19 @@ export function designText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
 }
 
-export function designTokens<T>(value: T): T {
-  // Only identifier keys are spelling-normalised; string values (CSS
-  // content, font names) keep their exact bytes. Duplicate canonical
-  // keys fail loudly instead of silently dropping a token.
-  if (typeof value === "string") return value.trim() as T
-  if (Array.isArray(value)) return value.map((entry) => designTokens(entry)) as T
+export function designTokens<T>(value: T, freeForm = false): T {
+  // Identifier keys and known value fields (colors, lengths, durations)
+  // are spelling-normalised; free-form strings (font names, content,
+  // keyframes) keep their exact bytes. Duplicate canonical keys fail
+  // loudly instead of silently dropping a token.
+  if (typeof value === "string") return (freeForm ? value.trim() : designText(value)) as T
+  if (Array.isArray(value)) return value.map((entry) => designTokens(entry, freeForm)) as T
   if (value !== null && typeof value === "object") {
     const plain: Record<string, unknown> = {}
     for (const [key, entry] of Object.entries(value)) {
       const canonical = designText(key)
       if (Object.prototype.hasOwnProperty.call(plain, canonical)) throw new Error(`duplicate design token key: ${canonical}`)
-      plain[canonical] = designTokens(entry)
+      plain[canonical] = designTokens(entry, freeForm || canonical === "font" || canonical === "content" || canonical === "keyframes")
     }
     return plain as T
   }
