@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { accessibleNameWritten } from "../browser/src/page-command.mjs"
+import { accessibleNameWritten, pageCommand } from "../browser/src/page-command.mjs"
 
 it("No aria label renders as nothing", () => {
   assert.isFalse(accessibleNameWritten("\u200b"))
@@ -8,4 +8,16 @@ it("No aria label renders as nothing", () => {
   assert.isFalse(accessibleNameWritten("\u2060"))
   assert.isFalse(accessibleNameWritten("\u00ad"))
   assert.isFalse(accessibleNameWritten("\u2800"))
+})
+
+it("A zero-width aria-labelledby name falls through to the visible labels", () => {
+  // accessibleName lives inside pageCommand, which is serialized into
+  // the page: pin that its aria-labelledby return is gated by the
+  // written-name check defined inside the serialized function, so a
+  // control labelled only by zero-width text falls through instead of
+  // being named by text that renders as nothing.
+  const source = pageCommand.toString()
+  assert.include(source, "const accessibleNameWritten =")
+  assert.include(source, "if (labelled && accessibleNameWritten(labelled)) return labelled;")
+  assert.notInclude(source, "if (labelled) return labelled;")
 })

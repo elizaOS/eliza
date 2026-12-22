@@ -53,6 +53,10 @@ export function pageCommand(
   validateOnly = false,
   host = undefined,
 ) {
+  // pageCommand is serialized into the page, so the written-name gate
+  // is defined inside it; keep it in sync with the exported copy above.
+  const accessibleNameWritten = (value) =>
+    value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim().length > 0;
   const policy = command?.taskPolicy;
   const denied = () => ({
     error: {
@@ -562,7 +566,7 @@ export function pageCommand(
   };
   const accessibleName = (node) => {
     const labelled = idText(node.getAttribute("aria-labelledby"), node);
-    if (labelled) return labelled;
+    if (labelled && accessibleNameWritten(labelled)) return labelled;
     const aria = node.getAttribute("aria-label")?.trim();
     if (aria && accessibleNameWritten(aria)) return aria;
     const labels = [...(node.labels ?? [])]
