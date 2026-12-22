@@ -109,9 +109,10 @@ export effect function reviewOpaqueAttachment(file: OutgoingMailAttachment): Opa
     decodedBytes: bytes?.length ?? 0,
   })
   if (!admitted || bytes === undefined) throw new AttachmentRefused({ detail: bytes !== undefined && bytes.length > 5 * 1024 * 1024 ? "Attachment exceeds 5 MiB" : "Invalid attachment name or encoding" })
+  const declared = typeof file.mimeType === "string" ? file.mimeType.split(";")[0]?.trim() ?? "" : ""
   return {
     name,
-    mimeType: typeof file.mimeType === "string" && mediaType.test(file.mimeType) ? file.mimeType.toLowerCase() : "application/octet-stream",
+    mimeType: mediaType.test(declared) ? declared.toLowerCase() : "application/octet-stream",
     dataBase64: data,
     size: bytes.length,
     sha256: try sha256Bytes(bytes),
