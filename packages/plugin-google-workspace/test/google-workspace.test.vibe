@@ -334,6 +334,37 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(conflictErr, "RecipientRefused")
         assert.strictEqual(server.state.sentMessages.length, 0)
       })
+      let credentialCalls = 0
+      const flippingCredentials = Layer.succeed(WorkspaceCredentials, {
+        account: (ownerId, accountId) => {
+          credentialCalls += 1
+          return succeed(credentialCalls === 1 ? svc.resolveAuthorizedToken(ownerId, accountId, 2, ["GmailWrite"]) : undefined)
+        },
+      })
+      const sentDespiteRevoke = Effect.provide(
+        gmailSendMessage(
+          { ownerId: OWNER_ID, accountId: "work", seenEpoch: 2 },
+          { claim: "DirectAddress", contactAddress: "", exactAddresses: ["ada@example.com"], subject: "Sent once", body: "Body" },
+          loopbackEndpoints(server.origin),
+        ),
+        Layer.merge(FetchHttpClient.layer, flippingCredentials),
+      ) catch (err) => err._tag
+      let readCredentialCalls = 0
+      const flippingReadCredentials = Layer.succeed(WorkspaceCredentials, {
+        account: (ownerId, accountId) => {
+          readCredentialCalls += 1
+          return succeed(readCredentialCalls === 1 ? svc.resolveAuthorizedToken(ownerId, accountId, 2, ["GmailRead"]) : undefined)
+        },
+      })
+      const readAfterRevoke = Effect.provide(
+        gmailReadMessage({ ownerId: OWNER_ID, accountId: "work", seenEpoch: 2 }, "msg-101", loopbackEndpoints(server.origin)),
+        Layer.merge(FetchHttpClient.layer, flippingReadCredentials),
+      ) catch (err) => err._tag
+      try Effect.try(() => {
+        assert.deepStrictEqual(sentDespiteRevoke, { id: "sent-201", labelIds: ["SENT"] })
+        assert.strictEqual(server.state.sentMessages.length, 1)
+        assert.strictEqual(readAfterRevoke, "WorkspaceAccessRefused")
+      })
   }))
 
   it.live('verifies Google Chat service-account webhooks via chatDeliveryAllowed and rejects tampered or disallowed deliveries (spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space"; spec/googleWorkspace/index.md, "Google Workspace secrets leave only through authorized OAuth, API, sealing and webhook verification sinks")', () => withLoopbackWorkspace(({ runtime }) => effect {
