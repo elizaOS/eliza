@@ -2,15 +2,21 @@ import { assert, describe, it } from "@effect/vitest"
 import { domainMatchesPolicyList, evaluateSafariDomainAccess, normalizeSafariDomain } from "../src/index.vibe"
 
 describe("Safari zero-width policy domain", () => {
-  it.effect("permits the policy domain its zero-width characters hide", effect () => {
-    const access = evaluateSafariDomainAccess("exa\u200bmple.com\u2066\u2069\u206a\ufe0f", {
+  it.effect("refuses a polluted candidate, cleans a polluted policy entry", effect () => {
+    const polluted = evaluateSafariDomainAccess("exa\u200bmple.com\u2066\u2069\u206a\ufe0f", {
       allowedDomains: ["example.com"], blockedDomains: [],
+    })
+    const clean = evaluateSafariDomainAccess("docs.example.com", {
+      allowedDomains: ["exa\u2066mple.com"], blockedDomains: [],
     })
     try Effect.try(() => {
       assert.strictEqual(normalizeSafariDomain("exa\u2066mple.com"), "example.com")
-      assert.strictEqual(domainMatchesPolicyList("docs\u2069.example.com", ["example.com"]), true)
-      assert.strictEqual(access.domain, "example.com")
-      assert.strictEqual(access.permitted, true)
+      assert.strictEqual(domainMatchesPolicyList("docs\u2069.example.com", ["example.com"]), false)
+      assert.strictEqual(domainMatchesPolicyList("docs.example.com", ["exa\u2066mple.com"]), true)
+      assert.strictEqual(polluted.domain, "")
+      assert.strictEqual(polluted.permitted, false)
+      assert.strictEqual(clean.domain, "docs.example.com")
+      assert.strictEqual(clean.permitted, true)
     })
   })
 })

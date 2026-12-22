@@ -93,8 +93,14 @@ export function normalizeSafariDomain(raw: string): string {
   return parsed.hostname.toLowerCase().replace(/\.+$/, "").replace(/^www\./, "")
 }
 
+const blankRendering = /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/u
+
+export function candidateSafariDomain(raw: string): string {
+  return blankRendering.test(raw) ? "" : normalizeSafariDomain(raw)
+}
+
 export function domainMatchesPolicyList(domain: string, list: readonly string[]): boolean {
-  const clean = normalizeSafariDomain(domain)
+  const clean = candidateSafariDomain(domain)
   if (clean === "") return false
   return list.some((entry) => {
     const normalized = normalizeSafariDomain(entry)
@@ -106,7 +112,7 @@ export function evaluateSafariDomainAccess(
   domain: string,
   policy: Pick<SafariExtensionStatus, "allowedDomains" | "blockedDomains">,
 ) {
-  const normalized = normalizeSafariDomain(domain)
+  const normalized = candidateSafariDomain(domain)
   const blocked = domainMatchesPolicyList(normalized, policy.blockedDomains)
   const allowedMatch = domainMatchesPolicyList(normalized, policy.allowedDomains)
   return {
