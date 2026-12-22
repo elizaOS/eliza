@@ -13,25 +13,35 @@ function hasInsufficientCreditsSignal(input: string): boolean {
 }
 
 export function shouldIgnoreUnhandledRejection(reason: unknown): boolean {
-  const seen = new Set<unknown>()
-  const pending: unknown[] = [reason]
+  const seenPlain = new Set<unknown>()
+  const seenProvider = new Set<unknown>()
+  const pending: Array<{ value: unknown; inProviderChain: boolean }> = [
+    { value: reason, inProviderChain: false },
+  ]
   while (pending.length > 0) {
-    const current = pending.pop()
-    const isObject = current !== null && typeof current === "object"
-    if (isObject) {
-      if (seen.has(current)) continue
-      seen.add(current)
-    }
+    const entry = pending.pop()
+    if (!entry) continue
+    const current = entry.value
+    if (current === undefined || current === null) continue
+    const isObject = typeof current === "object"
 
     const formatted = formatUncaughtError(current)
-    const isProviderError = /AI_NoOutputGeneratedError|No output generated|AI_APICallError|AI_RetryError/i.test(
-      formatted,
-    )
+    const isProviderError = entry.inProviderChain
+      || /AI_NoOutputGeneratedError|No output generated|AI_APICallError|AI_RetryError/i.test(
+        formatted,
+      )
+    if (isObject) {
+      const visited = isProviderError ? seenProvider : seenPlain
+      if (visited.has(current)) continue
+      visited.add(current)
+    }
+
     if (isProviderError) {
       if (hasInsufficientCreditsSignal(formatted)) return true
 
       const statusCode = readDiagnosticProperty(current, "statusCode")
-      if (statusCode === 402) return true
+      const status = readDiagnosticProperty(current, "status")
+      if (statusCode === 402 || status === 402) return true
 
       const responseBody = readDiagnosticProperty(current, "responseBody")
       if (
@@ -46,10 +56,22 @@ export function shouldIgnoreUnhandledRejection(reason: unknown): boolean {
 
     const errors = readDiagnosticProperty(current, "errors")
     if (Array.isArray(errors)) {
-      pending.push(...errors)
+      for (const err of errors) {
+        if (err !== undefined && err !== null) {
+          pending.push({ value: err, inProviderChain: isProviderError })
+        }
+      }
     }
 
-    pending.push(readDiagnosticProperty(current, "cause"))
+    const lastError = readDiagnosticProperty(current, "lastError")
+    if (lastError !== undefined && lastError !== null) {
+      pending.push({ value: lastError, inProviderChain: isProviderError })
+    }
+
+    const cause = readDiagnosticProperty(current, "cause")
+    if (cause !== undefined && cause !== null) {
+      pending.push({ value: cause, inProviderChain: isProviderError })
+    }
   }
 
   return false
