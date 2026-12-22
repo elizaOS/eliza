@@ -1,0 +1,98 @@
+// spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions"
+import { assert, it } from "@effect/vitest"
+import type { ActionJournalPlugin } from "@elizaos/os-bridges"
+import {
+  NativeContactsUnavailable,
+  contactIdentifierWordsValid,
+  createAddressBookClient,
+  readContactIdentifierWord,
+  readNativeContacts,
+  type AddressBookNativePlugin,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+const contactsJournal: ActionJournalPlugin = {
+  reserve: async () => ({ status: "reserved" }),
+  markApplying: async () => ({ status: "applying" }),
+  finish: async () => ({ status: "finished" }),
+  get: async () => ({ entry: null }),
+  list: async () => ({ entries: [] }),
+  pending: async () => ({ pending: [], deletedNoteOrigins: [] }),
+  undo: async () => ({ status: "not-kept" }),
+  dismiss: async () => ({ status: "dismissed" }),
+}
+
+function createFakeContactsBridge(row: { lookup: string; revision?: string }) {
+  const plugin: AddressBookNativePlugin = {
+    status: async () => ({ available: true, readable: true, writable: true }),
+    requestPermissions: async () => ({ available: true, readable: true, writable: true }),
+    list: async () => ({
+      contacts: [
+        {
+          id: "101",
+          lookup: row.lookup,
+          name: "Ada Lovelace",
+          ...(row.revision === undefined ? {} : { revision: row.revision }),
+          starred: false,
+          phones: ["+14155550101"],
+          emails: ["ada@example.com"],
+        },
+      ],
+      more: false,
+    }),
+    create: async () => ({ outcome: "Opened" }),
+    edit: async () => ({ outcome: "Opened" }),
+    get: async () => ({}),
+    save: async () => ({ status: "saved", id: "202", version: "a".repeat(64) }),
+    remove: async () => ({ status: "not-found" }),
+    resolveNames: async () => ({ names: [] }),
+  }
+  return createAddressBookClient({ install: "WritingInstall", plugin, journal: contactsJournal })
+}
+
+it.effect('Lookup and revision identifier words read exact-literal only and a listed row binds only readable words (spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions")', effect () => {
+  const shipped = createFakeContactsBridge({ lookup: "lookup-101", revision: "rev-1" })
+  try tryPromise(() => shipped.open())
+  const page = try readNativeContacts(shipped, { query: "", limit: 10 })
+  const noRevision = createFakeContactsBridge({ lookup: "lookup-101" })
+  try tryPromise(() => noRevision.open())
+  const pageWithoutRevision = try readNativeContacts(noRevision, { query: "", limit: 10 })
+
+  const refused: string[] = []
+  for (const row of [
+    { lookup: " lookup-101", revision: "rev-1" },
+    { lookup: "lookup-101\u200b", revision: "rev-1" },
+    { lookup: "", revision: "rev-1" },
+    { lookup: "lookup-101", revision: "rev-1 " },
+    { lookup: "lookup-101", revision: "rev\u00a01" },
+    { lookup: "lookup-101", revision: "" },
+  ]) {
+    const client = createFakeContactsBridge(row)
+    try tryPromise(() => client.open())
+    refused.push(
+      readNativeContacts(client, { query: "", limit: 10 }) catch (error) =>
+        error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected",
+    )
+  }
+
+  try equal({
+    positives: ["lookup-101", "rev-1", "Lookup-101", "__proto__"].map((word) => readContactIdentifierWord(word)),
+    negatives: [" lookup-101", "lookup-101 ", "\trev-1", "", " ", "lookup-101\u200b", "\u00a0rev-1", "rev-\u00a01", "rev-1\u202e", "rev-1\u0085", "lookup 101", "\ufeffrev-1"].map((word) => readContactIdentifierWord(word)),
+    validPair: contactIdentifierWordsValid(["lookup-101", undefined, "rev-1"]),
+    invalidPair: contactIdentifierWordsValid(["lookup-101", "rev-1\u200b"]),
+    listedLookup: page.contacts[0] !== undefined && "lookup" in page.contacts[0] ? page.contacts[0].lookup : null,
+    listedRevision: page.contacts[0] !== undefined && "revision" in page.contacts[0] ? page.contacts[0].revision : null,
+    listedWithoutRevision: pageWithoutRevision.contacts[0] !== undefined && "revision" in pageWithoutRevision.contacts[0] ? pageWithoutRevision.contacts[0].revision : "missing",
+    refused,
+  }, {
+    positives: ["lookup-101", "rev-1", "Lookup-101", "__proto__"],
+    negatives: [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined],
+    validPair: true,
+    invalidPair: false,
+    listedLookup: "lookup-101",
+    listedRevision: "rev-1",
+    listedWithoutRevision: null,
+    refused: ["unavailable", "unavailable", "unavailable", "unavailable", "unavailable", "unavailable"],
+  })
+})

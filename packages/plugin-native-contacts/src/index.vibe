@@ -6,6 +6,9 @@ export type { ContactCapability, ContactGrant, ContactPage } from "../gen/native
 import { ADDRESS_BOOK_DEFAULT_PAGE } from "@elizaos/os-bridges"
 import type { AddressBookClient, ContactDraft, ContactPageAsk } from "@elizaos/os-bridges"
 import { mayUseContacts, validContactsPage } from "../gen/nativeContacts.effect.vibe"
+import { readContactIdentifierWord } from "./identifier-words.vibe"
+
+export { contactIdentifierWordsValid, readContactIdentifierWord } from "./identifier-words.vibe"
 
 export error NativeContactsUnavailable
 
@@ -16,6 +19,14 @@ export effect function readNativeContacts(device: AddressBookClient, ask: Contac
   const maxRows = ask.limit ?? ADDRESS_BOOK_DEFAULT_PAGE
   if (!Number.isSafeInteger(maxRows) || !validContactsPage({ maxRows, returnedRows: page.contacts.length, hasContinuation: page.next !== null })) {
     throw new NativeContactsUnavailable()
+  }
+  for (const row of page.contacts) {
+    if (!("incomplete" in row)) {
+      if (readContactIdentifierWord(row.lookup) === undefined) throw new NativeContactsUnavailable()
+      if (row.revision !== null && readContactIdentifierWord(row.revision) === undefined) {
+        throw new NativeContactsUnavailable()
+      }
+    }
   }
   return page
 }

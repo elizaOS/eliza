@@ -1,0 +1,33 @@
+// spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions"
+//
+// One shared reader for the native-contacts identifier words a
+// listed row binds: its lookup and its revision. Both words are
+// matched exactly by the device side (an edit names the contact by
+// id, lookup and revision) and issued clean by their producer
+// (shipped spellings: "lookup-101", "rev-1"), so a padded, blank or
+// respelled word (zero-width, NBSP, bidi or control characters)
+// named a lookup or revision that does not exist, or one another
+// layer might strip into a different one. Case and interior spelling
+// are preserved and nothing folds or trims an identifier word:
+// naming the contact an edit will change is granting, so its words
+// read exact-literal only, and a refused word is refused rather than
+// cleaned into the clean word. The contact id, page cursor and saved
+// version keep their stricter shipped readers; the search query,
+// display names, phone numbers and email addresses keep their own
+// handling and stay exact.
+// eslint-disable-next-line no-control-regex -- Contacts identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readContactIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function contactIdentifierWordsValid(
+  identifiers: readonly (string | undefined)[],
+): boolean {
+  return identifiers.every(
+    (value) => value === undefined || readContactIdentifierWord(value) === value,
+  )
+}
