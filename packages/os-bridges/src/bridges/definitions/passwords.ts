@@ -80,10 +80,9 @@ export interface PasswordSaveResult {
   length?: number;
 }
 
-export interface PasswordEditorInput {
-  entryId: string;
-  expectedRevision: number;
-}
+export type PasswordEditorInput =
+  | { entryId: string; expectedRevision: number }
+  | { draft: string };
 
 export type PasswordEditorResult =
   | { status: "saved"; id: string; revision: number }

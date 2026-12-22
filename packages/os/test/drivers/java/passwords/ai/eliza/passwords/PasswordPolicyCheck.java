@@ -1,5 +1,6 @@
 package ai.eliza.passwords;
 
+import ai.eliza.plugins.passwords.EditorDrafts;
 import ai.eliza.plugins.passwords.PasswordEditorPolicy;
 import ai.eliza.plugins.passwords.PasswordFormPolicy;
 import ai.eliza.plugins.passwords.PasswordFormPolicy.Node;
@@ -289,18 +290,52 @@ public final class PasswordPolicyCheck {
   }
 
   private void editor() throws Exception {
-    check("nothing creates an entry", !PasswordEditorPolicy.admit(List.<String>of().iterator(), null, null).editing());
-    PasswordEditorPolicy.Request edit = PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", 3);
+    check("nothing creates an entry", !PasswordEditorPolicy.admit(List.<String>of().iterator(), null, null, null).editing());
+    PasswordEditorPolicy.Request edit = PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", 3, null);
     check("an edit names an entry and its revision", edit.editing() && edit.entryId.equals("id-1") && edit.expectedRevision == 3);
-    check("revision zero is a revision", PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", 0L).expectedRevision == 0);
-    rejects("a draft password", null, () -> PasswordEditorPolicy.admit(List.of("password").iterator(), null, null));
-    rejects("an edit with a draft password", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision", "password").iterator(), "id-1", 3));
-    rejects("an entry without a revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId").iterator(), "id-1", null));
-    rejects("a revision without an entry", null, () -> PasswordEditorPolicy.admit(List.of("expectedRevision").iterator(), null, 3));
-    rejects("an empty entry id", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "", 3));
-    rejects("a negative revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", -1));
-    rejects("a text revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", "3"));
-    rejects("a fractional revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", 1.5));
+    check("revision zero is a revision", PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", 0L, null).expectedRevision == 0);
+    rejects("a draft password", null, () -> PasswordEditorPolicy.admit(List.of("password").iterator(), null, null, null));
+    rejects("an edit with a draft password", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision", "password").iterator(), "id-1", 3, null));
+    rejects("an entry without a revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId").iterator(), "id-1", null, null));
+    rejects("a revision without an entry", null, () -> PasswordEditorPolicy.admit(List.of("expectedRevision").iterator(), null, 3, null));
+    rejects("an empty entry id", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "", 3, null));
+    rejects("a negative revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", -1, null));
+    rejects("a text revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", "3", null));
+    rejects("a fractional revision", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision").iterator(), "id-1", 1.5, null));
+    // spec/os/android/passwords/vault.md, "A held draft opens one editor once and expires"
+    long[] now = {1_000};
+    boolean[] sameAccount = {true};
+    EditorDrafts drafts = new EditorDrafts(() -> now[0], RANDOM);
+    char[] typed = "synthetic-draft".toCharArray();
+    String reference = drafts.hold(EditorDrafts.Kind.PASSWORD, typed, () -> sameAccount[0]);
+    PasswordEditorPolicy.Request drafted = PasswordEditorPolicy.admit(List.of("draft").iterator(), null, null, reference);
+    check("a held draft creates by reference", !drafted.editing() && reference.equals(drafted.draft));
+    rejects("a draft that is not a reference", null, () -> PasswordEditorPolicy.admit(List.of("draft").iterator(), null, null, "synthetic-draft"));
+    rejects("a draft for an existing entry", null, () -> PasswordEditorPolicy.admit(List.of("entryId", "expectedRevision", "draft").iterator(), "id-1", 3, reference));
+    rejects("an empty draft", null, () -> drafts.hold(EditorDrafts.Kind.PASSWORD, new char[0], () -> true));
+    Arrays.fill(typed, 'x');
+    check("an unknown reference opens empty and leaves the draft", drafts.take("0".repeat(48), EditorDrafts.Kind.PASSWORD) == null);
+    now[0] += EditorDrafts.TTL_MILLIS - 1;
+    check("a held draft reaches one editor", Arrays.equals("synthetic-draft".toCharArray(), drafts.take(reference, EditorDrafts.Kind.PASSWORD)));
+    check("a second use opens empty", drafts.take(reference, EditorDrafts.Kind.PASSWORD) == null);
+    String expired = drafts.hold(EditorDrafts.Kind.PASSWORD, typed, () -> true);
+    now[0] += EditorDrafts.TTL_MILLIS;
+    check("an expired draft opens empty", drafts.take(expired, EditorDrafts.Kind.PASSWORD) == null);
+    String otherAccount = drafts.hold(EditorDrafts.Kind.PASSWORD, typed, () -> sameAccount[0]);
+    sameAccount[0] = false;
+    check("another account opens empty", drafts.take(otherAccount, EditorDrafts.Kind.PASSWORD) == null);
+    sameAccount[0] = true;
+    check("a draft its account refused is gone", drafts.take(otherAccount, EditorDrafts.Kind.PASSWORD) == null);
+    String unchecked = drafts.hold(EditorDrafts.Kind.PASSWORD, typed, () -> { throw new IllegalStateException(); });
+    check("an account that cannot be checked opens empty", drafts.take(unchecked, EditorDrafts.Kind.PASSWORD) == null);
+    String card = drafts.hold(EditorDrafts.Kind.CARD_NUMBER, typed, () -> true);
+    check("a card number never reaches the password editor", drafts.take(card, EditorDrafts.Kind.PASSWORD) == null);
+    String replaced = drafts.hold(EditorDrafts.Kind.PASSWORD, typed, () -> true);
+    String locked = drafts.hold(EditorDrafts.Kind.PASSWORD, typed, () -> true);
+    check("a newer draft replaces the last", drafts.take(replaced, EditorDrafts.Kind.PASSWORD) == null);
+    drafts.dropExpired();
+    drafts.clear();
+    check("a lock erases a held draft", drafts.take(locked, EditorDrafts.Kind.PASSWORD) == null);
     check("metadata of an existing entry", PasswordEditorPolicy.metadataOnly(List.of("id", "label", "username", "websites", "keepBindings").iterator(), "id-1"));
     check("a password is not metadata", !PasswordEditorPolicy.metadataOnly(List.of("id", "password").iterator(), "id-1"));
     check("generation is not metadata", !PasswordEditorPolicy.metadataOnly(List.of("id", "generate").iterator(), "id-1"));

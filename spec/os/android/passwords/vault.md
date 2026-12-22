@@ -257,6 +257,36 @@ pure def lawRetiredEditorCannotSave(s: VaultUi, ticket: int): bool =
   (ticket != s.generation implies not(maySaveNativeCard(s, ticket, true, true)))
 ```
 
+### A held draft opens one editor once and expires
+
+A host that hears or reads a new password or card number in native code can
+place that one value in the native editor. It holds the value in memory and
+gets back a random reference. The page may pass on the reference but never
+receives the value, and cannot ask whether a reference is still good. The
+reference opens one new editor of its own kind, within two minutes, for the
+account that was current when the value was held. A newer draft, a lock, a
+sign-out, a change of the host's admission rule or the end of the two minutes
+erases it. An unlock prompt alone does not, because the owner may need to
+unlock before the editor can open. A used, expired, replaced or unknown
+reference, or one whose account has changed, opens an empty editor. Nothing
+is saved until the owner taps Save.
+
+```quint
+type DraftKind = PasswordDraft | CardNumberDraft
+type HeldDraft = { kind: DraftKind, heldForMs: int, used: bool, erased: bool, sameAccount: bool }
+pure def editorReceivesDraft(held: HeldDraft, opened: DraftKind): bool =
+  held.kind == opened and held.heldForMs >= 0 and held.heldForMs < 120000 and not(held.used) and not(held.erased) and held.sameAccount
+pure val freshDraft: HeldDraft = { kind: PasswordDraft, heldForMs: 0, used: false, erased: false, sameAccount: true }
+pure val heldValues = Set(freshDraft, { ...freshDraft, heldForMs: 120000 }, { ...freshDraft, used: true }, { ...freshDraft, erased: true },
+  { ...freshDraft, sameAccount: false }, { ...freshDraft, kind: CardNumberDraft, heldForMs: 119999 })
+pure def lawDraftOpensOnlyOnce(held: HeldDraft, opened: DraftKind): bool =
+  not(editorReceivesDraft({ ...held, used: true }, opened))
+pure def lawExpiredOrErasedDraftStaysOut(held: HeldDraft, opened: DraftKind): bool =
+  not(editorReceivesDraft({ ...held, heldForMs: 120000 }, opened)) and not(editorReceivesDraft({ ...held, erased: true }, opened))
+pure def lawAnotherAccountReceivesNoDraft(held: HeldDraft, opened: DraftKind): bool =
+  not(editorReceivesDraft({ ...held, sameAccount: false }, opened))
+```
+
 ### A card security code is kept, asked for and filled only when the host opts in
 
 A saved card holds no security code unless the host's own configuration says
@@ -280,7 +310,7 @@ pure def lawNoCodeUnlessTheHostKeepsIt(code: CardCode): bool =
 ### An edited card keeps the billing address left in the editor, and an expired card is kept and marked
 
 The editor shows the saved street, city, state and country, and saves exactly
-what the owner leaves there, so an address she empties stays empty. It never
+what the owner leaves there, so an emptied address stays empty. It never
 shows the saved number or security code. A card is good through the last day
 of its expiry month. After that it can still be saved, edited and chosen, and
 the editor and the card picker say that it has expired.

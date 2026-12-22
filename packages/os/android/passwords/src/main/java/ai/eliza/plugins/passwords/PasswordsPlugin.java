@@ -208,7 +208,7 @@ public class PasswordsPlugin extends Plugin {
   private void showCardEditor(PluginCall call, long originalTicket, Object ownerMonitor,
       BooleanSupplier stillCurrent) {
     PasswordEditorPolicy.Request request;
-    try { request = PasswordEditorPolicy.admit(call.getData().keys(), call.getData().opt("entryId"), call.getData().opt("expectedRevision")); }
+    try { request = PasswordEditorPolicy.admit(call.getData().keys(), call.getData().opt("entryId"), call.getData().opt("expectedRevision"), call.getData().opt("draft")); }
     catch (IllegalArgumentException invalid) { call.reject("Editor does not accept draft fields", "invalid"); return; }
     PasswordVaultAccess access = vault(call); if (access == null) return;
     Activity activity = getActivity();
@@ -353,7 +353,7 @@ public class PasswordsPlugin extends Plugin {
    */
   @PluginMethod public void openEditor(PluginCall call) {
     PasswordEditorPolicy.Request request;
-    try { request = PasswordEditorPolicy.admit(call.getData().keys(), call.getData().opt("entryId"), call.getData().opt("expectedRevision")); }
+    try { request = PasswordEditorPolicy.admit(call.getData().keys(), call.getData().opt("entryId"), call.getData().opt("expectedRevision"), call.getData().opt("draft")); }
     catch (IllegalArgumentException invalid) { call.reject("Editor does not accept draft fields", "invalid"); return; }
     PasswordVaultAccess access = vault(call); if (access == null) return;
     Activity activity = getActivity();

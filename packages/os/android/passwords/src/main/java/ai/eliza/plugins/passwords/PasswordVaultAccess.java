@@ -54,7 +54,7 @@ public final class PasswordVaultAccess {
     admission = rule;
     ADMISSION_GENERATION.incrementAndGet();
     PasswordVaultAccess current = instance;
-    if (current != null) current.invalidateRedactor();
+    if (current != null) { current.invalidateRedactor(); current.drafts.clear(); }
   }
   static boolean admitted(Context context) { return admission.admit(context); }
 
@@ -94,6 +94,7 @@ public final class PasswordVaultAccess {
 
   public final PasswordsConfig config;
   public final PasswordRequests requests = new PasswordRequests(SystemClock::elapsedRealtime, new SecureRandom());
+  private final EditorDrafts drafts = new EditorDrafts(SystemClock::elapsedRealtime, new SecureRandom());
   private final PasswordVaultStore store;
   private final PaymentCardVaultStore cardStore;
   private final CredentialAccessSession grant;
@@ -172,6 +173,7 @@ public final class PasswordVaultAccess {
       dismiss = SecretSurfaces.currentDismissal();
       grant.stop();
       invalidateRedactor();
+      drafts.clear();
     }
     closeSurfaces(dismiss);
     notifyLocked();
@@ -197,14 +199,29 @@ public final class PasswordVaultAccess {
   public synchronized long remainingMillis() { return grant.remainingMillis(); }
   public synchronized boolean pending() { return grant.pending(); }
   public void lock() {
-    synchronized (this) { grant.lock(); invalidateRedactor(); }
+    synchronized (this) { grant.lock(); invalidateRedactor(); drafts.clear(); }
     notifyLocked();
   }
   public void lock(long ticket) {
-    synchronized (this) { grant.lock(ticket); invalidateRedactor(); }
+    synchronized (this) { grant.lock(ticket); invalidateRedactor(); drafts.clear(); }
     notifyLocked();
   }
   void invalidateRedactor() { redactorCache.invalidate(); }
+
+  // spec/os/android/passwords/vault.md, "A held draft opens one editor once and expires"
+  public String holdEditorDraft(EditorDrafts.Kind kind, char[] value, BooleanSupplier stillCurrent) throws Exception {
+    if (!admitted(context)) throw new NotAdmitted();
+    String reference = drafts.hold(kind, value, stillCurrent);
+    main.postDelayed(drafts::dropExpired, EditorDrafts.TTL_MILLIS);
+    return reference;
+  }
+
+  void placeDraft(PasswordEditorPolicy.Request request, EditorDrafts.Kind kind, android.widget.EditText field) {
+    char[] value = request.draft == null ? null : drafts.take(request.draft, kind);
+    if (value == null) return;
+    try { if (admitted(context)) field.setText(java.nio.CharBuffer.wrap(value)); }
+    finally { java.util.Arrays.fill(value, '\0'); }
+  }
 
   // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"
   public LockSubscription onLocked(long ticket, Runnable listener) {
@@ -286,6 +303,7 @@ public final class PasswordVaultAccess {
       dismiss = SecretSurfaces.currentDismissal();
       grant.lock();
       invalidateRedactor();
+      drafts.clear();
       if (retireOwner) {
         requests.clear();
         SecretSurfaces.retireClipboard();
@@ -478,6 +496,7 @@ public final class PasswordVaultAccess {
         dismiss = SecretSurfaces.currentDismissal();
         grant.lock();
         invalidateRedactor();
+        drafts.clear();
         requests.clear();
         SecretSurfaces.retireClipboard();
         store.destroy();

@@ -106,6 +106,43 @@ public final class PasswordEditorInstrumentedTest {
     }
   }
 
+  private static List<String> openedWith(android.app.Activity activity, String reference) throws Exception {
+    PasswordVaultAccess access = PasswordVaultAccess.get(activity);
+    long ticket = access.begin();
+    assertTrue(access.complete(ticket, true));
+    PasswordEditor.open(activity, access, ticket, PasswordEditorPolicy.admit(List.of("draft").iterator(), null, null, reference), new PasswordEditor.Result() {
+      public void saved(String id, long revision) { fail("No save requested"); }
+      public void cancelled() {}
+    });
+    List<String> shown = new ArrayList<>();
+    for (View root : WindowInspector.getGlobalWindowViews()) {
+      List<EditText> candidate = new ArrayList<>(); fields(root, candidate);
+      if (candidate.size() == 4) for (EditText field : candidate) shown.add(field.getText().toString());
+    }
+    PasswordEditor.dismiss();
+    return shown;
+  }
+
+  // spec/os/android/passwords/vault.md, "A held draft opens one editor once and expires"
+  @Test public void aHeldDraftFillsOneEditorAndALockErasesIt() {
+    try (ActivityScenario<Host> scenario = ActivityScenario.launch(Host.class)) {
+      scenario.onActivity(activity -> {
+        try {
+          PasswordVaultAccess access = PasswordVaultAccess.get(activity);
+          List<String> empty = List.of("", "", "", "");
+          String held = access.holdEditorDraft(EditorDrafts.Kind.PASSWORD, "synthetic-draft".toCharArray(), () -> true);
+          assertEquals(List.of("", "", "", "synthetic-draft"), openedWith(activity, held));
+          assertEquals(empty, openedWith(activity, held));
+          String erased = access.holdEditorDraft(EditorDrafts.Kind.PASSWORD, "synthetic-draft".toCharArray(), () -> true);
+          access.lock();
+          assertEquals(empty, openedWith(activity, erased));
+          String retired = access.holdEditorDraft(EditorDrafts.Kind.PASSWORD, "synthetic-draft".toCharArray(), () -> false);
+          assertEquals(empty, openedWith(activity, retired));
+        } catch (Exception failure) { throw new AssertionError(failure); }
+      });
+    }
+  }
+
   @Test public void editorProtectsDraftsRejectsOverlapAndClearsOnStop() throws Exception {
     AtomicInteger cancellations = new AtomicInteger();
     List<EditText> drafts = new ArrayList<>();

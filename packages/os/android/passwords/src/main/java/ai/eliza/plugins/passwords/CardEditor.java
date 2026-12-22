@@ -66,6 +66,7 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
       editor.lockWatch = access.onLocked(ticket, editor::cancel);
       if (editor.finished) return;
       if (entry != null) editor.show(entry);
+      access.placeDraft(request, EditorDrafts.Kind.CARD_NUMBER, editor.cardNumber);
       editor.dialog.show();
     } catch (Exception failure) { editor.clear(); throw failure; }
   }
