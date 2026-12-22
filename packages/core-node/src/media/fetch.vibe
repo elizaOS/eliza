@@ -192,7 +192,7 @@ function parseContentDispositionFileName(
 }
 
 export function boundedSnippetMaxChars(maxChars: number): number {
-  return Number.isFinite(maxChars) ? maxChars : 200
+  return Number.isFinite(maxChars) && maxChars >= 1 ? Math.floor(maxChars) : 200
 }
 
 effect function readErrorBodySnippet(

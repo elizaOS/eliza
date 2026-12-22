@@ -5,4 +5,7 @@ it("NaN snippet maximum falls back to the default", () => {
   assert.strictEqual(boundedSnippetMaxChars(Number.NaN), 200)
   assert.strictEqual(boundedSnippetMaxChars(Number.POSITIVE_INFINITY), 200)
   assert.strictEqual(boundedSnippetMaxChars(80), 80)
+  assert.strictEqual(boundedSnippetMaxChars(0), 200)
+  assert.strictEqual(boundedSnippetMaxChars(-1), 200)
+  assert.strictEqual(boundedSnippetMaxChars(0.5), 200)
 })
