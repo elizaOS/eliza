@@ -1,0 +1,70 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  failureKeyTextShowsSomething,
+  failureKeyWordPattern,
+  readFailureKeyWord,
+} from "../src/runtime/failure-key-words.vibe"
+import {
+  assertRepeatedFailureLimitOrThrow,
+  type FailureLike,
+} from "../src/runtime/limits.vibe"
+
+function failure(overrides: Partial<FailureLike> = {}): FailureLike {
+  return { toolName: "web_search", error: "boom", success: false, ...overrides }
+}
+
+function exceeds(failures: FailureLike[], latestFailure: FailureLike): boolean {
+  try {
+    assertRepeatedFailureLimitOrThrow({ failures, latestFailure, maxRepeatedFailures: 2 })
+    return false
+  } catch {
+    return true
+  }
+}
+
+describe("failure comparison-key words", () => {
+  it("reads shipped tool and repeat words, restoring the shipped trim", () => {
+    for (const value of ["web_search", "mcp:server/tool", "Web Search", "café", "tool.v2", "attempt-1", "x"]) {
+      assert.strictEqual(readFailureKeyWord(value), value)
+      assert.isTrue(failureKeyWordPattern.test(value), value)
+    }
+    assert.strictEqual(readFailureKeyWord(" web_search "), "web_search")
+    assert.strictEqual(readFailureKeyWord("\tattempt-1\n"), "attempt-1")
+  })
+
+  it("refuses words that render as nothing or carry invisible characters", () => {
+    for (const value of ["\u2800", "\ufe0f", "\u034f", "\u115f", "\u3164", "\ue000", "\u0378", "\u200b", "web\u200bsearch", "web_search\u2800", "a\u202eb", "a\u0001b", "web  search", "web\tsearch", "", " ", "\u00a0"]) {
+      assert.strictEqual(readFailureKeyWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readFailureKeyWord(42), undefined)
+    assert.strictEqual(readFailureKeyWord(null), undefined)
+    assert.strictEqual(readFailureKeyWord(undefined), undefined)
+    assert.isFalse(failureKeyTextShowsSomething("\u2800 \ufe0f"))
+    assert.isTrue(failureKeyTextShowsSomething("boom"))
+  })
+
+  it("counts shipped and padded spellings of one failure together", () => {
+    assert.isTrue(exceeds([failure(), failure({ toolName: " web_search " })], failure()))
+    assert.isFalse(exceeds([failure({ toolName: "a_tool" }), failure({ toolName: "b_tool" })], failure({ toolName: "c_tool" })))
+    assert.isFalse(exceeds(
+      [failure({ repeatKey: "attempt-1" }), failure({ repeatKey: "attempt-2" })],
+      failure({ repeatKey: "attempt-3" }),
+    ))
+  })
+
+  it("gives a respelled tool, repeat key or error no fresh comparison key", () => {
+    assert.isTrue(exceeds(
+      [failure({ toolName: "\u2800" }), failure({ toolName: undefined })],
+      failure({ toolName: "web\u200bsearch" }),
+    ))
+    assert.isTrue(exceeds(
+      [failure({ repeatKey: "\u2800" }), failure({ repeatKey: "attempt-1\u200b" })],
+      failure(),
+    ))
+    assert.isTrue(exceeds(
+      [failure({ error: "\u2800" }), failure({ error: "" })],
+      failure({ error: undefined }),
+    ))
+  })
+})
