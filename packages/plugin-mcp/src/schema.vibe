@@ -181,13 +181,73 @@ function parameterDescription(node: unknown): string {
   return original === undefined ? stated : `${stated} JSON schema: ${original}`.trim()
 }
 
+function localRefTarget(ref: unknown, root: SchemaNode): SchemaNode | undefined {
+  if (typeof ref !== "string" || !ref.startsWith("#/")) return undefined
+  let current: unknown = root
+  for (const rawPart of ref.slice(2).split("/")) {
+    const part = rawPart.replace(/~1/g, "/").replace(/~0/g, "~")
+    if (Array.isArray(current)) {
+      const index = Number(part)
+      if (!Number.isInteger(index) || index < 0 || index >= current.length) return undefined
+      current = current[index]
+    } else if (isSchemaNode(current) && Object.hasOwn(current, part)) {
+      current = current[part]
+    } else {
+      return undefined
+    }
+  }
+  return isSchemaNode(current) ? current : undefined
+}
+
+function collectToolParameters(
+  node: unknown,
+  root: SchemaNode,
+  properties: Map<string, unknown>,
+  required: Set<string>,
+  seenRefs: Set<string>,
+): void {
+  if (!isSchemaNode(node)) return
+  if (typeof node.$ref === "string" && !seenRefs.has(node.$ref)) {
+    const target = localRefTarget(node.$ref, root)
+    if (target !== undefined) {
+      seenRefs.add(node.$ref)
+      collectToolParameters(target, root, properties, required, seenRefs)
+      seenRefs.delete(node.$ref)
+    }
+  }
+  if (isSchemaNode(node.properties)) {
+    for (const [name, child] of Object.entries(node.properties)) properties.set(name, child)
+  }
+  if (Array.isArray(node.required)) {
+    for (const name of node.required) {
+      if (typeof name === "string") required.add(name)
+    }
+  }
+  if (Array.isArray(node.allOf)) {
+    for (const branch of node.allOf) collectToolParameters(branch, root, properties, required, seenRefs)
+  }
+}
+
+function dereferenceParameter(node: unknown, root: SchemaNode, seenRefs = new Set<string>()): unknown {
+  if (!isSchemaNode(node) || typeof node.$ref !== "string" || seenRefs.has(node.$ref)) return node
+  const target = localRefTarget(node.$ref, root)
+  if (target === undefined) return node
+  seenRefs.add(node.$ref)
+  const siblings = Object.fromEntries(Object.entries(node).filter(([key]) => key !== "$ref"))
+  return dereferenceParameter({ ...target, ...siblings }, root, seenRefs)
+}
+
 export function mcpToolParameters(inputSchema: SchemaNode): ActionParameter[] {
-  const properties = isSchemaNode(inputSchema.properties) ? inputSchema.properties : {}
-  const required = Array.isArray(inputSchema.required) ? inputSchema.required : []
-  return Object.entries(properties).map(([name, node]) => ({
-    name,
-    description: parameterDescription(node),
-    required: required.includes(name),
-    schema: parameterShape(node, 0),
-  }))
+  const properties = new Map<string, unknown>()
+  const required = new Set<string>()
+  collectToolParameters(inputSchema, inputSchema, properties, required, new Set())
+  return [...properties.entries()].map(([name, node]) => {
+    const resolved = dereferenceParameter(node, inputSchema)
+    return {
+      name,
+      description: parameterDescription(resolved),
+      required: required.has(name),
+      schema: parameterShape(resolved, 0),
+    }
+  })
 }
