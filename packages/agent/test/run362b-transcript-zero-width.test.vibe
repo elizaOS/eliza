@@ -5,4 +5,5 @@ it("No words are heard in a transcript that renders as nothing", () => {
   assert.deepStrictEqual(heardOf({ text: "\u200b" }), { kind: "blank" })
   assert.deepStrictEqual(heardOf({ text: "\u2060" }), { kind: "blank" })
   assert.deepStrictEqual(heardOf({ text: "hello" }), { kind: "words", text: "hello" })
+  assert.deepStrictEqual(heardOf({ text: "hel\u200blo" }), { kind: "words", text: "hello" })
 })
