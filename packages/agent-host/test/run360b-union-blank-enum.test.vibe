@@ -5,5 +5,8 @@ it("No proposal branch shares over an enum value that renders as nothing", () =>
   const branch = (values: string[]) => ({ type: "object", additionalProperties: false, properties: { mode: { type: "string", enum: values } }, required: ["mode"] }) as never
   assert.strictEqual(sharedBranches([branch(["", "a"]), branch(["b"])]).length, 2)
   assert.strictEqual(sharedBranches([branch(["\u200b", "a"]), branch(["b"])]).length, 2)
+  assert.strictEqual(sharedBranches([branch(["a", " a "]), branch(["b"])]).length, 2)
+  assert.strictEqual(sharedBranches([branch(["a", "\u200ba"]), branch(["b"])]).length, 2)
+  assert.strictEqual(sharedBranches([branch(["\u034f", "a"]), branch(["b"])]).length, 2)
   assert.strictEqual(sharedBranches([branch(["a"]), branch(["b"])]).length, 1)
 })
