@@ -209,6 +209,9 @@ async function requireComposableLoopbackChat(ctx: LoopbackCtx, wire: string, sig
   const { state } = ctx
   const local = chatAccess(state.chatOverlays.get(wire))
   const current = local.safetyState === "Changed" || local.requestState !== "Accepted" ? undefined : await lookupLoopbackChat(ctx, wire, signal)
+  if (current?.kind === "GroupV2" && !current.isMember) {
+    throw new SignalWireError(409, "NOT_GROUP_MEMBER", `Rejoin the group before ${verb}.`)
+  }
   const access = chatAccess(state.chatOverlays.get(wire), current?.kind, current)
   if (access.safetyState === "Changed") {
     throw new SignalWireError(409, "SAFETY_NUMBER_CHANGED", `Safety number changed. Verify before ${verb}.`)
@@ -404,6 +407,7 @@ function decodeBridgeChat(raw: unknown, state: LoopbackState): SignalChat | unde
   const inviteLink = readStr(rec, "inviteLink")?.trim()
   const memberCount = readNum(rec, "memberCount")
   const rawMembers = Array.isArray(rec.members) ? rec.members : undefined
+  const seenMemberAcis = new Set<string>()
   const members = rawMembers?.flatMap((item) => {
     const m = asRecord(item)
     const mAci = readStr(m, "aci")?.trim()
@@ -411,8 +415,11 @@ function decodeBridgeChat(raw: unknown, state: LoopbackState): SignalChat | unde
     const mName = readStr(m, "name")?.trim()
     const mPhone = readStr(m, "phone")?.trim()
     const role: "admin" | "member" = readStr(m, "role") === "admin" ? "admin" : "member"
+    const normalizedAci = normalizeWireChatId(mAci)
+    if (seenMemberAcis.has(normalizedAci)) return []
+    seenMemberAcis.add(normalizedAci)
     return [{
-      aci: normalizeWireChatId(mAci),
+      aci: normalizedAci,
       ...(mName === undefined || mName === "" ? {} : { name: mName }),
       ...(mPhone === undefined || mPhone === "" ? {} : { phone: mPhone }),
       role,
@@ -1050,7 +1057,7 @@ function loopbackGroupAndSafetyMethods(ctx: LoopbackCtx): Pick<
   const { state, bridgeJson, emit, persistOverlays } = ctx
   return {
     async createGroup(title, members, disappearingSeconds, adminOnly, signal) {
-      const body = await callBridgeOrUnsupported("Creating groups", () => bridgeJson("POST", "/groups", { title, members, disappearingSeconds, adminOnly }, signal))
+      const body = await callBridgeOrUnsupported("Creating groups", () => bridgeJson("POST", "/groups", { title, members: [...new Set(members)], disappearingSeconds, adminOnly }, signal))
       const decoded = decodeBridgeChat(body.group ?? body.chat ?? body, state)
       if (decoded === undefined) throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Could not read created group.")
       emit({ kind: "changed", chat: decoded.chat })
@@ -1068,7 +1075,7 @@ function loopbackGroupAndSafetyMethods(ctx: LoopbackCtx): Pick<
     async addGroupMembers(id, members, signal) {
       const wire = normalizeWireChatId(id)
       const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
-      const body = await callBridgeOrUnsupported("Adding group members", () => bridgeJson("POST", `/groups/${encodeURIComponent(bridgeChat)}/members`, { members }, signal))
+      const body = await callBridgeOrUnsupported("Adding group members", () => bridgeJson("POST", `/groups/${encodeURIComponent(bridgeChat)}/members`, { members: [...new Set(members)] }, signal))
       const decoded = decodeBridgeChat(body.group ?? body.chat ?? state.chats.get(wire), state)
       if (decoded === undefined) throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Could not update group members.")
       emit({ kind: "changed", chat: decoded.chat })

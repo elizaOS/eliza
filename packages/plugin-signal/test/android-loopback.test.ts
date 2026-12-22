@@ -1084,3 +1084,36 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it('counts each group member once and refuses sends after leaving the group (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+  const originalFetch = globalThis.fetch
+  const requests: Array<{ readonly method: string; readonly path: string; readonly body: unknown }> = []
+  globalThis.fetch = (input, init) => {
+    const url = new URL(String(input))
+    requests.push({
+      method: init?.method ?? "GET",
+      path: url.pathname,
+      body: typeof init?.body === "string" ? JSON.parse(init.body) as unknown : undefined,
+    })
+    const payload = url.pathname === "/v2/groups" ? { id: "team-1" } : { ok: true }
+    return Promise.resolve(new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } }))
+  }
+  try {
+    const api = createSignalServiceHttpApi("https://signal.example.test")
+    const signal = new AbortController().signal
+    const created = await api.createGroup("Team", ["aci:alice", "aci:bob", "aci:alice"], 0, false, signal)
+    assert.deepStrictEqual(created.members?.map((member) => member.aci), ["aci:alice", "aci:bob"])
+    assert.strictEqual(created.memberCount, 3)
+    const added = await api.addGroupMembers(created.chat, ["aci:bob", "aci:carol", "aci:carol"], signal)
+    assert.deepStrictEqual(added.members?.map((member) => member.aci), ["aci:alice", "aci:bob", "aci:carol"])
+    assert.strictEqual(added.memberCount, 4)
+    await api.leaveGroup(created.chat, signal)
+    const error = await api.send(created.chat, "still here?", "key-left", [], signal).then(() => undefined, (cause: unknown) => cause)
+    assert.ok(error instanceof SignalWireError)
+    assert.strictEqual(error.status, 409)
+    assert.strictEqual(error.code, "NOT_GROUP_MEMBER")
+    assert.strictEqual(requests.some((request) => request.method === "PUT" && request.path.startsWith("/v1/messages/")), false)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})

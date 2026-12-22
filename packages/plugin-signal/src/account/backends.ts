@@ -111,6 +111,9 @@ function requireComposableHttpChat(state: HttpServiceState, chat: string, verb: 
   if (current?.requestState === "PendingRequest" || current?.requestState === "Blocked") {
     throw new SignalWireError(409, "REQUEST_NOT_ACCEPTED", `Accept the message request before ${verb}.`)
   }
+  if (current?.kind === "GroupV2" && !current.isMember) {
+    throw new SignalWireError(409, "NOT_GROUP_MEMBER", `Rejoin the group before ${verb}.`)
+  }
   return current
 }
 
@@ -1492,7 +1495,8 @@ function httpGroupSafetyMethods(ctx: HttpServiceCtx): Pick<
 
   return {
     async createGroup(title, members, disappearingSeconds, adminOnly, signal) {
-      const res = await request("POST", "/v2/groups", { title, members, disappearingSeconds, adminOnly }, signal)
+      const uniqueMembers = [...new Set(members)].filter((aci) => aci !== state.profile?.aci)
+      const res = await request("POST", "/v2/groups", { title, members: uniqueMembers, disappearingSeconds, adminOnly }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "GROUP_CREATE_FAILED", "Could not create group.")
       const rawId = readStr(res.data, "id") ?? `group:${randomUUID().replace(/-/g, "").slice(0, 16)}`
       const chat = rawId.startsWith("group:") ? rawId : `group:${rawId}`
@@ -1511,8 +1515,8 @@ function httpGroupSafetyMethods(ctx: HttpServiceCtx): Pick<
         isMember: true,
         isAdmin: true,
         adminOnly,
-        memberCount: members.length + 1,
-        members: members.map((aci) => ({ aci, role: "member" })),
+        memberCount: uniqueMembers.length + 1,
+        members: uniqueMembers.map((aci) => ({ aci, role: "member" })),
       }
       state.chats.set(chat, created)
       await persist()
@@ -1544,9 +1548,10 @@ function httpGroupSafetyMethods(ctx: HttpServiceCtx): Pick<
       const current = state.chats.get(id)
       if (current === undefined || current.kind !== "GroupV2") throw new SignalWireError(404, "GROUP_NOT_FOUND", "Group not found.")
       if (current.adminOnly && !current.isAdmin) throw new SignalWireError(403, "ADMIN_REQUIRED", "Only group admins can add members.")
-      const res = await request("PATCH", `/v2/groups/${encodeURIComponent(id)}`, { addMembers: members }, signal)
+      const newMembers = [...new Set(members)].filter((aci) => aci !== state.profile?.aci && !(current.members ?? []).some((m) => m.aci === aci))
+      const res = await request("PATCH", `/v2/groups/${encodeURIComponent(id)}`, { addMembers: newMembers }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "GROUP_UPDATE_FAILED", "Could not add group members.")
-      const merged = [...(current.members ?? []), ...members.filter((aci) => !(current.members ?? []).some((m) => m.aci === aci)).map((aci) => ({ aci, role: "member" as const }))]
+      const merged = [...(current.members ?? []), ...newMembers.map((aci) => ({ aci, role: "member" as const }))]
       const updated: SignalChat = { ...current, members: merged, memberCount: merged.length + 1 }
       state.chats.set(id, updated)
       await persist()
