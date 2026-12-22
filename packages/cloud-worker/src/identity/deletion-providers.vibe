@@ -214,7 +214,12 @@ function googleReply(failure: GoogleFailure): ProviderReply<never> {
 
 export effect function revokeGoogle(connection: GoogleConnection | undefined): ProviderReply<void>!!GoogleContext {
   if (connection === undefined) return missingGoogle
-  const open = effect () => connection.kind === "layered" ? (try openTokens(connection.sealed)).refreshToken : try openWorkerRefresh(connection.custody)
+  const open = effect () => {
+    if (connection.kind !== "layered") return try openWorkerRefresh(connection.custody)
+    const held = try openTokens(connection.sealed)
+    const refresh = held.refreshToken.trim()
+    return refresh !== "" ? refresh : held.accessToken.trim()
+  }
   const token = open() catch () => undefined
   if (token === undefined || token === "") return { kind: "refused", code: "SealingFailed" }
   return try Effect.match(revokeToken(token), {
@@ -225,6 +230,15 @@ export effect function revokeGoogle(connection: GoogleConnection | undefined): P
 
 export effect function lookUpGoogle(connection: GoogleConnection | undefined): ProviderReply<LookupResult>!!GoogleContext {
   if (connection === undefined) return missingGoogle
+  if (connection.kind === "layered") {
+    const held = openTokens(connection.sealed) catch () => undefined
+    if (held === undefined) return { kind: "unknown", cause: "Google's stored tokens could not be opened" }
+    if (held.refreshToken.trim() === "") {
+      return held.accessToken.trim() === ""
+        ? { kind: "unknown", cause: "Google's stored tokens are empty" }
+        : { kind: "applied", value: { tag: "NothingSeen" } }
+    }
+  }
   const lookup = effect {
     if (connection.kind === "layered") try refreshAccess(connection.sealed)
     else try workerGrantStillHeld(connection.custody)
