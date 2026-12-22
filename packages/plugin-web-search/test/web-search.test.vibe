@@ -417,6 +417,7 @@ describe("Authorized browser-first web search", () => {
     const executed: unknown[] = []
     let resolvedTargets = 0
     let profileNow = "owner-profile"
+    let duplicateMainFrame = false
     let snapshotLinks: Array<{ href: string; heading: string }> = [
       { href: "https://www.google.com/url?q=https%3A%2F%2Frail.example%2Fschedules", heading: "Rail Schedules" },
       { href: "https://google.com/url?url=https%3A%2F%2Frail.example%2Ffares", heading: "Rail Fares" },
@@ -462,6 +463,17 @@ describe("Authorized browser-first web search", () => {
                   readyState: "complete",
                   elements: snapshotLinks,
                 },
+                ...(duplicateMainFrame
+                  ? [{
+                      complete: true,
+                      frameId: 0,
+                      url: "https://stale.example/old",
+                      title: "Stale page",
+                      text: "Stale page text",
+                      readyState: "complete",
+                      elements: snapshotLinks,
+                    }]
+                  : []),
               ],
             },
           },
@@ -548,6 +560,14 @@ describe("Authorized browser-first web search", () => {
       code: "WEB_SEARCH_BROWSER_UNAVAILABLE",
     })
     expect(keylessMock).not.toHaveBeenCalled()
+
+    snapshotLinks = [{ href: "https://rail.example/schedules", heading: "Rail Schedules" }]
+    duplicateMainFrame = true
+    await expect(searchBrowserFirstWeb(runtime, "train schedules")).rejects.toMatchObject({
+      code: "WEB_SEARCH_BROWSER_UNAVAILABLE",
+    })
+    expect(keylessMock).not.toHaveBeenCalled()
+    duplicateMainFrame = false
 
     profileNow = "other-profile"
     const actionFallback = vi.fn(async () => mcpResponse('{"results":[{"url":"https://fallback.example/ok","title":"Fallback"}]}'))
