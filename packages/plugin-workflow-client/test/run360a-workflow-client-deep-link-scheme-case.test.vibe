@@ -9,6 +9,10 @@ describe("workflow run deep link scheme case", () => {
         { runId: "run-1", workflowId: "flow-1", versionId: "v1" },
       )
       assert.isUndefined(parseWorkflowRunDeepLink("other://workflows/runs/run-1?workflowId=flow-1&versionId=v1"))
+      assert.deepStrictEqual(
+        parseWorkflowRunDeepLink("ELIZA://WORKFLOWS/runs/run-1?workflowId=flow-1&versionId=v1"),
+        { runId: "run-1", workflowId: "flow-1", versionId: "v1" },
+      )
       assert.isUndefined(parseWorkflowRunDeepLink("ELIZA://WORKFLOWS/RUNS/run-1?WORKFLOWID=flow-1&VERSIONID=v1"))
     })
   })
