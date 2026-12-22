@@ -5,4 +5,8 @@ it("A JSON post answers however its content type is spaced", () => {
   assert.isTrue(isJsonContentType("application/json ; charset=utf-8"))
   assert.isTrue(isJsonContentType("application/json;charset=utf-8"))
   assert.isFalse(isJsonContentType("application/jsonx"))
+  // Empty parameters are tolerated; structured suffixes are not JSON here.
+  assert.isTrue(isJsonContentType("application/json;"))
+  assert.isTrue(isJsonContentType("application/json ; "))
+  assert.isFalse(isJsonContentType("application/vnd.api+json"))
 })
