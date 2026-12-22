@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import {
   NOTES_LIST_FILTER_CAPABILITY,
+  NotesClientRefused,
   clipLongTranscript,
   createNotesClient,
   draftRecoveryMode,
@@ -248,5 +249,27 @@ it.effect('Notes audio custody governs retention plans, operation receipts, tran
     assert.isTrue(mayUploadWindow(win.result, true, true, false))
     assert.isFalse(mayUploadWindow(emptyWin.result, true, true, false))
     assert.isTrue(mayPublishSilence(emptyWin.result, true, true, false))
+  })
+})
+
+it.effect('Notes client refuses a note chronology that cannot have happened (spec/notes/client.md, "Story: Read and save a note under the current connection")', () => effect {
+  const snapshots: unknown[] = [
+    { notes: [sampleNote("note-1", "Shopping", "milk")], revision: 1, trash: [{ note: sampleNote("note-2", "Old", "gone"), deletedAt: "2026-12-02T00:00:00.000Z" }] },
+    { notes: [{ ...sampleNote("note-1", "Shopping", "milk"), createdAt: "2026-12-02T00:00:00.000Z" }], revision: 1, trash: [] },
+    { notes: [], revision: 1, trash: [{ note: { ...sampleNote("note-2", "Old", "gone"), updatedAt: "2026-12-03T00:00:00.000Z" }, deletedAt: "2026-12-02T00:00:00.000Z" }] },
+  ]
+  const client = createNotesClient({
+    async fetch<T>(): Promise<T> {
+      return { success: true, data: snapshots.shift() } as T
+    },
+  })
+  const accepted = try Effect.tryPromise(() => client.readState())
+  const updatedFirst = try Effect.flip(Effect.tryPromise({ try: () => client.readState(), catch: (error) => error }))
+  const deletedFirst = try Effect.flip(Effect.tryPromise({ try: () => client.readState(), catch: (error) => error }))
+  try Effect.try(() => {
+    assert.equal(accepted.notes.length, 1)
+    assert.equal(accepted.trash?.length, 1)
+    assert.instanceOf(updatedFirst, NotesClientRefused)
+    assert.instanceOf(deletedFirst, NotesClientRefused)
   })
 })
