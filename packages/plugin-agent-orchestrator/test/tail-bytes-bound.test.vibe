@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTailBytes } from "../src/optimization.vibe"
+
+it("NaN tail byte maximum falls back to the default", () => {
+  assert.strictEqual(boundedTailBytes(Number.NaN), 2048)
+  assert.strictEqual(boundedTailBytes(Number.POSITIVE_INFINITY), 2048)
+  assert.strictEqual(boundedTailBytes(undefined), 2048)
+  assert.strictEqual(boundedTailBytes(512), 512)
+})
