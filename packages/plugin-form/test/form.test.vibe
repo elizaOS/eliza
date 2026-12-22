@@ -357,3 +357,30 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     })
   })
 })
+
+describe("Submit validation across several working forms (spec/form/index.md, \"Story: Complete a form across several turns\")", () => {
+  it.effect("Validates submission when a later working form is ready even though the first is not (spec/form/index.md, \"Only a complete, current form can be submitted, and its result is frozen\")", () => effect {
+    const { runtime, formService } = formRuntime(() => 1_000)
+    try formService.registerDefinitionEffect({
+      formId: "intake",
+      ttlMs: 10_000,
+      controls: [{ name: "name", required: true }],
+    })
+    const ownerId = "00000000-0000-4000-8000-0000000000ad"
+    try formService.startSessionEffect({ ownerId, sessionId: "s-1" }, { formId: "intake" })
+    try formService.startSessionEffect({ ownerId, sessionId: "s-2" }, { formId: "intake" })
+    try formService.recordAnswerEffect(
+      { ownerId, sessionId: "s-2" },
+      { question: "name", answerText: "Ada", confirmed: true },
+    )
+    const msg = participantMessage(ownerId, "submit the second form")
+    const canSubmit = try promise(() => Promise.resolve(formSubmitAction.validate(runtime, msg)))
+    try Effect.try(() => assert.strictEqual(canSubmit, true))
+    const submitted = try promise(() => formSubmitAction.handler(runtime, msg, emptyState, { parameters: { sessionId: "s-2" } }, undefined))
+    const first = try formService.readSessionEffect({ ownerId, sessionId: "s-1" })
+    try Effect.try(() => {
+      assert.strictEqual(submitted.success, true)
+      assert.strictEqual(first.formPhase, "WorkingForm")
+    })
+  })
+})
