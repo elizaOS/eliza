@@ -65,6 +65,7 @@ import {
 import { decodedImage, encoded, fittedSize, imageRefused, rasterOf, readBytes, type ImageRefused } from "./images.vibe"
 import { scanTextLayer, type ScanTextLine } from "./scan-text-layer.vibe"
 import { field } from "./record-field.vibe"
+import { readTableWord } from "./table-words.vibe"
 import { localUrl, openWorker, type WorkerPort } from browser
 
 export interface OcrConfig {
@@ -114,7 +115,7 @@ function replyOf(port: WorkerPort, data: unknown): OcrReply {
     sameWorker: field(data, "workerId") === port.id,
     jobNumber: typeof job === "string" && /^[1-9]\d{0,8}$/.test(job) ? Number(job) : -1,
     actionName: step,
-    kind: kinds[String(field(data, "status"))] ?? "OtherOcrReply",
+    kind: readTableWord(kinds, String(field(data, "status"))) ?? "OtherOcrReply",
     hasProgressStatus: typeof field(progress, "status") === "string",
     progressFinite: Number.isFinite(field(progress, "progress")),
   }
@@ -140,7 +141,7 @@ effect function layoutLines(blocks: unknown, width: number, height: number): Sca
 
 export effect function recognizeLocalText(config: OcrConfig, image: Blob, onProgress: (value: OcrProgress) => void = () => {},
   layout = false, reviewCurrent: () => boolean = () => true): OcrResult!(OcrRefused | ImageRefused) {
-  if (!admitsOcrBlob(imageTypes[image.type] ?? "OtherOcrImage", image.size, false)) throw imageRefused("unsupported")
+  if (!admitsOcrBlob(readTableWord(imageTypes, image.type) ?? "OtherOcrImage", image.size, false)) throw imageRefused("unsupported")
   const page = try scoped(effect {
     const bitmap = try decodedImage(image)
     if (!admitsOcrBitmap(bitmap.width > 0, bitmap.height > 0, bitmap.width, bitmap.height)) throw imageRefused("too-many-pixels")

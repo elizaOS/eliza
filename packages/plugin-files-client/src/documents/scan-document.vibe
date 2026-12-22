@@ -12,6 +12,7 @@ import {
 } from "../../gen/files__scan__review.effect.vibe"
 import { decodedImage, imageAdmitted } from "./images.vibe"
 import { scanExportRetryable } from "./scan-pdf.vibe"
+import { readTableWord } from "./table-words.vibe"
 import type { createScanDraftStore, ScanDraft } from "./scan-draft.vibe"
 import type { ScanTextLine } from "./scan-text-layer.vibe"
 import { reviewId } from browser
@@ -151,7 +152,7 @@ export effect function createScanDocument(options: ScanDocumentOptions = {}) {
 
   effect function put(image: Blob, index?: number): ScanPage!ScanDocumentRefused {
     const size = try mapError(scoped(map(decodedImage(image), ({ width, height }) => ({ width, height }))), () => new ScanDocumentRefused({ reason: "page" }))
-    if (!allowsScanPage({ format: formats[image.type] ?? "ScanUnsupported", bytes: image.size, ...size })) throw new ScanDocumentRefused({ reason: "page" })
+    if (!allowsScanPage({ format: readTableWord(formats, image.type) ?? "ScanUnsupported", bytes: image.size, ...size })) throw new ScanDocumentRefused({ reason: "page" })
     const page: ScanPage = { id: try nextNumber(), image, textLayer: null }
     try edit((current) => index === undefined ? [...current, page]
       : index >= 0 && index < current.length ? current.map((old, at) => (at === index ? page : old)) : undefined)

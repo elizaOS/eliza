@@ -38,6 +38,7 @@ import {
   type LinkRef, type SourceDescriptor, type SourceKind, type SourceMime, type SourceStore,
 } from "../../gen/files__sourceReferences.effect.vibe"
 import { decodeBase64, parsedUrl, sha256Hex, utf8 } from browser
+import { readTableWord } from "./table-words.vibe"
 export { decodeBase64 }
 
 export const SOURCE_DOCUMENT_TYPES = ["text/plain", "application/pdf", "image/png", "image/jpeg", "image/webp"] as const
@@ -82,7 +83,7 @@ function descriptorOf(value: unknown): SourceDescriptor {
     schema: field(value, "version") === 1 ? 1 : 0,
     nameUnits: typeof name === "string" ? name.length : 0,
     safeName: typeof name === "string" && !control(name, "\\/"),
-    mime: typeof mime === "string" ? mimes[mime] ?? "Unsupported" : "Unsupported",
+    mime: typeof mime === "string" ? readTableWord(mimes, mime) ?? "Unsupported" : "Unsupported",
     digest: typeof sha === "string" ? sha : "",
     hashValid: typeof sha === "string" && hex64.test(sha),
     bytes: typeof size === "number" && Number.isSafeInteger(size) ? size : -1,
@@ -189,7 +190,7 @@ export effect function reviewDocumentBytes(name: string, mimeType: string, bytes
   const sha256 = try tryPromise({ try: () => sha256Hex(bytes), catch: () => sourceRefused("unreadable") })
   const descriptor = descriptorOf({ version: 1, name, mimeType, sha256, size: bytes.length })
   if (!validDescriptor(descriptor)) throw sourceRefused(descriptor.safeName && descriptor.nameUnits <= 120 ? "content-mismatch" : "invalid-attachment")
-  if (!selectedDocumentAllowed(descriptor, extensions[mimeType]?.test(name.toLowerCase()) === true, content.matches)) throw sourceRefused("content-mismatch")
+  if (!selectedDocumentAllowed(descriptor, readTableWord(extensions, mimeType)?.test(name.toLowerCase()) === true, content.matches)) throw sourceRefused("content-mismatch")
   return { name, mimeType, size: bytes.length, sha256, ...(content.text === undefined ? {} : { text: content.text }) }
 }
 
@@ -220,7 +221,7 @@ export interface SourceReopen {
 export effect function admitSourceReopen(reopen: SourceReopen): DocumentSourceLink!SourceRefused {
   const descriptor = descriptorOf(reopen.link)
   const sha256 = try tryPromise({ try: () => sha256Hex(reopen.bytes), catch: () => sourceRefused("unreadable") })
-  const exact = exactSourceBytes(descriptor, mimes[reopen.mimeType] ?? "Unsupported", sha256, reopen.bytes.length)
+  const exact = exactSourceBytes(descriptor, readTableWord(mimes, reopen.mimeType) ?? "Unsupported", sha256, reopen.bytes.length)
   const content = contentMatches(reopen.mimeType, reopen.bytes).matches
   if (!exact || !content) throw sourceRefused("changed")
   if (!allowsSourceDispatch(exact, content, reopen.accessible, reopen.approved, reopen.currentGeneration, reopen.focused)) throw sourceRefused("not-current")

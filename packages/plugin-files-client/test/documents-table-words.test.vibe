@@ -1,0 +1,43 @@
+// spec/files/localOcr.md, "One exact worker reply advances the next local OCR action"; spec/files/scan/review.md, "Page batches meet every image, count and size limit"; spec/files/sourceReferences.md, "Link metadata names approved content without authorizing a read"
+import { assert, it } from "@effect/vitest"
+import { readTableWord } from "../src/documents/table-words.vibe"
+import { documentSourceOf } from "../src/documents/source-links.vibe"
+
+const kinds = { progress: "OcrProgressReply", resolve: "OcrResolveReply", reject: "OcrRejectReply" } as const
+const imageTypes = { "image/jpeg": "OcrJpeg", "image/png": "OcrPng", "image/webp": "OcrWebp" } as const
+const formats = { "image/jpeg": "ScanJpeg", "image/png": "ScanPng", "image/webp": "ScanWebp" } as const
+const mimes = { "application/pdf": "Pdf", "image/png": "Png", "image/jpeg": "Jpeg", "image/webp": "Webp", "text/plain": "PlainText" } as const
+const extensions = { "text/plain": /\.txt$/, "application/pdf": /\.pdf$/, "image/png": /\.png$/, "image/jpeg": /\.jpe?g$/, "image/webp": /\.webp$/ } as const
+const inherited = ["__proto__", "constructor", "toString", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]
+
+it('document table words read only their own entries (spec/files/localOcr.md, "One exact worker reply advances the next local OCR action")', () => {
+  // Positive controls: every written entry still reads exactly as before.
+  assert.strictEqual(readTableWord(kinds, "progress"), "OcrProgressReply")
+  assert.strictEqual(readTableWord(kinds, "resolve"), "OcrResolveReply")
+  assert.strictEqual(readTableWord(kinds, "reject"), "OcrRejectReply")
+  assert.strictEqual(readTableWord(imageTypes, "image/jpeg"), "OcrJpeg")
+  assert.strictEqual(readTableWord(imageTypes, "image/png"), "OcrPng")
+  assert.strictEqual(readTableWord(formats, "image/webp"), "ScanWebp")
+  assert.strictEqual(readTableWord(mimes, "application/pdf"), "Pdf")
+  assert.strictEqual(readTableWord(mimes, "text/plain"), "PlainText")
+  assert.strictEqual(readTableWord(extensions, "image/jpeg")?.test("photo.jpg"), true)
+  // An inherited Object member name is an unknown word, so each caller's
+  // fallback (OtherOcrReply / OtherOcrImage / ScanUnsupported / Unsupported)
+  // is what runs, never a prototype-chain value.
+  for (const word of inherited) {
+    assert.strictEqual(readTableWord(kinds, word), undefined, word)
+    assert.strictEqual(readTableWord(imageTypes, word), undefined, word)
+    assert.strictEqual(readTableWord(formats, word), undefined, word)
+    assert.strictEqual(readTableWord(mimes, word), undefined, word)
+    assert.strictEqual(readTableWord(extensions, word), undefined, word)
+  }
+  // Unknown and respelled words stay unknown: nothing is trimmed or folded
+  // into an entry it merely resembles.
+  for (const word of ["mystery", "Progress", " progress ", "IMAGE/PNG", "image/PNG", ""]) {
+    assert.strictEqual(readTableWord(kinds, word), undefined, word)
+    assert.strictEqual(readTableWord(mimes, word), undefined, word)
+  }
+  // A link whose mime type is an inherited name names no approved content.
+  assert.strictEqual(documentSourceOf({ version: 1, name: "notes.txt", mimeType: "constructor", sha256: "a".repeat(64), size: 12 }), undefined)
+  assert.strictEqual(documentSourceOf({ version: 1, name: "notes.txt", mimeType: "text/plain", sha256: "a".repeat(64), size: 12 })?.mimeType, "text/plain")
+})
