@@ -10,4 +10,7 @@ it("No trajectory step id is admitted that renders as nothing", () => {
   assert.strictEqual(writtenStepId("\ud800"), null)
   assert.strictEqual(writtenStepId("\ufe0f"), null)
   assert.strictEqual(writtenStepId("a\u200bb"), null)
+  assert.strictEqual(writtenStepId("a\u3000b"), null)
+  assert.strictEqual(writtenStepId("a\u00a0b"), null)
+  assert.strictEqual(writtenStepId("a\u2007b"), null)
 })
