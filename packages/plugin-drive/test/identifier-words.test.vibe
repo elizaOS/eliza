@@ -1,0 +1,64 @@
+// spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  driveIdentifierWordsValid,
+  readDriveAccountWord,
+  readDriveIdWord,
+  readDriveIdentifierWord,
+  readOptionalDriveIdWord,
+  readOptionalDriveIdentifierWord,
+} from "../src/agent/identifier-words.vibe"
+
+describe("Drive identifier words", () => {
+  it('read exact-literal through one shared reader (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")', () => {
+    // Positive controls: the shipped spellings.
+    for (const word of ["file_1", "folder-2", "conn-owner", "ada@example.com", "example.com", "tok-1_ABC"]) {
+      assert.strictEqual(readDriveIdentifierWord(word), word)
+    }
+    for (const word of ["file_1", "a", "A".repeat(256)]) {
+      assert.strictEqual(readDriveIdWord(word), word)
+    }
+    // Optional words keep shipped ASCII padding; absent or
+    // ASCII-blank stays absent.
+    assert.strictEqual(readOptionalDriveIdWord(" folder_1 "), "folder_1")
+    assert.strictEqual(readOptionalDriveIdWord("\tfolder_1\t"), "folder_1")
+    assert.isUndefined(readOptionalDriveIdWord(undefined))
+    assert.isUndefined(readOptionalDriveIdWord("   "))
+    assert.strictEqual(readOptionalDriveIdentifierWord(" ada@example.com ", 320), "ada@example.com")
+    assert.isUndefined(readOptionalDriveIdentifierWord(undefined))
+    assert.strictEqual(driveIdentifierWordsValid([["file_1"], [undefined], ["tok", 2048]]), true)
+    // Padded, blank, invisible or respelled words refuse and
+    // target or grant nothing.
+    for (const word of [" file_1", "file_1 ", "", " ", "file\u200b_1", "\u00a0file_1", "file_1\u202e", "\ufefffile_1", "my file", "ｆile_1", "ada @example.com"]) {
+      assert.isUndefined(readDriveIdentifierWord(word))
+    }
+    for (const word of ["", " file_1", "file.1", "file/1", "file\u200b1", "A".repeat(257)]) {
+      assert.isUndefined(readDriveIdWord(word))
+    }
+    for (const word of ["\u00a0folder_1\u00a0", "folder\u200b_1", "folder.1", "ｆolder_1"]) {
+      assert.isNull(readOptionalDriveIdWord(word))
+    }
+    for (const word of ["\u00a0ada@example.com\u00a0", "ada\u200b@example.com", "example\u200b.com"]) {
+      assert.isNull(readOptionalDriveIdentifierWord(word, 320))
+    }
+    assert.strictEqual(driveIdentifierWordsValid([[" file_1"]]), false)
+    assert.isUndefined(readDriveIdentifierWord("x".repeat(65), 64))
+    assert.isUndefined(readDriveIdentifierWord(undefined))
+    assert.isUndefined(readDriveIdentifierWord(42))
+  })
+
+  it('reads the connected-account word exact (spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts")', () => {
+    // Shipped matching keeps ASCII padding, case-insensitive
+    // email and label words, and multi-word labels.
+    assert.isUndefined(readDriveAccountWord(undefined))
+    assert.isUndefined(readDriveAccountWord("  "))
+    assert.strictEqual(readDriveAccountWord(" ADA@example.com "), "ADA@example.com")
+    assert.strictEqual(readDriveAccountWord("My Work Account"), "My Work Account")
+    assert.strictEqual(readDriveAccountWord("conn-owner"), "conn-owner")
+    // A non-breaking-space account word names no grant instead
+    // of trimming to blank and selecting the first grant.
+    for (const word of ["\u00a0", "\u00a0ada@example.com\u00a0", "ada\u200b@example.com", "\u200b", "ｗork"]) {
+      assert.isNull(readDriveAccountWord(word))
+    }
+  })
+})
