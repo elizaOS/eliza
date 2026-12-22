@@ -3,6 +3,9 @@ import { voiceTextWritten } from "../src/security/voice-gate.vibe"
 
 it("No voice rewrite text renders as nothing", () => {
   assert.isFalse(voiceTextWritten("\u200b"))
+  assert.isFalse(voiceTextWritten("\u2060"))
+  assert.isFalse(voiceTextWritten("\ufe0f"))
+  assert.isFalse(voiceTextWritten("\u00ad"))
   assert.isFalse(voiceTextWritten("  "))
   assert.isTrue(voiceTextWritten("hello"))
 })
