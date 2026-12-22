@@ -231,6 +231,7 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
       cursors.delete(accountId)
       turns.delete(accountId)
       for (const key of [...seen.keys()]) if (key.startsWith(`${accountId}:`)) seen.delete(key)
+      for (const key of [...arrivedEvents.keys()]) if (key.startsWith(`${accountId}:`)) arrivedEvents.delete(key)
       for (const key of [...noticed.keys()]) if (key.startsWith(`${accountId}:`)) noticed.delete(key)
       try ports.workspaces.forget(accountId)
     },
