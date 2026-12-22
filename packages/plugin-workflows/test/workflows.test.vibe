@@ -7,10 +7,11 @@ import { assertModelOutputComplete, ChannelType, computeNextCronRunAtMs, Context
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
 import {
   compactStepOutput, digestZoneNote, keyValueIntentBackend, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice, revalidateWorkflowResultNotice, workflowApprovalNoticeIdentity, workflowResultNoticeIdentity, workflowApprovalProposalId, workflowNoticeReads, resolvePhoneCalendarRange, workflowClient, workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, validatePhoneWorkflowSpec, workflowRecovery, workflowSha, WorkflowLifecycleRejected, type PhoneWorkflowSpec, type WorkflowClient, type WorkflowRequest, type WorkflowRun, digestInbox, hostedDigestProtocol, missedRunNowOffers, DIGEST_MISSED_TEXT, workflowHttpError,
-  DraftWords, WorkflowDefinitions, WorkflowRows, WorkflowsBuilder, WorkflowsDraftDevice, WorkflowsList, WorkflowsScreenHost,
+  DraftWords, workflowSha, WorkflowDefinitions, WorkflowRows, WorkflowsBuilder, WorkflowsDraftDevice, WorkflowsList, WorkflowsScreenHost,
   appendDraft, builderJob, draftWords, readWorkflowList, renameDraft, workflowDefinitions, workflowRows,
 } from "@elizaos/plugin-workflow-client"
 import { importWorkflowSource, publishWorkflowSource, SourceRefused } from "../src/worker/source.vibe"
+import { runGenerated, type EngineMessage } from "../src/worker/engine.vibe"
 import { WORKFLOW_MODEL_DRAFT_STATIC_PREFIX } from "../src/worker/protocol.vibe"
 import { verifyWorkerArtifact, workerArtifactClosure, workerProvenance, WorkerArtifactRefused } from "@elizaos/plugin-workflow-worker"
 import { createWorkflowDispatchService, generatedDraftPrompt, generatedWorkflows, hostedDigests, openWorkflows, registerWorkflowDispatchService, unregisterWorkflowDispatchService, workflowPlugin, WORKFLOW_DEVICE_SERVICE, WORKFLOW_DISPATCH_SERVICE_TYPE, WORKFLOW_NATIVE_DIGEST_SERVICE, type WorkflowDevicePort, type WorkflowDraftOptions, type WorkflowHost, type WorkflowNativeDigests, type WorkflowNotice, type WorkflowSql } from "../src/index.vibe"
@@ -1512,6 +1513,29 @@ export default async function (ctx: WorkflowContext) {
   return { text, signal }
 }
 `
+
+it.live('Reject a generated step whose callback throws so the program can catch it (spec/workflow/generated.md, "Each call is journaled once, replays its recorded result, and diverges when its arguments change")', effect () => {
+  const js = `export default async function (ctx) {
+    try {
+      await ctx.step("boom", () => { throw new Error("step exploded") })
+    } catch (error) {
+      return "recovered: " + error.message
+    }
+    return "not recovered"
+  }`
+  const messages: EngineMessage[] = []
+  try runGenerated(
+    { type: "startGenerated", runId: "step-throw", js, jsDigest: try workflowSha(js), input: null, journal: [] },
+    {
+      effect send(message) { messages.push(message) },
+      effect checkpoint() { return "acknowledged" as const },
+      effect effectAnswer() { return { type: "cancel" } as const },
+    },
+  )
+  try check(() => assert.deepStrictEqual(messages, [
+    { type: "done", text: "recovered: step exploded", output: "recovered: step exploded" },
+  ]))
+})
 
 it.live('Turn on generated code only after review and resume it without repeating an effect (spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does"; spec/workflow/generated.md, "Story: Resume generated code after a wait without repeating what it already did"; spec/workflow/generated.md, "A draft the check refuses is repaired once before it is refused"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"; spec/workflow/notices.md, "A pending approval is offered again only while its run is unchanged and unsettled"; spec/workflow/notices.md, "A finished result is offered only for its own run, while its owner is current, under one identity per scope, run and version")', effect () => {
   const asked: string[] = []
