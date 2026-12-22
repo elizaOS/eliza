@@ -48,7 +48,9 @@ export function tailWellFormed(text: string, maxLength: number): string {
 export const MAX_WELL_FORMED_DEPTH = 64
 
 export function boundedWellFormedDepth(maxDepth: number | undefined): number {
-  return maxDepth !== undefined && Number.isFinite(maxDepth) ? maxDepth : MAX_WELL_FORMED_DEPTH
+  // Only NaN falls back: +Infinity is an intentional no-depth-cap
+  // opt-out (still bounded by MAX_WELL_FORMED_VISITS).
+  return maxDepth !== undefined && !Number.isNaN(maxDepth) ? maxDepth : MAX_WELL_FORMED_DEPTH
 }
 
 export const MAX_WELL_FORMED_VISITS = 65_536
