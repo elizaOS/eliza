@@ -30,7 +30,7 @@ export function resolveZone(named: string): string | undefined {
   const alias = plain.toLowerCase()
   if (Object.hasOwn(aliases, alias)) return aliases[alias]
   if (/^[+-](?:[01]\d|2[0-3]):[0-5]\d$/u.test(plain)) return ianaZone(plain)
-  return /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+){0,3}$/u.test(plain) ? ianaZone(plain) : undefined
+  return /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+){0,3}$/u.test(plain) ? ianaZone(plain) : undefined
 }
 
 opaque.knownZone = (named: string) => named !== "" && resolveZone(named) === named
