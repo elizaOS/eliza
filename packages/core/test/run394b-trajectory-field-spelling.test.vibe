@@ -9,4 +9,5 @@ it("A trajectory reads past its spelling", () => {
   assert.strictEqual(encodeTrajectoryFieldValueOrThrow({ ["ki\u206and"]: "tool\ufe0f" }), "{\"kind\":\"tool\"}")
   assert.deepStrictEqual(cloneTrajectoryValue({ a: 1, ["a\u2066"]: 2 }), { a: 1, "a (2)": 2 })
   assert.deepStrictEqual(cloneTrajectoryValue(new Map([["a", 1], ["a\u2069", 2]])), { a: 1, "a (2)": 2 })
+  assert.deepStrictEqual(cloneTrajectoryValue({ sym: Symbol("to\u2066ol\ufe0f") }), { sym: "Symbol(tool)" })
 })
