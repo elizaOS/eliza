@@ -283,9 +283,12 @@ export function createCannedMatcher<TReq, TRes>(options: CannedMatcherOptions<TR
         }
         if (rule.match && !rule.match(req, ctx)) continue;
 
+        const ruleId = describeRule(rule, i);
+        if (rule.respond === undefined && (!rule.sequence || rule.sequence.length === 0)) {
+          throw new Error(`Canned rule "${ruleId}" matched but defines neither "respond" nor non-empty "sequence"`);
+        }
         totalCalls = nextCall;
         ruleHits.set(i, priorHits + 1);
-        const ruleId = describeRule(rule, i);
         callHistory.push({ callCount: nextCall, turn, ruleId, req });
 
         if (rule.respond !== undefined) {
