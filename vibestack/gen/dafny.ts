@@ -191,6 +191,21 @@ interface EmitCtx {
   removeAtIndex: Map<string, number>;
 }
 
+/** Two declarations whose names plain-read (and escape) to the same
+ * Dafny name are a genuine clash: fail naming both original spellings
+ * instead of emitting duplicate declarations. */
+function assertNoDafnyNameCollisions(ir: ModuleIR, prefix: string): void {
+  const seen = new Map<string, string>();
+  const declarations = [...(ir.localTypedefs ?? []), ...(ir.vals ?? []), ...(ir.funs ?? []), ...(ir.consts ?? [])];
+  for (const d of declarations) {
+    const emitted = escapeDafny(prefix + dafnyText(d.name));
+    const earlier = seen.get(emitted);
+    if (earlier !== undefined && earlier !== d.name)
+      throw new Error(`Dafny declarations collide after canonicalisation: ${JSON.stringify(earlier)} and ${JSON.stringify(d.name)} both emit as ${emitted}`);
+    seen.set(emitted, d.name);
+  }
+}
+
 function collectModuleNames(ir: ModuleIR, prefix: string, ctorCounts: Map<string, number>, userNames: Set<string>) {
   const local = (n: string) => prefix + n;
   const { fields, tagged } = ir.types;
@@ -948,6 +963,7 @@ function formatParts(header: string, partsList: EmittedModuleParts[]): string {
 }
 
 export function emitDafnyModule(ir: ModuleIR, options: DafnyEmitOptions = {}): string {
+  assertNoDafnyNameCollisions(ir, options.prefix ?? "");
   ir = dafnyValue(ir) as ModuleIR;
   options = dafnyValue(options) as DafnyEmitOptions;
   const ctorCounts = new Map<string, number>();
@@ -971,6 +987,8 @@ export interface DafnyBundle {
  * obligations in `importedDfy` so `importedAxioms` can extract their `_ensures` lemma headers.
  */
 export function emitDafnyBundle(deps: readonly Model[], target: Model): DafnyBundle {
+  for (const dep of deps) assertNoDafnyNameCollisions(dep.ir, `${dep.name}_`);
+  assertNoDafnyNameCollisions(target.ir, "");
   deps = dafnyValue(deps) as Model[];
   target = dafnyValue(target) as Model;
   const ctorCounts = new Map<string, number>();

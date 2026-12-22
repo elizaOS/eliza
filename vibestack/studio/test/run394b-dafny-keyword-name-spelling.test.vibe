@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { dafnyText, dafnyValue, escapeDafny } from "../../gen/dafny.ts"
+import { dafnyText, dafnyValue, emitDafnyModule, escapeDafny } from "../../gen/dafny.ts"
 
 it("A Dafny name reads past its spelling", () => {
   assert.strictEqual(dafnyText(" method\u2066 "), "method")
@@ -8,4 +8,6 @@ it("A Dafny name reads past its spelling", () => {
   assert.strictEqual(escapeDafny("\ufe0f_state"), "i_state")
   assert.strictEqual(escapeDafny("sta\u2066te"), "state")
   assert.deepStrictEqual(dafnyValue({ name: "met\u2069hod", kind: "str\u206a", value: " literal \u2066text\n " }), { name: "method", kind: "str", value: " literal \u2066text\n " })
+  assert.throws(() => emitDafnyModule({ localTypedefs: [{ name: "State", type: { kind: "int" } }, { name: "Sta\u2069te", type: { kind: "int" } }], vals: [], funs: [], consts: [] } as never), /Dafny declarations collide after canonicalisation/)
+  assert.throws(() => emitDafnyModule({ localTypedefs: [], vals: [{ name: "method" }, { name: "met\u2069hod" }], funs: [], consts: [] } as never), /both emit as method_/)
 })
