@@ -101,9 +101,16 @@ module node {
       }
       if (required.some((path) => !seen.has(path)) || !await dependenciesStaged(root, seen)) return refuse("Worker dependency missing")
       if (seen.has("workflow-worker.json")) {
-        const descriptor = JSON.parse(await readFile(join(root, "workflow-worker.json"), "utf8")) as { executable?: unknown; sha256?: unknown }
-        if (descriptor.executable !== "src/worker/main.js" || typeof descriptor.sha256 !== "string" || !digestPattern.test(descriptor.sha256)
-          || manifest.files[descriptor.executable] !== descriptor.sha256) return refuse("The worker executable digest is not bound to its manifest")
+        let descriptor: unknown
+        try {
+          descriptor = JSON.parse(await readFile(join(root, "workflow-worker.json"), "utf8"))
+        } catch {
+          return refuse("The worker executable descriptor is not readable JSON")
+        }
+        if (typeof descriptor !== "object" || descriptor === null || Array.isArray(descriptor)) return refuse("The worker executable descriptor is not an object")
+        const { executable, sha256: descriptorSha256 } = descriptor as { executable?: unknown; sha256?: unknown }
+        if (executable !== "src/worker/main.js" || typeof descriptorSha256 !== "string" || !digestPattern.test(descriptorSha256)
+          || manifest.files[executable] !== descriptorSha256) return refuse("The worker executable digest is not bound to its manifest")
       }
       const compiler = await compilerStaged(root, seen, manifest)
       if (!compiler.typescript || !compiler.engine) return refuse("The worker's compiler assets are missing or not bound to its manifest")

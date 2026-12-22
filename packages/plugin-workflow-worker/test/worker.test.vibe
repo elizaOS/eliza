@@ -313,4 +313,12 @@ it.live('Verify no worker artifact whose executable descriptor digest disagrees 
   }))
   const refused = try Effect.flip(verifyWorkerArtifact(outDir, identity))
   try Effect.try(() => assert.isTrue(refused instanceof WorkerArtifactRefused))
+  for (const corrupt of ["{not json\n", "null\n", "[]\n"]) {
+    try promise(() => writeFiles(outDir, {
+      "workflow-worker.json": corrupt,
+      "manifest.json": JSON.stringify({ ...manifest, files: { ...manifest.files, "workflow-worker.json": sha256Text(corrupt) } }, null, 2) + "\n",
+    }))
+    const corruptRefused = try Effect.flip(verifyWorkerArtifact(outDir, identity))
+    try Effect.try(() => assert.isTrue(corruptRefused instanceof WorkerArtifactRefused))
+  }
 })
