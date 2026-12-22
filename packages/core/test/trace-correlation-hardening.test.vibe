@@ -2,29 +2,35 @@
 import { assert, it } from "@effect/vitest"
 import { resolveTraceCorrelationFromEnv, TRACE_ENV } from "../src/runtime/trace-correlation.vibe"
 
-it("TRACE_ENV and returned correlation are frozen, and non-object/non-string/inherited/getter env entries are ignored", () => {
+it("freezes TRACE_ENV, guards null/non-string env values, preserves inherited/getter env values, and returns a mutable Partial<TraceCorrelation>", () => {
   assert.strictEqual(Object.isFrozen(TRACE_ENV), true)
 
   assert.deepStrictEqual(resolveTraceCorrelationFromEnv(null as unknown as NodeJS.ProcessEnv), {})
 
-  const inherited = Object.create({
-    [TRACE_ENV.TRACE_ID]: "proto-trace",
-    [TRACE_ENV.TASK_ID]: "proto-task",
-  }) as NodeJS.ProcessEnv
-  assert.deepStrictEqual(resolveTraceCorrelationFromEnv(inherited), {})
+  const baseEnv = {
+    [TRACE_ENV.TRACE_ID]: "  inherited-trace  ",
+    [TRACE_ENV.TASK_ID]: "inherited-task",
+  }
+  const derivedEnv = Object.create(baseEnv) as NodeJS.ProcessEnv
+  derivedEnv[TRACE_ENV.SESSION_ID] = "  sess-override  "
+  assert.deepStrictEqual(resolveTraceCorrelationFromEnv(derivedEnv), {
+    traceId: "inherited-trace",
+    taskId: "inherited-task",
+    sessionId: "sess-override",
+  })
 
-  let getterReads = 0
-  const hostile = {
+  const mixed = {
     get [TRACE_ENV.TRACE_ID]() {
-      getterReads += 1
-      return "getter-trace"
+      return "  lazy-trace  "
     },
     [TRACE_ENV.TASK_ID]: 12345,
     [TRACE_ENV.SESSION_ID]: "  sess-42  ",
+    [TRACE_ENV.PARENT_STEP_ID]: "   ",
   } as unknown as NodeJS.ProcessEnv
 
-  const result = resolveTraceCorrelationFromEnv(hostile)
-  assert.strictEqual(getterReads, 0)
-  assert.deepStrictEqual(result, { sessionId: "sess-42" })
-  assert.strictEqual(Object.isFrozen(result), true)
+  const result = resolveTraceCorrelationFromEnv(mixed)
+  assert.deepStrictEqual(result, { traceId: "lazy-trace", sessionId: "sess-42" })
+  assert.strictEqual(Object.isFrozen(result), false)
+  result.taskId = "default-task"
+  assert.strictEqual(result.taskId, "default-task")
 })
