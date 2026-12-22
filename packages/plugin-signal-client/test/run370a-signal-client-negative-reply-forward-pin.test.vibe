@@ -17,9 +17,13 @@ describe("signalAccountClient negative reply forward pin message", () => {
       error instanceof SignalAccountInvalid ? "refused" : "unexpected"
     const refusedPin = client.pinMessage("chat-1", -5) catch (error) =>
       error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const refusedFraction = client.reply("chat-1", 1.5, "hi") catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    try client.pinMessage("chat-1", null)
+    try client.reply("chat-1", 0, "hi")
     try Effect.try(() => {
-      assert.deepStrictEqual([refusedReply, refusedForward, refusedPin], ["refused", "refused", "refused"])
-      assert.deepStrictEqual(calls, [])
+      assert.deepStrictEqual([refusedReply, refusedForward, refusedPin, refusedFraction], ["refused", "refused", "refused", "refused"])
+      assert.deepStrictEqual(calls, ["/chats/chat-1/pin-message", "/reply"])
     })
   })
 })
