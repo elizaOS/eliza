@@ -479,8 +479,8 @@ export function answerAcpPermission(preset: string, params: Readonly<Record<stri
     ? params.options.filter((o): o is { readonly optionId: string; readonly kind?: unknown } =>
         typeof o === "object" && o !== null && typeof (o as { optionId?: unknown }).optionId === "string")
     : []
-  const wanted = AUTO_ALLOW_PRESETS.has(preset) ? "allow_once" : "reject_once"
-  const chosen = options.find((o) => o.kind === wanted)
+  const wanted = AUTO_ALLOW_PRESETS.has(preset) ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"]
+  const chosen = wanted.flatMap((kind) => options.filter((o) => o.kind === kind))[0]
   return chosen ? { outcome: { outcome: "selected", optionId: chosen.optionId } } : { outcome: { outcome: "cancelled" } }
 }
 
