@@ -250,7 +250,7 @@ effect function walletCustody(host: WalletHost) {
   const reviews = new Map<number, OpenReview>()
   const requestServices = new Map<number, string>()
   const operationReviews = new Map<string, OpenOperationReview>()
-  const read = { at: 0, holdings: undefined as WalletHoldings | undefined }
+  const read = { at: 0, scope: "", holdings: undefined as WalletHoldings | undefined }
 
   effect function present() {
     if (!(try reach(host.ownerPresent))) throw new WalletRefused({ reason: "The wallet answers only its authenticated owner." })
@@ -1049,7 +1049,11 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
       return { account: { family: net.name, address }, holdings: rows ?? [], unread: rows === undefined ? [net.name] : [] }
     }
     const now = try Clock.currentTimeMillis
-    if (read.holdings !== undefined && now - read.at < holdingsTtlMs) return read.holdings
+    const scope = JSON.stringify(families.map((family) => {
+      const net = networkPlan(host.setting, family)
+      return net === undefined ? [family] : [family, net.chainId, net.rpc, net.tokens, accountOf(state, family)]
+    }))
+    if (read.holdings !== undefined && read.scope === scope && now - read.at < holdingsTtlMs) return read.holdings
     const each = try Effect.forEach(families, effect (family) => {
       const net = networkPlan(host.setting, family)
       const unread: WalletFamilyName[] = []
@@ -1059,6 +1063,7 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
     }, { concurrency: 2 })
     const found: WalletHoldings = { holdings: each.flatMap((family) => family.rows), unread: each.flatMap((family) => family.unread) }
     read.at = now
+    read.scope = scope
     read.holdings = found
     return found
   }
