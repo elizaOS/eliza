@@ -19,9 +19,7 @@
           "topOrigins": 0,
           "topHostMatches": false,
           "requester": "OtherApp",
-          "appSignerKnown": true,
-          "cardBox": false,
-          "cardNumberEntered": false
+          "appSignerKnown": true
         },
         "facet": "first.app"
       }
