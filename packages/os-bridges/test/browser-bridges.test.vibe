@@ -130,6 +130,9 @@ it.effect("Only this session's later events replace a tab's document, and every 
   const replayed = tabs.applyState({ ...first, url: "https://late.test/" })
   const malformed = [Number.NaN, Number.POSITIVE_INFINITY, 1e300, 2.5].map((bad) => tabs.applyState({ ...committed(), sequence: bad }))
   const kept = { url: tabs.info("t1")?.url, savedUrl: tabs.info("t1")?.savedUrl }
+  const handedOut = tabs.info("t1")
+  if (handedOut !== undefined) Object.assign(handedOut, { navigation: "999" })
+  const afterHandedOutMutation = tabs.info("t1")?.navigation
   const revision = tabs.revision("t1")
   const retitled = tabs.applyState(committed({ title: "T" }))?.revisionChanged
   const loading = tabs.applyState(committed({ loading: true }))
@@ -145,7 +148,7 @@ it.effect("Only this session's later events replace a tab's document, and every 
   const begun = (tabs.beginNavigation("t1", "https://example.test/c") ?? 0) - revision
   const pending = { loading: tabs.info("t1")?.loading, committed: tabs.info("t1")?.committed }
   try Effect.try(() => assert.deepStrictEqual(
-    { foreign, unknown, accepted, replayed, malformed, kept, retitled, reloaded, moved, wrongOrigin, wrongNavigation, readdressed, begun, pending },
+    { foreign, unknown, accepted, replayed, malformed, kept, afterHandedOutMutation, retitled, reloaded, moved, wrongOrigin, wrongNavigation, readdressed, begun, pending },
     {
       foreign: undefined,
       unknown: undefined,
@@ -153,6 +156,7 @@ it.effect("Only this session's later events replace a tab's document, and every 
       replayed: undefined,
       malformed: [undefined, undefined, undefined, undefined],
       kept: { url: "https://example.test/a", savedUrl: "https://example.test/a" },
+      afterHandedOutMutation: "2",
       retitled: false,
       reloaded: { revisionChanged: true, documentChanged: true, committedPage: false, revision: 1 },
       moved: 2,
