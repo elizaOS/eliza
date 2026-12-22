@@ -95,7 +95,7 @@ function alarmTarget(alarms: readonly Alarm[], target: AlarmTarget, op: AlarmOp)
   if (hour === undefined && minute !== undefined) return undefined
   if (label !== undefined || hour !== undefined) {
     const named = alarms.filter((alarm) => (label === undefined || alarm.label.toLowerCase() === label)
-      && (hour === undefined || (alarm.hour === hour && alarm.minute === (minute ?? 0))))
+      && (hour === undefined || (alarm.hour === hour && (minute === undefined || alarm.minute === minute))))
     return named.length === 1 ? named[0] : undefined
   }
   const ringing = alarms.filter((alarm) => alarm.phase === "Ringing")
