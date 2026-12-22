@@ -188,6 +188,9 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.async {
             canvas.size = CGSize(width: width, height: height)
             canvas.view.frame.size = canvas.size
+            for layer in canvas.layers.values {
+                layer.view.frame.size = canvas.size
+            }
             canvas.webView?.frame.size = canvas.size
             call.resolve()
         }
@@ -584,7 +587,21 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
                 }
 
                 let drawOpts = args["drawOptions"] as? [String: Any]
-                let targetLayerId = drawOpts?["layerId"] as? String
+                // The clear command names its layer in args, not drawOptions
+                // (native-contract CanvasDrawBatchCommand); other commands use
+                // drawOptions.layerId.
+                let targetLayerId = type == "clear"
+                    ? args["layerId"] as? String
+                    : drawOpts?["layerId"] as? String
+
+                if let targetLayerId = targetLayerId, canvas.layers[targetLayerId] == nil {
+                    if contextOpen {
+                        closeContext(currentView)
+                        contextOpen = false
+                    }
+                    call.reject("Layer not found: \(targetLayerId)")
+                    return
+                }
 
                 // Switch target view if layer changed.
                 if targetLayerId != currentLayerId {
