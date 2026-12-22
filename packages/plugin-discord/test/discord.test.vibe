@@ -991,6 +991,9 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     const sink = service.voice.getAudioSink(join1.targetId)
     const musicHandle = sink ? try promise(() => sink.play("track.mp3", { lane: "music" })) : undefined
     const ttsHandle = sink ? try promise(() => sink.play("hello", { lane: "tts" })) : undefined
+    if (sink) try promise(() => sink.stop("music"))
+    const laneStatusAfterWrongLaneStop = sink?.getStatus()
+    const lanePlayingAfterWrongLaneStop = service.voice.registry.getMachineState("g1:v1").playing
     const startedTx = service.voice.startTranscription("default", "g1", "v1")
     service.voice.recordTranscriptUtterance("g1", "v1", { speakerId: "u1", speakerName: "Ada", text: "Ship it", timestamp: 1000 })
     const stoppedEntries = service.voice.stopTranscription("default", "g1", "v1")
@@ -1043,6 +1046,8 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
 
     try Effect.try(() => {
       assert.isTrue(join1.ok)
+      assert.strictEqual(laneStatusAfterWrongLaneStop, "playing")
+      assert.isTrue(lanePlayingAfterWrongLaneStop)
       assert.isFalse(joinConflict.ok)
       assert.strictEqual(musicHandle?.lane, "music")
       assert.strictEqual(ttsHandle?.lane, "tts")
