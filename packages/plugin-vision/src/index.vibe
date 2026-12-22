@@ -257,10 +257,12 @@ function visionMode(runtime: IAgentRuntime): VisionMode {
 
 effect function screenIsProtected(runtime: IAgentRuntime) {
   const protection = protectionService(runtime)
-  return protection === undefined || (try tryPromise({
+  if (protection === undefined) return true
+  const reply = try tryPromise({
     try: () => protection.isScreenProtected(),
     catch: () => new VisionRefused({ reason: "Screen capture protection could not be checked." }),
-  }))
+  })
+  return reply !== false
 }
 
 function words(table: string, scaleX = 1, scaleY = 1): VisionTextElement[] {
