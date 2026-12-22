@@ -860,8 +860,18 @@ it.effect(`Validate manual activity evidence, explain pointed gaps once, attribu
 
   const gapId = "00000000-0000-4000-8000-00000000000a"
   guide.recordPointedForm({ epoch: 2, documentId: "doc-1", address: "https://site.example/form#top", gapAlreadyOpen: false })
+  const absentBeforeExplained = guide.refresh({ rawActivity: undefined, origin: "https://site.example", taskOrigin: "https://site.example", epoch: 2, documentId: "doc-1" })
   const explained = guide.refresh({
     rawActivity: { events: [], overflow: false, captureGap: true, gapIds: [gapId] },
+    origin: "https://site.example",
+    taskOrigin: "https://site.example",
+    epoch: 2,
+    documentId: "doc-1",
+    currentAddress: "https://site.example/results",
+  })
+
+  const secondGap = guide.refresh({
+    rawActivity: { events: [], overflow: false, captureGap: true, gapIds: ["00000000-0000-4000-8000-00000000000b"] },
     origin: "https://site.example",
     taskOrigin: "https://site.example",
     epoch: 2,
@@ -931,7 +941,9 @@ it.effect(`Validate manual activity evidence, explain pointed gaps once, attribu
   try Effect.try(() => {
     assert.strictEqual(absent.decision, "continue")
     assert.strictEqual(malformed.decision, "invalid-evidence")
+    assert.strictEqual(absentBeforeExplained.decision, "continue")
     assert.strictEqual(explained.decision, "continue")
+    assert.strictEqual(secondGap.decision, "manual-activity")
     assert.strictEqual(attributed.decision, "continue")
     assert.strictEqual(attributed.decision === "continue" ? attributed.attributedByWindow : false, true)
     assert.strictEqual(overflowAsk.decision, "manual-activity")
