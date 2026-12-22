@@ -53,7 +53,7 @@ function labelFromMessageConnectorSource(rawSource: string): string {
   return label || "Message Connector"
 }
 
-const CONNECTOR_ACCOUNT_KEY_SEPARATOR = "\^@"
+const CONNECTOR_ACCOUNT_KEY_SEPARATOR = "\u0000"
 
 export function normalizeConnectorAccountId(
   accountId: unknown,
