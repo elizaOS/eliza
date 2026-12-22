@@ -662,7 +662,7 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
     const scrubResult = (try promise(() =>
       runtime.useModel(ModelType.PII_SCRUB, {
         text: scrubText,
-        candidateSpans: ["Nadia", "123-45-6789", "FooBar"],
+        candidateSpans: ["Nadia", "123-45-6789", "123-45", "FooBar"],
         rulesetVersion: "v1",
       }),
     )) as PiiScrubResult
@@ -674,6 +674,7 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
     assert.strictEqual(scrubResult.modelId, "nym-pii-multilingual-small")
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "Nadia")?.kind, "pii")
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "123-45-6789")?.kind, "pii")
+    assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "123-45")?.kind, "pii")
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "FooBar")?.kind, "safe")
     const scrubLogs = loggedCalls.filter((entry) => entry.type === `useModel:${ModelType.PII_SCRUB}`)
     assert.isNotEmpty(scrubLogs)
