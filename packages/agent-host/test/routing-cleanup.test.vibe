@@ -937,3 +937,72 @@ it.effect(`detects and scrubs JSON object keys holding secrets without corruptin
     assert.isFalse(Object.prototype.hasOwnProperty.call(plainWrapped, plainSecret))
   })
 })
+
+it.effect(`detects and scrubs secrets across 6+ nested JSON layers and fails closed past the recursion depth cap`, effect () => {
+  const quotedSecret = `He said "keep secret-42" in C:\\vault\\key`
+  const notice = `[redacted "private" \\ notice]`
+  const wrapJson = (value: unknown, layers: number): string => {
+    let out = JSON.stringify(value)
+    for (let i = 1; i < layers; i += 1) out = JSON.stringify(out)
+    return out
+  }
+
+  const sixLayerSecret = JSON.stringify({
+    ok: true,
+    deep: wrapJson({ safe: "keep", leaked: `Prefix ${quotedSecret} suffix` }, 6),
+  })
+  const sixLayerClean = JSON.stringify({
+    ok: true,
+    deep: wrapJson({ safe: "keep", note: "unrelated text" }, 6),
+  })
+  const overCapSecret = JSON.stringify({
+    ok: true,
+    deep: wrapJson({ leaked: quotedSecret }, 10),
+  })
+
+  const makeRecord = (content: string) => ({
+    steps: [],
+    more: 0,
+    transcript: [{
+      content: null,
+      toolCalls: [{ id: "d1", name: "get_live_context", arguments: { scopes: ["deep"] } }],
+      toolResults: [{ toolCallId: "d1", name: "get_live_context", content }],
+    }],
+  })
+
+  const sixSecretRecord = makeRecord(sixLayerSecret)
+  const sixCleanRecord = makeRecord(sixLayerClean)
+  const overCapRecord = makeRecord(overCapSecret)
+
+  const scrubbedSix = scrubToolRecord(sixSecretRecord, quotedSecret, notice)
+  const scrubbedOverCap = scrubToolRecord(overCapRecord, quotedSecret, notice)
+
+  const sixContent = scrubbedSix?.transcript?.[0]?.toolResults[0]?.content ?? ""
+  const overCapContent = scrubbedOverCap?.transcript?.[0]?.toolResults[0]?.content ?? ""
+
+  const parsedSixOuter = try Effect.try(() => JSON.parse(sixContent) as { readonly ok: boolean; readonly deep: string })
+  const parsedSixInner = try Effect.try(() => {
+    let current: unknown = parsedSixOuter.deep
+    for (let i = 0; i < 6; i += 1) current = JSON.parse(String(current))
+    return current as { readonly safe: string; readonly leaked: string }
+  })
+  const parsedOverCap = try Effect.try(() => JSON.parse(overCapContent) as { readonly ok: boolean; readonly deep: string })
+
+  try Effect.try(() => {
+    assert.isTrue(toolRecordHolds(sixSecretRecord, quotedSecret))
+    assert.isFalse(toolRecordHolds(sixCleanRecord, quotedSecret))
+    assert.isTrue(toolRecordHolds(overCapRecord, quotedSecret))
+    assert.isFalse(toolRecordHolds(overCapRecord, "   "))
+    assert.isDefined(scrubbedSix)
+    assert.isDefined(scrubbedOverCap)
+    assert.isFalse(toolRecordHolds(scrubbedSix, quotedSecret))
+    assert.isFalse(toolRecordHolds(scrubbedOverCap, quotedSecret))
+    assert.strictEqual(parsedSixOuter.ok, true)
+    assert.strictEqual(parsedSixInner.safe, "keep")
+    assert.strictEqual(parsedSixInner.leaked, `Prefix ${notice} suffix`)
+    assert.strictEqual(parsedOverCap.ok, true)
+    assert.strictEqual(parsedOverCap.deep, notice)
+    assert.isFalse(sixContent.includes("secret-42"))
+    assert.isFalse(overCapContent.includes("secret-42"))
+  })
+})

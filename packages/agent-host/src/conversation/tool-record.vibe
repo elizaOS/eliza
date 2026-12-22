@@ -513,7 +513,7 @@ function scrubArgs(value: string | RecordedArgs, text: string, notice: string): 
   return scrubUnknown(value, text, notice) as RecordedArgs
 }
 
-const maxNestedJsonDepth = 4
+const maxNestedJsonDepth = 8
 
 function parseNestedJson(raw: string): unknown {
   const trimmed = raw.trimStart()
@@ -524,12 +524,26 @@ function parseNestedJson(raw: string): unknown {
   return typeof parsed === "string" || (typeof parsed === "object" && parsed !== null) ? parsed : undefined
 }
 
+function nestedJsonExceedsDepth(raw: string, depth: number): boolean {
+  let current: unknown = raw
+  let currentDepth = depth
+  while (typeof current === "string") {
+    const parsed = parseNestedJson(current)
+    if (parsed === undefined) return false
+    if (currentDepth >= maxNestedJsonDepth) return true
+    current = parsed
+    currentDepth += 1
+  }
+  return false
+}
+
 function resultValueHolds(value: unknown, text: string, depth: number): boolean {
   if (typeof value === "string") {
     if (copies(value, text)) return true
-    if (depth >= maxNestedJsonDepth) return false
     const parsed = parseNestedJson(value)
-    return parsed !== undefined && resultValueHolds(parsed, text, depth + 1)
+    if (parsed === undefined) return false
+    if (depth >= maxNestedJsonDepth) return plainOf(text) !== ""
+    return resultValueHolds(parsed, text, depth + 1)
   }
   if (typeof value === "number" || typeof value === "boolean") return copies(JSON.stringify(value), text)
   if (Array.isArray(value)) return value.some((item) => resultValueHolds(item, text, depth))
@@ -543,9 +557,15 @@ function resultValueHolds(value: unknown, text: string, depth: number): boolean 
 
 function scrubResultValue(value: unknown, text: string, notice: string, depth: number): unknown {
   if (typeof value === "string") {
-    if (depth < maxNestedJsonDepth) {
-      const parsed = parseNestedJson(value)
-      if (parsed !== undefined && resultValueHolds(parsed, text, depth + 1)) {
+    const parsed = parseNestedJson(value)
+    if (parsed !== undefined) {
+      if (depth >= maxNestedJsonDepth) {
+        return plainOf(text) !== "" ? notice : value
+      }
+      if (resultValueHolds(parsed, text, depth + 1)) {
+        if (typeof parsed === "string" && nestedJsonExceedsDepth(parsed, depth + 1)) {
+          return notice
+        }
         return JSON.stringify(scrubResultValue(parsed, text, notice, depth + 1))
       }
     }
