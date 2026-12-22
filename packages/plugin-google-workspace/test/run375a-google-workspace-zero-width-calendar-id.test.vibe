@@ -1,9 +1,9 @@
 import { assert, describe, it } from "@effect/vitest"
 import { HttpClient } from "effect/http"
-import { calendarCreateEvent, WorkspaceCredentials } from "../src/index.vibe"
+import { calendarCreateEvent, calendarDeleteEvent, calendarUpdateEvent, WorkspaceCredentials } from "../src/index.vibe"
 
 describe("calendarCreateEvent zero-width calendar id", () => {
-  it.effect("writes the calendar event in the calendar its zero-width characters hide", effect () => {
+  it.effect("refuses a calendar id its zero-width characters disguise, sending nothing", effect () => {
     const sent: string[] = []
     const endpoints = {
       oauthAuthorizeUrl: "https://example.test/auth",
@@ -31,17 +31,22 @@ describe("calendarCreateEvent zero-width calendar id", () => {
         token: "fake-test-value",
       }),
     }
+    let refused = 0
     provide Layer.merge(
       Layer.succeed(HttpClient.HttpClient, http as never),
       Layer.succeed(WorkspaceCredentials, credentials as never),
     ) {
-      try calendarCreateEvent(
-        { ownerId: "owner-1", accountId: "work", seenEpoch: 1 },
-        "cal\u200b-1",
-        { summary: "Standup", startIso: "2026-12-20T05:00:00Z", endIso: "2026-12-20T06:00:00Z" },
-        endpoints as never,
-      )
+      const principal = { ownerId: "owner-1", accountId: "work", seenEpoch: 1 }
+      const event = { summary: "Standup", startIso: "2026-12-20T05:00:00Z", endIso: "2026-12-20T06:00:00Z" }
+      refused += try calendarCreateEvent(principal, "cal\u200b-1", event, endpoints as never) catch effect () => 1
+      refused += try calendarUpdateEvent(principal, "cal\u200b-1", "event-1", { summary: "Moved" }, endpoints as never) catch effect () => 1
+      refused += try calendarDeleteEvent(principal, "cal\u200b-1", "event-1", endpoints as never) catch effect () => 1
+      try calendarCreateEvent(principal, "cal-1", event, endpoints as never)
     }
-    try Effect.try(() => assert.isTrue(sent[0]?.includes("calendars/cal-1/events") && !sent[0]?.includes("%E2%80%8B")))
+    try Effect.try(() => {
+      assert.strictEqual(refused, 3)
+      assert.strictEqual(sent.length, 1)
+      assert.isTrue(sent[0]?.includes("calendars/cal-1/events"))
+    })
   })
 })

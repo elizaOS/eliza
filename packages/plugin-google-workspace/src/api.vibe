@@ -20,6 +20,7 @@ export error WorkspaceAccessRefused { accountId: string }
 export error GoogleWorkspaceFailure { source: string; status: number }
 export error RecipientRefused { decision: "NoAddress" | "AddressConflict" }
 export error ChatDeliveryRefused { reason: string }
+export error CalendarIdRefused { calendarId: string }
 
 export interface WorkspaceCredential {
   readonly account: WorkspaceAccount
@@ -186,7 +187,8 @@ export effect function calendarCreateEvent(
   event: CalendarEventCreateInput,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, ""))}/events`
+  if (/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u.test(calendarId)) throw new CalendarIdRefused({ calendarId })
+  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`
   const payload = {
     summary: event.summary,
     ...(event.description === undefined ? {} : { description: event.description }),
@@ -208,7 +210,8 @@ export effect function calendarUpdateEvent(
   patch: { readonly summary?: string; readonly description?: string; readonly startIso?: string; readonly endIso?: string },
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, ""))}/events/${encodeURIComponent(eventId)}`
+  if (/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u.test(calendarId)) throw new CalendarIdRefused({ calendarId })
+  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`
   const payload = {
     ...(patch.summary === undefined ? {} : { summary: patch.summary }),
     ...(patch.description === undefined ? {} : { description: patch.description }),
@@ -229,7 +232,8 @@ export effect function calendarDeleteEvent(
   eventId: string,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, ""))}/events/${encodeURIComponent(eventId)}`
+  if (/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u.test(calendarId)) throw new CalendarIdRefused({ calendarId })
+  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`
   return try authorizedWorkspaceRequest(principal, ["CalendarWrite"], "calendar", (token) =>
     googleAuthorized(HttpClientRequest.delete(url), token),
   )
