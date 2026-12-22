@@ -378,6 +378,10 @@ it.live("Refuse a malformed command line with exit 2 and write nothing (spec/os/
     ["chromium prepare without a certificate", ["chromium", "prepare", "--source", `${root}/src`, "--extension", `${root}/ext`, "--out", out], "--certificate required"],
     ["sign-release without a request", ["sign-release"], "--request required"],
     ["release-record with a switch it does not take", ["release-record", "--request", `${root}/request.json`, "--dry-run"], "unknown argument --dry-run"],
+    ["apk channel with a product", ["release", "verify-channel", "--kind", "apk", "--manifest-url", "https://example.invalid/manifest.json", "--hosts", "example.invalid", "--signer", CERTIFICATE, "--product", "pixel"], "--product does not belong to --kind apk"],
+    ["apk channel with a device", ["release", "doctor", "--kind", "apk", "--manifest-url", "https://example.invalid/manifest.json", "--hosts", "example.invalid", "--signer", CERTIFICATE, "--device", "stallion"], "--device does not belong to --kind apk"],
+    ["os channel with a signer", ["release", "verify-channel", "--kind", "os", "--manifest-url", "https://example.invalid/manifest.json", "--hosts", "example.invalid", "--product", "pixel", "--device", "stallion", "--signer", CERTIFICATE], "--signer does not belong to --kind os"],
+    ["os channel with a variant", ["release", "doctor", "--kind", "os", "--manifest-url", "https://example.invalid/manifest.json", "--hosts", "example.invalid", "--product", "pixel", "--device", "stallion", "--variant", "user"], "--variant does not belong to --kind os"],
   ]
   const results = try Effect.forEach(refusals, ([, argv]) => run(...argv), { concurrency: 8 })
   refusals.forEach(([name, , message], index) => {
