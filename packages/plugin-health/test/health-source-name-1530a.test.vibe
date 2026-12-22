@@ -1,0 +1,44 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"
+import { assert, describe, it } from "@effect/vitest"
+import type { UUID } from "@elizaos/core"
+import { decodeAppleHealthPayload } from "../src/index.vibe"
+
+const ownerId: UUID = "00000000-0000-4000-8000-0000000000aa"
+
+describe("Health source names (spec/health/index.md, \"Story: Review recorded sleep and device activity\")", () => {
+  it.effect("Keeps the source a non-ASCII device name names instead of collapsing it to the fallback", () => effect {
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const batch = try decodeAppleHealthPayload(ownerId, {
+      samples: [
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "asleepDeep",
+          startDate: t0,
+          endDate: t0 + 3_600_000,
+          sourceName: "José's Apple Watch",
+        },
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "asleepDeep",
+          startDate: t0 + 7_200_000,
+          endDate: t0 + 10_800_000,
+          sourceName: "手表",
+        },
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "asleepDeep",
+          startDate: t0 + 14_400_000,
+          endDate: t0 + 18_000_000,
+          sourceName: "Müller Watch",
+        },
+      ],
+    })
+
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        batch.observations.map((item) => item.sourceId),
+        ["apple-health:jose-s-apple-watch", "apple-health:手表", "apple-health:muller-watch"],
+      )
+    })
+  })
+})
