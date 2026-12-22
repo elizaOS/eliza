@@ -35,6 +35,7 @@ module node {
     const parsed = ts.createSourceFile(file, source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS)
     const rejected: string[] = []
     const calls: GeneratedCall[] = []
+    const seenCallIds = new Set<string>()
     if (/@ts-(?:ignore|expect-error|nocheck|check)\b/i.test(source)) rejected.push("TypeScript suppression and directive comments are not supported")
     if (parsed.referencedFiles.length > 0 || parsed.typeReferenceDirectives.length > 0 || parsed.libReferenceDirectives.length > 0 || parsed.hasNoDefaultLib) rejected.push("Source reference directives are not supported")
     const reflectiveNames = new Set(["constructor", "__proto__", "prototype"])
@@ -59,7 +60,14 @@ module node {
       }
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && methods.includes(node.expression.name.text)) {
         const first = node.arguments[0]
-        if (first !== undefined && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))) calls.push({ id: first.text, method: node.expression.name.text })
+        if (first !== undefined && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first))) {
+          if (first.text === "" || first.text.length > 200) rejected.push(`Workflow call id "${first.text}" must be 1 to 200 characters`)
+          else if (seenCallIds.has(first.text)) rejected.push(`Workflow call id "${first.text}" is used more than once; each call needs a unique literal id`)
+          else {
+            seenCallIds.add(first.text)
+            calls.push({ id: first.text, method: node.expression.name.text })
+          }
+        }
       }
       ts.forEachChild(node, visit)
     }
