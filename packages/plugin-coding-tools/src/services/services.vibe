@@ -359,6 +359,88 @@ module node {
     xml: [".xml"],
     yaml: [".yaml", ".yml"],
     yml: [".yaml", ".yml"],
+    proto: [".proto"],
+    protobuf: [".proto"],
+    docker: ["Dockerfile", ".dockerfile"],
+    dockerfile: ["Dockerfile", ".dockerfile"],
+    cmake: ["CMakeLists.txt", ".cmake"],
+    make: ["Makefile", "makefile", "GNUmakefile", ".mk"],
+    mk: ["Makefile", "makefile", "GNUmakefile", ".mk"],
+    gradle: [".gradle", "settings.gradle", "build.gradle"],
+    groovy: [".groovy", ".gradle"],
+    dart: [".dart"],
+    ex: [".ex", ".exs"],
+    elixir: [".ex", ".exs"],
+    erl: [".erl", ".hrl"],
+    erlang: [".erl", ".hrl"],
+    clj: [".clj", ".cljs", ".cljc", ".edn"],
+    clojure: [".clj", ".cljs", ".cljc", ".edn"],
+    hs2: [".lhs"],
+    ml: [".ml", ".mli"],
+    ocaml: [".ml", ".mli"],
+    fs: [".fs", ".fsx", ".fsi"],
+    fsharp: [".fs", ".fsx", ".fsi"],
+    vb: [".vb"],
+    ps: [".ps1", ".psm1"],
+    powershell: [".ps1", ".psm1"],
+    bat: [".bat", ".cmd"],
+    vim: [".vim", ".vimrc"],
+    zig: [".zig"],
+    nim: [".nim"],
+    cr: [".cr"],
+    crystal: [".cr"],
+    jl: [".jl"],
+    julia: [".jl"],
+    d: [".d"],
+    diff: [".diff", ".patch"],
+    patch: [".diff", ".patch"],
+    csv: [".csv"],
+    tsv: [".tsv"],
+    ini: [".ini", ".cfg", ".conf"],
+    cfg: [".ini", ".cfg", ".conf"],
+    env: [".env"],
+    lock: [".lock"],
+    license: ["LICENSE", "LICENCE", "COPYING"],
+    readme: ["README", "README.md", "README.txt", "README.rst"],
+    rst: [".rst"],
+    tex: [".tex", ".sty", ".cls"],
+    org: [".org"],
+    svelte: [".svelte"],
+    vue: [".vue"],
+    astro: [".astro"],
+    scss: [".scss"],
+    sass: [".sass"],
+    less: [".less"],
+    graphql: [".graphql", ".gql"],
+    gql: [".graphql", ".gql"],
+    sol: [".sol"],
+    move: [".move"],
+    cairo: [".cairo"],
+    ipynb: [".ipynb"],
+    jupyter: [".ipynb"],
+    tf: [".tf", ".tfvars"],
+    terraform: [".tf", ".tfvars"],
+    hcl: [".hcl"],
+    nix: [".nix"],
+    elm: [".elm"],
+    purs: [".purs"],
+    purescript: [".purs"],
+    rescript: [".res", ".resi"],
+    reason: [".re", ".rei"],
+    asm: [".asm", ".s"],
+    assembly: [".asm", ".s"],
+    objc: [".m", ".h"],
+    objcpp: [".mm", ".h"],
+    cu: [".cu", ".cuh"],
+    cuda: [".cu", ".cuh"],
+    glsl: [".glsl", ".vert", ".frag"],
+    wgsl: [".wgsl"],
+    proto3: [".proto"],
+    thrift: [".thrift"],
+    avro: [".avsc"],
+    capnp: [".capnp"],
+    fbs: [".fbs"],
+    flatbuffers: [".fbs"],
   }
 
   export async function fallbackGrepWalkNode(params: {
@@ -374,11 +456,12 @@ module node {
     readonly headLimit: number
     readonly maxOutputBytes: number
     readonly deadline: number
-  }): Promise<{ readonly stdout: string; readonly matchCount: number; readonly totalLines: number; readonly limit: "bytes" | "time" | undefined; readonly unknownType?: boolean }> {
-    const typeExtensions = params.type ? FALLBACK_GREP_TYPE_EXTENSIONS[params.type] : undefined
-    if (params.type && typeExtensions === undefined) {
-      return { stdout: "", matchCount: 0, totalLines: 0, limit: undefined, unknownType: true }
-    }
+  }): Promise<{ readonly stdout: string; readonly matchCount: number; readonly totalLines: number; readonly limit: "bytes" | "time" | undefined}> {
+    // Types the map does not know fall back to an unfiltered search rather
+    // than erroring: ripgrep accepts far more types than any hand-written
+    // map, and refusing a valid type on hosts without ripgrep is worse
+    // than searching everything for that rare case.
+    const typeExtensions = params.type ? FALLBACK_GREP_TYPE_EXTENSIONS[params.type.toLowerCase()] : undefined
     const excluded = new Set(["node_modules", ".git", "dist", ".turbo", ".spec-cache", ".next"])
     const linesOut: string[] = []
     let matchCount = 0
@@ -397,7 +480,11 @@ module node {
     }
 
     async function searchFile(filePath: string): Promise<void> {
-      if (typeExtensions !== undefined && !typeExtensions.some((extension) => filePath.endsWith(extension))) return
+      if (typeExtensions !== undefined && !typeExtensions.some((pattern) => {
+        const lowerPath = filePath.toLowerCase()
+        const base = lowerPath.split("/").pop() ?? lowerPath
+        return pattern.startsWith(".") ? lowerPath.endsWith(pattern) : base === pattern.toLowerCase() || base.startsWith(`${pattern.toLowerCase()}.`)
+      })) return
       if (!(await params.admit(filePath)) || stopped()) return
       const bytes = await readGrepFile(filePath)
       if (bytes === undefined || bytes.includes(0)) return
@@ -1060,7 +1147,6 @@ export class RipgrepService extends Service {
       maxOutputBytes,
       deadline,
     })
-    if (fallback.unknownType) return { ok: false, reason: "invalid_param", message: `unrecognized file type: ${options.type}` }
     if (fallback.limit === "time") return { ok: false, reason: "timeout", message: "Search timed out; narrow the path or glob." }
     if (fallback.limit === "bytes") return { ok: false, reason: "io_error", message: "Search output exceeded the capture limit; narrow the path, glob or pattern." }
     return { ok: true, exitCode: fallback.matchCount > 0 ? 0 : 1, stdout: fallback.stdout, engine: "fallback", totalLines: fallback.totalLines }
