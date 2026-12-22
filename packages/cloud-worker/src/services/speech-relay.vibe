@@ -2,9 +2,10 @@
 // spec/cloud/services/speechRelay.md, "Every end of a socket is one error and a close code for its cause, except a stop the device asked for, and only funding carries a reason"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"
 import { Socket } from "effect/socket"
 import {
-  acceptsAudio, helloDeadline, isSttFrame, listeningLinkEnd, listeningTurnAfter, maxDownlinkPcmBytes, relayAtUpgrade, relayChannels, relaySampleRate, relayStep,
-  speaking, speakingLinkEnd, stageIs, windowLength, windowTtsChars, type ProviderLink, type Relay, type RelayAnswer, type RelayInput, type ServerFrame, type Shortfall
+  acceptsAudio, emptyDeviceQueue, frameHandled, frameQueued, helloDeadline, isSttFrame, listeningLinkEnd, listeningTurnAfter, maxDownlinkPcmBytes, queueFits, relayAtUpgrade, relayStep,
+  speaking, speakingLinkEnd, stageIs, type DeviceQueue, type ProviderLink, type Relay, type RelayAnswer, type RelayInput, type ServerFrame, type Shortfall
 } from "../../gen/cloud__services__speechRelay.effect.vibe"
+import { withinWindowBudget } from "../../gen/cloud__services__speechSession.effect.vibe"
 import { readDevice, validUplink, writeRelay, type RelayWire } from "@elizaos/cloud"
 import { refused, Refused } from "../http/refusal.vibe"
 import type { CloudContext, Route, RouteContext } from "../http/routes.vibe"
@@ -62,13 +63,7 @@ type DeviceFrame =
   | { readonly kind: "stop" }
   | { readonly kind: "audio"; readonly pcm: Uint8Array }
 
-const windowBudget = {
-  pcmBytes: (windowLength / 1000) * relaySampleRate * relayChannels * 2,
-  ttsChars: windowTtsChars,
-  outputBytes: 8 * 1024 * 1024,
-  queuedFrames: 64,
-  renewLeadMs: 10_000
-} as const
+const renewLeadMs = 10_000
 
 interface Window {
   readonly number: number
@@ -100,7 +95,7 @@ interface Shell {
   readonly spoken: Set<string>
   ttsUncertain: boolean
   graceful: boolean
-  queued: number
+  queued: DeviceQueue
   gone: boolean
   renewal: Deferred.Deferred<void> | undefined
   settling: Deferred.Deferred<void> | undefined
@@ -257,8 +252,8 @@ function inputOf(frame: DeviceFrame, tokenMatches: boolean): RelayInput {
 function breaksBudget(shell: Shell, before: Relay, frame: DeviceFrame): boolean {
   const window = windowOf(shell, shell.current)
   if (window === undefined) return false
-  if (frame.kind === "tts") return window.ttsChars + frame.text.length > windowBudget.ttsChars
-  if (frame.kind === "audio") return acceptsAudio(before) && window.pcmBytes + frame.pcm.length > windowBudget.pcmBytes
+  if (frame.kind === "tts") return !withinWindowBudget(window.number, window.pcmBytes, window.ttsChars + frame.text.length, window.outputBytes)
+  if (frame.kind === "audio") return acceptsAudio(before) && !withinWindowBudget(window.number, window.pcmBytes + frame.pcm.length, window.ttsChars, window.outputBytes)
   return false
 }
 
@@ -442,7 +437,7 @@ effect function renew(ports: RelayPorts, sessionId: string, window: Window): Arr
 }
 
 effect function watchWindow(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals, window: Window) {
-  try untilAt(window.expiresAt - windowBudget.renewLeadMs)
+  try untilAt(window.expiresAt - renewLeadMs)
   if (shell.relay.extend && shell.relay.phase === "RelayLive") {
     const renewal = try Deferred.make<void>()
     shell.renewal = renewal
@@ -508,7 +503,7 @@ effect function ttsEdge(shell: Shell, writer: Socket.Writer, edge: TtsEdge) {
       for (let offset = 0; offset < edge.pcm.length; offset += maxDownlinkPcmBytes) {
         const slice = edge.pcm.subarray(offset, offset + maxDownlinkPcmBytes)
         const window = windowOf(shell, shell.current)
-        const over = window !== undefined && window.outputBytes + slice.length > windowBudget.outputBytes
+        const over = window !== undefined && !withinWindowBudget(window.number, window.pcmBytes, window.ttsChars, window.outputBytes + slice.length)
         try advance(shell, writer, over ? { tag: "ClientViolation" } : { tag: "ProviderAudio", id: edge.id }, { pcm: slice })
       }
       return
@@ -586,8 +581,8 @@ effect function readDeviceFrames(reader: Socket.Reader, shell: Shell, arrivals: 
       return
     }
     for (const data of chunk) {
-      shell.queued += 1
-      if (shell.queued > windowBudget.queuedFrames) {
+      shell.queued = frameQueued(shell.queued, typeof data !== "string", data.length)
+      if (!queueFits(shell.queued)) {
         try Queue.offer(arrivals, { kind: "edge", input: { tag: "ClientViolation" } })
         return
       }
@@ -622,7 +617,7 @@ effect function serve(ports: RelayPorts, sessionId: string, socket: Socket.Socke
   const shell: Shell = {
     phases, relay: relayAtUpgrade, windows: [], current: 0, refusal: undefined, stt: undefined, tts: undefined,
     transcripts: [], spoken: new Set(), ttsUncertain: false,
-    graceful: false, queued: 0, gone: false, renewal: undefined, settling: undefined
+    graceful: false, queued: emptyDeviceQueue, gone: false, renewal: undefined, settling: undefined
   }
   const session = effect {
     const reader = try socket.reader
@@ -651,7 +646,7 @@ effect function serve(ports: RelayPorts, sessionId: string, socket: Socket.Socke
             try Queue.offer(arrivals, { kind: "writeTimeout", write: progress })
           })
         } else {
-          shell.queued -= 1
+          shell.queued = frameHandled(shell.queued, typeof next.data !== "string", next.data.length)
           if (progress.opens) fork.scoped openFirstWindow(shell, ports, sessionId, arrivals)
         }
         continue

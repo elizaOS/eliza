@@ -180,7 +180,8 @@ then admits the first window and starts the providers, and only then is
 while the relay is opening is refused as `unavailable`. `connected` is sent
 once, and no turn event before it (a transcript over 16384 chars is a
 provider failure). The shell forwards uplink audio to the provider only
-while `acceptsAudio` holds; the device starts capture on `connected`.
+while `acceptsAudio` holds. The device may record sooner. It sends that
+audio only after `connected`, as fast as the socket carries it.
 
 ```quint
 pure def deliver(r: Relay, frame: ServerFrame): RelayAnswer =
@@ -224,6 +225,47 @@ pure def lawConnectedPrecedesTurnsAndAcceptedAudio(r: Relay, input: RelayInput):
     and (a.frames.includes(SttFrame({ kind: SttConnected })) implies (not(r.sttConnected) or r.pending.includes(SttFrame({ kind: SttConnected }))))
     and ((a.relay.sttConnected and not(r.sttConnected) and a.relay.phase != RelayEnded) implies sent.includes(SttFrame({ kind: SttConnected }))))
 }
+```
+
+### Device frames wait in one bounded queue, with room for the 20 s a device recorded while it connected
+
+Frames the relay has not handled yet wait in the order they came. Control
+frames and audio have separate bounds, so a burst of audio never uses up the
+room for a `finish` or a `stop`. At most 64 control frames wait. Audio waits
+up to 22 s, 704,000 bytes: the 20 s a device may have recorded before
+`connected`, and 2 s more. That also covers a listening link that is closing
+while its replacement opens. A chunk shorter than 20 ms counts as 20 ms, so tiny
+chunks cannot fill the relay with frames. A frame that is neither text nor a
+valid chunk counts as a control frame. A frame past either bound is a
+`ClientViolation`, answered after the frames ahead of it.
+
+```quint
+pure val pcmBytesPerMillisecond = 32
+pure val heldAudioMillis: Millis = 20 * millisPerSecond
+pure val maxQueuedAudioBytes = (heldAudioMillis + 2 * millisPerSecond) * pcmBytesPerMillisecond
+pure val maxQueuedControlFrames = 64
+pure val shortestQueuedChunkBytes = 640
+type DeviceQueue = { controlFrames: int, audioBytes: int }
+pure val emptyDeviceQueue: DeviceQueue = { controlFrames: 0, audioBytes: 0 }
+pure def queuedChunkCost(bytes: int): int = if (bytes < shortestQueuedChunkBytes) shortestQueuedChunkBytes else bytes
+pure def frameQueued(waiting: DeviceQueue, binary: bool, bytes: int): DeviceQueue =
+  if (binary and validPcm(bytes, maxUplinkChunkBytes)) { ...waiting, audioBytes: waiting.audioBytes + queuedChunkCost(bytes) }
+  else { ...waiting, controlFrames: waiting.controlFrames + 1 }
+pure def frameHandled(waiting: DeviceQueue, binary: bool, bytes: int): DeviceQueue =
+  if (binary and validPcm(bytes, maxUplinkChunkBytes)) { ...waiting, audioBytes: waiting.audioBytes - queuedChunkCost(bytes) }
+  else { ...waiting, controlFrames: waiting.controlFrames - 1 }
+pure def queueFits(waiting: DeviceQueue): bool =
+  waiting.controlFrames <= maxQueuedControlFrames and waiting.audioBytes <= maxQueuedAudioBytes
+pure def lawAHandledFrameFreesTheRoomItTook(waiting: DeviceQueue, binary: bool, bytes: int): bool =
+  frameHandled(frameQueued(waiting, binary, bytes), binary, bytes) == waiting
+pure def lawEveryQueuedFrameTakesRoom(waiting: DeviceQueue, binary: bool, bytes: int): bool = {
+  val after = frameQueued(waiting, binary, bytes)
+  after.controlFrames == waiting.controlFrames + 1 or after.audioBytes >= waiting.audioBytes + shortestQueuedChunkBytes
+}
+pure def lawAudioLeavesTheRoomForControlFrames(waiting: DeviceQueue, bytes: int): bool =
+  validPcm(bytes, maxUplinkChunkBytes) implies frameQueued(waiting, true, bytes).controlFrames == waiting.controlFrames
+pure val waitingValues = Set(emptyDeviceQueue, { controlFrames: 64, audioBytes: 0 }, { controlFrames: 3, audioBytes: 640000 }, { controlFrames: 0, audioBytes: 704000 })
+pure val bytesValues = Set(0, 1, 2, 640, 2048, 3200, 3202)
 ```
 
 ### While live, frames follow the life of each utterance, and extended goes only to a hello that asked
@@ -362,7 +404,7 @@ pure val linkValues = Set(ListeningLink, SpeakingLink)
 
 ### A listening link that closes before connected is an outage
 
-The device waits for the first `connected` event before it sends audio. If
+The device waits for the first `connected` event before it sends the audio it recorded. If
 that listening link closes while the relay is opening or after `ready` but
 before `connected`, the relay reports `unavailable` and closes. The device
 can then start a fresh session.

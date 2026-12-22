@@ -2097,6 +2097,9 @@ effect function relayCloud(options?: Parameters<typeof speechFake>[0], providerS
   return { speech, cloud }
 }
 
+const firstWindowFunds = reservedFor(80 * 100) + reservedFor(4096 * 30)
+const laterWindowFunds = reservedFor(60 * 100) + reservedFor(4096 * 30)
+
 effect function closedPhase(cloud: TestCloud, sessionId: string) {
   let phase: unknown = undefined
   for (let attempt = 0; attempt < 100 && phase !== "closed"; attempt += 1) {
@@ -2116,7 +2119,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
         : defaultSockets.open(url, headers, beforeStart)
     })
     const caller = try signedCaller(cloud, "startup-close")
-    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: "startup-close-funding" }))
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * firstWindowFunds, requestKey: "startup-close-funding" }))
     const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string; readonly expiresAt: string }
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
@@ -2148,17 +2151,105 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     try check(() => assert.deepStrictEqual([
       firstPhase, secondMint.status, secondPhase, before, speech.connections.length, refusedStream, attempted, unsent,
     ], ["closed", 200, "closed", 2, 2, ending,
-      [{ outcome: "unknown", charged: 6000, quote: 6000 }, { outcome: "unknown", charged: 122880, quote: 122880 }],
-      [{ outcome: "known", charged: 0, quote: 6000 }, { outcome: "known", charged: 0, quote: 122880 }],
+      [{ outcome: "unknown", charged: 8000, quote: 8000 }, { outcome: "unknown", charged: 122880, quote: 122880 }],
+      [{ outcome: "known", charged: 0, quote: 8000 }, { outcome: "known", charged: 0, quote: 122880 }],
     ]))
+  }), 60_000)
+
+  it.effect('Hear a held 20 s start whole beside a live minute, refuse the audio past them, and settle at what was sent (spec/cloud/services/speechRelay.md, "Device frames wait in one bounded queue, with room for the 20 s a device recorded while it connected"; spec/cloud/services/speechSession.md, "A window lasts a minute and carries at most 60 s of audio in, 4096 characters and 8 MiB of audio out, and the first may also carry the 20 s recorded before it opened")', () => scoped(effect {
+    const { speech, cloud } = try relayCloud()
+    const recorded = 20 * 32_000
+    const open = effect (who: string) => {
+      const caller = try signedCaller(cloud, who)
+      try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: firstWindowFunds, requestKey: `${who}-funding` }))
+      const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
+      const session = minted.body as { readonly sessionId: string; readonly token: string }
+      const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
+      try sync(() => socket.send({ t: "hello", token: session.token }))
+      try promise(() => socket.until((received) => received.kind === "text" && received.frame.t === "stt"))
+      return { session, socket }
+    }
+    const sendAtOnce = effect (socket: RelaySocket, bytes: number) => {
+      const target = speech.sttPcmBytes + bytes
+      try sync(() => {
+        for (let left = bytes; left > 0; left -= 2_048) socket.send(new Uint8Array(Math.min(left, 2_048)))
+      })
+      for (let attempt = 0; attempt < 200 && speech.sttPcmBytes < target; attempt += 1) try TestClock.withLive(sleep(Duration.millis(50)))
+      try check(() => assert.equal(speech.sttPcmBytes, target))
+    }
+    const settled = effect (sessionId: string) => {
+      try closedPhase(cloud, sessionId)
+      const rows = try sql(cloud, `SELECT u.quote::int AS quote, u.charged::int AS charged FROM speech_windows w
+        JOIN usage_records u ON u.hold_key = w.transcribe_hold WHERE w.session_id = $1`, [sessionId])
+      const day = try sql(cloud, "SELECT d.used_ms::int AS used FROM speech_usage_days d JOIN speech_sessions s ON s.user_id = d.user_id WHERE s.key = $1", [sessionId])
+      return { rows, day }
+    }
+
+    const brief = try open("held-start")
+    try sendAtOnce(brief.socket, recorded)
+    try sync(() => brief.socket.send({ t: "stop" }))
+    const stopped = try promise(() => brief.socket.until((received) => received.kind === "close"))
+    const full = try open("held-start-and-minute")
+    for (const seconds of [20, 15, 15, 15, 15]) try sendAtOnce(full.socket, seconds * 32_000)
+    const forwarded = speech.sttPcmBytes
+    try sync(() => full.socket.send(new Uint8Array(2)))
+    const refused = try promise(() => full.socket.until((received) => received.kind === "close"))
+    const briefBill = try settled(brief.session.sessionId)
+    const fullBill = try settled(full.session.sessionId)
+    try check(() => assert.deepStrictEqual(
+      { stopped: stopped.at(-1), refused: refused.slice(-2), past: speech.sttPcmBytes - forwarded, briefBill, fullBill },
+      {
+        stopped: { kind: "close", code: 1000 },
+        refused: [{ kind: "text", frame: { t: "error", code: "protocol" } }, { kind: "close", code: 1008 }],
+        past: 0,
+        briefBill: { rows: [{ quote: 8_000, charged: 2_000 }], day: [{ used: 60_000 }] },
+        fullBill: { rows: [{ quote: 8_000, charged: 8_000 }], day: [{ used: 60_000 }] }
+      }
+    ))
+  }), 60_000)
+
+  it.effect('Keep live audio while a closed listening link is replaced, and refuse control frames past their bound (spec/cloud/services/speechRelay.md, "Device frames wait in one bounded queue, with room for the 20 s a device recorded while it connected"; spec/cloud/services/speechRelay.md, "A provider link that closes while idle is opened again when it is next needed, and one that closes under an unfinished utterance is an outage")', () => scoped(effect {
+    const defaultSockets = ProviderSockets.defaultValue()
+    const replacement = try Deferred.make<void>()
+    let listening = 0
+    const { speech, cloud } = try relayCloud({}, {
+      open: (url, headers, beforeStart) => {
+        if (!url.includes("/stt/turns/")) return defaultSockets.open(url, headers, beforeStart)
+        listening += 1
+        return defaultSockets.open(url, headers, listening === 2 ? effect { try beforeStart; try Deferred.await(replacement) } : beforeStart)
+      }
+    })
+    const caller = try signedCaller(cloud, "slow-replacement")
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: firstWindowFunds, requestKey: "slow-replacement-funding" }))
+    const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
+    const session = minted.body as { readonly sessionId: string; readonly token: string }
+    const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
+    try sync(() => socket.send({ t: "hello", token: session.token }))
+    try promise(() => socket.until((received) => received.kind === "text" && received.frame.t === "stt"))
+    const closed = try sync(() => speech.closeIdle("stt", 0))
+    try TestClock.withLive(sleep(Duration.millis(300)))
+    const live = 8 * 32_000
+    try sync(() => {
+      for (let sent = 0; sent < live; sent += 2_048) socket.send(new Uint8Array(2_048))
+      for (let index = 0; index < 65; index += 1) socket.send({ t: "cancel", id: "same" })
+    })
+    try TestClock.withLive(sleep(Duration.millis(300)))
+    const waiting = [listening, speech.sttPcmBytes]
+    try Deferred.succeed(replacement, undefined)
+    for (let attempt = 0; attempt < 100 && speech.sttPcmBytes < live; attempt += 1) try TestClock.withLive(sleep(Duration.millis(50)))
+    const heard = speech.sttPcmBytes
+    const ended = try promise(() => socket.until((received) => received.kind === "close"))
+    try check(() => assert.deepStrictEqual({ closed, waiting, heard, ended: ended.slice(-2) }, {
+      closed: 1, waiting: [2, 0], heard: live,
+      ended: [{ kind: "text", frame: { t: "error", code: "protocol" } }, { kind: "close", code: 1008 }]
+    }))
   }), 60_000)
 
   // spec/cloud/index.md, "Story: Use a cloud speech session"
   it.effect("Consent, mint and open one socket, hear connected before turns, speak, renew while each ended window settles at its use, and end on refused funding; a spent allowance refuses the mint (spec/cloud/services/speechRelay.md, \"Story: Start speech only from a consent I gave\"; spec/cloud/services/speechRelay.md, \"Story: Speak the relay protocol on one socket\"; spec/cloud/services/speechRelay.md, \"Story: Keep a live session funded and close it with receipts\"; spec/cloud/services/speechRelay.md, \"Each admitted window settles once, and a retiring session closes only after all its receipts\"; spec/cloud/services/speechSession.md, \"A window is admitted only when the day has room for it and both its holds are funded\")", () => scoped(effect {
     const { speech, cloud } = try relayCloud()
     const caller = try signedCaller(cloud, "talker")
-    const reservedPerWindow = reservedFor(60 * 100) + reservedFor(4096 * 30)
-    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * reservedPerWindow + 1_000, requestKey: "talk-funding" }))
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: firstWindowFunds + laterWindowFunds + 1_000, requestKey: "talk-funding" }))
     const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string; readonly expiresAt: string; readonly wsUrl: string }
     const mintedAt = Date.parse(session.expiresAt) - 60_000
@@ -2265,7 +2356,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
         phase: "closed",
         windows: [[1, 60_000, true], [2, 110_000, true], [3, 160_000, true]],
         usage: [
-          [1, "transcribe", 6_000, 10], [1, "synthesize", 122_880, 18 * 30],
+          [1, "transcribe", 8_000, 10], [1, "synthesize", 122_880, 18 * 30],
           [2, "transcribe", 6_000, 0], [2, "synthesize", 122_880, 3 * 800 * 30],
           [3, "transcribe", 6_000, "unknown"], [3, "synthesize", 122_880, "unknown"]
         ],
@@ -2277,7 +2368,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
   it.effect("A stop that meets a renewal closes the session with every window settled, and the renewed window it never used costs nothing (spec/cloud/services/speechRelay.md, \"Each admitted window settles once, and a retiring session closes only after all its receipts\")", () => scoped(effect {
     const { cloud } = try relayCloud()
     const caller = try signedCaller(cloud, "stopper")
-    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 4 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: "stop-funding" }))
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: firstWindowFunds + 3 * laterWindowFunds, requestKey: "stop-funding" }))
     const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string }
     const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
@@ -2298,7 +2389,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
   it.effect('A queued first phrase waits for the closed TTS link to deliver its last completion, then reaches a new link once (spec/cloud/services/speechRelay.md, "A provider link that closes while idle is opened again when it is next needed, and one that closes under an unfinished utterance is an outage")', () => scoped(effect {
     const { speech, cloud } = try relayCloud()
     const caller = try signedCaller(cloud, "closed-first-write")
-    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: "closed-first-write-funding" }))
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: firstWindowFunds + laterWindowFunds, requestKey: "closed-first-write-funding" }))
     const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
     const session = minted.body as { readonly sessionId: string; readonly token: string }
     const gate = try acquireRelease(sync(() => holdFirstTtsClose(cloud.fakes.url)), (held) => sync(held.restore))
@@ -2355,7 +2446,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     }
     const talk = effect (who: string) => {
       const caller = try signedCaller(cloud, who)
-      try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 2 * (reservedFor(60 * 100) + reservedFor(4096 * 30)), requestKey: `${who}-funding` }))
+      try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: firstWindowFunds + laterWindowFunds, requestKey: `${who}-funding` }))
       const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
       const session = minted.body as { readonly sessionId: string; readonly token: string; readonly expiresAt: string }
       const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
@@ -2478,7 +2569,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const caller = try signedCaller(cloud, "interrupted-listener")
     try cloud.inside(addCredits({
       organizationId: caller.organizationId,
-      amount: reservedFor(60 * 100) + reservedFor(4096 * 30),
+      amount: firstWindowFunds,
       requestKey: "interrupted-listener-funding"
     }))
     const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
