@@ -1,0 +1,33 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderBoundOperation, AndroidReminderTarget, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+const recurrence = { rule: "daily", zone: "Asia/Jakarta", date: "2026-12-23", time: "07:00", leadMinutes: 10 }
+const receipt = { status: "succeeded", result: { version: 1, sourceId: "s-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1", status: "scheduled", at: 1_700_000_000_000, kind: "reminder_create", fields: { title: "Tea", body: "", schedule: { at: 1_700_000_000_000, dueAt: 1_700_000_000_000, alertMinutes: 10, recurrence } } } }
+it.live("no bound reminder receipt is handed over under fields whose body is whitespace that says nothing", () => effect {
+  const replies: unknown[] = []
+  const plugin = {
+    operateReminder: async () => replies.shift(),
+    reminderOperationReceipt: async () => replies.shift(),
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+  const bound: AndroidReminderBoundOperation = { operationId: "op-1", bindingHash: "hash-1", operation: { type: "reminder_read_selected", target: { sourceId: "s-1", sourceRevision: "sr-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1" } } }
+  const read = { ...receipt.result, kind: "reminder_read_selected", fields: { title: "Tea", body: "", schedule: { at: 1_700_000_000_000, recurrence } } }
+
+  for (const body of [" ", "   ", "\t", " \n "]) {
+    replies.push({ status: "succeeded", result: { ...receipt.result, fields: { ...receipt.result.fields, body } } })
+    assert.strictEqual(try promise(() => failureOf(reminders.operate(bound))), "MalformedReply")
+    replies.push({ status: "unknown", result: { ...read, fields: { ...read.fields, body } }, message: "lost" })
+    assert.strictEqual(try promise(() => failureOf(reminders.operationReceipt(bound))), "MalformedReply")
+  }
+
+  replies.push(receipt)
+  assert.deepStrictEqual(try promise(() => reminders.operate(bound)), receipt)
+  replies.push({ status: "succeeded", result: { ...read, fields: { ...read.fields, body: "Bring the cup" } } })
+  assert.strictEqual((try promise(() => reminders.operationReceipt(bound))).status, "succeeded")
+  replies.push({ status: "unknown", message: "lost" })
+  assert.deepStrictEqual(try promise(() => reminders.operationReceipt(bound)), { status: "unknown", message: "lost" })
+})
