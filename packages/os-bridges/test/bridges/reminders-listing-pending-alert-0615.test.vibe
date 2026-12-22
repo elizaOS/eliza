@@ -1,0 +1,30 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+const target = { sourceId: "s-1", sourceRevision: "sr-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1" }
+const createdAt = 1_700_000_000_000
+const row = { id: "r-1", title: "Tea", body: "", occurrenceId: "o-1", target, createdAt, at: createdAt, dueAt: createdAt, status: "scheduled", mode: "inexact", history: [] }
+const undated = { id: "r-2", title: "Tea", body: "", occurrenceId: "o-2", target, createdAt, undated: true, status: "todo", mode: "none", history: [] }
+
+it.live("no reminder listing hands over a record standing pending under a named alert offset", () => effect {
+  const replies: unknown[] = []
+  const plugin = {
+    listReminders: async () => replies.shift(),
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+
+  replies.push({ reminders: [{ ...row, status: "pending", mode: "none", alertMinutes: 10 }], notificationsEnabled: true })
+  assert.strictEqual(try promise(() => failureOf(reminders.list())), "MalformedReply")
+
+  for (const record of [
+    { ...row, status: "pending", mode: "none", alertMinutes: null },
+    { ...row, alertMinutes: 0 },
+    undated,
+  ]) {
+    replies.push({ reminders: [record], notificationsEnabled: true })
+    assert.deepStrictEqual((try promise(() => reminders.list())).reminders.map((listed) => listed.id), [record.id])
+  }
+})
