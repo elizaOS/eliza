@@ -355,6 +355,21 @@ function diffNodes(
     return;
   }
 
+  if (
+    (expected.kind === "string" || expected.kind === "number") &&
+    (actual.kind === "string" || actual.kind === "number") &&
+    expected.volatile !== actual.volatile
+  ) {
+    issues.push({
+      path,
+      kind: "type-mismatch",
+      expected: `${expected.kind} (${expected.volatile ?? "plain"})`,
+      actual: `${actual.kind} (${actual.volatile ?? "plain"})`,
+      message: `${path}: expected ${expected.kind} (${expected.volatile ?? "plain"}), got ${actual.kind} (${actual.volatile ?? "plain"})`,
+    });
+    return;
+  }
+
   if (expected.kind === "array" && actual.kind === "array") {
     if (expected.empty || actual.empty) return;
     const itemIssues: ShapeDiffIssue[] = [];
