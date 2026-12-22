@@ -135,5 +135,8 @@ export effect function openVaultAutofillSettings(
 ) {
   try requireVaultAuthority({ appOwner: options.appOwner, freshUnlock: false, nativeAffordance: false, expectedRevisionMatches: false }, "OpenAutofillSettings")
   const receipt = try tryPromise(() => device.openAutofillSettings())
+  if (receipt.destination !== "autofill-picker" && receipt.destination !== "system-settings") {
+    throw new VaultOperationRefused({ operation: "OpenAutofillSettings", reason: "authority" })
+  }
   return try guardPublicVaultPayload("OpenAutofillSettings", "VaultReceipt", receipt)
 }
