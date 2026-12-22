@@ -46,11 +46,11 @@ interface AuthLimit {
 }
 
 export function boundedRateLimitMaximum(maximum: number): number {
-  return Number.isFinite(maximum) ? maximum : 1
+  return Number.isFinite(maximum) ? Math.max(Math.floor(maximum), 1) : 1
 }
 
 export function boundedRateLimitSeconds(seconds: number): number {
-  return Number.isFinite(seconds) ? seconds : 60
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : 60
 }
 
 effect function countAuthLimit(tx: Tx, limit: AuthLimit, now?: number) {
