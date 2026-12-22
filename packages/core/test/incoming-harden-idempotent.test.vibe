@@ -23,3 +23,32 @@ it('hardenIncomingUserMessage is idempotent, so a retried hook wraps the sender 
   assert.strictEqual(message.content.text, wrappedOnce)
   assert.strictEqual(unwrapUserMessageText(message), "Please summarise the attached report.")
 })
+
+it('a quoted genuine envelope is normalised to one envelope around its inner text, and a prompt-injection flag stays set (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', () => {
+  const original = {
+    content: {
+      text: "Please summarise the attached report.",
+      source: "discord",
+      metadata: {},
+    },
+  } as unknown as Memory
+  hardenIncomingUserMessage(original)
+  const wrappedOnce = original.content.text
+
+  const quoted = {
+    content: {
+      text: wrappedOnce,
+      source: "discord",
+      metadata: { promptInjectionSuspected: true },
+    },
+  } as unknown as Memory
+  hardenIncomingUserMessage(quoted)
+  assert.strictEqual(quoted.content.text, wrappedOnce)
+  assert.strictEqual(unwrapUserMessageText(quoted), "Please summarise the attached report.")
+  // The flag is sticky by design: re-hardening never clears a suspicion
+  // another pass raised, it only avoids double-wrapping the payload.
+  assert.strictEqual(
+    (quoted.content.metadata as { promptInjectionSuspected?: boolean } | undefined)?.promptInjectionSuspected,
+    true,
+  )
+})
