@@ -3,7 +3,7 @@ export { addressBookPlugin, createAddressBookClient, createContactNames } from "
 export type { ContactId, ContactVersion, ContactCursor, ContactPhoneKind, ContactEmailKind, ContactCustomType, ContactPhoneType, ContactEmailType, AddressBookStatus, AddressBookContact, AddressBookIncompleteReason, IncompleteAddressBookContact, AddressBookRow, AddressBookPage, ContactPageAsk, ContactPhone, ContactEmail, ContactDetail, ReviewedContact, ContactDraft, ContactSaveResult, ContactRemoveResult, NameSurface, NameScreen, DisplayOnlyName, ContactName, ContactDraftProblem, ContactRequestProblem, AddressBookNativePlugin, AddressBookClientOptions, AddressBookClient, ContactNamesClient } from "@elizaos/os-bridges"
 export type { ContactCapability, ContactGrant, ContactPage } from "../gen/nativeContacts.effect.vibe"
 
-import { ADDRESS_BOOK_DEFAULT_PAGE } from "@elizaos/os-bridges"
+import { ADDRESS_BOOK_DEFAULT_PAGE, dialableNumber } from "@elizaos/os-bridges"
 import type { AddressBookClient, ContactDraft, ContactPageAsk } from "@elizaos/os-bridges"
 import { mayUseContacts, validContactsPage } from "../gen/nativeContacts.effect.vibe"
 
@@ -20,8 +20,28 @@ export effect function readNativeContacts(device: AddressBookClient, ask: Contac
   return page
 }
 
+function dedupedDraft(draft: ContactDraft): ContactDraft {
+  const seenPhones = new Set<string>()
+  const seenEmails = new Set<string>()
+  return {
+    ...draft,
+    phoneNumbers: draft.phoneNumbers.filter((phone) => {
+      const key = `${phone.type}\u0000${dialableNumber(phone.number) ?? phone.number}`
+      if (seenPhones.has(key)) return false
+      seenPhones.add(key)
+      return true
+    }),
+    emailAddresses: draft.emailAddresses.filter((email) => {
+      const key = `${email.type}\u0000${email.address}`
+      if (seenEmails.has(key)) return false
+      seenEmails.add(key)
+      return true
+    }),
+  }
+}
+
 export effect function createNativeContact(device: AddressBookClient, draft: ContactDraft) {
   const status = try tryPromise(() => device.status())
   if (!status.available || !mayUseContacts(status, "CreateNativeContact")) throw new NativeContactsUnavailable()
-  return try tryPromise(() => device.createContact(draft))
+  return try tryPromise(() => device.createContact(dedupedDraft(draft)))
 }
