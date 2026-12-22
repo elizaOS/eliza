@@ -1,0 +1,138 @@
+// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import {
+  WalletClientRefused, createWalletClient, readWalletIdentifierWord, readWalletServiceWord, walletIdentifierWordsValid, walletPaths,
+} from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+
+describe("wallet identifier words", () => {
+  it("reads shipped wallet identifiers exactly, case preserved", () => {
+    for (const value of ["0xA1", "0xB2", "9pz5pzbxTgj8AZGjir6v4h6WurLd9Hn5jPH1XrDPA9of", "1", "native", "intent-1", "commit-1", "req-1", "preview-1", "dex-sim", "p", "__proto__"]) {
+      assert.strictEqual(readWalletIdentifierWord(value), value)
+    }
+    assert.strictEqual(readWalletServiceWord("inference"), "inference")
+    assert.strictEqual(readWalletServiceWord("my service"), "my service")
+    assert.isTrue(walletIdentifierWordsValid(["0xA1", undefined], ["inference", undefined]))
+    assert.isTrue(walletIdentifierWordsValid([]))
+  })
+
+  it("refuses padded, blank and respelled wallet identifiers instead of aliasing a clean one", () => {
+    for (const value of [" 0xA1", "0xA1 ", "\t0xA1", "", " ", "0xA1\u200b", "\u200b", "\u00a00xA1", "0x\u00a0A1", "intent-1\u202e", "commit\u0085-1", "0x\u0007A1", "req-1\n", "\ufeff0xA1", "0xA1\u2060", "my service"]) {
+      assert.strictEqual(readWalletIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    for (const value of [" inference", "inference ", "", " ", "inference\u200b", "my\u00a0service", "my\tservice"]) {
+      assert.strictEqual(readWalletServiceWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readWalletIdentifierWord(42), undefined)
+    assert.strictEqual(readWalletIdentifierWord(null), undefined)
+    assert.isFalse(walletIdentifierWordsValid(["0xA1", "0xB2\u200b"]))
+    assert.isFalse(walletIdentifierWordsValid([], [" inference"]))
+  })
+
+  it.effect("sends shipped identifiers exactly and sends nothing for a padded or respelled one", effect () => {
+    const seen: string[] = []
+    const fakeHttp = HttpClient.make((req) => effect {
+      seen.push(`${req.method} ${req.url}`)
+      if (req.url.startsWith(`https://agent.local${walletPaths.holdings}`)) {
+        return HttpClientResponse.fromWeb(req, jsonResponse({ holdings: [], unread: [] }, 200))
+      }
+      if (req.url === `https://agent.local${walletPaths.requests}`) {
+        return HttpClientResponse.fromWeb(req, jsonResponse({
+          id: 1, family: "evm", account: "0xA1", asset: "native", symbol: "ETH", recipient: "0xB2", amount: "0.1", asker: "owner",
+        }, 200))
+      }
+      if (req.url === `https://agent.local${walletPaths.decide(1)}`) {
+        return HttpClientResponse.fromWeb(req, jsonResponse({ status: "submitted", operationRef: "0xabc" }, 200))
+      }
+      if (req.url.startsWith(`https://agent.local${walletPaths.spendRoom}`)) {
+        return HttpClientResponse.fromWeb(req, jsonResponse({
+          service: "inference", family: "evm", chainId: "1", asset: "native",
+          spentToday: "100", reservedToday: "0",
+          remaining: { globalRequest: "500", serviceRequest: "250", globalDay: "900", serviceDay: "400" },
+          autonomousTradesToday: 1,
+        }, 200))
+      }
+      if (req.url === `https://agent.local${walletPaths.previewOperation}`) {
+        return HttpClientResponse.fromWeb(req, jsonResponse({
+          intentId: "intent-op-1", commitment: "commit-op-1", family: "evm", chainId: "1",
+          backend: "LocalSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
+          account: "0xA1", recipient: "0xB2", asset: "native", atomicUnits: "1000",
+          venueId: "dex-sim", observedAt: 5000, quoteUntil: 65000, maximumFee: "21000",
+          simulationOk: true, requiresReview: false,
+        }, 200))
+      }
+      if (req.url === `https://agent.local${walletPaths.nativeExport}`) {
+        return HttpClientResponse.fromWeb(req, jsonResponse({ family: "evm", address: "0xA1", privateKey: "held" }, 200))
+      }
+      if (req.url === `https://agent.local${walletPaths.nativeImportPreview}`) {
+        return HttpClientResponse.fromWeb(req, jsonResponse({
+          previewId: "preview-1", family: "evm", address: "0xA1", keyDigest: "digest-1", expiresAt: 60000,
+        }, 200))
+      }
+      if (req.url === `https://agent.local${walletPaths.nativeImportFinish}`) {
+        return HttpClientResponse.fromWeb(req, jsonResponse({ kind: "added", family: "evm", address: "0xA1" }, 200))
+      }
+      return HttpClientResponse.fromWeb(req, jsonResponse({ broken: true }, 200))
+    })
+
+    provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
+      const client = createWalletClient({ baseUrl: "https://agent.local" })
+      const held = try client.holdings({ family: "evm", address: "0xA1" })
+      const asked = try client.ask({ family: "evm", account: "0xA1", recipient: "0xB2", amount: "0.1", service: "my service" })
+      const decided = try client.decide(1, { decision: "approve", intentId: "intent-1", commitment: "commit-1" })
+      const room = try client.spendRoom({ family: "evm", asset: "native", service: "inference" })
+      const previewed = try client.previewOperation({
+        family: "evm", chainId: "1", backend: "LocalSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
+        account: "0xA1", recipient: "0xB2", asset: "native", atomicUnits: "1000", service: "inference", venueId: "dex-sim",
+      })
+      const exported = try client.nativeExport({ family: "evm", address: "0xA1", requestId: "req-1", expiresAt: 10, proof: "p" })
+      const importPreviewed = try client.nativeImportPreview({
+        family: "evm", privateKey: Redacted.make("held"), keyDigest: "digest-1", requestId: "req-1", expiresAt: 10, proof: "p",
+      })
+      const importFinished = try client.nativeImportFinish({
+        action: "commit", previewId: "preview-1", family: "evm", address: "0xA1", keyDigest: "digest-1", requestId: "req-1", expiresAt: 10, proof: "p",
+      })
+      const sentBefore = seen.length
+      const refused = [
+        try Effect.flip(client.holdings({ family: "evm", address: " 0xA1" })),
+        try Effect.flip(client.ask({ family: "evm", recipient: "0xB2\u200b", amount: "0.1" })),
+        try Effect.flip(client.ask({ family: "evm", recipient: "0xB2", amount: "0.1", service: " inference" })),
+        try Effect.flip(client.decide(1, { decision: "approve", intentId: "intent-1", commitment: "commit-1\u202e" })),
+        try Effect.flip(client.spendRoom({ family: "evm", asset: "native\u200b" })),
+        try Effect.flip(client.previewOperation({
+          family: "evm", chainId: "1", backend: "LocalSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
+          account: "0xA1", recipient: "0xB2", asset: "native", atomicUnits: "1000", venueId: "dex-sim\u200b",
+        })),
+        try Effect.flip(client.nativeExport({ family: "evm", address: "0xA1", requestId: "req-1", expiresAt: 10, proof: "p\u200b" })),
+        try Effect.flip(client.nativeImportPreview({
+          family: "evm", privateKey: Redacted.make("held"), keyDigest: "digest-1\u200b", requestId: "req-1", expiresAt: 10, proof: "p",
+        })),
+        try Effect.flip(client.nativeImportFinish({
+          action: "commit", previewId: "preview-1", family: "evm", address: "0xA1 ", keyDigest: "digest-1", requestId: "req-1", expiresAt: 10, proof: "p",
+        })),
+      ]
+      try Effect.try(() => assert.deepStrictEqual(
+        [
+          held.holdings.length, asked.id, decided.status, room.remaining.serviceDay, previewed.venueId,
+          exported.address, importPreviewed.previewId, importFinished.kind,
+          sentBefore, seen.length,
+          refused.map((error) => error instanceof WalletClientRefused ? [error.status, error.code] : error._tag),
+        ],
+        [
+          0, 1, "submitted", "400", "dex-sim",
+          "0xA1", "preview-1", "added",
+          8, 8,
+          refused.map(() => [0, "invalid_request"]),
+        ],
+      ))
+    }
+  })
+})
