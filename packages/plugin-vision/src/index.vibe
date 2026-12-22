@@ -192,7 +192,8 @@ module node {
       return { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", dshowInput, "-frames:v", "1", file] }
     }
     if (targetPlatform === "linux") {
-      return { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", camera, "-frames:v", "1", file] }
+      const device = /^\d+$/.test(camera) ? `/dev/video${camera}` : /^video\d+$/.test(camera) ? `/dev/${camera}` : camera
+      return { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", device, "-frames:v", "1", file] }
     }
     throw new Error("Camera capture is not supported on this platform.")
   }
