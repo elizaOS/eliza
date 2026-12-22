@@ -129,6 +129,7 @@ it.effect(`Call every wallet HTTP route with typed decoding and surface refusals
       family: "evm", chainId: "1", backend: "LocalSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
       account: "0xA1", recipient: "0xB2", asset: "native", atomicUnits: "1000", service: "inference",
     })
+    const queried = try createWalletClient({ baseUrl: "https://agent.local?launch=1#top", token: "launch-token" }).status()
     const refused = try Effect.flip(client.activity())
     const malformed = try Effect.flip(client.nativeExport({ family: "evm", address: "0xA1", requestId: "req-1", expiresAt: 10, proof: "p" }))
     try Effect.try(() => assert.deepStrictEqual(
@@ -147,6 +148,8 @@ it.effect(`Call every wallet HTTP route with typed decoding and surface refusals
         refused instanceof WalletClientRefused ? [refused.status, refused.code, refused.reason] : refused._tag,
         malformed instanceof WalletClientMalformed,
         seen[0],
+        queried.custody,
+        seen[seen.length - 3],
       ],
       [
         "ready",
@@ -163,6 +166,8 @@ it.effect(`Call every wallet HTTP route with typed decoding and surface refusals
         [409, "refused", "The wallet is off."],
         true,
         "POST https://agent.local/api/wallet Bearer launch-token",
+        "ready",
+        "GET https://agent.local/api/wallet Bearer launch-token",
       ],
     ))
   }
