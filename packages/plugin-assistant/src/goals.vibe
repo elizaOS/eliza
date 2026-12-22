@@ -251,15 +251,20 @@ export effect function changeGoal(input: unknown, messageId: string) {
         } satisfies ActionResult
       }
       const scheduler = try Scheduler
+      const edited: Array<readonly [string, string]> = []
       for (const [slot, taskId] of Object.entries(record.tasks)) {
         const answer = scheduler.edit(taskId, { promptInstructions: `Check in on "${title}"` }, `${key}:slot:${slot}`) catch () => undefined
         if (answer?.kind !== "applied") {
+          for (const [editedSlot, editedTaskId] of edited) {
+            scheduler.edit(editedTaskId, { promptInstructions: `Check in on "${record.title}"` }, `${key}:slot:${editedSlot}:rollback`) catch () => undefined
+          }
           const receipt = failedReceipt({ operation: "goal.rename", kind: "goal", id: record.goalId, key, at: try (try Facts).now() },
             answer === undefined ? "SCHEDULER_UNAVAILABLE" : "GOAL_RENAME_NOT_APPLIED", answer === undefined ? "unknown" : "rejected")
           return attributed([{ actionName: goalsAction, success: false, receipts: [receipt] }], `goal:${record.goalId}`, {
             done: `Renamed the goal "${record.title}" to "${title}".`, notDone: `"${record.title}" was not renamed.`, unproven: `I couldn't confirm "${record.title}" was renamed.`,
           }, { goalId: record.goalId })
         }
+        edited.push([slot, taskId])
       }
       try keepRecord({ ...record, title })
       const receipt = appliedReceipt({ operation: "goal.rename", kind: "goal", id: record.goalId, key, at: try (try Facts).now() })

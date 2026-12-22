@@ -1951,5 +1951,11 @@ it.effect('Renaming a goal whose check-in edit is refused keeps the old title ev
     try equal([renamed.success, (try listGoals()).map(({ record }) => record.title),
       rowsOf(seen, goalCheckinKind).map((row) => row.promptInstructions)],
       [false, ["Read more"], ['Check in on "Read more"', 'Check in on "Read more"']])
+    seen.refusals = 1
+    seen.refuseAfterApplied = 1
+    const laterRefused = try changeGoal({ op: "rename", target: "Read more", title: "Read daily" }, "gr3")
+    try equal([laterRefused.success, (try listGoals()).map(({ record }) => record.title),
+      rowsOf(seen, goalCheckinKind).map((row) => row.promptInstructions)],
+      [false, ["Read more"], ['Check in on "Read more"', 'Check in on "Read more"']])
   }
 })
