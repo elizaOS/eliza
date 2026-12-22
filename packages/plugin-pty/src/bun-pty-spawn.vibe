@@ -71,12 +71,19 @@ module node {
         exit: () => {},
       },
     })
-    void proc.exited?.then((code) => fireExit(code)).catch(() => fireExit(1))
     const terminal = proc.terminal
+    if (terminal === undefined) {
+      try { proc.kill() } catch { void 0 }
+      throw new ElizaError("Bun spawn returned no terminal handle for the PTY session.", {
+        code: "PTY_BUN_TERMINAL_UNAVAILABLE",
+        context: { pid: proc.pid },
+      })
+    }
+    void proc.exited?.then((code) => fireExit(code)).catch(() => fireExit(1))
     return {
       pid: proc.pid,
-      write: (data: string) => terminal?.write(data),
-      resize: (cols: number, rows: number) => terminal?.resize(cols, rows),
+      write: (data: string) => terminal.write(data),
+      resize: (cols: number, rows: number) => terminal.resize(cols, rows),
       kill: (signal?: string) => {
         try {
           proc.kill(signal)
