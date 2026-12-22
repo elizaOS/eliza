@@ -971,7 +971,7 @@ function serializeCanonical(raw: unknown, shape: ComparisonShape, seen: Set<obje
   if (t === "number") return Number.isFinite(value) ? String(value) : "null";
   if (t === "boolean") return value ? "true" : "false";
   if (t === "undefined" || t === "function" || t === "symbol") return undefined;
-  if (t === "bigint") return JSON.stringify(value.toString());
+  if (t === "bigint") return `${value.toString()}n`;
   if (seen.has(value as object)) throw new TypeError("Cannot canonically serialize a circular structure");
   seen.add(value as object);
   try {
