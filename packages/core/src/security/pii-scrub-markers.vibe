@@ -88,14 +88,42 @@ export effect function markScrubDone(
 
 export const markScrubDonePromise = promised(failingAs(Error, markScrubDone))
 
+function ownDataProp(obj: Record<string, unknown>, key: string): unknown {
+  const desc = Object.getOwnPropertyDescriptor(obj, key)
+  if (!desc || !("value" in desc)) return undefined
+  return desc.value
+}
+
+function isValidScrubDoneMarker(value: unknown): value is PiiScrubDoneMarker {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false
+  }
+  const rec = value as Record<string, unknown>
+  const contentHash = ownDataProp(rec, "contentHash")
+  const rulesetVersion = ownDataProp(rec, "rulesetVersion")
+  const modelId = ownDataProp(rec, "modelId")
+  const completedAt = ownDataProp(rec, "completedAt")
+  const tier0Only = ownDataProp(rec, "tier0Only")
+  return (
+    typeof contentHash === "string"
+    && contentHash.length > 0
+    && typeof rulesetVersion === "string"
+    && rulesetVersion.length > 0
+    && typeof modelId === "string"
+    && typeof completedAt === "number"
+    && Number.isFinite(completedAt)
+    && typeof tier0Only === "boolean"
+  )
+}
+
 effect function getScrubMarker(
   cache: ScrubMarkerCache,
   content: string,
   rulesetVersion: string,
 ) {
   const key = try scrubMarkerKeyForContent(content, rulesetVersion)
-  const marker = try foreign(() => cache.getCache<PiiScrubDoneMarker>(key))
-  return marker ?? undefined
+  const marker = try foreign(() => cache.getCache<unknown>(key))
+  return isValidScrubDoneMarker(marker) ? marker : undefined
 }
 
 export const getScrubMarkerPromise = promised(failingAs(Error, getScrubMarker))
