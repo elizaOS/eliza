@@ -14,7 +14,7 @@ import { s256 } from "../shared/credential-crypto.vibe"
 import { admitAll, admitCheck, perWindow, type LimitCheck } from "../shared/rate-limit.vibe"
 import { keyedDigest, newId, sameText } from "../shared/sealing.vibe"
 import { loadRow, stepRow, type Columns, type MachineRows } from "../store/rows.vibe"
-import { Store, toText, type Tx } from "../store/connection.vibe"
+import { Store, type StoreFailure, toText, type Tx } from "../store/connection.vibe"
 import { landAccount } from "./accounts.vibe"
 import { afterFirstFactor } from "./second-factor.vibe"
 
@@ -186,7 +186,14 @@ effect function sendCode(request: SendRequest) {
   return { expiresAt: sent.state.expiresAt, codeLength }
 }
 
-effect function attempt<A, E, R>(tx: Tx, request: VerifyRequest, digest: string, finish: (tx: Tx, consumed: Challenge) => Finished<A>!E!R) {
+effect function attempt<A, E, R>(
+  tx: Tx,
+  request: VerifyRequest,
+  digest: string,
+  finish: (tx: Tx, consumed: Challenge) => Finished<A>!E!R,
+  beforeVerify?: (tx: Tx) => void!(Refused | StoreFailure)
+) {
+  if (beforeVerify !== undefined) try beforeVerify(tx)
   const rows = try challengesOf(tx, request, digest)
   const digests = new Map<string, string>()
   for (const row of rows) {
@@ -230,11 +237,15 @@ effect function attempt<A, E, R>(tx: Tx, request: VerifyRequest, digest: string,
   return { kind: "done", value: finished.value } as const
 }
 
-effect function verifyCode<A, E, R>(request: VerifyRequest, finish: (tx: Tx, consumed: Challenge) => Finished<A>!E!R) {
+effect function verifyCode<A, E, R>(
+  request: VerifyRequest,
+  finish: (tx: Tx, consumed: Challenge) => Finished<A>!E!R,
+  beforeVerify?: (tx: Tx) => void!(Refused | StoreFailure)
+) {
   const digest = try keyedDigest(request.destination)
   try admitAll([{ subject: request.address, rule: verifyPerIp }, { subject: digest, rule: verifyPerDestination }])
   const store = try Store
-  const outcome = try store.transaction((tx: Tx) => attempt(tx, request, digest, finish))
+  const outcome = try store.transaction((tx: Tx) => attempt(tx, request, digest, finish, beforeVerify))
   if (outcome.kind === "refused") throw new Refused({ refusal: outcome.refusal })
   return outcome.value
 }
@@ -256,13 +267,22 @@ export effect function sendLinkCode(input: { readonly userId: string; readonly p
   return try sendCode({ method: "PhoneSignIn", purpose: { tag: "LinkPhoneCode", userId: input.userId }, destination: body.phone, clientId: body.clientId, codeChallenge: body.codeChallenge, address: input.address, now: input.now })
 }
 
-export effect function verifyLinkCode(input: { readonly userId: string; readonly phone: string; readonly code: string; readonly clientId: string; readonly codeVerifier: string; readonly address: string; readonly now: number }) {
+export effect function verifyLinkCode(input: {
+  readonly userId: string
+  readonly phone: string
+  readonly code: string
+  readonly clientId: string
+  readonly codeVerifier: string
+  readonly address: string
+  readonly now: number
+  readonly beforeVerify?: (tx: Tx) => void!(Refused | StoreFailure)
+}) {
   const body = try valid(LinkVerify, input)
   const request: VerifyRequest = { method: "PhoneSignIn", purpose: { tag: "LinkPhoneCode", userId: input.userId }, destination: body.phone, code: body.code, clientId: body.clientId, codeVerifier: body.codeVerifier, address: input.address, now: input.now }
   return try verifyCode(request, effect (_tx: Tx, consumed: Challenge) => {
     if (!provesPhoneFor(consumed, input.userId)) throw new Refused({ refusal: verifyRefusal(initial) })
     return { value: { phone: body.phone }, factorOutcome: "SessionStarts" as FirstFactorOutcome }
-  })
+  }, input.beforeVerify)
 }
 
 effect function sweepChallenges(): void!!Store {
