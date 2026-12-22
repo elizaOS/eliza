@@ -155,6 +155,16 @@ function runtimeHost(runtime: IAgentRuntime | undefined): KnowledgeServiceHost {
   }
 }
 
+const knowledgeLocks = new WeakMap<object, ReturnType<typeof Semaphore.makeUnsafe>>()
+
+function knowledgeLockFor(key: object): ReturnType<typeof Semaphore.makeUnsafe> {
+  const existing = knowledgeLocks.get(key)
+  if (existing !== undefined) return existing
+  const created = Semaphore.makeUnsafe(1)
+  knowledgeLocks.set(key, created)
+  return created
+}
+
 function normalizeAudience(scope: DocumentScope, audience: readonly string[] | undefined): string[] {
   if (scope !== "SharedDocument") return []
   return [...new Set((audience ?? []).map((member) => member.trim()).filter((member) => member !== ""))]
@@ -166,12 +176,13 @@ export class KnowledgeService extends Service {
   override capabilityDescription = "Knowledge document lifecycle, deterministic chunking and indexing, BM25 and cosine retrieval, and audience enforcement"
 
   private readonly host: KnowledgeServiceHost
-  private readonly lock = Semaphore.makeUnsafe(1)
+  private readonly lock: ReturnType<typeof Semaphore.makeUnsafe>
   private nextSequence = 1
 
   constructor(runtime?: IAgentRuntime, host?: KnowledgeServiceHost) {
     super(runtime)
     this.host = host ?? runtimeHost(runtime)
+    this.lock = knowledgeLockFor(host ?? runtime ?? this.host)
   }
 
   static override start(runtime: IAgentRuntime): Promise<Service> {
