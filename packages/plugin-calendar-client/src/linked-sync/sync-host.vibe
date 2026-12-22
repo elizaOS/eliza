@@ -7,6 +7,10 @@ import { googleCalendarSyncPort, type CalendarSyncClient, type GoogleCalendarSyn
 import { LinkedCalendarReconciler, type LinkedCalendarReconcileOutcome, type LinkedCalendarRecoveryOutcome } from "./reconcile.vibe"
 import { foregroundSyncMachine } from "./settlement.vibe"
 
+export function boundedLocalChangeDelay(localChangeDelayMs: number | undefined): number {
+  return localChangeDelayMs !== undefined && Number.isFinite(localChangeDelayMs) ? localChangeDelayMs : 400
+}
+
 export interface CalendarSyncContext {
   readonly reviewIdentity: string
   readonly binding: CalendarSyncBinding
@@ -392,7 +396,7 @@ export effect function createCalendarSyncHost(options: CalendarSyncHostOptions) 
     }
     if (pendingTimer !== undefined) try Fiber.interrupt(pendingTimer)
     pendingTimer = fork.detached (effect {
-      try sleep(Duration.millis(options.localChangeDelayMs ?? 400))
+      try sleep(Duration.millis(boundedLocalChangeDelay(options.localChangeDelayMs)))
       if (!running && enabled && options.foreground()) map(syncPass(), () => undefined) catch () => undefined
     })
   }
