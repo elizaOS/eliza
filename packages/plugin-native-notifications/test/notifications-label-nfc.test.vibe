@@ -1,0 +1,37 @@
+import { assert, describe, it } from "@effect/vitest"
+import { listMirroredNotifications, noticesClient, type MirrorApp, type NotificationsNativePlugin } from "../src/index.vibe"
+
+function clientWithApps(apps: readonly MirrorApp[]) {
+  const plugin = {
+    crossAppStatus: async () => ({
+      revision: "mirror-rev-1", enabled: true, accessGranted: true, connected: true,
+      paused: false, history: true, historyUnavailable: false, apps: [...apps],
+    }),
+    list: async () => ({
+      scope: "owner",
+      items: [{
+        id: "notice-1", revision: "rev-1", source: "external", appLabel: "Caf\u00e9Chat",
+        title: "See you at 5", text: "Private text", at: 1700000000000, clearable: true, canOpen: true,
+      }],
+    }),
+  }
+  return noticesClient({ plugin: plugin as never as NotificationsNativePlugin })
+}
+
+describe("mirrored preview label normalization", () => {
+  it.effect("shows the preview of the app whose label differs only in unicode composition", effect () => {
+    const optedIn = clientWithApps([
+      { packageName: "com.cafe", label: "Cafe\u0301Chat", preview: true, available: true },
+    ])
+    const ambiguous = clientWithApps([
+      { packageName: "com.cafe", label: "Cafe\u0301Chat", preview: true, available: true },
+      { packageName: "com.cafe.clone", label: "Caf\u00e9Chat", preview: false, available: true },
+    ])
+    const shown = try listMirroredNotifications({ unlocked: true, foreground: true }, optedIn)
+    const withheld = try listMirroredNotifications({ unlocked: true, foreground: true }, ambiguous)
+    try Effect.try(() => {
+      assert.deepStrictEqual(shown.items.map((item) => item.title), ["See you at 5"])
+      assert.deepStrictEqual(withheld.items.map((item) => item.title), [""])
+    })
+  })
+})
