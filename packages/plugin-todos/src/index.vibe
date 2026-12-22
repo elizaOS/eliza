@@ -333,13 +333,13 @@ async function runTodoTargetMutation(
       if (suggestNearMiss) {
         const offered = nearMissTodos(before, content)
         if (offered.length > 0) {
-          return { refused: `No exact match. Did you mean ${offered.map((t) => `"${t.content}" (t-${t.todoId})`).join(" or ")}?` }
+          return { refused: `No exact match. Did you mean ${offered.map((t) => `"${todoTargetValuesText(t.content) ?? "that to-do"}" (t-${t.todoId})`).join(" or ")}?` }
         }
       }
-      return { refused: `No to-do matches "${target}".` }
+      return { refused: `No to-do matches "${todoTargetValuesText(target) ?? "that to-do"}".` }
     }
     const visibleTodos = todoTargetValuesVisible(after.todos)
-    const shownContent = todoTargetValuesText(content) ?? content
+    const shownContent = todoTargetValuesText(content) ?? "that to-do"
     return { filed: [] as const, text: formatSuccess(shownContent), values: { todoCount: visibleTodos.length }, data: { outcome: after.lastOutcome, count: visibleTodos.length } }
   })
 }
@@ -527,7 +527,7 @@ export function todoTargetValuesVisible(todos: readonly Todo[]): Todo[] {
   return todos.flatMap((todo) => {
     const content = todoTargetValuesText(todo.content)
     if (content === undefined) return []
-    if (todoTargetValuesId(todo.todoStatus) !== todo.todoStatus || /\p{M}/u.test(todo.todoStatus)) return []
+    if (todo.todoStatus !== "TodoPending" && todo.todoStatus !== "TodoInProgress" && todo.todoStatus !== "TodoCompleted" && todo.todoStatus !== "TodoCancelled") return []
     return [{ ...todo, content }]
   })
 }
