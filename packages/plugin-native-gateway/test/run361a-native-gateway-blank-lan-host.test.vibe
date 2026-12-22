@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { discoverGateways, listDiscoveredGateways } from "../src/index.vibe"
 
 describe("gateway blank-rendering lan host", () => {
-  it.effect("lists no discovered gateway at a host that renders as nothing", effect () => {
+  it.effect("keeps a gateway with a usable host, drops one with no usable address", effect () => {
     const gateway = (stableId: string, extra: object) => ({
       stableId, name: "Local Eliza", host: "gw.local", port: 18789, tlsEnabled: false, isLocal: true, ...extra,
     })
@@ -14,8 +14,10 @@ describe("gateway blank-rendering lan host", () => {
     const discovered = try discoverGateways({ timeout: 500 }, port as never)
     const listed = try listDiscoveredGateways(port as never)
     try Effect.try(() => {
-      assert.deepStrictEqual(discovered.gateways.map((entry) => entry.stableId), ["gw-1"])
-      assert.deepStrictEqual(listed.gateways.map((entry) => entry.stableId), ["gw-1"])
+      assert.deepStrictEqual(discovered.gateways.map((entry) => entry.stableId), ["gw-0", "gw-1", "gw-2", "gw-3"])
+      assert.deepStrictEqual(listed.gateways.map((entry) => entry.stableId), ["gw-0", "gw-1", "gw-2", "gw-3"])
+      assert.strictEqual(discovered.gateways[0]?.lanHost, undefined)
+      assert.strictEqual(discovered.gateways[2]?.tailnetDns, undefined)
     })
   })
 })
