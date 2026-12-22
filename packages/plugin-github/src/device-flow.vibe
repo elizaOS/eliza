@@ -76,8 +76,10 @@ export effect function openGitHubDeviceFlow() {
   }
 }
 
-function recordPublicFlow(agentKey: string, userCode: string, verificationUri: string, state: GithubDeviceFlow): void {
+function recordPublicFlow(agentKey: string, userCode: string, verificationUri: string, state: GithubDeviceFlow, replaceExisting = false): void {
   if (state.phase === "GitHubDevicePending" || state.phase === "GitHubDevicePolling") {
+    const existing = activeFlows.get(agentKey)
+    if (!replaceExisting && existing !== undefined && existing.flowId !== state.binding.flowId) return
     activeFlows.set(agentKey, {
       flowId: state.binding.flowId,
       userCode,
@@ -103,7 +105,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
   const model = try openGitHubDeviceFlow()
   const now = try Clock.currentTimeMillis
   const started = try model.start(binding, now, now + challenge.expires_in * 1000, challenge.interval, From.deviceHost)
-  recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, started.state)
+  recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, started.state, true)
   return {
     flowId: binding.flowId,
     userCode: challenge.user_code,

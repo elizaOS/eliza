@@ -1,6 +1,6 @@
 // spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"; spec/github/deviceFlow.md, "A slow-down response delays the same flow by another five seconds"
 import { assert, describe, it } from "@effect/vitest"
-import { GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
+import { getGitHubDeviceFlowStatus, GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
 
 module node {
   import { Deferred, Effect, Layer } from "effect"
@@ -166,6 +166,32 @@ describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign
       try Effect.try(() => {
         assert.instanceOf(staleFailure, GitHubDeviceConnectionFailed)
         assert.strictEqual(staleFailure.stage, "expired")
+      })
+    }
+  })
+
+  it.effect("keeps the newest device flow published when an older flow is polled (spec/github/deviceFlow.md, \"The owning agent can poll its pending flow only after the provider interval, before expiry\")", () => effect {
+    const runtime = recordingRuntime([])
+    let challenges = 0
+    const layer = try Effect.try(() => deviceFlowApi((method, url) => {
+      if (method === "POST" && url === "https://github.com/login/device/code") {
+        challenges += 1
+        return { json: challengeJson(`dev-code-${challenges}`, challenges === 1 ? "AAAA-1111" : "BBBB-2222") }
+      }
+      if (method === "POST" && url === "https://github.com/login/oauth/access_token") {
+        return { json: { error: "authorization_pending" } }
+      }
+      return { status: 404, json: { error: "unexpected" } }
+    }))
+    provide layer {
+      const older = try startGitHubDeviceConnection(runtime, "agent-overwrite")
+      const newer = try startGitHubDeviceConnection(runtime, "agent-overwrite")
+      try TestClock.adjust("5 seconds")
+      const polled = try older.poll(older.flowId, "agent-overwrite")
+      try Effect.try(() => {
+        assert.strictEqual(polled.status, "pending")
+        assert.strictEqual(getGitHubDeviceFlowStatus("agent-overwrite")?.flowId, newer.flowId)
+        assert.strictEqual(getGitHubDeviceFlowStatus("agent-overwrite")?.userCode, "BBBB-2222")
       })
     }
   })
