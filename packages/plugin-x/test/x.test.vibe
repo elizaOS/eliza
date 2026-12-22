@@ -336,6 +336,18 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.ok(countTwitterWeightedLength(postedPayloads[1]!) <= 280)
             })
 
+            const badQuoteErr = try promise(() =>
+              service.createPostForAccount(undefined, {
+                text: "hi",
+                quotedPostId: "123 https://evil.example",
+              }).catch((err: unknown) => err),
+            )
+            try Effect.try(() => {
+              assert.ok(badQuoteErr instanceof Error)
+              assert.strictEqual((badQuoteErr as { code?: string }).code, "X_QUOTED_POST_ID_INVALID")
+              assert.strictEqual(postedPayloads.length, 2)
+            })
+
             const cjkChunks = splitTweetContent("東京".repeat(150), 280)
             try Effect.try(() => {
               assert.strictEqual(cjkChunks.length, 3)

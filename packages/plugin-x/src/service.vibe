@@ -45,6 +45,7 @@ import {
 } from "./auth.vibe"
 import { XApiClient } from "./client.vibe"
 import {
+  decimalDigits,
   getEpochMs,
   quoteThreadFirstChunkMaxLength,
   splitXDirectMessageContent,
@@ -201,6 +202,11 @@ export class TwitterPostService implements IPostService {
   ) {}
 
   async createPost(options: CreatePostOptions): Promise<Post> {
+    if (options.quotedPostId && decimalDigits(options.quotedPostId).length === 0) {
+      throw new ElizaError("X quoted post id must be a decimal post id", {
+        code: "X_QUOTED_POST_ID_INVALID",
+      })
+    }
     const profile = await ensureHandleProfile(this.handle)
     const writeKind = options.quotedPostId
       ? "XQuotePost"
