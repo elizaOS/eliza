@@ -88,6 +88,10 @@ function walkStructured(value: unknown, context: RedactionContext, seen: Set<obj
   return { ok: true, value: recordOut }
 }
 
+export function boundedWalkDepth(maxDepth: number | undefined): number {
+  return maxDepth !== undefined && Number.isFinite(maxDepth) ? maxDepth : MAX_WALK_DEPTH
+}
+
 export function prepareInferenceContent(role: "system" | "user" | "assistant" | "tool", value: unknown, context: RedactionContext = {}): PreparedContent {
   if (role === "system") {
     const kind: InferenceContentKind = typeof value === "string" ? "SystemText" : "NonText"
@@ -100,7 +104,7 @@ export function prepareInferenceContent(role: "system" | "user" | "assistant" | 
     return { ok: true, contentKind: "PlainText", redaction: classifyContentRedaction("PlainText"), value: redactTextValue(value, context) }
   }
   if (typeof value === "object") {
-    const walked = walkStructured(value, context, new Set(), 0, context.maxDepth ?? MAX_WALK_DEPTH)
+    const walked = walkStructured(value, context, new Set(), 0, boundedWalkDepth(context.maxDepth))
     if (!walked.ok) return { ok: false, contentKind: "UnwalkableStructure", redaction: "StructureRefused", reason: walked.reason }
     return { ok: true, contentKind: "StructuredText", redaction: classifyContentRedaction("StructuredText"), value: walked.value }
   }
