@@ -1,0 +1,31 @@
+// spec/workflow/importedStore.md, "The source workflow store is imported once, in one commit, and never again"; spec/workflow/execution.md, "A run's stored record leaves out U+0000, which the store cannot hold"
+import { assert, it } from "@effect/vitest"
+import { workflowStore, type DefinitionRow, type RunRow, type WorkflowSql } from "../src/service/store.vibe"
+import type { DigestSourceRecord } from "@elizaos/plugin-workflow-client"
+
+it.effect("an imported store carrying U+0000 is written in the jsonb form the store can hold", effect () => {
+  const captured: unknown[][] = []
+  const sql: WorkflowSql = {
+    transaction: async (work) => work({
+      query: async (_text: string, params?: unknown[]) => {
+        captured.push(params ?? [])
+        return { rows: [], affectedRows: 1 }
+      },
+    }),
+  }
+  const nul = String.fromCharCode(0)
+  const definition = { id: "wf-1", owner: "owner", name: `Imported${nul}name` } as unknown as DefinitionRow
+  const run = { row: { id: "run-1", workflowId: "wf-1", owner: "owner", output: `done${nul}here`, input: { [`key${nul}`]: "kept" } } as unknown as RunRow, at: 0 }
+  const source = { id: "src-1", label: `Label${nul}` } as unknown as DigestSourceRecord
+  const receipt = { importedAt: "2026-12-23T00:00:00.000Z", workflows: 1, runs: 1, sources: 1, notCarried: [{ id: "wf-2", name: `Raw${nul}code`, reason: "not carried" }] }
+  const committed = try workflowStore(sql).commitImport("agent", receipt, [definition], [run], [source], "owner")
+  try Effect.try(() => {
+    assert.strictEqual(committed, true)
+    const written = captured.flatMap((params) => params.filter((param): param is string => typeof param === "string"))
+    assert.isTrue(written.length >= 4)
+    for (const param of written) {
+      assert.notInclude(param, nul)
+      assert.notInclude(param, "\\u0000")
+    }
+  })
+})
