@@ -28,12 +28,14 @@ const VALID_VERSION = "a".repeat(64)
 
 function createFakeContactsBridge(status: AddressBookStatus) {
   const calls = { list: 0, save: 0 }
+  const limits: number[] = []
 
   const plugin: AddressBookNativePlugin = {
     status: async () => status,
     requestPermissions: async () => status,
     list: async (options) => {
       calls.list += 1
+      limits.push(options.limit)
       return {
         contacts: [
           {
@@ -62,7 +64,7 @@ function createFakeContactsBridge(status: AddressBookStatus) {
   }
 
   const client = createAddressBookClient({ install: "WritingInstall", plugin, journal: contactsJournal })
-  return { client, calls }
+  return { client, calls, limits }
 }
 
 const sampleDraft: ContactDraft = {
@@ -126,5 +128,23 @@ it.effect('Read-only grants refuse contact creation and write-only or unavailabl
     readOnlyCalls: { list: 1, save: 0 },
     noGrantsCalls: { list: 0, save: 0 },
     unavailableCalls: { list: 0, save: 0 },
+  })
+})
+
+it.effect('A contacts page ask above the maximum page size reads the largest bounded page instead of failing (spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions")', effect () => {
+  const { client, limits } = createFakeContactsBridge({ available: true, readable: true, writable: true })
+  try tryPromise(() => client.open())
+
+  const oversized = try readNativeContacts(client, { query: "", limit: 500 })
+  const ordinary = try readNativeContacts(client, { query: "", limit: 10 })
+
+  try equal({
+    oversizedCount: oversized.contacts.length,
+    ordinaryCount: ordinary.contacts.length,
+    limits,
+  }, {
+    oversizedCount: 1,
+    ordinaryCount: 1,
+    limits: [200, 10],
   })
 })
