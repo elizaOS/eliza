@@ -196,8 +196,9 @@ export function ownGet<T>(record: Readonly<Record<string, T>> | undefined, key: 
 /** Evict the oldest keys from a mutable record once its size exceeds `max`. */
 export function pruneRecordCap(record: Record<string, unknown>, max: number): void {
   const keys = Object.keys(record);
-  if (keys.length <= max) return;
-  for (const key of keys.slice(0, keys.length - max)) {
+  const cap = max === Number.POSITIVE_INFINITY ? keys.length : Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0;
+  if (keys.length <= cap) return;
+  for (const key of keys.slice(0, keys.length - cap)) {
     delete record[key];
   }
 }
