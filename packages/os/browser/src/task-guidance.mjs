@@ -423,6 +423,8 @@ export function createTaskGuidance(
         revision: g.revision,
       });
       const ticket = { id: message.id };
+      const standing = active.get(g.tabId);
+      let ringStays = false;
       active.set(g.tabId, ticket);
       const isCurrent = () => valid() && active.get(g.tabId) === ticket;
       try {
@@ -484,6 +486,13 @@ export function createTaskGuidance(
             await hide(g.tabId);
             throw stale();
           }
+          ringStays =
+            g.kind === "show" &&
+            !result?.error &&
+            typeof result?.result?.reason === "string" &&
+            standing?.shown?.onlyShows === true &&
+            typeof result.documentId === "string" &&
+            standing.shown.documentId === result.documentId;
           if (result?.error || !result?.result || result.result.reason)
             throw new BridgeError(
               "STALE_REF",
@@ -505,6 +514,7 @@ export function createTaskGuidance(
             ticket.shown = {
               guideId: request.id,
               key,
+              onlyShows: !g.answers?.length,
               documentId: result.documentId,
               origin: policy.origin,
               current: isCurrent,
@@ -526,7 +536,12 @@ export function createTaskGuidance(
           return result.result;
         });
       } catch (error) {
-        if (active.get(g.tabId) === ticket) await clearTab(g.tabId);
+        if (active.get(g.tabId) !== ticket) throw error;
+        if (ringStays) {
+          active.set(g.tabId, standing);
+          if (standing.shown.current()) throw error;
+        }
+        await clearTab(g.tabId);
         throw error;
       }
     },
