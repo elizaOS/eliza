@@ -5,14 +5,23 @@ export type { WifiJoinReport, WifiRead } from "../gen/nativeWifi.effect.vibe"
 
 import { wifiClient, type ApprovedJoinResult, type ConnectOptions, type WiFiClient } from "@elizaos/os-bridges"
 import { wifiJoinReport, type WifiRead } from "../gen/nativeWifi.effect.vibe"
+import { readWifiIdentifierWord, readWifiSecurityWord, wifiIdentifierWordsValid, wifiJoinWordsRead } from "./identifier-words.vibe"
+export { readWifiIdentifierWord, readWifiSecurityWord, wifiIdentifierWordsValid, wifiJoinWordsRead }
 
 export effect function openNativeWifiPanel(requestedNetworkId: string, device: WiFiClient = wifiClient()) {
+  if (!wifiIdentifierWordsValid([requestedNetworkId])) {
+    return { panel: "Refused" as const, report: wifiJoinReport(requestedNetworkId, false, { tag: "WifiDisconnected" }) }
+  }
   const panel = try tryPromise(() => device.openInternetPanel())
   const awaitingApproval = panel === "Opened"
   return { panel, report: wifiJoinReport(requestedNetworkId, awaitingApproval, { tag: "WifiNoAnswer" }) }
 }
 
 export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient()) {
+  if (!wifiJoinWordsRead(network)) {
+    const receipt: ApprovedJoinResult = { status: "notConnected" }
+    return { receipt, report: wifiJoinReport(network.ssid, false, { tag: "WifiDisconnected" }) }
+  }
   const capabilities = tryPromise(() => device.getCapabilities()) catch () => undefined
   if (capabilities !== undefined && !capabilities.approvedJoin && capabilities.internetPanel) {
     const panel = try tryPromise(() => device.openInternetPanel())
@@ -33,6 +42,7 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
   const read = tryPromise(() => device.getConnectivity()) catch () => undefined
   const observed: WifiRead = read === undefined ? { tag: "WifiNoAnswer" } :
     read.ssid === null ? { tag: "WifiDisconnected" } :
+    !wifiIdentifierWordsValid([read.ssid]) ? { tag: "WifiNoAnswer" } :
     { tag: "WifiLink", networkId: read.ssid, validated: read.validated, portal: read.captivePortal }
   return { receipt, report: wifiJoinReport(network.ssid, false, observed) }
 }

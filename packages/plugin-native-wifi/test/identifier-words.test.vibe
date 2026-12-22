@@ -1,0 +1,143 @@
+// spec/nativeWifi/index.md, "Story: See whether I joined the network I chose"; spec/nativeWifi/index.md, "A confirmed join names the same network and Android's observed link"
+import { assert, it } from "@effect/vitest"
+import {
+  joinNativeWifi,
+  openNativeWifiPanel,
+  readWifiIdentifierWord,
+  readWifiSecurityWord,
+  wifiClient,
+  wifiIdentifierWordsValid,
+  wifiJoinWordsRead,
+  type ApprovedJoinResult,
+  type ConnectivityResult,
+  type WiFiCapabilities,
+  type WiFiPlugin,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function createFakeWifiBridge(options: {
+  readonly capabilities?: WiFiCapabilities
+  readonly joinStatus?: ApprovedJoinResult["status"]
+  readonly connectivity?: ConnectivityResult
+} = {}) {
+  const calls = { getCapabilities: 0, addNetworkWithApproval: 0, openInternetPanel: 0, getConnectivity: 0 }
+
+  const plugin: WiFiPlugin = {
+    checkPermissions: async () => ({ location: "granted" }),
+    requestPermissions: async () => ({ location: "granted" }),
+    getCapabilities: async () => {
+      calls.getCapabilities += 1
+      return options.capabilities ?? { sdk: 34, approvedJoin: true, internetPanel: true }
+    },
+    openInternetPanel: async () => {
+      calls.openInternetPanel += 1
+    },
+    getWifiState: async () => ({ enabled: true, connected: true, rssi: -55 }),
+    getConnectedNetwork: async () => ({ network: null }),
+    listAvailableNetworks: async () => ({ networks: [] }),
+    connectToNetwork: async () => ({ success: true }),
+    disconnectFromNetwork: async () => ({ success: true }),
+    getConnectivity: async () => {
+      calls.getConnectivity += 1
+      return options.connectivity ?? { online: true, validated: true, captivePortal: false, ssid: "HomeWifi" }
+    },
+    addNetworkWithApproval: async () => {
+      calls.addNetworkWithApproval += 1
+      return { status: options.joinStatus ?? "connected" }
+    },
+  }
+
+  return { client: wifiClient(plugin), calls }
+}
+
+it.effect('Wi-Fi identifier words read exact-literal only, shipped spellings preserved (spec/nativeWifi/index.md, "A confirmed join names the same network and Android\'s observed link")', effect () => {
+  try equal({
+    shipped: ["HomeWifi", "CafeWifi", "SavedWifi", "NeighborWifi", "Home Wifi"].map(readWifiIdentifierWord),
+    security: ["open", "owe", "wpa2", "wpa3"].map(readWifiSecurityWord),
+    refusedWords: [
+      "",
+      " HomeWifi",
+      "HomeWifi ",
+      "HomeWifi\u200b",
+      "Home\u00a0Wifi",
+      "HomeWifi\u202e",
+      "HomeWifi\u0007",
+      "HomeWifi\ufeff",
+      "x".repeat(33),
+    ].map(readWifiIdentifierWord),
+    refusedSecurity: ["wpa2\u200b", " WPA2", "WPA2", "eap", "wep", ""].map(readWifiSecurityWord),
+    valid: wifiIdentifierWordsValid(["HomeWifi", undefined]),
+    joinWords: [
+      wifiJoinWordsRead({ ssid: "HomeWifi" }),
+      wifiJoinWordsRead({ ssid: "HomeWifi", security: "wpa3" }),
+      wifiJoinWordsRead({ ssid: "HomeWifi\u200b", security: "wpa3" }),
+      wifiJoinWordsRead({ ssid: "HomeWifi", security: "wpa3\u200b" }),
+    ],
+  }, {
+    shipped: ["HomeWifi", "CafeWifi", "SavedWifi", "NeighborWifi", "Home Wifi"],
+    security: ["open", "owe", "wpa2", "wpa3"],
+    refusedWords: [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined],
+    refusedSecurity: [undefined, undefined, undefined, undefined, undefined, undefined],
+    valid: true,
+    joinWords: [true, true, false, false],
+  })
+})
+
+it.effect('Clean network and security words join and open the panel; respelled words refuse before the bridge (spec/nativeWifi/index.md, "Story: See whether I joined the network I chose")', effect () => {
+  const cleanBridge = createFakeWifiBridge()
+  const joined = try joinNativeWifi({ ssid: "HomeWifi", password: "correct-horse-battery", security: "wpa2" }, cleanBridge.client)
+  const panel = try openNativeWifiPanel("HomeWifi", cleanBridge.client)
+
+  const refusedBridge = createFakeWifiBridge()
+  const respelledJoin = try joinNativeWifi({ ssid: "HomeWifi\u200b", password: "correct-horse-battery" }, refusedBridge.client)
+  const paddedJoin = try joinNativeWifi({ ssid: " HomeWifi " }, refusedBridge.client)
+  const blankJoin = try joinNativeWifi({ ssid: "" }, refusedBridge.client)
+  const respelledSecurity = try joinNativeWifi({ ssid: "HomeWifi", security: "wpa2\u200b" as never }, refusedBridge.client)
+  const respelledPanel = try openNativeWifiPanel("HomeWifi\u00a0", refusedBridge.client)
+
+  try equal({
+    joinedReport: joined.report,
+    panelReport: panel.report,
+    cleanCalls: cleanBridge.calls,
+    respelledReport: respelledJoin.report,
+    respelledStatus: respelledJoin.receipt.status,
+    paddedReport: paddedJoin.report,
+    blankReport: blankJoin.report,
+    securityReport: respelledSecurity.report,
+    panelRefused: respelledPanel.panel,
+    panelRefusedReport: respelledPanel.report,
+    refusedCalls: refusedBridge.calls,
+  }, {
+    joinedReport: "WifiJoined",
+    panelReport: "WifiApprovalPending",
+    cleanCalls: { getCapabilities: 1, addNetworkWithApproval: 1, openInternetPanel: 1, getConnectivity: 1 },
+    respelledReport: "WifiNotJoined",
+    respelledStatus: "notConnected",
+    paddedReport: "WifiNotJoined",
+    blankReport: "WifiNotJoined",
+    securityReport: "WifiNotJoined",
+    panelRefused: "Refused",
+    panelRefusedReport: "WifiNotJoined",
+    refusedCalls: { getCapabilities: 0, addNetworkWithApproval: 0, openInternetPanel: 0, getConnectivity: 0 },
+  })
+})
+
+it.effect('A respelled observed network word never confirms the requested join (spec/nativeWifi/index.md, "A confirmed join names the same network and Android\'s observed link")', effect () => {
+  const respelledBridge = createFakeWifiBridge({
+    joinStatus: "connected",
+    connectivity: { online: true, validated: true, captivePortal: false, ssid: "HomeWifi\u200b" },
+  })
+  const respelled = try joinNativeWifi({ ssid: "HomeWifi" }, respelledBridge.client)
+
+  const paddedBridge = createFakeWifiBridge({
+    joinStatus: "connected",
+    connectivity: { online: true, validated: true, captivePortal: false, ssid: " HomeWifi" },
+  })
+  const padded = try joinNativeWifi({ ssid: "HomeWifi" }, paddedBridge.client)
+
+  try equal({ respelled: respelled.report, padded: padded.report }, {
+    respelled: "WifiJoinUnverified",
+    padded: "WifiJoinUnverified",
+  })
+})
