@@ -518,7 +518,10 @@ export function knowledgeStoreLayer(service: KnowledgeService): Layer.Layer<Know
       const current = try service.getLifecycleEffect(docId)
       if (!current.created || !documentManageable(current.doc, ownerId)) return false
       if (current.pinned === pinned) return true
-      return Effect.map(service.pinDocumentEffect(ownerId, docId, pinned), () => true) catch () => false
+      return Effect.map(service.pinDocumentEffect(ownerId, docId, pinned), () => true) catch effect () => {
+        const after = try service.getLifecycleEffect(docId)
+        return after.created && documentManageable(after.doc, ownerId) && after.pinned === pinned
+      }
     },
   })
 }
@@ -551,7 +554,13 @@ export function runtimeKnowledgeStoreLayer(runtime: IAgentRuntime): Layer.Layer<
             return true
           },
           catch: (cause) => new DocumentStoreUnavailable({ reason: `Could not pin knowledge document ${docId}.`, cause }),
-        }) catch () => false
+        }) catch effect () => {
+          const after = try tryPromise({
+            try: () => service.getLifecycle(docId),
+            catch: (cause) => new DocumentStoreUnavailable({ reason: `Could not inspect knowledge document ${docId}.`, cause }),
+          })
+          return after.created && documentManageable(after.doc, ownerId) && after.pinned === pinned
+        }
       },
     }
   })
