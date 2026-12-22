@@ -705,6 +705,29 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     })
   })
 
+  it.effect("Normalizes slash command and option names and blank descriptions for Discord registration (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const payload = try Effect.try(() => transformCommandToDiscordApi({
+      name: "My Command! With A Very Long Name Indeed",
+      description: "   ",
+      options: [
+        { name: "User ID", description: "", type: "string" },
+        { name: "user id", description: "second", type: "string" },
+        { name: "!!!", description: "third", type: "boolean" },
+      ],
+      execute: async () => "ok",
+    } as never))
+    try Effect.try(() => {
+      assert.strictEqual(payload.name, "my-command-with-a-very-long-name")
+      assert.strictEqual(payload.description, "my-command-with-a-very-long-name")
+      const options = payload.options as readonly { name: string; description: string }[]
+      assert.deepStrictEqual(options.map((option) => option.name), ["user-id", "user-id-2", "option"])
+      assert.strictEqual(options[0]?.description, "user-id")
+      for (const name of [payload.name as string, ...options.map((option) => option.name)]) {
+        assert.isTrue(/^[-_\p{L}\p{N}]{1,32}$/u.test(name))
+      }
+    })
+  })
+
   it.effect("Enforces guild management gates, Admin rejection, templates, slash commands, and pairing rate limits (spec/discord/guildManagement.md, \"Structural guild writes fail closed and Administrator permission is never granted\")", () => effect {
     resetPairRateLimitStateForTesting()
     const createdChannels: string[] = []
