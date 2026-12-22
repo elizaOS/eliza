@@ -6,7 +6,7 @@ describe("gateway blank-rendering lan host", () => {
     const gateway = (stableId: string, extra: object) => ({
       stableId, name: "Local Eliza", host: "gw.local", port: 18789, tlsEnabled: false, isLocal: true, ...extra,
     })
-    const reply = { status: "ok", gateways: [gateway("gw-0", { lanHost: "\u200b" }), gateway("gw-1", { lanHost: "gw.local" }), gateway("gw-2", { tailnetDns: " " }), gateway("gw-3", { lanHost: "\u2060\u00ad" }), gateway("gw-4", { host: "\u200b" })] }
+    const reply = { status: "ok", gateways: [gateway("gw-0", { lanHost: "\u200b" }), gateway("gw-1", { lanHost: "gw.local" }), gateway("gw-2", { tailnetDns: " " }), gateway("gw-3", { lanHost: "\u2060\u00ad" }), gateway("gw-4", { host: "\u200b" }), gateway("gw-5", { host: "\u200b", lanHost: "gw.local" })] }
     const port = {
       startDiscovery: async () => reply,
       getDiscoveredGateways: async () => reply,
@@ -14,8 +14,10 @@ describe("gateway blank-rendering lan host", () => {
     const discovered = try discoverGateways({ timeout: 500 }, port as never)
     const listed = try listDiscoveredGateways(port as never)
     try Effect.try(() => {
-      assert.deepStrictEqual(discovered.gateways.map((entry) => entry.stableId), ["gw-0", "gw-1", "gw-2", "gw-3"])
-      assert.deepStrictEqual(listed.gateways.map((entry) => entry.stableId), ["gw-0", "gw-1", "gw-2", "gw-3"])
+      assert.deepStrictEqual(discovered.gateways.map((entry) => entry.stableId), ["gw-0", "gw-1", "gw-2", "gw-3", "gw-5"])
+      assert.deepStrictEqual(listed.gateways.map((entry) => entry.stableId), ["gw-0", "gw-1", "gw-2", "gw-3", "gw-5"])
+      assert.strictEqual(discovered.gateways[4]?.host, undefined)
+      assert.strictEqual(discovered.gateways[4]?.lanHost, "gw.local")
       assert.strictEqual(discovered.gateways[0]?.lanHost, undefined)
       assert.strictEqual(discovered.gateways[2]?.tailnetDns, undefined)
     })

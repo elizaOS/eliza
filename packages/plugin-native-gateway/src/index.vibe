@@ -140,6 +140,7 @@ function withoutBlankLanHostGateways<A extends { readonly host?: string; readonl
       .filter((gateway) => [gateway.host, gateway.lanHost, gateway.tailnetDns].some((address) => address !== undefined && !blank(address)))
       .map((gateway) => ({
         ...gateway,
+        ...(blank(gateway.host) ? { host: undefined } : {}),
         ...(blank(gateway.lanHost) ? { lanHost: undefined } : {}),
         ...(blank(gateway.tailnetDns) ? { tailnetDns: undefined } : {}),
       })),
