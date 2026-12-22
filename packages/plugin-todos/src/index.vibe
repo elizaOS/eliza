@@ -167,7 +167,10 @@ export effect function findTodo(ownerId: string, todoId: number) {
   return rows[0]
 }
 
+const hasTodoControl = (value: string): boolean => /[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/u.test(value)
+
 export effect function createTodoItem(ownerId: string, key: string, content: string, affirmed = false) {
+  if (hasTodoControl(content.trim())) throw new TodoMutationRejected({ ownerId, reason: "Todo content carries control characters" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "createTodo", key, content: content.trim(), affirmed })
 }
@@ -178,6 +181,7 @@ export effect function setTodoItemStatus(ownerId: string, key: string, target: s
 }
 
 export effect function renameTodoItem(ownerId: string, key: string, target: string, todoId: number, renamed: string) {
+  if (hasTodoControl(renamed.trim())) throw new TodoMutationRejected({ ownerId, reason: "Todo content carries control characters" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "renameTodo", key, content: target, todoId, renamed: renamed.trim() })
 }
