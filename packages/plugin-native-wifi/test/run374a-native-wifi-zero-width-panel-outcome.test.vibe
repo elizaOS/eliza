@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { openNativeWifiPanel } from "../src/index.vibe"
+import { joinNativeWifi, openNativeWifiPanel } from "../src/index.vibe"
 
 describe("openNativeWifiPanel zero-width panel outcome", () => {
   it.effect("awaits approval by the panel outcome its zero-width characters hide", effect () => {
@@ -13,6 +13,12 @@ describe("openNativeWifiPanel zero-width panel outcome", () => {
       assert.strictEqual(opened.report, "WifiApprovalPending")
       assert.strictEqual(isolate.report, "WifiApprovalPending")
       assert.strictEqual(trailing.report, "WifiApprovalPending")
+      assert.strictEqual(isolate.panel, "Opened")
     })
+    const joined = try joinNativeWifi({ ssid: "HomeWifi" } as never, {
+      capabilities: async () => ({ approvedJoin: false, internetPanel: true }),
+      openInternetPanel: async () => "Open\u2066ed",
+    } as never)
+    try Effect.try(() => assert.strictEqual(joined.report, "WifiApprovalPending"))
   })
 })
