@@ -1,0 +1,28 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid, type IAgentRuntime } from "@elizaos/core"
+import { inboxRoutes } from "../src/agent/routes.vibe"
+
+it.effect('A generated triage route message id collides with no posted message id (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")', effect () => {
+  const runtime = new AgentRuntime({ agentId: stringToUuid("inbox-route-generated-ids-agent"), character: { name: "OwnerInbox", bio: [] } })
+  runtime.useModel = (async (_modelType: unknown, params: { readonly prompt?: string }) => {
+    const count = (params.prompt ?? "").includes("[1]") ? 2 : 1
+    return JSON.stringify(Array.from({ length: count }, () => ({ classification: "info", urgency: "low", confidence: 0.8, reasoning: "Noted" })))
+  }) as IAgentRuntime["useModel"]
+  const post = inboxRoutes(() => runtime).find((route) => route.method === "POST" && route.path === "/api/inbox/triage")
+  assert.isDefined(post)
+  const result = try promise(() => Promise.resolve(post!.handler({
+    query: new Map<string, string>(),
+    parameters: new Map<string, string>(),
+    headers: new Map<string, string>(),
+    body: { messages: [
+      { id: "route-2", source: "gmail", text: "first posted message" },
+      { source: "gmail", text: "second posted message" },
+    ] },
+    signal: new AbortController().signal,
+  })))
+  assert.equal(result.status, 200)
+  const triaged = (result.body as { readonly triaged: readonly { readonly message: { readonly id: string }; readonly entry?: { readonly id: string } }[] }).triaged
+  assert.deepEqual(triaged.map((row) => row.message.id), ["route-2", "route-1"])
+  assert.notEqual(triaged[0]?.entry?.id, triaged[1]?.entry?.id)
+})
