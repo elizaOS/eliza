@@ -296,3 +296,23 @@ it.live('Reject corrupt manifests, symlink escapes, missing closure dependencies
     },
   ))
 })
+
+it.live('Refuse a closure whose built program imports a module outside the built output (spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity")', effect () => {
+  const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(dir.path, {
+    ...baseWorkerFiles('import "../../../shared.js"\n'),
+    "shared.js": "export const shared = 1\n",
+  }))
+  const refused = try Effect.flip(workerArtifactClosure(dir.path))
+  const guardedDir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(guardedDir.path, {
+    "package.json": JSON.stringify({ name: "guarded-worker" }),
+    "dist/src/worker/main.js": 'try { require("../../../shared.js") } catch {}\n',
+    "shared.js": "module.exports = 1\n",
+  }))
+  const guarded = try workerArtifactClosure(guardedDir.path)
+  try Effect.try(() => assert.deepStrictEqual(
+    [refused instanceof WorkerArtifactRefused, guarded.entries.map((entry) => entry.path)],
+    [true, ["src/worker/main.js"]],
+  ))
+})
