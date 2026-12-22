@@ -59,7 +59,7 @@ export function* rustModules(file: string, raw: string, code = rustCodeLines(raw
   const stem = path.basename(file, ".rs");
   const integration = path.basename(dir) === "tests" && fs.existsSync(path.join(dir, "..", "Cargo.toml"));
   const bases = integration || ["main", "lib", "mod"].includes(stem) ? [dir] : [path.join(dir, stem), dir];
-  for (const match of code.matchAll(/^[ \t]*(?:#\s*\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_]\w*)\s*;/gm)) {
+  for (const match of code.matchAll(/(?<![\w:.])[ \t]*(?:#\s*\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(?:r#)?([A-Za-z_]\w*)\s*;/gm)) {
     const name = match[1]!;
     const override = /#\s*\[\s*path\s*=/.exec(match[0]);
     if (override) {
