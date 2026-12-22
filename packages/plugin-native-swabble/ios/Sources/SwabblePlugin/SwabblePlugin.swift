@@ -174,6 +174,7 @@ private enum WakeGate {
     static func textAfterTrigger(_ text: String, triggers: [String]) -> String {
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return "" }
+        var best: (start: Int, length: Int)?
         for trigger in triggers {
             let tw = trigger.split(whereSeparator: \.isWhitespace)
                 .map { normalizeToken(String($0)) }.filter { !$0.isEmpty }
@@ -183,15 +184,17 @@ private enum WakeGate {
                     let w = normalizeToken(words[i + j])
                     return w == tw[j] || fuzzyTokenMatch(w, tw[j])
                 }
-                if matched {
-                    let afterIdx = i + tw.count
-                    return afterIdx < words.count
-                        ? words[afterIdx...].joined(separator: " ").trimmingCharacters(in: wsPunct)
-                        : ""
+                if matched, best == nil || i < best!.start
+                    || (i == best!.start && tw.count > best!.length) {
+                    best = (start: i, length: tw.count)
                 }
             }
         }
-        return text
+        guard let best else { return text }
+        let afterIdx = best.start + best.length
+        return afterIdx < words.count
+            ? words[afterIdx...].joined(separator: " ").trimmingCharacters(in: wsPunct)
+            : ""
     }
 
     // MARK: Text-only helpers (no timing data required)
