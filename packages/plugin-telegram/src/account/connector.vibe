@@ -8,7 +8,7 @@ import type { TelegramAccount } from "./service.vibe"
 const targetKinds: Readonly<Record<ChatKind, MessageTargetKind>> = { DirectMessage: "user", GroupChat: "group", Supergroup: "group", BroadcastChannel: "channel" }
 
 function bounded(limit: number | undefined): number {
-  return limit === undefined || !Number.isSafeInteger(limit) ? 20 : Math.min(maxReadLimit, Math.max(1, limit))
+  return limit === undefined || !Number.isFinite(limit) ? 20 : Math.min(maxReadLimit, Math.max(1, Math.trunc(limit)))
 }
 
 export function personalAccountId(userId: number): string {
@@ -55,14 +55,16 @@ export function registerTelegramAccountConnector(runtime: IAgentRuntime, account
       return found.kind === "found" ? [targetOf(found.chat)] : []
     },
     fetchMessages: async (_context, params) => {
-      const chat = params.target.channelId
-      if (chat === undefined) return []
+      const chat = params.target.channelId?.trim()
+      if (chat === undefined || chat === "") return []
       const page = await runPromise(account.history(chat, params.cursor ?? "", bounded(params.limit)))
       return page.messages.map(memoryOf)
     },
     searchMessages: async (_context, params) => {
       if (params.query.trim() === "") return []
-      const page = await runPromise(account.search(params.query.trim(), params.target?.channelId ?? "", params.cursor ?? "", bounded(params.limit)))
+      const chat = params.target?.channelId?.trim()
+      if (params.target !== undefined && (chat === undefined || chat === "")) return []
+      const page = await runPromise(account.search(params.query.trim(), chat ?? "", params.cursor ?? "", bounded(params.limit)))
       return page.messages.map(memoryOf)
     },
   })
