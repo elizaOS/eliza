@@ -210,7 +210,7 @@ export class McpService extends Service {
     delete entry.lastError
   }
 
-  async callTool(serverId: string, toolName: string, argumentsToTry: readonly Readonly<Record<string, unknown>>[]): Promise<unknown> {
+  async callTool(serverId: string, toolName: string, argumentsToTry: readonly Readonly<Record<string, unknown>>[], signal?: AbortSignal): Promise<unknown> {
     const entry = this.entries.get(serverId)
     if (entry === undefined) {
       throw new McpRefused({ serverId, reason: "server is not configured" })
@@ -218,7 +218,7 @@ export class McpService extends Service {
     const activePolicy = this.policy()
     return runPromise(effect {
       provide McpConnectionPolicy = activePolicy {
-        return try callMcpTool(entry.server, toolName, argumentsToTry)
+        return try callMcpTool(entry.server, toolName, argumentsToTry, signal)
       }
     })
   }
