@@ -1361,6 +1361,10 @@ it.live('Acknowledge a page of digests only after it is stored (spec/workflow/ho
     try check(() => assert.deepStrictEqual(first.map((result) => [result.status, (result.output as { readonly text?: string }).text]), [["missed", DIGEST_MISSED_TEXT]]))
     const offers = missedRunNowOffers(first, loops, try protocol.sources(), Date.now())
     try check(() => assert.equal(offers.size, 0))
+    const digestKey = `digest:${workflowId}`
+    rig.wakeups.set(digestKey, { dueAt: due, metadata: { workflowId, armVersion: version, scheduledAt: due } })
+    try rig.service.fire({ workflowId, armVersion: version, scheduledAt: due }, () => Effect.fail(new WorkflowRefused({ status: 503, message: "The store is unavailable" })))
+    try check(() => assert.isTrue((rig.wakeups.get(digestKey)?.dueAt ?? 0) > Date.now()))
     try rig.service.fire({ workflowId, armVersion: version, scheduledAt: due - 86_400_000 }, rig.digests.fire)
     const lostAck = { ...protocol, ack: () => Effect.fail(workflowHttpError(503, {})) }
     const second = try Effect.flip(inbox.sync(lostAck, 1))
