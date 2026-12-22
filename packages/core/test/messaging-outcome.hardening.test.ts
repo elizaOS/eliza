@@ -47,7 +47,10 @@ describe("messaging send-handler outcome hardening", () => {
 
   it.live("treats primitive and array results as unknown rather than delivered and ignores blank/inherited memory IDs", () =>
     Effect.promise(async () => {
-      for (const bogus of ["error", true, 42, []]) {
+      class CustomConnectorResult {
+        ok = true
+      }
+      for (const bogus of ["error", true, 42, [], new Date(), new Map(), new CustomConnectorResult()]) {
         const disposition = inspectSendHandlerResult(bogus as unknown as Memory)
         expect(disposition.kind).toBe("unknown")
         expect(() => requireConfirmedSendHandlerDeliveryOrThrow(bogus as unknown as Memory)).toThrow()

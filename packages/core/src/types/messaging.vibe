@@ -98,7 +98,11 @@ export type PostHandlerResult = Promise<Memory | Memory[] | undefined | void>
 module node {
   /** @throws {never} */
   export function isPlainObject(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value)
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return false
+    }
+    const proto = Object.getPrototypeOf(value)
+    return proto === Object.prototype || proto === null
   }
 
   /** @throws {never} */
@@ -295,7 +299,7 @@ export function inspectSendHandlerResult(
   if (!isPlainObject(value)) {
     return {
       kind: "unknown",
-      message: "The connector returned a non-object delivery result; provider acceptance is unknown.",
+      message: "The connector returned a non-plain-object delivery result; provider acceptance is unknown.",
     }
   }
   if ("kind" in value && !isSendHandlerOutcome(value)) {
