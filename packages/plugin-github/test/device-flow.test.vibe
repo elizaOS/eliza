@@ -75,6 +75,23 @@ describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign
     }
   })
 
+  it.effect("rejects a device challenge whose expiry or poll interval overflows safe timing (spec/github/deviceFlow.md, \"The owning agent can poll its pending flow only after the provider interval, before expiry\")", () => effect {
+    const runtime = recordingRuntime([])
+    for (const timing of [
+      { expires_in: Number.MAX_SAFE_INTEGER, interval: 5 },
+      { expires_in: 900, interval: Number.MAX_SAFE_INTEGER },
+    ]) {
+      const layer = try Effect.try(() => deviceFlowApi(() => ({
+        json: { ...challengeJson("dev-code-timing", "ABCD-1234"), ...timing },
+      })))
+      const error = try Effect.flip(Effect.provide(startGitHubDeviceConnection(runtime, "agent-1"), layer))
+      try Effect.try(() => {
+        assert.instanceOf(error, GitHubDeviceConnectionFailed)
+        assert.strictEqual(error.stage, "challenge")
+      })
+    }
+  })
+
   it.effect("consumes the device flow into failed state instead of wedging in polling when setSetting throws (spec/github/deviceFlow.md, \"The owning agent can poll its pending flow only after the provider interval, before expiry\")", () => effect {
     const stored: Array<[string, string | boolean | null, boolean | undefined]> = []
     const runtime = try Effect.try(() => failingSetSettingRuntime(stored))
