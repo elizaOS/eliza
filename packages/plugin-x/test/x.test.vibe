@@ -1134,4 +1134,45 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
       },
     )
   })
+
+  it.live('Broker invalidation does not hand a later caller the pre-invalidation request (spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts")', () =>
+    effect {
+      const { runtime } = makeRuntime({})
+      let calls = 0
+      let releaseFirst = () => undefined
+      const firstGate = new Promise<void>((resolve) => {
+        releaseFirst = resolve
+      })
+      const fetchImpl = async () => {
+        calls += 1
+        const call = calls
+        if (call === 1) await firstGate
+        return new Response(JSON.stringify({ access_token: `broker-tok-${call}`, expires_in: 3600 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      }
+      const broker = new BrokerAuthProvider(
+        runtime,
+        { TWITTER_BROKER_URL: "http://127.0.0.1:9/broker", TWITTER_BROKER_TOKEN: "broker-token" },
+        { allowLoopback: true, fetchImpl },
+      )
+      const first = broker.getBrokerCredentials()
+      try promise(() => new Promise((resolve) => setTimeout(resolve, 10)))
+      try Effect.try(() => broker.invalidate())
+      const second = broker.getBrokerCredentials()
+      try promise(() => new Promise((resolve) => setTimeout(resolve, 10)))
+      const callsBeforeRelease = calls
+      try Effect.try(() => releaseFirst())
+      const [firstCreds, secondCreds] = try promise(() => Promise.all([first, second]))
+      const thirdCreds = try promise(() => broker.getBrokerCredentials())
+      try Effect.try(() => {
+        assert.strictEqual(callsBeforeRelease, 2)
+        assert.strictEqual(firstCreds.kind, "oauth2")
+        assert.strictEqual(secondCreds.kind, "oauth2")
+        assert.strictEqual(thirdCreds.kind, "oauth2")
+        assert.strictEqual(calls, 2)
+      })
+    },
+  )
 })

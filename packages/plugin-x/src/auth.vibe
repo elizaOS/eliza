@@ -674,6 +674,7 @@ export class OAuth2PKCEAuthProvider {
 export class BrokerAuthProvider {
   private cached: { readonly creds: BrokerAuthCredentials; readonly expiresAt: number; readonly generation: number } | null = null
   private inflight: Promise<BrokerAuthCredentials> | null = null
+  private inflightGeneration = -1
   private cacheGeneration = 0
 
   constructor(
@@ -723,7 +724,7 @@ export class BrokerAuthProvider {
     if (this.cached && this.cached.generation === this.cacheGeneration && this.cached.expiresAt > Date.now() + 30_000) {
       return this.cached.creds
     }
-    if (this.inflight) return this.inflight
+    if (this.inflight && this.inflightGeneration === this.cacheGeneration) return this.inflight
     const generation = this.cacheGeneration
     const request = (async () => {
       const url = await this.resolveBrokerUrl()
@@ -768,6 +769,7 @@ export class BrokerAuthProvider {
       return creds
     })()
     this.inflight = request
+    this.inflightGeneration = generation
     try {
       return await request
     } finally {
