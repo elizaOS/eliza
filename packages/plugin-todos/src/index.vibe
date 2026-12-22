@@ -41,6 +41,31 @@ export service TodoStore {
 
 const decodeTodos = Schema.decodeUnknownOption(Schemas.Todos)
 
+function isCoherentTodos(state: Todos): boolean {
+  if (!Number.isSafeInteger(state.nextId) || state.nextId < 1) return false
+  const todoIds = new Set<number>()
+  for (const todo of state.todos) {
+    if (!Number.isSafeInteger(todo.todoId) || todo.todoId < 1 || todo.todoId >= state.nextId) return false
+    if (todoIds.has(todo.todoId)) return false
+    todoIds.add(todo.todoId)
+    if (!Number.isSafeInteger(todo.completedAt) || todo.completedAt < 0) return false
+    if ((todo.completedAt > 0) !== (todo.todoStatus === "TodoCompleted")) return false
+  }
+  const mutationKeys = new Set<string>()
+  for (const mutation of state.mutations) {
+    if (mutationKeys.has(mutation.key)) return false
+    mutationKeys.add(mutation.key)
+  }
+  if (state.clearPreviewed !== (state.previewIds.length > 0)) return false
+  const previewIds = new Set<number>()
+  for (const previewId of state.previewIds) {
+    if (!Number.isSafeInteger(previewId) || previewId < 1 || previewId >= state.nextId) return false
+    if (previewIds.has(previewId)) return false
+    previewIds.add(previewId)
+  }
+  return true
+}
+
 const statusMarks: Readonly<Record<TodoStatus, string>> = {
   TodoPending: "[ ]",
   TodoInProgress: "[→]",
@@ -122,6 +147,7 @@ export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "el
     if (raw === undefined) return initial
     const decoded = decodeTodos(raw)
     if (Option.isNone(decoded)) throw new TodoStoreUnavailable({ reason: "Stored todos state failed schema validation" })
+    if (!isCoherentTodos(decoded.value)) throw new TodoStoreUnavailable({ reason: "Stored todos state failed coherence validation" })
     return decoded.value
   }
 
