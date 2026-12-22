@@ -350,6 +350,10 @@ export effect function moveIn(document: NotesDocument, target: NoteTarget, folde
   const existing = document.notes[index]
   if (existing === undefined) throw refused("NOTES_NOT_FOUND", "The resolved note is missing.")
   const key = noteContentKey(existing)
+  const affected = document.notes.filter((note, position) => moveTakesCopy(!("id" in target), position === index, noteContentKey(note) === key))
+  if (affected.every((note) => note.format?.data.folderId === (folderId ?? undefined))) {
+    return { next: undefined, value: existing, mutation: "note:moved" }
+  }
   const placed = (note: StickyNote): StickyNote => {
     const { folderId: _current, ...data } = note.format?.data ?? {}
     return { ...note, updatedAt: at.iso, format: { kind: note.format?.kind ?? "text", data: folderId === null ? data : { ...data, folderId } } }

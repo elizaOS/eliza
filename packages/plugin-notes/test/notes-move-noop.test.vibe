@@ -1,0 +1,38 @@
+import { assert, it } from "@effect/vitest"
+import { notesCollection, type NotesHost } from "../src/service.vibe"
+
+it.effect("A move to the folder a note already sits in commits nothing (spec/notes/organize.md, \"A move by name takes the identical copies of the note along\")", effect {
+  let kept: unknown = undefined
+  let ms = Date.parse("2026-11-20T10:00:00.000Z")
+  let created = 0
+  const host: NotesHost = {
+    agentId: "agent-1",
+    storage: {
+      get: async () => kept === undefined ? undefined : structuredClone(kept),
+      set: async (document) => { kept = structuredClone(document); return true },
+    },
+    now: sync(() => ms),
+    threeDayTrash: false,
+    newNoteId: () => `note-${++created}`,
+    newOperationId: () => `0000000${created}-0000-4000-8000-000000000000`,
+    registeredVerifier: () => undefined,
+  }
+  const notes = notesCollection(host)
+  const note = (try notes.create({ content: "Groceries\nmilk" })).value.note
+  const moved = try notes.move({ id: note.id }, "folder-a")
+  ms += 60_000
+  const again = try notes.move({ id: note.id }, "folder-a")
+  const out = try notes.move({ id: note.id }, null)
+  ms += 60_000
+  const outAgain = try notes.move({ id: note.id }, null)
+  try Effect.try(() => {
+    assert.strictEqual(moved.changed, true)
+    assert.strictEqual(again.changed, false)
+    assert.strictEqual(again.snapshot.revision, moved.snapshot.revision)
+    assert.strictEqual(again.value.updatedAt, moved.value.updatedAt)
+    assert.strictEqual(out.changed, true)
+    assert.strictEqual(outAgain.changed, false)
+    assert.strictEqual(outAgain.snapshot.revision, out.snapshot.revision)
+    assert.strictEqual(outAgain.value.updatedAt, out.value.updatedAt)
+  })
+})
