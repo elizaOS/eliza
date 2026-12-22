@@ -233,14 +233,18 @@ function makeSpan(fromMs: number | undefined, untilMs: number | undefined): Heal
   return validHealthWindow(span) ? span : undefined
 }
 
+function firstNonBlank(...values: readonly (string | undefined)[]): string | undefined {
+  return values.find((value) => value !== undefined && value.trim() !== "")
+}
+
 function appleSourceId(item: { readonly sourceId?: string; readonly sourceRevision?: { readonly source?: { readonly bundleIdentifier?: string; readonly name?: string } }; readonly sourceName?: string; readonly device?: string }): string {
-  const raw = item.sourceId ?? item.sourceRevision?.source?.bundleIdentifier ?? item.sourceRevision?.source?.name ?? item.sourceName ?? item.device
+  const raw = firstNonBlank(item.sourceId, item.sourceRevision?.source?.bundleIdentifier, item.sourceRevision?.source?.name, item.sourceName, item.device)
   return `apple-health:${normalizeSourceSegment(raw, "device")}`
 }
 
 function healthConnectSourceId(item: { readonly sourceId?: string; readonly metadata?: { readonly dataOrigin?: { readonly packageName?: string }; readonly device?: { readonly manufacturer?: string; readonly model?: string } } }): string {
   const deviceLabel = [item.metadata?.device?.manufacturer, item.metadata?.device?.model].filter((part): part is string => typeof part === "string" && part.trim() !== "").join("-")
-  const raw = item.sourceId ?? item.metadata?.dataOrigin?.packageName ?? (deviceLabel === "" ? undefined : deviceLabel)
+  const raw = firstNonBlank(item.sourceId, item.metadata?.dataOrigin?.packageName, deviceLabel)
   return `health-connect:${normalizeSourceSegment(raw, "device")}`
 }
 
@@ -347,7 +351,7 @@ export effect function decodeHealthConnectPayload(ownerId: string, payload: unkn
   for (const screen of decoded.value.screenEvents ?? []) {
     const span = makeSpan(parseTimestampMs(screen.startTime), parseTimestampMs(screen.endTime))
     if (span === undefined) continue
-    const appId = screen.appId ?? screen.packageName
+    const appId = firstNonBlank(screen.appId, screen.packageName)
     const event: RecordedScreenEvent = {
       subjectId,
       sourceId: healthConnectSourceId(screen),
@@ -389,8 +393,8 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
       const untilMs = parseTimestampMs(point.endTimeMillis) ?? parseNanosToMs(point.endTimeNanos)
       const span = makeSpan(fromMs, untilMs)
       if (span === undefined) continue
-      const sourceId = googleFitSourceId(point.originDataSourceId ?? datasetSource)
-      const dataType = (point.dataTypeName ?? datasetSource ?? "").toLowerCase()
+      const sourceId = googleFitSourceId(firstNonBlank(point.originDataSourceId, datasetSource))
+      const dataType = (firstNonBlank(point.dataTypeName, datasetSource) ?? "").toLowerCase()
       if (dataType.includes("sleep")) {
         const segmentCode = point.value?.[0]?.intVal
         if (segmentCode === 1 || segmentCode === 3) continue
@@ -416,7 +420,7 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
   for (const session of decoded.value.session ?? []) {
     const span = makeSpan(parseTimestampMs(session.startTimeMillis), parseTimestampMs(session.endTimeMillis))
     if (span === undefined) continue
-    const sourceId = googleFitSourceId(session.application?.packageName ?? session.application?.name ?? session.name)
+    const sourceId = googleFitSourceId(firstNonBlank(session.application?.packageName, session.application?.name, session.name))
     const isSleep = (session.activityType !== undefined && googleFitSleepActivities.has(session.activityType))
       || (session.name?.toLowerCase().includes("sleep") ?? false)
     observations.push({ subjectId, sourceId, kind: isSleep ? "SleepInterval" : "ActivityInterval", span })
