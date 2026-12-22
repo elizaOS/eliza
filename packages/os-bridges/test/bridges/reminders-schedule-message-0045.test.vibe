@@ -1,0 +1,30 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderScheduleInput, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no schedule reminder reply is handed over under a message that says nothing", () => effect {
+  const replies: unknown[] = []
+  const plugin = {
+    listReminders: async () => ({ reminders: [], notificationsEnabled: true }),
+    scheduleReminder: async () => replies.shift(),
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+  const input = { id: "r-1", title: "Tea", at: 1_700_000_000_000, dueAt: 1_700_000_000_000, alertMinutes: 10 } as AndroidReminderScheduleInput
+
+  for (const message of ["", "   ", "\t"]) {
+    replies.push({ id: "r-1", status: "scheduled", at: 1_700_000_000_000, mode: "inexact", message })
+    assert.strictEqual(try promise(() => failureOf(reminders.schedule(input))), "MalformedReply")
+    replies.push({ id: "r-1", status: "pending", at: 1_700_000_000_000, mode: "none", message })
+    assert.strictEqual(try promise(() => failureOf(reminders.schedule(input))), "MalformedReply")
+    replies.push({ id: "r-1", status: "past", mode: "inexact", message })
+    assert.strictEqual(try promise(() => failureOf(reminders.schedule(input))), "MalformedReply")
+  }
+
+  replies.push({ id: "r-1", status: "scheduled", at: 1_700_000_000_000, mode: "inexact", message: "ok" })
+  assert.deepStrictEqual(try promise(() => reminders.schedule(input)), { id: "r-1", status: "scheduled", at: 1_700_000_000_000, mode: "inexact", message: "ok" })
+  replies.push({ id: "r-1", status: "past", mode: "inexact", message: "already past" })
+  assert.deepStrictEqual(try promise(() => reminders.schedule(input)), { id: "r-1", status: "past", mode: "inexact", message: "already past" })
+})
