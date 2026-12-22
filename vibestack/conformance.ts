@@ -968,7 +968,7 @@ function serializeCanonical(raw: unknown, shape: ComparisonShape, seen: Set<obje
   if (value === null) return "null";
   const t = typeof value;
   if (t === "string") return JSON.stringify(value);
-  if (t === "number") return Number.isFinite(value) ? String(value) : "null";
+  if (t === "number") return Number.isFinite(value) ? (Object.is(value, -0) ? "-0" : String(value)) : "null";
   if (t === "boolean") return value ? "true" : "false";
   if (t === "undefined" || t === "function" || t === "symbol") return undefined;
   if (t === "bigint") return JSON.stringify(value.toString());
