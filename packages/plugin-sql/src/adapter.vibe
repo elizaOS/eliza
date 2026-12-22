@@ -309,6 +309,7 @@ module node {
       }
     }
     const client = connection
+    let transactionQueue: Promise<void> = Promise.resolve()
     return {
       kind: "postgres",
       async query<T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<SqlQueryResult<T>> {
@@ -319,17 +320,26 @@ module node {
         await client.query(sql)
       },
       async transaction<T>(fn: (tx: SqlQueryClient) => Promise<T>): Promise<T> {
-        await client.query("BEGIN")
-        try {
-          const result = await fn(wrapPgConnection(client))
-          await client.query("COMMIT")
-          return result
-        } catch (error) {
-          await client.query("ROLLBACK")
-          throw error
+        const run = async (): Promise<T> => {
+          await client.query("BEGIN")
+          try {
+            const result = await fn(wrapPgConnection(client))
+            await client.query("COMMIT")
+            return result
+          } catch (error) {
+            await client.query("ROLLBACK")
+            throw error
+          }
         }
+        const result = transactionQueue.then(run, run)
+        transactionQueue = result.then(
+          () => undefined,
+          () => undefined,
+        )
+        return result
       },
       async close(): Promise<void> {
+        await transactionQueue
         await client.end()
       },
     }
