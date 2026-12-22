@@ -112,12 +112,14 @@ export function pageGuidance(request, hostOptions = undefined) {
   if (monitor && typeof monitor.recordMutations !== "function")
     return fail("stale-observation");
   monitor?.recordMutations(monitor.observer.takeRecords());
+  const pageOf = (url) => (showOnly ? url.replace(/[?#].*$/s, "") : url);
+  const addressChanged = () => pageOf(location.href) !== pageOf(snapshot.url);
   if (
     !snapshot ||
     !monitor ||
     snapshot.snapshotId !== request.snapshotId ||
     snapshot.document !== document ||
-    snapshot.url !== location.href ||
+    addressChanged() ||
     (!showOnly &&
       (snapshot.domRevision !== monitor.domRevision ||
         snapshot.inputRevision !== monitor.inputRevision))
@@ -571,6 +573,7 @@ export function pageGuidance(request, hostOptions = undefined) {
     disposed = false,
     dirty = false,
     recheck = false,
+    openAt = null,
     coveredAt = 0,
     lastGeometry = "",
     stable = 0,
@@ -671,6 +674,10 @@ export function pageGuidance(request, hostOptions = undefined) {
     if (showOnly) recheck = true;
     else invalidate();
   };
+  const pageLeft = () => {
+    if (showOnly) end("moved");
+    else invalidate();
+  };
   const observer = new MutationObserver((records) => {
     if (
       records.some(
@@ -679,13 +686,23 @@ export function pageGuidance(request, hostOptions = undefined) {
     )
       pageChanged();
   });
-  for (const root of [document, ...path.roots]) {
+  const watch = (root) =>
     observer.observe(root, {
       subtree: true,
       childList: true,
       attributes: true,
       characterData: true,
     });
+  const watchInside = (node) => {
+    for (const { shadowRoot } of [node, ...node.querySelectorAll("*")]) {
+      if (!shadowRoot) continue;
+      watch(shadowRoot);
+      watchInside(shadowRoot);
+    }
+  };
+  watchInside(target);
+  for (const root of [document, ...path.roots]) {
+    watch(root);
     root.addEventListener("beforeinput", pageChanged, true);
     root.addEventListener("change", pageChanged, true);
   }
@@ -699,7 +716,7 @@ export function pageGuidance(request, hostOptions = undefined) {
   window.addEventListener("resize", moving);
   viewport?.addEventListener("resize", moving);
   viewport?.addEventListener("scroll", moving);
-  window.addEventListener("pagehide", invalidate);
+  window.addEventListener("pagehide", pageLeft);
   // The navigation bar's inset last seen without a keyboard, kept for this document in the
   // isolated world: a guide shown after the keyboard opened (each show is a new renderer) still
   // knows it.
@@ -766,7 +783,7 @@ export function pageGuidance(request, hostOptions = undefined) {
       window.removeEventListener("resize", moving);
       viewport?.removeEventListener("resize", moving);
       viewport?.removeEventListener("scroll", moving);
-      window.removeEventListener("pagehide", invalidate);
+      window.removeEventListener("pagehide", pageLeft);
       for (const root of [document, ...path.roots]) {
         root.removeEventListener("beforeinput", pageChanged, true);
         root.removeEventListener("change", pageChanged, true);
@@ -809,7 +826,7 @@ export function pageGuidance(request, hostOptions = undefined) {
       }
       if (
         Date.now() >= request.expiresAt ||
-        location.href !== snapshot.url ||
+        addressChanged() ||
         !host.isConnected
       ) {
         state.destroy();
@@ -820,15 +837,15 @@ export function pageGuidance(request, hostOptions = undefined) {
     }
     if (
       (request.action && Date.now() >= request.expiresAt) ||
-      location.href !== snapshot.url ||
+      addressChanged() ||
       !host.isConnected ||
       !target.isConnected ||
       (path.roots.length > 0 && !chain(target))
     ) {
-      if (showOnly) {
-        state.ended = "gone";
-        state.invalidated = true;
-      }
+      if (showOnly)
+        end(
+          addressChanged() ? "moved" : host.isConnected ? "gone" : "removed",
+        );
       state.destroy();
       return;
     }
@@ -839,6 +856,7 @@ export function pageGuidance(request, hostOptions = undefined) {
       target.checkVisibility({ checkVisibilityCSS: true })
     ) {
       recheck = false;
+      watchInside(target);
       if (!unchanged()) end("changed");
     }
     if (dirty || state.dismissed) {
@@ -904,14 +922,17 @@ export function pageGuidance(request, hostOptions = undefined) {
       rect.right <= view.left + view.width &&
       rect.bottom <= view.top + view.height
     ) {
+      const spot = JSON.stringify([rect.x, rect.y, rect.width, rect.height]);
       if (showOnly && !lapsed && covered(rect)) {
         hide();
-        if (stable >= 2) coveredAt ||= Date.now();
+        if (openAt !== null && openAt !== spot) coveredAt = 0;
+        else if (stable >= 2) coveredAt ||= Date.now();
         if (coveredAt && Date.now() - coveredAt >= 250) end("covered");
         frame = requestAnimationFrame(update);
         return;
       }
       coveredAt = 0;
+      openAt = spot;
       label.hidden = !worded;
       label.style.width = `${Math.min(compact ? view.width - 16 : answers.length ? 440 : 360, view.width - (compact ? 16 : 24))}px`;
       const height = label.getBoundingClientRect().height,
@@ -1025,7 +1046,10 @@ export function pageGuidance(request, hostOptions = undefined) {
         // control; an action still needs its label and Cancel.
         ring.hidden = Boolean(request.action) || lapsed;
       }
-    } else hide();
+    } else {
+      coveredAt = 0;
+      hide();
+    }
     frame = requestAnimationFrame(update);
   };
   frame = requestAnimationFrame(update);

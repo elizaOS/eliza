@@ -435,34 +435,50 @@ pure def lawReportedPageIsSecure(selected: bool, leaseCurrent: bool, address: We
 ### A guide that only shows the way follows its control until the control changes, goes or is covered
 
 A guide with no action and no answers only shows. It can be drawn from an
-observation the page has moved past, as long as the document, its address and
-the control are the ones observed. After any change on the page it looks again
-at its own control: the same element, still on the page, with the same tag,
-role, name, hint text, link and form, and not newly disabled. Then it stays
-and follows the control as it moves. A control that changed ends the guide as
-`changed`, and one that left the page ends it as `gone`. A control that is
-hidden or scrolled away hides the guide until it is back. When something else
-is drawn over the middle of a control at rest, the guide is hidden at once,
-and it ends as `covered` when that lasts a quarter of a second. An ended guide
-is never drawn again; the host observes the page and shows a new one.
+observation the page has moved past, as long as the document, its page and the
+control are the ones observed. After any change on the page, or inside the
+control, it looks again at its own control: the same element, still on the
+page, with the same tag, role, name, hint text, link and form, and not newly
+disabled. Then it stays and follows the control as it moves. An address that
+changes only after its `?` or `#` in the same document is still the same page.
+
+A guide that only shows ends for one of five reasons. `changed`: the control
+is no longer the one observed. `gone`: the control left the page. `moved`: the
+document went to another page. `removed`: the page took the guide's drawing
+out. `covered`: something came to lie over the middle of a control that had
+not moved, or lay there from the start, and stayed a quarter of a second. A
+covered control hides the guide at once. A control that is hidden, scrolled
+away or moved under something else, such as a header that stays in place, only
+hides the guide until it is back. An ended guide is never drawn again; the
+host observes the page and shows a new one.
 
 ```quint
 type GuideDuty = OnlyShows | ActsOrAsks
-type ControlSight = { pageMoved: bool, present: bool, unchanged: bool, onScreen: bool, coveredForLong: bool }
-type GuideState = Drawn | Hidden | EndedGone | EndedChanged | EndedCovered | EndedStale
+type GuidePlace = SameAddress | SamePage | OtherPage
+type ControlCover = Uncovered | MovedUnder | CoveredAtRest
+type ControlSight = { pageChanged: bool, place: GuidePlace, drawingKept: bool, present: bool, unchanged: bool, onScreen: bool, cover: ControlCover }
+type GuideState = Drawn | Hidden | EndedMoved | EndedRemoved | EndedGone | EndedChanged | EndedCovered | EndedStale
 pure def guideState(duty: GuideDuty, sight: ControlSight): GuideState =
-  if (not(sight.present)) EndedGone
-  else if (duty == ActsOrAsks and sight.pageMoved) EndedStale
+  if (duty == ActsOrAsks and (sight.pageChanged or sight.place != SameAddress)) EndedStale
+  else if (sight.place == OtherPage) EndedMoved
+  else if (not(sight.drawingKept)) EndedRemoved
+  else if (not(sight.present)) EndedGone
   else if (not(sight.unchanged)) EndedChanged
   else if (not(sight.onScreen)) Hidden
-  else if (duty == OnlyShows and sight.coveredForLong) EndedCovered
-  else Drawn
-pure val sightValues: Set[ControlSight] = tuples(Set(true, false), Set(true, false), Set(true, false), Set(true, false), Set(true, false))
-  .map(c => { pageMoved: c._1, present: c._2, unchanged: c._3, onScreen: c._4, coveredForLong: c._5 })
+  else if (duty == ActsOrAsks or sight.cover == Uncovered) Drawn
+  else if (sight.cover == MovedUnder) Hidden
+  else EndedCovered
+pure val sightValues: Set[ControlSight] = tuples(Set(true, false), Set(SameAddress, SamePage, OtherPage), Set(true, false), Set(true, false), Set(true, false), Set(true, false), Set(Uncovered, MovedUnder, CoveredAtRest))
+  .map(c => { pageChanged: c._1, place: c._2, drawingKept: c._3, present: c._4, unchanged: c._5, onScreen: c._6, cover: c._7 })
 pure def lawPageChangesAloneNeverEndAShownGuide(sight: ControlSight): bool =
-  guideState(OnlyShows, sight) == guideState(OnlyShows, { ...sight, pageMoved: not(sight.pageMoved) })
+  sight.place != OtherPage implies guideState(OnlyShows, sight) == guideState(OnlyShows, { ...sight, pageChanged: false, place: SameAddress })
 pure def lawADrawnGuideMarksItsOwnOpenControl(sight: ControlSight): bool =
-  guideState(OnlyShows, sight) == Drawn implies (sight.present and sight.unchanged and sight.onScreen and not(sight.coveredForLong))
+  guideState(OnlyShows, sight) == Drawn implies (sight.present and sight.unchanged and sight.onScreen and sight.cover == Uncovered)
+pure def lawGoneMeansTheControlLeft(sight: ControlSight): bool =
+  guideState(OnlyShows, sight) == EndedGone implies (not(sight.present) and sight.place != OtherPage and sight.drawingKept)
+pure def lawAControlThatMovedAwayOnlyHidesItsGuide(sight: ControlSight): bool =
+  (sight.present and sight.unchanged and sight.drawingKept and sight.place != OtherPage and (not(sight.onScreen) or sight.cover == MovedUnder)) implies
+    guideState(OnlyShows, sight) == Hidden
 ```
 
 ### A guide that acts or asks ends on any change to the page
@@ -473,23 +489,33 @@ the guide, any input and any other address ends it.
 
 ```quint
 pure def lawAnActionGuideNeverOutlivesAPageChange(sight: ControlSight): bool =
-  sight.pageMoved implies (guideState(ActsOrAsks, sight) != Drawn and guideState(ActsOrAsks, sight) != Hidden)
+  (sight.pageChanged or sight.place != SameAddress) implies (guideState(ActsOrAsks, sight) != Drawn and guideState(ActsOrAsks, sight) != Hidden)
 ```
 
 ### A guide without words is a ring alone, spoken to a screen reader
 
 A guide that only shows can come without words. It then draws the ring with
-no label, and tells a screen reader once which control it marks. A request
-that is refused leaves a guide that only shows where it was; a refused request
-still removes one that acts or asks.
+no label, and tells a screen reader once which control it marks. Words are
+required for an action, for answers and beside a detail line.
+
+When the page refuses a request, a guide that only shows stays where it was,
+and the person can still dismiss it. A guide that acts or asks is removed.
+When the page gives no answer, or the guide's document or the task's binding
+is gone, nothing is left.
 
 ```quint
 type GuideWords = { title: bool, detail: bool }
+type GuideOnPage = NoGuide | RingShown | ActingShown
+type ShowAnswer = PageAccepted | PageRefused | NoAnswer
 pure def wordsAdmitted(duty: GuideDuty, words: GuideWords): bool = words.title or (duty == OnlyShows and not(words.detail))
-pure def shownGuideStays(accepted: bool, shown: GuideDuty): bool = not(accepted) and shown == OnlyShows
+pure def guideAfterShow(standing: GuideOnPage, duty: GuideDuty, answer: ShowAnswer): GuideOnPage =
+  if (answer == PageAccepted) { if (duty == OnlyShows) RingShown else ActingShown }
+  else if (answer == PageRefused and standing == RingShown) RingShown
+  else NoGuide
 pure val wordsValues: Set[GuideWords] = tuples(Set(true, false), Set(true, false)).map(w => { title: w._1, detail: w._2 })
-pure def lawAWordlessGuideOnlyShows(duty: GuideDuty, words: GuideWords): bool =
-  (wordsAdmitted(duty, words) and not(words.title)) implies duty == OnlyShows
-pure def lawARefusedRequestLeavesOnlyAShownGuide(accepted: bool, shown: GuideDuty): bool =
-  shownGuideStays(accepted, shown) implies (not(accepted) and shown != ActsOrAsks)
+pure def lawAnActionOrADetailAlwaysHasWords(duty: GuideDuty, words: GuideWords): bool =
+  (not(words.title) and (duty == ActsOrAsks or words.detail)) implies not(wordsAdmitted(duty, words))
+pure def lawOnlyAnAcceptedRequestLeavesAGuideThatActsOrAsks(standing: GuideOnPage, duty: GuideDuty, answer: ShowAnswer): bool =
+  guideAfterShow(standing, duty, answer) == ActingShown implies (answer == PageAccepted and duty == ActsOrAsks)
+pure def lawARefusedRequestNeverRemovesARing(duty: GuideDuty): bool = guideAfterShow(RingShown, duty, PageRefused) == RingShown
 ```

@@ -11,6 +11,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { createCommandHandler } from "../browser/src/command-handler.mjs";
 import { compileAdapter } from "./drivers/jvm-adapter.ts";
 import { nativeControlProgram } from "./drivers/os__browser__pageCommands.ts";
+import { guideAfterShow, guideState, wordsAdmitted, type ControlSight } from "../gen/os__browser__pageCommands.ts";
 
 const shop = "https://shop.example";
 const partner = "https://pay.example";
@@ -82,6 +83,11 @@ const pages: Record<string, string> = {
   [`${shop}/framed-plain`]: page(`<h1>Newsletter</h1><iframe id="plain-frame" src="/plain-frame" title="Sign up form" style="width:520px;height:260px"></iframe>`),
   [`${shop}/plain-frame`]: page(`<label>Email <input id="email" type="email"></label><label>How often <select id="often"><option>Weekly</option><option>Monthly</option></select></label><a id="terms" href="/terms">Our terms</a><button type="button" id="details">Show details</button>`),
   [`${shop}/changing`]: page(`<h1>Your basket</h1><p id="clock">0</p><div id="space"></div><form id="basket" onsubmit="return false"><label>Note <input id="note" placeholder="Any note"></label><button type="button" id="next">Show delivery times</button></form>`),
+  [`${shop}/under-header`]: page(`<header style="position:fixed;left:0;top:0;right:0;height:80px;background:#eee">Our shop</header><div style="height:300px"></div><button type="button" id="next">Show delivery times</button><div style="height:3000px"></div>`),
+  [`${shop}/parts`]: page(`<outer-part role="button" tabindex="0"></outer-part><script>
+    customElements.define("inner-part", class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: "open" }).innerHTML = "<span>Go on</span>"; } });
+    customElements.define("outer-part", class extends HTMLElement { connectedCallback() { this.attachShadow({ mode: "open" }).innerHTML = "<inner-part></inner-part>"; } });
+  </script>`),
   [`${shop}/card-only`]: page(`<button type="button" id="top-details">Show details</button><iframe id="card-frame" src="/card-frame-plain" title="Card"></iframe>`),
   [`${shop}/card-frame-plain`]: cardForm("Card words", ""),
   [`${shop}/framed-modal`]: page(`<h1>Your account</h1><iframe id="modal-frame" src="/modal-frame" title="Account" style="position:absolute;left:0;top:0;width:100%;height:100%;border:0"></iframe>`),
@@ -399,6 +405,34 @@ const near = async (actual: unknown, locator: Locator) => {
   const shown = Schema.decodeUnknownSync(Box)(await locator.boundingBox());
   const drawn = Schema.decodeUnknownSync(Box)(actual);
   expect(Math.max(...(["x", "y", "width", "height"] as const).map((key) => Math.abs(drawn[key] - shown[key])))).toBeLessThanOrEqual(1);
+};
+const browserHost = () => {
+  const records: Fields = {};
+  const asked: unknown[] = [];
+  const held: { func: (...args: never[]) => unknown; args: unknown[] }[] = [];
+  const handle = createCommandHandler({
+    runtime: { id: "test-extension" },
+    storage: { local: { get: (key: string) => Promise.resolve({ [key]: records[key] }), set: (values: Fields) => Promise.resolve(Object.assign(records, values)) } },
+    tabs: { query: () => Promise.resolve([{ id: 1 }]), get: () => Promise.resolve({ url: tab.url(), status: "complete" }) },
+    webNavigation: { getAllFrames: async () => (await frameList()).map(({ frameId, documentId }) => ({ frameId, documentId })) },
+    scripting: {
+      executeScript: async (request: { target: { tabId: number; frameIds?: number[]; allFrames?: boolean }; func: (...args: never[]) => unknown; args: unknown[] }) => {
+        if (request.func.name === "pageGuidance") asked.push(fields(request.args[0]).kind);
+        if (request.target.tabId === 2) {
+          held.push(request);
+          return new Promise(() => {});
+        }
+        const chosen = (await frameList()).filter(({ frameId }) => request.target.allFrames === true || request.target.frameIds?.includes(frameId));
+        return Promise.all(chosen.map(async ({ frameId, documentId, contextId }) => ({ frameId, documentId, result: await evaluate(`(${Function.prototype.toString.call(request.func)})(...${JSON.stringify(request.args)})`, await contextId()) })));
+      },
+    },
+  });
+  const send = async (message: Fields) => {
+    let reply: unknown;
+    await handle(message, { send: (value) => { reply = value; } }, () => true);
+    return fields(reply);
+  };
+  return { asked, held, send, dismiss: handle.dismissGuide };
 };
 const guided = () => evaluate("globalThis.__elizaPageGuidanceV1?.visible === true");
 const guide = async (state: Snapshot, label: string, extra: Fields = {}) =>
@@ -828,29 +862,7 @@ describe('A task reads open shadow roots and frames on the page\'s origin (spec/
   it("through the browser host, presses a bound frame control once, never reads a partner origin's frame, and goes on past a tab that never answers", async () => {
     await open(`${shop}/framed-plain`);
     const target = selectorOf(find(await snapshot(), "Show details"));
-    const records: Fields = {};
-    const held: { func: (...args: never[]) => unknown; args: unknown[] }[] = [];
-    const handle = createCommandHandler({
-      runtime: { id: "test-extension" },
-      storage: { local: { get: (key: string) => Promise.resolve({ [key]: records[key] }), set: (values: Fields) => Promise.resolve(Object.assign(records, values)) } },
-      tabs: { query: () => Promise.resolve([{ id: 1 }]), get: () => Promise.resolve({ url: tab.url(), status: "complete" }) },
-      webNavigation: { getAllFrames: async () => (await frameList()).map(({ frameId, documentId }) => ({ frameId, documentId })) },
-      scripting: {
-        executeScript: async (request: { target: { tabId: number; frameIds?: number[]; allFrames?: boolean }; func: (...args: never[]) => unknown; args: unknown[] }) => {
-          if (request.target.tabId === 2) {
-            held.push(request);
-            return new Promise(() => {});
-          }
-          const chosen = (await frameList()).filter(({ frameId }) => request.target.allFrames === true || request.target.frameIds?.includes(frameId));
-          return Promise.all(chosen.map(async ({ frameId, documentId, contextId }) => ({ frameId, documentId, result: await evaluate(`(${Function.prototype.toString.call(request.func)})(...${JSON.stringify(request.args)})`, await contextId()) })));
-        },
-      },
-    });
-    const send = async (message: Fields) => {
-      let reply: unknown;
-      await handle(message, { send: (value) => { reply = value; } }, () => true);
-      return fields(reply);
-    };
+    const { held, send } = browserHost();
     expect(await send({ type: "command", id: "statement-regions", command: { subaction: "snapshot", id: "1", statementRegions: true } })).toMatchObject({
       ok: false, error: { kind: "POLICY_BLOCKED" },
     });
@@ -1121,6 +1133,13 @@ const formRead = async (path: string) => {
 
 describe('A guide that shows where to tap (spec/os/browser/pageCommands.md, "Story: See where to tap while the page keeps changing")', () => {
   const change = (script: string) => tab.evaluate(script);
+  const settle = (ms: number) => change(`new Promise((resolve) => setTimeout(resolve, ${ms}))`);
+  const atRest: ControlSight = { pageChanged: false, place: "SameAddress", drawingKept: true, present: true, unchanged: true, onScreen: true, cover: "Uncovered" };
+  const expected = (sight: Partial<ControlSight>) => guideState("OnlyShows", { ...atRest, ...sight });
+  const ringState = async () => {
+    const reason = await ended();
+    return typeof reason === "string" ? `Ended${reason.charAt(0).toUpperCase()}${reason.slice(1)}` : await guided() ? "Drawn" : "Hidden";
+  };
 
   it('keeps the ring on its button through sixty changes and follows it as it moves (spec/os/browser/pageCommands.md, "A guide that only shows the way follows its control until the control changes, goes or is covered")', async () => {
     await open(`${shop}/changing`);
@@ -1140,35 +1159,121 @@ describe('A guide that shows where to tap (spec/os/browser/pageCommands.md, "Sto
 
   it('ends when the button is removed, renamed, disabled or covered, and not for a cover that passes (spec/os/browser/pageCommands.md, "A guide that only shows the way follows its control until the control changes, goes or is covered")', async () => {
     const cover = `document.body.insertAdjacentHTML("beforeend", '<div id="banner" style="position:fixed;inset:0;background:#fff">We use cookies</div>')`;
-    for (const [script, reason] of [
-      [`document.getElementById("next").remove()`, "gone"],
-      [`document.getElementById("next").textContent = "Pay now"`, "changed"],
-      [`document.getElementById("next").disabled = true`, "changed"],
-      [cover, "covered"],
+    for (const [script, sight, final] of [
+      [`document.getElementById("next").remove()`, { present: false }, "EndedGone"],
+      [`document.getElementById("next").textContent = "Pay now"`, { unchanged: false }, "EndedChanged"],
+      [`document.getElementById("next").disabled = true`, { unchanged: false }, "EndedChanged"],
+      [cover, { cover: "CoveredAtRest" }, "EndedCovered"],
     ] as const) {
       await guideOn(`${shop}/changing`, "Show delivery times");
+      expect(expected({ pageChanged: true, ...sight })).toBe(final);
       await change(script);
-      await expect.poll(ended, { timeout: 5000 }).toBe(reason);
-      expect([await guided(), await evaluate("globalThis.__elizaPageGuidanceV1.invalidated")], reason).toEqual([false, true]);
-      await change(`document.getElementById("banner")?.remove(); document.getElementById("next")?.removeAttribute("disabled"); new Promise((resolve) => setTimeout(resolve, 100))`);
-      expect(await guided(), `${reason} stays ended`).toBe(false);
+      await expect.poll(ringState, { timeout: 5000 }).toBe(final);
+      expect([await guided(), await evaluate("globalThis.__elizaPageGuidanceV1.invalidated")], final).toEqual([false, true]);
+      await change(`document.getElementById("banner")?.remove(); document.getElementById("next")?.removeAttribute("disabled")`);
+      await settle(100);
+      expect(await guided(), `${final} stays ended`).toBe(false);
     }
+    await open(`${shop}/changing`);
+    const observed = await snapshot();
+    await change(cover);
+    expect(await guide(observed, "Show delivery times")).toMatchObject({ accepted: true });
+    await expect.poll(ringState, { timeout: 5000 }).toBe("EndedCovered");
     await guideOn(`${shop}/changing`, "Show delivery times");
     await change(`${cover}; new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => { document.getElementById("banner").remove(); resolve(); })))`);
-    await expect.poll(guided, { timeout: 5000 }).toBe(true);
-    expect(await ended()).toBe(null);
+    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ pageChanged: true }));
     await change(`document.getElementById("next").style.display = "none"`);
-    await expect.poll(guided, { timeout: 5000 }).toBe(false);
+    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ pageChanged: true, onScreen: false }));
     await change(`document.getElementById("next").style.display = ""`);
+    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ pageChanged: true }));
+  });
+
+  it('ends when a word inside a component changes, however deep the component keeps it (spec/os/browser/pageCommands.md, "A guide that only shows the way follows its control until the control changes, goes or is covered")', async () => {
+    await guideOn(`${shop}/parts`, "Go on");
+    await change(`document.querySelector("outer-part").shadowRoot.querySelector("inner-part").shadowRoot.querySelector("span").textContent = "Pay now"`);
+    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ pageChanged: true, unchanged: false }));
+  });
+
+  it('stays while only the query or hash changes, and says when the page moved or took the drawing out (spec/os/browser/pageCommands.md, "A guide that only shows the way follows its control until the control changes, goes or is covered")', async () => {
+    await guideOn(`${shop}/changing`, "Show delivery times");
+    await change(`history.replaceState(null, "", "?sort=price"); location.hash = "times"`);
+    await settle(200);
+    expect(await ringState()).toBe(expected({ place: "SamePage" }));
+    expect(await ringState()).toBe("Drawn");
+    await change(`history.pushState(null, "", "/elsewhere")`);
+    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ place: "OtherPage" }));
+    await guideOn(`${shop}/changing`, "Show delivery times");
+    await evaluate("globalThis.__elizaPageGuidanceV1.host.remove()");
+    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ drawingKept: false }));
+  });
+
+  it('hides under a header that stays in place and is back when the button is clear of it (spec/os/browser/pageCommands.md, "A guide that only shows the way follows its control until the control changes, goes or is covered")', async () => {
+    await guideOn(`${shop}/under-header`, "Show delivery times");
+    const scrollTo = (top: number) => change(`window.scrollBy(0, document.getElementById("next").getBoundingClientRect().top - ${top})`);
+    await scrollTo(20);
+    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ cover: "MovedUnder" }));
+    await settle(600);
+    expect(await ringState()).toBe("Hidden");
+    await scrollTo(200);
+    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({}));
+    await near(await ring(), tab.locator("#next"));
+    await scrollTo(-400);
+    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ onScreen: false }));
+    await scrollTo(200);
+    await expect.poll(ringState, { timeout: 5000 }).toBe("Drawn");
+  });
+
+  it('keeps the ring and its Dismiss through the browser host when the page refuses the next request, and removes it when the page gives no answer (spec/os/browser/pageCommands.md, "A guide without words is a ring alone, spoken to a screen reader")', async () => {
+    await open(`${shop}/changing`);
+    const { asked, send, dismiss } = browserHost();
+    const taskContext = { actorId: "actor", accountId: "account", agentId: "agent", taskId: "task", epoch: 0 };
+    expect(await send({
+      type: "task-bind", id: "bind-ring",
+      binding: { ...taskContext, tabId: "1", bindingRevision: 1, origin: shop, expiresAt: Date.now() + 120_000, targets: [{ selector: "#next", action: "click" }], revoked: false },
+    })).toMatchObject({ ok: true });
+    const read = await send({ type: "command", id: "ring-read", command: { subaction: "snapshot", id: "1", taskContext } });
+    const seen = fields(Schema.decodeUnknownSync(Schema.Array(Fields))(fields(read.result).frames)[0]);
+    const selector = text(fields(Schema.decodeUnknownSync(Schema.Array(Fields))(seen.elements).find((element) => element.label === "Show delivery times")).selector);
+    let revision = 0;
+    const show = (stepId: string, extra: Fields = {}) =>
+      send({ type: "task-guide", id: `ring-${++revision}`, guidance: { tabId: "1", taskContext, revision, kind: "show", stepId, selector, text: "This is the place.", expiresAt: Date.now() + 60_000, ...extra } });
+    expect(await show("first")).toMatchObject({ ok: true, result: { accepted: true } });
     await expect.poll(guided, { timeout: 5000 }).toBe(true);
-    expect(await ended()).toBe(null);
+    const ringId = text(await evaluate("globalThis.__elizaPageGuidanceV1.id"));
+    const kinds = () => asked.splice(0);
+    kinds();
+    const elsewhere = selector.replace(/\d+$/, "9999");
+    expect(await show("second", { selector: elsewhere })).toMatchObject({ ok: false, error: { kind: "STALE_REF" } });
+    expect(kinds()).toEqual(["show"]);
+    await settle(100);
+    expect(guideAfterShow("RingShown", "OnlyShows", "PageRefused")).toBe("RingShown");
+    expect([await evaluate("globalThis.__elizaPageGuidanceV1.id"), await ringState()]).toEqual([ringId, "Drawn"]);
+    const sender = { id: "test-extension", frameId: 0, documentId: (await mainFrame()).loaderId, url: tab.url(), tab: { id: 1 } };
+    expect(dismiss({ type: "task-guide-dismissed", guideId: ringId }, sender)).toEqual({ recorded: true });
+    expect(await show("third", { tone: "offer", answers: [{ id: "yes", kind: "primary", text: "Yes" }] })).toMatchObject({ ok: true });
+    kinds();
+    expect(await show("fourth", { selector: elsewhere })).toMatchObject({ ok: false, error: { kind: "STALE_REF" } });
+    expect(guideAfterShow("ActingShown", "OnlyShows", "PageRefused")).toBe("NoGuide");
+    expect(kinds()).toEqual(["show", "hide"]);
+    expect(() => dismiss({ type: "task-guide-dismissed", guideId: ringId }, sender)).toThrow();
+    expect(await show("fifth")).toMatchObject({ ok: true });
+    kinds();
+    await evaluate("void (globalThis.__elizaBrowserObservationV1.recordMutations = () => { throw new Error('The page broke.'); })");
+    expect(await show("sixth")).toMatchObject({ ok: false });
+    expect(guideAfterShow("RingShown", "OnlyShows", "NoAnswer")).toBe("NoGuide");
+    expect(kinds()).toEqual(["show", "hide"]);
+    expect(await evaluate("globalThis.__elizaPageGuidanceV1.disposed")).toBe(true);
   });
 
   it('rings without words, tells a screen reader, and outlives a refused request (spec/os/browser/pageCommands.md, "A guide without words is a ring alone, spoken to a screen reader")', async () => {
     await open(`${shop}/changing`);
     const state = await snapshot();
-    expect(await guide(state, "Show delivery times", { text: "", action: "click" })).toEqual({ visible: false, reason: "invalid-context" });
-    expect(await guide(state, "Show delivery times", { text: "", detail: "More" })).toEqual({ visible: false, reason: "invalid-context" });
+    for (const title of [true, false])
+      for (const detail of [true, false])
+        for (const duty of ["ActsOrAsks", "OnlyShows"] as const) {
+          const answer = await guide(state, "Show delivery times", { text: title ? "Here." : "", ...(detail ? { detail: "More" } : {}), ...(duty === "ActsOrAsks" ? { action: "click" } : {}) });
+          expect(answer.reason, JSON.stringify({ title, detail, duty })).toBe(wordsAdmitted(duty, { title, detail }) ? undefined : "invalid-context");
+        }
     expect(await guide(state, "Show delivery times", { text: "", assistantName: "Ada" })).toMatchObject({ accepted: true });
     await expect.poll(guided, { timeout: 5000 }).toBe(true);
     await near(await ring(), tab.locator("#next"));
