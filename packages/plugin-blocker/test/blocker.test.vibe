@@ -305,3 +305,17 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     assert.strictEqual(statusAfter.values?.websitePhase, "BlockIdle")
   })
 })
+
+it.effect('A website block drops targets whose host labels cannot name a domain and still blocks the valid ones (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
+  const asked: string[] = []
+  const backend: FocusBackend.Shape = {
+    effect apply(block) { asked.push(`apply:${block.targets.join(",")}`); return true },
+    effect read() { return true },
+    effect clear() { return true },
+    effect installedApps() { return [] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const block = try enableFocus({ ownerId: owner("owner-invalid-hosts"), blockKind: "WebsiteBlock", targets: ["social.example", "social..example", "-bad.example", "bad-.example", "_hidden.example", "https://Video.Example/watch"], deadline: 30 * 60_000 })
+    try equal({ phase: block.phase, targets: block.targets, asked }, { phase: "Blocking", targets: ["social.example", "video.example"], asked: ["apply:social.example,video.example"] })
+  }
+})
