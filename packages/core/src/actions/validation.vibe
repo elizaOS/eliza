@@ -18,14 +18,26 @@ export function hasActionContext(
   return routingContextsOverlap(options?.contexts, activeContexts)
 }
 
+function extractMessageText(message: Memory | null | undefined): string | null {
+  if (!message || typeof message !== "object") return null
+  const content = (message as { content?: unknown }).content
+  if (!content || typeof content !== "object") return null
+  const text = (content as { text?: unknown }).text
+  return typeof text === "string" && text.length > 0 ? text : null
+}
+
 function recentMessageText(
   message: Memory,
   recentMessages: Memory[],
 ): string | null {
   const texts: string[] = []
-  if (message.content.text) texts.push(message.content.text)
-  for (const msg of recentMessages) {
-    if (msg.content.text) texts.push(msg.content.text)
+  const primary = extractMessageText(message)
+  if (primary !== null) texts.push(primary)
+  if (Array.isArray(recentMessages)) {
+    for (const msg of recentMessages) {
+      const text = extractMessageText(msg)
+      if (text !== null) texts.push(text)
+    }
   }
   return texts.length > 0 ? texts.join("\n") : null
 }
@@ -35,8 +47,9 @@ export function validateActionKeywords(
   recentMessages: Memory[],
   keywords: string[],
 ): boolean {
+  if (!Array.isArray(keywords)) return false
   const normalizedKeywords = keywords
-    .filter((keyword) => keyword.trim().length > 0)
+    .filter((keyword): keyword is string => typeof keyword === "string" && keyword.trim().length > 0)
     .map((keyword) => keyword.trim().toLowerCase())
   if (normalizedKeywords.length === 0) return false
   const combinedText = recentMessageText(
@@ -54,6 +67,7 @@ export function validateActionRegex(
   recentMessages: Memory[],
   regex: RegExp,
 ): boolean {
+  if (!(regex instanceof RegExp)) return false
   const combinedText = recentMessageText(message, recentMessages)
   if (combinedText === null) return false
 
