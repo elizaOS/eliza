@@ -100,7 +100,8 @@ function scopeBody(scope?: DriveScopeContext): Readonly<Record<string, unknown>>
 
 function base64DecodedByteLength(value: string): number | null {
   const cleaned = value.replace(/\s+/g, "")
-  if (cleaned === "" || cleaned.length % 4 === 1 || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(cleaned)) return null
+  if (cleaned === "") return 0
+  if (cleaned.length % 4 === 1 || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(cleaned)) return null
   const padding = cleaned.endsWith("==") ? 2 : cleaned.endsWith("=") ? 1 : 0
   if (padding > 0 && cleaned.length % 4 !== 0) return null
   return Math.floor((cleaned.length * 3) / 4) - padding
