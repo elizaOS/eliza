@@ -6,4 +6,7 @@ it("SMS budgets by the hourly number that is written", () => {
   assert.strictEqual(smsBudget(env("1e3")), null)
   assert.strictEqual(smsBudget(env("0x10")), null)
   assert.deepStrictEqual(smsBudget(env("100")), { allowed: ["+62"], hourly: 100 })
+  // Env values copied with stray spaces still read as the budget written.
+  assert.deepStrictEqual(smsBudget(env(" 100 ")), { allowed: ["+62"], hourly: 100 })
+  assert.deepStrictEqual(smsBudget(env("0100")), { allowed: ["+62"], hourly: 100 })
 })

@@ -310,7 +310,8 @@ effect function otpInput(request: Request, kind: Destination, verify: boolean) {
 
 export function smsBudget(env: IdentityEnv) {
   const allowed = (env.SMS_ALLOWED_COUNTRY_CODES ?? "").split(",").map((code) => code.trim()).filter(Boolean)
-  const hourly = /^\d{1,9}$/.test(env.SMS_HOURLY_BUDGET ?? "") ? Number(env.SMS_HOURLY_BUDGET) : Number.NaN
+  const budget = (env.SMS_HOURLY_BUDGET ?? "").trim()
+  const hourly = /^\d{1,9}$/.test(budget) ? Number(budget) : Number.NaN
   if (!allowed.length || allowed.some((code) => !/^\+[1-9]\d{0,2}$/.test(code)) || !Number.isSafeInteger(hourly) || hourly <= 0) return null
   return { allowed, hourly }
 }
