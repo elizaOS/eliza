@@ -203,7 +203,7 @@ export interface NewList {
 
 export function createList(document: RemindersSnapshot, now: number, input: NewList): Changed<ReminderList> {
   const list: ReminderList = {
-    id: input.id, name: capped(input.name.trim(), 80), color: input.color ?? "accent", icon: input.icon ?? "list",
+    id: cleanedReminderId(input.id), name: capped(input.name.trim(), 80), color: input.color ?? "accent", icon: input.icon ?? "list",
     isDefault: false, order: document.lists.length, createdAtMs: now, updatedAtMs: now,
   }
   const lists = withDefaultList([...document.lists.filter((entry) => entry.id !== list.id), list], now)
@@ -269,7 +269,7 @@ function subtasksOf(subtasks: readonly ReminderSubtask[]): ReminderSubtask[] {
 export function createItem(document: RemindersSnapshot, now: number, input: NewItem): Changed<ReminderItem> {
   const dueDate = input.dueDate != null && parseCivilDate(input.dueDate) !== undefined ? input.dueDate.trim() : null
   const item: ReminderItem = {
-    id: input.id,
+    id: cleanedReminderId(input.id),
     listId: knownList(document, input.listId) ?? defaultListId,
     title: capped(input.title.trim(), 240),
     notes: capped((input.notes ?? "").trim(), 2000),
