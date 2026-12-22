@@ -7,6 +7,13 @@ describe("readForegroundReviewOperation zero-width type", () => {
       type: "notes\u200b_search\u2066\u2069\u206a\ufe0f",
       query: { kind: "content", text: "groceries" },
     })
-    try Effect.try(() => assert.strictEqual(parsed?.type, "notes_search"))
+    const clean = readForegroundReviewOperation({
+      type: "notes_search",
+      query: { kind: "content", text: "groceries" },
+    })
+    try Effect.try(() => {
+      assert.strictEqual(parsed, undefined)
+      assert.strictEqual(clean?.type, "notes_search")
+    })
   })
 })
