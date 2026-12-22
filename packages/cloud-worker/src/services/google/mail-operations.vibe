@@ -1,11 +1,13 @@
 // spec/cloud/services/google/mailOperations.md, "Story: Change or send from my mailbox once, as I reviewed it"; spec/cloud/shared/dispatchOnce.md, "Story: Send a change once and recover its outcome without sending it again"
 import { type Rejected, type NotAState, apply, decodeState, elapse, initial, isUnknown, canReceiveReply, canResolve, receiptStatus, type Event, type LookupResult, type ProviderReply, type Receipt, type RefusalCause } from "../../../gen/cloud__shared__dispatchOnce.effect.vibe"
+import { decodeState as decodeConnectionState, grantsCapability } from "../../../gen/cloud__services__google__connection.effect.vibe"
 import { millisPerDay, millisPerSecond } from "../../../gen/cloud__shared__types.effect.vibe"
 import { apply as applyMailOperation, decodeState as decodeMailOperation, draftBytesMatch, initial as initialMailOperation, type Event as MailOperationEvent } from "../../../gen/cloud__services__google__mailOperations.effect.vibe"
 import type { MailOperationKind } from "../../../gen/cloud__services__google__mailRead.ts"
 import type { SessionOwner } from "../../../gen/core__sessions.ts"
 import type { Sender } from "../../../gen/_machine.ts"
 import { refused, type Refused } from "../../http/refusal.vibe"
+import { recheckAccess, recheckAccessIn, signed, type Signed } from "../../http/request-auth.vibe"
 import { json, jsonBody, owner as ownerOf, type CloudContext, type Route, type RouteContext, type Sweep } from "../../http/routes.vibe"
 import { receiptWirePhase, requestDigest, type ReceiptWirePhase } from "../../shared/dispatch-once.vibe"
 import { receiptOwner } from "../../shared/receipt-owner.auth.vibe"
@@ -13,7 +15,7 @@ import { sha256Hex } from "../../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type Columns } from "../../store/rows.vibe"
 import { Store, toText, type Row, type Tx } from "../../store/connection.vibe"
 import { failureReply, googleJson, type GoogleFailure } from "../../providers/google.vibe"
-import { useGrant, type GoogleCapability } from "./grant-access.vibe"
+import { capabilityKind, useGrant, type GoogleCapability } from "./grant-access.vibe"
 import { attachmentBytes, googleRefused, readAtHistory } from "./mail-read.vibe"
 import { composeMessage } from "./mail-compose.vibe"
 
@@ -60,8 +62,14 @@ interface Seen {
 
 interface Grant {
   readonly connectionId: string
+  readonly linkedAt: number | null
   readonly accessToken: string
   readonly email: string
+}
+
+interface GrantIdentity {
+  readonly connectionId: string
+  readonly linkedAt: number | null
 }
 
 interface Reviewed {
@@ -69,6 +77,7 @@ interface Reviewed {
   readonly digest: string
   readonly review: unknown
   readonly target: Target
+  readonly grant: GrantIdentity
   readonly perform: Outcome!!CloudContext
 }
 
@@ -297,6 +306,7 @@ effect function labelOperation(grant: Grant, raw: unknown, fresh: boolean) {
     digest: requestDigest(review),
     review,
     target: { kind: "message", id: proposal.messageId },
+    grant: { connectionId: grant.connectionId, linkedAt: grant.linkedAt },
     perform: effect {
       return Effect.map(google(grant, "POST", `/messages/${proposal.messageId}/${change.path}`, body), judged) catch (failure) => failedReply(failure)
     }
@@ -317,6 +327,7 @@ effect function deleteDraftOperation(grant: Grant, raw: unknown, fresh: boolean)
     digest: requestDigest(review),
     review,
     target: { kind: "draft", id: draftId },
+    grant: { connectionId: grant.connectionId, linkedAt: grant.linkedAt },
     perform: effect {
       const refusal = Effect.as(google(grant, "DELETE", `/drafts/${draftId}`), undefined) catch (failure) => failure._tag === "InvalidResponse" ? undefined : failedReply(failure)
       if (refusal !== undefined) return refusal
@@ -372,6 +383,7 @@ effect function composeOperation(grant: Grant, kind: ComposeKind, raw: unknown, 
     review: composed.review,
     target: kind === "send" ? { kind: "rfc822", id: rfc822Id(requestId) }
       : { kind: replacing === undefined ? "rfc822" : "draft", id: replacing ?? rfc822Id(requestId), contentDigest: sha256Hex(composed.raw) },
+    grant: { connectionId: grant.connectionId, linkedAt: grant.linkedAt },
     perform
   } satisfies Reviewed
 }
@@ -457,11 +469,32 @@ effect function lookupSeen(scope: Scope, kind: OperationKind, target: Target) {
   }
 }
 
-effect function scopeOf(context: RouteContext, grantId: string, requestId: string): Scope!Refused {
+effect function requireActiveMailGrantIn(tx: Tx, owner: Owner, grant: GrantIdentity, capability: GoogleCapability) {
+  const held = (try tx.query(
+    "SELECT state, status FROM google_connections WHERE key = $1 AND organization_id = $2 AND status = 'Active' AND linked_at IS NOT DISTINCT FROM $3::bigint FOR SHARE",
+    [grant.connectionId, owner.organizationId, grant.linkedAt]
+  ))[0]
+  if (held === undefined) throw refused("GoogleReauthRequired")
+  const state = decodeConnectionState(held.state) catch effect () => { throw refused("GoogleReauthRequired") }
+  if (state.status !== "Active" || !grantsCapability(state.scopes, capabilityKind(capability))) throw refused("GoogleReauthRequired")
+}
+
+effect function requireLiveMailAccessIn(tx: Tx, authorization: string | undefined, caller: Signed, grant: GrantIdentity, capability: GoogleCapability) {
+  try recheckAccessIn(tx, authorization, caller, "SignedSession")
+  try requireActiveMailGrantIn(tx, caller, grant, capability)
+}
+
+effect function requireLiveMailAccess(authorization: string | undefined, caller: Signed, grant: GrantIdentity, capability: GoogleCapability) {
+  const store = try Store
+  try store.transaction((tx) => requireLiveMailAccessIn(tx, authorization, caller, grant, capability))
+}
+
+effect function scopeOf(context: RouteContext, grantId: string, requestId: string): { readonly scope: Scope; readonly caller: Signed }!Refused {
+  const caller = signed(context.caller)
   const owner = ownerOf(context.caller)
-  if (owner === undefined) throw refused("AuthenticationRequired")
+  if (caller === undefined || owner === undefined) throw refused("AuthenticationRequired")
   if (!requestIdPattern.test(requestId) || grantId.length === 0 || grantId.length > 128) throw refused("InvalidRequest")
-  return { owner, grantId, requestId: requestId.toLowerCase() }
+  return { scope: { owner, grantId, requestId: requestId.toLowerCase() }, caller }
 }
 
 function answer(scope: Scope, operation: Operation, now: number, review?: unknown) {
@@ -470,12 +503,13 @@ function answer(scope: Scope, operation: Operation, now: number, review?: unknow
 
 effect function prepareRoute(context: RouteContext) {
   const body = try jsonBody(context, PrepareBody)
-  const scope = try scopeOf(context, body.grantId, body.requestId)
+  const { scope, caller } = try scopeOf(context, body.grantId, body.requestId)
   const store = try Store
   const earlier = try store.transaction((tx) => readOperation(tx, scope))
   const reviewed = try reviewProposal(scope.owner, scope.grantId, body.proposal, scope.requestId, earlier === undefined)
   const now = try Clock.currentTimeMillis
   const operation = try store.transaction(effect (tx: Tx) => {
+    try requireLiveMailAccessIn(tx, context.request.headers.authorization, caller, reviewed.grant, capabilityOf[reviewed.kind])
     const current = try readOperation(tx, scope)
     if (current !== undefined) {
       if (current.kind !== reviewed.kind || current.reviewDigest !== reviewed.digest) throw refused("IdempotencyConflict")
@@ -501,7 +535,7 @@ function lateLookup(reply: ProviderReply): LookupResult | undefined {
 
 effect function dispatchRoute(context: RouteContext) {
   const body = try jsonBody(context, DispatchBody)
-  const scope = try scopeOf(context, body.grantId, context.params.requestId ?? "")
+  const { scope, caller } = try scopeOf(context, body.grantId, context.params.requestId ?? "")
   if (!digestPattern.test(body.reviewDigest)) throw refused("InvalidRequest")
   const store = try Store
   const existing = try store.transaction((tx) => readOperation(tx, scope))
@@ -514,6 +548,7 @@ effect function dispatchRoute(context: RouteContext) {
     (preparedBytes !== undefined && preparedBytes !== reviewed.target.contentDigest)) throw refused("StaleRevision")
   const claimedAt = try Clock.currentTimeMillis
   const claimed = try store.transaction(effect (tx: Tx) => {
+    try requireLiveMailAccessIn(tx, context.request.headers.authorization, caller, reviewed.grant, capabilityOf[reviewed.kind])
     const current = try readOperation(tx, scope)
     if (current === undefined || wireState(at(current.receipt, claimedAt)) !== "prepared") return { won: false, operation: current ?? existing }
     const operation = try advance(tx, scope, current.kind, [toNow(claimedAt), () => ({ type: "claim" }), (receipt) => ({ type: "send", claimToken: receipt.session.currentClaim })], claimedAt)
@@ -531,6 +566,7 @@ effect function dispatchRoute(context: RouteContext) {
     }
   ], settledAt, outcome.result))
   if (operation.receipt.settlement === "Unsettled") try annotateLogs(logWarning("a Gmail change has an unknown outcome until it is looked up"), { requestId: scope.requestId, kind: existing.kind })
+  try requireLiveMailAccess(context.request.headers.authorization, caller, reviewed.grant, capabilityOf[existing.kind])
   return answer(scope, operation, settledAt)
 }
 
@@ -541,19 +577,23 @@ effect function lookupOperation(scope: Scope, now: number) {
   const viewed = at(existing.receipt, now)
   const target = targetOf(viewed)
   if (!isUnknown(viewed) || viewed.session.effects !== 1 || target === undefined) {
-    if (wireState(viewed) === wireState(existing.receipt)) return existing
-    return try store.transaction((tx) => advance(tx, scope, existing.kind, [toNow(now)], now, existing.providerResult))
+    if (wireState(viewed) === wireState(existing.receipt)) return { operation: existing, fetched: false }
+    const operation = try store.transaction((tx) => advance(tx, scope, existing.kind, [toNow(now)], now, existing.providerResult))
+    return { operation, fetched: false }
   }
   const seen = try lookupSeen(scope, existing.kind, target)
-  return try store.transaction((tx) => advance(tx, scope, existing.kind, [
+  const operation = try store.transaction((tx) => advance(tx, scope, existing.kind, [
     toNow(now),
     (receipt) => canResolve(receipt, seen.lookup) ? { type: "resolve", lookup: seen.lookup } : undefined
   ], now, seen.result))
+  return { operation, fetched: true }
 }
 
 effect function lookupRoute(context: RouteContext) {
-  const scope = try scopeOf(context, context.query.get("grantId") ?? "", context.params.requestId ?? "")
-  return answer(scope, try lookupOperation(scope, context.now), context.now)
+  const { scope, caller } = try scopeOf(context, context.query.get("grantId") ?? "", context.params.requestId ?? "")
+  const { operation, fetched } = try lookupOperation(scope, context.now)
+  if (fetched) try recheckAccess(context.request.headers.authorization, caller, "SignedSession")
+  return answer(scope, operation, context.now)
 }
 
 const sweepBatch = 100

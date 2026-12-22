@@ -1,0 +1,334 @@
+import { assert, describe, it } from "@effect/vitest"
+import { revokeAllSessions } from "../src/identity/sessions.vibe"
+import { disconnectGrant, scopeFor, type Owner } from "../src/services/google/grant-access.vibe"
+import { check, testCloud } from "./support/cloud.vibe"
+import type { FakeRequest } from "./support/fakes.ts"
+import { gmailReads, readableMailbox } from "./support/fakes/google-gmail.ts"
+import { gmailChanges, gmailChangeSwitches } from "./support/fakes/google-gmail-changes.ts"
+import { googleFakeState, mountGoogleToken, seedGrant } from "./support/fakes/google.ts"
+import { errorOf, linkedGrant } from "./support/google-mail.vibe"
+import { signedIn } from "./support/identity-fixture.ts"
+
+const operationsBase = "/api/v1/eliza/google/gmail/inbox-v1/operations"
+
+type OperationAnswer = {
+  readonly receipt: {
+    readonly state: string
+    readonly reviewDigest: string
+    readonly providerResult: unknown
+  }
+}
+
+describe("Gmail mail-operations session and grant revocation guards", () => {
+  it.live("refuses prepareRoute and persists no receipt when grant or session is revoked mid-review", () => scoped(effect {
+    const google = try Effect.try(() => googleFakeState())
+    const now = try Clock.currentTimeMillis
+    const mailbox = try Effect.try(() => readableMailbox([{
+      id: "msg-plan", threadId: "thr-plan", labelIds: ["INBOX", "UNREAD"], internalDate: now - 60_000,
+      headers: { From: "Ada <ada@example.org>", To: "ops-prep@example.com", Subject: "Quarterly plan", "Message-ID": "<plan@example.org>" },
+      snippet: "plan", bodyText: "Please review the plan."
+    }]))
+    const switches = try Effect.try(() => gmailChangeSwitches())
+    const reads = try Effect.try(() => gmailReads(mailbox))
+    const changes = try Effect.try(() => gmailChanges(mailbox, switches))
+    let onAfterRequest: ((request: FakeRequest) => Promise<void>) | undefined
+    const cloud = try testCloud({
+      mount: (fakes) => {
+        fakes.mount("/google/", mountGoogleToken(google))
+        fakes.mount("/google/api/", async (request) => {
+          const answer = (await reads(request)) ?? (await changes(request))
+          if (answer !== undefined && onAfterRequest !== undefined) {
+            const hook = onAfterRequest
+            await hook(request)
+          }
+          return answer
+        })
+      }
+    })
+    const user = try signedIn(cloud, "ops-prep@example.com")
+    const owner: Owner = { organizationId: user.organizationId, userId: user.user.id }
+    const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.gmail.manage"), ...scopeFor("google.gmail.send")]
+    const grantId = "ops-prep-grant"
+    const relink = () => effect {
+      const rt = try Effect.try(() => seedGrant(google, { subject: "subject-ops-prep", email: "ops-prep@example.com", scopes }))
+      try cloud.inside(linkedGrant(cloud, owner, grantId, rt, scopes, now + 600_000))
+    }
+    const proposal = { kind: "trash", messageId: "msg-plan", expectedHistoryId: "1001" }
+
+    // 1a: Disconnect grant mid-review in prepareRoute
+    try relink()
+    onAfterRequest = async (request) => {
+      if (request.method === "GET" && request.path.includes("/messages/msg-plan")) {
+        onAfterRequest = undefined
+        await Effect.runPromise(cloud.inside(disconnectGrant(owner, grantId, "owner")))
+      }
+    }
+    const reqGrantRevoked = "11111111-1111-4111-8111-111111111111"
+    const resGrantRevoked = try cloud.call(operationsBase, {
+      method: "POST",
+      headers: { authorization: `Bearer ${user.accessToken}` },
+      json: { grantId, requestId: reqGrantRevoked, proposal }
+    })
+    const rowsAfterGrant = try cloud.store.transaction((tx) => tx.query("SELECT key FROM mail_operations WHERE request_id = $1", [reqGrantRevoked]))
+
+    // 1b: Revoke session mid-review in prepareRoute
+    try relink()
+    onAfterRequest = async (request) => {
+      if (request.method === "GET" && request.path.includes("/messages/msg-plan")) {
+        onAfterRequest = undefined
+        const at = await Effect.runPromise(Clock.currentTimeMillis)
+        await Effect.runPromise(cloud.store.transaction((tx) => revokeAllSessions(tx, owner.userId, at)))
+      }
+    }
+    const reqSessionRevoked = "22222222-2222-4222-8222-222222222222"
+    const resSessionRevoked = try cloud.call(operationsBase, {
+      method: "POST",
+      headers: { authorization: `Bearer ${user.accessToken}` },
+      json: { grantId, requestId: reqSessionRevoked, proposal }
+    })
+    const rowsAfterSession = try cloud.store.transaction((tx) => tx.query("SELECT key FROM mail_operations WHERE request_id = $1", [reqSessionRevoked]))
+
+    try check(() => {
+      assert.deepStrictEqual(errorOf(resGrantRevoked), [409, "google_reauth_required"])
+      assert.strictEqual(rowsAfterGrant.length, 0)
+      assert.deepStrictEqual(errorOf(resSessionRevoked), [401, "authentication_required"])
+      assert.strictEqual(rowsAfterSession.length, 0)
+    })
+  }))
+
+  it.live("aborts dispatchRoute before claim/send when grant or session is revoked during pre-dispatch review", () => scoped(effect {
+    const google = try Effect.try(() => googleFakeState())
+    const now = try Clock.currentTimeMillis
+    const mailbox = try Effect.try(() => readableMailbox([{
+      id: "msg-plan", threadId: "thr-plan", labelIds: ["INBOX", "UNREAD"], internalDate: now - 60_000,
+      headers: { From: "Ada <ada@example.org>", To: "ops-disp-pre@example.com", Subject: "Quarterly plan", "Message-ID": "<plan@example.org>" },
+      snippet: "plan", bodyText: "Please review the plan."
+    }]))
+    const switches = try Effect.try(() => gmailChangeSwitches())
+    const reads = try Effect.try(() => gmailReads(mailbox))
+    const changes = try Effect.try(() => gmailChanges(mailbox, switches))
+    let onAfterRequest: ((request: FakeRequest) => Promise<void>) | undefined
+    const cloud = try testCloud({
+      mount: (fakes) => {
+        fakes.mount("/google/", mountGoogleToken(google))
+        fakes.mount("/google/api/", async (request) => {
+          const answer = (await reads(request)) ?? (await changes(request))
+          if (answer !== undefined && onAfterRequest !== undefined) {
+            const hook = onAfterRequest
+            await hook(request)
+          }
+          return answer
+        })
+      }
+    })
+    const user = try signedIn(cloud, "ops-disp-pre@example.com")
+    const owner: Owner = { organizationId: user.organizationId, userId: user.user.id }
+    const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.gmail.manage"), ...scopeFor("google.gmail.send")]
+    const grantId = "ops-disp-pre-grant"
+    const relink = () => effect {
+      const rt = try Effect.try(() => seedGrant(google, { subject: "subject-ops-disp-pre", email: "ops-disp-pre@example.com", scopes }))
+      try cloud.inside(linkedGrant(cloud, owner, grantId, rt, scopes, now + 600_000))
+    }
+    const proposal = { kind: "trash", messageId: "msg-plan", expectedHistoryId: "1001" }
+
+    // Prepare cleanly
+    try relink()
+    const requestId = "33333333-3333-4333-8333-333333333333"
+    const prepared = try cloud.call(operationsBase, {
+      method: "POST",
+      headers: { authorization: `Bearer ${user.accessToken}` },
+      json: { grantId, requestId, proposal }
+    })
+    const reviewDigest = (prepared.body as OperationAnswer).receipt.reviewDigest
+
+    // 2a: Disconnect grant during dispatch reviewProposal -> must NOT claim or call Gmail trash
+    onAfterRequest = async (request) => {
+      if (request.method === "GET" && request.path.includes("/messages/msg-plan")) {
+        onAfterRequest = undefined
+        await Effect.runPromise(cloud.inside(disconnectGrant(owner, grantId, "owner")))
+      }
+    }
+    const grantRevoked = try cloud.call(`${operationsBase}/${requestId}/dispatch`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${user.accessToken}` },
+      json: { grantId, reviewDigest, proposal }
+    })
+    const callsAfterGrant = switches.calls.length
+    const phaseAfterGrant = (try cloud.store.transaction((tx) => tx.query("SELECT phase FROM mail_operations WHERE request_id = $1", [requestId])))[0]?.phase
+
+    // 2b: Relink grant, then revoke session during dispatch reviewProposal -> must NOT claim or call Gmail trash
+    try relink()
+    onAfterRequest = async (request) => {
+      if (request.method === "GET" && request.path.includes("/messages/msg-plan")) {
+        onAfterRequest = undefined
+        const at = await Effect.runPromise(Clock.currentTimeMillis)
+        await Effect.runPromise(cloud.store.transaction((tx) => revokeAllSessions(tx, owner.userId, at)))
+      }
+    }
+    const sessionRevoked = try cloud.call(`${operationsBase}/${requestId}/dispatch`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${user.accessToken}` },
+      json: { grantId, reviewDigest, proposal }
+    })
+    const callsAfterSession = switches.calls.length
+    const phaseAfterSession = (try cloud.store.transaction((tx) => tx.query("SELECT phase FROM mail_operations WHERE request_id = $1", [requestId])))[0]?.phase
+
+    try check(() => {
+      assert.strictEqual(prepared.status, 200)
+      assert.deepStrictEqual(errorOf(grantRevoked), [409, "google_reauth_required"])
+      assert.strictEqual(callsAfterGrant, 0)
+      assert.strictEqual(phaseAfterGrant, "prepared")
+      assert.deepStrictEqual(errorOf(sessionRevoked), [401, "authentication_required"])
+      assert.strictEqual(callsAfterSession, 0)
+      assert.strictEqual(phaseAfterSession, "prepared")
+    })
+  }))
+
+  it.live("settles dispatch in store but withholds providerResult when grant or session is revoked mid-perform", () => scoped(effect {
+    const google = try Effect.try(() => googleFakeState())
+    const now = try Clock.currentTimeMillis
+    const mailbox = try Effect.try(() => readableMailbox([
+      {
+        id: "msg-a", threadId: "thr-a", labelIds: ["INBOX", "UNREAD"], internalDate: now - 60_000,
+        headers: { From: "Ada <ada@example.org>", To: "ops-post@example.com", Subject: "Plan A", "Message-ID": "<a@example.org>" },
+        snippet: "a", bodyText: "Plan A"
+      },
+      {
+        id: "msg-b", threadId: "thr-b", labelIds: ["INBOX", "UNREAD"], internalDate: now - 60_000,
+        headers: { From: "Ada <ada@example.org>", To: "ops-post@example.com", Subject: "Plan B", "Message-ID": "<b@example.org>" },
+        snippet: "b", bodyText: "Plan B"
+      }
+    ]))
+    const switches = try Effect.try(() => gmailChangeSwitches())
+    const reads = try Effect.try(() => gmailReads(mailbox))
+    const changes = try Effect.try(() => gmailChanges(mailbox, switches))
+    let onAfterRequest: ((request: FakeRequest) => Promise<void>) | undefined
+    const cloud = try testCloud({
+      mount: (fakes) => {
+        fakes.mount("/google/", mountGoogleToken(google))
+        fakes.mount("/google/api/", async (request) => {
+          const answer = (await reads(request)) ?? (await changes(request))
+          if (answer !== undefined && onAfterRequest !== undefined) {
+            const hook = onAfterRequest
+            await hook(request)
+          }
+          return answer
+        })
+      }
+    })
+    const user = try signedIn(cloud, "ops-post@example.com")
+    const owner: Owner = { organizationId: user.organizationId, userId: user.user.id }
+    const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.gmail.manage"), ...scopeFor("google.gmail.send")]
+    const grantId = "ops-post-grant"
+    const relink = () => effect {
+      const rt = try Effect.try(() => seedGrant(google, { subject: "subject-ops-post", email: "ops-post@example.com", scopes }))
+      try cloud.inside(linkedGrant(cloud, owner, grantId, rt, scopes, now + 600_000))
+    }
+
+    // 3a: Disconnect grant during POST /messages/msg-a/trash
+    try relink()
+    const reqA = "44444444-4444-4444-8444-444444444444"
+    const propA = { kind: "trash", messageId: "msg-a", expectedHistoryId: "1001" }
+    const prepA = try cloud.call(operationsBase, { method: "POST", headers: { authorization: `Bearer ${user.accessToken}` }, json: { grantId, requestId: reqA, proposal: propA } })
+    const digA = (prepA.body as OperationAnswer).receipt.reviewDigest
+    onAfterRequest = async (request) => {
+      if (request.method === "POST" && request.path.includes("/messages/msg-a/trash")) {
+        onAfterRequest = undefined
+        await Effect.runPromise(cloud.inside(disconnectGrant(owner, grantId, "owner")))
+      }
+    }
+    const dispA = try cloud.call(`${operationsBase}/${reqA}/dispatch`, { method: "POST", headers: { authorization: `Bearer ${user.accessToken}` }, json: { grantId, reviewDigest: digA, proposal: propA } })
+    const phaseA = (try cloud.store.transaction((tx) => tx.query("SELECT phase FROM mail_operations WHERE request_id = $1", [reqA])))[0]?.phase
+
+    // 3b: Relink, then revoke session during POST /messages/msg-b/trash
+    try relink()
+    const reqB = "55555555-5555-4555-8555-555555555555"
+    const propB = { kind: "trash", messageId: "msg-b", expectedHistoryId: "1002" }
+    const prepB = try cloud.call(operationsBase, { method: "POST", headers: { authorization: `Bearer ${user.accessToken}` }, json: { grantId, requestId: reqB, proposal: propB } })
+    const digB = (prepB.body as OperationAnswer).receipt.reviewDigest
+    onAfterRequest = async (request) => {
+      if (request.method === "POST" && request.path.includes("/messages/msg-b/trash")) {
+        onAfterRequest = undefined
+        const at = await Effect.runPromise(Clock.currentTimeMillis)
+        await Effect.runPromise(cloud.store.transaction((tx) => revokeAllSessions(tx, owner.userId, at)))
+      }
+    }
+    const dispB = try cloud.call(`${operationsBase}/${reqB}/dispatch`, { method: "POST", headers: { authorization: `Bearer ${user.accessToken}` }, json: { grantId, reviewDigest: digB, proposal: propB } })
+    const phaseB = (try cloud.store.transaction((tx) => tx.query("SELECT phase FROM mail_operations WHERE request_id = $1", [reqB])))[0]?.phase
+
+    try check(() => {
+      assert.deepStrictEqual(errorOf(dispA), [409, "google_reauth_required"])
+      assert.strictEqual(phaseA, "succeeded")
+      assert.deepStrictEqual(errorOf(dispB), [401, "authentication_required"])
+      assert.strictEqual(phaseB, "succeeded")
+    })
+  }))
+
+  it.live("withholds lookupRoute response when session is revoked mid-lookup while still settling receipt", () => scoped(effect {
+    const google = try Effect.try(() => googleFakeState())
+    const now = try Clock.currentTimeMillis
+    const mailbox = try Effect.try(() => readableMailbox([{
+      id: "msg-lookup", threadId: "thr-lookup", labelIds: ["INBOX", "UNREAD"], internalDate: now - 60_000,
+      headers: { From: "Ada <ada@example.org>", To: "ops-lookup@example.com", Subject: "Lookup Plan", "Message-ID": "<lookup@example.org>" },
+      snippet: "lookup", bodyText: "Lookup Plan"
+    }]))
+    const switches = try Effect.try(() => gmailChangeSwitches())
+    const reads = try Effect.try(() => gmailReads(mailbox))
+    const changes = try Effect.try(() => gmailChanges(mailbox, switches))
+    let onAfterRequest: ((request: FakeRequest) => Promise<void>) | undefined
+    const cloud = try testCloud({
+      mount: (fakes) => {
+        fakes.mount("/google/", mountGoogleToken(google))
+        fakes.mount("/google/api/", async (request) => {
+          const answer = (await reads(request)) ?? (await changes(request))
+          if (answer !== undefined && onAfterRequest !== undefined) {
+            const hook = onAfterRequest
+            await hook(request)
+          }
+          return answer
+        })
+      }
+    })
+    const user = try signedIn(cloud, "ops-lookup@example.com")
+    const owner: Owner = { organizationId: user.organizationId, userId: user.user.id }
+    const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.gmail.manage"), ...scopeFor("google.gmail.send")]
+    const grantId = "ops-lookup-grant"
+    const rt = try Effect.try(() => seedGrant(google, { subject: "subject-ops-lookup", email: "ops-lookup@example.com", scopes }))
+    try cloud.inside(linkedGrant(cloud, owner, grantId, rt, scopes, now + 600_000))
+
+    const reqId = "66666666-6666-4666-8666-666666666666"
+    const proposal = { kind: "trash", messageId: "msg-lookup", expectedHistoryId: "1001" }
+    const prep = try cloud.call(operationsBase, { method: "POST", headers: { authorization: `Bearer ${user.accessToken}` }, json: { grantId, requestId: reqId, proposal } })
+    const reviewDigest = (prep.body as OperationAnswer).receipt.reviewDigest
+    switches.dropNextReply = true
+    const lost = try cloud.call(`${operationsBase}/${reqId}/dispatch`, { method: "POST", headers: { authorization: `Bearer ${user.accessToken}` }, json: { grantId, reviewDigest, proposal } })
+
+    // Revoke session during lookupSeen GET /messages/msg-lookup
+    onAfterRequest = async (request) => {
+      if (request.method === "GET" && request.path.includes("/messages/msg-lookup")) {
+        onAfterRequest = undefined
+        const at = await Effect.runPromise(Clock.currentTimeMillis)
+        await Effect.runPromise(cloud.store.transaction((tx) => revokeAllSessions(tx, owner.userId, at)))
+      }
+    }
+    const lookedRevoked = try cloud.call(`${operationsBase}/${reqId}?grantId=${grantId}`, {
+      headers: { authorization: `Bearer ${user.accessToken}` }
+    })
+    const phaseAfterLookup = (try cloud.store.transaction((tx) => tx.query("SELECT phase FROM mail_operations WHERE request_id = $1", [reqId])))[0]?.phase
+
+    // Fresh session can still read already-settled receipt even after grant disconnect
+    try cloud.inside(disconnectGrant(owner, grantId, "owner"))
+    const freshUser = try signedIn(cloud, "ops-lookup@example.com")
+    const lookedFresh = try cloud.call(`${operationsBase}/${reqId}?grantId=${grantId}`, {
+      headers: { authorization: `Bearer ${freshUser.accessToken}` }
+    })
+
+    try check(() => {
+      assert.strictEqual((lost.body as OperationAnswer).receipt.state, "outcome-unknown")
+      assert.deepStrictEqual(errorOf(lookedRevoked), [401, "authentication_required"])
+      assert.strictEqual(phaseAfterLookup, "succeeded")
+      assert.strictEqual(lookedFresh.status, 200)
+      assert.strictEqual((lookedFresh.body as OperationAnswer).receipt.state, "succeeded")
+    })
+  }))
+})
