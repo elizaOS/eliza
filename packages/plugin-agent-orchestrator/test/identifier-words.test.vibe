@@ -1,0 +1,39 @@
+// spec/agentOrchestrator/index.md, "Only the owner directs coding agents, and a message without a session id reaches only its own room's subagents"; spec/agentOrchestrator/sessionAdmission.md, "Disk budget and subscription attendance fail closed"
+import { assert, it } from "@effect/vitest"
+import { createCredentialBridgeToken, createSubscriptionExecutionAuthorization, isPiProviderRouteId, normalizeRepositoryInput, verifySessionBridgeToken } from "../src/index.vibe"
+import { orchestratorIdentifierWordsValid, readOrchestratorDigestWord, readOrchestratorGitRefWord, readOrchestratorIdentifierWord, readOrchestratorRepositoryWord, readOrchestratorRouteWord } from "../src/identifier-words.ts"
+
+it.effect("orchestrator identifier words read exact-literal through one shared reader", () => effect {
+  const sha = "a".repeat(64)
+  // Positive controls: the shipped spellings.
+  assert.strictEqual(readOrchestratorIdentifierWord("task-abc123"), "task-abc123")
+  assert.strictEqual(readOrchestratorIdentifierWord("sess-abc123"), "sess-abc123")
+  assert.strictEqual(readOrchestratorIdentifierWord("ws-abc123"), "ws-abc123")
+  assert.strictEqual(readOrchestratorIdentifierWord("00000000-0000-0000-0000-000000000003"), "00000000-0000-0000-0000-000000000003")
+  assert.strictEqual(readOrchestratorDigestWord(sha), sha)
+  assert.strictEqual(readOrchestratorRouteWord("cerebras-fast"), "cerebras-fast")
+  assert.strictEqual(readOrchestratorRepositoryWord("elizaOS/eliza"), "elizaOS/eliza")
+  assert.strictEqual(readOrchestratorRepositoryWord("https://github.com/elizaOS/eliza"), "https://github.com/elizaOS/eliza")
+  assert.strictEqual(readOrchestratorGitRefWord("release/v1.2.3"), "release/v1.2.3")
+  assert.strictEqual(orchestratorIdentifierWordsValid([["task-1"], [undefined]]), true)
+  // Padded, blank, invisible or respelled words refuse.
+  for (const word of [" task-1", "task-1 ", "\ttask-1\n", "", " ", "task\u200b-1", "\u00a0task-1", "task-1\u202e", "\ufefftask-1", "task 1", "task!"]) assert.isUndefined(readOrchestratorIdentifierWord(word))
+  for (const word of [` ${sha}`, sha.toUpperCase(), `${sha} `]) assert.isUndefined(readOrchestratorDigestWord(word))
+  for (const word of [" cerebras-fast", "Cerebras-Fast", "constructor", "cerebras_fast"]) assert.isUndefined(readOrchestratorRouteWord(word))
+  for (const word of [" elizaOS/eliza", "elizaOS/eliza ", "elizaOS / eliza", "https://github.com/elizaOS/eliza?x=1"]) assert.isUndefined(readOrchestratorRepositoryWord(word))
+  for (const word of [" main", "main ", "-main", "feat demo"]) assert.isUndefined(readOrchestratorGitRefWord(word))
+  assert.strictEqual(orchestratorIdentifierWordsValid([[" task-1"]]), false)
+  // Public operations: respelled words bind/grant nothing, clean spellings work.
+  assert.deepStrictEqual(normalizeRepositoryInput("elizaOS/eliza"), { owner: "elizaOS", repo: "eliza", url: "https://github.com/elizaOS/eliza" })
+  assert.isUndefined(normalizeRepositoryInput(" elizaOS/eliza "))
+  assert.strictEqual(isPiProviderRouteId("cerebras-fast"), true)
+  assert.strictEqual(isPiProviderRouteId(" cerebras-fast "), false)
+  const bridge = createCredentialBridgeToken()
+  assert.strictEqual(verifySessionBridgeToken(bridge.token, { credentialBridgeTokenHash: bridge.hash }), true)
+  assert.strictEqual(verifySessionBridgeToken(` ${bridge.token} `, { credentialBridgeTokenHash: bridge.hash }), false)
+  assert.strictEqual(verifySessionBridgeToken(bridge.token, { credentialBridgeTokenHash: ` ${bridge.hash}` }), false)
+  const now = 1_700_000_000_000
+  assert.strictEqual(createSubscriptionExecutionAuthorization("req-1", "user-1", now)?.requestId, "req-1")
+  assert.isUndefined(createSubscriptionExecutionAuthorization(" req-1 ", "user-1", now))
+  assert.isUndefined(createSubscriptionExecutionAuthorization("req-1", " user-1", now))
+})

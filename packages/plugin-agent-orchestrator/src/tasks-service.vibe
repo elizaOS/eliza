@@ -136,6 +136,7 @@ import {
 } from "./verification.vibe"
 import { buildShiftHandoffDigest } from "./optimization.vibe"
 import type { AcpService } from "./acp.vibe"
+import { readOrchestratorIdentifierWord } from "./identifier-words.ts"
 
 export const ORCHESTRATOR_TASK_SERVICE_TYPE = "ORCHESTRATOR_TASK_SERVICE"
 
@@ -164,7 +165,7 @@ export class InMemoryTaskStore implements TaskStore {
   }
 
   getDocument(taskId: string): OrchestratorTaskDocument | undefined {
-    return this.docs.get(taskId)
+    return readOrchestratorIdentifierWord(taskId) === undefined ? undefined : this.docs.get(taskId)
   }
 
   listDocuments(): OrchestratorTaskDocument[] {
@@ -172,7 +173,7 @@ export class InMemoryTaskStore implements TaskStore {
   }
 
   deleteDocument(taskId: string): boolean {
-    return this.docs.delete(taskId)
+    return readOrchestratorIdentifierWord(taskId) !== undefined && this.docs.delete(taskId)
   }
 }
 
@@ -439,10 +440,11 @@ export class OrchestratorTaskService extends Service {
   }
 
   getTask(taskId: string): OrchestratorTaskDocument | undefined {
-    return this.store.getDocument(taskId)
+    return readOrchestratorIdentifierWord(taskId) === undefined ? undefined : this.store.getDocument(taskId)
   }
 
   getTaskForSession(sessionId: string): OrchestratorTaskDocument | undefined {
+    if (readOrchestratorIdentifierWord(sessionId) === undefined) return undefined
     return this.store.listDocuments().find((doc) => doc.sessions.some((s) => s.sessionId === sessionId))
   }
 
@@ -461,6 +463,7 @@ export class OrchestratorTaskService extends Service {
   }
 
   matchingTasks(filter: TaskListFilter = {}): readonly OrchestratorTaskDocument[] {
+    if ([filter.taskId, filter.projectId, filter.sessionId].some((word) => word !== undefined && readOrchestratorIdentifierWord(word) === undefined)) return []
     const docs = this.store.listDocuments()
     const tokens = filter.search?.trim().toLowerCase().split(/\s+/u).filter(Boolean)
     return docs.filter((doc) => {
@@ -553,6 +556,7 @@ export class OrchestratorTaskService extends Service {
     session: Pick<SessionInfo, "id" | "agentType" | "label" | "status" | "workdir">,
     role?: TaskCompletionRole,
   ): OrchestratorTaskDocument | undefined {
+    if (readOrchestratorIdentifierWord(session.id) === undefined) return undefined
     const doc = this.store.getDocument(taskId)
     if (!doc || !taskAcceptsTurn(doc.task, session.workdir)) return undefined
     const current = doc.task.completionCoordinatorSessionId

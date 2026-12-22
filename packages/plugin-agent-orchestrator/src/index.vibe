@@ -567,6 +567,9 @@ export {
   writeWorkspaceIdentity,
 }
 
+export {
+  orchestratorIdentifierWordsValid, readOrchestratorDigestWord, readOrchestratorGitRefWord, readOrchestratorIdentifierWord, readOrchestratorRepositoryWord, readOrchestratorRouteWord,
+} from "./identifier-words.ts"
 export type {
   AcpCapacity,
   AcpEventCallback,

@@ -85,6 +85,7 @@ import {
   type SpawnOptions,
   type SpawnResult,
 } from "./types.vibe"
+import { readOrchestratorGitRefWord, readOrchestratorIdentifierWord, readOrchestratorRepositoryWord, readOrchestratorRouteWord } from "./identifier-words.ts"
 
 export const SUPPORTED_OPS = [
   "create",
@@ -159,6 +160,30 @@ function strParam(bag: Bag, key: string): string | undefined {
   if (typeof val !== "string") return undefined
   const trimmed = val.trim()
   return trimmed.length > 0 && !ABSENT_SENTINELS.has(trimmed.toLowerCase()) ? trimmed : undefined
+}
+
+function idParam(bag: Bag, key: string): string | undefined {
+  const val = bag[key]
+  if (typeof val !== "string" || val.trim() === "" || ABSENT_SENTINELS.has(val.trim().toLowerCase())) return undefined
+  return readOrchestratorIdentifierWord(val) ?? val
+}
+
+function routeParam(bag: Bag, key: string): string | undefined {
+  const val = bag[key]
+  if (typeof val !== "string" || val.trim() === "" || ABSENT_SENTINELS.has(val.trim().toLowerCase())) return undefined
+  return readOrchestratorRouteWord(val) ?? val
+}
+
+function repoParam(bag: Bag, key: string): string | undefined {
+  const val = bag[key]
+  if (typeof val !== "string" || val.trim() === "" || ABSENT_SENTINELS.has(val.trim().toLowerCase())) return undefined
+  return readOrchestratorRepositoryWord(val) ?? val
+}
+
+function refParam(bag: Bag, key: string): string | undefined {
+  const val = bag[key]
+  if (typeof val !== "string" || val.trim() === "" || ABSENT_SENTINELS.has(val.trim().toLowerCase())) return undefined
+  return readOrchestratorGitRefWord(val) ?? val
 }
 
 function boolParam(bag: Bag, key: string): boolean | undefined {
@@ -279,7 +304,7 @@ function failWith(runtime: IAgentRuntime, op: TaskOp, fallbackCode: string, fail
 }
 
 function resolveSessionTarget(acp: AcpService, bag: Bag, roomId: string): SessionInfo | undefined {
-  const sessionId = strParam(bag, "sessionId")
+  const sessionId = idParam(bag, "sessionId")
   if (sessionId) return acp.getSession(sessionId)
   const live = acp.listSessions().filter((s) => implicitTargetReachable(s.roomId ?? "", roomId) && !isSessionTerminal(s.status))
   return live.length === 1 ? live[0] : undefined
@@ -327,7 +352,7 @@ function buildSpawnOptionsFromBag(
     ...base,
     approvalPreset: parseApprovalPreset(strParam(bag, "approvalPreset")),
     model: strParam(bag, "model"),
-    providerRoute: strParam(bag, "providerRoute"),
+    providerRoute: routeParam(bag, "providerRoute"),
     metadata: { roomId: message.roomId, ownerEntityId: message.entityId, managedTask: Boolean(doc), singleLane, taskGeneration: doc?.task.lifecycle.generation },
   }
 }
@@ -338,7 +363,7 @@ async function selectAdapter(runtime: IAgentRuntime, acp: AcpService, bag: Bag) 
   const resolved = resolveCodingBackendLogged({ runtime, explicit, tag: strParam(bag, "taskComplexity"), plannerGuess: "elizaos" })
   if (!resolved || (explicit && resolved.agentType !== normalizeTaskAgentAdapter(explicit))) return { code: "BACKEND_NOT_ALLOWED", reason: "No allowed coding backend matches this request. Check the operator allow-list." }
   return runPromise(effect {
-    return acp.admitAgentType({ agentType: resolved.agentType, providerRoute: strParam(bag, "providerRoute") }) catch (failure) => ({ code: failure.code, reason: failure.reason })
+    return acp.admitAgentType({ agentType: resolved.agentType, providerRoute: routeParam(bag, "providerRoute") }) catch (failure) => ({ code: failure.code, reason: failure.reason })
   })
 }
 
@@ -383,10 +408,10 @@ async function handleCreate(
   requestText: string,
   signal?: AbortSignal,
 ): Promise<ActionResult> {
-  if (strParam(bag, "repo")) {
+  if (repoParam(bag, "repo")) {
     return failResult("create", "REPO_NOT_SUPPORTED", "Use provision_workspace before creating a task for a remote repository.")
   }
-  if (strParam(bag, "taskId") || strParam(bag, "threadId")) return failResult("create", "EXISTING_TASK", "Use spawn_agent to add a session to an existing task.")
+  if (idParam(bag, "taskId") || idParam(bag, "threadId")) return failResult("create", "EXISTING_TASK", "Use spawn_agent to add a session to an existing task.")
   const agentsRaw = strParam(bag, "agents")
   const rawTask = strParam(bag, "task") ?? strParam(bag, "title") ?? agentsRaw
   if (!rawTask) return failResult("create", "EMPTY_TASK_PROMPT", "Task description is required.")
@@ -425,7 +450,7 @@ async function handleCreate(
     title,
     goal: rawTask,
     originalRequest: requestText,
-    projectId: strParam(bag, "projectId"),
+    projectId: idParam(bag, "projectId"),
     workdir,
     roomId: message.roomId,
     ownerUserId: message.entityId,
@@ -643,7 +668,7 @@ async function handleSpawnAgent(
   const agentType = await selectAdapter(runtime, acp, bag)
   signal?.throwIfAborted()
   if (typeof agentType !== "string") return failResult("spawn_agent", agentType.code, agentType.reason)
-  const existingTaskId = strParam(bag, "taskId") ?? strParam(bag, "threadId")
+  const existingTaskId = idParam(bag, "taskId") ?? idParam(bag, "threadId")
   const existing = existingTaskId && tasks ? tasks.getTask(existingTaskId) : undefined
   if (existingTaskId && !existing) return failResult("spawn_agent", "TASK_NOT_FOUND", `Task ${existingTaskId} not found.`)
   if (existing && (existing.task.paused || existing.task.status === "validating")) return failResult("spawn_agent", "TASK_NOT_ACTIVE", "The task is paused or awaiting verification.")
@@ -801,13 +826,13 @@ function directiveResult(
 }
 
 async function handleSend(runtime: IAgentRuntime, acp: AcpService, tasks: OrchestratorTaskService | undefined, bag: Bag, message: Memory, requestText: string, signal?: AbortSignal): Promise<ActionResult> {
-  if ((strParam(bag, "taskId") || strParam(bag, "threadId")) && !strParam(bag, "sessionId")) {
+  if ((idParam(bag, "taskId") || idParam(bag, "threadId")) && !idParam(bag, "sessionId")) {
     return failResult("send", "SESSION_ID_REQUIRED", "Provide sessionId explicitly when targeting a session.")
   }
   if (Object.hasOwn(bag, "keys")) return failResult("send", "UNSUPPORTED_INPUT", "ACP sessions accept message text only. Use input to send a message.")
   const input = strParam(bag, "input") ?? strParam(bag, "task")
   if (!input) return failResult("send", "INPUT_REQUIRED", "Provide input to send.")
-  const sessionId = strParam(bag, "sessionId")
+  const sessionId = idParam(bag, "sessionId")
   if (!sessionId) return handleChildDirective(runtime, acp, message, requestText, { op: "send", input }, tasks, signal)
   const target = acp.getSession(sessionId)
   if (!target) return failResult("send", "SESSION_NOT_FOUND", `Session ${sessionId} not found.`)
@@ -835,13 +860,13 @@ async function handleStopOrCancel(
   message: Memory,
   requestText: string,
 ): Promise<ActionResult> {
-  const sessionId = strParam(bag, "sessionId")
-  const taskId = strParam(bag, "taskId") ?? strParam(bag, "threadId")
+  const sessionId = idParam(bag, "sessionId")
+  const taskId = idParam(bag, "taskId") ?? idParam(bag, "threadId")
   const search = strParam(bag, "search")?.toLowerCase()
   const allFlag = boolParam(bag, "all") === true
   const invalid = ["sessionId", "taskId", "threadId", "search"].some((key) => Object.hasOwn(bag, key) && !strParam(bag, key))
     || (Object.hasOwn(bag, "all") && typeof bag.all !== "boolean")
-    || (bag.threadId !== undefined && taskId !== strParam(bag, "threadId"))
+    || (bag.threadId !== undefined && taskId !== idParam(bag, "threadId"))
   if (invalid || [allFlag, sessionId, taskId, search].filter(Boolean).length > 1) {
     return failResult(op, "INVALID_TARGET", "Choose one target only. Use a session ID, all sessions, or a task ID or search for cancellation.")
   }
@@ -947,14 +972,14 @@ function handleHistory(acp: AcpService | undefined, tasks: OrchestratorTaskServi
     }
   }
   const nowMs = Date.now()
-  const taskId = strParam(bag, "taskId") ?? strParam(bag, "threadId")
-  const sessionId = strParam(bag, "sessionId")
+  const taskId = idParam(bag, "taskId") ?? idParam(bag, "threadId")
+  const sessionId = idParam(bag, "sessionId")
   const matching = tasks.matchingTasks({
     statuses,
     search: strParam(bag, "search"),
     includeArchived: (metric === "detail" && (taskId !== undefined || sessionId !== undefined))
       || (boolParam(bag, "includeArchived") ?? parsedStatuses.includes("archived")),
-    projectId: strParam(bag, "projectId"),
+    projectId: idParam(bag, "projectId"),
     sessionId,
     taskId,
     matchesActivity: (lastActivityAt) => matchesHistoryWindow(lastActivityAt, window, nowMs),
@@ -1006,7 +1031,7 @@ async function handleControl(
   signal?: AbortSignal,
 ): Promise<ActionResult> {
   const controlAction = op === "archive" ? "archive" : op === "reopen" ? "reopen" : (strParam(bag, "controlAction")?.toLowerCase() ?? "")
-  const taskId = strParam(bag, "taskId") ?? strParam(bag, "threadId")
+  const taskId = idParam(bag, "taskId") ?? idParam(bag, "threadId")
   if (!["pause", "resume", "continue", "stop", "archive", "reopen"].includes(controlAction)) return failResult(op, "CONTROL_ACTION_REQUIRED", "Specify controlAction: pause|resume|continue|stop|archive|reopen.")
   if (controlAction === "stop") return handleStopOrCancel(runtime, acp, tasks, "stop_agent", bag, message, requestText)
   if (!tasks || !taskId) return failResult(op, "TASK_ID_REQUIRED", "Provide taskId or threadId for lifecycle control.")
@@ -1017,7 +1042,7 @@ async function handleControl(
     if (doc) {
       for (const entry of doc.sessions) {
         const live = acp.getSession(entry.sessionId)
-        const explicit = strParam(bag, "sessionId")
+        const explicit = idParam(bag, "sessionId")
         if (live && !resumeSessionId && (explicit ? explicit === live.id : implicitTargetReachable(live.roomId ?? "", message.roomId)) && isSessionPromptable(live.status)) resumeSessionId = live.id
       }
       if (tasks.canResumeTask(taskId)) {
@@ -1085,8 +1110,8 @@ async function handleControl(
 }
 
 function handleShare(acp: AcpService, tasks: OrchestratorTaskService | undefined, bag: Bag, roomId: string): ActionResult {
-  const taskId = strParam(bag, "taskId") ?? strParam(bag, "threadId")
-  const session = taskId && !strParam(bag, "sessionId")
+  const taskId = idParam(bag, "taskId") ?? idParam(bag, "threadId")
+  const session = taskId && !idParam(bag, "sessionId")
     ? tasks?.getTask(taskId)?.sessions.map((entry) => acp.getSession(entry.sessionId))
         .findLast((s) => s && !isSessionTerminal(s.status) && implicitTargetReachable(s.roomId ?? "", roomId))
     : resolveSessionTarget(acp, bag, roomId)
@@ -1115,7 +1140,7 @@ async function handleManageIssuesOp(
   bag: Bag,
   requestText: string,
 ): Promise<ActionResult> {
-  const repo = strParam(bag, "repo") ?? extractRepositoryUrlFromText(requestText)
+  const repo = repoParam(bag, "repo") ?? extractRepositoryUrlFromText(requestText)
   if (!repo) return failResult("manage_issues", "REPO_REQUIRED", "Specify repo for manage_issues.")
   const issueAction = (strParam(bag, "issueAction") ?? "list").toLowerCase()
   const issueNumber = numParam(bag, "issueNumber")
@@ -1220,14 +1245,14 @@ async function handleWorkspaceOps(
 ): Promise<ActionResult> {
   if (!wsService) return failResult(op, "WORKSPACE_SERVICE_UNAVAILABLE", "Coding workspace service is unavailable.")
   if (op === "provision_workspace") {
-    const repo = strParam(bag, "repo") ?? extractRepositoryUrlFromText(requestText)
+    const repo = repoParam(bag, "repo") ?? extractRepositoryUrlFromText(requestText)
     if (!repo) return failResult(op, "REPO_REQUIRED", "Specify repo (owner/repo or https URL).")
     const provisioned = await runPromise(effect {
       return wsService.provisionWorkspaceEffect({
         repo,
-        baseBranch: strParam(bag, "baseBranch"),
+        baseBranch: refParam(bag, "baseBranch"),
         useWorktree: boolParam(bag, "useWorktree"),
-        parentWorkspaceId: strParam(bag, "parentWorkspaceId"),
+        parentWorkspaceId: idParam(bag, "parentWorkspaceId"),
       }) catch (failure) => ({ failure })
     })
     if ("failure" in provisioned) return failWith(runtime, op, "PROVISION_FAILED", provisioned.failure, `Failed to provision workspace for ${repo}`)
@@ -1242,11 +1267,11 @@ async function handleWorkspaceOps(
   }
   if (op === "submit_workspace") {
     const workspaces = wsService.listWorkspaces()
-    const workspaceId = strParam(bag, "workspaceId") ?? (workspaces.length === 1 ? workspaces[0]?.id : undefined)
+    const workspaceId = idParam(bag, "workspaceId") ?? (workspaces.length === 1 ? workspaces[0]?.id : undefined)
     if (!workspaceId) return failResult(op, "WORKSPACE_NOT_FOUND", "Specify workspaceId to submit.")
     const status = await runPromise(effect { return wsService.getStatusEffect(workspaceId) catch (failure) => ({ failure }) })
     if ("failure" in status) return failWith(runtime, op, "STATUS_FAILED", status.failure, `Unable to inspect workspace ${workspaceId}`)
-    const requested = strParam(bag, "branchName")
+    const requested = refParam(bag, "branchName")
     if (status.branch !== wsService.getWorkspace(workspaceId)?.branch || (requested && requested !== status.branch)) return failResult(op, "BRANCH_MISMATCH", "Check out the provisioned branch before submitting.")
     if (status.clean && !wsService.pendingSubmission(workspaceId)) {
       return {
@@ -1261,7 +1286,7 @@ async function handleWorkspaceOps(
     const pullRequest = boolParam(bag, "skipPR") === true ? undefined : {
       title: strParam(bag, "prTitle") ?? strParam(bag, "commitMessage") ?? `Coding task changes (${status.branch})`,
       body: strParam(bag, "prBody"),
-      baseBranch: strParam(bag, "baseBranch"),
+      baseBranch: refParam(bag, "baseBranch"),
       draft: boolParam(bag, "draft") === true,
     }
     if (pullRequest) {
@@ -1481,8 +1506,8 @@ export const tasksAction: Action = {
       const event = {
         runtime,
         action: op,
-        taskId: typeof details?.taskId === "string" ? details.taskId : strParam(bag, "taskId"),
-        sessionId: typeof details?.sessionId === "string" ? details.sessionId : strParam(bag, "sessionId"),
+        taskId: typeof details?.taskId === "string" ? details.taskId : idParam(bag, "taskId"),
+        sessionId: typeof details?.sessionId === "string" ? details.sessionId : idParam(bag, "sessionId"),
         actor: message.entityId,
         outcome: result.success ? "ok" : "failed",
       }
