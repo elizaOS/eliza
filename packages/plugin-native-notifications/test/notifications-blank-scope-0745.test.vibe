@@ -1,0 +1,46 @@
+import { assert, it } from "@effect/vitest"
+import { listMirroredNotifications, type NoticesClient } from "../src/index.vibe"
+
+it.effect("mirrored rows a listing names no owner scope for are withheld", effect () => {
+  const row = {
+    id: "notice-1",
+    revision: "rev-1",
+    source: "external",
+    appLabel: "ChatApp",
+    title: "Message 1",
+    text: "Private text 1",
+    at: 1700000000000,
+    clearable: true,
+    canOpen: true,
+  }
+  let scope = ""
+  const device = {
+    mirrorStatus: async () => ({
+      revision: "mirror-rev-1",
+      enabled: true,
+      accessGranted: true,
+      connected: true,
+      paused: false,
+      history: true,
+      historyUnavailable: false,
+      apps: [{ packageName: "com.chat", label: "ChatApp", preview: true, available: true }],
+    }),
+    list: async () => ({ items: [row], scope }),
+  } as unknown as NoticesClient
+  const context = { unlocked: true, foreground: true }
+
+  const blank = try listMirroredNotifications(context, device)
+  assert.strictEqual(blank.outcome, "MirrorWithheld")
+  assert.strictEqual(blank.items.length, 0)
+
+  scope = "  "
+  const padded = try listMirroredNotifications(context, device)
+  assert.strictEqual(padded.outcome, "MirrorWithheld")
+  assert.strictEqual(padded.items.length, 0)
+
+  scope = "owner"
+  const owned = try listMirroredNotifications(context, device)
+  assert.strictEqual(owned.outcome, "MirrorRows")
+  assert.strictEqual(owned.items.length, 1)
+  assert.strictEqual(owned.scope, "owner")
+})
