@@ -1345,6 +1345,16 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   const launchRuntime = makeBaseRuntime({ ELIZA_BACKEND_ROUTING: JSON.stringify({ coding: { allow: ["pi-agent"] } }) })
   assert.strictEqual(resolveCodingBackend({ runtime: launchRuntime, explicit: "claude", env: {} }), undefined)
   assert.strictEqual(resolveCodingBackend({ runtime: launchRuntime, explicit: "pi-agent", env: { ELIZA_BACKEND_ROUTING: JSON.stringify({ allow: ["claude"] }) } }), undefined)
+  const taggedRuntime = makeMockRuntime({})
+  taggedRuntime.character.settings = { routing: { coding: { byTag: { " Deploy ": "claude" } } } }
+  assert.deepStrictEqual(
+    resolveCodingBackend({ runtime: taggedRuntime, tag: "deploy", plannerGuess: "elizaos", env: {} }),
+    { agentType: "claude", source: "character:byTag" },
+  )
+  assert.deepStrictEqual(
+    resolveCodingBackend({ tag: "REVIEW", plannerGuess: "elizaos", env: { ELIZA_BACKEND_ROUTING: JSON.stringify({ byTag: { Review: "codex" } }) } }),
+    { agentType: "codex", source: "env:byTag" },
+  )
   const piPrep = preparePiProviderRoute("cerebras-fast", {
     CEREBRAS_API_KEY: "cb-live",
     ANTHROPIC_API_KEY: "ant-foreign",
