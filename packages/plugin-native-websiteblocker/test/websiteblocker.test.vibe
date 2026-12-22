@@ -240,8 +240,8 @@ it.effect('The iOS content-blocker rule enforces the exact-host scope the status
     port: iosContentBlockerRuleMatches("https://example.com:8443/path"),
   }, {
     exact: true,
-    wwwSubdomain: true,
-    subdomain: true,
+    wwwSubdomain: false,
+    subdomain: false,
     trailingDot: true,
     userinfoOnBlockedHost: true,
     blockedNameAsUserinfo: false,
