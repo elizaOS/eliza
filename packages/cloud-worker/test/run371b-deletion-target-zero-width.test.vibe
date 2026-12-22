@@ -3,6 +3,9 @@ import { deletionTargetWritten } from "../src/identity/deletion.vibe"
 
 it("No deletion target renders as nothing", () => {
   assert.isFalse(deletionTargetWritten("\u200b"))
+  assert.isFalse(deletionTargetWritten("\u2060"))
+  assert.isFalse(deletionTargetWritten("\ufe0f"))
+  assert.isFalse(deletionTargetWritten("\u00ad"))
   assert.isFalse(deletionTargetWritten("  "))
   assert.isTrue(deletionTargetWritten("grant-1"))
 })
