@@ -23,7 +23,7 @@ const mediaRevision = Brand.nominal<MediaRevision>()
 const editSessionId = Brand.nominal<EditSessionId>()
 const editOperationId = Brand.nominal<EditOperationId>()
 
-function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images: "full", videos: "full" }) {
+function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images: "full", videos: "full" }, saveReceipt?: { readonly id?: string; readonly replaced?: boolean }) {
   const calls = { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 }
   const replaceFlags: boolean[] = []
 
@@ -71,6 +71,15 @@ function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images:
     saveEdit: async (edit) => {
       calls.saveEdit += 1
       replaceFlags.push(edit.replace === true)
+      if (saveReceipt !== undefined) {
+        return {
+          status: "saved",
+          operationId: edit.sessionId,
+          ...(saveReceipt.id === undefined ? {} : { id: saveReceipt.id }),
+          ...(saveReceipt.replaced === undefined ? {} : { replaced: saveReceipt.replaced }),
+          revision: "rev-4",
+        }
+      }
       return {
         status: "saved",
         operationId: edit.sessionId,
@@ -230,5 +239,47 @@ it.effect('Provider revision drift, user scope mismatch, missing owner review, o
     deniedTrash: "TrashMedia",
     calls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
     deniedCalls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
+  })
+})
+
+it.effect('A saved edit receipt that names no item or does not say whether it replaced the original is refused (spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review")', effect () => {
+  const access: LibraryAccess = { scope: "full", images: "full", videos: "full" }
+  const edit = { sessionId: editSessionId("op-edit-3"), rotation: 0, filter: "none" }
+
+  const anonymousCopy = createFakePhotosBridge(access, { replaced: false })
+  const copyWithoutId = saveReviewedEdit({
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    edit,
+    replaceOriginal: false,
+  }, anonymousCopy.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
+  const unconfirmedReplace = createFakePhotosBridge(access, { id: "photo42" })
+  const replaceWithoutFlag = saveReviewedEdit({
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    edit,
+    replaceOriginal: true,
+    ownerReviewed: true,
+  }, unconfirmedReplace.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
+  const confirmedCopy = createFakePhotosBridge(access, { id: "photo43", replaced: false })
+  const copyReceipt = try saveReviewedEdit({
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    edit,
+    replaceOriginal: false,
+  }, confirmedCopy.client)
+
+  try equal({
+    copyWithoutId,
+    replaceWithoutFlag,
+    copyId: copyReceipt.id,
+    copyReplaced: copyReceipt.replaced,
+  }, {
+    copyWithoutId: "SaveEditCopy",
+    replaceWithoutFlag: "ReplaceOriginal",
+    copyId: "photo43",
+    copyReplaced: false,
   })
 })
