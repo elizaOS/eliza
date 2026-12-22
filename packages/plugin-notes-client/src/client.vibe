@@ -365,7 +365,7 @@ export type NoteScheduleDraftResult =
 function openItems(value: NoteJson | undefined): string[] {
   if (!Array.isArray(value)) return []
   return value.flatMap((item) => typeof item === "object" && item !== null && !Array.isArray(item) && item.done !== true
-    && typeof item.t === "string" && item.t.replace(/[\u200b\ufeff\u2060]/gu, "").trim() !== "" ? [item.t.replace(/[\u200b\ufeff\u2060]/gu, "").trim()] : [])
+    && typeof item.t === "string" && item.t.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim() !== "" ? [item.t.trim()] : [])
 }
 
 export function noteScheduleText(note: StickyNote): string {

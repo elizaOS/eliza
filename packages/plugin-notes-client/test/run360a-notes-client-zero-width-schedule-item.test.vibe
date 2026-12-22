@@ -6,8 +6,8 @@ describe("noteScheduleText zero-width item", () => {
     const note: StickyNote = {
       id: "note-1", title: "Errands", body: "", color: "yellow",
       createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
-      format: { kind: "list", data: { items: [{ t: "\u200b" }, { t: "Call Ana" }] } },
+      format: { kind: "list", data: { items: [{ t: "\u200b" }, { t: "\u200c\u00ad\u034f\ufe0f" }, { t: "a\u200bb" }, { t: "Call Ana" }] } },
     }
-    try Effect.try(() => assert.strictEqual(noteScheduleText(note), "Call Ana"))
+    try Effect.try(() => assert.strictEqual(noteScheduleText(note), "a\u200bb\nCall Ana"))
   })
 })
