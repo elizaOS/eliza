@@ -90,6 +90,14 @@ export effect function scheduleTaskWake(
     throw new InvalidWakeDelay({ delaySeconds })
   }
   const reply = try nativeReply("ElizaTasks", "scheduleNext", ScheduleResult, () => port.scheduleNext(options))
+  const refusalNamed = (reason: string | null | undefined) =>
+    reason !== null && reason !== undefined && reason.trim() !== ""
+  if ((reply.scheduled && refusalNamed(reply.reason)) ||
+      (reply.processingScheduled === true && refusalNamed(reply.processingReason))) {
+    throw new TaskScheduleRefused({
+      reason: reply.reason ?? reply.processingReason ?? "Platform scheduled a background wake while naming a refusal.",
+    })
+  }
   const alsoProcessing = options?.alsoProcessing === true && reply.processingScheduled !== false
   const schedule = scheduler.send({
     type: "scheduleNext",
