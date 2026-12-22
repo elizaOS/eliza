@@ -1,6 +1,6 @@
 // spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"; spec/cloud/billing/subscriptions.md, "Story: Change my plan one command at a time"
 import {
-  apply, canExpireDunning, customerIdOf, holdsCommand, initial, isLive, parseState, windowFrom,
+  apply, canExpireDunning, customerIdOf, hasPaidLimits, holdsCommand, initial, isLive, parseState, windowFrom,
   type CommandKind, type Event, type ProviderStatus, type Subscription, type SubscriptionStatus, type SubscriptionStep
 } from "../../gen/cloud__billing__subscriptions.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
@@ -208,6 +208,7 @@ export effect function reconcileSubscription(tx: Tx, organizationId: string, obs
   const environment = try applyPeriods(tx, organizationId, steps, now)
   const ended = out.some((each) => each.tag === "CloseRenewalPeriods")
   try settleSubscriptionAllowance(tx, organizationId, state.status === "Active" ? observed : { ...observed, payment: undefined }, ended, now, environment)
+  if (hasPaidLimits(state.status)) try closePeriods(tx, organizationId, { kind: "SupersededByPaid" }, now)
   return state
 }
 

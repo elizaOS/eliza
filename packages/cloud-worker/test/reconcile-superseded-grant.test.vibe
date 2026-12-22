@@ -1,0 +1,141 @@
+// spec/cloud/billing/allowance.md, "Story: Spend my plan's allowance before my credits, and never carry it over"; spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"
+import { assert, describe, it } from "@effect/vitest"
+import { allowanceOf } from "../gen/cloud__billing__plans.effect.vibe"
+import { reservedFor } from "../gen/cloud__shared__metering.effect.vibe"
+import { addUtcMonths, openGrantMonths } from "../src/billing/allowance.vibe"
+import { addCredits } from "../src/billing/funds.vibe"
+import { reconcileSubscription } from "../src/billing/subscriptions.vibe"
+import { markDispatched, reserve, settle } from "../src/shared/metering.vibe"
+import { check, organization, sql, testCloud } from "./support/cloud.vibe"
+
+const dayMs = 24 * 3_600_000
+const monthMs = 30 * dayMs
+
+function holdKey(caller: string, requestId: string) {
+  return { service: "MeteredInference" as const, caller, requestId, part: { tag: "WholeRequest" as const } }
+}
+
+describe("Reconciling a paid subscription immediately supersedes open grant periods", () => {
+  it.live("closes an exhausted grant period as SupersededByPaid so immediate metering uses paid renewal allowance instead of cash credits", () => scoped(effect {
+    const cloud = try testCloud()
+    const orgId = "org-exhausted-grant"
+    const userId = "user-exhausted-grant"
+    const now = try Clock.currentTimeMillis
+    const grantStart = now - 10 * dayMs
+    const grantEnd = addUtcMonths(grantStart, 1)
+    try organization(cloud, orgId)
+    try sql(cloud, "INSERT INTO grants (id, organization_id, family, plan_key, effective_from, effective_until, created_at) VALUES ($1, $2, 'pilot', 'plus_monthly', $3, $4, $3)", [
+      "grant-exhausted", orgId, grantStart, grantEnd
+    ])
+    try cloud.store.transaction((tx) => openGrantMonths(tx, orgId, {
+      id: "grant-exhausted",
+      planKey: "PlusMonthly",
+      effectiveFrom: grantStart,
+      effectiveUntil: grantEnd
+    }, now))
+
+    // Exhaust the full grant allowance (25M) before adding cash credits and subscribing to a paid plan
+    const grantAmount = allowanceOf("PlusMonthly")
+    const step1 = 10_000_000
+    const d1 = try cloud.inside(reserve({ organizationId: orgId, userId }, holdKey(userId, "drain-grant-1"), step1))
+    try cloud.inside(markDispatched(d1.key))
+    try cloud.inside(settle(d1.key, { kind: "known", actual: step1 }))
+    const d2 = try cloud.inside(reserve({ organizationId: orgId, userId }, holdKey(userId, "drain-grant-2"), step1))
+    try cloud.inside(markDispatched(d2.key))
+    try cloud.inside(settle(d2.key, { kind: "known", actual: step1 }))
+    const remaining = grantAmount - 2 * step1
+    const d3 = try cloud.inside(reserve({ organizationId: orgId, userId }, holdKey(userId, "drain-grant-3"), Math.floor(remaining / 2)))
+    try cloud.inside(markDispatched(d3.key))
+    try cloud.inside(settle(d3.key, { kind: "known", actual: remaining }))
+    try cloud.inside(addCredits({ organizationId: orgId, amount: 5_000_000, requestKey: "exhausted-grant-credits" }))
+
+    // Reconcile a newly paid active subscription without waiting for the hourly grant sweep
+    try cloud.inside(cloud.store.transaction((tx) => cloud.inside(reconcileSubscription(tx, orgId, {
+      customerId: "cus_exhausted_grant",
+      subscriptionId: "sub_exhausted_grant",
+      plan: "pro_monthly",
+      status: "active",
+      startsAt: now - 1_000,
+      endsAt: now + monthMs,
+      cancelAtPeriodEnd: false,
+      latestInvoice: "PeriodInvoicePaid",
+      payment: {
+        id: "in_exhausted_grant",
+        startsAt: now - 1_000,
+        endsAt: now + monthMs,
+        condition: "paid"
+      }
+    }, now, { kind: "Checkout", checkoutId: "cmd_checkout_exhausted" }))))
+
+    // Immediately meter a call: must draw from the new paid renewal period, not cash credits
+    const hold = try cloud.inside(reserve({ organizationId: orgId, userId }, holdKey(userId, "after-paid-upgrade"), 1_000_000))
+    const grantRows = try sql(cloud, "SELECT key, status, state->>'phase' AS phase FROM allowance_periods WHERE organization_id = $1 AND starts_with(key, 'grant/')", [orgId])
+    const holdRow = (try sql(cloud, "SELECT allowance_period FROM holds WHERE key = $1", [hold.key]))[0]
+
+    try check(() => assert.deepStrictEqual({
+      grantStatus: grantRows[0]?.status,
+      grantPhase: grantRows[0]?.phase,
+      reservedAllowance: hold.hold.fromAllowance,
+      reservedCredit: hold.hold.fromCredits,
+      usesRenewalPeriod: typeof holdRow?.allowance_period === "string" && holdRow.allowance_period.startsWith("renewal/")
+    }, {
+      grantStatus: "closed",
+      grantPhase: "PeriodClosed",
+      reservedAllowance: reservedFor(1_000_000),
+      reservedCredit: 0,
+      usesRenewalPeriod: true
+    }))
+  }), 60_000)
+
+  it.live("closes a remaining grant period as SupersededByPaid so immediate metering cannot double-spend forfeited grant allowance", () => scoped(effect {
+    const cloud = try testCloud()
+    const orgId = "org-remaining-grant"
+    const userId = "user-remaining-grant"
+    const now = try Clock.currentTimeMillis
+    const grantStart = now - 10 * dayMs
+    const grantEnd = addUtcMonths(grantStart, 1)
+    try organization(cloud, orgId)
+    try sql(cloud, "INSERT INTO grants (id, organization_id, family, plan_key, effective_from, effective_until, created_at) VALUES ($1, $2, 'pilot', 'plus_monthly', $3, $4, $3)", [
+      "grant-remaining", orgId, grantStart, grantEnd
+    ])
+    try cloud.store.transaction((tx) => openGrantMonths(tx, orgId, {
+      id: "grant-remaining",
+      planKey: "PlusMonthly",
+      effectiveFrom: grantStart,
+      effectiveUntil: grantEnd
+    }, now))
+
+    try cloud.inside(cloud.store.transaction((tx) => cloud.inside(reconcileSubscription(tx, orgId, {
+      customerId: "cus_remaining_grant",
+      subscriptionId: "sub_remaining_grant",
+      plan: "pro_monthly",
+      status: "active",
+      startsAt: now - 1_000,
+      endsAt: now + monthMs,
+      cancelAtPeriodEnd: false,
+      latestInvoice: "PeriodInvoicePaid",
+      payment: {
+        id: "in_remaining_grant",
+        startsAt: now - 1_000,
+        endsAt: now + monthMs,
+        condition: "paid"
+      }
+    }, now, { kind: "Checkout", checkoutId: "cmd_checkout_remaining" }))))
+
+    const hold = try cloud.inside(reserve({ organizationId: orgId, userId }, holdKey(userId, "after-paid-remaining"), 1_000_000))
+    const grantRows = try sql(cloud, "SELECT status, state->>'phase' AS phase FROM allowance_periods WHERE organization_id = $1 AND starts_with(key, 'grant/')", [orgId])
+    const holdRow = (try sql(cloud, "SELECT allowance_period FROM holds WHERE key = $1", [hold.key]))[0]
+
+    try check(() => assert.deepStrictEqual({
+      grantStatus: grantRows[0]?.status,
+      grantPhase: grantRows[0]?.phase,
+      reservedAllowance: hold.hold.fromAllowance,
+      usesRenewalPeriod: typeof holdRow?.allowance_period === "string" && holdRow.allowance_period.startsWith("renewal/")
+    }, {
+      grantStatus: "closed",
+      grantPhase: "PeriodClosed",
+      reservedAllowance: reservedFor(1_000_000),
+      usesRenewalPeriod: true
+    }))
+  }), 60_000)
+})
