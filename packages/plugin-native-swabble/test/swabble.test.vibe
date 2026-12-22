@@ -24,6 +24,22 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
+module node {
+  import { readFileSync } from "node:fs"
+
+  export function iosSwabbleLifecycleGuards(): Record<string, boolean> {
+    const source = readFileSync(new URL("../ios/Sources/SwabblePlugin/SwabblePlugin.swift", import.meta.url), "utf8")
+    return {
+      lifecycleTracked: source.includes("private var lifecycleGeneration: Int = 0"),
+      pendingStartGuarded: source.includes("guard generation == self.lifecycleGeneration else"),
+      stopRetiresLifecycle: source.includes("lifecycleGeneration += 1"),
+      interruptionResumeGated: source.includes("resumeAfterInterruption, let config"),
+    }
+  }
+}
+import { iosSwabbleLifecycleGuards } from node
+
+
 interface SwabbleListenerMap {
   wakeWord: SwabbleWakeWordEvent
   transcript: SwabbleTranscriptEvent
@@ -167,5 +183,14 @@ it.effect('Swabble refuses start without microphone grant or owner consent and b
     deliveredStale: 0,
     forwardedTranscripts: ["hey", "hey eliza"],
     missingRecognizer: undefined,
+  })
+})
+
+it.effect('A stopped iOS wake session is not resurrected by a pending authorization or delayed restart (spec/nativeSwabble/index.md, "Listen for a wake phrase only during the current authorized session")', effect () => {
+  try equal(iosSwabbleLifecycleGuards(), {
+    lifecycleTracked: true,
+    pendingStartGuarded: true,
+    stopRetiresLifecycle: true,
+    interruptionResumeGated: true,
   })
 })

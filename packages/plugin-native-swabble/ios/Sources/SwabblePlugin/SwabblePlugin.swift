@@ -331,6 +331,8 @@ public class SwabblePlugin: CAPPlugin, CAPBridgedPlugin {
     private var drainTimer: Timer?
     private var captureTimer: Timer?
     private var recognitionGeneration: Int = 0
+    private var lifecycleGeneration: Int = 0
+    private var resumeAfterInterruption = false
 
     // ── Audio Level Tracking (written from audio thread, read on main) ─────
 
@@ -448,10 +450,18 @@ public class SwabblePlugin: CAPPlugin, CAPBridgedPlugin {
         }
         let cfg = PluginConfig(from: configObj)
         config = cfg
+        lifecycleGeneration += 1
+        let generation = lifecycleGeneration
 
         SFSpeechRecognizer.requestAuthorization { [weak self] status in
             DispatchQueue.main.async {
                 guard let self else { return }
+                // A stop (or a newer start) while the authorization prompt
+                // was pending retires this start; do not resurrect listening.
+                guard generation == self.lifecycleGeneration else {
+                    call.resolve(["started": false, "error": "Start superseded by stop"])
+                    return
+                }
                 switch status {
                 case .authorized:
                     self.beginListening(config: cfg, call: call)
@@ -692,6 +702,8 @@ public class SwabblePlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// Full stop - return to idle and release all resources.
     private func stopInternal(emitIdle: Bool = true) {
+        lifecycleGeneration += 1
+        resumeAfterInterruption = false
         haltRecognitionPipeline()
         stopCaptureTimer()
         speechRecognizer = nil
@@ -1030,6 +1042,7 @@ public class SwabblePlugin: CAPPlugin, CAPBridgedPlugin {
         switch type {
         case .began:
             guard state != .idle else { return }
+            resumeAfterInterruption = true
             // Another app (phone call, Siri) took audio focus. Halt gracefully.
             haltRecognitionPipeline()
             stopCaptureTimer()
@@ -1048,9 +1061,12 @@ public class SwabblePlugin: CAPPlugin, CAPBridgedPlugin {
             } else {
                 options = []
             }
-            if options.contains(.shouldResume), let config {
+            if options.contains(.shouldResume), resumeAfterInterruption, let config {
+                resumeAfterInterruption = false
+                let generation = lifecycleGeneration
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                    self?.autoRestart(config: config)
+                    guard let self, generation == self.lifecycleGeneration else { return }
+                    self.autoRestart(config: config)
                 }
             }
 
@@ -1070,8 +1086,10 @@ public class SwabblePlugin: CAPPlugin, CAPBridgedPlugin {
         stopInternal()
         emitError(code: "media_reset", message: "Media services were reset", recoverable: true)
         if let savedConfig {
+            let generation = lifecycleGeneration
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                self?.autoRestart(config: savedConfig)
+                guard let self, generation == self.lifecycleGeneration else { return }
+                self.autoRestart(config: savedConfig)
             }
         }
     }
