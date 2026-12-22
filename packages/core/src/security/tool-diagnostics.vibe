@@ -45,6 +45,14 @@ module walk {
     "prefixItems",
   ])
 
+  const JSON_SCHEMA_LITERAL_VALUE_KEYS = new Set([
+    "const",
+    "default",
+    "enum",
+    "example",
+    "examples",
+  ])
+
   const TOOL_DEFINITION_SCHEMA_KEYS = new Set([
     "inputSchema",
     "input_schema",
@@ -72,6 +80,7 @@ module walk {
     minCycleAncestorDepth: number
     readonly dataMemo: ModeMemo
     readonly schemaMemo: ModeMemo
+    readonly schemaSensitiveMemo: ModeMemo
     readonly defMapMemo: ModeMemo
     readonly toolMemo: ModeMemo
   }
@@ -310,10 +319,10 @@ module walk {
     })
   }
 
-  function projectDefinitionMap(value: unknown, walk: Walk, depth: number): unknown {
+  function projectDefinitionMap(value: unknown, walk: Walk, depth: number, sensitive = false): unknown {
     if (!value || typeof value !== "object" || Array.isArray(value)) return projectData(value, walk, depth)
     return guarded(value, walk, depth, walk.defMapMemo, schemaCycle, () =>
-      projectEntries(value, (_name, schema) => isNameList(schema) ? schema : projectSchemaNode(schema, walk, depth + 1)))
+      projectEntries(value, (name, schema) => isNameList(schema) ? schema : projectSchemaNode(schema, walk, depth + 1, sensitive || isPrivateToolField(name))))
   }
 
   function isNameListMap(value: unknown): boolean {
@@ -321,19 +330,19 @@ module walk {
   }
 
   /** @throws {ElizaError} */
-  export function projectSchemaNode(value: unknown, walk: Walk, depth: number): unknown {
+  export function projectSchemaNode(value: unknown, walk: Walk, depth: number, sensitive = false): unknown {
     if (!value || typeof value !== "object" || Array.isArray(value)) return projectData(value, walk, depth)
-    return guarded(value, walk, depth, walk.schemaMemo, schemaCycle, () =>
+    return guarded(value, walk, depth, sensitive ? walk.schemaSensitiveMemo : walk.schemaMemo, schemaCycle, () =>
       projectEntries(value, (key, entry) =>
         JSON_SCHEMA_DEFINITION_MAP_KEYS.has(key)
-          ? projectDefinitionMap(entry, walk, depth + 1)
+          ? projectDefinitionMap(entry, walk, depth + 1, sensitive)
           : (key === "items" || JSON_SCHEMA_SCHEMA_ARRAY_KEYS.has(key)) && Array.isArray(entry)
-          ? projectItems(entry, (item) => projectSchemaNode(item, walk, depth + 1))
+          ? projectItems(entry, (item) => projectSchemaNode(item, walk, depth + 1, sensitive))
           : JSON_SCHEMA_SINGLE_SCHEMA_KEYS.has(key)
-          ? projectSchemaNode(entry, walk, depth + 1)
+          ? projectSchemaNode(entry, walk, depth + 1, sensitive)
           : key === "required" && isNameList(entry) || key === "dependentRequired" && isNameListMap(entry)
           ? entry
-          : isPrivateToolField(key)
+          : isPrivateToolField(key) || (sensitive && JSON_SCHEMA_LITERAL_VALUE_KEYS.has(key))
           ? TOOL_DIAGNOSTIC_MASK
           : projectData(entry, walk, depth + 1)))
   }
@@ -371,6 +380,7 @@ module walk {
       minCycleAncestorDepth: Number.POSITIVE_INFINITY,
       dataMemo: createModeMemo(),
       schemaMemo: createModeMemo(),
+      schemaSensitiveMemo: createModeMemo(),
       defMapMemo: createModeMemo(),
       toolMemo: createModeMemo(),
     }

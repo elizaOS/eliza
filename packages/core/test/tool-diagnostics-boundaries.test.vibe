@@ -86,6 +86,45 @@ describe('tool-diagnostics binary redaction, prototype safety, Error cause/name 
     }
   })
 
+  it("masks literal schema values under sensitive property names without masking a shared non-sensitive schema", () => {
+    const shared = { type: "string", default: "short12" }
+    const projected = projectProtectedModelCallValueOrThrow({
+      tools: [{
+        type: "function",
+        function: {
+          name: "lookup",
+          parameters: {
+            type: "object",
+            properties: {
+              apiKey: shared,
+              label: { type: "string", default: "visible" },
+              password: { type: "string", enum: ["enumsecret"] },
+            },
+          },
+        },
+      }],
+      responseSchema: {
+        type: "object",
+        properties: { token: { type: "string", const: "constsecret" } },
+      },
+    }, redact) as Record<string, unknown>
+    const tools = projected.tools as Array<Record<string, unknown>>
+    const fn = tools[0]?.function as Record<string, unknown>
+    const params = fn.parameters as Record<string, unknown>
+    const properties = params.properties as Record<string, Record<string, unknown>>
+    assert.strictEqual(properties.apiKey?.type, "string")
+    assert.strictEqual(properties.apiKey?.default, TOOL_DIAGNOSTIC_MASK)
+    assert.strictEqual(properties.label?.default, "visible")
+    assert.strictEqual(properties.password?.enum, TOOL_DIAGNOSTIC_MASK)
+    const responseSchema = projected.responseSchema as Record<string, unknown>
+    const responseProperties = responseSchema.properties as Record<string, Record<string, unknown>>
+    assert.strictEqual(responseProperties.token?.const, TOOL_DIAGNOSTIC_MASK)
+    const serialized = JSON.stringify(projected)
+    assert.isFalse(serialized.includes("short12"))
+    assert.isFalse(serialized.includes("enumsecret"))
+    assert.isFalse(serialized.includes("constsecret"))
+  })
+
   it("defines __proto__ as an own property without mutating projected object prototypes across data and schemas", () => {
     const protoInner = { polluted: true, apiKey: "short12" }
     const payload = Object.fromEntries([
