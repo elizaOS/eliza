@@ -734,6 +734,28 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const clickablesRes = try promise(() => service.executeBrowserAction({ action: "clickables" }))
       const browserClick = try promise(() => service.executeBrowserAction({ action: "click", coordinate: [25, 35] }))
       const browserShot = try promise(() => service.executeBrowserAction({ action: "screenshot" }))
+      let waitReads = 0
+      const waitSvc = new ComputerUseService(undefined, {
+        config: { approvalMode: "full_control" },
+        driver: makeFakeDriver(png, log),
+        cdpTransport: {
+          fetchJson: async () => ({
+            status: 200,
+            body: [{ id: "tab-wait", type: "page", title: "Wait", url: "https://example.com", webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/page/tab-wait" }],
+          }),
+          sendCommand: async (_wsUrl, method) => {
+            if (method === "DOM.getDocument") return { root: { nodeId: 1 } }
+            if (method === "DOM.getOuterHTML") {
+              waitReads += 1
+              return { outerHTML: waitReads >= 3 ? "<html><body>Ready</body></html>" : "<html><body>Loading</body></html>" }
+            }
+            return {}
+          },
+        },
+      })
+      const waitOpen = try promise(() => waitSvc.executeBrowserAction({ action: "open", url: "https://example.com" }))
+      const waitReady = try promise(() => waitSvc.executeBrowserAction({ action: "wait", waitForText: "Ready", timeout: 2000 }))
+      const waitAbsent = try promise(() => waitSvc.executeBrowserAction({ action: "wait", waitForText: "NeverAppears", timeout: 150 }))
 
       const delegatedCalls: string[] = []
       const delegatedRuntime = try Effect.orDie(Effect.try({ try: () => new TestComputerUseRuntime({ character: { name: "DelegatedTest", bio: [] } }), catch: (e) => e }))
@@ -805,6 +827,9 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(clickablesRes.clickables?.length, 1)
         assert.strictEqual(browserClick.success, true)
         assert.strictEqual(browserShot.screenshot, png)
+        assert.strictEqual(waitOpen.success, true)
+        assert.strictEqual(waitReady.success, true)
+        assert.strictEqual(waitAbsent.success, false)
         assert.strictEqual(cdpLog.some((e) => e.startsWith("cdp:Page.navigate:")), true)
         assert.strictEqual(cdpLog.some((e) => e.startsWith("cdp:Input.dispatchMouseEvent:")), true)
         assert.strictEqual(delegatedRes.success, true)
