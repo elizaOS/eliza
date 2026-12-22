@@ -8,6 +8,7 @@ module node {
     readonly pages: readonly (readonly string[])[]
     readonly metadata?: {
       readonly title?: string
+      readonly titleHex?: string
       readonly author?: string
       readonly subject?: string
       readonly keywords?: string
@@ -33,7 +34,8 @@ module node {
     objects.push(`2 0 obj\n<< /Type /Pages /Kids [${pageIds.join(" ")}] /Count ${pageCount} >>\nendobj\n`)
     objects.push("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
     const metaEntries: string[] = []
-    if (spec.metadata?.title) metaEntries.push(`/Title (${escapePdfString(spec.metadata.title)})`)
+    if (spec.metadata?.titleHex) metaEntries.push(`/Title <${spec.metadata.titleHex}>`)
+    else if (spec.metadata?.title) metaEntries.push(`/Title (${escapePdfString(spec.metadata.title)})`)
     if (spec.metadata?.author) metaEntries.push(`/Author (${escapePdfString(spec.metadata.author)})`)
     if (spec.metadata?.subject) metaEntries.push(`/Subject (${escapePdfString(spec.metadata.subject)})`)
     if (spec.metadata?.keywords) metaEntries.push(`/Keywords (${escapePdfString(spec.metadata.keywords)})`)
@@ -146,6 +148,24 @@ describe('Read text and metadata from a PDF (spec/pdf/index.md, "Story: Read tex
         assert.ok(invalidRange instanceof PdfExtractionFailed)
         assert.strictEqual(invalidRange.reason, "PDF extraction settings are invalid.")
       }
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+})
+
+describe('Read text and metadata from a PDF (spec/pdf/index.md, "Story: Read text and metadata from a PDF")', () => {
+  it('expands ligature presentation forms in extracted metadata (spec/pdf/index.md, "A text query selects a range and preserves native run order")', async () => {
+    const pdf = buildMinimalPdf({
+      pages: [["Ligature page"]],
+      metadata: { titleHex: "FEFFFB01006C00650020FB02006F007700200065FB00006500630074" },
+    })
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    const service = await PdfService.start(runtime)
+    try {
+      const extracted = await service.extractText(pdf)
+      assert.strictEqual(extracted.metadata.title, "file flow effect")
     } finally {
       await service.stop()
       await runtime.stop()
