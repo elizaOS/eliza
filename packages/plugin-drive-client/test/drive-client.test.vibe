@@ -17,6 +17,7 @@ import {
   buildSheetFreezeRows,
   buildSlideCreate,
   buildSlideCreateImage,
+  buildSlideDeleteText,
   buildSlideInsertText,
   chooseDriveUploadMode,
   classifyDriveError,
