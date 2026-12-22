@@ -1220,3 +1220,23 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     }))
   }
 }, 60_000)
+
+it.live('Keep a mined EVM transfer pending, not unreachable, while the RPC cannot answer finality (spec/wallet/index.md, "Story: Recover the real outcome of an on-chain operation"; spec/wallet/index.md, "A submitted operation retains one durable binding through reconciliation")', () => effect {
+  provide NodeServices.layer {
+    const { chain, wallet, routes } = try world()
+    const asked = (try called<WalletRequestRow>(routes, "POST", "/api/wallet/requests", { family: "evm", recipient: chain.recipient, amount: "0.001" })).body
+    const review = (try called<WalletReview>(routes, "POST", `/api/wallet/requests/${asked.id}/review`)).body
+    const decided = (try called<WalletDecided>(routes, "POST", `/api/wallet/requests/${asked.id}/decide`, { decision: "approve", intentId: review.intentId, commitment: review.commitment })).body
+    chain.refusesFinalized = true
+    const whileRefused = {
+      activity: (try wallet.activity()).find((operation) => operation.intentId === review.intentId)?.status,
+      reconciled: (try wallet.reconcile(review.intentId)).status,
+    }
+    chain.refusesFinalized = false
+    const settled = (try wallet.reconcile(review.intentId)).status
+    try Effect.try(() => assert.deepStrictEqual(
+      { decided: decided.status, whileRefused, settled },
+      { decided: "submitted", whileRefused: { activity: "pending", reconciled: "pending" }, settled: "confirmed" },
+    ))
+  }
+}, 60_000)
