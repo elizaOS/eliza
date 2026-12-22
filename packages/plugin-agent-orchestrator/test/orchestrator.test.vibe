@@ -2162,3 +2162,15 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
 })
+
+it.effect("manage_issues list does not report pull requests as issues", effect () => {
+  const service = new CodingWorkspaceService(undefined, { rootDir: makeTempDir("orch-issues-") })
+  const rows = [
+    { number: 7, title: "Bug", state: "open", html_url: "https://github.com/owner/demo/issues/7", labels: [] },
+    { number: 8, title: "Fix bug", state: "open", html_url: "https://github.com/owner/demo/pull/8", labels: [], pull_request: { url: "https://api.github.com/repos/owner/demo/pulls/8" } },
+  ]
+  vi.spyOn(service, "githubRequest").mockImplementation((() => Effect.succeed(rows)) as never)
+  const issues = try service.listIssuesEffect("owner/demo")
+  vi.restoreAllMocks()
+  assert.deepStrictEqual(issues.map((issue) => issue.number), [7])
+})
