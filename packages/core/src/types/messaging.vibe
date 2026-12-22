@@ -4,20 +4,72 @@ import type { Memory } from "./memory.vibe"
 import type { Content, Metadata, UUID } from "./primitives.vibe"
 import type { IAgentRuntime } from "./runtime.vibe"
 
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
 export function sendText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
+// One level of keys read however they are spelled. Two keys that
+// normalise alike are ambiguous delivery evidence, so the record is
+// refused (undefined) instead of letting enumeration order pick a
+// winner; a normalised "__proto__" is defined as an own property.
+function sendRecord(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
+  const plain: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    const name = sendText(key)
+    if (Object.hasOwn(plain, name)) return undefined
+    Object.defineProperty(plain, name, { value: item, enumerable: true, writable: true, configurable: true })
+  }
+  return plain
+}
+
+function sendIds(value: unknown): unknown {
+  return Array.isArray(value)
+    ? value.map((item) => (typeof item === "string" ? sendText(item) : item))
+    : value
+}
+
+function sendReceipt(value: unknown): unknown {
+  const receipt = sendRecord(value)
+  if (!receipt) return { evidenceKind: "ambiguous", providerMessageIds: [] }
+  const out: Record<string, unknown> = { ...receipt }
+  if (typeof receipt.evidenceKind === "string") out.evidenceKind = sendText(receipt.evidenceKind)
+  out.providerMessageIds = sendIds(receipt.providerMessageIds)
+  if (receipt.persistence !== undefined) {
+    const persistence = sendRecord(receipt.persistence)
+    if (!persistence) {
+      out.persistence = { status: "ambiguous" }
+    } else {
+      const kept: Record<string, unknown> = { ...persistence }
+      if (typeof persistence.status === "string") kept.status = sendText(persistence.status)
+      kept.memoryIds = sendIds(persistence.memoryIds)
+      out.persistence = kept
+    }
+  }
+  return out
+}
+
+// Canonicalisation is scoped to the outcome's own identity fields
+// (kind/priorDelivery, receipt evidenceKind/persistence status, ids);
+// message content, memories and every other value pass through
+// verbatim, and nothing recurses, so cycles cannot overflow the stack.
 export function sendValue(value: unknown): unknown {
   if (typeof value === "string") return sendText(value)
-  if (Array.isArray(value)) return value.map((item) => sendValue(item))
-  if (typeof value === "object" && value !== null) {
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[sendText(key)] = sendValue(item)
-    return plain
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const record = sendRecord(value)
+  if (!record) return { kind: "ambiguous" }
+  if ("kind" in record || "priorDelivery" in record) {
+    const out: Record<string, unknown> = { ...record }
+    if (typeof record.kind === "string") out.kind = sendText(record.kind)
+    if (typeof record.priorDelivery === "string") out.priorDelivery = sendText(record.priorDelivery)
+    if ("receipt" in record) out.receipt = sendReceipt(record.receipt)
+    return out
   }
-  return value
+  if ("evidenceKind" in record || "providerMessageIds" in record || "persistence" in record) {
+    return sendReceipt(value)
+  }
+  return record
 }
 
 export function sendName(value: unknown): string {
@@ -78,6 +130,7 @@ export function primarySendHandlerProviderMessageId(
   receipt: SendHandlerReceipt,
 ): string | undefined {
   receipt = sendValue(receipt) as SendHandlerReceipt
+  if (!Array.isArray(receipt.providerMessageIds)) return undefined
   if (sendName(receipt.evidenceKind) === "local-effect") return undefined
   return receipt.providerMessageIds[receipt.providerMessageIds.length - 1]
 }
@@ -187,6 +240,10 @@ function isSendHandlerReceipt(value: unknown): value is SendHandlerReceipt {
   return isSendHandlerPersistence(candidate.persistence)
 }
 
+// Spelling-tolerant guard: it validates the canonical reading of the
+// outcome, so a caller that needs canonical field values (rather than
+// the producer's original spellings) should read them through
+// inspectSendHandlerResult instead of comparing fields directly.
 export function isSendHandlerOutcome(
   value: unknown,
 ): value is SendHandlerOutcome {

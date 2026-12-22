@@ -8,4 +8,17 @@ it("A delivery outcome reads past its spelling", () => {
   assert.strictEqual(primarySendHandlerProviderMessageId(receipt as never), "msg")
   assert.strictEqual(inspectSendHandlerResult({ kind: "duplicate\u206a", priorDelivery: "in_flight\ufe0f" } as never).kind, "in_flight")
   assert.strictEqual(isSendHandlerOutcome({ kind: "other\u2066" }), false)
+  // Colliding spellings of kind are ambiguous in either key order.
+  assert.strictEqual(isSendHandlerOutcome({ kind: "delivered", ["kind\u2066"]: "unknown", receipt, memories: [] }), false)
+  assert.strictEqual(isSendHandlerOutcome({ ["kind\u2066"]: "unknown", kind: "delivered", receipt, memories: [] }), false)
+  assert.strictEqual(inspectSendHandlerResult({ kind: "delivered", ["kind\u2066"]: "unknown", receipt, memories: [] } as never).kind, "unknown")
+  // Colliding receipt evidence spellings fail closed too.
+  const ambiguousReceipt = { providerMessageIds: ["msg"], acceptedAt: 1, evidenceKind: "provider", ["evidenceKind\u2066"]: "local-effect", persistence: { status: "persisted", memoryIds: [] } }
+  assert.strictEqual(isSendHandlerOutcome({ kind: "delivered", receipt: ambiguousReceipt, memories: [] }), false)
+  assert.strictEqual(primarySendHandlerProviderMessageId(ambiguousReceipt as never), undefined)
+  // Memory content is never rewritten by outcome canonicalisation.
+  const memory = { content: { text: "keep\u2066\nverbatim" } }
+  const inspected = inspectSendHandlerResult({ kind: "delivered\u2069", receipt, memories: [memory] } as never)
+  assert.strictEqual(inspected.kind, "delivered")
+  if (inspected.kind === "delivered") assert.strictEqual(inspected.memories[0], memory)
 })
