@@ -3,9 +3,11 @@ import { getBooleanSetting } from "../src/config.vibe"
 
 describe("getBooleanSetting enabled spelling", () => {
   it.effect("reads a boolean setting written as the word enabled", effect () => {
-    const runtime = { getSetting: (key: string) => key === "FEATURE" ? " Enabled " : undefined }
+    const runtime = { getSetting: (key: string) => key === "FEATURE" ? " Enabled " : key === "ON" ? "on" : key === "ENABLE" ? "enable" : undefined }
     try Effect.try(() => {
       assert.strictEqual(getBooleanSetting(runtime as never, "FEATURE", false), true)
+      assert.strictEqual(getBooleanSetting(runtime as never, "ON", false), true)
+      assert.strictEqual(getBooleanSetting(runtime as never, "ENABLE", false), true)
       assert.strictEqual(getBooleanSetting(runtime as never, "MISSING", false), false)
     })
   })
