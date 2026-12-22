@@ -258,7 +258,9 @@ export function createCloudClient(options: CloudClientOptions) {
     ...mapsCalls(transport),
     ...googleCalls(transport),
     async account(options: CallOptions = {}): Promise<Account> {
-      return (await answerOf(await call(routesByName.user, { signal: options.signal }), accountSchema)).data
+      const account = (await answerOf(await call(routesByName.user, { signal: options.signal }), accountSchema)).data
+      if (account.organization_id !== account.organization.id) throw unreadable("account organization")
+      return account
     },
     async revokeSelf(options: CallOptions = {}): Promise<void> {
       await call(routesByName.currentKeyRevoke, options)
