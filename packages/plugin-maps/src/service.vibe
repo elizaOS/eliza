@@ -92,6 +92,14 @@ export function agentPlace(found: Place): AgentPlaceRef {
   }
 }
 
+function coordinatePoint(id: string): Coordinate | undefined {
+  const matched = /^coordinates:(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?),(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?)$/i.exec(id)
+  if (matched === null) return undefined
+  const latitude = Number(matched[1])
+  const longitude = Number(matched[2])
+  return Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 ? { latitude, longitude } : undefined
+}
+
 const unreachable = () => new MapsFailure({ code: "offline", message: "Cloud Maps is unreachable. Check the connection." })
 const unusable = () => new MapsFailure({ code: "invalid-response", message: unusableMapsAnswer })
 const offerCacheTtlMs = 5 * 60_000
@@ -162,6 +170,8 @@ export function mapsService(link: MapsCloudLink) {
   }
 
   effect function detail(id: string): (Place | null)!MapsFailure {
+    const point = coordinatePoint(id)
+    if (point !== undefined) return placeOf(pointRef(point, undefined), try Clock.currentTimeMillis)
     if (isMapsSelectionHandle(id) || !/^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$/.test(id)) return null
     const answer = try call({ method: "POST", path: "/api/v1/maps/places/details", body: { id } }, Detail, true)
     return answer.place === null ? null : try mapError(place(answer.place, answer.providerId), unusable)
