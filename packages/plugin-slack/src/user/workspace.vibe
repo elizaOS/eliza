@@ -885,9 +885,21 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       return try page(accountId, channel, "conversations.replies", { channel, ts: thread, cursor, limit: limit ?? pageSize }, scope)
     },
     rawSince: (accountId, channel, oldest, limit) => accounts.withToken(accountId, (account) => Effect.map(readCall(account, "conversations.history", { channel, oldest, limit }, MessagesPage), (found) => found.messages)),
-    ownerInThread: (accountId, channel, thread) => accounts.withToken(accountId, (account) => Effect.map(
-      readCall(account, "conversations.replies", { channel, ts: thread, limit: 200 }, MessagesPage),
-      (found) => found.messages.some((message) => message.user === account.userId))),
+    ownerInThread: effect (accountId, channel, thread) => {
+      return try accounts.withToken(accountId, effect (account) => {
+        let cursor: string | undefined
+        const seen = new Set<string>()
+        for (let index = 0; index < listPages; index++) {
+          const found = try readCall(account, "conversations.replies", { channel, ts: thread, limit: 200, cursor }, MessagesPage)
+          if (found.messages.some((message) => message.user === account.userId)) return true
+          const next = found.response_metadata?.next_cursor
+          if (next === undefined || next === "" || seen.has(next)) break
+          seen.add(next)
+          cursor = next
+        }
+        return false
+      })
+    },
     markRead: effect (accountId, channel, ts) => {
       const cache = cacheOf(accountId)
       const observed = cache.counts.get(channel)

@@ -688,6 +688,38 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     })
   }))
 
+  it.live("notices a reply in a long thread the owner joined past the first replies page (spec/slack/activity.md, \"Story: Be told when someone needs me on Slack\")", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const parent = "1700001000.000000"
+    slack.addChannel({
+      id: "CLONG", name: "long-thread", kind: "channel", members: ["UOWNER", "UBOB", "UCAT"],
+      lastRead: { UOWNER: parent },
+      messages: [
+        { ts: parent, user: "UCAT", text: "long thread", reply_count: 206 },
+        ...Array.from({ length: 205 }, (_, index) => ({ ts: `${1700001010 + index * 10}.000000`, user: "UBOB", text: `reply ${index}`, thread_ts: parent })),
+        { ts: "1700003060.000000", user: "UOWNER", text: "I joined late", thread_ts: parent },
+      ],
+    })
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "30 millis" })(host.context)
+    const routes = built.plugin.routes ?? []
+    try promise(() => Promise.resolve(built.plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(routes)), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+    const run = runAgent
+    try promise(async () => {
+      const started = await run(agent.startSignIn())
+      const asked = new URL(started.authorizeUrl)
+      await run(agent.finishSignIn(slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? ""), started.state))
+      slack.post("UCAT", "CLONG", "still in this thread", parent)
+      await vi.waitFor(() => {
+        const notice = host.notices.find((item) => item.title === "Cat Reyes replied in a thread in #long-thread")
+        assert.isDefined(notice)
+        assert.include(notice?.body ?? "", "still in this thread")
+      })
+    })
+  }))
+
   it.live("resolves DM names, mentions, senders, threads and reactions, and reports Slack search coverage (spec/slack/accounts.md, \"The Slack actions read a connected workspace for the owner\"; spec/slack/accounts.md, \"Slack search reports partial coverage when matching rows or message text are missing\")", () => scoped(effect {
     const slack = try acquireRelease(promise(() => startFakeSlack(6)), (started) => sync(() => started.close()))
     const host = try promise(() => hostFor(slack))
