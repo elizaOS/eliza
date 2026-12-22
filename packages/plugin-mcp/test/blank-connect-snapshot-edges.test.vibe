@@ -35,8 +35,8 @@ it("return no MCP connect snapshot with blank-rendering edges", () => {
     ] },
     { server: { serverId: "srv-2", serverEpoch: 1, transport: "HttpTransport", enabled: true }, status: "connect\u200bed", reconnectAttempts: 0, tools: [] },
   ] as never)
-  assert.deepStrictEqual(servers.map((entry) => [entry.server.serverId, entry.tools.map((tool) => tool.name), entry.lastError]), [["srv-1", ["search", "fetch"], undefined]])
-  assert.deepStrictEqual(servers[0]?.tools.map((tool) => tool.description), ["Search docs", "Call fetch on srv-1."])
+  assert.deepStrictEqual(servers.map((entry) => [entry.server.serverId, entry.tools.map((tool) => tool.name), entry.lastError]), [["srv-1", ["fetch"], undefined]])
+  assert.deepStrictEqual(servers[0]?.tools.map((tool) => tool.description), ["Call fetch on srv-1."])
   assert.deepStrictEqual(mcpConnectSnapshotTools([{ serverId: "srv-1", name: "ping", description: "" }] as never).map((tool) => tool.description), ["Call ping on srv-1."])
 })
 
@@ -91,4 +91,14 @@ it("a keycap with selectors or a second enclosing mark is not mutated", () => {
 it("exact enum spellings are not cleaned before validation", () => {
   assert.deepStrictEqual(mcpConnectSnapshotServers([{ server: { serverId: "srv-9", serverEpoch: 1, transport: "HttpTransport", enabled: true }, status: "\u200bconnected", reconnectAttempts: 0, tools: [] }] as never), [])
   assert.deepStrictEqual(mcpConnectSnapshotServers([{ server: { serverId: "srv-9", serverEpoch: 1, transport: "\u200bHttpTransport", enabled: true }, status: "connected", reconnectAttempts: 0, tools: [] }] as never), [])
+})
+
+it("cross-server tools are omitted from a connect snapshot", () => {
+  const servers = mcpConnectSnapshotServers([
+    { server: { serverId: "srv-1", serverEpoch: 1, transport: "HttpTransport", enabled: true }, status: "connected", reconnectAttempts: 0, tools: [
+      { serverId: "srv-2", name: "search", description: "Search docs" },
+      { serverId: "srv-1", name: "fetch", description: "Fetch docs" },
+    ] },
+  ] as never)
+  assert.deepStrictEqual(servers[0]?.tools.map((tool) => [tool.serverId, tool.name]), [["srv-1", "fetch"]])
 })

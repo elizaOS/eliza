@@ -259,10 +259,11 @@ export function mcpConnectSnapshotId(value: string | undefined): string | undefi
   return trimmed.replace(MCP_CONNECT_SNAPSHOT_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
-export function mcpConnectSnapshotTools(tools: readonly McpDiscoveredTool[]): McpDiscoveredTool[] {
+export function mcpConnectSnapshotTools(tools: readonly McpDiscoveredTool[], serverId?: string): McpDiscoveredTool[] {
   return tools.flatMap((tool) => {
     const name = mcpConnectSnapshotText(tool.name)
-    if (mcpConnectSnapshotId(tool.serverId) !== tool.serverId || name === undefined) return []
+    if (mcpConnectSnapshotId(tool.serverId) !== tool.serverId || name === undefined || name !== tool.name) return []
+    if (serverId !== undefined && tool.serverId !== serverId) return []
     const description = mcpConnectSnapshotText(tool.description) ?? `Call ${name} on ${tool.serverId}.`
     return [{ ...tool, name, description }]
   })
@@ -278,7 +279,7 @@ export function mcpConnectSnapshotServers(servers: readonly McpServerSnapshot[])
     return [{
       ...rest,
       server: { ...entry.server },
-      tools: mcpConnectSnapshotTools(entry.tools),
+      tools: mcpConnectSnapshotTools(entry.tools, entry.server.serverId),
       ...(lastError === undefined ? {} : { lastError }),
     }]
   })
