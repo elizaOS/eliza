@@ -37,6 +37,13 @@ describe("pinVideoCaption underscored language", () => {
       assert.strictEqual(automatic.sourceUrl, "https://example.test/en.json3")
       assert.strictEqual(underscoredOnly.sourceUrl, "https://example.test/en-us.json3")
       assert.strictEqual(bareSeparator.sourceUrl, "https://example.test/en-us.json3")
+      const multiSubtag = pinVideoCaption({
+        id: "abc",
+        title: "Fixture",
+        subtitles: { "en-Latn-US": [{ ext: "srt", url: "https://example.test/en-latn-us.srt" }] },
+        automatic_captions: { en_US_POSIX: [{ ext: "json3", url: "https://example.test/en-us-posix.json3" }] },
+      })
+      assert.strictEqual(multiSubtag.sourceUrl, "https://example.test/en-latn-us.srt")
     })
   })
 })
