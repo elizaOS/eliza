@@ -1,0 +1,28 @@
+// spec/os/android/deepLinks.md, "Story: Open the link I followed exactly once, even across a cold start"
+import { assert, it } from "@effect/vitest"
+import { deepLinksClient } from "../../src/bridges/deep-links.vibe"
+import type { DeepLinksNativePlugin } from "../../src/bridges/definitions/deep-links.ts"
+
+it.live("a followed link whose acknowledgement clears nothing is not forgotten or opened again", () => effect {
+  const opened: string[] = []
+  let acknowledgements = 0
+  let cleared = false
+  const plugin: DeepLinksNativePlugin = {
+    pending: async () => ({ link: { receipt: 1, url: "https://links.example.test/open/cold" } }),
+    acknowledge: async () => { acknowledgements += 1; return { cleared } },
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+  const links = deepLinksClient(async (followed) => { opened.push(followed); return "LinkApplied" }, plugin)
+
+  try promise(() => links.poll())
+  try promise(() => links.ready())
+  try promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  assert.deepStrictEqual(opened, ["https://links.example.test/open/cold"])
+  assert.strictEqual(acknowledgements, 1)
+
+  cleared = true
+  try promise(() => links.poll())
+  try promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  assert.deepStrictEqual(opened, ["https://links.example.test/open/cold"])
+  assert.strictEqual(acknowledgements, 2)
+})
