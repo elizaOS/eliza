@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { composeActionName, composeDigest, composeLookup, composePluginName, composeText, workerLaunch } from "../src/host/compose.vibe"
+import { composeActionGate, composeActionName, composeDigest, composeLookup, composePluginName, composeText, workerLaunch } from "../src/host/compose.vibe"
 
 it("Compose reads past its spelling", () => {
   assert.strictEqual(composeText(" @scope/plugin\u2066 "), "@scope/plugin")
@@ -9,4 +9,8 @@ it("Compose reads past its spelling", () => {
   assert.deepStrictEqual(workerLaunch({ kind: " Pinned\u2066 ", expected: " SHA256:ABCDEF\u2069 ", measured: "abcdef" } as never), { tag: "WorkerNamed", digest: "abcdef" })
   assert.deepStrictEqual(workerLaunch({ kind: "none" }), { tag: "NoWorkerNamed" })
   assert.throws(() => composeLookup(new Map([["@Scope/Plugin", 1], ["@scope/plugin", 2]]), "@scope/plugin"))
+  const gate = composeActionGate(["SEND_MESSAGE"])
+  assert.strictEqual(gate({ name: "SEND_MESSAGE" }), undefined)
+  assert.strictEqual(gate({ name: "send message" }), "Action send message is not available in this product")
+  assert.strictEqual(gate({ name: "send-message" }), "Action send-message is not available in this product")
 })

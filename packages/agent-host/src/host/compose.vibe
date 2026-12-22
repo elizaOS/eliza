@@ -54,6 +54,12 @@ export function composeDigest(value: string): string {
   return composeText(value).replace(/^sha256:/i, "").toLowerCase()
 }
 
+/** The product gate compares exact registered action names; a respelling is a different action. */
+export function composeActionGate(allowed: Iterable<string>): ActionGate {
+  const exact: ReadonlySet<string> = new Set(allowed)
+  return (action) => exact.has(action.name) ? undefined : `Action ${action.name} is not available in this product`
+}
+
 export function composeLookup<V>(values: ReadonlyMap<string, V>, name: string): V | undefined {
   const wanted = composePluginName(name)
   let found: V | undefined
@@ -122,7 +128,7 @@ function adapterOwned(error: unknown): boolean {
 
 function ownedActions(runtime: AgentRuntime, name: string): string[] {
   const owned = runtime.getPluginOwnership(composePluginName(name)) ?? runtime.getPluginOwnership(name)
-  return Array.from(new Set((owned?.actions ?? []).map((action) => composeActionName(action.name)).filter(Boolean)))
+  return Array.from(new Set((owned?.actions ?? []).map((action) => action.name).filter(Boolean)))
 }
 
 effect function register(runtime: AgentRuntime, plugin: AgentPlugin) {
@@ -213,9 +219,7 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
   const routesOf = (owners: ReadonlyMap<string, readonly LocalRoute[]>) => [...owners.values()].flat()
   const routeListAccepted = try Effect.try({ try: () => pluginRouteListAccepted(routesOf(routesByPlugin)), catch: () => refusedRoutes })
   if (!routeListAccepted) throw refusedRoutes
-  const allowed: ReadonlySet<string> = new Set(state.allowed.map(composeActionName).filter(Boolean))
-  runtime.messageService = input.messageService(runtime, (action) =>
-    allowed.has(composeActionName(action.name)) ? undefined : `Action ${composeActionName(action.name)} is not available in this product`)
+  runtime.messageService = input.messageService(runtime, composeActionGate(state.allowed.filter(Boolean)))
   const restore = effect (previous: AgentPlugin) => {
     const restored = try exit(tryPromise(() => runtime.reloadPlugin(previous)))
     if (Exit.isSuccess(restored)) return true
