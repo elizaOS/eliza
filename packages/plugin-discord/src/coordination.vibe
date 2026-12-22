@@ -81,7 +81,7 @@ export function compareDiscordSnowflake(a: string, b: string): number {
 }
 
 export function boundedReceiptLimit(limit: number): number {
-  return Number.isFinite(limit) ? Math.max(1, limit) : 20
+  return Number.isNaN(limit) || limit === Number.POSITIVE_INFINITY ? 20 : Math.max(1, limit)
 }
 
 export class DiscordGroupCoordinator {
