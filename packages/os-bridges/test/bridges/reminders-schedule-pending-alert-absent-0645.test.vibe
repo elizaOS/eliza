@@ -1,0 +1,29 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+const at = 1_700_000_000_000
+
+it.live("no schedule reminder reply is handed over standing pending naming no alert offset", () => effect {
+  const replies: unknown[] = []
+  const plugin = {
+    listReminders: async () => ({ reminders: [], notificationsEnabled: true }),
+    scheduleReminder: async () => replies.shift(),
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+  const input = { id: "r-1", title: "Tea", at }
+
+  replies.push({ id: "r-1", status: "pending", at, dueAt: at, mode: "none", message: "ok" })
+  assert.strictEqual(try promise(() => failureOf(reminders.schedule(input))), "MalformedReply")
+
+  for (const reply of [
+    { id: "r-1", status: "pending", at, dueAt: at, alertMinutes: null, mode: "none", message: "ok" },
+    { id: "r-1", status: "scheduled", at, dueAt: at, alertMinutes: 0, mode: "inexact", message: "ok" },
+    { id: "r-1", status: "past", mode: "inexact", message: "past" },
+  ]) {
+    replies.push(reply)
+    assert.deepStrictEqual(try promise(() => reminders.schedule(input)), reply)
+  }
+})
