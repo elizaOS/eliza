@@ -31,6 +31,7 @@ import {
   fitsDraft,
   linkTextMismatch,
   linkifyMailText,
+  managedGmailClient,
   mailReadAhead,
   mailReadStateGuard,
   mibOf,
@@ -362,4 +363,19 @@ it.effect("Exercise InboxAccess, InboxAdding, InboxMarking, InboxShelf, InboxSug
     try suggestion.send({ type: "dismiss" }, InboxSenders.owner)
     assert.equal((try suggestion.get()).text, 0)
   }
+})
+
+it.effect(`Refuse a mail page that names one message or draft twice (${story.display})`, effect () => {
+  const card = (id: string) => ({ id, threadId: "t1", subject: "s", from: "Ana <ana@example.com>", to: [], cc: [], snippet: "hi", receivedAt: "2026-12-22T00:00:00.000Z", labels: [], isUnread: true, metadata: { historyId: "41" } })
+  const draft = { draftId: "d1", messageId: "m1", subject: "s", to: [], snippet: "hi", updatedAt: null }
+  const client = managedGmailClient({
+    effect request(path) {
+      return path.includes("/drafts")
+        ? { version: 1, drafts: [draft, draft], nextPageToken: null }
+        : { messages: [card("m1"), card("m1")], nextPageToken: null, syncedAt: "2026-12-22T00:00:00.000Z", mailboxHistoryId: "41", supportsSpamTrash: true }
+    },
+    reviewAttachment: reviewOpaqueAttachment,
+  })
+  assert.isTrue(Result.isFailure(try Effect.result(client.gmailSearch("grant-a", "in:inbox"))))
+  assert.isTrue(Result.isFailure(try Effect.result(client.gmailDrafts("grant-a"))))
 })
