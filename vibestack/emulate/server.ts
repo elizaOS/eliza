@@ -1072,7 +1072,7 @@ export class FaultArmory {
       ...(headers ? { headers } : {}),
       body: rule.body,
       remaining: Math.max(0, remaining),
-      delayMs: rule.delayMs !== undefined && rule.delayMs > 0 ? rule.delayMs : undefined,
+      delayMs: rule.delayMs !== undefined && Number.isFinite(rule.delayMs) && rule.delayMs > 0 ? rule.delayMs : undefined,
       stall: rule.stall,
       dropConnection: rule.dropConnection,
     };
