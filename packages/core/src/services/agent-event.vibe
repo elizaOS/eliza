@@ -18,21 +18,22 @@ import type {
 import type { UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { Service, ServiceType } from "../types/service.vibe"
+import {
+  readAgentActionData,
+  readAgentEvaluatorData,
+  readAgentEventInput,
+  readAgentEventToken,
+  readAgentLifecycleData,
+  readAgentMessageData,
+  readAgentRunContext,
+  readHeartbeatIndicatorForStatus,
+  readHeartbeatInput,
+} from "./agent-event-words.vibe"
 
 export function resolveHeartbeatIndicator(
   status: HeartbeatStatus,
 ): HeartbeatIndicatorType | undefined {
-  switch (status) {
-    case "ok-empty":
-    case "ok-token":
-      return "ok"
-    case "sent":
-      return "alert"
-    case "failed":
-      return "error"
-    default:
-      return undefined
-  }
+  return readHeartbeatIndicatorForStatus(status)
 }
 
 function subscribeListener<Listener>(
@@ -81,67 +82,88 @@ export class AgentEventService extends Service {
   }
 
   registerRunContext(runId: string, context: AgentRunContext): void {
-    if (!runId) {
+    const run = readAgentEventToken(runId)
+    const words = readAgentRunContext(context)
+    if (!run || !words) {
+      logger.warn(
+        { src: "service:agent_event" },
+        "Run context words unreadable, skipping registration",
+      )
       return
     }
 
-    const existing = this.runContextById.get(runId)
+    const existing = this.runContextById.get(run)
     if (!existing) {
-      this.runContextById.set(runId, { ...context })
+      this.runContextById.set(run, { ...words })
       return
     }
 
-    if (context.sessionKey && existing.sessionKey !== context.sessionKey) {
-      existing.sessionKey = context.sessionKey
+    if (words.sessionKey && existing.sessionKey !== words.sessionKey) {
+      existing.sessionKey = words.sessionKey
     }
     if (
-      context.verboseLevel
-      && existing.verboseLevel !== context.verboseLevel
+      words.verboseLevel
+      && existing.verboseLevel !== words.verboseLevel
     ) {
-      existing.verboseLevel = context.verboseLevel
+      existing.verboseLevel = words.verboseLevel
     }
     if (
-      context.isHeartbeat !== undefined
-      && existing.isHeartbeat !== context.isHeartbeat
+      words.isHeartbeat !== undefined
+      && existing.isHeartbeat !== words.isHeartbeat
     ) {
-      existing.isHeartbeat = context.isHeartbeat
+      existing.isHeartbeat = words.isHeartbeat
     }
-    if (context.agentId && existing.agentId !== context.agentId) {
-      existing.agentId = context.agentId
+    if (words.agentId && existing.agentId !== words.agentId) {
+      existing.agentId = words.agentId
     }
-    if (context.roomId && existing.roomId !== context.roomId) {
-      existing.roomId = context.roomId
+    if (words.roomId && existing.roomId !== words.roomId) {
+      existing.roomId = words.roomId
     }
   }
 
   getRunContext(runId: string): AgentRunContext | undefined {
-    return this.runContextById.get(runId)
+    const run = readAgentEventToken(runId)
+    if (!run) return undefined
+    const context = this.runContextById.get(run)
+    return context ? { ...context } : undefined
   }
 
   clearRunContext(runId: string): void {
-    this.runContextById.delete(runId)
-    this.seqByRun.delete(runId)
+    const run = readAgentEventToken(runId)
+    if (!run) return
+    this.runContextById.delete(run)
+    this.seqByRun.delete(run)
   }
 
   emit(event: AgentEventInput, observed?: AgentEventObserver): void {
-    const nextSeq = (this.seqByRun.get(event.runId) ?? 0) + 1
-    this.seqByRun.set(event.runId, nextSeq)
+    const words = readAgentEventInput(event)
+    if (!words || (observed !== undefined && typeof observed !== "function")) {
+      logger.warn(
+        { src: "service:agent_event" },
+        "Agent event words unreadable, skipping emission",
+      )
+      return
+    }
+    const nextSeq = (this.seqByRun.get(words.runId) ?? 0) + 1
+    this.seqByRun.set(words.runId, nextSeq)
 
-    const context = this.runContextById.get(event.runId)
-    const sessionKey = typeof event.sessionKey === "string" && event.sessionKey.trim()
-      ? event.sessionKey
-      : context?.sessionKey
+    const context = this.runContextById.get(words.runId)
+    const sessionKey = words.sessionKey ?? context?.sessionKey
 
     const enriched: AgentEventPayload = {
-      ...event,
+      runId: words.runId,
+      stream: words.stream,
+      data: words.data,
       sessionKey,
+      agentId: words.agentId,
+      roomId: words.roomId as UUID | undefined,
       seq: nextSeq,
       ts: Date.now(),
     }
 
     const errors: unknown[] = []
     if (observed !== undefined) {
-      try { observed({ runId: event.runId, seq: nextSeq }) } catch (error) { errors.push(error) }
+      try { observed({ runId: words.runId, seq: nextSeq }) } catch (error) { errors.push(error) }
     }
     for (const listener of this.eventListeners.keys()) {
       try {
@@ -167,9 +189,9 @@ export class AgentEventService extends Service {
       )
     }
 
-    if (errors.length > 0 && event.stream !== "error") {
+    if (errors.length > 0 && words.stream !== "error") {
       this.emit({
-        runId: event.runId,
+        runId: words.runId,
         stream: "error",
         data: {
           type: "warning",
@@ -177,20 +199,30 @@ export class AgentEventService extends Service {
           code: "LISTENER_ERROR",
           recoverable: true,
         },
-        sessionKey: event.sessionKey,
+        sessionKey: words.sessionKey,
       })
     }
   }
 
   subscribe(listener: AgentEventListener): () => void {
+    if (typeof listener !== "function") return () => {}
     return subscribeListener(this.eventListeners, listener)
   }
 
   emitHeartbeat(event: HeartbeatEventInput): void {
+    const words = readHeartbeatInput(event)
+    if (!words) {
+      logger.warn(
+        { src: "service:agent_event" },
+        "Heartbeat words unreadable, skipping heartbeat",
+      )
+      return
+    }
     const enriched: HeartbeatEventPayload = {
+      ...words,
       ts: Date.now(),
-      ...event,
-      indicatorType: event.indicatorType ?? resolveHeartbeatIndicator(event.status),
+      indicatorType: words.indicatorType
+        ?? readHeartbeatIndicatorForStatus(words.status),
     }
 
     this.lastHeartbeat = enriched
@@ -220,6 +252,7 @@ export class AgentEventService extends Service {
   }
 
   subscribeHeartbeat(listener: HeartbeatEventListener): () => void {
+    if (typeof listener !== "function") return () => {}
     return subscribeListener(this.heartbeatListeners, listener)
   }
 
@@ -228,7 +261,8 @@ export class AgentEventService extends Service {
   }
 
   getCurrentSeq(runId: string): number {
-    return this.seqByRun.get(runId) ?? 0
+    const run = readAgentEventToken(runId)
+    return run ? (this.seqByRun.get(run) ?? 0) : 0
   }
 
   emitLifecycle(
@@ -250,10 +284,18 @@ export class AgentEventService extends Service {
     },
     sessionKey?: string,
   ): void {
+    const words = readAgentLifecycleData(data)
+    if (!words) {
+      logger.warn(
+        { src: "service:agent_event" },
+        "Lifecycle event words unreadable, skipping emission",
+      )
+      return
+    }
     this.emit({
       runId,
       stream: "lifecycle",
-      data,
+      data: words,
       sessionKey,
     })
   }
@@ -263,10 +305,18 @@ export class AgentEventService extends Service {
     data: MessageEventData,
     sessionKey?: string,
   ): void {
+    const words = readAgentMessageData(data)
+    if (!words) {
+      logger.warn(
+        { src: "service:agent_event" },
+        "Message event words unreadable, skipping emission",
+      )
+      return
+    }
     this.emit({
       runId,
       stream: "message",
-      data,
+      data: words as unknown as MessageEventData,
       sessionKey,
     })
   }
@@ -287,10 +337,18 @@ export class AgentEventService extends Service {
   }
 
   emitAction(runId: string, data: ActionEventData, sessionKey?: string): void {
+    const words = readAgentActionData(data)
+    if (!words) {
+      logger.warn(
+        { src: "service:agent_event" },
+        "Action event words unreadable, skipping emission",
+      )
+      return
+    }
     this.emit({
       runId,
       stream: "action",
-      data,
+      data: words as unknown as ActionEventData,
       sessionKey,
     })
   }
@@ -328,10 +386,18 @@ export class AgentEventService extends Service {
     data: EvaluatorEventData,
     sessionKey?: string,
   ): void {
+    const words = readAgentEvaluatorData(data)
+    if (!words) {
+      logger.warn(
+        { src: "service:agent_event" },
+        "Evaluator event words unreadable, skipping emission",
+      )
+      return
+    }
     this.emit({
       runId,
       stream: "evaluator",
-      data,
+      data: words as unknown as EvaluatorEventData,
       sessionKey,
     })
   }

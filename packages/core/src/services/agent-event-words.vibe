@@ -1,0 +1,562 @@
+// spec/core/events.md, "Each emission captures its payload and allocates the next run sequence"
+// spec/core/events.md, "Heartbeat snapshots use an explicit indicator before the default"
+//
+// One shared reader for the core agent-event words: the run, session,
+// agent and room identifiers, the stream word, the run-context
+// verbosity and heartbeat flag, the heartbeat status and indicator,
+// and the lifecycle, message, action and evaluator data words. These
+// are internal producer words with no shipped respelling, so the
+// closed tables read exact-literal only: a respelled or padded
+// status, indicator, verbosity or data type stays unknown instead of
+// being folded into a word it did not name. Identifiers and the
+// stream are exact tokens and are never trimmed or folded into a run,
+// agent, room or stream they did not name; the stream table stays
+// open, so any clean exact token is a stream of its own. The session
+// key, names, preview, reason and other descriptive text stay exactly
+// as written, including a nonblank padded session key; only a blank
+// or non-string text is unreadable, and an empty optional word reads
+// as absent, as the run-context merge already treated it.
+//
+// Each site used to read these words bare. A blank or padded run
+// identifier registered a context and allocated a sequence under a
+// run that renders as nothing or that no exact lookup would match, a
+// respelled verbosity and a truthy non-boolean heartbeat flag were
+// stored as run context, and padded or invisible-character agent and
+// room identifiers were kept beside the clean ones. An emission with
+// a blank run, a padded or zero-width stream, a non-record payload or
+// a non-string agent identifier reached every listener, a changing
+// run getter allocated the sequence under one run and reported
+// another, and a null event threw. A heartbeat with a respelled
+// status or indicator, a negative duration, truthy non-boolean media
+// and silent flags, a blank preview or a supplied timestamp replaced
+// the last heartbeat as written. The stored run context was also
+// handed back live, so a caller could rewrite it without registering.
+//
+// A context, event, heartbeat and each typed data word now read
+// once, from their own fields, into a snapshot; the generic event
+// payload record itself is kept by reference, as its identity
+// identifies the captured payload. An unreadable word refuses the
+// whole registration, emission or heartbeat instead of allocating a
+// sequence, replacing the last heartbeat or storing a context under
+// words nobody named. An absent or whitespace-only session key still
+// falls back to the saved session, and an explicit heartbeat
+// indicator still takes precedence over the status default.
+
+export type AgentVerboseLevelWord = "quiet" | "normal" | "verbose" | "debug"
+
+export type HeartbeatStatusWord =
+  | "sent"
+  | "ok-empty"
+  | "ok-token"
+  | "skipped"
+  | "failed"
+
+export type HeartbeatIndicatorWord = "ok" | "alert" | "error"
+
+export type AgentLifecycleTypeWord =
+  | "run_start"
+  | "run_end"
+  | "step_start"
+  | "step_end"
+  | "context_loaded"
+  | "action_start"
+  | "action_end"
+
+export type AgentMessageTypeWord = "received" | "sent" | "queued" | "failed"
+
+export type AgentActionTypeWord = "start" | "complete" | "error" | "skipped"
+
+export type AgentEvaluatorTypeWord = "start" | "complete" | "error" | "skipped"
+
+export interface AgentRunContextWords {
+  readonly sessionKey?: string
+  readonly verboseLevel?: AgentVerboseLevelWord
+  readonly isHeartbeat?: boolean
+  readonly agentId?: string
+  readonly roomId?: string
+}
+
+export interface AgentEventInputWords {
+  readonly runId: string
+  readonly stream: string
+  readonly data: Record<string, unknown>
+  readonly sessionKey?: string
+  readonly agentId?: string
+  readonly roomId?: string
+}
+
+export interface HeartbeatInputWords {
+  readonly status: HeartbeatStatusWord
+  readonly to?: string
+  readonly preview?: string
+  readonly durationMs?: number
+  readonly hasMedia?: boolean
+  readonly reason?: string
+  readonly channel?: string
+  readonly silent?: boolean
+  readonly indicatorType?: HeartbeatIndicatorWord
+}
+
+export interface AgentLifecycleDataWords {
+  readonly type: AgentLifecycleTypeWord
+  readonly stepName?: string
+  readonly actionName?: string
+  readonly duration?: number
+  readonly success?: boolean
+  readonly error?: string
+  readonly [key: string]: unknown
+}
+
+export interface AgentMessageDataWords {
+  readonly type: AgentMessageTypeWord
+  readonly messageId?: string
+  readonly channel?: string
+  readonly userId?: string
+  readonly roomId?: string
+  readonly content?: string
+  readonly hasAttachments?: boolean
+  readonly deliveredAt?: number
+  readonly error?: string
+  readonly [key: string]: unknown
+}
+
+export interface AgentActionDataWords {
+  readonly type: AgentActionTypeWord
+  readonly actionName: string
+  readonly handler?: string
+  readonly input?: Record<string, unknown>
+  readonly output?: Record<string, unknown>
+  readonly duration?: number
+  readonly success?: boolean
+  readonly error?: string
+  readonly memoryId?: string
+  readonly [key: string]: unknown
+}
+
+export interface AgentEvaluatorDataWords {
+  readonly type: AgentEvaluatorTypeWord
+  readonly evaluatorName: string
+  readonly validated?: boolean
+  readonly result?: unknown
+  readonly duration?: number
+  readonly error?: string
+  readonly messageId?: string
+  readonly [key: string]: unknown
+}
+
+function exactWord<T extends string>(
+  table: Record<string, T>,
+  value: unknown,
+): T | undefined {
+  if (typeof value !== "string") return undefined
+  return Object.hasOwn(table, value) ? table[value] : undefined
+}
+
+const verboseLevels: Record<string, AgentVerboseLevelWord> = {
+  quiet: "quiet",
+  normal: "normal",
+  verbose: "verbose",
+  debug: "debug",
+}
+
+const heartbeatStatuses: Record<string, HeartbeatStatusWord> = {
+  sent: "sent",
+  "ok-empty": "ok-empty",
+  "ok-token": "ok-token",
+  skipped: "skipped",
+  failed: "failed",
+}
+
+const heartbeatIndicators: Record<string, HeartbeatIndicatorWord> = {
+  ok: "ok",
+  alert: "alert",
+  error: "error",
+}
+
+const lifecycleTypes: Record<string, AgentLifecycleTypeWord> = {
+  run_start: "run_start",
+  run_end: "run_end",
+  step_start: "step_start",
+  step_end: "step_end",
+  context_loaded: "context_loaded",
+  action_start: "action_start",
+  action_end: "action_end",
+}
+
+const messageTypes: Record<string, AgentMessageTypeWord> = {
+  received: "received",
+  sent: "sent",
+  queued: "queued",
+  failed: "failed",
+}
+
+const actionTypes: Record<string, AgentActionTypeWord> = {
+  start: "start",
+  complete: "complete",
+  error: "error",
+  skipped: "skipped",
+}
+
+const evaluatorTypes: Record<string, AgentEvaluatorTypeWord> = {
+  start: "start",
+  complete: "complete",
+  error: "error",
+  skipped: "skipped",
+}
+
+export function readAgentVerboseLevel(
+  value: unknown,
+): AgentVerboseLevelWord | undefined {
+  return exactWord(verboseLevels, value)
+}
+
+export function readHeartbeatStatus(
+  value: unknown,
+): HeartbeatStatusWord | undefined {
+  return exactWord(heartbeatStatuses, value)
+}
+
+export function readHeartbeatIndicator(
+  value: unknown,
+): HeartbeatIndicatorWord | undefined {
+  return exactWord(heartbeatIndicators, value)
+}
+
+export function readHeartbeatIndicatorForStatus(
+  value: unknown,
+): HeartbeatIndicatorWord | undefined {
+  switch (readHeartbeatStatus(value)) {
+    case "ok-empty":
+    case "ok-token":
+      return "ok"
+    case "sent":
+      return "alert"
+    case "failed":
+      return "error"
+    default:
+      return undefined
+  }
+}
+
+// eslint-disable-next-line no-control-regex -- Identifiers refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedTokenCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readAgentEventToken(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined
+  if (value.trim() !== value || /\s/.test(value)) return undefined
+  return refusedTokenCharacter.test(value) ? undefined : value
+}
+
+export function readAgentEventText(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.trim() === "") return undefined
+  return value
+}
+
+function isAgentEventRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function ownAgentEventValue(
+  record: Record<string, unknown>,
+  key: string,
+): unknown {
+  try {
+    return Object.hasOwn(record, key) ? record[key] : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// An empty optional word reads as absent; a present word that does
+// not read refuses the whole snapshot. The refusal marker is distinct
+// from every readable word, including a boolean false.
+const refusedWord = Symbol("refusedWord")
+type RefusedWord = typeof refusedWord
+
+function optionalWord<T>(
+  value: unknown,
+  read: (word: unknown) => T | undefined,
+): T | undefined | RefusedWord {
+  if (value === undefined || value === "") return undefined
+  const word = read(value)
+  return word === undefined ? refusedWord : word
+}
+
+function optionalToken(value: unknown): string | undefined | RefusedWord {
+  return optionalWord(value, readAgentEventToken)
+}
+
+function optionalText(value: unknown): string | undefined | RefusedWord {
+  return optionalWord(value, readAgentEventText)
+}
+
+function optionalBoolean(value: unknown): boolean | undefined | RefusedWord {
+  if (value === undefined) return undefined
+  return typeof value === "boolean" ? value : refusedWord
+}
+
+function optionalCount(value: unknown): number | undefined | RefusedWord {
+  if (value === undefined) return undefined
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : refusedWord
+}
+
+function optionalRecord(
+  value: unknown,
+): Record<string, unknown> | undefined | RefusedWord {
+  if (value === undefined) return undefined
+  return isAgentEventRecord(value) ? value : refusedWord
+}
+
+export function readAgentRunContext(
+  value: unknown,
+): AgentRunContextWords | undefined {
+  if (!isAgentEventRecord(value)) return undefined
+  const sessionKey = optionalText(ownAgentEventValue(value, "sessionKey"))
+  const verboseRaw = ownAgentEventValue(value, "verboseLevel")
+  const verboseLevel = optionalWord(verboseRaw, readAgentVerboseLevel)
+  const isHeartbeat = optionalBoolean(ownAgentEventValue(value, "isHeartbeat"))
+  const agentId = optionalToken(ownAgentEventValue(value, "agentId"))
+  const roomId = optionalToken(ownAgentEventValue(value, "roomId"))
+  if (
+    sessionKey === refusedWord
+    || verboseLevel === refusedWord
+    || isHeartbeat === refusedWord
+    || agentId === refusedWord
+    || roomId === refusedWord
+  ) {
+    return undefined
+  }
+  return { sessionKey, verboseLevel, isHeartbeat, agentId, roomId }
+}
+
+export function readAgentEventInput(
+  value: unknown,
+): AgentEventInputWords | undefined {
+  if (!isAgentEventRecord(value)) return undefined
+  const runId = readAgentEventToken(ownAgentEventValue(value, "runId"))
+  const stream = readAgentEventToken(ownAgentEventValue(value, "stream"))
+  const data = ownAgentEventValue(value, "data")
+  const sessionRaw = ownAgentEventValue(value, "sessionKey")
+  // An absent or whitespace-only session key falls back to the saved
+  // session; a nonblank one is retained verbatim.
+  const sessionKey = typeof sessionRaw === "string" && sessionRaw.trim() === ""
+    ? undefined
+    : optionalText(sessionRaw)
+  const agentId = optionalToken(ownAgentEventValue(value, "agentId"))
+  const roomId = optionalToken(ownAgentEventValue(value, "roomId"))
+  if (
+    !runId
+    || !stream
+    || !isAgentEventRecord(data)
+    || sessionKey === refusedWord
+    || agentId === refusedWord
+    || roomId === refusedWord
+  ) {
+    return undefined
+  }
+  return { runId, stream, data, sessionKey, agentId, roomId }
+}
+
+export function readHeartbeatInput(
+  value: unknown,
+): HeartbeatInputWords | undefined {
+  if (!isAgentEventRecord(value)) return undefined
+  const status = readHeartbeatStatus(ownAgentEventValue(value, "status"))
+  const to = optionalText(ownAgentEventValue(value, "to"))
+  const preview = optionalText(ownAgentEventValue(value, "preview"))
+  const durationMs = optionalCount(ownAgentEventValue(value, "durationMs"))
+  const hasMedia = optionalBoolean(ownAgentEventValue(value, "hasMedia"))
+  const reason = optionalText(ownAgentEventValue(value, "reason"))
+  const channel = optionalText(ownAgentEventValue(value, "channel"))
+  const silent = optionalBoolean(ownAgentEventValue(value, "silent"))
+  const indicatorType = optionalWord(
+    ownAgentEventValue(value, "indicatorType"),
+    readHeartbeatIndicator,
+  )
+  if (
+    !status
+    || to === refusedWord
+    || preview === refusedWord
+    || durationMs === refusedWord
+    || hasMedia === refusedWord
+    || reason === refusedWord
+    || channel === refusedWord
+    || silent === refusedWord
+    || indicatorType === refusedWord
+  ) {
+    return undefined
+  }
+  return {
+    status,
+    to,
+    preview,
+    durationMs,
+    hasMedia,
+    reason,
+    channel,
+    silent,
+    indicatorType,
+  }
+}
+
+function copiedData(
+  value: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  try {
+    return { ...value }
+  } catch {
+    return undefined
+  }
+}
+
+export function readAgentLifecycleData(
+  value: unknown,
+): AgentLifecycleDataWords | undefined {
+  if (!isAgentEventRecord(value)) return undefined
+  const type = exactWord(lifecycleTypes, ownAgentEventValue(value, "type"))
+  const stepName = optionalText(ownAgentEventValue(value, "stepName"))
+  const actionName = optionalText(ownAgentEventValue(value, "actionName"))
+  const duration = optionalCount(ownAgentEventValue(value, "duration"))
+  const success = optionalBoolean(ownAgentEventValue(value, "success"))
+  const error = optionalText(ownAgentEventValue(value, "error"))
+  if (
+    !type
+    || stepName === refusedWord
+    || actionName === refusedWord
+    || duration === refusedWord
+    || success === refusedWord
+    || error === refusedWord
+  ) {
+    return undefined
+  }
+  const data = copiedData(value)
+  if (!data) return undefined
+  return { ...data, type, stepName, actionName, duration, success, error }
+}
+
+export function readAgentMessageData(
+  value: unknown,
+): AgentMessageDataWords | undefined {
+  if (!isAgentEventRecord(value)) return undefined
+  const type = exactWord(messageTypes, ownAgentEventValue(value, "type"))
+  const messageId = optionalToken(ownAgentEventValue(value, "messageId"))
+  const channel = optionalText(ownAgentEventValue(value, "channel"))
+  const userId = optionalToken(ownAgentEventValue(value, "userId"))
+  const roomId = optionalToken(ownAgentEventValue(value, "roomId"))
+  const content = optionalText(ownAgentEventValue(value, "content"))
+  const hasAttachments = optionalBoolean(
+    ownAgentEventValue(value, "hasAttachments"),
+  )
+  const deliveredAt = optionalCount(ownAgentEventValue(value, "deliveredAt"))
+  const error = optionalText(ownAgentEventValue(value, "error"))
+  if (
+    !type
+    || messageId === refusedWord
+    || channel === refusedWord
+    || userId === refusedWord
+    || roomId === refusedWord
+    || content === refusedWord
+    || hasAttachments === refusedWord
+    || deliveredAt === refusedWord
+    || error === refusedWord
+  ) {
+    return undefined
+  }
+  const data = copiedData(value)
+  if (!data) return undefined
+  return {
+    ...data,
+    type,
+    messageId,
+    channel,
+    userId,
+    roomId,
+    content,
+    hasAttachments,
+    deliveredAt,
+    error,
+  }
+}
+
+export function readAgentActionData(
+  value: unknown,
+): AgentActionDataWords | undefined {
+  if (!isAgentEventRecord(value)) return undefined
+  const type = exactWord(actionTypes, ownAgentEventValue(value, "type"))
+  const actionName = readAgentEventText(ownAgentEventValue(value, "actionName"))
+  const handler = optionalText(ownAgentEventValue(value, "handler"))
+  const input = optionalRecord(ownAgentEventValue(value, "input"))
+  const output = optionalRecord(ownAgentEventValue(value, "output"))
+  const duration = optionalCount(ownAgentEventValue(value, "duration"))
+  const success = optionalBoolean(ownAgentEventValue(value, "success"))
+  const error = optionalText(ownAgentEventValue(value, "error"))
+  const memoryId = optionalToken(ownAgentEventValue(value, "memoryId"))
+  if (
+    !type
+    || !actionName
+    || handler === refusedWord
+    || input === refusedWord
+    || output === refusedWord
+    || duration === refusedWord
+    || success === refusedWord
+    || error === refusedWord
+    || memoryId === refusedWord
+  ) {
+    return undefined
+  }
+  const data = copiedData(value)
+  if (!data) return undefined
+  return {
+    ...data,
+    type,
+    actionName,
+    handler,
+    input,
+    output,
+    duration,
+    success,
+    error,
+    memoryId,
+  }
+}
+
+export function readAgentEvaluatorData(
+  value: unknown,
+): AgentEvaluatorDataWords | undefined {
+  if (!isAgentEventRecord(value)) return undefined
+  const type = exactWord(evaluatorTypes, ownAgentEventValue(value, "type"))
+  const evaluatorName = readAgentEventText(
+    ownAgentEventValue(value, "evaluatorName"),
+  )
+  const validated = optionalBoolean(ownAgentEventValue(value, "validated"))
+  const duration = optionalCount(ownAgentEventValue(value, "duration"))
+  const error = optionalText(ownAgentEventValue(value, "error"))
+  const messageId = optionalToken(ownAgentEventValue(value, "messageId"))
+  if (
+    !type
+    || !evaluatorName
+    || validated === refusedWord
+    || duration === refusedWord
+    || error === refusedWord
+    || messageId === refusedWord
+  ) {
+    return undefined
+  }
+  const data = copiedData(value)
+  if (!data) return undefined
+  const result = ownAgentEventValue(value, "result")
+  return {
+    ...data,
+    type,
+    evaluatorName,
+    validated,
+    result,
+    duration,
+    error,
+    messageId,
+  }
+}

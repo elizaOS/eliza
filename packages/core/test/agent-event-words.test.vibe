@@ -1,0 +1,302 @@
+// spec/core/events.md, "Each emission captures its payload and allocates the next run sequence"
+// spec/core/events.md, "Heartbeat snapshots use an explicit indicator before the default"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readAgentActionData,
+  readAgentEvaluatorData,
+  readAgentEventInput,
+  readAgentEventText,
+  readAgentEventToken,
+  readAgentLifecycleData,
+  readAgentMessageData,
+  readAgentRunContext,
+  readAgentVerboseLevel,
+  readHeartbeatIndicator,
+  readHeartbeatIndicatorForStatus,
+  readHeartbeatInput,
+  readHeartbeatStatus,
+} from "../src/services/agent-event-words.vibe"
+
+describe("agent event words", () => {
+  it("reads verbosity, heartbeat status and indicator exact-literal only", () => {
+    assert.strictEqual(readAgentVerboseLevel("debug"), "debug")
+    assert.strictEqual(readAgentVerboseLevel("quiet"), "quiet")
+    assert.strictEqual(readHeartbeatStatus("ok-empty"), "ok-empty")
+    assert.strictEqual(readHeartbeatStatus("skipped"), "skipped")
+    assert.strictEqual(readHeartbeatIndicator("alert"), "alert")
+    for (const value of ["DEBUG", " debug", "loud", "", null, 42, true, ["debug"], {}, "constructor"]) {
+      assert.strictEqual(readAgentVerboseLevel(value), undefined, JSON.stringify(value))
+    }
+    for (const value of ["SENT", "sent ", "ok_empty", "sentt", "", null, 42, {}, "toString"]) {
+      assert.strictEqual(readHeartbeatStatus(value), undefined, JSON.stringify(value))
+    }
+    for (const value of ["OK", " ok", "warning", "", null, 42, {}]) {
+      assert.strictEqual(readHeartbeatIndicator(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readHeartbeatIndicatorForStatus("sent"), "alert")
+    assert.strictEqual(readHeartbeatIndicatorForStatus("ok-token"), "ok")
+    assert.strictEqual(readHeartbeatIndicatorForStatus("failed"), "error")
+    assert.strictEqual(readHeartbeatIndicatorForStatus("skipped"), undefined)
+    assert.strictEqual(readHeartbeatIndicatorForStatus("SENT"), undefined)
+  })
+
+  it("reads run, agent, room and stream as clean exact tokens without folding", () => {
+    assert.strictEqual(readAgentEventToken("run-1"), "run-1")
+    assert.strictEqual(readAgentEventToken("voice-transcript"), "voice-transcript")
+    assert.strictEqual(readAgentEventToken("Error"), "Error")
+    for (const value of ["", " ", " run-1", "run-1 ", "run 1", "run\u200b1", "\ufeffrun-1", 42, null, undefined, {}]) {
+      assert.strictEqual(readAgentEventToken(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("keeps descriptive text exactly as written, blank reads as unreadable", () => {
+    assert.strictEqual(readAgentEventText("  routed  "), "  routed  ")
+    assert.strictEqual(readAgentEventText("step one"), "step one")
+    for (const value of ["", "   ", 42, null, undefined, ["routed"]]) {
+      assert.strictEqual(readAgentEventText(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads a run context snapshot, empty optional words absent", () => {
+    assert.deepStrictEqual(
+      readAgentRunContext({
+        sessionKey: "  routed  ",
+        verboseLevel: "verbose",
+        isHeartbeat: false,
+        agentId: "agent-1",
+        roomId: "room-1",
+      }),
+      {
+        sessionKey: "  routed  ",
+        verboseLevel: "verbose",
+        isHeartbeat: false,
+        agentId: "agent-1",
+        roomId: "room-1",
+      },
+    )
+    assert.deepStrictEqual(readAgentRunContext({}), {
+      sessionKey: undefined,
+      verboseLevel: undefined,
+      isHeartbeat: undefined,
+      agentId: undefined,
+      roomId: undefined,
+    })
+    assert.deepStrictEqual(
+      readAgentRunContext({ sessionKey: "", verboseLevel: "", agentId: "" }),
+      {
+        sessionKey: undefined,
+        verboseLevel: undefined,
+        isHeartbeat: undefined,
+        agentId: undefined,
+        roomId: undefined,
+      },
+    )
+    for (const value of [
+      null,
+      undefined,
+      "context",
+      { sessionKey: "  " },
+      { verboseLevel: "VERBOSE" },
+      { verboseLevel: "loud" },
+      { isHeartbeat: "yes" },
+      { isHeartbeat: 1 },
+      { agentId: " agent-1" },
+      { roomId: "room\u200b1" },
+    ]) {
+      assert.strictEqual(readAgentRunContext(value), undefined, JSON.stringify(value))
+    }
+    assert.deepStrictEqual(
+      readAgentRunContext(
+        Object.create({ sessionKey: "inherited", verboseLevel: "debug" }),
+      ),
+      {
+        sessionKey: undefined,
+        verboseLevel: undefined,
+        isHeartbeat: undefined,
+        agentId: undefined,
+        roomId: undefined,
+      },
+    )
+  })
+
+  it("reads an event snapshot once, payload record kept by reference", () => {
+    const data = { type: "warning", message: "careful" }
+    const read = readAgentEventInput({
+      runId: "run-1",
+      stream: "tool",
+      data,
+      sessionKey: "  routed  ",
+      agentId: "agent-1",
+      roomId: "room-1",
+    })
+    assert.strictEqual(read?.runId, "run-1")
+    assert.strictEqual(read?.stream, "tool")
+    assert.strictEqual(read?.data, data)
+    assert.strictEqual(read?.sessionKey, "  routed  ")
+    assert.strictEqual(read?.agentId, "agent-1")
+    assert.strictEqual(read?.roomId, "room-1")
+    const fallback = readAgentEventInput({
+      runId: "run-1",
+      stream: "custom-stream",
+      data,
+      sessionKey: "   ",
+    })
+    assert.strictEqual(fallback?.stream, "custom-stream")
+    assert.strictEqual(fallback?.sessionKey, undefined)
+    let reads = 0
+    const changing = {
+      get runId() {
+        return ++reads === 1 ? "run-a" : "run-b"
+      },
+      stream: "tool",
+      data,
+    }
+    assert.strictEqual(readAgentEventInput(changing)?.runId, "run-a")
+    assert.strictEqual(reads, 1)
+    const base = { runId: "run-1", stream: "tool", data }
+    for (const value of [
+      null,
+      undefined,
+      "event",
+      {},
+      { ...base, runId: "" },
+      { ...base, runId: " run-1" },
+      { ...base, stream: " error " },
+      { ...base, stream: "error\u200b" },
+      { ...base, data: null },
+      { ...base, data: [] },
+      { ...base, data: "payload" },
+      { ...base, sessionKey: 42 },
+      { ...base, agentId: 42 },
+      { ...base, agentId: " agent-1" },
+      { ...base, roomId: "room 1" },
+      Object.create(base),
+    ]) {
+      assert.strictEqual(readAgentEventInput(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads a heartbeat snapshot, explicit indicator kept exact", () => {
+    assert.deepStrictEqual(
+      readHeartbeatInput({
+        status: "sent",
+        to: "owner",
+        preview: "posted",
+        durationMs: 12,
+        hasMedia: false,
+        reason: "scheduled",
+        channel: "discord",
+        silent: true,
+        indicatorType: "ok",
+      }),
+      {
+        status: "sent",
+        to: "owner",
+        preview: "posted",
+        durationMs: 12,
+        hasMedia: false,
+        reason: "scheduled",
+        channel: "discord",
+        silent: true,
+        indicatorType: "ok",
+      },
+    )
+    assert.strictEqual(readHeartbeatInput({ status: "skipped" })?.status, "skipped")
+    for (const value of [
+      null,
+      undefined,
+      {},
+      { status: "SENT" },
+      { status: "sentt" },
+      { status: "sent", indicatorType: "OK" },
+      { status: "sent", durationMs: -1 },
+      { status: "sent", durationMs: Number.NaN },
+      { status: "sent", durationMs: "12" },
+      { status: "sent", hasMedia: "yes" },
+      { status: "sent", silent: 1 },
+      { status: "sent", preview: "  " },
+      { status: "sent", channel: 42 },
+      Object.create({ status: "sent" }),
+    ]) {
+      assert.strictEqual(readHeartbeatInput(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads lifecycle, message, action and evaluator data words exact-literal", () => {
+    assert.strictEqual(
+      readAgentLifecycleData({ type: "run_start", stepName: "step one", success: true })?.type,
+      "run_start",
+    )
+    assert.strictEqual(
+      readAgentMessageData({
+        type: "received",
+        messageId: "msg-1",
+        channel: "discord",
+        content: "hello",
+        hasAttachments: false,
+      })?.type,
+      "received",
+    )
+    assert.strictEqual(
+      readAgentActionData({ type: "complete", actionName: "SEARCH", duration: 3, success: true })?.actionName,
+      "SEARCH",
+    )
+    assert.strictEqual(
+      readAgentEvaluatorData({ type: "complete", evaluatorName: "quality", validated: false })?.validated,
+      false,
+    )
+    for (const value of [
+      { type: "RUN_START" },
+      { type: "run-start" },
+      { type: "run_start", success: "yes" },
+      { type: "run_start", duration: -1 },
+      { type: "run_start", stepName: "  " },
+      null,
+      {},
+    ]) {
+      assert.strictEqual(readAgentLifecycleData(value), undefined, JSON.stringify(value))
+    }
+    for (const value of [
+      { type: "RECEIVED" },
+      { type: "received", messageId: " msg-1" },
+      { type: "received", hasAttachments: "no" },
+      { type: "received", deliveredAt: -1 },
+      { type: "received", content: "  " },
+      null,
+      {},
+    ]) {
+      assert.strictEqual(readAgentMessageData(value), undefined, JSON.stringify(value))
+    }
+    for (const value of [
+      { type: "COMPLETE", actionName: "SEARCH" },
+      { type: "complete", actionName: "  " },
+      { type: "complete" },
+      { type: "complete", actionName: "SEARCH", input: [] },
+      { type: "complete", actionName: "SEARCH", success: 1 },
+      { type: "complete", actionName: "SEARCH", memoryId: " mem-1" },
+      null,
+      {},
+    ]) {
+      assert.strictEqual(readAgentActionData(value), undefined, JSON.stringify(value))
+    }
+    for (const value of [
+      { type: "COMPLETE", evaluatorName: "quality" },
+      { type: "complete", evaluatorName: "" },
+      { type: "complete" },
+      { type: "complete", evaluatorName: "quality", validated: "yes" },
+      { type: "complete", evaluatorName: "quality", messageId: "msg 1" },
+      null,
+      {},
+    ]) {
+      assert.strictEqual(readAgentEvaluatorData(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("copies typed data so later caller edits do not rewrite the snapshot", () => {
+    const data = { type: "received", content: "hello", extra: "kept" }
+    const read = readAgentMessageData(data)
+    data.content = "changed"
+    assert.strictEqual(read?.content, "hello")
+    assert.strictEqual(read?.extra, "kept")
+  })
+})
