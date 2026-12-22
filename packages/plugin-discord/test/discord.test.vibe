@@ -271,6 +271,11 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     let nested: Record<string, unknown> = { text: "leaf" }
     for (let i = 0; i < 60; i += 1) nested = { content: nested }
     const boundedText = normalizeDiscordMessageText(nested)
+    const sharedPart = { text: "again" }
+    assert.strictEqual(normalizeDiscordMessageText({ parts: [sharedPart, sharedPart] }), "again\nagain")
+    const cyclicPart: Record<string, unknown> = { text: "loop" }
+    cyclicPart.content = cyclicPart
+    assert.strictEqual(normalizeDiscordMessageText(cyclicPart), "loop")
     const coalesced = formatCoalescedDiscordMessages("123456789012345678", [
       { id: "1001", authorName: "Alice", text: "first", attachments: [{ id: "att-1", url: "https://cdn.discordapp.com/a.png", title: "a.png", source: "discord" }] },
       { id: "1002", authorName: "Bob", text: "second", attachments: [{ id: "att-2", url: "https://cdn.discordapp.com/b.png", title: "b.png", source: "discord" }] },
