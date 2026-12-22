@@ -11,6 +11,7 @@ import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { revokedCodes, type AccountUpdate, type BotCallbackRequest, type ForwardRequest, type IncomingUpdate, type MeProfileUpdate, type ObserveSendReceipt, type PinRequest, type RequestWebAppRequest, type SendMediaRequest, type SignInAnswer, type TelegramUserApi } from "./api.vibe"
 import { telegramDayHistory, type DayHistory, type DayWindow } from "./day-history.vibe"
 import { checkCloudPassword, signInWithCode } from "./sign-in.egress.vibe"
+import { readTelegramCodeWord, readTelegramPhoneWord } from "../identifier-words.vibe"
 
 module files {
   import { createHash, randomUUID } from "node:crypto"
@@ -605,9 +606,9 @@ const secretPassword = Schema.decodeUnknownSync(AccountSchemas.SecretPassword)
 
 function signInEvent(step: SignInStep, current: typeof signedOut, now: number) {
   return match (step) {
-    when { kind: "phone", let phone }: { type: "sendCode" as const, phone: phone.trim(), now };
+    when { kind: "phone", let phone }: { type: "sendCode" as const, phone: readTelegramPhoneWord(phone) ?? phone, now };
     when { kind: "resend" }: { type: "resendCode" as const, now };
-    when { kind: "code", let code }: { type: "verifyCode" as const, code: secretCode(code.trim()), now };
+    when { kind: "code", let code }: { type: "verifyCode" as const, code: secretCode(readTelegramCodeWord(code) ?? code), now };
     when { kind: "password", let password }: { type: "checkPassword" as const, password: secretPassword(password), now };
     when { kind: "qr" }: current.stage === "QrPending" && current.qrExpiresAt > 0 ? { type: "checkQr" as const, now } : { type: "startQr" as const, now };
     when { kind: "back" }: { type: "backToPhone" as const };

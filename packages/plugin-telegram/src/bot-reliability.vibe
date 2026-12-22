@@ -1,5 +1,6 @@
 // spec/telegram/index.md, "Only the current poller can mark its claim healthy, terminated or released"; spec/telegram/index.md, "Bot webhook requests require a matching secret when enabled and advance update offsets strictly monotonically"; spec/telegram/index.md, "Outbound Bot API sends obey bounded 429 retry-after cooldowns and drain in-flight work before stopping"
 import type { Sender } from "../gen/_machine.ts"
+import { readTelegramIdentifierWord, readTelegramSecretWord, telegramIdentifierWordsValid } from "./identifier-words.vibe"
 import {
   beginTelegramDrain, beginTelegramOutbound, completeTelegramOutbound, computeTelegramRetryDelayMs, finishTelegramDrain, initial, initialDeliveryState, initialWebhookGuard, machineOver, recordTelegramRateLimit, telegramOutboundAllowed, telegramWebhookAccepts, telegramWebhookAdvance,
   type Event as PollerEvent, type Machine as PollerMachine, type TelegramClaim, type TelegramDeliveryState, type TelegramMode, type TelegramPoller, type TelegramWebhookGuardState,
@@ -52,10 +53,12 @@ export function createTelegramPollerRegistry(): TelegramPollerRegistry {
 
   return {
     effect step(key, event, by) {
+      if (readTelegramIdentifierWord(key, 256) === undefined) return false
       const entry = try entryOf(key)
       return map(entry.machine.send(event, by), () => true) catch () => false
     },
     effect claim(key, request, by) {
+      if (readTelegramIdentifierWord(key, 256) === undefined || !telegramIdentifierWordsValid([[request.instanceId], [request.ownerId], [request.accountId]])) return undefined
       const entry = try entryOf(key)
       const current = try entry.machine.get()
       const claim: TelegramClaim = { ...request, generation: current.claim.generation + 1 }
@@ -63,10 +66,12 @@ export function createTelegramPollerRegistry(): TelegramPollerRegistry {
       return accepted ? claim : undefined
     },
     effect state(key) {
+      if (readTelegramIdentifierWord(key, 256) === undefined) return initial
       const existing = entries.get(key)
       return existing === undefined ? initial : try existing.machine.get()
     },
     effect isOwner(key, instanceId) {
+      if (readTelegramIdentifierWord(key, 256) === undefined || readTelegramIdentifierWord(instanceId) === undefined) return false
       const existing = entries.get(key)
       if (existing === undefined) return false
       const current = try existing.machine.get()
@@ -92,10 +97,20 @@ export function createTelegramWebhookGuard(): TelegramWebhookGuard {
 
   return {
     configure(accountId, secret, options) {
-      const trimmed = secret?.trim() ?? ""
+      if (readTelegramIdentifierWord(accountId) === undefined) return { ...initialWebhookGuard, configured: true, requireSecret: true }
+      const exact = readTelegramSecretWord(secret)
       const existing = states.get(accountId) ?? initialWebhookGuard
-      if (trimmed.length > 0) {
-        secrets.set(accountId, Redacted.make(trimmed))
+      if (secret !== undefined && exact === undefined) {
+        // A padded or respelled secret word grants nothing: require
+        // a secret, store none, never fold it into its clean twin
+        // and never fall back to unsigned.
+        secrets.delete(accountId)
+        const refused: TelegramWebhookGuardState = { ...existing, configured: true, requireSecret: true }
+        states.set(accountId, refused)
+        return refused
+      }
+      if (exact !== undefined) {
+        secrets.set(accountId, Redacted.make(exact))
         const next: TelegramWebhookGuardState = { ...existing, configured: true, requireSecret: true }
         states.set(accountId, next)
         return next
@@ -106,6 +121,7 @@ export function createTelegramWebhookGuard(): TelegramWebhookGuard {
       return next
     },
     verifyAndAccept(accountId, updateId, providedSecret) {
+      if (readTelegramIdentifierWord(accountId) === undefined) return { accepted: false, reason: "not_configured" }
       const current = states.get(accountId)
       if (current === undefined || !current.configured) return { accepted: false, reason: "not_configured" }
       const stored = secrets.get(accountId)
@@ -119,13 +135,14 @@ export function createTelegramWebhookGuard(): TelegramWebhookGuard {
       return { accepted: true, lastUpdateId: next.lastUpdateId }
     },
     observeOffset(accountId, updateId) {
-      if (!Number.isSafeInteger(updateId)) return false
+      if (readTelegramIdentifierWord(accountId) === undefined || !Number.isSafeInteger(updateId)) return false
       const current = states.get(accountId) ?? { configured: true, requireSecret: false, lastUpdateId: 0 }
       if (!telegramWebhookAccepts(current, updateId, true)) return false
       states.set(accountId, telegramWebhookAdvance(current, updateId, true))
       return true
     },
     state(accountId) {
+      if (readTelegramIdentifierWord(accountId) === undefined) return initialWebhookGuard
       return states.get(accountId) ?? initialWebhookGuard
     },
   }

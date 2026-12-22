@@ -10,6 +10,7 @@ import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import * as From from "../senders.auth.vibe"
 import type { DayHistory } from "./day-history.vibe"
 import type { TelegramAccount, TelegramAccountRefused } from "./service.vibe"
+import { readTelegramPeerWord, readTelegramTargetWord, readTelegramUsernameWord, telegramTargetResemblesIdentifier } from "../identifier-words.vibe"
 
 export const telegramAccountProviderName = telegramAccountInstance.instance.name
 
@@ -241,21 +242,24 @@ function dayResult(found: DayHistory): Handled<readonly []> {
   return { text, data: { complete, messages }, filed: [] }
 }
 
-const peerKey = /^(?:user|chat|channel):[1-9][0-9]{0,15}$/
-const addressed = /^(?:@[A-Za-z][A-Za-z0-9_]{3,31}|\+?[0-9][0-9 ()-]{4,22})$/
 const bareUsername = /^[A-Za-z][A-Za-z0-9_]{3,31}$/
 
 export type Found = { readonly kind: "found"; readonly chat: TelegramChat | { readonly chat: string; readonly title: string; readonly canPost: boolean } } | { readonly kind: "none" } | { readonly kind: "several"; readonly titles: readonly string[] }
 
 export effect function findChat(account: TelegramAccount, name: string): Found!TelegramAccountRefused {
-  if (peerKey.test(name)) {
+  // Identifier targets read exact-literal: a padded or invisible
+  // respelling of a peer key, @username or phone refuses instead
+  // of resolving to its clean twin or falling through to titles.
+  if (telegramTargetResemblesIdentifier(name)) return { kind: "none" }
+  if (readTelegramPeerWord(name) !== undefined) {
     const known = account.chat(name) catch effect (failure) => {
       if (failure.code === "PEER_ID_INVALID") return undefined
       throw failure
     }
     return known === undefined ? { kind: "none" } : { kind: "found", chat: known }
   }
-  const query = name.replace(/^@/, "")
+  const username = readTelegramUsernameWord(name)
+  const query = username ?? name.trim()
   const asked = query.toLowerCase()
   const pages = try Effect.forEach(["all", "archived"] as const, (filter) => account.chats({ filter, folderId: 0, query, cursor: "", limit: 20 }))
   const chats = pages.flatMap((page) => page.chats)
@@ -264,7 +268,7 @@ export effect function findChat(account: TelegramAccount, name: string): Found!T
   if (exact.length > 1) return { kind: "several", titles: exact.map((chat) => chat.title) }
   if (chats.length === 1) return { kind: "found", chat: chats[0] }
   if (chats.length > 1) return { kind: "several", titles: chats.slice(0, 5).map((chat) => chat.title) }
-  if (!addressed.test(name)) return { kind: "none" }
+  if (readTelegramTargetWord(name) === undefined) return { kind: "none" }
   const person = try account.resolve(name)
   return person === undefined ? { kind: "none" } : { kind: "found", chat: { chat: person.chat, title: [person.person.firstName, person.person.lastName].filter(Boolean).join(" "), canPost: true } }
 }
@@ -334,8 +338,8 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent, 
     describe: { chat: chatDescription, limit: `Max messages (1-${maxReadLimit}).` },
     handle: {
       ReadTelegramChat: ({ chat, limit }) => signedIn(effect () => {
-        const named = chat.trim()
-        if (!(try agent.read("ReadMessages", named, limit, ""))) return refused(named === "" ? "Say which Telegram chat to read." : boundsText, "bounds")
+        const named = chat
+        if (!(try agent.read("ReadMessages", named, limit, ""))) return refused(named.trim() === "" ? "Say which Telegram chat to read." : boundsText, "bounds")
         const target = try findOrRefuse(account, named)
         if ("refused" in target) return target
         const page = account.history(target.chat, "", limit) catch (failure) => ({ failed: failure.code })
@@ -358,8 +362,8 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent, 
       SearchTelegram: (search) => signedIn(effect () => {
         const query = search.query.trim()
         if (!(try agent.read("SearchMessages", "", search.limit, query))) return refused(query === "" ? "Say what to search for." : boundsText, "bounds")
-        const named = search.chat.tag === "SomeText" ? search.chat.given.trim() : ""
-        const target = named === "" ? undefined : try findOrRefuse(account, named)
+        const named = search.chat.tag === "SomeText" ? search.chat.given : ""
+        const target = named.trim() === "" ? undefined : try findOrRefuse(account, named)
         if (target !== undefined && "refused" in target) return target
         const page = account.search(query, target?.chat ?? "", "", search.limit) catch (failure) => ({ failed: failure.code })
         if ("failed" in page) return unavailable(page.failed)
@@ -404,7 +408,7 @@ export function telegramActions(account: TelegramAccount, agent: TelegramAgent, 
       ProposeTelegramSend: (send) => signedIn(effect () => {
         const text = send.text.trim()
         if (text === "") return refused("Say what the message should say.", "missing-text")
-        const target = try findOrRefuse(account, send.chat.trim())
+        const target = try findOrRefuse(account, send.chat)
         if ("refused" in target) return target
         if (!target.canPost) return refused(`${target.title} is a read-only channel; nothing can be sent there.`, "read-only")
         const shown = agent.propose(target.chat, text) catch (failure) => ({ failed: failure._tag === "ProposalRefused" ? refused(failure.message, failure.code) : unavailable(failure.code) })

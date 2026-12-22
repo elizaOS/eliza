@@ -1,0 +1,137 @@
+// spec/telegram/index.md, "The effective Telegram allowlist can deny all chats, and DMs default to pairing when no list is set"; spec/telegram/index.md, "Bot webhook requests require a matching secret when enabled and advance update offsets strictly monotonically"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
+//
+// One shared reader for the identifier words Telegram admission,
+// webhook/poller guarding, chat targeting, route queries and
+// sign-in bind: account/instance/owner and poller-key words, the
+// webhook secret word, bot chat and allowlist-entry words, peer
+// keys, @username and phone address words, filter/folder/cursor/
+// limit/offset/revision words, send idempotency keys, the API id
+// word, phone and confirmation-code words, and the API-root URL
+// word. Each site used to trim or URL-fold these words on its own,
+// so a padded webhook secret configured as its clean twin, padded
+// peer/filter/limit route queries read as the clean words, a
+// padded @username or peer target resolved to the clean chat, a
+// padded API id, phone or code folded clean, and a padded account
+// word opened a separate webhook-offset state beside the clean
+// one. These are granting, confirmation or binding words, so they
+// read exact-literal only against the shipped spellings: never
+// trimmed, folded or cleaned into the word they resemble, and a
+// refused word grants/binds nothing. Descriptive text — chat
+// titles, search words, message text, device/app names and profile
+// names — is untouched and keeps its own handling.
+// eslint-disable-next-line no-control-regex -- Telegram identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+const identifierWord = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/
+const peerWord = /^(?:user|chat|channel):[1-9][0-9]{0,15}$/
+const botChatWord = /^-?[0-9]{1,20}$/
+const usernameWord = /^@([A-Za-z][A-Za-z0-9_]{3,31})$/
+const bareUsernameWord = /^[A-Za-z][A-Za-z0-9_]{3,31}$/
+const phoneWord = /^\+?[0-9](?:[0-9 ()-]{3,21}[0-9])$/
+const secretWord = /^[A-Za-z0-9_-]{1,256}$/
+const apiIdWord = /^[1-9][0-9]{0,11}$/
+const codeWord = /^[0-9]{3,8}$/
+const countWord = /^[0-9]{1,7}$/
+const revisionWord = /^-?[1-9][0-9]{0,19}$/
+
+export function readTelegramIdentifierWord(value: unknown, limit = 128): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > limit) return undefined
+  if (refusedIdentifierCharacter.test(value)) return undefined
+  return identifierWord.test(value) ? value : undefined
+}
+
+export function readTelegramPeerWord(value: unknown): string | undefined {
+  return typeof value === "string" && peerWord.test(value) ? value : undefined
+}
+
+export function readTelegramBotChatWord(value: unknown): string | undefined {
+  return typeof value === "string" && botChatWord.test(value) ? value : undefined
+}
+
+// Returns the bare username spelling exactly as written after the
+// one shipped @; case comparison against a chat's username stays
+// the caller's platform rule, padding/invisible respellings refuse.
+export function readTelegramUsernameWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return usernameWord.exec(value)?.[1]
+}
+
+export function readTelegramPhoneWord(value: unknown): string | undefined {
+  return typeof value === "string" && phoneWord.test(value) && /[0-9]/.test(value) ? value : undefined
+}
+
+// A chat target that names a person/chat by identifier: peer key,
+// @username or phone, exact-literal. A descriptive title is not an
+// identifier word and returns undefined here for its own path; a
+// padded or respelled identifier also returns undefined, and
+// telegramTargetResemblesIdentifier tells the caller to refuse it
+// instead of falling through to title search.
+export function readTelegramTargetWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (readTelegramPeerWord(value) !== undefined) return value
+  if (readTelegramUsernameWord(value) !== undefined) return value
+  if (readTelegramPhoneWord(value) !== undefined) return value
+  return undefined
+}
+
+export function telegramTargetResemblesIdentifier(value: unknown): boolean {
+  if (typeof value !== "string" || readTelegramTargetWord(value) !== undefined) return false
+  const folded = value.replace(/[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/g, "")
+  return folded !== value && readTelegramTargetWord(folded) !== undefined
+}
+
+export function readTelegramResolveWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (readTelegramUsernameWord(value) !== undefined) return value
+  if (bareUsernameWord.test(value)) return value
+  return readTelegramPhoneWord(value)
+}
+
+const cursorWord = /^(?:pinned\/[0-9]{1,4}|(?:user|chat|channel):[1-9][0-9]{0,15}\/[0-9]{1,20}\/[0-9]{1,20})$/
+
+export function readTelegramCursorWord(value: unknown): string | undefined {
+  return typeof value === "string" && cursorWord.test(value) ? value : undefined
+}
+
+export function readTelegramSecretWord(value: unknown): string | undefined {
+  return typeof value === "string" && secretWord.test(value) ? value : undefined
+}
+
+export function readTelegramApiIdWord(value: unknown): string | undefined {
+  if (typeof value === "number" && Number.isSafeInteger(value)) value = String(value)
+  return typeof value === "string" && apiIdWord.test(value) ? value : undefined
+}
+
+export function readTelegramCodeWord(value: unknown): string | undefined {
+  return typeof value === "string" && codeWord.test(value) ? value : undefined
+}
+
+export function readTelegramCountWord(value: unknown): string | undefined {
+  return typeof value === "string" && countWord.test(value) ? value : undefined
+}
+
+export function readTelegramRevisionWord(value: unknown): string | undefined {
+  return typeof value === "string" && revisionWord.test(value) ? value : undefined
+}
+
+// The API-root URL word reads exact-literal: no trim, no tab/newline
+// folding by the URL parser, and the authority itself must be the
+// shipped lowercase host spelling (refusing invisible, fullwidth
+// or uppercase respellings and any credentialed authority).
+export function readTelegramApiRootWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > 512) return undefined
+  if (refusedIdentifierCharacter.test(value)) return undefined
+  const authority = /^https?:\/\/([^/?#]+)/.exec(value)?.[1]
+  if (authority === undefined) return undefined
+  if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$/.test(authority)) return undefined
+  const parsed = URL.parse(value)
+  if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username !== "" || parsed.password !== "") return undefined
+  return parsed.hostname === authority.replace(/:[0-9]+$/, "") ? value : undefined
+}
+
+export function telegramIdentifierWordsValid(
+  words: ReadonlyArray<readonly [unknown, number?]>,
+): boolean {
+  return words.every(([word, limit]) => word === undefined || readTelegramIdentifierWord(word, limit) !== undefined)
+}

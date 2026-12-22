@@ -5,6 +5,7 @@ import { fetchRemoteMedia } from "@elizaos/core-node"
 import { instances as telegramSettings, Schemas, telegramBotToken, telegramChatAdmission, telegramMessageDisposition, telegramReplyAddress, type TelegramChatList, type TelegramCommand, type TelegramDmPolicy, type TelegramInbound, type TelegramMode, type SecretTelegramBotToken } from "../gen/telegram.effect.vibe"
 import * as From from "./senders.auth.vibe"
 import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds } from "./bot-reliability.vibe"
+import { readTelegramApiRootWord, readTelegramBotChatWord, readTelegramCountWord, readTelegramIdentifierWord } from "./identifier-words.vibe"
 
 import { pollerIdentity, telegramBot } from "./bot.egress.vibe"
 
@@ -44,8 +45,8 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     const chat = target.channelId
     const text = content.text?.trim() ?? ""
     const attachments = content.attachments ?? []
-    if (!(try pollerRegistry.isOwner(key.fingerprint, key.instanceId)) || target.accountId !== undefined && target.accountId !== config.accountId || chat === undefined || !/^-?\d+$/.test(chat) || text === "" && attachments.length === 0 || attachments.length > 10) return { kind: "not_delivered", code: "TELEGRAM_INVALID_SEND", message: "The selected Telegram account, chat, or message is unavailable." }
-    const topic = target.threadId === undefined ? undefined : Number(target.threadId)
+    if (!(try pollerRegistry.isOwner(key.fingerprint, key.instanceId)) || target.accountId !== undefined && readTelegramIdentifierWord(target.accountId) === undefined || target.accountId !== undefined && target.accountId !== config.accountId || chat === undefined || readTelegramBotChatWord(chat) === undefined || text === "" && attachments.length === 0 || attachments.length > 10) return { kind: "not_delivered", code: "TELEGRAM_INVALID_SEND", message: "The selected Telegram account, chat, or message is unavailable." }
+    const topic = target.threadId === undefined ? undefined : readTelegramCountWord(target.threadId) === undefined ? Number.NaN : Number(target.threadId)
     if (topic !== undefined && (!Number.isSafeInteger(topic) || topic <= 0)) return { kind: "not_delivered", code: "TELEGRAM_BAD_TOPIC", message: "The selected Telegram topic is invalid." }
     const acquired = try delivery.tryAcquire()
     if (acquired === "draining") return { kind: "not_delivered", code: "TELEGRAM_STOPPING", message: "The Telegram connector is draining for shutdown." }
@@ -158,7 +159,7 @@ function parseChatList(input: unknown): TelegramChatList {
   if (input === undefined || input === null || input === "") return { tag: "TelegramNoList" }
   try {
     const value: unknown = typeof input === "string" ? JSON.parse(input) : input
-    if (!Schema.is(Schema.Array(Schema.String))(value) || !value.every(chat => /^-?\d+$/.test(chat))) return { tag: "TelegramInvalidList" }
+    if (!Schema.is(Schema.Array(Schema.String))(value) || !value.every(chat => readTelegramBotChatWord(chat) !== undefined)) return { tag: "TelegramInvalidList" }
     return { tag: "TelegramConfigured", chats: [...new Set(value)] }
   } catch { return { tag: "TelegramInvalidList" } }
 }
@@ -174,7 +175,7 @@ class TelegramConnector extends Service {
     if (token === undefined) return new TelegramConnector(runtime)
     const mode = runtime.getSetting("TELEGRAM_DM_POLICY")
     const apiRoot = runtime.getSetting("TELEGRAM_API_ROOT")
-    const connection = await runPromise(connectTelegramAccount(runtime, { accountId: "default", ownerId: runtime.agentId, token, ...(typeof apiRoot === "string" && /^https?:\/\//.test(apiRoot) ? { apiRoot } : {}), dmPolicy: mode === "open" ? "TelegramOpen" : mode === "disabled" ? "TelegramDisabled" : mode === "allowlist" ? "TelegramAllowlist" : "TelegramPairing", accountChats: new Set(), globalChats: parseChatList(runtime.getSetting("TELEGRAM_ALLOWED_CHATS")), mode: "TelegramFull", autoReply: runtime.getSetting("TELEGRAM_AUTO_REPLY") === "true", passive: runtime.getSetting("ELIZA_PASSIVE_CONNECTORS") === "true" }))
+    const connection = await runPromise(connectTelegramAccount(runtime, { accountId: "default", ownerId: runtime.agentId, token, ...(readTelegramApiRootWord(apiRoot) !== undefined ? { apiRoot: readTelegramApiRootWord(apiRoot) } : {}), dmPolicy: mode === "open" ? "TelegramOpen" : mode === "disabled" ? "TelegramDisabled" : mode === "allowlist" ? "TelegramAllowlist" : "TelegramPairing", accountChats: new Set(), globalChats: parseChatList(runtime.getSetting("TELEGRAM_ALLOWED_CHATS")), mode: "TelegramFull", autoReply: runtime.getSetting("TELEGRAM_AUTO_REPLY") === "true", passive: runtime.getSetting("ELIZA_PASSIVE_CONNECTORS") === "true" }))
     return new TelegramConnector(runtime, () => runPromise(connection.stop()))
   }
   override stop(): Promise<void> { return this.close() }
@@ -193,6 +194,9 @@ export { mtcuteTelegram, type TelegramApp } from "./account/mtproto.vibe"
 export {
   troubleOf, type AccountUpdate, type CatchUp, type DialogQuery, type ForwardRequest, type IncomingUpdate, type MeProfileUpdate, type PinRequest, type QrAnswer, type SendMediaRequest, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi,
 } from "./account/api.vibe"
+export {
+  readTelegramApiIdWord, readTelegramApiRootWord, readTelegramBotChatWord, readTelegramCodeWord, readTelegramCountWord, readTelegramCursorWord, readTelegramIdentifierWord, readTelegramPeerWord, readTelegramPhoneWord, readTelegramResolveWord, readTelegramRevisionWord, readTelegramSecretWord, readTelegramTargetWord, readTelegramUsernameWord, telegramIdentifierWordsValid, telegramTargetResemblesIdentifier,
+} from "./identifier-words.vibe"
 export {
   createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, verifyTelegramWebhookSecret,
   type OutboundAcquireResult, type PollerClaimRequest, type TelegramDeliveryGate, type TelegramPollerRegistry, type TelegramWebhookGuard, type WebhookAcceptResult,
