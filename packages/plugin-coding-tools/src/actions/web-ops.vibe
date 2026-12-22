@@ -70,6 +70,11 @@ export function htmlToReadableText(html: string): string {
     .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " ")
   const decoded = withoutNoise
     .replace(/<\/?(?:h[1-6]|p|div|section|article|main|header|footer|li|ul|ol|tr|br)\b[^>]*>/gi, "\n")
+    .replace(/<img\b[^>]*>/gi, (tag: string) => {
+      const alt = /(?:^|\s)alt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i.exec(tag)
+      const text = alt?.[1] ?? alt?.[2] ?? alt?.[3] ?? ""
+      return text.length > 0 ? ` ${text} ` : " "
+    })
     .replace(/<[^>]+>/g, " ")
     .replace(/&([a-zA-Z][a-zA-Z0-9]+|#[0-9]+|#[xX][0-9a-fA-F]+);/g, (_m, ent: string) => decodeHtmlEntity(ent))
   const body = normalizeWhitespace(toWellFormedUnicode(decoded))
