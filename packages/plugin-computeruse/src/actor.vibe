@@ -604,13 +604,17 @@ export function createBudgetMiddleware(maxDurationMs: number): AgentMiddleware {
   }
 }
 
+export function boundedRetainedSteps(maxRetainedSteps: number): number {
+  return Number.isFinite(maxRetainedSteps) ? Math.max(1, maxRetainedSteps) : 1
+}
+
 export function createImageRetentionMiddleware(maxRetainedSteps: number): AgentMiddleware {
   const retained: number[] = []
   return {
     name: "image-retention",
     onCaptures: (captures, step) => {
       retained.push(step)
-      while (retained.length > Math.max(1, maxRetainedSteps)) {
+      while (retained.length > boundedRetainedSteps(maxRetainedSteps)) {
         retained.shift()
       }
       return captures
