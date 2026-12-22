@@ -528,7 +528,12 @@ effect function validateMessageInteractionResponse(
         `Duplicate interaction response field: ${cleanedKey}.`,
       )
     }
-    normalizedValue[cleanedKey] = (value as Record<string, unknown>)[key]
+    Object.defineProperty(normalizedValue, cleanedKey, {
+      value: (value as Record<string, unknown>)[key],
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
   }
   for (const field of schema.fields) {
     const responseValue = normalizedValue[interactionFieldText(field.name)]

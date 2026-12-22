@@ -11,4 +11,8 @@ it("An interaction field reads past its spelling", () => {
   const mixed = responseSchemaForInteractionOrThrow({ kind: "form", fields: [{ name: "agree", type: "check\u2066box" }, { name: "count", type: "num\u2069ber" }] } as never)
   assert.deepStrictEqual(validateMessageInteractionResponseOrThrow({ agree: true, count: 3 }, mixed), { agree: true, count: 3 })
   assert.throws(() => validateMessageInteractionResponseOrThrow({ agree: "yes", count: 3 } as never, mixed))
+  const protoSchema = responseSchemaForInteractionOrThrow({ kind: "form", fields: [{ name: "__proto__", type: "text", required: true }] } as never)
+  const protoResult = validateMessageInteractionResponseOrThrow(JSON.parse('{"__proto__":"x"}'), protoSchema) as Record<string, unknown>
+  assert.isTrue(Object.prototype.hasOwnProperty.call(protoResult, "__proto__"))
+  assert.strictEqual(protoResult["__proto__"], "x")
 })
