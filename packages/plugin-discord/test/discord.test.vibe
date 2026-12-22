@@ -294,6 +294,24 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     })
   })
 
+  it.live("A rejected tracked turn drains cleanly without an unhandled rejection (spec/discord/debouncer.md, \"Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown\")", () => effect {
+    const registry = createTurnDrainRegistry()
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    const proc = (globalThis as { process?: { on: (event: string, listener: (reason: unknown) => void) => void; off: (event: string, listener: (reason: unknown) => void) => void } }).process
+    proc?.on("unhandledRejection", onUnhandled)
+    registry.trackTurn("rejected-turn", Promise.reject(new Error("turn failed")))
+    try promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    const drained = try promise(() => registry.drain(200))
+    proc?.off("unhandledRejection", onUnhandled)
+    try Effect.try(() => {
+      assert.deepStrictEqual(unhandled, [])
+      assert.strictEqual(drained.observedCount, 0)
+      assert.isFalse(drained.timedOut)
+      assert.isFalse(registry.isPending("rejected-turn"))
+    })
+  })
+
   it.effect("Clips CHOICE values and labels without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
     const rendered = try Effect.try(() => renderDiscordInteractions(`Pick one\n[CHOICE:pick]\n${"x".repeat(99)}😀=${"x".repeat(79)}😀${"y".repeat(10)}\n[/CHOICE]`))
     try Effect.try(() => {

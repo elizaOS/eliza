@@ -873,6 +873,10 @@ export function createTurnDrainRegistry(): DiscordTurnDrainRegistry {
           handlers.delete(messageId)
         }
       })
+      // The finally derivative rejects with the turn; without a handler it
+      // surfaces as an unhandled rejection when no drain is running. Drain
+      // still observes the rejection through allSettled on `tracked`.
+      tracked.catch(() => undefined)
       handlers.set(messageId, tracked)
     },
     trackStatusReaction(messageId: string, controller: StatusReactionController): void {
