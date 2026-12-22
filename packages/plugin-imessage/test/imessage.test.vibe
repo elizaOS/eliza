@@ -56,6 +56,7 @@ import {
   resolveBackfillRows,
   resolveHeartbeatIntervalMs,
   resolveIMessageAccount,
+  resolveInteractionAppBaseUrl,
   setNativeContactsBridge,
   shouldEnableIMessage,
   splitMessageForIMessage,
@@ -851,6 +852,20 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
     assert.isTrue(shouldEnableIMessage({ env: { IMESSAGE_TRANSPORT: "blooio" }, config: {} }))
     assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "false", IMESSAGE_TRANSPORT: "blooio" }, config: {} }))
     assert.strictEqual(resolveIMessageAccount(harness.runtime).accountId, "default")
+    const appUrlRuntime = (settings: Record<string, unknown>) =>
+      ({ getSetting: (key: string) => settings[key] }) as never
+    assert.strictEqual(
+      resolveInteractionAppBaseUrl(appUrlRuntime({ ELIZA_APP_URL: "   ", ELIZA_CLOUD_URL: " https://cloud.example.test " })),
+      "https://cloud.example.test",
+    )
+    assert.strictEqual(
+      resolveInteractionAppBaseUrl(appUrlRuntime({ ELIZA_APP_URL: 42, ELIZA_CLOUD_URL: "https://cloud.example.test" })),
+      "https://cloud.example.test",
+    )
+    assert.strictEqual(
+      resolveInteractionAppBaseUrl(appUrlRuntime({ ELIZA_APP_URL: " https://app.example.test ", ELIZA_CLOUD_URL: "https://cloud.example.test" })),
+      "https://app.example.test",
+    )
     assert.strictEqual(listEnabledIMessageAccounts(harness.runtime).length, 1)
     assert.strictEqual(imessagePlugin.name, "@elizaos/plugin-imessage")
     await service.stop()
