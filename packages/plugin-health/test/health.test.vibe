@@ -237,6 +237,29 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("Naive ISO timestamps decode as UTC regardless of host timezone (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const previousTz = process.env.TZ
+    process.env.TZ = "Asia/Jakarta"
+    const decoded = try decodeAppleHealthPayload(ownerId, {
+      samples: [{
+        type: "HKCategoryTypeIdentifierSleepAnalysis",
+        value: "asleepDeep",
+        startDate: "2026-03-10T01:00:00",
+        endDate: "2026-03-10T08:30:00",
+        sourceName: "Apple Watch",
+      }],
+    })
+    if (previousTz === undefined) delete process.env.TZ
+    else process.env.TZ = previousTz
+    try Effect.try(() => {
+      assert.strictEqual(decoded.observations.length, 1)
+      assert.deepStrictEqual(decoded.observations[0]?.span, {
+        fromMs: Date.UTC(2026, 2, 10, 1, 0, 0),
+        untilMs: Date.UTC(2026, 2, 10, 8, 30, 0),
+      })
+    })
+  })
+
   it.effect("Classifies platform lock, screen-blank, inactivity placeholders, and unconfirmed signals as non-active use (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => effect {
     const window = { fromMs: 1000, untilMs: 10_000 }
     const classified = {

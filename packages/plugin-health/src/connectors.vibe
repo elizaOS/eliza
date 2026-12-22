@@ -205,7 +205,8 @@ function parseTimestampMs(raw: string | number | undefined): number | undefined 
     const parsed = Number.parseInt(trimmed, 10)
     return Number.isSafeInteger(parsed) ? parsed : undefined
   }
-  const parsed = Date.parse(trimmed)
+  const naiveIso = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(trimmed)
+  const parsed = Date.parse(naiveIso ? `${trimmed.replace(" ", "T")}Z` : trimmed)
   return Number.isFinite(parsed) ? Math.trunc(parsed) : undefined
 }
 
