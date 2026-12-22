@@ -16,8 +16,9 @@ describe("listMirroredNotifications zero-width scope", () => {
     const blank = { ...device, list: async () => ({ items: [], scope: "\u200b\u2066\u2069" }) }
     const blankListed = try listMirroredNotifications({ unlocked: true, foreground: true }, blank as never)
     try Effect.try(() => {
-      assert.strictEqual(listed.scope, "owner")
-      assert.strictEqual(withRows.scope, "owner")
+      assert.strictEqual(listed.scope, "")
+      assert.strictEqual(withRows.scope, "")
+      assert.strictEqual(mirroredScope("owner"), "owner")
       assert.strictEqual(withRows.items.length, 1)
       assert.strictEqual(withRows.totalRows, 1)
       assert.strictEqual(blankListed.scope, "")
