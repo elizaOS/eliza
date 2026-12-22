@@ -1,0 +1,42 @@
+// spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
+import { assert, expect, it } from "@effect/vitest"
+import { PtyConsoleBridge, PtySessionStore, type PtySpawn } from "../src/index.vibe"
+
+function makeStore(allowedRoot: string) {
+  let spawns = 0
+  const spawn: PtySpawn = () => {
+    spawns += 1
+    return {
+      pid: 4242,
+      write: () => undefined,
+      resize: () => undefined,
+      kill: () => undefined,
+      onData: () => undefined,
+      onExit: () => undefined,
+    }
+  }
+  const store = new PtySessionStore(new PtyConsoleBridge(), async () => spawn, {
+    allowedRoot,
+    idleTimeoutMs: 0,
+  })
+  return { store, spawns: () => spawns }
+}
+
+it("spawns in no directory a blank cwd or blank allowed root does not name", async () => {
+  const blankCwd = makeStore(".")
+  await expect(blankCwd.store.start({ command: "sh", args: [], cwd: "" })).rejects.toThrow(/cwd must name a directory/)
+  await expect(blankCwd.store.start({ command: "sh", args: [], cwd: "   " })).rejects.toThrow(/cwd must name a directory/)
+  assert.strictEqual(blankCwd.spawns(), 0)
+
+  const blankRoot = makeStore("")
+  await expect(blankRoot.store.start({ command: "sh", args: [], cwd: "." })).rejects.toThrow(/allowed root must name a directory/)
+  assert.strictEqual(blankRoot.spawns(), 0)
+})
+
+it("spawns in the directory a padded cwd and allowed root name", async () => {
+  const padded = makeStore(" . ")
+  const info = await padded.store.start({ command: "sh", args: [], cwd: " . " })
+  assert.strictEqual(padded.spawns(), 1)
+  assert.strictEqual(info.exited, false)
+  await padded.store.stopAll()
+})
