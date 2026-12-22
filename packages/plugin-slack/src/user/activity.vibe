@@ -119,6 +119,8 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
     if (conversation === undefined) return
     const key = `${accountId}:${message.channel}`
     const at = slackTsMicros(message.ts)
+    const delivered = arrivedEvents.get(key) ?? new Set<number>()
+    if (at > 0 && delivered.has(at)) return
     const seenThrough = seen.get(key) ?? since.get(accountId) ?? 0
     const threadReply = message.thread_ts !== undefined && message.thread_ts !== message.ts
     const fromOwner = message.user === owner
