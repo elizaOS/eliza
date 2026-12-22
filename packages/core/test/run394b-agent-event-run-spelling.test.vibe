@@ -18,4 +18,8 @@ it("An agent event reads past its spelling", () => {
   const delivered = (seen[0] as { data: { text: string; at: Date } }).data
   assert.strictEqual(delivered.text, " padded\ntext\u200d ")
   assert.strictEqual(delivered.at, stamp)
+  service.emitHeartbeat({ status: "sent", indicatorType: "o\u2069k" } as never)
+  assert.strictEqual(service.getLastHeartbeat()?.indicatorType, "ok")
+  service.emitHeartbeat({ status: "sent", indicatorType: "bogus\u2069" } as never)
+  assert.strictEqual(service.getLastHeartbeat()?.indicatorType, "alert")
 })

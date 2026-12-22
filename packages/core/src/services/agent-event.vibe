@@ -254,10 +254,17 @@ export class AgentEventService extends Service {
       ...event,
       ...(typeof event.status === "string" ? { status: eventText(event.status) as HeartbeatEventInput["status"] } : {}),
     }
+    // An explicit indicator is read past its spelling like status; a
+    // plain reading that is not a known indicator falls back to the
+    // status-derived one instead of reaching listeners invalid.
+    const explicit = typeof event.indicatorType === "string" ? eventText(event.indicatorType) : undefined
     const enriched: HeartbeatEventPayload = {
       ts: Date.now(),
       ...event,
-      indicatorType: event.indicatorType ?? resolveHeartbeatIndicator(event.status),
+      indicatorType:
+        explicit === "ok" || explicit === "alert" || explicit === "error"
+          ? explicit
+          : resolveHeartbeatIndicator(event.status),
     }
 
     this.lastHeartbeat = enriched
