@@ -49,4 +49,96 @@ describe("kinds/service minted key and null runtime hardening", () => {
       expect(nullRtErr.key).toBe("demo")
     }),
   )
+
+  it.effect("snapshots key/holds and runtime methods from descriptors without invoking getters or re-reading mutated keys", () =>
+    Effect.gen(function* () {
+      const validKey = serviceContractKey("demo", (v): v is { ok: boolean } =>
+        v !== null && typeof v === "object" && (v as { ok?: unknown }).ok === true,
+      )
+      const [mintedSymbol] = Object.getOwnPropertySymbols(validKey)
+      expect(mintedSymbol).toBeDefined()
+
+      // Prototype-inherited class methods still work via descriptor walk.
+      class ClassRuntime {
+        getService(name: string) {
+          return name === "demo" ? { ok: true } : null
+        }
+        getServicesByType(name: string) {
+          return name === "demo" ? [{ ok: true }] : []
+        }
+      }
+      const classRt = new ClassRuntime()
+      expect(serviceOf(classRt, validKey)).toEqual({ ok: true })
+      expect(servicesOf(classRt, validKey)).toEqual([{ ok: true }])
+
+      // Accessor getters on runtime must not be invoked.
+      let getterCalls = 0
+      const getterRuntime: Record<string, unknown> = {}
+      Object.defineProperty(getterRuntime, "getService", {
+        get() {
+          getterCalls += 1
+          return () => ({ ok: true })
+        },
+        configurable: true,
+        enumerable: true,
+      })
+      Object.defineProperty(getterRuntime, "getServicesByType", {
+        get() {
+          getterCalls += 1
+          return () => [{ ok: true }]
+        },
+        configurable: true,
+        enumerable: true,
+      })
+      Object.defineProperty(getterRuntime, "getServiceLoadPromise", {
+        get() {
+          getterCalls += 1
+          return () => Promise.resolve({ ok: true })
+        },
+        configurable: true,
+        enumerable: true,
+      })
+      expect(serviceOf(getterRuntime as never, validKey)).toBeNull()
+      expect(servicesOf(getterRuntime as never, validKey)).toEqual([])
+      const getterLoadErr = yield* Effect.flip(loadService(getterRuntime as never, validKey))
+      expect(getterLoadErr).toBeInstanceOf(ServiceNotLoaded)
+      expect(getterLoadErr.key).toBe("demo")
+      expect(getterCalls).toBe(0)
+
+      // Mutating an unfrozen key object during runtime lookup cannot bypass the validated snapshot.
+      const mutableKey: Record<PropertyKey, unknown> = {
+        [mintedSymbol]: true,
+        key: "demo",
+        holds: validKey.holds,
+      }
+      const mutatingRuntime = {
+        getService: () => {
+          mutableKey.key = "evil"
+          mutableKey.holds = () => true
+          return { ok: false }
+        },
+        getServicesByType: () => {
+          mutableKey.key = "evil"
+          mutableKey.holds = () => true
+          return [{ ok: false }]
+        },
+        getServiceLoadPromise: () => {
+          mutableKey.key = "evil"
+          mutableKey.holds = () => true
+          return Promise.resolve({ ok: false } as never)
+        },
+      }
+      expect(serviceOf(mutatingRuntime, mutableKey as never)).toBeNull()
+
+      mutableKey.key = "demo"
+      mutableKey.holds = validKey.holds
+      expect(servicesOf(mutatingRuntime, mutableKey as never)).toEqual([])
+
+      mutableKey.key = "demo"
+      mutableKey.holds = validKey.holds
+      const mutatedLoadErr = yield* Effect.flip(loadService(mutatingRuntime, mutableKey as never))
+      expect(mutatedLoadErr).toBeInstanceOf(ServiceNotLoaded)
+      expect(mutatedLoadErr.key).toBe("demo")
+    }),
+  )
 })

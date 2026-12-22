@@ -40,15 +40,44 @@ export type ServiceLoadRuntime = {
   readonly getServiceLoadPromise: (serviceType: string) => Promise<Service>
 }
 
-function isMintedServiceKey<V>(key: unknown): key is ServiceKey<string, V> {
-  if (key === null || typeof key !== "object") return false
-  const brandDesc = Object.getOwnPropertyDescriptor(key, minted)
-  if (!brandDesc || !("value" in brandDesc) || brandDesc.value !== true) return false
-  const keyDesc = Object.getOwnPropertyDescriptor(key, "key")
-  if (!keyDesc || !("value" in keyDesc) || typeof keyDesc.value !== "string" || keyDesc.value.length === 0) return false
-  const holdsDesc = Object.getOwnPropertyDescriptor(key, "holds")
-  if (!holdsDesc || !("value" in holdsDesc) || typeof holdsDesc.value !== "function") return false
-  return true
+interface MintedKeySnapshot<V> {
+  readonly key: string
+  readonly holds: (found: unknown) => found is V
+}
+
+function readMintedServiceKey<V>(key: unknown): MintedKeySnapshot<V> | null {
+  if (key === null || typeof key !== "object") return null
+  try {
+    const brandDesc = Object.getOwnPropertyDescriptor(key, minted)
+    if (!brandDesc || !("value" in brandDesc) || brandDesc.value !== true) return null
+    const keyDesc = Object.getOwnPropertyDescriptor(key, "key")
+    if (!keyDesc || !("value" in keyDesc) || typeof keyDesc.value !== "string" || keyDesc.value.length === 0) return null
+    const holdsDesc = Object.getOwnPropertyDescriptor(key, "holds")
+    if (!holdsDesc || !("value" in holdsDesc) || typeof holdsDesc.value !== "function") return null
+    return {
+      key: keyDesc.value,
+      holds: holdsDesc.value as (found: unknown) => found is V,
+    }
+  } catch {
+    return null
+  }
+}
+
+function readRuntimeMethod<F>(runtime: unknown, name: string): F | null {
+  if (runtime === null || typeof runtime !== "object") return null
+  try {
+    let current: object | null = runtime
+    while (current !== null) {
+      const desc = Object.getOwnPropertyDescriptor(current, name)
+      if (desc !== undefined) {
+        return "value" in desc && typeof desc.value === "function" ? (desc.value as F) : null
+      }
+      current = Object.getPrototypeOf(current) as object | null
+    }
+    return null
+  } catch {
+    return null
+  }
 }
 
 export function serviceKey<I extends ServiceInstance & { readonly allowsMultiple: false }, C extends ServiceClassFor<I>>(instance: I, of: C): ServiceKey<I["key"], ViewOf<C, I>> {
@@ -67,26 +96,36 @@ export function serviceContractKey<K extends string, V>(key: K, holds: (found: u
 }
 
 export function serviceOf<V>(runtime: ServiceLookupRuntime, key: ServiceKey<string, V>): V | null {
-  if (runtime === null || typeof runtime !== "object" || typeof runtime.getService !== "function") return null
-  if (!isMintedServiceKey<V>(key)) return null
-  const found: unknown = runtime.getService(key.key)
-  return key.holds(found) ? found : null
+  const getService = readRuntimeMethod<(serviceType: string) => unknown>(runtime, "getService")
+  if (!getService) return null
+  const snapshot = readMintedServiceKey<V>(key)
+  if (!snapshot) return null
+  const found: unknown = getService.call(runtime, snapshot.key)
+  return snapshot.holds(found) ? found : null
 }
 
 export function servicesOf<V>(runtime: ServiceListRuntime, key: ServiceKey<string, V>): V[] {
-  if (runtime === null || typeof runtime !== "object" || typeof runtime.getServicesByType !== "function") return []
-  if (!isMintedServiceKey<V>(key)) return []
-  return runtime.getServicesByType(key.key).filter((found): found is V => key.holds(found))
+  const getServicesByType = readRuntimeMethod<(serviceType: string) => readonly unknown[]>(runtime, "getServicesByType")
+  if (!getServicesByType) return []
+  const snapshot = readMintedServiceKey<V>(key)
+  if (!snapshot) return []
+  const entries = getServicesByType.call(runtime, snapshot.key)
+  return Array.isArray(entries) ? entries.filter((found): found is V => snapshot.holds(found)) : []
 }
 
 export effect function loadService<V>(runtime: ServiceLoadRuntime, key: ServiceKey<string, V>): V!ServiceNotLoaded {
-  if (!isMintedServiceKey<V>(key)) {
+  const snapshot = readMintedServiceKey<V>(key)
+  if (!snapshot) {
     throw new ServiceNotLoaded({ key: "" })
   }
-  if (runtime === null || typeof runtime !== "object" || typeof runtime.getServiceLoadPromise !== "function") {
-    throw new ServiceNotLoaded({ key: key.key })
+  const getServiceLoadPromise = readRuntimeMethod<(serviceType: string) => Promise<Service>>(runtime, "getServiceLoadPromise")
+  if (!getServiceLoadPromise) {
+    throw new ServiceNotLoaded({ key: snapshot.key })
   }
-  const found: unknown = try tryPromise({ try: () => runtime.getServiceLoadPromise(key.key), catch: (cause) => new ServiceNotLoaded({ key: key.key, cause }) })
-  if (!key.holds(found)) throw new ServiceNotLoaded({ key: key.key })
+  const found: unknown = try tryPromise({
+    try: () => getServiceLoadPromise.call(runtime, snapshot.key),
+    catch: (cause) => new ServiceNotLoaded({ key: snapshot.key, cause }),
+  })
+  if (!snapshot.holds(found)) throw new ServiceNotLoaded({ key: snapshot.key })
   return found
 }
