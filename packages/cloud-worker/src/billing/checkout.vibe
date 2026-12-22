@@ -422,6 +422,12 @@ effect function startCheckout(caller: Signed, authorization: string | undefined,
       state = try store.transaction((tx) => recordReply(tx, organizationId, commandId, seen, at))
     }
   })
+  store.transaction((tx) => recheckCheckoutAuthority(tx, authorization, caller, request.presentation, billingReturn)) catch effect (failure) => {
+    if (state.phase === "Open") {
+      replaceLive({ commandId, organizationId, state }) catch effect () => undefined
+    }
+    throw failure
+  }
   return try answerCheckout({ commandId, organizationId, state }, reply.kind === "applied" ? reply.value : undefined)
 }
 
