@@ -249,6 +249,8 @@ it.effect("A private tab's pages stay out of history and its pop-ups open in its
       foreign: undefined,
       normalPopup: { id: "p2", private: false },
       askedPrivate: true,
+      orphanPopup: undefined,
+      orphanHeld: false,
       find: [
         { cleared: false, ticket: 4, count: 3, index: 3, done: true },
         undefined, { cleared: true }, { cleared: false, ticket: 4, count: 1e9, index: 0, done: false },

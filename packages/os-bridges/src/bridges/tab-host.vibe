@@ -229,6 +229,7 @@ export class BrowserTabSession {
     const event = decoded(TabOpened, raw)
     if (event === undefined || this.disposed || !validBrowserTabId(event.id) || this.states.has(event.id)) return undefined
     const opener = event.opener === undefined ? undefined : this.states.get(event.opener)
+    if (event.opener !== undefined && opener === undefined && event.private !== true) return undefined
     const openerPrivacy = event.private === true || (opener !== undefined && isPrivate(opener)) ? "PrivateTab" : "NormalTab"
     const opened = this.claim(event.id, {
       type: "openPopup",
