@@ -14,6 +14,25 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
+module node {
+  import { readFileSync } from "node:fs"
+
+  export function iosContentBlockerRuleMatches(url: string): boolean {
+    const source = readFileSync(
+      new URL("../ios/Sources/WebsiteBlockerPlugin/WebsiteBlockerShared.swift", import.meta.url),
+      "utf8",
+    )
+    const templates = [...source.matchAll(/"url-filter": "([^"]+)"/g)].map((match) => match[1])
+    if (templates.length !== 2 || templates[0] !== templates[1]) return false
+    const pattern = templates[0]
+      .replace("\\(NSRegularExpression.escapedPattern(for: website))", "example\\.com")
+      .split("\\\\").join("\\")
+    return new RegExp(pattern).test(url)
+  }
+}
+import { iosContentBlockerRuleMatches } from node
+
+
 function makeStatus(overrides: Partial<WebsiteBlockerStatus> = {}): WebsiteBlockerStatus {
   return {
     status: "inactive",
@@ -206,5 +225,27 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     idnStartedNormalized: true,
     emptyLabelRefused: "refused",
     startedNormalized: true,
+  })
+})
+
+it.effect('The iOS content-blocker rule enforces the exact-host scope the status reports (spec/nativeWebsiteblocker/index.md, "A block is authorized only by the selected engine and its normalized domain scope")', effect () => {
+  try equal({
+    exact: iosContentBlockerRuleMatches("https://example.com/path"),
+    wwwVariantIsItsOwnRule: iosContentBlockerRuleMatches("https://www.example.com/path"),
+    subdomain: iosContentBlockerRuleMatches("https://mail.example.com/path"),
+    trailingDot: iosContentBlockerRuleMatches("https://example.com./path"),
+    userinfoOnBlockedHost: iosContentBlockerRuleMatches("https://reader@example.com/path"),
+    blockedNameAsUserinfo: iosContentBlockerRuleMatches("https://example.com@evil.example/path"),
+    suffixHost: iosContentBlockerRuleMatches("https://example.com.evil.example/path"),
+    port: iosContentBlockerRuleMatches("https://example.com:8443/path"),
+  }, {
+    exact: true,
+    wwwVariantIsItsOwnRule: false,
+    subdomain: false,
+    trailingDot: true,
+    userinfoOnBlockedHost: true,
+    blockedNameAsUserinfo: false,
+    suffixHost: false,
+    port: true,
   })
 })
