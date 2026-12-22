@@ -1,8 +1,8 @@
 // spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended"
 import { assert, it } from "@effect/vitest"
-import { AgentRuntime, ChannelType, stringToUuid, type Action, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
+import { AgentRuntime, ChannelType, stringToUuid, type Action, type Memory, type Provider, type RegisteredEvaluator, type State, type UUID } from "@elizaos/core"
 import { configurePlannerProfile, isSafeParallelReadCall, readTurnContext, type AgentTurnProcessingOptions, type TurnTelemetry } from "../src/index.vibe"
-import { executeToolSearch, maxSearchPayloadChars } from "../src/conversation/planner-profile.vibe"
+import { executeGetLiveContext, executeToolSearch, maxSearchPayloadChars } from "../src/conversation/planner-profile.vibe"
 import { runTurnEvaluators } from "../src/conversation/turn-evaluators.vibe"
 import { compactToolSearchContent, maxToolSearchRecordBytes, recordedTurn, scrubToolRecord, toolRecordHolds, toolRecordOf } from "../src/conversation/tool-record.vibe"
 import { agendaOffer, mayAskForCalendarAgenda } from "../src/device-actions/agenda.vibe"
@@ -801,6 +801,147 @@ it.effect(`executeToolSearch enforces maxSearchPayloadChars when a single action
       deviceFamily: "files",
       deviceGuidance: "Open the selected photo item with verified metadata.",
       deviceTruncated: true,
+    })
+  })
+})
+
+it.effect(`executeGetLiveContext enforces empty roleGate fail-closed default, code-scoped contextGate admission, and contextGate predicates`, effect () => {
+  const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "GateProbe", bio: [] } }))
+  configurePlannerProfile(runtime, { coreTools: ["REPLY"] })
+  let emptyRoleReads = 0
+  let emptyContextRoleReads = 0
+  let codeGateReads = 0
+  let noneOfGeneralReads = 0
+  let allOfMissingReads = 0
+  let anyOfOtherReads = 0
+  let publicReads = 0
+
+  const providers: readonly Provider[] = [
+    {
+      name: "EMPTY_ROLE_GATE_CTX",
+      description: "Provider with an empty roleGate object.",
+      roleGate: {},
+      get: async () => {
+        emptyRoleReads += 1
+        return { text: "LEAK_EMPTY_ROLE_GATE" }
+      },
+    },
+    {
+      name: "EMPTY_CTX_ROLE_GATE",
+      description: "Provider with an empty contextGate.roleGate.",
+      contextGate: { roleGate: { roles: [], anyOf: [], allOf: [], noneOf: [] } },
+      get: async () => {
+        emptyContextRoleReads += 1
+        return { text: "LEAK_EMPTY_CTX_ROLE_GATE" }
+      },
+    },
+    {
+      name: "CODE_VIA_CONTEXT_GATE",
+      description: "Coding provider declared only via contextGate.anyOf.",
+      contextGate: { anyOf: ["code"], roleGate: { minRole: "GUEST" } },
+      get: async () => {
+        codeGateReads += 1
+        return { text: "LEAK_CODE_CONTEXT_GATE" }
+      },
+    },
+    {
+      name: "DENY_GENERAL_CTX",
+      description: "Provider excluding general context.",
+      contextGate: { noneOf: ["general"], roleGate: { minRole: "GUEST" } },
+      get: async () => {
+        noneOfGeneralReads += 1
+        return { text: "LEAK_NONE_OF_GENERAL" }
+      },
+    },
+    {
+      name: "REQUIRE_OPS_CTX",
+      description: "Provider requiring both general and ops contexts.",
+      contextGate: { allOf: ["general", "ops"], roleGate: { minRole: "GUEST" } },
+      get: async () => {
+        allOfMissingReads += 1
+        return { text: "LEAK_ALL_OF_OPS" }
+      },
+    },
+    {
+      name: "INTERNAL_ONLY_CTX",
+      description: "Provider restricted to internal_audit context.",
+      contextGate: { anyOf: ["internal_audit"], roleGate: { minRole: "GUEST" } },
+      get: async () => {
+        anyOfOtherReads += 1
+        return { text: "LEAK_INTERNAL_ONLY" }
+      },
+    },
+    {
+      name: "PUBLIC_GENERAL_CTX",
+      description: "Explicitly public general provider.",
+      contextGate: { anyOf: ["general"], roleGate: { minRole: "GUEST" } },
+      get: async () => {
+        publicReads += 1
+        return { text: "OK_PUBLIC_GENERAL" }
+      },
+    },
+  ]
+  for (const provider of providers) runtime.registerProvider(provider)
+
+  const message: Memory = {
+    id: try Effect.try(() => stringToUuid("gate-probe-msg") as UUID),
+    entityId: try Effect.try(() => stringToUuid("gate-probe-guest") as UUID),
+    roomId: try Effect.try(() => stringToUuid("gate-probe-room") as UUID),
+    agentId: runtime.agentId,
+    content: { text: "check context", source: "discord", channelType: ChannelType.GROUP },
+  }
+  const state: State = { values: {}, data: {}, text: "" }
+  const scopes = providers.map((p) => p.name)
+
+  const guestRes = try Effect.tryPromise(() =>
+    executeGetLiveContext(runtime, message, state, { scopes }, ["GUEST"], true),
+  )
+  const ownerNonCodeRes = try Effect.tryPromise(() =>
+    executeGetLiveContext(runtime, message, state, { scopes: ["CODE_VIA_CONTEXT_GATE", "DENY_GENERAL_CTX", "REQUIRE_OPS_CTX", "INTERNAL_ONLY_CTX"] }, ["OWNER"], false),
+  )
+
+  const guestParsed = try Effect.try(() => JSON.parse(guestRes.text ?? "{}") as Record<string, { readonly available?: boolean; readonly reason?: string; readonly text?: string }>)
+  const ownerParsed = try Effect.try(() => JSON.parse(ownerNonCodeRes.text ?? "{}") as Record<string, { readonly available?: boolean; readonly reason?: string; readonly text?: string }>)
+
+  try Effect.try(() => {
+    assert.deepStrictEqual({
+      emptyRoleReads,
+      emptyContextRoleReads,
+      codeGateReads,
+      noneOfGeneralReads,
+      allOfMissingReads,
+      anyOfOtherReads,
+      publicReads,
+      guestEmptyRole: guestParsed.EMPTY_ROLE_GATE_CTX?.reason,
+      guestEmptyCtxRole: guestParsed.EMPTY_CTX_ROLE_GATE?.reason,
+      guestCodeGate: guestParsed.CODE_VIA_CONTEXT_GATE?.reason,
+      guestDenyGeneral: guestParsed.DENY_GENERAL_CTX?.reason,
+      guestRequireOps: guestParsed.REQUIRE_OPS_CTX?.reason,
+      guestInternalOnly: guestParsed.INTERNAL_ONLY_CTX?.reason,
+      guestPublicText: guestParsed.PUBLIC_GENERAL_CTX?.text,
+      ownerCodeGate: ownerParsed.CODE_VIA_CONTEXT_GATE?.reason,
+      ownerDenyGeneral: ownerParsed.DENY_GENERAL_CTX?.reason,
+      ownerRequireOps: ownerParsed.REQUIRE_OPS_CTX?.reason,
+      ownerInternalOnly: ownerParsed.INTERNAL_ONLY_CTX?.reason,
+    }, {
+      emptyRoleReads: 0,
+      emptyContextRoleReads: 0,
+      codeGateReads: 0,
+      noneOfGeneralReads: 0,
+      allOfMissingReads: 0,
+      anyOfOtherReads: 0,
+      publicReads: 1,
+      guestEmptyRole: "denied_for_role_or_audience",
+      guestEmptyCtxRole: "denied_for_role_or_audience",
+      guestCodeGate: "denied_for_role_or_audience",
+      guestDenyGeneral: "denied_for_role_or_audience",
+      guestRequireOps: "denied_for_role_or_audience",
+      guestInternalOnly: "denied_for_role_or_audience",
+      guestPublicText: "OK_PUBLIC_GENERAL",
+      ownerCodeGate: "denied_for_role_or_audience",
+      ownerDenyGeneral: "denied_for_role_or_audience",
+      ownerRequireOps: "denied_for_role_or_audience",
+      ownerInternalOnly: "denied_for_role_or_audience",
     })
   })
 })
