@@ -1,0 +1,36 @@
+// spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"
+import { assert, it } from "@effect/vitest"
+import { OrchestratorTaskService } from "../src/tasks-service.vibe"
+
+it.effect('A forked task keeps the scope and policy of the task it forked from (spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion")', effect () => {
+  const tasks = new OrchestratorTaskService()
+  const source = tasks.createTask({
+    title: "Scoped task",
+    goal: "Keep the fork in scope",
+    originalRequest: "please keep this scoped",
+    acceptanceCriteria: ["fork stays scoped"],
+    currentPlan: { step: "one" },
+    ownerUserId: "owner-1",
+    worldId: "world-1",
+    projectId: "project-1",
+    workdir: "/tmp/scoped-workspace",
+    roomId: "room-1",
+    taskRoomId: "task-room-1",
+    providerPolicy: { framework: "codex", model: "gpt-test" },
+  })
+  assert.ok(source)
+  const forked = tasks.forkTask(source.task.id)
+  assert.ok(forked)
+  assert.strictEqual(forked.task.roomId, "room-1")
+  assert.strictEqual(forked.task.taskRoomId, "task-room-1")
+  assert.strictEqual(forked.task.ownerUserId, "owner-1")
+  assert.strictEqual(forked.task.worldId, "world-1")
+  assert.strictEqual(forked.task.originalRequest, "please keep this scoped")
+  assert.deepStrictEqual(forked.task.currentPlan, { step: "one" })
+  assert.deepStrictEqual(forked.task.providerPolicy, { framework: "codex", model: "gpt-test" })
+  assert.deepStrictEqual(tasks.listTasks({ roomId: "room-1" }).map((doc) => doc.task.id).sort(), [source.task.id, forked.task.id].sort())
+  const moved = tasks.forkTask(source.task.id, { roomId: "room-2", ownerUserId: "owner-2" })
+  assert.ok(moved)
+  assert.strictEqual(moved.task.roomId, "room-2")
+  assert.strictEqual(moved.task.ownerUserId, "owner-2")
+})
