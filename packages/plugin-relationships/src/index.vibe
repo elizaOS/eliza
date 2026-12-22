@@ -53,6 +53,33 @@ function snapshotFromGraph(graph: RelationshipGraph): GraphSnapshot {
   }
 }
 
+function isCoherentGraph(graph: RelationshipGraph): boolean {
+  if (!Number.isSafeInteger(graph.revision) || graph.revision < 0) return false
+  const entityKeys = new Set<string>()
+  for (const entity of graph.entities) {
+    const key = JSON.stringify([entity.space, entity.entityId])
+    if (entityKeys.has(key)) return false
+    entityKeys.add(key)
+  }
+  const edgeKeys = new Set<string>()
+  for (const edge of graph.edges) {
+    if (edge.fromId === edge.toId) return false
+    if (!entityKeys.has(JSON.stringify([edge.edgeSpace, edge.fromId]))) return false
+    if (!entityKeys.has(JSON.stringify([edge.edgeSpace, edge.toId]))) return false
+    const key = JSON.stringify([edge.edgeSpace, edge.fromId, edge.toId, edge.relation])
+    if (edgeKeys.has(key)) return false
+    edgeKeys.add(key)
+  }
+  const identityKeys = new Set<string>()
+  for (const identity of graph.identities) {
+    if (!entityKeys.has(JSON.stringify([identity.tenant, identity.entity]))) return false
+    const key = JSON.stringify([identity.tenant, identity.entity, identity.identitySource, identity.identityValue])
+    if (identityKeys.has(key)) return false
+    identityKeys.add(key)
+  }
+  return true
+}
+
 export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphStore.Shape {
   let state: RelationshipGraph = start
   return {
@@ -99,6 +126,9 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
     const decoded = decodeGraph(raw)
     if (Option.isNone(decoded)) {
       throw new RelationshipStoreFailure({ reason: "Stored relationship graph failed schema validation" })
+    }
+    if (!isCoherentGraph(decoded.value)) {
+      throw new RelationshipStoreFailure({ reason: "Stored relationship graph failed coherence validation" })
     }
     return decoded.value
   }
