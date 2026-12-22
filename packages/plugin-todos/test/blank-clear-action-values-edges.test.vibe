@@ -1,6 +1,6 @@
 // spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
 import { assert, it } from "@effect/vitest"
-import { todoClearValuesId, todoClearValuesText, todoClearValuesVisible } from "../src/index.vibe"
+import { todoClearConfirmCounts, todoClearPreviewCount, todoClearValuesId, todoClearValuesText, todoClearValuesVisible } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(todoClearValuesText("\u200b"), undefined)
@@ -88,4 +88,17 @@ it("a keycap with selectors or a second enclosing mark is not mutated", () => {
 
 it("exact enum spellings are not cleaned before validation", () => {
   assert.deepStrictEqual(todoClearValuesVisible([{ todoId: 9, content: "Ship it", todoStatus: "\u200bTodoPending" }] as never), [])
+})
+
+it("clear counts include invisible to-dos so preview, deletion, and remaining agree", () => {
+  const before = [
+    { todoId: 1, content: "Ship it", todoStatus: "TodoPending" },
+    { todoId: 2, content: "\u2800", todoStatus: "TodoPending" },
+    { todoId: 3, content: "Later", todoStatus: "\u200bTodoPending" },
+    { todoId: 4, content: "Keep", todoStatus: "TodoCompleted" },
+  ] as never
+  const after = [before[3]] as never
+  assert.strictEqual(todoClearPreviewCount([1, 2, 3], before), 3)
+  assert.deepStrictEqual(todoClearConfirmCounts(before, after, true), { clearedCount: 3, remainingCount: 1 })
+  assert.deepStrictEqual(todoClearConfirmCounts(before, before, false), { clearedCount: 0, remainingCount: 4 })
 })
