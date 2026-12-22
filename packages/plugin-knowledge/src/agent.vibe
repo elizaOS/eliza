@@ -56,6 +56,10 @@ function refused(text: string): Refused {
   return { refused: text }
 }
 
+function excerptText(text: string, limit: number): string {
+  return truncateWellFormed(text.replace(/\s+/gu, " ").trim(), limit)
+}
+
 export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
   description: "Ingest, search, list, read, pin, share, or remove knowledge documents accessible to the caller.",
   describe: {
@@ -104,7 +108,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const hits = await service.searchDocuments(viewerId, input.query, { limit: maybeInt(input.limit) })
       const text = hits.length === 0
         ? "No matching indexed knowledge documents found."
-        : hits.map((hit) => `- [${hit.doc.docId}] ${hit.doc.title}: ${truncateWellFormed(hit.chunk.text, 160)}`).join("\n")
+        : hits.map((hit) => `- [${hit.doc.docId}] ${hit.doc.title}: ${excerptText(hit.chunk.text, 160)}`).join("\n")
       return { text, data: { hits }, filed: [] as const }
     },
     ListKnowledge: async (input, { runtime, message }) => {
@@ -199,7 +203,7 @@ export const knowledgeContextProvider: Provider = defineProvider(knowledgeContex
     if (hits.length > 0) {
       lines.push("Relevant excerpts:")
       for (const hit of hits) {
-        lines.push(`- [${hit.doc.docId}] ${hit.doc.title}: ${truncateWellFormed(hit.chunk.text, 200)}`)
+        lines.push(`- [${hit.doc.docId}] ${hit.doc.title}: ${excerptText(hit.chunk.text, 200)}`)
       }
     }
     return {
