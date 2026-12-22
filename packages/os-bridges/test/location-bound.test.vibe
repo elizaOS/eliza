@@ -7,4 +7,7 @@ it("NaN location bounds fall back to the defaults", () => {
   assert.strictEqual(boundedLocationBound(undefined, 10000), 10000)
   assert.strictEqual(boundedLocationBound(5000, 10000), 5000)
   assert.strictEqual(locationAsk({ maxAge: Number.NaN, timeout: Number.NaN }).timeoutMs, 10000)
+  assert.strictEqual(locationAsk({ maxAge: Number.NaN, timeout: Number.NaN }).maxAgeMs, 0)
+  assert.strictEqual(locationAsk({ maxAge: Number.POSITIVE_INFINITY, timeout: Number.POSITIVE_INFINITY }).maxAgeMs, Number.POSITIVE_INFINITY)
+  assert.strictEqual(locationAsk({ maxAge: Number.POSITIVE_INFINITY, timeout: Number.POSITIVE_INFINITY }).timeoutMs, Number.POSITIVE_INFINITY)
 })
