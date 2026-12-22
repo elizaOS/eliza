@@ -9,6 +9,7 @@ import {
   type IAgentRuntime,
   type MeetingEndReason,
   type MeetingPlatform,
+  type MeetingSession,
   type Memory,
   type Service,
   type ServiceTypeName,
@@ -52,6 +53,7 @@ import {
   PulsePcmCapture,
   readTranscriptRow,
   redactMeetingUrl,
+  resolveTargetSession,
   resolveMeetingRuntimeSupport,
   s16leToFloat32,
   scrapeGoogleMeetState,
@@ -761,6 +763,13 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.try(() => assert.ok((cap.discoveryText ?? "").includes("Meetings(")))
       const emptyActive = try Effect.tryPromise(() => activeMeetingsProvider.get(runtime, {} as Memory, {} as never))
       try Effect.try(() => assert.strictEqual(emptyActive.text, ""))
+      const knownSession = { id: "00000000-0000-4000-8000-0000000000ab" } as unknown as MeetingSession
+      const byUppercaseId = resolveTargetSession([knownSession], {} as Memory, { sessionId: "00000000-0000-4000-8000-0000000000AB" }, "single-or-ambiguous")
+      const byUnknownId = resolveTargetSession([knownSession], {} as Memory, { sessionId: "00000000-0000-4000-8000-0000000000CD" }, "single-or-ambiguous")
+      try Effect.try(() => {
+        assert.strictEqual(byUppercaseId, knownSession)
+        assert.strictEqual(byUnknownId, null)
+      })
 
       const mobileSupport = try Effect.try(() => resolveMeetingRuntimeSupport(runtime, { CAPACITOR_PLATFORM: "ios" }, "darwin"))
       try Effect.try(() => assert.strictEqual(mobileSupport.supported, false))
