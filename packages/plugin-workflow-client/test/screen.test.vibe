@@ -27,6 +27,7 @@ interface Agent {
   approval?: WorkflowApproval
   snooze?: { applied: boolean; delivered: boolean }
   prompts?: Map<string, Prompt>
+  mismatchCreate?: boolean
   promptWrites?: Record<string, unknown>[]
   waiting?: { readonly run: Record<string, unknown>; readonly review: unknown; cancelled: boolean }
   prompt?: { readonly runs: { startedAt: number; finishedAt: number; status: string; source: "scheduler" | "manual" }[]; acknowledge: boolean }
@@ -186,6 +187,7 @@ function agentHost(agent: Agent) {
         if (Option.isNone(trigger) || (trigger.value.triggerType === "cron" && trigger.value.cronExpression.trim().split(/\s+/).length !== 5)) {
           throw workflowHttpError(400, { error: "invalid_trigger" })
         }
+        if (agent.mismatchCreate && existing === undefined) return { trigger: { ...trigger.value, instructions: "Something else entirely" } }
         prompts.set(trigger.value.id, trigger.value)
         return { trigger: trigger.value }
       }
@@ -741,6 +743,43 @@ it.effect('Create a timed prompt and edit existing prompt text without changing 
       try save(original.displayName, "Read another paragraph")
       assert.deepStrictEqual(agent.prompts?.get(original.id), { ...original, instructions: "Read another paragraph", revision: 4 })
     }
+  }
+})
+
+it.effect('A Create answer naming different words than reviewed stays unanswered and kept (spec/workflow/screen/automations.md, "Story: Create or edit an automation on a schedule"; spec/workflow/screen/automations.md, "A change with no answer stays kept, locks the panel's changes, and is settled by the agent's record or let go by the owner once it was checked")', effect () => {
+  const originals: Prompt[] = [
+    { displayName: "Saved prompt", instructions: "Keep reading", enabled: true, revision: 3, timezone: "America/New_York", id: "once", triggerType: "once", scheduledAtIso: "2026-12-01T15:00:00.000Z" },
+  ]
+  const agent: Agent = {
+    active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running",
+    prompts: new Map(originals.map((prompt) => [prompt.id, prompt])), promptWrites: [], mismatchCreate: true,
+  }
+  provide Layer.mergeAll(agentHost(agent), workflowRows, workflowDefinitions, WorkflowsList.machine(), WorkflowsAutomations.machine(), automationWords, KeyValueStore.layerMemory) {
+    const listing = try WorkflowsList.Machine
+    const automations = try WorkflowsAutomations.Machine
+    const store = try KeyValueStore.KeyValueStore
+    try refreshWorkflowList()
+    const reading = try listing.get()
+    try listing.send(try readWorkflowList(reading.list.ticket, reading.owner))
+    try automations.send({ type: "ownerChanged", owner: reading.owner })
+    const follow = effect (moved: WorkflowsAutomations.Moved) => {
+      for (const command of moved.out) {
+        const job = automationsJob(command)
+        if (job.kind === "answer") try ignore(automations.send(try job.answered))
+      }
+    }
+    try follow(try automations.send({ type: "readAutomations" }))
+    try editAutomation(reading.owner, 0)
+    try automations.send({ type: "pickPreset", preset: "Custom" })
+    try automations.send({ type: "toggleDay", day: 3 })
+    try reviewAutomation("Morning journal", "Read today's garden notes")
+    try automations.send({ type: "confirmChange" })
+    try follow(try automations.send({ type: "sendChange" }))
+    assert.deepStrictEqual({
+      confirmed: (try automations.get()).change.attempt.outcome === "Confirmed",
+      held: try store.get("device/workflows/automation-change/owner-a") !== undefined,
+      saved: agent.prompts?.has("new-prompt"),
+    }, { confirmed: false, held: true, saved: false })
   }
 })
 
