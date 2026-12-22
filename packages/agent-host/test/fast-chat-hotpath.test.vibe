@@ -234,8 +234,13 @@ describe("Fast chat hot-path optimizations", () => {
           .map(({ body }) => (body as { readonly messages: readonly { readonly role: string; readonly content?: unknown }[] }).messages)
       }
       const withoutOption = try converse(plain.id)
-      configurePlannerProfile(runtime, { turnContext: async ({ content }) => {
+      let unanswered: AbortSignal | undefined
+      configurePlannerProfile(runtime, { turnContext: async ({ content }, signal) => {
         if (content.text === "And now?") throw new Error("the view could not be read")
+        if (content.text === "Once more?") {
+          unanswered = signal
+          return Promise.withResolvers<string>().promise
+        }
         return views.get(content.text ?? "")
       } })
       const requests = try converse(withContext.id)
@@ -253,6 +258,7 @@ describe("Fast chat hot-path optimizations", () => {
         afterTheWords: latestOf(0).indexOf("Hello there.") < latestOf(0).indexOf(marker) && latestOf(0).indexOf(marker) < latestOf(0).indexOf("FIRST_VIEW"),
         cutTo: cutBytes(latestOf(1)),
         stored: told(stored.map(({ content }) => ({ content }))),
+        stoppedWaiting: unanswered?.aborted,
       }, {
         requests: 5,
         told: [["FIRST_VIEW"], ["SECOND_VIEW"], [], [], []],
@@ -260,9 +266,35 @@ describe("Fast chat hot-path optimizations", () => {
         afterTheWords: true,
         cutTo: 16_384,
         stored: [],
+        stoppedWaiting: true,
       }))
     }, 120_000)
   }
+
+  it.live('A JSON answer that shares its keys with the JSON turn context is delivered after one call, and a call copied from that context never runs (spec/agent/conversation/planning.md, "A response that is only a written call of an offered tool runs as that call, and one copying the host\'s own data is asked again once")', effect () => {
+    const { cloud, agent } = try startCloudOwner(
+      { load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] },
+      { modules: builtinModuleFactories },
+    )
+    const call = JSON.stringify({ action: "CALCULATE", expression: "6 * 7" })
+    const card = JSON.stringify({ text: "Two parcels are due today.", actions: [{ open: "parcels" }] })
+    configurePlannerProfile(agent.agent.runtime, { replyTextField: "text", turnContext: ({ content }) => content.text === "What is due?" ? card : call })
+    const { id } = try conversation(agent)
+    const converse = effect (words: string, script: () => Parameters<typeof cloud.script>) => {
+      try Effect.sync(() => cloud.script(...script()))
+      const before = cloud.calls.length
+      const answer = try stream(agent, { method: "POST", path: `/api/conversations/${id}/messages/stream`, body: { text: words } })
+      const requests = cloud.calls.slice(before).filter(({ path }) => path.endsWith("/chat/completions"))
+      return { calls: requests.length, ranATool: JSON.stringify(requests).includes('"role":"tool"'), done: framesOf(answer.text).at(-1)?.fullText }
+    }
+    const said = JSON.stringify({ text: "You have two parcels.", actions: [] })
+    const shared = try converse("What is due?", () => [text(said)])
+    const copied = try converse("What does this say?", () => [text(call), text("[answer] It shows a sum.")])
+    try Effect.try(() => assert.deepStrictEqual({ shared, copied }, {
+      shared: { calls: 1, ranATool: false, done: said },
+      copied: { calls: 2, ranATool: false, done: "It shows a sum." },
+    }))
+  }, 120_000)
 
   it.live("A profile's reply field streams only its own words, marked until the whole JSON settles, through a tool call, a failed action and a repair (spec/agent/conversation/planning.md, \"A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole\"; spec/agent/conversation/replyStream.md, \"A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark\")", effect () => {
     const { cloud, agent } = try startCloudOwner(

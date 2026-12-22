@@ -227,7 +227,11 @@ Its text follows the screen context as untrusted content, cut to its first
 same conditions as the screen context: never in a group, and never for a
 private view. It is sent with this turn's calls only. The stored message and
 every later turn leave it out, so an old screen is never read as the current
-one. A `turnContext` that fails is reported and the turn goes on without it.
+one. The turn waits at most one second for it. A `turnContext` that fails or
+has not answered by then is reported and the turn goes on without it. A turn
+that is stopped, or whose deadline passes, stops waiting at once, and the
+signal `turnContext` is given aborts in every one of these cases.
+
 A note
 carries only what is true of this message: guidance that holds on every
 message of a conversation, such as how to read the device outcomes when
@@ -264,6 +268,7 @@ pure val pValues = Set(CharacterPrompt, OfferedTools, PriorHistory, LatestMessag
 pure def lawNothingPerTurnPrecedesTheHistory(p: PromptPart): bool = changesPerTurn(p) implies promptPosition(p) > promptPosition(PriorHistory)
 pure def lawTheConstantPartsLead(p: PromptPart): bool = not(changesPerTurn(p)) implies promptPosition(p) <= promptPosition(PriorHistory)
 pure val turnContextBytes = 16384
+pure val turnContextWaitMillis = 1000
 pure def turnContextSent(given: bool, inGroup: bool, privateView: bool): bool = given and not(inGroup) and not(privateView)
 pure def lawAPrivateViewSendsNoTurnContext(given: bool, inGroup: bool): bool = not(turnContextSent(given, inGroup, true))
 pure def lawAGroupIsSentNoTurnContext(given: bool, privateView: bool): bool = not(turnContextSent(given, true, privateView))
@@ -1264,7 +1269,8 @@ person whole; while streaming it holds back a partial tag at the tail
 no link, and an inline code span until it closes, so what it streams is
 always the start of what it delivers, and
 streams nothing while the text so far, after a leading tag, begins with an
-object or may still be a call line (below). Only a
+object or may still be a call line (below), except the words of a
+`replyTextField` (below). Only a
 tag that leads the text, in any letter case (`[ANSWER]Sure, Bob.`), after nothing but JSON objects or bracketed calls,
 says what the response is; it may be followed at once by a link or another
 bracket (`[answer][Docs](https://…)` is delivered as `[Docs](https://…)`),
@@ -1575,7 +1581,10 @@ nothing else, or one call line and nothing else:
   it has at least two keys unless that object has only one; only the keys
   are compared, never their values. So a lone key another object shares
   (`{"text": "milk"}`, or `{"observation": {…}}` while the screen context
-  holds `observation` and `voiceUi`) is no copy.
+  holds `observation` and `voiceUi`) is no copy. An object in the text of a
+  profile's `turnContext` (above) is the product's, not the host's, so an answer
+  that shares its keys is no copy of the host's data. That text is untrusted, so
+  a call copied from it never runs.
 - A response copies text the model was given when it copies the host's
   data, or when that text holds it word for word, ignoring spacing and
   letter case. The text the model was given is every message of the
@@ -1637,7 +1646,8 @@ a tool result given again after the re-ask, is delivered whole, unless it
 holds the host's words (below), which are never delivered however they
 were asked for. While streaming, a response
 whose text after a leading tag begins with `{` streams nothing until it is
-read, and one whose text after a leading tag is or may still become a call
+read, unless the profile names a `replyTextField` (above): then only that
+field's decoded text streams, always marked provisional. One whose text after a leading tag is or may still become a call
 line, a name of capitals, digits and underscores (`VIEWS`, `VIEWS ca`,
 `VIEWS call: view "ho`), streams nothing until it is read or the text shows
 it can be no call line (`VIEWS call: it switches`, or a second line), and

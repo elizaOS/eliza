@@ -42,7 +42,7 @@ export interface DecisionRoutingConfig {
   readonly includeAppGuide?: boolean
 }
 
-export type TurnContextReader = (message: Memory) => Promise<string | undefined> | string | undefined
+export type TurnContextReader = (message: Memory, signal: AbortSignal) => Promise<string | undefined> | string | undefined
 
 export interface PlannerProfile {
   readonly coreTools?: readonly string[]
