@@ -2303,3 +2303,18 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     unfiltered: [true, ["Taco Night Prep"]],
   }))
 })
+
+it.live('Launching a run that is already running keeps the fiber a later cancel interrupts (spec/workflow/execution.md, "Retirement releases host reservations without rewriting the terminal result")', effect () => {
+  let drafting = false
+  const rig = try harness({ draft: () => { drafting = true; return undefined } })
+  const slow = try saved(rig, manual("Slow launch draft", [
+    { id: "text", kind: "Read", operation: "supplied_text", text: "Stand up" },
+    { id: "line", kind: "Write", operation: "model_draft", source: "text", instruction: "Rephrase" },
+  ]))
+  const started = try rig.service.run(slow.receipt.workflowId, { submissionId: "launch-twice", expectedVersionId: slow.receipt.versionId })
+  for (let attempt = 0; attempt < 400 && !drafting; attempt++) try sleep("5 millis")
+  try rig.service.launch(started.execution.id)
+  try sleep("100 millis")
+  const cancelled = try rig.service.cancel(started.execution.id)
+  try check(() => assert.deepStrictEqual([drafting, cancelled.execution.status, cancelled.execution.finished], [true, "cancelled", true]))
+})
