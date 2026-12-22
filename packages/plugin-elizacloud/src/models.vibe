@@ -46,10 +46,23 @@ schema ImageDatum {
 
 schema ImageResponse {
   readonly data: readonly ImageDatum[]
+  readonly output_format?: string
 }
 
 schema TranscriptionResponse {
   readonly transcript: string
+}
+
+export function cloudImageDataUrl(b64Json: string, outputFormat: string | undefined): string | undefined {
+  const format = outputFormat?.trim().toLowerCase() ?? ""
+  const mimeType = format === "" || format === "png"
+    ? "image/png"
+    : format === "jpeg" || format === "jpg"
+      ? "image/jpeg"
+      : format === "webp"
+        ? "image/webp"
+        : undefined
+  return mimeType === undefined ? undefined : `data:${mimeType};base64,${b64Json}`
 }
 
 export function resolveCloudBaseUrl(runtime: IAgentRuntime): string {
@@ -304,7 +317,10 @@ export function handleCloudImageGeneration(runtime: IAgentRuntime, params: Image
       if (item.url !== undefined && item.url !== "") {
         images.push({ url: item.url })
       } else if (item.b64_json !== undefined && item.b64_json !== "") {
-        images.push({ url: `data:image/png;base64,${item.b64_json}` })
+        const dataUrl = cloudImageDataUrl(item.b64_json, decoded.output_format)
+        if (dataUrl !== undefined) {
+          images.push({ url: dataUrl })
+        }
       }
     }
     if (images.length === 0) {
