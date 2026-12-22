@@ -1,0 +1,38 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderBoundOperation, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+const target = { sourceId: "s-1", sourceRevision: "sr-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1" }
+const at = 1_700_000_000_000
+const bound: AndroidReminderBoundOperation = { operationId: "op-1", bindingHash: "hash-1", operation: { type: "reminder_update", target, fields: { title: "Tea", body: "" } } }
+const result = { version: 1, sourceId: "s-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1", status: "todo", at }
+
+it.live("no bound reminder receipt is handed over whose to-do result carries a due moment or alert offset", () => effect {
+  const replies: unknown[] = []
+  const plugin = {
+    operateReminder: async () => replies.shift(),
+    reminderOperationReceipt: async () => replies.shift(),
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+
+  for (const kind of ["reminder_update", "reminder_complete", "reminder_snooze", "reminder_cancel"]) {
+    for (const timing of [{ dueAt: at }, { alertMinutes: 10 }, { alertMinutes: null }, { dueAt: at, alertMinutes: 0 }]) {
+      const given = { ...result, kind, ...timing }
+      replies.push({ status: "succeeded", result: given })
+      assert.strictEqual(try promise(() => failureOf(reminders.operate(bound))), "MalformedReply")
+      replies.push({ status: "unknown", result: given, message: "lost" })
+      assert.strictEqual(try promise(() => failureOf(reminders.operationReceipt(bound))), "MalformedReply")
+    }
+  }
+
+  for (const given of [
+    { ...result, kind: "reminder_update" },
+    { ...result, kind: "reminder_update", status: "scheduled", dueAt: at, alertMinutes: 0 },
+  ]) {
+    const honest = { status: "succeeded", result: given }
+    replies.push(honest)
+    assert.deepStrictEqual(try promise(() => reminders.operate(bound)), honest)
+  }
+})
