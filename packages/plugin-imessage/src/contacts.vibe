@@ -324,7 +324,13 @@ function isValidStringList(rows: unknown): boolean {
 
 export function isValidNewContactInput(input: unknown): input is NewContactInput {
   if (!isRecord(input)) return false
-  return (input.firstName === undefined || typeof input.firstName === "string") &&
+  const hasField =
+    (typeof input.firstName === "string" && input.firstName.trim() !== "") ||
+    (typeof input.lastName === "string" && input.lastName.trim() !== "") ||
+    (Array.isArray(input.phones) && input.phones.length > 0) ||
+    (Array.isArray(input.emails) && input.emails.length > 0)
+  return hasField &&
+    (input.firstName === undefined || typeof input.firstName === "string") &&
     (input.lastName === undefined || typeof input.lastName === "string") &&
     isValidLabeledValues(input.phones) &&
     isValidLabeledValues(input.emails)
