@@ -1386,6 +1386,9 @@ const READ_ONLY_GIT_SUBCOMMANDS = new Set([
 
 function safeBinArgs(executable: string, args: readonly string[]): boolean {
   const hasFlag = (...flags: string[]) => args.some((arg) => flags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)))
+  // Combined/attached short flags: `-zn`, `-iz`, `-Oid`, `-O<cmd>` carry the
+  // dangerous letter inside a single-dash cluster, so exact matching misses them.
+  const hasShortFlag = (letter: string) => args.some((arg) => /^-[A-Za-z]/.test(arg) && arg.slice(1).includes(letter))
   switch (executable) {
     case "find":
       return !args.some((arg) => ["-delete", "-exec", "-execdir", "-ok", "-okdir"].includes(arg)
@@ -1397,18 +1400,20 @@ function safeBinArgs(executable: string, args: readonly string[]): boolean {
     case "git": {
       const subcommand = args[0] ?? ""
       if (!READ_ONLY_GIT_SUBCOMMANDS.has(subcommand)) return false
-      return !hasFlag("--ext-diff", "--open-files-in-pager", "--output", "--textconv", "-O")
+      return !hasFlag("--ext-diff", "--open-files-in-pager", "--output", "--textconv", "-O") && !hasShortFlag("O")
     }
     case "rg":
-      return !hasFlag("--hostname-bin", "--pre", "--pre-glob", "--search-zip", "-z")
+      return !hasFlag("--hostname-bin", "--pre", "--pre-glob", "--search-zip", "-z") && !hasShortFlag("z")
     case "jq":
-      return !hasFlag("--null-input", "--rawfile", "--slurpfile", "-n")
+      return !hasFlag("--null-input", "--rawfile", "--slurpfile", "-n") && !hasShortFlag("n")
         && !args.some((arg) => /(^|[^A-Za-z0-9_])(env|inputs?|__loc__)([^A-Za-z0-9_]|$)/.test(arg))
     case "sort":
       return !hasFlag("--compress-program", "--output", "-o")
         && !args.some((arg) => /^-[A-Za-z]*o/.test(arg))
     case "uniq":
-      return args.filter((arg) => !arg.startsWith("-")).length <= 1
+      // `-` is the stdin operand, so `uniq - out.txt` still has two operands
+      // and writes out.txt; it must count as an operand, not an option.
+      return args.filter((arg) => arg === "-" || !arg.startsWith("-")).length <= 1
     default:
       return true
   }
