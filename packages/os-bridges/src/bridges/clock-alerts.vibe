@@ -22,7 +22,7 @@ schema Tap { token: Schema.NonEmptyString; kind: "alarm" | "timer"; remoteId: Sc
 
 effect function pendingTap(name: string, plugin: ClockAlertsPlugin) {
   const raw = try nativeCall(name, "pendingTap", () => plugin.pendingTap())
-  if (typeof raw === "object" && raw !== null && !("token" in raw)) return null
+  if (typeof raw === "object" && raw !== null && !("token" in raw) && !("kind" in raw) && !("remoteId" in raw)) return null
   return (try decoded(name, "pendingTap", Tap, raw)) satisfies ClockAlertTap
 }
 
