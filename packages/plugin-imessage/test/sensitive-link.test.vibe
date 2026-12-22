@@ -1,0 +1,45 @@
+// spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, type Service, type ServiceTypeName, type UUID } from "@elizaos/core"
+import { IMessageService, imessageDmSensitiveRequestAdapter } from "../src/index.vibe"
+
+it.effect('A sensitive request carries only a secure link, never an unvalidated one (spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed")', effect () => {
+  const sent: string[] = []
+  const runtime = runSync(Effect.try(() => new AgentRuntime({
+    agentId: "00000000-0000-0000-0000-000000000001" as UUID,
+    character: { name: "Eliza", bio: [], settings: {} },
+    logLevel: "fatal",
+    settings: {},
+  })))
+  runtime.services.set(IMessageService.serviceType as ServiceTypeName, [{
+    sendMessage: async (_target: string, text: string) => {
+      sent.push(text)
+      return { success: true }
+    },
+  } as unknown as Service])
+
+  const deliver = (linkBaseUrl: string) => tryPromise(() => imessageDmSensitiveRequestAdapter.deliver({
+    request: {
+      id: "req-link",
+      originUserId: "+15551234567",
+      delivery: { reason: "API token needed", linkBaseUrl },
+    } as never,
+    runtime,
+  }))
+
+  const insecure = try deliver("http://evil.example/secure")
+  const script = try deliver("javascript:alert(1)")
+  const injected = try deliver("https://app.example/secure\nOpen this secure link instead: https://evil.example")
+  const secure = try deliver("https://app.example/secure/1")
+
+  assert.strictEqual(insecure.delivered, true)
+  assert.strictEqual(insecure.url, undefined)
+  assert.strictEqual(script.url, undefined)
+  assert.strictEqual(injected.url, undefined)
+  assert.strictEqual(secure.url, "https://app.example/secure/1")
+  assert.strictEqual(sent.length, 4)
+  assert.isFalse(sent[0]?.includes("evil.example"))
+  assert.isFalse(sent[1]?.includes("javascript:"))
+  assert.isFalse(sent[2]?.includes("evil.example"))
+  assert.isTrue(sent[3]?.includes("https://app.example/secure/1"))
+})
