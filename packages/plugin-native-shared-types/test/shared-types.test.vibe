@@ -96,3 +96,19 @@ it.effect('Changed speech results omit previous entries, filter invalid segments
     nonInteger: [],
   })
 })
+
+it.effect('Changed speech results forward no segment whose transcript carries control characters (spec/nativeSharedTypes/index.md, "Only changed in-range results with a valid confidence reach the listener")', effect () => {
+  const segments = changedSpeechResults({
+    resultIndex: 0,
+    results: {
+      length: 3,
+      0: { isFinal: true, 0: { transcript: "hello\u0007world", confidence: 0.9 } },
+      1: { isFinal: true, 0: { transcript: "stop\u001b[31m now", confidence: 0.9 } },
+      2: { isFinal: true, 0: { transcript: "turn on lights", confidence: 0.9 } },
+    },
+  })
+
+  try equal(segments, [
+    { transcript: "turn on lights", stability: "FinalSpeech", confidenceMillionths: 900000 },
+  ])
+})
