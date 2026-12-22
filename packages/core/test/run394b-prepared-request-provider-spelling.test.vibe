@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { createPreparedModelRequestGuardOrThrow, preparedText } from "../src/runtime/prepared-model-request.vibe"
+import { createPreparedModelRequestGuardOrThrow, preparedText, preparedValue } from "../src/runtime/prepared-model-request.vibe"
 
 it("A prepared request reads past its spelling", () => {
   assert.strictEqual(preparedText(" openai\u2066 "), "openai")
@@ -14,4 +14,6 @@ it("A prepared request reads past its spelling", () => {
   assert.strictEqual(serialized.includes("\"model\":\"gpt\""), true)
   assert.strictEqual(serialized.includes(" line one\\nline two\u200d "), true)
   assert.strictEqual(serialized.includes("1970-01-01T00:00:00.000Z"), true)
+  assert.deepStrictEqual(preparedValue({ model: "gpt\u206a", messages: [{ role: "us\u2069er", content: [{ type: "te\u2066xt", name: "arg\u206aname" }] }], tools: [{ name: "sea\u2069rch", arguments: { name: "x\u2066y" } }] }), { model: "gpt", messages: [{ role: "user", content: [{ type: "te\u2066xt", name: "arg\u206aname" }] }], tools: [{ name: "sea\u2069rch", arguments: { name: "x\u2066y" } }] })
+  assert.throws(() => preparedValue({ ["mod\u2069el"]: "a", model: "b" }), /collide after canonicalisation/)
 })

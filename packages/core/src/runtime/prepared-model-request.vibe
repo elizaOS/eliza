@@ -16,18 +16,21 @@ export function preparedSource(value: string): string {
 
 const PREPARED_FIELDS = new Set(["provider", "model", "route", "role", "type", "name"])
 
-export function preparedValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+export function preparedValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string, depth = 0, parentField?: string): unknown {
   // Keys read however they are spelled; only the identifier fields above
   // are canonicalised as values, every other string round-trips verbatim
   // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
   // through, cycles/shared references stay shared via the memo, colliding
   // keys keep the first value, and __proto__ lands as an own property.
-  if (typeof value === "string") return field !== undefined && PREPARED_FIELDS.has(field) ? preparedText(value) : value
+  // Only the request's top-level identity fields (and a message role)
+  // are canonicalised: a nested arguments.name or content-block type is
+  // body, and mutating its spelling must change the serialization.
+  if (typeof value === "string") return field !== undefined && ((depth <= 1 && PREPARED_FIELDS.has(field)) || (field === "role" && parentField === "messages")) ? preparedText(value) : value
   if (Array.isArray(value)) {
     if (seen.has(value)) return seen.get(value)
     const items: unknown[] = []
     seen.set(value, items)
-    for (const item of value) items.push(preparedValue(item, seen, field))
+    for (const item of value) items.push(preparedValue(item, seen, field, depth, parentField))
     return items
   }
   if (typeof value === "object" && value !== null) {
@@ -37,9 +40,13 @@ export function preparedValue(value: unknown, seen: WeakMap<object, unknown> = n
     const plain: Record<string, unknown> = {}
     seen.set(value, plain)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const name = preparedText(key)
-      if (Object.hasOwn(plain, name)) continue
-      Object.defineProperty(plain, name, { value: preparedValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+      const name = depth === 0 || (field === "messages" && preparedText(key) === "role") ? preparedText(key) : key
+      if (Object.hasOwn(plain, name)) {
+        if (depth === 0 && JSON.stringify(plain[name]) !== JSON.stringify(preparedValue(item, seen, name, depth + 1, field)))
+          throw new Error(`Prepared request keys collide after canonicalisation: ${name}`)
+        continue
+      }
+      Object.defineProperty(plain, name, { value: preparedValue(item, seen, name, depth + 1, field), enumerable: true, writable: true, configurable: true })
     }
     return plain
   }
