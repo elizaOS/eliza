@@ -12,6 +12,10 @@ import { sha256Hex } from "./native.vibe"
 import { parseBoolSetting, parseIntSetting, parseStringListSetting } from "./types.vibe"
 
 export const MAX_LEASE_GENERATIONS = SPEC_MAX_LEASE_GENERATIONS
+
+export function boundedReceiptLimit(limit: number): number {
+  return Number.isFinite(limit) ? Math.max(1, limit) : 20
+}
 export const DEFAULT_SPEAKER_LEASE_MS = 180_000
 export const DEFAULT_BOT_REPLY_BUDGET = 1
 export const DISCORD_COORDINATION_AUDIT_SCOPE = "discord:coordination.audit"
@@ -198,6 +202,6 @@ export class DiscordGroupCoordinator {
   }
 
   recentReceipts(limit = 20): readonly CoordinationReceipt[] {
-    return this.receipts.slice(-Math.max(1, limit))
+    return this.receipts.slice(-boundedReceiptLimit(limit))
   }
 }
