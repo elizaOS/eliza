@@ -182,7 +182,7 @@ export function parseTweetV2ToV1(tweetV2: RawTweetV2, includes?: RawIncludesV2):
     text: fullTweetText(tweetV2),
     userId: tweetV2.author_id ?? "",
     username: user?.username?.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "") ?? "",
-    name: user?.name?.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "") ?? "",
+    name: user?.name?.replace(/[\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "") ?? "",
     conversationId: tweetV2.conversation_id,
     timestamp:
       tweetV2.created_at !== undefined

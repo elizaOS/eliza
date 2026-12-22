@@ -5,11 +5,11 @@ describe("parseTweetV2ToV1 zero-width author", () => {
   it.effect("names a post author by the username and name their zero-width characters hide", effect () => {
     const tweet = parseTweetV2ToV1(
       { id: "1", text: "ferry", author_id: "2" } as never,
-      { users: [{ id: "2", username: "a\u200dda", name: "Ada\u00ad Lovelace" }] } as never,
+      { users: [{ id: "2", username: "a\u200dda", name: "Ada\u00ad \u{1f469}\u200d\u{1f4bb} Lovelace" }] } as never,
     )
     try Effect.try(() => {
       assert.strictEqual(tweet.username, "ada")
-      assert.strictEqual(tweet.name, "Ada Lovelace")
+      assert.strictEqual(tweet.name, "Ada \u{1f469}\u200d\u{1f4bb} Lovelace")
     })
   })
 })
