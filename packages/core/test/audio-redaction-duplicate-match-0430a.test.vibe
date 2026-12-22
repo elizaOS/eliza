@@ -1,0 +1,25 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { matchPiiSpansToWordsOrThrow } from "../src/audio-redaction.vibe"
+
+it("reports an identical audio redaction match only once while keeping distinct overlapping matches (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const single = matchPiiSpansToWordsOrThrow(
+    [{ text: "aaa", startMs: 0, endMs: 300 }],
+    [{ text: "aa", label: "name" }],
+  )
+  assert.deepStrictEqual(single.matches, [
+    { startMs: 0, endMs: 300, labels: ["name"] },
+  ])
+  const overlapping = matchPiiSpansToWordsOrThrow(
+    [
+      { text: "a", startMs: 0, endMs: 100 },
+      { text: "a", startMs: 100, endMs: 200 },
+      { text: "a", startMs: 200, endMs: 300 },
+    ],
+    [{ text: "aa" }],
+  )
+  assert.deepStrictEqual(overlapping.matches, [
+    { startMs: 0, endMs: 200 },
+    { startMs: 100, endMs: 300 },
+  ])
+})
