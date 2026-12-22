@@ -1,0 +1,27 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderScheduleInput, AndroidReminderTarget, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no reminder is scheduled whose recurrence date is not a real calendar date", () => effect {
+  const asked: string[] = []
+  const plugin = {
+    listReminders: async () => { asked.push("list"); return { reminders: [], notificationsEnabled: true } },
+    scheduleReminder: async (input: AndroidReminderScheduleInput) => { asked.push("schedule"); return { id: input.id, status: "scheduled", at: input.at, mode: "inexact", message: "ok" } },
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+  const base = { id: "r-1", title: "Tea", at: 1_700_000_000_000, dueAt: 1_700_000_000_000, alertMinutes: 10 }
+  const recurrence = (date: string) => ({ rule: "daily" as const, zone: "America/New_York", date, time: "07:30", leadMinutes: 0 })
+
+  for (const date of ["2026-02-29", "2026-04-31", "2026-13-01", "2026-00-10", "2026-12-00", "0000-01-01", "23-12-2026", "2026/12/23", ""]) {
+    const input = { ...base, recurrence: recurrence(date) } as AndroidReminderScheduleInput
+    assert.strictEqual(try promise(() => failureOf(reminders.schedule(input))), "MalformedReply")
+  }
+  assert.deepStrictEqual(asked, [])
+
+  const plain = { ...base, recurrence: recurrence("2028-02-29") } as AndroidReminderScheduleInput
+  assert.deepStrictEqual(try promise(() => reminders.schedule(plain)), { id: "r-1", status: "scheduled", at: base.at, mode: "inexact", message: "ok" })
+  assert.deepStrictEqual(asked, ["list", "schedule"])
+})
