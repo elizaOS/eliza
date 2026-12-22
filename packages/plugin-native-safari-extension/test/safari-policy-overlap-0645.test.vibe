@@ -1,0 +1,39 @@
+import { assert, it } from "@effect/vitest"
+import {
+  SafariActionRefused,
+  updateSafariPolicy,
+  type SafariExtensionPlugin,
+} from "../src/index.vibe"
+
+it.effect("a policy allowing and blocking one domain is refused and duplicates are listed once", effect () => {
+  const updates: unknown[] = []
+  const port = {
+    updatePolicy: async (policy: unknown) => {
+      updates.push(policy)
+      return { ok: true }
+    },
+  } as unknown as SafariExtensionPlugin
+
+  const overlap = updateSafariPolicy({
+    allowedDomains: ["https://www.Example.com/path"],
+    blockedDomains: ["example.com"],
+  }, port) catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+  assert.strictEqual(overlap, "refused")
+
+  const subdomainOverlap = updateSafariPolicy({
+    allowedDomains: ["docs.example.com"],
+    blockedDomains: ["example.com"],
+  }, port) catch (error) => error instanceof SafariActionRefused ? "refused" : "other"
+  assert.strictEqual(subdomainOverlap, "refused")
+  assert.strictEqual(updates.length, 0)
+
+  const updated = try updateSafariPolicy({
+    allowedDomains: ["example.com", "https://www.example.com/", "news.example.org"],
+    blockedDomains: ["tracker.example.net", "tracker.example.net"],
+  }, port)
+  assert.strictEqual(updated.ok, true)
+  assert.deepStrictEqual(updates, [{
+    allowedDomains: ["example.com", "news.example.org"],
+    blockedDomains: ["tracker.example.net"],
+  }])
+})
