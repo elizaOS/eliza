@@ -371,6 +371,8 @@ module node {
     return prev[n]
   }
 
+  const foldedText = (value: string): string => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+
   function applyPatchOps(base: Record<string, unknown>, ops: readonly PatchOp[]): Record<string, unknown> {
     const next: Record<string, unknown> = structuredClone(base)
     for (const op of ops) {
@@ -683,15 +685,15 @@ module node {
 
     async searchEntitiesByName(params: { query: string; agentId: UUID; limit?: number }): Promise<Entity[]> {
       this.own(params.agentId)
-      const q = params.query.trim().toLowerCase()
-      const matched = (await this.listScopedEntities()).filter((e) => e.names.some((n) => n.toLowerCase().includes(q)))
+      const q = foldedText(params.query.trim())
+      const matched = (await this.listScopedEntities()).filter((e) => e.names.some((n) => foldedText(n).includes(q)))
       return params.limit === undefined ? matched : matched.slice(0, params.limit)
     }
 
     async getEntitiesByNames(params: { names: string[]; agentId: UUID }): Promise<Entity[]> {
       this.own(params.agentId)
-      const wanted = new Set(params.names.map((n) => n.toLowerCase()))
-      return (await this.listScopedEntities()).filter((e) => e.names.some((n) => wanted.has(n.toLowerCase())))
+      const wanted = new Set(params.names.map((n) => foldedText(n)))
+      return (await this.listScopedEntities()).filter((e) => e.names.some((n) => wanted.has(foldedText(n))))
     }
 
     async queryEntities(params: Parameters<IDatabaseAdapter["queryEntities"]>[0]): Promise<Entity[]> {
@@ -1267,7 +1269,7 @@ module node {
         ],
       )
       const memberRooms = params.entityId === undefined ? undefined : new Set(await this.getRoomsForParticipants([params.entityId]))
-      const text = params.textContains?.trim().toLowerCase()
+      const text = params.textContains === undefined ? undefined : foldedText(params.textContains.trim())
       const ascending = params.orderDirection === "asc"
       let memories = this.filterVisible(res.rows).filter((memory) => {
         const recorded = memory.createdAt ?? 0
@@ -1280,7 +1282,7 @@ module node {
           && (memberRooms === undefined || memberRooms.has(memory.roomId))
           && (params.authorEntityIds === undefined || params.authorEntityIds.includes(memory.entityId))
           && !(params.excludeRoomIds?.includes(memory.roomId))
-          && (!text || memory.content.text?.toLowerCase().includes(text))
+          && (!text || foldedText(memory.content.text ?? "").includes(text))
           && matchesFilter(memory.metadata as Record<string, unknown> | undefined, params.metadata)
       })
       if (params.accessContext) {
@@ -1364,7 +1366,7 @@ module node {
     }
 
     async searchMessages(params: Parameters<IDatabaseAdapter["searchMessages"]>[0]): Promise<MessageSearchHit[]> {
-      const q = params.query.trim().toLowerCase()
+      const q = foldedText(params.query.trim())
       if (q.length === 0 || params.roomIds.length === 0) return []
       const memories = await this.getMemoriesByRoomIds({
         roomIds: params.roomIds,
@@ -1376,7 +1378,7 @@ module node {
           const at = m.createdAt ?? 0
           return (params.since === undefined || at >= params.since)
             && (params.until === undefined || at <= params.until)
-            && (m.content.text?.toLowerCase().includes(q) ?? false)
+            && foldedText(m.content.text ?? "").includes(q)
         })
         .map((memory) => ({ memory, ftsRank: 1, trigramSimilarity: 1 }))
       const offset = params.offset ?? 0
@@ -1582,10 +1584,10 @@ module node {
 
     async getTasksByName(name: string): Promise<Task[]> {
       const res = await this.requireOpen().query<ScopedDataRow<Task>>(
-        "SELECT tenant_id, agent_id, data FROM eliza_tasks WHERE tenant_id = $1 AND agent_id = $2 AND name = $3 ORDER BY created_at, id",
-        [this.actor.tenantId, this.actor.agentId, name],
+        "SELECT tenant_id, agent_id, data FROM eliza_tasks WHERE tenant_id = $1 AND agent_id = $2 ORDER BY created_at, id",
+        [this.actor.tenantId, this.actor.agentId],
       )
-      return this.filterVisible(res.rows)
+      return this.filterVisible(res.rows).filter((task) => foldedText(task.name) === foldedText(name))
     }
 
     async getTasks(params: Parameters<IDatabaseAdapter["getTasks"]>[0]): Promise<Task[]> {
