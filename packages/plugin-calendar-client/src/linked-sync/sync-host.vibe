@@ -109,11 +109,16 @@ export function calendarSyncTargetMatches(binding: CalendarSyncBinding | undefin
     && binding.calendarId === target.calendarId && binding.agentId === target.agentId
 }
 
-export function calendarSyncSettingsSlot(storage: CalendarLinkStorage, slot: string, attempts = 8): CalendarSyncSettingsStore {
+export function boundedSyncAttempts(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) ? value : 8
+}
+
+export function calendarSyncSettingsSlot(storage: CalendarLinkStorage, slot: string, attempts?: number): CalendarSyncSettingsStore {
+  const boundedAttempts = boundedSyncAttempts(attempts)
   return {
     read: () => storage.read(slot),
     async edit(edit) {
-      for (let attempt = 0; attempt < attempts; attempt++) {
+      for (let attempt = 0; attempt < boundedAttempts; attempt++) {
         const before = await storage.read(slot)
         const result = await storage.compareExchange(slot, before, edit(before as CalendarSyncSettings | null))
         if (result.status === "saved") return
