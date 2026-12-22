@@ -922,7 +922,13 @@ function buildConnectorReadHooks(imsg: IMessageService) {
           candidates.push({ ...candidate, score: Math.max(candidate.score ?? 0, 0.78) })
         }
       }
-      return candidates
+      const byKey = new Map<string, MessageConnectorTarget>()
+      for (const candidate of candidates) {
+        const key = `${candidate.target.channelId ?? ""}|${candidate.target.entityId ?? ""}|${candidate.kind}`
+        const existing = byKey.get(key)
+        if (existing === undefined || (candidate.score ?? 0) > (existing.score ?? 0)) byKey.set(key, candidate)
+      }
+      return Array.from(byKey.values())
     },
     listRecentTargets: async () => {
       const contacts = imsg.getContacts()

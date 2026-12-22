@@ -470,6 +470,8 @@ async function runNativeChatDbJourney(): Promise<void> {
     const chatCtx = await connector.getChatContext!({ source: "imessage", channelId: "+15551234567" }, { runtime: harness.runtime })
     assert.strictEqual(searchHits.length, 1)
     assert.isAbove(resolvedTargets.length, 0)
+    const targetKeys = resolvedTargets.map((t) => `${t.target.channelId ?? ""}|${t.target.entityId ?? ""}|${t.kind}`)
+    assert.strictEqual(new Set(targetKeys).size, targetKeys.length)
     assert.isNotNull(chatCtx)
     assert.isAbove(chatCtx?.recentMessages?.length ?? 0, 0)
 
