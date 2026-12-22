@@ -1,0 +1,75 @@
+// spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login"; spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"; spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current"; spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt"; spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"
+//
+// One shared reader for the GitHub identifier words every plugin-github
+// site binds: the repository a read or mutation targets, the author a
+// pull request listing filters by, the label and assignee names a
+// mutation applies, the request identifier a confirmation is bound to,
+// the provider receipt and receipt link a completion is confirmed by,
+// and the device sign-in words (OAuth client identifier, owning agent
+// key, device and user codes, verification page, access token and the
+// login it is stored under). Their producers issue them clean (shipped
+// spellings: "octo/projects", "alice", "@me", "bug", "help wanted",
+// "client-id-123", "ABCD-1234", "https://github.com/login/device",
+// "octocat"), and clean words pass through unchanged. What was not
+// shipped is respelling: a padded, NBSP-padded, URL-wrapped or
+// ".git"-suffixed repository folded into the clean repository a
+// mutation then changed, a padded author trimmed into the clean login
+// and a blank-ish one into no author at all, padded or respelled label
+// and assignee names sent as written for GitHub to fold, a padded
+// confirmation request identifier bound as the approved request, a
+// respelled provider receipt or receipt link displayed as the
+// confirmation, a padded OAuth client identifier sent clean, a padded
+// agent key bound as a distinct owner, padded device and user codes
+// accepted as the challenge, a padded, tab-respelled, case-respelled
+// or default-port verification page folded by the URL parser into the
+// clean page the owner is sent to, and a padded access token stored
+// as the credential under a trimmed login. Granting and confirmation
+// words therefore read exact-literal only through this reader and a
+// refused word is refused rather than cleaned into the clean word.
+// Descriptive text (issue titles and bodies, comment and review
+// bodies) is not an identifier word and is untouched.
+// eslint-disable-next-line no-control-regex -- GitHub identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readGitHubIdentifierWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function githubIdentifierWordsValid(
+  identifiers: readonly (readonly [string | undefined, number])[],
+): boolean {
+  return identifiers.every(
+    ([value, limit]) => value === undefined || readGitHubIdentifierWord(value, limit) === value,
+  )
+}
+
+// A repository is named exactly as owner/name: no padding, no URL
+// wrapper, no trailing slash and no ".git" suffix is folded away.
+export function readGitHubRepositoryWord(
+  value: unknown,
+): { owner: string; name: string } | undefined {
+  const word = readGitHubIdentifierWord(value, 140)
+  if (word === undefined || word.includes("\\")) return undefined
+  const [owner, name, extra] = word.split("/")
+  return owner && name && extra === undefined && /^[A-Za-z\d](?:[A-Za-z\d-]{0,38})$/.test(owner) && /^[A-Za-z\d._-]{1,100}$/.test(name) && name !== "." && name !== ".." && !name.toLowerCase().endsWith(".git") ? { owner, name } : undefined
+}
+
+// A label name may carry single internal spaces ("help wanted") but is
+// otherwise exact: no edge padding, no repeated space and no invisible
+// or control character is folded into the clean label.
+export function readGitHubLabelWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > 50 || value.startsWith(" ") || value.endsWith(" ") || value.includes("  ")) return undefined
+  // eslint-disable-next-line no-control-regex -- Label words refuse the same invisible and control characters as every other GitHub identifier word, keeping only the single internal space.
+  if (/[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/u.test(value)) return undefined
+  return value
+}
+
+// The device sign-in verification page is the one shipped literal; a
+// padded, tab-respelled, case-respelled or default-port spelling the
+// URL parser would fold into it is refused instead.
+export function readGitHubVerificationPage(value: unknown): string | undefined {
+  return value === "https://github.com/login/device" ? value : undefined
+}
