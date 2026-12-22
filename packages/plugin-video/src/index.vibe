@@ -204,13 +204,13 @@ function captionUrl(offered: readonly { readonly url: string; readonly ext?: str
 }
 
 function manualCaptionTrack(language: string, offered: readonly { readonly url: string; readonly ext?: string }[]): ManualCaptionTrack {
-  return { primaryEnglish: language === "en", srtUrl: captionUrl(offered, "srt"), vttUrl: captionUrl(offered, "vtt"), untypedUrl: captionUrl(offered) }
+  return { primaryEnglish: /^(?:en|eng)$/i.test(language), srtUrl: captionUrl(offered, "srt"), vttUrl: captionUrl(offered, "vtt"), untypedUrl: captionUrl(offered) }
 }
 
 export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCaption {
-  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language)).map(([language, offered]) => manualCaptionTrack(language, offered)))
-  const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language))
-  const automatic = [...automaticTracks.filter(([language]) => language.toLowerCase() === "en"), ...automaticTracks.filter(([language]) => language.toLowerCase() !== "en")]
+  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language]) => /^en(?:g)?(?:-|$)/i.test(language)).map(([language, offered]) => manualCaptionTrack(language, offered)))
+  const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language]) => /^en(?:g)?(?:-|$)/i.test(language))
+  const automatic = [...automaticTracks.filter(([language]) => /^(?:en|eng)$/i.test(language)), ...automaticTracks.filter(([language]) => !/^(?:en|eng)$/i.test(language))]
     .map(([, offered]) => offered)
     .find((offered) => captionUrl(offered, "json3") !== "" || captionUrl(offered) !== "") ?? []
   return selectVideoCaption(manual.srtUrl, manual.vttUrl, manual.untypedUrl, captionUrl(automatic, "json3"), captionUrl(automatic))
@@ -291,7 +291,7 @@ export function normalizeCaptionText(text: string): string {
     const entry = blocks[index]!
     const first = entry[0]!.trim()
     if (isWebVtt && /^(?:NOTE|STYLE|REGION)(?:\s|$)/.test(first)) continue
-    const timingAt = entry.findIndex((line) => /^\s*(?:\d+:)?\d{2}:\d{2}[.,]\d{3}\s+-->/.test(line))
+    const timingAt = entry.findIndex((line) => /^\s*(?:\d+:)?\d{2}:\d{2}[.,]\d{3}\s*-->/.test(line))
     if (timingAt === -1 && index === 0 && /^WEBVTT(?:\s|$)/.test(first)) continue
     const payload = timingAt === -1 ? entry : entry.slice(timingAt + 1)
     for (const line of payload) {
