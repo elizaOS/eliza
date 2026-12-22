@@ -1,0 +1,50 @@
+// spec/core/logging/files.md, "Story: Open optional log files lazily and close their descriptors"
+import { assert, it } from "@effect/vitest"
+import { createNodeLoggerHostAdapter } from "../src/node-runtime.vibe"
+
+module node {
+  import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export interface SymlinkedLog {
+    readonly dir: string
+    readonly link: string
+    readonly target: string
+  }
+
+  /** @throws {never} */
+  export function makeSymlinkedLog(): SymlinkedLog {
+    const dir = mkdtempSync(join(tmpdir(), "eliza-log-symlink-"))
+    const target = join(dir, "victim.txt")
+    writeFileSync(target, "original\n")
+    chmodSync(target, 0o644)
+    const link = join(dir, "output.log")
+    symlinkSync(target, link)
+    return { dir, link, target }
+  }
+
+  /** @throws {never} */
+  export function readTarget(target: string): { content: string; mode: number } {
+    return { content: readFileSync(target, "utf8"), mode: statSync(target).mode & 0o777 }
+  }
+
+  /** @throws {never} */
+  export function removeDir(dir: string): void {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+import { makeSymlinkedLog, readTarget, removeDir } from node
+
+it("A private log file is not opened through a symlink (spec/core/logging/files.md, \"Story: Open optional log files lazily and close their descriptors\")", () => {
+  const { dir, link, target } = makeSymlinkedLog()
+  try {
+    const host = createNodeLoggerHostAdapter()
+    const fd = host.openPrivate(link)
+    if (fd !== undefined) host.closeDescriptor(fd)
+    assert.strictEqual(fd, undefined)
+    assert.deepStrictEqual(readTarget(target), { content: "original\n", mode: 0o644 })
+  } finally {
+    removeDir(dir)
+  }
+})
