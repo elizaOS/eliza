@@ -1,0 +1,66 @@
+// spec/x/threads.md, "Story: Publish long posts and quote tweets as ordered threads without exceeding X limits"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, type UUID } from "@elizaos/core"
+import { XService } from "../src/index.vibe"
+import { startLoopbackXServer, type RecordedXRequest } from "./support/x-loopback.ts"
+
+const AGENT_ID = "00000000-0000-0000-0000-000000000001" as UUID
+const ROOM_ID = "00000000-0000-0000-0000-000000000002" as UUID
+
+it.live('A media-only X post is posted once, and an unpostable post uploads nothing (spec/x/threads.md, "Story: Publish long posts and quote tweets as ordered threads without exceeding X limits")', () => effect {
+  const requests: RecordedXRequest[] = []
+  const server = try promise(() => startLoopbackXServer((req: RecordedXRequest) => {
+    requests.push(req)
+    if (req.path === "/2/users/me") {
+      return { body: { data: { id: "500", username: "agent_x", name: "Agent X" } } }
+    }
+    if (req.path === "/2/media/upload") {
+      return { body: { data: { id: "media-1" } } }
+    }
+    if (req.path === "/2/tweets") {
+      const body = req.body as { text?: string }
+      return { body: { data: { id: "tw-media", text: body.text ?? "" } } }
+    }
+    return { status: 404, body: {} }
+  }))
+  try ensuring(effect {
+    const settings = {
+      TWITTER_AUTH_MODE: "env", TWITTER_API_KEY: "k", TWITTER_API_SECRET_KEY: "s",
+      TWITTER_ACCESS_TOKEN: "a", TWITTER_ACCESS_TOKEN_SECRET: "as",
+      TWITTER_ENABLE_POST: "true", TWITTER_ENABLE_ACTIONS: "true",
+      TWITTER_API_BASE_URL: server.baseUrl,
+    }
+    const runtime = new AgentRuntime({
+      agentId: AGENT_ID,
+      character: { name: "ElizaX", bio: [], settings: { secrets: settings } },
+      settings,
+    })
+    const cache = new Map<string, unknown>()
+    runtime.getCache = async <T>(key: string) => cache.get(key) as T | undefined
+    runtime.setCache = async (key: string, value: unknown) => { cache.set(key, value); return true }
+    const service = new XService(runtime, { allowLoopback: true })
+    const posts = try promise(() => service.getPostService())
+    const media = [{ data: new Uint8Array([1, 2, 3]), mediaType: "image/png" }]
+
+    const emptyErr = try promise(() => posts.createPost({ agentId: AGENT_ID, roomId: ROOM_ID, text: "  " }).catch((e: unknown) => e))
+    const tooManyErr = try promise(() => posts.createPost({
+      agentId: AGENT_ID, roomId: ROOM_ID, text: "hi",
+      media: [media[0]!, media[0]!, media[0]!, media[0]!, media[0]!],
+    }).catch((e: unknown) => e))
+    const bothErr = try promise(() => posts.createPost({
+      agentId: AGENT_ID, roomId: ROOM_ID, text: "hi", inReplyTo: "111", quotedPostId: "222", media,
+    }).catch((e: unknown) => e))
+    const uploadsBefore = requests.filter((req) => req.path === "/2/media/upload").length
+
+    const post = try promise(() => posts.createPost({ agentId: AGENT_ID, roomId: ROOM_ID, text: "", media }))
+    const tweetReq = requests.find((req) => req.path === "/2/tweets")
+    try Effect.try(() => {
+      assert.strictEqual((emptyErr as { code?: string }).code, "X_POST_TEXT_REQUIRED")
+      assert.strictEqual((tooManyErr as { code?: string }).code, "X_POST_MEDIA_LIMIT")
+      assert.strictEqual((bothErr as { code?: string }).code, "X_POST_TARGET_AMBIGUOUS")
+      assert.strictEqual(uploadsBefore, 0)
+      assert.strictEqual(post.id, "tw-media")
+      assert.deepStrictEqual(tweetReq?.body, { text: "", media: { media_ids: ["media-1"] } })
+    })
+  }, promise(() => server.close()))
+})

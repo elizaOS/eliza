@@ -223,6 +223,22 @@ export class TwitterPostService implements IPostService {
       ...(options.inReplyTo ? { inReplyTo: options.inReplyTo } : {}),
       ...(options.quotedPostId ? { quotedPostId: options.quotedPostId } : {}),
     }
+    const hasText = options.text.trim().length > 0
+    if (!hasText && !(options.media && options.media.length > 0)) {
+      throw new ElizaError("X post creation requires text or media", {
+        code: "X_POST_TEXT_REQUIRED",
+      })
+    }
+    if (options.media && options.media.length > 4) {
+      throw new ElizaError("X post creation accepts at most four media attachments", {
+        code: "X_POST_MEDIA_LIMIT",
+      })
+    }
+    if (options.quotedPostId && options.inReplyTo) {
+      throw new ElizaError("X post creation cannot both quote and reply to a post", {
+        code: "X_POST_TARGET_AMBIGUOUS",
+      })
+    }
     if (decision === "XPreviewWrite") {
       return {
         ...basePost,
@@ -233,7 +249,7 @@ export class TwitterPostService implements IPostService {
 
     const mediaIds: string[] = []
     if (options.media && options.media.length > 0) {
-      for (const item of options.media.slice(0, 4)) {
+      for (const item of options.media) {
         const mediaId = await this.handle.api.queue.add(
           () => this.handle.api.uploadMedia(item),
           NO_REQUEST_RETRY,
@@ -246,38 +262,51 @@ export class TwitterPostService implements IPostService {
       ? quoteThreadFirstChunkMaxLength(options.quotedPostId, X_TWEET_MAX_LENGTH)
       : X_TWEET_MAX_LENGTH
 
-    const receipts = await sendTextAsTweetThread(
-      options.text,
-      async (chunk, previousTweetId, index) => {
-        if (options.quotedPostId && index === 0) {
+    const receipts = !hasText
+      ? [
+          await this.handle.api.queue.add(
+            () =>
+              options.quotedPostId
+                ? this.handle.api.sendQuoteTweet("", options.quotedPostId, mediaIds)
+                : this.handle.api.sendTweet("", {
+                    replyToTweetId: options.inReplyTo,
+                    mediaIds,
+                  }),
+            NO_REQUEST_RETRY,
+          ),
+        ].map((sent) => ({ id: sent.id.trim(), text: "" }))
+      : await sendTextAsTweetThread(
+        options.text,
+        async (chunk, previousTweetId, index) => {
+          if (options.quotedPostId && index === 0) {
+            return this.handle.api.queue.add(
+              () =>
+                this.handle.api.sendQuoteTweet(
+                  chunk,
+                  options.quotedPostId!,
+                  mediaIds.length > 0 ? mediaIds : undefined,
+                ),
+              NO_REQUEST_RETRY,
+            )
+          }
+          const replyToTweetId = previousTweetId ?? (index === 0 ? options.inReplyTo : undefined)
           return this.handle.api.queue.add(
             () =>
-              this.handle.api.sendQuoteTweet(
-                chunk,
-                options.quotedPostId!,
-                mediaIds.length > 0 ? mediaIds : undefined,
-              ),
+              this.handle.api.sendTweet(chunk, {
+                replyToTweetId,
+                mediaIds: index === 0 && mediaIds.length > 0 ? mediaIds : undefined,
+              }),
             NO_REQUEST_RETRY,
           )
-        }
-        const replyToTweetId = previousTweetId ?? (index === 0 ? options.inReplyTo : undefined)
-        return this.handle.api.queue.add(
-          () =>
-            this.handle.api.sendTweet(chunk, {
-              replyToTweetId,
-              mediaIds: index === 0 && mediaIds.length > 0 ? mediaIds : undefined,
-            }),
-          NO_REQUEST_RETRY,
+        },
+        {
+          maxLength: X_TWEET_MAX_LENGTH,
+          firstChunkMaxLength,
+          isQuote: Boolean(options.quotedPostId),
+          controller: this.threads,
+          threadKey: `${this.handle.accountId}:${Date.now()}`,
+        },
         )
-      },
-      {
-        maxLength: X_TWEET_MAX_LENGTH,
-        firstChunkMaxLength,
-        isQuote: Boolean(options.quotedPostId),
-        controller: this.threads,
-        threadKey: `${this.handle.accountId}:${Date.now()}`,
-      },
-    )
 
     const first = receipts[0]
     if (!first?.id) {
@@ -286,13 +315,15 @@ export class TwitterPostService implements IPostService {
       })
     }
 
-    await recordRecentPostedTweet(
-      this.runtime,
-      this.handle.accountId,
-      profile.id,
-      options.text,
-      this.engagement,
-    )
+    if (hasText) {
+      await recordRecentPostedTweet(
+        this.runtime,
+        this.handle.accountId,
+        profile.id,
+        options.text,
+        this.engagement,
+      )
+    }
 
     return {
       ...basePost,
