@@ -33,6 +33,10 @@ function refused(text: string): Refused {
   return { refused: text }
 }
 
+function oneLine(value: string): string {
+  return value.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/gu, " ")
+}
+
 async function resolveTargetSession(
   runtime: IAgentRuntime,
   ownerId: string,
@@ -67,19 +71,19 @@ export const formContextProvider: Provider = defineProvider(formContextInstance,
       const confirmed = new Set(session.answers.filter((a) => a.certainty === "ConfirmedAnswer").map((a) => a.question))
       const suggested = session.answers.filter((a) => a.certainty === "SuggestedAnswer")
       const missingRequired = session.requiredFields.filter((q) => !confirmed.has(q))
-      lines.push(`Active form: ${session.formId} (session ${active.sessionId}, rev ${session.revision})`)
-      lines.push(`Visible fields: ${session.visibleFields.join(", ") || "none"}`)
-      lines.push(`Missing/unconfirmed required fields: ${missingRequired.join(", ") || "none"}`)
+      lines.push(`Active form: ${oneLine(session.formId)} (session ${oneLine(active.sessionId)}, rev ${session.revision})`)
+      lines.push(`Visible fields: ${session.visibleFields.map(oneLine).join(", ") || "none"}`)
+      lines.push(`Missing/unconfirmed required fields: ${missingRequired.map(oneLine).join(", ") || "none"}`)
       lines.push(`Ready to submit: ${requiredAnswersConfirmed(session) ? "yes" : "no"}`)
       if (session.answers.length > 0) {
-        lines.push(`Captured answers: ${session.answers.map((a) => `${a.question}=${a.answerText} (${a.certainty === "ConfirmedAnswer" ? "confirmed" : "suggested"})`).join("; ")}`)
+        lines.push(`Captured answers: ${session.answers.map((a) => `${oneLine(a.question)}=${oneLine(a.answerText)} (${a.certainty === "ConfirmedAnswer" ? "confirmed" : "suggested"})`).join("; ")}`)
       }
       if (suggested.length > 0) {
-        lines.push(`Needs confirmation: ${suggested.map((a) => a.question).join(", ")}`)
+        lines.push(`Needs confirmation: ${suggested.map((a) => oneLine(a.question)).join(", ")}`)
       }
     }
     if (stashed.length > 0) {
-      lines.push(`Stashed forms: ${stashed.map((record) => `${record.session.formId} (session ${record.sessionId})`).join(", ")}`)
+      lines.push(`Stashed forms: ${stashed.map((record) => `${oneLine(record.session.formId)} (session ${oneLine(record.sessionId)})`).join(", ")}`)
     }
     return {
       text: lines.join("\n"),
