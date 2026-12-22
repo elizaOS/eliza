@@ -794,11 +794,25 @@ function hasDirectPythonFiles(dirPath: string): boolean {
   return false;
 }
 
+function escapesProjectRoot(norm: string): boolean {
+  if (path.isAbsolute(norm)) return true;
+  let depth = 0;
+  for (const seg of norm.split("/")) {
+    if (seg === "..") {
+      depth -= 1;
+      if (depth < 0) return true;
+    } else if (seg && seg !== ".") {
+      depth += 1;
+    }
+  }
+  return false;
+}
+
 function discoverSrcDirs(root: string, ignoreDirs: readonly string[]): string[] {
   const dirs = new Set<string>();
   const candidate = (rel: string): void => {
     const norm = normalizeRelPosix(rel);
-    if (!norm || isIgnoredDir(norm, ignoreDirs)) return;
+    if (!norm || escapesProjectRoot(norm) || isIgnoredDir(norm, ignoreDirs)) return;
     const full = path.join(root, norm);
     if (fs.statSync(full, { throwIfNoEntry: false })?.isDirectory()) dirs.add(norm);
   };
@@ -893,7 +907,7 @@ function discoverSrcDirs(root: string, ignoreDirs: readonly string[]): string[] 
 
 function walkSourceFiles(root: string, relDir: string, ignoreDirs: readonly string[], out: string[]): void {
   const normDir = normalizeRelPosix(relDir);
-  if (isIgnoredDir(normDir, ignoreDirs)) return;
+  if (escapesProjectRoot(normDir) || isIgnoredDir(normDir, ignoreDirs)) return;
   const fullDir = path.resolve(root, normDir);
   if (!fs.existsSync(fullDir)) return;
   for (const entry of fs.readdirSync(fullDir, { withFileTypes: true })) {
