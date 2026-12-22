@@ -211,10 +211,13 @@ function elementSignature(element: AppElement): string {
   return JSON.stringify({
     locator: element.locator,
     role: element.role,
+    subrole: element.subrole,
     label: element.secure ? "[REDACTED_SECURE_FIELD]" : element.label,
     value: element.secure ? undefined : element.value,
     bounds: element.bounds,
+    actions: [...element.actions].sort(),
     enabled: element.enabled,
+    secure: element.secure,
   })
 }
 
