@@ -133,6 +133,11 @@ function normalizedLlmLabel(params: TrajectoryRuntimeLlmCallParams): string {
   return "response"
 }
 
+function addedReward(current: number, reward: number): number {
+  const next = current + reward
+  return Number.isFinite(next) ? next : current
+}
+
 interface MutableTrajectory {
   readonly trajectoryId: string
   readonly agentId: string
@@ -397,7 +402,7 @@ export class TrajectoryLoggerService extends Service {
     }))
     if (!target) return
     if (typeof reward === "number" && Number.isFinite(reward)) {
-      target.reward += reward
+      target.reward = addedReward(target.reward, reward)
     }
     const step = target.steps.find((s) => s.stepId === stepId)
     if (step) {
@@ -419,11 +424,11 @@ export class TrajectoryLoggerService extends Service {
     if (!Number.isFinite(reward)) return
     const active = this.activeMap.get(trajectoryId)
     if (active) {
-      active.reward += reward
+      active.reward = addedReward(active.reward, reward)
       return
     }
     const completed = this.completedList.findLast((item) => item.trajectoryId === trajectoryId)
-    if (completed) completed.reward += reward
+    if (completed) completed.reward = addedReward(completed.reward, reward)
   }
 
   private finishInternal(trajectoryId: string, status: TrajectoryFinalStatus): void {
