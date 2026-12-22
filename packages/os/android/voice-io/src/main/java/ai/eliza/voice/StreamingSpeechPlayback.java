@@ -79,16 +79,18 @@ public final class StreamingSpeechPlayback {
       return false;
     }
     if (samples != null && samples.length > 0) {
+      int audibleOffset = -1;
       if (audibleFrame < 0) {
         for (int i = 0; i < samples.length; i++) {
           if (Math.abs(samples[i]) >= audibleLevel) {
-            audibleFrame = produced + i;
+            audibleOffset = i;
             break;
           }
         }
       }
-      produced += samples.length;
       if (!queue.offer(samples, OFFER_TIMEOUT_MS, TimeUnit.MILLISECONDS)) return false;
+      if (audibleOffset >= 0 && audibleFrame < 0) audibleFrame = produced + audibleOffset;
+      produced += samples.length;
     }
     if (complete) closeSegment();
     return !stopped;
