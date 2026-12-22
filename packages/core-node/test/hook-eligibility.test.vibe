@@ -1,0 +1,34 @@
+// spec/core/hookService.md, "Eligibility returns every failure in source order and caches successful binary probes"
+import { assert, describe, it } from "@effect/vitest"
+import { platform } from "node:os"
+import { HookService } from "../src/services/hook.vibe"
+
+describe("hook eligibility requirement spelling", () => {
+  it("reads os, env and config requirements however they are padded, and counts no blank env value as set", () => {
+    const hooks = new HookService()
+    const previous = process.env.ELIZA_HOOK_ELIGIBILITY_TOKEN
+    try {
+      process.env.ELIZA_HOOK_ELIGIBILITY_TOKEN = "   "
+      assert.isFalse(hooks.checkRequirements({ env: ["ELIZA_HOOK_ELIGIBILITY_TOKEN"] }).eligible)
+      process.env.ELIZA_HOOK_ELIGIBILITY_TOKEN = "value"
+      assert.isTrue(hooks.checkRequirements({ env: [" ELIZA_HOOK_ELIGIBILITY_TOKEN "] }).eligible)
+      assert.isTrue(hooks.checkRequirements({ os: [` ${platform().toUpperCase()} `] }).eligible)
+      assert.isFalse(hooks.checkRequirements({ os: ["not-this-platform"] }).eligible)
+      assert.isTrue(
+        hooks.checkRequirements(
+          { config: [" feature . active "] },
+          { feature: { active: true } },
+        ).eligible,
+      )
+      assert.isFalse(
+        hooks.checkRequirements(
+          { config: [" feature . active "] },
+          { feature: { active: false } },
+        ).eligible,
+      )
+    } finally {
+      if (previous === undefined) delete process.env.ELIZA_HOOK_ELIGIBILITY_TOKEN
+      else process.env.ELIZA_HOOK_ELIGIBILITY_TOKEN = previous
+    }
+  })
+})
