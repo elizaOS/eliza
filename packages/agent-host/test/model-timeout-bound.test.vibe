@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedModelTimeout } from "../src/notifications/summaries.vibe"
+
+it("NaN model timeout falls back to the default", () => {
+  assert.strictEqual(boundedModelTimeout(Number.NaN), 2500)
+  assert.strictEqual(boundedModelTimeout(Number.POSITIVE_INFINITY), 2500)
+  assert.strictEqual(boundedModelTimeout(undefined), 2500)
+  assert.strictEqual(boundedModelTimeout(1000), 1000)
+})
