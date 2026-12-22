@@ -28,7 +28,9 @@ type Parsed<A> = { readonly kind: "value"; readonly value: A } | { readonly kind
 export const osmAttribution = "© OpenStreetMap contributors (ODbL). Search: Nominatim. Routing: GraphHopper."
 
 export function boundedOsmLimit(limit: number | undefined): number {
-  return limit !== undefined && Number.isFinite(limit) ? limit : 10
+  if (limit === undefined || !Number.isFinite(limit)) return 10
+  // Nominatim takes a positive integer limit of at most 50.
+  return Math.min(Math.max(Math.floor(limit), 1), 50)
 }
 
 const userAgent = "elizaOS-Cloud-Maps/1"

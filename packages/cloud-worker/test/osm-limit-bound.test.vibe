@@ -6,4 +6,7 @@ it("NaN OSM search limit falls back to the default", () => {
   assert.strictEqual(boundedOsmLimit(Number.POSITIVE_INFINITY), 10)
   assert.strictEqual(boundedOsmLimit(undefined), 10)
   assert.strictEqual(boundedOsmLimit(4), 4)
+  assert.strictEqual(boundedOsmLimit(-5), 1)
+  assert.strictEqual(boundedOsmLimit(2.5), 2)
+  assert.strictEqual(boundedOsmLimit(1e9), 50)
 })
