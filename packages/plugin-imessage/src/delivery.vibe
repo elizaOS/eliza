@@ -184,7 +184,7 @@ end run`
     const canonical = await realpath(normalized)
     if (allowedRoot) {
       const canonicalRoot = await realpath(allowedRoot).catch(() => resolve(allowedRoot))
-      const boundary = canonicalRoot.endsWith(sep) ? canonicalRoot : `${canonicalRoot}${sep}`
+      const boundary = canonicalRoot === sep || canonicalRoot.endsWith(sep) ? canonicalRoot : `${canonicalRoot}${sep}`
       if (canonical !== canonicalRoot && !canonical.startsWith(boundary)) {
         throw new Error("attachment path escapes allowed root directory")
       }
@@ -212,7 +212,14 @@ end run`
         if (bytesRead === 0) break
         offset += bytesRead
       }
-      return offset === bytes.byteLength ? bytes : bytes.subarray(0, offset)
+      if (offset !== bytes.byteLength) {
+        throw new Error("attachment file changed size while it was being read")
+      }
+      const finalStat = await handle.stat()
+      if (finalStat.size !== fileStat.size) {
+        throw new Error("attachment file changed size while it was being read")
+      }
+      return bytes
     } finally {
       await handle.close()
     }

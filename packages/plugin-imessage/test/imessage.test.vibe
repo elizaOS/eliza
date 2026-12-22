@@ -53,6 +53,7 @@ import {
   parseContactsOutput,
   parseIMessageContactId,
   parseMessagesFromAppleScript,
+  resolveOutboundMedia,
   resolveBackfillRows,
   resolveHeartbeatIntervalMs,
   resolveIMessageAccount,
@@ -878,4 +879,21 @@ it.live(
 it.live(
   'Optimized actions, providers, setup/data/local routes, contacts CRUD, accounts, and adapters (spec/imessage/context.md, "Story: Keep iMessage provider context windows bounded and deduplicated"; spec/imessage/context.md, "Story: Enforce fail-closed setup status, pagination bounds, and contact identifier safety")',
   () => tryPromise(() => runActionsProvidersRoutesJourney()),
+)
+
+it.live("stages a local attachment when the allowed media root is the filesystem root", () =>
+  tryPromise(async () => {
+    const dir = createTempDir("eliza-imessage-root-")
+    try {
+      const filePath = writeTempFile(dir, "note.txt", "hello")
+      const staged = await resolveOutboundMedia({} as never, filePath, { allowedLocalRoot: "/" })
+      try {
+        assert.strictEqual(staged.byteLength, 5)
+      } finally {
+        await staged.cleanup()
+      }
+    } finally {
+      removeTempDir(dir)
+    }
+  }),
 )
