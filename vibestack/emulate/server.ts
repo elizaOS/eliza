@@ -455,7 +455,10 @@ export async function sendSseStream(
   });
   res.flushHeaders();
 
-  const delayMs = options?.delayMs !== undefined && options.delayMs > 0 ? options.delayMs : 0;
+  const delayMs =
+    options?.delayMs !== undefined && Number.isFinite(options.delayMs) && options.delayMs > 0
+      ? Math.min(options.delayMs, 2_147_483_647)
+      : 0;
   for await (const chunk of chunks) {
     if (res.writableEnded || res.destroyed) return;
     if (delayMs > 0) {
