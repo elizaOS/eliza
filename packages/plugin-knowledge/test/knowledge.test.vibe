@@ -424,6 +424,39 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
     }))
     try Effect.try(() => assert.strictEqual(deletedViaRoute.status, 200))
 
+    const audienceViaRoute = try promise(() => ingestRoute!.handler({
+      principalId: ownerId,
+      parameters: new Map(),
+      query: new Map(),
+      body: { docId: "audience-doc", title: "Audience Guide", content: "Zephyr audience routing notes.", audience: [teammateId] },
+    }))
+    try Effect.try(() => assert.strictEqual(audienceViaRoute.status, 201))
+    const audienceDetail = try promise(() => detailRoute!.handler({
+      principalId: teammateId,
+      parameters: new Map([["docId", "audience-doc"]]),
+      query: new Map(),
+      body: undefined,
+    }))
+    try Effect.try(() => assert.strictEqual(audienceDetail.status, 200))
+
+    const audienceViaAction = try promise(() => knowledgeAction.handler(runtime, ownerMsg, emptyState, {
+      parameters: {
+        action: "ingest_document",
+        docId: "audience-action-doc",
+        title: "Audience Action Guide",
+        content: "Quasar audience action notes.",
+        audience: [teammateId],
+      },
+    }, undefined))
+    try Effect.try(() => assert.strictEqual(audienceViaAction.success, true))
+    const audienceSearched = try promise(() => knowledgeAction.handler(runtime, teammateMsg, emptyState, {
+      parameters: { action: "search_knowledge", query: "quasar" },
+    }, undefined))
+    try Effect.try(() => {
+      assert.strictEqual(audienceSearched.success, true)
+      assert.strictEqual(audienceSearched.text?.includes("Audience Action Guide"), true)
+    })
+
     const removed = try promise(() => knowledgeAction.handler(runtime, ownerMsg, emptyState, {
       parameters: { action: "remove_knowledge", docId: "handbook" },
     }, undefined))
