@@ -8,11 +8,13 @@ describe("reminderPresentationAuthority zero-width identity", () => {
     const trusted = try authority.isTrusted("rem\u200b-1")
     const matched = try authority.matches("rem\u200b-1", "Take vitamins (9:00 AM)")
     const cleanTrusted = try authority.isTrusted("rem-1")
+    const refused = try authority.issue("rem\u200b-1", "Take vitamins", "Take vitamins (9:00 AM)", "Reminder") catch () => "refused" as const
     try Effect.try(() => {
       assert.strictEqual(issued.identity, "rem-1")
       assert.strictEqual(trusted, false)
       assert.strictEqual(matched, false)
       assert.strictEqual(cleanTrusted, true)
+      assert.strictEqual(refused, "refused")
     })
   })
 })
