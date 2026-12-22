@@ -328,10 +328,12 @@ export const sqlPlugin: Plugin = {
   description: "PostgreSQL and PGlite persistence with row-level security and pgvector support",
   databaseBackends: ["postgres", "pglite"],
   adapter: async (agentId: UUID, settings: Record<string, string>): Promise<IDatabaseAdapter> => {
-    const tenantId = settings.ELIZA_TENANT_ID ?? settings.SQL_TENANT_ID ?? "default"
-    const postgresUrl = settings.POSTGRES_URL ?? settings.DATABASE_URL
-    const dataDir = settings.PGLITE_DATA_DIR
-    return createSqlAdapter({ agentId, tenantId, postgresUrl: postgresUrl || undefined, dataDir: dataDir || undefined })
+    const firstSetting = (...values: Array<string | undefined>): string | undefined =>
+      values.find((value) => value !== undefined && value.trim() !== "")
+    const tenantId = firstSetting(settings.ELIZA_TENANT_ID, settings.SQL_TENANT_ID) ?? "default"
+    const postgresUrl = firstSetting(settings.POSTGRES_URL, settings.DATABASE_URL)
+    const dataDir = firstSetting(settings.PGLITE_DATA_DIR)
+    return createSqlAdapter({ agentId, tenantId, postgresUrl, dataDir })
   },
 }
 
