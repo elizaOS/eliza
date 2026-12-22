@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedProviderMaxBytes } from "../src/providers/bounded-body.vibe"
+
+it("NaN provider body cap falls back to refusing", () => {
+  assert.strictEqual(boundedProviderMaxBytes(Number.NaN), 0)
+  assert.strictEqual(boundedProviderMaxBytes(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedProviderMaxBytes(undefined), 0)
+  assert.strictEqual(boundedProviderMaxBytes(1024), 1024)
+})

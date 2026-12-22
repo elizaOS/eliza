@@ -14,14 +14,19 @@ function joinedBytes(chunks: ReadonlyArray<Uint8Array>, size: number): Uint8Arra
   return bytes
 }
 
-export effect function boundedBytes(response: HttpClientResponse.HttpClientResponse, maxBytes: number): Uint8Array!(ProviderBodyTooLarge | ProviderBodyUnavailable) {
+export function boundedProviderMaxBytes(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) ? value : 0
+}
+
+export effect function boundedBytes(response: HttpClientResponse.HttpClientResponse, maxBytes?: number): Uint8Array!(ProviderBodyTooLarge | ProviderBodyUnavailable) {
+  const boundedMaxBytes = boundedProviderMaxBytes(maxBytes)
   const declared = Number(response.headers["content-length"] ?? "0")
-  if (declared > maxBytes) throw new ProviderBodyTooLarge()
+  if (declared > boundedMaxBytes) throw new ProviderBodyTooLarge()
   const read = try Stream.runFoldEffect(
     Stream.mapError(response.stream, (): ProviderBodyTooLarge | ProviderBodyUnavailable => new ProviderBodyUnavailable()),
     () => ({ size: 0, chunks: [] as Uint8Array[] }),
     (seen, chunk: Uint8Array) => {
-      if (seen.size + chunk.length > maxBytes) return fail(new ProviderBodyTooLarge())
+      if (seen.size + chunk.length > boundedMaxBytes) return fail(new ProviderBodyTooLarge())
       seen.chunks.push(chunk)
       return succeed({ size: seen.size + chunk.length, chunks: seen.chunks })
     }
