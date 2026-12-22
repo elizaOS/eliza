@@ -56,7 +56,8 @@ export effect function readReviewedMedia(
       ...(input.edge === undefined ? {} : { edge: input.edge }),
     }),
   )
-  try requireMediaFence(input.reviewed, input.observed, operation, item.id === input.id && libraryPermits(access, item.kind), false)
+  const freshAccess = try tryPromise(() => device.libraryAccess())
+  try requireMediaFence(input.reviewed, input.observed, operation, item.id === input.id && libraryPermits(freshAccess, item.kind), false)
   return item
 }
 
