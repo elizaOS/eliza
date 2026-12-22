@@ -183,7 +183,7 @@ function buildCacheKey(
   actionName: string,
   pendingKey: string,
 ): string {
-  return `confirmation:${roomId}:${userId}:${actionName}:${pendingKey}`
+  return `confirmation:${encodeURIComponent(roomId)}:${encodeURIComponent(userId)}:${encodeURIComponent(actionName)}:${encodeURIComponent(pendingKey)}`
 }
 
 export function isAffirmativeConfirmationReply(message: Memory): boolean {
