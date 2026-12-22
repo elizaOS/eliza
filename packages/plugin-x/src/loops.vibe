@@ -191,9 +191,14 @@ export async function recordRecentPostedTweet(
   engagement?: XEngagementController,
 ): Promise<void> {
   const key = `twitter/${accountId}/${profileId}/recent_posts`
-  const existing = await getRecentPostedTweets(runtime, accountId, profileId)
-  const updated = [text, ...existing].slice(0, X_MAX_RECENT_POSTS)
-  await runtime.setCache(key, updated)
+  try {
+    const existing = await getRecentPostedTweets(runtime, accountId, profileId)
+    const updated = [text, ...existing].slice(0, X_MAX_RECENT_POSTS)
+    const saved = await runtime.setCache(key, updated)
+    if (!saved) logger.warn({ src: "plugin:x", accountId }, "X recent-post record was not stored after a confirmed post")
+  } catch {
+    logger.warn({ src: "plugin:x", accountId }, "X recent-post record failed after a confirmed post")
+  }
   engagement?.step(`${accountId}:${profileId}`, {
     type: "recordRecentPost",
     textWeight: Math.max(1, countTwitterWeightedLength(text)),
