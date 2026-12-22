@@ -7,6 +7,7 @@ import {
   applyVolume,
   openProtectedSettings,
   systemClient,
+  type SystemClient,
 } from "../src/index.vibe"
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
@@ -164,5 +165,34 @@ it.effect('Out-of-range levels, missing write grants, and refused settings hando
     missingStream: 3,
     refusedHandoffOutcome: "SettingDenied",
     calls: { setScreenBrightness: 0, setVolume: 0, openWriteSettings: 0, openDisplaySettings: 0, openSoundSettings: 1, openSettingsPage: 0 },
+  })
+})
+
+it.effect('A volume write is confirmed only by an unmuted readback for the stream that was set (spec/nativeSettings/index.md, "Story: Adjust the device settings from the local overlay")', effect () => {
+  const changes = [
+    { stream: "ring", reading: { kind: "reported", level: 10 }, muted: "off" },
+    { stream: "music", reading: { kind: "reported", level: 10 }, muted: "on" },
+    { stream: "music", reading: { kind: "reported", level: 10 }, muted: "off" },
+  ] as const
+  let next = 0
+  const device = {
+    getDeviceSettings: async () => ({
+      brightness: 0.5,
+      brightnessMode: "manual",
+      canWriteSettings: true,
+      volumes: [{ stream: "music", current: 7, max: 15 }],
+    }),
+    setVolume: async () => changes[next++] ?? changes[2],
+    openSoundSettings: async () => ({ outcome: "Opened" }),
+  } as unknown as SystemClient
+
+  const wrongStream = try applyVolume("music", 10, device)
+  const muted = try applyVolume("music", 10, device)
+  const confirmed = try applyVolume("music", 10, device)
+
+  try equal({ wrongStream, muted, confirmed }, {
+    wrongStream: "SettingUnconfirmed",
+    muted: "SettingUnconfirmed",
+    confirmed: "SettingApplied",
   })
 })
