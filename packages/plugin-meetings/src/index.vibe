@@ -132,14 +132,14 @@ export function createMeetingsPlugin(): AgentPlugin {
     },
     init: async (_config, runtime) => {
       const found = serviceOf(runtime, meetingsServiceKey)
-      if (found instanceof MeetingService) boundService = found
+      boundService = found instanceof MeetingService ? found : undefined
     },
     dispose: async (runtime) => {
       const found = serviceOf(runtime, meetingsServiceKey)
-      if (found instanceof MeetingService) {
-        await found.stop()
-        if (boundService === found) boundService = undefined
-      }
+      const bound = boundService
+      boundService = undefined
+      if (found instanceof MeetingService) await found.stop()
+      if (bound !== undefined && bound !== found) await bound.stop()
     },
   }
 }
