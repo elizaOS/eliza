@@ -1,0 +1,241 @@
+// spec/core/privacyService.md, "Each marker lookup captures its own result before queue admission"
+// spec/core/privacyService.md, "Each processor attempt preserves its own marker and retry ownership"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readPiiScrubAssignments,
+  readPiiScrubCandidateSpans,
+  readPiiScrubErrorMessage,
+  readPiiScrubInferencePriority,
+  readPiiScrubOutcome,
+  readPiiScrubPriority,
+  readPiiScrubRequest,
+  readPiiScrubText,
+  readPiiScrubToken,
+} from "../src/services/pii-scrub-words.vibe"
+
+describe("pii scrub words", () => {
+  it("reads the descriptive queue priority with trim and lowercase, unknown refused", () => {
+    assert.strictEqual(readPiiScrubPriority("high"), "high")
+    assert.strictEqual(readPiiScrubPriority(" HIGH "), "high")
+    assert.strictEqual(readPiiScrubPriority("Normal"), "normal")
+    assert.strictEqual(readPiiScrubPriority("low\t"), "low")
+    assert.strictEqual(readPiiScrubPriority(undefined), "low")
+    for (const value of ["urgent", "hgh", "highest", "", null, 42, true, ["high"], {}]) {
+      assert.strictEqual(readPiiScrubPriority(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads the descriptive inference priority with trim and lowercase, unknown refused", () => {
+    assert.strictEqual(readPiiScrubInferencePriority("interactive"), "interactive")
+    assert.strictEqual(readPiiScrubInferencePriority(" INTERACTIVE "), "interactive")
+    assert.strictEqual(readPiiScrubInferencePriority("Background"), "background")
+    assert.strictEqual(readPiiScrubInferencePriority(undefined), "background")
+    for (const value of ["urgent", "foreground", "", null, 42, true, ["interactive"], {}]) {
+      assert.strictEqual(readPiiScrubInferencePriority(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads ruleset and identifiers as clean exact tokens without folding", () => {
+    assert.strictEqual(readPiiScrubToken("v1"), "v1")
+    assert.strictEqual(readPiiScrubToken("entity:ABC-1"), "entity:ABC-1")
+    assert.strictEqual(readPiiScrubToken("Model_X"), "Model_X")
+    for (const value of ["", " ", " v1", "v1 ", "v 1", "v\u200b1", "\ufeffv1", 42, null, undefined, {}]) {
+      assert.strictEqual(readPiiScrubToken(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("keeps descriptive text exactly as written, blank reads as unreadable", () => {
+    assert.strictEqual(readPiiScrubText("  Alice Smith  "), "  Alice Smith  ")
+    assert.strictEqual(readPiiScrubText("Person 1"), "Person 1")
+    for (const value of ["", "   ", 42, null, undefined, ["Alice"]]) {
+      assert.strictEqual(readPiiScrubText(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads candidate spans as a copied list of exact non-blank spans", () => {
+    const spans = ["Alice", "Bob Smith", "Alice"]
+    const read = readPiiScrubCandidateSpans(spans)
+    assert.deepStrictEqual(read, ["Alice", "Bob Smith"])
+    spans[0] = "Carol"
+    spans.push("Dave")
+    assert.deepStrictEqual(read, ["Alice", "Bob Smith"])
+    assert.deepStrictEqual(readPiiScrubCandidateSpans(undefined), [])
+    assert.deepStrictEqual(readPiiScrubCandidateSpans([]), [])
+    for (const value of ["Alice", [""], ["  "], [42], [null], ["Alice", undefined], 42, null, {}]) {
+      assert.strictEqual(readPiiScrubCandidateSpans(value), undefined, JSON.stringify(value))
+    }
+    const evil = ["Alice", "Bob"]
+    Object.defineProperty(evil, "1", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.strictEqual(readPiiScrubCandidateSpans(evil), undefined)
+    assert.strictEqual(readPiiScrubCandidateSpans(["Alice", , "Bob"]), undefined)
+  })
+
+  it("reads assignments only as exact cluster, surrogate and kind words", () => {
+    const assignments = [
+      { entityClusterId: "entity:1", surrogate: "Person 1", kind: "person" },
+      { entityClusterId: "entity:1", surrogate: "Person 1", kind: "person" },
+      { entityClusterId: "entity:2", surrogate: "Place 1", kind: "place" },
+    ]
+    const read = readPiiScrubAssignments(assignments)
+    assert.deepStrictEqual(read, [
+      { entityClusterId: "entity:1", surrogate: "Person 1", kind: "person" },
+      { entityClusterId: "entity:2", surrogate: "Place 1", kind: "place" },
+    ])
+    assignments[0].surrogate = "Changed"
+    assert.strictEqual(read?.[0].surrogate, "Person 1")
+    assert.strictEqual(readPiiScrubAssignments(undefined), undefined)
+    for (const value of [
+      [],
+      "assignment",
+      [null],
+      [{ entityClusterId: " ", surrogate: "Person 1", kind: "person" }],
+      [{ entityClusterId: "entity:1", surrogate: "", kind: "person" }],
+      [{ entityClusterId: "entity:1", surrogate: "Person 1", kind: 42 }],
+      [{ entityClusterId: "entity:1", surrogate: "Person 1" }],
+      [
+        { entityClusterId: "entity:1", surrogate: "Person 1", kind: "person" },
+        { entityClusterId: "entity:1", surrogate: "Person 2", kind: "person" },
+      ],
+      [
+        { entityClusterId: "entity:1", surrogate: "Person 1", kind: "person" },
+        { entityClusterId: "entity:1", surrogate: "Person 1", kind: "place" },
+      ],
+    ]) {
+      assert.strictEqual(readPiiScrubAssignments(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(
+      readPiiScrubAssignments([
+        Object.create({ entityClusterId: "entity:1", surrogate: "Person 1", kind: "person" }),
+      ]),
+      undefined,
+    )
+  })
+
+  it("reads a whole request once from its own fields", () => {
+    const runtime = {}
+    const spans = ["Alice"]
+    const request = readPiiScrubRequest({
+      runtime,
+      content: "  Alice called  ",
+      rulesetVersion: "v1",
+      candidateSpans: spans,
+      priority: " HIGH ",
+      inferencePriority: "INTERACTIVE",
+      jobId: "job-1",
+      itemRef: "item-1",
+    })
+    assert.strictEqual(request?.runtime, runtime)
+    assert.strictEqual(request?.content, "  Alice called  ")
+    assert.strictEqual(request?.rulesetVersion, "v1")
+    assert.deepStrictEqual(request?.candidateSpans, ["Alice"])
+    assert.strictEqual(request?.contextPack, undefined)
+    assert.strictEqual(request?.pseudonymAssignments, undefined)
+    assert.strictEqual(request?.priority, "high")
+    assert.strictEqual(request?.inferencePriority, "interactive")
+    assert.strictEqual(request?.jobId, "job-1")
+    assert.strictEqual(request?.itemRef, "item-1")
+    spans[0] = "Bob"
+    assert.deepStrictEqual(request?.candidateSpans, ["Alice"])
+
+    const supplied = readPiiScrubRequest({
+      runtime,
+      content: "Alice",
+      rulesetVersion: "v2",
+      contextPack: "pack text",
+      pseudonymAssignments: [
+        { entityClusterId: "entity:1", surrogate: "Person 1", kind: "person" },
+      ],
+    })
+    assert.deepStrictEqual(supplied?.candidateSpans, [])
+    assert.strictEqual(supplied?.contextPack, "pack text")
+    assert.strictEqual(supplied?.priority, "low")
+    assert.strictEqual(supplied?.inferencePriority, "background")
+
+    let reads = 0
+    const changing = {
+      runtime,
+      content: "Alice",
+      get rulesetVersion() {
+        return ++reads === 1 ? "v1" : "v2"
+      },
+    }
+    assert.strictEqual(readPiiScrubRequest(changing)?.rulesetVersion, "v1")
+    assert.strictEqual(reads, 1)
+  })
+
+  it("refuses a request carrying any unreadable word", () => {
+    const runtime = {}
+    const base = { runtime, content: "Alice", rulesetVersion: "v1" }
+    for (const payload of [
+      null,
+      undefined,
+      "request",
+      {},
+      { ...base, content: "   " },
+      { ...base, content: 42 },
+      { ...base, rulesetVersion: " " },
+      { ...base, rulesetVersion: " v1" },
+      { ...base, candidateSpans: "Alice" },
+      { ...base, candidateSpans: [""] },
+      { ...base, contextPack: "" },
+      { ...base, contextPack: 42 },
+      { ...base, pseudonymAssignments: [] },
+      { ...base, pseudonymAssignments: [{ entityClusterId: "c1", surrogate: "", kind: "person" }] },
+      { ...base, priority: "urgent" },
+      { ...base, priority: 42 },
+      { ...base, inferencePriority: "foreground" },
+      { ...base, jobId: {} },
+      { ...base, jobId: " job-1" },
+      { ...base, itemRef: 42 },
+      Object.create(base),
+    ]) {
+      assert.strictEqual(readPiiScrubRequest(payload), undefined, JSON.stringify(payload))
+    }
+  })
+
+  it("reads an outcome only as tier0 or an escalation naming an exact model", () => {
+    assert.deepStrictEqual(readPiiScrubOutcome({ escalated: false, escalation: null }), {
+      escalated: false,
+      modelId: "tier0",
+    })
+    assert.deepStrictEqual(
+      readPiiScrubOutcome({ escalated: true, escalation: { modelId: "model-1" } }),
+      { escalated: true, modelId: "model-1" },
+    )
+    for (const value of [
+      null,
+      undefined,
+      {},
+      { escalated: "yes", escalation: { modelId: "model-1" } },
+      { escalated: false, escalation: { modelId: "model-1" } },
+      { escalated: true, escalation: null },
+      { escalated: true, escalation: {} },
+      { escalated: true, escalation: { modelId: " " } },
+      { escalated: true, escalation: { modelId: " model-1" } },
+      { escalated: true, escalation: Object.create({ modelId: "model-1" }) },
+      Object.create({ escalated: false, escalation: null }),
+    ]) {
+      assert.strictEqual(readPiiScrubOutcome(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads a failure message only when readable", () => {
+    assert.strictEqual(readPiiScrubErrorMessage(new Error("boom")), "boom")
+    assert.strictEqual(readPiiScrubErrorMessage({ message: "  failed  " }), "  failed  ")
+    for (const value of [null, undefined, "boom", {}, { message: "  " }, { message: 42 }]) {
+      assert.strictEqual(readPiiScrubErrorMessage(value), undefined, JSON.stringify(value))
+    }
+    const evil = {}
+    Object.defineProperty(evil, "message", {
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.strictEqual(readPiiScrubErrorMessage(evil), undefined)
+  })
+})

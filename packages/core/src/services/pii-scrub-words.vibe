@@ -1,0 +1,284 @@
+// spec/core/privacyService.md, "Each marker lookup captures its own result before queue admission"
+// spec/core/privacyService.md, "Each processor attempt preserves its own marker and retry ownership"
+//
+// One shared reader for the core PII scrub words: the content and
+// candidate spans to scrub, the ruleset version that keys the
+// done-marker, the context pack and pseudonym assignments, the queue
+// and inference priorities, the job and item identifiers, the
+// escalation outcome that names the marker model, and the failure
+// message. The two priorities are descriptive words, so they read
+// with trim and lowercase against their shipped tables; a respelled
+// or unknown priority stays unknown and the request is refused
+// rather than queued or gated at an invented priority, while an
+// absent priority keeps its shipped default. The ruleset version,
+// the cluster, job and item identifiers and the model identifier
+// are exact tokens and are never trimmed or folded into a ruleset,
+// cluster, job or model they did not name. The content, spans,
+// context pack, surrogate and kind are descriptive text and stay
+// exactly as written; only a blank or non-string text is unreadable.
+//
+// Each site used to read these words bare. Blank content and a blank
+// or padded ruleset version were admitted, so a marker could be
+// keyed under a ruleset that renders as nothing or that no exact
+// ruleset check would match. A priority spelled HIGH reached the
+// queue as an invalid word it treats as normal, an inference
+// priority spelled INTERACTIVE reached the gate as a word it treats
+// as background, and respelled priorities passed straight through.
+// Candidate spans passed as a bare string, blank or non-string
+// entries, or the caller's own array, so the queued spans could
+// change after admission. A blank context pack or an empty
+// assignment list counted as supplied and bypassed corpus-map
+// assembly, invalid or conflicting duplicate assignments passed
+// through, and non-string job and item identifiers reached the
+// completion and failure records. A null payload threw, inherited
+// fields read as if the payload carried them, and the ruleset
+// version was read again for the queue item after the marker
+// lookup, so a changing getter checked one ruleset and queued
+// another. An escalated outcome could name a blank model in the
+// marker, a truthy non-boolean escalation decided tier0Only, and a
+// failure could carry no message or throw reading one.
+//
+// A request now reads once, from its own fields, into a snapshot:
+// exact content, ruleset and identifiers, copied candidate spans
+// with exact duplicates removed, and a context pack or assignment
+// list only when a readable one was actually supplied, so corpus
+// assembly is bypassed only by real supplied words. An unreadable
+// word refuses the whole request instead of dropping a span or
+// assignment and marking the content done anyway. An outcome reads
+// only as a boolean escalation naming an exact model, or as the
+// shipped tier0 outcome with no escalation attached.
+
+export type PiiScrubPriority = "high" | "normal" | "low"
+
+export type PiiScrubInferencePriority = "interactive" | "background"
+
+export interface PiiScrubAssignmentWords {
+  readonly entityClusterId: string
+  readonly surrogate: string
+  readonly kind: string
+}
+
+export interface PiiScrubRequestWords {
+  readonly runtime: unknown
+  readonly content: string
+  readonly rulesetVersion: string
+  readonly candidateSpans: string[]
+  readonly contextPack?: string
+  readonly pseudonymAssignments?: PiiScrubAssignmentWords[]
+  readonly priority: PiiScrubPriority
+  readonly inferencePriority: PiiScrubInferencePriority
+  readonly jobId?: string
+  readonly itemRef?: string
+}
+
+export interface PiiScrubOutcomeWords {
+  readonly escalated: boolean
+  readonly modelId: string
+}
+
+const piiScrubPriorities: Record<string, PiiScrubPriority> = {
+  high: "high",
+  normal: "normal",
+  low: "low",
+}
+
+const piiScrubInferencePriorities: Record<
+  string,
+  PiiScrubInferencePriority
+> = {
+  interactive: "interactive",
+  background: "background",
+}
+
+export function readPiiScrubPriority(
+  value: unknown,
+): PiiScrubPriority | undefined {
+  if (value === undefined) return "low"
+  if (typeof value !== "string") return undefined
+  return piiScrubPriorities[value.trim().toLowerCase()]
+}
+
+export function readPiiScrubInferencePriority(
+  value: unknown,
+): PiiScrubInferencePriority | undefined {
+  if (value === undefined) return "background"
+  if (typeof value !== "string") return undefined
+  return piiScrubInferencePriorities[value.trim().toLowerCase()]
+}
+
+// eslint-disable-next-line no-control-regex -- Identifiers refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedTokenCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readPiiScrubToken(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined
+  if (value.trim() !== value || /\s/.test(value)) return undefined
+  return refusedTokenCharacter.test(value) ? undefined : value
+}
+
+export function readPiiScrubText(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.trim() === "") return undefined
+  return value
+}
+
+function isPiiScrubRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function ownPiiScrubValue(
+  record: Record<string, unknown>,
+  key: string,
+): unknown {
+  try {
+    return Object.hasOwn(record, key) ? record[key] : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function readPiiScrubList(value: unknown): unknown[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  let length: number
+  try {
+    length = value.length
+  } catch {
+    return undefined
+  }
+  if (!Number.isInteger(length) || length < 0) return undefined
+  const entries: unknown[] = []
+  for (let index = 0; index < length; index++) {
+    try {
+      entries.push(value[index])
+    } catch {
+      return undefined
+    }
+  }
+  return entries
+}
+
+export function readPiiScrubCandidateSpans(
+  value: unknown,
+): string[] | undefined {
+  if (value === undefined) return []
+  const entries = readPiiScrubList(value)
+  if (!entries) return undefined
+  const spans: string[] = []
+  for (const entry of entries) {
+    const span = readPiiScrubText(entry)
+    if (span === undefined) return undefined
+    if (!spans.includes(span)) spans.push(span)
+  }
+  return spans
+}
+
+export function readPiiScrubAssignments(
+  value: unknown,
+): PiiScrubAssignmentWords[] | undefined {
+  if (value === undefined) return undefined
+  const entries = readPiiScrubList(value)
+  if (!entries || entries.length === 0) return undefined
+  const assignments: PiiScrubAssignmentWords[] = []
+  for (const entry of entries) {
+    if (!isPiiScrubRecord(entry)) return undefined
+    const entityClusterId = readPiiScrubToken(
+      ownPiiScrubValue(entry, "entityClusterId"),
+    )
+    const surrogate = readPiiScrubText(ownPiiScrubValue(entry, "surrogate"))
+    const kind = readPiiScrubText(ownPiiScrubValue(entry, "kind"))
+    if (!entityClusterId || !surrogate || !kind) return undefined
+    const existing = assignments.find(
+      (assignment) => assignment.entityClusterId === entityClusterId,
+    )
+    if (existing) {
+      if (existing.surrogate !== surrogate || existing.kind !== kind) {
+        return undefined
+      }
+      continue
+    }
+    assignments.push({ entityClusterId, surrogate, kind })
+  }
+  return assignments
+}
+
+export function readPiiScrubRequest(
+  payload: unknown,
+): PiiScrubRequestWords | undefined {
+  if (!isPiiScrubRecord(payload)) return undefined
+  const runtime = ownPiiScrubValue(payload, "runtime")
+  const content = readPiiScrubText(ownPiiScrubValue(payload, "content"))
+  const rulesetVersion = readPiiScrubToken(
+    ownPiiScrubValue(payload, "rulesetVersion"),
+  )
+  const candidateSpans = readPiiScrubCandidateSpans(
+    ownPiiScrubValue(payload, "candidateSpans"),
+  )
+  const contextPackValue = ownPiiScrubValue(payload, "contextPack")
+  const contextPack =
+    contextPackValue === undefined
+      ? undefined
+      : readPiiScrubText(contextPackValue)
+  const assignmentsValue = ownPiiScrubValue(payload, "pseudonymAssignments")
+  const pseudonymAssignments =
+    assignmentsValue === undefined
+      ? undefined
+      : readPiiScrubAssignments(assignmentsValue)
+  const priority = readPiiScrubPriority(ownPiiScrubValue(payload, "priority"))
+  const inferencePriority = readPiiScrubInferencePriority(
+    ownPiiScrubValue(payload, "inferencePriority"),
+  )
+  const jobIdValue = ownPiiScrubValue(payload, "jobId")
+  const jobId =
+    jobIdValue === undefined ? undefined : readPiiScrubToken(jobIdValue)
+  const itemRefValue = ownPiiScrubValue(payload, "itemRef")
+  const itemRef =
+    itemRefValue === undefined ? undefined : readPiiScrubToken(itemRefValue)
+  if (
+    !content
+    || !rulesetVersion
+    || !candidateSpans
+    || (contextPackValue !== undefined && !contextPack)
+    || (assignmentsValue !== undefined && !pseudonymAssignments)
+    || !priority
+    || !inferencePriority
+    || (jobIdValue !== undefined && !jobId)
+    || (itemRefValue !== undefined && !itemRef)
+  ) {
+    return undefined
+  }
+  return {
+    runtime,
+    content,
+    rulesetVersion,
+    candidateSpans,
+    contextPack,
+    pseudonymAssignments,
+    priority,
+    inferencePriority,
+    jobId,
+    itemRef,
+  }
+}
+
+export function readPiiScrubOutcome(
+  result: unknown,
+): PiiScrubOutcomeWords | undefined {
+  if (!isPiiScrubRecord(result)) return undefined
+  const escalated = ownPiiScrubValue(result, "escalated")
+  const escalation = ownPiiScrubValue(result, "escalation")
+  if (escalated === false) {
+    return escalation === null || escalation === undefined
+      ? { escalated: false, modelId: "tier0" }
+      : undefined
+  }
+  if (escalated !== true || !isPiiScrubRecord(escalation)) return undefined
+  const modelId = readPiiScrubToken(ownPiiScrubValue(escalation, "modelId"))
+  return modelId ? { escalated: true, modelId } : undefined
+}
+
+export function readPiiScrubErrorMessage(
+  error: unknown,
+): string | undefined {
+  if (!isPiiScrubRecord(error)) return undefined
+  return readPiiScrubText(ownPiiScrubValue(error, "message"))
+}

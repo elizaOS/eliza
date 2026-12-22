@@ -25,6 +25,12 @@ import { EventType } from "../types/events.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { Service } from "../types/service.vibe"
 import { BatchQueue, disposeBatchQueue, startBatchQueue } from "../utils/batch-queue.vibe"
+import {
+  readPiiScrubErrorMessage,
+  readPiiScrubOutcome,
+  readPiiScrubRequest,
+  readPiiScrubToken,
+} from "./pii-scrub-words.vibe"
 
 interface PiiScrubQueueItem {
   content: string
@@ -113,41 +119,36 @@ effect function startDrain(scrub: Scrub, queue: BatchQueue<PiiScrubQueueItem>) {
 effect function handleScrubRequest(scrub: Scrub, payload: PiiScrubRequestPayload) {
   const { runtime } = scrub
   if (scrub.stopping || !scrub.batchQueue) return
-  const content = payload.content
-  if (typeof content !== "string" || content.length === 0) {
-    runtime.logger.debug({ src: SRC, agentId: runtime.agentId }, "Empty scrub content, skipping")
-    return
-  }
-  if (typeof payload.rulesetVersion !== "string" || payload.rulesetVersion.length === 0) {
+  const request = readPiiScrubRequest(payload)
+  if (!request || request.runtime !== runtime) {
     runtime.logger.warn(
       { src: SRC, agentId: runtime.agentId },
-      "Scrub request missing rulesetVersion, skipping (cannot key done-marker)",
+      "Scrub request words unreadable, skipping (fail-closed, not marking done)",
     )
     return
   }
-  if (try isScrubDone(runtime, content, payload.rulesetVersion)) {
+  if (try isScrubDone(runtime, request.content, request.rulesetVersion)) {
     runtime.logger.debug(
-      { src: SRC, agentId: runtime.agentId, itemRef: payload.itemRef },
+      { src: SRC, agentId: runtime.agentId, itemRef: request.itemRef },
       "Content already scrubbed under this ruleset, skipping enqueue",
     )
     return
   }
-  const { candidateSpans = [] } = payload
   const item: PiiScrubQueueItem = {
-    content,
-    rulesetVersion: payload.rulesetVersion,
-    candidateSpans,
-    contextPack: payload.contextPack,
-    pseudonymAssignments: payload.pseudonymAssignments,
-    priority: payload.priority ?? "low",
-    inferencePriority: payload.inferencePriority ?? "background",
-    jobId: payload.jobId,
-    itemRef: payload.itemRef,
+    content: request.content,
+    rulesetVersion: request.rulesetVersion,
+    candidateSpans: request.candidateSpans,
+    contextPack: request.contextPack,
+    pseudonymAssignments: request.pseudonymAssignments,
+    priority: request.priority,
+    inferencePriority: request.inferencePriority,
+    jobId: request.jobId,
+    itemRef: request.itemRef,
   }
   const queue = scrub.batchQueue
   if (scrub.stopping || !queue?.enqueue(item)) return
   runtime.logger.debug(
-    { src: SRC, agentId: runtime.agentId, queueSize: queue.size, itemRef: payload.itemRef },
+    { src: SRC, agentId: runtime.agentId, queueSize: queue.size, itemRef: request.itemRef },
     "Enqueued scrub item",
   )
   try startDrain(scrub, queue)
@@ -234,7 +235,13 @@ effect function scrubWithContext(runtime: IAgentRuntime, item: PiiScrubQueueItem
     pseudonymAssignments,
     priority: item.inferencePriority,
   })
-  return { escalated: result.escalated, modelId: result.escalation?.modelId ?? "tier0", stage }
+  const outcome = readPiiScrubOutcome(result)
+  if (!outcome) {
+    throw new ElizaError("PII scrub escalation outcome words unreadable", {
+      code: "PII_SCRUB_OUTCOME_UNREADABLE",
+    })
+  }
+  return { escalated: outcome.escalated, modelId: outcome.modelId, stage }
 }
 
 effect function assembleContextStage(runtime: IAgentRuntime, item: PiiScrubQueueItem) {
@@ -270,19 +277,22 @@ function entityResolverFromRuntime(runtime: IAgentRuntime): PiiContextSources["r
 
 effect function emitFailure(scrub: Scrub, item: PiiScrubQueueItem, error: Error) {
   const { runtime } = scrub
+  const jobId = readPiiScrubToken(item.jobId)
+  const itemRef = readPiiScrubToken(item.itemRef)
+  const rulesetVersion = readPiiScrubToken(item.rulesetVersion) ?? item.rulesetVersion
   runtime.reportError("pii-scrub", error, {
-    jobId: item.jobId,
-    itemRef: item.itemRef,
-    rulesetVersion: item.rulesetVersion,
+    jobId,
+    itemRef,
+    rulesetVersion,
   })
   try foreign(() =>
     runtime.emitEvent(EventType.PII_SCRUB_FAILED, {
       runtime,
       content: item.content,
-      rulesetVersion: item.rulesetVersion,
-      jobId: item.jobId,
-      itemRef: item.itemRef,
-      error: error.message,
+      rulesetVersion,
+      jobId,
+      itemRef,
+      error: readPiiScrubErrorMessage(error) ?? "PII scrub failed",
       source: "piiScrubService",
     })
   )
