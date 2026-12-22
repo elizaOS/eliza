@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { boundedArtifactLimit, boundedArtifactOffset, boundedBatchConcurrency, boundedPollIntervalMs, boundedPollRounds, boundedRetainTailTurns, boundedTextChars, boundedTruncateBytes, boundedTruncateLines } from "../src/optimization.vibe"
+import { boundedArtifactLimit, boundedArtifactOffset, boundedBatchConcurrency, boundedPollIntervalMs, boundedPollRounds, boundedRetainTailTurns, boundedTextChars, boundedTruncateBytes, boundedTruncateLines, cleanForChat, compactProgressText } from "../src/optimization.vibe"
 
 it("NaN optimization bounds fall back to the defaults", () => {
   assert.strictEqual(boundedArtifactOffset(Number.NaN, 10), 0)
@@ -13,4 +13,13 @@ it("NaN optimization bounds fall back to the defaults", () => {
   assert.strictEqual(boundedPollIntervalMs(Number.NaN), 250)
   assert.strictEqual(boundedTruncateLines(5), 5)
   assert.strictEqual(boundedRetainTailTurns(2, 10), 2)
+  assert.strictEqual(boundedPollRounds(-3), 10)
+  assert.strictEqual(boundedPollRounds(0), 10)
+  assert.strictEqual(boundedPollIntervalMs(-1), 0)
+  assert.strictEqual(boundedTextChars(-5, 160), 160)
+  assert.strictEqual(boundedTextChars(2, 160), 160)
+  assert.strictEqual(boundedRetainTailTurns(Number.NaN, 0), 0)
+  assert.strictEqual(boundedRetainTailTurns(-2, 10), 1)
+  assert.strictEqual(cleanForChat("hello world", -5), "hello world")
+  assert.strictEqual(compactProgressText("hello world", -5), "hello world")
 })

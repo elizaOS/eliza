@@ -66,12 +66,13 @@ export function boundedTruncateBytes(maxBytes: number): number {
 }
 
 export function boundedRetainTailTurns(retainTailTurns: number | undefined, totalTurns: number): number {
-  const retain = retainTailTurns !== undefined && Number.isFinite(retainTailTurns) ? retainTailTurns : 3
+  if (totalTurns <= 0) return 0
+  const retain = retainTailTurns !== undefined && Number.isFinite(retainTailTurns) ? Math.trunc(retainTailTurns) : 3
   return Math.max(1, Math.min(retain, totalTurns))
 }
 
 export function boundedTextChars(maxChars: number, fallback: number): number {
-  return Number.isFinite(maxChars) ? maxChars : fallback
+  return Number.isFinite(maxChars) && Math.trunc(maxChars) >= 4 ? Math.trunc(maxChars) : fallback
 }
 
 export function boundedBatchConcurrency(concurrency: number): number {
@@ -79,11 +80,11 @@ export function boundedBatchConcurrency(concurrency: number): number {
 }
 
 export function boundedPollRounds(maxRounds: number): number {
-  return Number.isFinite(maxRounds) ? maxRounds : 10
+  return Number.isFinite(maxRounds) && Math.trunc(maxRounds) > 0 ? Math.trunc(maxRounds) : 10
 }
 
 export function boundedPollIntervalMs(intervalMs: number): number {
-  return Number.isFinite(intervalMs) ? intervalMs : 250
+  return Number.isFinite(intervalMs) ? Math.max(0, intervalMs) : 250
 }
 
 export function readOutputArtifactSlice(
