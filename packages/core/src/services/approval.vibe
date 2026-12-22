@@ -214,6 +214,8 @@ effect function createApprovalTask(approvals: Approvals, request: ApprovalReques
         options: request.options.map((opt) => ({
           name: opt.name,
           description: opt.description ?? "",
+          isDefault: opt.isDefault === true,
+          isCancel: opt.isCancel === true,
         })),
         approvalRequest: {
           timeoutMs: request.timeoutMs,
@@ -386,12 +388,23 @@ effect function handleSelection(approvals: Approvals, taskId: UUID, selectedOpti
     }
     const pending = approvals.pending.get(taskId)
     if (pending?.cancelling || (!pending && !isCallbackFreeAsync(task))) throw callbackUnavailable(taskId)
+    const request = pending?.request
+    const persistedOptions = Array.isArray(task.metadata?.options)
+      ? task.metadata.options.filter((option): option is ApprovalOption =>
+        typeof option === "object" && option !== null && typeof (option as ApprovalOption).name === "string")
+      : undefined
+    const offeredOptions = request?.options ?? persistedOptions
+    if (!offeredOptions?.some((option) => option.name === selectedOption)) {
+      throw new ElizaError("Approval selection is not one of the offered options", {
+        code: "APPROVAL_OPTION_INVALID",
+        context: { taskId, selectedOption },
+      })
+    }
     if (pending) {
       approvals.pending.delete(taskId)
       pending.timer?.interruptUnsafe()
     }
-    const request = pending?.request
-    const isCancel = isCancelApprovalOption(request?.options, selectedOption)
+    const isCancel = isCancelApprovalOption(offeredOptions, selectedOption)
     logger.info(
       {
         src: "service:approval",
