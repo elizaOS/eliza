@@ -11,6 +11,7 @@ import {
   googleWorkspacePlugin,
   googleWorkspaceProvider,
   googleWorkspaceRoutes,
+  queryWorkspace,
   GoogleWorkspaceService,
   googleWorkspaceServiceKey,
   signGoogleChatPayload,
@@ -28,6 +29,7 @@ module node {
     revokedTokens: string[]
     seenAuthHeaders: string[]
     sentMessages: Array<{ readonly raw: string }>
+    gmailQueries: string[]
     createdEvents: Array<{ readonly summary: string }>
     uploadedFiles: string[]
   }
@@ -52,7 +54,7 @@ module node {
   /** @throws {never} */
   export async function startLoopbackGoogle(): Promise<LoopbackGoogleServer> {
     const state: LoopbackGoogleState = {
-      tokenCounter: 0, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], createdEvents: [], uploadedFiles: [],
+      tokenCounter: 0, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], gmailQueries: [], createdEvents: [], uploadedFiles: [],
     }
     const server = createServer((req, res) => {
       void (async () => {
@@ -98,7 +100,8 @@ module node {
           return
         }
         if (req.method === "GET" && path === "/gmail/v1/users/me/messages") {
-          sendJson(res, 200, { messages: [{ id: "msg-101", threadId: "thr-1" }] })
+          state.gmailQueries.push(parsedUrl.search)
+          sendJson(res, 200, { messages: [{ id: "msg-101", threadId: "thr-1" }], nextPageToken: "page-2" })
           return
         }
         if (req.method === "GET" && path === "/gmail/v1/users/me/messages/msg-101") {
@@ -281,6 +284,19 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(server.state.sentMessages.length, 1)
         assert.strictEqual(server.state.createdEvents.length, 1)
         assert.strictEqual(server.state.uploadedFiles.length, 1)
+      })
+      const gmailSecondPage = Effect.provide(
+        queryWorkspace({ ownerId: OWNER_ID, accountId: "work", seenEpoch: 2 }, { kind: "gmail", query: "is:unread", pageToken: "page-2" }, loopbackEndpoints(server.origin)),
+        Layer.merge(
+          FetchHttpClient.layer,
+          Layer.succeed(WorkspaceCredentials, {
+            account: (ownerId, accountId) => succeed(svc.resolveAuthorizedToken(ownerId, accountId, 2, ["GmailRead"])),
+          }),
+        ),
+      )
+      try Effect.try(() => {
+        assert.deepStrictEqual(gmailSecondPage, { messages: [{ id: "msg-101", threadId: "thr-1" }], nextPageToken: "page-2" })
+        assert.include(server.state.gmailQueries[server.state.gmailQueries.length - 1] ?? "", "pageToken=page-2")
       })
       const refreshed = try tryPromise(() => svc.refreshToken(OWNER_ID, "work"))
       try Effect.try(() => {
