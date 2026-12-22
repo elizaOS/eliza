@@ -6,6 +6,9 @@ describe("calendar client zero-width event title", () => {
     try Effect.try(() => {
       assert.strictEqual(sameTitle("Team Lunch", "Team\u200b Lunch\u2066\u2069\u206a\ufe0f"), true)
       assert.strictEqual(sameTitle("Team Lunch", "Team Dinner"), false)
+      assert.strictEqual(sameTitle("Team\u200cLunch", "TeamLunch"), false)
+      assert.strictEqual(sameTitle("Team\u200dLunch", "TeamLunch"), false)
+      assert.strictEqual(sameTitle("Team\u200cLunch", "Team\u200cLunch"), true)
     })
   })
 })
