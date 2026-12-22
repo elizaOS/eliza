@@ -1,0 +1,48 @@
+// spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { validateStdioArgs } from "../src/index.vibe"
+
+it.effect('A bun stdio MCP server runs no package-manager, scaffold, build, test, or shell subcommand (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', effect () => {
+  const refused: ReadonlyArray<readonly string[]> = [
+    ["install"],
+    ["i"],
+    ["ci"],
+    ["add", "some-package"],
+    ["remove", "some-package"],
+    ["rm", "some-package"],
+    ["update"],
+    ["link"],
+    ["unlink"],
+    ["publish"],
+    ["init", "-y"],
+    ["create", "vite", "my-app"],
+    ["upgrade"],
+    ["build", "server.ts", "--outdir", "dist"],
+    ["test"],
+    ["exec", "echo pwn"],
+    ["pm", "pack"],
+    ["patch", "some-package"],
+    ["--cwd", "/tmp/project", "install"],
+    ["--cwd=/tmp/project", "add", "some-package"],
+  ]
+  const admitted: ReadonlyArray<readonly string[]> = [
+    ["server.ts"],
+    ["run", "server.ts"],
+    ["run", "install"],
+    ["run", "build"],
+    ["x", "some-mcp-server"],
+    ["./test"],
+    ["--cwd", "/tmp/project", "server.ts"],
+    ["server.ts", "install"],
+  ]
+  try Effect.try(() => {
+    for (const args of refused) {
+      assert.notStrictEqual(validateStdioArgs("bun", args), undefined, `bun ${args.join(" ")}`)
+    }
+    for (const args of admitted) {
+      assert.strictEqual(validateStdioArgs("bun", args), undefined, `bun ${args.join(" ")}`)
+    }
+    assert.strictEqual(validateStdioArgs("deno", ["run", "--allow-net", "server.ts"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("deno", ["eval", "1+1"]), undefined)
+  })
+})

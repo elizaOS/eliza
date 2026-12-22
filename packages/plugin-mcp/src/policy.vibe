@@ -67,7 +67,18 @@ const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = 
 
 const BLOCKED_FIRST_POSITIONAL_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = {
   deno: new Set(["eval", "repl"]),
+  bun: new Set([
+    "add", "build", "ci", "create", "exec", "i", "init", "install", "link",
+    "patch", "patch-commit", "pm", "publish", "remove", "rm", "test",
+    "unlink", "update", "upgrade",
+  ]),
 }
+
+const VALUE_TAKING_FLAGS = new Set([
+  "--cwd", "--config", "-c", "--env-file", "--import-map", "--log-level",
+  "-l", "--ext", "--seed", "--cert", "--location", "--conditions",
+  "--tsconfig-override",
+])
 
 const BLOCKED_METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "100.100.100.200"])
 
@@ -96,9 +107,14 @@ function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<stri
 }
 
 function firstPositionalArg(args: readonly string[]): string | undefined {
-  for (const arg of args) {
-    const trimmed = arg.trim()
-    if (trimmed !== "" && !trimmed.startsWith("-")) return trimmed.toLowerCase()
+  for (let index = 0; index < args.length; index++) {
+    const trimmed = (args[index] ?? "").trim()
+    if (trimmed === "") continue
+    if (VALUE_TAKING_FLAGS.has(trimmed)) {
+      index++
+      continue
+    }
+    if (!trimmed.startsWith("-")) return trimmed.toLowerCase()
   }
   return undefined
 }
