@@ -1,0 +1,12 @@
+// spec/browser/control.md, "Story: Offer only the Browser controls my phone negotiated"
+import { assert, it } from "@effect/vitest"
+import { parseBrowserControl, parseBrowserNavigate } from "../src/contract.vibe"
+
+it("Browser control words refuse C1 control characters like C0 ones (spec/browser/control.md, \"Story: Offer only the Browser controls my phone negotiated\")", () => {
+  assert.strictEqual(parseBrowserControl({ type: "browser_find", text: "hello\u0085world" }).ok, false)
+  assert.strictEqual(parseBrowserControl({ type: "browser_search", query: "hello\u009b31mworld" }).ok, false)
+  assert.strictEqual(parseBrowserControl({ type: "browser_tab_switch", target: "news\u0080tab" }).ok, false)
+  assert.strictEqual(parseBrowserNavigate({ type: "browser_navigate", url: "https://example.test/\u009b" }).ok, false)
+  assert.strictEqual(parseBrowserControl({ type: "browser_find", text: "hello world" }).ok, true)
+  assert.strictEqual(parseBrowserNavigate({ type: "browser_navigate", url: "https://example.test/" }).ok, true)
+})
