@@ -5,7 +5,7 @@ import { AgentRuntime, attestAuthenticatedApiDeliveryAudience, canActionRun, dis
 import {
   calendarAction, calendarAsk, calendarHost, calendarPlugin, calendarProvider, calendarRoutes, CalendarService, calendarServiceType, CalendarWriteNotAccepted, runCalendarAction,
   type CalendarAccount, type CalendarApprovalRow, type CalendarCache, type CalendarEvent, type CalendarProviderPort, type CalendarRouteInput,
-  cacheKeyValueStore,
+  cacheKeyValueStore, cacheStoreLayer, residentCalendar, residentSource,
 } from "../src/index.vibe"
 import { managedGoogleCalendar } from "../src/plugin/managed-provider.vibe"
 
@@ -1385,4 +1385,26 @@ it.effect(`The managed Google calendar is changed only for its owner account (sp
   assert.deepStrictEqual([foreignCreate._tag, foreignUpdate._tag, writes], ["Failure", "Failure", 0])
   try managed.create(owner, source, fields, null, "owner-1")
   assert.strictEqual(writes, 1)
+})
+
+it.effect(`A resident calendar document is kept apart for accounts whose ids differ only around a dot (spec/calendar/actions.md, "An event is shown only from a listed calendar of the active account")`, effect () => {
+  const fields = { title: "Dentist", description: "", location: "Main St", startAt: "2030-03-04T17:00:00.000Z", endAt: "2030-03-04T18:00:00.000Z", isAllDay: false, timeZone: "UTC" }
+  const window = { timeMin: Date.parse("2030-03-01T00:00:00Z"), timeMax: Date.parse("2030-03-10T00:00:00Z") }
+  provide cacheStoreLayer(memoryCache()) {
+    const resident = try residentCalendar()
+    const first: CalendarAccount = { agentId: "a.b", ownerId: "owner", accountId: "c" }
+    const second: CalendarAccount = { agentId: "a", ownerId: "owner", accountId: "b.c" }
+    try resident.create(first, residentSource(first), fields, null, "dotted-1")
+    assert.deepStrictEqual((try resident.read(first, residentSource(first), window.timeMin, window.timeMax)).events.map((event) => event.title), ["Dentist"])
+    assert.deepStrictEqual((try resident.read(second, residentSource(second), window.timeMin, window.timeMax)).events, [])
+  }
+  const legacy = { id: "resident-planning", calendarId: "primary", title: "Planning", body: "", location: "", begin: Date.parse("2030-03-04T17:00:00Z"), end: Date.parse("2030-03-04T18:00:00Z"), revision: "r1" }
+  const rows = new Map<string, unknown>([["calendar:kv:calendar.resident.rows.agent.owner%40example.com", JSON.stringify({ revision: 1, rows: [legacy], changedAt: {}, replays: {}, imported: null })]])
+  provide cacheStoreLayer(memoryCache(rows)) {
+    const resident = try residentCalendar()
+    const account: CalendarAccount = { agentId: "agent", ownerId: "owner", accountId: "owner@example.com" }
+    assert.deepStrictEqual((try resident.read(account, residentSource(account), window.timeMin, window.timeMax)).events.map((event) => event.title), ["Planning"])
+    try resident.create(account, residentSource(account), fields, null, "dotted-2")
+    assert.deepStrictEqual((try resident.read(account, residentSource(account), window.timeMin, window.timeMax)).events.map((event) => event.title).sort(), ["Dentist", "Planning"])
+  }
 })
