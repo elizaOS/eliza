@@ -1,0 +1,235 @@
+// spec/cloud/identity/federatedSignIn.md, "A native connect stores tokens only for the signed-in account's own Google identity and only the selected scopes Google granted"
+import { assert, describe, it } from "@effect/vitest"
+import { deploymentLayer, parseProfile } from "@elizaos/cloud"
+import { issueSession } from "../src/identity/sessions.vibe"
+import { decodeRegistration, registerClient } from "../src/native-clients/registry.vibe"
+import { Store, type Tx } from "../src/store/store.vibe"
+import { check, sql, testCloud, type TestCloud } from "./support/cloud.vibe"
+import { googleIdentityFake, type GooglePerson } from "./support/google-identity-fake.ts"
+import { s256 } from "./support/identity-fixture.ts"
+import { secrets, testProfile } from "./support/profile.ts"
+
+describe("Native Google enrolled scope allowlist", () => {
+  const web = "https://www.staging.example.com"
+  const signInReturn = `${web}/apps/native/sign-in`
+  const native = {
+    clientId: "com.example.native.scopes",
+    environment: "staging",
+    displayName: "Native Scopes",
+    androidPackage: "com.example.native.scopes",
+    certFingerprints: ["E3:DC:37:EF:3F:94:F0:CB:F5:06:F2:6E:CD:F7:99:99:29:C2:B2:D0:53:D1:63:83:56:91:F7:C9:67:F6:7E:A5"],
+    signInReturn,
+    billingReturn: `${web}/apps/native/billing`,
+    credentialTtlMs: 30 * 86_400_000,
+    nativeGoogle: true,
+    enabled: true
+  }
+  const challengeVerifier = "c".repeat(43)
+  const deviceVerifier = "d".repeat(43)
+  const person: GooglePerson = { subject: "google-native-scope-1", email: "scopes@example.com", emailVerified: true, givenName: "Scopes" }
+
+  effect function nativeCloud() {
+    const google = try Effect.try(() => googleIdentityFake(secrets.GOOGLE_CLIENT_SECRET ?? ""))
+    const cloud = try testCloud({ mount: (fakes) => fakes.mount("/google/", google.handler) })
+    const profile = try parseProfile(try sync(() => testProfile(cloud.fakes.url)))
+    const now = try Clock.currentTimeMillis
+    provide Store = cloud.store, deploymentLayer(profile, "staging") {
+      try cloud.store.transaction(effect (tx: Tx) => { try registerClient(tx, try decodeRegistration(native), now) })
+    }
+    return { cloud, google }
+  }
+
+  effect function challenge(cloud: TestCloud) {
+    const opened = try cloud.call("/api/v1/auth/google/native/challenge", {
+      json: {
+        clientId: native.clientId,
+        environment: "staging",
+        redirectUri: signInReturn,
+        codeChallenge: s256(challengeVerifier),
+        codeChallengeMethod: "S256"
+      }
+    })
+    return opened.body as { readonly challengeId: string; readonly nonce: string }
+  }
+
+  it.live("strips unconsented Drive, compose/drafts, unconsented calendarlist, and arbitrary unknown scopes while retaining consented mail/calendar scopes", () => scoped(effect {
+    const { cloud, google } = try nativeCloud()
+    const opened = try challenge(cloud)
+    const idToken = try promise(() => google.idToken(person, { audience: "google-server-client", nonce: opened.nonce }))
+    const overbroadScopes = [
+      "openid",
+      "email",
+      "https://www.googleapis.com/auth/gmail.readonly",
+      "https://www.googleapis.com/auth/gmail.compose",
+      "https://www.googleapis.com/auth/drive",
+      "https://www.googleapis.com/auth/drive.readonly",
+      "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+      "https://www.googleapis.com/auth/cloud-platform"
+    ]
+    const serverAuthCode = try sync(() => google.serverAuthCode(person, overbroadScopes))
+    const signed = try cloud.call("/api/v1/app-auth/mobile/google", {
+      json: {
+        clientId: native.clientId,
+        environment: "staging",
+        redirectUri: signInReturn,
+        state: "s".repeat(43),
+        codeVerifier: deviceVerifier,
+        deviceName: "Scope Phone",
+        identity: { challengeId: opened.challengeId, idToken, codeVerifier: challengeVerifier },
+        serverAuthCode
+      }
+    })
+    const body = signed.body as {
+      readonly credentialId: string
+      readonly secret: string
+      readonly google: { readonly connected: boolean; readonly connectionId: string; readonly scopes: ReadonlyArray<string> }
+    }
+    const acked = try cloud.call("/api/v1/app-auth/mobile/ack", { json: { credentialId: body.credentialId, secret: body.secret } })
+    const ownerRow = (try sql(cloud, "SELECT key, organization_id FROM accounts LIMIT 1", []))[0]
+    const now = try Clock.currentTimeMillis
+    const session = try cloud.store.transaction((tx) => issueSession(tx, {
+      userId: String(ownerRow?.key),
+      organizationId: String(ownerRow?.organization_id),
+      assurance: "SingleFactor",
+      accountCreated: false,
+      now
+    }))
+    const initialRow = (try sql(cloud, "SELECT granted_scopes, state->'scopes' AS machine_scopes FROM google_connections WHERE key = $1", [body.google.connectionId]))[0]
+    const initialStatus = try cloud.call(`/api/v1/eliza/google/status?grantId=${body.google.connectionId}`, {
+      headers: { authorization: `Bearer ${session.accessToken}` }
+    })
+    const initialStatusBody = initialStatus.body as { readonly grantedCapabilities: ReadonlyArray<string> }
+
+    // Reconnect via /connect/native with gmail.modify + calendar.readonly + calendarlist + unconsented drive/unknown scopes
+    const reconnectScopes = [
+      "openid",
+      "https://www.googleapis.com/auth/gmail.modify",
+      "https://www.googleapis.com/auth/calendar.readonly",
+      "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+      "https://www.googleapis.com/auth/drive",
+      "https://mail.google.com/"
+    ]
+    const reconnected = try cloud.call("/api/v1/eliza/google/connect/native", {
+      json: { serverAuthCode: try sync(() => google.serverAuthCode(person, reconnectScopes)) },
+      headers: { authorization: `Bearer ${body.secret}` }
+    })
+    const reconnectedBody = reconnected.body as { readonly connected: boolean; readonly scopes: ReadonlyArray<string> }
+    const reconnectedRow = (try sql(cloud, "SELECT granted_scopes FROM google_connections WHERE key = $1", [body.google.connectionId]))[0]
+
+    // Refuse when only unconsented gmail.compose + gmail.send + drive are returned (no pure readMail or readCalendar)
+    const composeOnlyCode = try sync(() => google.serverAuthCode(person, [
+      "openid",
+      "email",
+      "https://www.googleapis.com/auth/gmail.compose",
+      "https://www.googleapis.com/auth/gmail.send",
+      "https://www.googleapis.com/auth/drive"
+    ]))
+    const composeOnly = try cloud.call("/api/v1/eliza/google/connect/native", {
+      json: { serverAuthCode: composeOnlyCode },
+      headers: { authorization: `Bearer ${body.secret}` }
+    })
+    const afterRefusalRow = (try sql(cloud, "SELECT granted_scopes FROM google_connections WHERE key = $1", [body.google.connectionId]))[0]
+
+    try check(() => assert.deepStrictEqual({
+      signedStatus: signed.status,
+      ackedStatus: acked.status,
+      initialConnected: body.google.connected,
+      initialScopes: body.google.scopes,
+      initialDbScopes: initialRow?.granted_scopes,
+      initialMachineScopes: initialRow?.machine_scopes,
+      initialHasDriveRead: initialStatusBody.grantedCapabilities.includes("google.drive.read"),
+      initialHasDriveWrite: initialStatusBody.grantedCapabilities.includes("google.drive.write"),
+      initialHasDrafts: initialStatusBody.grantedCapabilities.includes("google.gmail.drafts"),
+      reconnectedStatus: reconnected.status,
+      reconnectedScopes: reconnectedBody.scopes,
+      reconnectedDbScopes: reconnectedRow?.granted_scopes,
+      composeOnlyStatus: composeOnly.status,
+      composeOnlyCode: (composeOnly.body as { readonly code?: string }).code,
+      afterRefusalDbScopes: afterRefusalRow?.granted_scopes
+    }, {
+      signedStatus: 200,
+      ackedStatus: 200,
+      initialConnected: true,
+      initialScopes: ["openid", "email", "https://www.googleapis.com/auth/gmail.readonly"],
+      initialDbScopes: ["openid", "email", "https://www.googleapis.com/auth/gmail.readonly"],
+      initialMachineScopes: ["ScopeOpenId", "ScopeGmailReadonly"],
+      initialHasDriveRead: false,
+      initialHasDriveWrite: false,
+      initialHasDrafts: false,
+      reconnectedStatus: 200,
+      reconnectedScopes: [
+        "openid",
+        "https://www.googleapis.com/auth/gmail.modify",
+        "https://www.googleapis.com/auth/calendar.readonly",
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+      ],
+      reconnectedDbScopes: [
+        "openid",
+        "https://www.googleapis.com/auth/gmail.modify",
+        "https://www.googleapis.com/auth/calendar.readonly",
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+      ],
+      composeOnlyStatus: 409,
+      composeOnlyCode: "google_reconnect_required",
+      afterRefusalDbScopes: [
+        "openid",
+        "https://www.googleapis.com/auth/gmail.modify",
+        "https://www.googleapis.com/auth/calendar.readonly",
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
+      ]
+    }))
+  }), 60_000)
+
+  it.live("retains canonical basic identity and consented calendar.events while dropping send-without-readMail and unconsented scopes", () => scoped(effect {
+    const { cloud, google } = try nativeCloud()
+    const opened = try challenge(cloud)
+    const idToken = try promise(() => google.idToken(person, { audience: "google-server-client", nonce: opened.nonce }))
+    const mixedScopes = [
+      "https://www.googleapis.com/auth/userinfo.email",
+      "https://www.googleapis.com/auth/userinfo.profile",
+      "https://www.googleapis.com/auth/calendar.events",
+      "https://www.googleapis.com/auth/gmail.send",
+      "https://www.googleapis.com/auth/gmail.compose",
+      "https://www.googleapis.com/auth/drive.readonly",
+      "https://www.googleapis.com/auth/cloud-platform"
+    ]
+    const serverAuthCode = try sync(() => google.serverAuthCode(person, mixedScopes))
+    const signed = try cloud.call("/api/v1/app-auth/mobile/google", {
+      json: {
+        clientId: native.clientId,
+        environment: "staging",
+        redirectUri: signInReturn,
+        state: "t".repeat(43),
+        codeVerifier: deviceVerifier,
+        deviceName: "Calendar Phone",
+        identity: { challengeId: opened.challengeId, idToken, codeVerifier: challengeVerifier },
+        serverAuthCode
+      }
+    })
+    const body = signed.body as {
+      readonly google: { readonly connected: boolean; readonly connectionId: string; readonly scopes: ReadonlyArray<string> }
+    }
+    const row = (try sql(cloud, "SELECT granted_scopes, state->'scopes' AS machine_scopes FROM google_connections WHERE key = $1", [body.google.connectionId]))[0]
+    try check(() => assert.deepStrictEqual({
+      status: signed.status,
+      connected: body.google.connected,
+      scopes: body.google.scopes,
+      dbScopes: row?.granted_scopes,
+      machineScopes: row?.machine_scopes
+    }, {
+      status: 200,
+      connected: true,
+      scopes: [
+        "https://www.googleapis.com/auth/userinfo.email",
+        "https://www.googleapis.com/auth/userinfo.profile",
+        "https://www.googleapis.com/auth/calendar.events"
+      ],
+      dbScopes: [
+        "https://www.googleapis.com/auth/userinfo.email",
+        "https://www.googleapis.com/auth/userinfo.profile",
+        "https://www.googleapis.com/auth/calendar.events"
+      ],
+      machineScopes: ["ScopeUserinfoEmail", "ScopeUserinfoProfile", "ScopeCalendarEvents"]
+    }))
+  }), 60_000)
+})
