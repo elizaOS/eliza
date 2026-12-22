@@ -48,12 +48,13 @@ effect function hasHistoricalTerminal(
     const terminalExit = try Effect.exit(normalizeEffectReceipt(proof.terminalReceipt))
     if (Exit.isFailure(terminalExit)) continue
     const normalizedTerminal = terminalExit.value
-    if (proof.originalReceiptHash === receiptHash) return true
+    const isTerminalOutcome = normalizedTerminal.outcome === "applied"
+      || normalizedTerminal.outcome === "rolled_back"
+      || (normalizedTerminal.outcome === "noop" && normalizedTerminal.idempotency.replayed)
+    if (!isTerminalOutcome) continue
     if (
-      (normalizedTerminal.outcome === "applied"
-        || normalizedTerminal.outcome === "rolled_back"
-        || (normalizedTerminal.outcome === "noop" && normalizedTerminal.idempotency.replayed))
-      && (try hashStableJson(normalizedTerminal)) === receiptHash
+      proof.originalReceiptHash === receiptHash
+      || (try hashStableJson(normalizedTerminal)) === receiptHash
     ) {
       return true
     }

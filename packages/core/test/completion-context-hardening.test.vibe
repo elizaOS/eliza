@@ -7,6 +7,7 @@ import {
   selectHistoricalNavigation,
   withRequiredCompletionSourceIdentityOrThrow,
 } from "../src/runtime/completion-context.vibe"
+import { hashStableJson } from "../src/runtime/context-hash.vibe"
 import type { ContextObject, ContextSegmentEvent } from "../src/runtime/context-object.vibe"
 import type { JSONSchema } from "../src/types/model.vibe"
 
@@ -140,6 +141,74 @@ it.effect("selectHistoricalNavigation ignores malformed non-array or non-plain t
     { historicalEffects: "settled" },
   )
   assert.isTrue(projected.events.some((e) => e.id === "effects:m1"))
+
+  // Even when originalReceiptHash is the exact valid SHA-256 of failedReceipt and state is "done",
+  // a failed terminalReceipt (or non-replayed noop) must NOT settle the effect.
+  const exactHash = try hashStableJson(failedReceipt)
+  const selfAttestedEvent = {
+    ...effectsEvent,
+    [HISTORICAL_EFFECT_TERMINALS]: [
+      {
+        requestSourceEventId: "history:m1",
+        originalReceiptHash: exactHash,
+        terminalReceipt: failedReceipt,
+        state: "done",
+      },
+      {
+        requestSourceEventId: "history:m1",
+        originalReceiptHash: exactHash,
+        terminalReceipt: {
+          receiptId: "rcpt-noop-1",
+          operation: "note.send",
+          outcome: "noop",
+          reason: "not_replayed",
+          resource: { kind: "note", id: "note-1" },
+          artifacts: [],
+          observedAt: "2026-12-21T06:00:01.000Z",
+          idempotency: { key: "idem-1", replayed: false },
+        },
+        state: "done",
+      },
+    ],
+  } as unknown as ContextSegmentEvent
+  const selfAttestedProjected = selectHistoricalNavigation(
+    { ...ctx, events: [...ctx.events, selfAttestedEvent] },
+    new Set(["history:m2"]),
+    { historicalEffects: "settled" },
+  )
+  assert.isTrue(selfAttestedProjected.events.some((e) => e.id === "effects:m1"))
+
+  // A genuine committed terminalReceipt paired with the originalReceiptHash does settle it.
+  const settledEvent = {
+    ...effectsEvent,
+    [HISTORICAL_EFFECT_TERMINALS]: [
+      {
+        requestSourceEventId: "history:m1",
+        originalReceiptHash: exactHash,
+        terminalReceipt: {
+          receiptId: "rcpt-applied-1",
+          operation: "note.send",
+          outcome: "applied",
+          resource: { kind: "note", id: "note-1" },
+          artifacts: [],
+          observedAt: "2026-12-21T06:00:02.000Z",
+          idempotency: { key: "idem-1", replayed: false },
+          commit: {
+            kind: "durable",
+            id: "commit-1",
+            committedAt: "2026-12-21T06:00:02.000Z",
+          },
+        },
+        state: "done",
+      },
+    ],
+  } as unknown as ContextSegmentEvent
+  const settledProjected = selectHistoricalNavigation(
+    { ...ctx, events: [...ctx.events, settledEvent] },
+    new Set(["history:m2"]),
+    { historicalEffects: "settled" },
+  )
+  assert.isFalse(settledProjected.events.some((e) => e.id === "effects:m1"))
 })
 
 it.effect("referencePlannerQueryTokens requires plain plan/surface objects and a real string surface.mode", () => effect {
