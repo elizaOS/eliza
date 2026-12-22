@@ -9,6 +9,7 @@ import android.app.usage.UsageStatsManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.os.Build
@@ -155,16 +156,24 @@ class AppBlockerForegroundService : Service() {
         }
 
         val foregroundPackage = getForegroundPackage() ?: return
-        val shouldBlock = foregroundPackage != ownPackageName &&
-            foregroundPackage != "com.android.launcher" &&
-            !foregroundPackage.contains("launcher", ignoreCase = true) &&
-            AppBlockerStateStore.isBlocked(this, foregroundPackage)
+        val shouldBlock = AppBlockerDecision.shouldBlock(
+            foregroundPackage = foregroundPackage,
+            ownPackageName = ownPackageName,
+            homePackageName = homePackageName(),
+            blockedPackageNames = saved.packageNames.toSet(),
+        )
 
         if (shouldBlock) {
             showBlockingOverlay(saved)
         } else {
             hideBlockingOverlay()
         }
+    }
+
+    private fun homePackageName(): String? {
+        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        return packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+            ?.activityInfo?.packageName
     }
 
     private fun getForegroundPackage(): String? {
