@@ -109,12 +109,27 @@ const DEFAULT_VOLATILE_KEYS = new Set([
 ]);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/;
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):?(\d{2}))$/;
+
+function isIsoDate(value: string): boolean {
+  const m = ISO_DATE_RE.exec(value);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!;
+  if (day < 1 || day > daysInMonth) return false;
+  if (Number(m[4]) > 23 || Number(m[5]) > 59 || Number(m[6]) > 59) return false;
+  if (m[7] !== undefined && (Number(m[7]) > 23 || Number(m[8]) > 59)) return false;
+  return true;
+}
 const REQUEST_ID_RE = /^(?:req|chatcmpl|cmpl|msg|evt|run|call|resp|tr|trace)[_-][A-Za-z0-9_-]{6,}$/;
 
 function classifyVolatileString(value: string, key?: string): VolatileKind | undefined {
   if (UUID_RE.test(value)) return "uuid";
-  if (ISO_DATE_RE.test(value)) return "iso-date";
+  if (isIsoDate(value)) return "iso-date";
   if (REQUEST_ID_RE.test(value)) return "request-id";
   const lowerKey = key?.toLowerCase();
   if (lowerKey === "nonce") return "nonce";
