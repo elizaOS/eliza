@@ -680,6 +680,8 @@ async function runDeliverySecurityJourney(): Promise<void> {
     assert.strictEqual(resolveBackfillRows("10"), 10)
     assert.strictEqual(parseMessagesFromAppleScript("1\tHi\t1700000000000\t0\t+1555\t+1555").length, 1)
     assert.strictEqual(parseChatsFromAppleScript('{"iMessage;+;chat1", "Team"}')[0]?.chatType, "group")
+    assert.strictEqual(parseChatsFromAppleScript('{"iMessage;-;+15551234567", "   "}')[0]?.displayName, undefined)
+    assert.strictEqual(parseChatsFromAppleScript("+15551234567\t   \t1\tdirect")[0]?.displayName, undefined)
     assert.strictEqual(parseContactsOutput("phone\t1 (555) 123-4567\tAlice").get("+15551234567")?.name, "Alice")
     await service.stop()
   } finally {
