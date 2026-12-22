@@ -652,7 +652,7 @@ export class XApiClient {
       if (maxTweets !== undefined && collected.length >= maxTweets) {
         return collected.slice(0, maxTweets)
       }
-      if (!page.next) break
+      if (page.tweets.length === 0 || !page.next) break
       cursor = await nextTimelinePageCursor("fetchUserTweetsPaginated", page.next, seenCursors, pageCount)
     }
     return collected
