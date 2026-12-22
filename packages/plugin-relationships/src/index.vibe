@@ -24,6 +24,7 @@ import {
   type GraphIdentity,
   type RelationshipGraph,
 } from "../gen/relationships.effect.vibe"
+import { readGraphCacheKeyWord, readGraphLabelWord } from "./label-words.vibe"
 
 export error RelationshipStoreFailure { reason: string }
 export error InvalidEntityMerge { tenant: string; targetId: string }
@@ -88,13 +89,17 @@ export function makeMemoryGraphStoreLayer(start: RelationshipGraph = initial) {
 export type GraphCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches">
 
 export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GRAPH_CACHE_KEY): GraphStore.Shape {
+  const key = readGraphCacheKeyWord(cacheKey)
+  if (key === undefined) {
+    throw new RelationshipStoreFailure({ reason: "Graph cache key must be an exact cache-key word." })
+  }
   const lock = Semaphore.makeUnsafe(1)
   const load = effect {
     const map = try tryPromise({
-      try: () => adapter.getCaches<unknown>([cacheKey]),
+      try: () => adapter.getCaches<unknown>([key]),
       catch: () => new RelationshipStoreFailure({ reason: "Failed to read relationship graph from database cache" }),
     })
-    const raw = map.get(cacheKey)
+    const raw = map.get(key)
     if (raw === undefined) return initial
     const decoded = decodeGraph(raw)
     if (Option.isNone(decoded)) {
@@ -105,7 +110,7 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
 
   const persist = effect (next: RelationshipGraph) => {
     try tryPromise({
-      try: () => adapter.setCaches([{ key: cacheKey, value: next }]),
+      try: () => adapter.setCaches([{ key, value: next }]),
       catch: () => new RelationshipStoreFailure({ reason: "Failed to persist relationship graph to database cache" }),
     })
   }
@@ -156,13 +161,21 @@ export effect function readRelationships(tenant: string) {
 }
 
 export effect function addGraphEntity(space: string, entityId: string, entityName: string) {
+  const name = readGraphLabelWord(entityName)
+  if (name === undefined) {
+    throw new RelationshipStoreFailure({ reason: "Graph entity name must be a readable label word." })
+  }
   const store = try GraphStore
-  return try store.mutate({ type: "addEntity", space, entityId, entityName })
+  return try store.mutate({ type: "addEntity", space, entityId, entityName: name })
 }
 
 export effect function addGraphRelationship(edge: GraphEdge) {
+  const relation = readGraphLabelWord(edge.relation)
+  if (relation === undefined) {
+    throw new RelationshipStoreFailure({ reason: "Graph relation must be a readable label word." })
+  }
   const store = try GraphStore
-  return try store.mutate({ type: "addRelationship", edge })
+  return try store.mutate({ type: "addRelationship", edge: { ...edge, relation } })
 }
 
 export effect function recordGraphIdentity(claim: GraphIdentity) {
@@ -286,7 +299,7 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
           const graph = await service.addEntity(tenant, input.entityId, input.entityName)
           return {
             filed: [] as const,
-            text: `Added entity "${input.entityName}" (${input.entityId}).`,
+            text: `Added entity "${readGraphLabelWord(input.entityName) ?? input.entityName}" (${input.entityId}).`,
             data: { revision: graph.revision, entityId: input.entityId },
           }
         } catch {

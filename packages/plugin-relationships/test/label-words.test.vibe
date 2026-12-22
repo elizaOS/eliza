@@ -1,0 +1,39 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, describe, it } from "@effect/vitest"
+import { readGraphCacheKeyWord, readGraphLabelWord } from "../src/label-words.vibe"
+
+describe("relationships graph label and cache-key words", () => {
+  it("reads shipped entity names and relation labels, keeping case and internal spaces", () => {
+    assert.strictEqual(readGraphLabelWord("Ada Lovelace"), "Ada Lovelace")
+    assert.strictEqual(readGraphLabelWord("Alice"), "Alice")
+    assert.strictEqual(readGraphLabelWord("knows"), "knows")
+    assert.strictEqual(readGraphLabelWord("works_with"), "works_with")
+    assert.strictEqual(readGraphLabelWord("mentors"), "mentors")
+    assert.strictEqual(readGraphLabelWord("  Ada L.  "), "Ada L.")
+    assert.strictEqual(readGraphLabelWord("\tknows\t"), "knows")
+  })
+
+  it("refuses blank-rendering, bidi and invisible entity names and relation labels", () => {
+    for (const value of ["", "   ", "\u200b", "\u00a0", "Alice\u202e", "knows\u200b", "Ada\u00a0Lovelace", "a\u0007b", "a\u0085b", "works\u2060_with", "\ufeffknows"]) {
+      assert.strictEqual(readGraphLabelWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readGraphLabelWord(42), undefined)
+    assert.strictEqual(readGraphLabelWord(null), undefined)
+    assert.strictEqual(readGraphLabelWord(undefined), undefined)
+  })
+
+  it("reads shipped graph cache keys exactly", () => {
+    assert.strictEqual(readGraphCacheKeyWord("eliza:relationships:graph"), "eliza:relationships:graph")
+    assert.strictEqual(readGraphCacheKeyWord("test:graph"), "test:graph")
+    assert.strictEqual(readGraphCacheKeyWord("test:graph-concurrent"), "test:graph-concurrent")
+  })
+
+  it("refuses respelled cache keys instead of cleaning them into another graph store", () => {
+    for (const value of ["", " ", " test:graph", "test:graph ", "\ttest:graph", "\u00a0test:graph", "test:graph\ufeff", "test\u200b:graph", "test:graph\u202e", "test\u0001:graph"]) {
+      assert.strictEqual(readGraphCacheKeyWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readGraphCacheKeyWord(42), undefined)
+    assert.strictEqual(readGraphCacheKeyWord(null), undefined)
+    assert.strictEqual(readGraphCacheKeyWord(undefined), undefined)
+  })
+})
