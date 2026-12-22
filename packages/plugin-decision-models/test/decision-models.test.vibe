@@ -638,7 +638,7 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
     }
   })
 
-  it.live("registers each decision adapter once when plugin init runs twice on one runtime (spec/core/registries.md, \"Model registration preserves every handler and its provider identity\")", () => effect {
+  it.live("registers each decision adapter once per runtime across plugin instances (spec/core/registries.md, \"Model registration preserves every handler and its provider identity\")", () => effect {
     const registrations: string[] = []
     const runtime = {
       registerModel: (_type: unknown, _handler: unknown, provider: string) => {
@@ -650,6 +650,8 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
     const plugin = createDecisionModelsPlugin({ mock: true })
     try runAsync(() => Promise.resolve(plugin.init?.({}, runtime)))
     try runAsync(() => Promise.resolve(plugin.init?.({}, runtime)))
+    const reloaded = createDecisionModelsPlugin({ mock: true })
+    try runAsync(() => Promise.resolve(reloaded.init?.({}, runtime)))
     assert.deepStrictEqual(registrations, ["mock-decision-model"])
   })
 

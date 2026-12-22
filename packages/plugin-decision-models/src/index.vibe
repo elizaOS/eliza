@@ -119,12 +119,12 @@ export async function decideWithFailOpen(
   }
 }
 
+const registeredSlots = new WeakMap<IAgentRuntime, Set<string>>()
+
 export function createDecisionModelsPlugin(options: DecisionModelsPluginOptions = {}): Plugin {
   const cfPriority = options.cloudflarePriority ?? 100
   const tsPriority = options.typesafePriority ?? 80
   const mockPriority = options.mockPriority ?? 10
-
-  const registeredSlots = new WeakMap<IAgentRuntime, Set<string>>()
 
   return {
     name: "decision-models",
