@@ -39,7 +39,8 @@ effect function escalationOf(taskId: string) {
 export effect function changeEscalation(task: TaskRow, request: ReminderEscalation, messageId: string) {
   const title = task.promptInstructions
   const steps: ReadonlyArray<{ readonly channel: string; readonly afterMinutes: number }> =
-    request.steps ?? (request.afterMinutes === undefined ? [] : [{ channel: "push", afterMinutes: request.afterMinutes }])
+    request.steps !== undefined && request.steps.length > 0 ? request.steps
+      : request.afterMinutes === undefined ? [] : [{ channel: "push", afterMinutes: request.afterMinutes }]
   const unreachable = [...new Set(steps.map((step) => step.channel).filter((channel) => !isChannelName(channel)))]
   if (unreachable.length > 0) {
     return {
