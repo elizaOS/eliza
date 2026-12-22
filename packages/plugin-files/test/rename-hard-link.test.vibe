@@ -1,0 +1,34 @@
+// spec/os/android/files/storage.md, "A rename never replaces a different entry and reports the new path only when it happened"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { FilesVolume } from "@elizaos/plugin-files-client"
+import { localVolume } from "../src/storage/local-volume.vibe"
+
+module node {
+  import { link } from "node:fs/promises"
+
+  /** @throws {unknown} */
+  export function hardLink(from: string, to: string): Promise<void> {
+    return link(from, to)
+  }
+}
+import { hardLink } from node
+
+it.effect('A rename onto a hard link under a different name replaces nothing (spec/os/android/files/storage.md, "A rename never replaces a different entry and reports the new path only when it happened")', effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const fs = try FileSystem.FileSystem
+      const path = try Path.Path
+      const root = try fs.makeTempDirectoryScoped({ prefix: "files-rename-hard-link-" })
+      const at = (name: string) => path.join(root, name)
+      try fs.writeFileString(at("a.txt"), "shared body")
+      try promise(() => hardLink(at("a.txt"), at("b.txt")))
+      provide localVolume(root) {
+        const volume = try FilesVolume
+        const refused = try Effect.flip(volume.rename("a.txt", "b.txt"))
+        assert.equal(refused.status, "exists")
+      }
+      assert.deepEqual([try fs.readFileString(at("a.txt")), try fs.readFileString(at("b.txt"))], ["shared body", "shared body"])
+    })
+  }
+})

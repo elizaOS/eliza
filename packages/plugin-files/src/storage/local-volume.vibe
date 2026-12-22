@@ -304,7 +304,9 @@ export function localVolume(root: string, name = "Internal storage") {
         const targetIsLink = target !== undefined && (try promise(() => linked(at(target))))
         const targetExists = target !== undefined && (try exists(at(target)))
         const sourceIdentity = sourceFound ? try identity(source) : undefined
-        const targetSameFile = targetExists && sourceIdentity !== undefined && target !== undefined && sourceIdentity === (try identity(target))
+        const sameName = source !== undefined && valid !== undefined
+          && valid.normalize("NFC").toLowerCase() === baseName(source).normalize("NFC").toLowerCase()
+        const targetSameFile = sameName && targetExists && sourceIdentity !== undefined && target !== undefined && sourceIdentity === (try identity(target))
         const facts = { nameValid: source !== undefined && !sourceLinked && valid !== undefined && !valid.startsWith("."), sourceFound, targetIsLink, targetExists, targetSameFile, renamed: false }
         if (renameOutcome({ ...facts, renamed: true }) !== "Renamed" || source === undefined || target === undefined) throw renameRefused(renameOutcome(facts))
         const renamed = try succeeded(fs.rename(at(source), at(target)))
