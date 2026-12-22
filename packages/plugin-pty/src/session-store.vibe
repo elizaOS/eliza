@@ -383,7 +383,6 @@ module node {
         cols: spec.cols ?? DEFAULT_COLS,
         rows: spec.rows ?? DEFAULT_ROWS,
       }, spec.credentials)
-      this.poolState = startPoolSession(this.poolState, sessionId, placement.confined)
       const info: PtySessionInfo = {
         sessionId,
         command: spec.command,
@@ -397,6 +396,44 @@ module node {
         exitCode: undefined,
       }
       const disposers: PtyDisposable[] = []
+      let live = false
+      const earlyData: string[] = []
+      const earlyExits: Array<number | null> = []
+      try {
+        const onData = pty.onData((data) => {
+          if (!live) {
+            earlyData.push(data)
+            return
+          }
+          this.touch(sessionId)
+          this.appendBufferedOutput(sessionId, data)
+          this.bridge.emitOutput(sessionId, data)
+        })
+        if (onData) disposers.push(onData)
+        const onExit = pty.onExit(({ exitCode }) => {
+          if (!live) {
+            earlyExits.push(exitCode ?? null)
+            return
+          }
+          this.handleExit(sessionId, exitCode ?? null)
+        })
+        if (onExit) disposers.push(onExit)
+      } catch (cause) {
+        for (const disposer of disposers) {
+          try {
+            disposer.dispose()
+          } catch {
+            void 0
+          }
+        }
+        try {
+          pty.kill()
+        } catch {
+          void 0
+        }
+        throw cause
+      }
+      this.poolState = startPoolSession(this.poolState, sessionId, placement.confined)
       this.sessions.set(sessionId, {
         info,
         pty,
@@ -407,17 +444,14 @@ module node {
         lastActivityAt: Date.now(),
         exitWaiters: [],
       })
+      live = true
       this.scheduleIdleReap(sessionId)
-      const onData = pty.onData((data) => {
+      for (const data of earlyData) {
         this.touch(sessionId)
         this.appendBufferedOutput(sessionId, data)
         this.bridge.emitOutput(sessionId, data)
-      })
-      if (onData) disposers.push(onData)
-      const onExit = pty.onExit(({ exitCode }) => {
-        this.handleExit(sessionId, exitCode ?? null)
-      })
-      if (onExit) disposers.push(onExit)
+      }
+      for (const exitCode of earlyExits) this.handleExit(sessionId, exitCode)
       logger.info(`[plugin-pty] started session ${sessionId} (${spec.label ?? spec.command}) pid=${pty.pid ?? "?"} cwd=${cwd}`)
       return { ...info }
     }
