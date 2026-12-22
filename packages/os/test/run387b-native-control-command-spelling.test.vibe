@@ -3,8 +3,10 @@ import { nativeControlBool, nativeControlHash, nativeControlId, nativeControlNum
 
 it("A native control command reads past its spelling", () => {
   assert.strictEqual(nativeControlText(" snapshot\u2066 "), "snapshot")
-  assert.strictEqual(nativeControlId(" {AAAAAAAA-AAAA}\u2069 "), "aaaaaaaa-aaaa")
-  assert.strictEqual(nativeControlHash(" ABCDEF\u206a "), "abcdef")
+  assert.strictEqual(nativeControlId(" {AAAAAAAA-AAAA} "), "aaaaaaaa-aaaa")
+  assert.notStrictEqual(nativeControlId("aaaaaaaa-aaaa\u2069"), nativeControlId("aaaaaaaa-aaaa"))
+  assert.strictEqual(nativeControlHash(" ABCDEF "), "abcdef")
+  assert.notStrictEqual(nativeControlHash("abcdef\u206a"), nativeControlHash("abcdef"))
   assert.strictEqual(nativeControlNumber(" 1_000\ufe0f "), 1000)
   assert.strictEqual(nativeControlNumber("1e999"), "1e999")
   assert.strictEqual(nativeControlNumber(""), "")
@@ -19,4 +21,11 @@ it("A native control command reads past its spelling", () => {
   assert.strictEqual(nativeControlBool("1"), "1")
   assert.strictEqual(nativeControlBool(1), 1)
   assert.include(nativeControlProgram(), "nativeControlText")
+  // Execution-level: the embedded helpers must run with no module
+  // scope bound, exactly as they do inside the page.
+  const embedded = new Function(`return { id: ${nativeControlId}, hash: ${nativeControlHash}, number: ${nativeControlNumber}, bool: ${nativeControlBool} }`)() as never
+  assert.strictEqual(embedded.id(" {AAAAAAAA-AAAA} "), "aaaaaaaa-aaaa")
+  assert.strictEqual(embedded.hash(" ABCDEF "), "abcdef")
+  assert.strictEqual(embedded.number(" 1_000\ufe0f "), 1000)
+  assert.isTrue(embedded.bool(" TRUE\u2066 "))
 })

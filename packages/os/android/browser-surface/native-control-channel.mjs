@@ -6,24 +6,34 @@ export function nativeControlText(value) {
   return String(value).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim();
 }
 
+// Each helper is self-contained (no free identifiers) because
+// nativeControlProgram embeds them by stringification into the page,
+// where module-scope names are not bound. Opaque IDs and hashes are
+// trimmed and lowercased only, never stripped inside: a respelled
+// grant ID or hash is a different one. Enum-like spellings (command,
+// direction, kind, tone, action, bool, number) keep the tolerant read.
+export function nativeControlTrim(value) {
+  return String(value).trim();
+}
+
 export function nativeControlId(value) {
-  return nativeControlText(value).toLowerCase().replace(/^\{|\}$/g, "");
+  return String(value).trim().toLowerCase().replace(/^\{|\}$/g, "");
 }
 
 export function nativeControlHash(value) {
-  return nativeControlText(value).toLowerCase();
+  return String(value).trim().toLowerCase();
 }
 
 export function nativeControlNumber(value) {
-  if (typeof value === "number") return Number.isFinite(value) ? value : value;
+  if (typeof value === "number") return value;
   if (typeof value !== "string") return value;
-  const plain = nativeControlText(value).replace(/_/g, "");
+  const plain = value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().replace(/_/g, "");
   return /^-?\d+(\.\d+)?$/.test(plain) ? Number(plain) : value;
 }
 
 export function nativeControlBool(value) {
   if (typeof value !== "string") return value;
-  const plain = nativeControlText(value).toLowerCase();
+  const plain = value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase();
   return plain === "true" ? true : plain === "false" ? false : value;
 }
 
@@ -80,7 +90,7 @@ function installControlChannel(pageCommand, pageGuidance, plain) {
       if (typeof command.direction === "string") command.direction = plain.text(command.direction).toLowerCase();
       if (command.offset !== undefined) command.offset = plain.number(command.offset);
       if (command.length !== undefined) command.length = plain.number(command.length);
-      if (typeof command.url === "string") command.url = plain.text(command.url);
+      if (typeof command.url === "string") command.url = plain.trim(command.url);
       if (command.validateOnly !== undefined) command.validateOnly = plain.bool(command.validateOnly);
       if (command.structuredRegions !== undefined) command.structuredRegions = plain.bool(command.structuredRegions);
       if (command.guidance && typeof command.guidance === "object") {
@@ -89,23 +99,23 @@ function installControlChannel(pageCommand, pageGuidance, plain) {
       }
       const policy = command.taskPolicy;
       if (policy && typeof policy === "object") {
-        if (typeof policy.origin === "string") policy.origin = plain.text(policy.origin);
-        if (Array.isArray(policy.allowedOrigins)) policy.allowedOrigins = policy.allowedOrigins.map((entry) => typeof entry === "string" ? plain.text(entry) : entry);
+        if (typeof policy.origin === "string") policy.origin = plain.trim(policy.origin);
+        if (Array.isArray(policy.allowedOrigins)) policy.allowedOrigins = policy.allowedOrigins.map((entry) => typeof entry === "string" ? plain.trim(entry) : entry);
         for (const key of ["allowSameSiteSubdomains", "allowNewTabFollow", "allowSameDocumentNavigation", "allowSameOriginNavigation", "allowSameOriginRequests"]) if (policy[key] !== undefined) policy[key] = plain.bool(policy[key]);
         if (typeof policy.maxConsequence === "string") policy.maxConsequence = plain.text(policy.maxConsequence).toLowerCase();
         if (policy.expiresAt !== undefined) policy.expiresAt = plain.number(policy.expiresAt);
-        if (Array.isArray(policy.targets)) for (const target of policy.targets) if (target && typeof target === "object") { if (typeof target.selector === "string") target.selector = plain.text(target.selector); if (typeof target.action === "string") target.action = plain.text(target.action).toLowerCase(); }
+        if (Array.isArray(policy.targets)) for (const target of policy.targets) if (target && typeof target === "object") { if (typeof target.selector === "string") target.selector = plain.trim(target.selector); if (typeof target.action === "string") target.action = plain.text(target.action).toLowerCase(); }
         if (typeof policy.protectedValueKind === "string") policy.protectedValueKind = plain.text(policy.protectedValueKind).toLowerCase();
-        if (typeof policy.expectedSelector === "string") policy.expectedSelector = plain.text(policy.expectedSelector);
+        if (typeof policy.expectedSelector === "string") policy.expectedSelector = plain.trim(policy.expectedSelector);
         const grant = policy.commitGrant;
         if (grant && typeof grant === "object") {
           if (typeof grant.grantId === "string") grant.grantId = plain.id(grant.grantId);
           if (grant.expiresAt !== undefined) grant.expiresAt = plain.number(grant.expiresAt);
-          if (typeof grant.selector === "string") grant.selector = plain.text(grant.selector);
+          if (typeof grant.selector === "string") grant.selector = plain.trim(grant.selector);
           if (typeof grant.formHash === "string") grant.formHash = plain.hash(grant.formHash);
           if (typeof grant.valueHash === "string") grant.valueHash = plain.hash(grant.valueHash);
           const target = grant.requestTarget;
-          if (target && typeof target === "object") { if (typeof target.url === "string") target.url = plain.text(target.url); if (typeof target.path === "string") target.path = plain.text(target.path); if (typeof target.method === "string") target.method = plain.text(target.method).toUpperCase(); }
+          if (target && typeof target === "object") { if (typeof target.url === "string") target.url = plain.trim(target.url); if (typeof target.path === "string") target.path = plain.trim(target.path); if (typeof target.method === "string") target.method = plain.text(target.method).toUpperCase(); }
         }
       }
     }
@@ -327,7 +337,7 @@ function installControlChannel(pageCommand, pageGuidance, plain) {
 
 export function nativeControlProgram() {
   return `(${installControlChannel})(${pageCommand},
-${pageGuidance}, { text: ${nativeControlText}, id: ${nativeControlId}, hash: ${nativeControlHash}, number: ${nativeControlNumber}, bool: ${nativeControlBool} }
+${pageGuidance}, { text: ${nativeControlText}, trim: ${nativeControlTrim}, id: ${nativeControlId}, hash: ${nativeControlHash}, number: ${nativeControlNumber}, bool: ${nativeControlBool} }
 );
 `;
 }
