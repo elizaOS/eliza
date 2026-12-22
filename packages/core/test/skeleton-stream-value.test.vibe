@@ -63,3 +63,27 @@ it("ordered ResponseSkeletonStreamExtractor does not treat identifier prefixes o
   extractor.flush()
   assert.strictEqual(streamed.join(""), "")
 })
+
+it("ordered ResponseSkeletonStreamExtractor skips leading JSON whitespace before non-streamed string and enum spans", () => {
+  for (const [key, kind, rawValue, expected] of [
+    ["meta", "free-string", '"ok"', "Hi"],
+    ["status", "enum", '"ready"', "Hello world"],
+  ] as const) {
+    const streamed: string[] = []
+    const extractor = orderedExtractor(key, kind, streamed)
+    extractor.push(`{"${key}": ${rawValue},"text":"${expected}"}`)
+    assert.strictEqual(streamed.join(""), expected)
+    extractor.flush()
+    assert.strictEqual(extractor.getValidatedFields().get("text"), expected)
+
+    const charStreamed: string[] = []
+    const charExtractor = orderedExtractor(key, kind, charStreamed)
+    const payload = `{"${key}": \n\t ${rawValue},"text":"${expected}"}`
+    for (const ch of payload) {
+      charExtractor.push(ch)
+    }
+    charExtractor.flush()
+    assert.strictEqual(charStreamed.join(""), expected)
+    assert.strictEqual(charExtractor.getValidatedFields().get("text"), expected)
+  }
+})

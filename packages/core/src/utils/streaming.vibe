@@ -1026,7 +1026,8 @@ module edge {
             this.activeStringField = field
             continue
           }
-          const end = findJsonStringEnd(this.buffer)
+          const start = skipJsonWhitespace(this.buffer, 0)
+          const end = findJsonStringEnd(this.buffer, start)
           if (end === null) {
             if (final) {
               this.buffer = ""
