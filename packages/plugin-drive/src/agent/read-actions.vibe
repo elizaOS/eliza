@@ -126,7 +126,18 @@ effect function sheetDataBeyondWindow(
     const probe = try client.getSheetValues(file.id, `${quotedTitle}!${sheetColumnLetters(start)}1:${sheetColumnLetters(Math.min(start + 49, columnLimit))}50`, { valueRenderOption: "FORMATTED_VALUE" }, scope)
     if (probe.values.some((row) => row.some(hasSheetCell))) return true
   }
-  return columnLimit > 126
+  if (columnLimit > 126) return true
+  // Corner region (rows 51+ x columns AA+): neither probe above reaches it,
+  // so data only at e.g. AB52 would present a cut sheet as complete. Probe
+  // it in the same bounded chunks; past the row/column budgets truncation
+  // was already reported above.
+  for (let rowStart = 51; rowStart <= Math.min(rowLimit, 1050); rowStart += 200) {
+    for (let colStart = 27; colStart <= Math.min(columnLimit, 126); colStart += 50) {
+      const probe = try client.getSheetValues(file.id, `${quotedTitle}!${sheetColumnLetters(colStart)}${rowStart}:${sheetColumnLetters(Math.min(colStart + 49, columnLimit))}${Math.min(rowStart + 199, rowLimit)}`, { valueRenderOption: "FORMATTED_VALUE" }, scope)
+      if (probe.values.some((row) => row.some(hasSheetCell))) return true
+    }
+  }
+  return false
 }
 
 effect function readSheetValues(

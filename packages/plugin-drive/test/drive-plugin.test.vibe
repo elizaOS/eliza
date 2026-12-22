@@ -535,6 +535,15 @@ it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitiz
   assert.isTrue(wideSheetRead?.success)
   assert.notInclude(wideSheetRead?.text ?? "", "col-AB")
   assert.equal(wideSheetRead?.data?.truncated, true)
+  // Data only in the corner past both probes (AB52, blank row 51, blank AA
+  // in rows 1-50) is still a cut sheet.
+  const cornerRow: Array<string | number> = Array.from({ length: 28 }, () => "")
+  cornerRow[27] = "corner-AB52"
+  server.state.sheetValues = [...Array.from({ length: 51 }, () => []), cornerRow]
+  const cornerSheetRead = try promise(() => Promise.resolve(driveReadAction.handler(runtime, plainMsg, {} as State, { parameters: { action: "read_file", fileId: "file_2" } })))
+  assert.isTrue(cornerSheetRead?.success)
+  assert.notInclude(cornerSheetRead?.text ?? "", "corner-AB52")
+  assert.equal(cornerSheetRead?.data?.truncated, true)
   server.state.sheetValues = [["Item", "Cost"], ["Drive", 10]]
 
   const slideRead = try promise(() => Promise.resolve(driveReadAction.handler(runtime, plainMsg, {} as State, { parameters: { action: "read_file", fileId: "file_3" } })))
