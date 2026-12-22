@@ -17,7 +17,7 @@ const keptOccurrences = 12
 
 function formatted(at: number, timeZone: string, options: Intl.DateTimeFormatOptions): string | undefined {
   try {
-    return new Intl.DateTimeFormat("en-US", { ...options, timeZone: timeZone.replace(/[\u200b\ufeff\u2060]/gu, "") }).format(at)
+    return new Intl.DateTimeFormat("en-US", { ...options, timeZone: timeZone.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "") }).format(at)
   } catch {
     return undefined
   }
@@ -25,7 +25,7 @@ function formatted(at: number, timeZone: string, options: Intl.DateTimeFormatOpt
 
 export function localDay(at: number, timeZone: string): string | undefined {
   try {
-    const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at)
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: timeZone.replace(/[\u200b-\u200d\ufeff\u2060]/gu, ""), year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(at)
     const part = (type: string) => parts.find((one) => one.type === type)?.value ?? ""
     const day = `${part("year")}-${part("month")}-${part("day")}`
     return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : undefined
