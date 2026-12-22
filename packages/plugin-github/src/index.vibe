@@ -222,7 +222,7 @@ effect function pullRequests(runtime: IAgentRuntime, message: Memory, input: Ext
   if (!(try readableAccount(runtime, message, account))) return personalReadRefused
   const { token } = tokenOf(runtime, account)
   if (token === undefined) return failed("Connect the selected GitHub account first.")
-  const named = input.repo.tag === "SomeText" ? input.repo.given : undefined
+  const named = input.repo.tag === "SomeText" && input.repo.given.trim() !== "" ? input.repo.given : undefined
   const repo = repoOf(named)
   if (named !== undefined && repo === undefined) return failed("Name a GitHub repository as owner/name.")
   const me = try Schema.decodeUnknownEffect(User)(try githubRequest(token, "GET", "/user"))
