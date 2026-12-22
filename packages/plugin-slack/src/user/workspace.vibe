@@ -884,7 +884,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       if (scope === undefined) cacheOf(accountId).threadReplies.delete(channel)
       return try page(accountId, channel, "conversations.replies", { channel, ts: thread, cursor, limit: limit ?? pageSize }, scope)
     },
-    rawSince: (accountId, channel, oldest, limit) => accounts.withToken(accountId, (account) => Effect.map(readCall(account, "conversations.history", { channel, oldest, limit }, MessagesPage), (found) => found.messages)),
+    rawSince: (accountId, channel, oldest, limit) => accounts.withToken(accountId, (account) => Effect.map(readCall(account, "conversations.history", { channel, oldest, inclusive: false, limit }, MessagesPage), (found) => found.messages)),
     ownerInThread: (accountId, channel, thread) => accounts.withToken(accountId, (account) => Effect.map(
       readCall(account, "conversations.replies", { channel, ts: thread, limit: 200 }, MessagesPage),
       (found) => found.messages.some((message) => message.user === account.userId))),
