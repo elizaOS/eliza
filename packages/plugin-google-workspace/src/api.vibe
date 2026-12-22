@@ -98,12 +98,18 @@ function buildRfc2822Raw(to: string, subject: string, body: string): string {
   return encodeBase64Url(`To: ${cleanTo}\r\nSubject: ${cleanSubject}\r\nContent-Type: text/plain; charset="UTF-8"\r\n\r\n${body}`)
 }
 
+const SINGLE_MAILBOX_PATTERN = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/
+
 export function confirmedMailRecipient(
   claim: MailboxClaim,
   contactAddress: string,
   exactAddresses: readonly string[],
 ): AddressDecision {
-  return selectRecipient(claim, contactAddress, [...new Set(exactAddresses)])
+  const decision = selectRecipient(claim, contactAddress, [...new Set(exactAddresses)])
+  if (decision.tag === "ChosenAddress" && !SINGLE_MAILBOX_PATTERN.test(decision.email)) {
+    return { tag: "NoAddress" }
+  }
+  return decision
 }
 
 export effect function queryWorkspace(
