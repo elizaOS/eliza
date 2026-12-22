@@ -278,7 +278,7 @@ export class KnowledgeService extends Service {
         ownerId: params.ownerId.trim(),
         scope,
         audience,
-        title: params.title.trim(),
+        title: params.title.replace(/\s+/gu, " ").trim(),
       })
       try this.writePayload(assignedId, params.content, [])
       if (params.autoIndex === false) {
