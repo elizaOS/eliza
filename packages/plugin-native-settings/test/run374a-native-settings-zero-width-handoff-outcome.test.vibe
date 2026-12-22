@@ -4,7 +4,7 @@ import { openProtectedSettings } from "../src/index.vibe"
 describe("openProtectedSettings zero-width handoff outcome", () => {
   it.effect("confirms a settings handoff by the outcome its zero-width characters hide", effect () => {
     const device = {
-      openDisplaySettings: async () => ({ outcome: "Op\u200bened" }),
+      openDisplaySettings: async () => ({ outcome: "Op\u2066ened" }),
       openSettingsPage: async () => ({ outcome: "Opened" }),
       openSettings: async () => ({ outcome: "Opened" }),
     }
