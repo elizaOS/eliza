@@ -45,7 +45,8 @@ export function generatedWorkflows(service: WorkflowService) {
       throw new WorkflowRefused({ status: 422, code: "WORKFLOW_NEEDS_CLARIFICATION", message: "Workflow needs clarification: " + draftBag.unsupported.trim().slice(0, 1000) })
     }
     const source = try text(draftBag.source, 65_536)
-    return { name: try text(draftBag.name ?? fallbackName, 200), description: try text(draftBag.description ?? "", 4000, true), source, result: try service.checkSource(source) }
+    const named = typeof draftBag.name === "string" && draftBag.name.trim() !== "" ? draftBag.name : fallbackName
+    return { name: try text(named, 200), description: try text(draftBag.description ?? "", 4000, true), source, result: try service.checkSource(source) }
   }
 
   effect function draft(input: unknown) {
