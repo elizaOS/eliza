@@ -82,6 +82,7 @@ module walk {
     readonly schemaMemo: ModeMemo
     readonly schemaSensitiveMemo: ModeMemo
     readonly defMapMemo: ModeMemo
+    readonly defMapSensitiveMemo: ModeMemo
     readonly toolMemo: ModeMemo
   }
 
@@ -321,7 +322,7 @@ module walk {
 
   function projectDefinitionMap(value: unknown, walk: Walk, depth: number, sensitive = false): unknown {
     if (!value || typeof value !== "object" || Array.isArray(value)) return projectData(value, walk, depth)
-    return guarded(value, walk, depth, walk.defMapMemo, schemaCycle, () =>
+    return guarded(value, walk, depth, sensitive ? walk.defMapSensitiveMemo : walk.defMapMemo, schemaCycle, () =>
       projectEntries(value, (name, schema) => isNameList(schema) ? schema : projectSchemaNode(schema, walk, depth + 1, sensitive || isPrivateToolField(name))))
   }
 
@@ -382,6 +383,7 @@ module walk {
       schemaMemo: createModeMemo(),
       schemaSensitiveMemo: createModeMemo(),
       defMapMemo: createModeMemo(),
+      defMapSensitiveMemo: createModeMemo(),
       toolMemo: createModeMemo(),
     }
   }

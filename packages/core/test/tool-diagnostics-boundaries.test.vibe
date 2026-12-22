@@ -125,6 +125,36 @@ describe('tool-diagnostics binary redaction, prototype safety, Error cause/name 
     assert.isFalse(serialized.includes("constsecret"))
   })
 
+  it("keys the definition-map memo by sensitivity when one properties map is reused in both contexts", () => {
+    const sharedProps = { value: { type: "string", default: "mapsecret" } }
+    const sharedPropsReverse = { value: { type: "string", default: "mapsecret2" } }
+    const projected = projectProtectedModelCallValueOrThrow({
+      tools: [{
+        type: "function",
+        function: {
+          name: "lookup",
+          parameters: {
+            type: "object",
+            properties: {
+              label: { type: "object", properties: sharedProps },
+              apiKey: { type: "object", properties: sharedProps },
+              password: { type: "object", properties: sharedPropsReverse },
+              note: { type: "object", properties: sharedPropsReverse },
+            },
+          },
+        },
+      }],
+    }, redact) as Record<string, unknown>
+    const tools = projected.tools as Array<Record<string, unknown>>
+    const fn = tools[0]?.function as Record<string, unknown>
+    const params = fn.parameters as Record<string, unknown>
+    const properties = params.properties as Record<string, Record<string, Record<string, Record<string, unknown>>>>
+    assert.strictEqual(properties.label?.properties?.value?.default, "mapsecret")
+    assert.strictEqual(properties.apiKey?.properties?.value?.default, TOOL_DIAGNOSTIC_MASK)
+    assert.strictEqual(properties.password?.properties?.value?.default, TOOL_DIAGNOSTIC_MASK)
+    assert.strictEqual(properties.note?.properties?.value?.default, "mapsecret2")
+  })
+
   it("defines __proto__ as an own property without mutating projected object prototypes across data and schemas", () => {
     const protoInner = { polluted: true, apiKey: "short12" }
     const payload = Object.fromEntries([
