@@ -55,14 +55,22 @@ module node {
     return serviceOf(ctx.runtime, ptyServiceKey)
   }
 
+  function firstNamed(values: readonly (string | string[] | undefined)[]): string | undefined {
+    for (const value of values) {
+      for (const entry of Array.isArray(value) ? value : [value]) {
+        const named = str(entry)
+        if (named !== undefined) return named
+      }
+    }
+    return undefined
+  }
+
   function header(ctx: PtyRouteContext, name: string): string | undefined {
-    const raw = ctx.headers[name] ?? ctx.headers[name.toLowerCase()] ?? ctx.headers[name.toUpperCase()]
-    return str(Array.isArray(raw) ? raw[0] : raw)
+    return firstNamed([ctx.headers[name], ctx.headers[name.toLowerCase()], ctx.headers[name.toUpperCase()]])
   }
 
   function query(ctx: PtyRouteContext, name: string): string | undefined {
-    const value = ctx.query[name]
-    return str(Array.isArray(value) ? value[0] : value)
+    return firstNamed([ctx.query[name]])
   }
 
   function bodyToken(body: Record<string, unknown>): string | undefined {
