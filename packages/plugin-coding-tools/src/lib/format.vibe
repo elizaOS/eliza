@@ -142,7 +142,7 @@ export function truncateHeadWithFooter(input: string): TruncationResult {
   const footerReserve = `[Truncated: showing ${bounded.totalLines}/${bounded.totalLines} lines (${bounded.totalBytes}/${bounded.totalBytes} bytes)]`.length + 1
   const reserved = truncateHead(input, DEFAULT_OUTPUT_MAX_LINES - 1, DEFAULT_OUTPUT_MAX_BYTES - footerReserve)
   const text = `${reserved.text}\n[Truncated: showing ${reserved.shownLines}/${reserved.totalLines} lines (${reserved.shownBytes}/${reserved.totalBytes} bytes)]`
-  return { ...reserved, text }
+  return { ...reserved, text, shownLines: reserved.shownLines + 1, shownBytes: utf8ByteLength(text) }
 }
 
 export function outputPage(content: string, offset: number, total: number, footer: (next: number) => string, quantum = 1) {
