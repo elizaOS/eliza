@@ -1,7 +1,7 @@
 // spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
 import type { StoredStatus } from "../../gen/os__android__reminderAlarms.ts"
 import { canChangeReminder, initial } from "../../gen/os__android__reminderAlarms.effect.vibe"
-import { nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, nativeReply, settled } from "./bridge.vibe"
 import type {
   AndroidReminderBoundOperation,
   AndroidReminderCancelInput,
@@ -166,6 +166,13 @@ effect function guarded<A, E>(plugin: AndroidRemindersPlugin, name: string, acti
   return try write
 }
 
+effect function listChecked(plugin: AndroidRemindersPlugin, name: string) {
+  const reply = try nativeReply(name, "listReminders", Listing, () => plugin.listReminders())
+  if (reply.reminders.some((record) => record.history.some((entry, index) => record.history.findIndex((other) => other.occurrenceId === entry.occurrenceId) !== index)))
+    throw new MalformedReply({ plugin: name, method: "listReminders", issue: "A reminder history must give each occurrence id to one entry only." })
+  return reply
+}
+
 export function remindersClient(options: RemindersClientOptions = {}): RemindersClient {
   const { name = "ElizaReminders", plugin = remindersPlugin(name) } = options
   const bound = (method: "operateReminder" | "reminderOperationReceipt", operation: AndroidReminderBoundOperation) =>
@@ -175,7 +182,7 @@ export function remindersClient(options: RemindersClientOptions = {}): Reminders
   return {
     schedule: (input: AndroidReminderScheduleInput) =>
       settled(guarded(plugin, name, "schedule", input.id, nativeReply(name, "scheduleReminder", Scheduled, () => plugin.scheduleReminder(input)))),
-    list: () => settled(nativeReply(name, "listReminders", Listing, () => plugin.listReminders())),
+    list: () => settled(listChecked(plugin, name)),
     selected: (id) => settled(nativeReply(name, "selectedReminder", Target, () => plugin.selectedReminder({ id }))),
     operate: (operation) => bound("operateReminder", operation),
     operationReceipt: (operation) => bound("reminderOperationReceipt", operation),
