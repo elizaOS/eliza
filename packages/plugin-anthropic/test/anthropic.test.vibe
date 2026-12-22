@@ -576,6 +576,28 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
         server.requests.slice(firstTemperatureRequest).map(({ json }) => [json?.model, json?.temperature]),
         [[lockedModel, 1], [providerAlias, 0.35]],
       )
+      const callerPrecedenceRuntime = makeRuntime(server.baseUrl, {
+        ANTHROPIC_LARGE_MODEL: "claude-opus-4-8",
+        ANTHROPIC_EFFORT_LARGE: "low",
+      })
+      const callerThinkingRuntime = makeRuntime(server.baseUrl, {
+        ANTHROPIC_LARGE_MODEL: "claude-opus-4-8",
+        ANTHROPIC_COT_BUDGET: "10000",
+      })
+      const firstCallerRequest = server.requests.length
+      await handleTextLarge(callerPrecedenceRuntime, {
+        prompt: "Use the caller effort for this request.",
+        providerOptions: { anthropic: { effort: "high" } },
+      })
+      await handleTextLarge(callerThinkingRuntime, {
+        prompt: "Use the caller thinking budget for this request.",
+        providerOptions: { anthropic: { thinking: { type: "enabled", budgetTokens: 4096 } } },
+      })
+      assert.deepStrictEqual(server.requests[firstCallerRequest]?.json?.output_config, { effort: "high" })
+      assert.deepStrictEqual(
+        server.requests[firstCallerRequest + 1]?.json?.thinking,
+        { type: "enabled", budget_tokens: 4096 },
+      )
     } finally {
       await server.close()
     }
