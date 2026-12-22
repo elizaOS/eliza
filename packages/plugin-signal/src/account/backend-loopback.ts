@@ -201,7 +201,7 @@ function chatAccess(
 }
 
 async function lookupLoopbackChat(ctx: LoopbackCtx, wire: string, signal: AbortSignal): Promise<SignalChat | undefined> {
-  if (!ctx.state.chats.has(wire)) await fetchBridgeChats(ctx, 200, signal)
+  if (!ctx.state.chats.has(wire)) await fetchBridgeChats(ctx, 200, signal, wire)
   return ctx.state.chats.get(wire)
 }
 
@@ -851,7 +851,7 @@ function loopbackAccountMethods(ctx: LoopbackCtx): Pick<
   }
 }
 
-async function fetchBridgeChats(ctx: LoopbackCtx, limit: number, signal: AbortSignal): Promise<Map<string, SignalChat>> {
+async function fetchBridgeChatPage(ctx: LoopbackCtx, limit: number, signal: AbortSignal): Promise<{ readonly chats: Map<string, SignalChat>; readonly returned: number }> {
   const { state, bridgeJson, persistOverlays } = ctx
   const body = await bridgeJson("GET", `/chats?limit=${limit}`, undefined, signal)
   if (!Array.isArray(body.chats)) {
@@ -880,7 +880,25 @@ async function fetchBridgeChats(ctx: LoopbackCtx, limit: number, signal: AbortSi
   }
   if (changed) await persistOverlays()
   if (malformed) throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Signal bridge returned an invalid chat.")
-  return chats
+  return { chats, returned: body.chats.length }
+}
+
+const MAX_BRIDGE_CHAT_FETCH = 10_000
+
+async function fetchBridgeChats(
+  ctx: LoopbackCtx,
+  initialLimit: number,
+  signal: AbortSignal,
+  wantedWire?: string,
+): Promise<Map<string, SignalChat>> {
+  let limit = Math.max(1, Math.trunc(initialLimit))
+  while (true) {
+    const page = await fetchBridgeChatPage(ctx, limit, signal)
+    const foundWanted = wantedWire === undefined || page.chats.has(wantedWire)
+    if (foundWanted && wantedWire !== undefined) return page.chats
+    if (page.returned < limit || limit >= MAX_BRIDGE_CHAT_FETCH) return page.chats
+    limit = Math.min(MAX_BRIDGE_CHAT_FETCH, limit * 2)
+  }
 }
 
 function loopbackChatListMethods(ctx: LoopbackCtx): Pick<
@@ -891,7 +909,7 @@ function loopbackChatListMethods(ctx: LoopbackCtx): Pick<
   const { state, bridgeJson, emit, persistOverlays } = ctx
   return {
     async chats(query, signal) {
-      const fetchLimit = Math.min(200, Math.max(50, query.limit))
+      const fetchLimit = Math.max(50, query.limit)
       const decoded = await fetchBridgeChats(ctx, fetchLimit, signal)
       const localOnly: SignalChat[] = []
       for (const [wireId, localChat] of state.chats.entries()) {

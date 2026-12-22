@@ -184,6 +184,7 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
           else sendJson(200, { ok: true })
           return
         }
+        const requestedLimit = Math.max(1, Number(new URLSearchParams(query).get("limit") ?? chatCount))
         sendJson(200, {
           ok: true,
           chats: [...bridgeFillerChats(chatCount - 1), {
@@ -197,7 +198,7 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
             unreadCount: state.chatUnread,
             safetyState: state.safetyState,
             requestState: state.requestState,
-          }],
+          }].slice(0, requestedLimit),
         })
         return
       }
@@ -1083,4 +1084,20 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.ok(linkErr instanceof SignalWireError)
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
+})
+
+it('pages and looks up loopback chats beyond the first 200 bridge chats (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', async () => {
+  const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"), 250)
+  try {
+    const signal = new AbortController().signal
+    const api = createAndroidLoopbackSignalApi(bridge.baseUrl, TEST_TOKEN, 10_000)
+    const page = await api.chats({ filter: "all", query: "", cursor: "p:225", limit: 25 }, signal)
+    assert.strictEqual(page.chats.length, 25)
+    assert.ok(page.chats.some((chat) => chat.chat === `aci:${PEER_UUID}`))
+    const freshApi = createAndroidLoopbackSignalApi(bridge.baseUrl, TEST_TOKEN, 10_000)
+    const lookedUp = await freshApi.chat(`aci:${PEER_UUID}`, signal)
+    assert.strictEqual(lookedUp?.title, "Alice")
+  } finally {
+    await bridge.close()
+  }
 })
