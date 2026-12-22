@@ -53,7 +53,7 @@ export effect function embeddedApks(zip: string, entry: string, rows: ReadonlyMa
         if (info.type === "Directory") directories.push(file)
         if (!/\.apk$/i.test(name)) continue
         const relative = path.relative(root, file)
-        const row = rows.get(name)
+        const row = rows.get(name) ?? [...rows].find(([key]) => key?.toLowerCase() === name.toLowerCase())?.[1]
         if (info.type !== "File" || row?.certificate === undefined) {
           throw new SigningRefused({ reason: `APEX ${entry} contains an unlisted or non-regular APK at ${relative}` })
         }
