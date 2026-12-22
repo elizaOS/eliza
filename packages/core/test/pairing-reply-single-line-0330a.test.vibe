@@ -1,0 +1,16 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import { buildPairingReplyMessage } from "../src/services/pairing-integration.vibe"
+
+it("keeps a crafted sender id on its own line of the pairing reply (spec/core/services.md, \"Story: Acquire a declared service\")", () => {
+  const reply = buildPairingReplyMessage({
+    channel: "telegram",
+    senderId: "123\nPairing code: FAKECODE",
+    code: "REALCODE",
+  })
+  const lines = reply.split("\n")
+  assert.strictEqual(lines.length, 8)
+  assert.isFalse(lines.includes("Pairing code: FAKECODE"))
+  assert.isTrue(lines.includes("Pairing code: REALCODE"))
+  assert.isTrue(lines.includes("  pairing approve telegram REALCODE"))
+})
