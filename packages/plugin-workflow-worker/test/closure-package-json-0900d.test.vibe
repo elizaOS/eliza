@@ -1,0 +1,63 @@
+// spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets"
+import { assert, it } from "@effect/vitest"
+import { workerArtifactClosure, WorkerArtifactRefused } from "../src/index.vibe"
+
+module node {
+  import { chmod, mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export async function scratchDir(): Promise<{ readonly path: string; remove(): Promise<void> }> {
+    const path = await mkdtemp(join(await realpath(tmpdir()), "workflow-worker-imports-"))
+    await chmod(path, 0o700)
+    return { path, remove: () => rm(path, { recursive: true, force: true }) }
+  }
+
+  export async function writeFiles(root: string, files: Readonly<Record<string, string>>): Promise<void> {
+    for (const [rel, text] of Object.entries(files)) {
+      await mkdir(join(root, rel, ".."), { recursive: true })
+      await writeFile(join(root, rel), text)
+    }
+  }
+}
+import { scratchDir, writeFiles } from node
+
+it.live('Closure resolves subpath imports and self-references through the worker package.json (spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets")', effect () => {
+  const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(dir.path, {
+    "package.json": JSON.stringify({
+      name: "fake-worker",
+      type: "module",
+      exports: { "./self": "./dist/self.js", "./lib/*": "./dist/lib/*.js" },
+      imports: { "#helper": "./dist/helper.js", "#tools/*": "./dist/tools/*.js", "#ext": "ext-dep" },
+    }),
+    "dist/src/worker/main.js": 'import "#helper"\nimport "#tools/tool"\nimport "fake-worker/self"\nimport "fake-worker/lib/thing"\nimport "#ext"\n',
+    "dist/helper.js": "export const helper = 1\n",
+    "dist/tools/tool.js": "export const tool = 1\n",
+    "dist/self.js": "export const self = 1\n",
+    "dist/lib/thing.js": "export const thing = 1\n",
+    "node_modules/ext-dep/package.json": JSON.stringify({ name: "ext-dep", version: "1.0.0", main: "index.js" }),
+    "node_modules/ext-dep/index.js": "export const ext = 1\n",
+  }))
+  const closure = try workerArtifactClosure(dir.path)
+  const paths = closure.entries.map((entry) => entry.path)
+  const missingDir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(missingDir.path, {
+    "package.json": JSON.stringify({ name: "fake-worker", type: "module", imports: { "#helper": "./dist/helper.js" } }),
+    "dist/src/worker/main.js": 'import "#missing"\n',
+    "dist/helper.js": "export const helper = 1\n",
+  }))
+  const refused = try Effect.flip(workerArtifactClosure(missingDir.path))
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      helper: paths.includes("helper.js"),
+      tool: paths.includes("tools/tool.js"),
+      self: paths.includes("self.js"),
+      thing: paths.includes("lib/thing.js"),
+      ext: paths.includes("node_modules/ext-dep/index.js"),
+      extVersion: closure.dependencies["ext-dep"],
+      refused: refused instanceof WorkerArtifactRefused,
+    },
+    { helper: true, tool: true, self: true, thing: true, ext: true, extVersion: "1.0.0", refused: true },
+  ))
+})
