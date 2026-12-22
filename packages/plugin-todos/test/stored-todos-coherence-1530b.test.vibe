@@ -1,0 +1,60 @@
+// spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"
+import { assert, it } from "@effect/vitest"
+import {
+  makeDatabaseTodoStore,
+  type TodoCacheAdapter,
+} from "../src/index.vibe"
+
+it.effect(`Refuse stored to-dos whose ids, completion times and clear preview cannot hold together (spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once")`, effect () => {
+  const backing = new Map<string, unknown>()
+  const adapter: TodoCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      return keys.reduce((acc, k) => {
+        if (backing.has(k)) acc.set(k, backing.get(k) as T)
+        return acc
+      }, new Map<string, T>())
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      for (const item of entries) backing.set(item.key, item.value)
+      return true
+    },
+  }
+  const store = makeDatabaseTodoStore(adapter, "todos:coherence:")
+  const todos = [
+    { todoId: 1, content: "Buy milk", todoStatus: "TodoCompleted", completedAt: 1000 },
+    { todoId: 2, content: "Call mom", todoStatus: "TodoPending", completedAt: 0 },
+  ]
+  const good = {
+    todos,
+    nextId: 3,
+    mutations: [],
+    clearPreviewed: true,
+    previewIds: [1, 2],
+    lastOutcome: "Applied",
+  }
+
+  backing.set("todos:coherence:owner", good)
+  const loaded = try store.loadState("owner")
+  try Effect.try(() => {
+    assert.strictEqual(loaded.todos.length, 2)
+    assert.strictEqual(loaded.nextId, 3)
+  })
+
+  const incoherent = [
+    { ...good, nextId: 2 },
+    { ...good, todos: [todos[0], { ...todos[1], todoId: 1 }] },
+    { ...good, todos: [{ ...todos[0], completedAt: 0 }, todos[1]] },
+    { ...good, todos: [todos[0], { ...todos[1], completedAt: 5 }] },
+    { ...good, previewIds: [] },
+    { ...good, clearPreviewed: false },
+    { ...good, previewIds: [9] },
+  ]
+  for (const stored of incoherent) {
+    backing.set("todos:coherence:owner", stored)
+    const refused = try Effect.flip(store.loadState("owner"))
+    try Effect.try(() => {
+      assert.strictEqual(refused._tag, "TodoStoreUnavailable")
+      assert.include(refused.reason, "coherence validation")
+    })
+  }
+})
