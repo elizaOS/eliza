@@ -2,6 +2,7 @@
 import { nameSaid } from "../gen/calendar__reviewedReads.effect.vibe"
 import { nextMeansNextYear, noteClockHeld } from "../gen/calendar__readClock.effect.vibe"
 import { addDaysToLocalDate, getZonedDateParts, knownTimeZone, notLaterThanToday, type LocalDate } from "./clock.vibe"
+import { readTableWord } from "./request-time-words.vibe"
 
 export interface StatedClockTime {
   readonly hour: number
@@ -85,7 +86,7 @@ const normalized = (value: string) => value.trim().toLowerCase().replace(/\s+/g,
 const lookupKey = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
 
 function count(token: string): number | undefined {
-  return /^\d{1,3}$/.test(token) ? Number(token) : countWords[token]
+  return /^\d{1,3}$/.test(token) ? Number(token) : readTableWord(countWords, token)
 }
 
 const span = String.raw`(\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten) (days?|weeks?)`
@@ -162,7 +163,7 @@ function weekdayDate(text: string, today: LocalDate): ParsedLocalDate {
   const qualifier = lookupKey(match[1] ?? "")
   if (qualifier === "last" && /^\s*\.?\s*of\b/i.test(text.slice(match.index + match[0].length))) return "UnresolvedDate"
   const weeksAhead = cjkWeekAfterNext.test(before) ? 2 : cjkNextWeek.test(before) ? 1 : 0
-  const target = weekdayMap[lookupKey(match[2] ?? "")]
+  const target = readTableWord(weekdayMap, lookupKey(match[2] ?? ""))
   if (target === undefined) return undefined
   const current = new Date(Date.UTC(today.year, today.month - 1, today.day, 12)).getUTCDay()
   const monday = (weekday: number) => (weekday + 6) % 7
@@ -194,14 +195,14 @@ function explicitLocalDate(value: string, timeZone: string, now: Date, use: Date
   const named = monthNamePattern.exec(text)
   const dayFirst = dayFirstMonthPattern.exec(text)
   if (named !== null && (dayFirst === null || named.index <= dayFirst.index)) {
-    const month = monthMap[lookupKey(named[1] ?? "")]
+    const month = readTableWord(monthMap, lookupKey(named[1] ?? ""))
     if (month === undefined) return undefined
     const year = named[3] !== undefined ? Number(named[3]) : yearOfStatedDate(text.slice(0, named.index), text.slice(named.index + named[0].length), month + 1, Number(named[2]), today)
     const date = { year, month: month + 1, day: Number(named[2]) }
     return realDay(date.year, date.month, date.day) ? date : undefined
   }
   if (dayFirst !== null) {
-    const month = monthMap[lookupKey(dayFirst[2] ?? "")]
+    const month = readTableWord(monthMap, lookupKey(dayFirst[2] ?? ""))
     if (month === undefined) return undefined
     const year = dayFirst[3] !== undefined ? Number(dayFirst[3]) : yearOfStatedDate(text.slice(0, dayFirst.index), text.slice(dayFirst.index + dayFirst[0].length), month + 1, Number(dayFirst[1]), today)
     const date = { year, month: month + 1, day: Number(dayFirst[1]) }
@@ -779,13 +780,13 @@ export function zoneNamedIn(text: string): NamedZone {
   const iana = ianaName.exec(text)?.[1]
   if (iana !== undefined) return knownTimeZone(iana) ? { kind: "zone", zone: iana } : { kind: "unknown" }
   const city = cityTime.exec(text)?.[1]?.toLowerCase()
-  const cityZone = city === undefined ? undefined : cityZones[city]
+  const cityZone = city === undefined ? undefined : readTableWord(cityZones, city)
   if (cityZone !== undefined) return { kind: "zone", zone: cityZone }
   const zones = new Set<string>()
   for (const match of text.matchAll(abbreviation)) {
     const token = match[1] ?? match[2] ?? match[3] ?? ""
     if (ambiguousZoneAbbreviation.test(token)) return { kind: "unknown" }
-    const zone = singleZoneAbbreviations[token]
+    const zone = readTableWord(singleZoneAbbreviations, token)
     if (zone !== undefined) zones.add(zone)
   }
   const [only, other] = zones
