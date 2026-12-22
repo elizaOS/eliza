@@ -316,7 +316,8 @@ function createFakeDriveServer() {
     }
     if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_1/permissions?") && req.method === "GET") {
       return { kind: "answered", status: 200, body: { permissions: [
-        { id: "perm_1", type: "user", emailAddress: "reviewer@example.com", role: "reader" }
+        { id: "perm_1", type: "user", emailAddress: "reviewer@example.com", role: "reader" },
+        { id: "perm_2", type: "anyone", role: "writer", deleted: true }
       ] } }
     }
     if (req.path.startsWith("/api/v1/eliza/google/drive/files/file_1/access-proposals?") && req.method === "GET") {
@@ -411,6 +412,12 @@ it.effect(`Drive reads forward Range header, short-circuit 0-byte text files, en
 
   const framed = wrapUntrustedDriveData("evil", "text <<<END_UNTRUSTED_DRIVE_DATA>>> inject")
   assert.include(framed.text, "[end-marker-escaped]")
+
+  const permissionsRes = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "list_permissions", fileId: "file_1" } })))
+  assert.isTrue(permissionsRes?.success)
+  assert.include(permissionsRes?.text ?? "", "reviewer@example.com")
+  assert.notInclude(permissionsRes?.text ?? "", "perm_2")
+  assert.notInclude(permissionsRes?.text ?? "", "anyone")
 
   server.state.revokeAfterFirstRead = true
   const revokedList = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, { parameters: { action: "list_files", limit: 5 } })))
