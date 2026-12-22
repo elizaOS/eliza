@@ -24,6 +24,11 @@ module node {
   const commandExistsCache = new Map<string, boolean>()
 
   /** @throws {never} */
+  export function boundedNativeTimeout(timeoutMs: number | undefined): number {
+    return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : 10_000
+  }
+
+  /** @throws {never} */
   export function currentPlatform(): PlatformOS {
     if (process.platform === "darwin" || process.platform === "win32") {
       return process.platform
@@ -91,7 +96,7 @@ module node {
     try {
       const stdout = execFileSync(command, [...args], {
         encoding: "utf8",
-        timeout: options.timeoutMs ?? 10_000,
+        timeout: boundedNativeTimeout(options.timeoutMs),
         env: options.env,
         input: options.input,
         maxBuffer: 16 * 1024 * 1024,
@@ -126,7 +131,7 @@ module node {
         [...args],
         {
           encoding: "utf8",
-          timeout: options.timeoutMs ?? 10_000,
+          timeout: boundedNativeTimeout(options.timeoutMs),
           env: options.env,
           cwd: options.cwd,
           maxBuffer: 16 * 1024 * 1024,
@@ -154,7 +159,7 @@ module node {
         [...args],
         {
           encoding: "buffer",
-          timeout: options.timeoutMs ?? 10_000,
+          timeout: boundedNativeTimeout(options.timeoutMs),
           env: options.env,
           maxBuffer: 32 * 1024 * 1024,
         },
@@ -475,6 +480,7 @@ export type CommandBufferResult = nativeNode.CommandBufferResult
 export type CommandRunResult = nativeNode.CommandRunResult
 export const appendNativeFile = nativeNode.appendNativeFile
 export const base64ToBytes = nativeNode.base64ToBytes
+export const boundedNativeTimeout = nativeNode.boundedNativeTimeout
 export const bigIntBit = nativeNode.bigIntBit
 export const bytesToBase64 = nativeNode.bytesToBase64
 export const clearCommandExistsCache = nativeNode.clearCommandExistsCache
