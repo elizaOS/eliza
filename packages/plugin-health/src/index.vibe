@@ -257,6 +257,9 @@ export function createHealthPlugin(): HealthPlugin {
     init: (_config, runtime) => {
       started = runtime
     },
+    dispose: (runtime) => {
+      if (started === runtime) started = undefined
+    },
   }
 }
 
