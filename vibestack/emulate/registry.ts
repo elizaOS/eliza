@@ -916,7 +916,9 @@ function walkSourceFiles(root: string, relDir: string, ignoreDirs: readonly stri
 
 function isPythonDocstringPrefix(prefixOut: string): boolean {
   const trimmed = prefixOut.trim();
-  return trimmed === "" || /^[rRuUbBfF]{1,2}$/.test(trimmed);
+  // A bare triple-quoted string after ";" starts a new statement, so it is
+  // a docstring-style no-op there too, not a value the audit should scan.
+  return trimmed === "" || /^[rRuUbBfF]{1,2}$/.test(trimmed) || /;\s*[rRuUbBfF]{0,2}$/.test(trimmed);
 }
 
 function stripPythonCommentsPreservingLines(content: string): string[] {
@@ -987,7 +989,9 @@ function stripPythonCommentsPreservingLines(content: string): string[] {
         tripleIsDocstring = isPythonDocstringPrefix(out);
         tripleIsRaw = isRaw;
         if (tripleIsDocstring) {
-          out = "";
+          // Keep any code before the string (e.g. "x = 1; \"\"\"doc\"\"\"");
+          // drop only the string prefix letters, if present.
+          out = out.replace(/[rRuUbBfF]{1,2}$/, "");
         } else {
           out += tripleQuote;
         }
