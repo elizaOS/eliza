@@ -1,4 +1,5 @@
 // spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { readInboxConfigWord, readInboxIdentifierWord, readInboxLabelWord } from "../identifier-words.vibe"
 
 function str(value: unknown): string | null {
   if (typeof value === "string" && value.length > 0) return value
@@ -48,7 +49,7 @@ export function buildDeepLink(args: {
 }): string | null {
   const room = args.room ?? {}
   const world = args.world ?? {}
-  const source = args.source.trim().toLowerCase()
+  const source = readInboxConfigWord(args.source, ["discord", "telegram", "imessage", "whatsapp", "slack", "gmail"]) ?? ""
 
   if (source === "discord") {
     const guildId = str(world.guildId) ?? str(world.serverId) ?? str(room.guildId) ?? str(room.serverId)
@@ -62,7 +63,7 @@ export function buildDeepLink(args: {
 
   if (source === "telegram") {
     const username = [str(room.username), str(world.username)]
-      .map((candidate) => candidate?.trim().replace(/^@+/, ""))
+      .map((candidate) => readInboxIdentifierWord(candidate, 128)?.replace(/^@+/, ""))
       .find((candidate) => candidate !== undefined && /^[A-Za-z0-9_]+$/.test(candidate))
     if (username) {
       return args.messageId ? `https://t.me/${encodeURIComponent(username)}/${encodeURIComponent(args.messageId)}` : `https://t.me/${encodeURIComponent(username)}`
@@ -90,7 +91,7 @@ export function buildDeepLink(args: {
     if (jid?.includes("@") && !/^[0-9]+@s\.whatsapp\.net$/i.test(jid)) return null
     const jidPhone = jid?.includes("@") ? jid.slice(0, jid.indexOf("@")) : jid
     const raw = str(room.phoneNumber) ?? jidPhone
-    if (!raw) return null
+    if (!raw || readInboxLabelWord(raw, 64) === undefined) return null
     const digits = raw.replace(/\D/g, "")
     return digits.length > 0 ? `https://wa.me/${digits}` : null
   }

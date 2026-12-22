@@ -3,6 +3,7 @@ import { isBlockedHostname, isPrivateIpAddress, resolvePinnedHostnameWithPolicy,
 import { sanitizeHeaderValue } from "@elizaos/plugin-inbox-client"
 import { chooseUnsubscribeMethod, maxUnsubRedirects, unsubscribeAuthorized, unsubscribeHopAllowed, type UnsubMethod } from "../../gen/inbox__unsubscribe.effect.vibe"
 import { extractAsciiEmailAddress, isSafeHeaderEmailAddress } from "./email-address.vibe"
+import { readInboxConfigWord, readInboxEmailWord, readInboxIdentifierWord } from "../identifier-words.vibe"
 import type {
   EmailSubscriptionScanResult, EmailSubscriptionSender, EmailUnsubscribeMethod, EmailUnsubscribeRecord, EmailUnsubscribeRequest,
 } from "./types.vibe"
@@ -133,20 +134,20 @@ function headerValue(headers: Readonly<Record<string, unknown>> | undefined, key
 
 export function isOneClickPostHeader(value: string | null): boolean {
   if (!value) return false
-  const pair = value.trim()
+  const pair = value.replace(/^ +| +$/gu, "")
   const eq = pair.indexOf("=")
   if (eq < 0) return false
-  const key = pair.slice(0, eq).trim()
-  const val = pair.slice(eq + 1).trim()
-  return /^List-Unsubscribe$/i.test(key) && /^One-Click$/i.test(val)
+  const key = pair.slice(0, eq)
+  const val = pair.slice(eq + 1)
+  return readInboxConfigWord(key, ["list-unsubscribe"]) !== undefined && readInboxConfigWord(val, ["one-click"]) !== undefined
 }
 
 export function parseListUnsubscribeTargets(value: string | null): { readonly httpUrl: string | null; readonly mailto: string | null } {
   if (!value) return { httpUrl: null, mailto: null }
-  const bracketed = [...value.matchAll(/<([^>]+)>/g)].map((m) => (m[1] ?? "").trim()).filter(Boolean)
+  const bracketed = [...value.matchAll(/<([^>]+)>/g)].map((m) => readInboxIdentifierWord(m[1], 2048)).filter((entry): entry is string => entry !== undefined)
   const entries = bracketed.length > 0
     ? bracketed
-    : value.split(",").map((entry) => entry.trim().replace(/^<|>$/g, "")).filter(Boolean)
+    : value.split(",").map((entry) => readInboxIdentifierWord(entry.replace(/^ +| +$/gu, "").replace(/^<|>$/g, ""), 2048)).filter((entry): entry is string => entry !== undefined)
   let httpsUrl: string | null = null
   let httpUrl: string | null = null
   let mailto: string | null = null
@@ -172,20 +173,20 @@ export function classifyUnsubscribeMethod(listUnsubscribe: string | null, listUn
 }
 
 export function parseMailtoUnsubscribe(value: string): { readonly recipient: string; readonly subject: string | null; readonly body: string | null } | null {
-  const trimmed = value.trim().replace(/^<|>$/g, "")
-  if (!/^mailto:/i.test(trimmed)) return null
+  const trimmed = readInboxIdentifierWord(value.replace(/^ +| +$/gu, "").replace(/^<|>$/g, ""), 2048)
+  if (trimmed === undefined || !/^mailto:/i.test(trimmed)) return null
   const rest = trimmed.slice("mailto:".length)
   const qIndex = rest.indexOf("?")
   const addressPart = qIndex >= 0 ? rest.slice(0, qIndex) : rest
   const queryPart = qIndex >= 0 ? rest.slice(qIndex + 1) : ""
   let recipient: string
   try {
-    recipient = decodeURIComponent(addressPart.trim())
+    recipient = decodeURIComponent(addressPart)
   } catch {
     return null
   }
   if (!recipient || !isSafeHeaderEmailAddress(recipient)) return null
-  const normalizedRecipient = recipient.trim().toLowerCase()
+  const normalizedRecipient = readInboxEmailWord(recipient) ?? recipient.toLowerCase()
   const params = new URLSearchParams(queryPart.replaceAll("+", "%2B"))
   let subject: string | null = null
   let body: string | null = null

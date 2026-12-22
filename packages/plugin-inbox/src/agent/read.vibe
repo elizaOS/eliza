@@ -6,6 +6,7 @@ import { type ManagedGmailClient, classifyGmailFailure, type GmailFailureKind, t
 import type { MaybeText } from "../../gen/core__actionInput.effect.vibe"
 import { knownZone, readTurnContext, turnNotes } from "@elizaos/agent-host"
 import { agentGmailClient, observeReadableGrants, type ReadableGmailAccount } from "./cloud.vibe"
+import { readInboxEmailWord, readInboxFoldedLabelWord, readInboxIdentifierWord } from "../identifier-words.vibe"
 
 export const inboxReadActionName = "INBOX_READ"
 
@@ -109,10 +110,10 @@ function localMidnight(at: number, zone: string): number {
 }
 
 function matchAccount(grants: readonly ReadableGmailAccount[], requested: string): ReadableGmailAccount | undefined {
-  const needle = requested.trim()
-  if (needle === "") return undefined
-  const lower = needle.toLowerCase()
-  return grants.find((grant) => grant.connectionId === needle || grant.label.trim().toLowerCase() === lower)
+  const needle = readInboxFoldedLabelWord(requested)
+  if (needle === undefined) return undefined
+  const exact = readInboxIdentifierWord(requested.replace(/^ +| +$/gu, ""), 512)
+  return grants.find((grant) => (exact !== undefined && grant.connectionId === exact) || readInboxFoldedLabelWord(grant.label) === needle)
 }
 
 function newestFirst(left: { readonly receivedAt: string }, right: { readonly receivedAt: string }): number {
@@ -170,7 +171,7 @@ function senderToOpen(message: Memory): string | undefined {
 }
 
 function senderMatches(message: GmailMessage, sender: string): boolean {
-  if (sender.includes("@")) return message.fromEmail === sender.toLowerCase()
+  if (sender.includes("@")) return readInboxEmailWord(sender) !== undefined && message.fromEmail === readInboxEmailWord(sender)
   const words = (value: string) => " " + value.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim() + " "
   const name = words(sender)
   const display = (message.from.split("<")[0] ?? "").split("@")[0] ?? ""
@@ -199,7 +200,7 @@ export effect function managedInboxRead(client: ManagedGmailClient, request: Man
     try read.step({ type: "beginRead", kind, grant: chooseManagedReadGrant(beforeIds, "") })
     return { kind: "refused", reason: "not-connected" }
   }
-  const requested = request.account?.trim() ?? ""
+  const requested = request.account === undefined ? "" : (readInboxFoldedLabelWord(request.account) ?? "\u0000")
   let targets: readonly ReadableGmailAccount[]
   if (requested !== "") {
     const matched = matchAccount(before.grants, requested)
@@ -251,7 +252,7 @@ export effect function managedInboxRead(client: ManagedGmailClient, request: Man
   const sender = request.openingFrom
   if (sender !== undefined && today === undefined) {
     const from = /^(?:in:inbox\s+)?from:(?:"([^"]+)"|(\S+))(?:\s+in:inbox)?$/iu.exec(asked)
-    if ((from?.[1] ?? from?.[2])?.toLowerCase() === sender.toLowerCase()) {
+    if (readInboxFoldedLabelWord(from?.[1] ?? from?.[2]) !== undefined && readInboxFoldedLabelWord(from?.[1] ?? from?.[2]) === readInboxFoldedLabelWord(sender)) {
       const matches = new Set<string>()
       for (const { grant, page } of searched) {
         for (const message of page.messages) {

@@ -1,0 +1,90 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/managedRead.md, "Story: Read my managed inbox fresh, and only for me"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  inboxIdentifierWordsValid,
+  readInboxConfigWord,
+  readInboxEmailWord,
+  readInboxFoldedLabelWord,
+  readInboxIdentifierWord,
+  readInboxLabelWord,
+  readInboxProtectiveWord,
+} from "../src/identifier-words.vibe"
+import { normalizeInboxPlatform } from "../src/inbox/aggregate.vibe"
+import { buildDeepLink } from "../src/inbox/deep-links.vibe"
+import { isSafeHeaderEmailAddress } from "../src/inbox/email-address.vibe"
+import { isOneClickPostHeader, parseListUnsubscribeTargets, parseMailtoUnsubscribe } from "../src/inbox/unsubscribe.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+describe(`inbox identifier words (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")`, () => {
+  it.effect(`reads shipped identifier, label and email spellings unchanged and refuses padded, blank or respelled words instead of cleaning them`, effect {
+    for (const word of ["approve", "gmail", "urgent", "entry-1", "conn-1", "msg-1", "alice@example.com"]) {
+      try equal(readInboxIdentifierWord(word, 512), word)
+    }
+    try equal(inboxIdentifierWordsValid([["entry-1", 512], [undefined, 512]]), true)
+    try equal(inboxIdentifierWordsValid([[" entry-1", 512]]), false)
+    for (const word of [" entry-1", "entry-1 ", "\tentry-1", "", " ", "entry\u200b-1", "\u00a0entry-1\u00a0", "entry-1\u202e", "\ufeffentry-1"]) {
+      try equal(readInboxIdentifierWord(word, 512), undefined)
+    }
+    try equal(readInboxIdentifierWord("x".repeat(513), 512), undefined)
+    try equal(readInboxIdentifierWord(42, 512), undefined)
+    // Shipped label and formatted-phone spellings keep interior ASCII spaces.
+    try equal(readInboxLabelWord("Work Mail"), "Work Mail")
+    try equal(readInboxLabelWord("+1 (555) 123-4567"), "+1 (555) 123-4567")
+    for (const label of [" Work Mail", "Work Mail ", "\u00a0Work Mail", "Work\u200b Mail", ""]) {
+      try equal(readInboxLabelWord(label), undefined)
+    }
+    // Email case keeps its shipped ASCII canonicalisation only.
+    try equal(readInboxEmailWord("Alice@Example.COM"), "alice@example.com")
+    for (const email of [" alice@example.com", "alice@example.com ", "\u00a0alice@example.com", "alice\u200b@example.com", ""]) {
+      try equal(readInboxEmailWord(email), undefined)
+    }
+    // Protective fold: a respelled repeat still protects or dedupes.
+    try equal(readInboxProtectiveWord(" alice@example.com "), "alice@example.com")
+    try equal(readInboxProtectiveWord("\u200bIMPORTANT\u00a0"), "IMPORTANT")
+    try equal(readInboxProtectiveWord("   "), undefined)
+  })
+
+  it.effect(`keeps the shipped ASCII-space and ASCII-case config fold and refuses every other respelling of a granting or confirmation word`, effect {
+    try equal(readInboxConfigWord(" APPROVE ", ["approve", "archive"]), "approve")
+    try equal(readInboxConfigWord("Gmail", ["gmail", "slack"]), "gmail")
+    try equal(readInboxConfigWord(" TRUE ", ["true"]), "true")
+    try equal(readInboxConfigWord("inbox approve entry-1", ["inbox approve entry-1"]), "inbox approve entry-1")
+    for (const word of ["\u00a0approve", "\tapprove", "approve\n", "\u200bapprove", "approve\u202e"]) {
+      try equal(readInboxConfigWord(word, ["approve"]), undefined)
+    }
+    try equal(readInboxConfigWord("\u00a0true", ["true"]), undefined)
+    try equal(readInboxConfigWord("inbox approve entry-1\u00a0", ["inbox approve entry-1"]), undefined)
+    try equal(readInboxConfigWord("inbox  approve entry-1", ["inbox approve entry-1"]), undefined)
+    // Account labels keep the shipped fold with interior spaces kept.
+    try equal(readInboxFoldedLabelWord(" Work Mail "), "work mail")
+    try equal(readInboxFoldedLabelWord("alice@example.com"), "alice@example.com")
+    for (const label of ["\u00a0Work Mail", "Work\u00a0Mail", "Work\u200b Mail", "", "   "]) {
+      try equal(readInboxFoldedLabelWord(label), undefined)
+    }
+  })
+
+  it.effect(`refuses respelled platform, deep-link, header-email and unsubscribe words with clean positive controls`, effect {
+    try equal(normalizeInboxPlatform("gmail"), "gmail")
+    try equal(normalizeInboxPlatform(" Gmail "), "gmail")
+    try equal(normalizeInboxPlatform("\u00a0gmail"), null)
+    try equal(normalizeInboxPlatform("\tgmail"), null)
+    try equal(buildDeepLink({ source: "telegram", room: { username: "@ana_channel" } }), "https://t.me/ana_channel")
+    try equal(buildDeepLink({ source: "\u00a0telegram", room: { username: "@ana_channel" } }), null)
+    try equal(buildDeepLink({ source: "telegram", room: { username: "\u00a0@ana_channel" } }), null)
+    try equal(buildDeepLink({ source: "whatsapp", room: { phoneNumber: "+1 (555) 123-4567" } }), "https://wa.me/15551234567")
+    try equal(buildDeepLink({ source: "whatsapp", room: { phoneNumber: "+1\u200b5551234567" } }), null)
+    try equal(isSafeHeaderEmailAddress("alice@example.com"), true)
+    try equal(isSafeHeaderEmailAddress("Alice@Example.com"), true)
+    try equal(isSafeHeaderEmailAddress(" alice@example.com"), false)
+    try equal(isSafeHeaderEmailAddress("\u00a0alice@example.com"), false)
+    try equal(isSafeHeaderEmailAddress("alice\u200b@example.com"), false)
+    try equal(isOneClickPostHeader("List-Unsubscribe=One-Click"), true)
+    try equal(isOneClickPostHeader("List-Unsubscribe = One-Click"), true)
+    try equal(isOneClickPostHeader("List-Unsubscribe\u00a0=\u00a0One-Click"), false)
+    try equal(parseMailtoUnsubscribe("<mailto:unsub@ex.com?Subject=Bye>"), { recipient: "unsub@ex.com", subject: "Bye", body: null })
+    try equal(parseMailtoUnsubscribe("<mailto: unsub@ex.com>"), null)
+    try equal(parseListUnsubscribeTargets("<https://ex.com/unsub>"), { httpUrl: "https://ex.com/unsub", mailto: null })
+    try equal(parseListUnsubscribeTargets("< https://ex.com/unsub >"), { httpUrl: null, mailto: null })
+  })
+})

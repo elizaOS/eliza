@@ -1,6 +1,7 @@
 // spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
 import { stripHtmlToPlainText } from "@elizaos/plugin-inbox-client"
 import { extractAsciiEmailAddress } from "./email-address.vibe"
+import { readInboxConfigWord, readInboxProtectiveWord } from "../identifier-words.vibe"
 
 export type EmailCurationAction = "save" | "archive" | "delete" | "review"
 export type EmailCurationMode = "body_semantic" | "metadata_degraded"
@@ -241,16 +242,16 @@ function resolveIdentity(
   const sender = extractAsciiEmailAddress(candidate.fromEmail ?? candidate.from ?? "") ?? ""
   if (sender !== "") {
     for (const vip of ctx?.vipContacts ?? []) {
-      if (vip.emails.some((e) => e.toLowerCase() === sender)) {
+      if (vip.emails.some((e) => readInboxProtectiveWord(e)?.toLowerCase() === sender)) {
         return { kind: "vip", label: vip.name ?? sender, matchedBy: ["identityContext.vipContacts"], blockDelete: true, personId: vip.id ?? null }
       }
     }
     for (const person of ctx?.knownPeople ?? []) {
-      if (person.emails.some((e) => e.toLowerCase() === sender)) {
+      if (person.emails.some((e) => readInboxProtectiveWord(e)?.toLowerCase() === sender)) {
         return { kind: person.vip ? "vip" : "known_person", label: person.name ?? sender, matchedBy: ["identityContext.knownPeople"], blockDelete: person.blockDelete !== false, personId: person.id ?? null }
       }
     }
-    if ((ctx?.protectedSenders ?? []).some((s) => s.toLowerCase() === sender)) {
+    if ((ctx?.protectedSenders ?? []).some((s) => readInboxProtectiveWord(s)?.toLowerCase() === sender)) {
       return { kind: "protected_sender", label: sender, matchedBy: ["identityContext.protectedSenders"], blockDelete: true }
     }
     if (AUTOMATED_SENDER_RE.test(sender)) {
@@ -266,14 +267,14 @@ function confidenceBandOf(score: number): EmailCurationConfidenceBand {
 
 export function curateEmailCandidates(input: EmailCurationInput): EmailCurationOutput {
   const policy: Required<EmailCurationPolicy> = { ...DEFAULT_POLICY, ...(input.policy ?? {}) }
-  const protectedLabels = new Set(policy.protectedLabels.map((l) => l.toUpperCase()))
+  const protectedLabels = new Set(policy.protectedLabels.map((l) => readInboxProtectiveWord(l)?.toUpperCase()).filter((l) => l !== undefined))
   const generatedAt = input.now ?? new Date().toISOString()
 
   const dedupeMap = new Map<string, { readonly primary: EmailCurationCandidate; readonly duplicateIds: string[] }>()
   for (const candidate of input.candidates) {
     const sender = extractAsciiEmailAddress(candidate.fromEmail ?? candidate.from ?? "") ?? ""
     const key = candidate.externalId
-      ? `ext:${candidate.externalId}`
+      ? `ext:${readInboxProtectiveWord(candidate.externalId) ?? candidate.externalId}`
       : `${sender}::${(candidate.subject ?? "").trim().toLowerCase()}::${(candidate.snippet ?? "").trim().slice(0, 80).toLowerCase()}`
     const existing = dedupeMap.get(key)
     if (existing) existing.duplicateIds.push(candidate.id)
@@ -327,11 +328,11 @@ export function curateEmailCandidates(input: EmailCurationInput): EmailCurationO
       addEvidence("automated_sender", "supports_archive", 0.6, "Automated sender", `Sender ${identity.label} matches automated address pattern.`, "headers", identity.label, false)
     }
 
-    const labels = (candidate.labels ?? []).map((l) => l.toUpperCase())
+    const labels = (candidate.labels ?? []).map((l) => readInboxProtectiveWord(l)?.toUpperCase() ?? l.toUpperCase())
     if (labels.some((l) => protectedLabels.has(l))) {
       addEvidence("protected_label", "blocks_delete", 0.9, "Protected label", "Message carries a protected label.", "metadata", labels.join(","), false)
     }
-    if (labels.includes("SPAM")) {
+    if ((candidate.labels ?? []).some((l) => readInboxConfigWord(l, ["spam"]) !== undefined)) {
       addEvidence("spam_folder", "supports_delete", 0.88, "Spam folder", "Message is in the Spam folder.", "metadata", "SPAM", false)
     }
     if (headerVal(candidate.headers, "List-Unsubscribe") !== null) {
