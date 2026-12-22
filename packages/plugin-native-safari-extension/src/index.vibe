@@ -8,6 +8,7 @@ export {
   type SafariActionPhase,
   type SafariActionState,
 } from "../gen/nativeSafariExtension.effect.vibe"
+export { foldSafariProtectiveWord, readSafariIdentifierWord, safariIdentifierWordsValid } from "./identifier-words.vibe"
 export {
   SafariActionRefused,
   SafariExtension,
