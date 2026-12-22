@@ -1,0 +1,21 @@
+// spec/files/screen/shared.md, "A file has a number, a name, a revision that changes whenever the file does, a kind, its size, and the storage volume it is on"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { FileHandles, fileHandles } from "../src/screen/handles.vibe"
+
+it.effect("keeps the first number when a stored handle table repeats a spot", effect () => {
+  const spot = { volume: "primary", path: "Download/lease.pdf" }
+  const bindings = Layer.effect(KeyValueStore.KeyValueStore, effect {
+    const store = try KeyValueStore.KeyValueStore
+    try store.set("files/handles", JSON.stringify([spot, spot]))
+    return store
+  }) |> Layer.provide(%, KeyValueStore.layerMemory)
+  provide Layer.provide(fileHandles("files/handles"), bindings) {
+    const handles = try FileHandles
+    assert.equal(try handles.of(spot), 1)
+    assert.deepEqual(try handles.many([spot]), [1])
+    assert.deepEqual(try handles.spot(1), Option.some(spot))
+    assert.deepEqual(try handles.spot(2), Option.none())
+    assert.deepEqual(try handles.label(1), Option.some("lease.pdf"))
+  }
+})
