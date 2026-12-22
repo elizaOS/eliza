@@ -20,6 +20,7 @@ import {
   resolveCloudFundingUrl,
   resolveEffectiveCloudModels,
 } from "../src/index.vibe"
+import { isCloudOriginRequest } from "../src/authorization.egress.vibe"
 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
@@ -235,6 +236,18 @@ effect function withLoopbackCloud<A>(
     return try run(server, runtime)
   }, promise(() => server.close()))
 }
+
+describe('Eliza Cloud authorization origin binding', () => {
+  it.live('attaches the Cloud key only to requests for the configured Cloud origin', () => effect {
+    try Effect.try(() => {
+      assert.isTrue(isCloudOriginRequest("https://api.elizaos.cloud", "https://api.elizaos.cloud/api/v1/user"))
+      assert.isTrue(isCloudOriginRequest("https://api.elizaos.cloud", "/api/v1/user"))
+      assert.isFalse(isCloudOriginRequest("https://api.elizaos.cloud", "https://evil.example/collect"))
+      assert.isFalse(isCloudOriginRequest("https://api.elizaos.cloud", "https://api.elizaos.cloud.evil.example/collect"))
+      assert.isFalse(isCloudOriginRequest("https://api.elizaos.cloud", "http://api.elizaos.cloud/api/v1/user"))
+    })
+  })
+})
 
 describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection")', () => {
   it.live('tracks persistent connection epochs, catalog alias normalization, detachCloud logout, and funding checks (spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin"; spec/elizaCloud/index.md, "Only a loaded nonempty catalog establishes a missing model"; spec/elizaCloud/index.md, "Funding links are scoped to the current account and approved destination")', () =>
