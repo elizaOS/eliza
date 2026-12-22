@@ -312,10 +312,11 @@ export function createLocalPiiController(
     },
   })
 
-  const unsubscribe = models.onPiiChange(() => {
+  const onPiiChange = () => {
     loaded = false
     recognizer.clear()
-  })
+  }
+  let unsubscribe: (() => void) | undefined = models.onPiiChange(onPiiChange)
 
   effect function warm() {
     const detector = try models.piiDetectorModel()
@@ -358,6 +359,7 @@ export function createLocalPiiController(
           await runPromise(models.withPii(engine.unloadPii()))
           return
         }
+        if (unsubscribe === undefined) unsubscribe = models.onPiiChange(onPiiChange)
         try {
           await runPromise(models.withPii(warm()))
         } catch (error) {
@@ -384,7 +386,8 @@ export function createLocalPiiController(
       return serialize(async () => {
         enabled = false
         loaded = false
-        unsubscribe()
+        unsubscribe?.()
+        unsubscribe = undefined
         recognizer.clear()
         await runPromise(models.withPii(engine.unloadPii()))
       })
