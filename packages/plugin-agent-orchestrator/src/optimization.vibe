@@ -77,7 +77,8 @@ export function estimateTextTokens(text: string): number {
 }
 
 export function boundedTruncateBound(value: number, fallback: number): number {
-  return Number.isFinite(value) ? value : fallback
+  // Only NaN falls back: +Infinity reaches the hard clamps.
+  return Number.isNaN(value) ? fallback : value
 }
 
 export function truncateBounded(

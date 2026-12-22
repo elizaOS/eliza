@@ -1,8 +1,13 @@
 import { assert, it } from "@effect/vitest"
-import { boundedTruncateBound } from "../src/optimization.vibe"
+import { boundedTruncateBound, truncateBounded } from "../src/optimization.vibe"
 
 it("NaN truncation bounds fall back to the defaults", () => {
   assert.strictEqual(boundedTruncateBound(Number.NaN, 200), 200)
-  assert.strictEqual(boundedTruncateBound(Number.POSITIVE_INFINITY, 16384), 16384)
+  assert.strictEqual(boundedTruncateBound(Number.POSITIVE_INFINITY, 16384), Number.POSITIVE_INFINITY)
   assert.strictEqual(boundedTruncateBound(50, 200), 50)
+  const raw = Array.from({ length: 500 }, (_, i) => `line ${i}`).join("\n")
+  assert.strictEqual(truncateBounded(raw, "head", Number.NaN, Number.NaN).truncated, true)
+  const kept = truncateBounded(raw, "head", Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY)
+  assert.strictEqual(kept.truncated, false)
+  assert.strictEqual(kept.text, raw)
 })
