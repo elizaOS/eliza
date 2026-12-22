@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { deltaText, normalizeWorkspaceDeltaReceiptOrThrow, readWorkspaceDeltaReceiptOrThrow } from "../src/types/workspace-delta.vibe"
+import { deltaText, deltaValue, normalizeWorkspaceDeltaReceiptOrThrow, readWorkspaceDeltaReceiptOrThrow } from "../src/types/workspace-delta.vibe"
 
 it("A workspace delta reads past its spelling", () => {
   const before = "a".repeat(64)
@@ -11,4 +11,6 @@ it("A workspace delta reads past its spelling", () => {
   assert.strictEqual(normalizeWorkspaceDeltaReceiptOrThrow({ ...receipt, beforeFingerprint: before.toUpperCase(), afterFingerprint: after.toUpperCase() }).beforeFingerprint, before)
   assert.throws(() => normalizeWorkspaceDeltaReceiptOrThrow({ ...receipt, operation: { kind: "background_shell", handle: "a\nb", status: "exited" } }))
   assert.strictEqual(readWorkspaceDeltaReceiptOrThrow({ ["workspaceDeltaReceipt\u2069"]: receipt })?.scope.root, "/repo")
+  assert.deepStrictEqual(deltaValue({ kind: "exact", ["kind\u2069"]: "decorated" }), { kind: "exact" })
+  assert.deepStrictEqual(deltaValue({ ["kind\u2069"]: "decorated", kind: "exact" }), { kind: "exact" })
 })

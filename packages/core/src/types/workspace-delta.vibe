@@ -60,7 +60,15 @@ export function deltaValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((item) => deltaValue(item))
   if (typeof value === "object" && value !== null) {
     const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[deltaText(key)] = deltaValue(item)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const normalised = deltaText(key)
+      // On a collision the exact spelling wins, whichever came first.
+      if (!Object.hasOwn(plain, normalised) || key === normalised) {
+        Object.defineProperty(plain, normalised, {
+          value: deltaValue(item), enumerable: true, writable: true, configurable: true,
+        })
+      }
+    }
     return plain
   }
   return value
