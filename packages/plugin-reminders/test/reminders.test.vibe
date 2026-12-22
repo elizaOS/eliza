@@ -777,3 +777,31 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
+
+it.effect("A snooze that cannot make its scheduled task leaves the reminder unsnoozed (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const said = try tryPromise(async () => {
+    scheduled.down.create = true
+    const created = await phone.call("POST", "/api/reminders/items", { id: "rem-rent", title: "Pay rent", dueDate: "2026-12-01", dueMinute: 9 * 60, alertMinutes: 0 })
+    const refused = await phone.call("POST", "/api/reminders/items/rem-rent/snooze", { minutes: 30 })
+    const afterRefused = bodySnapshot(await phone.call("GET", "/api/reminders")).items.find((entry) => entry.id === "rem-rent")
+    scheduled.down.create = false
+    const snoozed = await phone.call("POST", "/api/reminders/items/rem-rent/snooze", { minutes: 30 })
+    return {
+      created: created.status,
+      refused: refused.status,
+      afterRefused: { snoozedUntilMs: afterRefused?.snoozedUntilMs, agentTaskId: afterRefused?.agentTaskId },
+      snoozed: { status: snoozed.status, snoozedUntilMs: itemOf(snoozed).snoozedUntilMs, agentTaskId: itemOf(snoozed).agentTaskId },
+      task: scheduled.tasks.get(itemOf(snoozed).agentTaskId ?? "")?.trigger,
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    created: 409,
+    refused: 409,
+    afterRefused: { snoozedUntilMs: null, agentTaskId: null },
+    snoozed: { status: 200, snoozedUntilMs: start + 30 * 60_000, agentTaskId: "task-1" },
+    task: { kind: "once", atIso: "2026-11-30T14:30:00.000Z" },
+  }))
+})
