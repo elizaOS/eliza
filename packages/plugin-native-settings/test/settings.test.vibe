@@ -16,6 +16,7 @@ function createFakeSettingsBridge(options: {
   readonly loseWriteOnApply?: boolean
   readonly readbackDrift?: boolean
   readonly failHandoff?: boolean
+  readonly fractionalVolumeCurrent?: boolean
 } = {}) {
   const calls = { setScreenBrightness: 0, setVolume: 0, openWriteSettings: 0, openDisplaySettings: 0, openSoundSettings: 0, openSettingsPage: 0 }
   const noop = async () => undefined
@@ -43,7 +44,7 @@ function createFakeSettingsBridge(options: {
         brightnessMode: "manual",
         canWriteSettings: canWrite,
         volumes: [
-          { stream: "music", current: 7, max: 15 },
+          { stream: "music", current: options.fractionalVolumeCurrent === true ? 7.5 : 7, max: 15 },
           { stream: "ring", current: 5, max: 7 },
         ],
       }
@@ -149,6 +150,9 @@ it.effect('Out-of-range levels, missing write grants, and refused settings hando
   const missingStream = applyVolume("alarm", 3, noWrite.client) catch (error) =>
     error instanceof DeviceSettingRefused ? error.requestedLevel : -999
   const refusedHandoff = try openProtectedSettings("sound", noWrite.client)
+  const fractional = createFakeSettingsBridge({ fractionalVolumeCurrent: true })
+  const fractionalCurrent = applyVolume("music", 10, fractional.client) catch (error) =>
+    error instanceof DeviceSettingRefused ? error.requestedLevel : -999
 
   try equal({
     deniedBrightness,
@@ -156,6 +160,8 @@ it.effect('Out-of-range levels, missing write grants, and refused settings hando
     negativeVolume,
     missingStream,
     refusedHandoffOutcome: refusedHandoff.outcome,
+    fractionalCurrent,
+    fractionalSetVolumeCalls: fractional.calls.setVolume,
     calls: noWrite.calls,
   }, {
     deniedBrightness: 100,
@@ -163,6 +169,8 @@ it.effect('Out-of-range levels, missing write grants, and refused settings hando
     negativeVolume: -1,
     missingStream: 3,
     refusedHandoffOutcome: "SettingDenied",
+    fractionalCurrent: 10,
+    fractionalSetVolumeCalls: 0,
     calls: { setScreenBrightness: 0, setVolume: 0, openWriteSettings: 0, openDisplaySettings: 0, openSoundSettings: 1, openSettingsPage: 0 },
   })
 })
