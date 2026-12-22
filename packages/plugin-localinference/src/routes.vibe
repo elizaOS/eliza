@@ -10,7 +10,8 @@ export const endOfTurnPath = "/api/asr/local-inference/end-of-turn"
 const maxTranscriptCharacters = 4096
 
 const decodeModelChoice = Schema.decodeUnknownOption(Schema.Struct({ modelId: Schema.String }))
-const decodeSlotChoice = Schema.decodeUnknownOption(Schema.Struct({ slot: Schema.String, modelId: Schema.optionalKey(Schema.NullOr(Schema.String)) }))
+const decodeSlotChoice = Schema.decodeUnknownOption(Schema.Struct({ slot: Schema.String, modelId: Schema.NullOr(Schema.String) }))
+const decodeSlotName = Schema.decodeUnknownOption(Schema.Struct({ slot: Schema.String }))
 const decodeTranscript = Schema.decodeUnknownOption(Schema.Struct({ transcript: Schema.String }))
 
 type Answer = { readonly status: number; readonly body: object }
@@ -55,8 +56,10 @@ export function localInferenceRoutes(models: LocalModelsApi, engine: InferenceEn
       maxBodyBytes: 4096,
       handle: effect (input) => {
         const choice = Option.getOrUndefined(decodeSlotChoice(input.body))
-        const slot = choice === undefined ? undefined : slotNamed(choice.slot)
-        if (choice === undefined || slot === undefined) throw new EndpointRefused({ status: 400, code: "unknown-slot" })
+        const slotName = Option.getOrUndefined(decodeSlotName(input.body))?.slot
+        const slot = slotName === undefined ? undefined : slotNamed(slotName)
+        if (slot === undefined) throw new EndpointRefused({ status: 400, code: "unknown-slot" })
+        if (choice === undefined) throw new EndpointRefused({ status: 400, code: "missing-model" })
         const name = choice.modelId ?? undefined
         const model = name === undefined ? undefined : modelNamed(name, models.catalog)
         if (name !== undefined && model === undefined) throw new EndpointRefused({ status: 404, code: "unknown-model" })
