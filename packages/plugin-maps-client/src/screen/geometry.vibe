@@ -72,6 +72,28 @@ export function measured(p: Point, shape: RouteShape, step: number): Measured {
   return { toStep: meters(p, ahead), beyond: onNextLeg ? Math.round(nextLeg.along) : 0, toRoute: toLine(p, shape.line), toEnd: meters(p, end) }
 }
 
+// spec/maps/screen/index.md, "The card shares the place or the arrival time, opens its website, or opens it in the phone's maps app"
+export function remainingRouteFraction(p: Point, line: readonly Point[]): number | undefined {
+  let total = 0
+  let nearest = Number.POSITIVE_INFINITY
+  let progressed = 0
+  for (let at = 1; at < line.length; at++) {
+    const start = line[at - 1]
+    const end = line[at]
+    if (start === undefined || end === undefined) continue
+    const [bx, by] = local(start, end)
+    const length = Math.hypot(bx, by)
+    const segment = toSegment(p, start, end)
+    if (segment.away < nearest) {
+      nearest = segment.away
+      progressed = total + segment.along
+    }
+    total += length
+  }
+  if (total <= 0 || nearest > 75) return undefined
+  return Math.max(0, Math.min(1, 1 - progressed / total))
+}
+
 export function pointIn(text: string): Point | undefined {
   const found = /^\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*$/.exec(text)
   if (found === null) return undefined

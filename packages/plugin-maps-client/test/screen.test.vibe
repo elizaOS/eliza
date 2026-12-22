@@ -7,7 +7,7 @@ import { savedPlaces } from "../src/client/saved-places.vibe"
 import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
   Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
-  atlasLayer, enteredFromEvent, mapsHandoff, MapsHandoff, mapsReadSelected, mapsReads, mapsScreenRelay, mapsScreenRunning, mapsSelected, openedFromChat, restoredSavedPlaces,
+  atlasLayer, enteredFromEvent, mapsHandoff, MapsHandoff, mapsReadSelected, mapsReads, mapsScreenRelay, mapsScreenRunning, mapsSelected, openedFromChat, remainingEtaSeconds, restoredSavedPlaces,
 } from "../src/screen/index.vibe"
 
 const owner = { id: "owner-1", organization_id: "org-1", organization: { id: "org-1", name: "Owner" } }
@@ -751,4 +751,19 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
       accountReset: ["Stopped", 0, 0],
     })
   }
+})
+
+// spec/maps/screen/index.md, "The card shares the place or the arrival time, opens its website, or opens it in the phone's maps app"
+it.live(`Share the remaining route time while guidance is going (spec/maps/screen/index.md, "The card shares the place or the arrival time, opens its website, or opens it in the phone's maps app")`, effect () => {
+  const way = {
+    providerId: provider, attribution: "OpenStreetMap contributors", mode: "drive", traffic: "none", origin: "MyLocation",
+    meters: 111195, seconds: 600, line: [{ lat: 0, lng: 0 }, { lat: 0, lng: 1_000_000 }], turns: [],
+  } as const
+  const halfway = { at: { lat: 0, lng: 500_000 }, accuracy: 8, approximate: false, taken: 1_000 } as const
+  const offRoute = { ...halfway, at: { lat: 100_000, lng: 500_000 } } as const
+  try checked([
+    remainingEtaSeconds(way, true, halfway, 1_000),
+    remainingEtaSeconds(way, false, halfway, 1_000),
+    remainingEtaSeconds(way, true, offRoute, 1_000),
+  ], [300, 600, 600])
 })
