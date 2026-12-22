@@ -64,6 +64,7 @@ import {
   type GoogleApiEndpoints,
   type WorkspaceConnectionModel,
 } from "./store.vibe"
+import { googleWorkspaceIdentifierWordsValid, readGoogleWorkspaceIdentifierWord, readGoogleWorkspaceTrimmedIdentifierWord } from "./identifier-words.vibe"
 
 export interface GoogleWorkspaceRouteRequest {
   readonly body?: unknown
@@ -98,6 +99,7 @@ function credentialsLayerFor(
 ): Layer.Layer<WorkspaceCredentials> {
   return Layer.succeed(WorkspaceCredentials, {
     account: (ownerId, accountId) => effect {
+      if (!googleWorkspaceIdentifierWordsValid([[ownerId], [accountId]])) return undefined
       const account = svc.currentAccount(ownerId, accountId)
       if (account === undefined) return undefined
       const resolved = svc.resolveAuthorizedToken(ownerId, accountId, account.credentialEpoch, permissions)
@@ -131,7 +133,7 @@ effect function executeWorkspaceAction(
   if (svc === undefined) {
     return refused("Google Workspace service is not running.")
   }
-  const account = svc.currentAccount(ownerId, input.accountId)
+  const account = readGoogleWorkspaceIdentifierWord(input.accountId) === undefined ? undefined : svc.currentAccount(ownerId, input.accountId)
   if (account === undefined || !account.connected) {
     return refused(`Google Workspace account "${input.accountId}" is not connected.`)
   }
@@ -426,6 +428,7 @@ export {
   formatGoogleScopes,
   getGoogleWorkspaceService,
   gmailCreateDraft,
+  googleWorkspaceIdentifierWordsValid,
   gmailReadMessage,
   gmailSendMessage,
   GoogleWorkspaceFailure,
@@ -433,6 +436,8 @@ export {
   googleWorkspaceServiceKey,
   parseGoogleScopes,
   queryWorkspace,
+  readGoogleWorkspaceIdentifierWord,
+  readGoogleWorkspaceTrimmedIdentifierWord,
   RecipientRefused,
   signGoogleChatPayload,
   verifyGoogleChatWebhook,

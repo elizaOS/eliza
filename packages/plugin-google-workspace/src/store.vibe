@@ -27,6 +27,7 @@ import {
   unsealGoogleSecret,
   type SealedEnvelope,
 } from "./credentials.egress.vibe"
+import { googleWorkspaceIdentifierWordsValid, readGoogleWorkspaceIdentifierWord, readGoogleWorkspaceTrimmedIdentifierWord } from "./identifier-words.vibe"
 
 export error WorkspaceOAuthFailed { stage: string; detail: string }
 export error WorkspaceConnectionRejected { reason: string }
@@ -186,8 +187,7 @@ export class GoogleWorkspaceService extends Service {
   }
 
   private clientId(): string {
-    const raw = this.runtime.getSetting("GOOGLE_CLIENT_ID")
-    return typeof raw === "string" ? raw.trim() : ""
+    return readGoogleWorkspaceTrimmedIdentifierWord(this.runtime.getSetting("GOOGLE_CLIENT_ID")) ?? ""
   }
 
   private clientSecret(): Redacted.Redacted<SecretGoogleClientSecret> | undefined {
@@ -216,10 +216,12 @@ export class GoogleWorkspaceService extends Service {
   }
 
   currentConnection(ownerId: string, accountId: string): WorkspaceConnection {
+    if (!googleWorkspaceIdentifierWordsValid([[ownerId], [accountId]])) return initial
     return this.entries.get(accountKey(ownerId, accountId))?.connection ?? initial
   }
 
   currentAccount(ownerId: string, accountId: string): WorkspaceAccount | undefined {
+    if (!googleWorkspaceIdentifierWordsValid([[ownerId], [accountId]])) return undefined
     const entry = this.entries.get(accountKey(ownerId, accountId))
     if (entry === undefined || entry.connection.accountOwner === "") return undefined
     return connectionAccount(entry.connection)
@@ -227,6 +229,7 @@ export class GoogleWorkspaceService extends Service {
 
   listConnectedAccounts(ownerId: string): WorkspaceAccount[] {
     const accounts: WorkspaceAccount[] = []
+    if (readGoogleWorkspaceIdentifierWord(ownerId) === undefined) return accounts
     for (const entry of this.entries.values()) {
       const acct = connectionAccount(entry.connection)
       if (acct.accountOwner === ownerId && acct.connected) {
@@ -241,8 +244,15 @@ export class GoogleWorkspaceService extends Service {
     accountId: string,
     options: { readonly scopes: readonly GoogleScope[]; readonly redirectUri: string; readonly state?: string },
   ): Promise<BeginOAuthResult> {
+    if (!googleWorkspaceIdentifierWordsValid([[ownerId], [accountId]])) {
+      throw new WorkspaceConnectionRejected({ reason: "Google Workspace account identifier was refused." })
+    }
+    const suppliedState = options.state === undefined ? undefined : readGoogleWorkspaceTrimmedIdentifierWord(options.state)
+    if (options.state !== undefined && options.state.replace(/^[ \t]+/, "").replace(/[ \t]+$/, "") !== "" && suppliedState === undefined) {
+      throw new WorkspaceConnectionRejected({ reason: "Google Workspace OAuth state identifier was refused." })
+    }
     const entry = this.entryFor(ownerId, accountId)
-    const state = options.state !== undefined && options.state.trim() !== "" ? options.state.trim() : generateOAuthStateToken()
+    const state = suppliedState ?? generateOAuthStateToken()
     const connection = await this.stepEntry(entry, { type: "beginConnect", ownerId, accountId, stateToken: state })
     entry.sealedAccess = undefined
     entry.sealedRefresh = undefined
@@ -262,6 +272,9 @@ export class GoogleWorkspaceService extends Service {
     accountId: string,
     options: { readonly state: string; readonly code: string; readonly redirectUri: string; readonly fallbackScopes?: readonly GoogleScope[] },
   ): Promise<WorkspaceConnection> {
+    if (!googleWorkspaceIdentifierWordsValid([[ownerId], [accountId], [options.state], [options.code, 1024]])) {
+      throw new WorkspaceConnectionRejected({ reason: "OAuth callback state does not match pending connection." })
+    }
     const entry = this.entryFor(ownerId, accountId)
     if (entry.connection.phase !== "PendingOAuth" || entry.connection.pendingState !== options.state) {
       throw new WorkspaceConnectionRejected({ reason: "OAuth callback state does not match pending connection." })
@@ -314,6 +327,9 @@ export class GoogleWorkspaceService extends Service {
   }
 
   async refreshToken(ownerId: string, accountId: string): Promise<WorkspaceConnection> {
+    if (!googleWorkspaceIdentifierWordsValid([[ownerId], [accountId]])) {
+      throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "No connected account or sealed refresh token available." })
+    }
     const entry = this.entryFor(ownerId, accountId)
     if (entry.connection.phase !== "Connected" || entry.sealedRefresh === undefined) {
       throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "No connected account or sealed refresh token available." })
@@ -353,6 +369,9 @@ export class GoogleWorkspaceService extends Service {
   }
 
   async revokeConnection(ownerId: string, accountId: string, options?: { readonly notifyProvider?: boolean }): Promise<WorkspaceConnection> {
+    if (!googleWorkspaceIdentifierWordsValid([[ownerId], [accountId]])) {
+      throw new WorkspaceConnectionRejected({ reason: "Google Workspace account identifier was refused." })
+    }
     const entry = this.entryFor(ownerId, accountId)
     const key = this.sealKey()
     const tokenToRevoke = entry.sealedRefresh !== undefined
@@ -378,6 +397,7 @@ export class GoogleWorkspaceService extends Service {
     seenEpoch: number,
     permissions: readonly GoogleScope[],
   ): { readonly account: WorkspaceAccount; readonly token: Redacted.Redacted<SecretGoogleToken> } | undefined {
+    if (!googleWorkspaceIdentifierWordsValid([[ownerId], [accountId]])) return undefined
     const entry = this.entries.get(accountKey(ownerId, accountId))
     if (entry === undefined || entry.sealedAccess === undefined) return undefined
     const account = connectionAccount(entry.connection)

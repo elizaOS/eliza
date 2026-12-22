@@ -1,0 +1,56 @@
+// spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected"; spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"; spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space"
+//
+// One shared reader for the identifier words this plugin binds:
+// owner and account, OAuth state and code, client id, Gmail
+// message, calendar and event, Drive file, Meet meeting code,
+// Google Chat app, space, event and sender, mail recipient
+// address, Drive upload MIME type and failure source. Each site
+// used to accept any string for these words on its own, so a
+// blank, invisible or padded account word created its own
+// connection entry, a non-breaking-space OAuth state or client
+// id was folded by trimming into the clean word while an
+// invisible respelling was kept, padded or invisible message,
+// calendar, event, file and meeting words were forwarded in
+// request paths, an upload MIME type could carry a second
+// multipart header line, a blank Google Chat event word and an
+// invisible sender were accepted into a verified delivery, and
+// respelled recipient addresses were neither refused nor
+// deduped against the clean address. These are granting,
+// targeting or binding words, so they read exact-literal only
+// against the shipped spellings: never trimmed, folded or
+// cleaned into the word they resemble, and a refused word
+// targets, binds or grants nothing. The OAuth state a caller
+// supplies and the configured client id keep the ASCII padding
+// their shipped producers may write through the trimmed reader;
+// it still refuses non-breaking-space, invisible, control and
+// fullwidth respellings and blank words instead of naming
+// nothing. Scope names, provider scope URIs and the Google Chat
+// installation and allowed-space configuration words are a
+// separate family and are not read here. Names, search queries,
+// labels and message text are untouched.
+// eslint-disable-next-line no-control-regex -- Google Workspace identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+
+function stripAsciiPadding(value: string): string {
+  return value.replace(/^[ \t]+/, "").replace(/[ \t]+$/, "")
+}
+
+export function readGoogleWorkspaceIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > limit) return undefined
+  return refusedIdentifierCharacter.test(value) ? undefined : value
+}
+
+// The supplied OAuth state and the configured client id keep
+// the ASCII padding their shipped producers may write, then
+// read exact.
+export function readGoogleWorkspaceTrimmedIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string" || value.length > limit + 64) return undefined
+  return readGoogleWorkspaceIdentifierWord(stripAsciiPadding(value), limit)
+}
+
+export function googleWorkspaceIdentifierWordsValid(
+  words: ReadonlyArray<readonly [unknown, number?]>,
+): boolean {
+  return words.every(([word, limit]) => word === undefined || readGoogleWorkspaceIdentifierWord(word, limit) !== undefined)
+}

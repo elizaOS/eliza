@@ -1,0 +1,62 @@
+// spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected"; spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"; spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient"
+import { assert, describe, it } from "@effect/vitest"
+import { confirmedMailRecipient } from "../src/api.vibe"
+import {
+  googleWorkspaceIdentifierWordsValid,
+  readGoogleWorkspaceIdentifierWord,
+  readGoogleWorkspaceTrimmedIdentifierWord,
+} from "../src/identifier-words.vibe"
+
+describe("Google Workspace identifier words", () => {
+  it('read exact-literal through one shared reader (spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes")', () => {
+    // Positive controls: the shipped spellings.
+    for (const word of ["work", "primary", "evt-2", "file-1", "msg-101", "abc-defg-hij", "chat-app-1", "spaces/team", "evt-900", "users/1", "ada@example.com", "en.usa#holiday@group.v.calendar.google.com", "text/plain", "google_test_client_id", "auth-code-123", "state-1_ABC", "gmail", "calendar", "drive", "meet", "contacts", "workspace"]) {
+      assert.strictEqual(readGoogleWorkspaceIdentifierWord(word), word)
+    }
+    assert.strictEqual(readGoogleWorkspaceTrimmedIdentifierWord(" google_test_client_id "), "google_test_client_id")
+    assert.strictEqual(readGoogleWorkspaceTrimmedIdentifierWord("\tstate-1\t"), "state-1")
+    assert.strictEqual(googleWorkspaceIdentifierWordsValid([["work"], [undefined], ["evt-2", 512]]), true)
+    // Padded, blank, invisible or respelled words refuse and
+    // bind, target or grant nothing.
+    for (const word of [" work", "work ", "", " ", "wo\u200brk", "\u00a0work", "work\u202e", "\ufeffwork", "my work", "ｗork", "text/plain\r\nInjected-Header: yes", "ada @example.com"]) {
+      assert.isUndefined(readGoogleWorkspaceIdentifierWord(word))
+    }
+    for (const word of ["", "   ", "state 1", "state\u200b1", "\u00a0state-1\u00a0", "ｓtate-1"]) {
+      assert.isUndefined(readGoogleWorkspaceTrimmedIdentifierWord(word))
+    }
+    assert.strictEqual(googleWorkspaceIdentifierWordsValid([[" work"]]), false)
+    assert.strictEqual(googleWorkspaceIdentifierWordsValid([[""]]), false)
+    assert.isUndefined(readGoogleWorkspaceIdentifierWord("x".repeat(65), 64))
+    assert.isUndefined(readGoogleWorkspaceIdentifierWord(undefined))
+    assert.isUndefined(readGoogleWorkspaceIdentifierWord(42))
+  })
+
+  it('reads mail recipient identifier words exact (spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient")', () => {
+    assert.deepStrictEqual(
+      confirmedMailRecipient("ConfirmedContact", "ada@example.com", ["ada@example.com"]),
+      { tag: "ChosenAddress", email: "ada@example.com" },
+    )
+    assert.deepStrictEqual(
+      confirmedMailRecipient("DirectAddress", "", ["ada@example.com", " ada@example.com ", "ada\u200b@example.com"]),
+      { tag: "ChosenAddress", email: "ada@example.com" },
+    )
+    // A padded or invisible contact address is no confirmed
+    // address, and a respelled exact address names no recipient.
+    assert.deepStrictEqual(
+      confirmedMailRecipient("ConfirmedContact", " ada@example.com ", ["ada@example.com"]),
+      { tag: "NoAddress" },
+    )
+    assert.deepStrictEqual(
+      confirmedMailRecipient("ConfirmedContact", "\u200b", ["ada@example.com"]),
+      { tag: "NoAddress" },
+    )
+    assert.deepStrictEqual(
+      confirmedMailRecipient("DirectAddress", "", [" ada@example.com "]),
+      { tag: "NoAddress" },
+    )
+    assert.deepStrictEqual(
+      confirmedMailRecipient("DirectAddress", "", [""]),
+      { tag: "NoAddress" },
+    )
+  })
+})
