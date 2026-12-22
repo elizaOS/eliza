@@ -707,17 +707,18 @@ module node {
           params.worldId,
         )
         const byEntity = this.groupComponentsByEntity(comps)
-        entities = entities
-          .filter((entity) => {
-            if (!params.componentType && !params.componentDataFilter) return true
-            const list = entity.id ? (byEntity.get(entity.id) ?? []) : []
-            return list.some(
-              (c) =>
-                (!params.componentType || c.type === params.componentType)
-                && matchesFilter(c.data as Record<string, unknown> | undefined, params.componentDataFilter),
-            )
-          })
-          .map((entity) => (params.includeAllComponents && entity.id ? { ...entity, components: byEntity.get(entity.id) ?? [] } : entity))
+        entities = entities.flatMap((entity) => {
+          const attached = entity.id ? (byEntity.get(entity.id) ?? []) : []
+          const matching = params.componentType || params.componentDataFilter
+            ? attached.filter(
+                (c) =>
+                  (!params.componentType || c.type === params.componentType)
+                  && matchesFilter(c.data as Record<string, unknown> | undefined, params.componentDataFilter),
+              )
+            : attached
+          if ((params.componentType || params.componentDataFilter) && matching.length === 0) return []
+          return [entity.id ? { ...entity, components: params.includeAllComponents ? attached : matching } : entity]
+        })
       }
       const offset = params.offset ?? 0
       return entities.slice(offset, params.limit === undefined ? undefined : offset + params.limit)

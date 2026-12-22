@@ -1,0 +1,35 @@
+// spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"
+import { assert, it } from "@effect/vitest"
+import type { UUID } from "@elizaos/core"
+import { openEmbeddedPostgresAdapter } from "../src/index.vibe"
+
+const AGENT_A = "00000000-0000-0000-0000-000000000101" as UUID
+const WORLD_1 = "00000000-0000-0000-0000-000000000110" as UUID
+const ROOM_1 = "00000000-0000-0000-0000-000000000120" as UUID
+const ENTITY_1 = "00000000-0000-0000-0000-000000000130" as UUID
+const COMP_1 = "00000000-0000-0000-0000-000000000140" as UUID
+const COMP_2 = "00000000-0000-0000-0000-000000000141" as UUID
+
+it.effect(`A component query returns the components it matched (spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    await adapter.createEntities([{ id: ENTITY_1, agentId: AGENT_A, names: ["Alice"] }])
+    await adapter.createComponents([
+      { id: COMP_1, entityId: ENTITY_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, sourceEntityId: ENTITY_1, type: "profile", createdAt: 1000, data: { visits: 1 } },
+      { id: COMP_2, entityId: ENTITY_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, sourceEntityId: ENTITY_1, type: "settings", createdAt: 1001, data: { theme: "dark" } },
+    ])
+
+    // getComponentsByType in core reads entity.components from a
+    // componentType query without includeAllComponents.
+    const byType = await adapter.queryEntities({ agentId: AGENT_A, componentType: "profile" })
+    assert.strictEqual(byType.length, 1)
+    assert.deepStrictEqual(byType[0]?.components?.map((c) => c.id), [COMP_1])
+
+    const byData = await adapter.queryEntities({ agentId: AGENT_A, componentDataFilter: { theme: "dark" } })
+    assert.strictEqual(byData.length, 1)
+    assert.deepStrictEqual(byData[0]?.components?.map((c) => c.id), [COMP_2])
+
+    const all = await adapter.queryEntities({ agentId: AGENT_A, componentType: "profile", includeAllComponents: true })
+    assert.deepStrictEqual(all[0]?.components?.map((c) => c.id), [COMP_1, COMP_2])
+  }), orDie(tryPromise(() => adapter.close())))
+})
