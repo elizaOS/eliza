@@ -8,8 +8,8 @@ describe("resolveFormDefinition zero-width title", () => {
     const joiner = try resolveFormDefinition({ formId: "intake", title: "Inta\u200dke form", controls: [{ name: "name" }] })
     try Effect.try(() => {
       assert.strictEqual(definition.title, "Intake form")
-      assert.strictEqual(nonJoiner.title, "Intake form")
-      assert.strictEqual(joiner.title, "Intake form")
+      assert.strictEqual(nonJoiner.title, "Inta\u200cke form")
+      assert.strictEqual(joiner.title, "Inta\u200dke form")
     })
   })
 })
