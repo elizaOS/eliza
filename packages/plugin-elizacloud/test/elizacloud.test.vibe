@@ -1,5 +1,6 @@
 // spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"; spec/elizaCloud/index.md, "The model request and readiness lookup use the same configured identity"; spec/elizaCloud/index.md, "Only a loaded nonempty catalog establishes a missing model"; spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection"; spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin"; spec/elizaCloud/index.md, "CLOUD_ACCOUNT_STATUS shows my Cloud funding and model availability"; spec/elizaCloud/index.md, "Whether Cloud is connected is offered to anyone in the general context"; spec/elizaCloud/index.md, "Funding links are scoped to the current account and approved destination"; spec/elizaCloud/index.md, "An Eliza Cloud API key leaves only to Cloud authorization and credential fingerprinting"; spec/elizaCloud/index.md, "The Eliza Cloud service tracks connection state under eliza_cloud"
 import { assert, describe, it } from "@effect/vitest"
+import { Redacted } from "effect"
 import { AgentRuntime, ModelType, serviceOf, stringToUuid, type Memory, type ServiceTypeName, type UUID } from "@elizaos/core"
 import {
   accountStatus,
@@ -20,6 +21,7 @@ import {
   resolveCloudFundingUrl,
   resolveEffectiveCloudModels,
 } from "../src/index.vibe"
+import { executeAuthorizedJson } from "../src/models.vibe"
 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
@@ -423,4 +425,30 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       })
     }),
   )
+
+  it.live('bounds a Cloud reply whose body stalls after the response head (spec/elizaCloud/index.md, "Story: Read account state and use Cloud under my current connection")', () => effect {
+    const stalledBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{\"partial\""))
+      },
+    })
+    const fetchFn = (async () => new Response(stalledBody, {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })) as typeof globalThis.fetch
+    const failure = try Effect.flip(executeAuthorizedJson(
+      "https://cloud.example/api/v1/embeddings",
+      Redacted.make("test-key") as never,
+      { input: "embed me" },
+      false,
+      "embedding",
+      fetchFn,
+      25,
+    ))
+    try Effect.try(() => {
+      assert.strictEqual(failure.stage, "embedding")
+      assert.strictEqual(failure.status, 0)
+      assert.strictEqual(failure.detail, "Cloud embedding request failed.")
+    })
+  })
 })
