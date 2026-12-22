@@ -1,0 +1,18 @@
+// spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"
+import { assert, it } from "@effect/vitest"
+import { truncateHeadWithFooter, utf8ByteLength } from "../src/lib/format.vibe"
+
+it.effect("truncated output counts the footer line it shows (spec/codingTools/index.md, \"Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated\")", () => effect {
+  const input = Array.from({ length: 400 }, (_, index) => `line-${index + 1}`).join("\n")
+  const bounded = truncateHeadWithFooter(input)
+  assert.isTrue(bounded.truncated)
+  assert.include(bounded.text, "[Truncated: showing 299/400 lines")
+  assert.strictEqual(bounded.shownLines, bounded.text.split("\n").length)
+  assert.strictEqual(bounded.shownLines, 300)
+  assert.strictEqual(bounded.shownBytes, utf8ByteLength(bounded.text))
+  assert.strictEqual(bounded.endLine, 299)
+  const whole = truncateHeadWithFooter("one\ntwo")
+  assert.isFalse(whole.truncated)
+  assert.strictEqual(whole.shownLines, 2)
+  assert.strictEqual(whole.shownBytes, utf8ByteLength(whole.text))
+})
