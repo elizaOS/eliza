@@ -1,0 +1,17 @@
+// spec/cloud/services/maps.md, "A search ranked by distance needs a point to measure from"
+import { assert, describe, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { PlacesSearchRequest, ViewportRequest } from "../src/index.vibe"
+
+describe("Maps requests", () => {
+  it.live("A distance-ranked search names its point and a viewport has width (spec/cloud/services/maps.md, \"A search ranked by distance needs a point to measure from\")", () => Effect.try(() => {
+    const places = Schema.decodeUnknownOption(PlacesSearchRequest)
+    assert.equal(places({ query: "coffee", rank: "distance" })._tag, "None")
+    assert.equal(places({ query: "coffee", rank: "distance", near: { latitude: 37.77, longitude: -122.41 } })._tag, "Some")
+    assert.equal(places({ query: "coffee" })._tag, "Some")
+    const viewport = Schema.decodeUnknownOption(ViewportRequest)
+    assert.equal(viewport({ zoom: 12, north: 38, south: 37, east: -122, west: -122 })._tag, "None")
+    assert.equal(viewport({ zoom: 12, north: 38, south: 37, east: -170, west: 170 })._tag, "Some")
+    assert.equal(viewport({ zoom: 12, north: 38, south: 37, east: -122, west: -123 })._tag, "Some")
+  }))
+})
