@@ -423,13 +423,17 @@ export function readToolChoice(value: GenerateTextParams["toolChoice"]): Anthrop
   }
   if (!isRecord(value)) return undefined
   const rec = value as Record<string, unknown>
+  if (rec.type === "auto" || rec.type === "none" || rec.type === "any") {
+    return { type: rec.type }
+  }
+  if (rec.type === "required") return { type: "any" }
   if (rec.type === "tool" && typeof rec.name === "string") {
     return { type: "tool", name: toWellFormedUnicode(rec.name) }
   }
   if (rec.type === "function" && isRecord(rec.function) && typeof rec.function.name === "string") {
     return { type: "tool", name: toWellFormedUnicode(rec.function.name) }
   }
-  return typeof rec.name === "string"
+  return rec.type === undefined && typeof rec.name === "string"
     ? { type: "tool", name: toWellFormedUnicode(rec.name) }
     : undefined
 }
