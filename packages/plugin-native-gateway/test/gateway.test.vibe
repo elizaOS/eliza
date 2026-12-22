@@ -175,3 +175,41 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
     })
   }
 })
+
+it.effect('A failed native connect returns the machine to NoGateway so the next attempt can connect (spec/nativeGateway/index.md, "Connection generation never decreases across gateway transitions")', effect () => {
+  const { port } = makeFakeGatewayPort()
+  let connectCalls = 0
+  const flaky: GatewayPlugin = {
+    ...port,
+    async connect(options) {
+      connectCalls += 1
+      if (connectCalls === 1) throw new Error("gateway offline")
+      return port.connect(options)
+    },
+  }
+  provide gatewayMachine() {
+    const first = Effect.scoped(openManagedGatewaySession({ url: "wss://gw-a.local" }, flaky)) catch () => "failed" as const
+    const afterFailure = try currentGatewayConnection()
+    let secondGeneration = 0
+    try Effect.scoped(effect {
+      const session = try openManagedGatewaySession({ url: "wss://gw-a.local" }, flaky)
+      secondGeneration = session.generation
+    })
+    const afterSecond = try currentGatewayConnection()
+    try equal({
+      first,
+      afterFailurePhase: afterFailure.phase,
+      afterFailureGen: afterFailure.connectionGeneration,
+      secondGeneration,
+      afterSecondPhase: afterSecond.phase,
+      connectCalls,
+    }, {
+      first: "failed",
+      afterFailurePhase: "NoGateway",
+      afterFailureGen: 1,
+      secondGeneration: 2,
+      afterSecondPhase: "NoGateway",
+      connectCalls: 2,
+    })
+  }
+})

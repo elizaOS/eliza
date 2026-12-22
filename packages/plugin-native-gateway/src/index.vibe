@@ -172,7 +172,14 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
   const pending = try connectGatewayEndpoint(endpointId)
   const gateway = try Machine
   const connected = try acquireRelease(
-    nativeReply("Gateway", "connect", ConnectedSchema, () => port.connect(options)),
+    // If the native connect itself rejects, acquire fails and the release
+    // below never runs, which would leave the machine in
+    // GatewayHandshaking forever. Return it to NoGateway before rethrowing
+    // so a later attempt can connect.
+    nativeReply("Gateway", "connect", ConnectedSchema, () => port.connect(options)) catch effect (error) => {
+      gateway.send({ type: "disconnectGateway" }) catch () => undefined
+      throw error
+    },
     (opened) => effect {
       const sessionId = opened.sessionId
       if (opened.connected && sessionId !== undefined && sessionId !== "") {
