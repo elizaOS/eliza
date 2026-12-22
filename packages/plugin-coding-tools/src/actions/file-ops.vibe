@@ -625,7 +625,8 @@ function fitBatchChunk(
   if (linesLeft <= 0 || bytesLeft <= 0) return undefined
   const kept: string[] = []
   let keptBytes = 0
-  for (const line of val.body.split("\n")) {
+  const bodyLines = val.body.split("\n")
+  for (const line of bodyLines) {
     const cost = utf8Length(line) + (kept.length > 0 ? 1 : 0)
     if (linesLeft < 1 || cost > bytesLeft) break
     kept.push(line)
@@ -647,7 +648,7 @@ function fitBatchChunk(
       shown = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes.subarray(0, cutAt))
       keptBytes = cutAt
     }
-    end = val.start + keptBytes
+    end = val.start + keptBytes + (kept.length > 0 && kept.length < bodyLines.length ? 1 : 0)
   }
   const unitName = val.unit === "line" ? "line" : "byte"
   const notice = `[Stopped at ${unitName} ${end} of ${val.total} because the batch output limit was reached. Ref: ${val.reference} rev=${val.revision} offset=${end}]`
