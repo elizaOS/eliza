@@ -407,9 +407,12 @@ export class MeetingTranscriptWriter {
       },
     }
     if (this.mirroredKnowledge === undefined) {
-      this.mirroredKnowledge = { documentId: await this.mirrorToKnowledge(final) }
+      // Only a confirmed mirror is cached: a failed/absent mirror stays
+      // unset so a finalize retry re-attempts it instead of losing the
+      // knowledge document, while a stored-without-id result is cached.
+      this.mirroredKnowledge = await this.mirrorToKnowledge(final)
     }
-    if (this.mirroredKnowledge.documentId) final.knowledgeDocumentId = this.mirroredKnowledge.documentId
+    if (this.mirroredKnowledge?.documentId) final.knowledgeDocumentId = this.mirroredKnowledge.documentId
     const { content, metadata } = transcriptContentAndMetadata(final)
     const ok = await this.runtime.updateMemory({ id: this.transcriptId, content, metadata })
     if (!ok) {
@@ -423,7 +426,7 @@ export class MeetingTranscriptWriter {
     return final
   }
 
-  private async mirrorToKnowledge(transcript: Transcript): Promise<string | undefined> {
+  private async mirrorToKnowledge(transcript: Transcript): Promise<{ readonly documentId: string | undefined } | undefined> {
     const candidate: unknown = this.runtime.services?.get("documents" as ServiceTypeName)?.[0] ?? null
     const documents = candidate && typeof candidate === "object" && "addDocument" in candidate && typeof candidate.addDocument === "function"
       ? (candidate as DocumentsLike)
@@ -456,7 +459,7 @@ export class MeetingTranscriptWriter {
         },
         fragments: transcriptKnowledgeFragments(transcript.segments),
       })
-      return res.storedDocumentMemoryId
+      return { documentId: res.storedDocumentMemoryId }
     } catch (err) {
       logger.warn(
         { transcriptId: transcript.id, error: err instanceof Error ? err.message : String(err) },

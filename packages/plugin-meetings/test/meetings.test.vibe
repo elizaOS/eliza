@@ -1214,6 +1214,37 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         assert.strictEqual(docs.length, 2)
         assert.strictEqual(noIdTranscript.knowledgeDocumentId, undefined)
       })
+      let failMirror = true
+      registerService("documents", {
+        addDocument: async (opts: Record<string, unknown>) => {
+          if (failMirror) {
+            failMirror = false
+            throw new Error("documents unavailable")
+          }
+          docs.push(opts)
+          return { storedDocumentMemoryId: "00000000-0000-4000-8000-000000000100" }
+        },
+      })
+      const flakyWriter = new MeetingTranscriptWriter(runtime as never)
+      try Effect.tryPromise(() => flakyWriter.start({
+        sessionId: OWNER_ID,
+        worldId: AGENT_ID,
+        roomId: GUEST_ID,
+        entityId: OWNER_ID,
+        title: "Zoom meeting 125",
+        platform: "zoom",
+        meetingUrl: "https://zoom.us/j/125",
+        nativeMeetingId: "125",
+        consentState: "not_required",
+      }))
+      failUpdate = true
+      const flakyFirstErr = try Effect.tryPromise(() => flakyWriter.finalize(input).then(() => null, (err: unknown) => err))
+      try Effect.try(() => assert.ok(flakyFirstErr instanceof Error))
+      const flakyTranscript = try Effect.tryPromise(() => flakyWriter.finalize(input))
+      try Effect.try(() => {
+        assert.strictEqual(docs.length, 3)
+        assert.ok(flakyTranscript.knowledgeDocumentId)
+      })
     },
   )
 })
