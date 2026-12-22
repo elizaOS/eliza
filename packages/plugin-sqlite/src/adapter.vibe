@@ -855,18 +855,24 @@ module node {
     }
 
     async getCachedEmbeddings(params: Parameters<Core.IDatabaseAdapter["getCachedEmbeddings"]>[0]) {
-      const rows = this.openDb().prepare("SELECT data, embedding FROM eliza_memories WHERE table_name = ? AND embedding IS NOT NULL").all(params.query_table_name)
-      const hits: Array<{ embedding: number[]; levenshtein_score: number }> = []
+      if (!Number.isFinite(params.query_threshold) || params.query_threshold < 0) {
+        throw new Core.ElizaError("Cached embedding threshold must be a finite non-negative number", { code: "SQLITE_INVALID_THRESHOLD" })
+      }
+      if (!Number.isSafeInteger(params.query_match_count) || params.query_match_count < 0) {
+        throw new Core.ElizaError("Cached embedding match count must be a non-negative integer", { code: "SQLITE_INVALID_MATCH_COUNT" })
+      }
+      const rows = this.openDb().prepare("SELECT id, data, embedding FROM eliza_memories WHERE table_name = ? AND embedding IS NOT NULL").all(params.query_table_name)
+      const hits: Array<{ id: string; embedding: number[]; levenshtein_score: number }> = []
       for (const row of rows) {
         const mem = decodeJson<Record<string, unknown>>(row.data)
         const nested = mem[params.query_field_name]
         const candidate = nested && typeof nested === "object" ? (nested as Record<string, unknown>)[params.query_field_sub_name] : undefined
         if (typeof candidate !== "string") continue
         const score = textDistance(params.query_input, candidate)
-        if (score <= params.query_threshold) hits.push({ embedding: decodeJson<number[]>(row.embedding), levenshtein_score: score })
+        if (score <= params.query_threshold) hits.push({ id: String(row.id), embedding: decodeJson<number[]>(row.embedding), levenshtein_score: score })
       }
-      hits.sort((a, b) => a.levenshtein_score - b.levenshtein_score)
-      return hits.slice(0, params.query_match_count)
+      hits.sort((a, b) => (a.levenshtein_score - b.levenshtein_score) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+      return hits.slice(0, params.query_match_count).map(({ embedding, levenshtein_score }) => ({ embedding, levenshtein_score }))
     }
 
     async deleteMemories(memoryIds: Core.UUID[]): Promise<void> {
