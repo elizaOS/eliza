@@ -35,9 +35,16 @@ it.effect(`Natural-key and pair lookups pick the earliest matching row (spec/sql
         assert.strictEqual(byNaturalKey?.id, COMP_EARLY)
 
         const [firstRel] = await adapter.createRelationships([{ sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2, tags: ["first"] }])
-        await adapter.createRelationships([{ sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2, tags: ["second"] }])
+        const [secondRel] = await adapter.createRelationships([{ sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2, tags: ["second"] }])
         const [byPair] = await adapter.getRelationshipsByPairs([{ sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2 }])
-        assert.strictEqual(byPair?.id, firstRel)
+        // createRelationships stamps id/createdAt itself, so the two rows can
+        // share a millisecond; pin the contract as earliest createdAt with
+        // the lexically smaller id winning a tie, not "first inserted".
+        const rels = await adapter.getRelationshipsByIds([firstRel, secondRel])
+        const expected = [...rels].sort((a, b) => a.createdAt === b.createdAt
+          ? (a.id < b.id ? -1 : 1)
+          : (a.createdAt < b.createdAt ? -1 : 1))[0]
+        assert.strictEqual(byPair?.id, expected?.id)
       }), orDie(tryPromise(() => adapter.close())))
     })
   }
