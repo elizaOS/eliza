@@ -42,7 +42,7 @@ export interface CalibratedMockOptions {
 
 function tokenize(value: unknown): string[] {
   const text = typeof value === "string" ? value : JSON.stringify(value ?? "")
-  const raw = text.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []
+  const raw = text.toLowerCase().match(/[a-z0-9]+/g) ?? []
   return raw.filter((token) => !STOP_WORDS.has(token))
 }
 
