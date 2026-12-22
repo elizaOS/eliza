@@ -422,7 +422,10 @@ function itemOfTask(task: AgentTaskRow, dueMs: number, now: number, timeZone: st
 }
 
 function onceDue(task: AgentTaskRow): number | undefined {
-  const dueMs = task.trigger.kind === "once" && task.trigger.atIso !== undefined ? Date.parse(task.trigger.atIso) : Number.NaN
+  if (task.trigger.kind !== "once" || task.trigger.atIso === undefined) return undefined
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?$/.exec(task.trigger.atIso)
+  if (match === null || parseCivilDate(match[1] ?? "") === undefined || Number(match[2]) > 23 || Number(match[3]) > 59 || Number(match[4] ?? "0") > 59) return undefined
+  const dueMs = Date.parse(task.trigger.atIso)
   return Number.isFinite(dueMs) ? dueMs : undefined
 }
 
