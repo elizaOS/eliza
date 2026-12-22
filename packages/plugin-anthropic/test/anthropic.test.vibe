@@ -34,6 +34,7 @@ import {
   handleTextLarge,
   handleTextSmall,
   plugin,
+  readToolSet,
   shouldEnable,
 } from "../src/index.vibe"
 
@@ -1256,5 +1257,22 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       ANTHROPIC_TEMPERATURE_LOCKED_MODELS: "claude-opus-4-8, claude-sonnet-5",
     })
     assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
+    const dialectTools = readToolSet([
+      {
+        type: "function",
+        function: {
+          name: "READ",
+          description: "Read a file.",
+          parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+          strict: true,
+        },
+      },
+    ] as never)
+    assert.deepStrictEqual(dialectTools, [{
+      name: "READ",
+      description: "Read a file.",
+      inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+      strict: true,
+    }])
   })
 })
