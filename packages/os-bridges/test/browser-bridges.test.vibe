@@ -225,6 +225,8 @@ it.effect("A private tab's pages stay out of history and its pop-ups open in its
   const normal = try opened(false)
   const normalPopup = normal.applyOpened({ session: S, id: "p2", opener: "t1" })
   const askedPrivate = normal.applyOpened({ session: S, id: "p3", private: true })?.private
+  const orphanPopup = normal.applyOpened({ session: S, id: "p9", opener: "gone" })
+  const orphanHeld = normal.has("p9")
   normal.applyState(committed())
   const findReply = { session: S, id: "t1", navigation: "2", ticket: 4 }
   const find = [
@@ -239,7 +241,7 @@ it.effect("A private tab's pages stay out of history and its pop-ups open in its
   ]
   const notice = normal.notice({ session: S, id: "t1", message: "x".repeat(500) })?.length
   try Effect.try(() => assert.deepStrictEqual(
-    { privatePage, privateBinding, popup, popupRevision, reopened, foreign, normalPopup, askedPrivate, find, notice, foreignNotice: normal.notice({ session: "x", id: "t1", message: "m" }) },
+    { privatePage, privateBinding, popup, popupRevision, reopened, foreign, normalPopup, askedPrivate, orphanPopup, orphanHeld, find, notice, foreignNotice: normal.notice({ session: "x", id: "t1", message: "m" }) },
     {
       privatePage: false,
       privateBinding: true,
