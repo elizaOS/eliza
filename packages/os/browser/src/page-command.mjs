@@ -512,12 +512,13 @@ export function pageCommand(
     if (!host) return "";
     const labelled = idText(host.getAttribute("aria-labelledby"), host);
     if (labelled && accessibleNameWritten(labelled)) return labelled;
-    const attrLabel = (
-      host.getAttribute("aria-label") ||
-      host.getAttribute("accessible-text") ||
-      host.getAttribute("label") ||
-      ""
-    ).trim();
+    const attrLabel = [
+      host.getAttribute("aria-label"),
+      host.getAttribute("accessible-text"),
+      host.getAttribute("label"),
+    ]
+      .map((value) => (value || "").trim())
+      .find((value) => accessibleNameWritten(value));
     if (attrLabel) return attrLabel;
     const slotted = [...(host.children ?? [])]
       .filter(
@@ -530,7 +531,7 @@ export function pageCommand(
       .join(" ")
       .replace(/\s+/g, " ")
       .trim();
-    if (slotted) return slotted;
+    if (slotted && accessibleNameWritten(slotted)) return slotted;
     const hostScope = host.getRootNode?.();
     if (host.id && typeof hostScope?.querySelectorAll === "function") {
       try {
@@ -542,7 +543,7 @@ export function pageCommand(
           .join(" ")
           .replace(/\s+/g, " ")
           .trim();
-        if (forLabels) return forLabels;
+        if (forLabels && accessibleNameWritten(forLabels)) return forLabels;
       } catch {}
     }
     const wrappingLabel = host.closest?.("label");
@@ -560,7 +561,7 @@ export function pageCommand(
         if (text) ownParts.push(text);
       }
       const wrapped = ownParts.join(" ").replace(/\s+/g, " ").trim();
-      if (wrapped) return wrapped;
+      if (wrapped && accessibleNameWritten(wrapped)) return wrapped;
     }
     return "";
   };

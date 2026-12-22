@@ -20,4 +20,8 @@ it("A zero-width aria-labelledby name falls through to the visible labels", () =
   assert.include(source, "const accessibleNameWritten =")
   assert.include(source, "if (labelled && accessibleNameWritten(labelled)) return labelled;")
   assert.notInclude(source, "if (labelled) return labelled;")
+  assert.include(source, ".find((value) => accessibleNameWritten(value))")
+  assert.include(source, "if (slotted && accessibleNameWritten(slotted)) return slotted;")
+  assert.include(source, "if (forLabels && accessibleNameWritten(forLabels)) return forLabels;")
+  assert.include(source, "if (wrapped && accessibleNameWritten(wrapped)) return wrapped;")
 })
