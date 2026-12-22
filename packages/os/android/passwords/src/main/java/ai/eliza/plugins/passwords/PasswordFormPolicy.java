@@ -153,6 +153,7 @@ public final class PasswordFormPolicy {
 
     String capturedPassword = null, capturedUsername = null;
     if (forSave) {
+      for (Field field : fields) if (PaymentCardNumber.valid(field.node.value)) throw new Rejected("Card number entered");
       for (Field field : passwords) {
         String value = field.node.value;
         if (value == null || value.isEmpty()) continue;
@@ -161,7 +162,6 @@ public final class PasswordFormPolicy {
       }
       if (capturedPassword == null) throw new Rejected("No password entered");
       capturedUsername = username == null || username.node.value == null ? "" : username.node.value;
-      if (PaymentCardNumber.valid(capturedUsername)) throw new Rejected("Card number entered");
     }
     return new Target(webOrigin, webOrigin == null ? packageName : null, username == null ? null : username.node.id, password.node.id, capturedUsername, capturedPassword);
   }

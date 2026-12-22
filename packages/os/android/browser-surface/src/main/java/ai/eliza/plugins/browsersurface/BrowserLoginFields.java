@@ -88,6 +88,18 @@ public final class BrowserLoginFields {
       const cardBox = el => tokens(el).some(t => t.startsWith('cc-'));
       const isPassword = el => el instanceof HTMLInputElement && (el.type === 'password' || passwordFields.has(el));
       const textual = el => el instanceof HTMLInputElement && !passwordFields.has(el) && (el.type === 'text' || el.type === 'email' || el.type === 'tel');
+      const holdsCardNumber = el => {
+        if (!isPassword(el) && !textual(el) && !(el instanceof HTMLInputElement && el.type === 'number')) return false;
+        if (!/^[0-9 \\u00a0-]+$/.test(el.value)) return false;
+        const digits = el.value.replace(/[^0-9]/g, '');
+        if (digits.length < 12 || digits.length > 19) return false;
+        let sum = 0;
+        for (let i = 0; i < digits.length; i++) {
+          const digit = Number(digits[digits.length - 1 - i]) * (i % 2 ? 2 : 1);
+          sum += digit > 9 ? digit - 9 : digit;
+        }
+        return sum % 10 === 0;
+      };
       const usable = el => el instanceof HTMLInputElement && el.isConnected && !el.disabled && !el.readOnly && el.getClientRects().length > 0;
       // May be read for Save but is never filled: a shown read-only or disabled username, or a
       // hidden input the page marks as the username.
@@ -206,7 +218,7 @@ public final class BrowserLoginFields {
       document.addEventListener('submit', event => {
         if (!event.isTrusted) return;
         const form = event.target;
-        if (!(form instanceof HTMLFormElement)) return;
+        if (!(form instanceof HTMLFormElement) || Array.from(form.elements).some(holdsCardNumber)) return;
         const inputs = Array.from(form.elements).filter(usable);
         const password = inputs.find(el => isPassword(el) && keys.has(el) && el.value);
         if (!password) {

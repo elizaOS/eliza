@@ -1295,7 +1295,7 @@ const loginFields = () => {
   if (block === undefined) throw new Error("the login field reporter is not in BrowserLoginFields.java");
   return block.replaceAll("\\\\", "\\");
 };
-const reported = async (body: string, values: Readonly<Record<string, string>>) => {
+const reported = async (body: string, values: Readonly<Record<string, string>>, next?: string) => {
   await open(`${shop}/login-fields`);
   await tab.setContent(`<!doctype html><form action="/received"><fieldset>${body}</fieldset><button id="send">Continue</button></form><script>document.addEventListener("submit", (event) => event.preventDefault())</script>`);
   await evaluate("globalThis.__elizaLoginFields = { sent: [], postMessage(message) { this.sent.push(message.split('|')); }, addEventListener() {} }");
@@ -1305,6 +1305,11 @@ const reported = async (body: string, values: Readonly<Record<string, string>>) 
     await tab.locator(selector).fill(value);
   }
   await tab.locator("#send").click();
+  if (next !== undefined) {
+    await tab.locator("form").evaluate((form, step) => { form.innerHTML = step; }, `<input id="secret" type="password"><button id="send">Continue</button>`);
+    await tab.locator("#secret").fill(next);
+    await tab.locator("#send").click();
+  }
   const messages = Schema.decodeUnknownSync(Schema.Array(Schema.Array(Schema.String)))(await evaluate("globalThis.__elizaLoginFields.sent"));
   return { kinds: messages.map(([kind = ""]) => kind), submitted: messages.filter(([kind]) => kind === "submit").map((message) => message.slice(4)) };
 };
@@ -1316,5 +1321,15 @@ describe('The login field reporter leaves a card form alone (spec/os/android/pas
     expect(await reported(`<input id="name"><input id="secret" type="password" autocomplete="billing cc-csc">`, typed)).toEqual({ kinds: [], submitted: [] });
     expect(await reported(`<input id="name" autocomplete="cc-number"><input id="secret" type="password">`, typed)).toEqual({ kinds: [], submitted: [] });
     expect(await reported(`<input id="name"><select autocomplete="cc-exp-month"><option>12</option></select><input id="secret" type="password">`, typed)).toEqual({ kinds: [], submitted: [] });
+  });
+
+  it("submits nothing beside a typed card number that no box marks, and remembers no username from it", async () => {
+    const checkout = `<input id="number"><input id="expiry"><input id="code" type="password">`;
+    const submitted = async (number: string) => (await reported(checkout, { "#number": number, "#expiry": "12/29", "#code": "739" })).submitted;
+    for (const number of ["4242424242424242", "4242 4242 4242 4242", "3782-822463-10005", "4242\u00a04242\u00a04242\u00a04242"]) expect(await submitted(number)).toEqual([]);
+    expect(await submitted("4242424242424241")).toEqual([["12%2F29", "739"]]);
+    expect((await reported(`<input id="number" type="number"><input id="expiry"><input id="code" type="password">`, { "#number": "4242424242424242", "#expiry": "12/29", "#code": "739" })).submitted).toEqual([]);
+    expect((await reported(`<input id="name">`, { "#name": "person" }, "synthetic")).submitted).toEqual([["person", "synthetic"]]);
+    expect((await reported(`<input id="name">`, { "#name": "4242 4242 4242 4242" }, "synthetic")).submitted).toEqual([["", "synthetic"]]);
   });
 });

@@ -231,6 +231,15 @@ public final class PasswordPolicyCheck {
     rejects("a masked security code is never saved", "Card form", () -> save(BROWSER, web("example.com", "https", valued("u", TEXT, "synthetic.user"), code)));
     for (String number : List.of("4242424242424242", "4242 4242 4242 4242", "3782-822463-10005"))
       rejects("a card number as a username", "Card number entered", () -> save(BROWSER, web("example.com", "https", valued("u", TEXT, number), valued("p", TEXT_PASSWORD, "123"))));
+    for (String number : List.of("4242424242424242", "4242 4242 4242 4242", "3782-822463-10005"))
+      rejects("an unmarked checkout with an expiry before its masked code", "Card number entered", () -> save(BROWSER, web("example.com", "https",
+        valued("n", TEXT, number), valued("e", TEXT, "12/29"), valued("c", TEXT_PASSWORD, "739"))));
+    rejects("a card number after the masked code", "Card number entered", () -> save(APP, root(valued("e", TEXT, "12/29"), valued("c", TEXT_PASSWORD, "739"), valued("n", TEXT, "4242424242424242"))));
+    rejects("a masked card number", "Card number entered", () -> save(APP, root(valued("u", TEXT, "synthetic.user"), valued("n", TEXT_PASSWORD, "4242424242424242"))));
+    Node earlierStep = valued("n", TEXT, "4242424242424242");
+    earlierStep.visible = false;
+    rejects("a card number in a step no longer shown", "Card number entered", () -> save(APP, root(earlierStep, valued("e", TEXT, "12/29"), valued("c", TEXT_PASSWORD, "739"))));
+    check("a number with a wrong check digit is an ordinary username", "4242424242424241".equals(save(BROWSER, web("example.com", "https", valued("u", TEXT, "4242424242424241"), valued("p", TEXT_PASSWORD, "synthetic-value-1"))).username));
     check("a phone number is an ordinary username", "2125550147".equals(save(BROWSER, web("example.com", "https", valued("u", TEXT, "2125550147"), valued("p", TEXT_PASSWORD, "synthetic-value-1"))).username));
     long[] now = {1000};
     PasswordRequests requests = new PasswordRequests(() -> now[0], RANDOM);
