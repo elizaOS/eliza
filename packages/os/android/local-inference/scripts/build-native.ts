@@ -109,10 +109,13 @@ export function parseArgs(rawArgv) {
       args.ffiExportsOnly = true;
       continue;
     }
-    if (argv[i] === "--workspace") args.workspace = path.resolve(value);
-    else if (argv[i] === "--out") args.out = path.resolve(value);
+    if (argv[i] === "--workspace" || argv[i] === "--out" || argv[i] === "--model-cache") {
+      if (value === "") fail(`${argv[i]} requires a non-empty value`);
+      if (argv[i] === "--workspace") args.workspace = path.resolve(value);
+      else if (argv[i] === "--out") args.out = path.resolve(value);
+      else args.modelCache = path.resolve(value);
+    }
     else if (argv[i] === "--abi") args.abis.push(nativeName(value));
-    else if (argv[i] === "--model-cache") args.modelCache = path.resolve(value);
     else if (argv[i] === "--python") args.python = value;
     else fail(`unknown argument ${argv[i]}`);
     i++;
