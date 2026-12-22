@@ -1,0 +1,34 @@
+import { assert, it } from "@effect/vitest"
+import { DeviceSettingRefused, applyBrightness, type SystemClient } from "../src/index.vibe"
+
+it.effect("no brightness is set while the device reports a brightness outside its range", effect () => {
+  let brightness = 2
+  let writes = 0
+  const device = {
+    getDeviceSettings: async () => ({ brightness, brightnessMode: "manual", canWriteSettings: true, volumes: [] }),
+    setScreenBrightness: async () => {
+      writes += 1
+      return { reading: { kind: "reported", level: 128 } }
+    },
+  } as unknown as SystemClient
+
+  const above = applyBrightness(128, device) catch (error) =>
+    error instanceof DeviceSettingRefused ? error.requestedLevel : -1
+  assert.strictEqual(above, 128)
+
+  brightness = -0.5
+  const below = applyBrightness(128, device) catch (error) =>
+    error instanceof DeviceSettingRefused ? "refused" : "other"
+  assert.strictEqual(below, "refused")
+
+  brightness = Number.NaN
+  const notANumber = applyBrightness(128, device) catch (error) =>
+    error instanceof DeviceSettingRefused ? "refused" : "other"
+  assert.strictEqual(notANumber, "refused")
+  assert.strictEqual(writes, 0)
+
+  brightness = 0.5
+  const applied = try applyBrightness(128, device)
+  assert.strictEqual(applied, "SettingApplied")
+  assert.strictEqual(writes, 1)
+})
