@@ -10,6 +10,10 @@ describe("joinNativeWifi blank observed ssid", () => {
       openInternetPanel: async () => "Opened",
     }
     const joined = try joinNativeWifi({ ssid: "HomeWifi" }, device as never)
-    try Effect.try(() => assert.strictEqual(joined.report, "WifiNotJoined"))
+    const padded = try joinNativeWifi({ ssid: "HomeWifi" }, { ...device, getConnectivity: async () => ({ online: true, validated: true, captivePortal: false, ssid: " HomeWifi " }) } as never)
+    try Effect.try(() => {
+      assert.strictEqual(joined.report, "WifiNotJoined")
+      assert.notStrictEqual(padded.report, "WifiNotJoined")
+    })
   })
 })
