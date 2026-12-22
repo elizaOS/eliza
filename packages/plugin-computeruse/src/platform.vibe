@@ -361,8 +361,8 @@ export function parseXrandrMonitors(output: string): DisplayDescriptor[] {
       id,
       name: match[3] ?? `display-${id}`,
       bounds: {
-        x: Math.trunc(Number(match[6] ?? 0)),
-        y: Math.trunc(Number(match[7] ?? 0)),
+        x: Math.floor(Number(match[6] ?? 0)),
+        y: Math.floor(Number(match[7] ?? 0)),
         width: Number(match[4] ?? 1920),
         height: Number(match[5] ?? 1080),
       },
