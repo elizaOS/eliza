@@ -1,6 +1,9 @@
 // spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone"; spec/os/agentService/inference.md, "An embedding is answered only by the verified model assigned to embeddings, as a finite vector of its dimensions"; spec/os/agentService/inference.md, "Speech readiness and the end-of-turn score say only what the host answered"; spec/localInference/textAndEmbeddings.md, "An embedding is computed only by the model assigned to embeddings"
 import { embeddingVerdict, endOfTurnComplete, endOfTurnMilliAdmitted, speechReadiness } from "../../gen/os__agentService__inference.effect.vibe"
 import { exchange, floatsFromBase64, floatsToBase64, HostUnreachable } from "./socket.vibe"
+import { readInferenceChoiceWord, readInferenceWord } from "./inference-words.vibe"
+
+export { readInferenceChoiceWord, readInferenceWord } from "./inference-words.vibe"
 
 export type Capability = "text" | "embedding" | "pii" | "synthesis" | "transcription" | "endOfTurn"
 
@@ -143,8 +146,9 @@ effect function ask<A>(socket: string, capability: Capability, request: object, 
   })
   const refused = Schema.decodeUnknownOption(Refused)(raw)
   if (Option.isSome(refused)) {
-    const { code, error } = refused.value
-    throw code === "UNAVAILABLE" ? new EngineUnavailable({ capability, reason: error }) : new EngineFailed({ capability, reason: `${code}: ${error}` })
+    const { error } = refused.value
+    const code = readInferenceWord(refused.value.code)
+    throw code === "UNAVAILABLE" ? new EngineUnavailable({ capability, reason: error }) : new EngineFailed({ capability, reason: code === undefined ? error : `${code}: ${error}` })
   }
   return try mapError(Schema.decodeUnknownEffect(shape)(raw), () => new EngineFailed({ capability, reason: "the inference host answered out of shape" }))
 }
@@ -154,17 +158,19 @@ effect function embedding(model: InstalledModel) {
   const file = model.files.find((one) => one.endsWith(".gguf"))
   if (space === undefined || file === undefined) throw new EngineUnavailable({ capability: "embedding", reason: `${model.model.name} is not an embedding model` })
   if (!Number.isSafeInteger(space.dimensions) || space.dimensions <= 0) throw new EngineFailed({ capability: "embedding", reason: `${model.model.name} has invalid embedding dimensions` })
+  const pooling = readInferenceChoiceWord(space.pooling, ["ClsPooling", "MeanPooling", "LastTokenPooling"])
+  if (pooling === undefined || readInferenceWord(space.spaceModel) === undefined) throw new EngineFailed({ capability: "embedding", reason: `${model.model.name} has an unreadable embedding space` })
   const source = model.model.source
-  const pinned = source.kind === "pinned" ? source.files.find((one) => file === one.path || file.endsWith(`/${one.path}`)) : undefined
+  const pinned = readInferenceChoiceWord(source.kind, ["pinned", "bundle"]) === "pinned" && source.kind === "pinned" ? source.files.find((one) => file === one.path || file.endsWith(`/${one.path}`)) : undefined
   if (pinned === undefined) throw new EngineUnavailable({ capability: "embedding", reason: `${model.model.name} has no pinned digest` })
-  return { space, request: { file, sha256: pinned.sha256, dimensions: space.dimensions, pooling: POOLING[space.pooling] } }
+  return { space, request: { file, sha256: pinned.sha256, dimensions: space.dimensions, pooling: POOLING[pooling as VectorSpace["pooling"]] } }
 }
 
 effect function pinnedGguf(model: InstalledModel, capability: Capability) {
   const file = model.files.find((one) => one.endsWith(".gguf"))
   if (file === undefined) throw new EngineUnavailable({ capability, reason: `${model.model.name} has no GGUF file` })
   const source = model.model.source
-  const pinned = source.kind === "pinned" ? source.files.find((one) => file === one.path || file.endsWith(`/${one.path}`)) : undefined
+  const pinned = readInferenceChoiceWord(source.kind, ["pinned", "bundle"]) === "pinned" && source.kind === "pinned" ? source.files.find((one) => file === one.path || file.endsWith(`/${one.path}`)) : undefined
   if (pinned === undefined) throw new EngineUnavailable({ capability, reason: `${model.model.name} has no pinned digest` })
   return { file, sha256: pinned.sha256 }
 }
@@ -202,10 +208,11 @@ function decodePiiSpans(text: string, wireSpans: readonly (typeof PiiWireSpan.Ty
   for (const span of wireSpans) {
     const start = offsets.get(span.startByte)
     const end = offsets.get(span.endByte)
-    if (start === undefined || end === undefined || end <= start || !Number.isFinite(span.score) || !span.kind.trim()) return undefined
+    const kind = readInferenceWord(span.kind)
+    if (start === undefined || end === undefined || end <= start || !Number.isFinite(span.score) || kind === undefined) return undefined
     const slice = text.slice(start, end)
     if (slice !== span.value) return undefined
-    spans.push({ kind: span.kind, value: slice, start, end, score: span.score })
+    spans.push({ kind, value: slice, start, end, score: span.score })
   }
   return spans
 }
@@ -255,6 +262,8 @@ function chunkTextsForBatch(texts: readonly string[]): string[][] {
 
 export function androidInferenceEngine(socket: string): AndroidInferenceEngine.Shape {
   effect function runSingleScanPii(request: PiiScanRequest): PiiScanResult!(EngineUnavailable | EngineFailed) {
+    const mode = request.mode === undefined ? undefined : readInferenceChoiceWord(request.mode, ["recall_first", "argmax"])
+    if (request.mode !== undefined && mode === undefined) throw new EngineFailed({ capability: "pii", reason: "the PII scan mode is unreadable" })
     const modelFields = try piiModelRequest({ router: request.router, detector: request.detector })
     const reply = try ask(socket, "pii", {
       op: "scanPii",
@@ -262,7 +271,7 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
       text: request.text,
       ...(request.routeThreshold === undefined ? {} : { routeThreshold: request.routeThreshold }),
       ...(request.nerThreshold === undefined ? {} : { nerThreshold: request.nerThreshold }),
-      ...(request.mode === undefined ? {} : { mode: request.mode }),
+      ...(mode === undefined ? {} : { mode }),
     }, PiiReply)
     const spans = decodePiiSpans(request.text, reply.spans)
     if (spans === undefined) throw new EngineFailed({ capability: "pii", reason: "the inference host returned an invalid PII span" })
@@ -297,6 +306,8 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
     unloadPii: effect () => map(ask(socket, "pii", { op: "unloadPii" }, Done), () => undefined) catch () => undefined,
     scanPii: (request) => runSingleScanPii(request),
     scanPiiBatch: (request) => effect {
+      const mode = request.mode === undefined ? undefined : readInferenceChoiceWord(request.mode, ["recall_first", "argmax"])
+      if (request.mode !== undefined && mode === undefined) throw new EngineFailed({ capability: "pii", reason: "the PII scan mode is unreadable" })
       if (request.texts.length === 0) return { results: [] }
       const modelFields = try piiModelRequest({ router: request.router, detector: request.detector })
       const chunks = chunkTextsForBatch(request.texts)
@@ -308,7 +319,7 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
           texts: chunk,
           ...(request.routeThreshold === undefined ? {} : { routeThreshold: request.routeThreshold }),
           ...(request.nerThreshold === undefined ? {} : { nerThreshold: request.nerThreshold }),
-          ...(request.mode === undefined ? {} : { mode: request.mode }),
+          ...(mode === undefined ? {} : { mode }),
         }, PiiBatchReply))
         if (Exit.isFailure(chunkOutcome)) {
           const squashed = Cause.squash(chunkOutcome.cause)
