@@ -82,11 +82,14 @@ export effect function rewriteFstabAvbOwners(content: string, sourceLabel: strin
       out.push(line)
       continue
     }
-    if (!/,avb=vbmeta(?=,|\s|$)/.test(line)) {
+    const commentAt = line.indexOf(" #")
+    const head = commentAt < 0 ? line : line.slice(0, commentAt)
+    const tail = commentAt < 0 ? "" : line.slice(commentAt)
+    if (!/(^|[\s,])avb=vbmeta(?=,|\s|$)/.test(head)) {
       throw new VerifiedBootStagingRefused({ target: sourceLabel, message: `Unexpected AVB mount flags for ${block} in ${sourceLabel}` })
     }
     seen.add(part)
-    out.push(line.replace(/,avb=vbmeta(?=,|\s|$)/, `,avb=${owner}`))
+    out.push(head.replace(/(^|[\s,])avb=vbmeta(?=,|\s|$)/g, `$1avb=${owner}`) + tail)
   }
   if (seen.size !== MOUNT_OWNERS.size) {
     throw new VerifiedBootStagingRefused({ target: sourceLabel, message: `Incomplete AVB mount table in ${sourceLabel}` })
