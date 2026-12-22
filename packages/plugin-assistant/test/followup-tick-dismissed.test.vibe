@@ -1,0 +1,23 @@
+// spec/assistant/followups.md, "Story: Remind me about approvals I left open, and stop once I answered"
+import { assert, it } from "@effect/vitest"
+import { Scheduler } from "../src/host.vibe"
+import { scheduleStandingTasks } from "../src/index.vibe"
+import { followupTickCron, followupTickKind } from "../src/followups.vibe"
+import { ports, portsLayer, rowsOf } from "./support/ports.vibe"
+
+it.effect('A dismissed standing follow-up tick is replaced at startup instead of silencing follow-ups (spec/assistant/followups.md, "Story: Remind me about approvals I left open, and stop once I answered")', effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    const scheduler = try Scheduler
+    const first = try scheduler.create({
+      kind: followupTickKind, ownerVisible: false, promptInstructions: "Follow up on approvals left open",
+      trigger: { kind: "cron", expression: followupTickCron, tz: "America/New_York" }, metadata: {}, idempotencyKey: "followups:tick",
+    })
+    try scheduler.answer(first.task.taskId, { tag: "Dismiss" }, "dismiss-tick")
+    try scheduleStandingTasks()
+    try scheduleStandingTasks()
+    try Effect.try(() => {
+      assert.deepStrictEqual(rowsOf(seen, followupTickKind).map((row) => row.status), ["Dismissed", "Scheduled"])
+    })
+  }
+})
