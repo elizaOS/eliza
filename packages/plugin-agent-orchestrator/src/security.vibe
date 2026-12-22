@@ -556,7 +556,7 @@ export effect function ensureTaskWorkdir(
     ? normalized === taskSlug && normalized === normalized.toLowerCase()
       ? normalized
       : `${normalized}-${sha256Hex(taskSlug).slice(0, 8)}`
-    : "task"
+    : `task-${sha256Hex(taskSlug).slice(0, 8)}`
   const target = joinPath(root, safeSlug)
   return try resolveAllowedWorkdir(target, [root], true)
 }
