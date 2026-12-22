@@ -3,6 +3,7 @@ import { readTurnContext } from "@elizaos/agent"
 import { deviceTurnFor } from "@elizaos/agent-host"
 import { defineAction, readViewInteractionClientId, serviceContractKey, serviceOf, type ContextDefinition, type Handled, type IAgentRuntime, type Memory, type Refused, type ViewDeclaration } from "@elizaos/core"
 import { browserAction as browserInstance, historyReport, type HistoryReceipt, type HistoryReport } from "../gen/browser__control.effect.vibe"
+import { browserSessionWordsValid, readBrowserSessionWord } from "./session-words.vibe"
 import { BROWSER_RELOAD_WITHHELD_REFUSAL, browserCommandReloadRuns, browserHistoryHome, NATIVE_HISTORY_SUBACTIONS, field, observedNativeHistorySelection, record, type NativeHistorySelection, type NativeHistorySubaction } from "@elizaos/plugin-browser-client"
 
 export const BROWSER_VIEW = { viewId: "browser", capability: "browser-command" } as const
@@ -112,6 +113,9 @@ function outcomeOf(read: ReadReceipt, subaction: NativeHistorySubaction): Histor
 export function viewNativeBrowser(views: BrowserViewAsker) {
   return Layer.succeed(NativeBrowser, {
     effect history(request: HistoryRequest) {
+      if (!browserSessionWordsValid([[request.clientId, 256], [BROWSER_VIEW.viewId, 128], [BROWSER_VIEW.capability, 128]])) {
+        return outcomeOf({ receipt: undelivered, code: "UNAVAILABLE", message: "The requesting native Browser client is not connected." }, request.subaction)
+      }
       const asked = try views.ask({
         clientId: request.clientId,
         ...BROWSER_VIEW,
@@ -168,7 +172,7 @@ async function runHistory(runtime: IAgentRuntime, message: Memory, subaction: Na
   const selection = observedNativeHistorySelection(message, subaction)
   const surface = { ownerAskedReload, tabObserved: selection !== undefined }
   if (!browserCommandReloadRuns(subaction, readTurnContext(message).browserPage, surface)) return failed("POLICY_BLOCKED", BROWSER_RELOAD_WITHHELD_REFUSAL)
-  const clientId = readViewInteractionClientId(message)
+  const clientId = readBrowserSessionWord(readViewInteractionClientId(message), 256)
   const views = browserViewAsker(runtime)
   if (clientId === undefined || views === undefined) return failed("UNAVAILABLE", "The requesting native browser client is unavailable.")
   const request: HistoryRequest = selection === undefined ? { clientId, subaction } : { clientId, subaction, selection }
