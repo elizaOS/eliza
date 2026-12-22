@@ -1,0 +1,51 @@
+import { assert, it } from "@effect/vitest"
+import {
+  TaskScheduleRefused,
+  currentTaskSchedule,
+  elizaTasksMachine,
+  scheduleTaskWake,
+  type ElizaTasksPlugin,
+} from "../src/index.vibe"
+
+it.effect("no scheduled wake the platform answer also refuses is recorded", effect () => {
+  let reply: Record<string, unknown> = {
+    scheduled: true,
+    identifier: "ai.eliza.tasks.refresh",
+    earliestBeginAtMs: null,
+    reason: "BGTaskScheduler refused",
+  }
+  const port = { scheduleNext: async () => reply } as unknown as ElizaTasksPlugin
+
+  provide elizaTasksMachine() {
+    const refused = scheduleTaskWake({ earliestBeginSec: 15 }, port) catch (error) =>
+      error instanceof TaskScheduleRefused ? error.reason : "other"
+    assert.strictEqual(refused, "BGTaskScheduler refused")
+    const afterRefusal = try currentTaskSchedule()
+    assert.strictEqual(afterRefusal.refreshAt, 0)
+
+    reply = {
+      scheduled: true,
+      identifier: "ai.eliza.tasks.refresh",
+      earliestBeginAtMs: null,
+      reason: null,
+      processingScheduled: true,
+      processingReason: "processing refused",
+    }
+    const processingRefused = scheduleTaskWake({ earliestBeginSec: 15, alsoProcessing: true }, port) catch (error) =>
+      error instanceof TaskScheduleRefused ? error.reason : "other"
+    assert.strictEqual(processingRefused, "processing refused")
+    const afterProcessingRefusal = try currentTaskSchedule()
+    assert.strictEqual(afterProcessingRefusal.refreshAt, 0)
+    assert.strictEqual(afterProcessingRefusal.processingAt, 0)
+
+    reply = {
+      scheduled: true,
+      identifier: "ai.eliza.tasks.refresh",
+      earliestBeginAtMs: null,
+      reason: null,
+    }
+    const scheduled = try scheduleTaskWake({ earliestBeginSec: 15 }, port)
+    assert.strictEqual(scheduled.reply.scheduled, true)
+    assert.strictEqual(scheduled.schedule.refreshAt > 0, true)
+  }
+})
