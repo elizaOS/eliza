@@ -19,7 +19,7 @@ import { workflowOwner } from "../src/owner.auth.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { IMPORTED_RUN_STOPPED_TEXT } from "../src/service/import.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
-import { workflowStore, type DefinitionRow, type WorkflowSql } from "../src/service/store.vibe"
+import { workflowStore, type DefinitionRow } from "../src/service/store.vibe"
 import type { ManagedGoogleReads } from "../src/service/google.vibe"
 
 module node {
