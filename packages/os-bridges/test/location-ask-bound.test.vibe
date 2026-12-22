@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedLocationBound, locationAsk, LOCATION_TIMEOUT_MS } from "../src/bridges/location.vibe"
+
+it("NaN location bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedLocationBound(Number.NaN, 0), 0)
+  assert.strictEqual(boundedLocationBound(Number.POSITIVE_INFINITY, LOCATION_TIMEOUT_MS), LOCATION_TIMEOUT_MS)
+  assert.strictEqual(boundedLocationBound(500, 0), 500)
+  assert.strictEqual(locationAsk({ maxAge: Number.NaN, timeout: Number.NaN }).timeoutMs, LOCATION_TIMEOUT_MS)
+})
