@@ -1,0 +1,21 @@
+// spec/core/numbers.md, "Canonical integers reject signs, leading zeroes, padding, fractions and unsafe values"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  parseClampedFloat,
+  parseClampedInteger,
+} from "../src/utils/number-parsing.vibe"
+
+describe("clamped number parsing with a NaN bound", () => {
+  it("treats a NaN bound as unbounded instead of returning NaN", () => {
+    assert.strictEqual(parseClampedFloat("2.5", { min: Number.NaN, max: 10 }), 2.5)
+    assert.strictEqual(parseClampedFloat("2.5", { min: 0, max: Number.NaN }), 2.5)
+    assert.strictEqual(parseClampedInteger("7", { min: Number.NaN, max: 10 }), 7)
+    assert.strictEqual(parseClampedInteger("70", { min: 0, max: Number.NaN }), 70)
+  })
+
+  it("still clamps to the finite bound on the other side", () => {
+    assert.strictEqual(parseClampedFloat("70", { min: Number.NaN, max: 10 }), 10)
+    assert.strictEqual(parseClampedInteger("-70", { min: 0, max: Number.NaN }), 0)
+    assert.strictEqual(parseClampedFloat("70", { min: 0, max: 10 }), 10)
+  })
+})
