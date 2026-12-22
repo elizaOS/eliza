@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedVoiceMaxBytes } from "../src/voice.vibe"
+
+it("NaN voice byte cap falls back to the default", () => {
+  assert.strictEqual(boundedVoiceMaxBytes(Number.NaN), 2097152)
+  assert.strictEqual(boundedVoiceMaxBytes(Number.POSITIVE_INFINITY), 2097152)
+  assert.strictEqual(boundedVoiceMaxBytes(undefined), 2097152)
+  assert.strictEqual(boundedVoiceMaxBytes(1024), 1024)
+})
