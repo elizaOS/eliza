@@ -223,6 +223,7 @@ export function createCannedMatcher<TReq, TRes>(options: CannedMatcherOptions<TR
   const matcherName = options.name ?? "canned";
   let totalCalls = 0;
   const ruleHits = new Map<number, number>();
+  let fallbackHits = 0;
   const callHistory: CannedMatchRecord<TReq>[] = [];
 
   const evalResponder = (
@@ -243,6 +244,7 @@ export function createCannedMatcher<TReq, TRes>(options: CannedMatcherOptions<TR
     reset(): void {
       totalCalls = 0;
       ruleHits.clear();
+      fallbackHits = 0;
       callHistory.length = 0;
     },
     match(req: TReq): TRes {
@@ -304,7 +306,8 @@ export function createCannedMatcher<TReq, TRes>(options: CannedMatcherOptions<TR
       }
 
       totalCalls = nextCall;
-      const ctx: CannedMatchContext = { callCount: nextCall, turn, ruleCallCount: 1 };
+      fallbackHits += 1;
+      const ctx: CannedMatchContext = { callCount: nextCall, turn, ruleCallCount: fallbackHits };
       callHistory.push({ callCount: nextCall, turn, ruleId: "<fallback>", req });
       if (options.fallback) return options.fallback(req, ctx);
       return undefined as TRes;
