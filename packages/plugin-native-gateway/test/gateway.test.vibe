@@ -15,6 +15,7 @@ import {
   type GatewayErrorEvent,
   type GatewayEvent,
   type GatewayPlugin,
+  type GatewaySendResult,
   type GatewayStateEvent,
 } from "../src/index.vibe"
 
@@ -172,6 +173,42 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       afterSecondGen: 2,
       disconnects: 1,
       listenerRemoved: 1,
+    })
+  }
+})
+
+it.effect('A gateway reply that contradicts its ok flag is refused, while a coherent failure or success is returned (spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies")', effect () => {
+  const replies: GatewaySendResult[] = [
+    { ok: true, payload: { done: true }, error: { code: "E_FAIL", message: "failed" } },
+    { ok: false },
+    { ok: false, error: { code: "E_FAIL", message: "failed" } },
+    { ok: true, payload: { done: true } },
+  ]
+  const port = {
+    connect: async () => ({ connected: true, sessionId: "sess-1" }),
+    disconnect: async () => undefined,
+    send: async () => replies.shift() ?? { ok: true },
+    getConnectionInfo: async () => ({ url: "wss://gw.local", sessionId: "sess-1", protocol: 1, role: "owner" }),
+  } as unknown as GatewayPlugin
+
+  provide gatewayMachine() {
+    try Effect.scoped(effect {
+      const session = try openManagedGatewaySession({ url: "wss://gw.local" }, port)
+      const okWithError = session.send({ method: "status" }) catch (error) =>
+        error instanceof GatewaySessionRefused ? "refused" : "other"
+      const failureWithoutError = session.send({ method: "status" }) catch (error) =>
+        error instanceof GatewaySessionRefused ? "refused" : "other"
+      const coherentFailure = try session.send({ method: "status" })
+      const coherentSuccess = try session.send({ method: "status" })
+      try equal(
+        { okWithError, failureWithoutError, coherentFailure, coherentSuccess },
+        {
+          okWithError: "refused",
+          failureWithoutError: "refused",
+          coherentFailure: { ok: false, error: { code: "E_FAIL", message: "failed" } },
+          coherentSuccess: { ok: true, payload: { done: true } },
+        },
+      )
     })
   }
 })
