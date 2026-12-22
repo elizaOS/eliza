@@ -71,6 +71,10 @@ export interface PreTurnDecisionResult {
 }
 
 const DEFAULT_TIMEOUT_MS = 450
+export function boundedDecisionBound(value: number, fallback: number): number {
+  return Number.isFinite(value) ? value : fallback
+}
+
 const DEFAULT_SHORTLIST_LIMIT = 5
 const MAX_SHORTLIST_LIMIT = 8
 const DEFAULT_DOMAIN_THRESHOLD = 0.35
@@ -496,10 +500,10 @@ export async function classifyPreTurn(input: {
   if (userText === "") return undefined
 
   const timeoutMs = decisionTimeout(config)
-  const shortlistLimit = Math.max(1, Math.min(MAX_SHORTLIST_LIMIT, config.shortlistLimit ?? DEFAULT_SHORTLIST_LIMIT))
-  const domainThreshold = config.domainThreshold ?? DEFAULT_DOMAIN_THRESHOLD
-  const sourceThreshold = config.sourceThreshold ?? DEFAULT_SOURCE_THRESHOLD
-  const controlConfidenceThreshold = config.controlConfidence ?? DEFAULT_CONTROL_CONFIDENCE
+  const shortlistLimit = Math.max(1, Math.min(MAX_SHORTLIST_LIMIT, boundedDecisionBound(config.shortlistLimit ?? DEFAULT_SHORTLIST_LIMIT, DEFAULT_SHORTLIST_LIMIT)))
+  const domainThreshold = boundedDecisionBound(config.domainThreshold ?? DEFAULT_DOMAIN_THRESHOLD, DEFAULT_DOMAIN_THRESHOLD)
+  const sourceThreshold = boundedDecisionBound(config.sourceThreshold ?? DEFAULT_SOURCE_THRESHOLD, DEFAULT_SOURCE_THRESHOLD)
+  const controlConfidenceThreshold = boundedDecisionBound(config.controlConfidence ?? DEFAULT_CONTROL_CONFIDENCE, DEFAULT_CONTROL_CONFIDENCE)
 
   const allCandidates = collectToolSearchCandidates(runtime, message, actions, userText, "all", callerRoles, group)
   const deferredActions = allCandidates.filter((item) => item.kind === "action" && item.deferred)
