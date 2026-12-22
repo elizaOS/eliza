@@ -1,4 +1,4 @@
-// spec/os/signIn/flow.md, "Standalone email sign-in exchanges a session only after an accepted code and retires an attempt that needs an additional factor"
+// spec/os/signIn/flow.md, "Standalone email sign-in exchanges a session only after an accepted code and retires an attempt that needs an additional factor"; spec/os/signIn/flow.md, "Standalone sign-in sends an email or text code the same way, and says which refusal it met"
 package ai.eliza.plugins.securestore.nativeonly;
 
 import android.content.Context;
@@ -32,15 +32,13 @@ public final class CloudDeviceAccount {
  private static final Pattern ID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
  private static final Object LOCK = new Object();
  private static final long PENDING_MS = 15 * 60_000L;
- private static final long EMAIL_CODE_MS = 10 * 60_000L;
  private static final long NATIVE_GOOGLE_PENDING_MS = 2 * 60_000L;
  private static final long NATIVE_GOOGLE_CHALLENGE_MS = 5 * 60_000L;
  private static final long MAX_CREDENTIAL_SECONDS = 7 * 24 * 60 * 60L;
  private static final long MAX_DEVICE_KEY_MS = 90 * 24 * 60 * 60_000L;
  private static final String CHALLENGE = "/api/v1/auth/google/native/challenge";
  private static final String SIGN_IN = "/api/v1/app-auth/mobile/google";
- private static final String EMAIL_START = "/api/v1/auth/email/code/send";
- private static final String EMAIL_VERIFY = "/api/v1/auth/email/code/verify";
+ private static final int CODE_LENGTH = 6;
  private static final String SESSION_LOGOUT = "/api/v1/auth/logout";
  private static final String DEVICE_CONNECT = "/api/v1/app-auth/connect";
  private static final String DEVICE_TOKEN = "/api/v1/app-auth/mobile/token";
@@ -182,90 +180,180 @@ public final class CloudDeviceAccount {
       && left.optString("redirectUri").equals(right.optString("redirectUri"));
  }
 
- public enum EmailSignIn { SIGNED_IN, ADDITIONAL_VERIFICATION, REFUSED }
+ public enum CodeMethod {
+  EMAIL("email", "email", 10 * 60_000L), PHONE("sms", "phone", 5 * 60_000L);
+  private final String offer, field;
+  private final long lifetime;
+  CodeMethod(String offer, String field, long lifetime) {
+   this.offer = offer;
+   this.field = field;
+   this.lifetime = lifetime;
+  }
+  private String route(String step) { return "/api/v1/auth/" + offer + "/code/" + step; }
+  private String destination(String written) { return this == PHONE ? phoneNumber(written) : emailAddress(written); }
+ }
 
- public void sendEmailSignInCode(String clientId, String environment, String destination) throws Exception {
-  String email = emailAddress(destination);
-  JSONObject client = mobileClient(clientId, environment);
-  JSONObject config = mobileConfiguration(client);
+ public enum CodeOutcome {
+  SENT, SIGNED_IN, ADDITIONAL_VERIFICATION, WRONG_CODE, OUTDATED_CODE, EXPIRED, TOO_MANY_TRIES, WAIT, UNAVAILABLE, INTERRUPTED,
+  ACKNOWLEDGMENT_PENDING, INVALID_DESTINATION, REFUSED;
+  private boolean keepsAttempt() { return this == WRONG_CODE || this == OUTDATED_CODE || this == WAIT || this == UNAVAILABLE; }
+ }
+
+ public record CodeAnswer(CodeOutcome outcome, long until, int codeLength) {
+  private CodeAnswer(CodeOutcome outcome) { this(outcome, 0, 0); }
+  private boolean codeMayArrive() { return outcome == CodeOutcome.UNAVAILABLE && until == 0; }
+ }
+
+ public CodeAnswer sendSignInCode(String clientId, String environment, CodeMethod method, String written) throws Exception {
+  String destination = method.destination(written);
+  if (destination == null) return new CodeAnswer(CodeOutcome.INVALID_DESTINATION);
+  JSONObject client = mobileClient(clientId, environment), config;
+  try { config = mobileConfiguration(client); }
+  catch (IOException unanswered) { return new CodeAnswer(CodeOutcome.UNAVAILABLE); }
   var methods = config.optJSONObject("methods");
-  if (!sameRegistration(client, config) || methods == null || !Boolean.TRUE.equals(methods.opt("email")))
-   throw new IOException("Email sign-in is unavailable");
+  if (!sameRegistration(client, config) || methods == null || !Boolean.TRUE.equals(methods.opt(method.offer)))
+   return new CodeAnswer(CodeOutcome.UNAVAILABLE);
+  String earlier;
   JSONObject pending;
   synchronized (LOCK) {
-   if (credential() != null || slots.read(ACK) != null) throw new IOException("The device account changed");
-   pending = newPending("email", EMAIL_CODE_MS).put("email", email).put("client", client);
+   if (slots.read(ACK) != null) return new CodeAnswer(CodeOutcome.ACKNOWLEDGMENT_PENDING);
+   if (credential() != null) throw new IOException("The device account changed");
+   earlier = slots.read(PENDING);
+   pending = newPending(method.offer, method.lifetime).put(method.field, destination).put("client", client);
    slots.write(PENDING, pending.toString());
   }
   String state = pending.getString("state");
+  boolean held = false;
   try {
-   var request = new JSONObject().put("email", email).put("clientId", clientId)
+   var request = new JSONObject().put(method.field, destination).put("clientId", clientId)
      .put("codeChallenge", challenge(pending)).put("codeChallengeMethod", "S256");
-   var sent = new JSONObject(post(EMAIL_START, request, null, 200, 202).body());
-   long expires = sent.getLong("expiresAt");
+   Exchange reply = ask(method.route("send"), request);
+   if (reply == null || (reply.status() != 200 && reply.status() != 202)) {
+    CodeAnswer refusal = refusedCode(reply);
+    held = refusal.codeMayArrive();
+    return held ? new CodeAnswer(CodeOutcome.UNAVAILABLE, 0, CODE_LENGTH) : refusal;
+   }
+   earlier = null;
+   var accepted = new JSONObject(reply.body());
+   long expires = Math.min(pending.getLong("expiresAt"), accepted.getLong("expiresAt"));
    synchronized (LOCK) {
-    if (sent.getInt("codeLength") != 6 || expires <= System.currentTimeMillis()
-        || !pending.toString().equals(pendingSnapshot(state, "email"))) throw new IOException("Email sign-in was not started");
-    pending.put("expiresAt", Math.min(pending.getLong("expiresAt"), expires));
+    if (accepted.getInt("codeLength") != CODE_LENGTH || expires <= System.currentTimeMillis()
+        || !pending.toString().equals(pendingSnapshot(state, method.offer))) throw new IOException("Code sign-in was not started");
+    pending.put("expiresAt", expires);
     slots.write(PENDING, pending.toString());
    }
-  } catch (Exception unavailable) {
-   clearPending("email", state);
-   throw unavailable;
+   held = true;
+   return new CodeAnswer(CodeOutcome.SENT, expires, CODE_LENGTH);
+  } finally {
+   if (!held) restoreCode(state, earlier, method, destination);
   }
  }
 
- public EmailSignIn verifyEmailSignInCode(String destination, String code) throws Exception {
-  String email = emailAddress(destination);
-  if (code == null || !code.matches("[0-9]{6}")) return EmailSignIn.REFUSED;
-  String snapshot = slots.read(PENDING);
+ public CodeAnswer verifySignInCode(CodeMethod method, String written, String code) throws Exception {
+  if (awaitingAcknowledgment()) return new CodeAnswer(CodeOutcome.ACKNOWLEDGMENT_PENDING);
+  String destination = method.destination(written), snapshot = slots.read(PENDING);
   var pending = snapshot == null ? null : new JSONObject(snapshot);
-  if (pending == null || !"email".equals(pending.optString("method")) || !email.equals(pending.optString("email")) || !pendingActive(pending))
-   return EmailSignIn.REFUSED;
+  if (destination == null || pending == null || !awaitsCode(pending, method, destination)) return new CodeAnswer(CodeOutcome.EXPIRED);
+  if (code == null || !code.matches("[0-9]{" + CODE_LENGTH + "}")) return new CodeAnswer(CodeOutcome.WRONG_CODE);
   var client = pending.getJSONObject("client");
   String state = pending.getString("state"), verifier = pending.getString("verifier");
-  var proof = new JSONObject().put("email", email).put("code", code).put("clientId", client.getString("clientId"))
+  var proof = new JSONObject().put(method.field, destination).put("code", code).put("clientId", client.getString("clientId"))
     .put("codeVerifier", verifier);
-  var result = new JSONObject(post(EMAIL_VERIFY, proof, null, 200).body());
-  if ("mfa_required".equals(result.optString("status"))) {
-   clearPending("email", state);
-   return EmailSignIn.ADDITIONAL_VERIFICATION;
+  Exchange reply = ask(method.route("verify"), proof);
+  if (reply == null || reply.status() != 200) {
+   CodeAnswer refusal = refusedCode(reply);
+   if (!refusal.outcome().keepsAttempt()) clearPending(method.offer, state);
+   return refusal;
   }
-  if (!"signed_in".equals(result.optString("status"))) return EmailSignIn.REFUSED;
+  var result = new JSONObject(reply.body());
+  if ("mfa_required".equals(result.optString("status"))) {
+   clearPending(method.offer, state);
+   return new CodeAnswer(CodeOutcome.ADDITIONAL_VERIFICATION);
+  }
+  if (!"signed_in".equals(result.optString("status"))) throw new IOException("Invalid sign-in answer");
   String session = result.getString("accessToken"), refresh = result.getString("refreshToken");
   if (!session.matches("eliza_session_[A-Za-z0-9_-]{43}") || !refresh.matches("eliza_refresh_[A-Za-z0-9_-]{54}"))
    throw new IOException("Invalid sign-in session");
   try {
-   if (!snapshot.equals(pendingSnapshot(state, "email")) || result.getLong("accessExpiresAt") <= System.currentTimeMillis())
-    return EmailSignIn.REFUSED;
-   String exchangeVerifier = randomValue();
-   var connect = new JSONObject(client.toString()).put("state", state).put("codeChallenge", digest(exchangeVerifier))
-     .put("codeChallengeMethod", "S256").put("flow", "mobile_pkce");
-   var enrollment = new JSONObject(post(DEVICE_CONNECT, connect, session, 200).body());
-   String grant = enrollment.getString("code");
-   if (!grant.matches("emac_[a-f0-9]{64}") || !snapshot.equals(pendingSnapshot(state, "email"))) return EmailSignIn.REFUSED;
-   var request = new JSONObject(client.toString()).put("grantType", "authorization_code").put("code", grant)
-     .put("state", state).put("codeVerifier", exchangeVerifier);
-   var key = new JSONObject(post(DEVICE_TOKEN, request, null, 200).body());
-   if (!identifier(result.getJSONObject("user"), "id").equals(identifier(key.getJSONObject("user"), "id"))
-       || !identifier(result, "organizationId").equals(identifier(key, "organizationId"))) {
-    synchronized (LOCK) { oweRevocation(duty(deviceKey(key))); }
-    return EmailSignIn.REFUSED;
-   }
-   return keepDeviceKey(key, snapshot) ? EmailSignIn.SIGNED_IN : EmailSignIn.REFUSED;
+   return new CodeAnswer(exchangeSession(method, snapshot, result) ? CodeOutcome.SIGNED_IN : CodeOutcome.REFUSED);
+  } catch (IOException | JSONException interrupted) {
+   return new CodeAnswer(awaitingAcknowledgment() ? CodeOutcome.ACKNOWLEDGMENT_PENDING : CodeOutcome.INTERRUPTED);
   } finally {
    try { post(SESSION_LOGOUT, new JSONObject().put("refreshToken", refresh), null, 204, 401); }
    catch (Exception unavailable) { }
-   clearPending("email", state);
+   clearPending(method.offer, state);
   }
  }
 
- public void cancelEmailSignInCode() throws Exception { clearPending("email", null); }
+ private boolean exchangeSession(CodeMethod method, String snapshot, JSONObject result) throws Exception {
+  JSONObject pending = new JSONObject(snapshot), client = pending.getJSONObject("client");
+  String state = pending.getString("state");
+  if (!snapshot.equals(pendingSnapshot(state, method.offer)) || result.getLong("accessExpiresAt") <= System.currentTimeMillis()) return false;
+  String exchangeVerifier = randomValue();
+  var connect = new JSONObject(client.toString()).put("state", state).put("codeChallenge", digest(exchangeVerifier))
+    .put("codeChallengeMethod", "S256").put("flow", "mobile_pkce");
+  var enrollment = new JSONObject(post(DEVICE_CONNECT, connect, result.getString("accessToken"), 200).body());
+  String grant = enrollment.getString("code");
+  if (!grant.matches("emac_[a-f0-9]{64}") || !snapshot.equals(pendingSnapshot(state, method.offer))) return false;
+  var request = new JSONObject(client.toString()).put("grantType", "authorization_code").put("code", grant)
+    .put("state", state).put("codeVerifier", exchangeVerifier);
+  var key = new JSONObject(post(DEVICE_TOKEN, request, null, 200).body());
+  if (!identifier(result.getJSONObject("user"), "id").equals(identifier(key.getJSONObject("user"), "id"))
+      || !identifier(result, "organizationId").equals(identifier(key, "organizationId"))) {
+   synchronized (LOCK) { oweRevocation(duty(deviceKey(key))); }
+   return false;
+  }
+  return keepDeviceKey(key, snapshot);
+ }
 
- private static String emailAddress(String value) throws IOException {
-  String normalized = value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
-  if (normalized.length() > 254 || !normalized.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")) throw new IOException("Invalid sign-in address");
-  return normalized;
+ public void cancelSignInCode() throws Exception {
+  for (CodeMethod method : CodeMethod.values()) clearPending(method.offer, null);
+ }
+
+ private Exchange ask(String path, JSONObject body) {
+  try { return transfer("POST", path, body.toString().getBytes(StandardCharsets.UTF_8), null, Map.of(), 4096); }
+  catch (IOException unanswered) { return null; }
+ }
+
+ private static CodeAnswer refusedCode(Exchange reply) {
+  if (reply == null) return new CodeAnswer(CodeOutcome.UNAVAILABLE);
+  JSONObject refusal;
+  try { refusal = new JSONObject(reply.body()); }
+  catch (JSONException unreadable) { refusal = new JSONObject(); }
+  long until = refusal.optLong("retryAt", 0);
+  if (reply.status() == 429) return new CodeAnswer(CodeOutcome.WAIT, until, 0);
+  if (reply.status() >= 500) return new CodeAnswer(CodeOutcome.UNAVAILABLE, until, 0);
+  return new CodeAnswer(switch (refusal.optString("error")) {
+   case "credential_proof_invalid" -> CodeOutcome.WRONG_CODE;
+   case "authentication_required" -> "credential_unknown".equals(refusal.optString("reason")) ? CodeOutcome.OUTDATED_CODE : CodeOutcome.EXPIRED;
+   case "invalid_request" -> CodeOutcome.INVALID_DESTINATION;
+   case "access_denied" -> "challenge_locked".equals(refusal.optString("reason")) ? CodeOutcome.TOO_MANY_TRIES : CodeOutcome.REFUSED;
+   default -> CodeOutcome.REFUSED;
+  });
+ }
+
+ private static boolean awaitsCode(JSONObject pending, CodeMethod method, String destination) throws JSONException {
+  return method.offer.equals(pending.optString("method")) && destination.equals(pending.optString(method.field)) && pendingActive(pending);
+ }
+
+ private void restoreCode(String state, String earlier, CodeMethod method, String destination) throws Exception {
+  synchronized (LOCK) {
+   JSONObject pending = record(PENDING);
+   if (pending == null || !state.equals(pending.getString("state"))) return;
+   if (earlier != null && awaitsCode(new JSONObject(earlier), method, destination)) slots.write(PENDING, earlier);
+   else slots.remove(PENDING);
+  }
+ }
+
+ private static String emailAddress(String written) {
+  String normalized = written == null ? "" : written.trim().toLowerCase(Locale.ROOT);
+  return normalized.length() <= 254 && normalized.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+") ? normalized : null;
+ }
+
+ private static String phoneNumber(String written) {
+  String compact = written == null ? "" : written.replaceAll("[\\s\\u00a0\\u202f().\\-\\u2010-\\u2015]", "");
+  if (compact.matches("(?:\\+?1)?[2-9][0-9]{2}[2-9][0-9]{6}")) return "+1" + compact.substring(compact.length() - 10);
+  return compact.matches("\\+[2-9][0-9]{7,14}") ? compact : null;
  }
 
  public NativeGoogleAttempt prepareNativeGoogle(String clientId, String environment) throws Exception {

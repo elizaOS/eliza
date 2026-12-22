@@ -1,5 +1,5 @@
 // spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device out"; spec/cloud/identity/sessions.md, "Story: Stay signed in"; spec/os/signIn/browserReturn.md, "Story: Reconnect a signed-in device for mail and calendar"
-// spec/os/signIn/flow.md, "Standalone email sign-in exchanges a session only after an accepted code and retires an attempt that needs an additional factor"
+// spec/os/signIn/flow.md, "Standalone email sign-in exchanges a session only after an accepted code and retires an attempt that needs an additional factor"; spec/os/signIn/flow.md, "Standalone sign-in sends an email or text code the same way, and says which refusal it met"
 package ai.eliza.plugins.securestore.nativeonly;
 
 import android.content.Context;
@@ -10,7 +10,9 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.InetSocketAddress;
+import java.net.ProtocolException;
 import java.net.URL;
 import java.net.URLConnection;
 import java.net.URLStreamHandler;
@@ -118,6 +120,42 @@ public final class CloudDeviceAccountJourney {
     static Reply refused(String reason) { return json(401, new JSONObject().put("error", "authentication_required").put("reason", reason)); }
   }
 
+  private static final class AndroidConnection extends HttpURLConnection {
+    private final HttpURLConnection wire;
+    AndroidConnection(HttpURLConnection wire) {
+      super(wire.getURL());
+      this.wire = wire;
+    }
+    @Override public void setFixedLengthStreamingMode(int length) { }
+    @Override public void setInstanceFollowRedirects(boolean follow) { wire.setInstanceFollowRedirects(follow); }
+    @Override public void setUseCaches(boolean use) { wire.setUseCaches(use); }
+    @Override public void setConnectTimeout(int timeout) { wire.setConnectTimeout(timeout); }
+    @Override public void setReadTimeout(int timeout) { wire.setReadTimeout(timeout); }
+    @Override public void setRequestMethod(String method) throws ProtocolException { wire.setRequestMethod(method); }
+    @Override public void setRequestProperty(String name, String value) { wire.setRequestProperty(name, value); }
+    @Override public void setDoOutput(boolean output) { wire.setDoOutput(output); }
+    @Override public OutputStream getOutputStream() throws IOException { return wire.getOutputStream(); }
+    @Override public int getResponseCode() throws IOException { return wire.getResponseCode(); }
+    @Override public InputStream getInputStream() throws IOException { return wire.getInputStream(); }
+    @Override public InputStream getErrorStream() { return wire.getErrorStream(); }
+    @Override public void connect() throws IOException { wire.connect(); }
+    @Override public void disconnect() { wire.disconnect(); }
+    @Override public boolean usingProxy() { return wire.usingProxy(); }
+  }
+
+  private static final class Challenge {
+    final String route, destination, verifierChallenge, code;
+    String phase = "open";
+    int failures;
+    Challenge(String route, String destination, String verifierChallenge, String code) {
+      this.route = route;
+      this.destination = destination;
+      this.verifierChallenge = verifierChallenge;
+      this.code = code;
+    }
+    private boolean sentTo(String route, String destination) { return this.route.equals(route) && this.destination.equals(destination); }
+  }
+
   private record HeldRefusal(String path, CountDownLatch received, CountDownLatch release) {
     HeldRefusal(String path) { this(path, new CountDownLatch(1), new CountDownLatch(1)); }
   }
@@ -137,13 +175,39 @@ public final class CloudDeviceAccountJourney {
     int reuses;
     volatile HeldRefusal heldRefusal;
     Object advertisedMailLease = true;
-    String emailVerifierChallenge, emailAddress, connectVerifierChallenge, connectState;
+    final List<Challenge> challenges = new ArrayList<>();
+    String codeDestination, connectVerifierChallenge, connectState;
+    String code = "123456", brokenPath;
+    Reply codeRefusal, deliveryFailure, brokenReply;
+    boolean dropCodeReply;
     String sessionAccess, sessionRefresh;
-    boolean requireSecondFactor, logoutUnavailable, emailOffer = true;
+    boolean requireSecondFactor, logoutUnavailable, emailOffer = true, smsOffer = true;
+
+    private static String destinationField(String route) { return route.contains("/sms/") ? "phone" : "email"; }
+
+    private Reply checkCode(String route, JSONObject input) throws Exception {
+      String destination = input.getString(destinationField(route)), typed = input.getString("code");
+      List<Challenge> sent = challenges.stream().filter((item) -> item.sentTo(route, destination)).toList();
+      Challenge matched = sent.stream().filter((item) -> item.code.equals(typed)).findFirst().orElse(null);
+      Challenge target = matched != null ? matched : sent.stream().filter((item) -> item.phase.equals("open")).findFirst().orElse(sent.isEmpty() ? null : sent.get(0));
+      if (target != null && target.phase.equals("open")) {
+        boolean proven = target == matched && target.verifierChallenge.equals(proofChallenge(input.getString("codeVerifier")));
+        if (proven) target.phase = "consumed";
+        else if (++target.failures == 5) target.phase = "locked";
+        if (proven) return null;
+        if (target.phase.equals("open")) return Reply.json(401, new JSONObject().put("error", "credential_proof_invalid"));
+      }
+      return target != null && target.phase.equals("locked")
+          ? Reply.json(403, new JSONObject().put("error", "access_denied").put("reason", "challenge_locked")) : Reply.refused("credential_unknown");
+    }
 
     synchronized Reply answer(String method, String path, String query, String bearer, String body, Map<String, String> headers) throws Exception {
       long now = System.currentTimeMillis();
       paths.add(method + " " + path);
+      if (path.equals(brokenPath)) {
+        if (brokenReply == null) throw new IOException("The reply was lost");
+        return brokenReply;
+      }
       switch (path) {
         case "/api/auth/device/exchange" -> {
           Grant grant = signedIn(now, offerLease);
@@ -155,23 +219,30 @@ public final class CloudDeviceAccountJourney {
         case "/api/v1/app-auth/mobile/config" -> {
           return Reply.json(200, new JSONObject().put("clientId", CLIENT_ID).put("environment", "staging")
               .put("redirectUri", "https://app.example.test/android/auth/callback").putOpt("mailLease", advertisedMailLease)
-              .put("methods", new JSONObject().put("email", emailOffer))
+              .put("methods", new JSONObject().put("email", emailOffer).put("sms", smsOffer))
               .put("google", new JSONObject().put("nativeSignIn", true).put("serverClientId", SERVER_CLIENT)
                 .put("scopes", new JSONArray().put("openid"))));
         }
-        case "/api/v1/auth/email/code/send" -> {
+        case "/api/v1/auth/email/code/send", "/api/v1/auth/sms/code/send" -> {
           JSONObject input = new JSONObject(body);
           if (!CLIENT_ID.equals(input.getString("clientId")) || !"S256".equals(input.getString("codeChallengeMethod")))
-            throw new AssertionError("Email send was not bound to the registered client and S256");
-          emailAddress = input.getString("email");
-          emailVerifierChallenge = input.getString("codeChallenge");
-          return Reply.json(200, new JSONObject().put("expiresAt", now + 600_000).put("codeLength", 6));
+            throw new AssertionError("Code send was not bound to the registered client and S256");
+          if (codeRefusal != null) return codeRefusal;
+          String route = path.substring(0, path.length() - "send".length());
+          codeDestination = input.getString(destinationField(route));
+          for (Challenge open : challenges) if (open.phase.equals("open") && open.sentTo(route, codeDestination)) open.phase = "superseded";
+          challenges.add(0, new Challenge(route, codeDestination, input.getString("codeChallenge"), code));
+          if (dropCodeReply) throw new IOException("The code reply was lost");
+          if (deliveryFailure != null) return deliveryFailure;
+          return Reply.json(200, new JSONObject().put("expiresAt", now + (route.contains("/sms/") ? 300_000 : 600_000)).put("codeLength", 6));
         }
-        case "/api/v1/auth/email/code/verify" -> {
+        case "/api/v1/auth/email/code/verify", "/api/v1/auth/sms/code/verify" -> {
           JSONObject input = new JSONObject(body);
-          if (!CLIENT_ID.equals(input.getString("clientId")) || !emailAddress.equals(input.getString("email"))
-              || !emailVerifierChallenge.equals(proofChallenge(input.getString("codeVerifier"))) || !"123456".equals(input.getString("code")))
-            return Reply.refused("credential_proof_invalid");
+          if (!CLIENT_ID.equals(input.getString("clientId"))) throw new AssertionError("Code check named another client");
+          if (codeRefusal != null) return codeRefusal;
+          Reply refusal = checkCode(path.substring(0, path.length() - "verify".length()), input);
+          if (dropCodeReply) throw new IOException("The code reply was lost");
+          if (refusal != null) return refusal;
           if (requireSecondFactor) return Reply.json(200, new JSONObject().put("status", "mfa_required").put("methods", new JSONArray().put("totp")));
           sessionAccess = secret("eliza_session_", 43);
           sessionRefresh = secret("eliza_refresh_", 54);
@@ -184,7 +255,7 @@ public final class CloudDeviceAccountJourney {
               || !"https://app.example.test/android/auth/callback".equals(input.getString("redirectUri"))) throw new AssertionError("Unbound enrollment");
           connectState = input.getString("state");
           connectVerifierChallenge = input.getString("codeChallenge");
-          if (connectVerifierChallenge.equals(emailVerifierChallenge)) throw new AssertionError("Enrollment reused the email verifier");
+          if (connectVerifierChallenge.equals(challenges.get(0).verifierChallenge)) throw new AssertionError("Enrollment reused the code verifier");
           return Reply.json(200, new JSONObject().put("code", "emac_" + "a".repeat(64)));
         }
         case "/api/v1/app-auth/mobile/token" -> {
@@ -545,63 +616,188 @@ public final class CloudDeviceAccountJourney {
     account.retryRevocation();
   }
 
-  private static void signInWithEmail(CloudDeviceAccount account, Cloud cloud) throws Exception {
-    String destination = "member@example.test";
-    String verify = "POST /api/v1/auth/email/code/verify";
+  private static void expect(CloudDeviceAccount.CodeOutcome expected, CloudDeviceAccount.CodeAnswer answer, String broken) {
+    if (answer.outcome() != expected) throw new AssertionError(broken + ": " + answer);
+  }
+
+  private static void signInWithCode(CloudDeviceAccount account, Cloud cloud, CloudDeviceAccount.CodeMethod method, String written, String destination, String other) throws Exception {
+    boolean phone = method == CloudDeviceAccount.CodeMethod.PHONE;
+    String verify = "POST /api/v1/auth/" + (phone ? "sms" : "email") + "/code/verify";
     String connect = "POST /api/v1/app-auth/connect";
     String logout = "POST /api/v1/auth/logout";
     cloud.keySeconds = 60;
-    cloud.emailOffer = false;
-    try {
-      account.sendEmailSignInCode(CLIENT_ID, "staging", destination);
-      throw new AssertionError("The disabled method sent a code");
-    } catch (IOException expected) { }
-    cloud.emailOffer = true;
-    account.sendEmailSignInCode(CLIENT_ID, "staging", " Member@EXAMPLE.test ");
+    if (phone) cloud.smsOffer = false; else cloud.emailOffer = false;
+    int requested = cloud.paths.size();
+    expect(CloudDeviceAccount.CodeOutcome.UNAVAILABLE, account.sendSignInCode(CLIENT_ID, "staging", method, destination), "The disabled method sent a code");
+    expect(CloudDeviceAccount.CodeOutcome.INVALID_DESTINATION, account.sendSignInCode(CLIENT_ID, "staging", method, "not a destination"), "An unusable destination was sent a code");
+    if (cloud.paths.size() != requested + 1) throw new AssertionError("A refused send went past the registration check");
+    cloud.smsOffer = cloud.emailOffer = true;
+    var sent = account.sendSignInCode(CLIENT_ID, "staging", method, written);
+    long remaining = sent.until() - System.currentTimeMillis();
+    if (sent.outcome() != CloudDeviceAccount.CodeOutcome.SENT || sent.codeLength() != 6 || !destination.equals(cloud.codeDestination)
+        || remaining <= 0 || remaining > (phone ? 300_000 : 600_000)) throw new AssertionError("The sent code did not report its length and expiry");
     int submitted = Collections.frequency(cloud.paths, verify);
-    if (account.verifyEmailSignInCode("other@example.test", "123456") != CloudDeviceAccount.EmailSignIn.REFUSED)
-      throw new AssertionError("A different address reached email sign-in");
-    account.cancelEmailSignInCode();
-    if (account.verifyEmailSignInCode(destination, "123456") != CloudDeviceAccount.EmailSignIn.REFUSED
-        || submitted != Collections.frequency(cloud.paths, verify)) throw new AssertionError("Canceled email proof was exchanged");
+    expect(CloudDeviceAccount.CodeOutcome.EXPIRED, account.verifySignInCode(method, other, "123456"), "A different destination reached code sign-in");
+    expect(CloudDeviceAccount.CodeOutcome.WRONG_CODE, account.verifySignInCode(method, destination, "12345"), "A short code was not refused");
+    account.cancelSignInCode();
+    expect(CloudDeviceAccount.CodeOutcome.EXPIRED, account.verifySignInCode(method, destination, "123456"), "Canceled proof was exchanged");
+    if (submitted != Collections.frequency(cloud.paths, verify)) throw new AssertionError("A locally refused code reached the cloud");
     cloud.requireSecondFactor = true;
-    account.sendEmailSignInCode(CLIENT_ID, "staging", destination);
+    account.sendSignInCode(CLIENT_ID, "staging", method, destination);
     int exchanges = Collections.frequency(cloud.paths, connect);
-    if (account.verifyEmailSignInCode(destination, "123456") != CloudDeviceAccount.EmailSignIn.ADDITIONAL_VERIFICATION
-        || account.session() != null || cloud.sessionAccess != null) throw new AssertionError("Email sign-in bypassed second factor");
+    expect(CloudDeviceAccount.CodeOutcome.ADDITIONAL_VERIFICATION, account.verifySignInCode(method, destination, "123456"), "Code sign-in bypassed second factor");
+    if (account.session() != null || cloud.sessionAccess != null) throw new AssertionError("Code sign-in bypassed second factor");
     cloud.requireSecondFactor = false;
     submitted = Collections.frequency(cloud.paths, verify);
-    if (account.verifyEmailSignInCode(destination, "123456") != CloudDeviceAccount.EmailSignIn.REFUSED
-        || submitted != Collections.frequency(cloud.paths, verify) || exchanges != Collections.frequency(cloud.paths, connect))
-      throw new AssertionError("An email code that needed a second factor remained pending");
+    expect(CloudDeviceAccount.CodeOutcome.EXPIRED, account.verifySignInCode(method, destination, "123456"), "A code that needed a second factor remained pending");
+    if (submitted != Collections.frequency(cloud.paths, verify) || exchanges != Collections.frequency(cloud.paths, connect))
+      throw new AssertionError("A code that needed a second factor remained pending");
     cloud.exchangeOrganization = ACCOUNT;
-    account.sendEmailSignInCode(CLIENT_ID, "staging", destination);
-    if (account.verifyEmailSignInCode(destination, "123456") != CloudDeviceAccount.EmailSignIn.REFUSED
-        || cloud.sessionAccess != null || account.session() != null || cloud.latest().grant.acknowledged)
+    account.sendSignInCode(CLIENT_ID, "staging", method, destination);
+    expect(CloudDeviceAccount.CodeOutcome.REFUSED, account.verifySignInCode(method, destination, "123456"), "A key outside the verified organization was accepted");
+    if (cloud.sessionAccess != null || account.session() != null || cloud.latest().grant.acknowledged)
       throw new AssertionError("A key outside the verified organization was stored");
     account.retryRevocation();
     cloud.exchangeOrganization = ORGANIZATION;
-    account.sendEmailSignInCode(CLIENT_ID, "staging", destination);
-    try {
-      account.verifyEmailSignInCode(destination, "654321");
-      throw new AssertionError("A wrong code was accepted");
-    } catch (IOException expected) { }
-    if (account.verifyEmailSignInCode(destination, "123456") != CloudDeviceAccount.EmailSignIn.SIGNED_IN
-        || cloud.sessionAccess != null || !ACCOUNT.equals(account.session().accountId()) || status(account) != 200 || !cloud.latest().grant.acknowledged)
-      throw new AssertionError("Email sign-in did not save only the acknowledged device credential");
-    if (account.verifyEmailSignInCode(destination, "123456") != CloudDeviceAccount.EmailSignIn.REFUSED)
-      throw new AssertionError("A completed code was used twice");
+    refuseCodes(account, cloud, method, destination);
+    receiveUnconfirmedCodes(account, cloud, method, destination);
+    interruptExchange(account, cloud, method, destination);
+    account.sendSignInCode(CLIENT_ID, "staging", method, destination);
+    cloud.code = "222222";
+    expect(CloudDeviceAccount.CodeOutcome.SENT, account.sendSignInCode(CLIENT_ID, "staging", method, destination), "A code was not sent again");
+    expect(CloudDeviceAccount.CodeOutcome.OUTDATED_CODE, account.verifySignInCode(method, destination, "123456"), "Sending again kept the first code");
+    expect(CloudDeviceAccount.CodeOutcome.WRONG_CODE, account.verifySignInCode(method, destination, "333333"), "A code that was never sent had the wrong answer");
+    expect(CloudDeviceAccount.CodeOutcome.SIGNED_IN, account.verifySignInCode(method, destination, "222222"), "The right code after a wrong one did not sign in");
+    cloud.code = "123456";
+    if (cloud.sessionAccess != null || !ACCOUNT.equals(account.session().accountId()) || status(account) != 200 || !cloud.latest().grant.acknowledged)
+      throw new AssertionError("Code sign-in did not save only the acknowledged device credential");
+    expect(CloudDeviceAccount.CodeOutcome.EXPIRED, account.verifySignInCode(method, destination, "222222"), "A completed code was used twice");
     account.clear();
     account.retryRevocation();
     cloud.logoutUnavailable = true;
-    account.sendEmailSignInCode(CLIENT_ID, "staging", destination);
+    account.sendSignInCode(CLIENT_ID, "staging", method, destination);
     int logoutRequests = Collections.frequency(cloud.paths, logout);
-    if (account.verifyEmailSignInCode(destination, "123456") != CloudDeviceAccount.EmailSignIn.SIGNED_IN
-        || Collections.frequency(cloud.paths, logout) != logoutRequests + 1 || cloud.sessionAccess == null
+    expect(CloudDeviceAccount.CodeOutcome.SIGNED_IN, account.verifySignInCode(method, destination, "123456"), "A temporary-session logout outage interrupted sign-in");
+    if (Collections.frequency(cloud.paths, logout) != logoutRequests + 1 || cloud.sessionAccess == null
         || !ACCOUNT.equals(account.session().accountId()) || !cloud.latest().grant.acknowledged)
       throw new AssertionError("A temporary-session logout outage interrupted acknowledged sign-in");
+    cloud.logoutUnavailable = false;
+    cloud.sessionAccess = cloud.sessionRefresh = null;
     account.clear();
     account.retryRevocation();
+  }
+
+  private static void refuseCodes(CloudDeviceAccount account, Cloud cloud, CloudDeviceAccount.CodeMethod method, String destination) throws Exception {
+    long until = System.currentTimeMillis() + 90_000;
+    Reply wait = Reply.json(429, new JSONObject().put("error", "rate_limited").put("retryAt", until));
+    Reply outage = Reply.json(503, new JSONObject().put("error", "service_unavailable").put("retryAt", until));
+    for (Reply refusal : List.of(wait, outage)) {
+      var expected = refusal == wait ? CloudDeviceAccount.CodeOutcome.WAIT : CloudDeviceAccount.CodeOutcome.UNAVAILABLE;
+      cloud.codeRefusal = refusal;
+      var first = account.sendSignInCode(CLIENT_ID, "staging", method, destination);
+      expect(expected, first, "A refused first send had the wrong answer");
+      if (first.until() != until || first.codeLength() != 0) throw new AssertionError("A refused send lost its retry time or promised a code");
+      expect(CloudDeviceAccount.CodeOutcome.EXPIRED, account.verifySignInCode(method, destination, "123456"), "A refused first send left an attempt");
+      cloud.codeRefusal = null;
+      account.sendSignInCode(CLIENT_ID, "staging", method, destination);
+      cloud.codeRefusal = refusal;
+      expect(expected, account.sendSignInCode(CLIENT_ID, "staging", method, destination), "A refused second send had the wrong answer");
+      var checked = account.verifySignInCode(method, destination, "123456");
+      expect(expected, checked, "A refused check had the wrong answer");
+      if (checked.until() != until) throw new AssertionError("A refused check lost its retry time");
+      cloud.codeRefusal = null;
+      expect(CloudDeviceAccount.CodeOutcome.SIGNED_IN, account.verifySignInCode(method, destination, "123456"), "A passing refusal ended the code already sent");
+      account.clear();
+      account.retryRevocation();
+    }
+    account.sendSignInCode(CLIENT_ID, "staging", method, destination);
+    cloud.dropCodeReply = true;
+    expect(CloudDeviceAccount.CodeOutcome.UNAVAILABLE, account.verifySignInCode(method, destination, "123456"), "A lost check reply had the wrong answer");
+    cloud.dropCodeReply = false;
+    expect(CloudDeviceAccount.CodeOutcome.OUTDATED_CODE, account.verifySignInCode(method, destination, "123456"), "A code spent by a lost check had the wrong answer");
+    Map<CloudDeviceAccount.CodeOutcome, Reply> ending = new LinkedHashMap<>();
+    ending.put(CloudDeviceAccount.CodeOutcome.EXPIRED, Reply.refused("credential_expired"));
+    ending.put(CloudDeviceAccount.CodeOutcome.TOO_MANY_TRIES, Reply.json(403, new JSONObject().put("error", "access_denied").put("reason", "challenge_locked")));
+    ending.put(CloudDeviceAccount.CodeOutcome.REFUSED, Reply.json(403, new JSONObject().put("error", "access_denied").put("reason", "account_inactive")));
+    for (var refusal : ending.entrySet()) {
+      account.sendSignInCode(CLIENT_ID, "staging", method, destination);
+      cloud.codeRefusal = refusal.getValue();
+      expect(refusal.getKey(), account.verifySignInCode(method, destination, "123456"), "An ending refusal had the wrong answer");
+      cloud.codeRefusal = null;
+      if (!account.isDeviceOnly()) throw new AssertionError("An ended attempt stayed on the device after " + refusal.getKey());
+    }
+    cloud.codeRefusal = Reply.json(400, new JSONObject().put("error", "invalid_request"));
+    expect(CloudDeviceAccount.CodeOutcome.INVALID_DESTINATION, account.sendSignInCode(CLIENT_ID, "staging", method, destination), "A destination the cloud does not serve had the wrong answer");
+    cloud.codeRefusal = null;
+    if (!account.isDeviceOnly()) throw new AssertionError("A refused destination left an attempt");
+  }
+
+  private static void receiveUnconfirmedCodes(CloudDeviceAccount account, Cloud cloud, CloudDeviceAccount.CodeMethod method, String destination) throws Exception {
+    Map<String, Reply> failures = new LinkedHashMap<>();
+    failures.put("lost reply", null);
+    failures.put("delivery failure", Reply.json(503, new JSONObject().put("error", "provider_unavailable").put("retryable", true)));
+    failures.put("gateway failure", Reply.json(502, new JSONObject()));
+    for (var failure : failures.entrySet()) for (boolean again : new boolean[] { false, true }) {
+      String during = " after a " + failure.getKey() + (again ? " on a second send" : " on a first send");
+      if (again) expect(CloudDeviceAccount.CodeOutcome.SENT, account.sendSignInCode(CLIENT_ID, "staging", method, destination), "The first code was not sent");
+      cloud.code = "444444";
+      cloud.dropCodeReply = failure.getValue() == null;
+      cloud.deliveryFailure = failure.getValue();
+      var answer = account.sendSignInCode(CLIENT_ID, "staging", method, destination);
+      expect(CloudDeviceAccount.CodeOutcome.UNAVAILABLE, answer, "The send had the wrong answer" + during);
+      if (answer.until() != 0 || answer.codeLength() != 6) throw new AssertionError("The person was not told a code may arrive" + during);
+      cloud.dropCodeReply = false;
+      cloud.deliveryFailure = null;
+      cloud.code = "123456";
+      if (again) expect(CloudDeviceAccount.CodeOutcome.OUTDATED_CODE, account.verifySignInCode(method, destination, "123456"), "The replaced code had the wrong answer" + during);
+      expect(CloudDeviceAccount.CodeOutcome.SIGNED_IN, account.verifySignInCode(method, destination, "444444"), "The newest code did not sign in" + during);
+      account.clear();
+      account.retryRevocation();
+    }
+  }
+
+  private static void interruptExchange(CloudDeviceAccount account, Cloud cloud, CloudDeviceAccount.CodeMethod method, String destination) throws Exception {
+    Reply outage = Reply.json(503, new JSONObject().put("error", "service_unavailable"));
+    for (String step : List.of("/api/v1/app-auth/connect", "/api/v1/app-auth/mobile/token", "/api/v1/app-auth/mobile/ack"))
+      for (Reply failure : java.util.Arrays.asList(outage, null)) {
+        boolean acknowledging = step.endsWith("/ack");
+        var expected = acknowledging ? CloudDeviceAccount.CodeOutcome.ACKNOWLEDGMENT_PENDING : CloudDeviceAccount.CodeOutcome.INTERRUPTED;
+        String during = " at " + step + (failure == null ? " after a lost reply" : " during an outage");
+        account.sendSignInCode(CLIENT_ID, "staging", method, destination);
+        cloud.brokenPath = step;
+        cloud.brokenReply = failure;
+        expect(expected, account.verifySignInCode(method, destination, "123456"), "An interrupted exchange had the wrong answer" + during);
+        cloud.brokenPath = null;
+        cloud.brokenReply = null;
+        if (account.session() != null || cloud.sessionAccess != null) throw new AssertionError("An interrupted exchange left a session" + during);
+        if (acknowledging) {
+          int asked = cloud.challenges.size();
+          expect(expected, account.verifySignInCode(method, destination, "123456"), "A waiting key was forgotten by the next check" + during);
+          expect(expected, account.sendSignInCode(CLIENT_ID, "staging", method, destination), "A waiting key was forgotten by the next send" + during);
+          if (cloud.challenges.size() != asked) throw new AssertionError("A code was sent while a key waited" + during);
+          if (!account.finishAcknowledgment()) throw new AssertionError("The waiting key could not be acknowledged" + during);
+        } else {
+          if (!account.isDeviceOnly()) throw new AssertionError("A spent code stayed on the device" + during);
+          expect(CloudDeviceAccount.CodeOutcome.EXPIRED, account.verifySignInCode(method, destination, "123456"), "A spent code was sent again" + during);
+          account.sendSignInCode(CLIENT_ID, "staging", method, destination);
+          expect(CloudDeviceAccount.CodeOutcome.SIGNED_IN, account.verifySignInCode(method, destination, "123456"), "A new code did not sign in" + during);
+        }
+        if (!ACCOUNT.equals(account.session().accountId()) || !cloud.latest().grant.acknowledged) throw new AssertionError("Sign-in did not finish" + during);
+        account.clear();
+        account.retryRevocation();
+      }
+  }
+
+  private static void readWrittenPhoneNumbers(CloudDeviceAccount account, Cloud cloud) throws Exception {
+    for (String written : List.of("4155550123", "(415) 555-0123", "415.555.0123", " 1-415-555-0123 ", "+1 (415) 555 0123", "415\u2011555\u20110123")) {
+      expect(CloudDeviceAccount.CodeOutcome.SENT, account.sendSignInCode(CLIENT_ID, "staging", CloudDeviceAccount.CodeMethod.PHONE, written), "An ordinary written number was refused");
+      if (!"+14155550123".equals(cloud.codeDestination)) throw new AssertionError("A written number reached a different phone");
+    }
+    int requested = cloud.paths.size();
+    for (String written : List.of("", "911", "555-0123", "115-555-0123", "415-055-0123", "415-555-0123 x9", "+1 415 555 012", "2415 555 0123"))
+      expect(CloudDeviceAccount.CodeOutcome.INVALID_DESTINATION, account.sendSignInCode(CLIENT_ID, "staging", CloudDeviceAccount.CodeMethod.PHONE, written), "An unusable number was accepted");
+    if (cloud.paths.size() != requested) throw new AssertionError("An unusable number reached the cloud");
+    account.cancelSignInCode();
   }
 
   private static int duties(File directory) throws Exception {
@@ -695,7 +891,7 @@ public final class CloudDeviceAccountJourney {
     URL.setURLStreamHandlerFactory((protocol) -> !"https".equals(protocol) ? null : new URLStreamHandler() {
       @Override protected URLConnection openConnection(URL url) throws IOException {
         if (!"cloud.example.test".equals(url.getHost()) || url.getPort() != -1) throw new IOException("Unexpected cloud host " + url.getHost());
-        return new URL("http", "127.0.0.1", port, url.getFile()).openConnection();
+        return new AndroidConnection((HttpURLConnection) new URL("http", "127.0.0.1", port, url.getFile()).openConnection());
       }
     });
     File home = Files.createTempDirectory("cloud-device-account").toFile();
@@ -824,7 +1020,9 @@ public final class CloudDeviceAccountJourney {
     upgradeUnleasedAccount(account, cloud, home, false);
     upgradeUnleasedAccount(account, cloud, home, true);
     upgradeUnleasedAccountWithNativeGoogle(account, cloud);
-    signInWithEmail(account, cloud);
+    signInWithCode(account, cloud, CloudDeviceAccount.CodeMethod.EMAIL, " Member@EXAMPLE.test ", "member@example.test", "other@example.test");
+    signInWithCode(account, cloud, CloudDeviceAccount.CodeMethod.PHONE, "(415) 555-0123", "+14155550123", "415-555-0199");
+    readWrittenPhoneNumbers(account, cloud);
     seen.put("newEnrollmentSurvivedLateRefreshRefusal", reEnrollDuringRefusal(account, cloud, slots, false));
     seen.put("newEnrollmentSurvivedLateRenewalRefusal", reEnrollDuringRefusal(account, cloud, slots, true));
     seen.put("acknowledgmentOutcomeMatchesStorage", acknowledgmentOutcomeMatchesStorage(account, cloud, slots));

@@ -5569,11 +5569,11 @@ module node {
   import { signInWithProof } from "../src/identity-store.vibe"
   import { cloudWorker, googleMountWorker, type CloudBindings } from "../src/worker.vibe"
   import { googleRequest } from "../src/google.vibe"
-  import { startFakeServer } from "./support/fakes.ts"
+  import { startFakeServer, stripeCatalog } from "./support/fakes.ts"
   import { htmlAtLimit, htmlOverLimit, htmlReadSummary, mimeBoundaryPayload, mimeReadSummary } from "./support/fakes/google-gmail.ts"
   import { googleIdentityFake } from "./support/google-identity-fake.ts"
   import { openBackupDatabase } from "./support/password-backup.ts"
-  import { secrets } from "./support/profile.ts"
+  import { catalogPrices, secrets, testProfile } from "./support/profile.ts"
   import { registerClients, workerBindings } from "./support/worker.ts"
   import { clefWorker } from "./support/clef.ts"
 
@@ -5706,14 +5706,23 @@ module node {
         NATIVE_CLIENT_ID: client.clientId, NATIVE_AUTH_CALLBACK: client.signInReturn, NATIVE_CLIENT_REGISTRY: JSON.stringify([client]),
         GOOGLE_CLIENT_ID: "fixture-client", GOOGLE_CLIENT_SECRET: "fixture-secret", GOOGLE_CONNECT_TOKEN_KEY: "11".repeat(32),
       } satisfies CloudBindings
+      fakes.mount("/stripe/", stripeCatalog(catalogPrices))
+      const bound = JSON.parse(env.CLOUD_PROFILE) as ReturnType<typeof testProfile>
+      const { staging } = bound.environments
+      const workspaceEnv = { ...env, CLOUD_PROFILE: JSON.stringify({ ...bound, environments: { ...bound.environments, staging: {
+        ...staging, capabilities: [...staging.capabilities, "billing"],
+        billing: { ...testProfile(fakes.url).environments.staging.billing, lifetimeProEmailDomain: "workspace.example" },
+      } } }) } satisfies CloudBindings
       const scopes = ["openid", "email", "gmail.readonly", "gmail.send", "gmail.modify", "calendar.events.readonly", "calendar.events.owned"]
         .map((scope) => scope.includes(".") ? "https://www.googleapis.com/auth/" + scope : scope)
       const calls: string[] = []
       let version = 789
       let folder = "INBOX"
       let verifiedSubject = subject
-      let revokeDuringConsent: (() => Promise<void>) | undefined
+      let duringConsent: (() => Promise<void>) | undefined
       let verifiedEmail = email
+      let emailVerified = true
+      let hostedDomain: string | undefined
       let tokenScopes = scopes
       let issueRefreshToken = true
       const selectedMessage = "https://gmail.googleapis.com/gmail/v1/users/me/messages/selected-mail"
@@ -5725,8 +5734,8 @@ module node {
           return Response.json({ access_token: "fixture-access", ...(issueRefreshToken ? { refresh_token: "fixture-refresh" } : {}), scope: tokenScopes.join(" ") })
         }
         if (url.href === "https://openidconnect.googleapis.com/v1/userinfo") {
-          await revokeDuringConsent?.()
-          return Response.json({ sub: verifiedSubject, email: verifiedEmail, email_verified: true })
+          await duringConsent?.()
+          return Response.json({ sub: verifiedSubject, email: verifiedEmail, email_verified: emailVerified, ...(hostedDomain === undefined ? {} : { hd: hostedDomain }) })
         }
         if (url.href === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send") return Response.json({ id: "sent-from-mount" })
         const address = url.origin + url.pathname
@@ -5868,11 +5877,71 @@ module node {
       const stillLinked = await status()
       const afterOtherDisconnect = await connectedAccounts()
       const nativeDisconnect = await disconnect(device)
-      revokeDuringConsent = async () => {
+      duringConsent = async () => {
         const revoked = await mountedWorker.fetch(new Request(api + "/api/v1/api-keys/current", { method: "DELETE", headers: device }), env)
         if (revoked.status !== 204) throw new Error(`Device revocation returned ${revoked.status}`)
       }
       const expiredDuringConsent = await connectNative(device)
+      duringConsent = undefined
+      const googleCalls = () => calls.filter((line) => line === "POST https://oauth2.googleapis.com/token").length
+      const holdings = async (accountId: string) => ({
+        methods: (await fixture.db.query<{ method: string }>(
+          "SELECT provider || ' ' || provider_subject AS method FROM cloud_sign_in_identities WHERE account_id = $1 ORDER BY method", [accountId])).rows.map((row) => row.method),
+        connected: (await fixture.db.query<{ subject: string }>("SELECT subject FROM cloud_google_connections WHERE account_id = $1", [accountId])).rows.map((row) => row.subject),
+      })
+      const codeAccount = async (provider: "email" | "sms", codeSubject: string) => {
+        const { account } = await Effect.runPromise(Effect.provide(
+          signInWithProof(fixture.db, { provider, subject: codeSubject, email: provider === "email" ? codeSubject : null }), SecureRandom.layerWebCrypto))
+        const headers = await recordedGoogleDevice(fixture.db, account.id, client.clientId)
+        const connect = async (googleSubject: string, googleEmail: string, verified = true, bindings: CloudBindings = env, workspace?: string) => {
+          verifiedSubject = googleSubject
+          verifiedEmail = googleEmail
+          emailVerified = verified
+          hostedDomain = workspace
+          const response = await mountedWorker.fetch(new Request(root + "connect/native", {
+            method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(selection),
+          }), bindings)
+          const answer = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.optionalKey(Schema.String) }))(await response.json())
+          return [response.status, answer.error]
+        }
+        return { id: account.id, connect, holds: () => holdings(account.id) }
+      }
+      const coded = await codeAccount("email", "coded@example.test")
+      const codedRefused = [await coded.connect("coded-google", "someone@example.test"), await coded.connect("coded-google", "coded@example.test", false)]
+      const codedBefore = await coded.holds()
+      const codedConnected = await coded.connect("coded-google", "Coded@Example.test")
+      const codedAfter = await coded.holds()
+      const laterGoogle = await signInGoogle("coded-google", "coded@example.test")
+      const secondGoogle = await coded.connect("another-google", "coded@example.test")
+      const codedAgain = [await coded.connect("coded-google", "coded@example.test"), await coded.connect("coded-google", "coded@example.test")]
+      const callsAtLimit = googleCalls()
+      const codedLimited = await coded.connect("coded-google", "coded@example.test")
+      const callsAfterLimit = googleCalls()
+      const codedFinally = await coded.holds()
+      const claimant = await codeAccount("email", "claimant@example.test")
+      const otherBefore = await holdings(other.account.id)
+      const inUse = await claimant.connect("different-google-owner", "claimant@example.test")
+      const inUseUnchanged = [await claimant.holds(), JSON.stringify(await holdings(other.account.id)) === JSON.stringify(otherBefore)]
+      const raced = await codeAccount("email", "raced@example.test")
+      const racing = async (change: () => Promise<unknown>) => {
+        duringConsent = async () => { await change() }
+        const refused = await raced.connect("raced-google", "raced@example.test")
+        duringConsent = undefined
+        return [refused, await raced.holds()]
+      }
+      const provenEmail = async (address: string) => { await fixture.db.query("UPDATE accounts SET email = $2 WHERE key = $1", [raced.id, address]) }
+      const emailChanged = await racing(() => provenEmail("moved@example.test"))
+      await provenEmail("raced@example.test")
+      const takenElsewhere = await racing(() => signInGoogle("raced-google", "racer@example.test"))
+      const otherGoogleLinked = await racing(() => signInGoogle("rival-google", "raced@example.test"))
+      const phone = await codeAccount("sms", "+14155550123")
+      const callsBeforePhone = googleCalls()
+      const phoneRefused = await phone.connect("phone-google", "phone@example.test")
+      const phoneCalls = googleCalls() - callsBeforePhone
+      const staff = await codeAccount("email", "staff@workspace.example")
+      const outsideWorkspace = await staff.connect("outside-workspace", "staff@workspace.example", true, workspaceEnv)
+      const staffBefore = await staff.holds()
+      const insideWorkspace = await staff.connect("inside-workspace", "staff@workspace.example", true, workspaceEnv, "workspace.example")
       return {
         refusals, preflight: [preflight.status, preflight.headers.get("access-control-allow-origin"), preflight.headers.get("access-control-allow-credentials")],
         start: [opened.status, opened.headers.get("access-control-allow-origin"), authorization.origin, authorization.pathname, callback.origin, callback.pathname],
@@ -5895,6 +5964,11 @@ module node {
           selected: [widened.status, widenedScopes, unnamed.status, unnamedScopes, partial.status],
           connected: [nativeResponse.status, nativeLinked.connected, nativeLinked.accountId === verified.account.id, nativeLinked.identity?.email, nativeLinked.grantedScopes],
           mail: [lease.status, read.status, message.accountId === owner.account.id, message.bodyText],
+          codeAccount: {
+            refused: codedRefused, before: codedBefore, connected: codedConnected, after: codedAfter, sameAccount: laterGoogle.account.id === coded.id,
+            second: secondGoogle, again: codedAgain, limited: [codedLimited, callsAfterLimit - callsAtLimit], finally: codedFinally,
+            inUse, inUseUnchanged, raced: { emailChanged, takenElsewhere, otherGoogleLinked }, phone: [phoneRefused, phoneCalls, await phone.holds()], workspace: [outsideWorkspace, staffBefore, insideWorkspace, await staff.holds()],
+          },
           disconnected: [otherConnected.status, bothConnected.length === 2 && bothConnected.includes(verified.account.id) && bothConnected.includes(other.account.id),
             unrelatedDisconnect.status, afterOtherDisconnect.length === 1 && afterOtherDisconnect[0] === verified.account.id,
             stillLinked.connectionId === nativeLinked.connectionId, nativeDisconnect.status, (await status()).connected],
@@ -6479,7 +6553,7 @@ it.live('A reviewed link decision stays within the current account and candidate
 }, 30_000)
 
 
-it.live(`Use mounted Google consent on the web and tablet, send once, ask for access again, then disconnect (spec/cloud/deployment.md, "A Worker routes the declared Google mount, then the server table, then direct Worker paths"; spec/cloud/identity/accounts.md, "A sign-in lands on the account holding its subject, else on the one holding its proven address, else on a new account, and never on an account that is not active"; spec/cloud/identity/federatedSignIn.md, "Story: Connect mail and calendar from the same Google sheet"; spec/cloud/identity/federatedSignIn.md, "A native connect stores tokens only for the signed-in account's own Google identity and only the selected scopes Google granted"; spec/cloud/identity/sessions.md, "A mail or calendar route admits a session or a device lease, and refuses the device key"; spec/cloud/index.md, "An approved connection grants the owner only the selected reads"; spec/cloud/index.md, "Story: Connect Google mail and calendar"; spec/cloud/index.md, "Google sign-in and read access require separate permission")`, () => effect {
+it.live(`Use mounted Google consent on the web and tablet, send once, ask for access again, then disconnect (spec/cloud/deployment.md, "A Worker routes the declared Google mount, then the server table, then direct Worker paths"; spec/cloud/identity/accounts.md, "A sign-in lands on the account holding its subject, else on the one holding its proven address, else on a new account, and never on an account that is not active"; spec/cloud/identity/federatedSignIn.md, "Story: Connect mail and calendar from the same Google sheet"; spec/cloud/identity/federatedSignIn.md, "A native connect stores tokens only for the signed-in account's own Google identity and only the selected scopes Google granted"; spec/cloud/identity/federatedSignIn.md, "A native connect on the Google mount links a Google identity only to an account that has none and whose proven address Google verifies"; spec/cloud/identity/sessions.md, "A mail or calendar route admits a session or a device lease, and refuses the device key"; spec/cloud/index.md, "An approved connection grants the owner only the selected reads"; spec/cloud/index.md, "Story: Connect Google mail and calendar"; spec/cloud/index.md, "Google sign-in and read access require separate permission")`, () => effect {
   const got = try tryPromise(() => openGoogleMountConnector())
   try check(() => assert.deepStrictEqual(got, {
     refusals: [403, 403, 401, 401, 404, 404],
@@ -6505,6 +6579,21 @@ it.live(`Use mounted Google consent on the web and tablet, send once, ask for ac
           "https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send", "openid"], 400],
       connected: [200, true, true, "mount-owner@example.test", ["openid", "email", "https://www.googleapis.com/auth/gmail.readonly"]],
       mail: [200, 200, true, "Mail for this mounted account"],
+      codeAccount: {
+        refused: Array.from({ length: 2 }, () => [409, "google_reconnect_required"]), before: { methods: ["email coded@example.test"], connected: [] },
+        connected: [200, undefined], after: { methods: ["email coded@example.test", "google coded-google"], connected: ["coded-google"] }, sameAccount: true,
+        second: [409, "google_reconnect_required"], again: [[200, undefined], [200, undefined]], limited: [[429, "rate_limited"], 0],
+        finally: { methods: ["email coded@example.test", "google coded-google"], connected: ["coded-google"] },
+        inUse: [409, "identity_in_use"], inUseUnchanged: [{ methods: ["email claimant@example.test"], connected: [] }, true],
+        raced: {
+          emailChanged: [[409, "google_reconnect_required"], { methods: ["email raced@example.test"], connected: [] }],
+          takenElsewhere: [[409, "identity_in_use"], { methods: ["email raced@example.test"], connected: [] }],
+          otherGoogleLinked: [[409, "google_reconnect_required"], { methods: ["email raced@example.test", "google rival-google"], connected: [] }],
+        },
+        phone: [[409, "google_reconnect_required"], 0, { methods: ["sms +14155550123"], connected: [] }],
+        workspace: [[409, "google_reconnect_required"], { methods: ["email staff@workspace.example"], connected: [] },
+          [200, undefined], { methods: ["email staff@workspace.example", "google inside-workspace"], connected: ["inside-workspace"] }],
+      },
       disconnected: [200, true, 200, true, true, 200, false],
     },
   }))
