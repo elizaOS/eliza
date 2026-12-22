@@ -582,9 +582,16 @@ export async function openChatDb(
       const pattern = `%${escapeSqlLikePattern(needle)}%`
       let rows: RawMessageRow[]
       try {
-        rows = chatId
-          ? (db.queryAll(SEARCH_BY_CHAT_SQL, [chatId, pattern, pattern, scanCap]) as RawMessageRow[])
-          : (db.queryAll(SEARCH_SQL, [pattern, pattern, scanCap]) as RawMessageRow[])
+        // SQLite LOWER() folds ASCII only, so its LIKE prefilter can never match
+        // a non-ASCII needle against uppercase text or handles. Scan the same
+        // bounded newest batch unfiltered and let the JS fold below decide.
+        rows = /[^\x00-\x7F]/.test(needle)
+          ? chatId
+            ? (db.queryAll(RECENT_BY_CHAT_SQL, [chatId, scanCap]) as RawMessageRow[])
+            : (db.queryAll(RECENT_SQL, [scanCap]) as RawMessageRow[])
+          : chatId
+            ? (db.queryAll(SEARCH_BY_CHAT_SQL, [chatId, pattern, pattern, scanCap]) as RawMessageRow[])
+            : (db.queryAll(SEARCH_SQL, [pattern, pattern, scanCap]) as RawMessageRow[])
       } catch (error) {
         return runSync(
           Effect.fail(

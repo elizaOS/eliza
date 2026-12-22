@@ -159,7 +159,7 @@ module node {
     db.prepare(`
       INSERT INTO message (ROWID, guid, text, attributedBody, date, date_read, date_edited, date_retracted, is_from_me, is_read, is_sent, is_delivered, item_type, reply_to_guid, associated_message_guid, associated_message_type, associated_message_emoji, cache_has_attachments, service, handle_id)
       VALUES
-        (1, 'guid-1', 'Hello from Alice', NULL, 750000000000000000, 0, 0, 0, 0, 1, 0, 1, 0, NULL, NULL, 0, NULL, 0, 'iMessage', 1),
+        (1, 'guid-1', 'Hello from Alice Äpfel', NULL, 750000000000000000, 0, 0, 0, 0, 1, 0, 1, 0, NULL, NULL, 0, NULL, 0, 'iMessage', 1),
         (2, 'guid-2', NULL, ?, 750000001000000000, 0, 0, 0, 0, 1, 0, 1, 0, 'guid-1', NULL, 0, NULL, 1, 'iMessage', 1),
         (3, 'guid-3', '', NULL, 750000002000000000, 0, 0, 0, 0, 1, 0, 1, 0, NULL, 'p:0/guid-1', 2000, NULL, 0, 'iMessage', 1),
         (4, 'guid-4', 'Group ping', NULL, 750000003000000000, 0, 0, 0, 0, 1, 0, 1, 0, NULL, NULL, 0, NULL, 0, 'iMessage', 2),
@@ -404,7 +404,9 @@ async function runNativeChatDbJourney(): Promise<void> {
     if (!reader) return
     const rows = reader.fetchNewMessages(0, 50)
     assert.strictEqual(rows.length, 5)
-    assert.strictEqual(rows[0].text, "Hello from Alice")
+    assert.strictEqual(rows[0].text, "Hello from Alice Äpfel")
+    assert.deepStrictEqual(reader.searchMessages({ query: "äpfel" }).map((row) => row.rowId), [1])
+    assert.deepStrictEqual(reader.searchMessages({ query: "ÄPFEL" }).map((row) => row.rowId), [1])
     assert.strictEqual(rows[1].text, "Decoded from attributedBody!")
     assert.strictEqual(rows[1].replyToGuid, "guid-1")
     assert.strictEqual(rows[1].attachments.length, 1)
