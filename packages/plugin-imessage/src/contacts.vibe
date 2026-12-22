@@ -310,13 +310,44 @@ export async function listAllContacts(): Promise<FullContact[]> {
   return response ? fullContactsFromNativeRows(response.contacts) : []
 }
 
+function isValidLabeledValues(rows: unknown): boolean {
+  return rows === undefined || (Array.isArray(rows) && rows.every((row) =>
+    isRecord(row) &&
+    typeof row.value === "string" &&
+    row.value.trim() !== "" &&
+    (row.label === undefined || typeof row.label === "string")))
+}
+
+function isValidStringList(rows: unknown): boolean {
+  return rows === undefined || (Array.isArray(rows) && rows.every((row) => typeof row === "string" && row.trim() !== ""))
+}
+
+export function isValidNewContactInput(input: unknown): input is NewContactInput {
+  if (!isRecord(input)) return false
+  return (input.firstName === undefined || typeof input.firstName === "string") &&
+    (input.lastName === undefined || typeof input.lastName === "string") &&
+    isValidLabeledValues(input.phones) &&
+    isValidLabeledValues(input.emails)
+}
+
+export function isValidContactPatch(patch: unknown): patch is ContactPatch {
+  if (!isRecord(patch)) return false
+  return (patch.firstName === undefined || typeof patch.firstName === "string") &&
+    (patch.lastName === undefined || typeof patch.lastName === "string") &&
+    isValidLabeledValues(patch.addPhones) &&
+    isValidStringList(patch.removePhones) &&
+    isValidLabeledValues(patch.addEmails) &&
+    isValidStringList(patch.removeEmails)
+}
+
 export async function addContact(input: NewContactInput): Promise<string | null> {
+  if (!isValidNewContactInput(input)) return null
   const response = await callContactsBridge("addContact", (b) => b.addContact(JSON.stringify(input)))
   return response?.id ?? null
 }
 
 export async function updateContact(personId: string, patch: ContactPatch): Promise<boolean> {
-  if (!isValidIMessageContactId(personId)) return false
+  if (!isValidIMessageContactId(personId) || !isValidContactPatch(patch)) return false
   if (
     patch.firstName === undefined &&
     patch.lastName === undefined &&

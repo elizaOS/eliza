@@ -9,7 +9,7 @@ import {
 } from "@elizaos/core"
 import { imessageSetupState } from "../gen/imessage__context.effect.vibe"
 import { WebResponse } from "./blooio.vibe"
-import type { ContactPatch, NewContactInput } from "./contacts.vibe"
+import { isValidContactPatch, isValidNewContactInput, type ContactPatch, type NewContactInput } from "./contacts.vibe"
 import { imessageServiceKey, type IMessageService } from "./service.vibe"
 import {
   DEFAULT_MESSAGES_LIMIT,
@@ -194,7 +194,12 @@ function contactIdError(parsed: Exclude<ParsedContactId, { readonly ok: true }>)
 }
 
 function hasContactFields(body: NewContactInput): boolean {
-  return Boolean(body.firstName || body.lastName || body.phones?.length || body.emails?.length)
+  return Boolean(
+    (typeof body.firstName === "string" && body.firstName.trim() !== "") ||
+    (typeof body.lastName === "string" && body.lastName.trim() !== "") ||
+    (Array.isArray(body.phones) && body.phones.length > 0) ||
+    (Array.isArray(body.emails) && body.emails.length > 0),
+  )
 }
 
 function parseSendBody(raw: unknown): { readonly ok: true; readonly data: ParsedSendBody } | { readonly ok: false; readonly error: string } {
@@ -416,7 +421,7 @@ export const imessageDataRoutes: readonly IMessageRouteDefinition[] = [
     handler: (req, res, runtime) =>
       runDataRoute(res, runtime, "addContact threw", async (service) => {
         const body = (req.body && typeof req.body === "object" ? req.body : {}) as NewContactInput
-        if (!hasContactFields(body)) {
+        if (!isValidNewContactInput(body) || !hasContactFields(body)) {
           res.status(400).json(buildSetupError("bad_request", "at least one of firstName, lastName, phones, or emails is required"))
           return
         }
@@ -435,6 +440,10 @@ export const imessageDataRoutes: readonly IMessageRouteDefinition[] = [
     handler: (req, res, runtime) =>
       runContactByIdRoute(req, res, runtime, "updateContact threw", async (service, id) => {
         const body = (req.body && typeof req.body === "object" ? req.body : {}) as ContactPatch
+        if (!isValidContactPatch(body)) {
+          res.status(400).json(buildSetupError("bad_request", "contact patch fields are malformed"))
+          return
+        }
         const ok = await service.updateContact(id, body)
         if (!ok) {
           res.status(500).json(buildSetupError("internal_error", "contact update failed"))
@@ -506,7 +515,7 @@ export async function handleIMessageRoute(
   if (method === "POST" && pathname === "/api/imessage/contacts") {
     const body = await helpers.readJsonBody<NewContactInput>(req, res, { maxBytes: MAX_WEBHOOK_BODY_BYTES })
     if (!body) return true
-    if (!hasContactFields(body)) {
+    if (!isValidNewContactInput(body) || !hasContactFields(body)) {
       helpers.error(res, "at least one of firstName, lastName, phones, or emails is required", 400)
       return true
     }
@@ -529,6 +538,10 @@ export async function handleIMessageRoute(
     }
     const body = await helpers.readJsonBody<ContactPatch>(req, res, { maxBytes: MAX_WEBHOOK_BODY_BYTES })
     if (!body) return true
+    if (!isValidContactPatch(body)) {
+      helpers.error(res, "contact patch fields are malformed", 400)
+      return true
+    }
     const ok = await service.updateContact(parsed.id, body)
     if (!ok) helpers.error(res, "contact update failed", 500)
     else helpers.json(res, { id: parsed.id, updated: true })
@@ -603,7 +616,7 @@ export function imessageLocalRoutes(target: () => IMessageService | undefined): 
     }),
     local("POST", "/api/imessage/contacts", async (input, service) => {
       const body = (input.body && typeof input.body === "object" ? input.body : {}) as NewContactInput
-      if (!hasContactFields(body)) {
+      if (!isValidNewContactInput(body) || !hasContactFields(body)) {
         return { status: 400, body: { error: "at least one of firstName, lastName, phones, or emails is required" } }
       }
       const id = await service.addContact(body)
@@ -611,6 +624,7 @@ export function imessageLocalRoutes(target: () => IMessageService | undefined): 
     }),
     contactById("PATCH", async (id, input, service) => {
       const body = (input.body && typeof input.body === "object" ? input.body : {}) as ContactPatch
+      if (!isValidContactPatch(body)) return { status: 400, body: { error: "contact patch fields are malformed" } }
       const ok = await service.updateContact(id, body)
       return ok ? { status: 200, body: { id, updated: true } } : { status: 500, body: { error: "contact update failed" } }
     }),

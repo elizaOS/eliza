@@ -815,6 +815,18 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
       rawBody: "x".repeat(256 * 1024 + 1),
     })
     assert.strictEqual(localWebhookTooLarge.status, 413)
+    const localMalformedContact = await imessageLocalRoutes(() => service).find((r) => r.method === "POST" && r.path === "/api/imessage/contacts")!.handler({
+      parameters: new Map(),
+      query: new Map(),
+      body: { phones: "+15557654321" },
+    })
+    assert.strictEqual(localMalformedContact.status, 400)
+    const localMalformedPatch = await imessageLocalRoutes(() => service).find((r) => r.method === "PATCH" && r.path === "/api/imessage/contacts/{id}")!.handler({
+      parameters: new Map([["id", "person-1"]]),
+      query: new Map(),
+      body: { addPhones: "+15557654321" },
+    })
+    assert.strictEqual(localMalformedPatch.status, 400)
     let routeJson: unknown = null
     const routeMatched = await handleIMessageRoute(
       { url: "/api/imessage/status" },
