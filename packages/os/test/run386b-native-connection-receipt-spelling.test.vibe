@@ -10,6 +10,12 @@ it("A native connection reads past its spelling", async () => {
   assert.isTrue(Number.isNaN(nativeNumber(true)))
   assert.strictEqual(nativeNumber(" 1_0\u2066 "), 10)
   assert.throws(() => plainFrame({ type: "chunk", [" type\u2066"]: "pong" }))
+  assert.strictEqual(plainFrame({ toString: "kept" }).toString, "kept")
+  assert.strictEqual(plainFrame({ constructor: "kept" }).constructor, "kept")
+  assert.deepStrictEqual(plainFrame(JSON.parse('{"__proto__":{"x":1}}')).__proto__, { x: 1 })
+  assert.throws(() => plainFrame({ type: "chunk", index: "1.5" }))
+  assert.throws(() => plainFrame({ type: "chunk", count: 2.5 }))
+  assert.strictEqual(plainFrame({ type: "chunk", index: "1_0" }).index, 10)
   let created = 0
   const browser = { alarms: { get: async () => ({ periodInMinutes: "0.5\ufe0f" }), create: async () => { created += 1 }, onAlarm: { addListener: () => {} } } }
   const connection = new NativeConnection({ browser, nativeHost: "host", hello: async () => ({ profileId: "profile-1" }), onCommand: async () => {}, report: () => {} } as never)
