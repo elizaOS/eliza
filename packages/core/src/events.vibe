@@ -169,33 +169,55 @@ function readViewType(value: unknown): NavigateViewType | undefined {
     : undefined
 }
 
+module node {
+  /** @throws {never} */
+  export function isPlainRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+  }
+
+  /** @throws {never} */
+  export function ownField(record: Record<string, unknown>, key: string): unknown {
+    return Object.hasOwn(record, key) ? record[key] : undefined
+  }
+}
+import { isPlainRecord, ownField } from node
+
 export function normalizeShellNavigateViewPayload(
   data: Record<string, unknown>,
 ): ShellNavigateViewPayload {
-  const views = Array.isArray(data.views)
-    ? data.views.filter(
+  if (!isPlainRecord(data)) {
+    return { alwaysOnTop: false }
+  }
+  const rawViews = ownField(data, "views")
+  const views = Array.isArray(rawViews)
+    ? rawViews.filter(
       (value): value is string => typeof value === "string" && value.length > 0,
     )
     : undefined
 
   const completedActionHandoffId = normalizeCompletedActionHandoffId(
-    data.completedActionHandoffId,
+    ownField(data, "completedActionHandoffId"),
   )
+  const viewId = ownField(data, "viewId")
+  const viewPath = ownField(data, "viewPath")
+  const viewLabel = ownField(data, "viewLabel")
+  const source = ownField(data, "source")
+  const action = ownField(data, "action")
 
   return {
-    viewId: typeof data.viewId === "string" ? data.viewId : undefined,
-    viewPath: typeof data.viewPath === "string" ? data.viewPath : undefined,
-    viewLabel: typeof data.viewLabel === "string" ? data.viewLabel : undefined,
-    viewType: readViewType(data.viewType),
-    source: data.source === "agent" || data.source === "user"
-      ? data.source
+    viewId: typeof viewId === "string" ? viewId : undefined,
+    viewPath: typeof viewPath === "string" ? viewPath : undefined,
+    viewLabel: typeof viewLabel === "string" ? viewLabel : undefined,
+    viewType: readViewType(ownField(data, "viewType")),
+    source: source === "agent" || source === "user"
+      ? source
       : undefined,
-    action: typeof data.action === "string" ? data.action : undefined,
-    subview: readNonEmptyString(data.subview),
+    action: typeof action === "string" ? action : undefined,
+    subview: readNonEmptyString(ownField(data, "subview")),
     views: views && views.length > 0 ? views : undefined,
-    layout: readNonEmptyString(data.layout),
-    placement: readNonEmptyString(data.placement),
-    alwaysOnTop: data.alwaysOnTop === true,
+    layout: readNonEmptyString(ownField(data, "layout")),
+    placement: readNonEmptyString(ownField(data, "placement")),
+    alwaysOnTop: ownField(data, "alwaysOnTop") === true,
     ...(Object.hasOwn(data, "payload") ? { payload: data.payload } : {}),
     ...(completedActionHandoffId ? { completedActionHandoffId } : {}),
   }
@@ -205,8 +227,8 @@ export function createShellNavigateViewWsFrame(
   payload: ShellNavigateViewPayload,
 ): ShellNavigateViewWsFrame {
   return {
+    ...(isPlainRecord(payload) ? payload : {}),
     type: SHELL_NAVIGATE_VIEW_WS_EVENT,
-    ...payload,
   }
 }
 
