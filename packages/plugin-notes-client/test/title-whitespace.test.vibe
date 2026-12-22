@@ -1,0 +1,40 @@
+// spec/notes/read.md, "Story: Search private notes and share only what I select"
+import { assert, it } from "@effect/vitest"
+import { selectedNotes, type NotesAuthority, type NotesProposal, type NotesReadPorts } from "../src/index.vibe"
+
+it.effect('A title query matches a note title across whitespace runs (spec/notes/read.md, "Story: Search private notes and share only what I select")', effect () => {
+  const owner = {
+    ownerId: "owner-1",
+    agentId: "agent-1",
+    installationId: "install-1",
+    enrollmentId: "enroll-1",
+    origin: "phone",
+    scope: "notes",
+  }
+  const proposal: NotesProposal = { proposalId: "proposal-1", operationId: "operation-1", digest: "digest-1", owner }
+  const authority: NotesAuthority = { ...proposal, viewRevision: 1, view: "home", foreground: true, permitted: true }
+  const raw = JSON.stringify({
+    version: 2,
+    collectionId: "123e4567-e89b-12d3-a456-426614174000",
+    records: [{ id: "note-1", kind: "text", title: "My  Note", body: "hello" }],
+    deleted: [],
+  })
+  const ports: NotesReadPorts = {
+    current: () => authority,
+    readCommitted: () => Effect.succeed({ revision: "revision-1", raw }),
+    choose: () => Effect.succeed(undefined),
+    review: () => Effect.succeed(true),
+    hasClaim: () => true,
+  }
+  const session = try selectedNotes(ports)
+  const prepared = try session.prepare({ type: "notes_query", query: { kind: "title", text: "my note" } }, proposal)
+  const receipt = try prepared.execute({ proposalId: "proposal-1", operationId: "operation-1", attemptId: 1 })
+  assert.strictEqual(receipt.kind, "notes_query")
+  if (receipt.kind === "notes_query" && "basis" in receipt) {
+    assert.strictEqual(receipt.basis, "title-match")
+  }
+  if (receipt.kind === "notes_query" && "record" in receipt) {
+    assert.strictEqual(receipt.record.fields.title, "My  Note")
+    assert.strictEqual(receipt.record.fields.body, "hello")
+  }
+})
