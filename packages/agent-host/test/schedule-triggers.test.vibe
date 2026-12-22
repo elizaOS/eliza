@@ -5,6 +5,7 @@ import { startAgent } from "../src/host/process.vibe"
 import type { ScheduledMessagesReader } from "../src/schedule/reviewed-messages.vibe"
 import { triggersModuleName } from "../src/schedule/trigger-routes.vibe"
 import { notificationsModuleName } from "../src/notifications/module.vibe"
+import { noticeBody } from "../src/schedule/trigger-delivery.vibe"
 import { cloudFake, deviceKey, host, scratch } from "./support/kernel.vibe"
 import { launchDocument, launchFrame, messagesReviewTestKey, type Scratch } from "./support/scratch.ts"
 import type { CloudFake } from "./support/cloud-fake.ts"
@@ -720,3 +721,11 @@ it.effect('An unsupported event trigger is disabled at boot and can be edited to
     enabled: { status: 200, enabled: true },
   }))
 }, 120_000)
+
+it.effect('A trigger notice body never ends inside a character (spec/agent/schedule/triggers.md, "A run that stored a reply leaves the owner one notice that opens its conversation")', effect () => {
+  const reply = `${"a".repeat(398)}\u{1F600}${"b".repeat(10)}`
+  try Effect.try(() => assert.deepStrictEqual(
+    { body: noticeBody(reply), short: noticeBody("  Plants watered.  ") },
+    { body: `${"a".repeat(398)}…`, short: "Plants watered." },
+  ))
+})
