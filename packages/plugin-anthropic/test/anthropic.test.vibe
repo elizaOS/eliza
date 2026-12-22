@@ -36,6 +36,7 @@ import {
   plugin,
   shouldEnable,
 } from "../src/index.vibe"
+import { readToolChoice } from "../src/tools.vibe"
 
 module node {
   import { mkdtemp, rm, writeFile } from "node:fs/promises"
@@ -1256,5 +1257,14 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       ANTHROPIC_TEMPERATURE_LOCKED_MODELS: "claude-opus-4-8, claude-sonnet-5",
     })
     assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
+  })
+  it("reads object tool choices as the choice they name", () => {
+    assert.deepStrictEqual(readToolChoice({ type: "none" } as never), { type: "none" })
+    assert.deepStrictEqual(readToolChoice({ type: "any" } as never), { type: "any" })
+    assert.deepStrictEqual(readToolChoice({ type: "auto" } as never), { type: "auto" })
+    assert.deepStrictEqual(readToolChoice({ type: "required" } as never), { type: "any" })
+    assert.deepStrictEqual(readToolChoice({ type: "none", name: "SHELL" } as never), { type: "none" })
+    assert.deepStrictEqual(readToolChoice({ name: "SHELL" } as never), { type: "tool", name: "SHELL" })
+    assert.strictEqual(readToolChoice({ type: "mystery", name: "SHELL" } as never), undefined)
   })
 })
