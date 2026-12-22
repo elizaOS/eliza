@@ -95,6 +95,8 @@ function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<stri
   return undefined
 }
 
+const PYTHON_BUNDLED_INLINE_FLAG = /^-[bBdEhiIOPqsSuvVx]+c$/
+
 function firstPositionalArg(args: readonly string[]): string | undefined {
   for (const arg of args) {
     const trimmed = arg.trim()
@@ -112,6 +114,9 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
   if (blockedFlags !== undefined) {
     const matched = findBlockedFlag(args, blockedFlags)
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
+    if ((normalized === "python" || normalized === "python3") && args.some((arg) => PYTHON_BUNDLED_INLINE_FLAG.test(arg.trim()))) {
+      return `stdio argument flag "-c" is blocked for "${normalized}"`
+    }
   }
   const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
   if (blockedPositional !== undefined) {

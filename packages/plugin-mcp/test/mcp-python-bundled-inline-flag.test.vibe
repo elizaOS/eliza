@@ -1,0 +1,16 @@
+// spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { validateStdioArgs } from "../src/index.vibe"
+
+it.effect("A Python inline-code flag bundled behind flag-only options stays blocked (spec/mcp/index.md, \"A server connection needs enabled configuration and a validated transport\")", effect () => {
+  try Effect.try(() => {
+    assert.ok(validateStdioArgs("python3", ["-Ic", "print(1)"]) !== undefined)
+    assert.ok(validateStdioArgs("python", ["-sc", "print(1)"]) !== undefined)
+    assert.ok(validateStdioArgs("python3", ["-OOc", "print(1)"]) !== undefined)
+    assert.ok(validateStdioArgs("python3", ["-Ec", "print(1)"]) !== undefined)
+    assert.strictEqual(validateStdioArgs("python3", ["server.py"]), undefined)
+    assert.strictEqual(validateStdioArgs("python3", ["-I", "server.py"]), undefined)
+    assert.strictEqual(validateStdioArgs("python3", ["-m", "mcp_server"]), undefined)
+    assert.strictEqual(validateStdioArgs("python3", ["-W", "ignore", "server.py"]), undefined)
+  })
+})
