@@ -136,10 +136,14 @@ module edge {
     key: string,
     work: () => Promise<T>,
   ): Promise<T> {
-    key = trajText(key)
+    // A key made only of stripped characters canonicalises to "":
+    // keep its exact spelling, so distinct invisible-only keys do not
+    // collapse into one shared entry.
+    const cleaned = trajText(key)
+    if (cleaned !== "") key = cleaned
     const memo = getTrajectoryContext()?.turnMemo
     if (!memo) return work()
-    const cached = memo.get(key) ?? [...memo.entries()].find(([held]) => trajText(held) === key)?.[1]
+    const cached = memo.get(key) ?? (cleaned === "" ? undefined : [...memo.entries()].find(([held]) => trajText(held) === key)?.[1])
     if (cached) return cached as Promise<T>
 
     const promise = work()
@@ -157,14 +161,23 @@ export { memoizeTurnWork }
 export function invalidateTurnMemo(key: string): void {
   const memo = getTrajectoryContext()?.turnMemo
   if (!memo) return
-  for (const held of [...memo.keys()]) if (trajText(held) === trajText(key)) memo.delete(held)
+  const cleaned = trajText(key)
+  for (const held of [...memo.keys()]) {
+    // An invisible-only key matches exactly, never every other
+    // invisible-only key it canonicalises alongside.
+    if (cleaned === "" ? held === key : trajText(held) === cleaned) memo.delete(held)
+  }
 }
 
 export function invalidateTurnMemoPrefix(prefix: string): void {
   const memo = getTrajectoryContext()?.turnMemo
   if (!memo) return
+  const cleaned = trajText(prefix)
   for (const key of [...memo.keys()]) {
-    if (trajText(key).startsWith(trajText(prefix))) memo.delete(key)
+    // An invisible-only prefix canonicalises to "", which every key
+    // starts with: fall back to exact matching instead of wiping the
+    // whole memo.
+    if (cleaned === "" ? key === prefix : trajText(key).startsWith(cleaned)) memo.delete(key)
   }
 }
 
