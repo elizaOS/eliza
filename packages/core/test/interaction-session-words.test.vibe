@@ -1,0 +1,113 @@
+// spec/core/sessions.md, "Story: Retry an interaction without repeating its external effect"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  applyMessageInteractionClaimOrThrow,
+  type MessageInteractionSession,
+} from "../src/messaging/interaction-sessions.vibe"
+import {
+  interactionSessionIdentifierWordPattern,
+  readInteractionSessionIdentifierWord,
+} from "../src/messaging/interaction-session-words.vibe"
+
+const UUID = "123e4567-e89b-12d3-a456-426614174000"
+const REFERENCE = "0123456789abcdef0123456789abcdef"
+const NOW = Date.parse("2026-12-22T00:00:00.000Z")
+
+function session(): MessageInteractionSession {
+  return {
+    sessionVersion: 1,
+    reference: REFERENCE,
+    purpose: "choice",
+    blockKind: "choice",
+    flow: "native",
+    profileId: "conversational-v1",
+    bindings: {
+      actorId: UUID,
+      audience: { kind: "owner", id: UUID },
+      agentId: UUID,
+      connector: { source: "discord", accountId: "account-1" },
+      roomId: UUID,
+      sourceMessageId: "msg-1",
+    },
+    responseSchema: {
+      fields: [{ name: "value", type: "text", required: true }],
+      additionalFields: false,
+    },
+    presetResponse: null,
+    authorization: {
+      decisionId: "decision-1",
+      policyRevision: "2026-12-22",
+      decidedAt: "2026-12-22T00:00:00.000Z",
+      state: "active",
+      revokedAt: null,
+    },
+    effect: { kind: "approve" },
+    createdAt: "2026-12-22T00:00:00.000Z",
+    expiresAt: "2026-12-22T01:00:00.000Z",
+    consume: { state: "pending" },
+    revision: 0,
+  }
+}
+
+function claim(replayKey: string, claimId: string) {
+  return {
+    ...session().bindings,
+    reference: REFERENCE,
+    replayKey,
+    response: { value: "yes" },
+    claimId,
+    now: NOW,
+    claimTtlMs: 30_000,
+  }
+}
+
+function refuses(replayKey: string, claimId: string): boolean {
+  try {
+    applyMessageInteractionClaimOrThrow(session(), claim(replayKey, claimId))
+    return false
+  } catch {
+    return true
+  }
+}
+
+describe("interaction session identifier words", () => {
+  it("reads shipped identifier words exactly, case preserved", () => {
+    for (const value of [UUID, REFERENCE, "replay-1", "discord", "owner", "account-1", "msg-1", "decision-1", "2026-12-22", "approve", "café", "x"]) {
+      assert.strictEqual(readInteractionSessionIdentifierWord(value), value)
+      assert.isTrue(interactionSessionIdentifierWordPattern.test(value), value)
+    }
+  })
+
+  it("refuses identifier words that render as nothing or carry invisible characters", () => {
+    for (const value of ["\u2800", "\ufe0f", "\u034f", "\u115f", "\u3164", "\ue000", "\u0378", "\u200b", "replay-1\u2800", "a\u202eb", "a\u0001b", "", " replay-1", "replay-1 ", "replay 1", "msg-1\u00a0", " ", "\u00a0"]) {
+      assert.strictEqual(readInteractionSessionIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(interactionSessionIdentifierWordPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readInteractionSessionIdentifierWord(42), undefined)
+    assert.strictEqual(readInteractionSessionIdentifierWord(null), undefined)
+    assert.strictEqual(readInteractionSessionIdentifierWord(undefined), undefined)
+  })
+
+  it("admits a shipped-shape claim and refuses respelled claim and replay words", () => {
+    const acquired = applyMessageInteractionClaimOrThrow(session(), claim("replay-1", REFERENCE))
+    assert.strictEqual(acquired.status, "acquired")
+    if (acquired.session.consume.state === "claimed") {
+      assert.strictEqual(acquired.session.consume.replayKey, "replay-1")
+      assert.strictEqual(acquired.session.consume.claimId, REFERENCE)
+    } else {
+      assert.fail("claim was not recorded")
+    }
+
+    for (const [replayKey, claimId] of [
+      [" replay-1", REFERENCE],
+      ["replay-1 ", REFERENCE],
+      ["\u2800", REFERENCE],
+      ["replay-1\u2800", REFERENCE],
+      ["replay-1", ` ${REFERENCE}`],
+      ["replay-1", "\u200b"],
+      ["replay-1", ""],
+    ] as const) {
+      assert.isTrue(refuses(replayKey, claimId), JSON.stringify([replayKey, claimId]))
+    }
+  })
+})
