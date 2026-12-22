@@ -74,7 +74,9 @@ export function verifyLoopbackToken(header: string | undefined, token: Redacted.
 }
 
 export function boundedSignalTimeoutMs(timeoutMs: number | undefined): number | undefined {
-  return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : undefined
+  if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) return undefined
+  const floored = Math.floor(timeoutMs)
+  return floored >= 1 && floored <= 4_294_967_295 ? floored : undefined
 }
 
 export function androidLoopbackSignalApi(

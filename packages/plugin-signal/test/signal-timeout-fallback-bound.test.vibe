@@ -6,4 +6,7 @@ it("NaN loopback timeout drops to the backend default", () => {
   assert.strictEqual(boundedSignalTimeoutMs(Number.POSITIVE_INFINITY), undefined)
   assert.strictEqual(boundedSignalTimeoutMs(undefined), undefined)
   assert.strictEqual(boundedSignalTimeoutMs(5_000), 5_000)
+  assert.strictEqual(boundedSignalTimeoutMs(-1), undefined)
+  assert.strictEqual(boundedSignalTimeoutMs(0), undefined)
+  assert.strictEqual(boundedSignalTimeoutMs(4_294_967_296), undefined)
 })
