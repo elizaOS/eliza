@@ -61,6 +61,16 @@ it.effect(`Resolve identities, isolate tenants, and atomically merge duplicates 
       assert.deepStrictEqual(otherEdges, [{ edgeSpace: "other", fromId: "ada", toId: "ada-dup", relation: "alias" }])
       assert.strictEqual(afterResolve, "ada")
     })
+
+    try recordGraphIdentity({ tenant: "owner", entity: "grace", identitySource: " GitHub ", identityValue: "gracehopper" })
+    const lowerResolve = try resolveIdentity("owner", "github", "gracehopper")
+    const upperResolve = try resolveIdentity("owner", "GITHUB", "gracehopper")
+    const emailUpperResolve = try resolveIdentity("owner", "EMAIL", "ada@example.com")
+    try Effect.try(() => {
+      assert.strictEqual(lowerResolve, "grace")
+      assert.strictEqual(upperResolve, "grace")
+      assert.strictEqual(emailUpperResolve, "ada")
+    })
   }
 })
 
