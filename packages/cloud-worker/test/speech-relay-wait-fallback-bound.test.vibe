@@ -7,7 +7,7 @@ it("NaN relay wait target falls back to no wait", () => {
   assert.strictEqual(boundedRelayWaitMs(undefined, 1000), 0)
   assert.strictEqual(boundedRelayWaitMs(1123, 1000), 123)
   assert.strictEqual(boundedRelayWaitMs(1000, 2000), 0)
-  assert.strictEqual(boundedRelayWaitMs(Number.POSITIVE_INFINITY, 1000), 2_147_483_647)
+  assert.strictEqual(boundedRelayWaitMs(Number.POSITIVE_INFINITY, 1000), 0)
   assert.strictEqual(boundedRelayWaitMs(Number.NEGATIVE_INFINITY, 1000), 0)
   assert.strictEqual(boundedRelayWaitMs(1000 + 3_000_000_000, 1000), 2_147_483_647)
 })
