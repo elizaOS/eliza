@@ -772,3 +772,28 @@ describe("AgentRuntime ModelType.DECISION end-to-end SecretSwap and PII boundary
     assert.strictEqual(TYPESAFE_DECISION_PROVIDER, "typesafe-ai")
   })
 })
+
+describe("Calibrated mock accented words", () => {
+  it.live("scores a mock decision whose state spells the criterion with accents", () => effect {
+    const mock = createCalibratedMockDecisionModel()
+    const result = try runAsync(() => mock.decide({
+      state: { message: "The r\u00e9sum\u00e9 is ready" },
+      questions: {
+        route: {
+          type: "choice",
+          instructions: "Pick the next routing decision.",
+          criteria: {
+            other: "Unrelated zebra handling.",
+            resume: "Resume document handling.",
+          },
+        },
+      },
+    }))
+    if (result.answers.route?.type === "choice") {
+      assert.strictEqual(result.answers.route.choice, "resume")
+      assert.isTrue((result.answers.route.probabilities.resume ?? 0) > (result.answers.route.probabilities.other ?? 0))
+    } else {
+      assert.fail("expected choice answer")
+    }
+  })
+})
