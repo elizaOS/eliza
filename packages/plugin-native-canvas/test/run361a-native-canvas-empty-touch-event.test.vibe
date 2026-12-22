@@ -15,6 +15,11 @@ describe("observeCanvasTouch empty touches", () => {
     try scoped(effect {
       try observeCanvasTouch(() => frame, "drawing", (event) => { forwarded.push(event) }, port as never)
       handler?.({ type: "start", touches: [], timestamp: 500 })
+      handler?.({ type: "end", touches: [], timestamp: 501 })
+      handler?.({ type: "cancel", touches: [], timestamp: 502 })
+      handler?.({ type: "start", touches: [{ id: Number.NaN, x: 10, y: 20 }], timestamp: 503 })
+      handler?.({ type: "start", touches: [{ id: 1, x: 10, y: 20, force: Number.POSITIVE_INFINITY }], timestamp: 504 })
+      handler?.({ type: "start", touches: [{ id: 1, x: 10, y: 20 }, { id: 1, x: 11, y: 21 }], timestamp: 505 })
       handler?.({ type: "start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 516 })
     })
     try Effect.try(() => assert.deepStrictEqual(forwarded.map((event) => event.timestamp), [516]))
