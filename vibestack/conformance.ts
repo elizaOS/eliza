@@ -1068,7 +1068,7 @@ export function receiptProblem<S, E>(oracle: Oracle<S, E>, found: Found<E>, even
   if (!Array.isArray(receipts)) return `the application's receipts are ${show(receipts)}, not a list`;
   for (const r of receipts as Filed[]) {
     const debt = r?.step === null;
-    if (!r || typeof r !== "object" || typeof r.spec !== "string" || typeof r.effect !== "string" || !(debt ? r.event === null : typeof r.step === "string"))
+    if (!r || typeof r !== "object" || Array.isArray(r) || Object.keys(r).some((key) => !["spec", "effect", "step", "event"].includes(key)) || typeof r.spec !== "string" || !r.spec.trim() || typeof r.effect !== "string" || !r.effect.trim() || !(debt ? r.event === null : typeof r.step === "string" && !!r.step.trim()))
       return `${show(r)} is not a receipt that fileReceipt or fileDebt made`;
     if (r.spec !== found.spec) return `the application filed a receipt of ${r.effect} for ${r.spec}, not for ${found.spec}`;
     if (debt) continue;
