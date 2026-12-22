@@ -123,12 +123,14 @@ export const formEvaluator: RegisteredEvaluator = defineEvaluator(formEvaluatorI
     CaptureAnswer: async (input, { runtime, message }) => {
       const resolved = await resolveWorkingSession(runtime, message, input.sessionId)
       if (!resolved.ok) return undefined
+      const question = input.question.trim()
+      const field = resolved.service.getDefinition(resolved.target.session.formId)?.fieldMap.get(question)
       const outcome = await resolved.service.recordAnswer(
         { ownerId: resolved.ownerId, sessionId: resolved.target.sessionId },
         {
-          question: input.question.trim(),
+          question,
           answerText: input.answerText.trim(),
-          confirmed: input.confirmed,
+          confirmed: input.confirmed && !(field?.requiresConfirmation ?? false),
           version: resolved.target.session.revision,
         },
       ).catch(() => undefined)
