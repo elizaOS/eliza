@@ -2782,3 +2782,38 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
   })
   try tryPromise(() => removeDir(root))
 })
+
+it.effect('A ripgrep fallback search honours the file type it was asked for (spec/codingTools/fileSession.md, "READ, WRITE, EDIT and FILE work on workspace files for an admin")', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("coding-tools-grep-type-"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "a.ts"), "const needle = 1\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "b.tsx"), "const needle = 2\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "c.py"), "needle = 3\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "d.txt"), "needle\n"))
+  const search = (type: string) => tryPromise(() => fallbackGrepWalkNode({
+    root,
+    admit: async (_filePath: string) => true,
+    regex: /needle/,
+    type,
+    mode: "content",
+    showLineNumbers: true,
+    contextBefore: 0,
+    contextAfter: 0,
+    headLimit: 500,
+    maxOutputBytes: 65536,
+    deadline: Date.now() + 30_000,
+  }))
+  const ts = try search("ts")
+  const py = try search("py")
+  const unknown = try search("not-a-type")
+  try check(() => {
+    assert.match(ts.stdout, /a\.ts:1:const needle = 1/)
+    assert.match(ts.stdout, /b\.tsx:1:const needle = 2/)
+    assert.notMatch(ts.stdout, /c\.py/)
+    assert.notMatch(ts.stdout, /d\.txt/)
+    assert.match(py.stdout, /c\.py:1:needle = 3/)
+    assert.notMatch(py.stdout, /a\.ts/)
+    assert.strictEqual(unknown.unknownType, true)
+    assert.strictEqual(unknown.stdout, "")
+  })
+  try tryPromise(() => removeDir(root))
+})
