@@ -1,0 +1,126 @@
+// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  PhotoGraphRefused,
+  armManagedPhotoGraphGeofences,
+  armPhotoGraphRegion,
+  currentPhotoGraphIndex,
+  disarmPhotoGraphRegion,
+  filterUnindexedAssetIds,
+  indexPhotoGraphAsset,
+  photoGraphIdentifierWordsValid,
+  photoGraphMachine,
+  readPhotoGraphIdentifierWord,
+  selectGeofenceCandidates,
+  type PhotoGraphPlugin,
+  type PhotoGraphRecord,
+} from "../src/index.vibe"
+
+const checkEqual = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function place(id: string): PhotoGraphRecord {
+  return {
+    id,
+    source: "screenshot",
+    kind: "place",
+    title: "Saved Spot",
+    summary: "Neighborhood spot",
+    url: null,
+    placeName: "1 Main St, San Francisco, CA",
+    merchant: null,
+    amountText: null,
+    latitude: 37.76,
+    longitude: -122.42,
+    deadlineAt: null,
+    capturedAt: "2026-11-29T10:00:00Z",
+  }
+}
+
+describe("photo graph identifier words", () => {
+  it("reads shipped asset, place and region words exactly, case preserved", () => {
+    for (const value of ["asset-1", "asset-a", "asset:demo-zara-receipt", "spot-1", "stale-region", "__proto__"]) {
+      assert.strictEqual(readPhotoGraphIdentifierWord(value), value)
+    }
+    assert.isTrue(photoGraphIdentifierWordsValid(["asset-1", undefined, "spot-1"]))
+    assert.isTrue(photoGraphIdentifierWordsValid([]))
+  })
+
+  it("refuses padded, blank and respelled identifier words instead of aliasing a clean one", () => {
+    for (const value of [" asset-1", "asset-1 ", "\tasset-a", "", " ", "spot-1\u200b", "\u200b", "\u00a0spot-1", "stale-\u00a0region", "spot-1\u202e", "asset-1\u0085", "asset-a\u0007", "spot-1\n", "\ufeffasset-1", "spot-1\u2060", "asset 1"]) {
+      assert.strictEqual(readPhotoGraphIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readPhotoGraphIdentifierWord(42), undefined)
+    assert.strictEqual(readPhotoGraphIdentifierWord(null), undefined)
+    assert.isFalse(photoGraphIdentifierWordsValid(["asset-1", "spot-1\u200b"]))
+  })
+
+  it("skips padded or respelled asset candidates instead of cleaning them into another asset", () => {
+    assert.deepStrictEqual(
+      filterUnindexedAssetIds(["asset-1", "", "asset-2", "asset-2", "asset-3"], ["asset-1"]),
+      ["asset-2", "asset-3"],
+    )
+    assert.deepStrictEqual(
+      filterUnindexedAssetIds([" asset-2", "asset-2\u200b", "asset-2", "\u00a0", "asset-3"], [" asset-1", "asset-3\u200b"]),
+      ["asset-2", "asset-3"],
+    )
+  })
+
+  it("selects geofence candidates by exact place word only", () => {
+    const selected = selectGeofenceCandidates([
+      place(" spot-1"),
+      place("spot-1"),
+      place("spot-1"),
+      place("spot-2\u200b"),
+      place("spot-2"),
+      place(""),
+    ])
+    assert.deepStrictEqual(selected.map((candidate) => candidate.id), ["spot-1", "spot-2"])
+  })
+
+  it.effect('refuses padded or respelled asset and region words before the machine, and arms only exact region words (spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits")', effect () => {
+    provide photoGraphMachine() {
+      const indexed = try indexPhotoGraphAsset("PhotosAuthorized", "asset-a")
+      const paddedIndex = indexPhotoGraphAsset("PhotosAuthorized", " asset-b") catch (error) => error instanceof PhotoGraphRefused ? "refused" : "other"
+      const respelledIndex = indexPhotoGraphAsset("PhotosAuthorized", "asset-b\u200b") catch (error) => error instanceof PhotoGraphRefused ? "refused" : "other"
+      try armPhotoGraphRegion("stale-region")
+      const paddedArm = armPhotoGraphRegion(" spot-9") catch (error) => error instanceof PhotoGraphRefused ? "refused" : "other"
+      const respelledDisarm = disarmPhotoGraphRegion("stale-region\u202e") catch (error) => error instanceof PhotoGraphRefused ? "refused" : "other"
+      const beforeManaged = try currentPhotoGraphIndex()
+
+      let lastArmOptions: { readonly maxRegions?: number; readonly regionIds?: readonly string[] } | undefined
+      const port = {
+        getSavedPlaces: async () => ({ places: [place(" spot-1"), place("spot-1"), place("spot-2\u200b"), place("spot-2")] }),
+        armGeofences: async (options: { readonly maxRegions?: number; readonly regionIds?: readonly string[] }) => {
+          lastArmOptions = options
+          return { ok: true, ...(options?.regionIds === undefined ? {} : { regionIds: options.regionIds }) }
+        },
+      } as unknown as PhotoGraphPlugin
+      const managed = try armManagedPhotoGraphGeofences(port, 3)
+      const afterManaged = try currentPhotoGraphIndex()
+
+      try checkEqual({
+        totalScans: indexed.totalScans,
+        paddedIndex,
+        respelledIndex,
+        paddedArm,
+        respelledDisarm,
+        beforeRegions: beforeManaged.monitoredRegions,
+        managedCount: managed.monitoredCount,
+        managedRegionIds: managed.regionIds,
+        passedRegionIds: lastArmOptions?.regionIds,
+        afterRegions: afterManaged.monitoredRegions,
+      }, {
+        totalScans: 1,
+        paddedIndex: "refused",
+        respelledIndex: "refused",
+        paddedArm: "refused",
+        respelledDisarm: "refused",
+        beforeRegions: ["stale-region"],
+        managedCount: 2,
+        managedRegionIds: ["spot-1", "spot-2"],
+        passedRegionIds: ["spot-1", "spot-2"],
+        afterRegions: ["spot-1", "spot-2"],
+      })
+    }
+  })
+})
