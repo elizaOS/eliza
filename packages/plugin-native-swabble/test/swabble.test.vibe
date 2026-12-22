@@ -169,3 +169,19 @@ it.effect('Swabble refuses start without microphone grant or owner consent and b
     missingRecognizer: undefined,
   })
 })
+
+it.effect('Wake recognizer resolution returns only a callable constructor and falls back past a non-function standard entry (spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session")', effect () => {
+  class StandardRecognizer {}
+  class WebkitRecognizer {}
+  try equal({
+    standard: resolveWakeRecognizer({ SpeechRecognition: StandardRecognizer as never, webkitSpeechRecognition: WebkitRecognizer as never }) === (StandardRecognizer as never),
+    fallback: resolveWakeRecognizer({ SpeechRecognition: {} as never, webkitSpeechRecognition: WebkitRecognizer as never }) === (WebkitRecognizer as never),
+    invalidWebkit: resolveWakeRecognizer({ webkitSpeechRecognition: "yes" as never }),
+    missing: resolveWakeRecognizer({}),
+  }, {
+    standard: true,
+    fallback: true,
+    invalidWebkit: undefined,
+    missing: undefined,
+  })
+})
