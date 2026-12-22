@@ -42,3 +42,28 @@ it.effect("resolveActionEventWorldId rejects inherited, getter-backed, and non-s
   const nullMessageResolved = try resolveActionEventWorldId(runtime as never, null as never, "test.scope")
   assert.strictEqual(nullMessageResolved, AGENT_ID)
 })
+
+it.effect("resolveActionEventWorldId rejects whitespace-only worldId and roomId", effect () => {
+  const reported: string[] = []
+  let getRoomCalls = 0
+  const runtime = {
+    agentId: AGENT_ID,
+    getRoom: async () => {
+      getRoomCalls += 1
+      return { id: ROOM_ID, worldId: "   " as unknown as UUID }
+    },
+    reportError: (_scope: string, error: unknown) => {
+      reported.push(String((error as { code?: string })?.code ?? error))
+    },
+  }
+
+  const wsWorldRes = try resolveActionEventWorldId(runtime as never, { roomId: ROOM_ID, worldId: "   " as unknown as UUID } as never, "test.scope")
+  assert.strictEqual(wsWorldRes, AGENT_ID)
+  assert.strictEqual(getRoomCalls, 1)
+  assert.deepStrictEqual(reported, ["ACTION_EVENT_ROOM_WORLD_MISSING"])
+
+  const wsRoomRes = try resolveActionEventWorldId(runtime as never, { roomId: "   " as unknown as UUID } as never, "test.scope")
+  assert.strictEqual(wsRoomRes, AGENT_ID)
+  assert.strictEqual(getRoomCalls, 1)
+  assert.deepStrictEqual(reported, ["ACTION_EVENT_ROOM_WORLD_MISSING", "ACTION_EVENT_ROOM_NOT_FOUND"])
+})

@@ -19,7 +19,7 @@ function readOwnNonEmptyString(source: unknown, key: string): string | undefined
   if (!descriptor || !("value" in descriptor) || typeof descriptor.value !== "string") {
     return undefined
   }
-  return descriptor.value.length > 0 ? descriptor.value : undefined
+  return descriptor.value.trim().length > 0 ? descriptor.value : undefined
 }
 
 effect function fallBackToAgentWorld(
