@@ -17,9 +17,29 @@ const named = (value: unknown) => Array.isArray(value) ? value.length > 0 : valu
 
 const decodeNames = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
+function splitNames(value: string): string[] {
+  const names: string[] = []
+  let current = ""
+  let quoted = false
+  let angled = 0
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index]
+    if (quoted && char === "\\" && index + 1 < value.length) {
+      current += value[index + 1]
+      index += 1
+    } else if (char === "\"") quoted = !quoted
+    else if (!quoted && char === "<") { angled += 1; current += char }
+    else if (!quoted && char === ">") { angled = Math.max(0, angled - 1); current += char }
+    else if (!quoted && angled === 0 && char === ",") { names.push(current); current = "" }
+    else current += char
+  }
+  names.push(current)
+  return names
+}
+
 function namesOf(value: unknown): readonly string[] | undefined {
   if (value === undefined || value === null || value === "") return []
-  return Option.getOrUndefined(decodeNames(typeof value === "string" ? value.split(",") : value))
+  return Option.getOrUndefined(decodeNames(typeof value === "string" ? splitNames(value) : value))
 }
 
 const draftWaits = "Gmail is not connected for reading on this phone, so no draft opened: the phone shows this email as a card that offers Inbox, where the owner connects Gmail first. Nothing was sent, and no provider draft was made."
