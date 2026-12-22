@@ -7,6 +7,7 @@ import {
   type Event,
   type SlackReplayGuard,
 } from "../gen/slack__security.effect.vibe"
+import { readSlackReplayKeyWord, readSlackSignatureWord, readSlackTimestampWord } from "./identifier-words.vibe"
 
 module node {
   import { createHmac, timingSafeEqual } from "node:crypto"
@@ -71,19 +72,19 @@ export class SlackWebhookReplayGuard {
   }
 
   verify(input: SlackWebhookVerificationInput): SlackWebhookVerificationResult {
-    const rawTs = input.timestampHeader?.trim()
-    const rawSig = input.signatureHeader?.trim()
-    if (!input.signingSecret.trim() || !rawTs || !rawSig) {
+    const rawTs = readSlackTimestampWord(input.timestampHeader)
+    const rawSig = input.signatureHeader
+    if (!input.signingSecret.trim() || input.timestampHeader === undefined || input.timestampHeader === "" || !rawSig) {
       return { verified: false, reason: "missing_headers" }
     }
-    if (!/^\d+$/.test(rawTs)) {
+    if (rawTs === undefined) {
       return { verified: false, reason: "invalid_timestamp" }
     }
     const headerSec = Number.parseInt(rawTs, 10)
     const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000)
-    const replayKey = input.eventId?.trim() || `${rawTs}:${rawSig}`
+    const replayKey = readSlackReplayKeyWord(input.eventId) ?? `${rawTs}:${rawSig}`
     const expected = computeSlackV0Signature(input.signingSecret, rawTs, input.rawBody)
-    const sigValid = rawSig.startsWith("v0=") && timingSafeSignatureEqual(expected, rawSig)
+    const sigValid = readSlackSignatureWord(rawSig) !== undefined && timingSafeSignatureEqual(expected, rawSig)
 
     if (!slackTimestampFresh(nowSec, headerSec, this.guardState.maxWindowSec)) {
       this.stepGuard({ type: "rejectWebhook", nowSec, headerSec, sigValid, replayKey })

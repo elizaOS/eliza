@@ -8,6 +8,7 @@ import {
   slackFileDownloadAccepted,
   slackFileHostTrusted,
 } from "../gen/slack__security.effect.vibe"
+import { readSlackFileUrlWord } from "./identifier-words.vibe"
 
 export error SlackFileDownloadFailed {
   code:
@@ -35,11 +36,11 @@ export interface FetchSlackFileOptions {
 }
 
 export function isTrustedSlackFileUrl(raw: string): boolean {
-  const parsed = URL.parse(raw.trim())
-  if (parsed === null || parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "") {
+  const parsed = readSlackFileUrlWord(raw)
+  if (parsed === undefined) {
     return false
   }
-  return slackFileHostTrusted(parsed.hostname.toLowerCase())
+  return slackFileHostTrusted(parsed.hostname)
 }
 
 export effect function fetchSlackFileBytes(
@@ -47,14 +48,14 @@ export effect function fetchSlackFileBytes(
   token: string | Redacted.Redacted<string>,
   options: FetchSlackFileOptions,
 ): SlackFileBytes!SlackFileDownloadFailed {
-  const parsed = URL.parse(url.trim())
-  if (parsed === null) {
+  const parsed = readSlackFileUrlWord(url)
+  if (parsed === undefined) {
     throw new SlackFileDownloadFailed({
       code: "SLACK_FILE_URL_INVALID",
       message: "Slack file URL is malformed.",
     })
   }
-  const initialHost = parsed.hostname.toLowerCase()
+  const initialHost = parsed.hostname
   if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "" || !slackFileHostTrusted(initialHost)) {
     throw new SlackFileDownloadFailed({
       code: "SLACK_FILE_HOST_UNTRUSTED",
@@ -81,7 +82,7 @@ export effect function fetchSlackFileBytes(
   })
   return try ensuring(
     effect {
-      const finalParsed = URL.parse(guarded.finalUrl)
+      const finalParsed = readSlackFileUrlWord(guarded.finalUrl) ?? URL.parse(guarded.finalUrl)
       if (finalParsed === null) {
         throw new SlackFileDownloadFailed({
           code: "SLACK_FILE_URL_INVALID",

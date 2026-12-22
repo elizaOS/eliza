@@ -1,0 +1,105 @@
+// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/security.md, "Webhook signature verification enforces timestamp freshness and bounded replay protection"; spec/slack/security.md, "Inbound Slack file downloads require HTTPS on an allowlisted Slack file host and reject HTML login pages"
+//
+// One shared reader for the identifier words Slack admission,
+// webhook verification, file download and sending bind: account,
+// team, enterprise, channel, user/bot, message/thread timestamp,
+// event and configured allowlist identifier words, the channel-type
+// word, the webhook timestamp and v0 signature words, and the
+// trusted file URL word. Each site used to trim or URL-fold these
+// words on its own, so a padded SLACK_ALLOW_FROM / SLACK_CHANNEL_IDS
+// entry granted its clean twin, padded webhook timestamp/signature
+// headers verified as the clean headers, a padded or tab/newline
+// respelled file URL folded onto the allowlisted host, and padded
+// or zero-width respelled inbound/target identifiers travelled
+// unchecked into rooms, memories and sends. These are granting or
+// binding words, so they read exact-literal only against the
+// shipped spellings: never trimmed, folded or cleaned into the word
+// they resemble, and a refused word grants/binds nothing. The one
+// protective exception is the replay key: it only ever blocks, so
+// it folds padding and invisible characters the way a respelled
+// replay would need to match the clean event it replays, mirroring
+// the guard it feeds; folding there can only refuse more.
+// eslint-disable-next-line no-control-regex -- Slack identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+const identifierWord = /^#?[A-Za-z0-9][A-Za-z0-9._:-]*$/
+const timestampWord = /^\d{1,20}$/
+const messageTimestampWord = /^\d{1,20}\.\d{1,10}$/
+const signatureWord = /^v0=[0-9a-f]{64}$/
+const channelTypeWords: ReadonlySet<string> = new Set(["im", "app_home", "mpim", "group", "channel"])
+
+export function readSlackIdentifierWord(value: unknown, limit = 128): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > limit) return undefined
+  if (refusedIdentifierCharacter.test(value)) return undefined
+  return identifierWord.test(value) ? value : undefined
+}
+
+export function readSlackTimestampWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return timestampWord.test(value) ? value : undefined
+}
+
+export function readSlackMessageTimestampWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return messageTimestampWord.test(value) ? value : undefined
+}
+
+export function readSlackSignatureWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return signatureWord.test(value) ? value : undefined
+}
+
+export function readSlackChannelTypeWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return channelTypeWords.has(value) ? value : undefined
+}
+
+// Configured allowlist entries: comma is list syntax and one space
+// after a comma stays list syntax; the entry itself reads
+// exact-literal, so a padded entry grants nobody instead of its
+// clean twin. A refused entry is dropped, never cleaned.
+export function readSlackIdentifierListWord(value: unknown): ReadonlySet<string> {
+  if (typeof value !== "string") return new Set()
+  const words = new Set<string>()
+  const entries = value.split(",")
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index] ?? ""
+    const word = readSlackIdentifierWord(index > 0 && entry.startsWith(" ") && !entry.startsWith("  ") ? entry.slice(1) : entry)
+    if (word !== undefined) words.add(word)
+  }
+  return words
+}
+
+// Protective only: the replay key never grants, it only blocks a
+// replay, so padding and invisible characters fold onto the clean
+// event word a respelled replay resembles. A word that folds to
+// nothing refuses, so the caller falls back to the exact
+// timestamp/signature key instead of a blank-ish shared key.
+export function readSlackReplayKeyWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/g, "")
+  return readSlackIdentifierWord(folded, 512)
+}
+
+// The file URL word reads exact-literal: no trim, no tab/newline
+// folding by the URL parser, and the authority itself must be the
+// shipped lowercase host spelling (refusing invisible, fullwidth
+// or uppercase respellings and any credentialed authority) before
+// the parsed host is checked against the allowlist by the caller.
+export function readSlackFileUrlWord(value: unknown): URL | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > 4096) return undefined
+  if (refusedIdentifierCharacter.test(value)) return undefined
+  const authority = /^https:\/\/([^/?#]+)/.exec(value)?.[1]
+  if (authority === undefined) return undefined
+  if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:\d{1,5})?$/.test(authority)) return undefined
+  const parsed = URL.parse(value)
+  if (parsed === null || parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "") return undefined
+  return parsed.hostname === authority.replace(/:\d+$/, "") ? parsed : undefined
+}
+
+export function slackIdentifierWordsValid(
+  words: ReadonlyArray<readonly [unknown, number?]>,
+): boolean {
+  return words.every(([word, limit]) => word === undefined || readSlackIdentifierWord(word, limit) !== undefined)
+}
