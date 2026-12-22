@@ -17,6 +17,7 @@ import {
   crossChannelContextProvider,
   curateEmailCandidates,
   emailDraftAnswer,
+  fetchInboxItems,
   extractAsciiEmailAddress,
   gmailTransportOf,
   inboxAccess,
@@ -1399,4 +1400,17 @@ it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authori
     { method: "GET", url: "/unsub" },
     { method: "GET", url: "/default-dns" },
   ])
+})
+
+it.effect(`A fetcher registration that names no fetcher keeps the registered one (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")`, effect () => {
+  const runtime = {} as IAgentRuntime
+  setInboxFetchers(runtime, {
+    gmail: async () => [
+      { id: "m1", platform: "gmail", channel: "inbox", senderName: "Alice Lee", snippet: "Urgent invoice due today", receivedAt: "2026-11-25T10:00:00.000Z", threadKey: "acct:th1", unread: true },
+    ],
+  })
+  setInboxFetchers(runtime, { gmail: undefined })
+  const fetched = try fetchInboxItems({ runtime, platforms: ["gmail"] })
+  assert.deepEqual(fetched.degraded, [])
+  assert.deepEqual(fetched.merged.map((item) => item.id), ["m1"])
 })
