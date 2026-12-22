@@ -259,12 +259,13 @@ export effect function findChat(account: TelegramAccount, name: string): Found!T
   const asked = query.toLowerCase()
   const pages = try Effect.forEach(["all", "archived"] as const, (filter) => account.chats({ filter, folderId: 0, query, cursor: "", limit: 20 }))
   const chats = pages.flatMap((page) => page.chats)
-  const exact = chats.filter((chat) => chat.title.toLowerCase() === asked || chat.username?.toLowerCase() === asked)
+  const isAddressed = addressed.test(name)
+  const exact = chats.filter((chat) => isAddressed ? chat.username?.toLowerCase() === asked : chat.title.toLowerCase() === asked || chat.username?.toLowerCase() === asked)
   if (exact.length === 1) return { kind: "found", chat: exact[0] }
   if (exact.length > 1) return { kind: "several", titles: exact.map((chat) => chat.title) }
-  if (chats.length === 1) return { kind: "found", chat: chats[0] }
-  if (chats.length > 1) return { kind: "several", titles: chats.slice(0, 5).map((chat) => chat.title) }
-  if (!addressed.test(name)) return { kind: "none" }
+  if (!isAddressed && chats.length === 1) return { kind: "found", chat: chats[0] }
+  if (!isAddressed && chats.length > 1) return { kind: "several", titles: chats.slice(0, 5).map((chat) => chat.title) }
+  if (!isAddressed) return { kind: "none" }
   const person = try account.resolve(name)
   return person === undefined ? { kind: "none" } : { kind: "found", chat: { chat: person.chat, title: [person.person.firstName, person.person.lastName].filter(Boolean).join(" "), canPost: true } }
 }
