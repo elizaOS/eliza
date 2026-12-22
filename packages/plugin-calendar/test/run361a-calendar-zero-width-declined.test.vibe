@@ -3,13 +3,19 @@ import { blockingSpans } from "../src/plugin/free-time.vibe"
 
 describe("blockingSpans zero-width declined answer", () => {
   it.effect("blocks no free time for an invitation declined past its zero-width characters", effect () => {
-    const event = (responseStatus: string) => ({
+    const event = (responseStatus: string, extra: Record<string, unknown> = {}) => ({
       title: "Dentist", description: "", location: "", isAllDay: false, status: "confirmed",
       startAt: "2026-12-16T09:00:00.000Z", endAt: "2026-12-16T10:00:00.000Z", timezone: "UTC",
       metadata: {}, attendees: [{ email: "owner@example.com", responseStatus, self: true }],
+      ...extra,
     })
     try Effect.try(() => {
       assert.deepStrictEqual(blockingSpans([event("decl\u200bined")] as never, "UTC"), [])
+      assert.deepStrictEqual(blockingSpans([event("decl\u2060ined")] as never, "UTC"), [])
+      assert.deepStrictEqual(blockingSpans([event("\u200bdeclined")] as never, "UTC"), [])
+      assert.deepStrictEqual(blockingSpans([event("declined\u200b")] as never, "UTC"), [])
+      assert.deepStrictEqual(blockingSpans([event("accepted", { metadata: { transparency: "trans\u2060parent" } })] as never, "UTC"), [])
+      assert.deepStrictEqual(blockingSpans([event("accepted", { status: "cancel\u2060led" })] as never, "UTC"), [])
       assert.strictEqual(blockingSpans([event("accepted")] as never, "UTC")?.length, 1)
     })
   })

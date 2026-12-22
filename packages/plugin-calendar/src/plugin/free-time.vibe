@@ -52,19 +52,22 @@ function occupied(event: CalendarEvent, timeZone: string): TimeWindow | undefine
   return begin === undefined || finish === undefined ? undefined : { begin, finish }
 }
 
+const plainStatus = (value: string | undefined): string =>
+  value?.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").trim().toLowerCase() ?? ""
+
 function ownerDeclined(event: CalendarEvent): boolean {
-  return event.attendees.some((attendee) => attendee.self && attendee.responseStatus?.replace(/[\u200B-\u200D\uFEFF]/g, "").trim().toLowerCase() === "declined")
+  return event.attendees.some((attendee) => attendee.self && plainStatus(attendee.responseStatus) === "declined")
 }
 
 function markedFree(event: CalendarEvent): boolean {
   const transparency = event.metadata.transparency
-  return typeof transparency === "string" && ["transparent", "free"].includes(transparency.trim().toLowerCase())
+  return typeof transparency === "string" && ["transparent", "free"].includes(plainStatus(transparency))
 }
 
 export function blockingSpans(events: readonly CalendarEvent[], timeZone: string): TimeWindow[] | undefined {
   const spans: TimeWindow[] = []
   for (const event of events) {
-    if (!eventBlocks(event.status.trim().toLowerCase() === "cancelled", ownerDeclined(event), markedFree(event))) continue
+    if (!eventBlocks(plainStatus(event.status) === "cancelled", ownerDeclined(event), markedFree(event))) continue
     const span = occupied(event, timeZone)
     if (span === undefined) return undefined
     spans.push(span)
