@@ -2303,3 +2303,17 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     unfiltered: [true, ["Taco Night Prep"]],
   }))
 })
+
+it.live('A submission retry with the same input in a different key order returns the admitted run (spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry")', effect () => {
+  const rig = try harness()
+  const { receipt } = try saved(rig, greeting)
+  const first = try rig.service.run(receipt.workflowId, {
+    input: { alpha: 1, nested: { left: "a", right: "b" }, beta: 2 },
+    submissionId: "canonical-input-retry", expectedVersionId: receipt.versionId,
+  })
+  const retry = try rig.service.run(receipt.workflowId, {
+    input: { beta: 2, nested: { right: "b", left: "a" }, alpha: 1 },
+    submissionId: "canonical-input-retry", expectedVersionId: receipt.versionId,
+  })
+  try check(() => assert.equal(retry.execution.id, first.execution.id))
+})
