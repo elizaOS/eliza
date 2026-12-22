@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { cardBrand, detectPii, luhnValid, piiText } from "../src/security/pii-detectors.vibe"
+import { cardBrand, detectPii, luhnValid, piiText, piiValue } from "../src/security/pii-detectors.vibe"
 
 it("Personal data detection reads past its spelling", () => {
   assert.strictEqual(piiText(" email\u2066 "), "email")
@@ -14,4 +14,17 @@ it("Personal data detection reads past its spelling", () => {
   const embedded = "mail a\u2069@example.com"
   const embeddedFound = detectPii(embedded).filter((m) => m.kind === "email")
   assert.strictEqual(embedded.slice(embeddedFound[0]?.start, embeddedFound[0]?.end), "a\u2069@example.com")
+  const astral = "\u{1f600}\u2066 mail a@example.com end"
+  const astralFound = detectPii(astral).filter((m) => m.kind === "email")
+  assert.strictEqual(astralFound.length, 1)
+  assert.strictEqual(astral.slice(astralFound[0]?.start, astralFound[0]?.end), "a@example.com")
+  const proto = piiValue({ ["__proto__\u2066"]: { polluted: true } }) as Record<string, unknown>
+  assert.strictEqual(Object.hasOwn(proto, "__proto__"), true)
+  assert.deepStrictEqual(proto["__proto__"], { polluted: true })
+  assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+  const cyclic: Record<string, unknown> = { kind: "email\u2066" }
+  cyclic.self = cyclic
+  const cleaned = piiValue(cyclic) as Record<string, unknown>
+  assert.strictEqual(cleaned.kind, "email")
+  assert.strictEqual(cleaned.self, cyclic)
 })

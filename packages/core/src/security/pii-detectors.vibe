@@ -7,7 +7,7 @@ import { findAllMnemonicPhrases } from "./bip39-wordlist.vibe"
 import { CEREBRAS_KEY_PATTERN, CODING_CONFIRMATION_PATTERN } from "./log-redaction.vibe"
 import { findPhoneSpans, PHONE_PATTERN } from "./phone-spans.vibe"
 
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
 export function piiText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
@@ -16,12 +16,30 @@ export function piiSource(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
 }
 
-export function piiValue(value: unknown): unknown {
+export function piiValue(value: unknown, depth = 0, seen: WeakSet<object> = new WeakSet()): unknown {
+  // A normalised key is defined as an own property (so "__proto__"
+  // cannot set the copy's prototype or silently drop the entry), the
+  // first of two keys that normalise alike wins, and cycles or nesting
+  // past the bound return as-is instead of overflowing the stack.
   if (typeof value === "string") return piiText(value)
-  if (Array.isArray(value)) return value.map((item) => piiValue(item))
+  if (depth > 64) return value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return value
+    seen.add(value)
+    const items = value.map((item) => piiValue(item, depth + 1, seen))
+    seen.delete(value)
+    return items
+  }
   if (typeof value === "object" && value !== null) {
+    if (seen.has(value)) return value
+    seen.add(value)
     const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[piiText(key)] = piiValue(item)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = piiText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: piiValue(item, depth + 1, seen), enumerable: true, writable: true, configurable: true })
+    }
+    seen.delete(value)
     return plain
   }
   return value
@@ -559,7 +577,10 @@ export function detectPii(
   const offsets: number[] = []
   for (let i = 0; i < original.length;) {
     const ch = String.fromCodePoint(original.codePointAt(i) as number)
-    if (piiSource(ch) !== "") offsets.push(i)
+    // One offset per retained UTF-16 code unit: match indices are
+    // UTF-16 positions in the stripped string, so an astral character
+    // before a match must contribute both of its units.
+    if (piiSource(ch) !== "") for (let unit = 0; unit < ch.length; unit++) offsets.push(i + unit)
     i += ch.length
   }
   offsets.push(original.length)
