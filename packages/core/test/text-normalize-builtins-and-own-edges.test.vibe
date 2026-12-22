@@ -33,6 +33,22 @@ describe("toMultilineTextOrThrow built-in objects, cross-realm errors, and own-p
     assert.strictEqual(toMultilineTextOrThrow(taggedError), "name: CustomError\nmessage: bad input")
   })
 
+  it("does not misclassify spoofed RegExp tags or prototype-only objects as RegExp", () => {
+    const spoofedTag = {
+      [Symbol.toStringTag]: "RegExp",
+      label: "keep me",
+      count: 42,
+    }
+    assert.strictEqual(toMultilineTextOrThrow(spoofedTag), "label: keep me\ncount: 42")
+
+    const fakeProto = Object.assign(Object.create(RegExp.prototype) as Record<string, unknown>, {
+      note: "still plain",
+    })
+    assert.strictEqual(toMultilineTextOrThrow(fakeProto), "note: still plain")
+
+    assert.strictEqual(toMultilineTextOrThrow(RegExp.prototype), "")
+  })
+
   it("does not charge inherited prototype keys against the own-property edge budget", () => {
     const proto: Record<string, number> = {}
     for (let i = 0; i < MAX_TEXT_NORMALIZE_EDGES + 50; i += 1) {
