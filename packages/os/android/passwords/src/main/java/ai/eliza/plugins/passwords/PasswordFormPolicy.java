@@ -1,6 +1,7 @@
 package ai.eliza.plugins.passwords;
 
 import ai.eliza.plugins.securestore.nativeonly.PasswordFacets;
+import ai.eliza.plugins.securestore.nativeonly.PaymentCardNumber;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -125,19 +126,22 @@ public final class PasswordFormPolicy {
     int[] count = {0};
     walk(root, null, null, 0, count, fields, domains, schemes, topOrigins);
 
-    List<Field> passwords = new ArrayList<>(), others = new ArrayList<>();
+    // spec/os/android/passwords/autofill.md, "A form with a card box is never a sign-in"
+    boolean cardBox = false;
+    List<Field> passwords = new ArrayList<>(), others = new ArrayList<>(), boxes = new ArrayList<>();
     for (Field field : fields) {
+      if (isCardBox(field.node)) cardBox = true;
       if (!field.node.text || field.node.id == null) continue;
       if (!forSave && !field.node.visible) continue;
+      boxes.add(field);
       if (isPassword(field.node)) passwords.add(field); else others.add(field);
     }
-    if (passwords.isEmpty()) {
-      if (!forSave && autofillCards) {
-        Target card = evaluateCardFields(packageName, hostPackage, hostIsBrowser, trust, others, domains, schemes, topOrigins);
-        if (card != null) return card;
-      }
-      throw new Rejected("No password field");
+    if (cardBox && !forSave && autofillCards) {
+      Target card = evaluateCardFields(packageName, hostPackage, hostIsBrowser, trust, boxes, domains, schemes, topOrigins);
+      if (card != null) return card;
     }
+    if (passwords.isEmpty()) throw new Rejected("No password field");
+    if (cardBox) throw new Rejected("Card form");
     if (!forSave && passwords.size() != 1) throw new Rejected("Ambiguous password fields");
     if (forSave && passwords.size() > 2) throw new Rejected("Ambiguous password fields");
     Field password = passwords.get(0);
@@ -149,6 +153,7 @@ public final class PasswordFormPolicy {
 
     String capturedPassword = null, capturedUsername = null;
     if (forSave) {
+      for (Field field : fields) if (PaymentCardNumber.valid(field.node.value)) throw new Rejected("Card number entered");
       for (Field field : passwords) {
         String value = field.node.value;
         if (value == null || value.isEmpty()) continue;
@@ -294,6 +299,18 @@ public final class PasswordFormPolicy {
       }
     }
     return false;
+  }
+
+  static boolean isCardBox(Node node) {
+    for (String hint : node.hints) if (hint != null && marksCard(hint.trim())) return true;
+    if (node.htmlAutocomplete != null)
+      for (String token : node.htmlAutocomplete.split("\\s+")) if (marksCard(token)) return true;
+    return false;
+  }
+
+  private static boolean marksCard(String token) {
+    String value = token.toLowerCase(Locale.ROOT);
+    return value.startsWith("cc-") || value.startsWith("creditcard") || value.startsWith("credit-card-");
   }
 
   static boolean isCardNumber(Node node) {

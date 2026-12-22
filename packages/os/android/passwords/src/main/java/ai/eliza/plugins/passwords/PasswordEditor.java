@@ -69,6 +69,7 @@ final class PasswordEditor implements Application.ActivityLifecycleCallbacks {
     activity.registerActivityLifecycleCallbacks(editor);
     try {
       if (entry != null) editor.show(entry);
+      access.placeDraft(request, EditorDrafts.Kind.PASSWORD, editor.password);
       editor.dialog.show();
       if (!access.deviceUnlockedCustody()) editor.deadline.watch(() -> access.unlocked(ticket) ? access.remainingMillis() : 0, editor::cancel);
     } catch (Exception failure) { editor.clear(); throw failure; }
