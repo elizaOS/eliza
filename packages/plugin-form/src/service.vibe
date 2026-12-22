@@ -16,6 +16,7 @@ import {
 } from "../gen/form.effect.vibe"
 import {
   evaluateFormVisibility,
+  InvalidFormDefinition,
   resolveFormDefinition,
   type FormDefinitionInput,
   type ResolvedFormDefinition,
@@ -102,6 +103,7 @@ export effect function startFormSession(ref: FormReference, definition: {
   readonly deadline: number
 }) {
   const key = try sessionKey(ref)
+  if (definition.fields.length === 0) throw new InvalidFormDefinition({ reason: "Form session must start with at least one visible field." })
   provide stored(key) {
     return try (try Machine).receive({
       type: "startForm",
@@ -346,6 +348,7 @@ export class FormService extends Service {
       const initialVisibility = definition !== undefined ? evaluateFormVisibility(definition, []) : undefined
       const visible = [...new Set(params.visible ?? initialVisibility?.visible ?? [])]
       const required = [...new Set(params.required ?? initialVisibility?.required ?? [])]
+      if (visible.length === 0) throw new InvalidFormDefinition({ reason: "Form session must start with at least one visible field." })
       const deadline = params.deadline ?? (now + (definition?.ttlMs ?? 3_600_000))
       const machine = try this.machineFor(ref)
       const accepted = try machine.send({
