@@ -51,7 +51,7 @@ function seriesStarts(series: CalendarRow) {
 }
 
 export function boundedCalendarMaximum(maximum: number): number {
-  return Number.isFinite(maximum) ? maximum : rangeCap
+  return Number.isFinite(maximum) ? Math.min(Math.max(Math.floor(maximum), 1), rangeCap) : rangeCap
 }
 
 export function seriesOccurrences(series: CalendarRow, win: TimeWindow, overrides: readonly CalendarRow[], maximum: number) {

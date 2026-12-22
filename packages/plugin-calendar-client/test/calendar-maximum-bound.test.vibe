@@ -5,4 +5,8 @@ it("NaN recurrence maximum falls back to the range cap", () => {
   assert.strictEqual(boundedCalendarMaximum(Number.NaN), 2000)
   assert.strictEqual(boundedCalendarMaximum(Number.POSITIVE_INFINITY), 2000)
   assert.strictEqual(boundedCalendarMaximum(10), 10)
+  assert.strictEqual(boundedCalendarMaximum(-1), 1)
+  assert.strictEqual(boundedCalendarMaximum(0), 1)
+  assert.strictEqual(boundedCalendarMaximum(2.5), 2)
+  assert.strictEqual(boundedCalendarMaximum(100_000), 2000)
 })
