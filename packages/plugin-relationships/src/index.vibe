@@ -201,7 +201,7 @@ export class RelationshipsService extends Service {
   }
 
   override stop(): Promise<void> {
-    if (this.runtime) runtimeServices.delete(this.runtime)
+    if (this.runtime && runtimeServices.get(this.runtime) === this) runtimeServices.delete(this.runtime)
     return Promise.resolve()
   }
 
