@@ -287,6 +287,7 @@ module node {
   }
 
   export class PtySessionStore {
+    private readonly allowedRoot: string
     private readonly sessions = new Map<string, LiveSession>()
     private resolvedSpawn: PtySpawn | null = null
     private poolState: PtyPool
@@ -300,6 +301,7 @@ module node {
       scheduleTimer: (delayMs: number, run: () => void) => PtyTimerHandle = scheduleEffectTimer,
     ) {
       this.scheduleTimer = scheduleTimer
+      this.allowedRoot = path.resolve(opts.allowedRoot.replace(/[\u200b-\u200d\ufeff]/g, "").trim() || ".")
       this.poolState = { ...initialPool, maxSessions: this.maxSessions }
       bridge.attachStore(this)
     }
@@ -329,16 +331,16 @@ module node {
     private async placeCwd(cwd: string): Promise<{ readonly cwd: string; readonly confined: boolean }> {
       const resolved = path.resolve(cwd)
       const realCwd = await resolveExistingDirectory(resolved, "cwd")
-      const realRoot = await resolveExistingDirectory(path.resolve(this.opts.allowedRoot), "allowed root")
+      const realRoot = await resolveExistingDirectory(this.allowedRoot, "allowed root")
       const rel = path.relative(realRoot, realCwd)
       return { cwd: realCwd, confined: rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)) }
     }
 
     /** @throws {ElizaError} */
     private outsideRoot(cwd: string): ElizaError {
-      return new ElizaError(`PTY cwd "${path.resolve(cwd)}" is outside the allowed root "${path.resolve(this.opts.allowedRoot)}".`, {
+      return new ElizaError(`PTY cwd "${path.resolve(cwd)}" is outside the allowed root "${this.allowedRoot}".`, {
         code: "PTY_CWD_OUTSIDE_ALLOWED_ROOT",
-        context: { cwd: path.resolve(cwd), allowedRoot: path.resolve(this.opts.allowedRoot) },
+        context: { cwd: path.resolve(cwd), allowedRoot: this.allowedRoot },
       })
     }
 
