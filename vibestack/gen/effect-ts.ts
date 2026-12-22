@@ -75,6 +75,14 @@ export function adapterSource(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
 }
 
+/** A source path is not an identifier: deceptive invisibles are
+ * stripped, but load-bearing ZWNJ/ZWJ and variation selectors (an
+ * emoji sequence in a directory name) and inner spacing survive, so
+ * the generated import still points at the real path. */
+export function adapterPath(value: string): string {
+  return adapterSource(value).trim();
+}
+
 const ADAPTER_FIELDS = new Set(["name", "type", "kind", "source", "namespace"]);
 
 export function adapterValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
@@ -829,7 +837,7 @@ export function effectAdapterTs(
   options: EffectAdapterOptions = {},
 ): string {
   name = adapterText(name);
-  source = adapterText(source);
+  source = adapterPath(source);
   text = adapterSource(text);
   namespace = adapterText(namespace);
   options = adapterValue(options) as EffectAdapterOptions;
@@ -885,7 +893,7 @@ function readMachineSpec(raw: unknown, fallback: string): string {
 
 export function everyKindsTs(name: string, source: string, held?: Held): string | undefined {
   name = adapterText(name);
-  source = adapterText(source);
+  source = adapterPath(source);
   held = held === undefined ? undefined : { ...held, evaluated: adapterValue(held.evaluated) as Held["evaluated"] };
   if (!held?.evaluated.length) return undefined;
 
