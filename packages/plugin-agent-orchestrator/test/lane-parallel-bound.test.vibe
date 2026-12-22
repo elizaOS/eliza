@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedLaneParallel } from "../src/routing.vibe"
+
+it("NaN lane parallelism falls back to the default cap", () => {
+  assert.strictEqual(boundedLaneParallel(Number.NaN), 3)
+  assert.strictEqual(boundedLaneParallel(Number.POSITIVE_INFINITY), 3)
+  assert.strictEqual(boundedLaneParallel(undefined), 3)
+  assert.strictEqual(boundedLaneParallel(5), 5)
+})
