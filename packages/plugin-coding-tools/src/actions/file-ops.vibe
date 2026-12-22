@@ -1252,7 +1252,14 @@ async function writeDeviceFile(runtime: IAgentRuntime, message: Memory, write: F
   const parts = devicePathParts(targetPath)
   const listed = await deviceCall("list", () => bridge.list(parts.dir))
   if (!listed.ok) return listed.result
-  const exists = listed.value.some((entry) => entry.name === parts.name && entry.type === "file")
+  const existing = listed.value.find((entry) => entry.name === parts.name)
+  if (existing && existing.type !== "file") {
+    return failureToActionResult({
+      reason: "invalid_param",
+      message: `device path ${targetPath} is a ${existing.type}, not a file`,
+    }, { path: targetPath, target: "device", exists: true })
+  }
+  const exists = existing?.type === "file"
   const overwrite = given(write.overwrite) ?? false
   let readMatchesCurrent = false
   if (exists) {
