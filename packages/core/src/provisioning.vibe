@@ -261,10 +261,12 @@ effect function mergeDbSettings(
     }
     if (Object.keys(filtered).length > 0) {
       filteredSecrets = filtered
-      mergedSettings.secrets = filtered
-    } else {
-      delete mergedSettings.secrets
     }
+  }
+  if (filteredSecrets !== undefined) {
+    mergedSettings.secrets = filteredSecrets
+  } else {
+    delete mergedSettings.secrets
   }
 
   return {

@@ -109,6 +109,18 @@ module node {
   }
 
   /** @throws {never} */
+  export function makeArraySettingsSecretsCharacter(): Character {
+    return {
+      name: "ArraySettingsSecrets",
+      settings: {
+        keep: "yes",
+        secrets: ["bad-char-settings-array"] as unknown as Record<string, string>,
+      },
+      secrets: ["bad-char-array"] as unknown as Record<string, string>,
+    } as unknown as Character
+  }
+
+  /** @throws {never} */
   export function makeProtoSecretAgent(): Partial<Agent> {
     const dbSecrets = Object.defineProperty(
       { KEEP: "1" },
@@ -123,6 +135,7 @@ module node {
 }
 
 import {
+  makeArraySettingsSecretsCharacter,
   makeEmbeddingRuntime,
   makeInfraRuntime,
   makeMergeAdapter,
@@ -175,6 +188,17 @@ it.live("mergeDbSettings ignores array secrets, strips all-null secret maps, and
   )
   assert.strictEqual(mergedNullOnly.settings?.secrets, undefined)
   assert.strictEqual(mergedNullOnly.secrets, undefined)
+
+  const arraySettingsAdapter = makeMergeAdapter({
+    settings: { dbKey: "1", secrets: ["bad-db-settings-array"] as unknown as Record<string, string> },
+    secrets: ["bad-db-array"] as unknown as Record<string, string>,
+  })
+  const mergedArraySettings = try foreign(() =>
+    mergeDbSettingsPromise(makeArraySettingsSecretsCharacter(), arraySettingsAdapter, agentId)
+  )
+  assert.strictEqual(Object.hasOwn(mergedArraySettings.settings ?? {}, "secrets"), false)
+  assert.strictEqual(mergedArraySettings.settings?.keep, "yes")
+  assert.strictEqual(mergedArraySettings.secrets, undefined)
 
   const protoAdapter = makeMergeAdapter(makeProtoSecretAgent())
   const mergedProto = try foreign(() =>
