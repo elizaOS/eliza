@@ -3,6 +3,9 @@ import { linkLabelWritten } from "../src/security/outbound-sanitize.vibe"
 
 it("No pseudo-link label renders as nothing", () => {
   assert.isFalse(linkLabelWritten("\u200b"))
+  assert.isFalse(linkLabelWritten("\u2060"))
+  assert.isFalse(linkLabelWritten("\ufe0f"))
+  assert.isFalse(linkLabelWritten("\u00ad"))
   assert.isFalse(linkLabelWritten("  "))
   assert.isTrue(linkLabelWritten("docs"))
 })
