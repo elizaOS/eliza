@@ -594,6 +594,8 @@ function serializeRequestBody(body: unknown, headers: Record<string, string>): s
 }
 
 async function readBoundedBytes(res: Response, maxBodyBytes: number): Promise<Buffer> {
+  // A NaN cap compares false against every size, which would silently disable the bound.
+  if (Number.isNaN(maxBodyBytes)) maxBodyBytes = DEFAULT_MAX_RESPONSE_BYTES;
   const declaredHeader = res.headers.get("content-length");
   if (declaredHeader !== null && declaredHeader.trim() !== "") {
     const declared = Number(declaredHeader);
