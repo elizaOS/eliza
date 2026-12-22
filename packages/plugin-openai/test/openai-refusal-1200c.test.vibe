@@ -1,0 +1,102 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import {
+  ModelType,
+  readSecretSetting,
+  type IAgentRuntime,
+  type SecretSettingInput,
+  type SettingInstance,
+  type TextStreamResult,
+} from "@elizaos/core"
+import { OpenAiFailure, plugin } from "../src/index.vibe"
+
+module node {
+  import { createServer, type ServerResponse } from "node:http"
+  import { AgentRuntime as CoreAgentRuntime, type IAgentRuntime as CoreIAgentRuntime } from "@elizaos/core"
+
+  export interface RefusalTestServer {
+    readonly endpoint: string
+    stop(): Promise<void>
+  }
+
+  export async function startRefusalTestServer(
+    onRequest: (rawBody: string, res: ServerResponse) => void,
+  ): Promise<RefusalTestServer> {
+    const httpServer = createServer((incoming, outgoing) => {
+      const bodyParts: Buffer[] = []
+      incoming.on("data", (buf: Buffer) => { bodyParts.push(buf) })
+      incoming.on("end", () => {
+        onRequest(Buffer.concat(bodyParts).toString("utf8"), outgoing)
+      })
+    })
+    httpServer.listen(0, "127.0.0.1")
+    await new Promise<void>((ready) => { httpServer.once("listening", ready) })
+    const addrInfo = httpServer.address()
+    const portNum = addrInfo && typeof addrInfo === "object" ? addrInfo.port : 0
+    return {
+      endpoint: `http://127.0.0.1:${portNum}/v1`,
+      stop: async () => {
+        await new Promise<void>((closed) => { httpServer.close(() => closed()) })
+      },
+    }
+  }
+
+  /** @throws {never} */
+  export function makeBaseRuntime(): CoreIAgentRuntime {
+    return new CoreAgentRuntime({ enableAutonomy: false, character: { name: "Ada", bio: [] }, logLevel: "fatal" })
+  }
+}
+import { makeBaseRuntime, startRefusalTestServer } from node
+
+function makeRuntime(settings: Record<string, string>): IAgentRuntime {
+  const runtime = makeBaseRuntime()
+  const defaults: Record<string, string> = {
+    ELIZA_PROVIDER: "",
+    OPENAI_FALLBACK_MODEL: "",
+    CEREBRAS_FALLBACK_MODEL: "",
+    OPENROUTER_FALLBACK_MODEL: "",
+  }
+  runtime.getSetting = (key: string) => settings[key] ?? defaults[key] ?? null
+  runtime.getSecret = <S,>(setting: SettingInstance, input: SecretSettingInput<S>) =>
+    readSecretSetting(input, settings[setting.key])
+  runtime.emitEvent = async () => undefined
+  runtime.reportError = () => undefined
+  return runtime
+}
+
+it("Surface the refusal a streamed and a complete OpenAI reply report instead of an empty success (spec/openai/index.md, \"Story: Use an OpenAI-compatible model for the requested capability\")", async () => {
+  const server = await startRefusalTestServer((rawBody, res) => {
+    const body = JSON.parse(rawBody) as { stream?: boolean }
+    if (body.stream === true) {
+      res.writeHead(200, { "content-type": "text/event-stream" })
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { refusal: "I can't help with that." }, finish_reason: null }] })}\n\n`)
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 7, completion_tokens: 6, total_tokens: 13 } })}\n\n`)
+      res.end("data: [DONE]\n\n")
+      return
+    }
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({
+      choices: [{ message: { content: null, refusal: "I can't help with that." }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 7, completion_tokens: 6, total_tokens: 13 },
+    }))
+  })
+  try {
+    const runtime = makeRuntime({ OPENAI_API_KEY: "k", OPENAI_BASE_URL: server.endpoint })
+    const handler = plugin.models?.[ModelType.TEXT_SMALL] as (runtime: IAgentRuntime, params: unknown) => Promise<unknown>
+
+    const complete = await Promise.allSettled([handler(runtime, { prompt: "Do the refused thing." })])
+    assert.strictEqual(complete[0]?.status, "rejected")
+    const completeReason = complete[0]?.status === "rejected" ? complete[0].reason : undefined
+    assert.isTrue(completeReason instanceof OpenAiFailure)
+    assert.include(completeReason instanceof OpenAiFailure ? completeReason.reason : "", "I can't help with that.")
+
+    const streamed = await handler(runtime, { prompt: "Do the refused thing.", stream: true }) as TextStreamResult
+    const streamResults = await Promise.allSettled([streamed.text])
+    assert.strictEqual(streamResults[0]?.status, "rejected")
+    const streamReason = streamResults[0]?.status === "rejected" ? streamResults[0].reason : undefined
+    assert.isTrue(streamReason instanceof OpenAiFailure)
+    assert.include(streamReason instanceof OpenAiFailure ? streamReason.reason : "", "I can't help with that.")
+  } finally {
+    await server.stop()
+  }
+})
