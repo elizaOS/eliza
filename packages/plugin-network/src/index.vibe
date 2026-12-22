@@ -162,7 +162,7 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
   }
 
   effect function updates() {
-    const raw = try Schema.decodeUnknownEffect(UpdatesReceipt)(try postNetwork(options.service, "/internal/updates", turn.messageId, bound))
+    const raw = try Schema.decodeUnknownEffect(UpdatesReceipt)(try postNetwork(options.service, "/internal/updates", `updates:${turn.memberId}:${turn.messageId}`, bound))
     const decoded = try Schema.decodeUnknownEffect(Schema.Array(Schemas.NetworkUpdate))(raw.items)
     const items = networkUpdatesFor(turn.memberId, [...decoded])
     return {
