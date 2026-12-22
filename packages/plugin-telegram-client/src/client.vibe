@@ -136,7 +136,7 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
   }
   const status = (path: string, body: unknown = {}) => call(StatusWire, "POST", path, body)
   effect function wholeMessage(path: string, message: number): number!TelegramAccountFailure {
-    if (!Number.isSafeInteger(message) || message < 0) throw new TelegramAccountInvalid({ path })
+    if (!Number.isSafeInteger(message) || message <= 0) throw new TelegramAccountInvalid({ path })
     return message
   }
   effect function botCallbackMessage(input: BotCallbackInput): TelegramBotCallbackAnswer!TelegramAccountFailure {

@@ -14,9 +14,10 @@ describe("telegramAccountClient fractional callback and media", () => {
     const fractional = client.botCallback({ chat: "user:2001", message: 41.9, data: "open" }) catch () => "refused"
     const negative = client.messageMedia("user:2001", -1, "media-1") catch () => "refused"
     const infinite = client.botCallback({ chat: "user:2001", message: Number.POSITIVE_INFINITY, data: "open" }) catch () => "refused"
+    const zero = client.botCallback({ chat: "user:2001", message: 0, data: "open" }) catch () => "refused"
     client.botCallback({ chat: "user:2001", message: 41, data: "open" }) catch () => undefined
     try Effect.try(() => {
-      assert.deepStrictEqual([fractional, negative, infinite], ["refused", "refused", "refused"])
+      assert.deepStrictEqual([fractional, negative, infinite, zero], ["refused", "refused", "refused", "refused"])
       assert.deepStrictEqual(bodies, [{ chat: "user:2001", message: 41, data: "open" }])
     })
   })
