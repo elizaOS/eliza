@@ -3,7 +3,7 @@
 import { Socket } from "effect/socket"
 import {
   acceptsAudio, emptyDeviceQueue, frameHandled, frameQueued, helloDeadline, isSttFrame, listeningLinkEnd, listeningTurnAfter, maxDownlinkPcmBytes, queueFits, relayAtUpgrade, relayStep,
-  speaking, speakingLinkEnd, stageIs, type DeviceQueue, type ProviderLink, type Relay, type RelayAnswer, type RelayInput, type ServerFrame, type Shortfall
+  speaking, speakingLinkEnd, speakingLinkUnopened, stageIs, type DeviceQueue, type ProviderLink, type Relay, type RelayAnswer, type RelayInput, type ServerFrame, type Shortfall
 } from "../../gen/cloud__services__speechRelay.effect.vibe"
 import { withinWindowBudget } from "../../gen/cloud__services__speechSession.effect.vibe"
 import { readDevice, validUplink, writeRelay, type RelayWire } from "@elizaos/cloud"
@@ -91,6 +91,7 @@ interface Shell {
   refusal: Shortfall | undefined
   stt: SttConnection | undefined
   tts: TtsLink | undefined
+  ttsOpening: Deferred.Deferred<void> | undefined
   readonly transcripts: string[]
   readonly spoken: Set<string>
   ttsUncertain: boolean
@@ -382,8 +383,24 @@ effect function sttLink(shell: Shell, ports: RelayPorts, sessionId: string, arri
 }
 
 effect function ttsLink(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals, window: Window): TtsLink!Failure!(Scope.Scope | CloudContext) {
-  const open = shell.tts
-  if (open !== undefined) return open
+  const opening = shell.ttsOpening
+  if (opening !== undefined) try Deferred.await(opening)
+  return shell.tts ?? try openTtsLink(shell, ports, sessionId, arrivals, window)
+}
+
+effect function openTtsAhead(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals, window: Window) {
+  const opening = try Deferred.make<void>()
+  shell.ttsOpening = opening
+  fork.scoped ensuring(effect {
+    openTtsLink(shell, ports, sessionId, arrivals, window) catch effect (failure) => {
+      try annotateLogs(logWarning("a speaking link did not open ahead of its first phrase"), { sessionId, failure: failure._tag })
+      try Queue.offer(arrivals, { kind: "edge", input: speakingLinkUnopened(false) })
+    }
+    shell.ttsOpening = undefined
+  }, Deferred.succeed(opening, undefined))
+}
+
+effect function openTtsLink(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals, window: Window): TtsLink!Failure!(Scope.Scope | CloudContext) {
   const tts = try timedPhase(shell.phases, "speech_tts_connect", ports.links.openTts(effect {
     try ports.session.beforeProviderStart(window.number)
     window.started.tts = true
@@ -403,7 +420,8 @@ effect function openProviders(shell: Shell, ports: RelayPorts, sessionId: string
   shell.windows.push(window)
   shell.current = 1
   try ports.session.beforeProviderStart(window.number)
-  try Effect.all([sttLink(shell, ports, sessionId, arrivals, window), ttsLink(shell, ports, sessionId, arrivals, window)], { concurrency: "unbounded" })
+  try openTtsAhead(shell, ports, sessionId, arrivals, window)
+  try sttLink(shell, ports, sessionId, arrivals, window)
   try Queue.offer(arrivals, { kind: "opened" })
 }
 
@@ -615,7 +633,7 @@ effect function settleAll(shell: Shell, ports: RelayPorts, sessionId: string) {
 
 effect function serve(ports: RelayPorts, sessionId: string, socket: Socket.Socket, phases: PhaseLog) {
   const shell: Shell = {
-    phases, relay: relayAtUpgrade, windows: [], current: 0, refusal: undefined, stt: undefined, tts: undefined,
+    phases, relay: relayAtUpgrade, windows: [], current: 0, refusal: undefined, stt: undefined, tts: undefined, ttsOpening: undefined,
     transcripts: [], spoken: new Set(), ttsUncertain: false,
     graceful: false, queued: emptyDeviceQueue, gone: false, renewal: undefined, settling: undefined
   }

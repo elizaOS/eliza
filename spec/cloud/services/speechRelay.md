@@ -57,8 +57,8 @@ pure def validDownlinkAudio(idChars: int, pcmBytes: int): bool =
 
 ### A relay awaits a hello, opens, is live or has ended, and knows the stage of every utterance it has seen
 
-While opening, the session admits the first window and starts the
-providers; their `stt` edges are held (at most 64, turn events only after
+While opening, the session admits the first window and opens the listening
+link; its `stt` edges are held (at most 64, turn events only after
 `connected`) and sent right after `ready`. Each utterance is open,
 finishing, cancelled or done, and remembers whether audio was forwarded
 since its last acknowledged flush. A live relay counts its windows, each
@@ -174,9 +174,11 @@ pure def lawRefusedFundingClosesAsFundingNeverUnauthorized(r: Relay, funding: Sh
 The first frame must be a hello whose token matches the session's digest;
 its `errorReasons` and `extend` flags hold for the socket. Binary audio
 first is `unavailable`; anything else first is `unauthorized`. The session
-then admits the first window and starts the providers, and only then is
-`ready` sent, once, followed by the edges held while opening (so an early
-`connected` follows `ready` at once). A device frame sent
+then admits the first window and starts opening both provider links. `ready`
+is sent once, as soon as the listening link is open, followed by the edges held
+while opening (so an early `connected` follows `ready` at once). It does not
+wait for the speaking link, so a slow or refused speaking link never delays
+listening. A device frame sent
 while the relay is opening is refused as `unavailable`. `connected` is sent
 once, and no turn event before it (a transcript over 16384 chars is a
 provider failure). The shell forwards uplink audio to the provider only
@@ -375,7 +377,11 @@ next time one is needed: STT for the next accepted audio, TTS for the next
 phrase or `finish`. Preparing an utterance on the relay does not send anything
 to the TTS provider. A TTS close is an outage only if the link has an unfinished
 utterance for which the relay already sent a phrase or `finish`. A link that
-fails, a provider error, and a new link that cannot open are provider failures.
+fails, a provider error, and a new link that cannot open when it is needed are
+provider failures. The speaking link the relay opens ahead with the listening
+link is not needed yet. If it cannot open, the shell logs that and the relay
+goes on. A phrase or `finish` that comes while that link is opening waits for
+it, so two speaking links never open at once, and tries once more if it failed.
 
 If a provider socket is already closing when the shell would send a device
 frame, the shell holds the frame and later device frames in their original
@@ -392,12 +398,15 @@ pure def utteranceUnfinished(r: Relay, sent: Set[str]): bool =
   r.utterances.some(u => sent.contains(u.id) and (u.stage == UtteranceOpen or u.stage == UtteranceFinishing))
 pure def speakingLinkEnd(r: Relay, sent: Set[str]): RelayInput =
   if (utteranceUnfinished(r, sent)) ProviderFailed else ProviderClosed({ link: SpeakingLink })
+pure def speakingLinkUnopened(needed: bool): RelayInput = if (needed) ProviderFailed else ProviderClosed({ link: SpeakingLink })
 pure def linkClosed(r: Relay, link: ProviderLink): RelayAnswer =
   if (link == ListeningLink and not(r.sttConnected)) endWith(r, CauseOutage) else quiet(r)
 pure def lawAnIdleLinkThatClosesNeverEndsTheRelay(r: Relay, link: ProviderLink): bool =
   (link == SpeakingLink or r.sttConnected) implies relayStep(r, ProviderClosed({ link: link })) == quiet(r)
 pure def lawASpeakingLinkThatClosesUnderAnUnfinishedUtteranceIsAnOutage(r: Relay, sent: Set[str]): bool =
   (r.phase == RelayLive and utteranceUnfinished(r, sent)) implies relayStep(r, speakingLinkEnd(r, sent)) == endWith(r, CauseOutage)
+pure def lawASpeakingLinkThatCannotOpenIsAnOutageOnlyWhenNeeded(r: Relay, needed: bool): bool =
+  r.phase == RelayLive implies relayStep(r, speakingLinkUnopened(needed)) == (if (needed) endWith(r, CauseOutage) else quiet(r))
 pure val sentValues = Set(Set(), Set("u1"), Set("u2"))
 pure val linkValues = Set(ListeningLink, SpeakingLink)
 ```

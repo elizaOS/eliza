@@ -2127,6 +2127,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     const ready = try TestClock.withLive(timeout(promise(() => socket.next()), "5 seconds"))
     try check(() => assert.deepStrictEqual(ready, { kind: "text", frame: { t: "ready", version: 1, sampleRate: 16_000, channels: 1, expiresAt: session.expiresAt } }))
 
+    for (let attempt = 0; attempt < 100 && speech.connections.length < 2; attempt += 1) try TestClock.withLive(sleep(Duration.millis(50)))
     const closed = try sync(() => speech.closeIdle("stt", 0))
     try check(() => assert.strictEqual(closed, 1))
     const ending = try TestClock.withLive(timeout(promise(() => socket.until((received) => received.kind === "close")), "5 seconds"))
@@ -2243,6 +2244,67 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
       closed: 1, waiting: [2, 0], heard: live,
       ended: [{ kind: "text", frame: { t: "error", code: "protocol" } }, { kind: "close", code: 1008 }]
     }))
+  }), 60_000)
+
+  it.effect('Listen while the speaking link is slow or refused, open one speaking link for the waiting phrase, and end only when a phrase cannot open one (spec/cloud/services/speechRelay.md, "Only the session token opens the relay, ready and then the held edges follow the first admitted window, and turn events follow connected"; spec/cloud/services/speechRelay.md, "A provider link that closes while idle is opened again when it is next needed, and one that closes under an unfinished utterance is an outage")', () => scoped(effect {
+    const defaultSockets = ProviderSockets.defaultValue()
+    const refusedSocket = Socket.fromWebSocket(fail(new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause: "provider refused" }) })))
+    const slowLink = try Deferred.make<void>()
+    const plan: Array<"slow" | "refused" | "open"> = ["slow", "refused", "open", "refused", "refused"]
+    let speakingOpens = 0
+    const { speech, cloud } = try relayCloud({}, {
+      open: (url, headers, beforeStart) => {
+        if (!url.endsWith("/tts/websocket")) return defaultSockets.open(url, headers, beforeStart)
+        speakingOpens += 1
+        const next = plan.shift()
+        if (next === "refused") return refusedSocket
+        return defaultSockets.open(url, headers, next === "slow" ? effect { try beforeStart; try Deferred.await(slowLink) } : beforeStart)
+      }
+    })
+    const waitFor = <A>(begin: () => Promise<A>) => TestClock.withLive(timeout(promise(begin), "10 seconds"))
+    const listen = effect (who: string) => {
+      const caller = try signedCaller(cloud, who)
+      try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: firstWindowFunds, requestKey: `${who}-funding` }))
+      const minted = try cloud.call("/api/v1/voice/speech/session", { json: { consent: true }, headers: caller.headers })
+      const session = minted.body as { readonly sessionId: string; readonly token: string }
+      const socket = try acquireRelease(promise(() => openRelay(cloud.url, session.sessionId)), (relay) => sync(() => relay.close()))
+      const before = speech.sttPcmBytes
+      try sync(() => socket.send({ t: "hello", token: session.token }))
+      const opened = try waitFor(() => socket.until((received) => received.kind === "text" && received.frame.t === "stt"))
+      try sync(() => socket.send(new Uint8Array(3_200)))
+      for (let attempt = 0; attempt < 100 && speech.sttPcmBytes === before; attempt += 1) try TestClock.withLive(sleep(Duration.millis(50)))
+      return { socket, heard: [...opened.map((received) => received.kind === "text" ? received.frame.t : received.kind), speech.sttPcmBytes - before] }
+    }
+    const speak = (socket: RelaySocket) => sync(() => {
+      socket.send({ t: "tts", id: "reply", text: "Porch light is on.", flush: true })
+      socket.send({ t: "finish", id: "reply" })
+    })
+    const finished = (socket: RelaySocket) => Effect.map(waitFor(() => socket.until((received) => received.kind === "text" && received.frame.t === "complete")), (seen) => seen.at(-1))
+
+    const slow = try listen("slow-speaker")
+    try speak(slow.socket)
+    try TestClock.withLive(sleep(Duration.millis(300)))
+    const whileSlow = speakingOpens
+    try Deferred.succeed(slowLink, undefined)
+    const slowDone = try finished(slow.socket)
+    const afterSlow = speakingOpens
+    const retried = try listen("refused-speaker")
+    try speak(retried.socket)
+    const retriedDone = try finished(retried.socket)
+    const afterRetry = speakingOpens
+    const outage = try listen("speechless")
+    try speak(outage.socket)
+    const outageEnd = try finished(outage.socket)
+    try check(() => assert.deepStrictEqual(
+      { heard: [slow.heard, retried.heard, outage.heard], opens: [whileSlow, afterSlow, afterRetry, speakingOpens], slowDone, retriedDone, outageEnd },
+      {
+        heard: [["ready", "stt", 3_200], ["ready", "stt", 3_200], ["ready", "stt", 3_200]],
+        opens: [1, 1, 3, 5],
+        slowDone: { kind: "text", frame: { t: "complete", id: "reply" } },
+        retriedDone: { kind: "text", frame: { t: "complete", id: "reply" } },
+        outageEnd: { kind: "close", code: 1008 }
+      }
+    ))
   }), 60_000)
 
   // spec/cloud/index.md, "Story: Use a cloud speech session"
