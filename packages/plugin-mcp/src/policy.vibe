@@ -124,7 +124,17 @@ function firstPositionalArg(args: readonly string[]): string | undefined {
 }
 
 function denoOwnArgs(args: readonly string[]): readonly string[] {
-  const valueFlags = new Set(["--port", "--host", "--config", "-c", "--import-map", "--lock", "--cert", "--seed", "--env-file", "--v8-flags"])
+  // Every deno flag that takes its value as the next argument. A value
+  // mistaken for the script would end the scan before a later config flag,
+  // so this list must stay complete across run/serve/x; flag values
+  // themselves are not returned, so a value spelled like a flag cannot
+  // suppress the --no-config insertion or trip the config refusal.
+  const valueFlags = new Set([
+    "--port", "--host", "--config", "-c", "--import-map", "--lock", "--cert", "--key",
+    "--seed", "--env-file", "--v8-flags", "--location", "--log-level", "--watch-exclude",
+    "--inspect-publish-uid", "--cpu-prof-name", "--cpu-prof-dir", "--minimum-dependency-age",
+    "--cwd", "--ext", "--output", "-o", "--include", "--exclude", "--target", "--parallel",
+  ])
   const own: string[] = []
   let positionals = 0
   for (let index = 0; index < args.length; index++) {
@@ -136,7 +146,6 @@ function denoOwnArgs(args: readonly string[]): readonly string[] {
     if (trimmed !== "" && !trimmed.startsWith("-")) {
       positionals++
     } else if (valueFlags.has(trimmed) && index + 1 < args.length) {
-      own.push(args[index + 1] ?? "")
       index++
     }
   }
@@ -154,7 +163,20 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
   }
   if (normalized === "bun") {
-    const valueFlags = new Set(["--cwd", "--env-file", "--tsconfig-override", "--conditions", "--port", "--seed", "--ext", "--log-level", "-l"])
+    // Every bun flag that takes its value as the next argument, for the same
+    // reason as denoOwnArgs: a value mistaken for the script would end the
+    // scan before a later clustered -c.
+    const valueFlags = new Set([
+      "--cwd", "--env-file", "--tsconfig-override", "--conditions", "--port", "--seed",
+      "--ext", "--log-level", "-l", "--define", "--external", "--packages", "--main-fields",
+      "--extension-order", "--filter", "-F", "--target", "--format", "--outdir", "--outfile",
+      "--root", "--entry-naming", "--chunk-naming", "--asset-naming", "--public-path",
+      "--banner", "--footer", "--drop", "--feature", "--fetch-preconnect",
+      "--max-http-header-size", "--dns-result-order", "--redirect-warnings",
+      "--disable-warning", "--cpu-prof-name", "--cpu-prof-dir", "--heap-prof-name",
+      "--heap-prof-dir", "--diagnostic-dir", "--registry", "--tag", "--backend", "--title",
+      "--elide-lines", "--install", "--sourcemap",
+    ])
     for (let index = 0; index < args.length; index++) {
       const trimmed = (args[index] ?? "").trim()
       if (trimmed === "run") continue
@@ -164,6 +186,9 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
       }
       if (trimmed === "--" || !trimmed.startsWith("-")) break
       if (/^-[bi]+c/.test(trimmed)) return `stdio argument flag "-c" is blocked for "bun"`
+      // A clustered short value flag (-l/-F) last in its cluster takes the
+      // next argument as its value.
+      if (/^-[A-Za-z]*[lF]$/.test(trimmed)) index++
     }
   }
   if (normalized === "deno") {

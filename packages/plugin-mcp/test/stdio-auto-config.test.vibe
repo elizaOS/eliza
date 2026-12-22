@@ -26,6 +26,12 @@ it.effect('A stdio MCP server loads no runtime configuration from the working di
     ["deno", ["run", "--config=./deno.json", "server.ts"]],
     ["deno", ["run", "-c", "./deno.json", "server.ts"]],
     ["deno", ["serve", "-c=./deno.json", "server.ts"]],
+    ["bun", ["--define", "K=V", "-bc=./bunfig.toml", "server.ts"]],
+    ["bun", ["--filter", "pkg", "-bic", "./bunfig.toml", "server.ts"]],
+    ["bun", ["-bl", "debug", "-bc=./bunfig.toml", "server.ts"]],
+    ["deno", ["run", "--location", "https://example.com", "--config", "./deno.json", "server.ts"]],
+    ["deno", ["serve", "--key", "key.pem", "--config", "./deno.json", "main.ts"]],
+    ["deno", ["run", "--log-level", "debug", "-c", "./deno.json", "server.ts"]],
   ]
   const policy = createMcpConnectionPolicy({
     servers: {
@@ -65,6 +71,8 @@ it.effect('A stdio MCP server loads no runtime configuration from the working di
     assert.deepStrictEqual(denoServeConnection?.kind === "stdio" ? denoServeConnection.args : [], ["serve", "--no-config", "--port", "8000", "server.ts"])
     assert.deepStrictEqual(denoNoConfigConnection?.kind === "stdio" ? denoNoConfigConnection.args : [], ["run", "--no-config", "server.ts"])
     assert.strictEqual(validateStdioArgs("deno", ["run", "server.ts", "--config", "./deno.json"]), undefined)
+    assert.strictEqual(validateStdioArgs("deno", ["run", "--location", "https://example.com", "server.ts", "--config", "./deno.json"]), undefined)
+    assert.strictEqual(validateStdioArgs("bun", ["--define", "K=V", "server.ts"]), undefined)
     assert.deepStrictEqual(denoScriptArgConnection?.kind === "stdio" ? denoScriptArgConnection.args : [], ["run", "--no-config", "server.ts", "--no-config"])
     assert.deepStrictEqual(denoDashDashConnection?.kind === "stdio" ? denoDashDashConnection.args : [], ["run", "--no-config", "--", "server.ts", "--no-config"])
     assert.deepStrictEqual(nodeConnection?.kind === "stdio" ? nodeConnection.args : [], ["server.js"])
