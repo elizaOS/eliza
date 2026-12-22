@@ -26,7 +26,7 @@ public final class PasswordEditorInstrumentedTest {
 
   private enum Withdrawal { LOCK, REPLACED, REPLACED_WITH_BLANK_NUMBER, UNAVAILABLE_WITH_BLANK_MONTH }
 
-  // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"
+  // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"; spec/os/android/passwords/vault.md, "A card security code is kept, asked for and filled only when the host opts in"
   @Test public void cardEditorWithdrawsTheWholeDraftOnOwnerReplacementOrLock() {
     for (Withdrawal withdrawal : Withdrawal.values()) {
       Object owner = new Object();
@@ -66,14 +66,16 @@ public final class PasswordEditorInstrumentedTest {
             for (View root : WindowInspector.getGlobalWindowViews()) {
               List<EditText> candidate = new ArrayList<>();
               fields(root, candidate);
-              if (candidate.size() != 8) continue;
+              if (candidate.size() != 10) continue;
               var params = (WindowManager.LayoutParams) root.getLayoutParams();
               assertTrue((params.flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
               drafts.addAll(candidate);
               save = root.findViewById(android.R.id.button1);
             }
             assertNotNull(save);
-            assertEquals(8, drafts.size());
+            assertEquals(10, drafts.size());
+            for (EditText field : drafts)
+              assertNotEquals(activity.getString(R.string.eliza_passwords_card_editor_cvv), field.getContentDescription().toString());
             for (EditText field : drafts) field.setText("1");
             drafts.get(4).setText("2038");
             if (withdrawal == Withdrawal.REPLACED_WITH_BLANK_NUMBER || withdrawal == Withdrawal.UNAVAILABLE_WITH_BLANK_MONTH) {

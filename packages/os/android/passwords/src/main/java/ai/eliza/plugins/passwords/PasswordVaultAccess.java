@@ -110,14 +110,14 @@ public final class PasswordVaultAccess {
     this.config = config;
     PasswordVaultStore.KeyPolicy timedPolicy = new PasswordVaultStore.KeyPolicy(config.unlockSeconds, config.biometric);
     PasswordVaultStore original = new PasswordVaultStore(config.directory, config.alias, config.aad, timedPolicy);
-    PaymentCardVaultStore originalCards = new PaymentCardVaultStore(config.directory, config.alias, config.aad, timedPolicy);
+    PaymentCardVaultStore originalCards = new PaymentCardVaultStore(config.directory, config.alias, config.aad, timedPolicy, config.keepCardSecurityCode);
     if (deviceCustodyInstalled) {
       File deviceDir = new File(config.directory, DEVICE_CUSTODY);
       PasswordVaultStore.KeyPolicy devicePolicy = PasswordVaultStore.KeyPolicy.deviceUnlocked(this.context);
       storedVault = original;
       storedCardVault = originalCards;
       store = new PasswordVaultStore(deviceDir, config.alias + "." + DEVICE_CUSTODY, config.aad, devicePolicy);
-      cardStore = new PaymentCardVaultStore(deviceDir, config.alias + "." + DEVICE_CUSTODY, config.aad, devicePolicy);
+      cardStore = new PaymentCardVaultStore(deviceDir, config.alias + "." + DEVICE_CUSTODY, config.aad, devicePolicy, config.keepCardSecurityCode);
       custody = this.context.getSharedPreferences("eliza.passwords.custody", Context.MODE_PRIVATE);
       grant = CredentialAccessSession.foregroundWindow();
     } else {

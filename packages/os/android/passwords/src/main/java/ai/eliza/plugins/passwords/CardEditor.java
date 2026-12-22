@@ -1,5 +1,7 @@
+// spec/os/android/passwords/vault.md, "A card security code is kept, asked for and filled only when the host opts in"; spec/os/android/passwords/vault.md, "An edited card keeps the billing address left in the editor, and an expired card is kept and marked"
 package ai.eliza.plugins.passwords;
 
+import ai.eliza.plugins.securestore.nativeonly.PaymentCardRecords;
 import ai.eliza.plugins.securestore.nativeonly.PaymentCardVaultStore;
 import ai.eliza.plugins.securestore.nativeonly.PasswordVaultStore;
 import android.app.Activity;
@@ -17,8 +19,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.appcompat.widget.AppCompatEditText;
 import java.io.IOException;
+import java.time.YearMonth;
 import java.util.function.BooleanSupplier;
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -34,8 +36,8 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
   private final PasswordVaultAccess access;
   private final long ticket;
   private final AlertDialog dialog;
-  private final EditText label, cardNumber, cardholderName, expiryMonth, expiryYear, cvv, billingZip, billingAddress;
-  private final TextView keepHint, error;
+  private final EditText label, cardNumber, cardholderName, expiryMonth, expiryYear, cvv, billingZip, billingAddress, billingCity, billingRegion, billingCountry;
+  private final TextView keepHint, expiredHint, error;
   private final Object ownerMonitor;
   private final BooleanSupplier stillCurrent;
   private PasswordVaultAccess.LockSubscription lockWatch;
@@ -51,7 +53,7 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
     if (current != null) throw new Busy();
     if (activity.isFinishing() || activity.isDestroyed()) throw new PasswordVaultAccess.Locked();
     JSONObject entry = access.useEditorCards(ticket, ownerMonitor, stillCurrent,
-      store -> request.editing() ? find(store, request.entryId) : null);
+      store -> request.editing() ? store.editable(request.entryId) : null);
     if (request.editing()) {
       if (entry == null) throw new IOException("Card no longer exists");
       if (entry.optLong("revision", 0) != request.expectedRevision) throw new PasswordVaultStore.RevisionConflict();
@@ -66,12 +68,6 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
       if (entry != null) editor.show(entry);
       editor.dialog.show();
     } catch (Exception failure) { editor.clear(); throw failure; }
-  }
-
-  private static JSONObject find(PaymentCardVaultStore store, String id) throws Exception {
-    JSONArray entries = store.entries();
-    for (int i = 0; i < entries.length(); i++) if (entries.getJSONObject(i).getString("id").equals(id)) return entries.getJSONObject(i);
-    return null;
   }
 
   private CardEditor(Activity activity, PasswordVaultAccess access, long ticket, String entryId,
@@ -102,9 +98,16 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
     cardholderName = field(activity, fields, R.string.eliza_passwords_card_editor_holder, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PERSON_NAME, PaymentCardVaultStore.MAX_CARDHOLDER, false);
     expiryMonth = field(activity, fields, R.string.eliza_passwords_card_editor_exp_month, InputType.TYPE_CLASS_NUMBER, 2, false);
     expiryYear = field(activity, fields, R.string.eliza_passwords_card_editor_exp_year, InputType.TYPE_CLASS_NUMBER, 4, false);
-    cvv = field(activity, fields, R.string.eliza_passwords_card_editor_cvv, InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD, 4, true);
+    expiredHint = new TextView(activity);
+    expiredHint.setText(R.string.eliza_passwords_card_expired);
+    expiredHint.setVisibility(View.GONE);
+    fields.addView(expiredHint);
+    cvv = !access.config.keepCardSecurityCode ? null : field(activity, fields, R.string.eliza_passwords_card_editor_cvv, InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD, 4, true);
     billingZip = field(activity, fields, R.string.eliza_passwords_card_editor_zip, InputType.TYPE_CLASS_TEXT, PaymentCardVaultStore.MAX_ZIP, false);
     billingAddress = field(activity, fields, R.string.eliza_passwords_card_editor_address, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_POSTAL_ADDRESS, PaymentCardVaultStore.MAX_ADDRESS, false);
+    billingCity = field(activity, fields, R.string.eliza_passwords_card_editor_city, InputType.TYPE_CLASS_TEXT, PaymentCardVaultStore.MAX_CITY, false);
+    billingRegion = field(activity, fields, R.string.eliza_passwords_card_editor_region, InputType.TYPE_CLASS_TEXT, PaymentCardVaultStore.MAX_REGION, false);
+    billingCountry = field(activity, fields, R.string.eliza_passwords_card_editor_country, InputType.TYPE_CLASS_TEXT, PaymentCardVaultStore.MAX_COUNTRY, false);
     error = new TextView(activity);
     error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
     fields.addView(error);
@@ -138,9 +141,13 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
     cardholderName.setText(entry.optString("cardholderName", ""));
     expiryMonth.setText(String.valueOf(entry.getInt("expiryMonth")));
     expiryYear.setText(String.valueOf(entry.getInt("expiryYear")));
-    cvv.setText("");
+    expiredHint.setVisibility(PaymentCardRecords.expired(entry.getInt("expiryMonth"), entry.getInt("expiryYear"), YearMonth.now()) ? View.VISIBLE : View.GONE);
+    if (cvv != null) cvv.setText("");
     billingZip.setText(entry.optString("billingZip", ""));
-    billingAddress.setText("");
+    billingAddress.setText(entry.optString("billingAddress", ""));
+    billingCity.setText(entry.optString("billingCity", ""));
+    billingRegion.setText(entry.optString("billingRegion", ""));
+    billingCountry.setText(entry.optString("billingCountry", ""));
   }
 
   private void submit() {
@@ -152,8 +159,7 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
         if (entryId == null && numberDraft.isEmpty()) throw new IllegalArgumentException();
         int month = Integer.parseInt(expiryMonth.getText().toString().trim());
         int year = Integer.parseInt(expiryYear.getText().toString().trim());
-        String cvvDraft = cvv.getText().toString().trim();
-        String addressDraft = billingAddress.getText().toString().trim();
+        String cvvDraft = cvv == null ? "" : cvv.getText().toString().trim();
         PaymentCardVaultStore.CardInput input = new PaymentCardVaultStore.CardInput(
           label.getText().toString(),
           numberDraft.isEmpty() ? null : numberDraft,
@@ -163,8 +169,11 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
           billingZip.getText().toString(),
           cvvDraft.isEmpty() ? null : cvvDraft,
           null,
-          addressDraft.isEmpty() ? null : addressDraft,
-          null, null, null, null, null, null, null);
+          billingAddress.getText().toString(),
+          billingCity.getText().toString(),
+          billingRegion.getText().toString(),
+          billingCountry.getText().toString(),
+          null, null, null, null);
         return store.commitCard(entryId, revision, input);
       });
       finish(saved.getString("id"), saved.getLong("revision"));
@@ -180,7 +189,7 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
   private void reload() {
     Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
     try {
-      JSONObject entry = access.useEditorCards(ticket, ownerMonitor, stillCurrent, store -> find(store, entryId));
+      JSONObject entry = access.useEditorCards(ticket, ownerMonitor, stillCurrent, store -> store.editable(entryId));
       if (entry == null) { error.setText(R.string.eliza_passwords_card_editor_gone); save.setVisibility(View.GONE); return; }
       show(entry);
       stale = false;
@@ -235,8 +244,9 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
     owner.unregisterActivityLifecycleCallbacks(this);
     if (current == this) current = null;
     label.setText(""); cardNumber.setText(""); cardholderName.setText("");
-    expiryMonth.setText(""); expiryYear.setText(""); cvv.setText("");
+    expiryMonth.setText(""); expiryYear.setText(""); if (cvv != null) cvv.setText("");
     billingZip.setText(""); billingAddress.setText("");
+    billingCity.setText(""); billingRegion.setText(""); billingCountry.setText("");
     dismissAttached(dialog);
     surface.close();
     return true;

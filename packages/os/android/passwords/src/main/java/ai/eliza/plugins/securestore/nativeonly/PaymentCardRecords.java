@@ -1,6 +1,7 @@
 package ai.eliza.plugins.securestore.nativeonly;
 
 import java.io.IOException;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -131,6 +132,26 @@ public final class PaymentCardRecords {
       .put("billingZip", record.optString("billingZip", ""))
       .put("updatedAt", record.optLong("updatedAt", 0))
       .put("revision", record.optLong("revision", 0));
+  }
+
+  // spec/os/android/passwords/vault.md, "An edited card keeps the billing address left in the editor, and an expired card is kept and marked"
+  public static JSONObject editableOf(JSONObject record) throws JSONException {
+    JSONObject editable = summaryOf(record);
+    for (String part : new String[]{"billingAddress", "billingCity", "billingRegion", "billingCountry"})
+      editable.put(part, record.optString(part, ""));
+    return editable;
+  }
+
+  public static boolean expired(int expiryMonth, int expiryYear, YearMonth today) {
+    return YearMonth.of(expiryYear, expiryMonth).isBefore(today);
+  }
+
+  // spec/os/android/passwords/vault.md, "A card security code is kept, asked for and filled only when the host opts in"
+  public static boolean dropSecurityCodes(JSONArray records) throws JSONException {
+    boolean dropped = false;
+    for (int i = 0; i < records.length(); i++)
+      for (String name : new String[]{"cvv", "cvc"}) dropped |= records.getJSONObject(i).remove(name) != null;
+    return dropped;
   }
 
   /** Optional facet bindings on a card; empty list means unrestricted after user confirmation. */

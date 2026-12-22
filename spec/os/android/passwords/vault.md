@@ -257,6 +257,47 @@ pure def lawRetiredEditorCannotSave(s: VaultUi, ticket: int): bool =
   (ticket != s.generation implies not(maySaveNativeCard(s, ticket, true, true)))
 ```
 
+### A card security code is kept, asked for and filled only when the host opts in
+
+A saved card holds no security code unless the host's own configuration says
+to keep one. Without that, the native editor has no box for it, the store
+drops a code that any caller supplies, and Autofill leaves a page's
+security-code box for the owner to type. A code that an earlier version
+saved is removed from the encrypted file the next time the cards are read,
+before any record is used. The page cannot change this setting.
+
+```quint
+type CardCode = { hostKeepsCode: bool, supplied: bool, stored: bool }
+pure def asksForCode(code: CardCode): bool = code.hostKeepsCode
+pure def codeKept(code: CardCode): bool = code.hostKeepsCode and (code.supplied or code.stored)
+pure def fillsCode(code: CardCode): bool = codeKept(code)
+pure val codeValues = Set({ hostKeepsCode: false, supplied: true, stored: true }, { hostKeepsCode: true, supplied: false, stored: true },
+  { hostKeepsCode: true, supplied: false, stored: false })
+pure def lawNoCodeUnlessTheHostKeepsIt(code: CardCode): bool =
+  not(code.hostKeepsCode) implies not(asksForCode(code) or codeKept(code) or fillsCode(code))
+```
+
+### An edited card keeps the billing address left in the editor, and an expired card is kept and marked
+
+The editor shows the saved street, city, state and country, and saves exactly
+what the owner leaves there, so an address she empties stays empty. It never
+shows the saved number or security code. A card is good through the last day
+of its expiry month. After that it can still be saved, edited and chosen, and
+the editor and the card picker say that it has expired.
+
+```quint
+type CardMonth = { year: int, month: int }
+pure def cardExpired(expiry: CardMonth, today: CardMonth): bool =
+  expiry.year < today.year or (expiry.year == today.year and expiry.month < today.month)
+pure def addressAfterEdit(storedAddress: str, leftInEditor: str): str = leftInEditor
+pure val expiryValues = Set({ year: 2029, month: 12 }, { year: 2030, month: 1 }, { year: 2030, month: 2 })
+pure val todayValues = Set({ year: 2030, month: 1 })
+pure def lawCardIsGoodThroughItsMonth(expiry: CardMonth): bool = not(cardExpired(expiry, expiry))
+pure def lawExpiryIsOneWay(expiry: CardMonth, today: CardMonth): bool =
+  not(cardExpired(expiry, today) and cardExpired(today, expiry))
+pure def lawEmptiedAddressStaysEmpty(storedAddress: str): bool = addressAfterEdit(storedAddress, "") == ""
+```
+
 ### A copied password is cleared from the clipboard only while it is still the app's own clip
 
 A copy holds a clipboard lease. Ordinary backgrounding keeps it, so the

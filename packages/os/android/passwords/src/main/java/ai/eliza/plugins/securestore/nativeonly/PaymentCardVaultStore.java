@@ -46,12 +46,12 @@ public class PaymentCardVaultStore {
   private final AtomicFile file;
   private final AtomicFile devicePolicyFile;
   private final String alias;
-  private final boolean authenticationRequired;
+  private final boolean authenticationRequired, keepSecurityCode;
   private final PasswordVaultStore.KeyPolicy policy;
   private final byte[] aad;
   private final AtomicLong version = new AtomicLong(0);
 
-  public PaymentCardVaultStore(File directory, String alias, byte[] aad, PasswordVaultStore.KeyPolicy policy) throws IOException {
+  public PaymentCardVaultStore(File directory, String alias, byte[] aad, PasswordVaultStore.KeyPolicy policy, boolean keepSecurityCode) throws IOException {
     byte[] suffix = ":cards-v1".getBytes(StandardCharsets.UTF_8);
     this.aad = Arrays.copyOf(aad, aad.length + suffix.length);
     System.arraycopy(suffix, 0, this.aad, aad.length, suffix.length);
@@ -61,6 +61,7 @@ public class PaymentCardVaultStore {
     this.file = new AtomicFile(new File(directory, "cards.enc"));
     this.alias = alias + ".cards";
     this.policy = policy;
+    this.keepSecurityCode = keepSecurityCode;
     this.authenticationRequired = policy != null && !policy.requiresDeviceUnlockOnly();
   }
 
@@ -215,12 +216,17 @@ public class PaymentCardVaultStore {
     if (bytes.length < PasswordVaultFrame.MIN_FRAME_BYTES || bytes[0] != PasswordVaultFrame.VERSION)
       throw new IOException("Invalid card storage");
     byte[] plaintext = PasswordVaultFrame.open(key(true), aad, bytes);
-    try { JSONArray records = new JSONArray(new String(plaintext, StandardCharsets.UTF_8)); checkDevice(); return records; }
+    JSONArray records;
+    try { records = new JSONArray(new String(plaintext, StandardCharsets.UTF_8)); checkDevice(); }
     finally { Arrays.fill(plaintext, (byte) 0); }
+    if (!keepSecurityCode && PaymentCardRecords.dropSecurityCodes(records)) persist(records);
+    return records;
   }
 
+  // spec/os/android/passwords/vault.md, "A card security code is kept, asked for and filled only when the host opts in"
   private void persist(JSONArray records) throws Exception {
     checkDevice();
+    if (!keepSecurityCode) PaymentCardRecords.dropSecurityCodes(records);
     byte[] plaintext = records.toString().getBytes(StandardCharsets.UTF_8);
     byte[] frame;
     try { frame = PasswordVaultFrame.seal(key(file.getBaseFile().exists()), aad, plaintext); }
@@ -297,6 +303,15 @@ public class PaymentCardVaultStore {
     for (int i = 0; i < records.length(); i++) summaries.put(summaryOf(records.getJSONObject(i)));
     checkDevice();
     return summaries;
+  }
+
+  // spec/os/android/passwords/vault.md, "An edited card keeps the billing address left in the editor, and an expired card is kept and marked"
+  public synchronized JSONObject editable(String id) throws Exception {
+    JSONArray records = load();
+    checkDevice();
+    for (int i = 0; i < records.length(); i++)
+      if (records.getJSONObject(i).getString("id").equals(id)) return PaymentCardRecords.editableOf(records.getJSONObject(i));
+    return null;
   }
 
   /** Native-only full snapshot (contains card numbers/CVVs/notes for native autofill & redaction). */
