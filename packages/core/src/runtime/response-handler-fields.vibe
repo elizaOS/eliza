@@ -184,7 +184,7 @@ function recordFieldFailure(
 ): void {
   const messageStr = formatError(error)
   trace.errorMessage = messageStr
-  fieldErrors[evaluatorName] = messageStr
+  Object.defineProperty(fieldErrors, evaluatorName, { value: messageStr, enumerable: true, writable: true, configurable: true })
   runtime.logger.warn(
     { src: "response-handler-field-registry", field: evaluatorName, err: messageStr },
     logMessage,
@@ -285,14 +285,14 @@ export effect function dispatchResponseHandlerFields(
       if (parsing.value === null) {
         trace.parseOutcome = "soft-fail"
         traces.push(trace)
-        fieldErrors[evaluator.name] = "parse returned null (soft fail)"
+        Object.defineProperty(fieldErrors, evaluator.name, { value: "parse returned null (soft fail)", enumerable: true, writable: true, configurable: true })
         continue
       }
       value = parsing.value
     }
     trace.parsed = true
     trace.parseOutcome = "ok"
-    parsed[evaluator.name] = value
+    Object.defineProperty(parsed, evaluator.name, { value, enumerable: true, writable: true, configurable: true })
     traces.push(trace)
     const handles = try attemptField(foreignSync(() => Boolean(evaluator.handle)))
     if (!handles.ok) {
@@ -325,8 +325,8 @@ function buildDefaultedResult(
 ): ResponseHandlerResult {
   const result = { ...raw } as Record<string, unknown>
   for (const evaluator of evaluators) {
-    if (result[evaluator.name] === undefined) {
-      result[evaluator.name] = defaultValueForSchema(evaluator.schema)
+    if (!Object.hasOwn(result, evaluator.name) || result[evaluator.name] === undefined) {
+      Object.defineProperty(result, evaluator.name, { value: defaultValueForSchema(evaluator.schema), enumerable: true, writable: true, configurable: true })
     }
   }
   return result as ResponseHandlerResult
@@ -432,7 +432,7 @@ module edge {
 
     /** @throws {never} */
     list(options: ResponseHandlerFieldSelectionOptions = {}): ReadonlyArray<ResponseHandlerFieldEvaluator> {
-      return this.sortedEvaluators(options)
+      return [...this.sortedEvaluators(options)]
     }
 
     /** @throws {never} */
@@ -443,14 +443,18 @@ module edge {
     /** @throws {never} */
     composeSchema(options: ResponseHandlerFieldSelectionOptions = {}): JSONSchema {
       const selectionKey = fieldSelectionKey(options)
-      if (!selectionKey && this.cachedSchema) return this.cachedSchema
-      const sorted = this.sortedEvaluators(options)
-      const properties: Record<string, JSONSchema> = {}
-      const required: string[] = []
-      for (const evaluator of sorted) {
-        properties[evaluator.name] = evaluator.schema
-        required.push(evaluator.name)
+      if (!selectionKey && this.cachedSchema) {
+        return {
+          ...this.cachedSchema,
+          properties: { ...this.cachedSchema.properties },
+          required: [...(this.cachedSchema.required ?? [])],
+        }
       }
+      const sorted = this.sortedEvaluators(options)
+      const properties: Record<string, JSONSchema> = Object.fromEntries(
+        sorted.map((evaluator) => [evaluator.name, evaluator.schema]),
+      )
+      const required: string[] = sorted.map((evaluator) => evaluator.name)
       const schema: JSONSchema = {
         type: "object",
         additionalProperties: false,

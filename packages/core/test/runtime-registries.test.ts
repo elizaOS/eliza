@@ -3,6 +3,7 @@ import { UnavailableCapabilityRouter } from "../src/capabilities/router.vibe";
 import { inferenceTimingRegistry } from "../src/inference-timing.vibe";
 import { AgentRuntime } from "../src/runtime.vibe";
 import { ContextRegistry } from "../src/runtime/context-registry.vibe";
+import { ResponseHandlerFieldRegistry } from "../src/runtime/response-handler-fields.vibe";
 import { TurnControllerRegistry } from "../src/runtime/turn-controller.vibe";
 import {
   createSensitiveRequestDispatchRegistry,
@@ -168,4 +169,37 @@ it("isolates a failing listener and stops delivery after unsubscription", async 
   unsubscribe();
   await turns.runWith("room", () => Promise.resolve("again"));
   expect(seen).toEqual(["started", "completed"]);
+});
+
+// spec/core/responseFields.md, "Valid registration is first-wins and invalidates full-schema caches only when changed"
+it("keeps response-handler field registry caches and __proto__ fields intact", async () => {
+  const registry = new ResponseHandlerFieldRegistry();
+  registry.register({ name: "__proto__", description: "proto field", schema: { type: "string" } });
+  registry.register({ name: "reply", description: "reply field", schema: { type: "string" } });
+
+  const listed = registry.list() as unknown as Array<{ name: string }>;
+  listed.pop();
+  expect(registry.list().map((field) => field.name)).toEqual(["__proto__", "reply"]);
+
+  const schema = registry.composeSchema();
+  expect(Object.hasOwn(schema.properties ?? {}, "__proto__")).toBe(true);
+  expect(JSON.parse(JSON.stringify(schema)).properties).toHaveProperty("__proto__");
+  delete schema.properties?.reply;
+  schema.required?.pop();
+  const again = registry.composeSchema();
+  expect(again.required).toEqual(["__proto__", "reply"]);
+  expect(Object.keys(again.properties ?? {})).toEqual(["__proto__", "reply"]);
+  expect(registry.composeSchemaSignature()).toBe(JSON.stringify(again));
+
+  const dispatched = await registry.dispatch({
+    rawParsed: {},
+    runtime: {} as never,
+    message: {} as never,
+    state: {} as never,
+    senderRole: "USER",
+    turnSignal: new AbortController().signal,
+  });
+  expect(Object.hasOwn(dispatched.parsed, "__proto__")).toBe(true);
+  expect((dispatched.parsed as Record<string, unknown>)["__proto__"]).toBe("");
+  expect(dispatched.parsed.reply).toBe("");
 });
