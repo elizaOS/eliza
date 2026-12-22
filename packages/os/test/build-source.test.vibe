@@ -145,12 +145,23 @@ it.effect("Export pinned files without my local edits", effect () => {
     const missing = try refusal(["packages/absent"])
     const none = try refusal([])
     const nested = try refusal(["README.md"], path.join(repo.root, "packages"))
+    const occupiedInto = path.join(try scratch("occupied"), "bundle")
+    try writeTree(occupiedInto, { "stale.js": "stale" })
+    const occupied = try (effect {
+      try exportCommittedSources(repo.root, repo.commit, occupiedInto, ["README.md"])
+      return "Exported"
+    } catch (error) => match (error) {
+      when ExportRefused: "ExportRefused";
+      default: error._tag;
+    })
+    const occupiedTree = try readTree(occupiedInto)
 
     try Effect.try(() => {
       assert.deepStrictEqual(exported, { commit: repo.commit })
       assert.deepStrictEqual(Object.keys(tree).sort(), ["README.md", "packages/app/current", "packages/app/index.js", "packages/app/package.json", "packages/app/run.sh"])
       assert.strictEqual(tree["packages/app/index.js"], "export const answer = 42\n")
-      assert.deepStrictEqual({ escaping, missing, none, nested }, { escaping: "ExportRefused", missing: "ExportRefused", none: "ExportRefused", nested: "ExportRefused" })
+      assert.deepStrictEqual({ escaping, missing, none, nested, occupied }, { escaping: "ExportRefused", missing: "ExportRefused", none: "ExportRefused", nested: "ExportRefused", occupied: "ExportRefused" })
+      assert.deepStrictEqual(occupiedTree, { "stale.js": "stale" })
     })
   }
 })
