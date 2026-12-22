@@ -134,7 +134,8 @@ function isUnixTimestamp(value: number, key?: string): boolean {
     lower.includes("created") ||
     lower.includes("updated") ||
     lower.includes("expir") ||
-    lower.includes("at") ||
+(?:^|_)at$/.test(lower) ||
+    /At$/.test(key) ||
     lower === "ts" ||
     lower === "iat" ||
     lower === "exp" ||
