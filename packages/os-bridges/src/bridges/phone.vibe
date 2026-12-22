@@ -279,6 +279,10 @@ effect function placeCall(plugin: PhoneNativePlugin, number: string) {
   return placeReport(facts, true, placeEvidence(answer.status))
 }
 
+export function boundedCallLogLimit(limit: number | undefined): number {
+  return limit !== undefined && Number.isFinite(limit) ? limit : TELEPHONY_DEFAULT_PAGE
+}
+
 effect function parseCallLog(raw: unknown, limit: number) {
   const { calls } = try parsed("listRecentCalls", CallLog, raw)
   if (calls.length > limit + 1) try malformed("listRecentCalls", "The page is longer than its limit and lookahead")
@@ -286,7 +290,7 @@ effect function parseCallLog(raw: unknown, limit: number) {
 }
 
 effect function recentCalls(plugin: PhoneNativePlugin, ask: RecentCallsAsk) {
-  const limit = ask.limit ?? TELEPHONY_DEFAULT_PAGE
+  const limit = boundedCallLogLimit(ask.limit)
   const filter = ask.number === undefined ? "" : normalizePhoneNumber(ask.number)
   if (filter === null) throw new PhoneRequestRefused({ problem: "not-dialable" })
   if (ask.after !== undefined && !cursorHolds(ask.after)) throw new PhoneRequestRefused({ problem: "invalid-cursor" })
