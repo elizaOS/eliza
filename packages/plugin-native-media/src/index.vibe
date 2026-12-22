@@ -57,6 +57,11 @@ export effect function readReviewedMedia(
     }),
   )
   try requireMediaFence(input.reviewed, input.observed, operation, item.id === input.id && libraryPermits(access, item.kind), false)
+  const dimensionsCannotHold = !Number.isSafeInteger(item.width) || item.width <= 0 ||
+    !Number.isSafeInteger(item.height) || item.height <= 0
+  if (dimensionsCannotHold) {
+    throw new MediaSelectionRefused({ operation, itemId: input.reviewed.itemId })
+  }
   return item
 }
 
