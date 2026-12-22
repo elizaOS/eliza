@@ -419,7 +419,10 @@ function videoTranscriptTextVisible(text: string): boolean {
   return videoTranscriptValue(text) !== undefined || text.split(/\s+/u).some((word) => videoTranscriptValue(word) !== undefined)
 }
 export function videoTranscriptSegments(segments: readonly unknown[]): string {
-  return segments.filter((segment): segment is string => typeof segment === "string" && videoTranscriptTextVisible(segment)).join("")
+  return segments
+    .filter((segment): segment is string =>
+      typeof segment === "string" && (videoTranscriptTextVisible(segment) || /^[ \t\r\n\f\v]+$/.test(segment)))
+    .join("")
 }
 export error VideoFailure { reason: string; cause?: unknown }
 

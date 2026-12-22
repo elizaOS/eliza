@@ -29,6 +29,8 @@ it("transcribe no video by a blank-rendering transcript or segment", () => {
   assert.strictEqual(videoTranscriptText("\u200b"), undefined)
   assert.strictEqual(videoTranscriptText("  "), undefined)
   assert.strictEqual(videoTranscriptSegments(["Hello ", "\u200b", "world"]), "Hello world")
+  assert.strictEqual(videoTranscriptSegments(["line1", "\n", "line2"]), "line1\nline2")
+  assert.strictEqual(videoTranscriptSegments(["Hello", " ", "world"]), "Hello world")
   assert.strictEqual(videoTranscriptValue(" owner "), "owner")
 })
 
