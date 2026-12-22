@@ -126,10 +126,14 @@ function progressForRecords(records: readonly TrajectoryRecord[], errored: boole
   return { handling, planning, acting, evaluating }
 }
 
+function canonicalLlmLabel(value: string): string {
+  return value.trim().toLowerCase().replace(/[\s-]+/gu, "_")
+}
+
 function normalizedLlmLabel(params: TrajectoryRuntimeLlmCallParams): string {
   const stepType = (params as TrajectoryLlmCallRecord).stepType
-  if (typeof stepType === "string" && stepType.trim() !== "") return stepType.trim()
-  if (typeof params.purpose === "string" && params.purpose.trim() !== "") return params.purpose.trim()
+  if (typeof stepType === "string" && stepType.trim() !== "") return canonicalLlmLabel(stepType)
+  if (typeof params.purpose === "string" && params.purpose.trim() !== "") return canonicalLlmLabel(params.purpose)
   return "response"
 }
 
