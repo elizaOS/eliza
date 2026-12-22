@@ -250,6 +250,7 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
   if (repo === undefined || message.id === undefined) return { outcome: failed("The GitHub operation needs an exact repository and a bound request.") }
   const requested: GitHubRequest = { requestId: message.id, accountId: account, credentialEpoch: previewEpoch, repoOwner: repo.owner, repoName: repo.name, mutation: op }
   if (!validGitHubRequest(requested)) return { outcome: failed("The GitHub operation is missing required fields.") }
+  if ((op.tag === "CreateIssue" || op.tag === "AssignIssue") && new Set(op.assignees.map(name => name.trim().toLowerCase()).filter(name => name !== "")).size > 10) return { outcome: failed("GitHub assigns at most ten users to an issue; name ten or fewer assignees.") }
   const credential = gitHubCredentialFingerprint(token)
   const signature = stableStringify({ account, credential, repo, op })
   const prompt = `${account} account · ${repo.owner}/${repo.name}\n${JSON.stringify(op)}\nReply yes to confirm or no to cancel.`
