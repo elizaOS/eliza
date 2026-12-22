@@ -555,6 +555,9 @@ function guestsRefused(verdict: GuestChange, who: string): Guests {
 }
 
 function newGuests(parameters: Parameters, text: string): Guests {
+  if ((parameters.addGuests?.length ?? 0) > 0 || (parameters.removeGuests?.length ?? 0) > 0) {
+    return { kind: "refused", text: "Nothing was saved: addGuests and removeGuests change an existing event's guests; on create_event, name its guests in attendees." }
+  }
   const asked = parameters.attendees ?? []
   const unwritten = asked.find((address) => !addressWrittenInWords(address, text))
   const verdict = guestChange(unwritten === undefined, true, true)
@@ -563,6 +566,9 @@ function newGuests(parameters: Parameters, text: string): Guests {
 }
 
 function changedGuests(event: CalendarEvent, parameters: Parameters, text: string): Guests {
+  if ((parameters.attendees?.length ?? 0) > 0) {
+    return { kind: "refused", text: "Nothing was changed: attendees names a new event's guests; on update_event, use addGuests or removeGuests." }
+  }
   if (parameters.addGuests === undefined && parameters.removeGuests === undefined) return { kind: "guests" }
   const adds = parameters.addGuests ?? []
   const others = event.attendees.filter((attendee) => !attendee.self)
@@ -871,6 +877,9 @@ effect function handle(host: CalendarHost, ask: CalendarAsk, sent: Parameters): 
       }
       if (lookup.kind === "missing") return failed(subaction, "I couldn't find that event in this account's calendars.", { code: "CALENDAR_TARGET_NOT_FOUND" })
       const found = lookup.found
+      if (subaction === "delete_event" && ((parameters.attendees?.length ?? 0) > 0 || (parameters.addGuests?.length ?? 0) > 0 || (parameters.removeGuests?.length ?? 0) > 0)) {
+        return failed(subaction, "Nothing was deleted: attendees, addGuests and removeGuests do not change a deletion; update_event changes an event's guests.", { code: "CALENDAR_GUEST_NOT_GROUNDED" })
+      }
       const notifyAttendees = parameters.notifyAttendees === true
       const deletingResident = subaction === "delete_event" && found.source.provider === "eliza"
       const pending = deletingResident ? try host.deleteQuestion(askConversationOf(ask)) : undefined
