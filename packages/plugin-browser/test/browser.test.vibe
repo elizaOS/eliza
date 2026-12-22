@@ -674,6 +674,11 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
   try arbitrator.stopAll()
   const afterStopBindings = (try arbitrator.bindingKeys()).length
   const afterStopFence = (try arbitrator.stateFor("task-1")).fence.revokedThrough
+  const rawArbitrator = try makeBrowserArbitrator({ nativeHost: true, embeddedConstructor: true, trustValue: "trusted", owned, embedded })
+  for (let i = 0; i < 20; i += 1) {
+    try rawArbitrator.receive(`raw-task-${i}`, { type: "beginBind", epoch: 0 })
+  }
+  const rawFenceKeys = try rawArbitrator.fenceKeys()
   try Effect.try(() => {
     assert.deepStrictEqual(
       [selectGuideComposition(false, false, ""), selectGuideComposition(true, false, "trusted"), selectGuideComposition(true, true, "1"), selectGuideComposition(true, true, "trusted")],
@@ -703,6 +708,9 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
     assert.strictEqual(afterStopBindings, 0)
     assert.strictEqual(afterStopFence, 2)
     assert.strictEqual(stopped, 2)
+    assert.strictEqual(rawFenceKeys.length, 16)
+    assert.isTrue(rawFenceKeys.includes("raw-task-19"))
+    assert.isFalse(rawFenceKeys.includes("raw-task-0"))
   })
 })
 
