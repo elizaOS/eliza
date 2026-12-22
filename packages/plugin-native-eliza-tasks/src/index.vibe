@@ -92,13 +92,15 @@ export effect function scheduleTaskWake(
   const reply = try nativeReply("ElizaTasks", "scheduleNext", ScheduleResult, () => port.scheduleNext(options))
   const refusalNamed = (reason: string | null | undefined) =>
     reason !== null && reason !== undefined && reason.trim() !== ""
-  if ((reply.scheduled && refusalNamed(reply.reason)) ||
-      (reply.processingScheduled === true && refusalNamed(reply.processingReason))) {
+  if (reply.scheduled && refusalNamed(reply.reason)) {
     throw new TaskScheduleRefused({
-      reason: reply.reason ?? reply.processingReason ?? "Platform scheduled a background wake while naming a refusal.",
+      reason: reply.reason ?? "Platform scheduled a background wake while naming a refusal.",
     })
   }
-  const alsoProcessing = options?.alsoProcessing === true && reply.processingScheduled !== false
+  const processingRefusal = options?.alsoProcessing === true &&
+    reply.processingScheduled === true && refusalNamed(reply.processingReason)
+  const alsoProcessing = options?.alsoProcessing === true &&
+    reply.processingScheduled !== false && !processingRefusal
   const schedule = scheduler.send({
     type: "scheduleNext",
     nowMs,
@@ -107,7 +109,14 @@ export effect function scheduleTaskWake(
     alsoProcessing,
   }) catch effect () => {
     throw new TaskScheduleRefused({
-      reason: reply.reason ?? "Platform refused background task schedule request.",
+      reason: reply.reason ??
+        (processingRefusal ? reply.processingReason : null) ??
+        "Platform refused background task schedule request.",
+    })
+  }
+  if (processingRefusal) {
+    throw new TaskScheduleRefused({
+      reason: reply.processingReason ?? "Platform scheduled a processing wake while naming a refusal.",
     })
   }
   return { reply, schedule }
