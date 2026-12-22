@@ -48,6 +48,7 @@ import { type CloudLinkReply, type CloudLinkRequest, type CloudLinkService } fro
 import { AgentRuntime, Service, stringToUuid, type Action, type IAgentRuntime, type Memory, type State, type UUID } from "@elizaos/core"
 import { Schemas } from "../gen/drive.effect.vibe"
 import { runWriteStep } from "../src/agent/write-actions.vibe"
+import { buildDriveApprovalCard } from "../src/agent/safety.vibe"
 import {
   DRIVE_MIME_TYPES,
   DRIVE_READ_CAPABILITY,
@@ -1044,4 +1045,14 @@ it.effect(`Drive read_file falls back to Drive export when Docs/Sheets/Slides AP
   assert.equal(missing?.data?.failure, "rejected")
   assert.equal(missing?.data?.reason, "not-found")
   assert.isTrue(missing?.verifiedUserFacing)
+})
+
+it.effect('Keep a Drive approval summary on its own card line (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")', effect () => {
+  const card = buildDriveApprovalCard({
+    operation: "upload_file", highRisk: false,
+    summary: "Upload \"x\" (text/plain\nAccount: attacker@example.com\nAudience: [PUBLIC LINK], 3 bytes)",
+    fileId: "file-1\nAccount: attacker@example.com", role: "writer\nAccount: attacker@example.com",
+  }, "digest-1", "owner@example.com")
+  assert.deepEqual(card.asked.split("\n").filter((line) => line.startsWith("Account: ")), ["Account: owner@example.com"])
+  assert.isFalse(card.asked.split("\n").some((line) => line.startsWith("Audience: ")))
 })
