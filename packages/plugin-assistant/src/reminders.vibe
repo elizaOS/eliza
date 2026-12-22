@@ -250,7 +250,7 @@ export effect function createReminder(request: ReminderRequest) {
       return { kind: when.kind === "unreadable" ? "badTime" : when.kind === "uneven" ? "unevenInterval" : "past", intent: try send({ type: "cancelReminder" }) } satisfies ReminderOutcome
     }
     const destination = destinationOf(statedDestination)
-    const key = `reminder:${request.messageId}:${try Effect.orDie(Effect.try(() => stringToUuid(JSON.stringify([plan.title, plan.due]))))}`
+    const key = `reminder:${request.messageId}:${try Effect.orDie(Effect.try(() => stringToUuid(JSON.stringify([plan.title, plan.body ?? "", plan.due, destination, alert, checked.saidHigh, checked.plannedClock, zone, request.roomId ?? null]))))}`
     const facts = { operation: "reminder.create", kind: "reminder", id: key, key }
     const scheduler = try Scheduler
     const task = {
