@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest"
 import { DeviceSettingRefused, applyBrightness, type SystemClient } from "../src/index.vibe"
 
-it.effect("no brightness is set while the device reports a brightness outside its range", effect () => {
+it.effect("a valid requested level repairs a reported brightness outside its range", effect () => {
   let brightness = 2
   let writes = 0
   const device = {
@@ -12,23 +12,27 @@ it.effect("no brightness is set while the device reports a brightness outside it
     },
   } as unknown as SystemClient
 
-  const above = applyBrightness(128, device) catch (error) =>
-    error instanceof DeviceSettingRefused ? error.requestedLevel : -1
-  assert.strictEqual(above, 128)
+  const above = try applyBrightness(128, device)
+  assert.strictEqual(above, "SettingApplied")
+  assert.strictEqual(writes, 1)
 
   brightness = -0.5
-  const below = applyBrightness(128, device) catch (error) =>
-    error instanceof DeviceSettingRefused ? "refused" : "other"
-  assert.strictEqual(below, "refused")
+  const below = try applyBrightness(128, device)
+  assert.strictEqual(below, "SettingApplied")
+  assert.strictEqual(writes, 2)
 
   brightness = Number.NaN
-  const notANumber = applyBrightness(128, device) catch (error) =>
-    error instanceof DeviceSettingRefused ? "refused" : "other"
-  assert.strictEqual(notANumber, "refused")
-  assert.strictEqual(writes, 0)
+  const notANumber = try applyBrightness(128, device)
+  assert.strictEqual(notANumber, "SettingApplied")
+  assert.strictEqual(writes, 3)
 
   brightness = 0.5
   const applied = try applyBrightness(128, device)
   assert.strictEqual(applied, "SettingApplied")
-  assert.strictEqual(writes, 1)
+  assert.strictEqual(writes, 4)
+
+  const invalid = applyBrightness(128.5, device) catch (error) =>
+    error instanceof DeviceSettingRefused ? error.requestedLevel : -1
+  assert.strictEqual(invalid, 128.5)
+  assert.strictEqual(writes, 4)
 })
