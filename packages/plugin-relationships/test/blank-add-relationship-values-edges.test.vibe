@@ -40,7 +40,7 @@ it("return no add-relationship action values with blank-rendering edges", () => 
     ],
     identities: [{ tenant: "\u200btenant-1", entity: "ana-1", identitySource: "email", identityValue: "ana@example.com" }],
   } as never)
-  assert.deepStrictEqual(counts, { entityCount: 2, relationshipCount: 1, identityCount: 0 })
+  assert.deepStrictEqual(counts, { entityCount: 1, relationshipCount: 0, identityCount: 0 })
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
@@ -89,4 +89,21 @@ it("a keycap with selectors or a second enclosing mark is not mutated", () => {
   assert.strictEqual(graphAddRelValuesText("1\u20E3\u20DD"), "1\u20E3\u20DD")
   assert.strictEqual(graphAddRelValuesText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
   assert.strictEqual(graphAddRelValuesText("1\u20E3\u20E3"), "1\u20E3")
+})
+
+it("blank-edged labels are not counted", () => {
+  const counts = graphAddRelValuesCounts({
+    revision: 3,
+    entities: [
+      { space: "tenant-1", entityId: "ana-1", entityName: "Ana" },
+      { space: "tenant-1", entityId: "bo-1", entityName: "\u200bBo\u2800" },
+      { space: "tenant-1", entityId: "cy-1", entityName: "Cy" },
+    ],
+    edges: [
+      { edgeSpace: "tenant-1", fromId: "ana-1", toId: "cy-1", relation: "\u200bknows\u2800" },
+      { edgeSpace: "tenant-1", fromId: "ana-1", toId: "cy-1", relation: "knows" },
+    ],
+    identities: [{ tenant: "tenant-1", entity: "ghost", identitySource: "email", identityValue: "ghost@example.com" }],
+  } as never)
+  assert.deepStrictEqual(counts, { entityCount: 2, relationshipCount: 1, identityCount: 0 })
 })

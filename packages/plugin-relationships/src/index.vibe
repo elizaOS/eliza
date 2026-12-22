@@ -446,10 +446,10 @@ export function graphAddRelValuesId(value: string | undefined): string | undefin
 }
 
 export function graphAddRelValuesCounts(graph: RelationshipGraph): { readonly entityCount: number; readonly relationshipCount: number; readonly identityCount: number } {
-  const entities = graph.entities.filter((entity) => graphAddRelValuesId(entity.space) === entity.space && graphAddRelValuesId(entity.entityId) === entity.entityId && graphAddRelValuesText(entity.entityName) !== undefined)
+  const entities = graph.entities.filter((entity) => graphAddRelValuesId(entity.space) === entity.space && graphAddRelValuesId(entity.entityId) === entity.entityId && graphAddRelValuesText(entity.entityName) === entity.entityName)
   const entityKeys = new Set(entities.map((entity) => `${entity.space}\u0000${entity.entityId}`))
-  const edges = graph.edges.filter((edge) => graphAddRelValuesId(edge.edgeSpace) === edge.edgeSpace && graphAddRelValuesId(edge.fromId) === edge.fromId && graphAddRelValuesId(edge.toId) === edge.toId && graphAddRelValuesText(edge.relation) !== undefined && entityKeys.has(`${edge.edgeSpace}\u0000${edge.fromId}`) && entityKeys.has(`${edge.edgeSpace}\u0000${edge.toId}`))
-  const identities = graph.identities.filter((claim) => graphAddRelValuesId(claim.tenant) === claim.tenant && graphAddRelValuesId(claim.entity) === claim.entity && graphAddRelValuesId(claim.identitySource) === claim.identitySource && graphAddRelValuesId(claim.identityValue) === claim.identityValue)
+  const edges = graph.edges.filter((edge) => graphAddRelValuesId(edge.edgeSpace) === edge.edgeSpace && graphAddRelValuesId(edge.fromId) === edge.fromId && graphAddRelValuesId(edge.toId) === edge.toId && graphAddRelValuesText(edge.relation) === edge.relation && entityKeys.has(`${edge.edgeSpace}\u0000${edge.fromId}`) && entityKeys.has(`${edge.edgeSpace}\u0000${edge.toId}`))
+  const identities = graph.identities.filter((claim) => graphAddRelValuesId(claim.tenant) === claim.tenant && graphAddRelValuesId(claim.entity) === claim.entity && graphAddRelValuesId(claim.identitySource) === claim.identitySource && graphAddRelValuesId(claim.identityValue) === claim.identityValue && entityKeys.has(`${claim.tenant}\u0000${claim.entity}`))
   return { entityCount: entities.length, relationshipCount: edges.length, identityCount: identities.length }
 }
 
