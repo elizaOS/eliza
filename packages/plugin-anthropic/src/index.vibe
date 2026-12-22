@@ -655,20 +655,18 @@ effect function buildSamplingAndThinking(options: {
   const callerEffortLevel = readCallerEffort(anthropicOpts)
   const callerThinking = readCallerThinking(anthropicOpts)
 
-  const requestedEffortLevel = runtimeEffortLevel ?? callerEffortLevel
+  const requestedEffortLevel = callerEffortLevel ?? runtimeEffortLevel
   const effectiveCotBudget =
-    runtimeCotBudget > 0
-      ? runtimeCotBudget
-      : callerThinking.budgetTokens > 0
-        ? callerThinking.budgetTokens
-        : callerThinking.adaptive
-          ? 1
-          : 0
+    callerThinking.budgetTokens > 0
+      ? callerThinking.budgetTokens
+      : callerThinking.adaptive
+        ? 1
+        : runtimeCotBudget
   const supportsEffort = supportsEffortParameter(modelName)
   const supportsExtended = supportsExtendedEffort(modelName)
   const alwaysAdaptive =
     isAlwaysAdaptiveModel(modelName)
-    || (runtimeCotBudget === 0 && callerThinking.budgetTokens === 0 && callerThinking.adaptive)
+    || (callerThinking.budgetTokens === 0 && callerThinking.adaptive)
 
   if (requestedEffortLevel !== undefined && !supportsEffort) {
     logger.warn(
