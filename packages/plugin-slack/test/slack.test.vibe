@@ -1651,6 +1651,24 @@ describe('Slack security hardening for webhooks and inbound file downloads (spec
     assert.deepStrictEqual(guard.getState().seenKeys, [])
   })
 
+  it('keeps replay protection when the webhook helper is called without an explicit guard (spec/slack/security.md, "Webhook signature verification enforces timestamp freshness and bounded replay protection")', () => {
+    const secret = "default-replay-guard-secret"
+    const body = JSON.stringify({ type: "event_callback", event_id: "EvDefaultGuard" })
+    const nowSec = 1_700_000_100
+    const tsHeader = String(nowSec - 10)
+    const input = {
+      signingSecret: secret,
+      rawBody: body,
+      timestampHeader: tsHeader,
+      signatureHeader: computeSlackV0Signature(secret, tsHeader, body),
+      eventId: "EvDefaultGuard",
+      nowSec,
+    }
+
+    assert.deepStrictEqual(verifySlackWebhookRequest(input), { verified: true, replayKey: "EvDefaultGuard" })
+    assert.deepStrictEqual(verifySlackWebhookRequest(input), { verified: false, reason: "replayed", replayKey: "EvDefaultGuard" })
+  })
+
   it.effect('enforces the Slack file-host HTTPS allowlist and rejects HTML login pages, redirects, and oversized downloads (spec/slack/security.md, "Inbound Slack file downloads require HTTPS on an allowlisted Slack file host and reject HTML login pages")', effect () => {
     assert.deepStrictEqual(
       [

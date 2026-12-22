@@ -106,9 +106,20 @@ export class SlackWebhookReplayGuard {
   }
 }
 
+const defaultReplayGuards = new Map<string, SlackWebhookReplayGuard>()
+
+function defaultReplayGuard(signingSecret: string): SlackWebhookReplayGuard {
+  const key = computeSlackV0Signature(signingSecret, "replay-guard", "")
+  const existing = defaultReplayGuards.get(key)
+  if (existing !== undefined) return existing
+  const created = new SlackWebhookReplayGuard()
+  defaultReplayGuards.set(key, created)
+  return created
+}
+
 export function verifySlackWebhookRequest(
   input: SlackWebhookVerificationInput,
-  guard: SlackWebhookReplayGuard = new SlackWebhookReplayGuard(),
+  guard?: SlackWebhookReplayGuard,
 ): SlackWebhookVerificationResult {
-  return guard.verify(input)
+  return (guard ?? defaultReplayGuard(input.signingSecret)).verify(input)
 }
