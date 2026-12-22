@@ -204,6 +204,47 @@ describe("Health connectors, interval summaries, and screen-time classification 
     }
   })
 
+  it.effect("Stores health records as copies the caller cannot rewrite afterwards (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const store = try runtimeHealthStore(createMemoryHealthCache())
+    const observation = {
+      subjectId: ownerId,
+      sourceId: "apple-health:watch",
+      kind: "SleepInterval" as const,
+      span: { fromMs: 1000, untilMs: 2000 },
+    }
+    const event = {
+      subjectId: ownerId,
+      sourceId: "ios",
+      fromMs: 1000,
+      untilMs: 2000,
+      appId: "com.example.notes",
+      foreground: true,
+    }
+    try store.addObservations(ownerId, [observation])
+    try store.addScreenEvents(ownerId, [event])
+    Object.assign(observation, { sourceId: "mutated" })
+    Object.assign(observation.span, { untilMs: 999_999 })
+    Object.assign(event, { appId: "com.apple.springboard.lockscreen", foreground: false })
+    const storedObservations = try store.allObservations(ownerId)
+    const storedEvents = try store.screenEvents(ownerId)
+    try Effect.try(() => {
+      assert.deepStrictEqual(storedObservations, [{
+        subjectId: ownerId,
+        sourceId: "apple-health:watch",
+        kind: "SleepInterval",
+        span: { fromMs: 1000, untilMs: 2000 },
+      }])
+      assert.deepStrictEqual(storedEvents, [{
+        subjectId: ownerId,
+        sourceId: "ios",
+        fromMs: 1000,
+        untilMs: 2000,
+        appId: "com.example.notes",
+        foreground: true,
+      }])
+    })
+  })
+
   it.effect("Google Fit sleep segments skip awake and out-of-bed stages (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
     const ownerId = "owner-1"
     const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
