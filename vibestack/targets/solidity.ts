@@ -1111,6 +1111,7 @@ export async function runSolidityStaticAudit(
   const cacheDir = cacheDirectory(req.root);
   fs.mkdirSync(cacheDir, { recursive: true });
   const reportPath = path.join(cacheDir, `aderyn-${digest(req.ownerDir).slice(0, 8)}.json`);
+  fs.rmSync(reportPath, { force: true });
   const r = await exec(
     exe,
     [".", "--src", "src", "--path-excludes", "gen/", "--skip-build", "--skip-cloc", "--skip-update-check", "--highs-only", "-o", reportPath],
