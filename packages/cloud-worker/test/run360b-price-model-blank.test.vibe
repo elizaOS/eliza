@@ -6,4 +6,7 @@ it("No model prices under an id that renders as nothing", async () => {
   const flags = (value: string) => ({ values: () => [value] }) as never
   assert.isTrue(Exit.isFailure(await Effect.runPromiseExit(needed(flags("   "), "model"))))
   assert.strictEqual(await Effect.runPromise(needed(flags(" model-1 "), "model")), "model-1")
+  assert.isTrue(Exit.isFailure(await Effect.runPromiseExit(needed(flags("\u200b"), "model"))))
+  assert.isTrue(Exit.isFailure(await Effect.runPromiseExit(needed(flags("\u2060"), "model"))))
+  assert.isTrue(Exit.isFailure(await Effect.runPromiseExit(needed(flags("model 1"), "model"))))
 })
