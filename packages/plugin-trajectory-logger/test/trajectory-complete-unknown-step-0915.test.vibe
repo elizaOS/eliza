@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect("completing a step the trajectory does not hold adds no reward or record", effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+  const stepId = service.startStep(runId, { timestamp: 1000 })
+
+  service.completeStep(runId, "step-missing", { actionName: "TODO", success: true }, 5)
+
+  const afterMissing = service.getTrajectory(runId)
+  assert.strictEqual(afterMissing?.reward, 0)
+  assert.strictEqual(afterMissing?.records.length, 0)
+  assert.strictEqual(afterMissing?.steps[0]?.action, undefined)
+
+  service.completeStep(runId, stepId, { actionName: "TODO", success: true }, 1)
+  const afterValid = service.getTrajectory(runId)
+  assert.strictEqual(afterValid?.reward, 1)
+  assert.strictEqual(afterValid?.records.length, 1)
+})
