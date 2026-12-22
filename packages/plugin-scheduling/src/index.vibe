@@ -63,6 +63,12 @@ function sameAnchor(left: AnchorState, right: AnchorState): boolean {
   )
 }
 
+function advancesAnchor(current: AnchorState, replacement: AnchorState): boolean {
+  return replacement.anchorTask === current.anchorTask
+    && replacement.anchorOccurrence === current.anchorOccurrence
+    && replacement.anchorRevision > current.anchorRevision
+}
+
 export function makeMemoryScheduleAnchors(seed: Readonly<Record<string, AnchorState>> = {}): ScheduleAnchors.Shape {
   const table = new Map<string, AnchorState>(Object.entries(seed))
   return {
@@ -74,7 +80,7 @@ export function makeMemoryScheduleAnchors(seed: Readonly<Record<string, AnchorSt
     },
     effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
       const existing = table.get(taskId)
-      if (!existing || !sameAnchor(existing, current)) return false
+      if (!existing || !sameAnchor(existing, current) || !advancesAnchor(current, replacement)) return false
       table.set(taskId, replacement)
       return true
     },
@@ -111,6 +117,7 @@ export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter,
       })
     },
     effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
+      if (!advancesAnchor(current, replacement)) return false
       const key = `${keyPrefix}${taskId}`
       return try tryPromise({
         try: () => adapter.compareAndSetCache(key, current, replacement),
