@@ -2782,3 +2782,27 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
   })
   try tryPromise(() => removeDir(root))
 })
+
+it.effect('Plugin dispose stops every service even when one stop fails (spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts")', effect () => {
+  const env = try tryPromise(() => createTestRuntime({}))
+  const shell = env.services.get(SHELL_SERVICE) as ShellService
+  const background = env.services.get(BACKGROUND_SHELL_SERVICE) as BackgroundShellService
+  const originalShellStop = shell.stop.bind(shell)
+  const originalBackgroundStop = background.stop.bind(background)
+  let backgroundStopped = false
+  ;(shell as { stop: () => Promise<void> }).stop = async () => {
+    throw new Error("shell stop failed")
+  }
+  ;(background as { stop: () => Promise<void> }).stop = async () => {
+    backgroundStopped = true
+    await originalBackgroundStop()
+  }
+  const failure = try Effect.flip(tryPromise(() => codingToolsPlugin.dispose?.(env.runtime) ?? Promise.resolve()))
+  ;(shell as { stop: () => Promise<void> }).stop = originalShellStop
+  ;(background as { stop: () => Promise<void> }).stop = originalBackgroundStop
+  try check(() => {
+    assert.match(String(failure), /shell stop failed/)
+    assert.equal(backgroundStopped, true)
+  })
+  try tryPromise(() => env.stopAll())
+})

@@ -352,9 +352,19 @@ export const codingToolsPlugin: Plugin = {
       serviceOf(runtime, sessionCwdServiceKey),
       serviceOf(runtime, ripgrepServiceKey),
     ]
+    // Stop every service even when one stop() fails: a throwing shell
+    // service must not leave background jobs (and the rest) running.
+    // The first failure is rethrown after all stops have been attempted.
+    let firstError: unknown
     for (const svc of services) {
-      if (svc) await svc.stop()
+      if (!svc) continue
+      try {
+        await svc.stop()
+      } catch (error) {
+        firstError ??= error
+      }
     }
+    if (firstError !== undefined) throw firstError
   },
   autoEnable: {
     shouldEnable: (env, config) => {
