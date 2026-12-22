@@ -11,7 +11,7 @@ describe("matchActionWildcardParts hardening", () => {
     expect(matchActionWildcardParts(["", ""], "ANYTHING")).toBe(true)
   })
 
-  it("fails closed on non-string name, non-array parts, sparse arrays, and non-string entries", () => {
+  it("fails closed on non-string name, non-array parts, sparse arrays, non-string entries, and accessor elements", () => {
     expect(matchActionWildcardParts(null as never, "ACTION")).toBe(false)
     expect(matchActionWildcardParts(["ACTION"], null as never)).toBe(false)
     expect(matchActionWildcardParts(["ACTION"], 123 as never)).toBe(false)
@@ -26,5 +26,18 @@ describe("matchActionWildcardParts hardening", () => {
 
     expect(matchActionWildcardParts([undefined as never], "")).toBe(false)
     expect(matchActionWildcardParts(["SEND_", 42 as never, "_NOW"], "SEND_42_NOW")).toBe(false)
+
+    let getterCalls = 0
+    const accessorParts: string[] = ["SEND_", ""]
+    Object.defineProperty(accessorParts, 1, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterCalls += 1
+        return getterCalls === 1 ? "_SAFE" : ""
+      },
+    })
+    expect(matchActionWildcardParts(accessorParts, "SEND_ANY")).toBe(false)
+    expect(getterCalls).toBe(0)
   })
 })

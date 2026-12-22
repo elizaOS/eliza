@@ -1,19 +1,21 @@
-// spec/core/execution.md, "Story: Settle an action before publishing its callback"
 export function matchActionWildcardParts(
   parts: readonly string[],
   name: string,
 ): boolean {
   if (typeof name !== "string" || !Array.isArray(parts) || parts.length === 0) return false
 
+  const snapshot: string[] = []
   for (let index = 0; index < parts.length; index += 1) {
-    if (!Object.hasOwn(parts, index) || typeof parts[index] !== "string") {
+    const desc = Object.getOwnPropertyDescriptor(parts, index)
+    if (!desc || !("value" in desc) || typeof desc.value !== "string") {
       return false
     }
+    snapshot.push(desc.value)
   }
 
-  const first = parts[0] as string
-  const last = parts[parts.length - 1] as string
-  if (parts.length === 1) return name === first
+  const first = snapshot[0] as string
+  const last = snapshot[snapshot.length - 1] as string
+  if (snapshot.length === 1) return name === first
 
   let pos = 0
   if (first) {
@@ -21,8 +23,8 @@ export function matchActionWildcardParts(
     pos = first.length
   }
 
-  for (let index = 1; index < parts.length - 1; index += 1) {
-    const literal = parts[index] as string
+  for (let index = 1; index < snapshot.length - 1; index += 1) {
+    const literal = snapshot[index] as string
     if (!literal) continue
     const found = name.indexOf(literal, pos)
     if (found === -1) return false
