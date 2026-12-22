@@ -669,7 +669,7 @@ function walletOperations(
   policyAllows: ReturnType<typeof walletTerms>["policyAllows"],
   submit: (open: OpenReview, chain: ChainSigner) => WalletDecided!(WalletRefused | WalletUnreachable),
 ) {
-  const { host, journal, turn, operationReviews, present, serving, planOf, signer, keystore } = base
+  const { host, journal, turn, operationReviews, present, serving, planOf, signer, keystore, read } = base
 
   function operationPolicyAllows(net: NetworkPlan, terms: WalletOperationTerms, quoted: TransferQuote): boolean {
     const asset: WalletAsset = terms.asset === "native" ? { kind: "native" } : { kind: "token", address: terms.asset }
@@ -746,6 +746,7 @@ function walletOperations(
         throw new WalletRefused({ reason: closedReview })
       }
       operationReviews.delete(intentId)
+      read.holdings = undefined
       const intent = open.run.intent
       if (intent.backend === "RemoteSigner") {
         const remote = host.remoteSigner
