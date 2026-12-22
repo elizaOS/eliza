@@ -123,7 +123,7 @@ export class DiscordGroupCoordinator {
 
   recordHumanEdge(channelId: string, messageId: string, userId: string, now = Date.now()): void {
     const prev = this.humanEdges.get(channelId)
-    if (prev && compareDiscordSnowflake(messageId, prev.lastHumanMessageId) < 0) return
+    if (prev && compareDiscordSnowflake(messageId, prev.lastHumanMessageId) <= 0) return
     this.humanEdges.set(channelId, { channelId, lastHumanMessageId: messageId, lastHumanUserId: userId, observedAt: now })
     for (const slotKey of this.slots.keys()) {
       const anchorAt = slotKey.lastIndexOf(":")
