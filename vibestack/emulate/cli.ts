@@ -225,7 +225,7 @@ function collectCaptureFiles(dirPath: string): string[] {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && entry.name.endsWith(".json")) out.push(full);
+      else if (entry.isFile() && entry.name.toLowerCase().endsWith(".json")) out.push(full);
     }
   };
   walk(dirPath);
