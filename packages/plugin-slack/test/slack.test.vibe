@@ -21,6 +21,7 @@ import {
   type SlackConnection,
 } from "../src/index.vibe"
 import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
+import { blockFallbackText } from "../src/user/rich.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
 import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
@@ -1525,6 +1526,11 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
           width: 800,
           height: 600,
         }])
+
+        let deepNode: Record<string, unknown> = { type: "text", text: "too deep" }
+        for (let depth = 0; depth < 10_000; depth++) deepNode = { type: "rich_text_section", elements: [deepNode] }
+        assert.equal(blockFallbackText([{ type: "rich_text", elements: [deepNode] }]), "")
+        assert.equal(blockFallbackText([{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "shallow" }] }] }]), "shallow")
 
         const catalog = await run(agent.commands("T1"))
         assert.deepEqual(catalog.map((entry) => entry.name), ["me", "shrug", "topic", "leave", "mute", "unmute"])
