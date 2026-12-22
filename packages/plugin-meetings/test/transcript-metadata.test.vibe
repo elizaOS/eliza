@@ -1,0 +1,51 @@
+// spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest"
+import { assert, it } from "@effect/vitest"
+import type { MeetingEndReason, UUID } from "@elizaos/core"
+import { MeetingTranscriptWriter, type MeetingTranscriptRuntime } from "../src/transcript-writer.vibe"
+
+it.effect('Finalize metadata cannot rewrite the consent or identity recorded at start (spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest")', effect () => {
+  const runtime: MeetingTranscriptRuntime = {
+    agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+    createMemory: async (memory) => memory.id as UUID,
+    getMemoryById: async () => null,
+    updateMemory: async () => true,
+  }
+  const writer = new MeetingTranscriptWriter(runtime, 0, () => 1_700_000_000_000)
+  try promise(() => writer.start({
+    sessionId: "00000000-0000-4000-8000-000000000002" as UUID,
+    worldId: "00000000-0000-4000-8000-000000000003" as UUID,
+    roomId: "00000000-0000-4000-8000-000000000004" as UUID,
+    entityId: "00000000-0000-4000-8000-000000000005" as UUID,
+    title: "Weekly sync",
+    platform: "zoom",
+    meetingUrl: "https://zoom.us/j/123456789?pwd=secret",
+    nativeMeetingId: "123456789",
+    consentState: "unknown",
+  }))
+  const transcript = try promise(() => writer.finalize({
+    segments: [],
+    endReason: "normal_completion" as MeetingEndReason,
+    participants: [],
+    metadata: {
+      consent: { state: "granted" },
+      policy: { state: "blocked" },
+      permission: { state: "required" },
+      platform: "teams",
+      meetingUrl: "https://example.com/other",
+      nativeMeetingId: "999999999",
+      sessionId: "someone-else",
+      capture: { mode: "platform_import" },
+      custom: "kept",
+    },
+  }))
+  const metadata = transcript.metadata as Record<string, unknown>
+  assert.deepStrictEqual(metadata.consent, { state: "unknown" })
+  assert.deepStrictEqual(metadata.policy, { state: "allowed" })
+  assert.deepStrictEqual(metadata.permission, { state: "not_required" })
+  assert.strictEqual(metadata.platform, "zoom")
+  assert.strictEqual(metadata.meetingUrl, "https://zoom.us/j/123456789?pwd=secret")
+  assert.strictEqual(metadata.nativeMeetingId, "123456789")
+  assert.strictEqual(metadata.sessionId, "00000000-0000-4000-8000-000000000002")
+  assert.deepStrictEqual(metadata.capture, { mode: "platform_import" })
+  assert.strictEqual(metadata.custom, "kept")
+})
