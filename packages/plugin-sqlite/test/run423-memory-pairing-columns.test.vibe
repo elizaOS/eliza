@@ -5,6 +5,7 @@ import type { UUID } from "@elizaos/core"
 import { openSqliteAdapter } from "../src/index.vibe"
 
 const AGENT_A = "00000000-0000-0000-0000-000000000401" as UUID
+const AGENT_B = "00000000-0000-0000-0000-000000000402" as UUID
 const WORLD_1 = "00000000-0000-0000-0000-000000000410" as UUID
 const WORLD_2 = "00000000-0000-0000-0000-000000000411" as UUID
 const ROOM_1 = "00000000-0000-0000-0000-000000000420" as UUID
@@ -13,6 +14,8 @@ const ENTITY_1 = "00000000-0000-0000-0000-000000000430" as UUID
 const ENTITY_2 = "00000000-0000-0000-0000-000000000431" as UUID
 const MEM_1 = "00000000-0000-0000-0000-000000000450" as UUID
 const MEM_2 = "00000000-0000-0000-0000-000000000451" as UUID
+const MEM_3 = "00000000-0000-0000-0000-000000000452" as UUID
+const MEM_4 = "00000000-0000-0000-0000-000000000453" as UUID
 const PAIR_1 = "00000000-0000-0000-0000-000000000460" as UUID
 const ALLOW_1 = "00000000-0000-0000-0000-000000000461" as UUID
 
@@ -64,6 +67,19 @@ it.effect(`Memory and pairing identity columns follow update and upsert (spec/sq
         assert.strictEqual(discordAllowlist?.entries[0]?.senderId, "sender-2")
         const [telegramAllowlist] = await adapter.getPairingAllowlists([{ channel: "telegram", agentId: AGENT_A }])
         assert.deepStrictEqual(telegramAllowlist?.entries, [])
+        // Cross-agent: rows created under AGENT_B, then updated/upserted
+        // by this adapter, must be findable by this adapter's scoped reads.
+        const adapterB = try openSqliteAdapter({ path: databasePath, agentId: AGENT_B })
+        await adapterB.createMemories([
+          { tableName: "messages", memory: { id: MEM_3, agentId: AGENT_B, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "cross-agent update" }, createdAt: 10 } },
+          { tableName: "messages", memory: { id: MEM_4, agentId: AGENT_B, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "cross-agent upsert" }, createdAt: 10 } },
+        ])
+        await adapterB.close()
+        await adapter.updateMemories([{ id: MEM_3, roomId: ROOM_2 }])
+        await adapter.upsertMemories([
+          { tableName: "messages", memory: { id: MEM_4, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_2, worldId: WORLD_1, content: { text: "cross-agent upsert" }, createdAt: 10 } },
+        ])
+        assert.deepStrictEqual((await adapter.getMemories({ tableName: "messages", roomId: ROOM_2 })).map((m) => m.id).sort(), [MEM_1, MEM_2, MEM_3, MEM_4])
       }), orDie(tryPromise(() => adapter.close())))
     })
   }

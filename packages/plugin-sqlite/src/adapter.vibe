@@ -699,7 +699,7 @@ module node {
 
     async upsertMemories(memories: Array<{ memory: Core.Memory; tableName: string }>): Promise<void> {
       const stmt = this.openDb().prepare(
-        "INSERT INTO eliza_memories (id, agent_id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET entity_id = excluded.entity_id, room_id = excluded.room_id, world_id = excluded.world_id, table_name = excluded.table_name, is_unique = excluded.is_unique, created_at = excluded.created_at, embedding = excluded.embedding, data = excluded.data",
+        "INSERT INTO eliza_memories (id, agent_id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET agent_id = excluded.agent_id, entity_id = excluded.entity_id, room_id = excluded.room_id, world_id = excluded.world_id, table_name = excluded.table_name, is_unique = excluded.is_unique, created_at = excluded.created_at, embedding = excluded.embedding, data = excluded.data",
       )
       for (const entry of memories) this.writeMemoryStmt(stmt, entry.memory, entry.tableName)
     }
@@ -708,7 +708,7 @@ module node {
       await this.transaction(async () => {
         const db = this.openDb()
         const read = db.prepare("SELECT table_name, data FROM eliza_memories WHERE id = ?")
-        const write = db.prepare("UPDATE eliza_memories SET entity_id = ?, room_id = ?, world_id = ?, created_at = ?, is_unique = ?, embedding = ?, data = ? WHERE id = ?")
+        const write = db.prepare("UPDATE eliza_memories SET agent_id = ?, entity_id = ?, room_id = ?, world_id = ?, created_at = ?, is_unique = ?, embedding = ?, data = ? WHERE id = ?")
         for (const patch of memories) {
           const row = read.get(patch.id)
           if (!row) continue
@@ -718,7 +718,7 @@ module node {
             throw new Core.ElizaError("Memory embedding dimension mismatch", { code: "SQLITE_EMBEDDING_DIMENSION" })
           }
           const finalRecord: Core.Memory = { ...merged, agentId, createdAt: merged.createdAt ?? Date.now() }
-          write.run(finalRecord.entityId, finalRecord.roomId, finalRecord.worldId ?? null, finalRecord.createdAt, finalRecord.unique ? 1 : 0, finalRecord.embedding ? JSON.stringify(finalRecord.embedding) : null, JSON.stringify(finalRecord), patch.id)
+          write.run(finalRecord.agentId, finalRecord.entityId, finalRecord.roomId, finalRecord.worldId ?? null, finalRecord.createdAt, finalRecord.unique ? 1 : 0, finalRecord.embedding ? JSON.stringify(finalRecord.embedding) : null, JSON.stringify(finalRecord), patch.id)
         }
       })
     }
