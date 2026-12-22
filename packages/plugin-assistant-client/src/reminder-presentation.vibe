@@ -39,10 +39,10 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
     state: () => machine.get(),
     step,
     issue: (identity, body, chatText, title) => effect {
-      const cleanBody = body.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u0000-\u001f\u007f-\u009f\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
-      const cleanChatText = chatText.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u0000-\u001f\u007f-\u009f\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+      const cleanBody = body.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+      const cleanChatText = chatText.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
       const bodyPresent = cleanBody.trim() !== ""
-      const cleanTitle = title.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u0000-\u001f\u007f-\u009f\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+      const cleanTitle = title.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
       const titlePresent = cleanTitle.trim() !== ""
       const startsWithBody = cleanChatText.startsWith(cleanBody)
       const current = try machine.get()
@@ -54,7 +54,7 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
       return Object.freeze({ identity, body: cleanBody, chatText: cleanChatText, title: cleanTitle })
     },
     isTrusted: (identity) => map(machine.get(), (state) => presentationTrusted(state, identity)),
-    matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity, chatText.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u0000-\u001f\u007f-\u009f\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, ""))),
+    matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity, chatText.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, ""))),
   }
 }
 

@@ -16,6 +16,9 @@ describe("reminderPresentationAuthority zero-width body", () => {
       let refused = 0
       refused += try authority.issue("rem-3", "\u0000\u0007", "\u0000\u0007", "controls") catch effect () => 1
       assert.strictEqual(refused, 1)
+      const multiline = try authority.issue("rem-4", "line one\nline\ttwo", "line one\nline\ttwo (9:00 AM)", "multi\nline")
+      assert.strictEqual(multiline.body, "line one\nline\ttwo")
+      assert.strictEqual(multiline.title, "multi\nline")
     })
   })
 })
