@@ -1,0 +1,19 @@
+// spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"
+import { assert, it } from "@effect/vitest"
+import type { UUID } from "@elizaos/core"
+import { createReminder, escalateReminder } from "../src/reminders.vibe"
+import { ports, portsLayer } from "./support/ports.vibe"
+
+const check = JSON.stringify({ requested: true, clock: "utc", destination: null, alert: "alert", important: false })
+const plan = { title: "Call the dentist", due: { kind: "in", minutes: 20 }, destination: null, alert: null }
+
+it.effect('An escalation that names its timing after an empty step list still nudges me again (spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours")', effect () => {
+  const seen = ports()
+  seen.answers.push(check)
+  provide portsLayer(seen) {
+    try createReminder({ plan, messageId: "empty-steps-1", text: "remind me in 20 minutes to call the dentist", roomId: "room-1" as UUID })
+    const reply = try escalateReminder({ op: "escalate", target: "call the dentist", steps: [], afterMinutes: 30 }, "empty-steps-2")
+    assert.strictEqual(reply.success, true)
+    assert.strictEqual(reply.text, 'Updated reminder plan for "Call the dentist": push at +30m.')
+  }
+})
