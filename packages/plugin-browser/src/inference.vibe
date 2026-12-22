@@ -64,6 +64,10 @@ export interface InferenceSession {
 
 import { openScopedMachine } from "./_machine.vibe"
 
+function cleanRouteWord(value: string): string {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim()
+}
+
 export effect function makeInferenceSession(start: InferenceState = Inf.initial): InferenceSession!! {
   const { machine, step, receive } = try openScopedMachine(Inf.machine(start), Inf.Machine)
 
@@ -79,7 +83,10 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
     messages: readonly InferenceMessagePart[],
     redaction: RedactionContext = {},
   ): (PreparedInferencePayload | undefined)!! {
-    const accountRoute = route !== undefined && route.credential.trim().length > 0 && route.endpoint.trim().length > 0 ? route.routeId : 0
+    const endpoint = route === undefined ? "" : cleanRouteWord(route.endpoint)
+    const credential = route === undefined ? "" : cleanRouteWord(route.credential)
+    const routeUsable = route !== undefined && Number.isSafeInteger(route.routeId) && route.routeId > 0 && endpoint.length > 0 && credential.length > 0
+    const accountRoute = routeUsable && route !== undefined ? route.routeId : 0
     const preparedMessages: Array<{ readonly role: InferenceMessagePart["role"]; readonly content: unknown }> = []
     let dominantKind: InferenceContentKind = "SystemText"
     for (const part of messages) {
@@ -94,9 +101,9 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
       preparedMessages.push({ role: part.role, content: result.value })
     }
     const next = try step({ type: "prepareInference", bodyId, accountRoute, content: dominantKind })
-    if (next === undefined || route === undefined) return undefined
+    if (next === undefined || route === undefined || !routeUsable) return undefined
     const serializedBytes = JSON.stringify({ messages: preparedMessages })
-    return { bodyId, route, serializedBytes, contentKind: dominantKind }
+    return { bodyId, route: { routeId: route.routeId, endpoint, credential }, serializedBytes, contentKind: dominantKind }
   }
 
   effect function execute(
