@@ -766,4 +766,19 @@ it.live(`Share the remaining route time while guidance is going (spec/maps/scree
     remainingEtaSeconds(way, false, halfway, 1_000),
     remainingEtaSeconds(way, true, offRoute, 1_000),
   ], [300, 600, 600])
+  // Out-and-back: legs 20 m apart (180 microdegrees of latitude). A fix
+  // halfway along the outbound leg but 15 m toward the return leg stays
+  // on the outbound leg (about three quarters of the route remaining),
+  // while a fix on the return leg itself still advances to about a
+  // quarter remaining.
+  const outAndBack = {
+    ...way,
+    line: [{ lat: 0, lng: 0 }, { lat: 0, lng: 1_000_000 }, { lat: 180, lng: 1_000_000 }, { lat: 180, lng: 0 }],
+  } as const
+  const outboundOffset = { ...halfway, at: { lat: 135, lng: 500_000 } } as const
+  const onReturn = { ...halfway, at: { lat: 180, lng: 500_000 } } as const
+  try checked([
+    Math.round(remainingEtaSeconds(outAndBack, true, outboundOffset, 1_000)),
+    Math.round(remainingEtaSeconds(outAndBack, true, onReturn, 1_000)),
+  ], [450, 150])
 })

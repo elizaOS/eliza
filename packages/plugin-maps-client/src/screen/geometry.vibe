@@ -76,6 +76,7 @@ export function measured(p: Point, shape: RouteShape, step: number): Measured {
 export function remainingRouteFraction(p: Point, line: readonly Point[]): number | undefined {
   let total = 0
   let nearest = Number.POSITIVE_INFINITY
+  let chosenAway = Number.POSITIVE_INFINITY
   let progressed = 0
   for (let at = 1; at < line.length; at++) {
     const start = line[at - 1]
@@ -84,8 +85,13 @@ export function remainingRouteFraction(p: Point, line: readonly Point[]): number
     const [bx, by] = local(start, end)
     const length = Math.hypot(bx, by)
     const segment = toSegment(p, start, end)
-    if (segment.away < nearest) {
-      nearest = segment.away
+    nearest = Math.min(nearest, segment.away)
+    // Prefer the earliest segment when distances are comparable: a later
+    // parallel leg (out-and-back) only wins when it is clearly nearer, so
+    // a fix offset toward the return leg is not projected onto it, while
+    // a fix actually on the return leg still advances progress.
+    if (segment.away + 15 < chosenAway) {
+      chosenAway = segment.away
       progressed = total + segment.along
     }
     total += length
