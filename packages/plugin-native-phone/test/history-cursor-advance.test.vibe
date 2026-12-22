@@ -1,0 +1,34 @@
+// spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call"
+import { assert, describe, it } from "@effect/vitest"
+import { NativePhoneRefused, readNativeCallHistory } from "../src/index.vibe"
+
+describe("native phone call history cursor", () => {
+  it.effect("refuses a continuation that does not advance past the page asked for", effect () => {
+    const call = { id: "1", number: "+14155550101", cachedName: null, date: 1700000000000, durationSeconds: 10, type: "incoming", isNew: false }
+    const pages = [
+      { calls: [], next: "cursor-1" },
+      { calls: [call], next: "cursor-1" },
+      { calls: [call], next: null },
+    ]
+    const device = {
+      status: async () => ({
+        voiceCapable: true,
+        roles: { dialer: { available: true, held: true } },
+        defaultDialer: "com.android.dialer",
+        permissions: { phoneState: "granted", callLog: "granted" },
+      }),
+      recentCalls: async () => pages.shift(),
+    }
+    const emptyPage = readNativeCallHistory({ limit: 10 }, device as never)
+      catch (error) => error instanceof NativePhoneRefused ? "refused" : "unexpected"
+    const sameCursor = readNativeCallHistory({ limit: 10, after: "cursor-1" as never }, device as never)
+      catch (error) => error instanceof NativePhoneRefused ? "refused" : "unexpected"
+    const advancing = try readNativeCallHistory({ limit: 10, after: "cursor-1" as never }, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(emptyPage, "refused")
+      assert.strictEqual(sameCursor, "refused")
+      assert.strictEqual(advancing.calls.length, 1)
+      assert.strictEqual(advancing.next, null)
+    })
+  })
+})

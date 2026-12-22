@@ -77,5 +77,9 @@ export effect function readNativeCallHistory(
   if (ask.limit !== undefined && (!Number.isSafeInteger(ask.limit) || ask.limit < 1 || ask.limit > TELEPHONY_CALL_LOG_MAX)) {
     throw new NativePhoneRefused({ operation: "ReadCallHistory", authority })
   }
-  return try tryPromise(() => device.recentCalls(ask))
+  const page = try tryPromise(() => device.recentCalls(ask))
+  if (page.next !== null && page.next !== undefined && (page.calls.length === 0 || page.next === ask.after)) {
+    throw new NativePhoneRefused({ operation: "ReadCallHistory", authority })
+  }
+  return page
 }
