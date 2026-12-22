@@ -39,6 +39,14 @@ class BrowserNavigationPolicyTest {
     }
 
     @Test
+    fun underscoreHostsAreWebOrigins() {
+        assertEquals(Decision.ALLOW, decide("https://my_host.example/a", "https://my_host.example/b"))
+        assertEquals(Decision.REQUEST, decide("https://example.com/", "https://my_host.example/"))
+        assertEquals(Decision.BLOCK, decide("https://example.com/", "https://user:secret@my_host.example/"))
+        assertEquals(Decision.BLOCK, decide("https://example.com/", "https://my_host..example/"))
+    }
+
+    @Test
     fun subframesAreNotHeld() {
         assertEquals(Decision.ALLOW, decide("https://example.com/", "https://ads.example.net/frame", mainFrame = false))
     }

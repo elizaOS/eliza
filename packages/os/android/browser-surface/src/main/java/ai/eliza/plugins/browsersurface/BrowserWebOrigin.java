@@ -70,17 +70,42 @@ public final class BrowserWebOrigin {
     int port = digits.isEmpty() ? -1 : Integer.parseInt(digits);
     if (port > 65535)
       return null;
+    String parsed;
     try {
       // Validates the host (and IPv6 literal) as a server authority; nothing else is parsed.
-      host = new URI(scheme, null, host, port, null, null, null).getHost();
+      parsed = new URI(scheme, null, host, port, null, null, null).getHost();
     } catch (Exception invalid) {
       return null;
     }
-    if (host == null || host.isEmpty())
+    if (parsed != null && !parsed.isEmpty()) {
+      host = parsed;
+    } else if (!underscoreHost(host)) {
+      // URI.getHost() is null for underscore reg-names (my_host.example), which Chromium
+      // loads as ordinary web hosts; only that plain label form is accepted here.
       return null;
+    }
     boolean standard = port < 0 || (scheme.equals("https") && port == 443)
         || (scheme.equals("http") && port == 80);
     return scheme + "://" + host.toLowerCase(Locale.ROOT) + (standard ? "" : ":" + port);
+  }
+
+  /** Plain dot-separated labels of letters, digits, hyphen and underscore, one trailing dot. */
+  private static boolean underscoreHost(String host) {
+    if (!host.contains("_"))
+      return false;
+    String name = host.endsWith(".") ? host.substring(0, host.length() - 1) : host;
+    if (name.isEmpty())
+      return false;
+    for (String label : name.split("\\.", -1)) {
+      if (label.isEmpty() || label.startsWith("-") || label.endsWith("-"))
+        return false;
+      for (int i = 0; i < label.length(); i++) {
+        char c = label.charAt(i);
+        if (!Character.isLetterOrDigit(c) && c != '-' && c != '_')
+          return false;
+      }
+    }
+    return true;
   }
 
   /** {@code blob:https://host/uuid} belongs to its embedded origin; anything else has none. */
