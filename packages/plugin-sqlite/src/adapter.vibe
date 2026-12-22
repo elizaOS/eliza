@@ -469,7 +469,7 @@ module node {
           ["world_id = ?", key.worldId],
           ["source_entity_id = ?", key.sourceEntityId],
         ])
-        const row = db.prepare(`SELECT data FROM eliza_components ${where} LIMIT 1`).get(...args)
+        const row = db.prepare(`SELECT data FROM eliza_components ${where} ORDER BY created_at, id LIMIT 1`).get(...args)
         return row ? decodeJson<Core.Component>(row.data) : null
       })
     }
@@ -949,7 +949,7 @@ module node {
     }
 
     async getRelationshipsByPairs(pairs: Array<{ sourceEntityId: Core.UUID; targetEntityId: Core.UUID }>): Promise<(Core.Relationship | null)[]> {
-      const stmt = this.openDb().prepare("SELECT data FROM eliza_relationships WHERE agent_id = ? AND source_entity_id = ? AND target_entity_id = ? LIMIT 1")
+      const stmt = this.openDb().prepare("SELECT data FROM eliza_relationships WHERE agent_id = ? AND source_entity_id = ? AND target_entity_id = ? ORDER BY created_at, id LIMIT 1")
       return pairs.map((pair) => {
         const row = stmt.get(this.agentId, pair.sourceEntityId, pair.targetEntityId)
         return row ? decodeJson<Core.Relationship>(row.data) : null
