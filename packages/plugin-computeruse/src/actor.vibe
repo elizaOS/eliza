@@ -605,7 +605,7 @@ export function createBudgetMiddleware(maxDurationMs: number): AgentMiddleware {
 }
 
 export function boundedRetainedSteps(maxRetainedSteps: number): number {
-  return Number.isFinite(maxRetainedSteps) ? Math.max(1, maxRetainedSteps) : 1
+  return Number.isNaN(maxRetainedSteps) ? 1 : Math.max(1, maxRetainedSteps)
 }
 
 export function createImageRetentionMiddleware(maxRetainedSteps: number): AgentMiddleware {

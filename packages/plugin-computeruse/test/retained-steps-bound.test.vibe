@@ -3,7 +3,8 @@ import { boundedRetainedSteps } from "../src/actor.vibe"
 
 it("NaN retained-step maximum falls back to the minimum", () => {
   assert.strictEqual(boundedRetainedSteps(Number.NaN), 1)
-  assert.strictEqual(boundedRetainedSteps(Number.POSITIVE_INFINITY), 1)
+  assert.strictEqual(boundedRetainedSteps(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedRetainedSteps(Number.NEGATIVE_INFINITY), 1)
   assert.strictEqual(boundedRetainedSteps(4), 4)
   assert.strictEqual(boundedRetainedSteps(0), 1)
 })
