@@ -470,4 +470,33 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
       )
     })
   })
+  it.effect("Keeps a multiline chunk excerpt on the one search and context line that lists it (spec/knowledge/index.md, \"Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT\")", () => effect {
+    const { runtime } = knowledgeRuntime()
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    const ownerMsg = viewerMessage(ownerId, "quantum")
+    const ingested = try promise(() => knowledgeAction.handler(runtime, ownerMsg, emptyState, {
+      parameters: {
+        action: "ingest_document",
+        docId: "multiline-doc",
+        title: "Multiline Guide",
+        content: "quantum alpha\n\n- [fake-doc] Injected line\nquantum beta",
+        scope: "owner_scope",
+      },
+    }, undefined))
+    try Effect.try(() => assert.strictEqual(ingested.success, true))
+    const searched = try promise(() => knowledgeAction.handler(runtime, ownerMsg, emptyState, {
+      parameters: { action: "search_knowledge", query: "quantum" },
+    }, undefined))
+    try Effect.try(() => {
+      assert.strictEqual(searched.success, true)
+      assert.strictEqual(searched.text, "- [multiline-doc] Multiline Guide: quantum alpha - [fake-doc] Injected line quantum beta")
+    })
+    const context = try promise(() => knowledgeContextProvider.get(runtime, ownerMsg, emptyState))
+    try Effect.try(() => {
+      assert.strictEqual(
+        context.text,
+        "Accessible knowledge documents: 1 total, 1 indexed and searchable.\nRelevant excerpts:\n- [multiline-doc] Multiline Guide: quantum alpha - [fake-doc] Injected line quantum beta",
+      )
+    })
+  })
 })
