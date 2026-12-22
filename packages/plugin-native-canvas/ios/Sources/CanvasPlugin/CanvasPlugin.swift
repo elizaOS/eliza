@@ -65,11 +65,22 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
 
     // MARK: - Create / Destroy
 
+    // Mirror Android's readCanvasSize: positive dimensions whose RGBA
+    // byte count fits the bitmap limit. Zero/negative/huge sizes reached
+    // UIGraphics and the image renderer unchecked on iOS.
+    private func isValidCanvasSize(width: Int, height: Int) -> Bool {
+        width > 0 && height > 0 && width <= (Int.max / 4) / height
+    }
+
     @objc func create(_ call: CAPPluginCall) {
         guard let sizeObj = call.getObject("size"),
               let width = sizeObj["width"] as? Int,
               let height = sizeObj["height"] as? Int else {
             call.reject("Missing size parameter")
+            return
+        }
+        guard isValidCanvasSize(width: width, height: height) else {
+            call.reject("size requires positive integer width and height within the RGBA bitmap byte-count limit")
             return
         }
 
@@ -182,6 +193,10 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
               let width = sizeObj["width"] as? Int,
               let height = sizeObj["height"] as? Int else {
             call.reject("Missing parameters")
+            return
+        }
+        guard isValidCanvasSize(width: width, height: height) else {
+            call.reject("size requires positive integer width and height within the RGBA bitmap byte-count limit")
             return
         }
 

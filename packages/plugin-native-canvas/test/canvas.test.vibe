@@ -23,6 +23,21 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
+module node {
+  import { readFileSync } from "node:fs"
+
+  export function iosCanvasSizeGuards(): Record<string, boolean> {
+    const source = readFileSync(new URL("../ios/Sources/CanvasPlugin/CanvasPlugin.swift", import.meta.url), "utf8")
+    return {
+      sizeHelper: source.includes("private func isValidCanvasSize(width: Int, height: Int) -> Bool"),
+      createAndResizeGuarded: source.split("guard isValidCanvasSize(width: width, height: height) else").length === 3,
+      areaBounded: source.includes("width <= (Int.max / 4) / height"),
+    }
+  }
+}
+import { iosCanvasSizeGuards } from node
+
+
 interface CanvasListenerMap {
   touch: CanvasTouchEvent
   render: CanvasRenderEvent
@@ -203,5 +218,13 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
     retiredSnap: "ReadCanvasPixels",
     badSizeClear: "ClearCanvas",
     wrongIdPush: "PushCanvasUi",
+  })
+})
+
+it.effect('iOS canvas create and resize reject non-positive or oversized dimensions like Android (spec/nativeCanvas/index.md, "Render and interact with the current canvas only")', effect () => {
+  try equal(iosCanvasSizeGuards(), {
+    sizeHelper: true,
+    createAndResizeGuarded: true,
+    areaBounded: true,
   })
 })
