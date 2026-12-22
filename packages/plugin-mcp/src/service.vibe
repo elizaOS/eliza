@@ -414,7 +414,7 @@ export function mcpProviderRecountId(value: string | undefined): string | undefi
 export function mcpProviderRecountTools(tools: readonly McpDiscoveredTool[]): McpDiscoveredTool[] {
   return tools.flatMap((tool) => {
     const name = mcpProviderRecountText(tool.name)
-    if (mcpProviderRecountId(tool.serverId) !== tool.serverId || name === undefined) return []
+    if (mcpProviderRecountId(tool.serverId) !== tool.serverId || name === undefined || name !== tool.name) return []
     const description = mcpProviderRecountText(tool.description) ?? `Call ${name} on ${tool.serverId}.`
     return [{ ...tool, name, description }]
   })
