@@ -22,10 +22,11 @@ describe("getRoomsByWorlds and getComponentsForEntities zero-width world id", ()
           const components = await adapter.getComponentsForEntities([AGENT], "00000000-\u200b0000-0000-0000-000000000001" as never)
           const byEntity = await adapter.getComponentsForEntities(["00000000-\u200b0000-0000-0000-000000000001" as never], undefined, "00000000-\u20660000\u2069-0000-0000-000000000001" as never)
           const invisibleWorld = await adapter.getComponentsForEntities([AGENT], "\u200b\ufe0f" as never)
+          const spacedRooms = await adapter.getRoomsByWorlds([" 00000000-0000-0000-0000-000000000001 " as never])
           await adapter.close()
-          return [rooms.map((row) => row.id), components.map((row) => row.id), byEntity.map((row) => row.id), invisibleWorld.map((row) => row.id)]
+          return [rooms.map((row) => row.id), components.map((row) => row.id), byEntity.map((row) => row.id), invisibleWorld.map((row) => row.id), spacedRooms.map((row) => row.id)]
         })
-        try Effect.try(() => assert.deepStrictEqual(found, [[ROOM], [COMP], [COMP], []]))
+        try Effect.try(() => assert.deepStrictEqual(found, [[ROOM], [COMP], [COMP], [], [ROOM]]))
       })
     }
   })
