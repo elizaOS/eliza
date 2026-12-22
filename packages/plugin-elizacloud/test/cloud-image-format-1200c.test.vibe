@@ -1,0 +1,20 @@
+// spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"
+import { assert, describe, it } from "@effect/vitest"
+import { cloudImageDataUrl } from "../src/models.vibe"
+
+describe("Cloud generated image data URLs name the format the reply reports", () => {
+  it("labels jpeg and webp bytes with their own mime type", () => {
+    assert.strictEqual(cloudImageDataUrl("aGVsbG8=", "jpeg"), "data:image/jpeg;base64,aGVsbG8=")
+    assert.strictEqual(cloudImageDataUrl("aGVsbG8=", "jpg"), "data:image/jpeg;base64,aGVsbG8=")
+    assert.strictEqual(cloudImageDataUrl("aGVsbG8=", "webp"), "data:image/webp;base64,aGVsbG8=")
+    assert.strictEqual(cloudImageDataUrl("aGVsbG8=", " PNG "), "data:image/png;base64,aGVsbG8=")
+  })
+
+  it("keeps the png default when the reply names no format", () => {
+    assert.strictEqual(cloudImageDataUrl("aGVsbG8=", undefined), "data:image/png;base64,aGVsbG8=")
+  })
+
+  it("names no data URL for a format it cannot label", () => {
+    assert.strictEqual(cloudImageDataUrl("aGVsbG8=", "tiff"), undefined)
+  })
+})
