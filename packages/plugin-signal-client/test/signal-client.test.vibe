@@ -246,3 +246,62 @@ it.effect("mark-read from the chat list sends the last message id (spec/signal/c
     assert.deepStrictEqual(readBodies, [{ chat: "aci:alice", upTo: 42 }])
 })
 })
+
+it.effect("overlapping chat and history pages do not duplicate rows (spec/signal/chats.md, \"Story: Browse, filter, search and manage my Signal chats and message requests\")", effect () => {
+  const chatRow = (chat: string, title: string, unread: number) => ({
+    chat, title, kind: "DirectChat", unread, pinned: false, muted: false, archived: false,
+    blocked: false, requestState: "Accepted", safetyState: "Verified", disappearingSeconds: 0,
+    isMember: true, isAdmin: false, adminOnly: false,
+  })
+  const messageRow = (id: number) => ({
+    id, chat: "aci:alice", senderId: "aci:alice", timestamp: id * 1000,
+    text: `message ${id}`, out: false, reactions: [],
+  })
+  const transport: SignalAccountTransport = {
+    request: (_method, path) => {
+      if (path.startsWith("/api/signal/account/chats?")) {
+        const secondPage = path.includes("cursor=p%3A2")
+        return Effect.succeed<SignalAccountReply>({
+          status: 200,
+          body: secondPage
+            ? { chats: [chatRow("aci:bob", "Bob updated", 3), chatRow("aci:carol", "Carol", 0)], cursor: "", found: 2, unread: 3, requests: 0, now: 2000 }
+            : { chats: [chatRow("aci:alice", "Alice", 1), chatRow("aci:bob", "Bob", 0)], cursor: "p:2", found: 2, unread: 1, requests: 0, now: 1000 },
+        })
+      }
+      if (path.startsWith("/api/signal/account/history?")) {
+        const olderPage = path.includes("cursor=older")
+        return Effect.succeed<SignalAccountReply>({
+          status: 200,
+          body: olderPage
+            ? { messages: [messageRow(41), messageRow(40)], cursor: "", unread: 0, readUpTo: 42 }
+            : { messages: [messageRow(42), messageRow(41)], cursor: "older", unread: 0, readUpTo: 42 },
+        })
+      }
+      return Effect.succeed<SignalAccountReply>({ status: 200, body: { outcome: "delivered" } })
+    },
+  }
+  const client = signalAccountClient(transport)
+  const list = try signalChatListScreen(client)
+  try list.send({ type: "sessionChanged", credentialRev: 1, signedIn: true })
+  try list.send({ type: "loadMore" })
+  const listView = try list.view()
+
+  const thread = try signalConversationScreen(client)
+  try thread.send({ type: "sessionChanged", signedIn: true })
+  try thread.send({
+    type: "openChat",
+    opening: {
+      chat: "aci:alice", kind: "DirectChat", isMember: true, isAdmin: false, adminOnly: false,
+      requestState: "Accepted", safetyState: "Verified", seconds: 0, front: false,
+    },
+  })
+  try thread.send({ type: "loadOlder" })
+  const threadView = try thread.view()
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(listView.chats.map((chat) => chat.chat), ["aci:alice", "aci:bob", "aci:carol"])
+    assert.strictEqual(listView.chats[1]?.title, "Bob updated")
+    assert.strictEqual(listView.chats[1]?.unread, 3)
+    assert.deepStrictEqual(threadView.messages.map((message) => message.id), [42, 41, 40])
+  })
+})

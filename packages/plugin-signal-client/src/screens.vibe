@@ -39,6 +39,13 @@ export interface SignalChatListScreen {
   view(): SignalChatListView!!
 }
 
+function mergePageRows<T>(shown: readonly T[], page: readonly T[], keyOf: (row: T) => string | number): readonly T[] {
+  const byKey = new Map<string | number, T>()
+  for (const row of shown) byKey.set(keyOf(row), row)
+  for (const row of page) byKey.set(keyOf(row), row)
+  return [...byKey.values()]
+}
+
 const filterMap: Readonly<Record<Filter, SignalFilter>> = {
   AllChats: "all",
   UnreadChats: "unread",
@@ -89,7 +96,7 @@ export effect function signalChatListScreen(client: SignalAccountClient, limit =
       if (taken.state.failure === "Revoked") try Ref.set(rows, [])
       return
     }
-    try Ref.update(rows, (shown) => eff.cursor === "" ? page.chats : [...shown, ...page.chats])
+    try Ref.update(rows, (shown) => mergePageRows(eff.cursor === "" ? [] : shown, page.chats, (row) => row.chat))
   }
 
   effect function mutate(moved: Listed, eff: Extract<ListEffect, { tag: "MutateChat" }>): void!! {
@@ -252,7 +259,7 @@ export effect function signalConversationScreen(client: SignalAccountClient): Si
           if (page !== undefined) fileReceipt("signal__conversation", eff.tag, moved)
           const taken = machine.send(answer, From.service) catch () => undefined
           if (taken === undefined || page === undefined) break
-          try Ref.update(rows, (shown) => eff.cursor === "" ? page.messages : [...shown, ...page.messages])
+          try Ref.update(rows, (shown) => mergePageRows(eff.cursor === "" ? [] : shown, page.messages, (row) => row.id))
           if (eff.cursor === "" && taken.state.front) try reportFront(eff.chat)
           try carry(taken)
           break
