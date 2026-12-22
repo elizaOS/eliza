@@ -1,0 +1,205 @@
+// spec/cloud/services/speechRelay.md, "Story: Speak the relay protocol on one socket"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"
+import { deploymentLayer, parseProfile } from "@elizaos/cloud"
+import { assert, describe, it } from "@effect/vitest"
+import { FetchHttpClient } from "effect/http"
+import { utcDayStart } from "../gen/cloud__billing__plans.effect.vibe"
+import { speechObservationRefreshMs } from "../gen/cloud__identity__requestAuth.effect.vibe"
+import { refused } from "../src/http/refusal.vibe"
+import { listening } from "../src/http/server.vibe"
+import { respond as respondWithCache } from "../src/http/transport.vibe"
+import { ProviderSockets } from "../src/providers/speech.vibe"
+import type { ObservedInferenceDecision, ObservedInferenceGrant } from "../src/services/inference-admission.vibe"
+import type { InferenceCache } from "../src/services/inference-cache.vibe"
+import type { InferenceRuntime } from "../src/services/inference-runtime.vibe"
+import { relaySpeechRoutes } from "../src/services/speech-relay.vibe"
+import { tokenDigest } from "../src/shared/sealing.vibe"
+import { Store } from "../src/store/connection.vibe"
+import { check, fakeServer } from "./support/cloud.vibe"
+import { speechFake } from "./support/fake-speech.ts"
+import { secrets, testProfile } from "./support/profile.ts"
+import { openRelay } from "./support/relay-socket.ts"
+
+const baseTime = Date.UTC(2026, 11, 22, 12, 0, 0)
+const sessionToken = "readonly-speech-token-secret"
+
+function makeGrant(now: number): ObservedInferenceGrant {
+  return {
+    caller: {
+      kind: "session",
+      userId: "user-ro-speech",
+      organizationId: "org-ro-speech",
+      sessionKey: "sess-ro-speech",
+      accessExpiresAt: baseTime + 3_600_000,
+      authAt: baseTime,
+      stepUpAt: baseTime,
+      mfaAt: baseTime,
+    },
+    prices: [],
+    planKey: "ProMonthly",
+    inference: "AllowanceThenCredits",
+    speech: "AllowanceThenCredits",
+    expiresAt: baseTime + 3_600_000,
+    allowanceAvailable: 10_000_000,
+    creditAvailable: 10_000_000,
+    speechUsedToday: 0,
+    deviceClientId: null,
+    clefFunding: { tag: "BaseDecisionFunding" },
+    speechUsageDay: utcDayStart(now),
+    checkedAt: now,
+  }
+}
+
+effect function startReadOnlyRelay(nextDecision: (now: number) => ObservedInferenceDecision) {
+  try TestClock.setTime(baseTime)
+  const speech = try sync(() => speechFake())
+  const fakes = try fakeServer()
+  try sync(() => speech.install(fakes))
+  const profile = try parseProfile(try Effect.try(() => testProfile(fakes.url)))
+  const ticketJson = JSON.stringify({
+    userId: "user-ro-speech",
+    organizationId: "org-ro-speech",
+    credential: { kind: "session", digest: "digest-ro-speech" },
+    tokenDigest: tokenDigest(sessionToken),
+    expiresAt: baseTime + 59_000,
+    credentialExpiresAt: baseTime + 3_600_000,
+    mintedAt: baseTime - 1_000,
+  })
+  const cache: InferenceCache = {
+    prefix: "test:ro:",
+    grantsPrefix: "test:ro:grants",
+    command: async (args) => {
+      const op = args[0]
+      const script = typeof args[1] === "string" ? args[1] : ""
+      if (op === "EVAL" && script.includes("'claimed'")) return ticketJson
+      if (op === "EVAL" && script.includes("'retired'")) return 1
+      return 1
+    },
+  }
+  const lookups: Array<Readonly<{ socketId: string | undefined }>> = []
+  let nowRef = baseTime
+  const runtime: InferenceRuntime = {
+    cache,
+    readOnly: { defer: () => undefined },
+    background: () => undefined,
+    admit: async () => nextDecision(nowRef),
+    lookup: async (_credential, _forceRefresh, rate) => {
+      lookups.push({ socketId: rate?.socket?.id })
+      return nextDecision(nowRef)
+    },
+  }
+  const unusedStore = {
+    transaction: () => Effect.die(new Error("readOnly speech relay test should not hit SQL synchronously")),
+    close: Effect.void,
+  } as unknown as typeof Store.Service
+  const built = try Layer.build(HttpServer.serve(respondWithCache(relaySpeechRoutes, { compute: runtime })).pipe(
+    Layer.provideMerge(listening(0, "127.0.0.1")),
+    Layer.provide(Layer.mergeAll(
+      deploymentLayer(profile, "staging"),
+      Layer.succeed(Store, unusedStore),
+      FetchHttpClient.layer,
+      Layer.succeed(ProviderSockets, ProviderSockets.defaultValue()),
+    )),
+    Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord({ ...secrets }))),
+  ))
+  const { address } = Context.get(built, HttpServer.HttpServer)
+  const url = "port" in address ? `http://127.0.0.1:${address.port}` : ""
+  const advanceClock = (ms: number) => effect {
+    nowRef += ms
+    try TestClock.adjust(Duration.millis(ms))
+  }
+  return { url, speech, lookups, advanceClock }
+}
+
+describe("Read-only speech relay revocation and observation", () => {
+  it.effect("closes a live read-only relay with SessionOver when its socket is revoked even if the client stays idle", () => scoped(effect {
+    let socketStatus = "claimed"
+    const { url, speech, lookups, advanceClock } = try startReadOnlyRelay((now) => ({
+      kind: "allowed",
+      grant: makeGrant(now),
+      socket: { status: socketStatus, expires: baseTime + 60_000, window: 1, windowTotal: 0, used: 0 },
+    }))
+    const socket = try acquireRelease(promise(() => openRelay(url, "sess-revoked-socket")), (relay) => sync(() => relay.close()))
+    try sync(() => socket.send({ t: "hello", token: sessionToken, errorReasons: true }))
+    const ready = try TestClock.withLive(timeout(promise(() => socket.until((frame) => frame.kind === "text" && frame.frame.t === "ready")), "5 seconds"))
+    try check(() => assert.ok(ready.some((frame) => frame.kind === "text" && frame.frame.t === "ready"), JSON.stringify(ready)))
+    if (!ready.some((frame) => frame.kind === "text" && frame.frame.t === "stt")) {
+      const stt = try TestClock.withLive(timeout(promise(() => socket.until((frame) => frame.kind === "text" && frame.frame.t === "stt")), "5 seconds"))
+      try check(() => assert.ok(stt.some((frame) => frame.kind === "text" && frame.frame.t === "stt"), JSON.stringify(stt)))
+    }
+
+    try sync(() => { socketStatus = "retired" })
+    try advanceClock(speechObservationRefreshMs)
+
+    const ending = try TestClock.withLive(timeout(promise(() => socket.until((frame) => frame.kind === "close")), "3 seconds"))
+    try check(() => {
+      assert.deepStrictEqual(ending, [
+        { kind: "text", frame: { t: "error", code: "closed" } },
+        { kind: "close", code: 4410 },
+      ])
+      assert.ok(lookups.length >= 2, `expected observation lookup, saw ${lookups.length}`)
+      assert.strictEqual(lookups.at(-1)?.socketId, "sess-revoked-socket")
+      assert.strictEqual(speech.sttPcmBytes, 0)
+    })
+  }), 30_000)
+
+  it.effect("closes an idle live read-only relay with CredentialRefused when credential observation is refused, but keeps running across transient ServiceUnavailable", () => scoped(effect {
+    let mode: "allowed" | "unavailable" | "revoked" = "allowed"
+    const { url, speech, advanceClock } = try startReadOnlyRelay((now) => {
+      if (mode === "unavailable") return { kind: "denied", refusal: refused("ServiceUnavailable", "NoReason", now + 1_000).refusal }
+      if (mode === "revoked") return { kind: "denied", refusal: refused("AuthenticationRequired", "CredentialRevoked").refusal }
+      return {
+        kind: "allowed",
+        grant: makeGrant(now),
+        socket: { status: "claimed", expires: baseTime + 60_000, window: 1, windowTotal: 0, used: 0 },
+      }
+    })
+    const socket = try acquireRelease(promise(() => openRelay(url, "sess-revoked-cred")), (relay) => sync(() => relay.close()))
+    try sync(() => socket.send({ t: "hello", token: sessionToken, errorReasons: true }))
+    const ready = try TestClock.withLive(timeout(promise(() => socket.until((frame) => frame.kind === "text" && frame.frame.t === "ready")), "5 seconds"))
+    try check(() => assert.ok(ready.some((frame) => frame.kind === "text" && frame.frame.t === "ready"), JSON.stringify(ready)))
+    if (!ready.some((frame) => frame.kind === "text" && frame.frame.t === "stt")) {
+      const stt = try TestClock.withLive(timeout(promise(() => socket.until((frame) => frame.kind === "text" && frame.frame.t === "stt")), "5 seconds"))
+      try check(() => assert.ok(stt.some((frame) => frame.kind === "text" && frame.frame.t === "stt"), JSON.stringify(stt)))
+    }
+
+    // Transient outage on first observation tick must not terminate the live session.
+    try sync(() => { mode = "unavailable" })
+    try advanceClock(speechObservationRefreshMs)
+    try TestClock.withLive(sleep(Duration.millis(100)))
+    try sync(() => socket.send(new Uint8Array(3_200)))
+    try TestClock.withLive(sleep(Duration.millis(150)))
+    try check(() => assert.strictEqual(speech.sttPcmBytes, 3_200))
+
+    // Terminal credential refusal on the next tick must close the idle relay with 4401.
+    try sync(() => { mode = "revoked" })
+    try advanceClock(speechObservationRefreshMs)
+    const ending = try TestClock.withLive(timeout(promise(() => socket.until((frame) => frame.kind === "close")), "3 seconds"))
+    try check(() => assert.deepStrictEqual(ending.slice(-2), [
+      { kind: "text", frame: { t: "error", code: "unauthorized" } },
+      { kind: "close", code: 4401 },
+    ]))
+  }), 30_000)
+
+  it.effect("closes an idle live read-only relay with SessionOver when observation is denied with AccessDenied", () => scoped(effect {
+    let denied = false
+    const { url, advanceClock } = try startReadOnlyRelay((now) => denied
+      ? { kind: "denied", refusal: refused("AccessDenied").refusal }
+      : {
+          kind: "allowed",
+          grant: makeGrant(now),
+          socket: { status: "claimed", expires: baseTime + 60_000, window: 1, windowTotal: 0, used: 0 },
+        })
+    const socket = try acquireRelease(promise(() => openRelay(url, "sess-access-denied")), (relay) => sync(() => relay.close()))
+    try sync(() => socket.send({ t: "hello", token: sessionToken, errorReasons: true }))
+    const ready = try TestClock.withLive(timeout(promise(() => socket.until((frame) => frame.kind === "text" && frame.frame.t === "ready")), "5 seconds"))
+    try check(() => assert.ok(ready.some((frame) => frame.kind === "text" && frame.frame.t === "ready"), JSON.stringify(ready)))
+
+    try sync(() => { denied = true })
+    try advanceClock(speechObservationRefreshMs)
+    const ending = try TestClock.withLive(timeout(promise(() => socket.until((frame) => frame.kind === "close")), "3 seconds"))
+    try check(() => assert.deepStrictEqual(ending.slice(-2), [
+      { kind: "text", frame: { t: "error", code: "closed" } },
+      { kind: "close", code: 4410 },
+    ]))
+  }), 30_000)
+})

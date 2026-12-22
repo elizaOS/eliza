@@ -832,6 +832,10 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       providerObservation = { tag: "RefusedProviderObservation" }
       throw refused("AuthenticationRequired", "CredentialRevoked")
     }
+    if (runtime.readOnly && decision.socket?.status !== "claimed") {
+      providerObservation = { tag: "RefusedProviderObservation" }
+      throw refused("SessionClosed")
+    }
     providerObservation = observeProviderCredential(providerObservation, decision.grant.checkedAt, cachedGrantExpiry(decision.grant))
     return decision
   }

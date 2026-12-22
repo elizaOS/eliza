@@ -131,12 +131,16 @@ type RelayPayload = { readonly transcript?: string; readonly pcm?: Uint8Array }
 type Sent = "sent" | "unwritable" | "gone"
 
 const providerFailed: Arrival = { kind: "edge", input: { tag: "ProviderFailed" } }
-function windowFailure(failure: Failure): Arrival {
+function observationEnd(failure: Failure): RelayInput | undefined {
   if (failure instanceof Refused) {
-    if (failure.refusal.code === "AuthenticationRequired") return { kind: "edge", input: { tag: "CredentialRefused" } }
-    if (failure.refusal.code === "SessionClosed" || failure.refusal.code === "AccessDenied") return { kind: "edge", input: { tag: "SessionOver" } }
+    if (failure.refusal.code === "AuthenticationRequired") return { tag: "CredentialRefused" }
+    if (failure.refusal.code === "SessionClosed" || failure.refusal.code === "AccessDenied") return { tag: "SessionOver" }
   }
-  return providerFailed
+  return undefined
+}
+function windowFailure(failure: Failure): Arrival {
+  const end = observationEnd(failure)
+  return end === undefined ? providerFailed : { kind: "edge", input: end }
 }
 
 const utf8 = new TextEncoder()
@@ -424,11 +428,21 @@ effect function untilAt(at: number) {
   try sleep(Duration.millis(Math.max(0, at - now)))
 }
 
-effect function watchObservation(ports: RelayPorts, sessionId: string) {
+effect function watchObservation(ports: RelayPorts, sessionId: string, arrivals: Arrivals) {
   while (true) {
     try sleep(Duration.millis(speechObservationRefreshMs))
-    ports.session.observe(sessionId) catch effect (failure) => {
+    const end = (effect {
+      try ports.session.observe(sessionId)
+      return undefined
+    }) catch effect (failure) => {
+      const terminal = observationEnd(failure)
+      if (terminal !== undefined) return terminal
       try annotateLogs(logWarning("a live speech session could not observe its credential again"), { sessionId, failure: failure._tag })
+      return undefined
+    }
+    if (end !== undefined) {
+      try Queue.offer(arrivals, { kind: "edge", input: end })
+      return
     }
   }
 }
@@ -537,7 +551,7 @@ effect function arrive(shell: Shell, ports: RelayPorts, sessionId: string, arriv
     case "opened": {
       const first = windowOf(shell, 1)
       if (first !== undefined) fork.scoped watchWindow(shell, ports, sessionId, arrivals, first)
-      fork.scoped watchObservation(ports, sessionId)
+      fork.scoped watchObservation(ports, sessionId, arrivals)
       try advance(shell, writer, { tag: "Admitted" })
       return
     }
