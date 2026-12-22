@@ -552,3 +552,21 @@ describe(`GitHub device sign-in and account status provider (spec/github/deviceF
     }
   }))
 })
+
+describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
+  it.effect(`Notification triage links each notice to the issue or pull request it names (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => effect {
+    const api = try Effect.try(() => githubApi({
+      "GET /notifications": [
+        { id: "1", reason: "mention", subject: { title: "Private review", type: "PullRequest", url: "https://api.github.com/repos/octo/private/pulls/7" }, repository: { full_name: "octo/private" }, updated_at: "2026-12-04T12:00:00Z" },
+        { id: "2", reason: "comment", subject: { title: "Broken build", type: "Issue", url: "https://api.github.com/repos/octo/projects/issues/9" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" },
+        { id: "3", reason: "subscribed", subject: { title: "No destination", type: "Release", url: null }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" },
+      ],
+    }))
+    const runtime = try ownerRuntime()
+    const result = try run(runtime, turn("00000000-0000-4000-8000-000000000031", "triage my notifications"), { parameters: { action: "notification_triage" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual(outcome(result), {
+      success: true,
+      text: "- octo/private: Private review (mention) https://github.com/octo/private/pull/7\n- octo/projects: Broken build (comment) https://github.com/octo/projects/issues/9\n- octo/projects: No destination (subscribed)",
+    }))
+  })
+})

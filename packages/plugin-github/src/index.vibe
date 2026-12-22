@@ -38,6 +38,7 @@ schema SearchPullRequests {
 schema NotificationSubject {
   readonly title: string
   readonly type: string
+  readonly url?: string | null
 }
 
 schema NotificationRepository {
@@ -202,6 +203,38 @@ effect function readableAccount(runtime: IAgentRuntime, message: Memory, account
 
 const personalReadRefused = failed("Only the configured owner may read from their personal GitHub account.")
 
+function notificationLink(item: Notification): string {
+  const raw = item.subject.url
+  if (typeof raw !== "string" || raw === "") return ""
+  let parsed: URL
+  try {
+    parsed = new URL(raw)
+  } catch {
+    return ""
+  }
+  if (parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "" || parsed.port !== "") return ""
+  const parts = parsed.pathname.split("/").filter(part => part !== "")
+  if (parsed.hostname === "api.github.com") {
+    const [repos, owner, name, kind, id, extra] = parts
+    if (repos !== "repos" || owner === undefined || name === undefined || extra !== undefined) return ""
+    if (!/^[A-Za-z\d](?:[A-Za-z\d-]{0,38})$/.test(owner) || !/^[A-Za-z\d._-]{1,100}$/.test(name)) return ""
+    if ((kind === "issues" || kind === "pulls") && id !== undefined && /^\d+$/.test(id)) {
+      return ` https://github.com/${owner}/${name}/${kind === "pulls" ? "pull" : "issues"}/${id}`
+    }
+    if (kind === "commits" && id !== undefined && /^[A-Fa-f\d]{7,64}$/.test(id)) {
+      return ` https://github.com/${owner}/${name}/commit/${id}`
+    }
+    return ""
+  }
+  if (parsed.hostname === "github.com") {
+    const [owner, name, kind, id, extra] = parts
+    if (owner === undefined || name === undefined || extra !== undefined) return ""
+    if ((kind === "issues" || kind === "pull") && id !== undefined && /^\d+$/.test(id)) return ` ${parsed.origin}/${owner}/${name}/${kind}/${id}`
+    if (kind === "commit" && id !== undefined && /^[A-Fa-f\d]{7,64}$/.test(id)) return ` ${parsed.origin}/${owner}/${name}/commit/${id}`
+  }
+  return ""
+}
+
 effect function notifications(runtime: IAgentRuntime, message: Memory, input: Extract<GithubActionInput, { readonly tag: "NotificationTriage" }>) {
   const account = accountOf(input.account, "UserAccount")
   if (!(try readableAccount(runtime, message, account))) return personalReadRefused
@@ -213,7 +246,7 @@ effect function notifications(runtime: IAgentRuntime, message: Memory, input: Ex
     notices.push(...entries)
     if (entries.length < 50) break
   }
-  const text = notices.length === 0 ? "No new GitHub notifications." : notices.map(item => `- ${item.repository.full_name}: ${item.subject.title} (${item.reason})`).join("\n")
+  const text = notices.length === 0 ? "No new GitHub notifications." : notices.map(item => `- ${item.repository.full_name}: ${item.subject.title} (${item.reason})${notificationLink(item)}`).join("\n")
   return { text, data: { notifications: notices }, filed: [] } satisfies Handled<readonly []>
 }
 
