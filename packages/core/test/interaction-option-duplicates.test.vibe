@@ -1,0 +1,46 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { parseInteractionBlocks } from "../src/messaging/interaction-parse.vibe"
+
+it('parseInteractionBlocks keeps only the first CHOICE option of each value (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', () => {
+  const { blocks } = parseInteractionBlocks(
+    "[CHOICE: scope]\nyes=Approve\nyes=Reject\nno=Decline\n[/CHOICE]",
+  )
+  assert.strictEqual(blocks.length, 1)
+  const block = blocks[0]
+  assert.strictEqual(block.kind, "choice")
+  if (block.kind === "choice") {
+    assert.deepStrictEqual(block.options, [
+      { value: "yes", label: "Approve" },
+      { value: "no", label: "Decline" },
+    ])
+  }
+})
+
+it('parseInteractionBlocks drops blank and duplicate form select options (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', () => {
+  const body = JSON.stringify({
+    fields: [
+      {
+        name: "pick",
+        type: "select",
+        options: [
+          { value: "", label: "" },
+          { value: "a", label: "A" },
+          { value: "a", label: "B" },
+          { value: "b", label: " " },
+          { value: "c", label: "C" },
+        ],
+      },
+    ],
+  })
+  const { blocks } = parseInteractionBlocks(`[FORM]\n${body}\n[/FORM]`)
+  assert.strictEqual(blocks.length, 1)
+  const block = blocks[0]
+  assert.strictEqual(block.kind, "form")
+  if (block.kind === "form") {
+    assert.deepStrictEqual(block.fields[0].options, [
+      { value: "a", label: "A" },
+      { value: "c", label: "C" },
+    ])
+  }
+})
