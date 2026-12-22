@@ -205,7 +205,7 @@ function compactSearchEntries(results: readonly unknown[]): Record<string, unkno
 }
 
 export function boundedToolRecordBytes(maxBytes: number): number {
-  return Number.isFinite(maxBytes) ? maxBytes : maxToolSearchRecordBytes
+  return Number.isInteger(maxBytes) && maxBytes > 0 && maxBytes <= maxToolSearchRecordBytes * 10 ? maxBytes : maxToolSearchRecordBytes
 }
 
 export function compactToolSearchContent(content: string, maxBytes = maxToolSearchRecordBytes): string {
