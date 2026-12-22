@@ -1,0 +1,23 @@
+// spec/imessage/context.md, "Provider context caps recent chats and messages with unique non-empty identifiers"
+import { assert, it } from "@effect/vitest"
+import type { Memory } from "@elizaos/core"
+import { filterMemoriesByQuery, matchesQuery } from "../src/service.vibe"
+
+it("matches a hyphenated or underscored name by its spaced spelling", () => {
+  assert.isTrue(matchesQuery("Mary Jane", "Mary-Jane Watson"))
+  assert.isTrue(matchesQuery("mary jane", "mary_jane"))
+  assert.isTrue(matchesQuery("cafe", "Café meeting"))
+  assert.isFalse(matchesQuery("Mary John", "Mary-Jane Watson"))
+})
+
+it("filters stored memories with the same search normalization", () => {
+  const memories = [
+    { content: { text: "café meeting at noon" } },
+    { content: { text: "hello world" } },
+    { content: { text: "unrelated" } },
+  ] as unknown as Memory[]
+  assert.strictEqual(filterMemoriesByQuery(memories, "cafe").length, 1)
+  assert.strictEqual(filterMemoriesByQuery(memories, "hello, world").length, 1)
+  assert.strictEqual(filterMemoriesByQuery(memories, "!!!").length, 0)
+  assert.strictEqual(filterMemoriesByQuery(memories, "").length, 3)
+})
