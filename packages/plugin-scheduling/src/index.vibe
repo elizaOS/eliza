@@ -101,19 +101,19 @@ export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter,
       if (raw === undefined) return undefined
       const decoded = decodeAnchor(raw)
       if (Option.isNone(decoded)) throw new AnchorStoreUnavailable({ reason: "Stored anchor is malformed" })
-      return decoded.value
+      return { ...decoded.value }
     },
     effect write(taskId: string, anchor: AnchorState) {
       const key = `${keyPrefix}${taskId}`
       try tryPromise({
-        try: () => adapter.setCaches([{ key, value: anchor }]),
+        try: () => adapter.setCaches([{ key, value: { ...anchor } }]),
         catch: () => new AnchorStoreUnavailable({ reason: "Failed to write anchor to database cache" }),
       })
     },
     effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
       const key = `${keyPrefix}${taskId}`
       return try tryPromise({
-        try: () => adapter.compareAndSetCache(key, current, replacement),
+        try: () => adapter.compareAndSetCache(key, { ...current }, { ...replacement }),
         catch: () => new AnchorStoreUnavailable({ reason: "Failed to compare-and-swap anchor in database cache" }),
       })
     },
