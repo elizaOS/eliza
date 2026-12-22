@@ -264,6 +264,9 @@ it.effect(`Patch a component array element by index instead of replacing the arr
     await adapter.patchComponents([{
       componentId: COMP_1,
       ops: [
+        { op: "set", path: "tags.1000000000", value: "sparse" },
+        { op: "increment", path: "counts.1000000000", value: 1 },
+        { op: "set", path: "rows.1000000000.name", value: "sparse" },
         { op: "set", path: "tags.0", value: "sql" },
         { op: "increment", path: "counts.1", value: 3 },
         { op: "set", path: "rows.0.name", value: "b" },
