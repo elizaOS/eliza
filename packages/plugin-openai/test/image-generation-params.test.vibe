@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import { handleImageGeneration, OpenAiFailure } from "../src/index.vibe"
+
+it('Refuse an image generation size, quality, or style that cannot hold before dispatch (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability")', async () => {
+  const runtime = {} as never
+  const invalid: readonly Record<string, unknown>[] = [
+    { prompt: "a cat", size: "banana" },
+    { prompt: "a cat", size: "0x0" },
+    { prompt: "a cat", size: "-1024x1024" },
+    { prompt: "a cat", size: "1024" },
+    { prompt: "a cat", size: "999999x999999" },
+    { prompt: "a cat", quality: "ultra" },
+    { prompt: "a cat", style: "cubist" },
+  ]
+  for (const params of invalid) {
+    let caught: unknown
+    try {
+      await handleImageGeneration(runtime, params as never)
+    } catch (error) {
+      caught = error
+    }
+    assert.ok(caught instanceof OpenAiFailure, `expected OpenAiFailure for ${JSON.stringify(params)}`)
+  }
+})
