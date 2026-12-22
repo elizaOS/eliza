@@ -70,16 +70,19 @@ function maskToken(tokenInput: string): string {
   return `${start}…${end}`
 }
 
+const PEM_BEGIN_RE = /-----BEGIN [A-Z0-9 ]+-----/
+const PEM_END_RE = /-----END [A-Z0-9 ]+-----/
+
 function redactPemBlock(block: string): string {
-  const lines = block.split(/\r?\n/).filter(Boolean)
-  if (lines.length < 2) {
+  const beginMatch = PEM_BEGIN_RE.exec(block)
+  if (!beginMatch) {
     return "***"
   }
-  const last = lines[lines.length - 1]
-
-  return last.startsWith("-----END ")
-    ? `${lines[0]}\n…redacted…\n${last}`
-    : `${lines[0]}\n…redacted…\n`
+  const endMatch = PEM_END_RE.exec(block)
+  const header = beginMatch[0]
+  return endMatch
+    ? `${header}\n…redacted…\n${endMatch[0]}`
+    : `${header}\n…redacted…\n`
 }
 
 function redactMatch(match: string, groups: string[]): string {
@@ -145,15 +148,22 @@ export function redactSecrets(
   text: string,
   secrets: Record<string, string>,
 ): string {
-  if (!text || !secrets) {
-    return text
+  if (
+    typeof text !== "string"
+    || !text
+    || typeof secrets !== "object"
+    || secrets === null
+    || Array.isArray(secrets)
+  ) {
+    return typeof text === "string" ? text : ""
   }
 
   let result = text
 
   const sortedEntries = Object.entries(secrets)
     .filter(
-      ([, value]) => typeof value === "string" && value.length >= MIN_SECRET_LENGTH,
+      ([, value]) =>
+        typeof value === "string" && value.trim().length >= MIN_SECRET_LENGTH,
     )
     .sort(([, a], [, b]) => b.length - a.length)
 
