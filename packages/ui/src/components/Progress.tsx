@@ -15,7 +15,7 @@ export function Progress({ value, max = 100, className, ...props }: ProgressProp
   return (
     <ProgressPrimitive.Root value={done} max={max} className={cn("h-2 w-full overflow-hidden rounded-lg bg-secondary", className)} {...props}>
       <ProgressPrimitive.Indicator
-        className={cn("size-full origin-left bg-primary transition-transform", done === null && "animate-pulse")}
+        className={cn("size-full origin-left bg-primary transition-transform motion-reduce:transition-none", done === null && "animate-pulse motion-reduce:animate-none")}
         style={done === null ? undefined : { transform: `scaleX(${done / max})` }}
       />
     </ProgressPrimitive.Root>
