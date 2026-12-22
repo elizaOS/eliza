@@ -138,7 +138,8 @@ by itself, so its missing type is no sign of a final action, but it is pressed
 only when its effect is plain: a routine control, or one that only closes
 something on the screen, such as Close, Dismiss or an X. Decline, Reject,
 Skip, Not now, Maybe later and No thanks can answer an invitation or change an
-order, so on such a button they are left to the person.
+order, and a cookie choice such as Necessary cookies only records an answer
+about privacy, so on such a button they are left to the person.
 
 Routine controls are a short list: add to a cart or bag, quantity up and down,
 playback and volume, and search. The whole name must say so and name no second
@@ -449,36 +450,44 @@ out. `covered`: something came to lie over the middle of a control that had
 not moved, or lay there from the start, and stayed a quarter of a second. A
 covered control hides the guide at once. A control that is hidden, scrolled
 away or moved under something else, such as a header that stays in place, only
-hides the guide until it is back. An ended guide is never drawn again; the
-host observes the page and shows a new one.
+hides the guide until it is back. The words of a control the page hides cannot
+be read, so a change made meanwhile is looked for when the control is shown
+again, before the guide is drawn: if it differs then, the guide ends as
+`changed`. An ended guide is never drawn again; the host observes the page and
+shows a new one.
 
 ```quint
 type GuideDuty = OnlyShows | ActsOrAsks
 type GuidePlace = SameAddress | SamePage | OtherPage
 type ControlCover = Uncovered | MovedUnder | CoveredAtRest
-type ControlSight = { pageChanged: bool, place: GuidePlace, drawingKept: bool, present: bool, unchanged: bool, onScreen: bool, cover: ControlCover }
+type ControlView = InView | OutOfView | HiddenByPage
+type ControlSight = { pageChanged: bool, place: GuidePlace, drawingKept: bool, present: bool, unchanged: bool, view: ControlView, cover: ControlCover }
 type GuideState = Drawn | Hidden | EndedMoved | EndedRemoved | EndedGone | EndedChanged | EndedCovered | EndedStale
 pure def guideState(duty: GuideDuty, sight: ControlSight): GuideState =
   if (duty == ActsOrAsks and (sight.pageChanged or sight.place != SameAddress)) EndedStale
   else if (sight.place == OtherPage) EndedMoved
   else if (not(sight.drawingKept)) EndedRemoved
   else if (not(sight.present)) EndedGone
+  else if (sight.view == HiddenByPage) Hidden
   else if (not(sight.unchanged)) EndedChanged
-  else if (not(sight.onScreen)) Hidden
+  else if (sight.view == OutOfView) Hidden
   else if (duty == ActsOrAsks or sight.cover == Uncovered) Drawn
   else if (sight.cover == MovedUnder) Hidden
   else EndedCovered
-pure val sightValues: Set[ControlSight] = tuples(Set(true, false), Set(SameAddress, SamePage, OtherPage), Set(true, false), Set(true, false), Set(true, false), Set(true, false), Set(Uncovered, MovedUnder, CoveredAtRest))
-  .map(c => { pageChanged: c._1, place: c._2, drawingKept: c._3, present: c._4, unchanged: c._5, onScreen: c._6, cover: c._7 })
+pure val sightValues: Set[ControlSight] = tuples(Set(true, false), Set(SameAddress, SamePage, OtherPage), Set(true, false), Set(true, false), Set(true, false), Set(InView, OutOfView, HiddenByPage), Set(Uncovered, MovedUnder, CoveredAtRest))
+  .map(c => { pageChanged: c._1, place: c._2, drawingKept: c._3, present: c._4, unchanged: c._5, view: c._6, cover: c._7 })
 pure def lawPageChangesAloneNeverEndAShownGuide(sight: ControlSight): bool =
   sight.place != OtherPage implies guideState(OnlyShows, sight) == guideState(OnlyShows, { ...sight, pageChanged: false, place: SameAddress })
 pure def lawADrawnGuideMarksItsOwnOpenControl(sight: ControlSight): bool =
-  guideState(OnlyShows, sight) == Drawn implies (sight.present and sight.unchanged and sight.onScreen and sight.cover == Uncovered)
+  guideState(OnlyShows, sight) == Drawn implies (sight.present and sight.unchanged and sight.view == InView and sight.cover == Uncovered)
 pure def lawGoneMeansTheControlLeft(sight: ControlSight): bool =
   guideState(OnlyShows, sight) == EndedGone implies (not(sight.present) and sight.place != OtherPage and sight.drawingKept)
 pure def lawAControlThatMovedAwayOnlyHidesItsGuide(sight: ControlSight): bool =
-  (sight.present and sight.unchanged and sight.drawingKept and sight.place != OtherPage and (not(sight.onScreen) or sight.cover == MovedUnder)) implies
+  (sight.present and sight.unchanged and sight.drawingKept and sight.place != OtherPage and (sight.view != InView or sight.cover == MovedUnder)) implies
     guideState(OnlyShows, sight) == Hidden
+pure def lawAControlChangedWhileHiddenEndsItsGuideOnceShown(sight: ControlSight): bool =
+  (sight.present and not(sight.unchanged) and sight.drawingKept and sight.place != OtherPage) implies
+    (guideState(OnlyShows, { ...sight, view: HiddenByPage }) == Hidden and guideState(OnlyShows, { ...sight, view: InView }) == EndedChanged)
 ```
 
 ### A guide that acts or asks ends on any change to the page

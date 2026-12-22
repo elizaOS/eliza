@@ -1134,7 +1134,7 @@ const formRead = async (path: string) => {
 describe('A guide that shows where to tap (spec/os/browser/pageCommands.md, "Story: See where to tap while the page keeps changing")', () => {
   const change = (script: string) => tab.evaluate(script);
   const settle = (ms: number) => change(`new Promise((resolve) => setTimeout(resolve, ${ms}))`);
-  const atRest: ControlSight = { pageChanged: false, place: "SameAddress", drawingKept: true, present: true, unchanged: true, onScreen: true, cover: "Uncovered" };
+  const atRest: ControlSight = { pageChanged: false, place: "SameAddress", drawingKept: true, present: true, unchanged: true, view: "InView", cover: "Uncovered" };
   const expected = (sight: Partial<ControlSight>) => guideState("OnlyShows", { ...atRest, ...sight });
   const ringState = async () => {
     const reason = await ended();
@@ -1183,9 +1183,16 @@ describe('A guide that shows where to tap (spec/os/browser/pageCommands.md, "Sto
     await change(`${cover}; new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => { document.getElementById("banner").remove(); resolve(); })))`);
     await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ pageChanged: true }));
     await change(`document.getElementById("next").style.display = "none"`);
-    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ pageChanged: true, onScreen: false }));
+    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ pageChanged: true, view: "HiddenByPage" }));
     await change(`document.getElementById("next").style.display = ""`);
     await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ pageChanged: true }));
+    await change(`document.getElementById("next").style.display = "none"; document.getElementById("next").textContent = "Pay now"`);
+    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ pageChanged: true, unchanged: false, view: "HiddenByPage" }));
+    await settle(200);
+    expect(await ringState()).toBe("Hidden");
+    await change(`document.getElementById("next").style.display = ""`);
+    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ pageChanged: true, unchanged: false }));
+    expect(await drawn(".ring")).toBe(false);
   });
 
   it('ends when a word inside a component changes, however deep the component keeps it (spec/os/browser/pageCommands.md, "A guide that only shows the way follows its control until the control changes, goes or is covered")', async () => {
@@ -1218,7 +1225,7 @@ describe('A guide that shows where to tap (spec/os/browser/pageCommands.md, "Sto
     await expect.poll(ringState, { timeout: 5000 }).toBe(expected({}));
     await near(await ring(), tab.locator("#next"));
     await scrollTo(-400);
-    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ onScreen: false }));
+    await expect.poll(ringState, { timeout: 5000 }).toBe(expected({ view: "OutOfView" }));
     await scrollTo(200);
     await expect.poll(ringState, { timeout: 5000 }).toBe("Drawn");
   });
@@ -1514,6 +1521,9 @@ describe('The login field reporter leaves a card form alone (spec/os/android/pas
     for (const number of ["4242424242424242", "4242 4242 4242 4242", "3782-822463-10005", "4242\u00a04242\u00a04242\u00a04242"]) expect(await submitted(number)).toEqual([]);
     expect(await submitted("4242424242424241")).toEqual([["12%2F29", "739"]]);
     expect((await reported(`<input id="number" type="number"><input id="expiry"><input id="code" type="password">`, { "#number": "4242424242424242", "#expiry": "12/29", "#code": "739" })).submitted).toEqual([]);
+    for (const box of [`<input id="number" type="search">`, `<input id="number" type="url">`, `<input id="number" type="tel">`, `<input id="number" type="email">`, `<textarea id="number"></textarea>`])
+      expect((await reported(`${box}<input id="expiry"><input id="code" type="password">`, { "#number": "4242424242424242", "#expiry": "12/29", "#code": "739" })).submitted, box).toEqual([]);
+    expect((await reported(`<input id="name"><textarea id="note"></textarea>`, { "#name": "person", "#note": "4242 4242 4242 4242" }, "synthetic")).submitted).toEqual([["", "synthetic"]]);
     expect((await reported(`<input id="name">`, { "#name": "person" }, "synthetic")).submitted).toEqual([["person", "synthetic"]]);
     expect((await reported(`<input id="name">`, { "#name": "4242 4242 4242 4242" }, "synthetic")).submitted).toEqual([["", "synthetic"]]);
   });

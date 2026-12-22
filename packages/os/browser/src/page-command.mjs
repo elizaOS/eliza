@@ -901,7 +901,7 @@ export function pageCommand(
     const search =
       /^(?:(?:open|clear)\s+)?search(?:\s+(?:bar|box|products?|items?|stores?))?$/i;
     const close =
-      /^(?:close|dismiss|×|✕|✖|x)$|^close(?:\s+(?:(?:this|the)\s+)?(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer)|\s+(?:this|it))$|^(?:(?:allow|use)\s+)?(?:strictly\s+)?(?:necessary|essential|required)\s+(?:cookies\s+)?only$/i;
+      /^(?:close|dismiss|×|✕|✖|x)$|^close(?:\s+(?:(?:this|the)\s+)?(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer)|\s+(?:this|it))$/i;
     const effectOf = (text) =>
       cart.test(text) && !otherAction.test(text)
         ? "cart"
@@ -5235,7 +5235,7 @@ const plainEffectOf = (() => {
   const search =
     /^(?:(?:open|clear)\s+)?search(?:\s+(?:bar|box|products?|items?|stores?))?$/i;
   const close =
-    /^(?:close|dismiss|×|✕|✖|x)$|^close(?:\s+(?:(?:this|the)\s+)?(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer)|\s+(?:this|it))$|^(?:(?:allow|use)\s+)?(?:strictly\s+)?(?:necessary|essential|required)\s+(?:cookies\s+)?only$/i;
+    /^(?:close|dismiss|×|✕|✖|x)$|^close(?:\s+(?:(?:this|the)\s+)?(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer)|\s+(?:this|it))$/i;
   const effectOf = (text) =>
     cart.test(text) && !otherAction.test(text)
       ? "cart"

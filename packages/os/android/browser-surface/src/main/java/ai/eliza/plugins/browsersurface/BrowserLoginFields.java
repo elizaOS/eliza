@@ -88,8 +88,10 @@ public final class BrowserLoginFields {
       const cardBox = el => tokens(el).some(t => t.startsWith('cc-'));
       const isPassword = el => el instanceof HTMLInputElement && (el.type === 'password' || passwordFields.has(el));
       const textual = el => el instanceof HTMLInputElement && !passwordFields.has(el) && (el.type === 'text' || el.type === 'email' || el.type === 'tel');
+      const takesTypedText = el => isPassword(el) || el instanceof HTMLTextAreaElement
+        || el instanceof HTMLInputElement && ['text', 'search', 'url', 'tel', 'email', 'number'].includes(el.type);
       const holdsCardNumber = el => {
-        if (!isPassword(el) && !textual(el) && !(el instanceof HTMLInputElement && el.type === 'number')) return false;
+        if (!takesTypedText(el)) return false;
         if (!/^[0-9 \\u00a0-]+$/.test(el.value)) return false;
         const digits = el.value.replace(/[^0-9]/g, '');
         if (digits.length < 12 || digits.length > 19) return false;
