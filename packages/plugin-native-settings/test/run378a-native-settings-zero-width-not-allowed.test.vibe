@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { applyBrightness } from "../src/index.vibe"
+import { applyBrightness, applyVolume } from "../src/index.vibe"
 
 describe("applyBrightness zero-width not-allowed", () => {
   it.effect("opens the settings page a not-allowed reading its zero-width characters hide names", effect () => {
@@ -10,9 +10,19 @@ describe("applyBrightness zero-width not-allowed", () => {
       openWriteSettings: async () => { opened += 1; return { outcome: "Opened" } },
     }
     const outcome = try applyBrightness(128, device as never)
+    const reported = try applyBrightness(128, { ...device, setScreenBrightness: async () => ({ reading: { kind: "rep\u200borted", level: 128 } }) } as never)
+    let soundOpened = 0
+    const volume = try applyVolume("media" as never, 5, {
+      getDeviceSettings: async () => ({ brightness: 0.5, brightnessMode: "manual", canWriteSettings: true, volumes: [{ stream: "media", level: 1, max: 10 }] }),
+      setVolume: async () => ({ reading: { kind: "not\u200b-allowed" } }),
+      openSoundSettings: async () => { soundOpened += 1; return { outcome: "Opened" } },
+    } as never)
     try Effect.try(() => {
       assert.strictEqual(outcome, "SettingsOpened")
       assert.strictEqual(opened, 1)
+      assert.notStrictEqual(reported, "SettingsOpened")
+      assert.strictEqual(volume, "SettingsOpened")
+      assert.strictEqual(soundOpened, 1)
     })
   })
 })

@@ -41,10 +41,11 @@ export effect function applyBrightness(requestedLevel: number, device: SystemCli
     throw new DeviceSettingRefused({ requestedLevel })
   }
   const changed = try tryPromise(() => device.setScreenBrightness({ brightness: requestedLevel / limits.maxLevel }))
-  const openedNativeSettings = changed.reading.kind.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "") === "not-allowed"
+  const reading = { ...changed.reading, kind: changed.reading.kind.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "") as typeof changed.reading.kind }
+  const openedNativeSettings = reading.kind === "not-allowed"
     ? (try tryPromise(() => device.openWriteSettings())).outcome === "Opened"
     : false
-  return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
+  return settingsOutcome(limits, requestedLevel, observedLevel(reading, requestedLevel), openedNativeSettings)
 }
 
 export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: number, device: SystemClient = System) {
@@ -55,8 +56,9 @@ export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: n
     throw new DeviceSettingRefused({ requestedLevel })
   }
   const changed = try tryPromise(() => device.setVolume({ stream, volume: requestedLevel }))
-  const openedNativeSettings = changed.reading.kind.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "") === "not-allowed"
+  const reading = { ...changed.reading, kind: changed.reading.kind.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "") as typeof changed.reading.kind }
+  const openedNativeSettings = reading.kind === "not-allowed"
     ? (try tryPromise(() => device.openSoundSettings())).outcome === "Opened"
     : false
-  return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
+  return settingsOutcome(limits, requestedLevel, observedLevel(reading, requestedLevel), openedNativeSettings)
 }
