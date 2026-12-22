@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { boundedArtifactLimit, boundedArtifactOffset, boundedBatchConcurrency, boundedPollIntervalMs, boundedPollRounds, boundedRetainTailTurns, boundedTextChars, boundedTruncateBytes, boundedTruncateLines } from "../src/optimization.vibe"
+
+it("NaN optimization bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedArtifactOffset(Number.NaN, 10), 0)
+  assert.strictEqual(boundedArtifactLimit(Number.NaN), 200)
+  assert.strictEqual(boundedTruncateLines(Number.NaN), 200)
+  assert.strictEqual(boundedTruncateBytes(Number.NaN), 16_384)
+  assert.strictEqual(boundedRetainTailTurns(Number.NaN, 10), 3)
+  assert.strictEqual(boundedTextChars(Number.NaN, 160), 160)
+  assert.strictEqual(boundedBatchConcurrency(Number.NaN), 1)
+  assert.strictEqual(boundedPollRounds(Number.NaN), 10)
+  assert.strictEqual(boundedPollIntervalMs(Number.NaN), 250)
+  assert.strictEqual(boundedTruncateLines(5), 5)
+  assert.strictEqual(boundedRetainTailTurns(2, 10), 2)
+})

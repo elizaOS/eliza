@@ -49,6 +49,43 @@ export function storeOutputArtifact(content: string): StoredOutputArtifact {
   return record
 }
 
+export function boundedArtifactOffset(offsetLine: number, totalLines: number): number {
+  return Number.isFinite(offsetLine) ? Math.max(0, Math.min(offsetLine, totalLines)) : 0
+}
+
+export function boundedArtifactLimit(limitLines: number): number {
+  return Number.isFinite(limitLines) ? Math.max(1, limitLines) : DEFAULT_MAX_OUTPUT_LINES
+}
+
+export function boundedTruncateLines(maxLines: number): number {
+  return Number.isFinite(maxLines) ? Math.max(1, Math.min(maxLines, PI_HARD_MAX_LINES)) : DEFAULT_MAX_OUTPUT_LINES
+}
+
+export function boundedTruncateBytes(maxBytes: number): number {
+  return Number.isFinite(maxBytes) ? Math.max(0, Math.min(Math.trunc(maxBytes), PI_HARD_MAX_BYTES)) : DEFAULT_MAX_OUTPUT_BYTES
+}
+
+export function boundedRetainTailTurns(retainTailTurns: number | undefined, totalTurns: number): number {
+  const retain = retainTailTurns !== undefined && Number.isFinite(retainTailTurns) ? retainTailTurns : 3
+  return Math.max(1, Math.min(retain, totalTurns))
+}
+
+export function boundedTextChars(maxChars: number, fallback: number): number {
+  return Number.isFinite(maxChars) ? maxChars : fallback
+}
+
+export function boundedBatchConcurrency(concurrency: number): number {
+  return Number.isFinite(concurrency) ? Math.max(1, Math.trunc(concurrency)) : 1
+}
+
+export function boundedPollRounds(maxRounds: number): number {
+  return Number.isFinite(maxRounds) ? maxRounds : 10
+}
+
+export function boundedPollIntervalMs(intervalMs: number): number {
+  return Number.isFinite(intervalMs) ? intervalMs : 250
+}
+
 export function readOutputArtifactSlice(
   ref: string,
   offsetLine = 0,
@@ -57,8 +94,8 @@ export function readOutputArtifactSlice(
   const artifact = artifactStore.get(ref)
   if (!artifact) return { found: false, text: "", totalLines: 0, nextOffset: 0 }
   const lines = artifact.totalLines === 0 ? [] : artifact.content.split("\n")
-  const start = Math.max(0, Math.min(offsetLine, lines.length))
-  const end = Math.min(lines.length, start + Math.max(1, limitLines))
+  const start = boundedArtifactOffset(offsetLine, lines.length)
+  const end = Math.min(lines.length, start + boundedArtifactLimit(limitLines))
   return {
     found: true,
     text: lines.slice(start, end).join("\n"),
@@ -82,8 +119,8 @@ export function truncateBounded(
   maxLines = DEFAULT_MAX_OUTPUT_LINES,
   maxBytes = DEFAULT_MAX_OUTPUT_BYTES,
 ): TruncatedOutput {
-  const clampedLines = Math.max(1, Math.min(maxLines, PI_HARD_MAX_LINES))
-  const clampedBytes = Math.max(0, Math.min(Math.trunc(maxBytes), PI_HARD_MAX_BYTES))
+  const clampedLines = boundedTruncateLines(maxLines)
+  const clampedBytes = boundedTruncateBytes(maxBytes)
   const encoder = new TextEncoder()
   const totalBytes = encoder.encode(raw).byteLength
   const allLines = raw.length === 0 ? [] : raw.split("\n")
@@ -182,7 +219,7 @@ export function compactContextWindow(args: {
     return { compacted: false, text: args.turns.join(separator), estimatedTokens: currentTokens, droppedTurns: 0 }
   }
   const budgetTokens = usableTokenBudget(args.windowTokens)
-  const keepCount = Math.max(1, Math.min(args.retainTailTurns ?? 3, args.turns.length))
+  const keepCount = boundedRetainTailTurns(args.retainTailTurns, args.turns.length)
   const dropped = args.turns.length - keepCount
   const retained = args.turns.slice(args.turns.length - keepCount)
   const olderSummary = dropped > 0
@@ -281,16 +318,18 @@ export function sanitizeCompletionRelay(text: string): string {
 }
 
 export function cleanForChat(text: string, maxChars = 4_000): string {
+  const limit = boundedTextChars(maxChars, 4_000)
   const cleaned = sanitizeCompletionRelay(text).replace(/\n{3,}/gu, "\n\n")
-  if (cleaned.length <= maxChars) return cleaned
-  return `${cleaned.slice(0, maxChars - 3).trimEnd()}...`
+  if (cleaned.length <= limit) return cleaned
+  return `${cleaned.slice(0, limit - 3).trimEnd()}...`
 }
 
 export function extractCompletionSummary(text: string, maxChars = 400): string {
+  const limit = boundedTextChars(maxChars, 400)
   const cleaned = sanitizeCompletionRelay(text)
   if (!cleaned) return ""
   const firstParagraph = cleaned.split(/\n\s*\n/u)[0] ?? cleaned
-  return firstParagraph.length <= maxChars ? firstParagraph : `${firstParagraph.slice(0, maxChars - 3).trimEnd()}...`
+  return firstParagraph.length <= limit ? firstParagraph : `${firstParagraph.slice(0, limit - 3).trimEnd()}...`
 }
 
 export function sanitizePlannerText(text: string): string {
@@ -301,9 +340,10 @@ export function sanitizePlannerText(text: string): string {
 }
 
 export function compactProgressText(text: string, maxChars = 160): string {
+  const limit = boundedTextChars(maxChars, 160)
   const single = stripAnsi(text).replace(/\s+/gu, " ").trim()
-  if (single.length <= maxChars) return single
-  return `${single.slice(0, maxChars - 3).trimEnd()}...`
+  if (single.length <= limit) return single
+  return `${single.slice(0, limit - 3).trimEnd()}...`
 }
 
 export function stripProgressLabelPrefix(text: string, label: string): string {
@@ -316,7 +356,7 @@ export effect function dispatchParallelBatch<I, O, E>(
   concurrency: number,
   worker: (item: I, index: number) => O!E,
 ): O[]!E {
-  const limit = Math.max(1, Math.trunc(concurrency))
+  const limit = boundedBatchConcurrency(concurrency)
   return try Effect.forEach(items, (item, index) => worker(item, index), { concurrency: limit })
 }
 
@@ -327,12 +367,14 @@ export effect function pollSessionsBatched<S, E>(
   maxRounds = 10,
   intervalMs = 250,
 ): readonly S[]!E {
+  const rounds = boundedPollRounds(maxRounds)
+  const interval = boundedPollIntervalMs(intervalMs)
   let latest: S[] = []
-  for (let round = 0; round < maxRounds; round += 1) {
+  for (let round = 0; round < rounds; round += 1) {
     latest = try Effect.forEach(sessionIds, (id) => readSession(id), { concurrency: "unbounded" })
     if (latest.every((item) => isDone(item))) return latest
-    if (round + 1 < maxRounds && intervalMs > 0) {
-      try sleep(Duration.millis(intervalMs))
+    if (round + 1 < rounds && interval > 0) {
+      try sleep(Duration.millis(interval))
     }
   }
   return latest
