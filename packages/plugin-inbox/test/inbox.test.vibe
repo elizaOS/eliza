@@ -4,7 +4,7 @@ import { activityLabel, defineRoutes, turnNotes, type CloudLinkReply, type Cloud
 import { AgentRuntime, Service, stringToUuid, readSecretSetting, type IAgentRuntime, type Memory, type ServiceTypeName, type State, type UUID } from "@elizaos/core"
 import { TestClock } from "effect/testing"
 import {
-  InboxDrafts, InboxScreen, InboxSenders, blankLedger, decodeEmailDraftOffers, emailDestination, emailDraftAvailability, emailDraftIn, type EmailDraftOffer, fitsDraft, inboxComposeActionName, readLedger, readOneWords, readWords, revisionOf, type EmailDestination, managedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, checkOutgoingAttachments, classifyGmailFailure, createMailBackground, disconnectGmailAccount, encodeInboxUnsaved, gmailActionGrant, gmailConsentCapabilities, gmailGrantChange, gmailReadCacheKey, gmailReadable, inboxOperation, inboxOperationKey, mailCaches, mailReadKey, mailReadStateGuard, mailboxFeed, openNoticeTap, openProviderDraft, readInboxUnsaved, readSavedMailbox, reviewOpaqueAttachment, saveMailbox, clearMailbox, sha256Hex, type GmailAccount, type InboxOperationStore, type MailBackgroundNative, type MailNoticeTap, type NoticeTapPorts, type ProviderDraftPorts, type SavedLocalDraft, type SavedMailboxStore,
+  InboxDrafts, InboxScreen, InboxSenders, blankLedger, decodeEmailDraftOffers, emailDestination, emailDraftAvailability, emailDraftIn, type EmailDraftOffer, fitsDraft, inboxComposeActionName, readLedger, readOneWords, readWords, revisionOf, type EmailDestination, managedGmailClient, type ManagedGmailTransport, AttachmentRefused, MailProtocolFailed, MailUnreachable, checkOutgoingAttachments, classifyGmailFailure, createMailBackground, disconnectGmailAccount, discardUnsent, encodeInboxUnsaved, gmailActionGrant, gmailConsentCapabilities, gmailGrantChange, gmailReadCacheKey, gmailReadable, inboxOperation, inboxOperationKey, mailCaches, mailReadKey, mailReadStateGuard, mailboxFeed, openNoticeTap, openProviderDraft, readInboxUnsaved, readSavedMailbox, reviewOpaqueAttachment, saveMailbox, clearMailbox, sha256Hex, type GmailAccount, type InboxOperationStore, type MailBackgroundNative, type MailNoticeTap, type NoticeTapPorts, type ProviderDraftPorts, type SavedLocalDraft, type SavedMailboxStore,
 } from "@elizaos/plugin-inbox-client"
 import {
   InboxRepository,
@@ -514,6 +514,16 @@ it.effect(`Send a reviewed email once under its owner request, and recover a los
   try reopened.clear()
   assert.isNull(try reopened.snapshot())
   assert.equal(cloud.state.dispatches, 1)
+
+  const discardStore = memoryStore()
+  const discardKey = try inboxOperationKey("ana", "grant-a")
+  const unsent = { version: 1, requestId, proposal, phase: "review", review: null, receipt: null } as const
+  discardStore.rows.set(discardKey, { ...unsent, owner: "bo", grantId: "grant-b" })
+  assert.isFalse(try discardUnsent(discardStore, "ana", "grant-a"))
+  assert.isTrue(discardStore.rows.has(discardKey))
+  discardStore.rows.set(discardKey, { ...unsent, owner: "ana", grantId: "grant-a" })
+  assert.isTrue(try discardUnsent(discardStore, "ana", "grant-a"))
+  assert.isFalse(discardStore.rows.has(discardKey))
 })
 
 it.effect(`Check attachments before review and read retained edits only for their owner (${story.outgoing}; ${story.drafts})`, effect () => {
