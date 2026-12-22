@@ -30,7 +30,7 @@ import * as From from "./senders.auth.vibe"
 
 const envelope = Schema.Struct({ team_id: Schema.optionalKey(Schema.String), enterprise_id: Schema.optionalKey(Schema.String) })
 const slackEvent = Schema.Struct({ type: Schema.Literals(["message", "app_mention"]), channel: Schema.String, ts: Schema.String, user: Schema.optionalKey(Schema.String), bot_id: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String), thread_ts: Schema.optionalKey(Schema.String), channel_type: Schema.optionalKey(Schema.String), subtype: Schema.optionalKey(Schema.String) })
-const systemNotices = new Set(["channel_join", "channel_leave", "channel_topic", "channel_name", "channel_purpose", "channel_archive", "channel_unarchive", "group_join", "group_leave", "group_topic", "group_name", "group_purpose", "group_archive", "group_unarchive", "pinned_item", "unpinned_item"])
+const systemNotices = new Set(["channel_join", "channel_leave", "channel_topic", "channel_name", "channel_purpose", "channel_archive", "channel_unarchive", "group_join", "group_leave", "group_topic", "group_name", "group_purpose", "group_archive", "group_unarchive", "pinned_item", "unpinned_item", "message_changed", "message_deleted", "message_replied", "tombstone"])
 
 module node {
   import { randomUUID } from "node:crypto"
