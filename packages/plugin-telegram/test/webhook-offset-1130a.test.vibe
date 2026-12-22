@@ -1,0 +1,15 @@
+// spec/telegram/index.md, "Bot webhook requests require a matching secret when enabled and advance update offsets strictly monotonically"
+import { assert, it } from "@effect/vitest"
+import { createTelegramWebhookGuard } from "../src/bot-reliability.vibe"
+
+it.effect("a polled offset advances no secret-guarded webhook account, so the next signed update is still accepted (spec/telegram/index.md, \"Bot webhook requests require a matching secret when enabled and advance update offsets strictly monotonically\")", () => effect {
+  const guard = createTelegramWebhookGuard()
+  guard.configure("bot-1", "secret-token")
+  assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 10, "secret-token"), { accepted: true, lastUpdateId: 10 })
+  assert.isFalse(guard.observeOffset("bot-1", 999))
+  assert.deepStrictEqual(guard.verifyAndAccept("bot-1", 11, "secret-token"), { accepted: true, lastUpdateId: 11 })
+  assert.isTrue(guard.observeOffset("bot-poll", 4))
+  assert.isFalse(guard.observeOffset("bot-poll", 4))
+  guard.configure("bot-unsigned", undefined, { allowUnsigned: true })
+  assert.isTrue(guard.observeOffset("bot-unsigned", 7))
+})
