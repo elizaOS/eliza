@@ -28,6 +28,7 @@ const VALID_VERSION = "a".repeat(64)
 
 function createFakeContactsBridge(status: AddressBookStatus) {
   const calls = { list: 0, save: 0 }
+  const savedDrafts: ContactDraft[] = []
 
   const plugin: AddressBookNativePlugin = {
     status: async () => status,
@@ -53,8 +54,9 @@ function createFakeContactsBridge(status: AddressBookStatus) {
     create: async () => ({ outcome: "Opened" }),
     edit: async () => ({ outcome: "Opened" }),
     get: async () => ({}),
-    save: async () => {
+    save: async (options) => {
       calls.save += 1
+      savedDrafts.push(options)
       return { status: "saved", id: "202", version: VALID_VERSION }
     },
     remove: async () => ({ status: "not-found" }),
@@ -62,7 +64,7 @@ function createFakeContactsBridge(status: AddressBookStatus) {
   }
 
   const client = createAddressBookClient({ install: "WritingInstall", plugin, journal: contactsJournal })
-  return { client, calls }
+  return { client, calls, savedDrafts }
 }
 
 const sampleDraft: ContactDraft = {
@@ -126,5 +128,42 @@ it.effect('Read-only grants refuse contact creation and write-only or unavailabl
     readOnlyCalls: { list: 1, save: 0 },
     noGrantsCalls: { list: 0, save: 0 },
     unavailableCalls: { list: 0, save: 0 },
+  })
+})
+
+it.effect('Creating a contact stores each phone and email row once, however the draft repeats it (spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions")', effect () => {
+  const { client, savedDrafts } = createFakeContactsBridge({ available: true, readable: true, writable: true })
+  try tryPromise(() => client.open())
+
+  const saved = try createNativeContact(client, {
+    displayName: "Grace Hopper",
+    phoneNumbers: [
+      { number: "+1 (415) 555-0199", type: "mobile" },
+      { number: "+14155550199", type: "mobile" },
+      { number: "+14155550199", type: "work" },
+    ],
+    emailAddresses: [
+      { address: "grace@example.com", type: "work" },
+      { address: "grace@example.com", type: "work" },
+      { address: "grace@example.com", type: "home" },
+    ],
+  })
+
+  try equal({
+    savedStatus: saved.status,
+    savedDrafts,
+  }, {
+    savedStatus: "saved",
+    savedDrafts: [{
+      displayName: "Grace Hopper",
+      phoneNumbers: [
+        { number: "+1 (415) 555-0199", type: "mobile" },
+        { number: "+14155550199", type: "work" },
+      ],
+      emailAddresses: [
+        { address: "grace@example.com", type: "work" },
+        { address: "grace@example.com", type: "home" },
+      ],
+    }],
   })
 })
