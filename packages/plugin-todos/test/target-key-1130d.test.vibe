@@ -1,0 +1,44 @@
+// spec/assistant/todos.md, "A mutation is applied once per idempotency key"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import { todosAction, TodosService } from "../src/index.vibe"
+
+const AGENT_ID = "00000000-0000-0000-0000-000000001130" as UUID
+const ROOM_ID = "00000000-0000-0000-0000-000000001131" as UUID
+const ENTITY_ID = "00000000-0000-0000-0000-000000001132" as UUID
+
+it.effect(`Apply a text target and a reference target from one message as distinct mutations (spec/assistant/todos.md, "A mutation is applied once per idempotency key")`, effect () => {
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: AGENT_ID,
+    getSetting: (key: string) => (key === "ELIZA_OWNER_ID" ? "owner-1130d" : null),
+  }) as IAgentRuntime
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000011${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+
+  try tryPromise(async () => {
+    const first = await todosAction.handler(runtime, msg(10, "add 2"), undefined, {
+      parameters: { action: "create", content: "2" },
+    })
+    assert.isTrue(first?.success)
+    const second = await todosAction.handler(runtime, msg(11, "add milk"), undefined, {
+      parameters: { action: "create", content: "Buy milk" },
+    })
+    assert.isTrue(second?.success)
+    const byText = await todosAction.handler(runtime, msg(20, "complete both"), undefined, {
+      parameters: { action: "complete", target: "2" },
+    })
+    assert.isTrue(byText?.success)
+    const byRef = await todosAction.handler(runtime, msg(20, "complete both"), undefined, {
+      parameters: { action: "complete", target: "t-2" },
+    })
+    assert.isTrue(byRef?.success)
+    const rows = await service.list("owner-1130d")
+    assert.deepStrictEqual(rows.map((row) => row.value.todoStatus), ["TodoCompleted", "TodoCompleted"])
+  })
+})
