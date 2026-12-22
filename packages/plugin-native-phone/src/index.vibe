@@ -78,6 +78,9 @@ export effect function readNativeCallHistory(
     throw new NativePhoneRefused({ operation: "ReadCallHistory", authority })
   }
   const page = try tryPromise(() => device.recentCalls(ask))
+  // Only a blank or same-cursor continuation fails to advance. An empty
+  // page with a fresh cursor is a legitimate filtered window, so it is
+  // handed back for the caller to keep paging.
   if (page.next !== null && page.next !== undefined && (page.next.trim() === "" || page.next === ask.after)) {
     throw new NativePhoneRefused({ operation: "ReadCallHistory", authority })
   }
