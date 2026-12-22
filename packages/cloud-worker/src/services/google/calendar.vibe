@@ -6,6 +6,7 @@ import { millisPerSecond, statusOf, type Refusal, type RefusalCode } from "../..
 import type { SessionOwner } from "../../../gen/core__sessions.ts"
 import type { Sender } from "../../../gen/_machine.ts"
 import { refusalBody, refused, Refused } from "../../http/refusal.vibe"
+import { recheckAccess, signed } from "../../http/request-auth.vibe"
 import { baseType, json, owner as ownerOf, type CloudContext, type Route, type RouteContext, type Sweep } from "../../http/routes.vibe"
 import { receiptWirePhase, requestDigest, type ReceiptWirePhase } from "../../shared/dispatch-once.vibe"
 import { receiptOwner } from "../../shared/receipt-owner.auth.vibe"
@@ -13,7 +14,7 @@ import { sha256Hex } from "../../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type Columns } from "../../store/rows.vibe"
 import { Store, toText, type Row, type Tx } from "../../store/connection.vibe"
 import { googleJson, type GoogleFailure } from "../../providers/google.vibe"
-import { knownScopes, useGrant } from "./grant-access.vibe"
+import { knownScopes, requireActiveGrant, useGrant } from "./grant-access.vibe"
 import { parseCalendarWindowBound } from "./calendar-time.vibe"
 import { googleRefused } from "./mail-read.vibe"
 
@@ -28,6 +29,7 @@ interface Owner {
 
 interface Grant {
   readonly connectionId: string
+  readonly linkedAt: number | null
   readonly accessToken: string
   readonly subject: string
   readonly email: string
@@ -299,6 +301,13 @@ effect function ownerFrom(context: RouteContext): Owner!Refused {
   return found
 }
 
+effect function requireLiveCalendarAccess(context: RouteContext, grant: Pick<Grant, "connectionId" | "linkedAt">, capability: "google.calendar.read" | "google.calendar.write") {
+  const caller = signed(context.caller)
+  if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+  try recheckAccess(context.request.headers.authorization, caller, capability === "google.calendar.read" ? "MailAccess" : "SignedSession")
+  try requireActiveGrant(grant, capability)
+}
+
 effect function queryOf(context: RouteContext) {
   const side = context.query.get("side")
   if (side !== null && side !== "owner") throw refused("InvalidRequest")
@@ -444,7 +453,10 @@ effect function calendarsRoute(context: RouteContext) {
   const query = try queryOf(context)
   const grant = try useGrant(owner, query.grantId, "google.calendar.read", query.expectedAccountId)
   const scopes = knownScopes(grant.scopes)
-  if (!calendarListGranted(scopes)) return json([primaryCalendarRow(grant, scopes)])
+  if (!calendarListGranted(scopes)) {
+    try requireLiveCalendarAccess(context, grant, "google.calendar.read")
+    return json([primaryCalendarRow(grant, scopes)])
+  }
   const rows: Array<unknown> = []
   const listed = readPages(grant, "/users/me/calendarList", { minAccessRole: "reader", showHidden: "false", maxResults: "250" }, effect (items) => {
     for (const item of items) {
@@ -468,6 +480,7 @@ effect function calendarsRoute(context: RouteContext) {
     if (rows.length === 0 && isCalendarListForbidden(scopes, failure)) return false
     throw readRefusal(failure)
   }
+  try requireLiveCalendarAccess(context, grant, "google.calendar.read")
   return json(listed === false ? [primaryCalendarRow(grant, scopes)] : rows)
 }
 
@@ -499,6 +512,7 @@ effect function feedRoute(context: RouteContext) {
   }
   const answer = { accountId: owner.userId, calendarId: query.calendarId, events, syncedAt: new Date(context.now).toISOString(), nextPageToken: null }
   if (encoder.encode(JSON.stringify(answer)).length > feedByteLimit) throw refused("ContentTooLarge")
+  try requireLiveCalendarAccess(context, grant, "google.calendar.read")
   return json(answer)
 }
 
@@ -515,7 +529,9 @@ effect function eventRoute(context: RouteContext) {
   const eventId = try eventIdOf(context)
   const grant = try useGrant(owner, query.grantId, "google.calendar.read", query.expectedAccountId)
   if (!(try calendarAccess(grant, query.calendarId)).read) throw refused("AccessDenied")
-  return json({ event: try readEvent(grant, query.calendarId, eventId) })
+  const event = try readEvent(grant, query.calendarId, eventId)
+  try requireLiveCalendarAccess(context, grant, "google.calendar.read")
+  return json({ event })
 }
 
 effect function lookupWrite(grant: Grant, planned: Planned): (Seen | undefined)!!CloudContext {
@@ -665,10 +681,13 @@ effect function replay(grant: Grant, write: Write) {
   return try answer(grant, settled, seen?.event ?? null)
 }
 
-effect function performWrite(owner: Owner, grant: Grant & { readonly scopes: ReadonlyArray<string> }, planned: Planned, digest: string) {
+effect function performWrite(context: RouteContext, owner: Owner, grant: Grant & { readonly scopes: ReadonlyArray<string> }, planned: Planned, digest: string) {
   const store = try Store
   const known = try store.transaction((tx) => readWrite(tx, planned.key))
-  if (known === undefined && !(try calendarAccess(grant, planned.calendarId)).write) throw refused("AccessDenied")
+  if (known === undefined) {
+    if (!(try calendarAccess(grant, planned.calendarId)).write) throw refused("AccessDenied")
+    try requireLiveCalendarAccess(context, grant, "google.calendar.write")
+  }
   const claimedAt = try Clock.currentTimeMillis
   const fresh: Omit<Write, "receipt"> = { owner, grantId: grant.connectionId, planned, etag: planned.ifMatch, rejection: null }
   const claimed = try store.transaction(effect (tx: Tx) => {
@@ -718,7 +737,7 @@ effect function createRoute(context: RouteContext) {
   const grant = try useGrant(owner, body.grantId, "google.calendar.write", body.expectedAccountId)
   const eventId = sha256Hex(`${owner.organizationId}/${owner.userId}/${key}`)
   const planned: Planned = { kind: "create", key: rowKey("create", owner, key), idempotencyKey: key, calendarId, eventId, ifMatch: null, body: { id: eventId, ...event } }
-  return try performWrite(owner, grant, planned, requestDigest({ kind: "create", grant: grant.connectionId, calendarId, event }))
+  return try performWrite(context, owner, grant, planned, requestDigest({ kind: "create", grant: grant.connectionId, calendarId, event }))
 }
 
 effect function changeRoute(context: RouteContext) {
@@ -730,7 +749,7 @@ effect function changeRoute(context: RouteContext) {
   const event = try eventBody(body)
   const grant = try useGrant(owner, body.grantId, "google.calendar.write", body.expectedAccountId)
   const planned: Planned = { kind: "change", key: rowKey("change", owner, context.requestId), idempotencyKey: `change:${context.requestId}`, calendarId, eventId, ifMatch, body: event }
-  return try performWrite(owner, grant, planned, requestDigest({ kind: "change", grant: grant.connectionId, calendarId, eventId, ifMatch, event }))
+  return try performWrite(context, owner, grant, planned, requestDigest({ kind: "change", grant: grant.connectionId, calendarId, eventId, ifMatch, event }))
 }
 
 effect function deleteRoute(context: RouteContext) {
@@ -740,7 +759,7 @@ effect function deleteRoute(context: RouteContext) {
   const query = try queryOf(context)
   const grant = try useGrant(owner, query.grantId, "google.calendar.write", query.expectedAccountId)
   const planned: Planned = { kind: "delete", key: rowKey("delete", owner, context.requestId), idempotencyKey: `delete:${context.requestId}`, calendarId: query.calendarId, eventId, ifMatch, body: null }
-  return try performWrite(owner, grant, planned, requestDigest({ kind: "delete", grant: grant.connectionId, calendarId: query.calendarId, eventId, ifMatch }))
+  return try performWrite(context, owner, grant, planned, requestDigest({ kind: "delete", grant: grant.connectionId, calendarId: query.calendarId, eventId, ifMatch }))
 }
 
 effect function settleStale(key: string, now: number): boolean!!CloudContext {

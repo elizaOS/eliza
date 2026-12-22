@@ -261,6 +261,13 @@ effect function grantOf(context: RouteContext, surface: MailSurface) {
   return { ...grant, accountId: owner.userId }
 }
 
+effect function requireLiveMailAccess(context: RouteContext, grant: { readonly connectionId: string; readonly linkedAt: number | null }, surface: MailSurface) {
+  const caller = signed(context.caller)
+  if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+  try recheckAccess(context.request.headers.authorization, caller, "MailAccess")
+  try requireSameMailGrant(grant, surface)
+}
+
 effect function param(context: RouteContext, name: string, pattern: RegExp) {
   const value = context.query.get(name) ?? ""
   if (!pattern.test(value)) throw refused("InvalidRequest")
@@ -288,6 +295,7 @@ effect function triageRoute(context: RouteContext) {
   const page = try listed(grant, query, limit, pageToken)
   const messages = page.messages.filter(({ labels }) => labels.includes(label) && (label === "TRASH" || !(labels.includes("TRASH") || labels.includes("SPAM"))))
   if (folder === "inbox") messages.sort(GoogleRead.compareMailTriage)
+  try requireLiveMailAccess(context, grant, "TriageSurface")
   return json({ ...page, accountId: grant.accountId, folder, q, messages, syncedAt: syncedAt(context), mailboxHistoryId })
 }
 
@@ -302,6 +310,7 @@ effect function searchRoute(context: RouteContext) {
   const search = new URLSearchParams({ q: query, maxResults: String(limit), includeSpamTrash: String(trashQuery.test(query)) })
   if (pageToken !== undefined) search.set("pageToken", pageToken)
   const page = try listed(grant, search, limit, pageToken)
+  try requireLiveMailAccess(context, grant, "SearchSurface")
   return json({ ...page, accountId: grant.accountId, q: query, syncedAt: syncedAt(context), mailboxHistoryId, supportsSpamTrash: true })
 }
 
@@ -312,7 +321,7 @@ effect function readRoute(context: RouteContext) {
   const message = try readMessage(grant, messageId, "full")
   const historyId = message.historyId !== undefined && historyPattern.test(message.historyId) ? message.historyId : null
   const view = try messageView(grant, message, grant.email)
-  try requireSameMailGrant(grant)
+  try requireLiveMailAccess(context, grant, "MessageSurface")
   return json({ accountId: grant.accountId, historyId, ...view })
 }
 
@@ -320,6 +329,7 @@ effect function capabilitiesRoute(context: RouteContext) {
   const grant = try grantOf(context, "CapabilitiesSurface")
   const kinds = kindsByCapability.flatMap(([capability, granted]) => holds(grant.scopes, capability) ? granted : [])
   const reads = offeredReads(knownScopes(grant.scopes)).map((surface) => readNames[surface])
+  try requireLiveMailAccess(context, grant, "CapabilitiesSurface")
   return json({
     version: 1, from: grant.email, reads, kinds,
     attachmentPolicy: { mimeTypes: GoogleRead.attachmentMimeTypes, maxBytes: GoogleRead.attachmentMaxBytes },
@@ -406,7 +416,9 @@ effect function threadRoute(context: RouteContext) {
     }
     served = candidate
   }
-  return served ?? (try receipt(messages))
+  const reply = served ?? (try receipt(messages))
+  try requireLiveMailAccess(context, grant, "ThreadSurface")
+  return reply
 }
 
 effect function attachmentRoute(context: RouteContext) {
@@ -415,6 +427,7 @@ effect function attachmentRoute(context: RouteContext) {
   const historyId = try param(context, "historyId", historyPattern)
   const grant = try grantOf(context, "AttachmentSurface")
   const file = try attachmentBytes(grant, messageId, partId, historyId)
+  try requireLiveMailAccess(context, grant, "AttachmentSurface")
   return json({ version: 1, messageId, partId, historyId, ...file, supported: GoogleRead.attachmentMimeTypes.includes(file.mimeType) })
 }
 
@@ -437,6 +450,7 @@ effect function draftsRoute(context: RouteContext) {
       updatedAt: Number.isSafeInteger(updated) && updated > 0 ? new Date(updated).toISOString() : null
     }
   }, { concurrency: 8 })
+  try requireLiveMailAccess(context, grant, "DraftsSurface")
   return json({ version: 1, drafts, nextPageToken: next ?? null })
 }
 
@@ -449,12 +463,14 @@ effect function draftRoute(context: RouteContext) {
   if (full.id !== draftId || full.message.id !== raw.message.id) throw refused("StaleRevision")
   const parts = try mailParts(full.message.payload, GoogleRead.mailMaxParts)
   const payload = full.message.payload
+  const bodyText = (try bodyPart(grant, full.message.id, parts.plain, mailMaxBytes)) ?? ""
+  try requireLiveMailAccess(context, grant, "DraftSurface")
   return json({
     version: 1, id: draftId, messageId: raw.message.id, providerDigest: sha256Hex(raw.message.raw),
     content: {
       to: GoogleRead.mailAddresses(header(payload, "to")), cc: GoogleRead.mailAddresses(header(payload, "cc")), bcc: GoogleRead.mailAddresses(header(payload, "bcc")),
       subject: header(payload, "subject"),
-      bodyText: (try bodyPart(grant, full.message.id, parts.plain, mailMaxBytes)) ?? "",
+      bodyText,
       plainText: parts.plain !== undefined || parts.html === undefined,
       threaded: header(payload, "in-reply-to") !== "" || header(payload, "references") !== "",
       attachmentCount: parts.attachments.length

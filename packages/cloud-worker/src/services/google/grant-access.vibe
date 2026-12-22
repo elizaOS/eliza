@@ -522,17 +522,20 @@ export effect function useMailReadGrant(owner: Owner, grantId: string | undefine
 }
 
 // spec/cloud/services/google/mailRead.md, "A message read answers the message whole, with inert HTML whole or absent, or is refused as too large"
-export effect function requireSameMailGrant(grant: Pick<GoogleGrant, "connectionId" | "linkedAt">) {
+export effect function requireSameMailGrant(grant: Pick<GoogleGrant, "connectionId" | "linkedAt">, surface?: MailSurface) {
   const store = try Store
-  const held = try store.transaction((tx) => tx.query(
-    "SELECT key FROM google_connections WHERE key = $1 AND status = 'Active' AND linked_at IS NOT DISTINCT FROM $2::bigint",
+  const held = (try store.transaction((tx) => tx.query(
+    "SELECT state, status FROM google_connections WHERE key = $1 AND status = 'Active' AND linked_at IS NOT DISTINCT FROM $2::bigint",
     [grant.connectionId, grant.linkedAt]
-  ))
-  if (held.length === 0) throw refused("StaleRevision")
+  )))[0]
+  if (held === undefined) throw refused("StaleRevision")
+  if (surface !== undefined) {
+    const state = decodeState(held.state) catch effect () => { throw refused("StaleRevision") }
+    if (state.status !== "Active" || !surfaceHeld(surface, state.scopes)) throw refused("StaleRevision")
+  }
 }
 
-// spec/cloud/services/google/drive.md, "Every Drive route checks its auth class, usable grant, expected account and allowlisted Google origin"
-export effect function requireActiveDriveGrant(grant: Pick<GoogleGrant, "connectionId" | "linkedAt">, capability: "google.drive.read" | "google.drive.write") {
+export effect function requireActiveGrant(grant: Pick<GoogleGrant, "connectionId" | "linkedAt">, capability: GoogleCapability) {
   const store = try Store
   const held = (try store.transaction((tx) => tx.query(
     "SELECT state, status FROM google_connections WHERE key = $1 AND status = 'Active' AND linked_at IS NOT DISTINCT FROM $2::bigint",
@@ -541,6 +544,11 @@ export effect function requireActiveDriveGrant(grant: Pick<GoogleGrant, "connect
   if (held === undefined) throw refused("GoogleReauthRequired")
   const state = decodeState(held.state) catch effect () => { throw refused("GoogleReauthRequired") }
   if (state.status !== "Active" || !grantsCapability(state.scopes, kindOf[capability])) throw refused("GoogleReauthRequired")
+}
+
+// spec/cloud/services/google/drive.md, "Every Drive route checks its auth class, usable grant, expected account and allowlisted Google origin"
+export effect function requireActiveDriveGrant(grant: Pick<GoogleGrant, "connectionId" | "linkedAt">, capability: "google.drive.read" | "google.drive.write") {
+  try requireActiveGrant(grant, capability)
 }
 
 // spec/cloud/services/google/mailRead.md, "Story: Hear about new mail while my phone is idle"

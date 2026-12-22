@@ -1,0 +1,237 @@
+import { assert, describe, it } from "@effect/vitest"
+import { revokeAllSessions } from "../src/identity/sessions.vibe"
+import { disconnectGrant, scopeFor, type Owner } from "../src/services/google/grant-access.vibe"
+import { check, testCloud } from "./support/cloud.vibe"
+import { mountGoogleCalendar, seedCalendar, seedEvent } from "./support/fakes/google-calendar.ts"
+import { createDriveFakeState, mountGoogleDrive } from "./support/fakes/google-drive.ts"
+import { gmailReads, readableMailbox } from "./support/fakes/google-gmail.ts"
+import { googleFakeState, mountGoogleToken, seedGrant } from "./support/fakes/google.ts"
+import { errorOf, linkedGrant } from "./support/google-mail.vibe"
+import { signedIn } from "./support/identity-fixture.ts"
+
+const gmailBase = "/api/v1/eliza/google/gmail"
+const calendarBase = "/api/v1/eliza/google/calendar"
+const driveBase = "/api/v1/eliza/google/drive"
+
+const rawDraft = Base64.encode(new TextEncoder().encode("To: recipient@example.com\r\nSubject: Secret Draft\r\n\r\nDraft body")).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
+
+describe("Google post-fetch grant and caller revocation enforcement", () => {
+  it.live("refuses Gmail read routes when the grant or caller session is revoked mid-fetch", () => scoped(effect {
+    const google = try Effect.try(() => googleFakeState())
+    const now = try Clock.currentTimeMillis
+    const mailbox = try Effect.try(() => readableMailbox([
+      {
+        id: "msg-1",
+        threadId: "thr-1",
+        labelIds: ["INBOX", "UNREAD"],
+        internalDate: now - 60_000,
+        headers: { Subject: "Private Subject", From: "sender@example.com", To: "mail-rev@example.com" },
+        snippet: "Private snippet",
+        bodyText: "Private body text",
+        attachments: [{ partId: "1", filename: "secret.txt", mimeType: "text/plain", bytes: new TextEncoder().encode("secret-file") }]
+      }
+    ]))
+    mailbox.drafts.set("drf-1", { id: "drf-1", messageId: "msg-draft-1", raw: rawDraft })
+    const gmailHandler = try Effect.try(() => gmailReads(mailbox))
+    let onBeforeReply: (() => Promise<void>) | undefined
+    const cloud = try testCloud({
+      mount: (fakes) => {
+        fakes.mount("/google/", mountGoogleToken(google))
+        fakes.mount("/google/api/", async (request) => {
+          const answer = await gmailHandler(request)
+          if (answer !== undefined && onBeforeReply !== undefined) {
+            const hook = onBeforeReply
+            onBeforeReply = undefined
+            await hook()
+          }
+          return answer
+        })
+      }
+    })
+    const signed = try signedIn(cloud, "mail-rev@example.com")
+    const owner: Owner = { organizationId: signed.organizationId, userId: signed.user.id }
+    const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.gmail.mailbox")]
+    const relink = () => effect {
+      const freshRefreshToken = try Effect.try(() => seedGrant(google, { subject: "subject-mail-rev", email: "mail-rev@example.com", scopes }))
+      try cloud.inside(linkedGrant(cloud, owner, "mail-rev-grant", freshRefreshToken, scopes, now + 600_000))
+    }
+    const headers = { authorization: `Bearer ${signed.accessToken}` }
+    const disconnectMidFlight = () => {
+      onBeforeReply = async () => {
+        await Effect.runPromise(cloud.inside(disconnectGrant(owner, "mail-rev-grant", "owner")))
+      }
+    }
+
+    const routes: ReadonlyArray<readonly [string, string]> = [
+      ["triage", `${gmailBase}/triage`],
+      ["search", `${gmailBase}/search?query=Private`],
+      ["read", `${gmailBase}/read?messageId=msg-1`],
+      ["thread", `${gmailBase}/inbox-v1/thread?threadId=thr-1`],
+      ["attachment", `${gmailBase}/inbox-v1/attachment?messageId=msg-1&partId=1&historyId=1001`],
+      ["drafts", `${gmailBase}/inbox-v1/drafts`],
+      ["draft", `${gmailBase}/inbox-v1/draft?draftId=drf-1`]
+    ]
+
+    try relink()
+    const baseline: Array<readonly [string, number]> = []
+    for (const [name, path] of routes) {
+      const res = try cloud.call(path, { headers })
+      baseline.push([name, res.status])
+    }
+
+    const grantRevoked: Array<readonly [string, ReturnType<typeof errorOf>]> = []
+    for (const [name, path] of routes) {
+      try relink()
+      disconnectMidFlight()
+      const res = try cloud.call(path, { headers })
+      grantRevoked.push([name, errorOf(res)])
+    }
+
+    try relink()
+    const readSessionRevoked: Array<readonly [string, ReturnType<typeof errorOf>]> = []
+    for (const [name, path] of routes) {
+      const fresh = try signedIn(cloud, `mail-sess-${name}@example.com`)
+      const freshOwner: Owner = { organizationId: fresh.organizationId, userId: fresh.user.id }
+      const freshToken = try Effect.try(() => seedGrant(google, { subject: `subject-mail-sess-${name}`, email: `mail-sess-${name}@example.com`, scopes }))
+      try cloud.inside(linkedGrant(cloud, freshOwner, `grant-sess-${name}`, freshToken, scopes, now + 600_000))
+      onBeforeReply = async () => {
+        const at = await Effect.runPromise(Clock.currentTimeMillis)
+        await Effect.runPromise(cloud.store.transaction((tx) => revokeAllSessions(tx, freshOwner.userId, at)))
+      }
+      const res = try cloud.call(path, { headers: { authorization: `Bearer ${fresh.accessToken}` } })
+      readSessionRevoked.push([name, errorOf(res)])
+    }
+
+    try check(() => {
+      assert.deepStrictEqual(baseline, routes.map(([name]) => [name, 200]))
+      assert.deepStrictEqual(grantRevoked, routes.map(([name]) => [name, [409, "stale_revision"]]))
+      assert.deepStrictEqual(readSessionRevoked, routes.map(([name]) => [name, [401, "authentication_required"]]))
+    })
+  }))
+
+  it.live("refuses Calendar read routes when the grant or caller session is revoked mid-fetch", () => scoped(effect {
+    const google = try Effect.try(() => googleFakeState())
+    try Effect.try(() => {
+      seedCalendar(google, { id: "cal-primary", summary: "Primary", timeZone: "UTC", accessRole: "owner", primary: true })
+      seedEvent(google, "cal-primary", "evt-1", {
+        summary: "Private Meeting",
+        start: { dateTime: "2026-12-23T10:00:00Z" },
+        end: { dateTime: "2026-12-23T11:00:00Z" }
+      })
+    })
+    const calendarHandler = try Effect.try(() => mountGoogleCalendar(google))
+    let onBeforeReply: (() => Promise<void>) | undefined
+    const cloud = try testCloud({
+      mount: (fakes) => {
+        fakes.mount("/google/", mountGoogleToken(google))
+        fakes.mount("/google/", async (request) => {
+          const answer = await calendarHandler(request)
+          if (answer !== undefined && onBeforeReply !== undefined) {
+            const hook = onBeforeReply
+            onBeforeReply = undefined
+            await hook()
+          }
+          return answer
+        })
+      }
+    })
+    const now = try Clock.currentTimeMillis
+    const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.calendar.read")]
+    const routes: ReadonlyArray<readonly [string, string]> = [
+      ["calendars", `${calendarBase}/calendars`],
+      ["feed", `${calendarBase}/feed?timeMin=2026-12-23T00:00:00Z&timeMax=2026-12-24T00:00:00Z`],
+      ["event", `${calendarBase}/events/evt-1`]
+    ]
+
+    const signed = try signedIn(cloud, "cal-rev@example.com")
+    const owner: Owner = { organizationId: signed.organizationId, userId: signed.user.id }
+    const headers = { authorization: `Bearer ${signed.accessToken}` }
+    const relink = () => effect {
+      const freshRefreshToken = try Effect.try(() => seedGrant(google, { subject: "subject-cal-rev", email: "cal-rev@example.com", scopes }))
+      try cloud.inside(linkedGrant(cloud, owner, "cal-rev-grant", freshRefreshToken, scopes, now + 600_000))
+    }
+
+    try relink()
+    const baseline: Array<readonly [string, number]> = []
+    for (const [name, path] of routes) {
+      const res = try cloud.call(path, { headers })
+      baseline.push([name, res.status])
+    }
+
+    const grantRevoked: Array<readonly [string, ReturnType<typeof errorOf>]> = []
+    for (const [name, path] of routes) {
+      try relink()
+      onBeforeReply = async () => {
+        await Effect.runPromise(cloud.inside(disconnectGrant(owner, "cal-rev-grant", "owner")))
+      }
+      const res = try cloud.call(path, { headers })
+      grantRevoked.push([name, errorOf(res)])
+    }
+
+    const sessionRevoked: Array<readonly [string, ReturnType<typeof errorOf>]> = []
+    for (const [name, path] of routes) {
+      const fresh = try signedIn(cloud, `cal-sess-${name}@example.com`)
+      const freshOwner: Owner = { organizationId: fresh.organizationId, userId: fresh.user.id }
+      const freshToken = try Effect.try(() => seedGrant(google, { subject: `subject-cal-sess-${name}`, email: `cal-sess-${name}@example.com`, scopes }))
+      try cloud.inside(linkedGrant(cloud, freshOwner, `cal-grant-sess-${name}`, freshToken, scopes, now + 600_000))
+      onBeforeReply = async () => {
+        const at = await Effect.runPromise(Clock.currentTimeMillis)
+        await Effect.runPromise(cloud.store.transaction((tx) => revokeAllSessions(tx, freshOwner.userId, at)))
+      }
+      const res = try cloud.call(path, { headers: { authorization: `Bearer ${fresh.accessToken}` } })
+      sessionRevoked.push([name, errorOf(res)])
+    }
+
+    try check(() => {
+      assert.deepStrictEqual(baseline, routes.map(([name]) => [name, 200]))
+      assert.deepStrictEqual(grantRevoked, routes.map(([name]) => [name, [409, "google_reauth_required"]]))
+      assert.deepStrictEqual(sessionRevoked, routes.map(([name]) => [name, [401, "authentication_required"]]))
+    })
+  }))
+
+  it.live("refuses Drive read and write routes when the caller session is revoked mid-fetch", () => scoped(effect {
+    const google = try Effect.try(() => googleFakeState())
+    const drive = try Effect.try(() => createDriveFakeState())
+    let fakeOrigin = ""
+    const cloud = try testCloud({
+      mount: (fakes) => {
+        fakeOrigin = fakes.url
+        fakes.mount("/google/", mountGoogleToken(google))
+        fakes.mount("/google/api/", mountGoogleDrive(drive, () => fakeOrigin))
+      }
+    })
+    const now = try Clock.currentTimeMillis
+    const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.drive.read"), ...scopeFor("google.drive.write")]
+
+    const runRevoked = (name: string, call: (headers: { readonly authorization: string }) => ReturnType<typeof cloud.call>) => effect {
+      const fresh = try signedIn(cloud, `drv-sess-${name}@example.com`)
+      const freshOwner: Owner = { organizationId: fresh.organizationId, userId: fresh.user.id }
+      const freshToken = try Effect.try(() => seedGrant(google, { subject: `subject-drv-sess-${name}`, email: `drv-sess-${name}@example.com`, scopes }))
+      try cloud.inside(linkedGrant(cloud, freshOwner, `drv-grant-sess-${name}`, freshToken, scopes, now + 600_000))
+      drive.onBeforeReply = async () => {
+        drive.onBeforeReply = undefined
+        const at = await Effect.runPromise(Clock.currentTimeMillis)
+        await Effect.runPromise(cloud.store.transaction((tx) => revokeAllSessions(tx, freshOwner.userId, at)))
+      }
+      const res = try call({ authorization: `Bearer ${fresh.accessToken}` })
+      drive.onBeforeReply = undefined
+      return errorOf(res)
+    }
+
+    const aboutRes = try runRevoked("about", (headers) => cloud.call(`${driveBase}/about`, { headers }))
+    const fileRes = try runRevoked("file", (headers) => cloud.call(`${driveBase}/files/doc_1`, { headers }))
+    const contentRes = try runRevoked("content", (headers) => cloud.call(`${driveBase}/files/bin_1/content`, { headers }))
+    const createRes = try runRevoked("create", (headers) => cloud.call(`${driveBase}/files`, {
+      method: "POST",
+      headers,
+      json: { name: "RevokedFolder", mimeType: "application/vnd.google-apps.folder" }
+    }))
+
+    try check(() => {
+      assert.deepStrictEqual(aboutRes, [401, "authentication_required"])
+      assert.deepStrictEqual(fileRes, [401, "authentication_required"])
+      assert.deepStrictEqual(contentRes, [401, "authentication_required"])
+      assert.deepStrictEqual(createRes, [401, "authentication_required"])
+    })
+  }))
+})
