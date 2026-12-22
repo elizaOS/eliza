@@ -50,41 +50,42 @@ export function storeOutputArtifact(content: string): StoredOutputArtifact {
 }
 
 export function boundedArtifactOffset(offsetLine: number, totalLines: number): number {
-  return Number.isFinite(offsetLine) ? Math.max(0, Math.min(offsetLine, totalLines)) : 0
+  return Number.isNaN(offsetLine) ? 0 : Math.max(0, Math.min(offsetLine, totalLines))
 }
 
 export function boundedArtifactLimit(limitLines: number): number {
-  return Number.isFinite(limitLines) ? Math.max(1, limitLines) : DEFAULT_MAX_OUTPUT_LINES
+  return Number.isNaN(limitLines) ? DEFAULT_MAX_OUTPUT_LINES : Math.max(1, limitLines)
 }
 
 export function boundedTruncateLines(maxLines: number): number {
-  return Number.isFinite(maxLines) ? Math.max(1, Math.min(maxLines, PI_HARD_MAX_LINES)) : DEFAULT_MAX_OUTPUT_LINES
+  return Number.isNaN(maxLines) ? DEFAULT_MAX_OUTPUT_LINES : Math.max(1, Math.min(maxLines, PI_HARD_MAX_LINES))
 }
 
 export function boundedTruncateBytes(maxBytes: number): number {
-  return Number.isFinite(maxBytes) ? Math.max(0, Math.min(Math.trunc(maxBytes), PI_HARD_MAX_BYTES)) : DEFAULT_MAX_OUTPUT_BYTES
+  return Number.isNaN(maxBytes) ? DEFAULT_MAX_OUTPUT_BYTES : Math.max(0, Math.min(Math.trunc(maxBytes), PI_HARD_MAX_BYTES))
 }
 
 export function boundedRetainTailTurns(retainTailTurns: number | undefined, totalTurns: number): number {
   if (totalTurns <= 0) return 0
-  const retain = retainTailTurns !== undefined && Number.isFinite(retainTailTurns) ? Math.trunc(retainTailTurns) : 3
+  const retain = retainTailTurns !== undefined && !Number.isNaN(retainTailTurns) ? Math.trunc(retainTailTurns) : 3
   return Math.max(1, Math.min(retain, totalTurns))
 }
 
 export function boundedTextChars(maxChars: number, fallback: number): number {
-  return Number.isFinite(maxChars) && Math.trunc(maxChars) >= 4 ? Math.trunc(maxChars) : fallback
+  if (maxChars === Number.POSITIVE_INFINITY) return maxChars
+  return Number.isNaN(maxChars) || maxChars < 0 ? fallback : Math.max(3, Math.trunc(maxChars))
 }
 
 export function boundedBatchConcurrency(concurrency: number): number {
-  return Number.isFinite(concurrency) ? Math.max(1, Math.trunc(concurrency)) : 1
+  return Number.isNaN(concurrency) ? 1 : Math.max(1, Math.trunc(concurrency))
 }
 
 export function boundedPollRounds(maxRounds: number): number {
-  return Number.isFinite(maxRounds) && Math.trunc(maxRounds) > 0 ? Math.trunc(maxRounds) : 10
+  return Number.isNaN(maxRounds) || maxRounds < 0 ? 10 : Math.trunc(maxRounds)
 }
 
 export function boundedPollIntervalMs(intervalMs: number): number {
-  return Number.isFinite(intervalMs) ? Math.max(0, intervalMs) : 250
+  return Number.isNaN(intervalMs) ? 250 : Math.max(0, intervalMs)
 }
 
 export function readOutputArtifactSlice(
