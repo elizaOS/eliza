@@ -261,8 +261,8 @@ export class TrajectoryLoggerService extends Service {
   ): string {
     if (!this.enabled) return ""
     this.seq += 1
-    const cleanedId = options?.trajectoryId?.replace(/[\u200b\ufeff\u2060]/gu, "")
-    const trajectoryId = cleanedId && cleanedId.trim() !== "" ? cleanedId.trim() : `traj-${this.seq}`
+    const cleanedId = options?.trajectoryId?.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "").trim()
+    const trajectoryId = cleanedId ? cleanedId : `traj-${this.seq}`
     const ok = this.applySync({ type: "startRun", runId: trajectoryId, agentId })
     if (!ok) return ""
     const item = this.activeMap.get(trajectoryId)
@@ -375,7 +375,8 @@ export class TrajectoryLoggerService extends Service {
   }
 
   annotateStep(params: { readonly trajectoryId?: string; readonly stepId: string; readonly evaluatorName?: string; readonly actionName?: string }): void {
-    const trajectoryId = params.trajectoryId?.replace(/[\u200b\ufeff\u2060]/gu, "") ?? this.stepToTrajectory.get(params.stepId)
+    const cleanedId = params.trajectoryId?.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "").trim()
+    const trajectoryId = cleanedId ? cleanedId : this.stepToTrajectory.get(params.stepId)
     const kind: TraceKind = params.evaluatorName ? { tag: "EvaluationRecord" } : { tag: "ToolInvocation" }
     this.recordActiveTrace(trajectoryId, kind, (last) => ({
       ...last,
