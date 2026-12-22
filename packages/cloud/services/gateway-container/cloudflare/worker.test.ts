@@ -45,7 +45,7 @@ function makeEnv(
 }
 
 describe("GatewayContainer Network bridge overrides", () => {
-  test("overlays ONLY the 5 Network bridge keys while preserving GATEWAY_RUNTIME_CONFIG untouched", () => {
+  test("overlays ONLY the 7 Network bridge keys while preserving GATEWAY_RUNTIME_CONFIG untouched", () => {
     const newTurnSecret = "new-turn-".repeat(4);
     const env = makeEnv({
       NETWORK_SERVICE_URL:
@@ -54,6 +54,8 @@ describe("GatewayContainer Network bridge overrides", () => {
       NETWORK_TAKEOVER: "1",
       NETWORK_TAKEOVER_ALLOWLIST: "+14155550199",
       NETWORK_OWNED_INGRESS_POLICY: '{"project":"eliza-app"}',
+      NETWORK_SHARED_PROJECT: " eliza-app ",
+      NETWORK_PERSONAL_CONTINUITY_ENABLED: "true",
       // Non-allowlisted standalone keys MUST NOT override GATEWAY_RUNTIME_CONFIG
       ELIZA_CLOUD_URL: "https://attacker.example",
       GATEWAY_BOOTSTRAP_SECRET: "forged-bootstrap",
@@ -71,6 +73,8 @@ describe("GatewayContainer Network bridge overrides", () => {
     expect(resolved.NETWORK_OWNED_INGRESS_POLICY).toBe(
       '{"project":"eliza-app"}',
     );
+    expect(resolved.NETWORK_SHARED_PROJECT).toBe("eliza-app");
+    expect(resolved.NETWORK_PERSONAL_CONTINUITY_ENABLED).toBe("true");
     // Core settings stay strictly bound to GATEWAY_RUNTIME_CONFIG
     expect(resolved.ELIZA_CLOUD_URL).toBe(BASE_RUNTIME_CONFIG.ELIZA_CLOUD_URL);
     expect(resolved.GATEWAY_BOOTSTRAP_SECRET).toBe(
@@ -147,6 +151,18 @@ describe("GatewayContainer Network bridge overrides", () => {
     expect(() =>
       resolveGatewayContainerEnvVars(makeEnv({ NETWORK_TAKEOVER: "yes" })),
     ).toThrow(/"0" or "1"/);
+
+    expect(() =>
+      resolveGatewayContainerEnvVars(
+        makeEnv({ NETWORK_SHARED_PROJECT: "../evil" }),
+      ),
+    ).toThrow(/project slug/);
+
+    expect(() =>
+      resolveGatewayContainerEnvVars(
+        makeEnv({ NETWORK_PERSONAL_CONTINUITY_ENABLED: "1" }),
+      ),
+    ).toThrow(/"true" or "false"/);
   });
 
   test("does not overlap with PROOF_SETTINGS or interfere with configurationProof", async () => {

@@ -1,6 +1,6 @@
 /**
  * Builds the container environment map from `GATEWAY_RUNTIME_CONFIG` plus
- * bounded standalone Worker overrides for the 5 Network bridge settings.
+ * bounded standalone Worker overrides for the 7 Network bridge settings.
  *
  * Core gateway, Redis, bootstrap, Telegram, Blooio, and configuration-proof
  * settings remain strictly owned by `GATEWAY_RUNTIME_CONFIG`.
@@ -12,6 +12,8 @@ export const GATEWAY_NETWORK_OVERRIDE_KEYS = [
   "NETWORK_TAKEOVER",
   "NETWORK_TAKEOVER_ALLOWLIST",
   "NETWORK_OWNED_INGRESS_POLICY",
+  "NETWORK_SHARED_PROJECT",
+  "NETWORK_PERSONAL_CONTINUITY_ENABLED",
 ] as const;
 
 export type GatewayNetworkOverrideKey =
@@ -27,9 +29,12 @@ export interface GatewayContainerRuntimeEnv {
   NETWORK_TAKEOVER?: string;
   NETWORK_TAKEOVER_ALLOWLIST?: string;
   NETWORK_OWNED_INGRESS_POLICY?: string;
+  NETWORK_SHARED_PROJECT?: string;
+  NETWORK_PERSONAL_CONTINUITY_ENABLED?: string;
 }
 
 const NETWORK_MIN_TURN_SECRET_LENGTH = 32;
+const NETWORK_SHARED_PROJECT_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 function validateNetworkServiceUrl(raw: string): string {
   const trimmed = raw.trim();
@@ -100,7 +105,7 @@ export function resolveGatewayContainerEnvVars(
     }
   }
 
-  // Bounded standalone Worker overrides for the 5 Network bridge settings only.
+  // Bounded standalone Worker overrides for the 7 Network bridge settings only.
   // Never overlays core/proof settings owned by GATEWAY_RUNTIME_CONFIG.
   for (const key of GATEWAY_NETWORK_OVERRIDE_KEYS) {
     const override = env[key];
@@ -119,6 +124,20 @@ export function resolveGatewayContainerEnvVars(
     } else if (key === "NETWORK_TAKEOVER") {
       if (trimmed !== "0" && trimmed !== "1") {
         throw new Error('NETWORK_TAKEOVER override must be "0" or "1"');
+      }
+      settings[key] = trimmed;
+    } else if (key === "NETWORK_SHARED_PROJECT") {
+      if (!NETWORK_SHARED_PROJECT_PATTERN.test(trimmed)) {
+        throw new Error(
+          "NETWORK_SHARED_PROJECT override must be a valid project slug",
+        );
+      }
+      settings[key] = trimmed;
+    } else if (key === "NETWORK_PERSONAL_CONTINUITY_ENABLED") {
+      if (trimmed !== "true" && trimmed !== "false") {
+        throw new Error(
+          'NETWORK_PERSONAL_CONTINUITY_ENABLED override must be "true" or "false"',
+        );
       }
       settings[key] = trimmed;
     } else {
