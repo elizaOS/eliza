@@ -40,9 +40,13 @@ export function accessOf(grant: LocationPermissionStatus): LocationAccess {
   return grant.accuracy === "precise" ? "PreciseAccess" : "ApproximateAccess"
 }
 
+export function boundedLocationMs(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export function locationAsk(options: LocationOptions | undefined): LocationAsk {
   const accuracy = options?.accuracy ?? "high"
-  return { maxAgeMs: options?.maxAge ?? 0, timeoutMs: options?.timeout ?? LOCATION_TIMEOUT_MS, wantsPrecise: accuracy === "best" || accuracy === "high" }
+  return { maxAgeMs: boundedLocationMs(options?.maxAge, 0), timeoutMs: boundedLocationMs(options?.timeout, LOCATION_TIMEOUT_MS), wantsPrecise: accuracy === "best" || accuracy === "high" }
 }
 
 function refused(read: LocationRead): LocationReading {
@@ -51,7 +55,7 @@ function refused(read: LocationRead): LocationReading {
 
 effect function currentPosition(name: string, plugin: LocationPlugin, options: LocationOptions | undefined) {
   const ask = locationAsk(options)
-  const answered = try result(nativeReply(name, "getCurrentPosition", Position, () => plugin.getCurrentPosition(options)))
+  const answered = try result(nativeReply(name, "getCurrentPosition", Position, () => plugin.getCurrentPosition(options === undefined ? options : { ...options, maxAge: ask.maxAgeMs, timeout: ask.timeoutMs })))
   if (Result.isFailure(answered) && answered.failure._tag !== "NativeRejection") throw answered.failure
   const code = Result.isFailure(answered) && answered.failure._tag === "NativeRejection" ? answered.failure.code : undefined
   const grant = try nativeReply(name, "checkPermissions", Grant, () => plugin.checkPermissions())
