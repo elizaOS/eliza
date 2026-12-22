@@ -975,10 +975,14 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
         throw new WalletRefused({ reason: closedReview })
       }
       reviews.delete(id)
-      requestServices.delete(id)
       const chain = try signer(open.net, open.run.intent.account)
       read.holdings = undefined
-      const leaveOnceReserved = ignore(effect { if (try reserved(open.run.intent.intentId)) try leave(id) })
+      const leaveOnceReserved = ignore(effect {
+        if (try reserved(open.run.intent.intentId)) {
+          requestServices.delete(id)
+          try leave(id)
+        }
+      })
       return try ensuring(ensuring(submit(open, chain), sync(() => chain.close())), leaveOnceReserved)
     })
   }

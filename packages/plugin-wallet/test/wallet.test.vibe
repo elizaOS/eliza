@@ -1141,6 +1141,21 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       family: "EvmWallet", asset: "native", service: "inference", atomicUnits: "400000000000000", policyAllows: true, quoteObservedAt: now - 120000,
     })
 
+    const retryAsk = try called<WalletRequestRow>(routes, "POST", "/api/wallet/requests", {
+      family: "evm", recipient: chain.recipient, amount: "0.0004", service: "inference",
+    })
+    const retryReview = try called<WalletReview>(routes, "POST", `/api/wallet/requests/${retryAsk.body.id}/review`, {})
+    allowedRecipientsSetting = "0x000000000000000000000000000000000000dEaD"
+    const retryRefused = try called<WalletDecided>(routes, "POST", `/api/wallet/requests/${retryAsk.body.id}/decide`, {
+      decision: "approve", intentId: retryReview.body.intentId, commitment: retryReview.body.commitment,
+    })
+    allowedRecipientsSetting = ""
+    const retrySecondReview = try called<WalletReview>(routes, "POST", `/api/wallet/requests/${retryAsk.body.id}/review`, {})
+    const retryDecided = try called<WalletDecided>(routes, "POST", `/api/wallet/requests/${retryAsk.body.id}/decide`, {
+      decision: "approve", intentId: retrySecondReview.body.intentId, commitment: retrySecondReview.body.commitment,
+    })
+    const retryRoom = try wallet.spendRoom({ family: "EvmWallet", asset: "native", service: "inference" })
+
     const swapSim = try wallet.previewOperation({
       family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
       account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", slippageBps: 50,
@@ -1195,6 +1210,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       roomRoute: [roomRoute.status, roomRoute.body.remaining.serviceDay, badRoomRoute.status],
       secondOverDaily: secondOverDaily.status,
       auto: [freshAutoAllowed, staleAutoRefused],
+      retry: [retryRefused.status, retryDecided.body.status, retryRoom.remaining.serviceDay, retryRoom.remaining.globalDay],
       swapSim: [swapSim.run.phase, swapSim.requiresReview],
       previewRoute: [previewRoute.status, previewRoute.body.operation, previewRoute.body.requiresReview, previewRoute.body.simulationOk, badPreviewRoute.status],
       remoteDenied: deniedDecision._tag,
@@ -1211,6 +1227,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       roomRoute: [200, "400000000000000", 400],
       secondOverDaily: 409,
       auto: [true, false],
+      retry: [409, "submitted", "0", "800000000000000"],
       swapSim: ["WalletPreview", false],
       previewRoute: [200, "TokenSwap", false, true, 400],
       remoteDenied: "WalletRefused",
