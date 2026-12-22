@@ -112,8 +112,10 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
   const parts = items === undefined ? written : { title: written.title, body: "" }
   const color: StickyColor = request.color ?? "yellow"
   const createdId = request.creationId === undefined ? undefined : document.creations[request.creationId]
-  const kept = createdId === undefined ? undefined
-    : document.notes.find((note) => note.id === createdId) ?? document.trash.find((entry) => entry.note.id === createdId)?.note
+  const keptActive = createdId === undefined ? undefined : document.notes.find((note) => note.id === createdId)
+  const keptTrashed = createdId === undefined || keptActive !== undefined ? undefined
+    : document.trash.find((entry) => entry.note.id === createdId)?.note
+  const kept = keptActive ?? keptTrashed
   const plain = format === undefined
     ? document.notes.find((note) => noteContentKey(note) === plainNoteContentKey(parts.title, parts.body, color))
     : undefined
@@ -124,6 +126,9 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
     plainMatch: plain !== undefined,
   }
   const existing = kept ?? plain
+  if (keptTrashed !== undefined && plain === undefined && !replay.forceNew && creationReturnsExisting(replay)) {
+    throw refused("NOTES_NOT_FOUND", "The note this creation made is in Recently deleted, so it was not saved again. Restore it or create a new note.")
+  }
   if (creationReturnsExisting(replay) && existing !== undefined) return { next: undefined, value: { note: existing, replayed: true }, mutation: "note:created" }
   if (document.notes.some((note) => note.id === id) || document.trash.some((entry) => entry.note.id === id)) {
     throw refused("NOTES_DUPLICATE_ID", `Notes generated a duplicate note id "${id}".`)
@@ -252,6 +257,7 @@ function needsRevision(patch: UpdateRequest): boolean {
 function emptyPatch(patch: UpdateRequest): boolean {
   return Object.values(patch).every((value) => value === undefined)
 }
+
 
 export interface ModelPick {
   readonly ownerChose: readonly string[]

@@ -1249,3 +1249,12 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
 })
+
+it.effect('Do not report a deleted creation as already saved when its creation is replayed (spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note")', effect () => {
+  const notes = notesOver(fixture())
+  const made = try notes.create({ content: "Groceries\n- milk", creationId: "step-trashed" })
+  try notes.delete({ id: made.value.note.id })
+  assert.equal(try code(notes.create({ content: "Groceries\n- milk", creationId: "step-trashed" })), "NOTES_NOT_FOUND")
+  const after = try notes.snapshot()
+  assert.deepEqual([after.notes.length, (after.trash ?? []).map((entry) => entry.note.id)], [0, [made.value.note.id]])
+})
