@@ -15,7 +15,10 @@ export function nativeControlHash(value) {
 }
 
 export function nativeControlNumber(value) {
-  return typeof value === "string" ? Number(nativeControlText(value).replace(/_/g, "")) : Number(value);
+  if (typeof value === "number") return Number.isFinite(value) ? value : value;
+  if (typeof value !== "string") return value;
+  const plain = nativeControlText(value).replace(/_/g, "");
+  return /^-?\d+(\.\d+)?$/.test(plain) ? Number(plain) : value;
 }
 
 export function nativeControlBool(value) {
