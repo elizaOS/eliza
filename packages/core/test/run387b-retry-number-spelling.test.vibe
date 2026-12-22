@@ -9,4 +9,8 @@ it("A retry number reads past its spelling", () => {
   assert.strictEqual(computeBackoff({ initialMs: 100, maxMs: 10000, factor: "2s", jitter: 0 } as never, 3), 100)
   assert.strictEqual(resolveRetryConfig({ attempts: 3, minDelayMs: 100, maxDelayMs: 1000, jitter: 0 }, { attempts: "5s" } as never).attempts, 3)
   assert.strictEqual(resolveRetryConfig({ attempts: 3, minDelayMs: 100, maxDelayMs: 1000, jitter: 0 }, { minDelayMs: "2s" } as never).minDelayMs, 2000)
+  assert.strictEqual(resolveRetryConfig({ attempts: 3, minDelayMs: 100, maxDelayMs: 1000, jitter: 0.5 }, { jitter: null } as never).jitter, 0.5)
+  assert.strictEqual(resolveRetryConfig({ attempts: 3, minDelayMs: 100, maxDelayMs: 1000, jitter: 0 }, { attempts: "" } as never).attempts, 3)
+  assert.strictEqual(computeBackoff({ initialMs: 100, maxMs: 10000, factor: "", jitter: 0 } as never, 3), 100)
+  assert.strictEqual(computeBackoff({ initialMs: 100, maxMs: 10000, factor: null, jitter: 0 } as never, 3), 100)
 })

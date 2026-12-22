@@ -10,9 +10,12 @@ export function retryText(value: string): string {
 }
 
 export function retryNumber(value: unknown): number {
-  if (typeof value !== "string") return Number(value)
+  if (typeof value === "number") return value
+  if (typeof value !== "string") return Number.NaN
   const plain = retryText(value).replace(/_/g, "")
+  if (plain === "") return Number.NaN
   const unit = /^(.*?)(ms|s|m)$/i.exec(plain)
+  if (unit && unit[1] === "") return Number.NaN
   const amount = Number(unit ? unit[1] : plain)
   if (!Number.isFinite(amount)) return amount
   const scale = unit?.[2]?.toLowerCase() === "m" ? 60_000 : unit?.[2]?.toLowerCase() === "s" ? 1000 : 1
@@ -20,8 +23,10 @@ export function retryNumber(value: unknown): number {
 }
 
 export function retryPlainNumber(value: unknown): number {
-  if (typeof value !== "string") return Number(value)
-  return Number(retryText(value).replace(/_/g, ""))
+  if (typeof value === "number") return value
+  if (typeof value !== "string") return Number.NaN
+  const plain = retryText(value).replace(/_/g, "")
+  return plain === "" ? Number.NaN : Number(plain)
 }
 
 export function timerDelay(ms: unknown): number {
