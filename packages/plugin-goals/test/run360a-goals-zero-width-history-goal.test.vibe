@@ -17,4 +17,17 @@ describe("goal history zero-width goal id", () => {
       assert.strictEqual((reply.body as { entries: unknown[] }).entries.length, 1)
     })
   })
+  it.effect("imports a goal under the identifier its zero-width characters hide", effect () => {
+    const directory = try inMemoryGoalDirectory({ checkins: [] })
+    const route = goalRoutes(async () => ({ ownerId: "owner-1", directory }))[2]!
+    const reply = try tryPromise(() => route.handler({
+      parameters: new Map(),
+      query: new Map(),
+      body: { goalId: "goal\u200c-piano", title: "Piano" },
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(reply.status, 201)
+      assert.strictEqual((reply.body as { goal: { goalId: string } }).goal.goalId, "goal-piano")
+    })
+  })
 })
