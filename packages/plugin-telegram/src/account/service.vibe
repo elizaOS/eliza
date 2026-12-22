@@ -871,7 +871,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
   effect function guarded<A>(run: (api: TelegramUserApi, signal: AbortSignal) => Promise<A>, credential?: number): A!TelegramAccountRefused {
     const state = try account.get()
     if (state.stage !== "Authenticated" || (credential !== undefined && state.credentialRev !== credential)) throw notSignedIn
-    return (call(run) catch effect (failure) => {
+    const result = (call(run) catch effect (failure) => {
       if (revokedCodes.has(failure.code)) {
         try revoke(state.credentialRev)
         throw notSignedIn
@@ -882,6 +882,8 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
       }
       throw new TelegramAccountRefused({ status: failure.code === "UNREACHABLE" ? 503 : 400, code: failure.code, message: failure.code === "UNREACHABLE" ? "Telegram could not be reached." : "Telegram refused the request." })
     })
+    if (!holdsTelegramCredential(try account.get(), credential ?? state.credentialRev)) throw notSignedIn
+    return result
   }
 
   effect function changed<A>(run: (api: TelegramUserApi, signal: AbortSignal) => Promise<A>, chat: string): (A | Failed)!TelegramAccountRefused {

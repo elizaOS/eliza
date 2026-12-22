@@ -736,6 +736,21 @@ it.live(`Stopping a restored agent while its catch-up is still answering leaves 
   }), sync(() => forget(dir)))
 })
 
+it.live('A history read that finishes after sign-out and a new sign-in is refused instead of returning the old account page (spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")', () => withAgent(async (agent, fake) => {
+  const { phone } = agent
+  assert.strictEqual((await signIn(phone)).auth.stage, "Authenticated")
+  const held = fake.holdNextHistory("user:2001")
+  const oldRead = refusal(phone.history("user:2001", undefined, 5))
+  await held.started
+  try {
+    assert.strictEqual((await run(phone.signOut())).auth.stage, "SignedOut")
+    assert.strictEqual((await signIn(phone)).auth.stage, "Authenticated")
+  } finally {
+    held.finish()
+  }
+  assert.strictEqual(await oldRead, 409)
+}))
+
 it.live('The owner\'s self-chat is titled Saved Messages in chat lists, lookups, and search while outgoing messages keep the owner\'s display name (spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")', () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
