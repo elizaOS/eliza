@@ -186,9 +186,17 @@ export function loadManifest(root: string, manifestPath = DEFAULT_MANIFEST_PATH)
   }
   const ignoreHosts = normalizeOptionalStringList(rec.ignoreHosts, "ignoreHosts", manifestPath, (h) => h.toLowerCase());
   const ignoreDirs = normalizeOptionalStringList(rec.ignoreDirs, "ignoreDirs", manifestPath, normalizeRelPosix);
+  const entries = rec.entries.map((entry, idx) => validateEntry(entry, idx, manifestPath));
+  const seenServices = new Set<string>();
+  for (const entry of entries) {
+    if (seenServices.has(entry.service)) {
+      throw new Error(`${manifestPath}: duplicate emulator service "${entry.service}"`);
+    }
+    seenServices.add(entry.service);
+  }
   return {
     version: 1,
-    entries: rec.entries.map((entry, idx) => validateEntry(entry, idx, manifestPath)),
+    entries,
     ...(ignoreHosts ? { ignoreHosts } : {}),
     ...(ignoreDirs ? { ignoreDirs } : {}),
   };
