@@ -689,3 +689,20 @@ it.effect('Speech session, SSE streaming, identity/device sign-out, error decodi
     secretLeaked: false,
   })
 })
+
+it.effect('Cloud account: an organization id that names another organization is unreadable (spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service")', effect () => {
+  const recorded: RecordedRequest[] = []
+  const client = createCloudClient({
+    baseUrl: "https://api.example.com",
+    credential: () => "eliza_mobile_one",
+    fetch: scriptedFetch(recorded, () => jsonResponse({
+      success: true,
+      data: { id: "u1", organization_id: "org-other", organization: { id: "org1", name: "Personal" } },
+    })),
+  })
+  const answer = try Effect.promise(() => client.account().catch((error: unknown) => error))
+  try Effect.try(() => {
+    assert.instanceOf(answer, CloudError)
+    assert.strictEqual(answer instanceof CloudError ? answer.failure.tag : "", "CloudProviderIssue")
+  })
+})
