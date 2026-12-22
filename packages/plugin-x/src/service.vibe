@@ -371,6 +371,13 @@ export class TwitterPostService implements IPostService {
   }
 
   async getMentions(agentId: UUID, options?: Partial<GetPostsOptions>): Promise<Post[]> {
+    return (await this.getMentionsPage(agentId, options)).posts
+  }
+
+  async getMentionsPage(
+    agentId: UUID,
+    options?: Partial<GetPostsOptions>,
+  ): Promise<{ readonly posts: Post[]; readonly next?: string }> {
     const profile = await ensureHandleProfile(this.handle)
     const limit = options?.limit ?? 20
     const page = await this.handle.api.queue.add(
@@ -383,7 +390,7 @@ export class TwitterPostService implements IPostService {
         ),
       RETRY_TRANSIENT_X_READ,
     )
-    return page.tweets.flatMap((tweet) => {
+    const posts = page.tweets.flatMap((tweet) => {
       const timestamp = getEpochMs(tweet.timestamp)
       if (!tweet.id || timestamp === undefined) return []
       return [
@@ -397,6 +404,7 @@ export class TwitterPostService implements IPostService {
         },
       ]
     })
+    return { posts, ...(page.next === undefined ? {} : { next: page.next }) }
   }
 }
 

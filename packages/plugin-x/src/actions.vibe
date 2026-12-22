@@ -178,13 +178,17 @@ async function runReadAction(
     }
     if (kind === "mentions") {
       const postService = await service.getPostService(accountId)
-      const mentions = (await postService.getMentions(runtime.agentId, { limit, before: cursor })).slice(0, limit)
-      const compact = mentions.map((m) => ({
+      const page = await postService.getMentionsPage(runtime.agentId, { limit, before: cursor })
+      const compact = page.posts.slice(0, limit).map((m) => ({
         id: m.id,
         u: m.username,
         t: truncateWellFormed(m.text.replace(/\s+/gu, " ").trim(), 180),
       }))
-      return { text: JSON.stringify(compact), data: { count: compact.length, mentions: compact }, filed: [] }
+      return {
+        text: JSON.stringify({ count: compact.length, next: page.next, mentions: compact }),
+        data: { count: compact.length, next: page.next, mentions: compact },
+        filed: [],
+      }
     }
     if (kind === "search") {
       const query = maybeText(input.query)
