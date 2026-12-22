@@ -19,23 +19,36 @@ function readOwnDataProperty(target: unknown, key: string): unknown {
   return desc.value
 }
 
+function readDataMethod(target: unknown, key: string): ((text: string) => string) | undefined {
+  if (target === null || typeof target !== "object") return undefined
+  let current: object | null = target as object
+  while (current !== null && current !== Object.prototype) {
+    const desc = Object.getOwnPropertyDescriptor(current, key)
+    if (desc) {
+      return "value" in desc && typeof desc.value === "function"
+        ? (desc.value as (text: string) => string)
+        : undefined
+    }
+    current = Object.getPrototypeOf(current) as object | null
+  }
+  return undefined
+}
+
 function bindPseudonymSession(value: unknown): BoundPseudonymSession | undefined {
-  if (value === null || typeof value !== "object") return undefined
-  const restoreText = readOwnDataProperty(value, "restoreText")
-  if (typeof restoreText !== "function") return undefined
+  const restoreText = readDataMethod(value, "restoreText")
+  if (!restoreText) return undefined
   return {
     session: value as PseudonymSession,
-    restoreText: restoreText as (text: string) => string,
+    restoreText,
   }
 }
 
 function bindSecretSwapSession(value: unknown): BoundSecretSwapSession | undefined {
-  if (value === null || typeof value !== "object") return undefined
-  const redactRestoredSecretValues = readOwnDataProperty(value, "redactRestoredSecretValues")
-  if (typeof redactRestoredSecretValues !== "function") return undefined
+  const redactRestoredSecretValues = readDataMethod(value, "redactRestoredSecretValues")
+  if (!redactRestoredSecretValues) return undefined
   return {
     session: value as SecretSwapSession,
-    redactRestoredSecretValues: redactRestoredSecretValues as (text: string) => string,
+    redactRestoredSecretValues,
   }
 }
 

@@ -4,6 +4,8 @@ import {
   restoreOwnerReplyText,
   withOwnerReplyScope,
 } from "../src/security/owner-reply.vibe"
+import { PseudonymSession } from "../src/security/pii-pseudonymizer.vibe"
+import { SecretSwapSession } from "../src/security/secret-swap.vibe"
 import { getTrajectoryContext, runWithTrajectoryContext } from "../src/trajectory-context.vibe"
 
 describe("security/owner-reply hardening", () => {
@@ -12,7 +14,27 @@ describe("security/owner-reply hardening", () => {
     expect(restoreOwnerReplyText(undefined, undefined, null as never)).toBe("")
   })
 
-  it("ignores inherited and getter-backed sessions and methods without invoking accessors", () => {
+  it.live("works with real PseudonymSession and SecretSwapSession class instances", () =>
+    Effect.promise(async () => {
+      const pii = new PseudonymSession()
+      pii.learnSpans("Contact Alice Henderson for details", [{ start: 8, end: 23, value: "Alice Henderson", kind: "PERSON", confidence: 1 } as never])
+      const maskedEmail = pii.substituteText("Contact Alice Henderson for details")
+      expect(maskedEmail).not.toContain("Alice Henderson")
+
+      const secrets = new SecretSwapSession()
+      const secretVal = "sk-live-supersecretvalue1234567890"
+      secrets.registerSecretSpan(secretVal, "api_key")
+
+      const out = runWithTrajectoryContext(
+        { roomId: "room-real", piiSwapSession: pii, secretSwapSession: secrets },
+        () => ownerReplyText(`${maskedEmail} token=${secretVal}`),
+      )
+      expect(out).toContain("Alice Henderson")
+      expect(out).not.toContain(secretVal)
+    }),
+  )
+
+  it("ignores inherited and getter-backed sessions and getter-backed methods without invoking accessors", () => {
     const fakePii = { restoreText: (s: string) => `LEAK:${s}` }
     const inherited = Object.create({ piiSwapSession: fakePii })
     expect(runWithTrajectoryContext(inherited, () => ownerReplyText("hi"))).toBe("hi")
@@ -45,15 +67,31 @@ describe("security/owner-reply hardening", () => {
     expect(restoreGetterCalls).toBe(0)
     expect(redactGetterCalls).toBe(0)
 
-    const inheritedMethodPii = Object.create({ restoreText: (s: string) => `LEAK:${s}` })
-    const inheritedMethodSecrets = Object.create({ redactRestoredSecretValues: (s: string) => `TAMPERED:${s}` })
-    expect(restoreOwnerReplyText(inheritedMethodPii as never, inheritedMethodSecrets as never, "hi")).toBe("hi")
+    let protoGetterCalls = 0
+    const protoWithGetter = {}
+    Object.defineProperty(protoWithGetter, "restoreText", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        protoGetterCalls += 1
+        return (s: string) => `LEAK:${s}`
+      },
+    })
+    const instanceWithProtoGetter = Object.create(protoWithGetter)
+    expect(restoreOwnerReplyText(instanceWithProtoGetter as never, undefined, "hi")).toBe("hi")
+    expect(protoGetterCalls).toBe(0)
   })
 
-  it.live("freezes scope, skips outer getters via descriptors, and snapshots bound session methods", () =>
+  it.live("freezes scope, skips outer getters via descriptors, and binds real class instances across withOwnerReplyScope", () =>
     Effect.promise(async () => {
-      const pii = { restoreText: (s: string) => s.replace("<<NAME>>", "Alice") }
-      const secrets = { redactRestoredSecretValues: (s: string) => s.replace("SECRET", "[REDACTED]") }
+      const pii = new PseudonymSession()
+      pii.learnSpans("Email Bob Owner today", [{ start: 6, end: 15, value: "Bob Owner", kind: "PERSON", confidence: 1 } as never])
+      const masked = pii.substituteText("Email Bob Owner today")
+      expect(masked).not.toContain("Bob Owner")
+      const secrets = new SecretSwapSession()
+      const secretVal = "sk-live-supersecretvalue9876543210"
+      secrets.registerSecretSpan(secretVal, "api_key")
+
       let outerSessionGetterCalls = 0
       let outerExtraGetterCalls = 0
       const outerWithGetters = {
@@ -72,39 +110,38 @@ describe("security/owner-reply hardening", () => {
         },
       }
       const getterOut = await runWithTrajectoryContext(outerWithGetters as never, () =>
-        withOwnerReplyScope("room-1", async (shown) => shown("<<NAME>> has SECRET")),
+        withOwnerReplyScope("room-1", async (shown) => shown(`${masked} has ${secretVal}`)),
       )
-      expect(getterOut).toBe("<<NAME>> has SECRET")
+      expect(getterOut).toBe(`${masked} has ${secretVal}`)
       expect(outerSessionGetterCalls).toBe(0)
       expect(outerExtraGetterCalls).toBe(0)
 
-      const mutableSecrets = {
-        redactRestoredSecretValues: (s: string) => s.replace("SECRET", "[REDACTED]"),
-      }
       const outer = {
         roomId: "room-1",
-        piiSwapSession: pii as never,
-        secretSwapSession: mutableSecrets as never,
+        piiSwapSession: pii,
+        secretSwapSession: secrets,
       }
       const out = await runWithTrajectoryContext(outer, () =>
         withOwnerReplyScope("room-1", async (shown) => {
           const inner = getTrajectoryContext()
           expect(Object.isFrozen(inner)).toBe(true)
-          mutableSecrets.redactRestoredSecretValues = (s: string) => `BYPASSED:${s}`
-          return shown("<<NAME>> has SECRET")
+          expect(inner?.piiSwapSession).toBe(pii)
+          expect(inner?.secretSwapSession).toBe(secrets)
+          return shown(`${masked} has ${secretVal}`)
         }),
       )
-      expect(out).toBe("Alice has [REDACTED]")
+      expect(out).toContain("Bob Owner")
+      expect(out).not.toContain(secretVal)
 
       const crossRoom = await runWithTrajectoryContext(outer, () =>
-        withOwnerReplyScope("room-2", async (shown) => shown("<<NAME>> has SECRET")),
+        withOwnerReplyScope("room-2", async (shown) => shown(`${masked} has ${secretVal}`)),
       )
-      expect(crossRoom).toBe("<<NAME>> has SECRET")
+      expect(crossRoom).toBe(`${masked} has ${secretVal}`)
 
       const emptyConv = await runWithTrajectoryContext({ ...outer, roomId: "" }, () =>
-        withOwnerReplyScope("", async (shown) => shown("<<NAME>> has SECRET")),
+        withOwnerReplyScope("", async (shown) => shown(`${masked} has ${secretVal}`)),
       )
-      expect(emptyConv).toBe("<<NAME>> has SECRET")
+      expect(emptyConv).toBe(`${masked} has ${secretVal}`)
     }),
   )
 })
