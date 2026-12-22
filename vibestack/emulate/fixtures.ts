@@ -238,7 +238,7 @@ export function createCannedMatcher<TReq, TRes>(options: CannedMatcherOptions<TR
       return totalCalls;
     },
     get calls(): readonly CannedMatchRecord<TReq>[] {
-      return callHistory;
+      return [...callHistory];
     },
     reset(): void {
       totalCalls = 0;
