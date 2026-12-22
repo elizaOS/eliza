@@ -210,6 +210,39 @@ describe(`List pull requests and triage notifications under the selected account
   })
 })
 
+describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
+  it.effect(`Pull request listing names merged and draft rows as such (spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login")`, () => effect {
+    const api = try Effect.try(() => githubApi({
+      "GET /user": { login: "octo" },
+      "GET /repos/octo/projects/pulls": [
+        { number: 7, title: "Landed change", html_url: "https://github.com/octo/projects/pull/7", state: "closed", draft: false, merged_at: "2026-12-20T00:00:00Z" },
+        { number: 8, title: "Rejected change", html_url: "https://github.com/octo/projects/pull/8", state: "closed", draft: false, merged_at: null },
+        { number: 9, title: "Work in progress", html_url: "https://github.com/octo/projects/pull/9", state: "open", draft: true, merged_at: null },
+        { number: 10, title: "Ready change", html_url: "https://github.com/octo/projects/pull/10", state: "open", draft: false, merged_at: null },
+      ],
+      "GET /search/issues": {
+        items: [
+          { number: 11, title: "Searched landed change", html_url: "https://github.com/octo/projects/pull/11", state: "closed", draft: false, repository_url: "https://api.github.com/repos/octo/projects", pull_request: { merged_at: "2026-12-21T00:00:00Z" } },
+          { number: 12, title: "Searched draft change", html_url: "https://github.com/octo/projects/pull/12", state: "open", draft: true, repository_url: "https://api.github.com/repos/octo/projects", pull_request: { merged_at: null } },
+        ],
+      },
+    }))
+    const runtime = try ownerRuntime()
+    const byRepo = try run(runtime, turn("00000000-0000-4000-8000-000000000028", "list pull requests"), { parameters: { action: " PR_List ", repo: "octo/projects", state: "All" } }, api.layer)
+    const byAuthor = try run(runtime, turn("00000000-0000-4000-8000-000000000029", "list my pull requests"), { parameters: { action: " PR_List ", author: "octo", state: "All" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual([outcome(byRepo), outcome(byAuthor)], [
+      {
+        success: true,
+        text: "- #7 Landed change (merged) https://github.com/octo/projects/pull/7\n- #8 Rejected change (closed) https://github.com/octo/projects/pull/8\n- #9 Work in progress (draft) https://github.com/octo/projects/pull/9\n- #10 Ready change (open) https://github.com/octo/projects/pull/10",
+      },
+      {
+        success: true,
+        text: "- #11 Searched landed change (merged) https://github.com/octo/projects/pull/11\n- #12 Searched draft change (draft) https://github.com/octo/projects/pull/12",
+      },
+    ]))
+  })
+})
+
 describe(`Review the exact GitHub operation before it changes a repository (spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository")`, () => {
   it.effect(`A request_changes review is previewed, confirmed and sent as a change request (spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation")`, () => effect {
     const api = try Effect.try(() => githubApi({ "POST /repos/octo/projects/pulls/42/reviews": { id: 9001, html_url: "https://github.com/octo/projects/pull/42#pullrequestreview-9001" } }))
