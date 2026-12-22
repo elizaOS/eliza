@@ -74,7 +74,7 @@ const BLOCKED_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype", "$
 const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntries(
   (
     [
-      ["node", "-e --eval -p --print -r --require --import --loader --experimental-loader --inspect --inspect-brk --openssl-config --experimental-policy"],
+      ["node", "-e --eval -p --print -r --require --import --loader --experimental-loader --inspect --inspect-brk --openssl-config --experimental-policy --experimental-config-file --experimental-default-config-file --config-file"],
       ["bun", "-e --eval -p --print -r --preload --inspect --inspect-brk --config -c"],
       ["python", "-c --command"],
       ["python3", "-c --command"],
