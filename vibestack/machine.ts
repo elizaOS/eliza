@@ -92,10 +92,10 @@ export interface Bound<Instance, Input, Event extends Sent, Spec extends string 
 const proofs = new WeakMap<object, { readonly spec: string; readonly event: Sent }>();
 
 function cloneProven(state: object): object {
-  if (Array.isArray(state)) return [...state];
-  if (state instanceof Map) return new Map(state);
-  if (state instanceof Set) return new Set(state);
-  if (state instanceof Date) return new Date(state.getTime());
+  if (Array.isArray(state)) return Object.assign([...state], state);
+  if (state instanceof Map) return Object.assign(new Map(state), state);
+  if (state instanceof Set) return Object.assign(new Set(state), state);
+  if (state instanceof Date) return Object.assign(new Date(state.getTime()), state);
   if (ArrayBuffer.isView(state)) return structuredClone(state);
   const proto: unknown = Object.getPrototypeOf(state);
   if (proto === Object.prototype || proto === null) return { ...state };
