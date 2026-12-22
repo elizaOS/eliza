@@ -5,8 +5,23 @@ it("A todo snapshot reads past its spelling", async () => {
   assert.strictEqual(todoText(" pending\u2066 "), "pending")
   const snapshot = await createSharedTodoSnapshotPromise({ sourceAgentId: "agent\u2069", todos: [], mutations: [] })
   assert.strictEqual(snapshot.sourceAgentId, "agent")
-  const parsed = await parseSharedTodoSnapshotPromise({ ...snapshot, ["digest\u206a"]: snapshot.digest + "\ufe0f" })
+  const { digest: _plainDigest, ...withoutDigest } = snapshot
+  const parsed = await parseSharedTodoSnapshotPromise({ ...withoutDigest, ["digest\u206a"]: snapshot.digest + "\ufe0f" })
   assert.strictEqual(parsed.digest, snapshot.digest)
+  // Both digest spellings with different values are ambiguous in
+  // either key order and must be rejected, never order-resolved.
+  let rejected = 0
+  for (const ambiguous of [
+    { ...snapshot, ["digest\u206a"]: "0".repeat(64) },
+    { ["digest\u206a"]: "0".repeat(64), ...snapshot },
+  ]) {
+    try {
+      await parseSharedTodoSnapshotPromise(ambiguous)
+    } catch {
+      rejected++
+    }
+  }
+  assert.strictEqual(rejected, 2)
   const withTodo = await createSharedTodoSnapshotPromise({ sourceAgentId: "agent", todos: [{ sourceId: "00000000-0000-4000-8000-000000000001", roomId: null, worldId: null, content: "line1\nline2", activeForm: "doing", status: "pending\u2066" as never, parentSourceId: null, parentTrajectoryStepId: null, metadata: {}, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", completedAt: null }], mutations: [] })
   assert.strictEqual(withTodo.todos[0]?.status, "pending")
   assert.strictEqual(withTodo.todos[0]?.content, "line1\nline2")
