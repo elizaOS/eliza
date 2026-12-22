@@ -1272,13 +1272,14 @@ effect function setEntityRoleCas(
   }
   const adapter = try requireWorldMetadataCasCapability(runtime.adapter)
 
-  const targetUuid = validateUuid(targetEntityId)
-  if (!targetUuid) {
+  const validatedTarget = validateUuid(targetEntityId)
+  if (!validatedTarget) {
     throw new ElizaError("Role write target is not a valid entity UUID", {
       code: "INVALID_ROLE_TARGET_ENTITY_ID",
       context: { targetEntityId },
     })
   }
+  const targetUuid = validatedTarget.toLowerCase() as UUID
   if (!Object.hasOwn(ROLE_RANK, newRole)) {
     throw new ElizaError("Role write target role is invalid", {
       code: "INVALID_ROLE_NAME",
@@ -1305,14 +1306,33 @@ effect function setEntityRoleCas(
       return { status: "unauthorized" }
     }
 
+    const aliasRoleKey = expectedSnapshot.roles && !Object.hasOwn(expectedSnapshot.roles, targetUuid)
+      ? (Object.hasOwn(expectedSnapshot.roles, targetEntityId)
+        ? targetEntityId
+        : Object.keys(expectedSnapshot.roles).find((key) => validateUuid(key)?.toLowerCase() === targetUuid))
+      : undefined
     const previousRole = normalizeRole(
       expectedSnapshot.roles && Object.hasOwn(expectedSnapshot.roles, targetUuid)
         ? expectedSnapshot.roles[targetUuid]
-        : expectedSnapshot.roles && Object.hasOwn(expectedSnapshot.roles, targetEntityId)
-        ? expectedSnapshot.roles[targetEntityId]
+        : aliasRoleKey !== undefined
+        ? expectedSnapshot.roles?.[aliasRoleKey]
         : undefined,
     )
     const replacement: RolesWorldMetadata = structuredClone(expectedSnapshot)
+    if (replacement.roles) {
+      for (const key of Object.keys(replacement.roles)) {
+        if (key !== targetUuid && (key === targetEntityId || validateUuid(key)?.toLowerCase() === targetUuid)) {
+          delete replacement.roles[key]
+        }
+      }
+    }
+    if (replacement.roleSources) {
+      for (const key of Object.keys(replacement.roleSources)) {
+        if (key !== targetUuid && (key === targetEntityId || validateUuid(key)?.toLowerCase() === targetUuid)) {
+          delete replacement.roleSources[key]
+        }
+      }
+    }
     recordRoleGrant(replacement, targetUuid, newRole, source)
     try foreignSync(() => options.mutateMetadata?.(replacement))
 

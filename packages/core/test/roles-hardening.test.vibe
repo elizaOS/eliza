@@ -25,7 +25,7 @@ module node {
   const ROOM_ID = "00000000-0000-0000-0000-0000000000a4" as UUID
 
   /** @throws {never} */
-  export function makeRoleTestFixtures() {
+  export function makeRoleTestFixtures(initialWorldMetadata: Record<string, unknown> = {}) {
     const message = {
       id: "00000000-0000-0000-0000-0000000000a5" as UUID,
       agentId: AGENT_ID,
@@ -46,7 +46,7 @@ module node {
       agentId: AGENT_ID,
       getSetting: () => undefined,
       reportError: () => {},
-      getWorld: async () => ({ id: WORLD_ID, agentId: AGENT_ID, metadata: {} }),
+      getWorld: async () => ({ id: WORLD_ID, agentId: AGENT_ID, metadata: initialWorldMetadata }),
       adapter: {
         compareAndSwapWorldMetadata: async (params: {
           replacementMetadata: Record<string, unknown>
@@ -136,4 +136,33 @@ it.live("recordOwnerGrant and recordRoleGrant define own properties safely for p
   assert.strictEqual(recordRoleGrant(meta, "toString", "ADMIN"), true)
   assert.strictEqual(Object.hasOwn(meta.roles ?? {}, "toString"), true)
   assert.strictEqual(meta.roles?.["toString"], "ADMIN")
+})
+
+it.live("setEntityRoleCas deletes pre-existing non-canonical UUID alias keys from roles and roleSources", () => effect {
+  const upperId = "00000000-0000-0000-0000-0000000000B9"
+  const lowerId = "00000000-0000-0000-0000-0000000000b9"
+  const fx = makeRoleTestFixtures({
+    roles: { [upperId]: "ADMIN" },
+    roleSources: { [upperId]: "manual" },
+  })
+
+  const res = try foreign(() =>
+    setEntityRoleCasPromise(
+      fx.casRuntime,
+      fx.message,
+      upperId,
+      "GUEST",
+      { worldId: fx.WORLD_ID },
+    )
+  )
+  assert.strictEqual(res.status, "committed")
+  assert.strictEqual(fx.casCalls.length, 1)
+  const writtenRoles = fx.casCalls[0].replacementMetadata.roles as Record<string, unknown>
+  const writtenSources = fx.casCalls[0].replacementMetadata.roleSources as Record<string, unknown>
+  assert.strictEqual(Object.hasOwn(writtenRoles, upperId), false)
+  assert.strictEqual(writtenRoles[lowerId], "GUEST")
+  assert.strictEqual(Object.hasOwn(writtenSources, upperId), false)
+  assert.strictEqual(Object.hasOwn(writtenSources, lowerId), false)
+  assert.strictEqual(fx.casCalls[0].audit.previousRole, "ADMIN")
+  assert.strictEqual(fx.casCalls[0].audit.targetEntityId, lowerId)
 })
