@@ -13,6 +13,12 @@ describe("clamped number parsing with a NaN bound", () => {
     assert.strictEqual(parseClampedInteger("70", { min: 0, max: Number.NaN }), 70)
   })
 
+  it("normalizes fractional integer bounds inward", () => {
+    assert.strictEqual(parseClampedInteger("0", { min: 0.5 }), 1)
+    assert.strictEqual(parseClampedInteger("7", { max: 2.5 }), 2)
+    assert.strictEqual(parseClampedInteger("0", { min: Number.NaN, max: 2.5 }), 0)
+  })
+
   it("still clamps to the finite bound on the other side", () => {
     assert.strictEqual(parseClampedFloat("70", { min: Number.NaN, max: 10 }), 10)
     assert.strictEqual(parseClampedInteger("-70", { min: 0, max: Number.NaN }), 0)

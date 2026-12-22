@@ -39,6 +39,14 @@ function normalizeBound(bound: number | undefined, unbounded: number): number {
   return bound === undefined || Number.isNaN(bound) ? unbounded : bound
 }
 
+function normalizeIntegerBound(
+  bound: number | undefined,
+  unbounded: number,
+  roundInward: (bound: number) => number,
+): number {
+  return bound === undefined || Number.isNaN(bound) ? unbounded : roundInward(bound)
+}
+
 export function parsePositiveInteger(
   value: string | null | undefined,
   fallback: number,
@@ -173,7 +181,7 @@ export function parseClampedInteger(
   const parsed = Number(raw)
   if (!Number.isSafeInteger(parsed)) return normalizeFallback(options.fallback)
 
-  const min = normalizeBound(options.min, -Infinity)
-  const max = normalizeBound(options.max, Infinity)
+  const min = normalizeIntegerBound(options.min, -Infinity, Math.ceil)
+  const max = normalizeIntegerBound(options.max, Infinity, Math.floor)
   return Math.max(min, Math.min(max, parsed))
 }
