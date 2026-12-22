@@ -1,0 +1,180 @@
+// spec/core/pairing/index.md, "Each request lookup selects the exact oldest live row for the normalized code"; spec/core/pairing/admission.md, "One read-check-write admission owns the captured row and exact payload"; spec/core/pairing/grants.md, "Both owner and grant-key indexes identify the same complete row"; spec/core/pairing/replies.md, "A live retained claim suppresses a reply and expired claims can rearm it"
+//
+// One shared reader for the core pairing words: the channel and
+// sender identity, the approval code, the service config, the
+// request metadata, the stored creation time, and the storage
+// page info. Pairing is an authorisation boundary, so identity
+// words read exact-literal only and fail closed; nothing here
+// folds case, trims padding, or strips respelling characters
+// into a match. The one shipped normalisation is the approval
+// code query, which the spec defines as trim-and-uppercase: that
+// fold is kept for ASCII letters of the code alphabet only, so
+// respelled characters whose Unicode uppercase expands or
+// aliases into alphabet letters no longer approve a request.
+//
+// Each site used to read these words bare. An empty sender id
+// could be upserted, granted, and then allowed, so every caller
+// presenting an empty id shared one grant; a padded or
+// case-varied channel or sender silently opened a separate
+// bucket from the exact one. The code query and the stored code
+// both went through Unicode uppercase, so a long s, a sharp s
+// or an ff ligature approved a code containing S, SS or FF. The
+// config was spread unchecked, so a zero or NaN code length
+// issued an empty code, a NaN pending limit admitted without
+// bound, and a NaN TTL never expired a request; a stored row
+// with an unreadable creation time likewise never expired, so
+// its code stayed approvable forever. Metadata was persisted
+// verbatim whatever its value types, and storage page info was
+// spread unchecked, so a string "false" hasMore read as true.
+//
+// A channel reads only as one clean exact token and a sender id
+// only as a clean exact word; anything else is not an identity
+// and admits, grants, removes and claims nothing. A code reads
+// only as alphabet characters (the query additionally trims and
+// folds ASCII lowercase, per spec). Config numbers read only as
+// safe integers inside their bounds and otherwise fall back to
+// the shipped defaults, so a broken config can neither issue an
+// empty code nor lift the pending bound nor disable expiry. A
+// creation time that does not read is expired. Metadata reads
+// only as a plain string-to-string record. Page info reads only
+// with exact field types and a consistent hasMore/nextOffset
+// pair, otherwise the caller pages locally.
+
+export interface PairingConfigWords {
+  maxPendingRequests: number
+  requestTtlMs: number
+  codeLength: number
+}
+
+export interface PairingPageInfoWords {
+  limit: number
+  offset: number
+  hasMore: boolean
+  nextOffset: number | null
+}
+
+// eslint-disable-next-line no-control-regex -- Pairing identity words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identity.
+const refusedPairingCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readPairingChannel(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined
+  if (value.trim() !== value || /\s/.test(value)) return undefined
+  return refusedPairingCharacter.test(value) ? undefined : value
+}
+
+export function readPairingSenderId(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined
+  if (value.trim() !== value) return undefined
+  return refusedPairingCharacter.test(value) ? undefined : value
+}
+
+function readPairingCodeCharacters(value: string, alphabet: string): string | undefined {
+  if (value === "") return undefined
+  let code = ""
+  for (const character of value) {
+    const upper = character >= "a" && character <= "z"
+      ? String.fromCharCode(character.charCodeAt(0) - 32)
+      : character
+    if (!alphabet.includes(upper)) return undefined
+    code += upper
+  }
+  return code
+}
+
+export function readPairingCodeQuery(value: unknown, alphabet: string): string | undefined {
+  if (typeof value !== "string") return undefined
+  return readPairingCodeCharacters(value.trim(), alphabet)
+}
+
+export function readStoredPairingCode(value: unknown, alphabet: string): string | undefined {
+  if (typeof value !== "string") return undefined
+  return readPairingCodeCharacters(value, alphabet)
+}
+
+function readPairingConfigNumber(
+  value: unknown,
+  fallback: number,
+  minimum: number,
+  maximum: number,
+): number {
+  return typeof value === "number"
+    && Number.isSafeInteger(value)
+    && value >= minimum
+    && value <= maximum
+    ? value
+    : fallback
+}
+
+export function readPairingConfig(
+  config: Partial<PairingConfigWords> | undefined,
+  defaults: PairingConfigWords,
+): PairingConfigWords {
+  const source = config && typeof config === "object" ? config : {}
+  return {
+    maxPendingRequests: readPairingConfigNumber(
+      source.maxPendingRequests,
+      defaults.maxPendingRequests,
+      0,
+      1000,
+    ),
+    requestTtlMs: readPairingConfigNumber(
+      source.requestTtlMs,
+      defaults.requestTtlMs,
+      1,
+      365 * 24 * 60 * 60 * 1000,
+    ),
+    codeLength: readPairingConfigNumber(source.codeLength, defaults.codeLength, 4, 64),
+  }
+}
+
+export function readPairingMetadata(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
+  const metadata: Record<string, string> = {}
+  for (const [key, entry] of Object.entries(value)) {
+    if (
+      key === ""
+      || key === "__proto__"
+      || key === "constructor"
+      || key === "prototype"
+      || refusedPairingCharacter.test(key)
+      || typeof entry !== "string"
+    ) {
+      return undefined
+    }
+    metadata[key] = entry
+  }
+  return metadata
+}
+
+export function readPairingCreatedAtMs(value: unknown): number | undefined {
+  const time = value instanceof Date
+    ? value.getTime()
+    : typeof value === "string" || typeof value === "number"
+      ? new Date(value).getTime()
+      : Number.NaN
+  return Number.isFinite(time) ? time : undefined
+}
+
+export function readPairingPageInfo(value: unknown): PairingPageInfoWords | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
+  const { limit, offset, hasMore, nextOffset } = value as Record<string, unknown>
+  if (
+    typeof limit !== "number"
+    || !Number.isSafeInteger(limit)
+    || limit < 1
+    || typeof offset !== "number"
+    || !Number.isSafeInteger(offset)
+    || offset < 0
+    || typeof hasMore !== "boolean"
+  ) {
+    return undefined
+  }
+  if (hasMore) {
+    if (typeof nextOffset !== "number" || !Number.isSafeInteger(nextOffset) || nextOffset < 0) {
+      return undefined
+    }
+  } else if (nextOffset !== null) {
+    return undefined
+  }
+  return { limit, offset, hasMore, nextOffset: nextOffset as number | null }
+}

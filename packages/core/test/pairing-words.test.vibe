@@ -1,0 +1,117 @@
+// spec/core/pairing/index.md, "Each request lookup selects the exact oldest live row for the normalized code"; spec/core/pairing/admission.md, "One read-check-write admission owns the captured row and exact payload"; spec/core/pairing/grants.md, "Both owner and grant-key indexes identify the same complete row"; spec/core/pairing/replies.md, "A live retained claim suppresses a reply and expired claims can rearm it"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readPairingChannel,
+  readPairingCodeQuery,
+  readPairingConfig,
+  readPairingCreatedAtMs,
+  readPairingMetadata,
+  readPairingPageInfo,
+  readPairingSenderId,
+  readStoredPairingCode,
+} from "../src/services/pairing-words.vibe"
+
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+const DEFAULTS = { maxPendingRequests: 3, requestTtlMs: 60 * 60 * 1000, codeLength: 8 }
+
+describe("pairing words", () => {
+  it("reads exact shipped channels and sender ids", () => {
+    for (const channel of ["telegram", "discord", "whatsapp", "slack", "imessage", "googlechat", "msteams", "signal"]) {
+      assert.strictEqual(readPairingChannel(channel), channel)
+    }
+    for (const senderId of ["123456789", "+15551234567", "U0123ABC", "user@example.com", "alice"]) {
+      assert.strictEqual(readPairingSenderId(senderId), senderId)
+    }
+  })
+
+  it("refuses empty, padded, respelled and non-string identities", () => {
+    for (const value of ["", " telegram", "telegram ", "tele gram", "telegram\u200b", "\ufefftelegram", "telegram\u202e", 42, null, undefined, true, ["telegram"]]) {
+      assert.strictEqual(readPairingChannel(value), undefined, JSON.stringify(value))
+    }
+    for (const value of ["", "  ", " alice", "alice ", "alice\u200b", "\ufeffalice", "alice\u202e", 42, null, undefined, true, ["alice"]]) {
+      assert.strictEqual(readPairingSenderId(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readPairingSenderId({ toString: () => "alice" }), undefined)
+  })
+
+  it("keeps the spec trim-and-uppercase code query for ASCII alphabet letters only", () => {
+    assert.strictEqual(readPairingCodeQuery("ABCD2345", ALPHABET), "ABCD2345")
+    assert.strictEqual(readPairingCodeQuery(" abcd2345 ", ALPHABET), "ABCD2345")
+    assert.strictEqual(readPairingCodeQuery("AbCd2345", ALPHABET), "ABCD2345")
+    assert.strictEqual(readStoredPairingCode("ABCD2345", ALPHABET), "ABCD2345")
+    assert.strictEqual(readStoredPairingCode("abcd2345", ALPHABET), "ABCD2345")
+  })
+
+  it("refuses respelled, padded-stored and non-alphabet codes", () => {
+    for (const value of ["ſſAB2345", "ßAB2345", "ﬀAB2345", "ABCD 2345", "ABCD-2345", "ABCO2345", "ABC02345", "ABCI2345", "ABC12345", "", "   ", 42, null, undefined, ["ABCD2345"]]) {
+      assert.strictEqual(readPairingCodeQuery(value, ALPHABET), undefined, JSON.stringify(value))
+    }
+    for (const value of [" ABCD2345", "ABCD2345 ", "ſſAB2345", "", 42, null, undefined]) {
+      assert.strictEqual(readStoredPairingCode(value, ALPHABET), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads exact config numbers and falls back on broken ones", () => {
+    assert.deepStrictEqual(readPairingConfig(undefined, DEFAULTS), DEFAULTS)
+    assert.deepStrictEqual(
+      readPairingConfig({ maxPendingRequests: 5, requestTtlMs: 1000, codeLength: 6 }, DEFAULTS),
+      { maxPendingRequests: 5, requestTtlMs: 1000, codeLength: 6 },
+    )
+    assert.deepStrictEqual(
+      readPairingConfig({ maxPendingRequests: 0 }, DEFAULTS),
+      { ...DEFAULTS, maxPendingRequests: 0 },
+    )
+    for (const config of [
+      { codeLength: 0 }, { codeLength: -1 }, { codeLength: Number.NaN },
+      { codeLength: 8.5 }, { codeLength: 100000 }, { codeLength: 3 },
+      { maxPendingRequests: Number.NaN }, { maxPendingRequests: -1 },
+      { maxPendingRequests: 2.5 }, { requestTtlMs: Number.NaN },
+      { requestTtlMs: 0 }, { requestTtlMs: -5 },
+    ]) {
+      assert.deepStrictEqual(readPairingConfig(config, DEFAULTS), DEFAULTS, JSON.stringify(config))
+    }
+  })
+
+  it("reads plain string metadata and refuses other shapes", () => {
+    assert.deepStrictEqual(readPairingMetadata({ displayName: "Alice" }), { displayName: "Alice" })
+    assert.deepStrictEqual(readPairingMetadata({}), {})
+    for (const value of [
+      undefined, null, "alice", ["alice"], { role: 42 }, { admin: true },
+      { "": "alice" }, { ["__proto__"]: "alice" }, { constructor: "alice" },
+    ]) {
+      assert.strictEqual(readPairingMetadata(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads finite creation times and refuses unreadable ones", () => {
+    const at = new Date("2026-12-23T00:00:00.000Z")
+    assert.strictEqual(readPairingCreatedAtMs(at), at.getTime())
+    assert.strictEqual(readPairingCreatedAtMs(at.toISOString()), at.getTime())
+    assert.strictEqual(readPairingCreatedAtMs(at.getTime()), at.getTime())
+    for (const value of ["not-a-date", "", Number.NaN, null, undefined, true, {}, new Date(Number.NaN)]) {
+      assert.strictEqual(readPairingCreatedAtMs(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads consistent page info and refuses respelled fields", () => {
+    assert.deepStrictEqual(
+      readPairingPageInfo({ limit: 50, offset: 0, hasMore: true, nextOffset: 50 }),
+      { limit: 50, offset: 0, hasMore: true, nextOffset: 50 },
+    )
+    assert.deepStrictEqual(
+      readPairingPageInfo({ limit: 50, offset: 50, hasMore: false, nextOffset: null }),
+      { limit: 50, offset: 50, hasMore: false, nextOffset: null },
+    )
+    for (const value of [
+      undefined, null, { limit: "50", offset: 0, hasMore: false, nextOffset: null },
+      { limit: 50, offset: 0, hasMore: "false", nextOffset: null },
+      { limit: 50, offset: 0, hasMore: true, nextOffset: "50" },
+      { limit: 50, offset: 0, hasMore: true, nextOffset: null },
+      { limit: 50, offset: 0, hasMore: false, nextOffset: 50 },
+      { limit: 0, offset: 0, hasMore: false, nextOffset: null },
+      { limit: 50, offset: -1, hasMore: false, nextOffset: null },
+    ]) {
+      assert.strictEqual(readPairingPageInfo(value), undefined, JSON.stringify(value))
+    }
+  })
+})
