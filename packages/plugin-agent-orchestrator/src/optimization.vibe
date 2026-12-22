@@ -306,7 +306,7 @@ export function sanitizePlannerText(text: string): string {
 
 export function compactProgressText(text: string, maxChars = 160): string {
   const single = stripAnsi(text).replace(/\s+/gu, " ").trim()
-  const boundedMaxChars = boundedOutputBound(maxChars, 160)
+  const boundedMaxChars = Math.max(3, Math.trunc(boundedOutputBound(maxChars, 160)))
   if (single.length <= boundedMaxChars) return single
   return `${single.slice(0, boundedMaxChars - 3).trimEnd()}...`
 }

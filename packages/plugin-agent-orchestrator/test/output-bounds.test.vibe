@@ -6,4 +6,8 @@ it("NaN output bounds fall back to the defaults", () => {
   assert.strictEqual(boundedOutputBound(Number.POSITIVE_INFINITY, 16_384), 16_384)
   assert.strictEqual(boundedOutputBound(40, 200), 40)
   assert.strictEqual(compactProgressText("hello world", Number.NaN), "hello world")
+  assert.strictEqual(compactProgressText("hello world", 2), "...")
+  assert.strictEqual(compactProgressText("hello world", 0), "...")
+  assert.strictEqual(compactProgressText("hello world", -5), "...")
+  assert.strictEqual(compactProgressText("hello world", 8), "hello...")
 })
