@@ -13,6 +13,7 @@ import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plu
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
 import { AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
 import { mapsService, type MapsCloudLink } from "../src/service.vibe"
+import { placeKey } from "../src/routing.vibe"
 
 const ferry = { latitude: 37.7955, longitude: -122.3937 }
 const tower = { latitude: 37.8024, longitude: -122.4058 }
@@ -1669,4 +1670,18 @@ it.live(`Hear Maps answer in its own words and isolate navigation relays per run
     rerouteDisconnected: [false, "MAPS_DEVICE_UNAVAILABLE"],
     isolated: [200, 409],
   }))
+})
+
+it.effect('Match a place however its name abbreviates saint, street, mount, fort, a road kind, or an ordinal (spec/maps/routing.md, "A place named with its locality is taken only from that locality, and otherwise Maps asks which one")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(placeKey("St. Louis"), placeKey("Saint Louis"))
+    assert.strictEqual(placeKey("Main St"), placeKey("Main Street"))
+    assert.strictEqual(placeKey("St John St"), "saint john street")
+    assert.strictEqual(placeKey("5th Avenue"), placeKey("Fifth Avenue"))
+    assert.strictEqual(placeKey("21st Street"), placeKey("Twenty First Street"))
+    assert.strictEqual(placeKey("Mt. Rainier"), placeKey("Mount Rainier"))
+    assert.strictEqual(placeKey("Ft. Worth"), placeKey("Fort Worth"))
+    assert.strictEqual(placeKey("Ocean Blvd"), placeKey("Ocean Boulevard"))
+    assert.strictEqual(placeKey("Rodeo Dr"), placeKey("Rodeo Drive"))
+  })
 })
