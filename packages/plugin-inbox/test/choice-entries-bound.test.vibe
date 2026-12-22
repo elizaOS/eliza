@@ -1,8 +1,12 @@
 import { assert, it } from "@effect/vitest"
-import { boundedChoiceMarkerEntries } from "../src/agent/choice-markers.vibe"
+import { appendInboxTriageChoiceMarkers, boundedChoiceMarkerEntries } from "../src/agent/choice-markers.vibe"
 
 it("NaN choice entry maximum falls back to the default", () => {
   assert.strictEqual(boundedChoiceMarkerEntries(Number.NaN), 8)
-  assert.strictEqual(boundedChoiceMarkerEntries(Number.POSITIVE_INFINITY), 8)
+  assert.strictEqual(boundedChoiceMarkerEntries(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
   assert.strictEqual(boundedChoiceMarkerEntries(3), 3)
+  assert.strictEqual(boundedChoiceMarkerEntries(-1), 0)
+  const entries = [{ id: "a", senderName: "Ada" }] as never[]
+  assert.strictEqual(appendInboxTriageChoiceMarkers("hi", entries, -1), "hi")
+  assert.strictEqual(appendInboxTriageChoiceMarkers("hi", entries, Number.POSITIVE_INFINITY).includes("[CHOICE:"), true)
 })
