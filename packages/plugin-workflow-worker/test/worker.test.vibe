@@ -296,3 +296,28 @@ it.live('Reject corrupt manifests, symlink escapes, missing closure dependencies
     },
   ))
 })
+
+it.live('Stage an aliased dependency under the name the worker imports (spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity")', effect () => {
+  const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(dir.path, {
+    ...baseWorkerFiles('import "./protocol.js"\nimport "alias-dep"\n'),
+    "node_modules/alias-dep/package.json": JSON.stringify({ name: "real-dep", version: "3.0.0", main: "./index.js" }),
+    "node_modules/alias-dep/index.js": "export const aliased = true\n",
+  }))
+  const closure = try workerArtifactClosure(dir.path)
+  const paths = closure.entries.map((entry) => entry.path)
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      aliasPackage: paths.includes("node_modules/alias-dep/package.json"),
+      aliasEntry: paths.includes("node_modules/alias-dep/index.js"),
+      realNameStaged: paths.some((path) => path.startsWith("node_modules/real-dep/")),
+      aliasVersion: closure.dependencies["alias-dep"],
+    },
+    {
+      aliasPackage: true,
+      aliasEntry: true,
+      realNameStaged: false,
+      aliasVersion: "3.0.0",
+    },
+  ))
+})
