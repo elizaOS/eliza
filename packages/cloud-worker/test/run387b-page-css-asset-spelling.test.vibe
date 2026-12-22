@@ -15,4 +15,10 @@ it("A page stylesheet reads past its spelling", () => {
     a: { type: "asset", fileName: "assets/page.css\u2069", source: "body{color:red}" },
   })
   assert.strictEqual(reversed, "body{color:blue}")
+  // Deliberate: bundle asset names cannot legitimately differ only by case/invisibles.
+  const caseOnly = cloudPageCss({
+    a: { type: "asset", fileName: "assets/PAGE.CSS", source: "body{color:red}" },
+    b: { type: "asset", fileName: "assets/page.css", source: "body{color:blue}" },
+  })
+  assert.strictEqual(caseOnly, "body{color:blue}")
 })
