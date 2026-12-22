@@ -607,7 +607,7 @@ export function parseWebVtt(value: string): VttCue[] {
     const speaker = /^([^:]{1,120}):\s+(.+)$/.exec(rawText)
     const voiceText = voiceLabel && rawText.startsWith(`${voiceLabel}: `) ? rawText.slice(voiceLabel.length + 2).trim() : rawText
     cues.push({
-      id: lines[timingIndex - 1]?.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "").trim() || `cue-${cues.length + 1}`,
+      id: lines[timingIndex - 1]?.replace(/[\u200b\ufeff\u2060]/gu, "").trim() || `cue-${cues.length + 1}`,
       startMs,
       endMs,
       speakerLabel: voiceLabel ?? speaker?.[1]?.trim(),

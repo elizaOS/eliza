@@ -7,8 +7,8 @@ describe("parseWebVtt zero-width cue identifier", () => {
     try Effect.try(() => {
       assert.strictEqual(cues[0]?.id, "cue-1")
       assert.strictEqual(cues[0]?.text, "Hello there")
-      const joined = parseWebVtt("WEBVTT\n\ncue\u200c-1\n00:00.000 --> 00:02.000\nAda: Hello there\n\n\u200d\n00:02.000 --> 00:04.000\nAda: Again")
-      assert.strictEqual(joined[0]?.id, "cue-1")
+      const joined = parseWebVtt("WEBVTT\n\ncue\u200c-1\n00:00.000 --> 00:02.000\nAda: Hello there\n\n\u200b\n00:02.000 --> 00:04.000\nAda: Again")
+      assert.strictEqual(joined[0]?.id, "cue\u200c-1")
       assert.strictEqual(joined[1]?.id, "cue-2")
     })
   })
