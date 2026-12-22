@@ -1,0 +1,24 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
+import { assert, it } from "@effect/vitest"
+import { clockAlertsClient } from "../../src/bridges/clock-alerts.vibe"
+import type { ClockAlertsPlugin, ClockAlertsProjection } from "../../src/bridges/definitions/clock-alerts.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no clock projection giving one alert id to two alerts of a kind is reconciled", () => effect {
+  const reconciled: ClockAlertsProjection[] = []
+  const plugin = { reconcile: async (input: ClockAlertsProjection) => { reconciled.push(input); return { notificationsEnabled: true, exact: true } } } as unknown as ClockAlertsPlugin
+  const clock = clockAlertsClient(plugin)
+  const timer = (id: number, remoteId: string, title: string) => ({ kind: "timer" as const, id, remoteId, at: 1_700_000_000_000 + id, ringing: false, title, vibrate: true })
+  const alarm = (id: number, remoteId: string) => ({ kind: "alarm" as const, id, remoteId, at: 1_700_000_000_000 + id, ringing: false, title: "Wake", vibrate: true, snoozed: false, hour: 7, minute: 30, daysMask: 0, zone: "America/New_York" })
+
+  const duplicateTimers: ClockAlertsProjection = { alerts: [timer(1, "timer-1", "Tea"), timer(1, "timer-2", "Eggs")], known: [], ready: true }
+  assert.strictEqual(try promise(() => failureOf(clock.reconcile(duplicateTimers))), "MalformedReply")
+  const duplicateAlarms: ClockAlertsProjection = { alerts: [alarm(1, "alarm-1"), alarm(1, "alarm-2")], known: [], ready: true }
+  assert.strictEqual(try promise(() => failureOf(clock.reconcile(duplicateAlarms))), "MalformedReply")
+  assert.deepStrictEqual(reconciled, [])
+
+  const distinct: ClockAlertsProjection = { alerts: [alarm(1, "alarm-1"), timer(1, "timer-1", "Tea"), timer(2, "timer-2", "Eggs")], known: [], ready: true }
+  assert.deepStrictEqual(try promise(() => clock.reconcile(distinct)), { notificationsEnabled: true, exact: true })
+  assert.deepStrictEqual(reconciled, [distinct])
+})
