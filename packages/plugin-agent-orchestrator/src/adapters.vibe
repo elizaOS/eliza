@@ -370,7 +370,10 @@ function parseCodingAxis(raw: unknown): BackendAxisRouting | undefined {
     : Object.hasOwn(coding, "allow") ? [] : undefined
   const byTag = typeof coding.byTag === "object" && coding.byTag !== null && !Array.isArray(coding.byTag)
     ? Object.fromEntries(
-        Object.entries(coding.byTag as Record<string, unknown>).filter(([, v]) => typeof v === "string") as [string, string][],
+        Object.entries(coding.byTag as Record<string, unknown>)
+          .filter(([, v]) => typeof v === "string")
+          .map(([key, v]) => [key.trim().toLowerCase(), v] as [string, string])
+          .filter(([key]) => key.length > 0),
       )
     : undefined
   if (!defaultVal && !allow && !byTag) return undefined
