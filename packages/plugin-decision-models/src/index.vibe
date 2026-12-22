@@ -124,13 +124,17 @@ export function createDecisionModelsPlugin(options: DecisionModelsPluginOptions 
   const tsPriority = options.typesafePriority ?? 80
   const mockPriority = options.mockPriority ?? 10
 
+  const registeredSlots = new WeakMap<IAgentRuntime, Set<string>>()
+
   return {
     name: "decision-models",
     settings: [cloudflareToken, typeSafeKey],
     description: "Provider-agnostic System One decision model adapters (Cloudflare Clef 2/Flash/Omni, TypeSafe AI Jev, calibrated offline mock).",
     init: async (_config, runtime) => {
+      const slots = registeredSlots.get(runtime) ?? new Set<string>()
+      registeredSlots.set(runtime, slots)
       const cfConfig = options.cloudflare ?? resolveCloudflareClefOptions(runtime)
-      if (cfConfig !== undefined) {
+      if (cfConfig !== undefined && !slots.has("cloudflare")) {
         const adapter: DecisionModel = createCloudflareClefAdapter(cfConfig)
         runtime.registerModel(
           ModelType.DECISION,
@@ -139,10 +143,11 @@ export function createDecisionModelsPlugin(options: DecisionModelsPluginOptions 
           cfPriority,
           { displayModel: adapter.model, contextWindowTokens: 65_536 },
         )
+        slots.add("cloudflare")
       }
 
       const tsConfig = options.typesafe ?? resolveTypeSafeJevOptions(runtime)
-      if (tsConfig !== undefined) {
+      if (tsConfig !== undefined && !slots.has("typesafe")) {
         const adapter: DecisionModel = createTypeSafeJevAdapter(tsConfig)
         runtime.registerModel(
           ModelType.DECISION,
@@ -151,9 +156,10 @@ export function createDecisionModelsPlugin(options: DecisionModelsPluginOptions 
           tsPriority,
           { displayModel: adapter.model, contextWindowTokens: 65_536 },
         )
+        slots.add("typesafe")
       }
 
-      if (options.mock !== undefined && options.mock !== false) {
+      if (options.mock !== undefined && options.mock !== false && !slots.has("mock")) {
         const mockOpts = options.mock === true ? {} : options.mock
         const adapter: DecisionModel = createCalibratedMockDecisionModel(mockOpts)
         runtime.registerModel(
@@ -163,6 +169,7 @@ export function createDecisionModelsPlugin(options: DecisionModelsPluginOptions 
           mockPriority,
           { displayModel: adapter.model, local: true },
         )
+        slots.add("mock")
       }
     },
   }

@@ -8,6 +8,7 @@ import {
   TEXT_GENERATION_MODEL_TYPES,
   type DecisionParams,
   type DecisionQuestion,
+  type IAgentRuntime,
   type IDatabaseAdapter,
 } from "@elizaos/core"
 import {
@@ -635,6 +636,21 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
       const read = try Effect.exit(Effect.try(() => runtime.getSetting(key)))
       assert.strictEqual(read._tag, "Failure")
     }
+  })
+
+  it.live("registers each decision adapter once when plugin init runs twice on one runtime (spec/core/registries.md, \"Model registration preserves every handler and its provider identity\")", () => effect {
+    const registrations: string[] = []
+    const runtime = {
+      registerModel: (_type: unknown, _handler: unknown, provider: string) => {
+        registrations.push(provider)
+      },
+      getSetting: () => null,
+      getSecret: () => undefined,
+    } as unknown as IAgentRuntime
+    const plugin = createDecisionModelsPlugin({ mock: true })
+    try runAsync(() => Promise.resolve(plugin.init?.({}, runtime)))
+    try runAsync(() => Promise.resolve(plugin.init?.({}, runtime)))
+    assert.deepStrictEqual(registrations, ["mock-decision-model"])
   })
 
   it.live("decideWithFailOpen returns ok:false on provider error or caller abort without throwing", () => effect {
