@@ -139,6 +139,16 @@ export function savedPlaceFiles(root: string, runtime: AgentRuntime): AgentSaved
 }
 const maxAttempts = 16
 
+function committedMs(value: string): number {
+  const parsed = Date.parse(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function nextCommittedAt(now: number, changes: readonly Change[]): string {
+  const latest = changes.reduce((most, change) => Math.max(most, committedMs(change.committedAt)), 0)
+  return isoTime(Math.max(now, latest === 0 ? 0 : latest + 1))
+}
+
 function applied(change: Change, saves: Saves): boolean {
   const current = saves.savedPlaces.find((saved) => saved.id === change.result.id)
   return current !== undefined && JSON.stringify(current) === JSON.stringify(change.result)
@@ -199,13 +209,12 @@ export function agentSaves(store: AgentSavedPlaceStore) {
           savedPlace: prior.result, replayed: true, commitId: prior.mutationId, committedAt: prior.committedAt, key, currentlyApplied: applied(prior, saves), current,
           receipt: {
             receiptId, operation: "maps.saved-place.save", resource: { kind: "maps.saved-place", id: prior.result.id }, artifacts: [],
-            idempotency: { key, replayed: true }, observedAt: isoTime(Math.max(now, Date.parse(prior.committedAt) + 1)), outcome: "noop",
+            idempotency: { key, replayed: true }, observedAt: isoTime(Math.max(now, committedMs(prior.committedAt) + 1)), outcome: "noop",
             reason: applied(prior, saves) ? "Reused the previously committed saved place." : "Replayed a historical save that a later change superseded.",
           },
         }
       }
-      const latest = saves.changes.at(-1)?.committedAt
-      const committedAt = isoTime(Math.max(now, latest === undefined ? 0 : Date.parse(latest) + 1))
+      const committedAt = nextCommittedAt(now, saves.changes)
       const commit = mutationId()
       const savedPlace: AgentSavedPlace = { id, ownerEntityId, place, label: name, createdAt: existing?.createdAt ?? committedAt, updatedAt: committedAt }
       const next: Saves = {
@@ -233,8 +242,7 @@ export function agentSaves(store: AgentSavedPlaceStore) {
       const removed = saves.savedPlaces.find((saved) => saved.id === id)
       if (removed === undefined) return undefined
       const now = try Clock.currentTimeMillis
-      const latest = saves.changes.at(-1)?.committedAt
-      const committedAt = isoTime(Math.max(now, latest === undefined ? 0 : Date.parse(latest) + 1))
+      const committedAt = nextCommittedAt(now, saves.changes)
       const commit = mutationId()
       const next: Saves = { ...saves, savedPlaces: saves.savedPlaces.filter((saved) => saved.id !== id) }
       if (!(try store.write(ownerEntityId, revision, JSON.stringify(next)))) continue
