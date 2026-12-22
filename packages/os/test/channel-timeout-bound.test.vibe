@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedChannelTimeoutMs } from "../src/release/channel.vibe"
+
+it("NaN channel fetch timeout falls back to the default", () => {
+  assert.strictEqual(boundedChannelTimeoutMs(Number.NaN), 15_000)
+  assert.strictEqual(boundedChannelTimeoutMs(Number.POSITIVE_INFINITY), 15_000)
+  assert.strictEqual(boundedChannelTimeoutMs(undefined), 15_000)
+  assert.strictEqual(boundedChannelTimeoutMs(250), 250)
+})
