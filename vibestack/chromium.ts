@@ -31,6 +31,14 @@ export function chromiumName(value: unknown): string {
 
 type BrowserInstall = "both" | "full" | "shell";
 
+/** The install flags for a mode however it is spelled: a shell/full
+ * mode hidden by invisible characters installs that one browser,
+ * never both. */
+export function chromiumInstallFlags(mode: BrowserInstall): string[] {
+  const plain = chromiumText(mode);
+  return plain === "full" ? ["--no-shell"] : plain === "shell" ? ["--only-shell"] : [];
+}
+
 export function hostedCiWorkspace(): string | undefined {
   const { GITHUB_ACTIONS, GITHUB_REPOSITORY, GITHUB_WORKFLOW_REF, GITHUB_WORKSPACE } = process.env;
   if (GITHUB_ACTIONS === "true" && GITHUB_WORKSPACE
@@ -175,6 +183,8 @@ function verificationKey(mode: BrowserInstall, files: readonly string[]): string
 }
 
 export async function isChromiumVerified(mode: BrowserInstall, cwd = process.cwd()): Promise<boolean> {
+  mode = chromiumText(mode) as BrowserInstall;
+  cwd = chromiumText(cwd);
   const fullExecutable = await resolveChromiumPath(cwd);
   return verifiedChromiumFiles(mode, chromiumVerificationFiles(mode, fullExecutable, cwd));
 }
@@ -208,6 +218,8 @@ async function probeChromium(mode: BrowserInstall, cwd: string, playwright: stri
 
 /** Checks whether the requested Chromium binary is already installed and launchable without re-running `playwright install`. */
 export async function checkChromiumReady(mode: BrowserInstall, cwd = process.cwd()): Promise<boolean> {
+  mode = chromiumText(mode) as BrowserInstall;
+  cwd = chromiumText(cwd);
   const playwright = resolvePlaywrightDir(cwd);
   if (!playwright) return false;
   const fullExecutable = await resolveChromiumPath(cwd, { resolvePlaywright: () => playwright });
@@ -229,6 +241,8 @@ export async function installChromium(
   cwd = process.cwd(),
   options?: { resolvePlaywright?: (dir: string) => string | undefined },
 ) {
+  mode = chromiumText(mode) as BrowserInstall;
+  cwd = chromiumText(cwd);
   const playwright = (options?.resolvePlaywright ?? resolvePlaywrightDir)(cwd);
   if (!playwright) throw new Error(MISSING_PLAYWRIGHT_MESSAGE);
   const cli = path.join(playwright, "cli.js");
@@ -236,13 +250,13 @@ export async function installChromium(
   const existingFiles = chromiumVerificationFiles(mode, fullExecutable, cwd);
   if (verifiedChromiumFiles(mode, existingFiles)) return;
   if (!existingFiles) {
-    const flags = mode === "full" ? ["--no-shell"] : mode === "shell" ? ["--only-shell"] : [];
+    const flags = chromiumInstallFlags(mode);
     await run(cwd, process.execPath, [cli, "install", "chromium", ...flags]);
   }
   try { await probeChromium(mode, cwd, playwright); }
   catch {
     if (existingFiles) {
-      const flags = mode === "full" ? ["--no-shell"] : mode === "shell" ? ["--only-shell"] : [];
+      const flags = chromiumInstallFlags(mode);
       await run(cwd, process.execPath, [cli, "install", "chromium", ...flags]);
     }
     await installDeps(cwd, cli);
@@ -321,6 +335,7 @@ export async function resolveChromiumPath(
   cwd = process.cwd(),
   options?: { resolvePlaywright?: (dir: string) => string | undefined },
 ): Promise<string | undefined> {
+  cwd = chromiumText(cwd);
   try {
     return await chromiumPath(cwd, options?.resolvePlaywright ?? resolvePlaywrightDir);
   } catch {
