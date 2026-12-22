@@ -36,6 +36,7 @@ import {
   type UpdateReceipt,
   type VoiceRecord,
 } from "../../gen/os__image__apk.effect.vibe"
+import { putRecordEntry } from "../record-entries.vibe"
 
 module node {
   import { createHash } from "node:crypto"
@@ -701,7 +702,7 @@ export function parseXmlTree(tree: string, options: { readonly decodeAttribute?:
       open.push(node)
     } else {
       const attribute = /^(?:[^\s(]*:)?([A-Za-z_][\w.-]*)(?:\(0x[0-9a-f]+\))?=(.*)$/i.exec(rest)
-      if (attribute?.[1] !== undefined) parent.attrs[attribute[1]] = decode(attribute[2] ?? "")
+      if (attribute?.[1] !== undefined) putRecordEntry(parent.attrs, attribute[1], decode(attribute[2] ?? ""))
     }
   }
   return root
