@@ -6,10 +6,23 @@ import { walletAgentAction, walletProvider } from "./agent.vibe"
 import { storageKeyBytes } from "./keystore.vibe"
 import { walletRoutes } from "./routes.vibe"
 import { openWallet, type Wallet, type WalletHost } from "./wallet.vibe"
+import { readWalletConfigWord } from "./identifier-words.vibe"
 
 export const walletModuleName = "@elizaos/plugin-wallet"
 
 export { walletRoutes, type WalletRoute } from "./routes.vibe"
+export {
+  hasWalletRefusedCharacter,
+  readWalletConfigWord,
+  readWalletExactWord,
+  readWalletIdentifierWord,
+  readWalletProtectiveWord,
+  readWalletServiceWord,
+  walletAssetBucketWord,
+  walletIdentifierWordsValid,
+  walletRefusedWord,
+  walletServiceBucketWord,
+} from "./identifier-words.vibe"
 export {
   WalletRefused, WalletUnreachable, openWallet,
   type AutonomousTradeAdmission, type Wallet, type WalletContext, type WalletHost, type WalletTransferInput,
@@ -73,7 +86,7 @@ export const walletModule: ModuleFactory<FileSystem.FileSystem | Path.Path> = ef
     storageKey: storageKey === undefined ? undefined : (Effect.try(() => storageKeyBytes(Redacted.value(storageKey))) catch () => undefined),
     setting: (key) => {
       const value = runtime.getSetting(key)
-      return typeof value === "string" ? value.trim() : ""
+      return typeof value === "string" ? (readWalletConfigWord(value) ?? "") : ""
     },
     ownerPresent: () => ownerPresentFor(context),
     ...(native === undefined ? {} : {

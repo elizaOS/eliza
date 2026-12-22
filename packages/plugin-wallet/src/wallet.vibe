@@ -29,6 +29,7 @@ import {
   type RemoteSignerBackend, type WalletOperationPreview, type WalletOperationTerms, type WalletVenueAdapter,
 } from "./operations.vibe"
 import { importedSolanaKeypair, openImportedSolanaSigner, openSolanaAccount, openSolanaSigner, solanaAccountOf, solanaKeypairText } from "./solana.vibe"
+import { readWalletIdentifierWord, readWalletServiceWord, walletAssetBucketWord, walletIdentifierWordsValid, walletRefusedWord, walletServiceBucketWord } from "./identifier-words.vibe"
 
 module node {
   import { randomUUID } from "node:crypto"
@@ -161,7 +162,8 @@ function rowOf(request: TransferRequest, state: Custody): WalletRequestRow {
 }
 
 function validSubmission(operationRef: string): boolean {
-  return /^0x[a-fA-F0-9]{64}$/.test(operationRef) || /^[1-9A-HJ-NP-Za-km-z]{63,100}$/.test(operationRef)
+  return readWalletIdentifierWord(operationRef, 128) === operationRef &&
+    (/^0x[a-fA-F0-9]{64}$/.test(operationRef) || /^[1-9A-HJ-NP-Za-km-z]{63,100}$/.test(operationRef))
 }
 
 function operationOf(rows: JournalRows, accounts: readonly WalletKeyAddress[], canReadOperation: Keystore["canReadOperation"]): HeldOperation[] {
@@ -338,9 +340,10 @@ effect function walletCustody(host: WalletHost) {
   // spec/wallet/custody.md, "The wallet can sign only when its opened keys match the held accounts"
   effect function heldAccount(state: Custody, family: WalletFamily, requested?: string): HeldAccount!WalletRefused {
     const primary = accountOf(state, family)
-    const address = requested === undefined ? primary : family === "EvmWallet"
-      ? try checked(() => canonicalEvmAddress(requested), "The requested account is not a valid EVM address.")
-      : requested
+    const asked = requested === undefined ? undefined : (readWalletIdentifierWord(requested, 512) ?? walletRefusedWord)
+    const address = asked === undefined ? primary : family === "EvmWallet"
+      ? try checked(() => canonicalEvmAddress(asked), "The requested account is not a valid EVM address.")
+      : asked
     const name = familyNames[family]
     if (walletAccountHeld(state, name, address, false)) return { kind: "primary", address }
     const privateKey = try tryPromise({
@@ -506,6 +509,7 @@ function walletKeyManagement({ host, custody, keystore, openedKeys, present, ser
 function walletTerms(host: WalletHost) {
   effect function assetOf(net: NetworkPlan, chain: ChainAccount, token: string): AssetFacts!(WalletRefused | WalletUnreachable) {
     if (token === "" || token === "native") return { asset: { kind: "native" }, symbol: net.nativeSymbol, decimals: net.nativeDecimals }
+    if (readWalletIdentifierWord(token, 512) === undefined) throw new WalletRefused({ reason: "That is not a token address on this chain." })
     const address = try checked(() => chain.token(token), "That is not a token address on this chain.")
     const facts = try reach(() => chain.tokenFacts(address))
     return { asset: { kind: "token", address: facts.address }, symbol: facts.symbol, decimals: facts.decimals }
@@ -513,8 +517,9 @@ function walletTerms(host: WalletHost) {
 
   effect function termsOf(net: NetworkPlan, chain: ChainAccount, token: string, to: string, amount: string): Terms!(WalletRefused | WalletUnreachable) {
     const facts = try assetOf(net, chain, token)
+    if (readWalletIdentifierWord(to, 512) === undefined) throw new WalletRefused({ reason: "That is not an address on this chain." })
     const recipient = try checked(() => chain.recipient(to), "That is not an address on this chain.")
-    if (!/^[0-9]+(\.[0-9]+)?$/.test(amount)) throw new WalletRefused({ reason: "Write the amount as a plain decimal number." })
+    if (readWalletIdentifierWord(amount, 128) === undefined || !/^[0-9]+(\.[0-9]+)?$/.test(amount)) throw new WalletRefused({ reason: "Write the amount as a plain decimal number." })
     const atomicUnits = atomicOf(amount, facts.decimals)
     if (atomicUnits === undefined) throw new WalletRefused({ reason: `${facts.symbol} has at most ${facts.decimals} decimal places.` })
     const exact = digits(atomicUnits)
@@ -597,7 +602,9 @@ function walletSpend(base: WalletCustody) {
   const { host, serving, planOf } = base
 
   // spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends"
-  effect function computeSpendRoom(state: Custody, net: NetworkPlan, asset: string, service: string, now: number): WalletSpendRoom!(WalletRefused | WalletUnreachable) {
+  effect function computeSpendRoom(state: Custody, net: NetworkPlan, asset: string, askedService: string, now: number): WalletSpendRoom!(WalletRefused | WalletUnreachable) {
+    const service = readWalletServiceWord(askedService)
+    if (service === undefined) throw new WalletRefused({ reason: "The service word could not be read exactly." })
     const caps = spendCaps(host.setting, net.family, service)
     if (caps === undefined) throw new WalletRefused({ reason: "The wallet spend limits are malformed." })
     const dayStart = startOfUtcDay(now)
@@ -610,10 +617,10 @@ function walletSpend(base: WalletCustody) {
     for (const row of rows) {
       if (row.reservedAt < dayStart) continue
       if (row.autonomous === true) autonomousTradesToday += 1
-      if (row.family !== net.name || row.chainId !== net.chainId || row.asset !== asset || row.status === "failed") continue
+      if (row.family !== net.name || row.chainId !== net.chainId || walletAssetBucketWord(row.asset) !== walletAssetBucketWord(asset) || row.status === "failed") continue
       const amount = try parseAtomic(row.atomicUnits, "A journaled spend amount could not be read.")
       globalUsed += amount
-      if ((row.service ?? defaultService) === service) {
+      if (walletServiceBucketWord(row.service ?? defaultService) === walletServiceBucketWord(service)) {
         serviceUsed += amount
         if (row.status === "confirmed") spentToday += amount
         else reservedToday += amount
@@ -645,12 +652,14 @@ function walletSpend(base: WalletCustody) {
   }
 
   effect function spendRoom(input: { readonly family: WalletFamily; readonly asset?: string; readonly service?: string }): WalletSpendRoom!(WalletRefused | WalletUnreachable) {
+    if (input.asset !== undefined && readWalletIdentifierWord(input.asset, 512) === undefined) throw new WalletRefused({ reason: "That is not an asset on this chain." })
     const state = try serving()
     const net = try planOf(input.family)
     return try computeSpendRoom(state, net, input.asset ?? "native", input.service ?? defaultService, try Clock.currentTimeMillis)
   }
 
   effect function admitAutonomousTrade(input: AutonomousTradeAdmission): boolean!(WalletRefused | WalletUnreachable) {
+    if (readWalletIdentifierWord(input.asset, 512) === undefined || !/^[0-9]+$/.test(input.atomicUnits)) return false
     const state = try serving()
     const net = try planOf(input.family)
     const now = try Clock.currentTimeMillis
@@ -679,6 +688,7 @@ function walletOperations(
   effect function previewOperation(terms: WalletOperationTerms): WalletOperationPreview!(WalletRefused | WalletUnreachable) {
     const state = try serving()
     const net = try planOf(terms.family)
+    if (!walletIdentifierWordsValid([[terms.chainId, 128], [terms.account, 512], [terms.recipient, 512], [terms.asset, 512], [terms.atomicUnits, 128], [terms.venueId, 512]])) throw new WalletRefused({ reason: "The operation words could not be read exactly." })
     if (terms.chainId !== net.chainId) throw new WalletRefused({ reason: "The operation chain does not match the configured wallet network." })
     if (terms.intentMode === "WalletExecution") throw new WalletRefused({ reason: "Use openOperationReview to prepare an execution operation." })
     const now = try Clock.currentTimeMillis
@@ -704,6 +714,7 @@ function walletOperations(
       try present()
       const state = try serving()
       const net = try planOf(terms.family)
+      if (!walletIdentifierWordsValid([[terms.chainId, 128], [terms.account, 512], [terms.recipient, 512], [terms.asset, 512], [terms.atomicUnits, 128], [terms.venueId, 512]])) throw new WalletRefused({ reason: "The operation words could not be read exactly." })
       if (terms.chainId !== net.chainId) throw new WalletRefused({ reason: "The operation chain does not match the configured wallet network." })
       if (terms.intentMode !== "WalletExecution") throw new WalletRefused({ reason: "Only execution operations require an owner review." })
       if (terms.backend === "RemoteSigner" && host.remoteSigner === undefined) {
@@ -831,7 +842,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
     }), "The desk is full: decide the requests that wait first.")
     const kept = after.waiting.find((request) => request.id === after.issued)
     if (kept === undefined) throw new WalletRefused({ reason: "The wallet request could not be recorded." })
-    if (input.service !== undefined && input.service.trim() !== "") requestServices.set(kept.id, input.service.trim())
+    if (input.service !== undefined && input.service !== "") requestServices.set(kept.id, readWalletServiceWord(input.service) ?? walletRefusedWord)
     return { request: rowOf(kept, state), accepted: after }
   }
 
@@ -1017,7 +1028,8 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
     })
   }
 
-  effect function reconcile(intentId: string) {
+  effect function reconcile(askedIntentId: string) {
+    const intentId = readWalletIdentifierWord(askedIntentId, 512) ?? walletRefusedWord
     const state = try serving()
     const operation = (try readJournaledOperations(base, state)).find((held) => held.intentId === intentId)
     if (operation === undefined) throw new WalletRefused({ reason: "There is no matching operation in this wallet's journal." })

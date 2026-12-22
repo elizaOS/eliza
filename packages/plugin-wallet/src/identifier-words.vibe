@@ -1,0 +1,119 @@
+// spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/requests.md, "WALLET reads the owner's wallet and asks for a transfer"
+//
+// One shared reader for the wallet identifier words every
+// plugin-wallet site binds: the recipient, token, amount and
+// account a quote or request acts on, the intent a reconcile or
+// decision targets, the family, chain, RPC endpoint, fee cap and
+// spend caps a network plan is configured with, the allowlisted
+// recipient and listed token entries a policy checks, the service
+// and asset a spend bucket is counted under, and the operation
+// reference a receipt is matched by. Their producers issue them
+// clean (shipped spellings: "evm", "1", "native", "0.5",
+// "inference", a checksummed or base58 address, a hex operation
+// reference), and clean words pass through unchanged. What was not
+// shipped is respelling: an NBSP-padded recipient, amount or
+// intent trimmed into the clean word, an NBSP-padded chain, RPC
+// endpoint or cap setting trimmed into the granting word, a
+// tab inside an RPC host stripped by URL parsing into
+// "localhost", and an NBSP-padded allowlist entry trimmed into
+// the clean recipient. Granting words therefore read exact-literal
+// only through this reader and a refused word is refused (or
+// replaced by a word that can never match) rather than cleaned
+// into the clean word. Configured words keep only their shipped
+// ASCII-space padding (" 1 ", "0xdead, 0xbeef"), and the service
+// word keeps its shipped ASCII-space padding and ASCII case fold
+// (" Inference "). The protective spend counting folds respelling
+// instead and never grants anything: a respelled service or a
+// case-respelled EVM asset still counts toward the same spend
+// bucket, so alternating spellings cannot each spend the full
+// per-service or per-asset limit. Credential secrets and
+// descriptive text are not identifier words and are untouched.
+// eslint-disable-next-line no-control-regex -- Wallet identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+// eslint-disable-next-line no-control-regex -- Configured and service words keep only the shipped interior ASCII space; every other control or invisible character is refused.
+const refusedLabelCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+// A refused word that must stay present (so an allowlist never
+// reads as empty and a requested account never falls back to the
+// primary one) is replaced by a word no producer issues and no
+// clean word equals.
+export const walletRefusedWord = "\u0000"
+
+export function readWalletIdentifierWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function walletIdentifierWordsValid(
+  identifiers: readonly (readonly [string | undefined, number])[],
+): boolean {
+  return identifiers.every(
+    ([value, limit]) => value === undefined || readWalletIdentifierWord(value, limit) === value,
+  )
+}
+
+export function hasWalletRefusedCharacter(value: string): boolean {
+  return refusedLabelCharacter.test(value)
+}
+
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]/gu, (ch) => ch.toLowerCase())
+}
+
+// A granting word from a fixed set reads exact-literal only: no
+// padding and no case fold was shipped for it.
+export function readWalletExactWord(
+  value: unknown,
+  allowed: readonly string[],
+): string | undefined {
+  const word = readWalletIdentifierWord(value, 128)
+  return word !== undefined && allowed.includes(word) ? word : undefined
+}
+
+// A configured word keeps only its shipped ASCII-space padding,
+// with interior ASCII spaces kept for list settings
+// ("0xdead, 0xbeef"); any other respelling is refused rather
+// than cleaned into the granting word.
+export function readWalletConfigWord(value: unknown, limit = 4096): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/^ +| +$/gu, "")
+  if (folded === "" || folded.length > limit || refusedLabelCharacter.test(folded)) return undefined
+  return folded
+}
+
+// The service word keeps its shipped ASCII-space padding and
+// ASCII case fold, with interior ASCII spaces kept; any other
+// respelling is refused rather than matched to the clean service.
+export function readWalletServiceWord(value: unknown, limit = 128): string | undefined {
+  const folded = readWalletConfigWord(value, limit)
+  return folded === undefined ? undefined : asciiLower(folded)
+}
+
+// Protective only: folds padding and invisible respelling so a
+// respelled word still counts toward its bucket, and never grants
+// anything. A blank-ish word folds to nothing.
+export function readWalletProtectiveWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/gu, "")
+  return folded === "" ? undefined : folded
+}
+
+// Protective spend-bucket key for a service: every spelling that
+// resolves to the same configured cap tag counts toward one
+// bucket, so "foo-bar", "FOO_BAR" and a respelled repeat cannot
+// each spend the full per-service limit.
+export function walletServiceBucketWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return asciiLower(value).replace(/[^a-z0-9]+/gu, "_").replace(/^_+|_+$/gu, "")
+}
+
+// Protective spend-bucket key for an asset: a case-respelled EVM
+// token address or "native" still counts toward the same bucket.
+// A Solana mint is case-sensitive base58 and is never folded.
+export function walletAssetBucketWord(value: unknown): string {
+  const folded = readWalletProtectiveWord(value)
+  if (folded === undefined) return ""
+  if (/^0x[0-9a-fA-F]{40}$/u.test(folded)) return asciiLower(folded)
+  return asciiLower(folded) === "native" ? "native" : folded
+}

@@ -7,6 +7,7 @@ import {
 } from "@elizaos/plugin-wallet-client"
 import { familyNames, familyOf } from "./networks.vibe"
 import { WalletRefused, WalletUnreachable, type Wallet } from "./wallet.vibe"
+import { readWalletIdentifierWord, readWalletServiceWord, walletIdentifierWordsValid, walletRefusedWord } from "./identifier-words.vibe"
 
 module node {
   export function privateResponse(status: number, body: object): Response {
@@ -104,7 +105,7 @@ export function walletRoutes(wallet: Wallet): WalletRoute[] {
       handler: ({ query, signal }) => {
         if (query.size === 0) return replied(wallet.holdings(), signal)
         const family = familyOf(query.get("family") ?? "")
-        const address = query.get("account")
+        const address = readWalletIdentifierWord(query.get("account"), 512)
         return family === undefined || address === undefined ? malformed : replied(wallet.holdings({ family, address }), signal)
       },
     },
@@ -117,9 +118,9 @@ export function walletRoutes(wallet: Wallet): WalletRoute[] {
         const family = familyOf(sent?.family ?? "")
         if (sent === undefined || family === undefined) return malformed
         return replied(Effect.map(wallet.ask({
-          family, token: sent.token ?? "", recipient: sent.recipient.trim(), amount: sent.amount.trim(),
-          ...(sent.account === undefined ? {} : { account: sent.account }),
-          ...(sent.service === undefined ? {} : { service: sent.service }),
+          family, token: sent.token === undefined || sent.token === "" ? "" : (readWalletIdentifierWord(sent.token, 512) ?? walletRefusedWord), recipient: readWalletIdentifierWord(sent.recipient, 512) ?? walletRefusedWord, amount: readWalletIdentifierWord(sent.amount, 128) ?? walletRefusedWord,
+          ...(sent.account === undefined ? {} : { account: readWalletIdentifierWord(sent.account, 512) ?? walletRefusedWord }),
+          ...(sent.service === undefined ? {} : { service: readWalletServiceWord(sent.service) ?? walletRefusedWord }),
         }, "OwnerAsks"), ({ request }) => request), signal)
       },
     },
@@ -148,8 +149,9 @@ export function walletRoutes(wallet: Wallet): WalletRoute[] {
       handler: ({ query, signal }) => {
         const family = familyOf(query.get("family") ?? "")
         if (family === undefined) return malformed
-        const asset = query.get("asset")
-        const service = query.get("service")
+        const asset = query.get("asset") === undefined ? undefined : readWalletIdentifierWord(query.get("asset"), 512)
+        const service = query.get("service") === undefined ? undefined : readWalletServiceWord(query.get("service"))
+        if ((query.get("asset") !== undefined && asset === undefined) || (query.get("service") !== undefined && service === undefined)) return malformed
         return replied(wallet.spendRoom({
           family,
           ...(asset === undefined ? {} : { asset }),
@@ -163,8 +165,11 @@ export function walletRoutes(wallet: Wallet): WalletRoute[] {
         const sent = Option.getOrUndefined(previewOperationBody(body ?? {}))
         const family = familyOf(sent?.family ?? "")
         if (sent === undefined || family === undefined) return malformed
+        if (!walletIdentifierWordsValid([[sent.chainId, 128], [sent.account, 512], [sent.recipient, 512], [sent.asset, 512], [sent.atomicUnits, 128]])) return malformed
+        const service = sent.service === undefined ? undefined : readWalletServiceWord(sent.service)
+        if (sent.service !== undefined && service === undefined) return malformed
         const { family: _familyName, ...rest } = sent
-        return replied(Effect.map(wallet.previewOperation({ ...rest, family }), (preview): WalletOperationPreviewResponse => ({
+        return replied(Effect.map(wallet.previewOperation({ ...rest, ...(service === undefined ? {} : { service }), family }), (preview): WalletOperationPreviewResponse => ({
           intentId: preview.run.intent.intentId,
           commitment: preview.run.intent.commitment,
           family: familyNames[preview.terms.family],

@@ -4,6 +4,7 @@ import { walletContextProvider } from "../gen/wallet.effect.vibe"
 import { shownUnits, type WalletHoldings, type WalletOperation, type WalletRequestRow, type WalletStatus } from "@elizaos/plugin-wallet-client"
 import { walletAction, type WalletActionInput } from "../gen/wallet__requests.effect.vibe"
 import { WalletRefused, WalletUnreachable, type Wallet, type WalletTransferInput } from "./wallet.vibe"
+import { readWalletIdentifierWord, walletRefusedWord } from "./identifier-words.vibe"
 
 const unreachable = "The wallet could not reach its network. Nothing was sent."
 const noneWaits = "No transfer waits for the owner's decision."
@@ -51,7 +52,8 @@ const refusals: Record<Exclude<WalletStatus["custody"], "ready" | "none">, strin
 type Transfer = Extract<WalletActionInput, { readonly tag: "Quote" | "Request" }>
 
 function transferOf(asked: Transfer): WalletTransferInput {
-  return { family: asked.chain === "Evm" ? "EvmWallet" : "SolanaWallet", token: asked.token.tag === "SomeText" ? asked.token.given : "", recipient: asked.recipient.trim(), amount: asked.amount.trim() }
+  const token = asked.token.tag === "SomeText" ? asked.token.given : ""
+  return { family: asked.chain === "Evm" ? "EvmWallet" : "SolanaWallet", token: token === "" ? "" : (readWalletIdentifierWord(token, 512) ?? walletRefusedWord), recipient: readWalletIdentifierWord(asked.recipient, 512) ?? walletRefusedWord, amount: readWalletIdentifierWord(asked.amount, 128) ?? walletRefusedWord }
 }
 
 type Answer<F> = Handled<F> | Refused
@@ -126,7 +128,7 @@ export function walletAgentAction(wallet: Wallet, ownerId: string): Action {
         const lines = operations.slice(0, 10).map(operationLine)
         return { text: lines.length === 0 ? "This wallet has sent nothing yet." : ["Recent transfers:", ...lines].join("\n"), data: { operations: [...operations] }, filed: [] }
       }),
-      Reconcile: (asked, { message }) => answered(wallet, ownerId, message, () => wallet.reconcile(asked.intentId.trim()), (operation) =>
+      Reconcile: (asked, { message }) => answered(wallet, ownerId, message, () => wallet.reconcile(readWalletIdentifierWord(asked.intentId, 512) ?? walletRefusedWord), (operation) =>
         ({ text: `Wallet outcome: ${outcomes[operation.status]}`, data: { ...operation }, filed: [] })),
     },
   })

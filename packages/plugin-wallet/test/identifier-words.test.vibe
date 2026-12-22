@@ -1,0 +1,90 @@
+// spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/requests.md, "WALLET reads the owner's wallet and asks for a transfer"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readWalletConfigWord,
+  readWalletExactWord,
+  readWalletIdentifierWord,
+  readWalletProtectiveWord,
+  readWalletServiceWord,
+  walletAssetBucketWord,
+  walletIdentifierWordsValid,
+  walletRefusedWord,
+  walletServiceBucketWord,
+} from "../src/identifier-words.vibe"
+import { allowedRecipients, familyOf, networkPlan, spendCaps } from "../src/networks.vibe"
+import { evmSigns } from "../src/evm.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+describe(`wallet identifier words (spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment")`, () => {
+  it.effect(`reads shipped identifier spellings unchanged and refuses padded, blank or respelled words instead of cleaning them`, effect {
+    for (const word of ["evm", "solana", "1", "native", "0.5", "inference", "intent-1", "0x000000000000000000000000000000000000dEaD"]) {
+      try equal(readWalletIdentifierWord(word, 512), word)
+    }
+    try equal(walletIdentifierWordsValid([["intent-1", 512], [undefined, 512]]), true)
+    try equal(walletIdentifierWordsValid([[" intent-1", 512]]), false)
+    for (const word of [" intent-1", "intent-1 ", "\tintent-1", "", " ", "intent\u200b-1", "\u00a0intent-1\u00a0", "intent-1\u202e", "\ufeffintent-1"]) {
+      try equal(readWalletIdentifierWord(word, 512), undefined)
+    }
+    try equal(readWalletIdentifierWord("x".repeat(513), 512), undefined)
+    try equal(readWalletIdentifierWord(42, 512), undefined)
+    // Granting words from a fixed set read exact-literal only.
+    try equal(readWalletExactWord("evm", ["evm", "solana"]), "evm")
+    for (const word of ["EVM", " evm", "\u00a0evm", "evm\u200b"]) {
+      try equal(readWalletExactWord(word, ["evm", "solana"]), undefined)
+    }
+    try equal(familyOf("evm"), "EvmWallet")
+    try equal(familyOf("solana"), "SolanaWallet")
+    try equal(familyOf(" EVM "), undefined)
+    try equal(familyOf("\u00a0evm"), undefined)
+    // Protective fold: a respelled repeat still counts or dedupes.
+    try equal(readWalletProtectiveWord(" inference "), "inference")
+    try equal(readWalletProtectiveWord("\u200bfoo\u00a0bar"), "foobar")
+    try equal(readWalletProtectiveWord("   "), undefined)
+  })
+
+  it.effect(`keeps the shipped ASCII-space config and service folds and refuses every other respelling`, effect {
+    try equal(readWalletConfigWord(" 1 "), "1")
+    try equal(readWalletConfigWord("0xdead, 0xbeef"), "0xdead, 0xbeef")
+    try equal(readWalletConfigWord("http://localhost:8545"), "http://localhost:8545")
+    for (const word of ["\u00a01", "\t1", "1\n", "\u200b1", "1\u202e", "", "   "]) {
+      try equal(readWalletConfigWord(word), undefined)
+    }
+    try equal(readWalletServiceWord(" Inference "), "inference")
+    try equal(readWalletServiceWord("my service"), "my service")
+    for (const word of ["\u00a0inference", "inference\t", "infer\u200bence", ""]) {
+      try equal(readWalletServiceWord(word), undefined)
+    }
+    // Protective spend buckets fold respelling and never grant.
+    try equal(walletServiceBucketWord("foo-bar"), "foo_bar")
+    try equal(walletServiceBucketWord("FOO_BAR"), "foo_bar")
+    try equal(walletServiceBucketWord("foo\u00a0bar"), "foo_bar")
+    try equal(walletServiceBucketWord("inference"), "inference")
+    try equal(walletAssetBucketWord("0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"), "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48")
+    try equal(walletAssetBucketWord("Native"), "native")
+    try equal(walletAssetBucketWord("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v")
+  })
+
+  it.effect(`refuses respelled allowlist, network, cap and signing words with clean positive controls`, effect {
+    const setting = (values: Record<string, string>) => (key: string) => values[key] ?? ""
+    try equal(allowedRecipients(setting({ WALLET_TRANSFER_RECIPIENTS: "0xdead, 0xbeef" })), ["0xdead", "0xbeef"])
+    // A respelled allowlist entry never reads as an empty (unrestricted) list.
+    try equal(allowedRecipients(setting({ WALLET_TRANSFER_RECIPIENTS: "\u00a00xdead\u00a0" })), [walletRefusedWord])
+    try equal(allowedRecipients(setting({})), [])
+    const plan = networkPlan(setting({ WALLET_EVM_RPC_URL: "https://rpc.example", WALLET_EVM_CHAIN_ID: "1" }), "EvmWallet")
+    try equal(plan?.chainId, "1")
+    try equal(plan?.rpc, "https://rpc.example")
+    try equal(networkPlan(setting({ WALLET_EVM_RPC_URL: "https://rpc.example", WALLET_EVM_CHAIN_ID: "\u00a01" }), "EvmWallet"), undefined)
+    try equal(networkPlan(setting({ WALLET_EVM_RPC_URL: "\thttps://rpc.example", WALLET_EVM_CHAIN_ID: "1" }), "EvmWallet"), undefined)
+    try equal(networkPlan(setting({ WALLET_EVM_RPC_URL: "https://rpc.example", WALLET_EVM_CHAIN_ID: "1", WALLET_EVM_MAX_FEE_ATOMIC: "\u00a01000" }), "EvmWallet"), undefined)
+    try equal(networkPlan(setting({ WALLET_EVM_RPC_URL: "https://rpc.example", WALLET_EVM_CHAIN_ID: "1", WALLET_EVM_MAX_FEE_ATOMIC: "1000" }), "EvmWallet")?.feeCap, "1000")
+    try equal(spendCaps(setting({ WALLET_EVM_MAX_REQUEST_ATOMIC: "1000" }), "EvmWallet")?.globalRequest, "1000")
+    try equal(spendCaps(setting({ WALLET_EVM_MAX_REQUEST_ATOMIC: "\u00a01000" }), "EvmWallet"), undefined)
+    try equal(evmSigns("1", "https://rpc.example"), true)
+    try equal(evmSigns("31337", "http://localhost:8545"), true)
+    try equal(evmSigns("31337", "http://local\thost:8545"), false)
+    try equal(evmSigns("31337", " http://localhost:8545 "), false)
+    try equal(evmSigns("\u00a031337", "http://localhost:8545"), false)
+    try equal(evmSigns("31337", "https://rpc.example"), false)
+  })
+})

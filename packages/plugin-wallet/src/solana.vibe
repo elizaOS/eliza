@@ -9,6 +9,7 @@ module node {
   import { compileTransaction, getBase64EncodedWireTransaction, getSignatureFromTransaction, signTransaction, type Transaction } from "@solana/transactions"
   import type { AssetTransfer, ChainAccount, ChainSigner, TokenFacts, WalletNetwork } from "./chain.vibe"
   import { jsonRpc } from "./rpc.vibe"
+  import { readWalletIdentifierWord } from "./identifier-words.vibe"
 
   type Blockhash = BlockhashLifetimeConstraint["blockhash"]
 
@@ -42,7 +43,7 @@ module node {
   const Statuses = Schema.Struct({ value: Schema.Array(Schema.NullOr(Schema.Struct({ confirmationStatus: Schema.NullOr(Schema.String), err: Schema.Unknown }))) })
 
   function addressOf(input: string): Address {
-    if (!isAddress(input)) throw new Error("A Solana address is 32 bytes written in base58")
+    if (readWalletIdentifierWord(input, 128) === undefined || !isAddress(input)) throw new Error("A Solana address is 32 bytes written in base58")
     return input
   }
 
@@ -146,6 +147,7 @@ module node {
       },
       quote: async (transfer) => ({ maximumFee: String(await feeOf(await unsigned(transfer))) }),
       receipt: async (signature) => {
+        if (readWalletIdentifierWord(signature, 128) === undefined) return "unresolved"
         const [status] = (await rpc("getSignatureStatuses", [[signature], { searchTransactionHistory: true }], Statuses)).value
         if (status?.confirmationStatus !== "finalized") return "unresolved"
         return status.err === null ? "confirmed" : "failed"
