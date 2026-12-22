@@ -13,6 +13,7 @@ import {
   fetchSlackFileBytes,
   isTrustedSlackFileUrl,
   slackConversationOf,
+  slackSendDestination,
   slackModuleWith,
   slackUserScopes,
   slackWriteRetries,
@@ -1649,6 +1650,10 @@ describe('Slack security hardening for webhooks and inbound file downloads (spec
 
     guard.reset()
     assert.deepStrictEqual(guard.getState().seenKeys, [])
+    assert.strictEqual(slackSendDestination({ channelId: "   " }), undefined)
+    assert.strictEqual(slackSendDestination({}), undefined)
+    assert.deepStrictEqual(slackSendDestination({ channelId: " C1 ", threadId: "   " }), { channelId: "C1", threadId: undefined })
+    assert.deepStrictEqual(slackSendDestination({ channelId: "C1", threadId: " 1700000000.000001 " }), { channelId: "C1", threadId: "1700000000.000001" })
   })
 
   it.effect('enforces the Slack file-host HTTPS allowlist and rejects HTML login pages, redirects, and oversized downloads (spec/slack/security.md, "Inbound Slack file downloads require HTTPS on an allowlisted Slack file host and reject HTML login pages")', effect () => {
