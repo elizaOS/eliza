@@ -58,5 +58,6 @@ export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: n
   const openedNativeSettings = changed.reading.kind === "not-allowed"
     ? (try tryPromise(() => device.openSoundSettings())).outcome === "Opened"
     : false
-  return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
+  const observed = changed.stream === stream && !(requestedLevel > 0 && changed.muted === "on") && observedLevel(changed.reading, requestedLevel)
+  return settingsOutcome(limits, requestedLevel, observed, openedNativeSettings)
 }
