@@ -450,6 +450,13 @@ it.effect('Search notes by their written text (spec/notes/records.md, "A read by
     [byColor.notes.map((note) => note.title), byText.notes.map((note) => note.title)],
     [[], ["Buy milk"]],
   ))
+  try notes.create({ content: "Groceries\nmilk\noat bars" })
+  const scattered = try notes.list({ content: "oat milk" })
+  const acrossNotes = try notes.list({ content: "oat sunday" })
+  try Effect.try(() => assert.deepStrictEqual(
+    [scattered.notes.map((note) => note.title), acrossNotes.notes.map((note) => note.title)],
+    [["Groceries"], []],
+  ))
 })
 
 it.effect('The edit forms the Notes actions describe pass their own parameter schemas, so an item can be added and removed (spec/notes/records.md, "Removing one item from a list is an edit of that note, never a delete")', effect () => {
