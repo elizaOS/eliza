@@ -135,41 +135,58 @@ A button sends a form when it is a submit button that belongs to one, by
 nesting or by its `form` attribute, or when it is the inside of a component
 that says it submits. A button with no type outside every form sends nothing
 by itself, so its missing type is no sign of a final action, but it is pressed
-only when its effect is plain: a routine control or a way to close or decline.
+only when its effect is plain: a routine control, or one that only closes
+something on the screen, such as Close, Dismiss or an X. Decline, Reject,
+Skip, Not now, Maybe later and No thanks can answer an invitation or change an
+order, so on such a button they are left to the person.
 
 Routine controls are a short list: add to a cart or bag, quantity up and down,
-playback and volume, and search. The whole name must say so, and any other
-words the control shows must agree with it. Everything else is unknown, and
-the person presses it. A price anywhere in the page's text leaves only the
-routine controls and those whose effect the browser itself defines, such as a
-link to another address or a checkbox. Starting playback there also needs a
-player on the page. A card or bank box on the page leaves only those the
-browser defines. Commit words, the host's own commit words and a button that
-sends a form always need the grant, whatever else the control says.
+playback and volume, and search. The whole name must say so and name no second
+action, such as "and reorder" or "rent". Every other word the control shows,
+the text of its pictures included, must be a run of whole words from that name
+or name the same effect. Everything else is unknown, and the person presses it.
+
+A price anywhere in the page's text leaves only the routine controls and those
+whose effect the browser itself defines, such as a link to another address or
+a checkbox. A playback control there also needs its own player: an audio or
+video element it names with `aria-controls` or shares a player box with. That
+box shows no price, is not the page, its main part or a form, and holds none
+of the page's headers, footers, menus or forms. A muted video that loops is
+decoration, not a player.
+
+A card or bank box on the page leaves only the controls the browser defines.
+A visible frame from another site cannot be read. One whose title, name or
+address speaks of a card, a payment, a bank or a checkout counts as a card
+box. One with no title at all is unknown, and beside a price it leaves the
+routine controls to the person too. Commit words, the host's own commit words
+and a button that sends a form always need the grant, whatever else the
+control says.
 
 ```quint
 type ControlEffect = CartEffect | PlaybackEffect | SearchEffect | CloseEffect | UnknownEffect
 type ButtonForm = SendsForm | UntypedAlone | OrdinaryControl
 type MoneyShown = NoMoney | PriceShown | CardBoxShown
-type ControlFacts = { commitWords: bool, buttonForm: ButtonForm, effect: ControlEffect, browserDefines: bool, playerReady: bool, money: MoneyShown }
+type ControlFacts = { commitWords: bool, buttonForm: ButtonForm, effect: ControlEffect, browserDefines: bool, ownPlayer: bool, unknownFrame: bool, money: MoneyShown }
 pure def isRoutine(c: ControlFacts): bool = c.effect == CartEffect or c.effect == PlaybackEffect or c.effect == SearchEffect
 pure def lockedByMoney(c: ControlFacts): bool =
   not(c.browserDefines) and (c.money == CardBoxShown or
-    (c.money == PriceShown and (not(isRoutine(c)) or (c.effect == PlaybackEffect and not(c.playerReady)))))
+    (c.money == PriceShown and (not(isRoutine(c)) or c.unknownFrame or (c.effect == PlaybackEffect and not(c.ownPlayer)))))
 pure def needsGrant(c: ControlFacts): bool =
   c.commitWords or c.buttonForm == SendsForm or lockedByMoney(c) or
     (c.buttonForm == UntypedAlone and not(isRoutine(c)) and c.effect != CloseEffect)
 pure val controlValues: Set[ControlFacts] = tuples(Set(true, false), Set(SendsForm, UntypedAlone, OrdinaryControl),
-    Set(CartEffect, PlaybackEffect, SearchEffect, CloseEffect, UnknownEffect), Set(true, false), Set(true, false), Set(NoMoney, PriceShown, CardBoxShown))
-  .map(c => { commitWords: c._1, buttonForm: c._2, effect: c._3, browserDefines: c._4, playerReady: c._5, money: c._6 })
+    Set(CartEffect, PlaybackEffect, SearchEffect, CloseEffect, UnknownEffect), Set(true, false), Set(true, false), Set(true, false), Set(NoMoney, PriceShown, CardBoxShown))
+  .map(c => { commitWords: c._1, buttonForm: c._2, effect: c._3, browserDefines: c._4, ownPlayer: c._5, unknownFrame: c._6, money: c._7 })
 pure def lawCommitWordsAndFormsAlwaysNeedAGrant(control: ControlFacts): bool =
   (control.commitWords or control.buttonForm == SendsForm) implies needsGrant(control)
 pure def lawUnknownEffectBesideMoneyNeedsAGrant(control: ControlFacts): bool =
   (control.effect == UnknownEffect and control.money != NoMoney and not(control.browserDefines)) implies needsGrant(control)
 pure def lawNothingActiveIsPressedBesideACardBox(control: ControlFacts): bool =
   (control.money == CardBoxShown and not(control.browserDefines)) implies needsGrant(control)
+pure def lawPlayBesideAPriceNeedsItsOwnPlayer(control: ControlFacts): bool =
+  (control.effect == PlaybackEffect and control.money == PriceShown and not(control.browserDefines) and not(needsGrant(control))) implies control.ownPlayer
 pure def lawAMissingTypeAloneNeedsNoGrant(control: ControlFacts): bool =
-  (control.buttonForm == UntypedAlone and control.effect == CartEffect and not(control.commitWords) and control.money != CardBoxShown) implies not(needsGrant(control))
+  (control.buttonForm == UntypedAlone and control.effect == CartEffect and not(control.commitWords) and control.money != CardBoxShown and not(control.unknownFrame)) implies not(needsGrant(control))
 ```
 
 ### A binding is replaced only by a newer revision, and a task's epoch never goes back

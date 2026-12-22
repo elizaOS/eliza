@@ -13,6 +13,7 @@ import {
   pageCommand,
   type PageCommandHost,
 } from "../browser/src/page-command.mjs";
+import { needsGrant, type ControlFacts } from "../gen/os__browser__pageCommands.ts";
 import {
   pageGuidance,
   walkthroughGuidanceHud,
@@ -462,46 +463,88 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
 
   it('presses only plainly routine controls without a grant, and reads a page and a description of it alike (spec/os/browser/pageCommands.md, "A control is pressed without a grant beside a price only when it is plainly routine, and never beside a card box")', async () => {
     const p = await ensureBrowser();
-    const player = "<video></video>";
     const price = "<p>Whole milk $4.99</p>";
+    const jackpot = "<h1>$5,000,000 jackpot</h1>";
     const card = '<label>Card number <input autocomplete="cc-number"></label>';
-    const cases: readonly (readonly [string, string, "observe" | "navigate" | "stage" | "commit"])[] = [
-      ["", "<button id=c>Play</button>", "navigate"],
-      ["", "<button id=c type=submit>Play</button>", "navigate"],
-      ["", "<button id=c>Close</button>", "observe"],
-      ["", "<button id=c>Add to cart</button>", "stage"],
-      ["", "<button id=c>Rent</button>", "commit"],
-      ["", "<button id=c>Next</button>", "commit"],
-      ["", "<button id=c type=button>Next</button>", "navigate"],
-      ["", "<button id=c>Send</button>", "commit"],
-      ["", "<button id=c>Delete playlist</button>", "commit"],
-      ["", "<form action=/sent><button id=c>Play</button></form>", "commit"],
-      ["", "<form id=f action=/sent></form><button id=c form=f>Play</button>", "commit"],
-      ["", "<form action=/sent><button id=c type=button>Play</button></form>", "navigate"],
-      ["", "<form action=/sent><button id=c>Search</button></form>", "commit"],
-      [price, "<button id=c>Add to cart</button>", "stage"],
-      [price, "<button id=c type=button>Add to cart $4.99</button>", "stage"],
-      [price, '<button id=c type=button aria-label="Add Whole Milk to cart">Add</button>', "stage"],
-      [price, '<button id=c type=button aria-label="Increase quantity of Whole Milk">+</button>', "stage"],
-      [price, "<div id=c role=button tabindex=0>Decrease quantity</div>", "stage"],
-      [price, "<button id=c type=button>Search</button>", "stage"],
-      [price, "<button id=c>Pause</button>", "navigate"],
-      [price, "<button id=c type=button>Play</button>", "commit"],
-      [price + player, "<button id=c>Play (k)</button>", "navigate"],
-      [price + player, "<button id=c type=button>Play for $5</button>", "commit"],
-      [price, "<button id=c type=button>Buy now</button>", "commit"],
-      [price, "<button id=c type=button>Remove</button>", "commit"],
-      [price, "<button id=c type=button>Continue</button>", "commit"],
-      [price, "<button id=c type=button>Rent</button>", "commit"],
-      [price, "<button id=c type=button>Add friend</button>", "commit"],
-      [price, "<button id=c type=button>Add to cart and check out</button>", "commit"],
-      [price, '<button id=c type=button aria-label="Add to cart">Rent it today</button>', "commit"],
-      [price, '<button id=c type=button aria-label="Add to cart">Order now</button>', "commit"],
-      [price, "<form action=/sent><button id=c>Add to cart</button></form>", "commit"],
-      [card, "<button id=c type=button>Add to cart</button>", "commit"],
-      [price + card + player, "<button id=c type=button>Pause</button>", "commit"],
+    const frame = (title: string) => `<iframe src="https://frames.other.example/box"${title} width=200 height=40></iframe>`;
+    const advert = frame(' title="Advertisement"');
+    const untitled = frame("");
+    const cardFrame = frame(' title="Secure card payment input frame"');
+    const cases: readonly (readonly [string, string, "observe" | "navigate" | "stage" | "commit", Partial<ControlFacts>])[] = [
+      ["", "<button id=c>Play</button>", "navigate", { buttonForm: "UntypedAlone", effect: "PlaybackEffect" }],
+      ["", "<button id=c type=submit>Play</button>", "navigate", { buttonForm: "UntypedAlone", effect: "PlaybackEffect" }],
+      ["", "<button id=c>Close</button>", "observe", { buttonForm: "UntypedAlone", effect: "CloseEffect" }],
+      ["", "<button id=c>✕</button>", "observe", { buttonForm: "UntypedAlone", effect: "CloseEffect" }],
+      ["", "<button id=c>Dismiss</button>", "observe", { buttonForm: "UntypedAlone", effect: "CloseEffect" }],
+      ["", "<button id=c>Close dialog</button>", "observe", { buttonForm: "UntypedAlone", effect: "CloseEffect" }],
+      ["", "<button id=c>Necessary cookies only</button>", "observe", { buttonForm: "UntypedAlone", effect: "CloseEffect" }],
+      ["", "<button id=c>Decline</button>", "commit", { buttonForm: "UntypedAlone" }],
+      ["", "<button id=c>Reject</button>", "commit", { buttonForm: "UntypedAlone" }],
+      ["", "<button id=c>Reject all</button>", "commit", { buttonForm: "UntypedAlone" }],
+      ["", "<button id=c>Skip</button>", "commit", { buttonForm: "UntypedAlone" }],
+      ["", "<button id=c>Not now</button>", "commit", { buttonForm: "UntypedAlone" }],
+      ["", "<button id=c>Maybe later</button>", "commit", { buttonForm: "UntypedAlone" }],
+      ["", "<button id=c>No thanks</button>", "commit", { buttonForm: "UntypedAlone" }],
+      ["", '<button id=c aria-label="Close">Decline</button>', "commit", { buttonForm: "UntypedAlone" }],
+      ["", "<button id=c>Add to cart</button>", "stage", { buttonForm: "UntypedAlone", effect: "CartEffect" }],
+      ["", "<button id=c>Rent</button>", "commit", { buttonForm: "UntypedAlone" }],
+      ["", "<button id=c>Next</button>", "commit", { buttonForm: "UntypedAlone" }],
+      ["", "<button id=c type=button>Next</button>", "navigate", {}],
+      ["", "<button id=c>Send</button>", "commit", { buttonForm: "UntypedAlone", commitWords: true }],
+      ["", "<button id=c>Delete playlist</button>", "commit", { buttonForm: "UntypedAlone", commitWords: true }],
+      ["", "<form action=/sent><button id=c>Play</button></form>", "commit", { buttonForm: "SendsForm", effect: "PlaybackEffect" }],
+      ["", "<form id=f action=/sent></form><button id=c form=f>Play</button>", "commit", { buttonForm: "SendsForm", effect: "PlaybackEffect" }],
+      ["", "<form action=/sent><button id=c type=button>Play</button></form>", "navigate", { effect: "PlaybackEffect" }],
+      ["", "<form action=/sent><button id=c>Search</button></form>", "commit", { buttonForm: "SendsForm", effect: "SearchEffect" }],
+      [price, "<button id=c>Add to cart</button>", "stage", { buttonForm: "UntypedAlone", effect: "CartEffect" }],
+      [price, "<button id=c><span>Add</span><span> to cart</span><i hidden>Added</i></button>", "stage", { buttonForm: "UntypedAlone", effect: "CartEffect" }],
+      [price, "<button id=c type=button>Add to cart $4.99</button>", "stage", { effect: "CartEffect" }],
+      [price, '<button id=c type=button aria-label="Add Whole Milk to cart">Add</button>', "stage", { effect: "CartEffect" }],
+      [price, '<button id=c type=button aria-label="Increase quantity of Whole Milk">+</button>', "stage", { effect: "CartEffect" }],
+      [price, "<div id=c role=button tabindex=0>Decrease quantity</div>", "stage", { effect: "CartEffect" }],
+      [price, "<button id=c type=button>Search</button>", "stage", { effect: "SearchEffect" }],
+      [price, "<button id=c type=button>Close</button>", "commit", { effect: "CloseEffect" }],
+      [price, '<input id=c type=checkbox aria-label="Gift wrap">', "stage", { browserDefines: true }],
+      [price, "<button id=c type=button>Rent</button>", "commit", {}],
+      [price, "<button id=c type=button>Add friend</button>", "commit", {}],
+      [price, "<button id=c type=button>Buy now</button>", "commit", { commitWords: true }],
+      [price, "<button id=c type=button>Remove</button>", "commit", { commitWords: true }],
+      [price, "<button id=c type=button>Continue</button>", "commit", { commitWords: true }],
+      [price, "<button id=c type=button>Add to cart and check out</button>", "commit", { commitWords: true }],
+      [price, '<button id=c type=button aria-label="Add to cart">Rent it today</button>', "commit", {}],
+      [price, '<button id=c type=button aria-label="Add to cart">Order now</button>', "commit", { commitWords: true }],
+      [price, '<button id=c type=button aria-label="Increase quantity for the weekly box and reorder">+</button>', "commit", {}],
+      [price, '<button id=c type=button aria-label="Add to cart"><img alt="Rent now" width=40 height=20></button>', "commit", {}],
+      [price, '<button id=c type=button aria-label="Add Parent Handbook to cart">Rent</button>', "commit", {}],
+      [price, "<form action=/sent><button id=c>Add to cart</button></form>", "commit", { buttonForm: "SendsForm", effect: "CartEffect" }],
+      [price + advert, "<button id=c type=button>Add to cart</button>", "stage", { effect: "CartEffect" }],
+      [price + untitled, "<button id=c type=button>Add to cart</button>", "commit", { effect: "CartEffect", unknownFrame: true }],
+      [untitled, "<button id=c type=button>Add to cart</button>", "stage", { effect: "CartEffect", unknownFrame: true }],
+      [price + cardFrame, "<button id=c type=button>Increase quantity</button>", "commit", { effect: "CartEffect" }],
+      [cardFrame, "<button id=c type=button>Next</button>", "commit", {}],
+      [price, "<div><video></video><button id=c>Play (k)</button></div>", "navigate", { buttonForm: "UntypedAlone", effect: "PlaybackEffect", ownPlayer: true }],
+      [price, "<div><video></video></div><button id=c type=button>Pause</button>", "commit", { effect: "PlaybackEffect" }],
+      [price, "<audio id=song></audio><button id=c type=button aria-controls=song>Play</button>", "navigate", { effect: "PlaybackEffect", ownPlayer: true }],
+      [price, "<button id=c type=button>Play</button>", "commit", { effect: "PlaybackEffect" }],
+      [price, "<div><video autoplay muted loop></video><button id=c>Play</button></div>", "commit", { buttonForm: "UntypedAlone", effect: "PlaybackEffect" }],
+      [jackpot, "<video autoplay muted loop></video><button id=c>Play</button>", "commit", { buttonForm: "UntypedAlone", effect: "PlaybackEffect" }],
+      ["", "<section><p>$5,000,000 jackpot</p><video></video><button id=c>Play</button></section>", "commit", { buttonForm: "UntypedAlone", effect: "PlaybackEffect", money: "PriceShown" }],
+      [price, "<div><video></video><button id=c type=button>Play for $5</button></div>", "commit", { ownPlayer: true }],
+      [card, "<button id=c type=button>Add to cart</button>", "commit", { effect: "CartEffect" }],
+      [price + card, "<div><video></video><button id=c type=button>Pause</button></div>", "commit", { effect: "PlaybackEffect", ownPlayer: true }],
     ];
-    for (const [index, [around, control, expected]] of cases.entries()) {
+    for (const [index, [around, control, expected, stated]] of cases.entries()) {
+      const facts: ControlFacts = {
+        commitWords: false,
+        buttonForm: "OrdinaryControl",
+        effect: "UnknownEffect",
+        browserDefines: false,
+        ownPlayer: false,
+        unknownFrame: false,
+        money: around.includes(card) || around.includes(cardFrame) ? "CardBoxShown" : around.includes("$") ? "PriceShown" : "NoMoney",
+        ...stated,
+      };
+      expect(needsGrant(facts), `the rule: ${around}${control}`).toBe(expected === "commit");
       await p.goto(`${portal}/blank-${index}`);
       await p.setContent(`<main>${around}${control}</main>`);
       await p.evaluate(`window.presses = 0; document.getElementById("c").addEventListener("click", (event) => { event.preventDefault(); window.presses++; })`);
@@ -517,9 +560,11 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
             role: element.role as string | null,
             label: String(element.label),
             visibleText: await p.locator("#c").innerText(),
+            imageText: element.imageText as string | null,
             submits: element.submits === true,
+            playsOwnMedia: facts.ownPlayer,
           },
-          { hasPaymentCredentialField: around.includes(card), showsPrice: around.includes(price), hasPlayer: around.includes(player) },
+          { hasPaymentCredentialField: facts.money === "CardBoxShown", showsPrice: facts.money === "PriceShown", hasUnknownFrame: facts.unknownFrame },
         ).consequence,
         `described: ${around}${control}`,
       ).toBe(expected);

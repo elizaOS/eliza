@@ -14,7 +14,9 @@ export interface ConsequenceTargetDescriptor {
   readonly label?: string | null;
   readonly inferredLabel?: string | null;
   readonly visibleText?: string | null;
+  readonly imageText?: string | null;
   readonly submits?: boolean;
+  readonly playsOwnMedia?: boolean;
   readonly sensitive?: string | null;
   readonly inert?: boolean;
   readonly hasHref?: boolean;
@@ -26,7 +28,7 @@ export interface ConsequenceTargetDescriptor {
 export interface ConsequenceContext {
   readonly hasPaymentCredentialField?: boolean;
   readonly showsPrice?: boolean;
-  readonly hasPlayer?: boolean;
+  readonly hasUnknownFrame?: boolean;
   readonly commitPattern?: RegExp | string | null;
 }
 
