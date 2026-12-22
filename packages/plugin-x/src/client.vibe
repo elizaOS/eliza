@@ -373,11 +373,17 @@ module node {
     client: TwitterApi,
     bytes: Uint8Array,
     mimeType: string,
+    altText?: string,
   ): Promise<string> {
-    return client.v1.uploadMedia(Buffer.from(bytes), { mimeType })
+    const mediaId = await client.v1.uploadMedia(Buffer.from(bytes), { mimeType })
+    if (altText !== undefined && altText.trim().length > 0) {
+      await client.v1.createMediaMetadata(mediaId, { alt_text: { text: altText } })
+    }
+    return mediaId
   }
 }
 import { bytesToBase64, uploadSdkMediaV1, xHttpRequest } from node
+export { uploadSdkMediaV1 }
 
 export interface XApiClientOptions {
   readonly credentials: XCredentials
@@ -806,7 +812,7 @@ export class XApiClient {
       if (!id) throw new ElizaError("X media upload returned no media_id", { code: "X_MEDIA_UPLOAD_FAILED" })
       return id
     }
-    return this.runSdk((sdk) => uploadSdkMediaV1(sdk, media.data, media.mediaType))
+    return this.runSdk((sdk) => uploadSdkMediaV1(sdk, media.data, media.mediaType, media.altText))
   }
 
   async sendTweet(
