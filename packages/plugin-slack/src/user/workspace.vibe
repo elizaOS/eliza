@@ -932,7 +932,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     remove: (accountId, channel, ts) => Effect.asVoid(accounts.withToken(accountId, (account) => call(account, "chat.delete", { channel, ts }, Done))),
     react: effect (accountId, channel, ts, name, add) => {
       const idempotent = add ? "already_reacted" : "no_reaction"
-      accounts.withToken(accountId, (account) => call(account, add ? "reactions.add" : "reactions.remove", { channel, timestamp: ts, name: name.replace(/^:|:$/g, "") }, Done)) catch effect (failure) => {
+      accounts.withToken(accountId, (account) => call(account, add ? "reactions.add" : "reactions.remove", { channel, timestamp: ts, name: name.trim().replace(/^:+|:+$/g, "") }, Done)) catch effect (failure) => {
         if (failure._tag === "SlackRefused" && failure.code === idempotent) return
         throw failure
       }
