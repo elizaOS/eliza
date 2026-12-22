@@ -777,7 +777,15 @@ function parseGradleIncludedModules(root: string): string[] {
           const raw = strMatch[1]!.trim().replace(/^:+/, "");
           if (!raw) continue;
           const rel = normalizeRelPosix(raw.replaceAll(":", "/"));
-          if (rel && !rel.startsWith("..")) modules.push(rel);
+          let depth = 0;
+          let escapes = false;
+          for (const segment of rel.split("/")) {
+            if (segment === "..") {
+              depth -= 1;
+              if (depth < 0) escapes = true;
+            } else if (segment && segment !== ".") depth += 1;
+          }
+          if (rel && !escapes) modules.push(rel);
         }
       }
     } catch { /* ignore unreadable settings.gradle */ }
