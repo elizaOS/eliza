@@ -429,15 +429,16 @@ export const leaseRoutes: ReadonlyArray<Route> = [
     path: "/api/v1/app-auth/mobile/lease",
     auth: "Public",
     handler: (context) => effect {
+      try admit({ subject: clientAddress(context), scope: refreshPerIp.name, limit: refreshPerIp.limit, widthMs: refreshPerIp.windowMs })
       const refresh = bearerToken(context.request.headers.authorization)
       if (refresh === undefined || !leaseRefreshPattern.test(refresh)) throw refused("AuthenticationRequired", "CredentialUnknown")
       const store = try Store
-      try store.transaction(effect (tx: Tx) => {
-        const lease = try presentedLease(tx, refresh, context.now)
-        if (lease === undefined || lease.presented < lease.family.generation) throw refused("AuthenticationRequired", "CredentialUnknown")
-        if (lease.family.phase !== "Live" && lease.family.phase !== "Offered") throw refused("AuthenticationRequired", "CredentialRevoked")
-        try endLease(tx, lease.grantKey, context.now)
-      })
+      try leaseRefusedOr(try store.transaction(effect (tx: Tx) => {
+        const admitted = try admitLeaseRefresh(tx, refresh, context.now)
+        if (admitted.kind === "refused") return admitted
+        try endLease(tx, admitted.value.grantKey, context.now)
+        return { kind: "done", value: undefined } as const
+      }))
       return HttpServerResponse.empty({ status: 204, headers: { "cache-control": "no-store" } })
     }
   }

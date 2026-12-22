@@ -1,0 +1,163 @@
+// spec/cloud/nativeClients/deviceKeys.md, "Story: Keep a tablet's key without signing in again"; spec/cloud/identity/sessions.md, "Story: End every other session"
+import { assert, describe, it } from "@effect/vitest"
+import { SecureRandom } from "effect/crypto"
+import { signInWithProof, type BrowserSession } from "../src/identity-store.vibe"
+import { s256 } from "../src/shared/credential-crypto.vibe"
+import { migrate, storeLayer } from "../src/store/store.vibe"
+import { cloudWorker, type CloudBindings } from "../src/worker.vibe"
+import { androidCredentialTtlMs } from "./support/cold-password-backup.vibe"
+import { openBackupDatabase, webRequest } from "./support/password-backup.ts"
+import { registerClients, workerBindings } from "./support/worker.ts"
+
+const identity = "a".repeat(64)
+const clientId = "com.example.consumer"
+const webOrigin = "https://consumer.example.test"
+const apiOrigin = "https://api.consumer.example.test"
+const redirectUri = webOrigin + "/android/auth/callback"
+const registration = {
+  clientId, environment: "staging", displayName: "Consumer", androidPackage: clientId, signInReturn: redirectUri,
+  billingReturn: webOrigin + "/billing/return", enabled: true, nativeGoogle: true,
+  credentialTtlMs: androidCredentialTtlMs, certFingerprints: [Array(32).fill("AA").join(":")]
+}
+const verifier = "v".repeat(43)
+const state = "s".repeat(43)
+const jsonHeaders = { "content-type": "application/json" }
+const leaseSealKey = "A".repeat(43) + "="
+
+schema BrowserReturn { redirectUrl: string }
+schema ExchangedWithLease { token: string; accountId: string; lease: { refresh: string } }
+schema Renewed { token: string; credentialId: string }
+
+function bindings(databaseUrl: string): CloudBindings {
+  return {
+    ...workerBindings({ api: apiOrigin, web: webOrigin, digest: identity }),
+    DATABASE_URL: databaseUrl,
+    NATIVE_CLIENT_ID: clientId,
+    NATIVE_AUTH_CALLBACK: redirectUri,
+    NATIVE_CLIENT_REGISTRY: JSON.stringify([registration]),
+    DEVICE_LEASE_SEAL_KEY: leaseSealKey,
+  }
+}
+
+function queryCode(redirectUrl: string): string {
+  return new URL(redirectUrl).searchParams.get("code") ?? ""
+}
+
+function shiftTimestamps(value: unknown, delta: number): unknown {
+  if (typeof value === "number") return value >= 1_000_000_000_000 ? value + delta : value
+  if (Array.isArray(value)) return value.map((item) => shiftTimestamps(item, delta))
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, shiftTimestamps(v, delta)]))
+  }
+  return value
+}
+
+function browser(user: BrowserSession) {
+  return { ...jsonHeaders, origin: webOrigin, cookie: "__Host-eliza-session=" + user.access }
+}
+
+function bearer(token: string) {
+  return { ...jsonHeaders, authorization: "Bearer " + token }
+}
+
+effect function check(f: () => void) {
+  try Effect.try(f)
+}
+
+effect function decode<A>(response: Response, schema: Schema.Decoder<A>) {
+  try check(() => assert.equal(response.status, 200))
+  return try Schema.decodeUnknownEffect(schema)(try tryPromise(() => response.json()))
+}
+
+describe("Device lease revocation and renewal auth guards", () => {
+  it.live("epoch-revoked or expired lease refresh cannot revoke a live device grant or end the lease, and renewDevice retry enforces device_epoch and account status", () => scoped(effect {
+    const day = 86_400_000
+    const { db, databaseUrl } = try acquireRelease(tryPromise(() => openBackupDatabase(true)), (fixture) => promise(() => fixture.close()))
+    try tryPromise(() => db.query("INSERT INTO cloud_identity (digest, environment, created_at) VALUES ($1, 'staging', 1)", [identity]))
+    const env = bindings(databaseUrl)
+    const worker = cloudWorker<CloudBindings>()
+    const call = (route: string, method: string, body?: object, requestHeaders: Record<string, string> = jsonHeaders) =>
+      tryPromise(() => worker.fetch(webRequest(apiOrigin + route, { method, headers: requestHeaders, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), env))
+    try (effect {
+      provide storeLayer({ kind: "pg", url: databaseUrl }) {
+        return try migrate({ digest: identity, environment: "staging", now: 2 })
+      }
+    })
+    try tryPromise(() => registerClients(db, [registration]))
+    const alice = try (effect {
+      provide SecureRandom.layerWebCrypto {
+        return try signInWithProof(db, { provider: "google", subject: "lease-alice-proof", email: "lease-alice@example.test" })
+      }
+    })
+    const authz = try decode(try call("/api/auth/device/authorize", "POST", { challenge: s256(verifier), state, expectedAccountId: alice.account.id }, browser(alice)), BrowserReturn)
+    const code = queryCode(authz.redirectUrl)
+    const exchanged = try decode(try call("/api/auth/device/exchange", "POST", { code, verifier }), ExchangedWithLease)
+    const ack = try call("/api/auth/device/ack", "POST", {}, bearer(exchanged.token))
+    try check(() => assert.equal(ack.status, 204))
+
+    // 1. Start a pending renewal so a sealed successor row exists in device_grants (phase = 'exchanged')
+    const firstRenew = try decode(try call("/api/auth/device/renew", "POST", {}, bearer(exchanged.lease.refresh)), Renewed)
+    try check(() => assert.equal(firstRenew.token.length > 0, true))
+
+    // 2. Bump accounts.device_epoch: idempotent renewDevice retry must NOT unseal the old successor
+    try tryPromise(() => db.query("UPDATE accounts SET device_epoch = device_epoch + 1 WHERE key = $1", [alice.account.id]))
+    const renewAfterEpoch = try call("/api/auth/device/renew", "POST", {}, bearer(exchanged.lease.refresh))
+
+    // Restore device_epoch, then bump sessions_revoked_before (e.g. revokeOthers / revokeAllSessions)
+    try tryPromise(() => db.query("UPDATE accounts SET device_epoch = 0, sessions_revoked_before = sessions_revoked_before + 1 WHERE key = $1", [alice.account.id]))
+
+    // 3. Epoch-revoked lease refresh must be refused by DELETE /api/v1/app-auth/mobile/lease AND POST /api/auth/device/revoke
+    const deleteEpochLease = try call("/api/v1/app-auth/mobile/lease", "DELETE", undefined, bearer(exchanged.lease.refresh))
+    const revokeByEpochLease = try call("/api/auth/device/revoke", "POST", {}, bearer(exchanged.lease.refresh))
+    const grantAfterEpochRevoke = (try tryPromise(() => db.query<{ phase: string }>(
+      "SELECT phase FROM device_grants WHERE user_id = $1 AND renewed_from IS NULL", [alice.account.id]))).rows[0]?.phase
+
+    // 4. Restore sessions_revoked_before, age the lease back 100 days (preserving all state-machine invariants) so it is expired
+    try tryPromise(() => db.query("UPDATE accounts SET sessions_revoked_before = 0 WHERE key = $1", [alice.account.id]))
+    const shift = 100 * day
+    const leaseRow = (try tryPromise(() => db.query<{ key: string; state: unknown; auth_at: string; access_expires_at: string; refresh_expires_at: string }>(
+      "SELECT key, state, auth_at, access_expires_at, refresh_expires_at FROM sessions WHERE user_id = $1 AND kind = 'device_lease'",
+      [alice.account.id]))).rows[0]
+    try tryPromise(() => db.query(
+      "UPDATE sessions SET auth_at = $1, access_expires_at = $2, refresh_expires_at = $3, state = $4::jsonb WHERE key = $5",
+      [Number(leaseRow.auth_at) - shift, Number(leaseRow.access_expires_at) - shift, Number(leaseRow.refresh_expires_at) - shift,
+        JSON.stringify(shiftTimestamps(leaseRow.state, -shift)), leaseRow.key]))
+    const deleteExpiredLease = try call("/api/v1/app-auth/mobile/lease", "DELETE", undefined, bearer(exchanged.lease.refresh))
+    const revokeByExpiredLease = try call("/api/auth/device/revoke", "POST", {}, bearer(exchanged.lease.refresh))
+    const grantAfterExpiredRevoke = (try tryPromise(() => db.query<{ phase: string }>(
+      "SELECT phase FROM device_grants WHERE user_id = $1 AND renewed_from IS NULL", [alice.account.id]))).rows[0]?.phase
+
+    // 5. Restore lease timestamps so it is live again: DELETE /api/v1/app-auth/mobile/lease succeeds once and refuses replay
+    try tryPromise(() => db.query(
+      "UPDATE sessions SET auth_at = $1, access_expires_at = $2, refresh_expires_at = $3, state = $4::jsonb WHERE key = $5",
+      [Number(leaseRow.auth_at), Number(leaseRow.access_expires_at), Number(leaseRow.refresh_expires_at),
+        JSON.stringify(leaseRow.state), leaseRow.key]))
+    const deleteLiveLease = try call("/api/v1/app-auth/mobile/lease", "DELETE", undefined, bearer(exchanged.lease.refresh))
+    const deleteReplayLease = try call("/api/v1/app-auth/mobile/lease", "DELETE", undefined, bearer(exchanged.lease.refresh))
+
+    try check(() => assert.deepStrictEqual(
+      {
+        renewAfterEpoch: renewAfterEpoch.status,
+        deleteEpochLease: deleteEpochLease.status,
+        revokeByEpochLease: revokeByEpochLease.status,
+        grantAfterEpochRevoke,
+        deleteExpiredLease: deleteExpiredLease.status,
+        revokeByExpiredLease: revokeByExpiredLease.status,
+        grantAfterExpiredRevoke,
+        deleteLiveLease: deleteLiveLease.status,
+        deleteReplayLease: deleteReplayLease.status,
+      },
+      {
+        renewAfterEpoch: 401,
+        deleteEpochLease: 401,
+        revokeByEpochLease: 401,
+        grantAfterEpochRevoke: "active",
+        deleteExpiredLease: 401,
+        revokeByExpiredLease: 401,
+        grantAfterExpiredRevoke: "active",
+        deleteLiveLease: 204,
+        deleteReplayLease: 401,
+      }
+    ))
+  }))
+})
