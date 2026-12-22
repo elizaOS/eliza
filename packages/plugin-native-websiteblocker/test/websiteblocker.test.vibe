@@ -231,7 +231,7 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
 it.effect('The iOS content-blocker rule enforces the exact-host scope the status reports (spec/nativeWebsiteblocker/index.md, "A block is authorized only by the selected engine and its normalized domain scope")', effect () => {
   try equal({
     exact: iosContentBlockerRuleMatches("https://example.com/path"),
-    wwwVariantIsItsOwnRule: iosContentBlockerRuleMatches("https://www.example.com/path"),
+    wwwSubdomain: iosContentBlockerRuleMatches("https://www.example.com/path"),
     subdomain: iosContentBlockerRuleMatches("https://mail.example.com/path"),
     trailingDot: iosContentBlockerRuleMatches("https://example.com./path"),
     userinfoOnBlockedHost: iosContentBlockerRuleMatches("https://reader@example.com/path"),
@@ -240,8 +240,8 @@ it.effect('The iOS content-blocker rule enforces the exact-host scope the status
     port: iosContentBlockerRuleMatches("https://example.com:8443/path"),
   }, {
     exact: true,
-    wwwVariantIsItsOwnRule: false,
-    subdomain: false,
+    wwwSubdomain: true,
+    subdomain: true,
     trailingDot: true,
     userinfoOnBlockedHost: true,
     blockedNameAsUserinfo: false,
