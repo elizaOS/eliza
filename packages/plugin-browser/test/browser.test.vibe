@@ -896,6 +896,9 @@ it.effect(`Validate manual activity evidence, explain pointed gaps once, attribu
   })
   ;(returnedWindows as unknown[]).push({ forged: true })
   ;(copyGuide.windows() as unknown[]).pop()
+  const returnedWindow = copyGuide.windows()[0] as unknown as { ids: string[]; origin: string }
+  returnedWindow.ids.push("forged-id")
+  returnedWindow.origin = "https://forged.example"
 
   const overflowInput = {
     rawActivity: { events: [], overflow: true, captureGap: false },
@@ -952,6 +955,8 @@ it.effect(`Validate manual activity evidence, explain pointed gaps once, attribu
     assert.isFalse(hostHeldAfter)
     assert.isTrue(personHeldAfter)
     assert.strictEqual(copyGuide.windows().length, 1)
+    assert.deepEqual(copyGuide.windows()[0]?.ids, [])
+    assert.notStrictEqual(copyGuide.windows()[0]?.origin, "https://forged.example")
   })
 })
 

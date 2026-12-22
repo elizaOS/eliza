@@ -62,9 +62,13 @@ export function makeManualActivityGuide(): ManualActivityGuide {
     return taken
   }
 
+  function copyWindows(): readonly ManualSubmitWindow[] {
+    return submitWindows.map((window) => ({ ...window, ids: [...window.ids] }))
+  }
+
   function recordShownStep(shown: ManualShownFormStep): readonly ManualSubmitWindow[] {
     submitWindows = recordShownFormStep([...submitWindows], shown)
-    return [...submitWindows]
+    return copyWindows()
   }
 
   function acceptPersonAnswer(questionKey: string, answerEpoch: number, currentEpoch: number): boolean {
@@ -133,7 +137,7 @@ export function makeManualActivityGuide(): ManualActivityGuide {
   return {
     recordPointedForm: (record) => { pointedForm = record },
     recordShownStep,
-    windows: () => [...submitWindows],
+    windows: () => copyWindows(),
     acceptPersonAnswer,
     refresh,
     clearGuidance: () => {
