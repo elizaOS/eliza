@@ -319,11 +319,54 @@ module node {
     }
   }
 
+  const FALLBACK_GREP_TYPE_EXTENSIONS: Readonly<Record<string, readonly string[]>> = {
+    c: [".c", ".h"],
+    cpp: [".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"],
+    cs: [".cs"],
+    csharp: [".cs"],
+    css: [".css", ".scss", ".sass", ".less"],
+    go: [".go"],
+    hs: [".hs"],
+    haskell: [".hs"],
+    html: [".html", ".htm"],
+    java: [".java"],
+    js: [".js", ".jsx", ".mjs", ".cjs", ".vue"],
+    javascript: [".js", ".jsx", ".mjs", ".cjs", ".vue"],
+    json: [".json", ".jsonl"],
+    kt: [".kt", ".kts"],
+    kotlin: [".kt", ".kts"],
+    lua: [".lua"],
+    md: [".md", ".markdown", ".mdx"],
+    markdown: [".md", ".markdown", ".mdx"],
+    php: [".php"],
+    pl: [".pl", ".pm"],
+    perl: [".pl", ".pm"],
+    py: [".py", ".pyi"],
+    python: [".py", ".pyi"],
+    r: [".r"],
+    rb: [".rb"],
+    ruby: [".rb"],
+    rs: [".rs"],
+    rust: [".rs"],
+    scala: [".scala"],
+    sh: [".sh", ".bash", ".zsh"],
+    sql: [".sql"],
+    swift: [".swift"],
+    toml: [".toml"],
+    ts: [".ts", ".tsx", ".mts", ".cts"],
+    typescript: [".ts", ".tsx", ".mts", ".cts"],
+    txt: [".txt"],
+    xml: [".xml"],
+    yaml: [".yaml", ".yml"],
+    yml: [".yaml", ".yml"],
+  }
+
   export async function fallbackGrepWalkNode(params: {
     readonly root: string
     readonly admit: (filePath: string) => Promise<boolean>
     readonly regex: RegExp
     readonly glob?: string
+    readonly type?: string
     readonly mode: "content" | "files_with_matches" | "count"
     readonly showLineNumbers: boolean
     readonly contextBefore: number
@@ -331,7 +374,11 @@ module node {
     readonly headLimit: number
     readonly maxOutputBytes: number
     readonly deadline: number
-  }): Promise<{ readonly stdout: string; readonly matchCount: number; readonly totalLines: number; readonly limit: "bytes" | "time" | undefined }> {
+  }): Promise<{ readonly stdout: string; readonly matchCount: number; readonly totalLines: number; readonly limit: "bytes" | "time" | undefined; readonly unknownType?: boolean }> {
+    const typeExtensions = params.type ? FALLBACK_GREP_TYPE_EXTENSIONS[params.type] : undefined
+    if (params.type && typeExtensions === undefined) {
+      return { stdout: "", matchCount: 0, totalLines: 0, limit: undefined, unknownType: true }
+    }
     const excluded = new Set(["node_modules", ".git", "dist", ".turbo", ".spec-cache", ".next"])
     const linesOut: string[] = []
     let matchCount = 0
@@ -350,6 +397,7 @@ module node {
     }
 
     async function searchFile(filePath: string): Promise<void> {
+      if (typeExtensions !== undefined && !typeExtensions.some((extension) => filePath.endsWith(extension))) return
       if (!(await params.admit(filePath)) || stopped()) return
       const bytes = await readGrepFile(filePath)
       if (bytes === undefined || bytes.includes(0)) return
@@ -1003,6 +1051,7 @@ export class RipgrepService extends Service {
       admit: sandbox.admit,
       regex,
       glob: options.glob,
+      type: options.type,
       mode,
       showLineNumbers: options.showLineNumbers !== false,
       contextBefore: options.contextBefore ?? options.contextAround ?? 0,
@@ -1011,6 +1060,7 @@ export class RipgrepService extends Service {
       maxOutputBytes,
       deadline,
     })
+    if (fallback.unknownType) return { ok: false, reason: "invalid_param", message: `unrecognized file type: ${options.type}` }
     if (fallback.limit === "time") return { ok: false, reason: "timeout", message: "Search timed out; narrow the path or glob." }
     if (fallback.limit === "bytes") return { ok: false, reason: "io_error", message: "Search output exceeded the capture limit; narrow the path, glob or pattern." }
     return { ok: true, exitCode: fallback.matchCount > 0 ? 0 : 1, stdout: fallback.stdout, engine: "fallback", totalLines: fallback.totalLines }
