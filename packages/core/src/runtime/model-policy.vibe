@@ -190,7 +190,7 @@ export interface ResolvedModelRegistration {
 
 const SLOT_MODEL_SETTINGS: ReadonlyMap<string, string> = new Map([
   ["TEXT_NANO", "NANO_MODEL"],
-  ["TEXT_MINI", "MINI_MODEL"],
+  ["TEXT_MEDIUM", "MEDIUM_MODEL"],
   ["TEXT_SMALL", "SMALL_MODEL"],
   ["TEXT_LARGE", "LARGE_MODEL"],
   ["TEXT_MEGA", "MEGA_MODEL"],

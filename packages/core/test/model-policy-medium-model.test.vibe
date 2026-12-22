@@ -1,0 +1,24 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"
+import { assert, describe, it } from "@effect/vitest"
+import { resolveProviderModelString } from "../src/runtime/model-policy.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+const runtimeWith = (settings: Record<string, string>): IAgentRuntime =>
+  ({ getSetting: (key: string) => settings[key] }) as never
+
+describe("resolveProviderModelString slot settings", () => {
+  it.live("reads MEDIUM_MODEL for the TEXT_MEDIUM slot instead of falling through to LARGE_MODEL", () => effect {
+    const runtime = runtimeWith({ MEDIUM_MODEL: "medium-model", LARGE_MODEL: "large-model" })
+    assert.strictEqual(resolveProviderModelString(runtime, "TEXT_MEDIUM"), "medium-model")
+  })
+
+  it.live("honours a provider-prefixed medium setting instead of returning the slot name", () => effect {
+    const runtime = runtimeWith({ OPENAI_MEDIUM_MODEL: "openai-medium-model" })
+    assert.strictEqual(resolveProviderModelString(runtime, "TEXT_MEDIUM"), "openai-medium-model")
+  })
+
+  it.live("still reads SMALL_MODEL for the TEXT_SMALL slot", () => effect {
+    const runtime = runtimeWith({ SMALL_MODEL: "small-model", MEDIUM_MODEL: "medium-model" })
+    assert.strictEqual(resolveProviderModelString(runtime, "TEXT_SMALL"), "small-model")
+  })
+})
