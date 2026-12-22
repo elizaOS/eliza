@@ -205,3 +205,41 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
     wrongIdPush: "PushCanvasUi",
   })
 })
+
+it.effect('An A2UI push naming more than one channel refuses instead of letting the native precedence silently drop the rest (spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only")', effect () => {
+  const { port, calls } = createFakeCanvas(["fg"])
+  const attachedFrame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const message = { role: "assistant", type: "text", content: "hi" } as const
+
+  const messagesAndJsonl = pushCanvasUi({
+    frame: attachedFrame,
+    canvasId: "drawing",
+    options: { messages: [message], jsonl: JSON.stringify(message) },
+  }, port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+
+  const jsonlAndPayload = pushCanvasUi({
+    frame: attachedFrame,
+    canvasId: "drawing",
+    options: { jsonl: JSON.stringify(message), payload: { action: "show" } },
+  }, port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+
+  const messagesAndPayload = pushCanvasUi({
+    frame: attachedFrame,
+    canvasId: "drawing",
+    options: { messages: [message], payload: { action: "show" } },
+  }, port) catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+
+  try pushCanvasUi({ frame: attachedFrame, canvasId: "drawing", options: { messages: [message] } }, port)
+
+  try equal({
+    messagesAndJsonl,
+    jsonlAndPayload,
+    messagesAndPayload,
+    calls,
+  }, {
+    messagesAndJsonl: "PushCanvasUi",
+    jsonlAndPayload: "PushCanvasUi",
+    messagesAndPayload: "PushCanvasUi",
+    calls: ["a2uiPush"],
+  })
+})
