@@ -1,0 +1,101 @@
+// spec/cloud/billing/providerEvents.md, "Story: Apply each payment event once, whatever the delivery order"; spec/cloud/billing/allowance.md, "Story: Lose the allowance of a refunded invoice, and get it back if I win the dispute"
+import { assert, describe, it } from "@effect/vitest"
+import { drainProviderEvents, webhookPath } from "../../src/billing/provider-events.vibe"
+import { settleSubscriptionAllowance, type SubscriptionObservation } from "../../src/billing/stripe-ledger.vibe"
+import { observeSubscription } from "../../src/billing/subscriptions.vibe"
+import type { Tx } from "../../src/store/connection.vibe"
+import { signedCaller } from "../support/caller.vibe"
+import { check, sql, testCloud, type TestCloud } from "../support/cloud.vibe"
+import { createStripeFake } from "../support/fakes/stripe.ts"
+
+effect function deliver(cloud: TestCloud, signed: { readonly raw: string; readonly header: string }) {
+  const json = try Effect.try(() => JSON.parse(signed.raw) as unknown)
+  return try cloud.call(webhookPath, { json, headers: { "stripe-signature": signed.header } })
+}
+
+describe("observeSubscription resolves cloud_checkout_customers pins", () => {
+  it.live("Refund webhook commits allowance clawback and reconciles subscription when customer is pinned only in cloud_checkout_customers", () => scoped(effect {
+    const stripe = try sync(() => createStripeFake())
+    const cloud = try testCloud({ stripe })
+    const owner = try signedCaller(cloud, "checkout-customer-only-refund")
+    const opened = try cloud.call("/api/v1/subscriptions/checkout", {
+      json: { planKey: "plus_monthly", idempotencyKey: "checkout-pin-refund-1", presentation: "shared" },
+      headers: owner.headers
+    })
+    const sessionId = (opened.body as { readonly sessionId: string }).sessionId
+    const paid = try sync(() => stripe.completeSession(sessionId))
+    error FixtureFailed { message: string }
+    if (paid.kind !== "paid") throw new FixtureFailed({ message: "expected paid checkout session" })
+    const invoiceId = paid.invoice.id
+    const startsAt = paid.subscription.current_period_start * 1000
+    const endsAt = paid.subscription.current_period_end * 1000
+    const now = try Clock.currentTimeMillis
+    const allowanceKey = `invoice/${invoiceId}`
+    const subscription: SubscriptionObservation = {
+      customerId: paid.subscription.customer,
+      subscriptionId: paid.subscription.id,
+      plan: "plus_monthly",
+      status: "active",
+      startsAt,
+      endsAt,
+      cancelAtPeriodEnd: false,
+      latestInvoice: "PeriodInvoicePaid",
+      payment: { id: invoiceId, startsAt, endsAt, condition: "paid" }
+    }
+    try cloud.store.transaction((tx: Tx) => settleSubscriptionAllowance(tx, owner.organizationId, subscription, false, now))
+
+    // Simulate a legacy/Worker-only organization whose customer is pinned solely in cloud_checkout_customers (no subscriptions row yet)
+    try sql(cloud, "DELETE FROM subscriptions WHERE key = $1", [owner.organizationId])
+    const subsBefore = try sql(cloud, "SELECT key FROM subscriptions WHERE key = $1", [owner.organizationId])
+    const pinnedBefore = try sql(cloud, "SELECT customer_id FROM cloud_checkout_customers WHERE organization_id = $1", [owner.organizationId])
+
+    const refund = try sync(() => stripe.refundCharge(paid.charge.id))
+    const refunded = try sync(() => stripe.signedEvent("charge.refunded", refund))
+    const delivery = try deliver(cloud, refunded)
+    try cloud.inside(drainProviderEvents(now + 120_000))
+
+    const periodRow = (try sql(cloud, "SELECT status, state->>'phase' AS phase, state->>'clawbackCause' AS cause FROM allowance_periods WHERE key = $1", [allowanceKey]))[0]
+    const eventRow = (try sql(cloud, "SELECT state, attempts, last_error_code FROM provider_events WHERE id = $1", [refunded.id]))[0]
+
+    try check(() => assert.deepStrictEqual({
+      subsBeforeCount: subsBefore.length,
+      pinnedCustomer: pinnedBefore[0]?.customer_id,
+      deliveryStatus: delivery.status,
+      eventState: eventRow?.state,
+      eventAttempts: eventRow?.attempts,
+      eventError: eventRow?.last_error_code,
+      periodStatus: periodRow?.status,
+      periodPhase: periodRow?.phase,
+      periodCause: periodRow?.cause
+    }, {
+      subsBeforeCount: 0,
+      pinnedCustomer: paid.subscription.customer,
+      deliveryStatus: 200,
+      eventState: "Done",
+      eventAttempts: 1,
+      eventError: null,
+      periodStatus: "clawed_back",
+      periodPhase: "PeriodClawedBack",
+      periodCause: "RefundClawback"
+    }))
+  }), 90_000)
+
+  it.live("observeSubscription fails closed when subscriptions and cloud_checkout_customers pin conflicting customers", () => scoped(effect {
+    const stripe = try sync(() => createStripeFake())
+    const cloud = try testCloud({ stripe })
+    const owner = try signedCaller(cloud, "checkout-customer-conflict")
+    const now = try Clock.currentTimeMillis
+    try sql(cloud, "INSERT INTO cloud_checkout_customers (organization_id, customer_id) VALUES ($1, $2)", [owner.organizationId, "cus_checkout_pin"])
+    try sql(cloud, "INSERT INTO subscriptions (key, state, revision, status, plan_key, customer_id, provider_subscription_id, updated_at) VALUES ($1, '{}'::jsonb, 1, 'active', 'plus_monthly', $2, 'sub_1', $3)", [owner.organizationId, "cus_sub_pin", now])
+
+    const outcome = try Effect.match(cloud.inside(cloud.store.transaction((tx: Tx) => observeSubscription(tx, owner.organizationId))), {
+      onFailure: (failure) => ({ ok: false, tag: failure._tag, problem: "problem" in failure ? failure.problem : undefined }),
+      onSuccess: () => ({ ok: true, tag: undefined, problem: undefined })
+    })
+    try check(() => assert.deepStrictEqual(outcome, {
+      ok: false,
+      tag: "ProviderSubscriptionInvalid",
+      problem: "inconsistent provider customer pin"
+    }))
+  }), 90_000)
+})
