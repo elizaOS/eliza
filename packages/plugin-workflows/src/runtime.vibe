@@ -104,7 +104,11 @@ module node {
         ...(init?.signal === undefined || init.signal === null ? {} : { signal: init.signal }),
       })
       if (reply.kind === "changes-off") return new Response(JSON.stringify({ error: "changes-off" }), { status: 403, headers: { "content-type": "application/json" } })
-      return new Response(JSON.stringify(reply.body ?? null), { status: reply.status, headers: { "content-type": "application/json" } })
+      if (!Number.isInteger(reply.status) || reply.status < 200 || reply.status > 599) {
+        return new Response(JSON.stringify({ error: "bad-status" }), { status: 502, headers: { "content-type": "application/json" } })
+      }
+      const noBody = reply.status === 204 || reply.status === 304
+      return new Response(noBody ? null : JSON.stringify(reply.body ?? null), { status: reply.status, headers: { "content-type": "application/json" } })
     }
   }
 
@@ -113,6 +117,7 @@ module node {
   }
 }
 import { adapterSql, linkFetch, openChild, workerHostOf, type WorkerHostService } from node
+export { linkFetch }
 
 function managedGoogle(runtime: IAgentRuntime): ManagedGoogleReads | undefined {
   const link = serviceWith<CloudLinkService>(runtime, cloudServiceType, ["request"])

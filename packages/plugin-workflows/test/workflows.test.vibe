@@ -16,7 +16,7 @@ import { verifyWorkerArtifact, workerArtifactClosure, workerProvenance, WorkerAr
 import { createWorkflowDispatchService, generatedDraftPrompt, generatedWorkflows, hostedDigests, openWorkflows, registerWorkflowDispatchService, unregisterWorkflowDispatchService, workflowPlugin, WORKFLOW_DEVICE_SERVICE, WORKFLOW_DISPATCH_SERVICE_TYPE, WORKFLOW_NATIVE_DIGEST_SERVICE, type WorkflowDevicePort, type WorkflowDraftOptions, type WorkflowHost, type WorkflowNativeDigests, type WorkflowNotice, type WorkflowSql } from "../src/index.vibe"
 import { inProcessWorkerPort, type WorkflowWorkerPort } from "../src/service/host.vibe"
 import { workflowOwner } from "../src/owner.auth.vibe"
-import { runtimeWorkflowHost } from "../src/runtime.vibe"
+import { linkFetch, runtimeWorkflowHost } from "../src/runtime.vibe"
 import { IMPORTED_RUN_STOPPED_TEXT } from "../src/service/import.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
 import type { ManagedGoogleReads } from "../src/service/google.vibe"
@@ -2302,4 +2302,25 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
   }))
+})
+
+it.effect(`Answer a linked-cloud reply with a bodyless or unusable status without throwing (spec/cloud/services/google/connection.md, "Story: Connect my Google account with the access I chose")`, effect () => {
+  const replies = [
+    { kind: "answered", status: 204, body: null },
+    { kind: "answered", status: 304, body: null },
+    { kind: "answered", status: 999, body: { ok: true } },
+    { kind: "answered", status: 200, body: { ok: true } },
+  ] as const
+  const seen: { readonly status: number; readonly text: string }[] = []
+  for (const reply of replies) {
+    const fetchLink = linkFetch(() => Promise.resolve(reply))
+    const response = try promise(() => fetchLink("https://cloud.link.local/google/status"))
+    seen.push({ status: response.status, text: try promise(() => response.text()) })
+  }
+  try check(() => assert.deepStrictEqual(seen, [
+    { status: 204, text: "" },
+    { status: 304, text: "" },
+    { status: 502, text: JSON.stringify({ error: "bad-status" }) },
+    { status: 200, text: JSON.stringify({ ok: true }) },
+  ]))
 })
