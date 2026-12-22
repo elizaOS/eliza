@@ -44,7 +44,7 @@ export const ACTION_CONSEQUENCE_ORDER = Object.freeze([
  * policy that names a guidance `actionId` is denied.
  */
 export function accessibleNameWritten(value) {
-  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim().length > 0;
 }
 
 export function pageCommand(
@@ -507,7 +507,7 @@ export function pageCommand(
   const shadowHostLabel = (host) => {
     if (!host) return "";
     const labelled = idText(host.getAttribute("aria-labelledby"), host);
-    if (labelled) return labelled;
+    if (labelled && accessibleNameWritten(labelled)) return labelled;
     const attrLabel = (
       host.getAttribute("aria-label") ||
       host.getAttribute("accessible-text") ||

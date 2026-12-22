@@ -5,4 +5,7 @@ it("No aria label renders as nothing", () => {
   assert.isFalse(accessibleNameWritten("\u200b"))
   assert.isFalse(accessibleNameWritten("  "))
   assert.isTrue(accessibleNameWritten("Send"))
+  assert.isFalse(accessibleNameWritten("\u2060"))
+  assert.isFalse(accessibleNameWritten("\u00ad"))
+  assert.isFalse(accessibleNameWritten("\u2800"))
 })
