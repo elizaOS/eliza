@@ -1,0 +1,27 @@
+import { assert, it } from "@effect/vitest"
+import {
+  observeCanvasRender,
+  type CanvasFrame,
+  type CanvasPlugin,
+  type CanvasRenderEvent,
+} from "../src/index.vibe"
+
+it.effect("a render event past any display frame rate is not forwarded", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: false, touchEnabled: true }
+  const rendered: CanvasRenderEvent[] = []
+  let handler: ((event: CanvasRenderEvent) => void) | undefined
+  const port = {
+    addListener: async (_name: string, listener: (event: CanvasRenderEvent) => void) => {
+      handler = listener
+      return { remove: async () => undefined }
+    },
+  } as unknown as CanvasPlugin
+
+  try scoped(effect {
+    try observeCanvasRender(() => frame, "drawing", (event) => { rendered.push(event) }, port)
+    handler?.({ timestamp: 1000, frameNumber: 1, fps: 100000 })
+    handler?.({ timestamp: 1016, frameNumber: 2, fps: 240 })
+  })
+
+  assert.deepStrictEqual(rendered, [{ timestamp: 1016, frameNumber: 2, fps: 240 }])
+})
