@@ -1,0 +1,32 @@
+import { assert, describe, it } from "@effect/vitest"
+import { importGoal, listGoalHistory, listGoals, runtimeGoalDirectoryLayer } from "../src/index.vibe"
+
+describe("Goals directory over a cache that answers null for a missing key", () => {
+  it.effect("Reads an empty directory and imports the first goal (spec/goals/index.md, \"Only the owner's goals are returned in the selected status group\")", () => effect {
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    const entries = new Map<string, unknown>()
+    const cache = {
+      getCache: async <T>(key: string) => (entries.get(key) ?? null) as T,
+      setCache: async <T>(key: string, value: T) => { entries.set(key, value); return true },
+      deleteCache: async (key: string) => entries.delete(key),
+    }
+    provide runtimeGoalDirectoryLayer(cache) {
+      const before = try listGoals(ownerId, "AllGoals")
+      const history = try listGoalHistory(ownerId, "goal-piano")
+      const imported = try importGoal(ownerId, {
+        ownerId,
+        goalId: "goal-piano",
+        title: "Practice piano",
+        goalStatus: "GoalActive",
+        goalReview: "OnTrack",
+      })
+      const after = try listGoals(ownerId, "AllGoals")
+      try Effect.try(() => {
+        assert.deepStrictEqual(before, [])
+        assert.deepStrictEqual(history, [])
+        assert.strictEqual(imported, true)
+        assert.deepStrictEqual(after.map((row) => row.goalId), ["goal-piano"])
+      })
+    }
+  })
+})
