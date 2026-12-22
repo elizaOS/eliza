@@ -280,6 +280,7 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     parameters: { blockKind: "website_block", targets: ["Social.Example"], durationMinutes: 15 },
   }))
   const statusActive = try tryPromise(() => statusProvider.get(runtime, ownerMessage, emptyState))
+  const guestStatus = try tryPromise(() => statusProvider.get(runtime, guestMessage, emptyState))
   const guestRefused = try tryPromise(() => clearAction.handler(runtime, guestMessage, emptyState, {
     parameters: { blockKind: "website_block" },
   }))
@@ -303,5 +304,8 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     assert.strictEqual(clearedResult?.success, true)
     assert.ok((clearedResult?.effectReceipts?.length ?? 0) === 1)
     assert.strictEqual(statusAfter.values?.websitePhase, "BlockIdle")
+    assert.strictEqual(guestStatus.values?.websiteTargetCount, 0)
+    assert.strictEqual(guestStatus.values?.applicationTargetCount, 0)
+    assert.strictEqual(statusAfter.values?.websiteTargetCount, 0)
   })
 })
