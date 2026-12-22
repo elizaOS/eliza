@@ -711,6 +711,10 @@ function attachmentToWirePart(attachment: { data: string | Uint8Array | URL; med
     ? attachment.data.toString()
     : attachment.data instanceof Uint8Array
     ? `data:${attachment.mediaType};base64,${bytesToBase64(attachment.data)}`
+    : (attachment.mediaType.startsWith("image/") || attachment.mediaType === "application/pdf")
+      && !/^https?:\/\//i.test(attachment.data)
+      && !attachment.data.startsWith("data:")
+    ? `data:${attachment.mediaType};base64,${attachment.data.replace(/\s+/g, "")}`
     : attachment.data
   if (attachment.mediaType.startsWith("image/")) {
     return { type: "image_url", image_url: { url: rawData } }
