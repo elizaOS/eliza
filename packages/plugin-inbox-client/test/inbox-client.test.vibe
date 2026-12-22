@@ -29,6 +29,7 @@ import {
   extractMailLinks,
   fitEmailTarget,
   fitsDraft,
+  inboxOperation,
   linkTextMismatch,
   linkifyMailText,
   mailReadAhead,
@@ -48,7 +49,10 @@ import {
   searchOf,
   stripHtmlToPlainText,
   validateMailContext,
+  type GmailInboxCapabilities,
   type GmailReadStateClient,
+  type InboxOperationClient,
+  type InboxOperationStore,
 } from "../src/index.vibe"
 
 const story = {
@@ -362,4 +366,50 @@ it.effect("Exercise InboxAccess, InboxAdding, InboxMarking, InboxShelf, InboxSug
     try suggestion.send({ type: "dismiss" }, InboxSenders.owner)
     assert.equal((try suggestion.get()).text, 0)
   }
+})
+
+it.effect(`Refuse a review that adds a recipient the proposal never named (${story.outgoing})`, effect () => {
+  const caps: GmailInboxCapabilities = {
+    version: 1, from: "ana@example.com", kinds: ["send"], threads: true, send: true, providerDrafts: true,
+    mailboxMutations: true, attachments: true, providerExactlyOnce: false, atomicDraftReplacement: false,
+    readState: true, stars: true, draftsList: true, forwardAttachments: true, searchTrash: true,
+    opaqueAttachments: true,
+    attachmentPolicy: { maximumOutgoing: 10, maximumBytes: 5242880, maximumTotalBytes: 5242880, mimeTypes: [] },
+  }
+  effect function operationWith(cc: string[]) {
+    const rows = new Map<string, unknown>()
+    const store: InboxOperationStore = {
+      effect read(key) { return structuredClone(rows.get(key) ?? null) },
+      effect compareExchange(key, expected, next) {
+        if (JSON.stringify(rows.get(key) ?? null) !== JSON.stringify(expected ?? null)) return "conflict" as const
+        if (next === null) rows.delete(key)
+        else rows.set(key, structuredClone(next))
+        return "saved" as const
+      },
+    }
+    const client: InboxOperationClient = {
+      effect gmailPrepareOperation(_grantId, requestId, proposal) {
+        return {
+          receipt: { requestId, kind: "send" as const, reviewDigest: "a".repeat(64), state: "prepared" as const, providerResult: null, rejectionCode: null },
+          review: { from: "ana@example.com", to: proposal.to, cc, bcc: [], subject: proposal.subject, bodyText: proposal.bodyText, attachments: [] },
+        }
+      },
+      effect gmailDispatchOperation(_grantId, requestId) {
+        return { requestId, kind: "send" as const, reviewDigest: "a".repeat(64), state: "succeeded" as const, providerResult: null, rejectionCode: null }
+      },
+      effect gmailOperation(_grantId, requestId) {
+        return { requestId, kind: "send" as const, reviewDigest: "a".repeat(64), state: "prepared" as const, providerResult: null, rejectionCode: null }
+      },
+    }
+    return try inboxOperation({ owner: "ana", grantId: "grant-a", active: () => true, capabilities: () => caps, store, client, reviewAttachment: reviewOpaqueAttachment })
+  }
+  const proposal = { kind: "send", mode: "compose", to: ["bo@example.com"], subject: "Lunch", bodyText: "Noon?" }
+  const added = try operationWith(["evil@example.com"])
+  const refusedRes = try Effect.result(added.prepare(proposal))
+  const refused = Result.isFailure(refusedRes) ? refusedRes.failure : null
+  assert.equal(refused?._tag === "OperationRefused" && refused.reason, "review-mismatch")
+  assert.notEqual((try added.snapshot())?.phase, "review")
+  const plain = try operationWith([])
+  const reviewed = try plain.prepare(proposal)
+  assert.equal(reviewed?.phase, "review")
 })

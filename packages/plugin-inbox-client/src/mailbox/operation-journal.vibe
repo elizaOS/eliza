@@ -314,7 +314,9 @@ function fieldsEchoed(proposal: Bag, review: Bag, kind: GmailInboxOperationKind)
   const fields = composerKind(kind) ? ["to", "cc", "bcc", "subject", "bodyText"]
     : kind === "draft-delete" ? ["draftId", "expectedDigest"]
     : ["kind", "messageId", "expectedHistoryId"]
-  return fields.every((field) => proposal[field] === undefined || same(proposal[field], review[field])) &&
+  const recipients = new Set(["to", "cc", "bcc"])
+  const echoed = (bag: Bag, field: string) => bag[field] === undefined && recipients.has(field) ? [] : bag[field]
+  return fields.every((field) => same(echoed(proposal, field), echoed(review, field))) &&
     (kind !== "draft-delete" || review.permanent === true)
 }
 
