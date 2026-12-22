@@ -1941,3 +1941,17 @@ it.effect('Stale evaluator evidence prepares an audit and retires affected reduc
       ["kept", "kept", "kept", [turn.id], "Reminder", "Check passport — reply done", undefined, undefined])
   }
 })
+
+it.effect('Quiet hours that start and end at the same minute are kept as none (spec/assistant/reminderEscalation.md, "A step nudges only while its firing is unanswered, and a phone step inside quiet hours is held")', effect () => {
+  const seen = ports()
+  seen.answers.push(check({}))
+  provide portsLayer(seen) {
+    try createReminder(asked("qe1"))
+    const set = try escalateReminder({ op: "escalate", target: "call the dentist", afterMinutes: 30, quietHours: { start: "22:00", end: "22:00" } }, "qe2")
+    const kept = try escalateReminder({ op: "escalate", target: "call the dentist", steps: [{ channel: "in_app", afterMinutes: 10 }] }, "qe3")
+    try equal([set.text, kept.text], [
+      'Updated reminder plan for "Call the dentist": push at +30m.',
+      'Updated reminder plan for "Call the dentist": in_app at +10m, push at +30m.',
+    ])
+  }
+})
