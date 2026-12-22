@@ -1249,3 +1249,13 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
 })
+
+it.effect('A calendar draft source reference stops matching when the checklist it was taken from gains an item (spec/notes/records.md, "A calendar draft made from a note is admitted only while that exact note is unchanged")', effect () => {
+  const notes = notesOver(fixture())
+  const created = try notes.create({ content: "Packing", checklist: ["passport"] })
+  const reference = notes.sourceReference(created.value.note)
+  try notes.assertSourceReference(reference)
+  const appended = try notes.update({ id: created.value.note.id }, { authoredEdit: { field: "checklist", action: "append", text: "charger" } }, created.snapshot.revision)
+  assert.deepEqual(appended.value.format?.data.items, [{ t: "passport", done: false }, { t: "charger", done: false }])
+  assert.equal(try code(notes.assertSourceReference(reference)), "CALENDAR_NOTE_SOURCE_CONFLICT")
+})
