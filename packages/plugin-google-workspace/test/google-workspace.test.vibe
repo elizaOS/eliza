@@ -29,6 +29,7 @@ module node {
     seenAuthHeaders: string[]
     sentMessages: Array<{ readonly raw: string }>
     createdEvents: Array<{ readonly summary: string }>
+    calendarQueries: string[]
     uploadedFiles: string[]
   }
 
@@ -52,7 +53,7 @@ module node {
   /** @throws {never} */
   export async function startLoopbackGoogle(): Promise<LoopbackGoogleServer> {
     const state: LoopbackGoogleState = {
-      tokenCounter: 0, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], createdEvents: [], uploadedFiles: [],
+      tokenCounter: 0, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], createdEvents: [], uploadedFiles: [], calendarQueries: [],
     }
     const server = createServer((req, res) => {
       void (async () => {
@@ -116,6 +117,7 @@ module node {
           return
         }
         if (req.method === "GET" && path === "/calendar/v3/calendars/primary/events") {
+          state.calendarQueries.push(parsedUrl.search)
           sendJson(res, 200, { items: [{ id: "evt-1", summary: "Design sync" }] })
           return
         }
@@ -280,6 +282,9 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.deepStrictEqual(driveRead?.data, { value: "drive-file-contents" })
         assert.strictEqual(server.state.sentMessages.length, 1)
         assert.strictEqual(server.state.createdEvents.length, 1)
+        assert.strictEqual(server.state.calendarQueries.length, 1)
+        assert.include(server.state.calendarQueries[0] ?? "", "singleEvents=true")
+        assert.include(server.state.calendarQueries[0] ?? "", "orderBy=startTime")
         assert.strictEqual(server.state.uploadedFiles.length, 1)
       })
       const refreshed = try tryPromise(() => svc.refreshToken(OWNER_ID, "work"))
