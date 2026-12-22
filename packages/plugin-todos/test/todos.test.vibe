@@ -205,3 +205,39 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Refuse to-do text carrying control characters on create and rename (spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy")`, effect () => {
+  const runtime = makeRuntime("owner-control")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000007${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+  try tryPromise(async () => {
+    const bell = await todosAction.handler(runtime, msg(10, "add"), undefined, {
+      parameters: { action: "create", content: "Buy\u0007 milk" },
+    })
+    assert.isFalse(bell?.success)
+    assert.include(bell?.text ?? "", "control characters")
+    const escape = await todosAction.handler(runtime, msg(11, "add"), undefined, {
+      parameters: { action: "create", content: "Buy\u001b[31m milk" },
+    })
+    assert.isFalse(escape?.success)
+    const clean = await todosAction.handler(runtime, msg(12, "add"), undefined, {
+      parameters: { action: "create", content: "Buy milk" },
+    })
+    assert.isTrue(clean?.success)
+    const renamed = await todosAction.handler(runtime, msg(13, "rename"), undefined, {
+      parameters: { action: "rename", target: "t-1", content: "Buy\u0085 milk" },
+    })
+    assert.isFalse(renamed?.success)
+    assert.include(renamed?.text ?? "", "control characters")
+    const listed = await todosAction.handler(runtime, msg(14, "list"), undefined, {
+      parameters: { action: "list_todos" },
+    })
+    assert.include(listed?.text ?? "", "Buy milk (t-1)")
+  })
+})
