@@ -23,6 +23,7 @@ export interface SlackModuleOptions {
   readonly services?: Plugin["services"]
   readonly signInRedirects?: ReadonlyMap<string, string>
   readonly readTimeoutMs?: number
+  readonly writeTimeoutMs?: number
   readonly readMaxRetryWaitMs?: number
 }
 
@@ -40,6 +41,7 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       authorize: options.authorize ?? "https://slack.com/oauth/v2/authorize",
       http: options.http ?? FetchHttpClient.layer,
       ...(options.readTimeoutMs === undefined ? {} : { readTimeoutMs: options.readTimeoutMs }),
+      ...(options.writeTimeoutMs === undefined ? {} : { writeTimeoutMs: options.writeTimeoutMs }),
       ...(options.readMaxRetryWaitMs === undefined ? {} : { readMaxRetryWaitMs: options.readMaxRetryWaitMs }),
     }
     let react: (change: SlackAccountChange) => void!! = () => Effect.void
