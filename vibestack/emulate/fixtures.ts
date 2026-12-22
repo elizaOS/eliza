@@ -616,7 +616,7 @@ export function createVoiceTranscriptMap(initialTranscripts?: readonly string[])
     byTranscript.set(transcript, entry);
     byHash.set(wavHash, transcript);
     byHash.set(pcmHash, transcript);
-    return entry;
+    return { ...entry, wav: Buffer.from(entry.wav), pcm: Buffer.from(entry.pcm) };
   };
 
   if (initialTranscripts) {
