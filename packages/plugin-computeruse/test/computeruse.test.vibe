@@ -38,6 +38,7 @@ import {
   findIosAppIntent,
   frameDhash,
   getActiveComputerUseService,
+  getPrimaryDisplay,
   getAppControlRouteMatrix,
   handleSandboxRoute,
   hamming,
@@ -49,8 +50,10 @@ import {
   parseDarwinDisplays,
   parseDarwinWindowOutput,
   parseHyprlandClients,
+  parseHyprlandMonitors,
   parsePsOutput,
   parseSwayTree,
+  parseSwayOutputs,
   parseXrandrMonitors,
   registerOcrProvider,
   renderPlainData,
@@ -945,6 +948,25 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.ok(capabilityCoverageByOs().macos.covered >= 20)
         assert.ok(parseXrandrMonitors(" 0: +*DP-1 1920/500x1080/300+0+0 DP-1").length === 1)
         assert.ok(parseDarwinDisplays(JSON.stringify({ SPDisplaysDataType: [{ spdisplays_ndrvs: [{ _name: "Built-in", _spdisplays_resolution: "2880 x 1800 Retina", spdisplays_main: "spdisplays_yes" }] }] })).length === 1)
+        const darwinMainSecond = parseDarwinDisplays(JSON.stringify({ SPDisplaysDataType: [{ spdisplays_ndrvs: [
+          { _name: "External", _spdisplays_resolution: "1920 x 1080" },
+          { _name: "Built-in", _spdisplays_resolution: "2880 x 1800 Retina", spdisplays_main: "spdisplays_yes" },
+        ] }] }))
+        assert.deepStrictEqual(darwinMainSecond.map((d) => d.primary), [false, true])
+        assert.strictEqual(getPrimaryDisplay(darwinMainSecond).name, "Built-in")
+        const darwinNoMain = parseDarwinDisplays(JSON.stringify({ SPDisplaysDataType: [{ spdisplays_ndrvs: [
+          { _name: "External", _spdisplays_resolution: "1920 x 1080" },
+          { _name: "Built-in", _spdisplays_resolution: "2880 x 1800 Retina" },
+        ] }] }))
+        assert.deepStrictEqual(darwinNoMain.map((d) => d.primary), [true, false])
+        assert.deepStrictEqual(parseHyprlandMonitors(JSON.stringify([
+          { id: 0, name: "DP-1", width: 1920, height: 1080, x: 0, y: 0, focused: false },
+          { id: 1, name: "eDP-1", width: 2880, height: 1800, x: 1920, y: 0, focused: true },
+        ])).map((d) => d.primary), [false, true])
+        assert.deepStrictEqual(parseSwayOutputs(JSON.stringify([
+          { name: "DP-1", active: true, primary: false, rect: { x: 0, y: 0, width: 1920, height: 1080 } },
+          { name: "eDP-1", active: true, primary: true, rect: { x: 1920, y: 0, width: 2880, height: 1800 } },
+        ])).map((d) => d.primary), [false, true])
         assert.ok(parseDarwinWindowOutput("Code\tindex.vibe\twin-1\t42").length === 1)
         assert.ok(parsePsOutput("PID COMM\n42 node").length === 1)
         assert.ok(parseHyprlandClients(JSON.stringify([{ title: "Term", at: [0, 0], size: [800, 600] }])).length === 1)
