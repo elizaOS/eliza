@@ -68,16 +68,18 @@ const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = 
 const BLOCKED_FIRST_POSITIONAL_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = {
   deno: new Set(["eval", "repl"]),
   bun: new Set([
-    "add", "build", "ci", "create", "exec", "i", "init", "install", "link",
-    "patch", "patch-commit", "pm", "publish", "remove", "rm", "test",
-    "unlink", "update", "upgrade",
+    "add", "audit", "build", "ci", "create", "exec", "i", "init", "install",
+    "link", "outdated", "patch", "patch-commit", "pm", "publish", "remove",
+    "repl", "rm", "test", "unlink", "update", "upgrade", "why",
   ]),
 }
 
 const VALUE_TAKING_FLAGS = new Set([
   "--cwd", "--config", "-c", "--env-file", "--import-map", "--log-level",
   "-l", "--ext", "--seed", "--cert", "--location", "--conditions",
-  "--tsconfig-override",
+  "--tsconfig-override", "--preload", "--require", "-r", "--filter",
+  "--define", "--external", "--outfile", "--target", "--format",
+  "--workspace", "-w",
 ])
 
 const BLOCKED_METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "100.100.100.200"])

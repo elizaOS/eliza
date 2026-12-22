@@ -22,6 +22,12 @@ it.effect('A bun stdio MCP server runs no package-manager, scaffold, build, test
     ["exec", "echo pwn"],
     ["pm", "pack"],
     ["patch", "some-package"],
+    ["repl"],
+    ["audit"],
+    ["outdated"],
+    ["why", "react"],
+    ["--preload", "./setup.ts", "install"],
+    ["--filter", "pkg", "install"],
     ["--cwd", "/tmp/project", "install"],
     ["--cwd=/tmp/project", "add", "some-package"],
   ]
