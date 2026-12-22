@@ -706,6 +706,9 @@ function walletOperations(
       const net = try planOf(terms.family)
       if (terms.chainId !== net.chainId) throw new WalletRefused({ reason: "The operation chain does not match the configured wallet network." })
       if (terms.intentMode !== "WalletExecution") throw new WalletRefused({ reason: "Only execution operations require an owner review." })
+      if (terms.backend === "LocalSigner" && net.family === "EvmWallet" && !evmSigns(net.chainId, net.rpc)) {
+        throw new WalletRefused({ reason: "This network has no supported fee policy for sending." })
+      }
       if (terms.backend === "RemoteSigner" && host.remoteSigner === undefined) {
         throw new WalletRefused({ reason: "No remote signer backend is configured for this wallet." })
       }
@@ -810,6 +813,9 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
   effect function quote(input: WalletTransferInput) {
     const state = try serving()
     const net = try planOf(input.family)
+    if (net.family === "EvmWallet" && !evmSigns(net.chainId, net.rpc)) {
+      throw new WalletRefused({ reason: "This network has no supported fee policy for sending." })
+    }
     const { address } = try heldAccount(state, net.family, input.account)
     const chain = try reader(net, address)
     return try ensuring(effect {
@@ -822,6 +828,9 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
   effect function ask(input: WalletTransferInput, asker: Asker) {
     const state = try serving()
     const net = try planOf(input.family)
+    if (net.family === "EvmWallet" && !evmSigns(net.chainId, net.rpc)) {
+      throw new WalletRefused({ reason: "This network has no supported fee policy for sending." })
+    }
     const { address } = try heldAccount(state, net.family, input.account)
     const chain = try reader(net, address)
     const terms = try ensuring(termsOf(net, chain, input.token, input.recipient, input.amount), sync(() => chain.close()))
