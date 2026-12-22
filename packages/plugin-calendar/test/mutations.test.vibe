@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
-  calendarMutationLedger, CalendarWriteNotAccepted, CalendarWriteUnconfirmed, reviewDigest,
+  cacheKeyValueStore, calendarMutationLedger, CalendarWriteNotAccepted, CalendarWriteUnconfirmed, reviewDigest,
   type CalendarEvent, type CalendarMutationPort, type CalendarMutationReceipt, type CalendarMutationRequest, type CalendarSourceKey,
 } from "../src/index.vibe"
 
@@ -88,4 +88,21 @@ it.effect('A restart quarantines an executing claim instead of retrying it (spec
     const confirmed = try after.inspect(request.id)
     assert.deepStrictEqual([confirmed.state.attempt, confirmed.state.approval, confirmed.state.ownerConfirmed, try working.calls], ["Ambiguous", "Done", true, 0])
   }
+})
+
+it.effect('A calendar cache index that lists one key twice counts it once (spec/calendar/mutationLedger.md, "A restart quarantines an executing claim instead of retrying it")', effect () => {
+  const rows = new Map<string, unknown>([
+    ["calendar:kv-index", ["alpha", "alpha", "beta"]],
+    ["calendar:kv:alpha", "one"],
+    ["calendar:kv:beta", "two"],
+  ])
+  const store = try cacheKeyValueStore({
+    getCache: <T>(key: string) => Promise.resolve(rows.get(key) as T | undefined),
+    setCache: <T>(key: string, value: T) => Promise.resolve(rows.set(key, value) !== undefined),
+    deleteCache: (key: string) => Promise.resolve(rows.delete(key)),
+  })
+  assert.deepStrictEqual(try store.keys, ["alpha", "beta"])
+  assert.strictEqual(try store.size, 2)
+  try store.set("gamma", "three")
+  assert.deepStrictEqual(rows.get("calendar:kv-index"), ["alpha", "beta", "gamma"])
 })
