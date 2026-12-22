@@ -43,15 +43,15 @@ export function newId(name: string, c: Client): string {
 }
 
 export function parseSseFrameData(rawFrame: string): string | undefined {
-  const frame = syncSource(rawFrame)
   const dataLines: string[] = []
-  for (const rawLine of frame.split(/\r?\n/)) {
-    const line = syncSource(rawLine)
-    if (line.startsWith(":")) continue
-    if (line.startsWith("data:")) {
-      const value = line.slice("data:".length)
-      // Payload is preserved byte-for-byte (tabs included); only the
-      // field-name spelling and invisible characters were normalised.
+  for (const line of rawFrame.split(/\r?\n/)) {
+    const colon = line.indexOf(":")
+    // Only the field name is read past its spelling; the value is
+    // payload and is preserved byte-for-byte (tabs, ZWJ and all).
+    const field = syncSource(colon < 0 ? line : line.slice(0, colon))
+    if (field === "") continue
+    if (field === "data") {
+      const value = colon < 0 ? "" : line.slice(colon + 1)
       dataLines.push(value.startsWith(" ") ? value.slice(1) : value)
     }
   }

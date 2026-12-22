@@ -3,7 +3,8 @@ import { newId, parseSseFrameData, syncText } from "../../examples/fullstack/src
 
 it("A sync frame reads past its spelling", () => {
   assert.strictEqual(syncText(" tab\u2066 "), "tab")
-  assert.strictEqual(parseSseFrameData("\ufeffdata\u2069: {\"ok\":true}\u206a"), "{\"ok\":true}")
+  assert.strictEqual(parseSseFrameData("\ufeffdata\u2069: {\"ok\":true}"), "{\"ok\":true}")
+  assert.strictEqual(parseSseFrameData("data: {\"msg\":\"a\u200db\"}"), "{\"msg\":\"a\u200db\"}")
   assert.strictEqual(parseSseFrameData(": ping\ufe0f"), undefined)
   assert.strictEqual(parseSseFrameData("data: a\ndata: b"), "a\nb")
   assert.strictEqual(parseSseFrameData("data: {\"msg\":\"a\tb\"}"), "{\"msg\":\"a\tb\"}")
