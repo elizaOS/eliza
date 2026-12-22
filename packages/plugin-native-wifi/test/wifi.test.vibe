@@ -17,6 +17,7 @@ function createFakeWifiBridge(options: {
   readonly joinStatus?: ApprovedJoinResult["status"]
   readonly connectivity?: ConnectivityResult
   readonly failPanel?: boolean
+  readonly failConnectivity?: boolean
 } = {}) {
   const calls = { addNetworkWithApproval: 0, openInternetPanel: 0, getConnectivity: 0 }
 
@@ -35,6 +36,7 @@ function createFakeWifiBridge(options: {
     disconnectFromNetwork: async () => ({ success: true }),
     getConnectivity: async () => {
       calls.getConnectivity += 1
+      if (options.failConnectivity === true) throw new Error("UNSUPPORTED")
       return options.connectivity ?? { online: true, validated: true, captivePortal: false, ssid: "HomeWifi" }
     },
     addNetworkWithApproval: async () => {
@@ -125,5 +127,52 @@ it.effect(`A connectivity read for a different network, withheld SSID, or failed
     withheld: "WifiNotJoined",
     unvalidated: "WifiJoinUnverified",
     failedPanel: "WifiJoinUnverified",
+  })
+})
+
+it.effect(`A declined, not-connected, or wrong-password receipt still reports the join the observed link confirms, and not-joined otherwise (spec/nativeWifi/index.md, "A confirmed join names the same network and Android's observed link")`, effect () => {
+  const declinedOnNetwork = createFakeWifiBridge({
+    joinStatus: "declined",
+    connectivity: { online: true, validated: true, captivePortal: false, ssid: "HomeWifi" },
+  })
+  const declined = try joinNativeWifi({ ssid: "HomeWifi" }, declinedOnNetwork.client)
+
+  const portalBridge = createFakeWifiBridge({
+    joinStatus: "notConnected",
+    connectivity: { online: true, validated: false, captivePortal: true, ssid: "CafeWifi" },
+  })
+  const portal = try joinNativeWifi({ ssid: "CafeWifi" }, portalBridge.client)
+
+  const wrongPasswordOnNetwork = createFakeWifiBridge({
+    joinStatus: "wrongPassword",
+    connectivity: { online: true, validated: true, captivePortal: false, ssid: "HomeWifi" },
+  })
+  const wrongPassword = try joinNativeWifi({ ssid: "HomeWifi", password: "wrong" }, wrongPasswordOnNetwork.client)
+
+  const declinedElsewhere = createFakeWifiBridge({
+    joinStatus: "declined",
+    connectivity: { online: true, validated: true, captivePortal: false, ssid: "NeighborWifi" },
+  })
+  const elsewhere = try joinNativeWifi({ ssid: "HomeWifi" }, declinedElsewhere.client)
+
+  const declinedUnread = createFakeWifiBridge({ joinStatus: "declined", failConnectivity: true })
+  const unread = try joinNativeWifi({ ssid: "HomeWifi" }, declinedUnread.client)
+
+  try equal({
+    declined: declined.report,
+    declinedReceipt: declined.receipt.status,
+    portal: portal.report,
+    wrongPassword: wrongPassword.report,
+    wrongPasswordReceipt: wrongPassword.receipt.status,
+    elsewhere: elsewhere.report,
+    unread: unread.report,
+  }, {
+    declined: "WifiJoined",
+    declinedReceipt: "declined",
+    portal: "WifiNeedsPortal",
+    wrongPassword: "WifiJoined",
+    wrongPasswordReceipt: "wrongPassword",
+    elsewhere: "WifiNotJoined",
+    unread: "WifiNotJoined",
   })
 })
