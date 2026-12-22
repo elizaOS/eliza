@@ -306,7 +306,7 @@ export class KnowledgeService extends Service {
       for (const chunk of rawChunks) {
         if (params.embed !== undefined) {
           const vector = tryPromise(() => params.embed!(chunk.text)) catch () => undefined
-          embeddedChunks.push(vector !== undefined && vector.length > 0 ? { ...chunk, embedding: vector } : chunk)
+          embeddedChunks.push(vector !== undefined && vector.length > 0 ? { ...chunk, embedding: [...vector] } : chunk)
         } else {
           embeddedChunks.push(chunk)
         }
