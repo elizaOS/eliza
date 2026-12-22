@@ -358,7 +358,9 @@ const decodeEscalation = Schema.decodeUnknownOption(ReminderEscalation, { onExce
 
 export function namedAmong<A>(items: readonly A[], target: string, idOf: (item: A) => string, titleOf: (item: A) => string): readonly A[] {
   const name = plain(target)
-  const same = items.filter((item) => idOf(item) === target || plain(titleOf(item)) === name)
+  const byId = items.filter((item) => idOf(item) === target)
+  if (byId.length > 0) return byId
+  const same = items.filter((item) => plain(titleOf(item)) === name)
   const holds = (title: string) => {
     const words = plain(title).split(" ")
     let at = 0
