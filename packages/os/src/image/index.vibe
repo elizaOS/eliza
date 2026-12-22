@@ -100,7 +100,7 @@ export {
   type GateReview,
 } from "./signing.vibe"
 export { loadCandidate, loadUpdate } from "./ota-records.vibe"
-export { otaMain } from "./ota-operator.vibe"
+export { OtaUsage, otaMain } from "./ota-operator.vibe"
 export { evaluate, main, qualifyDevice, validateRequirements, verifyImage } from "./verify-device.vibe"
 export {
   HELD_FOR_THE_RUN,

@@ -378,6 +378,8 @@ it.live("Refuse a malformed command line with exit 2 and write nothing (spec/os/
     ["chromium prepare without a certificate", ["chromium", "prepare", "--source", `${root}/src`, "--extension", `${root}/ext`, "--out", out], "--certificate required"],
     ["sign-release without a request", ["sign-release"], "--request required"],
     ["release-record with a switch it does not take", ["release-record", "--request", `${root}/request.json`, "--dry-run"], "unknown argument --dry-run"],
+    ["ota with an unknown subcommand", ["ota", "bogus"], "Choose check, apply, status, fallback, stock-archive, verify-stock, or retain-known-good"],
+    ["ota apply without a channel", ["ota", "apply", "--serial", "x"], "apply requires --channel"],
   ]
   const results = try Effect.forEach(refusals, ([, argv]) => run(...argv), { concurrency: 8 })
   refusals.forEach(([name, , message], index) => {

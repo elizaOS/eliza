@@ -4,7 +4,7 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import { buildChromium, prepareChromium } from "./browser/index.vibe"
 import { main as qualifyDevice, QualificationUsage } from "./image/device-qualification.vibe"
-import { NATIVE_INSTALLS, NATIVE_TARGETS, decrypt, finalizeNative, generate, otaMain, parseArgs, signRelease, signReleaseRequest, stageLauncher, verifyImage, writeReleaseRecord } from "./image/index.vibe"
+import { NATIVE_INSTALLS, NATIVE_TARGETS, OtaUsage, decrypt, finalizeNative, generate, otaMain, parseArgs, signRelease, signReleaseRequest, stageLauncher, verifyImage, writeReleaseRecord } from "./image/index.vibe"
 import { buildApkReleaseManifest, buildOsOtaManifest, hashArtifactFile, otaDoctor, verifyApkChannel, verifyOsChannel } from "./release/index.vibe"
 
 module node {
@@ -345,7 +345,10 @@ export effect function cli(argv: readonly string[]) {
         throw failure
       }
     case "ota":
-      return try otaMain(rest)
+      return otaMain(rest) catch effect (failure) => {
+        if (failure instanceof OtaUsage) throw new UsageError({ message: failure.reason })
+        throw failure
+      }
     case "keys":
       return try keys(rest)
     case "chromium":
