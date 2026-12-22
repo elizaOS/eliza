@@ -101,11 +101,17 @@ export effect function decodedImage(image: Blob) {
   return bitmap
 }
 
-export function fittedSize(width: number, height: number, bound: number = maxLongSide, minimum = 1) {
+export function boundedImageBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
+export function fittedSize(width: number, height: number, bound?: number, minimum?: number) {
+  const boundedBound = boundedImageBound(bound, maxLongSide)
+  const boundedMinimum = boundedImageBound(minimum, 1)
   const long = longSide(width, height)
-  const target = bound === maxLongSide ? scaledLongSide(width, height) : Math.min(long, bound)
+  const target = boundedBound === maxLongSide ? scaledLongSide(width, height) : Math.min(long, boundedBound)
   const scale = target / long
-  return { width: Math.max(minimum, Math.round(width * scale)), height: Math.max(minimum, Math.round(height * scale)) }
+  return { width: Math.max(boundedMinimum, Math.round(width * scale)), height: Math.max(boundedMinimum, Math.round(height * scale)) }
 }
 
 export effect function rasterOf(bitmap: Bitmap | undefined, width: number, height: number): Raster!ImageRefused {
@@ -114,7 +120,7 @@ export effect function rasterOf(bitmap: Bitmap | undefined, width: number, heigh
   return raster
 }
 
-export effect function scaledImage(image: Blob, bound: number = maxLongSide, minimum = 1): Raster!ImageRefused {
+export effect function scaledImage(image: Blob, bound?: number, minimum?: number): Raster!ImageRefused {
   return try scoped(effect {
     const bitmap = try decodedImage(image)
     const size = fittedSize(bitmap.width, bitmap.height, bound, minimum)

@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedImageBound } from "../src/documents/images.vibe"
+
+it("NaN image fit bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedImageBound(Number.NaN, 2048), 2048)
+  assert.strictEqual(boundedImageBound(Number.NaN, 1), 1)
+  assert.strictEqual(boundedImageBound(undefined, 1), 1)
+  assert.strictEqual(boundedImageBound(800, 2048), 800)
+})
