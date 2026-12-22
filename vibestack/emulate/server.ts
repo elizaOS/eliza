@@ -1244,10 +1244,14 @@ export async function parseRequest(
 
 /** Atomically write JSON to disk using a `0o600` temp file + rename. */
 export function saveJsonAtomic(filePath: string, data: unknown): void {
+  const serialized = JSON.stringify(data, null, 2);
+  if (serialized === undefined) {
+    throw new TypeError("saveJsonAtomic: data is not JSON-serializable");
+  }
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const temp = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    fs.writeFileSync(temp, `${JSON.stringify(data, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    fs.writeFileSync(temp, `${serialized}\n`, { encoding: "utf8", mode: 0o600 });
     fs.chmodSync(temp, 0o600);
     fs.renameSync(temp, filePath);
   } catch (cause) {
