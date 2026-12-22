@@ -216,8 +216,8 @@ export class MeetingTranscriptWriter {
   private lastWriteAt = 0
   private pendingFlush: CancelableHandle | null = null
   private finalized = false
-  private mirroredKnowledgeDocumentId: string | undefined
-  private persistedAudio: { readonly url: string; readonly contentType: string } | undefined
+  private mirroredKnowledge: { readonly documentId: string | undefined } | undefined
+  private persistedAudio: { readonly url: string; readonly contentType: string; readonly source: Uint8Array } | undefined
   private finalization: Promise<Transcript> | null = null
   private writeChain: Promise<void> = Promise.resolve()
   private readonly runtime: MeetingTranscriptRuntime
@@ -371,8 +371,11 @@ export class MeetingTranscriptWriter {
     let audioUrl: string | undefined
     let audioContentType: string | undefined
     if (input.audioWav && input.audioWav.byteLength > 0) {
-      if (this.persistedAudio === undefined) {
-        this.persistedAudio = { url: await persistMeetingAudioWav(input.audioWav), contentType: "audio/wav" }
+      const sameAudio = this.persistedAudio !== undefined
+        && this.persistedAudio.source.byteLength === input.audioWav.byteLength
+        && this.persistedAudio.source.every((byte, index) => byte === input.audioWav?.[index])
+      if (!sameAudio) {
+        this.persistedAudio = { url: await persistMeetingAudioWav(input.audioWav), contentType: "audio/wav", source: input.audioWav.slice() }
       }
       audioUrl = this.persistedAudio.url
       audioContentType = this.persistedAudio.contentType
@@ -403,10 +406,10 @@ export class MeetingTranscriptWriter {
         },
       },
     }
-    if (this.mirroredKnowledgeDocumentId === undefined) {
-      this.mirroredKnowledgeDocumentId = await this.mirrorToKnowledge(final)
+    if (this.mirroredKnowledge === undefined) {
+      this.mirroredKnowledge = { documentId: await this.mirrorToKnowledge(final) }
     }
-    if (this.mirroredKnowledgeDocumentId) final.knowledgeDocumentId = this.mirroredKnowledgeDocumentId
+    if (this.mirroredKnowledge.documentId) final.knowledgeDocumentId = this.mirroredKnowledge.documentId
     const { content, metadata } = transcriptContentAndMetadata(final)
     const ok = await this.runtime.updateMemory({ id: this.transcriptId, content, metadata })
     if (!ok) {

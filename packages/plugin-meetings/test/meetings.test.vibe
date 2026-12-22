@@ -1154,7 +1154,7 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
 
   it.effect('Retrying transcript finalize after a failed row update mirrors the knowledge document once (spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows")', () =>
     effect {
-      const { runtime, docs } = try makeRuntime()
+      const { runtime, docs, registerService } = try makeRuntime()
       const writer = new MeetingTranscriptWriter(runtime as never)
       try Effect.tryPromise(() => writer.start({
         sessionId: OWNER_ID,
@@ -1187,6 +1187,32 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.try(() => {
         assert.strictEqual(docs.length, 1)
         assert.ok(transcript.knowledgeDocumentId)
+      })
+      registerService("documents", {
+        addDocument: async (opts: Record<string, unknown>) => {
+          docs.push(opts)
+          return {}
+        },
+      })
+      const noIdWriter = new MeetingTranscriptWriter(runtime as never)
+      try Effect.tryPromise(() => noIdWriter.start({
+        sessionId: OWNER_ID,
+        worldId: AGENT_ID,
+        roomId: GUEST_ID,
+        entityId: OWNER_ID,
+        title: "Zoom meeting 124",
+        platform: "zoom",
+        meetingUrl: "https://zoom.us/j/124",
+        nativeMeetingId: "124",
+        consentState: "not_required",
+      }))
+      failUpdate = true
+      const noIdFirstErr = try Effect.tryPromise(() => noIdWriter.finalize(input).then(() => null, (err: unknown) => err))
+      try Effect.try(() => assert.ok(noIdFirstErr instanceof Error))
+      const noIdTranscript = try Effect.tryPromise(() => noIdWriter.finalize(input))
+      try Effect.try(() => {
+        assert.strictEqual(docs.length, 2)
+        assert.strictEqual(noIdTranscript.knowledgeDocumentId, undefined)
       })
     },
   )
