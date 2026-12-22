@@ -177,6 +177,10 @@ export function parseCompletionEnvelope(rawText: string): CompletionEnvelope | u
     const parsed: unknown = JSON.parse(body)
     if (!Schema.is(CompletionEnvelope)(parsed) || !parsed.summary.trim()) return undefined
     if (parsed.tests.some((test) => !test.command.trim() || !Number.isSafeInteger(test.exitCode) || test.passed !== (test.exitCode === 0))) return undefined
+    const changedFiles = parsed.changedFiles.map((file) => file.trim())
+    if (changedFiles.some((file) => file === "") || new Set(changedFiles).size !== changedFiles.length) return undefined
+    const criteria = parsed.criteria.map((entry) => entry.criterion.trim())
+    if (criteria.some((criterion) => criterion === "") || new Set(criteria).size !== criteria.length) return undefined
     return parsed
   } catch {
     return undefined
