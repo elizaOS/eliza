@@ -107,8 +107,34 @@ module node {
     }
     return { message, code, status }
   }
+
+  export type BoundedJson =
+    | { readonly kind: "parsed"; readonly value: unknown }
+    | { readonly kind: "too-large" }
+
+  /** @throws {never} */
+  export async function readBoundedJson(response: Response, maxBytes: number): Promise<BoundedJson> {
+    const reader = response.body?.getReader()
+    if (reader === undefined) return { kind: "parsed", value: await response.json() }
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        return { kind: "too-large" }
+      }
+      chunks.push(value)
+    }
+    const bytes = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+    return { kind: "parsed", value: JSON.parse(new TextDecoder().decode(bytes)) as unknown }
+  }
 }
-import { extractErrorInfo, readResponseHeaders } from node
+import { extractErrorInfo, readBoundedJson, readResponseHeaders } from node
 import { requestEmbedding } from "./request.egress.vibe"
 
 function normalizeBaseUrl(baseUrl: string): string {
@@ -197,8 +223,14 @@ effect function requestEndpoint(
       url,
     })
   }
-  const body: unknown = try tryPromise({
-    try: () => response.json(),
+  // Bound the success body before parsing: count/width validation happens
+  // after the read, so an oversized reply (valid vectors plus huge padding)
+  // would otherwise be downloaded and JSON.parsed in full. 64 bytes per
+  // component is far above the longest JSON float representation, so every
+  // legitimate reply, pretty-printed included, stays under the cap.
+  const maxReplyBytes = Math.max(256 * 1024, expectedCount * Number(width) * 64 + 64 * 1024)
+  const bounded = try tryPromise({
+    try: () => readBoundedJson(response, maxReplyBytes),
     catch: (cause) =>
       providerFailure({
         reason: `${endpoint.role} embedding reply was not valid JSON.`,
@@ -206,6 +238,13 @@ effect function requestEndpoint(
         cause,
       }),
   })
+  if (bounded.kind === "too-large") {
+    throw providerFailure({
+      reason: `${endpoint.role} embedding reply exceeded the size limit for ${expectedCount} vectors of width ${width}.`,
+      url,
+    })
+  }
+  const body: unknown = bounded.value
   const decoded = decodeReply(body) catch effect (cause) => {
     throw providerFailure({
       reason: `${endpoint.role} embedding reply had an invalid response shape.`,
