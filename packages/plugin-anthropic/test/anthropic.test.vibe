@@ -848,7 +848,7 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
       }).then(() => undefined, (e: unknown) => e)
       assert.strictEqual(arrayShapeErr instanceof Error, true)
 
-      const rawBody = server.requests.at(-1)?.raw.toString("utf8") ?? ""
+      const rawBody = server.requests[0]?.raw.toString("utf8") ?? ""
       assert.strictEqual(LONE_SURROGATE_ESCAPE.test(rawBody), false)
       assert.strictEqual(rawBody.includes("bad\uFFFD"), true)
 
