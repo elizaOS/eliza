@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { sanitizeUploadFileName } from "../src/account/media-validation.vibe"
+
+it.effect("upload file names are refused past 255 UTF-8 bytes, not only past 255 characters (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
+  assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
+  assert.strictEqual(sanitizeUploadFileName(`${"a".repeat(251)}.txt`), `${"a".repeat(251)}.txt`)
+  assert.isUndefined(sanitizeUploadFileName(`${"é".repeat(200)}.txt`))
+  assert.isUndefined(sanitizeUploadFileName(`${"\u{1f600}".repeat(100)}.txt`))
+  assert.strictEqual(sanitizeUploadFileName(`${"é".repeat(125)}.txt`), `${"é".repeat(125)}.txt`)
+})
