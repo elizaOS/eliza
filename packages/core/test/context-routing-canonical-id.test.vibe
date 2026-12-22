@@ -33,4 +33,12 @@ describe("context-routing canonical context ids", () => {
     assert.deepStrictEqual(parseContextList(["page-home"]), ["page-home"])
     assert.isTrue(shouldIncludeByContext(["page-home"], ["page-home"]))
   })
+
+  it("canonicalizes page-scoped contexts spelled with underscores or spaces", () => {
+    assert.deepStrictEqual(
+      parseContextList(["page_home", "page home", "page-my home"]),
+      ["page-home", "page-my-home"],
+    )
+    assert.isTrue(shouldIncludeByContext(["page-my-home"], ["page-my home"]))
+  })
 })

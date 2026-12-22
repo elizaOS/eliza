@@ -21,8 +21,12 @@ function normalizeContext(value: unknown): AgentContext | undefined {
   if (typeof value !== "string") return undefined
   const trimmed = value.trim().toLowerCase()
   if (!trimmed) return undefined
-  if (trimmed === "page" || trimmed.startsWith("page-")) {
-    return trimmed as AgentContext
+  const pageMatch = trimmed.match(/^page(?:[\s_-]+(.*))?$/)
+  if (pageMatch) {
+    const slug = (pageMatch[1] ?? "")
+      .replace(/[\s_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+    return (slug ? `page-${slug}` : "page") as AgentContext
   }
   return trimmed.replace(/[\s-]+/g, "_") as AgentContext
 }
