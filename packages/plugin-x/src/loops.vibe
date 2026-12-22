@@ -179,8 +179,8 @@ export async function getRecentPostedTweets(
   profileId: string,
 ): Promise<string[]> {
   const key = `twitter/${accountId}/${profileId}/recent_posts`
-  const stored = await runtime.getCache<string[]>(key)
-  return Array.isArray(stored) ? stored.slice(0, X_MAX_RECENT_POSTS) : []
+  const stored = await runtime.getCache<unknown>(key)
+  return Array.isArray(stored) ? stored.filter((entry): entry is string => typeof entry === "string").slice(0, X_MAX_RECENT_POSTS) : []
 }
 
 export async function recordRecentPostedTweet(
