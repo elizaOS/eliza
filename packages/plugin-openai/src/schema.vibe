@@ -778,7 +778,7 @@ function normalizeMessageContentToWire(
       for (const part of message.content) {
         const record = asOptionalRecord(part)
         if (!record) continue
-        if (record.type === "text" && typeof record.text === "string") {
+        if ((record.type === "text" || record.type === "output_text") && typeof record.text === "string") {
           text += toWellFormedUnicode(record.text)
         } else if (record.type === "reasoning" || record.type === "thinking") {
           if (reasoningModel !== undefined && isCerebrasReasoningPart(record, reasoningModel)) {
@@ -828,8 +828,39 @@ function normalizeMessageContentToWire(
     const parts = message.content.map((part) => {
       const record = asOptionalRecord(part)
       if (!record) return { type: "text", text: "" }
-      if (record.type === "text" && typeof record.text === "string") {
+      if (
+        (record.type === "text" || record.type === "input_text" || record.type === "output_text")
+        && typeof record.text === "string"
+      ) {
         return { type: "text", text: toWellFormedUnicode(record.text) }
+      }
+      if (record.type === "input_image") {
+        const imageUrl = typeof record.image_url === "string"
+          ? record.image_url
+          : asOptionalRecord(record.image_url)?.url
+        if (typeof imageUrl === "string") {
+          return {
+            type: "image_url",
+            image_url: {
+              url: toWellFormedUnicode(imageUrl),
+              ...(typeof record.detail === "string" ? { detail: record.detail } : {}),
+            },
+          }
+        }
+      }
+      if (record.type === "input_file") {
+        const fileData = typeof record.file_data === "string" ? record.file_data : undefined
+        const fileId = typeof record.file_id === "string" ? record.file_id : undefined
+        if (fileData !== undefined || fileId !== undefined) {
+          return {
+            type: "file",
+            file: {
+              ...(fileData !== undefined ? { file_data: toWellFormedUnicode(fileData) } : {}),
+              ...(fileId !== undefined ? { file_id: fileId } : {}),
+              ...(typeof record.filename === "string" ? { filename: toWellFormedUnicode(record.filename) } : {}),
+            },
+          }
+        }
       }
       if (record.type === "image" && record.image !== undefined) {
         const mediaType = typeof record.mediaType === "string" ? record.mediaType : "image/png"
