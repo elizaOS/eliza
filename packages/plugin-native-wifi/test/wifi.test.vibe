@@ -127,3 +127,25 @@ it.effect(`A connectivity read for a different network, withheld SSID, or failed
     failedPanel: "WifiJoinUnverified",
   })
 })
+
+it.effect(`Android's withheld-name sentinel never confirms a join, even for a network requested under that literal name (spec/nativeWifi/index.md, "A confirmed join names the same network and Android's observed link")`, effect () => {
+  const sentinelBridge = createFakeWifiBridge({
+    joinStatus: "connected",
+    connectivity: { online: true, validated: true, captivePortal: false, ssid: "<unknown ssid>" },
+  })
+  const sentinel = try joinNativeWifi({ ssid: "<unknown ssid>" }, sentinelBridge.client)
+
+  const sentinelPortalBridge = createFakeWifiBridge({
+    joinStatus: "captivePortal",
+    connectivity: { online: true, validated: false, captivePortal: true, ssid: "<unknown ssid>" },
+  })
+  const sentinelPortal = try joinNativeWifi({ ssid: "<unknown ssid>" }, sentinelPortalBridge.client)
+
+  try equal({
+    sentinel: sentinel.report,
+    sentinelPortal: sentinelPortal.report,
+  }, {
+    sentinel: "WifiJoinUnverified",
+    sentinelPortal: "WifiJoinUnverified",
+  })
+})
