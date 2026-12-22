@@ -2268,6 +2268,10 @@ export class IMessageService extends Service implements IIMessageService {
             await complete()
             return undefined
           }
+          if (state.kind === "processed") {
+            await complete()
+            return undefined
+          }
           const deleted = await runtime.deleteCache(receiptKey)
           if (!deleted && (await runtime.getCache<unknown>(receiptKey)) !== undefined) {
             return runSync(Effect.fail(new Error("runtime rejected receipt cleanup")))

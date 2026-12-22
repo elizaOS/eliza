@@ -612,6 +612,11 @@ async function runBlooioLoopbackJourney(): Promise<void> {
     await cleanupWorker!.execute(harness.runtime, { receiptKey: expiredKey, acceptedAt: 1 }, cleanupTask ?? fallbackTask)
     assert.isUndefined(await harness.runtime.getCache(expiredKey))
     assert.isDefined(await harness.runtime.getCache(futureKey))
+    const freshKey = blooioReceiptCacheKey(channelId, "bm-fresh")
+    const freshAcceptedAt = Date.now()
+    await harness.runtime.setCache(freshKey, { version: 1, acceptedAt: freshAcceptedAt })
+    await cleanupWorker!.execute(harness.runtime, { receiptKey: freshKey, acceptedAt: freshAcceptedAt }, cleanupTask ?? fallbackTask)
+    assert.isDefined(await harness.runtime.getCache(freshKey))
     await service.stop()
   } finally {
     await server.close()
