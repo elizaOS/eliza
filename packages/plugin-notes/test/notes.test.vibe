@@ -11,6 +11,7 @@ import {
 } from "@elizaos/plugin-notes-client"
 import { notesCollection, notesServiceClass, type NotesFailure, type NotesHost, type VerifyRecordingCleanup } from "../src/service.vibe"
 import type { NotesStorage } from "../src/store.vibe"
+import { restoreIn } from "../src/collection.vibe"
 
 const day = 86_400_000
 const start = Date.parse("2026-11-20T10:00:00.000Z")
@@ -1248,4 +1249,11 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter" }),
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
+})
+
+it.effect('Restore the reviewed Trash entry when an earlier deletion of the same note is also in Trash (spec/notes/trash.md, "Trash restores the exact deleted ID against the current revision")', effect () => {
+  const note = { id: "note-1", title: "Memo", body: "", color: "yellow" as const, createdAt: "2026-11-20T09:00:00.000Z", updatedAt: "2026-11-20T09:00:00.000Z" }
+  const document = { schemaVersion: 1 as const, revision: 4, notes: [], trash: [{ note, deletedAt: "2026-11-20T10:00:00.000Z" }, { note, deletedAt: "2026-11-21T10:00:00.000Z" }], creations: {}, recordingCleanup: [] }
+  const restored = try restoreIn(document, { id: "note-1", expectedRevision: 4, deletedAt: "2026-11-21T10:00:00.000Z" }, { ms: start + day, iso: new Date(start + day).toISOString() }, true)
+  assert.deepEqual([restored.value.id, restored.next?.notes.map((row) => row.id), restored.next?.trash.map((row) => row.deletedAt)], ["note-1", ["note-1"], ["2026-11-20T10:00:00.000Z"]])
 })
