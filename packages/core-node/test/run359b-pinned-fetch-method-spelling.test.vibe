@@ -3,6 +3,10 @@ import { prepareRequest } from "../src/network/node-pinned-fetch.vibe"
 
 it("A pinned request sends under the method its padding names", async () => {
   assert.strictEqual((await prepareRequest({ method: " get " })).method, "GET")
-  assert.strictEqual((await prepareRequest({ method: "   " })).method, "GET")
   assert.strictEqual((await prepareRequest({ method: "post" })).method, "POST")
+  for (const bad of ["   ", "G ET"]) {
+    let refused = false
+    try { await prepareRequest({ method: bad }) } catch { refused = true }
+    assert.isTrue(refused)
+  }
 })

@@ -24,7 +24,9 @@ module node {
 
   /** @throws {never} */
   export async function prepareRequest(init: RequestInit): Promise<PreparedRequest> {
-    const method = (init.method?.trim() || "GET").toUpperCase()
+    const rawMethod = init.method === undefined || init.method === null ? "GET" : init.method
+    if (typeof rawMethod !== "string" || rawMethod.trim() === "" || /\s/.test(rawMethod.trim())) throw new TypeError("Invalid HTTP method")
+    const method = rawMethod.trim().toUpperCase()
     const headers = new Headers(init.headers)
     headers.delete("host")
     if (!headers.has("accept-encoding")) headers.set("accept-encoding", "identity")
