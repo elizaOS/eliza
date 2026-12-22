@@ -2671,6 +2671,21 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
     ))
   }), 60_000)
 
+  it.live("Serve tiles under a provider session shorter than the renewal margin without recreating it (spec/cloud/services/maps.md, \"Every tile a process serves shares one provider tile session, started beside the hold and renewed only near its expiry or when it is refused\")", () => scoped(effect {
+    const maps = try sync(() => googleMapsFake())
+    try sync(() => maps.shortSessions(60))
+    const cloud = try testCloud({ mount: (fakes) => fakes.mount("/maps/", maps.handler) })
+    const caller = try signedCaller(cloud, "short-session-mapper")
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 1_000_000, requestKey: "short-session-funding" }))
+    const tile = (key: string) => cloud.call("/api/v1/maps/tiles/3/4/2", { headers: { ...caller.headers, "idempotency-key": key } })
+    const first = try tile("short-tile-1")
+    const second = try tile("short-tile-2")
+    try check(() => assert.deepStrictEqual(
+      [first.status, second.status, maps.count("createSession"), maps.count("tile")],
+      [200, 200, 1, 2],
+    ))
+  }), 60_000)
+
   it.live('Open and use Maps with a free or paid plan and no credits (spec/cloud/services/maps.md, "Maps included with a valid plan costs the account nothing")', () => scoped(effect {
     const maps = try sync(() => googleMapsFake())
     const cloud = try testCloud({

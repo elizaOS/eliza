@@ -26,6 +26,8 @@ export interface GoogleMapsFake {
   script(...next: ReadonlyArray<GoogleScript>): void;
   /** @throws {never} */
   delaySessions(delayMs: number): void;
+  /** @throws {never} */
+  shortSessions(ttlSeconds: number): void;
 }
 
 export const googleKey = "maps-key";
@@ -102,7 +104,7 @@ function routeOf(request: FakeRequest): FakeAnswer {
   return { status: 200, body: { routes: [route] } };
 }
 
-function answerOf(operation: GoogleOperation, request: FakeRequest): FakeAnswer {
+function answerOf(operation: GoogleOperation, request: FakeRequest, sessionTtlSeconds = 86_400): FakeAnswer {
   switch (operation) {
     case "searchText":
     case "searchNearby":
@@ -114,7 +116,7 @@ function answerOf(operation: GoogleOperation, request: FakeRequest): FakeAnswer 
     case "computeRoutes":
       return routeOf(request);
     case "createSession":
-      return { status: 200, body: { session: "fake-tile-session", expiry: String(Math.floor(Date.now() / 1000) + 86_400), imageFormat: "png" } };
+      return { status: 200, body: { session: "fake-tile-session", expiry: String(Math.floor(Date.now() / 1000) + sessionTtlSeconds), imageFormat: "png" } };
     case "tile":
       return request.query.get("session") === "fake-tile-session"
         ? { status: 200, chunks: [tilePng], headers: { "content-type": "image/png" } }
@@ -124,7 +126,7 @@ function answerOf(operation: GoogleOperation, request: FakeRequest): FakeAnswer 
   }
 }
 
-function emptyOf(operation: GoogleOperation, request: FakeRequest): FakeAnswer {
+function emptyOf(operation: GoogleOperation, request: FakeRequest, sessionTtlSeconds = 86_400): FakeAnswer {
   switch (operation) {
     case "geocode":
       return { status: 200, body: { status: "ZERO_RESULTS", results: [] } };
@@ -138,23 +140,23 @@ function emptyOf(operation: GoogleOperation, request: FakeRequest): FakeAnswer {
     case "createSession":
     case "tile":
     case "viewport":
-      return answerOf(operation, request);
+      return answerOf(operation, request, sessionTtlSeconds);
   }
 }
 
-async function scripted(script: GoogleScript, operation: GoogleOperation, request: FakeRequest): Promise<FakeAnswer> {
+async function scripted(script: GoogleScript, operation: GoogleOperation, request: FakeRequest, sessionTtlSeconds = 86_400): Promise<FakeAnswer> {
   switch (script.kind) {
     case "answer":
-      return answerOf(operation, request);
+      return answerOf(operation, request, sessionTtlSeconds);
     case "places": {
       const { pageSize } = JSON.parse(request.body) as { readonly pageSize?: number };
       return { status: 200, body: { places: script.places.slice(0, pageSize ?? 20) } };
     }
     case "hold":
       await script.wait();
-      return answerOf(operation, request);
+      return answerOf(operation, request, sessionTtlSeconds);
     case "empty":
-      return emptyOf(operation, request);
+      return emptyOf(operation, request, sessionTtlSeconds);
     case "notJson":
       return { status: 200, body: "{\"places\": [", headers: { "content-type": "application/json" } };
     case "outage":
@@ -175,6 +177,7 @@ export function googleMapsFake(): GoogleMapsFake {
   const calls: Array<{ operation: GoogleOperation; request: FakeRequest }> = [];
   const queue: GoogleScript[] = [];
   let sessionDelayMs = 0;
+  let sessionTtlSeconds = 86_400;
   let sessionAsked: () => void = () => undefined;
   const sessionRequested = new Promise<void>((resolve) => {
     sessionAsked = resolve;
@@ -187,7 +190,7 @@ export function googleMapsFake(): GoogleMapsFake {
       if (operation === "createSession") sessionAsked();
       if (keyOf(request) !== googleKey) return { status: 403, body: { error: { code: 403, status: "PERMISSION_DENIED" } } };
       const session: GoogleScript = sessionDelayMs > 0 ? { kind: "hold", wait: () => Effect.runPromise(Effect.sleep(sessionDelayMs)) } : { kind: "answer" };
-      return scripted(operation === "createSession" ? session : queue.shift() ?? { kind: "answer" }, operation, request);
+      return scripted(operation === "createSession" ? session : queue.shift() ?? { kind: "answer" }, operation, request, sessionTtlSeconds);
     },
     calls,
     sessionRequested,
@@ -197,6 +200,9 @@ export function googleMapsFake(): GoogleMapsFake {
     },
     delaySessions: (delayMs) => {
       sessionDelayMs = delayMs;
+    },
+    shortSessions: (ttlSeconds: number) => {
+      sessionTtlSeconds = ttlSeconds;
     },
   };
 }
