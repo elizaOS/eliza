@@ -1140,7 +1140,10 @@ it.effect('A routine created twice with one key is created once, reached by its 
     const paused = try updateRoutine(id, { status: "paused" })
     const repeatAfterPause = try createRoutine({ idempotencyKey: "template:stretch", title: "Stretch", windows: ["afternoon"] })
     const deleted = try deleteRoutine(id)
-    try equal([first.created, repeat.created, rowsOf(seen, "personal-assistant.routine").length, paused?.status, repeatAfterPause.routine?.status, deleted], [true, false, 1, "paused", "paused", true])
+    const everyDay = try createRoutine({ idempotencyKey: "empty-days:stretch", title: "Stretch daily", windows: ["afternoon"], days: [] })
+    const everyDayRows = rowsOf(seen, "personal-assistant.routine").filter((row) => row.promptInstructions === "Stretch daily")
+    try equal([first.created, repeat.created, rowsOf(seen, "personal-assistant.routine").length, paused?.status, repeatAfterPause.routine?.status, deleted], [true, false, 2, "paused", "paused", true])
+    try equal([everyDay.created, everyDay.routine?.days, everyDayRows.map((row) => row.trigger)], [true, [], [{ kind: "cron", expression: "0 15 * * *", tz: "UTC" }]])
   }
 })
 
