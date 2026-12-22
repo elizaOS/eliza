@@ -252,6 +252,8 @@ it.live('Sign in with a code and the two-factor password, browse and read, send 
     assert.strictEqual(sessionMode(dir), 0o600)
     assert.deepStrictEqual([...agent.connectors.keys()], ["1001:personal"])
     assert.deepStrictEqual([agent.connectors.get("1001:personal")?.capabilities, agent.connectors.get("1001:personal")?.sendHandler], [["read_messages", "search_messages"], undefined])
+    assert.deepStrictEqual(await agent.connectors.get("1001:personal")?.fetchMessages?.({} as never, { target: { source: "telegram", channelId: "   " } } as never), [])
+    assert.deepStrictEqual(await agent.connectors.get("1001:personal")?.resolveTargets?.("   "), [])
     assert.deepStrictEqual(await agent.offered(), [true, true, true, true, true])
     assert.deepStrictEqual(agent.noted(), [])
 
