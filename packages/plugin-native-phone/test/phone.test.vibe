@@ -49,14 +49,16 @@ function makePhoneStatus(options: {
 
 function createFakePhoneBridge(status: TelephonyStatus) {
   const calls = { dial: 0, placeCall: 0, listRecentCalls: 0 }
+  const historyAsks: Array<{ limit: number; number?: string }> = []
 
   const plugin: PhoneNativePlugin = {
     imageCapability: async () => ({ version: 1, image: true, feature: "phone" }),
     status: async () => status,
     requestAccess: async () => status,
     requestRole: async () => status,
-    listRecentCalls: async () => {
+    listRecentCalls: async (options) => {
       calls.listRecentCalls += 1
+      historyAsks.push(options)
       return {
         calls: [
           { id: "42", number: "+14155550199", cachedName: "Ada", date: 1700000000000, durationSeconds: 95, type: "incoming", isNew: false },
@@ -83,7 +85,7 @@ function createFakePhoneBridge(status: TelephonyStatus) {
     addListener: async () => ({ remove: async () => undefined }),
   }
 
-  return { client: phoneClient(plugin), calls }
+  return { client: phoneClient(plugin), calls, historyAsks }
 }
 
 it.effect('Authorized phone client reports status, hands off to dialer without placing a call, places a Telecom call, and reads bounded history (spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call")', effect () => {
@@ -145,5 +147,25 @@ it.effect('Dialer handoff works without Telecom or call grant, while placing cal
     historyRefusedBadLimit: "ReadCallHistory",
     dialOnlyCalls: { dial: 1, placeCall: 0, listRecentCalls: 0 },
     fullCalls: { dial: 0, placeCall: 0, listRecentCalls: 0 },
+  })
+})
+
+it.effect('A blank call-history number filter reads the unfiltered history instead of refusing the read (spec/nativePhone/index.md, "Story: Check calls and use the dialer without mistaking a handoff for a call")', effect () => {
+  const bridge = createFakePhoneBridge(makePhoneStatus())
+
+  const blank = try readNativeCallHistory({ limit: 10, number: "" }, bridge.client)
+  const spaced = try readNativeCallHistory({ limit: 10, number: "   " }, bridge.client)
+  const named = try readNativeCallHistory({ limit: 10, number: "+14155550199" }, bridge.client)
+
+  try equal({
+    blankCount: blank.calls.length,
+    spacedCount: spaced.calls.length,
+    namedCount: named.calls.length,
+    historyAsks: bridge.historyAsks,
+  }, {
+    blankCount: 1,
+    spacedCount: 1,
+    namedCount: 1,
+    historyAsks: [{ limit: 10 }, { limit: 10 }, { limit: 10, number: "+14155550199" }],
   })
 })
