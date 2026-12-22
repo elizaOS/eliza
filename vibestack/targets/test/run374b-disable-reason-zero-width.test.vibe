@@ -5,4 +5,6 @@ it("No literal-color disable reason renders as nothing", () => {
   assert.isFalse(disableReasonWritten("eslint-disable-next-line design-system/no-literal-colors -- \u200b"))
   assert.isFalse(disableReasonWritten("eslint-disable-next-line design-system/no-literal-colors"))
   assert.isTrue(disableReasonWritten("eslint-disable-next-line design-system/no-literal-colors -- brand swatch"))
+  assert.isFalse(disableReasonWritten("eslint-disable -- legacy design-system/no-literal-colors"))
+  assert.isFalse(disableReasonWritten("eslint-disable-next-line design-system/no-literal-colors--brand"))
 })
