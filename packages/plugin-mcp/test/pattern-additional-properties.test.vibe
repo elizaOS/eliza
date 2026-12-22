@@ -1,0 +1,34 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
+import { assert, it } from "@effect/vitest"
+import { mcpToolParameters } from "../src/index.vibe"
+
+it.effect('A nested object closed to other names keeps that closure in its provider shape when pattern names are allowed (spec/mcp/index.md, "A tool\'s parameters keep the nested shape of its input schema down to a fixed depth")', effect () => {
+  const parameters = mcpToolParameters({
+    type: "object",
+    properties: {
+      config: {
+        type: "object",
+        patternProperties: { "^x-": { type: "string" } },
+        additionalProperties: false,
+      },
+      mixed: {
+        type: "object",
+        patternProperties: { "^x-": { type: "string" }, "^n-": { type: "integer" } },
+        additionalProperties: false,
+      },
+      closed: { type: "object", properties: { name: { type: "string" } }, additionalProperties: false },
+      open: { type: "object", patternProperties: { "^x-": { type: "string" } }, additionalProperties: true },
+      mapped: { type: "object", additionalProperties: { type: "string" } },
+    },
+    required: ["config"],
+  })
+  const byName = new Map(parameters.map((parameter) => [parameter.name, parameter]))
+  try Effect.try(() => {
+    assert.deepStrictEqual(byName.get("config")?.schema.additionalProperties, { type: "string" })
+    assert.ok(byName.get("config")?.description.includes('"patternProperties"'))
+    assert.deepStrictEqual(byName.get("mixed")?.schema.additionalProperties, { anyOf: [{ type: "string" }, { type: "integer" }] })
+    assert.strictEqual(byName.get("closed")?.schema.additionalProperties, false)
+    assert.strictEqual(byName.get("open")?.schema.additionalProperties, true)
+    assert.deepStrictEqual(byName.get("mapped")?.schema.additionalProperties, { type: "string" })
+  })
+})
