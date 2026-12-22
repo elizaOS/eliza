@@ -64,7 +64,7 @@ function parseAppReturn(raw: string | undefined): AppReturn {
 effect function returnFit(tx: Tx, target: AppReturn): AppReturnFit!Refused!Deployment {
   if (target.kind === "none") return "NoAppReturn"
   if (target.kind === "malformed") return "MalformedReturnState"
-  tx.query("LOCK TABLE native_clients IN SHARE MODE") catch effect () => { throw refused("ServiceUnavailable") }
+  try Effect.mapError(tx.query("LOCK TABLE native_clients IN SHARE MODE"), () => refused("ServiceUnavailable"))
   const registry = try readRegistry(tx)
   return appReturnFit(returnsAt(registry, try servedEnvironment(), target.url), true)
 }
