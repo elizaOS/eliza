@@ -7,7 +7,7 @@ import { assertModelOutputComplete, ChannelType, computeNextCronRunAtMs, Context
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
 import {
   compactStepOutput, digestZoneNote, keyValueIntentBackend, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice, revalidateWorkflowResultNotice, workflowApprovalNoticeIdentity, workflowResultNoticeIdentity, workflowApprovalProposalId, workflowNoticeReads, resolvePhoneCalendarRange, workflowClient, workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, validatePhoneWorkflowSpec, workflowRecovery, workflowSha, WorkflowLifecycleRejected, type PhoneWorkflowSpec, type WorkflowClient, type WorkflowRequest, type WorkflowRun, digestInbox, hostedDigestProtocol, missedRunNowOffers, DIGEST_MISSED_TEXT, workflowHttpError,
-  DraftWords, workflowSha, WorkflowDefinitions, WorkflowRows, WorkflowsBuilder, WorkflowsDraftDevice, WorkflowsList, WorkflowsScreenHost,
+  DraftWords, WorkflowDefinitions, WorkflowRows, WorkflowsBuilder, WorkflowsDraftDevice, WorkflowsList, WorkflowsScreenHost,
   appendDraft, builderJob, draftWords, readWorkflowList, renameDraft, workflowDefinitions, workflowRows,
 } from "@elizaos/plugin-workflow-client"
 import { importWorkflowSource, publishWorkflowSource, SourceRefused } from "../src/worker/source.vibe"
