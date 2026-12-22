@@ -348,6 +348,19 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(postedPayloads.length, 2)
             })
 
+            const paddedQuote = try promise(() =>
+              service.createPostForAccount(undefined, {
+                text: "hi",
+                quotedPostId: " 123 ",
+              }),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(paddedQuote.quotedPostId, "123")
+              assert.strictEqual(postedPayloads.length, 3)
+              assert.ok(postedPayloads[2]!.includes("https://twitter.com/i/status/123"))
+              assert.ok(!postedPayloads[2]!.includes("status/ 123"))
+            })
+
             const cjkChunks = splitTweetContent("東京".repeat(150), 280)
             try Effect.try(() => {
               assert.strictEqual(cjkChunks.length, 3)
