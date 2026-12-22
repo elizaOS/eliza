@@ -194,9 +194,14 @@ export const goalsOverviewProvider: Provider = defineProvider(goalsOverviewProvi
 })
 
 export function createGoalsPlugin(): GoalsPlugin {
-  let started: IAgentRuntime | undefined
+  const startedRuntimes = new Set<IAgentRuntime>()
   const routes = goalRoutes(async () => {
-    if (started === undefined) return undefined
+    // Route input carries no runtime/agent identity, so once this instance
+    // has been initialized for more than one runtime there is no way to
+    // tell which owner's directory a request belongs to. Fail closed
+    // (503) instead of serving the most recently initialized owner.
+    if (startedRuntimes.size !== 1) return undefined
+    const [started] = startedRuntimes
     const ownerId = ownerIdOf(started)
     if (ownerId === undefined) return undefined
     const directory = await runtimeGoalDirectoryFor(started)
@@ -210,7 +215,7 @@ export function createGoalsPlugin(): GoalsPlugin {
     providers: [goalsOverviewProvider],
     routes,
     init: (_config, runtime) => {
-      started = runtime
+      startedRuntimes.add(runtime)
     },
   }
 }
