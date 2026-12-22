@@ -158,7 +158,8 @@ export class BrowserTabSession {
   }
 
   info(id: string | undefined | null): BrowserTabInfo | undefined {
-    return id ? this.infos.get(id) : undefined
+    const info = id ? this.infos.get(id) : undefined
+    return info === undefined ? undefined : { ...info }
   }
 
   revision(id: string | undefined | null): number {
@@ -215,8 +216,8 @@ export class BrowserTabSession {
     this.infos.set(event.id, info)
     return {
       id: event.id,
-      previous,
-      info,
+      previous: previous === undefined ? undefined : { ...previous },
+      info: { ...info },
       revisionChanged: after.revision !== before.revision,
       documentChanged: !readdressed && (after.status === "PageLoading" || after.status === "PageFailed" || after.navId !== before.navId || after.url.href !== before.url.href),
       readdressed,
