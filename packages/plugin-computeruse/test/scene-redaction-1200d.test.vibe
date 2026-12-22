@@ -1,0 +1,29 @@
+// spec/computerUse/observation.md, "The capability catalog, the live state and the desktop scene are offered to the owner alone"
+import { assert, it } from "@effect/vitest"
+import { scenePromptPayload, serializeSceneForPrompt, type Scene } from "../src/index.vibe"
+
+const scene: Scene = {
+  timestamp: 1000,
+  displays: [{ id: 0, name: "Main", bounds: { x: 0, y: 0, width: 1440, height: 900 }, scaleFactor: 2, primary: true }],
+  focused_window: { id: "w1", app: "LoginApp", title: "Sign In", displayId: 0, bounds: [0, 0, 800, 600] },
+  apps: [],
+  ocr: [{ id: "t1", text: "top-secret-pass", bbox: [205, 105, 150, 20], conf: 0.95, displayId: 0 }],
+  ax: [{ id: "a1", role: "AXSecureTextField", label: "top-secret-pass", bbox: [200, 100, 200, 30], actions: ["set_value"], displayId: 0 }],
+  vlm_scene: "Login form; the password field contains top-secret-pass",
+  vlm_elements: [
+    { id: "v1", label: "top-secret-pass", bbox: [205, 105, 150, 20], displayId: 0 },
+    { id: "v2", label: "Save button", bbox: [200, 300, 80, 32], displayId: 0 },
+  ],
+}
+
+it.effect("The prompt scene payload redacts secure-field text from VLM annotations too (spec/computerUse/observation.md, \"The capability catalog, the live state and the desktop scene are offered to the owner alone\")", effect () => {
+  const payload = scenePromptPayload(scene, { compact: true })
+  const serialized = serializeSceneForPrompt(scene, { compact: true })
+  try Effect.try(() => {
+    assert.strictEqual(JSON.stringify(payload).includes("top-secret-pass"), false)
+    assert.strictEqual(serialized.includes("top-secret-pass"), false)
+    assert.strictEqual(payload.vlm_scene, "[REDACTED_SECURE_FIELD]")
+    assert.strictEqual(payload.vlm_elements[0]?.label, "[REDACTED_SECURE_FIELD]")
+    assert.strictEqual(payload.vlm_elements[1]?.label, "Save button")
+  })
+})
