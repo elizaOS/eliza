@@ -1,0 +1,35 @@
+// spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval"; spec/nativeAppblocker/index.md, "A block needs the selected app identities and its engine's current grants"
+//
+// One exact-literal reader for the native app-blocker
+// identifier words: the package names an Android block
+// applies to, reports as blocked and lists as installed,
+// and the opaque picker tokens an iOS Family Controls block
+// applies to. The surfaces disagreed: applying a block sent
+// padded or respelled package names and tokens to the
+// native side as-is (clean and padded spellings of one app
+// both went out), selecting apps trimmed package names and
+// tokens into a different word for validation and then
+// returned the padded originals, the installed list kept
+// padded or respelled package names as-is, and status
+// reported blocked package names unchecked. Package names
+// and picker tokens name exactly which apps get blocked, so
+// they are never folded or trimmed into the app they
+// resemble: a padded, respelled (zero-width, NBSP, bidi or
+// control characters) or comma-carrying word is refused
+// where a selection is applied or validated, and skipped
+// where installed or blocked apps are only listed. Blank
+// entries keep being skipped, display names stay exact,
+// and status reply words keep their own handling.
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- App-block identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readAppBlockIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "" || value.replace(asciiPadding, "") !== value) return undefined
+  if (value.includes(",") || value.includes(" ") || value.includes("\t")) return undefined
+  return refusedIdentifierCharacter.test(value) ? undefined : value
+}
+
+export function appBlockIdentifierRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readAppBlockIdentifierWord(value) === undefined
+}
