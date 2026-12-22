@@ -209,7 +209,7 @@ export const StatusWire = Schema.Struct({
   qrUrl: Schema.optionalKey(Text),
 })
 
-export const ReactionWire = Schema.Struct({ emoji: Text, count: Count, chosen: Schema.Boolean })
+export const ReactionWire = Schema.Struct({ emoji: Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed()), count: Id, chosen: Schema.Boolean })
 
 export const MessageWire = Schema.Struct({
   id: Id, chat: PeerKeyWire, from: Schema.optionalKey(PeerKeyWire), fromName: Schema.optionalKey(Text),
