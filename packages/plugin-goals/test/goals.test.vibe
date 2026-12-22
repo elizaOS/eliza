@@ -14,6 +14,7 @@ import {
   listGoals,
   runtimeGoalDirectoryFor,
   runtimeGoalDirectoryLayer,
+  type GoalCache,
 } from "../src/index.vibe"
 
 const testIds = {
@@ -244,6 +245,33 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(routeBadFilter.status, 400)
       assert.strictEqual(routeHistory.status, 200)
     })
+  })
+
+  it.effect("Treats a null cache miss as an empty goal directory (spec/goals/index.md, \"Only the owner's goals are returned in the selected status group\")", () => effect {
+    const entries = new Map<string, unknown>()
+    const cache: GoalCache = {
+      getCache: async <T>(key: string) => (entries.has(key) ? entries.get(key) as T : null as unknown as T | undefined),
+      setCache: async <T>(key: string, value: T) => { entries.set(key, value); return true },
+      deleteCache: async (key: string) => entries.delete(key),
+    }
+    provide runtimeGoalDirectoryLayer(cache) {
+      const beforeGoals = try listGoals(ownerId, "AllGoals")
+      const beforeHistory = try listGoalHistory(ownerId, "goal-piano")
+      const imported = try importGoal(ownerId, {
+        ownerId,
+        goalId: "goal-piano",
+        title: "Practice piano",
+        goalStatus: "GoalActive",
+        goalReview: "OnTrack",
+      })
+      const afterGoals = try listGoals(ownerId, "AllGoals")
+      try Effect.try(() => {
+        assert.deepStrictEqual(beforeGoals, [])
+        assert.deepStrictEqual(beforeHistory, [])
+        assert.strictEqual(imported, true)
+        assert.deepStrictEqual(afterGoals.map((row) => row.goalId), ["goal-piano"])
+      })
+    }
   })
 
   it.effect("Reports the goals overview as unavailable when stored goal rows are corrupt", () => effect {
