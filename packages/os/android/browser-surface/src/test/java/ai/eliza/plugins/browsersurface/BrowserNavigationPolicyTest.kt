@@ -3,6 +3,7 @@ package ai.eliza.plugins.browsersurface
 
 import ai.eliza.plugins.browsersurface.BrowserNavigationPolicy.Decision
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class BrowserNavigationPolicyTest {
@@ -41,5 +42,52 @@ class BrowserNavigationPolicyTest {
     @Test
     fun subframesAreNotHeld() {
         assertEquals(Decision.ALLOW, decide("https://example.com/", "https://ads.example.net/frame", mainFrame = false))
+    }
+
+    // spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"
+    private fun upgrade(url: String?, permitted: Boolean = false) = BrowserNavigationPolicy.httpsUpgrade(url, permitted)
+
+    @Test
+    fun anHttpAddressAndroidRefusesGoesToItsSecureVersionUnchangedOtherwise() {
+        assertEquals("https://example.test/a?b=1#c", upgrade("http://example.test/a?b=1#c"))
+        assertEquals("https://Example.test/", upgrade("HTTP://Example.test/"))
+        assertEquals("https://m.example.test/home.php?ref=start", upgrade("http://m.example.test/home.php?ref=start"))
+        assertEquals("example.test", BrowserNavigationPolicy.httpHost("http://Example.TEST/x"))
+        assertNull(BrowserNavigationPolicy.httpHost("https://example.test/"))
+        for (asWritten in listOf("https://example.test/", "http://example.test:8080/", "http://example.test:80/",
+                "http://user@example.test/", "mailto:a@example.test", "not a url", null)) assertNull(asWritten, upgrade(asWritten))
+        assertNull(upgrade("http://example.test/", permitted = true))
+    }
+
+    @Test
+    fun aSecureVersionIsTriedOnceForEachLoad() {
+        val upgrades = SecureUpgrades()
+        fun next(url: String) = upgrades.next(url) { it == "127.0.0.1" }
+        assertEquals(HttpLoad.AsWritten, next("https://a.test/"))
+        assertEquals(HttpLoad.AsWritten, next("http://127.0.0.1/"))
+        val first = next("http://a.test/") as HttpLoad.Securely
+        assertEquals("https://a.test/", first.address)
+        upgrades.started(first)
+        assertEquals(HttpLoad.StopInsecure, next("http://a.test/"))
+        assertEquals(HttpLoad.Securely("https://a.test/en"), next("http://a.test/en"))
+        upgrades.restart()
+        assertEquals(first, next("http://a.test/"))
+        repeat(SecureUpgrades.MOST) { upgrades.started(next("http://a.test/$it") as HttpLoad.Securely) }
+        assertEquals(HttpLoad.StopInsecure, next("http://b.test/"))
+        assertEquals(HttpLoad.AsWritten, next("https://b.test/"))
+    }
+
+    @Test
+    fun onlyAMissingSecureServerMakesAPageInsecureOnly() {
+        val upgraded = "http://a.test/" to "https://a.test/"
+        fun insecure(failed: String, error: String, from: Pair<String, String>? = upgraded) = SecureUpgrades.insecureOnly(failed, error, from)
+        assertEquals("http://a.test/", insecure("https://a.test/", "net::ERR_CONNECTION_REFUSED"))
+        assertEquals("http://a.test/", insecure("https://a.test/", "net::ERR_SSL_PROTOCOL_ERROR"))
+        assertEquals("http://a.test:81/", insecure("http://a.test:81/", "net::ERR_CLEARTEXT_NOT_PERMITTED", null))
+        assertNull(insecure("https://a.test/", "net::ERR_CONNECTION_REFUSED", null))
+        assertNull(insecure("https://b.test/", "net::ERR_CONNECTION_REFUSED"))
+        assertNull(insecure("https://a.test/", "net::ERR_INTERNET_DISCONNECTED"))
+        assertNull(insecure("https://a.test/", "net::ERR_NAME_NOT_RESOLVED"))
+        assertNull(insecure("https://a.test/", "net::ERR_CERT_AUTHORITY_INVALID"))
     }
 }

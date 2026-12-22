@@ -98,6 +98,7 @@ public final class PageRequestsReplay {
     private final List<Request> requests = new ArrayList<>();
     private long issued;
     private long picker;
+    private Surface browserFor;
     private final BrowserDownloadPolicy.History downloads = new BrowserDownloadPolicy.History();
     private final List<String> out = new ArrayList<>();
 
@@ -110,6 +111,7 @@ public final class PageRequestsReplay {
         requests.clear();
         issued = 0;
         picker = 0;
+        browserFor = null;
         downloads.clear();
     }
 
@@ -220,6 +222,12 @@ public final class PageRequestsReplay {
     private static String sitePermissionOutcome(boolean missing, boolean androidAnswered) {
         if (!missing) return "Granted";
         return androidAnswered ? "AndroidRefused" : "Ended";
+    }
+
+    private void openInBrowser(Surface x, boolean found) {
+        if (!found) return;
+        browserFor = x;
+        out.add("{\"tag\":\"BrowserOpened\",\"surface\":" + quote(x.id) + ",\"href\":" + quote(x.href) + "}");
     }
 
     private boolean apply(Map<?, ?> e) {
@@ -356,6 +364,17 @@ public final class PageRequestsReplay {
                 Request r = waitingOn(e, type.equals("openExternalLink") ? "OtherApp" : "BlockedSignIn");
                 if (r == null) return false;
                 r.status = (Boolean) e.get("found") ? "Dispatched" : "NoHandler";
+                if (r.kind.equals("BlockedSignIn")) openInBrowser(surface(r.surface), (Boolean) e.get("found"));
+            }
+            case "openPageInBrowser" -> {
+                String id = (String) e.get("id");
+                if (!owns(Realm.of(e.get("realm")), id)) return false;
+                openInBrowser(surface(id), (Boolean) e.get("found"));
+            }
+            case "browserClosed" -> {
+                if (browserFor == null) return false;
+                if (surfaces.contains(browserFor)) out.add("{\"tag\":\"BrowserClosed\",\"surface\":" + quote(browserFor.id) + "}");
+                browserFor = null;
             }
             default -> throw new IllegalArgumentException("unknown event " + type);
         }
@@ -370,9 +389,11 @@ public final class PageRequestsReplay {
         for (Surface x : surfaces) shown.add(x.json());
         for (Request r : requests) held.add(r.json());
         String pick = picker == 0 ? "{\"tag\":\"PickerIdle\"}" : "{\"tag\":\"PickerFor\",\"request\":" + picker + "}";
+        String browser = browserFor == null ? "{\"tag\":\"NoBrowser\"}"
+                : "{\"tag\":\"BrowserFor\",\"surface\":" + quote(browserFor.id) + ",\"gen\":" + browserFor.gen + "}";
         return "{\"host\":{\"support\":" + support + ",\"leases\":[" + String.join(",", realms) + "],\"surfaces\":[" + String.join(",", shown)
                 + "],\"issued\":" + surfacesIssued + ",\"keyboard\":{\"visible\":false,\"height\":0}},\"requests\":[" + String.join(",", held)
-                + "],\"issued\":" + issued + ",\"picker\":" + pick + "}";
+                + "],\"issued\":" + issued + ",\"picker\":" + pick + ",\"browser\":" + browser + "}";
     }
 
     private String answer(String line) {
