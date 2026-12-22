@@ -5,12 +5,24 @@ export type UnknownRecord = Record<string, unknown>
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== "object") return plainRecord("PlainNotObject")
-  const proto = Object.getPrototypeOf(value)
+  let proto: unknown
+  try {
+    proto = Object.getPrototypeOf(value)
+  } catch {
+    return plainRecord("PlainOtherPrototype")
+  }
   return plainRecord(proto === null ? "PlainNullPrototype" : proto === Object.prototype ? "PlainIntrinsicPrototype" : "PlainOtherPrototype")
 }
 
 export function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return objectRecord(typeof value !== "object" || value === null ? "LooseNotObject" : Array.isArray(value) ? "LooseArray" : "LooseNonArrayObject")
+  if (typeof value !== "object" || value === null) return objectRecord("LooseNotObject")
+  let isArr: boolean
+  try {
+    isArr = Array.isArray(value)
+  } catch {
+    return objectRecord("LooseNotObject")
+  }
+  return objectRecord(isArr ? "LooseArray" : "LooseNonArrayObject")
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
@@ -35,7 +47,12 @@ export function asObjectRecordOrUndefined(
 
 export function hasPlainObjectTag(value: unknown): value is UnknownRecord {
   if (!isObjectRecord(value)) return plainObjectTag("TagNotLoose")
-  return plainObjectTag(Object.prototype.toString.call(value) === "[object Object]" ? "TagMatches" : "TagDiffers")
+  try {
+    if (Symbol.toStringTag in value) return plainObjectTag("TagDiffers")
+    return plainObjectTag(Object.prototype.toString.call(value) === "[object Object]" ? "TagMatches" : "TagDiffers")
+  } catch {
+    return plainObjectTag("TagDiffers")
+  }
 }
 
 export function asObjectArray(value: unknown): UnknownRecord[] {
