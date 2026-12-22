@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { downgradeId, downgradeRevision, downgradeText } from "../src/billing/downgrade-commands.vibe"
+import { checkedDowngradeRevision, downgradeId, downgradeRevision, downgradeText } from "../src/billing/downgrade-commands.vibe"
 
 it("A downgrade command reads past its spelling", () => {
   assert.strictEqual(downgradeText(" key-1\u2066 "), "key-1")
@@ -16,4 +16,9 @@ it("A downgrade command reads past its spelling", () => {
   assert.strictEqual(downgradeRevision(false), undefined)
   assert.strictEqual(downgradeRevision([]), undefined)
   assert.strictEqual(downgradeRevision(0), 0)
+  assert.strictEqual(checkedDowngradeRevision(undefined), undefined)
+  assert.strictEqual(checkedDowngradeRevision(3000), 3000)
+  assert.throws(() => checkedDowngradeRevision("3_000"))
+  assert.throws(() => checkedDowngradeRevision("3000\u206a"))
+  assert.throws(() => checkedDowngradeRevision(null))
 })

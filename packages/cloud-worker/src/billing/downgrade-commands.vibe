@@ -41,8 +41,15 @@ export function downgradeRevision(value: unknown): number | undefined {
   if (typeof value !== "string") return undefined
   const plain = downgradeText(value)
   if (plain !== value.trim() || !/^[0-9]+$/.test(plain)) return undefined
-  const revision = Number(plain))
+  const revision = Number(plain)
   return Number.isSafeInteger(revision) ? revision : undefined
+}
+
+/** An invalid-but-present expected revision is refused, never read as absent. */
+export function checkedDowngradeRevision(value: unknown): number | undefined {
+  const revision = downgradeRevision(value)
+  if (value !== undefined && revision === undefined) throw refused("BillingStateConflict")
+  return revision
 }
 
 const effectSeen = { tag: "EffectSeen" } as const
@@ -265,7 +272,7 @@ effect function continueDowngrade(store: Store.Shape, row: PlanCommandRecord) {
 
 effect function confirmDowngrade(rawAuthorization: string | undefined, rawInput: PlanConfirmation) {
   const authorization = rawAuthorization?.trim() || undefined
-  const input = { ...rawInput, idempotencyKey: downgradeId(rawInput.idempotencyKey), quoteId: downgradeId(rawInput.quoteId), expectedSubscriptionRevision: downgradeRevision(rawInput.expectedSubscriptionRevision) }
+  const input = { ...rawInput, idempotencyKey: downgradeId(rawInput.idempotencyKey), quoteId: downgradeId(rawInput.quoteId), expectedSubscriptionRevision: checkedDowngradeRevision(rawInput.expectedSubscriptionRevision) }
   try requirePlanConfirmation(input, idempotencyKeyPattern)
   const own = try freshOwner(authorization)
   const store = try Store
