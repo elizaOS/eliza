@@ -309,6 +309,9 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   assert.deepEqual(buildSheetFreezeRows(0, 1), { updateSheetProperties: { properties: { sheetId: 0, gridProperties: { frozenRowCount: 1 } }, fields: "gridProperties.frozenRowCount" } })
   assert.deepEqual(buildSlideCreate(1, "lay_1"), { createSlide: { insertionIndex: 1, slideLayoutReference: { layoutId: "lay_1" } } })
   assert.deepEqual(buildSlideInsertText("notes_1", "Note"), { insertText: { objectId: "notes_1", insertionIndex: 0, text: "Note" } })
+  assert.deepEqual(buildSlideDeleteText("notes_1", 5), { deleteText: { objectId: "notes_1", textRange: { type: "FROM_START_INDEX", startIndex: 5 } } })
+  assert.deepEqual(buildSlideDeleteText("notes_1", 5, 9), { deleteText: { objectId: "notes_1", textRange: { type: "FIXED_RANGE", startIndex: 5, endIndex: 9 } } })
+  assert.deepEqual(buildSlideDeleteText("notes_1"), { deleteText: { objectId: "notes_1", textRange: { type: "ALL" } } })
 
   const shortcut = try client.createShortcut({ name: "Shortcut", targetId: "file_123" }, { grantId: "conn-1" })
   assert.equal(shortcut.mimeType, DRIVE_MIME_TYPES.shortcut)
