@@ -280,6 +280,7 @@ interface SpeakerBuffer {
   confirmCount: number
   lastWords: string[]
   inFlight: boolean
+  inFlightSamples: number
   windowStartMs: number
   sequenceNumber: number
   lastAudioTimestampMs: number
@@ -344,6 +345,7 @@ export class SpeakerStreamManager {
       confirmCount: 0,
       lastWords: [],
       inFlight: false,
+      inFlightSamples: 0,
       windowStartMs: now,
       sequenceNumber: 0,
       lastAudioTimestampMs: now,
@@ -365,10 +367,21 @@ export class SpeakerStreamManager {
     if (buffer.totalSamples === 0) {
       buffer.windowStartMs = this.now()
     }
-    buffer.chunks.push(audio)
-    buffer.totalSamples += audio.length
     buffer.lastAudioTimestampMs = this.now()
     buffer.idleSubmitted = false
+    let retained = audio
+    if (buffer.inFlight) {
+      // trySubmit cannot enforce the hard cap while ASR is in flight, so
+      // retain at most one further max-length window behind the submitted
+      // snapshot and drop newer audio instead of growing without bound.
+      const maxPendingSamples = Math.max(0, Math.floor(this.maxBufferDurationSec * this.sampleRate))
+      const capacity = buffer.confirmedSamples + buffer.inFlightSamples + maxPendingSamples
+      const room = capacity - buffer.totalSamples
+      if (room <= 0) return
+      if (audio.length > room) retained = audio.slice(0, room)
+    }
+    buffer.chunks.push(retained)
+    buffer.totalSamples += retained.length
   }
 
   tickSpeaker(speakerKey: string): void {
@@ -387,6 +400,7 @@ export class SpeakerStreamManager {
     const submitGen = generation ?? this.submitGeneration.get(speakerKey)
     if (submitGen !== undefined && submitGen < buffer.generation) return
     buffer.inFlight = false
+    buffer.inFlightSamples = 0
     if (buffer.capSubmittedSamples > 0) {
       const submitted = Math.min(buffer.capSubmittedSamples, buffer.totalSamples)
       buffer.capSubmittedSamples = 0
@@ -637,12 +651,14 @@ export class SpeakerStreamManager {
       dstOffset += chunk.length - start
     }
     buffer.inFlight = true
+    buffer.inFlightSamples = unconfirmed
     this.submitGeneration.set(buffer.speakerKey, buffer.generation)
     try {
       this.onSegmentReady(buffer.speakerKey, buffer.speakerName, combined, purpose, buffer.generation)
       return true
     } catch (err) {
       buffer.inFlight = false
+      buffer.inFlightSamples = 0
       logger.error({ err }, "[MeetingPipeline] onSegmentReady threw")
       return false
     }
@@ -711,6 +727,7 @@ export class SpeakerStreamManager {
     buffer.confirmCount = 0
     buffer.lastWords = []
     buffer.inFlight = false
+    buffer.inFlightSamples = 0
     buffer.windowStartMs = this.now()
     buffer.lastAudioTimestampMs = this.now()
     buffer.idleSubmitted = false
