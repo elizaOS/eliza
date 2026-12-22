@@ -442,13 +442,17 @@ effect function observeMessages(
   }
 }
 
+export function boundedMessagesLimit(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export function messagesClient(plugin: MessagesNativePlugin = messagesPlugin(), journal: ActionJournalPlugin = actionJournalPlugin()): MessagesClient {
   const reviews: Reviews = Effect.runSync(Ref.make<ReadonlyMap<OperationId, Pending>>(new Map()))
   return {
     status: () => settled(readStatus(plugin)),
     composeSms: (review) => settled(composeSms(plugin, review)),
-    listThreads: (limit = 20, before) => settled(listThreads(plugin, journal, limit, before)),
-    listMessages: (threadId, limit = 25, before) => settled(listMessages(plugin, journal, threadId, limit, before)),
+    listThreads: (limit, before) => settled(listThreads(plugin, journal, boundedMessagesLimit(limit, 20), before)),
+    listMessages: (threadId, limit, before) => settled(listMessages(plugin, journal, threadId, boundedMessagesLimit(limit, 25), before)),
     threadPage: (cursor) => settled(threadPage(plugin, journal, cursor)),
     messagePage: (threadId, cursor) => settled(messagePage(plugin, journal, threadId, cursor)),
     latestIncomingSender: (includeAddress = false) => settled(latestIncomingSender(plugin, includeAddress)),
