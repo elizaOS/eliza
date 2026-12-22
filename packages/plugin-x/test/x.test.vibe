@@ -911,6 +911,9 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               TWITTER_API_BASE_URL: server.baseUrl,
             })
             const dryService = new XService(dryRuntime, { allowLoopback: true })
+            const [dryHandleA, dryHandleB] = try promise(() =>
+              Promise.all([dryService.getAccountHandle(), dryService.getAccountHandle()]),
+            )
             const dryOutcome = try promise(() =>
               dryService.handleSendMessage({ source: "twitter", channelId: "700" }, { text: "preview only" }),
             )
@@ -1021,6 +1024,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(engageB.ok, true)
               assert.strictEqual(engageADup.alreadyEngaged, true)
               assert.strictEqual(likeCalls, 2)
+              assert.strictEqual(dryHandleA, dryHandleB)
               assert.strictEqual(dryOutcome.kind, "not_delivered")
               if (dryOutcome.kind === "not_delivered") {
                 assert.strictEqual(dryOutcome.code, "X_DRY_RUN")
