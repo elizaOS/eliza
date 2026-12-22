@@ -10,15 +10,21 @@ export function foundationText(value: string): string {
 }
 
 export function foundationValue<T>(value: T): T {
-  if (typeof value === "string") return foundationText(value) as T
+  // Only object keys are read past their spelling, so a respelled
+  // profile/settings key still lands. String values (display text,
+  // URLs, identifiers) are preserved exactly, key collisions keep
+  // the exactly-spelled entry, and non-plain values (Dates, class
+  // instances) pass through untouched instead of being rebuilt.
   if (Array.isArray(value)) return value.map((entry) => foundationValue(entry)) as T
   if (value !== null && typeof value === "object") {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
     const plain: Record<string, unknown> = Object.create(null)
     const rawOf = new Map<string, string>()
     for (const [key, entry] of Object.entries(value)) {
       const canonical = foundationText(key)
       const existing = rawOf.get(canonical)
-      if (existing === undefined || (existing !== canonical && (key === canonical || key < existing))) {
+      if (existing === undefined || (existing !== canonical && key === canonical)) {
         plain[canonical] = foundationValue(entry)
         rawOf.set(canonical, key)
       }
