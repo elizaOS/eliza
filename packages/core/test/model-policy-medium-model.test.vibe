@@ -17,6 +17,11 @@ describe("resolveProviderModelString slot settings", () => {
     assert.strictEqual(resolveProviderModelString(runtime, "TEXT_MEDIUM"), "openai-medium-model")
   })
 
+  it.live("still reads MINI_MODEL for the TEXT_MINI slot", () => effect {
+    const runtime = runtimeWith({ MINI_MODEL: "mini-model", MEDIUM_MODEL: "medium-model" })
+    assert.strictEqual(resolveProviderModelString(runtime, "TEXT_MINI"), "mini-model")
+  })
+
   it.live("still reads SMALL_MODEL for the TEXT_SMALL slot", () => effect {
     const runtime = runtimeWith({ SMALL_MODEL: "small-model", MEDIUM_MODEL: "medium-model" })
     assert.strictEqual(resolveProviderModelString(runtime, "TEXT_SMALL"), "small-model")
