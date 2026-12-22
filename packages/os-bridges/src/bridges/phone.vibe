@@ -280,7 +280,8 @@ effect function placeCall(plugin: PhoneNativePlugin, number: string) {
 }
 
 export function boundedCallLogLimit(limit: number | undefined): number {
-  return limit !== undefined && Number.isFinite(limit) ? limit : TELEPHONY_DEFAULT_PAGE
+  if (limit === undefined || !Number.isFinite(limit)) return TELEPHONY_DEFAULT_PAGE
+  return Math.min(Math.max(Math.floor(limit), 1), maxCallLogPage)
 }
 
 effect function parseCallLog(raw: unknown, limit: number) {
