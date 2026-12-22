@@ -7,7 +7,13 @@ export effect function foreign<A>(call: (signal: AbortSignal) => A | PromiseLike
 }
 
 export function thrownValue(failure: unknown): unknown {
-  return failure instanceof Foreign ? failure.cause : failure
+  let current = failure
+  const seen = new Set<unknown>()
+  while (current instanceof Foreign && !seen.has(current)) {
+    seen.add(current)
+    current = current.cause
+  }
+  return current
 }
 
 export effect function foreignSync<A>(call: () => A): A!Foreign {
@@ -28,7 +34,11 @@ module edge {
   /** @throws {unknown} */
   function settle<A, E>(exit: Exit.Exit<A, E>, signal?: AbortSignal): A {
     if (Exit.isSuccess(exit)) return exit.value
-    if (publicOutcome(outcomeOf(exit)) === "Aborted") throw signal?.aborted ? signal.reason : new TurnAbortedError("interrupted")
+    if (publicOutcome(outcomeOf(exit)) === "Aborted") {
+      throw signal?.aborted && signal.reason !== undefined && signal.reason !== null
+        ? signal.reason
+        : new TurnAbortedError("interrupted")
+    }
     throw thrownValue(Cause.squash(exit.cause))
   }
 
@@ -70,9 +80,13 @@ module edge {
   ): Effect.Effect<A, Error, R> {
     const unchanged: ReadonlyArray<abstract new (...args: never[]) => Error> = [Foreign, ...kept]
     return Effect.mapError(effect, (error): Error => {
+      if (typeof error !== "object" || error === null) {
+        return new Target(String(error))
+      }
       const passes = error.constructor === Target || unchanged.some((Kind) => error instanceof Kind)
       if (passes) return error
-      return error.cause === undefined ? new Target(error.message) : new Target(error.message, { cause: error.cause })
+      const message = typeof error.message === "string" ? error.message : String(error)
+      return error.cause === undefined ? new Target(message) : new Target(message, { cause: error.cause })
     })
   }
 

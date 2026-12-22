@@ -1,0 +1,32 @@
+// spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { Foreign, runDetached, thrownValue, toError } from "../src/edge.vibe"
+import { TurnAbortedError } from "../src/runtime/turn-aborted-error.vibe"
+
+it('edge unwraps nested Foreign wrappers, preserves TurnAbortedError on nullish abort reason, and guards non-object errors in toError (spec/core/index.md, "Promise entry points translate asynchronous results without losing failures")', async () => {
+  const root = new Error("root-cause")
+  const nested = new Foreign({ cause: new Foreign({ cause: root }) })
+  assert.strictEqual(thrownValue(nested), root)
+
+  // Cyclic Foreign wrapper terminates safely without infinite recursion
+  const cyclic = new Foreign({ cause: undefined })
+  ;(cyclic as unknown as { cause: unknown }).cause = cyclic
+  assert.strictEqual(thrownValue(cyclic), cyclic)
+
+  // Nullish AbortSignal reason falls back to TurnAbortedError instead of throwing null
+  const controller = new AbortController()
+  controller.abort(null)
+  let caught: unknown
+  try {
+    await runDetached(Effect.interrupt, controller.signal)
+  } catch (err) {
+    caught = err
+  }
+  assert.strictEqual(caught instanceof TurnAbortedError, true)
+
+  // toError handles non-object failures without throwing TypeError
+  const nullErr = await Effect.runPromise(Effect.flip(toError(Error, Effect.fail(null as unknown as Error))))
+  assert.strictEqual(nullErr instanceof Error, true)
+  assert.strictEqual(nullErr.message, "null")
+})
