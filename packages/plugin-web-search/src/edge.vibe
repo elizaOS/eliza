@@ -132,10 +132,16 @@ module node {
         }
         if (!value || typeof value !== "object") continue
         const record = value as Record<string, unknown>
+        const entries = Object.entries(record)
+        visited += entries.length
+        if (visited > MAX_PROVIDER_JSON_NODES) {
+          overflowed = true
+          break
+        }
         const recordUrls = new Set<string>()
         const scalarRecord: Record<string, unknown> = {}
         let recordContainsUnsafeUrl = false
-        for (const [key, item] of Object.entries(record)) {
+        for (const [key, item] of entries) {
           if (SOURCE_URL_KEYS.has(key)) {
             const parsed = publicHttpUrl(item)
             if (parsed) {
