@@ -196,8 +196,17 @@ function safeDiagnosticText(value: unknown): string {
   }
 }
 
-function safeOutboundText(value: unknown): string {
-  return typeof value === "string" ? value : ""
+effect function requireOutboundText(value: unknown) {
+  if (value === undefined || value === null) {
+    return ""
+  }
+  if (typeof value !== "string") {
+    throw new ElizaError(
+      `applyPipelineHooks: outgoing_before_deliver content.text must be a string (got ${typeof value})`,
+      { code: "INVALID_OUTBOUND_CONTENT" },
+    )
+  }
+  return value
 }
 
 function safeOutboundReporter(runtime: IAgentRuntime): Pick<IAgentRuntime, "reportError"> {
@@ -475,7 +484,7 @@ effect function applyHooks(
     ctx.content.text = guardOutboundEnvelopeText(
       reporter,
       runtime.redactSecrets(
-        try sanitizeOutboundText(safeOutboundText(ctx.content.text)),
+        try sanitizeOutboundText(try requireOutboundText(ctx.content.text)),
       ),
       "outgoing_before_deliver",
     )

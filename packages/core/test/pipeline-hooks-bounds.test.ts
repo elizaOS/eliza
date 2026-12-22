@@ -76,7 +76,7 @@ describe('RuntimePipelineHooks fail-closed bounds (spec/core/hooks.md, "Each pha
     }
     hooks.upsertPipelineHook(rawEntry)
 
-    ;(rawEntry as { handler: () => void }).handler = () => {
+    ;(rawEntry as unknown as { handler: () => void }).handler = () => {
       calls.push("tampered-via-entry")
     }
     ;(rawEntry as { phase: string }).phase = "post_model"
@@ -240,8 +240,20 @@ describe('RuntimePipelineHooks fail-closed bounds (spec/core/hooks.md, "Each pha
         roomId: ROOM_ID,
         content: { text: nonString as unknown as string },
       }
-      await hooks.applyPipelineHooks("outgoing_before_deliver", nonStringCtx)
-      expect(nonStringCtx.content.text).toBe("")
+      await expect(
+        hooks.applyPipelineHooks("outgoing_before_deliver", nonStringCtx),
+      ).rejects.toThrow(/content\.text must be a string/i)
+    }
+
+    for (const emptyText of [undefined, null]) {
+      const emptyCtx: PipelineHookContext = {
+        phase: "outgoing_before_deliver",
+        source: "simple",
+        roomId: ROOM_ID,
+        content: { text: emptyText as unknown as string },
+      }
+      await hooks.applyPipelineHooks("outgoing_before_deliver", emptyCtx)
+      expect(emptyCtx.content.text).toBe("")
     }
 
     const { runtime: throwingRt } = makeMockRuntime({ throwReportError: true })
