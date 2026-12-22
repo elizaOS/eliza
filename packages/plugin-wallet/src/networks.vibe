@@ -66,7 +66,14 @@ function validCap(raw: string, fallback: string): string | undefined {
 }
 
 function serviceSettingKey(service: string): string {
-  return service.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "")
+  return [...service.trim()].map((character) => {
+    if (/^[A-Za-z0-9]$/.test(character)) return character.toUpperCase()
+    if (character === "_") return "_U"
+    if (character === "-") return "_H"
+    if (character === ".") return "_D"
+    if (character === ":") return "_C"
+    return `_X${character.codePointAt(0)!.toString(16).toUpperCase()}_`
+  }).join("")
 }
 
 export function spendCaps(setting: Setting, family: WalletFamily, service = "default"): SpendCaps | undefined {
