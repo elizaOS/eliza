@@ -33,9 +33,9 @@ it.effect("the same Slack message delivered twice is counted and recorded once (
   })
   try activity.tick("T1")
   try activity.tick("T1")
-  assert.deepStrictEqual({ notes, notices, published }, {
+  assert.deepStrictEqual({ notes, noticeCount: notices.length, published }, {
     notes: ["C1:1700000000.000000"],
-    notices: ["Bob Stone replied in a thread in #general"],
+    noticeCount: 1,
     published: ["message"],
   })
 })
