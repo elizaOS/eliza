@@ -688,6 +688,27 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     })
   }))
 
+  it.live("lists each conversation once when Slack repeats a pagination cursor (spec/slack/activity.md, \"Story: See what is unread and what needs me in each workspace\")", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    slack.repeatConversationsCursor()
+    const host = try promise(() => hostFor(slack))
+    const built = try slackModuleWith({ api: slack.api, authorize: slack.authorize, every: "30 millis" })(host.context)
+    const routes = built.plugin.routes ?? []
+    try promise(() => Promise.resolve(built.plugin.init?.({}, host.runtime)))
+    const served = try acquireRelease(promise(() => serve(routes)), (started) => sync(() => started.close()))
+    const agent = slackAgent({ base: served.base }, FetchHttpClient.layer)
+    const run = runAgent
+    try promise(async () => {
+      const started = await run(agent.startSignIn())
+      const asked = new URL(started.authorizeUrl)
+      await run(agent.finishSignIn(slack.consent(asked.searchParams.get("code_challenge") ?? "", asked.searchParams.get("redirect_uri") ?? ""), started.state))
+      const listed = await run(agent.conversations("T1", "all", ""))
+      const ids = listed.conversations.map((conversation) => conversation.id)
+      assert.deepEqual(ids, [...new Set(ids)])
+      assert.isAtMost(slack.calls.filter((method) => method === "users.conversations").length, 4)
+    })
+  }))
+
   it.live("resolves DM names, mentions, senders, threads and reactions, and reports Slack search coverage (spec/slack/accounts.md, \"The Slack actions read a connected workspace for the owner\"; spec/slack/accounts.md, \"Slack search reports partial coverage when matching rows or message text are missing\")", () => scoped(effect {
     const slack = try acquireRelease(promise(() => startFakeSlack(6)), (started) => sync(() => started.close()))
     const host = try promise(() => hostFor(slack))
