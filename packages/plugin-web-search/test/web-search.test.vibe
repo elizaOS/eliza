@@ -417,7 +417,7 @@ describe("Authorized browser-first web search", () => {
     const executed: unknown[] = []
     let resolvedTargets = 0
     let profileNow = "owner-profile"
-    let snapshotLinks: Array<{ href: string; heading: string }> = [
+    let snapshotLinks: Array<{ href: string; heading: string; label?: string }> = [
       { href: "https://www.google.com/url?q=https%3A%2F%2Frail.example%2Fschedules", heading: "Rail Schedules" },
       { href: "https://google.com/url?url=https%3A%2F%2Frail.example%2Ffares", heading: "Rail Fares" },
       { href: "https://www.google.com/url?q=https%3A%2F%2Fwww.google.com%2Furl%3Fq%3Dhttps%253A%252F%252Fevil.example", heading: "Nested Redirect" },
@@ -541,6 +541,16 @@ describe("Authorized browser-first web search", () => {
     const relativeParsed = JSON.parse(relativeResult.text ?? "{}") as { results: Array<{ title: string; url: string }> }
     expect(relativeParsed.results.map(({ title, url }) => ({ title, url }))).toEqual([
       { title: "Official Rail Map", url: "https://rail.example/map" },
+    ])
+
+    snapshotLinks = [
+      { href: "https://rail.example/labelled", heading: "", label: "Labelled Rail Guide" },
+      { href: "https://rail.example/headed", heading: "Headed Rail Guide", label: "Label That Must Not Win" },
+    ]
+    const labelledResult = await searchAuthorizedBrowser(runtime, "train schedules")
+    expect(labelledResult?.results.map(({ title, url }) => ({ title, url }))).toEqual([
+      { title: "Labelled Rail Guide", url: "https://rail.example/labelled" },
+      { title: "Headed Rail Guide", url: "https://rail.example/headed" },
     ])
 
     snapshotLinks = []
