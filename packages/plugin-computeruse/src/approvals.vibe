@@ -8,6 +8,7 @@ import {
   type CommandRisk,
   type Event as ApprovalEvent, type ApprovalVerdict,
 } from "../gen/computerUse__approvals.effect.vibe"
+import { readComputerIdentifierWord } from "./identifier-words.vibe"
 import { createDeferredPromise } from "./platform-native.vibe"
 import type { ApprovalMode, ApprovalResolution, ApprovalSnapshot, PendingApproval } from "./types.vibe"
 
@@ -254,6 +255,7 @@ export class ComputerUseApprovalManager {
   }
 
   resolveApproval(id: string, approved: boolean, reason?: string): ApprovalResolution | null {
+    if (readComputerIdentifierWord(id) === undefined) return null
     const entry = this.pending.get(id)
     if (!entry) return null
     const stepped = this.stepQueue({ type: "resolveApproval", approvalId: entry.numericId, approved })

@@ -2,6 +2,7 @@
 import { ElizaError } from "@elizaos/core"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
 import { isApprovalMode } from "./approvals.vibe"
+import { readComputerIdentifierWord } from "./identifier-words.vibe"
 import { currentPlatform } from "./platform.vibe"
 import type { ComputerUseService } from "./service.vibe"
 import { LOCAL_HOST_PRINCIPAL, type ComputerUseSessionAction, type CreateComputerUseSessionInput } from "./sessions.vibe"
@@ -90,7 +91,9 @@ export function computerUseRoutes(target: ComputerUseRouteTarget): LocalRoute[] 
     route("POST", "/api/computer-use/sessions/{id}/actions", async (input, service) => {
       const body = (input.body && typeof input.body === "object" ? input.body : {}) as Partial<ComputerUseSessionAction>
       if (
-        !body.actionId || !body.command || typeof body.expectedSequence !== "number" ||
+        !body.actionId || readComputerIdentifierWord(body.actionId) === undefined
+        || (body.observationId !== undefined && readComputerIdentifierWord(body.observationId) === undefined)
+        || !body.command || typeof body.expectedSequence !== "number" ||
         typeof body.expectedEpoch !== "number" || typeof body.surface !== "string" || !SURFACES.has(body.surface)
       ) {
         return { status: 400, body: { error: "actionId, command, expectedSequence, expectedEpoch and surface are required" } }

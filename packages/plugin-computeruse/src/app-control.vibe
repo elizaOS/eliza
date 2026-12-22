@@ -1,4 +1,5 @@
 // spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"; spec/computerUse/index.md, "A pending operation accepts only the observation for its own identifier and session generation"
+import { readComputerDescriptiveWord, readComputerIdentifierWord } from "./identifier-words.vibe"
 import { nextUniqueId } from "./platform-native.vibe"
 import { enumerateApps } from "./scene.vibe"
 
@@ -270,14 +271,20 @@ export class AppControlCoordinator {
   }
 
   async resolveApp(query: string): Promise<AppDescriptor | undefined> {
+    const descriptive = readComputerDescriptiveWord(query)
+    if (descriptive === undefined) return undefined
     const apps = await this.listApps()
-    const needle = query.trim().toLowerCase()
+    const needle = descriptive.toLowerCase()
+    // App, bundle and pid words are identifier words and read
+    // exact-literal; only the descriptive app name keeps the
+    // shipped ASCII-space trim and case fold, and a blank query
+    // resolves nothing instead of the first running app.
     return apps.find((a) =>
-      a.appId.toLowerCase() === needle
-      || a.name.toLowerCase() === needle
-      || (a.bundleId !== undefined && a.bundleId.toLowerCase() === needle)
-      || String(a.pid) === needle
-    ) ?? apps.find((a) => a.name.toLowerCase().includes(needle))
+      a.appId === query
+      || (a.bundleId !== undefined && a.bundleId === query)
+      || String(a.pid) === query
+    ) ?? apps.find((a) => a.name.toLowerCase() === needle)
+      ?? apps.find((a) => a.name.toLowerCase().includes(needle))
   }
 
   async getAppState(appQuery: string, options: { readonly disableDiff?: boolean } = {}): Promise<AppState> {
@@ -310,9 +317,19 @@ export class AppControlCoordinator {
   }
 
   async executeAppAction(request: AppActionRequest): Promise<AppActionOutcome> {
-    const prior = this.statesById.get(request.stateId)
+    const prior = readComputerIdentifierWord(request.stateId) === undefined
+      ? undefined
+      : this.statesById.get(request.stateId)
     if (!prior) {
       throw new AppControlError({ code: "stale_state", message: `Unknown or stale stateId "${request.stateId}"` })
+    }
+    const descriptiveApp = readComputerDescriptiveWord(request.app)?.toLowerCase()
+    const appMatches = request.app === prior.app.appId
+      || (prior.app.bundleId !== undefined && request.app === prior.app.bundleId)
+      || String(prior.app.pid) === request.app
+      || (descriptiveApp !== undefined && prior.app.name.toLowerCase() === descriptiveApp)
+    if (!appMatches) {
+      throw new AppControlError({ code: "app_not_found", message: `Application "${request.app}" does not match state ${request.stateId}` })
     }
     const latest = this.statesByApp.get(prior.app.appId)
     if (!latest || latest.stateId !== request.stateId) {

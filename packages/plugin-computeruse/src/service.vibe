@@ -7,6 +7,7 @@ import {
   type Event as BatchEvent,
 } from "../gen/computerUse__batching.effect.vibe"
 import { AppControlCoordinator, AppControlError } from "./app-control.vibe"
+import { readComputerDescriptiveWord, readComputerIdentifierWord } from "./identifier-words.vibe"
 import { ComputerUseApprovalManager, isApprovalMode } from "./approvals.vibe"
 import {
   appendNativeFile,
@@ -861,7 +862,7 @@ export class ComputerUseService extends Service {
           return { success: true, message: msg, ocrText }
         }
         case "open": {
-          const target = params.target?.trim()
+          const target = params.target
           if (!target) return { success: false, error: "open requires target" }
           const invalidTarget = validateOpenTarget(target)
           if (invalidTarget) return { success: false, error: invalidTarget, errorCode: "invalid_target" }
@@ -871,7 +872,7 @@ export class ComputerUseService extends Service {
           return { success: ok, message: msg, ...(ok ? {} : { error: msg }) }
         }
         case "launch": {
-          const app = params.app?.trim()
+          const app = params.app === undefined ? undefined : readComputerDescriptiveWord(params.app)
           if (!app) return { success: false, error: "launch requires app" }
           const launched = await this.hostDriver.launchApp(app, params.appArgs)
           const msg = launched.launched ? `Launched ${app} (pid ${launched.pid}).` : `Failed to launch ${app}.`
@@ -879,7 +880,7 @@ export class ComputerUseService extends Service {
           return { success: launched.launched, message: msg, pid: launched.pid, ...(launched.launched ? {} : { error: msg }) }
         }
         case "kill_app": {
-          const app = params.app?.trim()
+          const app = params.app === undefined ? undefined : readComputerDescriptiveWord(params.app)
           if (!app) return { success: false, error: "kill_app requires app" }
           const ok = await this.hostDriver.killApp(app)
           const msg = ok ? `Terminated ${app}.` : `Could not terminate ${app}.`
@@ -1291,11 +1292,17 @@ export class ComputerUseService extends Service {
       return { success: false, error: approvalError, errorCode: "approval_denied" }
     }
     if (params.action === "connect") {
-      const id = params.sessionId ?? nextUniqueId("term")
+      const id = params.sessionId === undefined ? nextUniqueId("term") : readComputerIdentifierWord(params.sessionId)
+      if (id === undefined) {
+        return { success: false, error: "terminal sessionId must be an exact identifier word", errorCode: "invalid_input" }
+      }
       this.terminalSessions.set(id, { id, cwd: params.cwd ?? ".", output: "", closed: false })
       return { success: true, sessionId: id, message: `Connected terminal session ${id}.` }
     }
     if (params.action === "close") {
+      if (params.sessionId !== undefined && readComputerIdentifierWord(params.sessionId) === undefined) {
+        return { success: false, error: "terminal sessionId must be an exact identifier word", errorCode: "invalid_input" }
+      }
       const id = params.sessionId ?? ""
       this.terminalSessions.delete(id)
       return { success: true, sessionId: id, message: `Closed terminal session ${id}.` }
