@@ -496,6 +496,20 @@ export function validateMeetingArtifact(
     if (!isNonEmptyString(row.mimeType)) {
       errors.push(`media[${index}].mimeType is required`)
     }
+    if (row.checksum !== undefined && isNonEmptyString(row.url)) {
+      const hash = /^\/api\/media\/([a-f0-9]{16,64})\.[a-z0-9]+$/i.exec(
+        row.url,
+      )?.[1]
+      if (
+        hash !== undefined
+        && (!isNonEmptyString(row.checksum)
+          || row.checksum.toLowerCase() !== hash.toLowerCase())
+      ) {
+        errors.push(
+          `media[${index}].checksum must match the content hash in media[${index}].url`,
+        )
+      }
+    }
   })
 
   streams.forEach((row, index) => {

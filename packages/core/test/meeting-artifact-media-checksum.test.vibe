@@ -1,0 +1,105 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+const HASH =
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+function validArtifact(
+  media: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform: "local",
+      consent: { state: "unknown" },
+      retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+    },
+    media: [media],
+    sourceStreams: [{ id: "stream-1", kind: "local_mic", mediaRefId: HASH }],
+    platformParticipants: [{ id: "participant-1", displayName: "Ada" }],
+    diarizedSpeakers: [{
+      id: "speaker-1",
+      sourceStreamIds: ["stream-1"],
+      entityBindingId: "binding-1",
+      name: { displayName: "Ada", provenance: "self_introduction", confidence: 0.9 },
+    }],
+    entityBindings: [{
+      id: "binding-1",
+      diarizedSpeakerId: "speaker-1",
+      entityId: "entity-1",
+      status: "active",
+      provenance: "self_introduction",
+      confidence: 0.9,
+    }],
+    transcriptSpans: [{
+      id: "span-1",
+      sourceStreamId: "stream-1",
+      speakerId: "speaker-1",
+      startMs: 0,
+      endMs: 1000,
+      text: "hello",
+      words: [{ text: "hello", startMs: 0, endMs: 1000 }],
+    }],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [{ id: "evidence-1", kind: "media", mediaRefId: HASH }],
+  }
+}
+
+function mediaWith(checksum: unknown): Record<string, unknown> {
+  return {
+    id: HASH,
+    url: `/api/media/${HASH}.wav`,
+    mimeType: "audio/wav",
+    checksum,
+  }
+}
+
+it("rejects a media checksum for different bytes than its url serves", () => {
+  for (const checksum of ["f".repeat(64), HASH.slice(0, 63) + "0", HASH.slice(0, 32)]) {
+    const res = validateMeetingArtifact(validArtifact(mediaWith(checksum)))
+    assert.strictEqual(res.valid, false)
+    assert.include(
+      res.errors,
+      "media[0].checksum must match the content hash in media[0].url",
+    )
+  }
+})
+
+it("rejects a media checksum that records no hash", () => {
+  for (const checksum of ["", "   ", " \t\n", 42, 0, null, true, { hash: HASH }, [HASH]]) {
+    const res = validateMeetingArtifact(validArtifact(mediaWith(checksum)))
+    assert.strictEqual(res.valid, false)
+    assert.include(
+      res.errors,
+      "media[0].checksum must match the content hash in media[0].url",
+    )
+  }
+})
+
+it("accepts the producer shape where checksum is the url content hash", () => {
+  const res = validateMeetingArtifact(validArtifact(mediaWith(HASH)))
+  assert.strictEqual(res.valid, true)
+  assert.deepStrictEqual(res.errors, [])
+})
+
+it("accepts media with no checksum recorded", () => {
+  const media = mediaWith(HASH)
+  delete media.checksum
+  const res = validateMeetingArtifact(validArtifact(media))
+  assert.strictEqual(res.valid, true)
+  assert.deepStrictEqual(res.errors, [])
+})
+
+it("accepts a checksum differing only in hex case", () => {
+  const res = validateMeetingArtifact(
+    validArtifact(mediaWith(HASH.toUpperCase())),
+  )
+  assert.strictEqual(res.valid, true)
+  assert.deepStrictEqual(res.errors, [])
+})
