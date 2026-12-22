@@ -64,6 +64,7 @@ test("apply accepts a valid change and rejects an unknown path, an invalid color
   expect(() => parseTokens({ ...tokens, font: { ...tokens.font, sans: "Inter; } body { display: none" } })).toThrow("font.sans: expected a value")
   expect(() => parseTokens({ ...tokens, shadow: { card: "0 1px 2px rgb(0 0 0" } })).toThrow("shadow.card: expected a value")
   expect(parseTokens({ ...tokens, gradient: { sky: "linear-gradient(var(--primary), var(--card))" } }).gradient.sky).toContain("linear-gradient")
+  expect(parseTokens({ ...tokens, gradient: { sky: "url(data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=)" } }).gradient.sky).toContain("url(data:")
   expect(() => parseTokens({ ...tokens, text: { ...tokens.text, primary: "1rem" } })).toThrow("text.primary: also a color")
 })
 

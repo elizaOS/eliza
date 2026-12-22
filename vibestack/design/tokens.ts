@@ -52,7 +52,7 @@ export interface TextSize { size: string; leading?: string; tracking?: string }
 interface TokenChange { path: string; value: string; reason: string }
 
 const text: [RegExp, string] = [/\S/, "a value"]
-/** A free-form token value is written as one CSS declaration value, so it must not end that declaration, open a rule or comment, or leave a quote or bracket unclosed for the declarations after it to close. */
+/** A free-form token value is written as one CSS declaration value, so it must not end that declaration or open a rule at the top level (a semicolon inside parentheses, as in a data URI, is part of the value), open a comment, or leave a quote or bracket unclosed for the declarations after it to close. */
 const declarationValue = (value: string): boolean => {
   if (!/\S/.test(value)) return false
   const open: string[] = []
@@ -70,7 +70,7 @@ const declarationValue = (value: string): boolean => {
     else if (char === "(" || char === "[") open.push(char)
     else if (char === ")" || char === "]") {
       if (open.pop() !== (char === ")" ? "(" : "[")) return false
-    } else if (char === ";" || char === "{" || char === "}" || (char < " " && char !== "\t") || char === "\u007f") return false
+    } else if (((char === ";" || char === "{" || char === "}") && open.length === 0) || (char < " " && char !== "\t") || char === "\u007f") return false
   }
   return quote === "" && open.length === 0
 }
