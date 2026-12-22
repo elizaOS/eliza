@@ -237,6 +237,36 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("Google Fit in-vehicle, unknown, and tilting segments and sessions are not activity (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const ownerId = "owner-1"
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const segment = (code: number, startHour: number) => ({
+      startTimeNanos: `${t0 + startHour * hour}000000`,
+      endTimeNanos: `${t0 + (startHour + 1) * hour}000000`,
+      dataTypeName: "com.google.activity.segment",
+      value: [{ intVal: code }],
+    })
+    const decoded = try decodeGoogleFitPayload(ownerId, {
+      dataset: [{
+        dataSourceId: "derived:com.google.activity.segment:com.google.android.gms:merge_activity_segments",
+        point: [segment(0, 0), segment(4, 1), segment(5, 2), segment(7, 3), segment(8, 4)],
+      }],
+      session: [
+        { startTimeMillis: t0 + 6 * hour, endTimeMillis: t0 + 7 * hour, activityType: 0, name: "Drive" },
+        { startTimeMillis: t0 + 7 * hour, endTimeMillis: t0 + 8 * hour, activityType: 7, name: "Walk" },
+      ],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(decoded.observations.length, 3)
+      assert.ok(decoded.observations.every((item) => item.kind === "ActivityInterval"))
+      assert.deepStrictEqual(
+        decoded.observations.map((item) => item.span.fromMs),
+        [t0 + 3 * hour, t0 + 4 * hour, t0 + 7 * hour],
+      )
+    })
+  })
+
   it.effect("Classifies platform lock, screen-blank, inactivity placeholders, and unconfirmed signals as non-active use (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => effect {
     const window = { fromMs: 1000, untilMs: 10_000 }
     const classified = {
