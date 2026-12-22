@@ -22,6 +22,10 @@ it.effect('A stdio MCP server loads no runtime configuration from the working di
     ["node", ["--openssl-config=./openssl.cnf", "server.js"]],
     ["node", ["--openssl-config", "./openssl.cnf", "server.js"]],
     ["node", ["--experimental-policy=./policy.json", "server.js"]],
+    ["deno", ["run", "--config", "./deno.json", "server.ts"]],
+    ["deno", ["run", "--config=./deno.json", "server.ts"]],
+    ["deno", ["run", "-c", "./deno.json", "server.ts"]],
+    ["deno", ["serve", "-c=./deno.json", "server.ts"]],
   ]
   const policy = createMcpConnectionPolicy({
     servers: {
@@ -30,6 +34,8 @@ it.effect('A stdio MCP server loads no runtime configuration from the working di
       denoServer: { transport: "StdioTransport", command: "deno", args: ["run", "--allow-net", "server.ts"] },
       denoServe: { transport: "StdioTransport", command: "deno", args: ["serve", "--port", "8000", "server.ts"] },
       denoNoConfig: { transport: "StdioTransport", command: "deno", args: ["run", "--no-config", "server.ts"] },
+      denoScriptArg: { transport: "StdioTransport", command: "deno", args: ["run", "server.ts", "--no-config"] },
+      denoDashDash: { transport: "StdioTransport", command: "deno", args: ["run", "--", "server.ts", "--no-config"] },
       nodeServer: { transport: "StdioTransport", command: "node", args: ["server.js"] },
     },
   })
@@ -39,6 +45,8 @@ it.effect('A stdio MCP server loads no runtime configuration from the working di
   const denoConnection = try admit("denoServer")
   const denoServeConnection = try admit("denoServe")
   const denoNoConfigConnection = try admit("denoNoConfig")
+  const denoScriptArgConnection = try admit("denoScriptArg")
+  const denoDashDashConnection = try admit("denoDashDash")
   const nodeConnection = try admit("nodeServer")
   try Effect.try(() => {
     for (const [command, args] of refused) {
@@ -56,6 +64,9 @@ it.effect('A stdio MCP server loads no runtime configuration from the working di
     assert.deepStrictEqual(denoConnection?.kind === "stdio" ? denoConnection.args : [], ["run", "--no-config", "--allow-net", "server.ts"])
     assert.deepStrictEqual(denoServeConnection?.kind === "stdio" ? denoServeConnection.args : [], ["serve", "--no-config", "--port", "8000", "server.ts"])
     assert.deepStrictEqual(denoNoConfigConnection?.kind === "stdio" ? denoNoConfigConnection.args : [], ["run", "--no-config", "server.ts"])
+    assert.strictEqual(validateStdioArgs("deno", ["run", "server.ts", "--config", "./deno.json"]), undefined)
+    assert.deepStrictEqual(denoScriptArgConnection?.kind === "stdio" ? denoScriptArgConnection.args : [], ["run", "--no-config", "server.ts", "--no-config"])
+    assert.deepStrictEqual(denoDashDashConnection?.kind === "stdio" ? denoDashDashConnection.args : [], ["run", "--no-config", "--", "server.ts", "--no-config"])
     assert.deepStrictEqual(nodeConnection?.kind === "stdio" ? nodeConnection.args : [], ["server.js"])
   })
 })

@@ -123,6 +123,26 @@ function firstPositionalArg(args: readonly string[]): string | undefined {
   return undefined
 }
 
+function denoOwnArgs(args: readonly string[]): readonly string[] {
+  const valueFlags = new Set(["--port", "--host", "--config", "-c", "--import-map", "--lock", "--cert", "--seed", "--env-file", "--v8-flags"])
+  const own: string[] = []
+  let positionals = 0
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index] ?? ""
+    const trimmed = arg.trim()
+    if (trimmed === "--") break
+    if (positionals >= 1 && trimmed !== "" && !trimmed.startsWith("-")) break
+    own.push(arg)
+    if (trimmed !== "" && !trimmed.startsWith("-")) {
+      positionals++
+    } else if (valueFlags.has(trimmed) && index + 1 < args.length) {
+      own.push(args[index + 1] ?? "")
+      index++
+    }
+  }
+  return own
+}
+
 export function validateStdioArgs(command: string, args: readonly string[]): string | undefined {
   for (const arg of args) {
     if (arg.includes("\0")) return "stdio arguments must not contain null bytes"
@@ -144,6 +164,13 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
       }
       if (trimmed === "--" || !trimmed.startsWith("-")) break
       if (/^-[bi]+c/.test(trimmed)) return `stdio argument flag "-c" is blocked for "bun"`
+    }
+  }
+  if (normalized === "deno") {
+    for (const arg of denoOwnArgs(args)) {
+      const trimmed = arg.trim()
+      if (trimmed === "--config" || trimmed.startsWith("--config=")) return `stdio argument flag "--config" is blocked for "deno"`
+      if (trimmed === "-c" || trimmed.startsWith("-c=") || /^-c\S/.test(trimmed)) return `stdio argument flag "-c" is blocked for "deno"`
     }
   }
   const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
@@ -207,7 +234,7 @@ function withAutoConfigDisabled(command: string, args: readonly string[]): reado
     }
   }
   if (normalized === "deno") {
-    const namesConfig = args.some((arg) => {
+    const namesConfig = denoOwnArgs(args).some((arg) => {
       const trimmed = arg.trim()
       return trimmed === "--no-config" || trimmed === "--config" || trimmed.startsWith("--config=") || trimmed === "-c" || trimmed.startsWith("-c=")
     })
