@@ -1,0 +1,18 @@
+// spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
+import { assert, it } from "@effect/vitest"
+import { webSearchSourceEvidence } from "../src/index.vibe"
+
+it("a wide provider record counts against the provider JSON node bound (spec/webSearch/edge.md)", () => {
+  const wide: Record<string, unknown> = { url: "https://example.com/a", text: "hi" }
+  for (let i = 0; i < 5000; i += 1) wide[`k${i}`] = "x".repeat(50)
+  const overflowed = webSearchSourceEvidence(JSON.stringify(wide))
+  assert.strictEqual(overflowed.overflowed, true)
+  assert.deepStrictEqual(overflowed.sources, [])
+
+  const normal = webSearchSourceEvidence(
+    JSON.stringify({ results: [{ url: "https://rail.example/schedules", title: "Rail", text: "Trains" }] }),
+  )
+  assert.strictEqual(normal.overflowed, false)
+  assert.deepStrictEqual(normal.sourceUrls, ["https://rail.example/schedules"])
+  assert.strictEqual(normal.sources.length, 1)
+})
