@@ -533,7 +533,11 @@ function resultValueHolds(value: unknown, text: string, depth: number): boolean 
   }
   if (typeof value === "number" || typeof value === "boolean") return copies(JSON.stringify(value), text)
   if (Array.isArray(value)) return value.some((item) => resultValueHolds(item, text, depth))
-  if (value !== null && typeof value === "object") return Object.values(value).some((item) => resultValueHolds(item, text, depth))
+  if (value !== null && typeof value === "object") {
+    return Object.entries(value).some(([key, item]) =>
+      resultValueHolds(key, text, depth) || resultValueHolds(item, text, depth),
+    )
+  }
   return false
 }
 
@@ -552,7 +556,27 @@ function scrubResultValue(value: unknown, text: string, notice: string, depth: n
   }
   if (Array.isArray(value)) return value.map((item) => scrubResultValue(item, text, notice, depth))
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubResultValue(item, text, notice, depth)]))
+    const rawEntries = Object.entries(value)
+    const usedKeys = new Set<string>()
+    for (const [key] of rawEntries) {
+      if (!resultValueHolds(key, text, depth)) usedKeys.add(key)
+    }
+    const nextEntries: [string, unknown][] = []
+    for (const [key, item] of rawEntries) {
+      let nextKey = key
+      if (resultValueHolds(key, text, depth)) {
+        const candidate = String(scrubResultValue(key, text, notice, depth))
+        nextKey = candidate
+        if (usedKeys.has(nextKey)) {
+          let suffix = 2
+          while (usedKeys.has(`${candidate}#${suffix}`)) suffix += 1
+          nextKey = `${candidate}#${suffix}`
+        }
+        usedKeys.add(nextKey)
+      }
+      nextEntries.push([nextKey, scrubResultValue(item, text, notice, depth)])
+    }
+    return Object.fromEntries(nextEntries)
   }
   return value
 }

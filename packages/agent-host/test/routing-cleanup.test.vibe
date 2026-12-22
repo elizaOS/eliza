@@ -885,3 +885,55 @@ it.effect(`detects and scrubs JSON-stringified and nested JSON toolResults conte
     assert.strictEqual(res3, unchangedPretty)
   })
 })
+
+it.effect(`detects and scrubs JSON object keys holding secrets without corrupting JSON or clobbering sibling keys`, effect () => {
+  const quotedSecret = `He said "keep secret-42" in C:\\vault\\key`
+  const plainSecret = "plain-secret-token-99"
+  const notice = `[redacted "private" \\ notice]`
+
+  const keyOnlyJson = JSON.stringify({
+    [quotedSecret]: 1,
+    [notice]: "existing-clean",
+    wrapped: {
+      [plainSecret]: true,
+      nested: JSON.stringify({ [quotedSecret]: "inner-val" }),
+    },
+  })
+
+  const record = {
+    steps: [],
+    more: 0,
+    transcript: [{
+      content: null,
+      toolCalls: [{ id: "k1", name: "get_live_context", arguments: { scopes: ["keys"] } }],
+      toolResults: [{ toolCallId: "k1", name: "get_live_context", content: keyOnlyJson }],
+    }],
+  }
+
+  const scrubbedQuoted = scrubToolRecord(record, quotedSecret, notice)
+  const scrubbedPlain = scrubToolRecord(record, plainSecret, notice)
+
+  const quotedContent = scrubbedQuoted?.transcript?.[0]?.toolResults[0]?.content ?? ""
+  const plainContent = scrubbedPlain?.transcript?.[0]?.toolResults[0]?.content ?? ""
+
+  const parsedQuoted = try Effect.try(() => JSON.parse(quotedContent) as Record<string, unknown>)
+  const parsedPlain = try Effect.try(() => JSON.parse(plainContent) as Record<string, unknown>)
+  const quotedWrapped = parsedQuoted.wrapped as { readonly nested: string }
+  const parsedNested = try Effect.try(() => JSON.parse(quotedWrapped.nested) as Record<string, unknown>)
+  const plainWrapped = parsedPlain.wrapped as Record<string, unknown>
+
+  try Effect.try(() => {
+    assert.isTrue(toolRecordHolds(record, quotedSecret))
+    assert.isTrue(toolRecordHolds(record, plainSecret))
+    assert.isDefined(scrubbedQuoted)
+    assert.isDefined(scrubbedPlain)
+    assert.isFalse(toolRecordHolds(scrubbedQuoted, quotedSecret))
+    assert.isFalse(toolRecordHolds(scrubbedPlain, plainSecret))
+    assert.strictEqual(parsedQuoted[notice], "existing-clean")
+    assert.strictEqual(parsedQuoted[`${notice}#2`], 1)
+    assert.strictEqual(parsedNested[notice], "inner-val")
+    assert.strictEqual(plainWrapped[notice], true)
+    assert.isFalse(Object.prototype.hasOwnProperty.call(parsedQuoted, quotedSecret))
+    assert.isFalse(Object.prototype.hasOwnProperty.call(plainWrapped, plainSecret))
+  })
+})
