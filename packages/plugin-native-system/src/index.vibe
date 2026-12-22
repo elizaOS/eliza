@@ -75,6 +75,9 @@ export effect function requestNativeSystemRole(
 ) {
   try requireSystemSurface(authority, "RequestSystemRole")
   const report = try tryPromise(() => device.requestRole({ role }))
+  if (report.role !== role) {
+    throw new SystemSurfaceRefused({ operation: "RequestSystemRole", authority })
+  }
   return { report, handoff: isSystemHandoff("RequestSystemRole") }
 }
 
@@ -104,6 +107,9 @@ export effect function openNativeSystemSettings(
 ) {
   try requireSystemSurface(authority, "OpenSystemSettings")
   const result = try tryPromise(() => device.openSettingsPage({ page }))
+  if (result.page !== page) {
+    throw new SystemSurfaceRefused({ operation: "OpenSystemSettings", authority })
+  }
   return { result, handoff: isSystemHandoff("OpenSystemSettings") }
 }
 
