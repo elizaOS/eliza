@@ -1,0 +1,39 @@
+// spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+//
+// One reader for Slack identifier words: the account, channel,
+// user, draft, thread/message timestamp and cursor identifiers
+// the client puts in route pieces, query values, request bodies
+// and deep links. Every one matched exactly, so an identifier
+// named with edge padding asked the agent for a padded account,
+// channel or draft that does not exist, a blank one was sent as
+// an empty route piece or body field, and a respelled one
+// (zero-width, NBSP, bidi or control characters) was sent as-is
+// for the far side to strip or miss. Edge space/tab padding
+// folds; case and interior spelling are preserved (Slack ids
+// and draft ids are issued clean, timestamps are exact); blank
+// reads as absent; a respelled word is refused rather than
+// cleaned into the clean identifier, so it never aliases
+// another account, channel, message or draft. Approving a
+// draft is granting, so its identifier reads exact-literal
+// only: a padded or respelled approval names nothing. Message
+// text, search queries, reaction names, sign-in code/state and
+// credentials keep their own handling and stay exact.
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- Slack identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readSlackIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const word = value.replace(asciiPadding, "")
+  if (word === "" || refusedIdentifierCharacter.test(word)) return undefined
+  return word
+}
+
+export function readSlackExactIdentifierWord(value: unknown): string | undefined {
+  const word = readSlackIdentifierWord(value)
+  return word !== undefined && word === value ? word : undefined
+}
+
+export function slackIdentifierRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readSlackIdentifierWord(value) === undefined
+}

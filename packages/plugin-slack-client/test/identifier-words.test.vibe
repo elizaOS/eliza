@@ -1,0 +1,177 @@
+// spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, describe, it } from "@effect/vitest"
+import { readSlackExactIdentifierWord, readSlackIdentifierWord, slackIdentifierRefused } from "../src/identifier-words.vibe"
+import { slackAgent, slackConversationDeepLink, slackDraftDeepLink, type SlackAgentFailed } from "../src/index.vibe"
+
+module node {
+  import { Effect, Layer, Schema } from "effect"
+  import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http"
+
+  export interface RecordedRequest {
+    readonly method: string
+    readonly path: string
+    readonly body: unknown
+  }
+
+  /** @throws {never} */
+  export function mockHttp(
+    handler: (recorded: RecordedRequest) => { readonly status: number; readonly body: string } | "network-error",
+  ) {
+    const sent: RecordedRequest[] = []
+    const client = HttpClient.make((request, url) => {
+      const rawBody = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
+      const parsedBody = rawBody === "" ? undefined : Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))(rawBody)
+      const entry: RecordedRequest = {
+        method: request.method,
+        path: `${url.pathname}${url.search}`,
+        body: parsedBody?._tag === "Some" ? parsedBody.value : undefined,
+      }
+      sent.push(entry)
+      const answer = handler(entry)
+      if (answer === "network-error") {
+        return Effect.fail(new HttpClientError.HttpClientError({
+          reason: new HttpClientError.TransportError({ request, description: "offline" }),
+        }))
+      }
+      return Effect.succeed(HttpClientResponse.fromWeb(
+        request,
+        new Response(answer.body, {
+          status: answer.status,
+          headers: { "content-type": "application/json" },
+        }),
+      ))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+}
+import { mockHttp } from node
+
+describe("slack identifier words", () => {
+  it("reads shipped Slack identifiers exactly, case preserved, edge padding folded, blank absent", () => {
+    for (const value of ["T1", "C1", "U2", "DBOB", "d-1", "1700.1", "__proto__", "constructor"]) {
+      assert.strictEqual(readSlackIdentifierWord(value), value)
+      assert.strictEqual(readSlackExactIdentifierWord(value), value)
+      assert.strictEqual(slackIdentifierRefused(value), false)
+    }
+    assert.strictEqual(readSlackIdentifierWord("  T1  "), "T1")
+    assert.strictEqual(readSlackIdentifierWord("\tC1\t"), "C1")
+    assert.strictEqual(readSlackIdentifierWord("   "), undefined)
+    assert.strictEqual(slackIdentifierRefused("   "), false)
+    assert.strictEqual(slackIdentifierRefused(""), false)
+    assert.strictEqual(slackIdentifierRefused(undefined), false)
+    assert.strictEqual(readSlackExactIdentifierWord("  d-1  "), undefined)
+  })
+
+  it("refuses respelled Slack identifiers instead of aliasing a clean one", () => {
+    for (const value of ["T1\u200b", "\u200b", "\u00a0T1", "C\u00a01", "d-1\u202e", "1700\u0085.1", "T\u00071", "C1\n", "\ufeffT1", "U2\u2060"]) {
+      assert.strictEqual(readSlackIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(readSlackExactIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(slackIdentifierRefused(value), true, JSON.stringify(value))
+    }
+    assert.strictEqual(readSlackIdentifierWord(42), undefined)
+    assert.strictEqual(readSlackIdentifierWord(null), undefined)
+  })
+
+  it("links the conversation and draft named with padding, never a respelled alias", () => {
+    assert.strictEqual(slackConversationDeepLink("  T1  ", "\tC1\t", " 1700.1 "), "/slack/conversations/T1/C1/1700.1")
+    assert.strictEqual(slackDraftDeepLink("  d-1  "), "/slack/drafts/d-1")
+    assert.notStrictEqual(slackConversationDeepLink("T1\u200b", "C1"), "/slack/conversations/T1/C1")
+    assert.notStrictEqual(slackDraftDeepLink("d-1\u200b"), "/slack/drafts/d-1")
+    assert.strictEqual(slackConversationDeepLink("T1", "C1/extra"), "/slack/conversations/T1/C1%2Fextra")
+    assert.strictEqual(slackDraftDeepLink("d-1?x"), "/slack/drafts/d-1%3Fx")
+  })
+
+  it.effect("asks for the account, channel, user, thread and draft named with padding, and sends nothing for a respelled or blank one", effect () => {
+    const conversation = {
+      id: "C1", kind: "channel", name: "general", title: "general", latestTs: "1700.1", lastRead: "1700.0",
+      counted: true, unread: 1, unreadAtLeast: false, mentions: 0, threadReplies: 0, muted: false,
+    }
+    const draft = {
+      id: "d-1", accountId: "T1", teamName: "Acme", channel: "C1", destination: "#general",
+      text: "ship it", revision: 1, phase: "open",
+    }
+    const api = mockHttp((req) => {
+      if (req.path === "/api/slack/accounts/T1/sign-out") return { status: 200, body: JSON.stringify({ ok: true, revoked: true }) }
+      if (req.path.startsWith("/api/slack/accounts/T1/conversations?")) return { status: 200, body: JSON.stringify({ conversations: [conversation], nextCursor: "50" }) }
+      if (req.path === "/api/slack/accounts/T1/conversations/C1/info") return { status: 200, body: JSON.stringify(conversation) }
+      if (req.path.startsWith("/api/slack/accounts/T1/conversations/C1/history")) return { status: 200, body: JSON.stringify({ messages: [] }) }
+      if (req.path.startsWith("/api/slack/accounts/T1/conversations/C1/replies?")) return { status: 200, body: JSON.stringify({ messages: [] }) }
+      if (req.path === "/api/slack/accounts/T1/conversations/C1/mark") return { status: 200, body: JSON.stringify({ ok: true }) }
+      if (req.path === "/api/slack/accounts/T1/conversations/C1/mute") return { status: 200, body: JSON.stringify({ ok: true }) }
+      if (req.path.startsWith("/api/slack/accounts/T1/users")) return { status: 200, body: JSON.stringify({ users: [{ id: "U2", name: "bob", realName: "Bob Stone" }] }) }
+      if (req.path === "/api/slack/accounts/T1/direct") return { status: 200, body: JSON.stringify({ channel: "DBOB" }) }
+      if (req.path === "/api/slack/accounts/T1/messages") return { status: 200, body: JSON.stringify({ kind: "sent", ts: "1700.2" }) }
+      if (req.path === "/api/slack/accounts/T1/channels/C1/files") return { status: 200, body: JSON.stringify({ ok: true, fileId: "F1", fileName: "note.txt", mimeType: "text/plain", size: 4, channelId: "C1", ts: "1700.3" }) }
+      if (req.path === "/api/slack/accounts/T1/messages/edit") return { status: 200, body: JSON.stringify({ ok: true }) }
+      if (req.path === "/api/slack/accounts/T1/messages/delete") return { status: 200, body: JSON.stringify({ ok: true }) }
+      if (req.path === "/api/slack/accounts/T1/reactions") return { status: 200, body: JSON.stringify({ ok: true }) }
+      if (req.path.startsWith("/api/slack/accounts/T1/search?")) return { status: 200, body: JSON.stringify({ matches: [], total: 0 }) }
+      if (req.path === "/api/slack/accounts/T1/commands" && req.method === "GET") return { status: 200, body: JSON.stringify({ commands: [{ name: "shrug", usage: "/shrug <text>", description: "Append a shrug" }] }) }
+      if (req.path === "/api/slack/accounts/T1/commands") return { status: 200, body: JSON.stringify({ ok: true, kind: "posted", message: "Posted", ts: "1700.4" }) }
+      if (req.path === "/api/slack/drafts/d-1/revise") return { status: 200, body: JSON.stringify({ ...draft, text: "revised", revision: 2 }) }
+      if (req.path === "/api/slack/drafts/d-1/approve") return { status: 200, body: JSON.stringify({ ...draft, revision: 2, phase: "sent", ts: "1700.5" }) }
+      if (req.path === "/api/slack/drafts/d-1/decline") return { status: 200, body: JSON.stringify({ ...draft, phase: "declined" }) }
+      if (req.path === "/api/slack/front") return { status: 200, body: JSON.stringify({ ok: true }) }
+      if (req.path.startsWith("/api/slack/activity?")) return { status: 200, body: JSON.stringify({ events: [], sequence: 1 }) }
+      return "network-error"
+    })
+    const client = slackAgent({ base: "http://agent.local" }, api.layer)
+
+    assert.strictEqual(try client.signOut("  T1  "), true)
+    assert.strictEqual((try client.conversations(" T1 ", "unread", "gen", " 0 ")).nextCursor, "50")
+    assert.strictEqual((try client.info("\tT1\t", " C1 ")).id, "C1")
+    assert.strictEqual((try client.history(" T1 ", " C1 ", " cur1 ")).messages.length, 0)
+    assert.strictEqual((try client.replies(" T1 ", " C1 ", " 1700.1 ", " cur1 ")).messages.length, 0)
+    try client.markRead(" T1 ", " C1 ", " 1700.1 ")
+    try client.mute(" T1 ", " C1 ", true)
+    assert.strictEqual((try client.users(" T1 ", "bob")).length, 1)
+    assert.strictEqual(try client.openDirect(" T1 ", " U2 "), "DBOB")
+    assert.deepStrictEqual(try client.send(" T1 ", { channel: " C1 ", text: "hi", threadTs: " 1700.1 " }), { kind: "sent", ts: "1700.2" })
+    assert.strictEqual((try client.uploadFile(" T1 ", " C1 ", { base64: "dGVzdA==", fileName: "note.txt", mimeType: "text/plain", threadTs: " 1700.1 " })).fileId, "F1")
+    try client.edit(" T1 ", " C1 ", " 1700.2 ", "edited")
+    try client.remove(" T1 ", " C1 ", " 1700.2 ")
+    try client.react(" T1 ", " C1 ", " 1700.2 ", "thumbsup", true)
+    assert.strictEqual((try client.search(" T1 ", "hello", 2)).total, 0)
+    assert.strictEqual((try client.commands(" T1 "))[0]?.name, "shrug")
+    assert.strictEqual((try client.runCommand(" T1 ", { channel: " C1 ", command: "/shrug", text: "ok", threadTs: " 1700.1 " })).kind, "posted")
+    assert.strictEqual((try client.revise("  d-1  ", "revised")).revision, 2)
+    assert.strictEqual((try client.decline("\td-1\t")).phase, "declined")
+    try client.front(" T1 ", " C1 ")
+    assert.strictEqual((try client.activity(0, { accountId: " T1 ", channel: " C1 " })).sequence, 1)
+
+    assert.isTrue(api.sent.every((req) => !req.path.includes("%20") && !req.path.includes("%09")))
+    assert.isTrue(api.sent.some((req) => req.path === "/api/slack/accounts/T1/conversations?section=unread&query=gen&cursor=0"))
+    assert.isTrue(api.sent.some((req) => req.path === "/api/slack/accounts/T1/conversations/C1/replies?thread=1700.1&cursor=cur1"))
+    assert.isTrue(api.sent.some((req) => req.path === "/api/slack/activity?after=0&account=T1&channel=C1"))
+    assert.deepStrictEqual(api.sent.find((req) => req.path === "/api/slack/accounts/T1/direct")?.body, { user: "U2" })
+    assert.deepStrictEqual(api.sent.find((req) => req.path === "/api/slack/accounts/T1/messages")?.body, { channel: "C1", text: "hi", threadTs: "1700.1" })
+    assert.deepStrictEqual(api.sent.find((req) => req.path === "/api/slack/accounts/T1/messages/edit")?.body, { channel: "C1", ts: "1700.2", text: "edited" })
+    assert.deepStrictEqual(api.sent.find((req) => req.path === "/api/slack/front")?.body, { accountId: "T1", channel: "C1" })
+
+    const captureFailure = (work: unknown!SlackAgentFailed) =>
+      Effect.match(work, {
+        onFailure: (failure) => ({ status: failure.status, code: failure.code }),
+        onSuccess: () => ({ status: 200, code: "OK" }),
+      })
+    const refused = { status: 0, code: "SLACK_INVALID_IDENTIFIER" }
+    const sentBefore = api.sent.length
+    assert.deepStrictEqual(try captureFailure(client.signOut("T1\u200b")), refused)
+    assert.deepStrictEqual(try captureFailure(client.info("T1", "   ")), refused)
+    assert.deepStrictEqual(try captureFailure(client.history("T1", "C1", "cur1\u200b")), refused)
+    assert.deepStrictEqual(try captureFailure(client.replies("T1", "C1", "\u00a01700.1")), refused)
+    assert.deepStrictEqual(try captureFailure(client.openDirect("T1", "U2\u202e")), refused)
+    assert.deepStrictEqual(try captureFailure(client.send("T1", { channel: "C1\u200b", text: "hi" })), refused)
+    assert.deepStrictEqual(try captureFailure(client.send("T1", { channel: "C1", text: "hi", threadTs: "1700.1\u2060" })), refused)
+    assert.deepStrictEqual(try captureFailure(client.edit("T1", "C1", "  ", "edited")), refused)
+    assert.deepStrictEqual(try captureFailure(client.revise("d-1\u200b", "revised")), refused)
+    assert.deepStrictEqual(try captureFailure(client.decline("")), refused)
+    assert.deepStrictEqual(try captureFailure(client.front("T1\u200b", "C1")), refused)
+    assert.deepStrictEqual(try captureFailure(client.activity(0, { accountId: "T1", channel: "C1\u200b" })), refused)
+    assert.strictEqual(api.sent.length, sentBefore)
+
+    assert.deepStrictEqual(try captureFailure(client.approve("  d-1  ", 2)), refused)
+    assert.deepStrictEqual(try captureFailure(client.approve("d-1\u200b", 2)), refused)
+    assert.strictEqual(api.sent.length, sentBefore)
+    assert.strictEqual((try client.approve("d-1", 2)).phase, "sent")
+  })
+})
