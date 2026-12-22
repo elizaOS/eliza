@@ -51,12 +51,13 @@ export function registerTelegramAccountConnector(runtime: IAgentRuntime, account
       return page.chats.map(targetOf)
     },
     resolveTargets: async (query) => {
+      if (query.trim() === "") return []
       const found = await runPromise(effect { return findChat(account, query.trim()) catch () => ({ kind: "none" as const }) })
       return found.kind === "found" ? [targetOf(found.chat)] : []
     },
     fetchMessages: async (_context, params) => {
-      const chat = params.target.channelId
-      if (chat === undefined) return []
+      const chat = params.target.channelId?.trim()
+      if (chat === undefined || chat === "") return []
       const page = await runPromise(account.history(chat, params.cursor ?? "", bounded(params.limit)))
       return page.messages.map(memoryOf)
     },
