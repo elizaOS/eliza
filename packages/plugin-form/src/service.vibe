@@ -380,23 +380,22 @@ export class FormService extends Service {
       const definition = this.definitions.get(current.formId)
       const fieldMeta = definition?.fieldMap.get(params.question)
       const confirmed = params.confirmed ?? !(fieldMeta?.requiresConfirmation ?? false)
-      let visible: string[]
-      let required: string[]
-      if (params.visible !== undefined && params.required !== undefined) {
-        visible = [...new Set(params.visible)]
-        required = [...new Set(params.required)]
-      } else if (definition !== undefined) {
+      let fallbackVisible: string[]
+      let fallbackRequired: string[]
+      if (definition !== undefined) {
         const nextAnswers = [
           ...current.answers.filter((a) => a.question !== params.question),
           { question: params.question, answerText: params.answerText, certainty: confirmed ? "ConfirmedAnswer" as const : "SuggestedAnswer" as const },
         ]
         const recomputed = evaluateFormVisibility(definition, nextAnswers)
-        visible = recomputed.visible
-        required = recomputed.required
+        fallbackVisible = recomputed.visible
+        fallbackRequired = recomputed.required
       } else {
-        visible = [...current.visibleFields]
-        required = [...current.requiredFields]
+        fallbackVisible = [...current.visibleFields]
+        fallbackRequired = [...current.requiredFields]
       }
+      const visible = params.visible !== undefined ? [...new Set(params.visible)] : fallbackVisible
+      const required = params.required !== undefined ? [...new Set(params.required)] : fallbackRequired
       const machine = try this.machineFor(ref)
       const accepted = try machine.send({
         type: "recordAnswer",
