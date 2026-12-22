@@ -3,10 +3,12 @@ import { resolveFormDefinition } from "../src/definition.vibe"
 
 describe("resolveFormDefinition zero-width control path", () => {
   it.effect("names a form field by the path its zero-width characters hide", effect () => {
-    const definition = try resolveFormDefinition({ formId: "intake", controls: [{ name: "na\u200bme" }] })
+    const definition = try resolveFormDefinition({ formId: "intake", controls: [{ name: "na\u200cme" }] })
+    const soft = try resolveFormDefinition({ formId: "intake", controls: [{ name: "na\u00adme" }] })
     try Effect.try(() => {
       assert.deepStrictEqual(definition.order, ["name"])
       assert.strictEqual(definition.fields[0]?.path, "name")
+      assert.deepStrictEqual(soft.order, ["name"])
     })
   })
 })
