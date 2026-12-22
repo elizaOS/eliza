@@ -479,6 +479,10 @@ effect function removeIfUnchanged(leasePath: string, expected: Snapshot) {
   })
 }
 
+export function boundedLeaseTtlMs(ttlMs: number | undefined): number {
+  return ttlMs !== undefined && Number.isFinite(ttlMs) ? ttlMs : LEASE_TTL_MS
+}
+
 effect function claim(deviceKey: string, leasePath: string, options: LeaseOptions) {
   const files = try FileSystem.FileSystem
   const waitMs = options.waitMs ?? LEASE_WAIT_MS
@@ -490,7 +494,7 @@ effect function claim(deviceKey: string, leasePath: string, options: LeaseOption
       pid: processId(),
       sessionId: options.sessionId ?? `${hostName()}:${processId()}`,
       acquiredAt: new Date(now).toISOString(),
-      ttlMs: options.ttlMs ?? LEASE_TTL_MS,
+      ttlMs: boundedLeaseTtlMs(options.ttlMs),
       hostname: hostName(),
     }
     const temporary = `${leasePath}.${processId()}.${uniqueToken()}.tmp`

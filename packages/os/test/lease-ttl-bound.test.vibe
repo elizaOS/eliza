@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedLeaseTtlMs } from "../src/image/device.vibe"
+
+it("NaN lease TTL falls back to the default", () => {
+  assert.strictEqual(boundedLeaseTtlMs(Number.NaN), 30 * 60 * 1000)
+  assert.strictEqual(boundedLeaseTtlMs(Number.POSITIVE_INFINITY), 30 * 60 * 1000)
+  assert.strictEqual(boundedLeaseTtlMs(undefined), 30 * 60 * 1000)
+  assert.strictEqual(boundedLeaseTtlMs(5000), 5000)
+})
