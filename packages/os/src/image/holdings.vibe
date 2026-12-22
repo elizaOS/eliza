@@ -101,9 +101,10 @@ export function frameworkProtections(manifestXml: string): ReadonlyMap<string, P
 }
 
 export function requestedPermissions(badging: string, imageSdk: number): readonly string[] {
-  return [...badging.matchAll(/^uses-permission(-sdk-23)?: name='([^']+)'(?: maxSdkVersion='(\d+)')?/gm)]
+  const names = [...badging.matchAll(/^uses-(?:implied-)?permission(-sdk-23)?: name='([^']+)'(?: maxSdkVersion='(\d+)')?/gm)]
     .filter(([, fromSdk23, , maxSdk]) => (fromSdk23 === undefined || imageSdk >= 23) && (maxSdk === undefined || Number(maxSdk) >= imageSdk))
     .map(([, , name = ""]) => name)
+  return [...new Set(names)]
 }
 
 function stagedPolicy(xml: readonly string[], packageName: string): Pick<Holdings, "allowList" | "grants" | "access"> {
