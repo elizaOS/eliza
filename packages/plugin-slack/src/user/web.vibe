@@ -1,5 +1,5 @@
 // spec/slack/accounts.md, "Signing out revokes the token, and a revoked or expired token ends its account"; spec/slack/index.md, "A Slack post is sent again only after a rate limit, never after a lost answer"
-import { HttpClient, HttpClientRequest } from "effect/http"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 
 export error SlackRefused { code: string }
 export error SlackTokenEnded { code: string }
@@ -168,10 +168,11 @@ export effect function slackUploadBytes(web: SlackWeb, url: string, bytes: Uint8
   const request = HttpClientRequest.bodyUint8Array(HttpClientRequest.post(url), bytes, mimeType)
   for (let attempt = 1; ; attempt++) {
     const outcome = try within(web, effect {
-      const response = HttpClient.execute(request) catch effect () => { throw new SlackLost({ stage: "upload request" }) }
+      const response = Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "manual" }) catch effect () => { throw new SlackLost({ stage: "upload request" }) }
       if (response.status === 429) return { kind: "limited" as const, wait: waitOf(response.headers["retry-after"]) }
       if (response.status >= 500) throw new SlackLost({ stage: `upload status ${response.status}` })
       if (response.status >= 400) throw new SlackRefused({ code: `upload_status_${response.status}` })
+      if (response.status < 200 || response.status >= 300) throw new SlackLost({ stage: `upload status ${response.status}` })
       return { kind: "uploaded" as const }
     })
     if (outcome.kind === "uploaded") return

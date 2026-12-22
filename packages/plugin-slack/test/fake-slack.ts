@@ -140,6 +140,7 @@ export interface FakeSlack {
   failNext(method: string, errors: readonly string[]): void;
   overrideNextUploadUrl(url: string): void;
   returnEmptyNextCompleteUpload(): void;
+  redirectNextUpload(): void;
   refuseIn(method: string, channel: string, error: string | undefined): void;
   expireGrantsIn(seconds: number | undefined): void;
   holdNextReplyOf(method: string, channel?: string): { readonly started: Promise<void>; finish(): void };
@@ -227,6 +228,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   const pendingUploads = new Map<string, { fileName: string; expectedLength: number; bytes?: Buffer; mimeType?: string; hadAuthHeader: boolean }>();
   let nextUploadUrlOverride: string | undefined;
   let emptyNextCompleteUpload = false;
+  let redirectNextUpload = false;
   let mailboxRefusing = false;
   let minted = 0;
   let mintedUpload = 0;
@@ -294,6 +296,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
         const limitedUpload = takeLimit("external-upload");
         if (limitedUpload !== undefined) return reply(response, { ok: false, error: "ratelimited" }, 429, { "retry-after": String(limitedUpload.retryAfter) });
         if (lose.delete("external-upload")) { request.socket.destroy(); return; }
+        if (redirectNextUpload) { redirectNextUpload = false; response.writeHead(307, { location: "/api/auth.test" }); response.end(); return; }
         const pending = pendingUploads.get(fileId);
         if (pending === undefined) { response.writeHead(404); response.end("unknown upload"); return; }
         pending.bytes = Buffer.concat(chunks);
@@ -570,6 +573,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
     failNext: (method, errors) => { failing.set(method, [...errors]); },
     overrideNextUploadUrl: (url) => { nextUploadUrlOverride = url; },
     returnEmptyNextCompleteUpload: () => { emptyNextCompleteUpload = true; },
+    redirectNextUpload: () => { redirectNextUpload = true; },
     refuseIn: (method, channel, error) => {
       if (error === undefined) refusedIn.delete(`${method} ${channel}`);
       else refusedIn.set(`${method} ${channel}`, error);
