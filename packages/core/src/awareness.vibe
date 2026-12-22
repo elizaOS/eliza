@@ -1,5 +1,5 @@
 // spec/core/awarenessRegistry.md, "A registry keeps one ordered contributor and one cache per ID"; spec/core/awareness.md, "Story: Cache each runtime independently and invalidate selected contributors"; spec/core/awarenessRegistry.md, "Story: Register independent awareness contributors"; spec/core/awarenessRegistry.md, "A request uses its contributor's TTL and runtime cache"
-import { type Foreign, foreign, foreignSync } from "./edge.vibe"
+import { type Foreign, foreign } from "./edge.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import { toWellFormedUnicode } from "./utils/unicode.vibe"
 
@@ -84,6 +84,51 @@ export effect function registerAwarenessContributor(
   }
 }
 
+module boundary {
+  import type { AwarenessContributor } from "./awareness.vibe"
+  import type { IAgentRuntime } from "./types/runtime.vibe"
+
+  /** @throws {never} */
+  export async function invokeSummary(
+    contributor: AwarenessContributor,
+    runtime: IAgentRuntime,
+  ): Promise<string> {
+    const value: unknown = await contributor.summary(runtime)
+    if (typeof value !== "string") {
+      throw new TypeError("AwarenessRegistry.summary must return a string")
+    }
+    return value
+  }
+
+  /** @throws {never} */
+  export async function invokeDetail(
+    contributor: AwarenessContributor,
+    runtime: IAgentRuntime,
+    level: "brief" | "full",
+  ): Promise<string> {
+    const value: unknown = await contributor.detail!(runtime, level)
+    if (typeof value !== "string") {
+      throw new TypeError("AwarenessRegistry.detail must return a string")
+    }
+    return value
+  }
+
+  /** @throws {never} */
+  export function safeReportError(
+    runtime: IAgentRuntime,
+    source: string,
+    cause: unknown,
+    contributorId: string,
+  ): void {
+    try {
+      runtime.reportError(source, cause, { contributorId })
+    } catch {
+      // Never allow error reporting failures to break peer contributor isolation.
+    }
+  }
+}
+import { invokeDetail, invokeSummary, safeReportError } from boundary
+
 export effect function composeAwarenessSummary(
   contributors: AwarenessContributors,
   runtime: IAgentRuntime,
@@ -91,7 +136,7 @@ export effect function composeAwarenessSummary(
   const lines: string[] = []
   for (const contributor of contributors.ordered) {
     const line = cachedSummary(contributors, contributor, runtime) catch effect (error) => {
-      try foreignSync(() => runtime.reportError("AwarenessRegistry.summary", error.cause, { contributorId: contributor.id }))
+      safeReportError(runtime, "AwarenessRegistry.summary", error.cause, contributor.id)
       return `[${contributor.id}: unavailable]`
     }
     if (line === "") continue
@@ -137,7 +182,7 @@ effect function cachedSummary(
   if (cached && cached.expiresAt > now) {
     return cached.value
   }
-  const value = try foreign(() => contributor.summary(runtime))
+  const value = try foreign(() => invokeSummary(contributor, runtime))
   cache.set(runtime, { value, expiresAt: now + ttl })
   return value
 }
@@ -151,10 +196,10 @@ effect function readDetail(
     return `[${contributor.id}: no detail available]`
   }
   return effect {
-    const text = try foreign(() => contributor.detail!(runtime, level))
-    return try foreignSync(() => contributor.trusted ? text : sanitize(text))
+    const text = try foreign(() => invokeDetail(contributor, runtime, level))
+    return toWellFormedUnicode(contributor.trusted ? text : sanitize(text))
   } catch effect (error) => {
-    try foreignSync(() => runtime.reportError("AwarenessRegistry.detail", error.cause, { contributorId: contributor.id }))
+    safeReportError(runtime, "AwarenessRegistry.detail", error.cause, contributor.id)
     return `[${contributor.id}: unavailable]`
   }
 }
