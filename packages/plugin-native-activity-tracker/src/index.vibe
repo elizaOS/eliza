@@ -18,6 +18,8 @@ module nodePlatform {
   export const isDarwin = platform === "darwin"
 }
 import { isDarwin } from nodePlatform
+import { collectorFocusWordsRead, readCollectorAppLabelWord, readCollectorBundleWord, readCollectorWindowTitleWord } from "./identifier-words.vibe"
+export { collectorFocusWordsRead, readCollectorAppLabelWord, readCollectorBundleWord, readCollectorWindowTitleWord }
 
 schema Focus {
   readonly ts: number
@@ -54,6 +56,7 @@ function collectorLine(observation: ActivityObservation): CollectorLine {
       idleMs: Math.round(observation.idleSeconds * 1000),
     }
   }
+  if (!collectorFocusWordsRead(observation)) return { tag: "MalformedLine" }
   if (observation.event === "activate") return {
     tag: "Activated",
     observedAtMs: rounded,
