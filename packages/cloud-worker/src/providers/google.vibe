@@ -107,7 +107,7 @@ effect function exchange(request: HttpClientRequest.HttpClientRequest, maxBytes:
 }
 
 export function boundedGoogleMaxBytes(maxBytes: number | undefined): number {
-  return maxBytes !== undefined && Number.isFinite(maxBytes) ? maxBytes : defaultMaxBytes
+  return maxBytes !== undefined && Number.isInteger(maxBytes) && maxBytes > 0 ? maxBytes : defaultMaxBytes
 }
 
 export effect function googleJson(access: string, method: GoogleMethod, path: string, options: JsonOptions = {}): unknown!GoogleFailure!GoogleContext {

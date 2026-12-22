@@ -6,4 +6,7 @@ it("NaN Google byte maximum falls back to the default", () => {
   assert.strictEqual(boundedGoogleMaxBytes(Number.POSITIVE_INFINITY), 16 * 1024 * 1024)
   assert.strictEqual(boundedGoogleMaxBytes(undefined), 16 * 1024 * 1024)
   assert.strictEqual(boundedGoogleMaxBytes(1024), 1024)
+  assert.strictEqual(boundedGoogleMaxBytes(-1), 16 * 1024 * 1024)
+  assert.strictEqual(boundedGoogleMaxBytes(0), 16 * 1024 * 1024)
+  assert.strictEqual(boundedGoogleMaxBytes(0.5), 16 * 1024 * 1024)
 })
