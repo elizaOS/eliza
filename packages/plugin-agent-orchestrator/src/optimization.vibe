@@ -281,14 +281,18 @@ export function sanitizeCompletionRelay(text: string): string {
 }
 
 export function boundedChatMaxChars(maxChars: number, fallback: number): number {
-  return Number.isFinite(maxChars) ? maxChars : fallback
+  return Number.isFinite(maxChars) ? Math.max(0, Math.floor(maxChars)) : fallback
+}
+
+function chatTruncated(text: string, limit: number): string {
+  return limit <= 3 ? text.slice(0, limit) : `${text.slice(0, limit - 3).trimEnd()}...`
 }
 
 export function cleanForChat(text: string, maxChars = 4_000): string {
   const limit = boundedChatMaxChars(maxChars, 4_000)
   const cleaned = sanitizeCompletionRelay(text).replace(/\n{3,}/gu, "\n\n")
   if (cleaned.length <= limit) return cleaned
-  return `${cleaned.slice(0, limit - 3).trimEnd()}...`
+  return chatTruncated(cleaned, limit)
 }
 
 export function extractCompletionSummary(text: string, maxChars = 400): string {
@@ -296,7 +300,7 @@ export function extractCompletionSummary(text: string, maxChars = 400): string {
   const cleaned = sanitizeCompletionRelay(text)
   if (!cleaned) return ""
   const firstParagraph = cleaned.split(/\n\s*\n/u)[0] ?? cleaned
-  return firstParagraph.length <= limit ? firstParagraph : `${firstParagraph.slice(0, limit - 3).trimEnd()}...`
+  return firstParagraph.length <= limit ? firstParagraph : chatTruncated(firstParagraph, limit)
 }
 
 export function sanitizePlannerText(text: string): string {
@@ -310,7 +314,7 @@ export function compactProgressText(text: string, maxChars = 160): string {
   const limit = boundedChatMaxChars(maxChars, 160)
   const single = stripAnsi(text).replace(/\s+/gu, " ").trim()
   if (single.length <= limit) return single
-  return `${single.slice(0, limit - 3).trimEnd()}...`
+  return chatTruncated(single, limit)
 }
 
 export function stripProgressLabelPrefix(text: string, label: string): string {
