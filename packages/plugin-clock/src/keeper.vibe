@@ -42,6 +42,8 @@ export interface ClockKeeper {
 
 const pad = (value: number) => String(value).padStart(2, "0")
 
+const keptCopy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+
 function ringingNotices(alarms: Alarms, timers: Timers): Map<string, ClockNotice> {
   return new Map<string, ClockNotice>([
     ...alarms.items.filter((alarm) => alarm.phase === "Ringing").map((alarm) => [`clock:alarm:${alarm.id}`, { kind: "alarm", id: alarm.id, title: alarm.label || "Alarm", body: `${pad(alarm.hour)}:${pad(alarm.minute)}` }] as const),
@@ -178,7 +180,7 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
   }
 
   effect function snapshotAt(at: Moment) {
-    return { now: at.now, zone: at.zone, alarms: try alarms.get(), timers: try timers.get(), world: try world.get() } satisfies ClockSnapshot
+    return { now: at.now, zone: at.zone, alarms: keptCopy(try alarms.get()), timers: keptCopy(try timers.get()), world: keptCopy(try world.get()) } satisfies ClockSnapshot
   }
 
   effect function settled<A, E>(change: (at: Moment) => A!E) {
