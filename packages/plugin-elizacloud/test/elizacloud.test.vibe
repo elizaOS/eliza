@@ -20,6 +20,8 @@ import {
   resolveCloudFundingUrl,
   resolveEffectiveCloudModels,
 } from "../src/index.vibe"
+import { elizaCloudAuthorizedFetch } from "../src/authorization.egress.vibe"
+import { readCloudApiKey } from "../src/models.vibe"
 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
@@ -423,4 +425,27 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       })
     }),
   )
+
+  it.live('keeps the headers a Cloud request carries beside its authorization (spec/elizaCloud/index.md, "An Eliza Cloud API key leaves only to Cloud authorization and credential fingerprinting")', () => effect {
+    const runtime = try tryPromise(() => createTestRuntime({ ELIZAOS_CLOUD_API_KEY: "eliza_secret_headers_key" }))
+    const key = readCloudApiKey(runtime)
+    const seen: Request[] = []
+    const send = elizaCloudAuthorizedFetch(key!, async (input, init) => {
+      seen.push(input instanceof Request ? input : new Request(input, init))
+      return new Response("{}")
+    })
+    try tryPromise(() => send(
+      new Request("https://api.elizaos.cloud/api/v1/chat/completions", { headers: { "x-old": "1" } }),
+      { method: "POST", headers: { "x-custom": "yes", "content-type": "application/json" }, body: "{}" },
+    ))
+    try tryPromise(() => send("https://api.elizaos.cloud/api/v1/user", { headers: { accept: "application/json" } }))
+    try Effect.try(() => {
+      assert.isDefined(key)
+      assert.strictEqual(seen[0]?.headers.get("x-custom"), "yes")
+      assert.strictEqual(seen[0]?.headers.get("content-type"), "application/json")
+      assert.strictEqual(seen[0]?.headers.get("authorization"), "Bearer eliza_secret_headers_key")
+      assert.strictEqual(seen[1]?.headers.get("accept"), "application/json")
+      assert.strictEqual(seen[1]?.headers.get("authorization"), "Bearer eliza_secret_headers_key")
+    })
+  })
 })
