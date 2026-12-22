@@ -199,6 +199,10 @@ function runView(row: RunRow) {
   }
 }
 
+export function enrolledDeviceMatches(device: PhoneWorkflowSpec["device"], enrolled: { readonly installationId: string; readonly enrollmentId: string } | undefined): boolean {
+  return device !== undefined && enrolled !== undefined && device.installationId === enrolled.installationId && device.enrollmentId === enrolled.enrollmentId
+}
+
 function approvalStatus(state: P.ApprovalState): "pending" | "approved" | "denied" {
   return state === "ApprovedRequest" ? "approved" : state === "DeniedRequest" ? "denied" : "pending"
 }
@@ -780,6 +784,7 @@ function workflowWorkerTurns(
     const device = host.device
     const enrolled = device === undefined ? undefined : try device.enrollment
     if (device === undefined || enrolled === undefined) return { stepId: approval.nodeId, outcome: "failed", message: "The enrolled phone is unavailable" }
+    if (!enrolledDeviceMatches(row.spec.device, enrolled)) return { stepId: approval.nodeId, outcome: "failed", message: "The enrolled phone changed after this step was reviewed" }
     const binding: WorkflowDeviceBinding = { workflowId: row.workflowId, versionId: versionId(row.version), runId: row.id, stepId: approval.nodeId, specDigest: row.specDigest }
     return (effect {
       const raw = try mapError(device.perform(binding, enrolled, approval.request), (error) => error.message)

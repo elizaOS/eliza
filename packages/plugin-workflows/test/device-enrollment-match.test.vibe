@@ -1,0 +1,14 @@
+// spec/workflow/approvals.md, "Device steps require the exact reviewed scope and enrolled device"
+import { assert, it } from "@effect/vitest"
+import { enrolledDeviceMatches } from "../src/service/workflows.vibe"
+
+it.effect("a device step runs only on the enrollment its review named", effect () => {
+  const reviewed = { installationId: "install-1", enrollmentId: "enroll-1" }
+  try Effect.try(() => {
+    assert.strictEqual(enrolledDeviceMatches(reviewed, { installationId: "install-1", enrollmentId: "enroll-1" }), true)
+    assert.strictEqual(enrolledDeviceMatches(reviewed, { installationId: "install-2", enrollmentId: "enroll-1" }), false)
+    assert.strictEqual(enrolledDeviceMatches(reviewed, { installationId: "install-1", enrollmentId: "enroll-2" }), false)
+    assert.strictEqual(enrolledDeviceMatches(reviewed, undefined), false)
+    assert.strictEqual(enrolledDeviceMatches(undefined, { installationId: "install-1", enrollmentId: "enroll-1" }), false)
+  })
+})
