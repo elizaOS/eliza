@@ -5,4 +5,8 @@ it("A context reads however its camel case is spelled", () => {
   assert.strictEqual(normalizeContextId("socialMedia"), "social_media")
   assert.strictEqual(normalizeContextId("Social Media"), "social_media")
   assert.strictEqual(normalizeContextId("wallet"), "wallet")
+  assert.strictEqual(normalizeContextId("myURLValue"), "my_url_value")
+  assert.strictEqual(normalizeContextId("XMLHttp"), "xml_http")
+  assert.strictEqual(normalizeContextId("version2Update"), "version2_update")
+  assert.strictEqual(normalizeContextId("social_media"), "social_media")
 })
