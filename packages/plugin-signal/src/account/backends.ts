@@ -1265,6 +1265,9 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
       if (source === undefined || source.deletedForMe === true || source.deletedForEveryone === true) {
         throw new SignalWireError(404, "MESSAGE_NOT_FOUND", "Message not found.")
       }
+      if ((source.attachments?.length ?? 0) > MAX_ATTACHMENTS_PER_MESSAGE) {
+        throw new SignalWireError(400, "INVALID_ARGUMENT", `At most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments are allowed per message.`)
+      }
       const res = await request("PUT", `/v1/messages/${encodeURIComponent(toChat)}`, {
         type: "data",
         body: source.text,

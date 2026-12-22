@@ -1084,3 +1084,61 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it('refuses to forward more attachments than a message may carry instead of dropping the rest (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+  const sendMediaBodies: unknown[] = []
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on("data", (chunk: Buffer) => chunks.push(chunk))
+    req.on("end", () => {
+      const sendJson = (payload: Record<string, unknown>) => {
+        const body = Buffer.from(JSON.stringify(payload), "utf8")
+        res.writeHead(200, { "Content-Type": "application/json", "Content-Length": body.length })
+        res.end(body)
+      }
+      const path = (req.url ?? "/").split("?")[0]
+      if (req.method === "GET" && path === "/chats") {
+        sendJson({ ok: true, chats: [{ id: PEER_UUID, type: "direct", title: "Alice", aci: PEER_UUID, unreadCount: 0 }] })
+      } else if (req.method === "GET" && path === `/chats/${encodeURIComponent(PEER_UUID)}/messages`) {
+        sendJson({
+          ok: true,
+          messages: [{
+            id: "many-attachments",
+            chatId: PEER_UUID,
+            senderId: PEER_UUID,
+            text: "album",
+            timestamp: 1700000005000,
+            attachments: [1, 2, 3, 4, 5].map((n) => ({ id: `att-${n}`, contentType: "image/png", size: 3 })),
+          }],
+        })
+      } else if (req.method === "GET" && path.startsWith("/attachments/")) {
+        sendJson({ ok: true, attachment: { id: path.slice("/attachments/".length), contentType: "image/png" }, dataBase64: Buffer.from("png").toString("base64") })
+      } else if (req.method === "POST" && path === "/send-media") {
+        sendMediaBodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown)
+        sendJson({ ok: true, sent: true, message: { id: "forwarded", chatId: PEER_UUID, senderId: OWNER_UUID, text: "album", timestamp: 1700000006000, direction: "outbound" } })
+      } else {
+        res.writeHead(404, { "Content-Type": "application/json" })
+        res.end(JSON.stringify({ ok: false, code: "NOT_FOUND" }))
+      }
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  try {
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    const api = createAndroidLoopbackSignalApi(`http://127.0.0.1:${port}`, TEST_TOKEN, 10_000)
+    const signal = new AbortController().signal
+    const chat = `aci:${PEER_UUID}`
+    const history = await api.history(chat, "", 10, signal)
+    const source = history.messages[0]
+    assert.ok(source !== undefined)
+    assert.strictEqual(source.attachments?.length, 5)
+    const error = await api.forward(chat, chat, source.id, signal).then(() => undefined, (cause: unknown) => cause)
+    assert.ok(error instanceof SignalWireError)
+    assert.strictEqual(error.status, 400)
+    assert.strictEqual(error.code, "INVALID_ARGUMENT")
+    assert.deepStrictEqual(sendMediaBodies, [])
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
