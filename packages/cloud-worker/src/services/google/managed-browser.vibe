@@ -64,6 +64,7 @@ function parseAppReturn(raw: string | undefined): AppReturn {
 effect function returnFit(tx: Tx, target: AppReturn): AppReturnFit!Refused!Deployment {
   if (target.kind === "none") return "NoAppReturn"
   if (target.kind === "malformed") return "MalformedReturnState"
+  tx.query("LOCK TABLE native_clients IN SHARE MODE") catch effect () => { throw refused("ServiceUnavailable") }
   const registry = try readRegistry(tx)
   return appReturnFit(returnsAt(registry, try servedEnvironment(), target.url), true)
 }
@@ -217,6 +218,9 @@ effect function recordProviderFailure(attempt: Attempt, code: GoogleLinkFault) {
 }
 
 effect function keepConnection(tx: Tx, attempt: Attempt, landing: ManagedLanding) {
+  if (attempt.target.kind === "app" && (try returnFit(tx, attempt.target)) !== "RegisteredConnectReturn") {
+    throw refused("ClientDisabled")
+  }
   const { grant, subjectHeld } = try prepareManagedGrant(tx, landing, attempt.key)
   if (subjectHeld) {
     try storeGrant(tx, grant)
@@ -227,7 +231,9 @@ effect function keepConnection(tx: Tx, attempt: Attempt, landing: ManagedLanding
       subject: grant.subject, email: grant.email, granted_scopes: JSON.stringify(grant.grantedScopes), tokens, linked_at: landing.now
     })
   }
-  return grant.connectionId
+  const connection = try stepConnection(tx, attempt.key, landing.now, { type: "writeSuccess", write: "WriteAcknowledged", selectedStatus: "CompletedState" })
+  try removePending(tx, attempt.key)
+  return { connection, connectionId: grant.connectionId }
 }
 
 effect function storeConnected(attempt: Attempt, landing: Omit<ManagedLanding, "owner">) {
@@ -250,12 +256,7 @@ effect function storeConnected(attempt: Attempt, landing: Omit<ManagedLanding, "
     })
     return { connection, connectionId: undefined }
   }
-  const connection = try store.transaction(effect (tx: Tx) => {
-    const completed = try stepConnection(tx, key, now, { type: "writeSuccess", write: "WriteAcknowledged", selectedStatus: "CompletedState" })
-    try removePending(tx, key)
-    return completed
-  })
-  return { connection, connectionId: retained }
+  return retained
 }
 
 function failedPage(denied = false) {
