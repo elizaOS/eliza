@@ -109,11 +109,16 @@ export function calendarSyncTargetMatches(binding: CalendarSyncBinding | undefin
     && binding.calendarId === target.calendarId && binding.agentId === target.agentId
 }
 
-export function calendarSyncSettingsSlot(storage: CalendarLinkStorage, slot: string, attempts = 8): CalendarSyncSettingsStore {
+export function boundedSyncBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
+export function calendarSyncSettingsSlot(storage: CalendarLinkStorage, slot: string, attempts?: number): CalendarSyncSettingsStore {
+  const boundedAttempts = boundedSyncBound(attempts, 8)
   return {
     read: () => storage.read(slot),
     async edit(edit) {
-      for (let attempt = 0; attempt < attempts; attempt++) {
+      for (let attempt = 0; attempt < boundedAttempts; attempt++) {
         const before = await storage.read(slot)
         const result = await storage.compareExchange(slot, before, edit(before as CalendarSyncSettings | null))
         if (result.status === "saved") return
@@ -392,7 +397,7 @@ export effect function createCalendarSyncHost(options: CalendarSyncHostOptions) 
     }
     if (pendingTimer !== undefined) try Fiber.interrupt(pendingTimer)
     pendingTimer = fork.detached (effect {
-      try sleep(Duration.millis(options.localChangeDelayMs ?? 400))
+      try sleep(Duration.millis(boundedSyncBound(options.localChangeDelayMs, 400)))
       if (!running && enabled && options.foreground()) map(syncPass(), () => undefined) catch () => undefined
     })
   }

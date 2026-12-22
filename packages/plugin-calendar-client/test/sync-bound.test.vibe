@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSyncBound } from "../src/linked-sync/sync-host.vibe"
+
+it("NaN sync bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedSyncBound(Number.NaN, 8), 8)
+  assert.strictEqual(boundedSyncBound(Number.NaN, 400), 400)
+  assert.strictEqual(boundedSyncBound(undefined, 400), 400)
+  assert.strictEqual(boundedSyncBound(3, 8), 3)
+})
