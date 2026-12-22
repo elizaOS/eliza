@@ -109,7 +109,7 @@ module contract {
     throw new TodoSnapshotContractError(code, message)
   }
 
-  const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"])
+  const FORBIDDEN_JSON_KEYS = new Set(["__proto__"])
 
   /** @throws {never} */
   export function isRecord(value: unknown): value is Record<string, unknown> {

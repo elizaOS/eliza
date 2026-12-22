@@ -120,7 +120,7 @@ it("rejects whitespace-only sourceAgentId, content, activeForm, and parentTrajec
   )
 })
 
-it("rejects prototype-pollution keys (__proto__, constructor, prototype) and circular objects in metadata/resultJson", async () => {
+it("rejects __proto__ keys and circular objects while preserving ordinary constructor/prototype JSON keys", async () => {
   const pollutedMeta = JSON.parse('{"__proto__":{"polluted":true}}') as Record<string, unknown>
   const withProto = validInput()
   withProto.todos[0]!.metadata = pollutedMeta as never
@@ -130,13 +130,14 @@ it("rejects prototype-pollution keys (__proto__, constructor, prototype) and cir
     "__proto__ metadata key",
   )
 
-  const withCtor = validInput()
-  ;(withCtor.mutations[0]!.resultJson as Record<string, unknown>) = { nested: { constructor: "x" } }
-  await expectContractError(
-    createSharedTodoSnapshotPromise(withCtor),
-    "TODO_SNAPSHOT_RESERVED_METADATA",
-    "constructor nested key",
-  )
+  const withOrdinaryKeys = validInput()
+  withOrdinaryKeys.todos[0]!.metadata = JSON.parse('{"constructor":"x","prototype":"y"}') as never
+  withOrdinaryKeys.mutations[0]!.resultJson = JSON.parse('{"nested":{"constructor":"legacy","prototype":1}}')
+  const created = await createSharedTodoSnapshotPromise(withOrdinaryKeys)
+  const parsed = await parseSharedTodoSnapshotPromise(created)
+  assert.strictEqual(parsed.digest, created.digest)
+  assert.deepStrictEqual(parsed.todos[0]!.metadata, JSON.parse('{"constructor":"x","prototype":"y"}'))
+  assert.deepStrictEqual(parsed.mutations[0]!.resultJson, JSON.parse('{"nested":{"constructor":"legacy","prototype":1}}'))
 
   const cyclic: Record<string, unknown> = { ok: true }
   cyclic.self = cyclic
