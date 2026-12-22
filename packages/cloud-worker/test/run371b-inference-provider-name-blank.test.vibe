@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest"
+import { Option, Schema } from "effect"
 import { providerNameWritten, publicInferenceLimitsSchema } from "../src/services/public-inference-capacity.vibe"
 
 it("No inference provider name renders as nothing", () => {
