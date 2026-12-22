@@ -7,8 +7,14 @@ export function shownUnits(atomicUnits: string, decimals: number): string {
 }
 
 export function atomicOf(amount: string, decimals: number): string | undefined {
-  const written = /^([0-9]+)(?:\.([0-9]+))?$/.exec(amount)
-  const fraction = (written?.[2] ?? "").replace(/0+$/, "")
-  if (written === null || fraction.length > decimals) return undefined
-  return `${written[1] ?? ""}${fraction.padEnd(decimals, "0")}`.replace(/^0+(?=[0-9])/, "")
+  const written = /^([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$/.exec(amount)
+  if (written === null) return undefined
+  const exponent = written[3] === undefined ? 0 : Number(written[3])
+  if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > 10000) return undefined
+  const digits = `${written[1] ?? ""}${written[2] ?? ""}`.replace(/^0+/, "")
+  if (digits === "") return "0"
+  const shift = exponent - (written[2] ?? "").length + decimals
+  if (shift >= 0) return `${digits}${"0".repeat(shift)}`
+  const kept = digits.slice(0, shift)
+  return kept !== "" && /^0+$/.test(digits.slice(shift)) ? kept : undefined
 }
