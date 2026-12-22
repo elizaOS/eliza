@@ -110,7 +110,7 @@ export function calendarSyncTargetMatches(binding: CalendarSyncBinding | undefin
 }
 
 export function boundedSyncAttempts(value: number | undefined): number {
-  return value !== undefined && Number.isFinite(value) ? value : 8
+  return value !== undefined && Number.isInteger(value) && value >= 1 ? value : 8
 }
 
 export function calendarSyncSettingsSlot(storage: CalendarLinkStorage, slot: string, attempts?: number): CalendarSyncSettingsStore {

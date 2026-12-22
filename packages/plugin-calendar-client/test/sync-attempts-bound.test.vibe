@@ -6,4 +6,7 @@ it("NaN sync attempts fall back to the default", () => {
   assert.strictEqual(boundedSyncAttempts(Number.POSITIVE_INFINITY), 8)
   assert.strictEqual(boundedSyncAttempts(undefined), 8)
   assert.strictEqual(boundedSyncAttempts(3), 3)
+  assert.strictEqual(boundedSyncAttempts(0), 8)
+  assert.strictEqual(boundedSyncAttempts(-1), 8)
+  assert.strictEqual(boundedSyncAttempts(0.5), 8)
 })
