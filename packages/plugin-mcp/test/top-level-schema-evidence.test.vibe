@@ -29,10 +29,19 @@ it("leaves descriptions unchanged when the parameter projection retains the top 
     properties: { name: { type: "string" } },
     required: ["name"],
   }), "Set labels.")
-  assert.strictEqual(mcpToolDescription("Set labels.", {
+  const closed = mcpToolDescription("Set labels.", {
     type: "object",
     properties: { name: { type: "string" } },
     additionalProperties: false,
     required: ["name"],
-  }), "Set labels.")
+  })
+  assert.strictEqual(closed.startsWith("Set labels. JSON schema: "), true)
+  assert.strictEqual(closed.includes('"additionalProperties":false'), true)
+  const open = mcpToolDescription("Set labels.", {
+    type: "object",
+    properties: { name: { type: "string" } },
+    additionalProperties: true,
+    required: ["name"],
+  })
+  assert.strictEqual(open.includes('"additionalProperties":true'), true)
 })
