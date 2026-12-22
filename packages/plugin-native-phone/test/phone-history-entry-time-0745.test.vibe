@@ -1,0 +1,49 @@
+import { assert, it } from "@effect/vitest"
+import { NativePhoneRefused, readNativeCallHistory, type PhoneClient } from "../src/index.vibe"
+
+it.effect("no call history entry stamped or lasting at a time that cannot hold is read", effect () => {
+  const entry = (patch: Record<string, unknown>) => ({
+    id: "42",
+    number: "+14155550199",
+    cachedName: "Ada",
+    date: 1700000000000,
+    durationSeconds: 95,
+    type: "incoming",
+    isNew: false,
+    ...patch,
+  })
+  let calls = [entry({ date: -5 })]
+  const device = {
+    status: async () => ({
+      voiceCapable: true,
+      permissions: { phoneState: "granted", callLog: "granted" },
+      roles: { dialer: { available: true, held: true } },
+      defaultDialer: "com.android.dialer",
+    }),
+    recentCalls: async () => ({ calls }),
+  } as unknown as PhoneClient
+
+  const beforeEpoch = readNativeCallHistory({ limit: 10 }, device) catch (error) =>
+    error instanceof NativePhoneRefused ? error.operation : "other"
+  assert.strictEqual(beforeEpoch, "ReadCallHistory")
+
+  calls = [entry({ date: 1700000000000.5 })]
+  const fractional = readNativeCallHistory({ limit: 10 }, device) catch (error) =>
+    error instanceof NativePhoneRefused ? "refused" : "other"
+  assert.strictEqual(fractional, "refused")
+
+  calls = [entry({ durationSeconds: -30 })]
+  const negative = readNativeCallHistory({ limit: 10 }, device) catch (error) =>
+    error instanceof NativePhoneRefused ? "refused" : "other"
+  assert.strictEqual(negative, "refused")
+
+  calls = [entry({ durationSeconds: Number.NaN })]
+  const notANumber = readNativeCallHistory({ limit: 10 }, device) catch (error) =>
+    error instanceof NativePhoneRefused ? "refused" : "other"
+  assert.strictEqual(notANumber, "refused")
+
+  calls = [entry({})]
+  const history = try readNativeCallHistory({ limit: 10 }, device)
+  assert.strictEqual(history.calls.length, 1)
+  assert.strictEqual(history.calls[0]?.durationSeconds, 95)
+})
