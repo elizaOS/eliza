@@ -1,0 +1,11 @@
+// spec/localInference/transcriptPrivacy.md, "Redaction makes a variant and never changes the original"
+import { assert, it } from "@effect/vitest"
+import { defaultTranscriptRedactor } from "../src/transcript-privacy.vibe"
+
+it("a shared transcript redacts an email written with Unicode letters whole (spec/localInference/transcriptPrivacy.md, \"Redaction makes a variant and never changes the original\")", () => {
+  assert.deepStrictEqual(defaultTranscriptRedactor("Reach josé.müller@example.com today"), { text: "Reach [REDACTED] today", detailsFound: true })
+  assert.deepStrictEqual(defaultTranscriptRedactor("Mail user@exämple.de please"), { text: "Mail [REDACTED] please", detailsFound: true })
+  assert.deepStrictEqual(defaultTranscriptRedactor("Write to 张伟@example.com or <bob@sub.example.co.uk>."), { text: "Write to [REDACTED] or <[REDACTED]>.", detailsFound: true })
+  assert.deepStrictEqual(defaultTranscriptRedactor("Contact alice@example.com or 555-234-5678."), { text: "Contact [REDACTED] or [REDACTED].", detailsFound: true })
+  assert.deepStrictEqual(defaultTranscriptRedactor("No mail here, version 1.2.3 and user@localhost stay."), { text: "No mail here, version 1.2.3 and user@localhost stay.", detailsFound: false })
+})
