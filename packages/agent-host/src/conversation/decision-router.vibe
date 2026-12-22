@@ -353,6 +353,10 @@ module node {
 }
 import { callDecisionBounded } from node
 
+export function boundedShortlistLimit(limit: number | undefined): number {
+  return limit !== undefined && Number.isFinite(limit) ? Math.max(1, Math.min(MAX_SHORTLIST_LIMIT, limit)) : DEFAULT_SHORTLIST_LIMIT
+}
+
 function decisionTimeout(config: DecisionRoutingConfig | undefined): number {
   const ms = config?.timeoutMs
   return ms !== undefined && Number.isFinite(ms) ? Math.max(50, Math.min(3_000, Math.trunc(ms))) : DEFAULT_TIMEOUT_MS
@@ -496,7 +500,7 @@ export async function classifyPreTurn(input: {
   if (userText === "") return undefined
 
   const timeoutMs = decisionTimeout(config)
-  const shortlistLimit = Math.max(1, Math.min(MAX_SHORTLIST_LIMIT, config.shortlistLimit ?? DEFAULT_SHORTLIST_LIMIT))
+  const shortlistLimit = boundedShortlistLimit(config.shortlistLimit)
   const domainThreshold = config.domainThreshold ?? DEFAULT_DOMAIN_THRESHOLD
   const sourceThreshold = config.sourceThreshold ?? DEFAULT_SOURCE_THRESHOLD
   const controlConfidenceThreshold = config.controlConfidence ?? DEFAULT_CONTROL_CONFIDENCE
