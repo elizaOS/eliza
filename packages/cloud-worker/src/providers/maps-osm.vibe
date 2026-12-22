@@ -26,7 +26,9 @@ type Call =
 type Parsed<A> = { readonly kind: "value"; readonly value: A } | { readonly kind: "invalid" }
 
 export function boundedOsmLimit(limit: number | undefined): number {
-  return limit !== undefined && Number.isFinite(limit) ? limit : 10
+  // A non-finite or absent limit falls back; a finite one is floored
+  // and clamped to the positive range Nominatim accepts (1..40).
+  return limit !== undefined && Number.isFinite(limit) ? Math.min(40, Math.max(1, Math.floor(limit))) : 10
 }
 
 export const osmAttribution = "© OpenStreetMap contributors (ODbL). Search: Nominatim. Routing: GraphHopper."
