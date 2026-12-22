@@ -124,12 +124,20 @@ function extractModel(req: unknown): string | undefined {
   return typeof body?.model === "string" ? body.model : undefined;
 }
 
+function normalizeRequestPath(value: string): string {
+  try {
+    return new URL(value).pathname;
+  } catch {
+    return value.split(/[?#]/, 1)[0] || value;
+  }
+}
+
 function extractPath(req: unknown): string | undefined {
   const obj = asRecord(req);
   if (!obj) return undefined;
-  if (typeof obj.pathname === "string") return obj.pathname;
-  if (typeof obj.path === "string") return obj.path;
-  if (typeof obj.url === "string") return obj.url;
+  if (typeof obj.pathname === "string") return normalizeRequestPath(obj.pathname);
+  if (typeof obj.path === "string") return normalizeRequestPath(obj.path);
+  if (typeof obj.url === "string") return normalizeRequestPath(obj.url);
   return undefined;
 }
 
