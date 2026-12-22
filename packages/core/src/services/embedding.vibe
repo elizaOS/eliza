@@ -8,6 +8,18 @@ import type { Memory } from "../types/memory.vibe"
 import { ModelType } from "../types/model.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { Service } from "../types/service.vibe"
+import {
+  type EmbeddingMemoryWords,
+  readDeliveredEmbeddingMessage,
+  readEmbeddingBatchVectorCount,
+  readEmbeddingBatchVectors,
+  readEmbeddingErrorMessage,
+  readEmbeddingRequest,
+  readEmbeddingToken,
+  readEmbeddingVector,
+  readModelRegisteredEmbeddingType,
+  snapshotEmbeddingMemory,
+} from "./embedding-words.vibe"
 import { type BatchItemOutcome, BatchQueue, disposeBatchQueue, startBatchQueue } from "../utils/batch-queue.vibe"
 import { isExpectedLocalEmbeddingUnavailability } from "../utils/expected-local-embedding-unavailability.vibe"
 import { isModelFundingAuthorityError } from "../utils/model-errors.vibe"
@@ -73,23 +85,19 @@ function unregisterWork(embedding: Embedding): void {
 
 effect function messageSent(embedding: Embedding, payload: MessagePayload) {
   const { runtime } = embedding
-  if (embedding.stopped || payload.runtime !== runtime) return
-  const memory = payload.message
+  if (embedding.stopped) return
+  const delivered = readDeliveredEmbeddingMessage(payload)
+  if (!delivered || delivered.runtime !== runtime) return
+  const memory = delivered.memory as unknown as Memory
   if (
-    !memory.id
-    || memory.entityId !== runtime.agentId
-    || (memory.agentId !== undefined && memory.agentId !== runtime.agentId)
-    || !memory.content.text?.trim()
+    delivered.entityId !== runtime.agentId
+    || (delivered.agentId !== undefined && delivered.agentId !== runtime.agentId)
     || shouldSkipResponseMemoryPersistence(memory)
   ) {
     return
   }
-  const snapshot = {
-    ...memory,
-    content: { ...memory.content },
-    metadata: memory.metadata ? { ...memory.metadata } : undefined,
-  }
-  const runId = runtime.getCurrentRunId()
+  const snapshot = memory
+  const runId = readEmbeddingToken(runtime.getCurrentRunId())
   fork.detached effect {
     queueDeliveredReply(embedding, snapshot, runId) catch (failure) => {
       runtime.reportError("EmbeddingGenerationService.deliveredReply", thrownBy(failure), { memoryId: snapshot.id })
@@ -99,28 +107,35 @@ effect function messageSent(embedding: Embedding, payload: MessagePayload) {
 
 effect function queueDeliveredReply(embedding: Embedding, delivered: Memory, runId?: string) {
   const { runtime } = embedding
-  const id = delivered.id
-  if (!id) return
-  const stored = try foreign(() => runtime.getMemoryById(id))
+  const deliveredWords = snapshotEmbeddingMemory(delivered)
+  const id = deliveredWords?.id
+  if (!deliveredWords || !id) return
+  const storedRaw = try foreign(() => runtime.getMemoryById(id as Memory["id"] & string))
+  const stored = snapshotEmbeddingMemory(storedRaw)
   if (
     embedding.stopped
     || !stored
     || stored.agentId !== runtime.agentId
     || stored.entityId !== runtime.agentId
-    || stored.roomId !== delivered.roomId
-    || stored.content.text !== delivered.content.text
-    || shouldSkipResponseMemoryPersistence(stored)
+    || stored.roomId !== deliveredWords.roomId
+    || stored.text !== deliveredWords.text
+    || shouldSkipResponseMemoryPersistence(stored.memory as unknown as Memory)
   ) {
     return
   }
-  try handleEmbeddingRequest(embedding, { runtime, memory: stored, priority: "low", runId })
+  try handleEmbeddingRequest(embedding, {
+    runtime,
+    memory: stored.memory as unknown as Memory,
+    priority: "low",
+    runId: readEmbeddingToken(runId) as EmbeddingGenerationPayload["runId"],
+  })
 }
 
 effect function modelRegistered(embedding: Embedding, payload: ModelRegisteredEventPayload) {
   if (
     embedding.stopped
     || !embedding.isDisabled
-    || (payload.modelType !== ModelType.TEXT_EMBEDDING && payload.modelType !== ModelType.TEXT_EMBEDDING_BATCH)
+    || readModelRegisteredEmbeddingType(payload) === undefined
   ) {
     return
   }
@@ -194,16 +209,18 @@ effect function initializeQueue(embedding: Embedding) {
 
 effect function reportExhausted(embedding: Embedding, item: EmbeddingQueueItem, error: Error) {
   const { runtime } = embedding
+  const words = snapshotEmbeddingMemory(item.memory)
+  const message = readEmbeddingErrorMessage(error) ?? "Embedding generation failed"
   try foreign(() =>
     runtime.log({
       entityId: runtime.agentId,
-      roomId: item.memory.roomId || runtime.agentId,
+      roomId: (words?.roomId || runtime.agentId) as Memory["roomId"],
       type: "embedding_event",
       body: {
-        runId: item.runId,
-        memoryId: item.memory.id,
+        runId: readEmbeddingToken(item.runId),
+        memoryId: words?.id,
         status: "failed",
-        error: error.message,
+        error: message,
         source: "embeddingService",
       },
     })
@@ -211,8 +228,8 @@ effect function reportExhausted(embedding: Embedding, item: EmbeddingQueueItem, 
   try foreign(() =>
     runtime.emitEvent(EventType.EMBEDDING_GENERATION_FAILED, {
       runtime,
-      memory: item.memory,
-      error: error.message,
+      memory: (words?.memory ?? item.memory) as Memory,
+      error: message,
       source: "embeddingService",
     })
   )
@@ -231,20 +248,20 @@ effect function handleEmbeddingRequest(embedding: Embedding, payload: EmbeddingG
     )
     return
   }
-  const { memory, priority = "normal", runId } = payload
-  if (Array.isArray(memory.embedding) && memory.embedding.length > 0) {
+  const request = readEmbeddingRequest(payload)
+  if (!request) return
+  if (request.hasEmbedding) {
     runtime.logger.debug(
-      { src: SRC, agentId: runtime.agentId, memoryId: memory.id },
+      { src: SRC, agentId: runtime.agentId, memoryId: request.id },
       "Memory already has embeddings, skipping",
     )
     return
   }
-  const pendingKey = memory.id
-    ? JSON.stringify([memory.id, memory.agentId, memory.roomId, memory.entityId, memory.content.text, priority])
-    : undefined
+  if (request.text === undefined) return
+  const { priority, runId, pendingKey } = request
   if (pendingKey && embedding.pending.has(pendingKey)) return
   const queueItem: EmbeddingQueueItem = {
-    memory: { ...memory, content: { ...memory.content } },
+    memory: request.memory as unknown as Memory,
     priority,
     runId,
     pendingKey,
@@ -259,63 +276,70 @@ effect function handleEmbeddingRequest(embedding: Embedding, payload: EmbeddingG
 
 effect function generateEmbedding(embedding: Embedding, item: EmbeddingQueueItem) {
   const { runtime } = embedding
-  const { memory } = item
-  if (!memory.content.text?.trim()) {
-    runtime.logger.warn({ src: SRC, agentId: runtime.agentId, memoryId: memory.id }, "Memory has no text content")
+  const words = snapshotEmbeddingMemory(item.memory)
+  if (!words || words.text === undefined) {
+    runtime.logger.warn({ src: SRC, agentId: runtime.agentId, memoryId: words?.id }, "Memory has no text content")
     return
   }
-  if (Array.isArray(memory.embedding) && memory.embedding.length > 0) return
+  if (words.hasEmbedding) return
+  const text = words.text
   effect {
     const startTime = Date.now()
-    const vector = try foreign(() => runtime.useModel(ModelType.TEXT_EMBEDDING, { text: memory.content.text ?? "" }))
+    const vector = try foreign(() => runtime.useModel(ModelType.TEXT_EMBEDDING, { text }))
     const duration = Date.now() - startTime
     runtime.logger.debug(
-      { src: SRC, agentId: runtime.agentId, memoryId: memory.id, durationMs: duration },
+      { src: SRC, agentId: runtime.agentId, memoryId: words.id, durationMs: duration },
       "Generated embedding",
     )
-    try persistEmbedding(embedding, item, vector, duration)
+    try persistEmbedding(embedding, item, vector, duration, words)
   } catch effect (failure) => {
     const error = thrownBy(failure)
     if (!isExpectedLocalEmbeddingUnavailability(error)) {
-      runtime.reportError("EmbeddingService.generate", error, { memoryId: memory.id })
+      runtime.reportError("EmbeddingService.generate", error, { memoryId: words.id })
     }
     runtime.logger.error(
-      { src: SRC, agentId: runtime.agentId, memoryId: memory.id, error: formatError(error) },
+      { src: SRC, agentId: runtime.agentId, memoryId: words.id, error: formatError(error) },
       "Failed to generate embedding",
     )
     throw failure
   }
 }
 
-effect function persistEmbedding(embedding: Embedding, item: EmbeddingQueueItem, vector: number[], durationMs: number) {
+effect function persistEmbedding(
+  embedding: Embedding,
+  item: EmbeddingQueueItem,
+  vector: number[],
+  durationMs: number,
+  words: EmbeddingMemoryWords,
+) {
   const { runtime } = embedding
-  const { memory } = item
-  const id = memory.id
+  const id = words.id
   if (!id) return
-  if (!Array.isArray(vector) || vector.length === 0) {
+  const readVector = readEmbeddingVector(vector)
+  if (!readVector) {
     throw new EmptyEmbedding({
       message: `[EmbeddingGenerationService] refusing to persist an empty embedding for memory ${id}; the embedding model returned no vector`,
     })
   }
   const written = try foreign(() =>
     runtime.updateMemoryEmbedding({
-      id,
-      embedding: vector,
+      id: id as Memory["id"] & string,
+      embedding: readVector,
       expected: {
-        agentId: memory.agentId ?? runtime.agentId,
-        entityId: memory.entityId,
-        roomId: memory.roomId,
-        text: memory.content.text ?? "",
+        agentId: (words.agentId ?? runtime.agentId) as Memory["agentId"] & string,
+        entityId: words.entityId as Memory["entityId"],
+        roomId: words.roomId as Memory["roomId"],
+        text: words.text ?? "",
       },
     })
   )
   foreign(() =>
     runtime.log({
       entityId: runtime.agentId,
-      roomId: written ? memory.roomId || runtime.agentId : memory.roomId,
+      roomId: (written ? words.roomId || runtime.agentId : words.roomId) as Memory["roomId"],
       type: "embedding_event",
       body: {
-        runId: item.runId,
+        runId: readEmbeddingToken(item.runId),
         memoryId: id,
         status: written ? "completed" : "discarded_stale_source",
         duration: durationMs,
@@ -327,7 +351,7 @@ effect function persistEmbedding(embedding: Embedding, item: EmbeddingQueueItem,
   foreign(() =>
     runtime.emitEvent(EventType.EMBEDDING_GENERATION_COMPLETED, {
       runtime,
-      memory: { ...memory, embedding: vector },
+      memory: { ...words.memory, embedding: readVector } as unknown as Memory,
       source: "embeddingService",
     })
   ) catch ({ cause }) => runtime.reportError("EmbeddingService.notifyCompletion", cause, { memoryId: id })
@@ -335,28 +359,29 @@ effect function persistEmbedding(embedding: Embedding, item: EmbeddingQueueItem,
 
 effect function generateEmbeddingsBatch(embedding: Embedding, items: EmbeddingQueueItem[]) {
   const { runtime } = embedding
-  const toEmbed: { item: EmbeddingQueueItem; text: string }[] = []
+  const toEmbed: { item: EmbeddingQueueItem; text: string; words: EmbeddingMemoryWords }[] = []
   const skipped: EmbeddingQueueItem[] = []
   for (const item of items) {
-    const text = item.memory.content.text
-    if (!text?.trim() || (Array.isArray(item.memory.embedding) && item.memory.embedding.length > 0)) {
+    const words = snapshotEmbeddingMemory(item.memory)
+    if (!words || words.text === undefined || words.hasEmbedding) {
       skipped.push(item)
     } else {
-      toEmbed.push({ item, text })
+      toEmbed.push({ item, text: words.text, words })
     }
   }
   if (toEmbed.length === 0) {
     return items.map((item): BatchItemOutcome<EmbeddingQueueItem> => ({ item, success: true, retryCount: 0 }))
   }
   const startTime = Date.now()
-  const vectors = try foreign(() =>
+  const vectorsRaw = try foreign(() =>
     runtime.useModel(ModelType.TEXT_EMBEDDING_BATCH, { texts: toEmbed.map((entry) => entry.text) })
   )
   const duration = Date.now() - startTime
-  if (!Array.isArray(vectors) || vectors.length !== toEmbed.length) {
+  const vectors = readEmbeddingBatchVectors(vectorsRaw, toEmbed.length)
+  if (!vectors) {
     throw new BatchSizeMismatch({
       message: `TEXT_EMBEDDING_BATCH returned ${
-        Array.isArray(vectors) ? vectors.length : "non-array"
+        readEmbeddingBatchVectorCount(vectorsRaw) ?? "non-array"
       } vectors for ${toEmbed.length} texts`,
     })
   }
@@ -366,14 +391,14 @@ effect function generateEmbeddingsBatch(embedding: Embedding, items: EmbeddingQu
   )
   const outcomes: BatchItemOutcome<EmbeddingQueueItem>[] = skipped.map((item) => ({ item, success: true, retryCount: 0 }))
   for (let i = 0; i < toEmbed.length; i++) {
-    const { item } = toEmbed[i]
+    const { item, words } = toEmbed[i]
     const persisted: BatchItemOutcome<EmbeddingQueueItem> = { item, success: true, retryCount: 0 }
-    const outcome = Effect.as(persistEmbedding(embedding, item, vectors[i], duration), persisted) catch (failure) => {
+    const outcome = Effect.as(persistEmbedding(embedding, item, vectors[i], duration, words), persisted) catch (failure) => {
       const thrown = thrownBy(failure)
       const err = asError(thrown)
-      runtime.reportError("EmbeddingService.persistBatchItem", err, { memoryId: item.memory.id })
+      runtime.reportError("EmbeddingService.persistBatchItem", err, { memoryId: words.id })
       runtime.logger.error(
-        { src: SRC, agentId: runtime.agentId, memoryId: item.memory.id, error: err.message },
+        { src: SRC, agentId: runtime.agentId, memoryId: words.id, error: err.message },
         "Failed to persist batched embedding",
       )
       return { item, success: false, error: err, retryCount: 0 } satisfies BatchItemOutcome<EmbeddingQueueItem>
