@@ -1,0 +1,22 @@
+// spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does"
+import { assert, it } from "@effect/vitest"
+import { checkGeneratedSource } from "../src/worker/compiler.vibe"
+
+const source = `import type { WorkflowContext } from "eliza-workflow"
+export default async function (ctx: WorkflowContext) {
+  return await ctx.step("report", () => {
+    const { fetch: fetchState } = { fetch: "queued" }
+    const report = { process() { return "done" }, window: "morning", fetchState }
+    return { state: report.process(), window: report.window, fetch: report.fetchState }
+  })
+}
+`
+
+it.effect('A generated workflow naming host globals only as property names passes the check, while reading one is refused (spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does")', effect () => {
+  const checked = try checkGeneratedSource(source)
+  assert.strictEqual(checked.ok, true, checked.diagnostics.join("; "))
+  const read = try checkGeneratedSource(source.replace('return { state:', 'return { leaked: process.env, state:'))
+  assert.strictEqual(read.ok, false)
+  const called = try checkGeneratedSource(source.replace('return { state:', 'return { leaked: fetch("https://example.com"), state:'))
+  assert.strictEqual(called.ok, false)
+})
