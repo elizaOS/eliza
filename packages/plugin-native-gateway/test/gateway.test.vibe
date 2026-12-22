@@ -10,6 +10,7 @@ import {
   observeGatewayEvents,
   openManagedGatewaySession,
   stopGatewayDiscovery,
+  type GatewayConnectOptions,
   type GatewayDiscoveryEvent,
   type GatewayEndpoint,
   type GatewayErrorEvent,
@@ -35,6 +36,7 @@ function makeFakeGatewayPort() {
   let activeUrl: string | null = null
   let activeSession: string | null = null
   let disconnects = 0
+  const connectOptions: GatewayConnectOptions[] = []
   let listener: ((event: GatewayEvent) => void) | undefined
   let listenerRemoved = 0
   const endpoint: GatewayEndpoint = {
@@ -67,6 +69,7 @@ function makeFakeGatewayPort() {
       return { gateways: [endpoint], status: "ready" }
     },
     async connect(options) {
+      connectOptions.push(options)
       activeUrl = options.url
       activeSession = `sess-${options.url}`
       return { connected: true, sessionId: activeSession }
@@ -99,6 +102,7 @@ function makeFakeGatewayPort() {
     },
     getDisconnects: () => disconnects,
     getListenerRemoved: () => listenerRemoved,
+    getConnectOptions: () => connectOptions,
   }
 }
 
@@ -172,6 +176,28 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       afterSecondGen: 2,
       disconnects: 1,
       listenerRemoved: 1,
+    })
+  }
+})
+
+it.effect('A managed session asks for each named scope once and no blank scope (spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies")', effect () => {
+  const { port, getConnectOptions } = makeFakeGatewayPort()
+
+  provide gatewayMachine() {
+    const blankRefused = Effect.scoped(openManagedGatewaySession({ url: "wss://gw-a.local", scopes: ["operator.read", "   "] }, port)) catch (error) => error instanceof GatewaySessionRefused ? "blank-refused" : "other"
+    const malformedRefused = Effect.scoped(openManagedGatewaySession({ url: "wss://gw-a.local", scopes: ["operator.read", 42] } as never, port)) catch (error) => error instanceof GatewaySessionRefused ? "malformed-refused" : "other"
+    try Effect.scoped(effect {
+      try openManagedGatewaySession({ url: "wss://gw-a.local", scopes: [" operator.read ", "operator.read", "operator.write"] }, port)
+    })
+
+    try equal({
+      blankRefused,
+      malformedRefused,
+      forwardedScopes: getConnectOptions().map((options) => options.scopes),
+    }, {
+      blankRefused: "blank-refused",
+      malformedRefused: "malformed-refused",
+      forwardedScopes: [["operator.read", "operator.write"]],
     })
   }
 })
