@@ -819,6 +819,13 @@ it.effect(`Redact non-system inference text, retry only current quota refusals w
     { send: () => Effect.sync(() => { cycleSent = true; return { kind: "ok", message: "{}" } }) },
   )
 
+  const controlRouteSession = try makeInferenceSession()
+  const controlEndpoint = try controlRouteSession.prepare(5, { routeId: 1, endpoint: "https://api.example\u0007/v1", credential: "acct-token-1" }, [{ role: "user", content: "hello" }])
+  const controlCredSession = try makeInferenceSession()
+  const controlCredential = try controlCredSession.prepare(6, { routeId: 1, endpoint: "https://api.example/v1", credential: "acct-token\u001b[31m" }, [{ role: "user", content: "hello" }])
+  const cleanRouteSession = try makeInferenceSession()
+  const cleanRoute = try cleanRouteSession.prepare(7, { routeId: 1, endpoint: "https://api.example/v1", credential: "acct-token-1" }, [{ role: "user", content: "hello" }])
+
   const noCredSession = try makeInferenceSession()
   const noCredOutcome = try noCredSession.execute(
     4,
@@ -844,6 +851,9 @@ it.effect(`Redact non-system inference text, retry only current quota refusals w
     assert.isFalse(cycleSent)
     assert.strictEqual(cycleOutcome.state.phase, "Unprepared")
     assert.strictEqual(noCredOutcome.state.phase, "Unprepared")
+    assert.isUndefined(controlEndpoint)
+    assert.isUndefined(controlCredential)
+    assert.strictEqual(cleanRoute?.route.endpoint, "https://api.example/v1")
   })
 })
 
