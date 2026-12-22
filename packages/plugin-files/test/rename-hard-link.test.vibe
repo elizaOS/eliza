@@ -29,6 +29,12 @@ it.effect('A rename onto a hard link under a different name replaces nothing (sp
         assert.equal(refused.status, "exists")
       }
       assert.deepEqual([try fs.readFileString(at("a.txt")), try fs.readFileString(at("b.txt"))], ["shared body", "shared body"])
+      try fs.writeFileString(at("case.txt"), "case body")
+      provide localVolume(root) {
+        const volume = try FilesVolume
+        assert.equal(try volume.rename("case.txt", "CASE.txt"), "CASE.txt")
+      }
+      assert.equal(try fs.readFileString(at("CASE.txt")), "case body")
       try promise(() => hardLink(at("a.txt"), at("A.txt")))
       provide localVolume(root) {
         const volume = try FilesVolume
