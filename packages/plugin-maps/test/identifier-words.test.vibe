@@ -1,0 +1,66 @@
+// spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"; spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  hasMapsRefusedCharacter,
+  isMapsSelectionHandleWord,
+  readMapsExactWord,
+  readMapsIdentifierWord,
+  readMapsLabelWord,
+  readMapsTravelModeWord,
+} from "../src/identifier-words.vibe"
+import { isMapsSelectionHandle } from "../src/routing.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+const handle = "maps_12345678-1234-1234-1234-123456789abc"
+
+describe(`maps identifier words (spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes")`, () => {
+  it.effect(`reads place, saved-place, choice and idempotency identifiers exact-literal only, with clean positive controls`, effect {
+    for (const word of ["ferry", "far", "maps-place:abc123", "k1", "union-sf", "coordinates:37.79,-122.39"]) {
+      try equal(readMapsIdentifierWord(word), word)
+    }
+    for (const word of [" ferry", "ferry ", "\u00a0ferry\u00a0", "\tfar", " maps-place:abc123 ", "k1\t", "fer\u200bry", "", " "]) {
+      try equal(readMapsIdentifierWord(word), undefined)
+    }
+    try equal(readMapsIdentifierWord("x".repeat(201), 200), undefined)
+    try equal(readMapsIdentifierWord(42), undefined)
+    try equal(readMapsExactWord("drive", ["drive", "walk"]), "drive")
+    for (const word of ["Drive", " drive", "\u00a0drive", "dri\u200bve", "fly"]) {
+      try equal(readMapsExactWord(word, ["drive", "walk"]), undefined)
+    }
+    try equal(hasMapsRefusedCharacter("Coit Tower"), false)
+    try equal(hasMapsRefusedCharacter("Coit\u200b Tower"), true)
+  })
+
+  it.effect(`keeps shipped ASCII-space padding on descriptive name, query and label words and refuses respelling`, effect {
+    for (const word of ["Coit Tower", "Work", "Union Square, San Francisco", "pharmacy"]) {
+      try equal(readMapsLabelWord(word), word)
+    }
+    try equal(readMapsLabelWord(" Coit Tower "), "Coit Tower")
+    try equal(readMapsLabelWord(" Work "), "Work")
+    for (const word of ["\u00a0Coit Tower\u00a0", "\tWork", "Coit\u200b Tower", "Work\u202e", "\ufeffWork", "", "   "]) {
+      try equal(readMapsLabelWord(word), undefined)
+    }
+  })
+
+  it.effect(`keeps the shipped travel-mode space padding and case fold and refuses respelled modes`, effect {
+    try equal(readMapsTravelModeWord("drive"), "drive")
+    try equal(readMapsTravelModeWord(" DRIVE "), "drive")
+    try equal(readMapsTravelModeWord(" WaLK "), "walk")
+    try equal(readMapsTravelModeWord("transit"), "transit")
+    for (const word of ["\u00a0DRIVE\u00a0", "\twalk\t", "wa\u200blk", "drive walk", "", "   "]) {
+      try equal(readMapsTravelModeWord(word), undefined)
+    }
+  })
+
+  it.effect(`folds respelled selection handles protectively so they cannot slip past as a place name or id, keeping clean controls`, effect {
+    try equal(isMapsSelectionHandleWord(handle), true)
+    try equal(isMapsSelectionHandle(handle), true)
+    try equal(isMapsSelectionHandleWord(`\u00a0${handle}`), true)
+    try equal(isMapsSelectionHandleWord("maps_\u200b12345678-1234-1234-1234-123456789abc"), true)
+    try equal(isMapsSelectionHandleWord("maps_12345678\u00a0-1234-1234-1234-123456789abc"), true)
+    try equal(isMapsSelectionHandle("maps_\ufeff12345678-1234-1234-1234-123456789abc"), true)
+    for (const word of ["ferry", "Coit Tower", "maps_1234", "maps_12345678-1234-1234-1234-123456789ab", undefined]) {
+      try equal(isMapsSelectionHandleWord(word), false)
+    }
+  })
+})

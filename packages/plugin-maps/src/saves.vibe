@@ -2,6 +2,7 @@
 import type { AgentRuntime, AppliedEffectReceipt, EffectReceipt } from "@elizaos/core"
 import { agentChangesLimit, agentPlacesLimit, saveCommitted, saveCourse } from "../gen/maps__savedPlaces.effect.vibe"
 import { AgentPlaceRef, boundedText, MapsFailure } from "@elizaos/plugin-maps-client"
+import { readMapsIdentifierWord, readMapsLabelWord } from "./identifier-words.vibe"
 
 module node {
   /** @throws {never} */
@@ -173,10 +174,10 @@ export function agentSaves(store: AgentSavedPlaceStore) {
   }
 
   effect function save(ownerEntityId: string, place: AgentPlaceRef, label?: string, idempotencyKey?: string): SaveOutcome!MapsFailure {
-    const name = label?.trim() || place.name
+    const name = readMapsLabelWord(label) ?? place.name
     if (!boundedText(name, 120)) throw new MapsFailure({ code: "invalid-response", message: "A saved-place name is required." })
-    const explicit = idempotencyKey?.trim()
-    if (explicit !== undefined && (explicit === "" || explicit.length > 200)) throw new MapsFailure({ code: "invalid-response", message: "The idempotency key is invalid." })
+    const explicit = idempotencyKey === undefined ? undefined : readMapsIdentifierWord(idempotencyKey, 200)
+    if (idempotencyKey !== undefined && explicit === undefined) throw new MapsFailure({ code: "invalid-response", message: "The idempotency key is invalid." })
     const digest = try mapError(tryPromise(() => sha256(JSON.stringify({ place, label: name }))), () => storage("Saved places could not be read."))
     const key = explicit ?? `maps-save:${digest}`
     const id = `maps-place:${try mapError(tryPromise(() => sha256(JSON.stringify([ownerEntityId, place.provider, place.providerPlaceId]))), () => storage("Saved places could not be read."))}`

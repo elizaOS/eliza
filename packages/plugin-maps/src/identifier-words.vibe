@@ -1,0 +1,90 @@
+// spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"; spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"; spec/maps/routing.md, "A route is planned only in a travel mode Cloud Maps offers, by car when the owner named none"
+//
+// One shared reader for the maps identifier words every
+// plugin-maps site binds: the place, saved-place and choice
+// identifiers a lookup, route, save, removal or share acts on,
+// the idempotency key a save repeats by, the travel-mode word,
+// and the descriptive place name, query and saved label words
+// beside them. Their producers issue them clean (shipped
+// spellings: "ferry", "maps-place:<digest>", "k1", "drive",
+// " WALK ", "Coit Tower", "Work"), and clean words pass through
+// unchanged. What was not shipped is respelling: an NBSP-padded
+// place id or choice answer trimmed into the listed place, a
+// space-padded saved-place id trimmed into the saved place, a
+// tab-padded idempotency key trimmed into the known key, and an
+// NBSP- or tab-padded travel mode trimmed into the offered
+// mode. Granting identifier words therefore read exact-literal
+// through this reader and a respelled word is refused rather
+// than cleaned into the clean word. Descriptive name, query and
+// label words keep only their shipped ASCII-space padding, with
+// interior ASCII spaces kept ("Coit Tower"), and the travel
+// mode keeps its shipped ASCII-space padding and ASCII case
+// fold (" WALK "); no other respelling is cleaned into the
+// granting word. The protective selection-handle reading folds
+// respelling instead and never grants anything: a phone Maps
+// screen selection handle respelled with invisible or NBSP
+// separators still reads as that handle, so it cannot slip past
+// the planner coaching as a place name or id. Descriptive
+// place text beyond these words is untouched.
+// eslint-disable-next-line no-control-regex -- Maps identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+// eslint-disable-next-line no-control-regex -- Name, query, label and travel-mode words keep only the shipped interior ASCII space; every other control or invisible character is refused.
+const refusedLabelCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readMapsIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function hasMapsRefusedCharacter(value: string): boolean {
+  return refusedLabelCharacter.test(value)
+}
+
+// A granting word from a fixed set reads exact-literal only: no
+// padding and no case fold was shipped for it.
+export function readMapsExactWord(
+  value: unknown,
+  allowed: readonly string[],
+): string | undefined {
+  const word = readMapsIdentifierWord(value, 128)
+  return word !== undefined && allowed.includes(word) ? word : undefined
+}
+
+// A descriptive place name, query or saved label keeps only
+// its shipped ASCII-space padding, with interior ASCII spaces
+// kept; any other respelling is refused rather than cleaned
+// into the searched or saved words.
+export function readMapsLabelWord(value: unknown, limit = 8192): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/^ +| +$/gu, "")
+  if (folded === "" || folded.length > limit || refusedLabelCharacter.test(folded)) return undefined
+  return folded
+}
+
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]/gu, (ch) => ch.toLowerCase())
+}
+
+// The travel-mode word keeps its shipped ASCII-space padding
+// and ASCII case fold (" WALK " planned as walking); any other
+// respelling is refused rather than trimmed into an offered
+// mode.
+export function readMapsTravelModeWord(value: unknown): string | undefined {
+  const word = readMapsLabelWord(value, 128)
+  return word === undefined || refusedIdentifierCharacter.test(word) ? undefined : asciiLower(word)
+}
+
+const mapsSelectionHandlePattern = /^maps_[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/u
+
+// Protective only: folds invisible and separator respelling so
+// a respelled selection handle still reads as that handle, and
+// never grants anything. The handle shape itself stays the
+// shipped maps_<uuid> literal.
+export function isMapsSelectionHandleWord(value: string | undefined): boolean {
+  if (value === undefined) return false
+  const invisible = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu
+  const separator = /[\u0000-\u0020\u007f-\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/gu
+  const joined = value.replace(invisible, "").replace(separator, "")
+  return mapsSelectionHandlePattern.test(joined)
+}

@@ -3,6 +3,7 @@ import type { CloudLinkReply, CloudLinkRequest } from "@elizaos/agent-host"
 import { readCloudError } from "@elizaos/cloud"
 import { asksForClosest } from "../gen/maps__phonePosition.effect.vibe"
 import { cloudMapsFailure, unusableMapsAnswer, boundedText, type Coordinate, MapsFailure, place, route, TravelMode, type Place, type Route, type AgentPlaceRef } from "@elizaos/plugin-maps-client"
+import { readMapsLabelWord } from "./identifier-words.vibe"
 import { isMapsSelectionHandle } from "./routing.vibe"
 
 module node {
@@ -145,7 +146,7 @@ export function mapsService(link: MapsCloudLink) {
   }
 
   effect function search(query: string, near?: Coordinate, limit?: number, rank?: "distance"): PlaceResults!MapsFailure {
-    const text = query.trim()
+    const text = readMapsLabelWord(query, 300) ?? ""
     if (!boundedText(text, 300)) throw new MapsFailure({ code: "unsupported", message: "Search text is too long or empty." })
     const aroundPoint = near !== undefined && rank === "distance"
     const cloudRanks = aroundPoint ? (try offer())?.distanceRank === true : false

@@ -16,6 +16,7 @@ import {
   answeredChoice, choiceActions, closeChoice, isMapsSelectionHandle, keptRequest, openChoice, pendingChoice, placeKey,
   type ChoiceOperation, type PlaceChoice,
 } from "./routing.vibe"
+import { readMapsIdentifierWord, readMapsLabelWord, readMapsTravelModeWord } from "./identifier-words.vibe"
 import { agentSaves, type AgentSavedPlaceStore } from "./saves.vibe"
 import { agentPlace, mapsService, placeOf, pointRef, type MapsCloudLink, type MapsOffer, type MapsService, type PlaceResults } from "./service.vibe"
 
@@ -57,7 +58,11 @@ function parameters(options: unknown): Params {
 }
 
 function text(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+  return readMapsLabelWord(value)
+}
+
+function idText(value: unknown): string | undefined {
+  return readMapsIdentifierWord(value)
 }
 
 function preparePlaces(operation: PlaceOperation, params: Params): PreparedPlaces {
@@ -65,9 +70,9 @@ function preparePlaces(operation: PlaceOperation, params: Params): PreparedPlace
   const missing: string[] = []
   for (const { name, id, required, givenBy = [], placedOtherwise } of placeArguments[operation]) {
     const named = text(params[name])
-    const placed = (named !== undefined && !isMapsSelectionHandle(named)) || givenBy.some((key) => params[key] !== undefined) || placedOtherwise?.(params) === true
-    const placeId = text(params[id])
-    const target = mapsSelectionTarget(isMapsSelectionHandle(placeId), placed)
+    const placed = (named !== undefined && !isMapsSelectionHandle(typeof params[name] === "string" ? params[name] : undefined)) || givenBy.some((key) => params[key] !== undefined) || placedOtherwise?.(params) === true
+    const placeId = idText(params[id])
+    const target = mapsSelectionTarget(isMapsSelectionHandle(typeof params[id] === "string" ? params[id] : undefined), placed)
     if (target === "AskPlannerForPlace") {
       const action = operation === "place" ? "MAPS_PLACE" : choiceActions[operation]
       return { kind: "refused", result: {
@@ -88,7 +93,7 @@ function preparePlaces(operation: PlaceOperation, params: Params): PreparedPlace
 
 function travelModeOf(value: unknown): TravelMode | "invalid" | undefined {
   if (value === undefined) return undefined
-  const normalized = typeof value === "string" ? value.trim().toLowerCase() : undefined
+  const normalized = readMapsTravelModeWord(value)
   return Schema.is(TravelMode)(normalized) ? normalized : "invalid"
 }
 
@@ -233,7 +238,7 @@ effect function findPlaces(service: MapsService, saves: AgentSavedPlaceStore | u
   if (query === undefined) return reply(false, "What place or address should I look up?", { missing: "query" })
   const nearMe = params.useCurrentLocation === true
   const nearName = point === undefined ? text(params.near) : undefined
-  const nearSaved = point === undefined ? text(params.nearSavedPlaceId) : undefined
+  const nearSaved = point === undefined ? idText(params.nearSavedPlaceId) : undefined
   const anchored = nearSearch(nearName !== undefined || nearSaved !== undefined) === "AroundTheNamedPlace"
   const { position, point: phone } = try reportedPosition(message)
   const around = searchAround(anchored || point !== undefined, nearMe, position)
@@ -242,7 +247,7 @@ effect function findPlaces(service: MapsService, saves: AgentSavedPlaceStore | u
   }
   const anchor = nearSaved !== undefined ? try savedPlace(saves, message, nearSaved)
     : nearName === undefined ? undefined
-    : try resolvePlace(service, nearName, text(params.placeId), "place to search near", ask, "placeId")
+    : try resolvePlace(service, nearName, idText(params.placeId), "place to search near", ask, "placeId")
   if (anchor?.kind === "reply") return anchor.result
   const nearPlace = anchor?.place
   const near = point ?? nearPlace?.coordinate ?? (around === "AroundPhone" ? phone : undefined)
@@ -358,8 +363,8 @@ effect function savedPlace(saves: AgentSavedPlaceStore | undefined, message: Mem
 }
 
 effect function givenDestination(saves: AgentSavedPlaceStore | undefined, message: Memory, params: Params, keys: DestinationKeys, named: string | undefined): (Resolved | undefined)!Refusal {
-  const savedId = text(params[keys.saved])
-  const source = destinationSource(savedId !== undefined, text(params[keys.id]) !== undefined, params[keys.latitude] !== undefined || params[keys.longitude] !== undefined, named !== undefined)
+  const savedId = idText(params[keys.saved])
+  const source = destinationSource(savedId !== undefined, idText(params[keys.id]) !== undefined, params[keys.latitude] !== undefined || params[keys.longitude] !== undefined, named !== undefined)
   if (source === "FromSavedPlace" && savedId !== undefined) return try savedPlace(saves, message, savedId)
   if (source !== "FromCoordinates") return undefined
   const now = try Clock.currentTimeMillis
@@ -418,10 +423,10 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
   const given = try givenDestination(saves, message, params, routeKeys, destinationQuery)
   if (given?.kind === "reply") return given.result
   const fromHere = originQuery === undefined || params.useCurrentLocation === true
-  const nearestKind = given === undefined && text(params.destinationPlaceId) === undefined && params.destinationNearby === true
+  const nearestKind = given === undefined && idText(params.destinationPlaceId) === undefined && params.destinationNearby === true
   const here = fromHere && !nearestKind ? try estimateHere(message) : undefined
   if (fromHere && here === undefined) {
-    return try routeFromHere(service, destinationQuery, text(params.destinationPlaceId), named, given, params, ask)
+    return try routeFromHere(service, destinationQuery, idText(params.destinationPlaceId), named, given, params, ask)
   }
   const offer = try service.offer()
   const course = modeCourse(offer !== undefined, offer !== undefined && offer.modes.includes(travelMode))
@@ -429,11 +434,11 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
   if (course === "RefuseMode") return reply(false, `Cloud Maps does not plan ${travelMode} routes.`, { code: "unsupported" })
   const mode = named === undefined ? {} : { travelMode: named }
   if (here !== undefined) return try estimate(service, here, destinationQuery, given, travelMode, offer, { ...params, useCurrentLocation: true, ...mode }, ask)
-  const origin = try resolvePlace(service, originQuery, text(params.originPlaceId), "starting place", ask, "originPlaceId")
+  const origin = try resolvePlace(service, originQuery, idText(params.originPlaceId), "starting place", ask, "originPlaceId")
   if (origin.kind === "reply") return origin.result
   const settled = { origin: originQuery, originPlaceId: origin.place.id, ...mode }
   const destination = given === undefined
-    ? try resolvePlace(service, destinationQuery, text(params.destinationPlaceId), "destination", (field, options) => ask(field, options, { ...params, ...settled }), "destinationPlaceId", undefined, origin.place.coordinate)
+    ? try resolvePlace(service, destinationQuery, idText(params.destinationPlaceId), "destination", (field, options) => ask(field, options, { ...params, ...settled }), "destinationPlaceId", undefined, origin.place.coordinate)
     : given
   if (destination.kind === "reply") {
     if (!destination.asked) ask("destinationPlaceId", [], settled)
@@ -457,7 +462,7 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
 
 effect function estimate(service: MapsService, here: Coordinate, destinationQuery: string | undefined, given: GivenPlace | undefined, travelMode: TravelMode, offer: MapsOffer, kept: Params, ask: Ask): ActionResult!Refusal {
   const destination = given === undefined
-    ? try resolvePlace(service, destinationQuery, text(kept.destinationPlaceId), "destination", (field, options) => ask(field, options, kept), "destinationPlaceId", undefined, here)
+    ? try resolvePlace(service, destinationQuery, idText(kept.destinationPlaceId), "destination", (field, options) => ask(field, options, kept), "destinationPlaceId", undefined, here)
     : given
   if (destination.kind === "reply") return destination.result
   const planned = try service.routes(here, destination.place.coordinate, travelMode, offer.alternatives)
@@ -522,7 +527,7 @@ effect function planStart(service: MapsService, navigation: MapsDeviceNavigation
     const wanted = query ?? "place"
     return locate(`I need your precise location to start the route to ${wanted}. If the phone can't get a location fix, tell me where you're starting from, or name a place to search near, such as “${wanted} near the Ferry Building”.`, { query: query ?? "", travelMode }, "route-origin")
   }
-  const destination = given === undefined ? try resolvePlace(service, query, text(params.placeId), "destination", ask, "placeId", near) : given
+  const destination = given === undefined ? try resolvePlace(service, query, idText(params.placeId), "destination", ask, "placeId", near) : given
   if (destination.kind === "reply") return destination.result
   const target = agentPlace(destination.place)
   const course = startCourse(navigation !== undefined, navigation !== undefined && (try navigation.available()))
@@ -536,7 +541,7 @@ effect function onConnectedPhone(navigation: MapsDeviceNavigation | undefined, w
 }
 
 effect function selectPlace(service: MapsService, navigation: MapsDeviceNavigation | undefined, params: Params, ask: Ask): ActionResult!Refusal {
-  const found = try resolvePlace(service, text(params.query), text(params.placeId), "place", ask, "placeId")
+  const found = try resolvePlace(service, text(params.query), idText(params.placeId), "place", ask, "placeId")
   if (found.kind === "reply") return found.result
   const target = agentPlace(found.place)
   if (navigation === undefined || !(try navigation.available())) {
@@ -548,9 +553,9 @@ effect function selectPlace(service: MapsService, navigation: MapsDeviceNavigati
 
 effect function savePlace(service: MapsService, saves: AgentSavedPlaceStore | undefined, message: Memory, params: Params, ask: Ask): ActionResult!Refusal {
   if (saves === undefined) return reply(false, "Saving places with your assistant is not available here.", { code: "storage" })
-  const found = try resolvePlace(service, text(params.query), text(params.placeId), "place", ask, "placeId")
+  const found = try resolvePlace(service, text(params.query), idText(params.placeId), "place", ask, "placeId")
   if (found.kind === "reply") return found.result
-  const saved = try agentSaves(saves).save(message.entityId, agentPlace(found.place), text(params.label), text(params.idempotencyKey))
+  const saved = try agentSaves(saves).save(message.entityId, agentPlace(found.place), text(params.label), idText(params.idempotencyKey))
   const data = { savedPlace: saved.savedPlace, replayed: saved.replayed, commitId: saved.commitId, committedAt: saved.committedAt, currentlyApplied: saved.currentlyApplied, current: saved.current }
   if (saved.replayed && !saved.currentlyApplied) {
     return { success: false, text: `${saved.savedPlace.label} was saved previously, but a later change superseded it; the current saved label is ${saved.current?.label ?? "no longer available"}.`, data: { ...data, code: "MAPS_IDEMPOTENCY_SUPERSEDED" } }
@@ -572,7 +577,7 @@ effect function removeSaved<R>(saves: AgentSavedPlaceStore | undefined, message:
   if (saves === undefined) return { refused: "Saving places with your assistant is not available here.", data: { code: "storage" } }
   const kept = agentSaves(saves)
   const listed = try kept.list(message.entityId)
-  const savedId = input.savedPlaceId.tag === "SomeText" ? text(input.savedPlaceId.given) : undefined
+  const savedId = input.savedPlaceId.tag === "SomeText" ? idText(input.savedPlaceId.given) : undefined
   const words = placeKey(input.query.tag === "SomeText" ? input.query.given : "")
   const holding = savedId !== undefined ? listed.filter((saved) => saved.id === savedId)
     : words === "" ? [] : listed.filter((saved) => holds(placeKey(saved.label), words) || holds(placeKey(saved.place.name), words))
@@ -603,7 +608,7 @@ function shareCard(place: AgentPlaceRef, sharedAt: string): Extract<MapsCard, { 
 const unconfirmed = () => new MapsFailure({ code: "storage", message: "Your answer to sharing couldn't be kept. Ask again to share the place." })
 
 effect function sharePlace(service: MapsService, runtime: IAgentRuntime, message: Memory, params: Params, ask: Ask): ActionResult!Refusal {
-  const found = try resolvePlace(service, text(params.query), text(params.placeId), "place", ask, "placeId")
+  const found = try resolvePlace(service, text(params.query), idText(params.placeId), "place", ask, "placeId")
   if (found.kind === "reply") return found.result
   const target = agentPlace(found.place)
   const prompt = `Share the location of ${target.name}?`
@@ -696,7 +701,7 @@ function namedFor(operation: PlaceOperation, field: PlaceChoice["field"], params
   const names = placeArguments[operation].filter((argument) => argument.id === field).map((argument) => argument.name)
   return [...names, ...(operation === "navigation-start" && field === "placeId" ? ["query"] : [])].some((name) => {
     const named = text(params[name])
-    return named !== undefined && !isMapsSelectionHandle(named)
+    return named !== undefined && !isMapsSelectionHandle(typeof params[name] === "string" ? params[name] : undefined)
   })
 }
 
@@ -988,7 +993,7 @@ export function createMapsPlugin(ports: MapsPluginPorts): AgentPlugin {
       requiresSuccess: true,
       unverifiedClaim: listsPlaces,
       reads: (params) => text(params.query) !== undefined && params.useCurrentLocation === true &&
-        text(params.near) === undefined && text(params.nearSavedPlaceId) === undefined && params.latitude === undefined && params.longitude === undefined,
+        text(params.near) === undefined && idText(params.nearSavedPlaceId) === undefined && params.latitude === undefined && params.longitude === undefined,
       note: "No nearby search succeeded this turn. Use MAPS_PLACE with the requested query and useCurrentLocation=true before listing places or distances. Use only its results or explain why the search is unavailable. Do not start directions.",
       notRead: "I couldn't verify nearby results with Maps.",
     }] : [])
