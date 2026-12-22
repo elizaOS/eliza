@@ -166,8 +166,11 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
           event, readScope: { selection: "next_event", timeMin: found.timeMin, timeMax: found.timeMax, exhaustive: false },
           calendarFeedState: found.complete ? "complete" : "partial", calendarSources: [...found.sources],
           startsAt, startsInMinutes: startsAt === null ? null : Math.round((Date.parse(startsAt) - now) / 60_000),
-          attendeeCount: event?.attendees.length ?? 0, attendeeNames: (event?.attendees ?? []).flatMap((attendee) => attendee.displayName ?? attendee.email ?? []),
-          location: event === null || event.location === "" ? null : event.location,
+          attendeeCount: event?.attendees.length ?? 0, attendeeNames: (event?.attendees ?? []).flatMap((attendee) => {
+            const name = attendee.displayName?.trim() || attendee.email?.trim()
+            return name === undefined || name === "" ? [] : [name]
+          }),
+          location: event === null || event.location.trim() === "" ? null : event.location,
           timeReference: { asOf: new Date(now).toISOString(), timeZone: input.query.get("timeZone") ?? hostZone() },
         } }
       }) },
