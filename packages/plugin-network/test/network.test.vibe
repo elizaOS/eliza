@@ -318,10 +318,10 @@ describe(`Network actions (spec/network/index.md, "Story: Ask the Network from m
       "test-network-updates",
       (_path, body) => ({ body: { items: batches[String(body.messageId)] ?? [] } }),
     )
-    const runUpdates = (messageId: string) => effect {
+    const runUpdates = (messageId: string, memberId = "local-member") => effect {
       const text = "Check my updates"
       const plugin = createNetworkEdgePlugin({ service, authority: {
-        turn: { memberId: "local-member", app: "NtwrkApp", routeGeneration: 1, messageId, activeItemIds: [], messageUnits: [] },
+        turn: { memberId, app: "NtwrkApp", routeGeneration: 1, messageId, activeItemIds: [], messageUnits: [] },
         channel: "blooio", text, timeZone: "UTC", singlePlayer: false,
       } })
       const action = plugin.actions?.find(({ name }) => name === "GET_UPDATES")
@@ -331,6 +331,9 @@ describe(`Network actions (spec/network/index.md, "Story: Ask the Network from m
 
     const mixed = try runUpdates("updates-mixed")
     const empty = try runUpdates("updates-empty")
+    try runUpdates("updates-mixed", "other-member")
+    try runUpdates("c", "a:b")
+    try runUpdates("b:c", "a")
     try equal(
       {
         mixed: { success: mixed.success, text: mixed.text, data: mixed.data, filed: mixed.effectReceipts?.map(({ operation, resource }) => [operation, resource.id]) },
@@ -353,6 +356,9 @@ describe(`Network actions (spec/network/index.md, "Story: Ask the Network from m
         sent: [
           ["/internal/updates", "updates:local-member:updates-mixed", true],
           ["/internal/updates", "updates:local-member:updates-empty", true],
+          ["/internal/updates", "updates:other-member:updates-mixed", true],
+          ["/internal/updates", "updates:a%3Ab:c", true],
+          ["/internal/updates", "updates:a:b%3Ac", true],
         ],
       },
     )
