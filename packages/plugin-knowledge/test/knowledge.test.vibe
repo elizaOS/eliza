@@ -309,6 +309,34 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
       assert.deepStrictEqual(detail?.chunks.map((chunk) => chunk.text), firstChunks.map((chunk) => chunk.text))
     })
   })
+
+  it.effect("Snapshots each embedding a buffer-reusing provider returns (spec/knowledge/index.md, \"A document begins indexing on ingest, transitions to ready with indexed chunks or failed, and can be pinned, shared, or removed only by its owner\")", () => effect {
+    const { knowledgeService } = knowledgeRuntime()
+    const buffer = [0, 0]
+    const ingested = try knowledgeService.ingestDocumentEffect({
+      docId: "doc-buffered-embeddings",
+      ownerId: "owner-1",
+      title: "Buffered embeddings",
+      content: "alpha consensus notes for the first stored chunk here\n\nbeta gardening notes for the second stored chunk here",
+      scope: "OwnerDocument",
+      chunking: { maxChars: 64, overlapChars: 0 },
+      embed: async (text) => {
+        buffer[0] = text.includes("alpha") ? 1 : 0
+        buffer[1] = text.includes("beta") ? 1 : 0
+        return buffer
+      },
+    })
+    try Effect.try(() => {
+      assert.strictEqual(ingested.chunks.length, 2)
+      assert.deepStrictEqual(ingested.chunks[0].embedding, [1, 0])
+      assert.deepStrictEqual(ingested.chunks[1].embedding, [0, 1])
+    })
+    const detail = try knowledgeService.readDocumentEffect("owner-1", "doc-buffered-embeddings")
+    try Effect.try(() => {
+      assert.deepStrictEqual(detail?.chunks[0].embedding, [1, 0])
+      assert.deepStrictEqual(detail?.chunks[1].embedding, [0, 1])
+    })
+  })
 })
 
 describe("Knowledge agent action, context provider, and HTTP routes (spec/knowledge/index.md, \"Story: Expose knowledge search, management, and context through the agent runtime\"; spec/knowledge/index.md, \"Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT\")", () => {
