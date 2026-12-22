@@ -157,19 +157,24 @@ export function mapsService(link: MapsCloudLink) {
       },
     }, Places, true)
     const places: Place[] = []
-    for (const item of answer.places) places.push(try mapError(place(item, answer.providerId), unusable))
+    for (const item of answer.places) {
+      const found = try mapError(place(item, answer.providerId), unusable)
+      places.push({ ...found, name: found.name.replace(/[\u200b\ufeff\u2060]/gu, "") })
+    }
     return { providerId: answer.providerId, attribution: answer.attribution, places }
   }
 
   effect function detail(id: string): (Place | null)!MapsFailure {
     if (isMapsSelectionHandle(id) || !/^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$/.test(id)) return null
     const answer = try call({ method: "POST", path: "/api/v1/maps/places/details", body: { id } }, Detail, true)
-    return answer.place === null ? null : try mapError(place(answer.place, answer.providerId), unusable)
+    const found = answer.place === null ? null : try mapError(place(answer.place, answer.providerId), unusable)
+    return found === null ? null : { ...found, name: found.name.replace(/[\u200b\ufeff\u2060]/gu, "") }
   }
 
   effect function reverse(at: Coordinate): { readonly attribution: string; readonly place: Place | null }!MapsFailure {
     const answer = try call({ method: "POST", path: "/api/v1/maps/reverse", body: { coordinate: at } }, Detail, true)
-    return { attribution: answer.attribution, place: answer.place === null ? null : try mapError(place(answer.place, answer.providerId), unusable) }
+    const found = answer.place === null ? null : try mapError(place(answer.place, answer.providerId), unusable)
+    return { attribution: answer.attribution, place: found === null ? null : { ...found, name: found.name.replace(/[\u200b\ufeff\u2060]/gu, "") } }
   }
 
   effect function routes(from: Coordinate, to: Coordinate, mode: TravelMode, alternatives: boolean): RouteResults!MapsFailure {
