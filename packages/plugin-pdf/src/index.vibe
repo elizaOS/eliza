@@ -120,8 +120,14 @@ effect function ensureCurrent(options: PdfReadOptions) {
 }
 
 effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, options: PdfReadOptions, mode: PdfReadMode) {
-  if (!hasHeader(bytes)) throw new PdfExtractionFailed({ reason: "The input is not a PDF." })
   try ensureCurrent(options)
+  const requestedFirst = options.startPage ?? 1
+  const requestedLast = options.endPage
+  const requestedScale = options.renderScale ?? 2
+  if ((mode !== "CompleteDocument" && (!Number.isSafeInteger(requestedFirst) || requestedFirst < 1 || (requestedLast !== undefined && (!Number.isSafeInteger(requestedLast) || requestedLast < requestedFirst)))) || (mode === "CompleteDocument" && (!Number.isFinite(requestedScale) || requestedScale <= 0))) {
+    throw new PdfExtractionFailed({ reason: "PDF extraction settings are invalid." })
+  }
+  if (!hasHeader(bytes)) throw new PdfExtractionFailed({ reason: "The input is not a PDF." })
   const document = try tryPromise({
     try: () => openPdf(Uint8Array.from(bytes)),
     catch: (cause) => new PdfExtractionFailed({ reason: "The PDF could not be opened.", cause }),
