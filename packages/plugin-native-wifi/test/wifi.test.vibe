@@ -1,10 +1,12 @@
 // spec/nativeWifi/index.md, "Story: See whether I joined the network I chose"; spec/nativeWifi/index.md, "A confirmed join names the same network and Android's observed link"
 import { assert, it } from "@effect/vitest"
 import {
+  NativeWifiRefused,
   joinNativeWifi,
   openNativeWifiPanel,
   wifiClient,
   type ApprovedJoinResult,
+  type ConnectOptions,
   type ConnectivityResult,
   type WiFiCapabilities,
   type WiFiPlugin,
@@ -125,5 +127,53 @@ it.effect(`A connectivity read for a different network, withheld SSID, or failed
     withheld: "WifiNotJoined",
     unvalidated: "WifiJoinUnverified",
     failedPanel: "WifiJoinUnverified",
+  })
+})
+
+it.effect('A passphrase that cannot fit the named security is refused before Android is asked, and one that fits still joins (spec/nativeWifi/index.md, "Story: See whether I joined the network I chose")', effect () => {
+  const bridge = createFakeWifiBridge()
+  const refused = (network: ConnectOptions) =>
+    joinNativeWifi(network, bridge.client) catch (error) =>
+      error instanceof NativeWifiRefused ? error.ssid : "unexpected"
+
+  const openWithPassword = try refused({ ssid: "CafeWifi", security: "open", password: "correct-horse" })
+  const oweWithPassword = try refused({ ssid: "LabWifi", security: "owe", password: "correct-horse" })
+  const shortWpa2 = try refused({ ssid: "HomeWifi", security: "wpa2", password: "short" })
+  const unprintableWpa2 = try refused({ ssid: "HomeWifi", security: "wpa2", password: "correct\thorse" })
+  const emptyWpa3 = try refused({ ssid: "HomeWifi", security: "wpa3", password: "" })
+  const shortUnnamed = try refused({ ssid: "HomeWifi", password: "short" })
+  const longWpa2 = try refused({ ssid: "HomeWifi", security: "wpa2", password: "a".repeat(64) })
+  const callsAfterRefusals = { ...bridge.calls }
+
+  const joinedWpa2 = try joinNativeWifi({ ssid: "HomeWifi", security: "wpa2", password: "12345678" }, bridge.client)
+  const joinedWpa3 = try joinNativeWifi({ ssid: "HomeWifi", security: "wpa3", password: "x" }, bridge.client)
+  const joinedOpen = try joinNativeWifi({ ssid: "HomeWifi", security: "open" }, bridge.client)
+
+  try equal({
+    openWithPassword,
+    oweWithPassword,
+    shortWpa2,
+    unprintableWpa2,
+    emptyWpa3,
+    shortUnnamed,
+    longWpa2,
+    callsAfterRefusals,
+    joinedWpa2: joinedWpa2.report,
+    joinedWpa3: joinedWpa3.report,
+    joinedOpen: joinedOpen.report,
+    approvalCalls: bridge.calls.addNetworkWithApproval,
+  }, {
+    openWithPassword: "CafeWifi",
+    oweWithPassword: "LabWifi",
+    shortWpa2: "HomeWifi",
+    unprintableWpa2: "HomeWifi",
+    emptyWpa3: "HomeWifi",
+    shortUnnamed: "HomeWifi",
+    longWpa2: "HomeWifi",
+    callsAfterRefusals: { addNetworkWithApproval: 0, openInternetPanel: 0, getConnectivity: 0 },
+    joinedWpa2: "WifiJoined",
+    joinedWpa3: "WifiJoined",
+    joinedOpen: "WifiJoined",
+    approvalCalls: 3,
   })
 })
