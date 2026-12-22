@@ -305,6 +305,8 @@ it.effect("Refuse an update that changes the signer or keeps the version, and re
   const key = HEX("key")
   assert.deepStrictEqual(readbackInventory(refused, exported([["databases", key, database]])), { tag: "InventoryRead", files: [{ domain: "databases", file: `databases/${key}`, digest: database }] })
   assert.deepStrictEqual(readbackInventory(refused, exported([["databases", key, database]], 2)), { tag: "InventoryFailed" }, "an end row that does not count its rows fails")
+  assert.deepStrictEqual(readbackInventory(refused, exported([["databases", key, database], ["databases", key, settings]])), { tag: "InventoryFailed" }, "a repeated integrity row fails instead of letting the later digest win")
+  assert.deepStrictEqual(readbackInventory(refused, exported([["databases", key, database]], 2) + `\nRow: 2 domain=databases, key=${HEX("other-key")}, digest=${settings}`), { tag: "InventoryFailed" }, "a row after the end row fails")
   assert.deepStrictEqual(readbackInventory(refused, "Error while accessing provider: Permission Denial"), { tag: "InventoryFailed" })
   assert.deepStrictEqual(readbackInventory(refused, "Could not find provider: example.fixture.apk.integrity"), { tag: "InventoryUnavailable" })
   assert.deepStrictEqual(readbackInventory(walk([], 1), exported([["databases", key, database]])), { tag: "InventoryFailed" }, "a failed walk never falls back")
