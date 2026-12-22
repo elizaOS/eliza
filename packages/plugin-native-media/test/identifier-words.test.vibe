@@ -1,0 +1,206 @@
+// spec/nativeMedia/index.md, "Story: Review an exact device media item before sharing or changing it"; spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review"
+import { assert, it } from "@effect/vitest"
+import {
+  MediaSelectionRefused,
+  mediaFenceWordsRead,
+  mediaIdentifierWordsValid,
+  permanentlyDeleteReviewedMedia,
+  photosClient,
+  readMediaIdentifierWord,
+  readReviewedMedia,
+  saveReviewedEdit,
+  trashReviewedMedia,
+  type EditOperationId,
+  type EditSessionId,
+  type LibraryAccess,
+  type MediaFence,
+  type MediaId,
+  type MediaRevision,
+  type PhotosPlugin,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+const mediaId = Brand.nominal<MediaId>()
+const mediaRevision = Brand.nominal<MediaRevision>()
+const editSessionId = Brand.nominal<EditSessionId>()
+const editOperationId = Brand.nominal<EditOperationId>()
+
+function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images: "full", videos: "full" }) {
+  const calls = { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 }
+  const replaceFlags: boolean[] = []
+
+  const plugin: PhotosPlugin = {
+    libraryAccess: async () => access,
+    watchLibrary: async ({ active }) => ({ active }),
+    openLibrarySettings: async () => undefined,
+    requestLibraryAccess: async () => access,
+    listPermitted: async () => ({ items: [], next: "" }),
+    readPermitted: async (options) => {
+      calls.readPermitted += 1
+      return {
+        id: options.id,
+        kind: "image",
+        width: 1200,
+        height: 800,
+        date: 1700000000000,
+        size: 123456,
+        revision: options.revision ?? "rev-3",
+        image: "data:image/jpeg;base64,AAAA",
+      }
+    },
+    share: async () => ({ status: "opened" }),
+    addListener: async () => ({ remove: async () => undefined }),
+    beginEdit: async () => ({
+      sessionId: "sess-1",
+      operationId: "op-1",
+      image: "data:image/jpeg;base64,AAAA",
+      width: 1200,
+      height: 800,
+      reduced: false,
+      maxEdge: 1200,
+      filter: "none",
+    }),
+    previewEdit: async (edit) => ({
+      sessionId: edit.sessionId,
+      operationId: "op-1",
+      image: "data:image/jpeg;base64,AAAA",
+      width: 1200,
+      height: 800,
+      reduced: false,
+      maxEdge: 1200,
+      filter: edit.filter,
+    }),
+    saveEdit: async (edit) => {
+      calls.saveEdit += 1
+      replaceFlags.push(edit.replace === true)
+      return {
+        status: "saved",
+        operationId: edit.sessionId,
+        id: "photo42",
+        replaced: edit.replace === true,
+        revision: "rev-4",
+      }
+    },
+    editResult: async ({ operationId }) => ({ status: "saved", operationId }),
+    cancelEdit: async () => undefined,
+    beginVideoEdit: async () => ({ sessionId: "vs-1", operationId: "vo-1", duration: 10, width: 1920, height: 1080 }),
+    saveVideoEdit: async (edit) => ({ status: "saved", operationId: edit.sessionId }),
+    cancelVideoEdit: async () => undefined,
+    reviewRemovedVideoCopy: async ({ operationId }) => ({ status: "saved", operationId }),
+    list: async () => ({ items: [], next: "" }),
+    thumbnails: async () => ({ items: [] }),
+    read: async (options) => ({ id: options.id, kind: "image", width: 1200, height: 800, date: 1700000000000, size: 123456, revision: "rev-3" }),
+    keepCapture: async () => ({ status: "saved", id: "photo42" }),
+    shareMany: async ({ items }) => ({ status: "opened", count: items.length }),
+    setTrashed: async (options) => {
+      calls.setTrashed += 1
+      return {
+        id: options.id,
+        kind: "image",
+        width: 1200,
+        height: 800,
+        date: 1700000000000,
+        size: 123456,
+        revision: options.revision,
+        trashed: options.trashed,
+        status: "trashed",
+      }
+    },
+    setFavorite: async (options) => ({
+      id: options.id,
+      kind: "image",
+      width: 1200,
+      height: 800,
+      date: 1700000000000,
+      size: 123456,
+      revision: options.revision,
+      favorite: options.favorite,
+      status: "favorited",
+    }),
+    deletePermittedTrash: async ({ items }) => {
+      calls.deletePermittedTrash += 1
+      return {
+        status: "complete",
+        outcomes: items.map((item) => ({ id: item.id, status: "deleted" })),
+      }
+    },
+    changeMany: async ({ items }) => ({ status: "complete", outcomes: items.map((item) => ({ id: item.id, status: "unchanged" })) }),
+    summary: async () => ({ favorites: 0, videos: 0, trash: 0, canFavorite: true }),
+    prepareDeleteTrash: async () => ({ confirmation: "conf-1", count: 1 }),
+    cancelDeleteTrash: async () => undefined,
+    deletePreparedTrash: async () => ({ status: "deleted", deletedIds: ["photo42"], skippedIds: [], failedIds: [] }),
+    albums: async () => ({ items: [] }),
+    changeAlbum: async () => ({ status: "saved", id: "alb-1", revision: "arev-1" }),
+  }
+
+  return { client: photosClient(plugin), calls, replaceFlags }
+}
+
+const reviewedFence: MediaFence = {
+  itemId: "photo42",
+  userScope: "owner",
+  volumeId: "primary",
+  providerRevision: 3,
+  accessEpoch: 7,
+}
+
+it.effect('Media identifier words read exact-literal only (spec/nativeMedia/index.md, "Story: Review an exact device media item before sharing or changing it")', effect () => {
+  // Shipped spellings read exactly, case and interior spelling preserved.
+  try equal(readMediaIdentifierWord("photo42"), "photo42")
+  try equal(readMediaIdentifierWord("rev-3"), "rev-3")
+  try equal(readMediaIdentifierWord("owner"), "owner")
+  try equal(readMediaIdentifierWord("primary"), "primary")
+  try equal(readMediaIdentifierWord("op-edit-1"), "op-edit-1")
+  try equal(readMediaIdentifierWord("Photo42"), "Photo42")
+  try equal(mediaIdentifierWordsValid(["photo42", "rev-3", undefined]), true)
+  try equal(mediaIdentifierWordsValid([" photo42"]), false)
+  try equal(mediaFenceWordsRead(reviewedFence), true)
+  try equal(mediaFenceWordsRead({ ...reviewedFence, userScope: "owner\u200b" }), false)
+
+  // Padded, blank and respelled words are refused, never cleaned.
+  for (const word of [" photo42", "photo42 ", "\tphoto42", "", " ", "photo42\u200b", "\u00a0photo42", "photo\u00a042", "photo42\u202e", "photo42\u0085", "\ufeffphoto42", "photo 42"]) {
+    try equal(readMediaIdentifierWord(word), undefined)
+  }
+  try equal(readMediaIdentifierWord("x".repeat(257)), undefined)
+  try equal(readMediaIdentifierWord(42), undefined)
+})
+
+it.effect('Clean fence, item, revision and session words read, save, trash and delete; respelled words refuse before the native bridge (spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review")', effect () => {
+  const clean = createFakePhotosBridge()
+  const id = mediaId("photo42")
+  const revision = mediaRevision("rev-3")
+  const edit = { sessionId: editSessionId(editOperationId("op-edit-1")), rotation: 90, filter: "vivid" }
+  const item = try readReviewedMedia({ id, revision, reviewed: reviewedFence, observed: { ...reviewedFence } }, clean.client)
+  const receipt = try saveReviewedEdit({ reviewed: reviewedFence, observed: { ...reviewedFence }, edit, replaceOriginal: false }, clean.client)
+  const trashed = try trashReviewedMedia({ reviewed: reviewedFence, observed: { ...reviewedFence }, item: { id, revision } }, clean.client)
+  const deleted = try permanentlyDeleteReviewedMedia({ reviewed: reviewedFence, observed: { ...reviewedFence }, item: { id, revision }, ownerReviewed: true }, clean.client)
+  try equal({ itemId: item.id, receiptStatus: receipt.status, trashedStatus: trashed.status, deletedStatus: deleted.status, calls: clean.calls }, {
+    itemId: id,
+    receiptStatus: "saved",
+    trashedStatus: "trashed",
+    deletedStatus: "complete",
+    calls: { readPermitted: 1, saveEdit: 1, setTrashed: 1, deletePermittedTrash: 1 },
+  })
+
+  // Words respelled the same way on both sides of every comparison
+  // name no item, scope, volume, revision or session this package
+  // granted, however equal the two sides are.
+  const bad = createFakePhotosBridge()
+  const respelledFence: MediaFence = { ...reviewedFence, itemId: "photo42\u200b" }
+  const badRead = readReviewedMedia({ id: mediaId("photo42\u200b"), reviewed: respelledFence, observed: { ...respelledFence } }, bad.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+  const scopeFence: MediaFence = { ...reviewedFence, userScope: "owner\u200b", volumeId: " primary" }
+  const badScopeTrash = trashReviewedMedia({ reviewed: scopeFence, observed: { ...scopeFence }, item: { id, revision } }, bad.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+  const badRevision = readReviewedMedia({ id, revision: mediaRevision(" rev-3"), reviewed: reviewedFence, observed: { ...reviewedFence } }, bad.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+  const badSession = saveReviewedEdit({ reviewed: reviewedFence, observed: { ...reviewedFence }, edit: { sessionId: editSessionId("op-edit-1\u200b"), rotation: 0, filter: "none" }, replaceOriginal: true, ownerReviewed: true }, bad.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+  const badItemDelete = permanentlyDeleteReviewedMedia({ reviewed: respelledFence, observed: { ...respelledFence }, item: { id: mediaId("photo42\u200b"), revision }, ownerReviewed: true }, bad.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
+  try equal({ badRead, badScopeTrash, badRevision, badSession, badItemDelete, calls: bad.calls }, {
+    badRead: "ReadMediaBytes",
+    badScopeTrash: "TrashMedia",
+    badRevision: "ReadMediaBytes",
+    badSession: "ReplaceOriginal",
+    badItemDelete: "PermanentlyDeleteMedia",
+    calls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
+  })
+})

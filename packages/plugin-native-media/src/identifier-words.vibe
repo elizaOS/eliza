@@ -1,0 +1,51 @@
+// spec/nativeMedia/index.md, "Story: Review an exact device media item before sharing or changing it"; spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review"
+//
+// One shared reader for the identifier words every reviewed-media
+// site binds: the fence words (item id, user scope and volume id
+// on both the reviewed and the observed fence), the requested
+// item id and revision, the returned item id and revision, the
+// reviewed item id and revision a trash or permanent delete
+// names, and the edit session id a save names. The words are
+// matched exactly wherever they are compared (fence against
+// fence, requested against reviewed, returned against requested,
+// reviewed item against fence) and issued clean by their
+// producers (shipped spellings: "photo42", "rev-3", "owner",
+// "primary", "op-edit-1"), while each site only asked for plain
+// equality, so a padded, blank or respelled word (zero-width,
+// NBSP, bidi or control characters) respelled the same way on
+// both sides of a comparison was read, saved over, trashed or
+// permanently deleted as an identity that names a different
+// media item, scope or volume — or none — and another layer
+// might strip it into the clean word. Case and interior
+// spelling are preserved and nothing folds or trims an
+// identifier word: naming the item, scope, volume, revision or
+// edit session an operation acts on is granting, so its word
+// reads exact-literal only, and a refused word is refused
+// rather than cleaned into the clean word. Access scope and
+// kind literals keep their own handling.
+// eslint-disable-next-line no-control-regex -- Media identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+const MEDIA_WORD_LIMIT = 256
+
+export function readMediaIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > MEDIA_WORD_LIMIT || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function mediaIdentifierWordsValid(
+  identifiers: readonly (string | undefined)[],
+): boolean {
+  return identifiers.every(
+    (value) => value === undefined || readMediaIdentifierWord(value) === value,
+  )
+}
+
+export function mediaFenceWordsRead(fence: {
+  readonly itemId: string
+  readonly userScope: string
+  readonly volumeId: string
+}): boolean {
+  return mediaIdentifierWordsValid([fence.itemId, fence.userScope, fence.volumeId])
+}
