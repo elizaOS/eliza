@@ -626,6 +626,8 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
   let ownedPage: { readonly ok: boolean; readonly page?: string; readonly errorKind?: string; readonly errorCode?: string } = { ok: true, page: "https://owned.example/" }
   let embeddedRevoke = { accepted: true, kind: "", code: "" }
   let ownedRevoke = { accepted: false, kindPresent: true, kind: "UNCERTAIN_OUTCOME", code: "STALE_REF" }
+  let ownedRevokeFails = false
+  let embeddedRevokeCalls = 0
   const ops: string[] = []
   let stopped = 0
   const embedded: BrowserPeerPort = {
@@ -633,7 +635,7 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
     readCurrentPage: () => Effect.sync(() => embeddedPage),
     bind: () => Effect.succeed({ accepted: true }),
     runOperation: (key) => Effect.sync(() => { ops.push(`embedded:${key}`); return { accepted: true } }),
-    revoke: () => Effect.sync(() => embeddedRevoke),
+    revoke: () => Effect.sync(() => { embeddedRevokeCalls += 1; return embeddedRevoke }),
     stop: () => Effect.sync(() => { stopped += 1 }),
   }
   const owned: BrowserPeerPort = {
@@ -641,7 +643,7 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
     readCurrentPage: () => Effect.sync(() => ownedPage),
     bind: () => Effect.succeed({ accepted: true }),
     runOperation: (key) => Effect.sync(() => { ops.push(`owned:${key}`); return { accepted: true } }),
-    revoke: () => Effect.sync(() => ownedRevoke),
+    revoke: () => ownedRevokeFails ? Effect.fail(new Error("owned revoke transport failed")) : Effect.sync(() => ownedRevoke),
     stop: () => Effect.sync(() => { stopped += 1 }),
   }
   const arbitrator = try makeBrowserArbitrator({ nativeHost: true, embeddedConstructor: true, trustValue: "trusted", owned, embedded })
@@ -662,6 +664,10 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
   ownedRevoke = { accepted: false, kindPresent: true, kind: "STALE_REF", code: "STALE_REF" }
   embeddedRevoke = { accepted: true, kind: "", code: "" }
   const softRevoke = try arbitrator.revokeTask("task-1", "bind-1", 2)
+  ownedRevokeFails = true
+  const embeddedRevokeCallsBeforeFailure = embeddedRevokeCalls
+  const failedOwnedRevoke = try arbitrator.revokeTask("task-1", "bind-1", 2)
+  ownedRevokeFails = false
   const begun = try arbitrator.step("task-race", { type: "beginBind", epoch: 3 })
   const chosen = try arbitrator.step("task-race", { type: "choosePeer", active: "EmbeddedPeer" })
   const overtakenBy = try arbitrator.recordCompetingBind("task-race", { epoch: 4, capturedPeer: "NoPeer", settledPeer: "OwnedPeer" })
@@ -695,6 +701,10 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
     assert.strictEqual(staleAfterRevoke.kind, "refused")
     assert.strictEqual(softRevoke.kind, "accepted")
     assert.strictEqual(softRevoke.kind === "accepted" ? softRevoke.peer : "", "EmbeddedPeer")
+    assert.strictEqual(failedOwnedRevoke.kind, "refused")
+    assert.strictEqual(failedOwnedRevoke.kind === "refused" ? failedOwnedRevoke.peer : "", "OwnedPeer")
+    assert.strictEqual(failedOwnedRevoke.kind === "refused" ? failedOwnedRevoke.result.kind : "", "UNCERTAIN_OUTCOME")
+    assert.strictEqual(embeddedRevokeCalls, embeddedRevokeCallsBeforeFailure + 1)
     assert.strictEqual(begun?.phase, "NeedPage")
     assert.strictEqual(chosen?.phase, "PeerCall")
     assert.strictEqual(overtakenBy?.boundPeer, "OwnedPeer")
