@@ -241,6 +241,13 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
   const packing = [try notes.create({ content: "Packing\n- tent", forceNew: true }), try notes.create({ content: "Packing\n- tent", forceNew: true })].map((made) => made.value.note.id)
   try notes.move({ selector: "query", value: "packing" }, findNoteFolder(folders ?? [], "work")?.id ?? null)
   assert.deepEqual((try notes.snapshot()).notes.filter((note) => packing.includes(note.id)).map((note) => note.format?.data.folderId), ["folder-work", "folder-work"])
+  const moving = action(plugin, "NOTES_MOVE", roomCache())
+  const folderMeta = { notesFolders: [{ id: "folder-work", name: "Work" }] }
+  const guessedMove = try moving(message("move my lists note to Work", folderMeta, turnId(8)), { noteId: lists[0] ?? "", folder: "Work" })
+  assert.deepEqual([guessedMove.success, guessedMove.data?.code, (try notes.snapshot()).notes.find((note) => note.id === lists[0])?.format?.data.folderId], [false, "NOTES_AMBIGUOUS_NOTE", undefined])
+  assert.sameMembers(guessedMove.data?.candidateIds ?? [], lists)
+  const chosenMove = try moving(message("the first one", folderMeta, turnId(9)), { noteId: lists[0] ?? "", folder: "Work" })
+  assert.deepEqual([chosenMove.success, (try notes.snapshot()).notes.find((note) => note.id === lists[0])?.format?.data.folderId, (try notes.snapshot()).notes.find((note) => note.id === lists[1])?.format?.data.folderId], [true, "folder-work", undefined])
   const movedCopy = try promise(() => notesInteract(notes, "get-note", { title: "packing" }))
   assert.isTrue(movedCopy.success)
   assert.isTrue(movedCopy.success && packing.includes(movedCopy.data?.note.id ?? ""))
