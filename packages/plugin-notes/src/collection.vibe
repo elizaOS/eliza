@@ -2,7 +2,7 @@
 import { trashEraseAllowed, trashRestore, trashRestoreOpen, trashSweepAllowed, recordingReservationAllows, type TrashEntry } from "../gen/notes__trash.effect.vibe"
 import { checklistCreationAdmitted, copyFate, creationForcesNew, creationReturnsExisting, deleteByContentAllowed, literalEditAdmitted, moveTakesCopy, noteRecordAdmitted, pickedNoteChanged, revisionAdmits } from "../gen/notes__records.effect.vibe"
 import {
-  authoredNoteText, editAuthoredNoteFormat, parseNoteFormat, type AuthoredNoteEdit, noteLimits, recordingIdPattern, type CreateRequest, type ImportReceipt, type UpdateRequest, type NoteFormat, type NotesSnapshot, type NotesTrashErase, type NotesTrashRecordingCleanup, type StickyColor, type StickyNote, type TrashedNote,
+  authoredNoteText, canonicalJson, editAuthoredNoteFormat, parseNoteFormat, type AuthoredNoteEdit, noteLimits, recordingIdPattern, type CreateRequest, type ImportReceipt, type UpdateRequest, type NoteFormat, type NotesSnapshot, type NotesTrashErase, type NotesTrashRecordingCleanup, type StickyColor, type StickyNote, type TrashedNote,
 } from "@elizaos/plugin-notes-client"
 import { lookupMatches, noteContentKey, plainNoteContentKey, sameTitle, type NoteSelector } from "./lookup.vibe"
 
@@ -286,6 +286,11 @@ export effect function updateIn(document: NotesDocument, target: NoteTarget, pat
   const after = noteContentKey(updated)
   const notes = document.notes.flatMap((note, position) => position === index ? [updated]
     : copyFate("EditsNote", byName, noteContentKey(note) === before, noteContentKey(note) === after) === "CopyDropped" ? [] : [note])
+  const unchanged = updated.title === existing.title && updated.body === existing.body && updated.color === existing.color
+    && canonicalJson(updated.format ?? null) === canonicalJson(existing.format ?? null)
+  if (unchanged && notes.length === document.notes.length) {
+    return { next: undefined, value: existing, mutation: "note:updated" }
+  }
   return { next: { ...document, notes }, value: updated, mutation: "note:updated" }
 }
 
