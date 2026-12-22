@@ -76,7 +76,7 @@ public final class ContactsEditor {
    * holding control characters), or a type newer than this table, reads "other", so a contact this class
    * offers for editing can always be saved back as read; the untouched row keeps its stored label. */
   static String typeName(String[] names, int type, String label) {
-    if (type == 0 && clean(label, MAX_LABEL)) return CUSTOM + label;
+    if (type == 0 && label != null && clean(label, MAX_LABEL)) return CUSTOM + label;
     return type > 0 && type < names.length ? names[type] : "other";
   }
   /** The stored type of a contract name: its table index, 0 for {@code custom:<label>}, or -1 when it is neither. */
