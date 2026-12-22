@@ -33,6 +33,14 @@ function validateHttpUrl(raw: string | undefined): string | undefined {
   return validateUrlWith(raw, httpProtocols)
 }
 
+function displayUrlOf(raw: string): string | undefined {
+  const trimmed = raw.trim()
+  if (trimmed === "" || trimmed.length > telegramMaxUrlLength || /[\u0000-\u0020\u007f\\]/.test(trimmed)) return undefined
+  if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(trimmed)) return validateHttpUrl(trimmed)
+  if (trimmed.startsWith("//") || trimmed.includes("@")) return undefined
+  return trimmed
+}
+
 export function validateSafeLinkUrl(raw: string | undefined): string | undefined {
   return validateUrlWith(raw, safeLinkProtocols)
 }
@@ -102,14 +110,14 @@ export function extractWebPage(
   if (page._ !== "webPage") return undefined
   const url = validateHttpUrl(page.url)
   if (url === undefined) return undefined
-  const displayUrl = page.displayUrl.trim()
+  const displayUrl = displayUrlOf(page.displayUrl)
   const siteName = page.siteName?.trim() ?? ""
   const title = page.title?.trim() ?? ""
   const description = page.description?.trim() ?? ""
   const photo = page.photo?._ === "photo" ? onPhoto(page.photo) : undefined
   return {
     url,
-    ...(displayUrl === "" ? {} : { displayUrl }),
+    ...(displayUrl === undefined ? {} : { displayUrl }),
     ...(siteName === "" ? {} : { siteName }),
     ...(title === "" ? {} : { title }),
     ...(description === "" ? {} : { description }),
