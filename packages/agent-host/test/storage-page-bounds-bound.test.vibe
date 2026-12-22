@@ -7,6 +7,7 @@ it("NaN storage page bounds fall back instead of returning an empty page", () =>
   assert.strictEqual(boundedStorageOffset(2), 2)
   assert.strictEqual(boundedStorageLimit(Number.NaN), undefined)
   assert.strictEqual(boundedStorageLimit(3), 3)
+  assert.strictEqual(boundedStorageLimit(-1), 0)
   assert.strictEqual(boundedStorageMatchFloor(Number.NaN), Number.NEGATIVE_INFINITY)
   assert.strictEqual(boundedStorageMatchFloor(0.5), 0.5)
   assert.deepStrictEqual([1, 2, 3].slice(boundedStorageOffset(Number.NaN)), [1, 2, 3])

@@ -57,7 +57,8 @@ module node {
   }
 
   export function boundedStorageLimit(value: number | undefined): number | undefined {
-    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : undefined
+    if (typeof value !== "number" || !Number.isFinite(value)) return undefined
+    return Math.max(0, Math.trunc(value))
   }
 
   export function boundedStorageMatchFloor(value: number | undefined): number {
