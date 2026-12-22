@@ -54,13 +54,13 @@ const BLOCKED_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype", "$
 const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntries(
   (
     [
-      ["node", "-e --eval -p --print -r --require --import --loader --experimental-loader --inspect --inspect-brk"],
-      ["bun", "-e --eval -p --print -r --preload --inspect --inspect-brk"],
+      ["node", "-e --eval -p --print -r --require --import --loader --experimental-loader --inspect --inspect-brk --env-file --env-file-if-exists --experimental-config-file --experimental-default-config-file --config-file"],
+      ["bun", "-e --eval -p --print -r --preload --inspect --inspect-brk --env-file"],
       ["python", "-c --command"],
       ["python3", "-c --command"],
-      ["npx", "-c --call --shell"],
-      ["uvx", "-c --call --shell"],
-      ["deno", "-A --allow-all"],
+      ["npx", "-c --call --shell --registry --userconfig --globalconfig"],
+      ["uvx", "-c --call --shell --env-file --index --index-url --extra-index-url --default-index --find-links --config-file -i -f"],
+      ["deno", "-A --allow-all --env-file --config --import-map -c"],
     ] as const
   ).map(([cmd, flagList]) => [cmd, new Set<string>(flagList.split(" "))]),
 )
@@ -188,7 +188,10 @@ export function createMcpConnectionPolicy(options: McpConnectionPolicyOptions): 
           throw new McpRefused({ serverId: server.serverId, reason: argRejection })
         }
         const filtered = filterMcpEnv(config.env ?? {})
-        return { kind: "stdio", command: config.command.trim(), args: [...args], env: filtered.env }
+        const admittedArgs = normalizeMcpCommand(config.command) === "bun" && !args.some((arg) => arg.trim() === "--no-env-file")
+          ? ["--no-env-file", ...args]
+          : [...args]
+        return { kind: "stdio", command: config.command.trim(), args: admittedArgs, env: filtered.env }
       }
       const checked = validateMcpHttpUrl(config.url, allowLocalHttp)
       if ("reason" in checked) {
