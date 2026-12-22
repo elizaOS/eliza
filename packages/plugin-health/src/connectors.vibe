@@ -191,6 +191,10 @@ const appleSleepValues = new Set(["asleep", "asleepcore", "asleepdeep", "asleepr
 const appleExcludedSleepValues = new Set(["awake", "inbed", "hkcategoryvaluesleepanalysisawake", "hkcategoryvaluesleepanalysisinbed", "0", "2"])
 const googleFitSleepActivities = new Set([72, 109, 110, 111])
 
+function hasControlCharacters(value: string): boolean {
+  return /[\u0000-\u001f\u007f-\u009f]/.test(value)
+}
+
 function normalizeSourceSegment(raw: string | undefined, fallback: string): string {
   const cleaned = (raw ?? "").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "")
   return cleaned === "" ? fallback : cleaned
@@ -448,10 +452,10 @@ export effect function decodeHealthConnectorPayload(
       const screenEvents = deduplicateScreenEvents((decoded.value.screenEvents ?? []).filter((event) => event.subjectId === subjectId))
       const derivedScreen = screenEvents.flatMap((event) => {
         const obs = screenEventToObservation(event)
-        return obs === undefined ? [] : [obs]
+        return obs === undefined || hasControlCharacters(obs.sourceId) ? [] : [obs]
       })
       const observations = deduplicateObservations([
-        ...(decoded.value.observations ?? []).filter((item) => item.subjectId === subjectId && item.sourceId !== "" && validHealthWindow(item.span)),
+        ...(decoded.value.observations ?? []).filter((item) => item.subjectId === subjectId && item.sourceId !== "" && !hasControlCharacters(item.sourceId) && validHealthWindow(item.span)),
         ...derivedScreen,
       ])
       return { provider: "raw", observations, screenEvents }
