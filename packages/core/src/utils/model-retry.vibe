@@ -110,13 +110,13 @@ export function providerRetryAfterMs(
   }
   const explicitMilliseconds = milliseconds === undefined ? Number.NaN : Number(milliseconds)
   if (Number.isFinite(explicitMilliseconds) && explicitMilliseconds >= 0) {
-    return explicitMilliseconds
+    return explicitMilliseconds || 0
   }
   if (secondsOrDate === undefined) return undefined
   const seconds = Number(secondsOrDate)
   if (Number.isFinite(seconds)) {
     return seconds >= 0 && Number.isFinite(seconds * 1000)
-      ? seconds * 1000
+      ? (seconds * 1000) || 0
       : undefined
   }
   const at = Date.parse(secondsOrDate)
@@ -202,7 +202,7 @@ export function boundProviderRetryAfterMs(value: unknown): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
     return undefined
   }
-  return Math.min(Math.ceil(value), MAX_PROVIDER_RATE_LIMIT_RETRY_AFTER_MS)
+  return Math.min(Math.ceil(value) || 0, MAX_PROVIDER_RATE_LIMIT_RETRY_AFTER_MS)
 }
 
 export function parseProviderRateLimit(
@@ -226,7 +226,7 @@ export function parseProviderRateLimit(
   const resetAfterSeconds = typeof record.resetAfterSeconds === "number"
       && Number.isFinite(record.resetAfterSeconds)
       && record.resetAfterSeconds >= 0
-    ? Math.ceil(record.resetAfterSeconds)
+    ? Math.ceil(record.resetAfterSeconds) || 0
     : undefined
   return {
     kind: "rate_limited",
@@ -275,14 +275,17 @@ export function readProviderRateLimit(
   error: unknown,
 ): ProviderRateLimit | undefined {
   if (typeof error !== "object" || error === null) return undefined
+  const nodes = [...retryEvidenceNodes(error)]
   const permanentQuota = isPermanentQuotaError(error)
-  for (const node of retryEvidenceNodes(error)) {
+  const hasHttp429 = !permanentQuota && nodes.some((node) => readHttpStatus(node) === 429)
+  let fallback: ProviderRateLimit | undefined
+  for (const node of nodes) {
     const rateLimit = parseProviderRateLimit(
       (node as { rateLimit?: unknown }).rateLimit,
     )
     if (!rateLimit) continue
     if (rateLimit.scope === "period") return rateLimit
-    if (!permanentQuota && readHttpStatus(node) === 429) return rateLimit
+    if (hasHttp429 && fallback === undefined) fallback = rateLimit
   }
-  return undefined
+  return fallback
 }
