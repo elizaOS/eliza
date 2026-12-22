@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTruncateBound } from "../src/optimization.vibe"
+
+it("NaN truncation bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedTruncateBound(Number.NaN, 200), 200)
+  assert.strictEqual(boundedTruncateBound(Number.POSITIVE_INFINITY, 16384), 16384)
+  assert.strictEqual(boundedTruncateBound(50, 200), 50)
+})
