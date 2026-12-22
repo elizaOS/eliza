@@ -27,6 +27,14 @@ export interface TelegramConnection {
   readonly passive: boolean
 }
 
+export function telegramCommandKind(text: string, botUsername: string | undefined): TelegramCommand {
+  const match = /^\/[a-z0-9_]+(?:@([a-z0-9_]+))?(?:\s|$)/i.exec(text)
+  if (match === null) return "TelegramOrdinary"
+  const addressed = match[1]
+  if (addressed !== undefined && (botUsername === undefined || addressed.toLowerCase() !== botUsername.toLowerCase())) return "TelegramOrdinary"
+  return "TelegramPublicCommand"
+}
+
 export effect function connectTelegramAccount(runtime: IAgentRuntime, config: TelegramConnection) {
   const key = try Effect.try({ try: () => pollerIdentity(config.token), catch: () => new TelegramRequestFailed({ stage: "identity" }) })
   const claimed = try pollerRegistry.claim(key.fingerprint, { instanceId: key.instanceId, ownerId: config.ownerId, accountId: config.accountId, mode: config.mode }, From.host)
@@ -107,7 +115,7 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     if (pending === "TelegramDenied") return
     const sender = String(ctx.from.id)
     const pairing = pending === "TelegramNeedsPairing" ? tryPromise(() => checkPairingAllowed(runtime, { channel: "telegram", senderId: sender })) catch () => undefined : undefined
-    const command: TelegramCommand = /^\/[a-z0-9_]+(?:@[a-z0-9_]+)?(?:\s|$)/i.test(text) ? "TelegramPublicCommand" : "TelegramOrdinary"
+    const command: TelegramCommand = telegramCommandKind(text, identity.username)
     if (pending === "TelegramNeedsPairing" && pairing?.allowed !== true) {
       if (pairing?.replyMessage && config.autoReply && !config.passive) try send({ source: "telegram", accountId: config.accountId, channelId: chat }, { text: pairing.replyMessage })
       return
