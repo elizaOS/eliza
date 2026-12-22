@@ -15,6 +15,7 @@ import defaultMcpPlugin, {
   mcpServiceKey,
   mcpToolActions,
   mcpToolParameters,
+  parseMcpServersSetting,
   projectMcpSchema,
   validateMcpHttpUrl,
 } from "../src/index.vibe"
@@ -604,3 +605,16 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.effect('A server config marked disabled parses as not enabled (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', effect () => {
+  const parsed = parseMcpServersSetting({
+    off: { transport: "StdioTransport", command: "node", args: ["server.js"], disabled: true },
+    conflicted: { transport: "HttpTransport", url: "https://mcp.example.com/mcp", enabled: true, disabled: true },
+    on: { transport: "StdioTransport", command: "node", args: ["server.js"], disabled: false },
+    explicitOff: { transport: "StdioTransport", command: "node", args: ["server.js"], enabled: false },
+  })
+  try Effect.try(() => assert.deepStrictEqual(
+    [parsed.off?.enabled, parsed.conflicted?.enabled, parsed.on?.enabled, parsed.explicitOff?.enabled],
+    [false, false, true, false],
+  ))
+})
