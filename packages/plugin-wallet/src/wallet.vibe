@@ -782,7 +782,7 @@ function walletOperations(
           if (!(try reach(() => claimDispatch(journal, dispatch)))) {
             throw new WalletRefused({ reason: "The wallet submission claim disappeared." })
           }
-          return try broadcastSubmitted(operation, signed)
+          return try ensuring(broadcastSubmitted(operation, signed), sync(() => { read.holdings = undefined }))
         }
       }
       if (open.terms.operation !== "AssetTransfer" && open.terms.operation !== "PayForService") {
@@ -797,7 +797,7 @@ function walletOperations(
           amount: shownUnits(open.terms.atomicUnits, open.net.nativeDecimals),
         }
         return try submit({ net: open.net, terms, quoted: open.quoted, run: open.run, service: open.service }, chain)
-      }, sync(() => chain.close()))
+      }, sync(() => { chain.close(); read.holdings = undefined }))
     })
   }
 
