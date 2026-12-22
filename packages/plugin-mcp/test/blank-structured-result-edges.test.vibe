@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
 import { assert, it } from "@effect/vitest"
-import { mcpStructuredResultId, mcpStructuredResultText, mcpStructuredResultName, mcpStructuredResultValue } from "../src/index.vibe"
+import { mcpStructuredResultText, mcpStructuredResultValue } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpStructuredResultText("\u200b"), undefined)
@@ -24,16 +24,14 @@ it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpStructuredResultText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
 })
 
-it("return no MCP structured tool result with blank-rendering edges", () => {
+it("echo no blank-only string in an MCP structured tool result, preserving structured values verbatim", () => {
   assert.strictEqual(mcpStructuredResultText("ok"), "ok")
   assert.strictEqual(mcpStructuredResultText("\u200b"), undefined)
-  assert.strictEqual(mcpStructuredResultId("ok"), "ok")
-  assert.strictEqual(mcpStructuredResultName("\u200bstatus\u200b"), "status")
-  assert.strictEqual(mcpStructuredResultName("status\uFE0F"), "status")
-  assert.deepStrictEqual(mcpStructuredResultValue({ "\u200bstatus": "\u200bok\u2800", nested: [{ "\u200bname": "eliza" }], blank: "\u200b" }), { status: "ok", nested: [{ name: "eliza" }], blank: "" })
-  assert.deepStrictEqual(mcpStructuredResultValue({ status: "exact", "\u200bstatus": "edged" }), { status: "exact" })
+  assert.deepStrictEqual(mcpStructuredResultValue({ "\u200bstatus": "\u200bok\u2800", nested: [{ "\u200bname": "eliza" }], blank: "\u200b" }), { "\u200bstatus": "\u200bok\u2800", nested: [{ "\u200bname": "eliza" }], blank: "" })
+  assert.deepStrictEqual(mcpStructuredResultValue({ code: "  indented", icon: "\uE000ok", padded: " ok ", spaces: "   " }), { code: "  indented", icon: "\uE000ok", padded: " ok ", spaces: "   " })
+  assert.deepStrictEqual(mcpStructuredResultValue({ status: "exact", "\u200bstatus": "edged" }), { status: "exact", "\u200bstatus": "edged" })
   assert.deepStrictEqual(mcpStructuredResultValue({ "st\u200batus": "ok" }), { "st\u200batus": "ok" })
-  assert.strictEqual(Object.hasOwn(mcpStructuredResultValue({ "__proto__\u200b": 1 }) as object, "__proto__"), true)
+  assert.strictEqual(Object.hasOwn(mcpStructuredResultValue({ "__proto__\u200b": 1 }) as object, "__proto__\u200b"), true)
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
