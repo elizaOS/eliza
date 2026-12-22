@@ -292,6 +292,7 @@ export class VisionService extends Service {
   readonly #concurrencyLimit: number
   readonly #screenAvailableOverride: boolean | undefined
   #outstandingDescriptions = 0
+  #stopped = false
   readonly #namedSubjects = new Map<string, NamedSubject>()
   readonly #trackedSubjects = new Map<string, TrackedSubject>()
 
@@ -417,11 +418,13 @@ export class VisionService extends Service {
     const requestCapture = this.requestCapture.bind(this)
     const failCapture = this.failCapture.bind(this)
     const acceptCapture = this.acceptCapture.bind(this)
+    const isStopped = () => this.#stopped
     const getOutstanding = () => this.#outstandingDescriptions
     const addOutstanding = (delta: number) => {
       this.#outstandingDescriptions = Math.max(0, this.#outstandingDescriptions + delta)
     }
     return effect {
+      if (isStopped()) throw new VisionRefused({ reason: "The vision service is stopped." })
       const mode = visionMode(runtime)
       const camera = readSetting(runtime, "VISION_CAMERA_INPUT")
       const cameraConnected = camera !== ""
@@ -575,6 +578,7 @@ export class VisionService extends Service {
         }
       }
 
+      if (isStopped()) throw new VisionRefused({ reason: "The vision service stopped while its capture was being prepared." })
       return {
         text: title,
         width: captured.width,
@@ -610,6 +614,7 @@ export class VisionService extends Service {
     ownerLabel: string,
     ownerRequested: boolean,
   ): Promise<NamedSubject> {
+    if (this.#stopped) throw new VisionRefused({ reason: "The vision service is stopped." })
     const trimmed = ownerLabel.trim()
     const current = await this.state()
     if (!subjectNamingAllowed(current, subject, trimmed, ownerRequested)) {
@@ -626,6 +631,7 @@ export class VisionService extends Service {
   }
 
   async selectTrackedSubject(subject: SubjectObservation): Promise<TrackedSubject> {
+    if (this.#stopped) throw new VisionRefused({ reason: "The vision service is stopped." })
     const current = await this.state()
     if (!subjectIsCurrent(current, subject)) {
       throw new VisionRefused({ reason: "A stale, hidden, or empty subject cannot be selected for tracking." })
@@ -649,6 +655,7 @@ export class VisionService extends Service {
   }
 
   override async stop(): Promise<void> {
+    this.#stopped = true
     if (this.runtime !== undefined && activeVisionServices.get(this.runtime) === this) {
       activeVisionServices.delete(this.runtime)
     }
