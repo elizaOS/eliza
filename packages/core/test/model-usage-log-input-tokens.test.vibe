@@ -36,4 +36,29 @@ describe("model-call log usage counts", () => {
       { promptTokens: 10 },
     )
   })
+
+  it.live("does not let an alias mask a present but invalid canonical count", () => effect {
+    assert.strictEqual(
+      readTokenUsageFromResponse({
+        usage: { promptTokens: -1, inputTokens: 99, completionTokens: -1, outputTokens: 30 },
+      }),
+      undefined,
+    )
+    assert.deepStrictEqual(
+      readTokenUsageFromResponse({
+        usage: {
+          promptTokens: 10,
+          completionTokens: -1,
+          outputTokens: 30,
+          cacheReadInputTokens: -1,
+          cachedInputTokens: 80,
+        },
+      }),
+      { promptTokens: 10 },
+    )
+    assert.strictEqual(
+      readTokenUsageFromResponse({ usage: { inputTokens: -1, input: 99 } }),
+      undefined,
+    )
+  })
 })
