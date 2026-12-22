@@ -175,3 +175,64 @@ it.effect('A reserved entry can finish directly as cancelled or unknown but neve
     try equal({ prematureSuccess, cancelledTag: cancelled.tag }, { prematureSuccess: "refused", cancelledTag: "Terminal" })
   }
 })
+
+it.effect('A record or result that cannot survive durable JSON storage is refused before the journal moves, and a stored payload is a snapshot (spec/nativeActionJournal/index.md, "A reservation binds the owner scope, proposal, operation and record digest")', effect () => {
+  const { client, calls } = makeFakeJournalClient()
+  let seenRecord: Readonly<Record<string, unknown>> | undefined
+  const recordingClient: ActionJournalClient = {
+    ...client,
+    async reserve(input) {
+      seenRecord = input.record
+      return client.reserve(input)
+    },
+  }
+  const circular: Record<string, unknown> = { action: "send" }
+  circular.self = circular
+  provide nativeActionJournalMachine() {
+    const bigintRecord = reserveJournalEntry(sampleReservation, recordingClient, { amount: BigInt(10) }) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+    const nanRecord = reserveJournalEntry(sampleReservation, recordingClient, { score: Number.NaN }) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+    const circularRecord = reserveJournalEntry(sampleReservation, recordingClient, circular) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+    const afterRefusals = try currentJournalEntry()
+    const record = { action: "send", nested: { count: 1 } }
+    const reserved = try reserveJournalEntry(sampleReservation, recordingClient, record)
+    record.nested.count = 99
+    try markJournalEntryApplying("attempt-1", recordingClient)
+    const receipt: Receipt = {
+      reserved: sampleReservation,
+      terminal: "JournalSucceeded",
+      summaryDigest: "sha256:sum",
+      resultDigest: "sha256:res",
+    }
+    const nanResult = finishJournalEntry(receipt, recordingClient, { score: Number.NaN }) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+    const afterBadResult = try currentJournalEntry()
+    const finished = try finishJournalEntry(receipt, recordingClient, { delivered: true })
+
+    try equal({
+      bigintRecord,
+      nanRecord,
+      circularRecord,
+      afterRefusalsTag: afterRefusals.tag,
+      reservedTag: reserved.tag,
+      seenRecord,
+      nanResult,
+      afterBadResultTag: afterBadResult.tag,
+      finishedTag: finished.tag,
+      calls,
+    }, {
+      bigintRecord: "refused",
+      nanRecord: "refused",
+      circularRecord: "refused",
+      afterRefusalsTag: "Vacant",
+      reservedTag: "Reserved",
+      seenRecord: { action: "send", nested: { count: 1 } },
+      nanResult: "refused",
+      afterBadResultTag: "Applying",
+      finishedTag: "Terminal",
+      calls: [
+        "reserve:owner-1:prop-42",
+        "markApplying:attempt-1",
+        "finish:succeeded",
+      ],
+    })
+  }
+})
