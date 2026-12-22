@@ -18,7 +18,7 @@ export function cloudPageCss(bundle: unknown): string {
     // BOM dropped from the source below): asset names differing by
     // case or invisible characters are distinct files, never merged.
     const fileName = output.fileName.trim().replace(/^\ufeff/, "").replace(/\\/g, "/")
-    if (output.type !== "asset" || !fileName.toLowerCase().endsWith(".css")) continue
+    if (output.type !== "asset" || !cloudPageText(fileName).toLowerCase().endsWith(".css")) continue
     const raw = fileName
     const existing = chosen.get(fileName)
     if (existing !== undefined) continue

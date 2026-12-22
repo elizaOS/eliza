@@ -9,7 +9,11 @@ it("A page stylesheet reads past its spelling", () => {
     c: { type: "asset", fileName: "assets/print.CSS\u206a", source: new TextEncoder().encode("@media print{}") },
     d: { type: "chunk", fileName: "assets/page.js\ufe0f", source: "ignored" },
   })
-  assert.strictEqual(css, "body{color:blue}")
+  assert.strictEqual(css, "body{color:red}body{color:blue}@media print{}")
+  const sole = cloudPageCss({
+    a: { type: "asset", fileName: "assets/page.css\u2069", source: "body{color:red}" },
+  })
+  assert.strictEqual(sole, "body{color:red}")
   const suffix = cloudPageCss({
     c: { type: "asset", fileName: "assets/print.CSS", source: new TextEncoder().encode("@media print{}") },
   })
