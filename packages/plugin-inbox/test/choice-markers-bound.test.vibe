@@ -6,4 +6,7 @@ it("NaN choice maximum falls back to the default", () => {
   assert.strictEqual(boundedChoiceMaxEntries(Number.POSITIVE_INFINITY), 8)
   assert.strictEqual(boundedChoiceMaxEntries(3), 3)
   assert.strictEqual(appendInboxTriageChoiceMarkers("hi", [], Number.NaN), "hi")
+  assert.strictEqual(boundedChoiceMaxEntries(-1), 8)
+  assert.strictEqual(boundedChoiceMaxEntries(0), 8)
+  assert.strictEqual(boundedChoiceMaxEntries(2.5), 8)
 })
