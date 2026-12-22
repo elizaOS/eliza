@@ -94,6 +94,9 @@ export effect function signalChatListScreen(client: SignalAccountClient, limit =
 
   effect function mutate(moved: Listed, eff: Extract<ListEffect, { tag: "MutateChat" }>): void!! {
     const run = effect () => {
+      if (!eff.flag && eff.kind !== "PinChat" && eff.kind !== "MuteChat" && eff.kind !== "ArchiveChat") {
+        return { outcome: "not-delivered" as const, reason: "flag-false" }
+      }
       switch (eff.kind) {
         case "PinChat": return try client.pinChat(eff.chat, eff.flag)
         case "MuteChat": return try client.muteChat(eff.chat, eff.flag)
