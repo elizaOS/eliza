@@ -75,6 +75,10 @@ export effect function removeVaultEntry(
   options: { readonly appOwner: boolean; readonly id: string; readonly expectedRevision: number; readonly currentRevision: number },
   device: PasswordsClient = createPasswordsClient(),
 ) {
+  if (!Number.isSafeInteger(options.expectedRevision) || options.expectedRevision < 0 ||
+    !Number.isSafeInteger(options.currentRevision) || options.currentRevision < 0) {
+    throw new VaultOperationRefused({ operation: "RemoveVaultEntry", reason: "authority" })
+  }
   const status = try tryPromise(() => device.status())
   const authority = vaultAuthorityFromStatus(status, {
     appOwner: options.appOwner,
@@ -108,6 +112,9 @@ effect function runNativeAffordance<R>(
   device: PasswordsClient,
   invoke: () => Promise<R>,
 ) {
+  if (options.expectedRevision !== undefined && (!Number.isSafeInteger(options.expectedRevision) || options.expectedRevision < 0)) {
+    throw new VaultOperationRefused({ operation, reason: "authority" })
+  }
   const status = try tryPromise(() => device.status())
   const authority = vaultAuthorityFromStatus(status, { appOwner: options.appOwner, nativeAffordance: options.nativeAffordance })
   try requireVaultAuthority(authority, operation)
