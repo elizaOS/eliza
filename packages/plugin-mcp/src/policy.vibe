@@ -95,7 +95,7 @@ function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<stri
   return undefined
 }
 
-const PYTHON_BUNDLED_INLINE_FLAG = /^-[bBdEhiIOPqsSuvVx]+c$/
+const PYTHON_BUNDLED_INLINE_FLAG = /^-[bBdEhiIOPqRstSuvVx]+c/
 
 function firstPositionalArg(args: readonly string[]): string | undefined {
   for (const arg of args) {
