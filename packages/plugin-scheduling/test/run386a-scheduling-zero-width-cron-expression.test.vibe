@@ -11,6 +11,10 @@ describe("scheduling zero-width cron expression", () => {
     try Effect.try(() => {
       assert.isNotNull(plain.nextFireAtMs)
       assert.strictEqual(hidden.nextFireAtMs, plain.nextFireAtMs)
+      const tabbed = evaluateTrigger({ kind: "cron", expression: "0\t12 * * *", timeZone: "UTC" }, now)
+      assert.strictEqual(tabbed.nextFireAtMs, plain.nextFireAtMs)
+      assert.strictEqual(tabbed.due, plain.due)
+      assert.strictEqual(tabbed.due, false)
     })
   })
 })
