@@ -1,0 +1,22 @@
+// spec/workflow/authoring.md, "A draft uses the advertised operation catalog and only earlier step outputs"
+import { assert, it } from "@effect/vitest"
+import { parsePhoneWorkflowCatalog } from "../src/contract/phone.vibe"
+
+const catalogWith = (requiredDeviceProtocol: unknown) => ({
+  specVersion: 1, catalogRevision: "cat-1", compilerRevision: "comp-1", maximumSteps: 32, maximumSpecBytes: 65536,
+  triggers: [{ kind: "manual", available: true }],
+  palette: [{ kind: "Read", operations: [{ id: "selected_reminders", available: true, requiredDeviceProtocol }] }],
+})
+
+it.effect("the parsed catalog keeps the device protocol an operation requires", () => effect {
+  const catalog = try parsePhoneWorkflowCatalog(catalogWith(9))
+  const zero = try Effect.flip(parsePhoneWorkflowCatalog(catalogWith(0)))
+  const fractional = try Effect.flip(parsePhoneWorkflowCatalog(catalogWith(2.5)))
+  const word = try Effect.flip(parsePhoneWorkflowCatalog(catalogWith("9")))
+  try Effect.try(() => {
+    assert.strictEqual(catalog.palette[0]?.operations[0]?.requiredDeviceProtocol, 9)
+    assert.strictEqual(zero.message, "Invalid operation capability")
+    assert.strictEqual(fractional.message, "Invalid operation capability")
+    assert.strictEqual(word.message, "Invalid operation capability")
+  })
+})
