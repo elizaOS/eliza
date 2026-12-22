@@ -114,7 +114,7 @@ export function boundedSyncAttempts(attempts: number): number {
 }
 
 export function boundedSyncDelayMs(delayMs: number | undefined): number {
-  return delayMs === undefined || Number.isNaN(delayMs) || delayMs < 0 ? 400 : delayMs
+  return delayMs === undefined || !Number.isFinite(delayMs) || delayMs < 0 ? 400 : delayMs
 }
 
 export function calendarSyncSettingsSlot(storage: CalendarLinkStorage, slot: string, attempts = 8): CalendarSyncSettingsStore {

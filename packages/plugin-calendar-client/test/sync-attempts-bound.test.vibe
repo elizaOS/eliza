@@ -12,7 +12,7 @@ it("NaN sync attempts and delay fall back to the defaults", async () => {
   assert.strictEqual(boundedSyncDelayMs(50), 50)
   assert.strictEqual(boundedSyncDelayMs(-50), 400)
   assert.strictEqual(boundedSyncDelayMs(0), 0)
-  assert.strictEqual(boundedSyncDelayMs(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedSyncDelayMs(Number.POSITIVE_INFINITY), 400)
   let saved = 0
   const storage = {
     read: async () => null,
