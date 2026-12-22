@@ -1,0 +1,98 @@
+// spec/core/approvals.md, "Admission and permission checks happen before publishing the choice"; spec/core/approvalService.md, "Admission and callback ownership compose under one service stop"
+//
+// One shared reader for the core approval words: the selected
+// option, the timeout default, and the allowed-role list. These
+// are confirmation and authorisation words, so they read
+// exact-literal only and fail closed; nothing here folds case,
+// trims padding, or strips respelling characters into a match.
+//
+// Each site used to read these words bare. Any selection word at
+// all claimed the pending approval, fired the selection callback
+// with the raw word, and settled the result: a respelled, padded,
+// case-varied, unknown, empty or non-string word (the task
+// execution path casts an untyped option) destroyed a live
+// approval as "cancelled" and recorded the raw word as the
+// selected option, while a callback that folded the word could
+// still act on it as a confirmation. Duplicate declared option
+// names with different cancel flags read whichever came first.
+// A respelled or unknown timeout default was recorded verbatim
+// as the selected option. The persisted allowed-role list was
+// cast without an array check, so a stored string read through
+// substring matching ("NOTOWNER" allowed an OWNER), respelled or
+// lowercase role words silently denied their role, and an absent
+// or empty list allowed every sender.
+//
+// A selection now reads only when it is exactly a clean declared
+// option name (no control, bidi or invisible characters, no edge
+// padding) and every declaration of that name agrees on its
+// cancel flag; anything else is not a selection and leaves the
+// approval pending. A timeout default reads the same way and
+// otherwise falls back to the exact "cancel" word. Allowed roles
+// read only as an array of exact shipped role words; a stored
+// string, a respelled entry, or an absent or empty list allows
+// nobody. Option descriptions and request text are free text and
+// are not read here.
+
+export interface ApprovalOptionWord {
+  name: string
+  isCancel?: boolean
+}
+
+export interface ApprovalSelectionWord {
+  name: string
+  isCancel: boolean
+}
+
+const APPROVAL_ROLE_WORDS = ["OWNER", "ADMIN", "USER", "GUEST"] as const
+
+// eslint-disable-next-line no-control-regex -- Approval option words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean option name.
+const refusedApprovalCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readApprovalOptionName(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined
+  if (value.trim() !== value) return undefined
+  return refusedApprovalCharacter.test(value) ? undefined : value
+}
+
+export function readApprovalSelection(
+  options: readonly ApprovalOptionWord[] | undefined,
+  value: unknown,
+): ApprovalSelectionWord | undefined {
+  const name = readApprovalOptionName(value)
+  if (name === undefined || !Array.isArray(options)) return undefined
+  let selection: ApprovalSelectionWord | undefined
+  for (const option of options) {
+    if (!option || option.name !== name) continue
+    const isCancel = option.isCancel === true
+    if (selection && selection.isCancel !== isCancel) return undefined
+    selection = { name, isCancel }
+  }
+  return selection
+}
+
+export function readApprovalTimeoutDefault(
+  options: readonly ApprovalOptionWord[] | undefined,
+  value: unknown,
+): ApprovalSelectionWord {
+  return readApprovalSelection(options, value) ?? { name: "cancel", isCancel: true }
+}
+
+export function readApprovalAllowedRoles(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const roles: string[] = []
+  for (const entry of value) {
+    if (
+      typeof entry === "string"
+      && (APPROVAL_ROLE_WORDS as readonly string[]).includes(entry)
+      && !roles.includes(entry)
+    ) {
+      roles.push(entry)
+    }
+  }
+  return roles.length > 0 ? roles : undefined
+}
+
+export function approvalRoleAllowed(allowedRoles: unknown, role: unknown): boolean {
+  const roles = readApprovalAllowedRoles(allowedRoles)
+  return roles !== undefined && typeof role === "string" && roles.includes(role)
+}

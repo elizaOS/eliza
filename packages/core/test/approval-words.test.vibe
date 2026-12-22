@@ -1,0 +1,101 @@
+// spec/core/approvals.md, "Admission and permission checks happen before publishing the choice"; spec/core/approvalService.md, "Admission and callback ownership compose under one service stop"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  approvalRoleAllowed,
+  readApprovalAllowedRoles,
+  readApprovalOptionName,
+  readApprovalSelection,
+  readApprovalTimeoutDefault,
+} from "../src/services/approval-words.vibe"
+
+const CONFIRM = [{ name: "confirm" }, { name: "cancel", isCancel: true }]
+const APPROVE_DENY = [{ name: "approve" }, { name: "deny", isCancel: true }]
+const ALLOW = [
+  { name: "allow-once" },
+  { name: "allow-always" },
+  { name: "deny", isCancel: true },
+]
+
+describe("approval words", () => {
+  it("reads exact declared selections with their cancel flag", () => {
+    assert.deepStrictEqual(readApprovalSelection(CONFIRM, "confirm"), { name: "confirm", isCancel: false })
+    assert.deepStrictEqual(readApprovalSelection(CONFIRM, "cancel"), { name: "cancel", isCancel: true })
+    assert.deepStrictEqual(readApprovalSelection(APPROVE_DENY, "approve"), { name: "approve", isCancel: false })
+    assert.deepStrictEqual(readApprovalSelection(APPROVE_DENY, "deny"), { name: "deny", isCancel: true })
+    assert.deepStrictEqual(readApprovalSelection(ALLOW, "allow-once"), { name: "allow-once", isCancel: false })
+    assert.deepStrictEqual(readApprovalSelection(ALLOW, "allow-always"), { name: "allow-always", isCancel: false })
+    assert.deepStrictEqual(
+      readApprovalSelection([{ name: "allow once" }], "allow once"),
+      { name: "allow once", isCancel: false },
+    )
+  })
+
+  it("refuses respelled, padded, case-varied, unknown and non-string selections", () => {
+    for (const value of [
+      "confirm\u200b", "\ufeffconfirm", " confirm ", "Confirm", "CONFIRM",
+      "bogus", "", "  ", "\u200b", "cancel\u202e", 42, null, undefined, true,
+      { toString: () => "confirm" }, ["confirm"],
+    ]) {
+      assert.strictEqual(readApprovalSelection(CONFIRM, value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readApprovalSelection(undefined, "confirm"), undefined)
+    assert.strictEqual(readApprovalSelection([], "confirm"), undefined)
+    assert.strictEqual(readApprovalSelection(APPROVE_DENY, "confirm"), undefined)
+  })
+
+  it("refuses ambiguous or unclean declared option names", () => {
+    assert.strictEqual(
+      readApprovalSelection([{ name: "confirm" }, { name: "confirm", isCancel: true }], "confirm"),
+      undefined,
+    )
+    assert.deepStrictEqual(
+      readApprovalSelection([{ name: "confirm" }, { name: "confirm" }], "confirm"),
+      { name: "confirm", isCancel: false },
+    )
+    assert.strictEqual(readApprovalSelection([{ name: "confirm\u200b" }], "confirm\u200b"), undefined)
+    assert.strictEqual(readApprovalSelection([{ name: " confirm " }], " confirm "), undefined)
+    assert.strictEqual(readApprovalOptionName("allow-once"), "allow-once")
+    for (const value of ["", " confirm", "confirm ", "con\u200bfirm", "confirm\u202e", 42, null, undefined]) {
+      assert.strictEqual(readApprovalOptionName(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads an exact timeout default and otherwise falls back to cancel", () => {
+    assert.deepStrictEqual(readApprovalTimeoutDefault(CONFIRM, "confirm"), { name: "confirm", isCancel: false })
+    assert.deepStrictEqual(readApprovalTimeoutDefault(CONFIRM, "cancel"), { name: "cancel", isCancel: true })
+    assert.deepStrictEqual(readApprovalTimeoutDefault(APPROVE_DENY, "deny"), { name: "deny", isCancel: true })
+    for (const value of ["confirm\u200b", " Confirm ", "CONFIRM", "bogus", "", 42, null, undefined]) {
+      assert.deepStrictEqual(
+        readApprovalTimeoutDefault(CONFIRM, value),
+        { name: "cancel", isCancel: true },
+        JSON.stringify(value),
+      )
+    }
+  })
+
+  it("reads allowed roles only as an array of exact shipped role words", () => {
+    assert.deepStrictEqual(readApprovalAllowedRoles(["OWNER", "ADMIN"]), ["OWNER", "ADMIN"])
+    assert.deepStrictEqual(readApprovalAllowedRoles(["GUEST"]), ["GUEST"])
+    assert.deepStrictEqual(readApprovalAllowedRoles(["OWNER", "OWNER", "USER"]), ["OWNER", "USER"])
+    assert.deepStrictEqual(readApprovalAllowedRoles(["OWNER", "bogus", 42]), ["OWNER"])
+    for (const value of [
+      "OWNER", "NOTOWNER", "OWNER,ADMIN", [], ["owner"], ["OWNER\u200b"],
+      [" OWNER "], [42], [null], null, undefined, { OWNER: true },
+    ]) {
+      assert.strictEqual(readApprovalAllowedRoles(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("allows a sender only on an exact allowed role word", () => {
+    assert.strictEqual(approvalRoleAllowed(["OWNER", "ADMIN"], "OWNER"), true)
+    assert.strictEqual(approvalRoleAllowed(["OWNER", "ADMIN"], "ADMIN"), true)
+    assert.strictEqual(approvalRoleAllowed(["OWNER", "ADMIN"], "USER"), false)
+    assert.strictEqual(approvalRoleAllowed(["OWNER", "ADMIN"], "GUEST"), false)
+    assert.strictEqual(approvalRoleAllowed("NOTOWNER", "OWNER"), false)
+    assert.strictEqual(approvalRoleAllowed("OWNER,ADMIN", "ADMIN"), false)
+    assert.strictEqual(approvalRoleAllowed([], "GUEST"), false)
+    assert.strictEqual(approvalRoleAllowed(undefined, "OWNER"), false)
+    assert.strictEqual(approvalRoleAllowed(["OWNER"], "owner"), false)
+    assert.strictEqual(approvalRoleAllowed(["OWNER"], undefined), false)
+  })
+})

@@ -12,6 +12,12 @@ import type { IAgentRuntime } from "../types/runtime.vibe"
 import { Service, ServiceType } from "../types/service.vibe"
 import type { Task, TaskWorker } from "../types/task.vibe"
 import { asError } from "../utils/errors.vibe"
+import {
+  readApprovalAllowedRoles,
+  readApprovalSelection,
+  readApprovalTimeoutDefault,
+  type ApprovalOptionWord,
+} from "./approval-words.vibe"
 
 export interface ApprovalOption {
   name: string
@@ -93,13 +99,13 @@ export const STANDARD_OPTIONS = {
 
 const APPROVAL_TAGS = ["AWAITING_CHOICE", "APPROVAL"]
 
-function isCancelApprovalOption(
-  options: readonly ApprovalOption[] | undefined,
-  selectedName: string,
-): boolean {
-  if (!options) return true
-  const option = options.find((o) => o.name === selectedName)
-  return option ? option.isCancel === true : true
+function persistedApprovalOptions(task: Task): ApprovalOptionWord[] {
+  const options = task.metadata?.options
+  if (!Array.isArray(options)) return []
+  return options.flatMap((option) => {
+    const name = (option as { name?: unknown } | null)?.name
+    return typeof name === "string" ? [{ name }] : []
+  })
 }
 
 function cancelled(taskId: UUID): ApprovalResult {
@@ -218,7 +224,8 @@ effect function createApprovalTask(approvals: Approvals, request: ApprovalReques
         approvalRequest: {
           timeoutMs: request.timeoutMs,
           timeoutDefault: request.timeoutDefault,
-          allowedRoles: request.allowedRoles ?? ["OWNER", "ADMIN"],
+          allowedRoles: readApprovalAllowedRoles(request.allowedRoles)
+            ?? (request.allowedRoles === undefined ? ["OWNER", "ADMIN"] : []),
           createdAt: Date.now(),
           ...(isAsync ? { isAsync: true } : {}),
         },
@@ -353,13 +360,12 @@ effect function handleTimeout(approvals: Approvals, taskId: UUID) {
     })
   }
   if (request.onTimeout) try foreign(() => request.onTimeout!(task, approvals.runtime))
-  const defaultOption = request.timeoutDefault ?? "cancel"
-  const isCancel = isCancelApprovalOption(request.options, defaultOption)
+  const defaultOption = readApprovalTimeoutDefault(request.options, request.timeoutDefault)
   try Deferred.succeed(pending.decision, {
-    selectedOption: defaultOption,
-    success: !isCancel,
+    selectedOption: defaultOption.name,
+    success: !defaultOption.isCancel,
     timedOut: true,
-    cancelled: isCancel,
+    cancelled: defaultOption.isCancel,
     taskId,
     resolvedAt: Date.now(),
   })
@@ -373,44 +379,55 @@ function isCallbackFreeAsync(task: Task): boolean {
     && task.metadata?.onTimeoutCallback === false
 }
 
-effect function handleSelection(approvals: Approvals, taskId: UUID, selectedOption: string, resolvedBy?: UUID) {
+effect function handleSelection(approvals: Approvals, taskId: UUID, selectedOption: unknown, resolvedBy?: UUID) {
   return try withAdmission(approvals, effect {
     const task = try foreign(() => approvals.runtime.getTask(taskId))
-    if (approvals.stopped) return
+    if (approvals.stopped) return false
     if (!task) {
       logger.warn(
         { src: "service:approval", taskId },
         "Task not found for approval selection",
       )
-      return
+      return false
     }
     const pending = approvals.pending.get(taskId)
     if (pending?.cancelling || (!pending && !isCallbackFreeAsync(task))) throw callbackUnavailable(taskId)
+    const request = pending?.request
+    const selection = readApprovalSelection(
+      request?.options ?? persistedApprovalOptions(task),
+      selectedOption,
+    )
+    if (!selection) {
+      logger.warn(
+        { src: "service:approval", taskId, selectedOption },
+        "Approval selection refused: not an exact declared option",
+      )
+      return false
+    }
     if (pending) {
       approvals.pending.delete(taskId)
       pending.timer?.interruptUnsafe()
     }
-    const request = pending?.request
-    const isCancel = isCancelApprovalOption(request?.options, selectedOption)
+    const isCancel = selection.isCancel
     logger.info(
       {
         src: "service:approval",
         taskId,
-        selectedOption,
+        selectedOption: selection.name,
         resolvedBy,
         isCancel,
       },
       "Approval selection handled",
     )
     if (pending && request?.onSelect) {
-      foreign(() => request.onSelect!(selectedOption, task, approvals.runtime)) catch effect (failure) => {
+      foreign(() => request.onSelect!(selection.name, task, approvals.runtime)) catch effect (failure) => {
         try Deferred.fail(pending.decision, asError(failure.cause))
         throw failure
       }
     }
     if (pending) {
       try Deferred.succeed(pending.decision, {
-        selectedOption,
+        selectedOption: selection.name,
         success: !isCancel,
         timedOut: false,
         cancelled: isCancel,
@@ -419,6 +436,7 @@ effect function handleSelection(approvals: Approvals, taskId: UUID, selectedOpti
         resolvedAt: Date.now(),
       })
     }
+    return true
   })
 }
 
@@ -433,10 +451,11 @@ effect function canExecuteApproval(approvals: Approvals, request: ApprovalReques
     )
     const matchingTask = tasks.find((t) => t.name === request.name)
     if (!matchingTask) return false
-    const allowedRoles = (
-      matchingTask.metadata?.approvalRequest as Record<string, unknown>
-    )?.allowedRoles as string[] | undefined
-    if (!allowedRoles || allowedRoles.length === 0) return true
+    const allowedRoles = readApprovalAllowedRoles(
+      (matchingTask.metadata?.approvalRequest as Record<string, unknown> | undefined)
+        ?.allowedRoles,
+    )
+    if (!allowedRoles) return false
     const room = try foreign(() => runtime.getRoom(message.roomId))
     if (!room?.worldId) return true
     const senderRole = try checkSenderRole(runtime, message)
@@ -451,8 +470,8 @@ effect function executeApproval(approvals: Approvals, runtime: IAgentRuntime, op
     return undefined
   }
   return try withAdmission(approvals, effect {
-    try handleSelection(approvals, taskId, options.option as string, options.resolvedBy as UUID | undefined)
-    try foreign(() => runtime.deleteTask(taskId))
+    const handled = try handleSelection(approvals, taskId, options.option, options.resolvedBy as UUID | undefined)
+    if (handled) try foreign(() => runtime.deleteTask(taskId))
     return undefined
   })
 }
