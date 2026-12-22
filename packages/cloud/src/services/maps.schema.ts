@@ -44,7 +44,9 @@ export const TextSearchRequest = Schema.Struct({
 });
 export type TextSearchRequest = typeof TextSearchRequest.Type;
 
-export const PlacesSearchRequest = Schema.Struct({ ...TextSearchRequest.fields, rank: Schema.optionalKey(Schema.Literal("distance")) });
+export const PlacesSearchRequest = Schema.Struct({ ...TextSearchRequest.fields, rank: Schema.optionalKey(Schema.Literal("distance")) }).check(
+  Schema.makeFilter((request: { readonly rank?: "distance"; readonly near?: Coordinate }) => request.rank !== "distance" || request.near !== undefined),
+);
 export type PlacesSearchRequest = typeof PlacesSearchRequest.Type;
 
 export const ReverseRequest = Schema.Struct({
@@ -72,7 +74,8 @@ export const ViewportRequest = Schema.Struct({
   south: between(-90, 90),
   east: between(-180, 180),
   west: between(-180, 180),
-}).check(Schema.makeFilter((viewport: { readonly north: number; readonly south: number }) => viewport.north > viewport.south));
+}).check(Schema.makeFilter((viewport: { readonly north: number; readonly south: number; readonly east: number; readonly west: number }) =>
+  viewport.north > viewport.south && viewport.east !== viewport.west));
 export type ViewportRequest = typeof ViewportRequest.Type;
 
 export const TileAddress = Schema.Struct({ z: int(0, maxTileZoom), x: nonNegative, y: nonNegative }).check(
