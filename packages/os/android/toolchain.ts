@@ -42,5 +42,5 @@ export function resolveJavaHome(env: NodeJS.ProcessEnv = process.env): string | 
     "/usr/lib/jvm/java-21-openjdk",
     ...(fs.existsSync(JVM_ROOT) ? fs.readdirSync(JVM_ROOT).map((name) => path.join(JVM_ROOT, name)) : []),
   ];
-  return candidates.find((candidate) => (javaMajorVersion(candidate) ?? 0) >= JAVA_MAJOR) ?? firstExisting(candidates);
+  return candidates.find((candidate) => (javaMajorVersion(candidate) ?? 0) >= JAVA_MAJOR) ?? null;
 }
