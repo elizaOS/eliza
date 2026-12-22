@@ -1,0 +1,37 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+const at = 1_700_000_000_000
+const input = { id: "r-1", title: "Tea", at, dueAt: at, alertMinutes: 0 }
+
+it.live("no schedule reminder reply is handed over whose moment, due moment or alert offset is not the one that was asked for", () => effect {
+  const replies: unknown[] = []
+  const plugin = {
+    listReminders: async () => ({ reminders: [], notificationsEnabled: true }),
+    scheduleReminder: async () => replies.shift(),
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+
+  for (const reply of [
+    { id: "r-1", status: "scheduled", at: at + 1, dueAt: at, alertMinutes: 0, mode: "inexact", message: "armed" },
+    { id: "r-1", status: "scheduled", at, dueAt: at + 1, alertMinutes: 0, mode: "inexact", message: "armed" },
+    { id: "r-1", status: "pending", at, dueAt: at, alertMinutes: 10, mode: "inexact", message: "armed" },
+    { id: "r-1", status: "scheduled", at, mode: "inexact", message: "armed" },
+  ]) {
+    replies.push(reply)
+    assert.strictEqual(try promise(() => failureOf(reminders.schedule(input))), "MalformedReply")
+  }
+
+  const honest = { id: "r-1", status: "scheduled", at, dueAt: at, alertMinutes: 0, mode: "inexact", message: "armed" }
+  replies.push(honest)
+  assert.deepStrictEqual(try promise(() => reminders.schedule(input)), honest)
+  const refusal = { id: "r-1", status: "past", mode: "inexact", message: "past" }
+  replies.push(refusal)
+  assert.deepStrictEqual(try promise(() => reminders.schedule(input)), refusal)
+  const legacy = { id: "r-1", status: "scheduled", at, dueAt: at, alertMinutes: 0, mode: "inexact", message: "armed" }
+  replies.push(legacy)
+  assert.deepStrictEqual(try promise(() => reminders.schedule({ id: "r-1", title: "Tea", at })), legacy)
+})
