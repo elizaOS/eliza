@@ -407,6 +407,17 @@ module node {
     return true
   }
 
+  function canonicalJson(value: unknown): string {
+    if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item ?? null)).join(",")}]`
+    if (value && typeof value === "object") {
+      const entries = Object.entries(value as Record<string, unknown>)
+        .filter(([, item]) => item !== undefined)
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+      return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`
+    }
+    return JSON.stringify(value) ?? "null"
+  }
+
   interface ScopedDataRow<T> {
     readonly tenant_id: string
     readonly agent_id: string
@@ -1876,7 +1887,7 @@ module node {
         const removed = input.mode === "replace" ? input.removeSegmentIds : []
         if (input.mode === "replace") {
           if (!existing) return { status: "not_found" }
-          if (JSON.stringify(existing.content) !== JSON.stringify(input.expectedContent)) return { status: "conflict" }
+          if (canonicalJson(existing.content) !== canonicalJson(input.expectedContent)) return { status: "conflict" }
         }
         await tx.deleteMemories(removed)
         await tx.createMemories(input.segments.map((memory) => ({ memory, tableName: "message_content_segments" })))
