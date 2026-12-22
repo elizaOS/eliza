@@ -21524,6 +21524,11 @@
       "Story: Wait longer after each restart / The delay before restart attempt n is 1, 2, 4, 8, 16, 32 s and then 60 s": [
         "720f4bf186f1",
         "6407aa5a3267"
+      ],
+      "Story: Wait longer after each restart / A host that allows only so many restarts counts only the exits since the last stable run": [
+        "f48a52d73fa3",
+        "95629ae2c203",
+        "3399bda6b917"
       ]
     },
     "spec/os/agentService/inference.md": {
@@ -22818,17 +22823,22 @@
       ],
       "Story: Fill a form only for its site, from my choice / A form is fillable only for one exact HTTPS origin or one other app": [
         "4e0e10754a24",
-        "42690e0cd4b4"
+        "ecade4f6ff09"
+      ],
+      "Story: Fill a form only for its site, from my choice / A form with a card box is never a sign-in": [
+        "1e701b052f42",
+        "6d9245f76d33",
+        "515f6f52a9c1"
       ],
       "Story: Fill a form only for its site, from my choice / Only the current offer's live picker publishes a dataset, for an entry of the exact facet": [
         "0730444d42fe",
         "e057d90a733c",
-        "17d487687416"
+        "515f6f52a9c1"
       ],
       "Story: Fill a form only for its site, from my choice / One native prompt is pending at a time, and a new one revokes the previous grant": [
         "ca2f770b751b",
         "144d55928985",
-        "f0fca00ebde6"
+        "0110ab9dc939"
       ],
       "## Story: Save a password only when I choose Save and unlock": [
         "9e5eaad58096"
@@ -22836,12 +22846,12 @@
       "Story: Save a password only when I choose Save and unlock / A save capture keeps its proved facet and cannot be recovered from a consumed intent": [
         "e06ffd86be71",
         "9718d19b000a",
-        "f0fca00ebde6"
+        "0110ab9dc939"
       ],
       "Story: Save a password only when I choose Save and unlock / The pending save challenge stays the current native prompt": [
         "b7d33098b9e3",
         "fe5a619a1425",
-        "f0fca00ebde6"
+        "0110ab9dc939"
       ]
     },
     "spec/os/android/passwords/vault.md": {
@@ -22911,6 +22921,19 @@
         "8f2439e8a41c",
         "e30aec52da66"
       ],
+      "Story: Keep revealed and copied passwords with their current owner / A held draft opens one editor once and expires": [
+        "48bb1ae9a359",
+        "2d088274543e"
+      ],
+      "Story: Keep revealed and copied passwords with their current owner / A card security code is kept, asked for and filled only when the host opts in": [
+        "d4c3a7edf287",
+        "4c9c3f4be761"
+      ],
+      "Story: Keep revealed and copied passwords with their current owner / An edited card keeps the billing address left in the editor, and an expired card is kept and marked": [
+        "c4a8782ffa8e",
+        "a974f9fef00b",
+        "804f30cf7453"
+      ],
       "Story: Keep revealed and copied passwords with their current owner / A copied password is cleared from the clipboard only while it is still the app's own clip": [
         "3907adaf8da5",
         "6601a89c7d89"
@@ -22918,6 +22941,13 @@
       "Story: Keep revealed and copied passwords with their current owner / A row action acts on the revision the owner selected": [
         "58b79192ec6a",
         "26865a84ffa7"
+      ],
+      "## Story: Talk about a saved password without sending it on": [
+        "b74db107aa1d"
+      ],
+      "Story: Talk about a saved password without sending it on / Page text matches a saved secret exactly, and my own words also match it loosely near a password cue": [
+        "6a5675236c8b",
+        "d968eccc0ae6"
       ],
       "## Story: Approve a password backup in the shared cloud": [
         "abba43acc15a"
@@ -22944,7 +22974,7 @@
         "672ecf333730"
       ],
       "Story: Open saved passwords on a device without a screen lock / An authentication-bound vault transfers only after its original key admits the saved records": [
-        "8c02bb3e489c",
+        "609af288b017",
         "53dbba191a68"
       ]
     },
@@ -23575,9 +23605,13 @@
         "a34add4dd682"
       ],
       "Story: Run a website task step only on the page it was planned for / A commit grant is spent once, before the page sees it, even when the command is then refused": [
-        "cc6091e5a990",
+        "7b379b32d2b7",
         "436074f32edd",
         "51e894c37e57"
+      ],
+      "Story: Run a website task step only on the page it was planned for / A control is pressed without a grant beside a price only when it is plainly routine, and never beside a card box": [
+        "23a34d90727a",
+        "603fb007584b"
       ],
       "Story: Run a website task step only on the page it was planned for / A binding is replaced only by a newer revision, and a task's epoch never goes back": [
         "26bf46ed52d5",
@@ -23628,6 +23662,23 @@
         "d23f3b330fd0",
         "a2e9672127ad",
         "06739c5d157f"
+      ],
+      "## Story: See where to tap while the page keeps changing": [
+        "b989bd525169"
+      ],
+      "Story: See where to tap while the page keeps changing / A guide that only shows the way follows its control until the control changes, goes or is covered": [
+        "5dac3309c953",
+        "8aa763f06577"
+      ],
+      "Story: See where to tap while the page keeps changing / A guide that acts or asks ends on any change to the page": [
+        "f353de7bfcff",
+        "4113a378ea1d",
+        "4a65c4595cb5"
+      ],
+      "Story: See where to tap while the page keeps changing / A guide without words is a ring alone, spoken to a screen reader": [
+        "dea6e13cd682",
+        "ef75041fff91",
+        "4a65c4595cb5"
       ]
     },
     "spec/os/browser/protection.md": {
