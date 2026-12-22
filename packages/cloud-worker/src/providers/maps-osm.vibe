@@ -246,6 +246,10 @@ function reply<A, B>(outcome: Call, read: (json: unknown, status: number) => Par
   }
 }
 
+export function boundedOsmLimit(limit: number | undefined): number {
+  return limit !== undefined && Number.isFinite(limit) ? limit : 10
+}
+
 export function osmMapsProvider(settings: OsmSettings): MapsProvider {
   const base = settings.baseUrl.replace(/\/+$/, "")
   const nominatim = (path: "search" | "reverse" | "lookup", params: Readonly<Record<string, string>>) =>
@@ -261,7 +265,7 @@ export function osmMapsProvider(settings: OsmSettings): MapsProvider {
     const near = request.near
     const outcome = try call(nominatim("search", {
       q: request.query,
-      limit: String(request.limit ?? 10),
+      limit: String(boundedOsmLimit(request.limit)),
       ...(addressesOnly ? { layer: "address" } : {}),
       ...(near === undefined ? {} : { viewbox: [near.longitude - 0.1, near.latitude + 0.1, near.longitude + 0.1, near.latitude - 0.1].join(",") }),
     }))
