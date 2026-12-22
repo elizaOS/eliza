@@ -272,8 +272,12 @@ export function reviewDiff(
     criticalCount += 1
     findings.push({ severity: "critical", check: "secret", message: "Sensitive file in change set." })
   }
+  const isUnifiedDiff = /^(?:diff --git |@@ |\+\+\+ )/mu.test(changeSet.diff)
+  const secretScanText = isUnifiedDiff
+    ? changeSet.diff.split("\n").filter((line) => line.startsWith("+") && !line.startsWith("+++")).join("\n")
+    : changeSet.diff
   for (const pattern of DIFF_SECRET_PATTERNS) {
-    if (pattern.test(changeSet.diff)) {
+    if (pattern.test(secretScanText)) {
       secretCount += 1
       criticalCount += 1
       findings.push({ severity: "critical", check: "secret", message: "Potential secret credential detected in diff." })
