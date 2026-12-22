@@ -259,6 +259,10 @@ it.effect('Registered READ, EDIT, FILE and SHELL refuse to run without an author
   const root = try tryPromise(() => makeTempWorkspace("ct-prim-"))
   const unrooted = try tryPromise(() => createTestRuntime({}))
   const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root }))
+  const capped = try tryPromise(() => createTestRuntime({
+    CODING_TOOLS_WORKSPACE_ROOTS: root,
+    CODING_TOOLS_MAX_FILE_SIZE_BYTES: "8",
+  }))
   const msg = makeMessage("room-primitives")
   try Effect.ensuring(
     effect {
@@ -271,6 +275,9 @@ it.effect('Registered READ, EDIT, FILE and SHELL refuse to run without an author
       const noRootRead = try tryPromise(() => readAction.handler(unrooted.runtime, msg, emptyState, { file_path: app }))
       const noRootShell = try tryPromise(() => shellAction.handler(unrooted.runtime, msg, emptyState, { command: "pwd", cwd: root }))
       const read = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: app }))
+      const cappedRead = try tryPromise(() => readAction.handler(capped.runtime, msg, emptyState, {
+        file_path: app, unit: "byte", limit: 1,
+      }))
       const edited = try tryPromise(() => editAction.handler(env.runtime, msg, emptyState, { file_path: app, old_string: "echo one", new_string: "echo two" }))
       const modeAfterEdit = try tryPromise(() => fileMode(app))
       try tryPromise(() => writeDiskFile(app, "#!/bin/sh\necho three\n"))
@@ -288,6 +295,8 @@ it.effect('Registered READ, EDIT, FILE and SHELL refuse to run without an author
         assert.match(noRootRead.text ?? "", /no workspace root is configured/)
         assert.equal(noRootShell.success, false)
         assert.equal(read.success, true)
+        assert.equal(cappedRead.success, false)
+        assert.match(cappedRead.text ?? "", /CODING_TOOLS_MAX_FILE_SIZE_BYTES/)
         assert.equal(edited.success, true)
         assert.equal(modeAfterEdit, 0o755)
         assert.equal(stale.success, false)
@@ -306,6 +315,7 @@ it.effect('Registered READ, EDIT, FILE and SHELL refuse to run without an author
     Effect.ignore(effect {
       try tryPromise(() => unrooted.stopAll())
       try tryPromise(() => env.stopAll())
+      try tryPromise(() => capped.stopAll())
       try tryPromise(() => removeDir(root))
     }),
   )

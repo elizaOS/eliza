@@ -369,6 +369,15 @@ async function performSingleRead(params: {
   }
 
   const maxSizeSetting = readPositiveIntSetting(params.runtime, "CODING_TOOLS_MAX_FILE_SIZE_BYTES")
+  if (maxSizeSetting !== undefined && stat.size > maxSizeSetting) {
+    return {
+      ok: false,
+      result: failureToActionResult(
+        { reason: "invalid_param", message: `file exceeds CODING_TOOLS_MAX_FILE_SIZE_BYTES (${maxSizeSetting})` },
+        { path: resolved },
+      ),
+    }
+  }
   let decoded: Awaited<ReturnType<typeof readUtf8CheckedNode>>
   try {
     decoded = await readUtf8CheckedNode(resolved)
