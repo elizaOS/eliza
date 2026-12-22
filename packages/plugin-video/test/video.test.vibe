@@ -282,4 +282,37 @@ describe('Transcribe a video and reuse only completed work (spec/video/index.md,
       }
     })
   })
+  it('Reports a disk-cached artifact as ready after an earlier failed run on the same service (spec/video/index.md, "A stable source and format own the metadata download or conversion result")', async () => {
+    await withFakeFfmpegAndLocalClip(async (env) => {
+      const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+      const service = await VideoService.start(runtime, { cacheDir: env.cacheDir, allowedLocalRoot: env.dir })
+      try {
+        await env.setFfmpegFail(true)
+        const failed = await service.convertMedia(env.localClip, "wav").catch((err: unknown) => err)
+        assert.ok(failed instanceof VideoFailure)
+        const failedState = await service.getRunState(env.localClip, "ConvertMedia", "wav")
+        assert.strictEqual(failedState?.phase, "VideoJobFailed")
+
+        await env.setFfmpegFail(false)
+        const secondService = await VideoService.start(runtime, { cacheDir: env.cacheDir, allowedLocalRoot: env.dir })
+        try {
+          const converted = await secondService.convertMedia(env.localClip, "wav")
+          assert.strictEqual(new TextDecoder().decode(converted), "RIFFfake-mp4-payload-bytes")
+        } finally {
+          await secondService.stop()
+        }
+        const callsAfterSecondService = await env.ffmpegCalls()
+
+        const fromDiskCache = await service.convertMedia(env.localClip, "wav")
+        assert.strictEqual(new TextDecoder().decode(fromDiskCache), "RIFFfake-mp4-payload-bytes")
+        assert.strictEqual(await env.ffmpegCalls(), callsAfterSecondService)
+        const recoveredState = await service.getRunState(env.localClip, "ConvertMedia", "wav")
+        assert.strictEqual(recoveredState?.phase, "VideoArtifactReady")
+        assert.ok((recoveredState?.artifactRef ?? "") !== "")
+      } finally {
+        await service.stop()
+        await runtime.stop()
+      }
+    })
+  })
 })
