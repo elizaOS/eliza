@@ -50,7 +50,12 @@ function seriesStarts(series: CalendarRow) {
   }
 }
 
-export function seriesOccurrences(series: CalendarRow, win: TimeWindow, overrides: readonly CalendarRow[], maximum: number) {
+export function boundedRecurrenceMaximum(maximum: number): number {
+  return Number.isFinite(maximum) ? maximum : rangeCap
+}
+
+export function seriesOccurrences(series: CalendarRow, win: TimeWindow, overrides: readonly CalendarRow[], requestedMaximum: number) {
+  const maximum = boundedRecurrenceMaximum(requestedMaximum)
   const starts = seriesStarts(series)
   if (starts === undefined) return undefined
   const { span } = starts
@@ -87,7 +92,8 @@ export function seriesOccursAt(series: CalendarRow, begin: number): boolean {
   return false
 }
 
-export function expandDocumentCalendar(rows: readonly CalendarRow[], window: { readonly start: string; readonly end: string }, maximum = rangeCap): DocumentRange | undefined {
+export function expandDocumentCalendar(rows: readonly CalendarRow[], window: { readonly start: string; readonly end: string }, requestedMaximum = rangeCap): DocumentRange | undefined {
+  const maximum = boundedRecurrenceMaximum(requestedMaximum)
   const win = { begin: Date.parse(window.start), finish: Date.parse(window.end) }
   if (!(win.finish > win.begin)) return undefined
   const found: CalendarRow[] = []
