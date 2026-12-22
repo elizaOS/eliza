@@ -117,9 +117,10 @@ module walk {
     let changed = false
     const projected: Record<string, string[]> = {}
     for (const [key, list] of Object.entries(value)) {
+      const safeKey = walk.redactText(key)
       const next = projectNameList(list, walk)
-      if (next !== list) changed = true
-      defineOwnValue(projected, key, next)
+      if (safeKey !== key || next !== list) changed = true
+      defineOwnValue(projected, safeKey, next)
     }
     return changed || Object.getPrototypeOf(value) !== Object.prototype ? projected : value
   }
@@ -256,13 +257,18 @@ module walk {
     return changed ? projected : value
   }
 
-  function projectEntries(value: object, project: (key: string, entry: unknown) => unknown): unknown {
+  function projectEntries(
+    value: object,
+    project: (key: string, entry: unknown) => unknown,
+    redactKey?: ToolDiagnosticTextRedactor,
+  ): unknown {
     let changed = false
     const projected: Record<string, unknown> = {}
     for (const [key, entry] of Object.entries(value)) {
+      const safeKey = redactKey ? redactKey(key) : key
       const next = project(key, entry)
-      if (next !== entry) changed = true
-      defineOwnValue(projected, key, next)
+      if (safeKey !== key || next !== entry) changed = true
+      defineOwnValue(projected, safeKey, next)
     }
     return changed || Object.getPrototypeOf(value) !== Object.prototype ? projected : value
   }
@@ -350,8 +356,12 @@ module walk {
   function projectDefinitionMap(value: unknown, walk: Walk, depth: number): unknown {
     if (!value || typeof value !== "object" || Array.isArray(value)) return projectData(value, walk, depth)
     return guarded(value, walk, depth, walk.defMapMemo, schemaCycle, () =>
-      projectEntries(value, (_name, schema) =>
-        isNameList(schema) ? projectNameList(schema, walk) : projectSchemaNode(schema, walk, depth + 1)))
+      projectEntries(
+        value,
+        (_name, schema) =>
+          isNameList(schema) ? projectNameList(schema, walk) : projectSchemaNode(schema, walk, depth + 1),
+        walk.redactText,
+      ))
   }
 
   function isNameListMap(value: unknown): value is Record<string, string[]> {

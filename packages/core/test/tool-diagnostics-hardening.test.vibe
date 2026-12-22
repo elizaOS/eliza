@@ -28,13 +28,19 @@ it("redacts boxed String instances and masks Map entries with boxed sensitive St
   assert.strictEqual(projectedMap.entries[1]?.[1], "leak [SECRET]")
 })
 
-it.effect("redacts secrets inside JSON Schema required, dependentRequired, and dependencies name lists", () =>
+it.effect("redacts secrets inside JSON Schema required, dependentRequired, and dependencies name lists and map keys", () =>
   effect {
     const schema = {
       type: "object",
       required: ["field", "token=sk-live-req1"],
-      dependentRequired: { a: ["dep=sk-live-dep2"] },
-      dependencies: { b: ["legacy=sk-live-leg3"] },
+      dependentRequired: {
+        a: ["dep=sk-live-dep2"],
+        "token=sk-live-depkey1": ["clean"],
+      },
+      dependencies: {
+        b: ["legacy=sk-live-leg3"],
+        "token=sk-live-legkey2": ["clean"],
+      },
     }
     const call = { responseSchema: schema }
     const projected = try Effect.try(() => projectModelCallDiagnosticValueOrThrow(call, maskSecret))
@@ -43,6 +49,9 @@ it.effect("redacts secrets inside JSON Schema required, dependentRequired, and d
     assert.strictEqual(serialized.includes("token=[SECRET]"), true)
     assert.strictEqual(serialized.includes("dep=[SECRET]"), true)
     assert.strictEqual(serialized.includes("legacy=[SECRET]"), true)
+    const projSchema = (projected as { responseSchema: Record<string, Record<string, unknown>> }).responseSchema
+    assert.strictEqual(Object.hasOwn(projSchema.dependentRequired, "token=[SECRET]"), true)
+    assert.strictEqual(Object.hasOwn(projSchema.dependencies, "token=[SECRET]"), true)
   },
 )
 
