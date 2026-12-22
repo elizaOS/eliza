@@ -1,7 +1,7 @@
 // spec/os/android/networkPolicy.md, "A metered hint is Android's own flag for the active network, and anything Android did not answer is unknown"
 import type { HostFacts, PluginPresence } from "../../gen/os__android__bridge.ts"
 import { meteredHint, type CostRead } from "../../gen/os__android__networkPolicy.effect.vibe"
-import { nativeReply } from "./bridge.vibe"
+import { decoded, nativeCall } from "./bridge.vibe"
 import type { MeteredHint, NetworkPolicyPlugin } from "./definitions/network-policy.ts"
 
 module capacitor {
@@ -23,7 +23,11 @@ const NOT_REGISTERED = new Set(["UNIMPLEMENTED", "DISABLED"])
 schema Metered { metered: boolean | null; source: "android-os" }
 
 effect function hint(name: string, plugin: NetworkPolicyPlugin) {
-  const read = try result(nativeReply(name, "getMeteredHint", Metered, () => plugin.getMeteredHint()))
+  const raw = try result(nativeCall(name, "getMeteredHint", () => plugin.getMeteredHint()))
+  if (Result.isSuccess(raw) && typeof raw.success === "object" && raw.success !== null &&
+    Object.keys(raw.success).some((key) => key !== "metered" && key !== "source"))
+    return { metered: null, source: "android-os" } satisfies MeteredHint
+  const read = Result.isSuccess(raw) ? try result(decoded(name, "getMeteredHint", Metered, raw.success)) : raw
   const code = Result.isSuccess(read) ? undefined : match (read.failure) {
     when { _tag: "BridgeUnavailable" }: "UNIMPLEMENTED";
     when { _tag: "NativeRejection", let code }: code;
