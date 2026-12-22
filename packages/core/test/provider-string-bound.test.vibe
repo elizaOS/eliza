@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedProviderStringLength } from "../src/types/provider-integrations.vibe"
+
+it("NaN provider string maximum falls back to the default", () => {
+  assert.strictEqual(boundedProviderStringLength(Number.NaN), 256)
+  assert.strictEqual(boundedProviderStringLength(Number.POSITIVE_INFINITY), 256)
+  assert.strictEqual(boundedProviderStringLength(64), 64)
+})
