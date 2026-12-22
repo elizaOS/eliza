@@ -1,0 +1,88 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(platform: unknown): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform,
+      consent: { state: "granted" },
+      retentionPolicy: {
+        retainAudio: true,
+        retainTranscript: true,
+        scope: "owner-private",
+      },
+    },
+    media: [{
+      id: "media-1",
+      url: "/api/media/0123456789abcdef.mp3",
+      mimeType: "audio/mpeg",
+    }],
+    sourceStreams: [{ id: "stream-1", kind: "local_mic", mediaRefId: "media-1" }],
+    platformParticipants: [],
+    diarizedSpeakers: [{ id: "speaker-1", sourceStreamIds: ["stream-1"] }],
+    entityBindings: [],
+    transcriptSpans: [{
+      id: "span-1",
+      sourceStreamId: "stream-1",
+      speakerId: "speaker-1",
+      startMs: 1000,
+      endMs: 2000,
+      text: "hello",
+      words: [{ text: "hello", startMs: 1000, endMs: 2000 }],
+    }],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+const ERROR =
+  "meeting.platform must be one of: google_meet, teams, zoom, discord, local, imported_corpus, unknown"
+
+it("rejects a platform outside the MeetingArtifactPlatform union", () => {
+  for (const platform of ["banana", "webex", "google-meet", "imported-corpus"]) {
+    const res = validateMeetingArtifact(validArtifact(platform))
+    assert.strictEqual(res.valid, false)
+    assert.include(res.errors, ERROR)
+  }
+})
+
+it("rejects a platform that only differs by case or padding", () => {
+  for (const platform of ["Zoom", "LOCAL", "google_meet "]) {
+    const res = validateMeetingArtifact(validArtifact(platform))
+    assert.strictEqual(res.valid, false)
+    assert.include(res.errors, ERROR)
+  }
+})
+
+it("rejects a missing or non-string platform", () => {
+  for (const platform of [undefined, "", "  ", 42, null, {}]) {
+    const res = validateMeetingArtifact(validArtifact(platform))
+    assert.strictEqual(res.valid, false)
+    assert.include(res.errors, ERROR)
+  }
+})
+
+it("accepts every platform in the union", () => {
+  for (
+    const platform of [
+      "google_meet",
+      "teams",
+      "zoom",
+      "discord",
+      "local",
+      "imported_corpus",
+      "unknown",
+    ]
+  ) {
+    const res = validateMeetingArtifact(validArtifact(platform))
+    assert.strictEqual(res.valid, true)
+    assert.deepStrictEqual(res.errors, [])
+  }
+})
