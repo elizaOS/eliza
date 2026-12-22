@@ -409,7 +409,8 @@ module node {
               )
             : attached
           if ((params.componentType || params.componentDataFilter) && matching.length === 0) return []
-          return [ent.id ? { ...ent, components: params.includeAllComponents ? attached : matching } : ent]
+          const hasComponentQuery = Boolean(params.componentType || params.componentDataFilter)
+          return [ent.id ? { ...ent, components: params.includeAllComponents ? attached : hasComponentQuery ? matching : undefined } : ent]
         })
       }
       return slicePage(list, params.offset, params.limit)
