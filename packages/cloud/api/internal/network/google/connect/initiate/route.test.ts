@@ -205,4 +205,65 @@ describe("POST /api/internal/network/google/connect/initiate", () => {
     expect(policyMismatch.status).toBe(403);
     expect(initiateCalls).toBe(0);
   });
+
+  test("allows staging Pages /connect doors ONLY in staging/dev/test and fails closed when ENVIRONMENT is production or omitted", async () => {
+    const app = new Hono().route(
+      NETWORK_GOOGLE_CONNECT_INITIATE_PATH,
+      createNetworkGoogleConnectInitiateApp({
+        resolveOwner: async () => ({
+          userId: USER_ID,
+          organizationId: ORG_ID,
+          phoneNumber: PHONE,
+        }),
+        listCredentials: async () => [],
+        initiateConnection: async (args) => ({
+          provider: "google",
+          side: "owner",
+          mode: "cloud_managed",
+          requestedCapabilities: [
+            "google.basic_identity",
+            "google.calendar.read",
+            "google.gmail.triage",
+          ],
+          redirectUri: args.redirectUrl ?? "/cloud/connectors",
+          authUrl:
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&state=state-staging-1",
+          state: "state-staging-1",
+        }),
+      }),
+    );
+
+    const payload = {
+      personId: PERSON_ID,
+      phoneNumber: PHONE,
+      redirectUrl:
+        "https://ntwrk-party-staging.pages.dev/connect?connected=google",
+    };
+
+    // Allowed in explicit staging environment
+    const stagingRes = await signedPost(app, payload, {
+      env: { ENVIRONMENT: "staging" },
+    });
+    expect(stagingRes.status).toBe(200);
+
+    // Non-/connect path on staging Pages door MUST be rejected
+    const badPathRes = await signedPost(
+      app,
+      {
+        ...payload,
+        redirectUrl: "https://ntwrk-party-staging.pages.dev/other",
+      },
+      { env: { ENVIRONMENT: "staging" } },
+    );
+    expect(badPathRes.status).toBe(400);
+
+    // Rejected in production AND when ENVIRONMENT is omitted (fail closed)
+    const prodRes = await signedPost(app, payload, {
+      env: { ENVIRONMENT: "production" },
+    });
+    expect(prodRes.status).toBe(400);
+
+    const omittedEnvRes = await signedPost(app, payload);
+    expect(omittedEnvRes.status).toBe(400);
+  });
 });

@@ -83,6 +83,19 @@ const NETWORK_GOOGLE_ALLOWED_HOSTS = [
   "eliza.app",
 ];
 
+const NETWORK_GOOGLE_STAGING_ORIGINS = new Set([
+  "https://ntwrk-party-staging.pages.dev",
+  "https://friends-help-staging.pages.dev",
+  "https://slop-date-staging.pages.dev",
+  "https://peon-biz-staging.pages.dev",
+]);
+
+const NETWORK_NON_PROD_ENVIRONMENTS = new Set([
+  "staging",
+  "development",
+  "test",
+]);
+
 function isLoopbackHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
   return lower === "localhost" || lower === "127.0.0.1" || lower === "[::1]";
@@ -105,6 +118,9 @@ export function isAllowedNetworkGoogleRedirectUrl(
   } catch {
     return false;
   }
+  if (parsed.username || parsed.password || parsed.hash) {
+    return false;
+  }
   const allowDevLoopback =
     env.NODE_ENV !== "production" &&
     parsed.protocol === "http:" &&
@@ -118,6 +134,19 @@ export function isAllowedNetworkGoogleRedirectUrl(
     NETWORK_GOOGLE_ALLOWED_HOSTS.some(
       (allowed) => host === allowed || host.endsWith(`.${allowed}`),
     )
+  ) {
+    return true;
+  }
+  const normalizedEnv =
+    typeof env.ENVIRONMENT === "string"
+      ? env.ENVIRONMENT.trim().toLowerCase()
+      : undefined;
+  if (
+    normalizedEnv !== undefined &&
+    NETWORK_NON_PROD_ENVIRONMENTS.has(normalizedEnv) &&
+    !parsed.port &&
+    parsed.pathname === "/connect" &&
+    NETWORK_GOOGLE_STAGING_ORIGINS.has(parsed.origin)
   ) {
     return true;
   }
