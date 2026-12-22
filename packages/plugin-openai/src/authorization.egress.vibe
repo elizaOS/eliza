@@ -6,7 +6,7 @@ module node {
   import { credentialOrigin, type OpenAiCredential } from "./config.vibe"
 
   export function boundedOpenAiTimeoutMs(timeoutMs: number | undefined): number | undefined {
-    return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : undefined
+    return timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs >= 0 && timeoutMs <= 4294967295 ? timeoutMs : undefined
   }
 
   export function postConfidential(

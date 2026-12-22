@@ -6,4 +6,6 @@ it("NaN fetch timeout falls back to no timeout", () => {
   assert.strictEqual(boundedOpenAiTimeoutMs(Number.POSITIVE_INFINITY), undefined)
   assert.strictEqual(boundedOpenAiTimeoutMs(undefined), undefined)
   assert.strictEqual(boundedOpenAiTimeoutMs(5000), 5000)
+  assert.strictEqual(boundedOpenAiTimeoutMs(-1), undefined)
+  assert.strictEqual(boundedOpenAiTimeoutMs(4294967296), undefined)
 })
