@@ -3,9 +3,11 @@ import { boundedTaskLimit, buildOrchestratorWidgetSnapshot } from "../src/tasks-
 
 it("NaN task limits fall back to the defaults", () => {
   assert.strictEqual(boundedTaskLimit(Number.NaN, 20), 20)
-  assert.strictEqual(boundedTaskLimit(Number.POSITIVE_INFINITY, 50), 50)
+  assert.strictEqual(boundedTaskLimit(Number.POSITIVE_INFINITY, 50), 100)
+  assert.strictEqual(boundedTaskLimit(Number.NEGATIVE_INFINITY, 50), 1)
   assert.strictEqual(boundedTaskLimit(undefined, 50), 50)
   assert.strictEqual(boundedTaskLimit(5, 20), 5)
   assert.strictEqual(boundedTaskLimit(500, 20), 100)
   assert.strictEqual(buildOrchestratorWidgetSnapshot([], Number.NaN).totalCount, 0)
+  assert.strictEqual(buildOrchestratorWidgetSnapshot([{ task: { id: "t1", title: "T", status: "running", updatedAt: 1 }, sessions: [] }] as never, Number.NaN).tasks.length, 1)
 })
