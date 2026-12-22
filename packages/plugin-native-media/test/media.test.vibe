@@ -23,7 +23,7 @@ const mediaRevision = Brand.nominal<MediaRevision>()
 const editSessionId = Brand.nominal<EditSessionId>()
 const editOperationId = Brand.nominal<EditOperationId>()
 
-function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images: "full", videos: "full" }) {
+function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images: "full", videos: "full" }, itemOwned?: boolean) {
   const calls = { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 }
   const replaceFlags: boolean[] = []
 
@@ -44,6 +44,7 @@ function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images:
         size: 123456,
         revision: options.revision ?? "rev-3",
         image: "data:image/jpeg;base64,AAAA",
+        ...(itemOwned === undefined ? {} : { owned: itemOwned }),
       }
     },
     share: async () => ({ status: "opened" }),
@@ -207,6 +208,13 @@ it.effect('Provider revision drift, user scope mismatch, missing owner review, o
     ownerReviewed: false,
   }, client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
 
+  const ownedOnly = createFakePhotosBridge({ scope: "owned", images: "owned", videos: "owned" }, false)
+  const nonOwnedRead = readReviewedMedia({
+    id,
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+  }, ownedOnly.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
   const denied = createFakePhotosBridge({ scope: "denied", images: "denied", videos: "denied" })
   const deniedTrash = trashReviewedMedia({
     reviewed: reviewedFence,
@@ -220,6 +228,8 @@ it.effect('Provider revision drift, user scope mismatch, missing owner review, o
     unreviewedReplace,
     unreviewedDelete,
     deniedTrash,
+    nonOwnedRead,
+    ownedOnlyCalls: ownedOnly.calls,
     calls,
     deniedCalls: denied.calls,
   }, {
@@ -228,6 +238,8 @@ it.effect('Provider revision drift, user scope mismatch, missing owner review, o
     unreviewedReplace: "ReplaceOriginal",
     unreviewedDelete: "PermanentlyDeleteMedia",
     deniedTrash: "TrashMedia",
+    nonOwnedRead: "ReadMediaBytes",
+    ownedOnlyCalls: { readPermitted: 1, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
     calls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
     deniedCalls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
   })
