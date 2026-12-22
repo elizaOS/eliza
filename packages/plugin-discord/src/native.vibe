@@ -96,8 +96,12 @@ module node {
     return mediaType === "application/json" || mediaType.endsWith("+json")
   }
 
+  export function boundedProbeTimeoutMs(timeoutMs: number | undefined): number {
+    return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : 10_000
+  }
+
   export async function boundedJsonProbe(opts: BoundedJsonProbeOptions): Promise<BoundedJsonProbeResult> {
-    const signal = AbortSignal.timeout(Math.max(100, opts.timeoutMs))
+    const signal = AbortSignal.timeout(Math.max(100, boundedProbeTimeoutMs(opts.timeoutMs)))
     let response: Response
     try {
       response = await globalThis.fetch(opts.url, {
@@ -232,6 +236,7 @@ export function discordPcmToPipelineFrame(
 
 export {
   boundedJsonProbe,
+  boundedProbeTimeoutMs,
   defaultDiscordStateDir,
   fileExistsSyncSafe,
   loadOptionalDiscordVoiceModule,
