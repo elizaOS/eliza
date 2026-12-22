@@ -319,3 +319,29 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   const unconfirmedDelete = Effect.flip(client.deleteFilePermanently("file_123", { ownerConfirmed: false })) catch () => null
   assert.equal(unconfirmedDelete?._tag, "DriveValidationFailed")
 })
+
+it.effect(`managedDriveClient refuses a storage quota whose parts exceed their whole (${story.validation})`, effect () => {
+  const replies: unknown[] = [
+    { storageQuota: { limit: "1000", usage: "100", usageInDrive: "80", usageInDriveTrash: "10" } },
+    { storageQuota: { limit: "1000", usage: "100", usageInDrive: "200", usageInDriveTrash: "10" } },
+    { storageQuota: { limit: "1000", usage: "300", usageInDrive: "200", usageInDriveTrash: "250" } },
+    { storageQuota: { usage: -1.5, usageInDrive: "", usageInDriveTrash: "abc" } },
+  ]
+  const transport: ManagedDriveTransport = {
+    effect request(_path, _options) {
+      return replies.shift()
+    },
+  }
+  const client = managedDriveClient(transport)
+  const accepted = try client.getAbout()
+  const driveExceedsUsage = try Effect.flip(client.getAbout())
+  const trashExceedsDrive = try Effect.flip(client.getAbout())
+  const uncountable = try Effect.flip(client.getAbout())
+  try Effect.try(() => {
+    assert.equal(accepted.storageQuota.usage, 100)
+    assert.equal(accepted.storageQuota.usageInDriveTrash, 10)
+    assert.instanceOf(driveExceedsUsage, DriveProtocolFailed)
+    assert.instanceOf(trashExceedsDrive, DriveProtocolFailed)
+    assert.instanceOf(uncountable, DriveProtocolFailed)
+  })
+})
