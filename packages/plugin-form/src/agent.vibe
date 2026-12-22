@@ -165,8 +165,10 @@ export const formSubmitAction: Action = defineAction(formSubmitInstance, {
   description: "Submit the participant's active conversational form once every active required field is confirmed.",
   describe: { sessionId: "Optional form session identifier to submit." },
   validate: async (runtime, message) => {
-    const target = await resolveTargetSession(runtime, String(message.entityId), undefined, ["WorkingForm"])
-    return target !== undefined && requiredAnswersConfirmed(target.session)
+    const service = serviceOf(runtime, formServiceKey)
+    if (service === null) return false
+    const sessions = await service.listSessions(String(message.entityId))
+    return sessions.some((record) => record.session.formPhase === "WorkingForm" && requiredAnswersConfirmed(record.session))
   },
   handle: {
     SubmitForm: async (input, { runtime, message }) => {
