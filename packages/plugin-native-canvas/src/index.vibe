@@ -85,6 +85,9 @@ export effect function drawCanvasLayer(input: { frame: CanvasFrame; canvasId: st
 export effect function clearCanvas(input: { frame: CanvasFrame; canvasId: string; rect?: CanvasRect; layerId?: string }, port: CanvasPlugin = Canvas) {
   const { frame, canvasId, rect, layerId } = input
   if (!hasValidFrameDimensions(frame)) throw new CanvasOperationRefused({ canvasId, operation: "ClearCanvas" })
+  if (rect !== undefined && (!Number.isFinite(rect.x) || !Number.isFinite(rect.y))) {
+    throw new CanvasOperationRefused({ canvasId, operation: "ClearCanvas" })
+  }
   let layerExists = true
   if (layerId !== undefined) {
     const layers = try nativeReply("ElizaCanvas", "getLayers", Layers, () => port.getLayers({ canvasId }))
