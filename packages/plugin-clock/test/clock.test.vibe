@@ -297,7 +297,7 @@ journey(`Import alarms, timers and cities from a snapshot once, and keep what ch
       { id: "timer-a", label: "Pasta", durationMs: 10 * minute, remainingMs: 10 * minute, status: "running", startedAtMs: morning - 4 * minute, endAtMs: morning + 6 * minute, ringStartedAtMs: null, revision: 2, updatedAtMs: morning },
       { id: "timer-b", label: "Kettle", durationMs: 3 * minute, remainingMs: 0, status: "ringing", startedAtMs: null, endAtMs: morning - minute, ringStartedAtMs: null, revision: 3, updatedAtMs: morning },
     ],
-    world: [{ id: "asia-tokyo", city: "Tokyo", region: "Japan", timeZone: "Asia/Tokyo", order: 0 }, { id: "x", city: "Nowhere", region: "", timeZone: "Mars/Olympus", order: 1 }],
+    world: [{ id: "asia-tokyo", city: "Tokyo", region: "Japan", timeZone: "Asia/Tokyo", order: 1 }, { id: "europe-paris", city: "Paris", region: "France", timeZone: "Europe/Paris", order: 0 }, { id: "x", city: "Nowhere", region: "", timeZone: "Mars/Olympus", order: 2 }],
     deletedAlarmIds: [], deletedTimerIds: [],
   }))
   const imported = async () => {
@@ -313,7 +313,7 @@ journey(`Import alarms, timers and cities from a snapshot once, and keep what ch
   assert.deepStrictEqual(deviceAlerts(first).alerts.map((alert) => [alert.remoteId, alert.at, alert.ringing, alert.kind === "alarm" ? alert.zone : ""]), [
     ["alarm-1", Date.UTC(2026, 11, 1, 7, 0), false, "UTC"], ["alarm-3", morning + 5 * minute, false, "UTC"], ["timer-2", morning + 6 * minute, false, ""], ["timer-3", morning - minute, true, ""],
   ])
-  assert.deepStrictEqual(first.world.cities.map((id) => cityById(id)?.city), ["Tokyo"])
+  assert.deepStrictEqual(first.world.cities.map((id) => cityById(id)?.city), ["Paris", "Tokyo"])
   keep(dir, "clock-import.json", "{")
   const second = await imported()
   assert.deepStrictEqual([second.alarms.items, second.posted], [first.alarms.items, []])
@@ -328,7 +328,7 @@ journey(`Import alarms, timers and cities from a snapshot once, and keep what ch
   await run(agent.phone.alarm({ type: "requestDelete", id: 2 }))
   await agent.stop()
   const third = await imported()
-  assert.deepStrictEqual(third.world.cities, [])
+  assert.deepStrictEqual(third.world.cities.map((id) => cityById(id)?.city), ["Tokyo"])
   assert.deepStrictEqual(third.alarms.items.map((alarm) => alarm.id), [1, 3])
 })
 
