@@ -891,7 +891,9 @@ async function fetchBridgeChats(
   signal: AbortSignal,
   wantedWire?: string,
 ): Promise<Map<string, SignalChat>> {
-  let limit = Math.max(1, Math.trunc(initialLimit))
+  let limit = Number.isFinite(initialLimit)
+    ? Math.min(MAX_BRIDGE_CHAT_FETCH, Math.max(1, Math.trunc(initialLimit)))
+    : initialLimit > 0 ? MAX_BRIDGE_CHAT_FETCH : 1
   while (true) {
     const page = await fetchBridgeChatPage(ctx, limit, signal)
     const foundWanted = wantedWire === undefined || page.chats.has(wantedWire)

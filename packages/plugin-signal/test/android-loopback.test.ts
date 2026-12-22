@@ -1097,6 +1097,11 @@ it('pages and looks up loopback chats beyond the first 200 bridge chats (spec/si
     const freshApi = createAndroidLoopbackSignalApi(bridge.baseUrl, TEST_TOKEN, 10_000)
     const lookedUp = await freshApi.chat(`aci:${PEER_UUID}`, signal)
     assert.strictEqual(lookedUp?.title, "Alice")
+    await api.chats({ filter: "all", query: "", limit: 1_000_000 }, signal)
+    const chatLimits = bridge.requests
+      .filter((request) => request.method === "GET" && request.path === "/chats")
+      .map((request) => Number(new URLSearchParams(request.query).get("limit")))
+    assert.ok(chatLimits.length > 0 && chatLimits.every((limit) => limit <= 10_000))
   } finally {
     await bridge.close()
   }
