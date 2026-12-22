@@ -8,20 +8,22 @@ export function meetingText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-const MEETING_FIELDS = new Set(["schemaVersion", "artifactId", "id", "speakerId", "entityBindingId", "mergedIntoEntityId", "entityId", "status", "kind", "captureMode", "platform", "provenance", "displayName"])
+const MEETING_FIELDS = new Set(["schemaVersion", "artifactId", "id", "speakerId", "entityBindingId", "mergedIntoEntityId", "entityId", "status", "kind", "captureMode", "platform", "provenance"])
 
-export function meetingValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+export function meetingValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string, parentField?: string): unknown {
   // Keys read however they are spelled; only the identifier fields above
   // are canonicalised as values, every other string round-trips verbatim
   // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
   // through, cycles/shared references stay shared via the memo, colliding
   // keys keep the first value, and __proto__ lands as an own property.
-  if (typeof value === "string") return field !== undefined && MEETING_FIELDS.has(field) ? meetingText(value) : value
+  // displayName is content and round-trips verbatim (joiners included);
+  // only the consent state enum is canonicalised, at its own path.
+  if (typeof value === "string") return field !== undefined && (MEETING_FIELDS.has(field) || (field === "state" && parentField === "consent")) ? meetingText(value) : value
   if (Array.isArray(value)) {
     if (seen.has(value)) return seen.get(value)
     const items: unknown[] = []
     seen.set(value, items)
-    for (const item of value) items.push(meetingValue(item, seen, field))
+    for (const item of value) items.push(meetingValue(item, seen, field, parentField))
     return items
   }
   if (typeof value === "object" && value !== null) {
@@ -33,7 +35,7 @@ export function meetingValue(value: unknown, seen: WeakMap<object, unknown> = ne
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
       const name = meetingText(key)
       if (Object.hasOwn(plain, name)) continue
-      Object.defineProperty(plain, name, { value: meetingValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+      Object.defineProperty(plain, name, { value: meetingValue(item, seen, name, field), enumerable: true, writable: true, configurable: true })
     }
     return plain
   }
