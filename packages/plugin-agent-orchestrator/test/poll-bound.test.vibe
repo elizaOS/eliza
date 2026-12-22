@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPollBound } from "../src/optimization.vibe"
+
+it("NaN poll bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedPollBound(Number.NaN, 10), 10)
+  assert.strictEqual(boundedPollBound(Number.NaN, 250), 250)
+  assert.strictEqual(boundedPollBound(undefined, 10), 10)
+  assert.strictEqual(boundedPollBound(4, 10), 4)
+})

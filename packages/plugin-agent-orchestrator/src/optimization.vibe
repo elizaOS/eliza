@@ -320,19 +320,25 @@ export effect function dispatchParallelBatch<I, O, E>(
   return try Effect.forEach(items, (item, index) => worker(item, index), { concurrency: limit })
 }
 
+export function boundedPollBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export effect function pollSessionsBatched<S, E>(
   sessionIds: readonly string[],
   readSession: (id: string) => S!E,
   isDone: (state: S) => boolean,
-  maxRounds = 10,
-  intervalMs = 250,
+  maxRounds?: number,
+  intervalMs?: number,
 ): readonly S[]!E {
+  const boundedMaxRounds = boundedPollBound(maxRounds, 10)
+  const boundedIntervalMs = boundedPollBound(intervalMs, 250)
   let latest: S[] = []
-  for (let round = 0; round < maxRounds; round += 1) {
+  for (let round = 0; round < boundedMaxRounds; round += 1) {
     latest = try Effect.forEach(sessionIds, (id) => readSession(id), { concurrency: "unbounded" })
     if (latest.every((item) => isDone(item))) return latest
-    if (round + 1 < maxRounds && intervalMs > 0) {
-      try sleep(Duration.millis(intervalMs))
+    if (round + 1 < boundedMaxRounds && boundedIntervalMs > 0) {
+      try sleep(Duration.millis(boundedIntervalMs))
     }
   }
   return latest
