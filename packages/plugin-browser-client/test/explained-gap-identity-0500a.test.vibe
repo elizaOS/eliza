@@ -1,0 +1,18 @@
+// spec/browser/manualActivity.md, "Story: Ask about manual activity when the browser's record leaves it uncertain"
+import { assert, it } from "@effect/vitest"
+import { explainedGapIdentity } from "../src/manual-activity.vibe"
+
+it("keeps explained gaps with colons in their ids distinct (spec/browser/manualActivity.md, \"Story: Ask about manual activity when the browser's record leaves it uncertain\")", () => {
+  assert.notStrictEqual(
+    explainedGapIdentity(1, "doc:a", "gap"),
+    explainedGapIdentity(1, "doc", "a:gap"),
+  )
+  assert.strictEqual(
+    explainedGapIdentity(1, "doc:a", "gap"),
+    explainedGapIdentity(1, "doc:a", "gap"),
+  )
+  assert.notStrictEqual(
+    explainedGapIdentity(1, "doc", "gap"),
+    explainedGapIdentity(2, "doc", "gap"),
+  )
+})
