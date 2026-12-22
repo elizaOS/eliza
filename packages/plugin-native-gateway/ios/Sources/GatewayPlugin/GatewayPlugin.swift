@@ -43,6 +43,8 @@ public class GatewayPlugin: CAPPlugin, CAPBridgedPlugin {
     private var backoffMs: TimeInterval = 0.8
     private var reconnectTimer: Timer?
     private var connectContinuation: CheckedContinuation<JSObject, Error>?
+    private var connectRequestId: String?
+    private var authenticated = false
 }
 
 extension GatewayPlugin {
@@ -256,7 +258,7 @@ extension GatewayPlugin {
     }
 
     @objc func isConnected(_ call: CAPPluginCall) {
-        let connected = webSocket != nil && webSocket?.state == .running
+        let connected = authenticated && webSocket != nil && webSocket?.state == .running
         call.resolve(["connected": connected])
     }
 
@@ -266,7 +268,7 @@ extension GatewayPlugin {
             return
         }
 
-        guard let ws = webSocket, ws.state == .running else {
+        guard authenticated, let ws = webSocket, ws.state == .running else {
             call.resolve([
                 "ok": false,
                 "error": [
@@ -373,7 +375,10 @@ extension GatewayPlugin {
                 "params": params
             ]
 
-            // Store continuation for response
+            // Store continuation for response; only the reply to this exact
+            // request id may complete the handshake.
+            self.authenticated = false
+            self.connectRequestId = id
             self.connectContinuation = continuation
 
             do {
@@ -381,6 +386,7 @@ extension GatewayPlugin {
                 guard let jsonString = String(data: jsonData, encoding: .utf8) else {
                     continuation.resume(throwing: NSError(domain: "GatewayPlugin", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to serialize connect frame"]))
                     self.connectContinuation = nil
+                    self.connectRequestId = nil
                     return
                 }
 
@@ -388,6 +394,7 @@ extension GatewayPlugin {
                     if let error = error {
                         self?.connectContinuation?.resume(throwing: error)
                         self?.connectContinuation = nil
+                        self?.connectRequestId = nil
                     }
                     // Response will come via receiveMessage
                 }
@@ -397,6 +404,7 @@ extension GatewayPlugin {
                     if self?.connectContinuation != nil {
                         self?.connectContinuation?.resume(throwing: NSError(domain: "GatewayPlugin", code: -1, userInfo: [NSLocalizedDescriptionKey: "Connection timeout"]))
                         self?.connectContinuation = nil
+                        self?.connectRequestId = nil
                     }
                 }
             } catch {
@@ -487,10 +495,14 @@ extension GatewayPlugin {
         if frameType == "res" {
             guard let id = json["id"] as? String else { return }
 
-            // Check if this is the connect response
-            if connectContinuation != nil {
+            // Only the reply to our own connect request completes the
+            // handshake; any other response frame falls through to the
+            // pending-request table (mirrors the Android gateway plugin).
+            if connectContinuation != nil, id == connectRequestId {
                 let ok = json["ok"] as? Bool ?? false
-                if ok, let payload = json["payload"] as? [String: Any] {
+                if ok, let payload = json["payload"] as? [String: Any],
+                   (payload["protocol"] as? Int ?? 3) == 3 {
+                    authenticated = true
                     handleHelloOk(payload)
                     let result: JSObject = [
                         "connected": true,
@@ -503,10 +515,12 @@ extension GatewayPlugin {
                     ]
                     connectContinuation?.resume(returning: result)
                     connectContinuation = nil
+                    connectRequestId = nil
                 } else {
                     let errorMsg = (json["error"] as? [String: Any])?["message"] as? String ?? "Connection failed"
                     connectContinuation?.resume(throwing: NSError(domain: "GatewayPlugin", code: -1, userInfo: [NSLocalizedDescriptionKey: errorMsg]))
                     connectContinuation = nil
+                    connectRequestId = nil
                 }
                 return
             }
@@ -527,8 +541,10 @@ extension GatewayPlugin {
             return
         }
 
-        // Handle event frames
+        // Handle event frames; nothing is delivered before the handshake
+        // has authenticated this connection.
         if frameType == "event" {
+            guard authenticated else { return }
             guard let event = json["event"] as? String else { return }
             let payload = json["payload"]
             let seq = json["seq"] as? Int
@@ -573,6 +589,8 @@ extension GatewayPlugin {
 
     private func handleClose(error: Error?) {
         webSocket = nil
+        authenticated = false
+        connectRequestId = nil
 
         // Reject all pending requests
         for (_, pending) in pendingRequests {
@@ -620,6 +638,8 @@ extension GatewayPlugin {
     }
 
     private func closeConnection() {
+        authenticated = false
+        connectRequestId = nil
         webSocket?.cancel(with: .goingAway, reason: nil)
         webSocket = nil
         urlSession?.invalidateAndCancel()
