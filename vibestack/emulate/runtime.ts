@@ -207,6 +207,10 @@ function readProcessRecord(filePath: string): ManagedEmulatorProcess | undefined
     if (
       typeof parsed.service !== "string"
       || typeof parsed.pid !== "number"
+      || !Number.isInteger(parsed.pid)
+      || parsed.pid <= 0
+      || (parsed.port !== undefined
+        && (typeof parsed.port !== "number" || !Number.isInteger(parsed.port) || parsed.port < 1 || parsed.port > 65_535))
       || typeof parsed.startCommand !== "string"
       || typeof parsed.baseUrlEnv !== "string"
       || typeof parsed.logFile !== "string"
