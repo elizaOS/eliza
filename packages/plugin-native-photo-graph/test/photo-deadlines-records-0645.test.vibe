@@ -1,0 +1,48 @@
+import { assert, it } from "@effect/vitest"
+import {
+  PhotoGraphRefused,
+  listUpcomingDeadlines,
+  type PhotoGraphPlugin,
+  type PhotoGraphRecord,
+} from "../src/index.vibe"
+
+it.effect("an upcoming deadline with no readable day or impossible place is refused", effect () => {
+  const receipt: PhotoGraphRecord = {
+    id: "asset:receipt",
+    source: "screenshot",
+    kind: "receipt",
+    title: "Receipt",
+    summary: "Return window 14 days",
+    url: null,
+    placeName: null,
+    merchant: null,
+    amountText: null,
+    latitude: null,
+    longitude: null,
+    deadlineAt: "2026-12-03T00:00:00Z",
+    capturedAt: "2026-11-18T10:00:00Z",
+  }
+  let deadlines: PhotoGraphRecord[] = [{ ...receipt, deadlineAt: null }]
+  const port = {
+    getUpcomingDeadlines: async () => ({ deadlines }),
+  } as unknown as PhotoGraphPlugin
+
+  const noDay = listUpcomingDeadlines(45, port) catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused" : "other"
+  assert.strictEqual(noDay, "refused")
+
+  deadlines = [{ ...receipt, deadlineAt: "not-a-day" }]
+  const badDay = listUpcomingDeadlines(45, port) catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused" : "other"
+  assert.strictEqual(badDay, "refused")
+
+  deadlines = [{ ...receipt, latitude: 999, longitude: 0 }]
+  const badPlace = listUpcomingDeadlines(45, port) catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused" : "other"
+  assert.strictEqual(badPlace, "refused")
+
+  deadlines = [receipt]
+  const listed = try listUpcomingDeadlines(45, port)
+  assert.strictEqual(listed.deadlines.length, 1)
+  assert.strictEqual(listed.deadlines[0]?.deadlineAt, "2026-12-03T00:00:00Z")
+})
