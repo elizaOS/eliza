@@ -235,7 +235,9 @@ function directAudio(raw: unknown): URL | undefined {
 
 effect function inspectVideoPage(url: URL) {
   const raw = try tryPromise({ try: (signal) => inspect(url, signal), catch: (cause) => new VideoFailure({ reason: "Video site metadata could not be read.", cause }) })
-  const info = try Schema.decodeUnknownEffect(videoMetadata)(raw)
+  const info = Schema.decodeUnknownEffect(videoMetadata)(raw) catch effect (cause) => {
+    throw new VideoFailure({ reason: "Video site metadata could not be read.", cause })
+  }
   const date = info.upload_date
   const uploaded = date !== undefined && /^\d{8}$/.test(date) && compactVideoDateValid(Number(date.slice(0, 4)), Number(date.slice(4, 6)), Number(date.slice(6)))
     ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}` : undefined
