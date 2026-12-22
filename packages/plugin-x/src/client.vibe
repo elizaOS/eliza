@@ -159,7 +159,13 @@ export function parseTweetPayload(tweetV2: RawTweetV2, includes?: RawIncludesV2)
     if (matchedPoll) {
       poll = {
         id: matchedPoll.id,
-        options: (matchedPoll.options ?? []).map((o) => ({
+        options: [...(matchedPoll.options ?? [])]
+          .sort(
+            (a, b) =>
+              (a.position ?? Number.MAX_SAFE_INTEGER) -
+              (b.position ?? Number.MAX_SAFE_INTEGER),
+          )
+          .map((o) => ({
           ...(o.position !== undefined ? { position: o.position } : {}),
           label: o.label,
           ...(o.votes !== undefined ? { votes: o.votes } : {}),
