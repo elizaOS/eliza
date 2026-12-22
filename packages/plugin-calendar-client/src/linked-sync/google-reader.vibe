@@ -117,11 +117,13 @@ export effect function googleCalendarReadEvent(event: GoogleCalendarEvent, calen
   } else if (timeZone !== null) {
     try Effect.try({ try: () => new Intl.DateTimeFormat("en-US", { timeZone }), catch: () => new GoogleCalendarInvalidResponse() })
   }
+  const readTimeZone = event.isAllDay ? "UTC" : event.timezone ?? calendar.timeZone ?? "UTC"
   return {
     id: `${calendar.id}:${encodeURIComponent(event.externalId)}`, calendarId: calendar.id, providerEventId: event.externalId,
     title: event.title || "Untitled event", body: event.description, location: event.location, begin, end, allDay: event.isAllDay,
-    timeZone: event.isAllDay ? "UTC" : event.timezone ?? calendar.timeZone ?? "UTC",
-    revision: JSON.stringify([event.externalId, event.startAt, event.endAt, event.status, event.title, event.description, event.location]),
+    timeZone: readTimeZone,
+    revision: JSON.stringify([event.externalId, event.startAt, event.endAt, event.status, event.title, event.description, event.location,
+      event.isAllDay, readTimeZone, begin, end]),
     source: "google", readOnly: true,
   }
 }

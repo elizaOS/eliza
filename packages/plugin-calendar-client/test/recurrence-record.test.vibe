@@ -1,6 +1,6 @@
 // spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"
 import { assert, it } from "@effect/vitest"
-import { RecurrenceRecord } from "../src/index.vibe"
+import { googleCalendarReadEvent, RecurrenceRecord, type GoogleCalendarEvent, type GoogleCalendarSource } from "../src/index.vibe"
 
 it.effect('A repeating create carries its reviewed recurrence and reads back with it (spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it")', () => effect {
   const decode = Schema.decodeUnknownOption(RecurrenceRecord)
@@ -9,5 +9,26 @@ it.effect('A repeating create carries its reviewed recurrence and reads back wit
     assert.isTrue(Option.isNone(decode({ rule: "weekly", excluded: ["2026-02-29T00:00:00Z"] })))
     assert.isTrue(Option.isSome(decode({ rule: "daily", until: "2024-02-29T00:00:00Z" })))
     assert.isTrue(Option.isSome(decode({ rule: "daily", until: "2026-03-02T00:00:00.123Z", excluded: ["2026-03-01T00:00:00Z"] })))
+  })
+})
+
+it.effect("A Google calendar read revision changes when its time zone or all-day shape changes", () => effect {
+  const calendar: GoogleCalendarSource = {
+    id: "google:grant:primary", name: "Primary", account: "owner@example.com", connectionId: "grant",
+    providerCalendarId: "primary", timeZone: "UTC", primary: true, source: "google", readOnly: true,
+  }
+  const event: GoogleCalendarEvent = {
+    externalId: "event-1", calendarId: "primary", title: "Planning", description: "", location: "", status: "confirmed",
+    startAt: "2026-11-24T15:00:00.000Z", endAt: "2026-11-24T16:00:00.000Z", isAllDay: false,
+    timezone: "America/New_York", htmlLink: null, conferenceLink: null, organizer: null, metadata: {}, attendees: [],
+  }
+  const newYork = try googleCalendarReadEvent(event, calendar)
+  const losAngeles = try googleCalendarReadEvent({ ...event, timezone: "America/Los_Angeles" }, calendar)
+  const day = { startAt: "2026-11-24T00:00:00.000Z", endAt: "2026-11-25T00:00:00.000Z", timezone: "UTC" }
+  const timedUtc = try googleCalendarReadEvent({ ...event, ...day }, calendar)
+  const allDay = try googleCalendarReadEvent({ ...event, ...day, isAllDay: true }, calendar)
+  try Effect.try(() => {
+    assert.notStrictEqual(newYork.revision, losAngeles.revision)
+    assert.notStrictEqual(timedUtc.revision, allDay.revision)
   })
 })
