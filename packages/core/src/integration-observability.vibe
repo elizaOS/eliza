@@ -98,7 +98,8 @@ function inferErrorKind(error: unknown): string | undefined {
   }
   if (typeof error !== "string") return undefined
   const message = error.toLowerCase()
-  if (message.includes("timeout") || message.includes("timed out")) return "timeout"
+  const normalized = message.replace(/[-_]+/g, " ")
+  if (normalized.includes("timeout") || normalized.includes("timed out") || normalized.includes("time out")) return "timeout"
   const trimmed = error.trim()
   return /^[a-z0-9][a-z0-9_-]*$/i.test(trimmed) ? sanitizeToken(trimmed) : undefined
 }
