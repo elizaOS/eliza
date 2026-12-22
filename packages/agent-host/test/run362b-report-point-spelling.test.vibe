@@ -6,4 +6,17 @@ it("No report point settles that its spelling does not name", () => {
   assert.strictEqual(settledArguments({ told: [{ point: "1", sentence: "done" }] }).told.get(1)?.[0], "done")
   assert.strictEqual(settledArguments({ told: [{ point: 0, sentence: "done" }] }).told.size, 0)
   assert.strictEqual(settledArguments({ told: [{ point: -1, sentence: "done" }] }).told.size, 0)
+  // A JSON number carries no spelling, so 1.0 settles point 1; a string
+  // must spell the point canonically (surrounding whitespace aside).
+  assert.strictEqual(settledArguments({ told: [{ point: 1.0, sentence: "done" }] }).told.get(1)?.[0], "done")
+  assert.strictEqual(settledArguments({ told: [{ point: "1.0", sentence: "done" }] }).told.size, 0)
+  assert.strictEqual(settledArguments({ told: [{ point: "01", sentence: "done" }] }).told.size, 0)
+  assert.strictEqual(settledArguments({ told: [{ point: "+1", sentence: "done" }] }).told.size, 0)
+  assert.strictEqual(settledArguments({ told: [{ point: " 1 ", sentence: "done" }] }).told.get(1)?.[0], "done")
+  assert.strictEqual(settledArguments({ told: [{ point: "", sentence: "done" }] }).told.size, 0)
+  assert.strictEqual(settledArguments({ told: [{ point: 9007199254740993, sentence: "done" }] }).told.size, 0)
+  assert.strictEqual(settledArguments({ told: [{ point: "9007199254740993", sentence: "done" }] }).told.size, 0)
+  // An empty sentence still settles its point: the point was reported,
+  // only its wording is empty (pinned as intended, not incidental).
+  assert.strictEqual(settledArguments({ told: [{ point: 1, sentence: "" }] }).told.get(1)?.[0], "")
 })
