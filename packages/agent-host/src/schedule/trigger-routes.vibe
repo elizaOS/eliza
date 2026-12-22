@@ -90,9 +90,15 @@ function knownZone(zone: string): boolean {
 const Text = Schema.String.check(Schema.makeFilter((text) => text.trim() !== ""))
 const Zone = Schema.String.check(Schema.makeFilter(knownZone))
 export function instantAdmitted(iso: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(iso)) return false
-  const day = new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))))
-  return Number.isFinite(Date.parse(iso)) && day.toISOString().slice(0, 10) === iso.slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(iso)) return false
+  const [hour, minute, second] = [Number(iso.slice(11, 13)), Number(iso.slice(14, 16)), Number(iso.slice(17, 19))]
+  if (hour > 23 || minute > 59 || second > 59) return false
+  const offset = iso.slice(-6)
+  if (offset !== "Z" && !iso.endsWith("Z") && (Number(offset.slice(1, 3)) > 14 || Number(offset.slice(4, 6)) > 59 || (Number(offset.slice(1, 3)) === 14 && Number(offset.slice(4, 6)) !== 0))) return false
+  const day = new Date(0)
+  day.setUTCFullYear(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)))
+  day.setUTCHours(0, 0, 0, 0)
+  return Number.isFinite(Date.parse(iso)) && day.getUTCFullYear() === Number(iso.slice(0, 4)) && day.getUTCMonth() === Number(iso.slice(5, 7)) - 1 && day.getUTCDate() === Number(iso.slice(8, 10))
 }
 const Instant = Schema.String.check(Schema.makeFilter(instantAdmitted))
 const Cron = Schema.String.check(Schema.makeFilter((expression) => parseCronExpression(expression) !== null))
