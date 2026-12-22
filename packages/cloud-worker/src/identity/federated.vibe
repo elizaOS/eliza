@@ -5,7 +5,7 @@ import {
   type AttemptStep, type AuthorizeRequest, type CodeBinding, type Event, type GoogleAttempt, type GoogleCallback, type NativeBackupBinding, type NativeBackupPresenter, type NativeProof, type NativePurpose, type NativeVerdict, type NotAState, type PkceMethod, type Rejected, type ReturnError
 } from "../../gen/cloud__identity__federatedSignIn.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
-import { clientCheck, nativeGoogleCheck, nativeGoogleRefusal, type ClientRequest } from "../../gen/cloud__nativeClients__registry.effect.vibe"
+import { clientCheck, faultRefusal, nativeGoogleCheck, nativeGoogleRefusal, type ClientRequest } from "../../gen/cloud__nativeClients__registry.effect.vibe"
 import type { FirstFactorOutcome } from "../../gen/cloud__identity__secondFactor.effect.vibe"
 import { refused, Refused, wireName, type Refusal } from "../http/refusal.vibe"
 import { json, sessionReply, jsonBody, type Handler, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
@@ -192,6 +192,7 @@ effect function authorize(context: RouteContext) {
     hasState: appState !== ""
   } as const
   const location = try settle(try inTransaction(effect (tx: Tx) => {
+    try tx.query("LOCK TABLE native_clients IN SHARE MODE")
     const served = try servedEnvironment()
     const request: AuthorizeRequest = { ...asked, client: clientCheck(try readRegistry(tx), served, { clientId, environment, redirect: { tag: "ClaimsReturn", purpose: "SignInPurpose", url: redirect } }) }
     if (!canBegin(initial, request)) return refusedBy(authorizeRefusal(request))
@@ -230,6 +231,7 @@ function callbackOf(query: URLSearchParams, withdrawn: boolean): GoogleCallback 
 }
 
 effect function returnWithdrawn(tx: Tx, browser: Browser) {
+  try tx.query("LOCK TABLE native_clients IN SHARE MODE")
   const served = try servedEnvironment()
   const url = parseReturn(browser.redirectUri)
   if (url === undefined) return true
@@ -259,17 +261,27 @@ effect function finishCallback(browser: Browser, code: string) {
   const exchanged = try exchangeGoogleCode(google, { code, verifier: browser.verifier ?? "", callback: try callbackUrl(), now: try Clock.currentTimeMillis })
   const issued = secretText("", 32, "base64url")
   const now = try Clock.currentTimeMillis
-  const attempt = try inTransaction(effect (tx: Tx) => {
+  const settled = try inTransaction(effect (tx: Tx) => {
+    const withdrawn = try returnWithdrawn(tx, browser)
     if (exchanged.kind !== "IdentityVerified") {
       try step(tx, browser.key, { type: "providerResult", success: false, hasAccount: true, answer: exchanged.kind }, now, { google_verifier: null })
-      return (try step(tx, browser.key, { type: "writeFailure", write: "WriteAcknowledged" }, now)).state
+      const attempt = (try step(tx, browser.key, { type: "writeFailure", write: "WriteAcknowledged" }, now)).state
+      return { attempt, withdrawn }
+    }
+    if (withdrawn) {
+      try step(tx, browser.key, { type: "providerResult", success: true, hasAccount: true, answer: exchanged.kind }, now, { google_verifier: null })
+      try step(tx, browser.key, { type: "accountResult", success: false }, now)
+      try step(tx, browser.key, { type: "compensate", supported: false, success: false }, now)
+      const attempt = (try step(tx, browser.key, { type: "writeFailure", write: "WriteAcknowledged" }, now)).state
+      return { attempt, withdrawn }
     }
     const { identity } = exchanged
     try step(tx, browser.key, { type: "providerResult", success: true, hasAccount: true, answer: exchanged.kind }, now, { google_verifier: null })
     try step(tx, browser.key, { type: "accountResult", success: true }, now, { google_subject: identity.subject, verified_email: identity.verifiedEmail ?? null, hosted_domain: identity.hostedDomain ?? null, given_name: identity.givenName ?? null })
-    return (try step(tx, browser.key, { type: "writeSuccess", write: "WriteAcknowledged", selectedStatus: "CompletedState" }, now, { code_digest: tokenDigest(issued) })).state
+    const attempt = (try step(tx, browser.key, { type: "writeSuccess", write: "WriteAcknowledged", selectedStatus: "CompletedState" }, now, { code_digest: tokenDigest(issued) })).state
+    return { attempt, withdrawn }
   })
-  return returned(browser, attempt, issued)
+  return settled.withdrawn ? cloudPage("ErrRedirectInvalid") : returned(browser, settled.attempt, issued)
 }
 
 effect function callback(context: RouteContext) {
@@ -296,6 +308,7 @@ function bindingOf(row: Row, body: typeof ExchangeBody.Type): CodeBinding {
 }
 
 effect function redeem(tx: Tx, body: typeof ExchangeBody.Type, now: number) {
+  try tx.query("LOCK TABLE native_clients IN SHARE MODE")
   const row = (try tx.query("SELECT key, client_id, redirect_uri, challenge_digest, google_subject, verified_email, hosted_domain, given_name FROM oauth_attempts WHERE code_digest = $1", [tokenDigest(body.code)]))[0]
   if (row === undefined) return refusedBy(codeRefusal({ tag: "NoCode" }, now))
   const key = toText(row.key) ?? ""
@@ -306,6 +319,15 @@ effect function redeem(tx: Tx, body: typeof ExchangeBody.Type, now: number) {
   }
   const binding = bindingOf(row, body)
   if (binding !== "BindingMatches") return refusedBy(codeRefusal(before.code, now))
+  const served = try servedEnvironment()
+  const url = parseReturn(body.redirectUri)
+  if (url === undefined) return refusedBy(faultRefusal("WrongRedirect"))
+  const admitted = clientCheck(try readRegistry(tx), served, {
+    clientId: body.clientId,
+    environment: served,
+    redirect: { tag: "ClaimsReturn", purpose: "SignInPurpose", url }
+  })
+  if (admitted.tag === "ClientRefused") return refusedBy(faultRefusal(admitted.fault))
   const domain = (try Deployment).settings.billing?.lifetimeProEmailDomain
   const landed = try landAccount(tx, { method: "GoogleSignIn", subject: toText(row.google_subject) ?? "" }, toText(row.verified_email), now, toText(row.given_name),
     domain === undefined ? undefined : { emailDomain: domain, googleHostedDomain: toText(row.hosted_domain) })
