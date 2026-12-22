@@ -1757,7 +1757,7 @@ module node {
       for (const query of queries) {
         this.own(query.agentId)
         const res = await client.query<ScopedDataRow<Omit<PairingRequest, "createdAt" | "lastSeenAt"> & { createdAt: string; lastSeenAt: string }>>(
-          "SELECT tenant_id, agent_id, data FROM eliza_pairing_requests WHERE tenant_id = $1 AND agent_id = $2 AND channel = $3 ORDER BY created_at ASC",
+          "SELECT tenant_id, agent_id, data FROM eliza_pairing_requests WHERE tenant_id = $1 AND agent_id = $2 AND channel = $3 ORDER BY created_at ASC, id ASC",
           [this.actor.tenantId, query.agentId, query.channel],
         )
         let items = this.filterVisible(res.rows).map((r) => ({ ...r, createdAt: new Date(r.createdAt), lastSeenAt: new Date(r.lastSeenAt) }))
@@ -1782,7 +1782,7 @@ module node {
       for (const query of queries) {
         this.own(query.agentId)
         const res = await client.query<ScopedDataRow<Omit<PairingAllowlistEntry, "createdAt"> & { createdAt: string }>>(
-          "SELECT tenant_id, agent_id, data FROM eliza_pairing_allowlist WHERE tenant_id = $1 AND agent_id = $2 AND channel = $3 ORDER BY created_at ASC",
+          "SELECT tenant_id, agent_id, data FROM eliza_pairing_allowlist WHERE tenant_id = $1 AND agent_id = $2 AND channel = $3 ORDER BY created_at ASC, id ASC",
           [this.actor.tenantId, query.agentId, query.channel],
         )
         const items = this.filterVisible(res.rows).map((r) => ({ ...r, createdAt: new Date(r.createdAt) }))

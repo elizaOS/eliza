@@ -1,0 +1,33 @@
+// spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"
+import { assert, it } from "@effect/vitest"
+import type { UUID } from "@elizaos/core"
+import { openEmbeddedPostgresAdapter } from "../src/index.vibe"
+
+const AGENT_A = "00000000-0000-0000-0000-000000000801" as UUID
+const PAIR_1 = "00000000-0000-0000-0000-000000000810" as UUID
+const PAIR_2 = "00000000-0000-0000-0000-000000000811" as UUID
+const ALLOW_1 = "00000000-0000-0000-0000-000000000820" as UUID
+const ALLOW_2 = "00000000-0000-0000-0000-000000000821" as UUID
+
+it.effect(`Pairing pages break same-millisecond ties by id (spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-pairing-ties", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    const at = new Date(1000)
+    await adapter.createPairingRequests([
+      { id: PAIR_2, channel: "telegram", senderId: "sender-2", code: "22222222", createdAt: at, lastSeenAt: at, agentId: AGENT_A },
+      { id: PAIR_1, channel: "telegram", senderId: "sender-1", code: "11111111", createdAt: at, lastSeenAt: at, agentId: AGENT_A },
+    ])
+    await adapter.createPairingAllowlistEntries([
+      { id: ALLOW_2, channel: "telegram", senderId: "sender-2", createdAt: at, agentId: AGENT_A },
+      { id: ALLOW_1, channel: "telegram", senderId: "sender-1", createdAt: at, agentId: AGENT_A },
+    ])
+    const [oldest] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT_A }])
+    assert.deepStrictEqual(oldest?.requests.map((request) => request.id), [PAIR_1, PAIR_2])
+    const [newestPage] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT_A, order: "newest", limit: 1 }])
+    assert.deepStrictEqual(newestPage?.requests.map((request) => request.id), [PAIR_2])
+    const [allowOldest] = await adapter.getPairingAllowlists([{ channel: "telegram", agentId: AGENT_A }])
+    assert.deepStrictEqual(allowOldest?.entries.map((entry) => entry.id), [ALLOW_1, ALLOW_2])
+    const [allowNewestPage] = await adapter.getPairingAllowlists([{ channel: "telegram", agentId: AGENT_A, order: "newest", limit: 1 }])
+    assert.deepStrictEqual(allowNewestPage?.entries.map((entry) => entry.id), [ALLOW_2])
+  }), orDie(tryPromise(() => adapter.close())))
+})
