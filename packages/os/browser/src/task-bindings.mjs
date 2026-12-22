@@ -7,7 +7,7 @@ export const COMMIT_GRANT_MAX_MS = 60000;
 export const COMMIT_PATTERN_MAX_LENGTH = 4096;
 
 /** Hosts supply storage, page lookup and cleanup; model/page data cannot bind tasks. */
-export function selectorWritten(value: string): boolean {
+export function selectorWritten(value) {
   return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim().length > 0;
 }
 
