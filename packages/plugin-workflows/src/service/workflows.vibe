@@ -47,7 +47,7 @@ export type Bag = Record<string, unknown>
 export const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 export function boundedWorkflowLimit(limit: number, cap: number): number {
-  return Number.isFinite(limit) ? Math.max(1, Math.min(cap, limit)) : 20
+  return Number.isNaN(limit) ? 20 : Math.max(1, Math.min(cap, limit))
 }
 
 export function versionId(version: number): string {

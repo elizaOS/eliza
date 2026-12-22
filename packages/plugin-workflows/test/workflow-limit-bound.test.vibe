@@ -3,7 +3,9 @@ import { boundedWorkflowLimit } from "../src/service/workflows.vibe"
 
 it("NaN workflow limit falls back to the default", () => {
   assert.strictEqual(boundedWorkflowLimit(Number.NaN, 50), 20)
-  assert.strictEqual(boundedWorkflowLimit(Number.POSITIVE_INFINITY, 100), 20)
+  assert.strictEqual(boundedWorkflowLimit(Number.POSITIVE_INFINITY, 100), 100)
+  assert.strictEqual(boundedWorkflowLimit(Number.POSITIVE_INFINITY, 50), 50)
+  assert.strictEqual(boundedWorkflowLimit(Number.NEGATIVE_INFINITY, 50), 1)
   assert.strictEqual(boundedWorkflowLimit(5, 50), 5)
   assert.strictEqual(boundedWorkflowLimit(999, 100), 100)
 })
