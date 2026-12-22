@@ -226,29 +226,24 @@ effect function heldTranscription<R>(context: RouteContext, quote: number, opera
   let phase: "prepared" | "started" | "settled" = "prepared"
   const finish = (outcome: Settlement) => Effect.uninterruptible(effect {
     if (phase === "settled") return
-    phase = "settled"
     try ticket.finish(outcome)
+    phase = "settled"
   })
   const beforeStart = effect {
     ticket.beforeProviderStart catch effect (failure) => {
       phase = "settled"
       throw failure
     }
-    if (operation) {
-      takeProviderCapacity(context.inference, operation) catch effect (failure) => {
-        phase = "settled"
-        throw failure
-      }
-    }
+    if (operation) try takeProviderCapacity(context.inference, operation)
     phase = "started"
   }
   const run = Effect.onInterrupt(
     call(beforeStart),
-    () => Effect.ignore(finish(phase === "started" ? { kind: "unknown" } : { kind: "release" }))
+    () => Effect.ignore(finish(phase === "started" ? { kind: "unknown" } : { kind: "known", actual: 0 }))
   )
   const answer = run catch effect (failure) => {
     if (failure instanceof Refused) {
-      if (phase !== "settled") try Effect.ignore(finish(phase === "started" ? { kind: "unknown" } : { kind: "release" }))
+      if (phase !== "settled") try Effect.ignore(finish(phase === "started" ? { kind: "unknown" } : { kind: "known", actual: 0 }))
       throw failure
     }
     try finish(meteredOf(settlementOf(true, replyOfFailure(failure), 0)))

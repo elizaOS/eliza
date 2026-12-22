@@ -1,8 +1,12 @@
 import { assert, describe, it } from "@effect/vitest"
 import { addCredits } from "../src/billing/funds.vibe"
+import { refused } from "../src/http/refusal.vibe"
 import { authenticate, signed } from "../src/http/request-auth.vibe"
 import { areas, respond } from "../src/http/server.vibe"
+import { respond as respondWithOptions } from "../src/http/transport.vibe"
 import { revokeAllSessions } from "../src/identity/sessions.vibe"
+import type { InferenceCache } from "../src/services/inference-cache.vibe"
+import type { InferenceRuntime } from "../src/services/inference-runtime.vibe"
 import { dispatchSynthesisRepeat, dispatchWhileStanding, reserve, settle, type HoldKey } from "../src/shared/metering.vibe"
 import { Store } from "../src/store/connection.vibe"
 import { signedCaller } from "./support/caller.vibe"
@@ -168,6 +172,76 @@ describe("Metering interrupt settlement and atomic standing rechecks", () => {
       assert.isTrue(Exit.isSuccess(repeatExit))
       assert.isTrue(Exit.isFailure(revokedStanding))
       assert.strictEqual(holdThree?.phase, "released")
+    })
+  }))
+
+  it.live("settles the STT hold as free when takeProviderCapacity refuses before provider start", () => scoped(effect {
+    const cloud = try testCloud()
+    const caller = try signedCaller(cloud, "stt-cap-refuse")
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 1_000_000, requestKey: "stt-cap-fund" }))
+    const signedUser = signed(try cloud.inside(authenticate(caller.headers.authorization, "ServiceAccess", false)))
+    if (signedUser === undefined || signedUser.kind === "lease") return try Effect.die("expected session or deviceKey caller")
+
+    const recorded: Array<{ readonly replay: string; readonly outcome: string }> = []
+    const deferred: Array<() => Promise<void>> = []
+    const cache: InferenceCache = {
+      prefix: "inference:{stt-cap}:",
+      grantsPrefix: "inference:{stt-cap}:grants:",
+      async command(args) {
+        if (args[0] === "EVAL" && typeof args[1] === "string" && args[1].includes("HSET") && args[5] !== undefined) {
+          recorded.push({ replay: String(args[5]), outcome: String(args[7]) })
+          return 1
+        }
+        return 0
+      }
+    }
+    const now = try Clock.currentTimeMillis
+    const decision = {
+      kind: "allowed" as const,
+      grant: {
+        caller: signedUser,
+        prices: [],
+        planKey: "Free" as const,
+        inference: "CreditsOnly" as const,
+        speech: "CreditsOnly" as const,
+        expiresAt: now + 600_000,
+        allowanceAvailable: 0,
+        creditAvailable: 1_000_000,
+        speechUsedToday: 0,
+        deviceClientId: null,
+        clefFunding: { tag: "FundedDecisionFunding" as const },
+        speechUsageDay: now,
+        checkedAt: now
+      }
+    }
+    const compute: InferenceRuntime = {
+      cache,
+      readOnly: {
+        defer: (work) => { deferred.push(work) },
+        capacity: {
+          chatRoute: () => ({}),
+          take: () => refused("RateLimited", "NoReason", now + 5000)
+        }
+      },
+      background: () => {},
+      admit: async () => decision,
+      lookup: async () => decision
+    }
+    const appWithCapacity = respondWithOptions(areas.flatMap((each) => each.routes), { compute, rateCache: cache })
+    const form = try Effect.try(() => recordingForm({}))
+    const req = try Effect.try(() => HttpServerRequest.fromWeb(makeWebRequest(`${cloud.url}/api/v1/voice/stt`, {
+      method: "POST",
+      headers: caller.headers,
+      body: form
+    })))
+    const res = try cloud.inside(scoped(provideService(appWithCapacity, HttpServerRequest.HttpServerRequest, req)))
+    for (const work of deferred) try Effect.promise(() => work())
+
+    try check(() => {
+      assert.strictEqual(res.status, 429)
+      assert.strictEqual(recorded.length, 1)
+      assert.strictEqual(recorded[0]?.replay, "free")
+      assert.strictEqual(recorded[0]?.outcome, JSON.stringify({ kind: "known", actual: 0 }))
     })
   }))
 })
