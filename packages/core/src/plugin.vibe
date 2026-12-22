@@ -9,12 +9,12 @@ export interface PluginResolver {
 }
 
 export function isValidPluginShape(obj: unknown): obj is Plugin {
-  if (!obj || typeof obj !== "object") {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
     return false
   }
 
   const plugin = obj as Record<string, unknown>
-  if (!plugin.name) {
+  if (typeof plugin.name !== "string" || plugin.name.trim().length === 0) {
     return false
   }
 
@@ -34,15 +34,15 @@ export function validatePlugin(plugin: unknown): {
 } {
   const errors: string[] = []
 
-  if (!plugin) {
-    errors.push("Plugin is null or undefined")
+  if (!plugin || typeof plugin !== "object" || Array.isArray(plugin)) {
+    errors.push("Plugin must be a non-null object")
     return { isValid: false, errors }
   }
 
   const pluginObj = plugin as Record<string, unknown>
 
-  if (!pluginObj.name) {
-    errors.push("Plugin must have a name")
+  if (typeof pluginObj.name !== "string" || pluginObj.name.trim().length === 0) {
+    errors.push("Plugin must have a non-empty string name")
   }
 
   if (pluginObj.actions) {
@@ -73,12 +73,20 @@ export function validatePlugin(plugin: unknown): {
     }
   }
 
-  if (pluginObj.providers && !Array.isArray(pluginObj.providers)) {
-    errors.push("Plugin providers must be an array")
+  if (pluginObj.providers) {
+    if (!Array.isArray(pluginObj.providers)) {
+      errors.push("Plugin providers must be an array")
+    } else if (pluginObj.providers.some((p) => typeof p !== "object" || !p)) {
+      errors.push("Plugin providers must be an array of provider objects")
+    }
   }
 
-  if (pluginObj.evaluators && !Array.isArray(pluginObj.evaluators)) {
-    errors.push("Plugin evaluators must be an array")
+  if (pluginObj.evaluators) {
+    if (!Array.isArray(pluginObj.evaluators)) {
+      errors.push("Plugin evaluators must be an array")
+    } else if (pluginObj.evaluators.some((e) => typeof e !== "object" || !e)) {
+      errors.push("Plugin evaluators must be an array of evaluator objects")
+    }
   }
 
   return {
