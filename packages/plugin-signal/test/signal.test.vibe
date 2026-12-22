@@ -772,3 +772,53 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
   })
 })
+
+it.live("Notice settings hydrate muted and archived chats beyond the first page (spec/signal/notices.md, \"Story: Hear about new Signal messages without noise\")", effect () => {
+  const tmp = tempDir()
+  const fake = createSignalFake()
+  const postedNotices: string[] = []
+  const seed = (chat: string, muted: boolean, archived: boolean) => fake.seedChat({
+    chat,
+    title: chat,
+    kind: "DirectChat",
+    unread: 0,
+    pinned: false,
+    muted,
+    archived,
+    blocked: false,
+    requestState: "Accepted",
+    safetyState: "Verified",
+    disappearingSeconds: 0,
+    isMember: true,
+    isAdmin: false,
+    adminOnly: false,
+  })
+  for (let i = 0; i < 50; i++) seed(`aci:normal-${i}`, false, false)
+  seed("aci:muted-late", true, false)
+  for (let i = 0; i < 50; i++) seed(`aci:archived-${i}`, false, true)
+  seed("aci:archived-late", false, true)
+  const account = try openSignalAccount({
+    api: fake.api,
+    sessionFile: tmp.file,
+    publish: () => undefined,
+    notices: {
+      available: () => true,
+      post: async (chat) => { postedNotices.push(chat) },
+      withdraw: async () => undefined,
+    },
+  })
+  try account.registerStart("+15550100", "Sms")
+  const code = try Schema.decodeUnknownEffect(AccountSchemas.SecretVerifyCode)("123456")
+  try account.registerVerify(code)
+  const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
+  try account.registerProfilePin("Alice", pin, false)
+  fake.injectInbound({ id: 910, chat: "aci:muted-late", senderId: "aci:muted-late", timestamp: Date.now(), text: "Muted", out: false, reactions: [] })
+  fake.injectInbound({ id: 911, chat: "aci:archived-late", senderId: "aci:archived-late", timestamp: Date.now(), text: "Archived", out: false, reactions: [] })
+  fake.injectInbound({ id: 912, chat: "aci:normal-0", senderId: "aci:normal-0", timestamp: Date.now(), text: "Normal", out: false, reactions: [] })
+  try sleep("50 millis")
+  try account.close()
+  try Effect.try(() => {
+    assert.deepStrictEqual(postedNotices, ["aci:normal-0"])
+  })
+  try Effect.try(() => tmp.cleanup())
+})

@@ -794,16 +794,20 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
   }
 
   effect function hydrateNoticeChatSettings(): void!! {
-    const activePage = callApi((api, signal) => api.chats({ filter: "all", query: "", cursor: "", limit: 50 }, signal)) catch () => undefined
-    if (activePage !== undefined) {
-      for (const c of activePage.chats) {
-        if (c.muted || c.archived || c.blocked) try notices.chatSettingsChanged(c.chat, c.muted, c.archived, c.blocked)
-      }
-    }
-    const archivedPage = callApi((api, signal) => api.chats({ filter: "archived", query: "", cursor: "", limit: 50 }, signal)) catch () => undefined
-    if (archivedPage !== undefined) {
-      for (const c of archivedPage.chats) {
-        try notices.chatSettingsChanged(c.chat, c.muted, true, c.blocked)
+    for (const filter of ["all", "archived"] as const) {
+      let cursor = ""
+      const seenCursors = new Set<string>()
+      while (true) {
+        const page = callApi((api, signal) => api.chats({ filter, query: "", cursor, limit: 50 }, signal)) catch () => undefined
+        if (page === undefined) break
+        for (const c of page.chats) {
+          if (filter === "archived" || c.muted || c.archived || c.blocked) {
+            try notices.chatSettingsChanged(c.chat, c.muted, filter === "archived" ? true : c.archived, c.blocked)
+          }
+        }
+        if (page.cursor === "" || seenCursors.has(page.cursor)) break
+        seenCursors.add(page.cursor)
+        cursor = page.cursor
       }
     }
   }
