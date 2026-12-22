@@ -370,7 +370,7 @@ module node {
   }
 
   export function boundedDigestLimit(limit: number): number {
-    return Number.isFinite(limit) ? limit : 50
+    return Number.isFinite(limit) ? Math.min(Math.max(Math.floor(limit), 1), 50) : 50
   }
 
   export function digestPage(sql: WorkflowSql, owner: string, clientId: string, limit: number): Promise<{ cursor: number; data: unknown }[]> {

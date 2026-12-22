@@ -5,4 +5,8 @@ it("NaN digest limit falls back to 50", () => {
   assert.strictEqual(boundedDigestLimit(Number.NaN), 50)
   assert.strictEqual(boundedDigestLimit(Number.POSITIVE_INFINITY), 50)
   assert.strictEqual(boundedDigestLimit(10), 10)
+  assert.strictEqual(boundedDigestLimit(-1), 1)
+  assert.strictEqual(boundedDigestLimit(0), 1)
+  assert.strictEqual(boundedDigestLimit(1.5), 1)
+  assert.strictEqual(boundedDigestLimit(1_000_000_000), 50)
 })
