@@ -90,9 +90,9 @@ it.effect("importLegacyGoal stores the visible row and refuses blank-only titles
     try Effect.try(() => {
       assert.strictEqual(imported, true)
       assert.strictEqual(blankTitle, false)
-      assert.strictEqual(visibleId, true)
+      assert.strictEqual(visibleId, false)
       assert.strictEqual(duplicate, false)
-      assert.deepStrictEqual(goals.map((row) => [row.goalId, row.title]), [["goal-1", "Ship it"], ["goal-x", "Visible id"]])
+      assert.deepStrictEqual(goals.map((row) => [row.goalId, row.title]), [["goal-1", "Ship it"]])
     })
   }
 })

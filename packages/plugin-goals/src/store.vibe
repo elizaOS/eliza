@@ -106,7 +106,7 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
     insertMissing: (row) => serialize(effect {
       if (row.ownerId === "" || row.goalId === "") return false
       const existing = try readRows(row.ownerId)
-      const known = [...new Set(existing.map((goal) => goal.goalId))]
+      const known = [...new Set(existing.flatMap((goal) => [goal.goalId, goalImportResultText(goal.goalId), goalImportResultText(goal.goalId)?.replace(GOAL_IMPORT_RESULT_BLANK_RENDERING, "")]).filter((goalId): goalId is string => goalId !== undefined))]
       if (!mayImportGoal(row, row.ownerId, known)) return false
       try writeRows(row.ownerId, [...existing, row])
       return true
@@ -362,7 +362,7 @@ export effect function importLegacyGoal(ownerId: string, row: GoalViewRow) {
   if (visibleRow === undefined || visibleRow.ownerId !== ownerId) return false
   const directory = try GoalDirectory
   const existing = try directory.listForOwner(ownerId)
-  const known = [...new Set(existing.map((goal) => goal.goalId).filter((goalId) => goalImportResultId(goalId) === goalId))]
+  const known = [...new Set(existing.flatMap((goal) => [goal.goalId, goalImportResultText(goal.goalId), goalImportResultText(goal.goalId)?.replace(GOAL_IMPORT_RESULT_BLANK_RENDERING, "")]).filter((goalId): goalId is string => goalId !== undefined))]
   if (!mayImportGoal(visibleRow, ownerId, known)) return false
   return try directory.insertMissing(visibleRow)
 }
