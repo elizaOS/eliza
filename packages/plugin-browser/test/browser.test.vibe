@@ -749,6 +749,20 @@ it.effect('Bind a credential clipboard lease to its admitting backend, preserve 
   const scopedPort = makePort(0, "/usr/bin/pbcopy")
   const scopedSecretDuring = try Effect.scoped(withScopedClipboardLease([scopedPort], "scoped-secret", (held) => held.activeSecret()))
 
+  const pClearRefused = makePort(0, "/usr/bin/pbcopy")
+  let clearAttempts = 0
+  pClearRefused.clear = () => Effect.sync(() => {
+    clearAttempts += 1
+    if (clearAttempts === 1) return false
+    pClearRefused.value = ""
+    return true
+  })
+  const leaseClearRefused = try makeClipboardLease([pClearRefused])
+  try leaseClearRefused.admit("secret-clear-refused")
+  const refusedFinish = try leaseClearRefused.finish()
+  const secretAfterRefusedFinish = try leaseClearRefused.activeSecret()
+  const retriedFinish = try leaseClearRefused.finish()
+
   try Effect.try(() => {
     assert.strictEqual(admitted?.bound, 0)
     assert.strictEqual(switched?.current, 1)
@@ -765,6 +779,11 @@ it.effect('Bind a credential clipboard lease to its admitting backend, preserve 
     assert.strictEqual(p1Missing.value, "initial-other")
     assert.strictEqual(scopedSecretDuring, "scoped-secret")
     assert.strictEqual(scopedPort.value, "")
+    assert.isUndefined(refusedFinish)
+    assert.strictEqual(secretAfterRefusedFinish, "secret-clear-refused")
+    assert.strictEqual(retriedFinish?.phase, "LeaseFinished")
+    assert.strictEqual(pClearRefused.value, "")
+    assert.strictEqual(clearAttempts, 2)
   })
 })
 
