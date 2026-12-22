@@ -78,10 +78,15 @@ export function sanitizeHeaderValue(value: string): string | null {
   return replaceAsciiControlChars(value).replace(/\s+/g, " ").trim()
 }
 
-export function compactMailSnippet(text: string, maxChars = 180): string {
+export function boundedMailSnippetBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
+export function compactMailSnippet(text: string, maxChars?: number): string {
+  const boundedMaxChars = boundedMailSnippetBound(maxChars, 180)
   const plain = stripHtmlToPlainText(text)
-  if (plain.length <= maxChars) return plain
-  const clamped = Math.max(16, maxChars)
+  if (plain.length <= boundedMaxChars) return plain
+  const clamped = Math.max(16, boundedMaxChars)
   const cut = plain.slice(0, clamped - 1).trimEnd()
   const last = cut.charCodeAt(cut.length - 1)
   return `${last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut}…`
