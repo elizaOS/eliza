@@ -169,6 +169,19 @@ describe("Composite controls and dependency graph (spec/form/index.md, \"Composi
       assert.strictEqual(protoNamed.ranks["__proto__"], 0)
       assert.strictEqual(protoNamed.ranks["after"], 1)
     })
+
+    for (const label of ["Full\u0007 name", "Email\u001b[31m address"]) {
+      const controlLabel = try exit(resolveFormDefinition({
+        formId: "control-label",
+        controls: [{ name: "name", label }],
+      }))
+      try Effect.try(() => assert.strictEqual(Exit.isFailure(controlLabel), true))
+    }
+    const cleanLabel = try resolveFormDefinition({
+      formId: "clean-label",
+      controls: [{ name: "name", label: "Full name" }],
+    })
+    try Effect.try(() => assert.strictEqual(cleanLabel.fields[0]?.label, "Full name"))
   })
 })
 
