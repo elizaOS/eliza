@@ -99,19 +99,25 @@ export function previewReceipt(facts: ReceiptFacts): EffectReceipt {
 }
 
 export function settledActionResult(result: ActionResult, fallback: string): Handled<readonly []> | Refused {
-  return result.success === false
-    ? {
-        refused: result.text ?? fallback,
-        ...(result.data === undefined ? {} : { data: result.data }),
-        ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
+  const text = result.text !== undefined && result.text.trim() !== "" ? result.text : undefined
+  const userFacingText = result.userFacingText !== undefined && result.userFacingText.trim() !== "" ? result.userFacingText : undefined
+  const ownerText = userFacingText === undefined
+    ? {}
+    : {
+        userFacingText,
         ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
       }
+  return result.success === false
+    ? {
+        refused: text ?? fallback,
+        ...(result.data === undefined ? {} : { data: result.data }),
+        ...ownerText,
+      }
     : {
-        ...(result.text === undefined ? {} : { text: result.text }),
+        ...(text === undefined ? {} : { text }),
         ...(result.data === undefined ? {} : { data: result.data }),
         ...(result.values === undefined ? {} : { values: result.values }),
-        ...(result.userFacingText === undefined ? {} : { userFacingText: result.userFacingText }),
-        ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
+        ...ownerText,
         filed: [] as const,
       }
 }
