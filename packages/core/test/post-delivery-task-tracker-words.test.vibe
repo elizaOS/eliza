@@ -1,0 +1,233 @@
+// spec/core/postDelivery.md, "Room-state work captures a live lease and belongs to both indexes"; spec/core/postDelivery.md, "Delivery permission is captured before room-state effects run"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readPostDeliveryDrainWords,
+  readPostDeliveryLease,
+  readPostDeliveryOwnership,
+  readPostDeliveryQueue,
+  readPostDeliveryRoomWords,
+  readPostDeliveryRuntime,
+  readPostDeliveryRuntimeHandle,
+  readPostDeliverySignal,
+  readPostDeliveryTaskWords,
+  readPostDeliveryToken,
+} from "../src/services/post-delivery-task-tracker-words.vibe"
+
+const lease = { release: async () => {} }
+const queue = {
+  ownsLease: () => true,
+  currentLease: () => lease,
+  currentOwnership: () => ({ roomId: "room-1", lease }),
+  requiresExplicitOwnership: () => false,
+}
+const runtime = { agentId: "agent-1", reportError: () => {}, roomHandlerQueue: queue }
+const task = async () => {}
+
+describe("post-delivery task tracker words", () => {
+  it("reads labels, rooms and agent identifiers as clean exact tokens without folding", () => {
+    assert.strictEqual(readPostDeliveryToken("RUN_ENDED"), "RUN_ENDED")
+    assert.strictEqual(readPostDeliveryToken("turn-evaluators"), "turn-evaluators")
+    assert.strictEqual(readPostDeliveryToken("room-1"), "room-1")
+    for (const value of ["", " ", " room-1", "room-1 ", "room 1", "room\u200b1", "\ufeffroom-1", "room\u00a01", 42, null, undefined, {}, ["room-1"]]) {
+      assert.strictEqual(readPostDeliveryToken(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads a runtime handle, queue kept by reference, queue optional", () => {
+    const words = readPostDeliveryRuntime(runtime)
+    assert.strictEqual(words?.runtime, runtime)
+    assert.strictEqual(words?.agentId, "agent-1")
+    assert.strictEqual(words?.queue, queue)
+    const bare = { agentId: "agent-1", reportError: () => {} }
+    assert.strictEqual(readPostDeliveryRuntime(bare)?.queue, undefined)
+    assert.strictEqual(readPostDeliveryQueue(undefined), undefined)
+    assert.strictEqual(readPostDeliveryQueue(queue), queue)
+    for (const value of [null, undefined, "runtime", [], 42,
+      { agentId: "", reportError: () => {} },
+      { agentId: " agent-1 ", reportError: () => {} },
+      { agentId: "agent\u200b1", reportError: () => {} },
+      { agentId: 42, reportError: () => {} },
+      { agentId: "agent-1" },
+      { agentId: "agent-1", reportError: "report" },
+      { agentId: "agent-1", reportError: () => {}, roomHandlerQueue: null },
+      { agentId: "agent-1", reportError: () => {}, roomHandlerQueue: {} },
+      { agentId: "agent-1", reportError: () => {}, roomHandlerQueue: { ...queue, ownsLease: "yes" } },
+      { agentId: "agent-1", reportError: () => {}, roomHandlerQueue: { ...queue, currentOwnership: undefined } },
+    ]) {
+      assert.strictEqual(readPostDeliveryRuntime(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readPostDeliveryRuntimeHandle(runtime), runtime)
+    for (const value of [null, undefined, "runtime", [], 42]) {
+      assert.strictEqual(readPostDeliveryRuntimeHandle(value), undefined)
+    }
+  })
+
+  it("reads the agent identifier once and refuses a throwing getter", () => {
+    let reads = 0
+    const changing = {
+      get agentId() {
+        reads += 1
+        return reads === 1 ? "agent-a" : "agent-b"
+      },
+      reportError: () => {},
+    }
+    assert.strictEqual(readPostDeliveryRuntime(changing)?.agentId, "agent-a")
+    assert.strictEqual(reads, 1)
+    const throwing = {
+      get agentId(): string {
+        throw new Error("boom")
+      },
+      reportError: () => {},
+    }
+    assert.strictEqual(readPostDeliveryRuntime(throwing), undefined)
+  })
+
+  it("reads a lease by its release entry point, kept by reference", () => {
+    assert.strictEqual(readPostDeliveryLease(lease), lease)
+    for (const value of [null, undefined, "lease", {}, { release: "release" }, [], 42]) {
+      assert.strictEqual(readPostDeliveryLease(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads room-state and diagnostic task words, handles kept by reference", () => {
+    const roomState = readPostDeliveryTaskWords(runtime, "RUN_ENDED", task, {
+      kind: "room-state",
+      roomId: "room-1",
+      roomHandlerLease: lease,
+    })
+    assert.strictEqual(roomState.readable, true)
+    if (roomState.readable) {
+      assert.strictEqual(roomState.label, "RUN_ENDED")
+      assert.strictEqual(roomState.task, task)
+      assert.strictEqual(roomState.kind, "room-state")
+      assert.strictEqual(roomState.roomId, "room-1")
+      assert.strictEqual(roomState.lease, lease)
+      assert.strictEqual(roomState.runtime.runtime, runtime)
+    }
+    const ambient = readPostDeliveryTaskWords(runtime, "RUN_ENDED", task, { kind: "room-state" })
+    assert.strictEqual(ambient.readable, true)
+    const defaulted = readPostDeliveryTaskWords(runtime, "RUN_ENDED", task, undefined)
+    assert.strictEqual(defaulted.readable, true)
+    if (defaulted.readable) assert.strictEqual(defaulted.kind, "room-state")
+    const diagnostic = readPostDeliveryTaskWords(runtime, "turn-evaluators", task, { kind: "diagnostic" })
+    assert.strictEqual(diagnostic.readable, true)
+    if (diagnostic.readable) {
+      assert.strictEqual(diagnostic.kind, "diagnostic")
+      assert.strictEqual(diagnostic.roomId, undefined)
+      assert.strictEqual(diagnostic.lease, undefined)
+    }
+  })
+
+  it("refuses a respelled kind instead of registering it as diagnostic", () => {
+    for (const kind of ["Diagnostic", " diagnostic ", "room_state", "ROOM-STATE", "roomstate", "", null, 42, undefined]) {
+      const words = readPostDeliveryTaskWords(runtime, "lbl", task, {
+        kind,
+        roomId: "room-1",
+        roomHandlerLease: lease,
+      })
+      assert.strictEqual(words.readable, false, JSON.stringify(kind))
+    }
+    for (const options of [null, "diagnostic", 42, []]) {
+      assert.strictEqual(readPostDeliveryTaskWords(runtime, "lbl", task, options).readable, false)
+    }
+    const carrying = readPostDeliveryTaskWords(runtime, "lbl", task, {
+      kind: "diagnostic",
+      roomId: "room-1",
+      roomHandlerLease: lease,
+    })
+    assert.strictEqual(carrying.readable, false)
+  })
+
+  it("refuses unreadable label, callback and room words, pair mismatch apart", () => {
+    for (const label of ["", " ", " lbl ", "lbl\u200b", 42, null]) {
+      assert.strictEqual(
+        readPostDeliveryTaskWords(runtime, label, task, { kind: "diagnostic" }).readable,
+        false,
+        JSON.stringify(label),
+      )
+    }
+    for (const callback of ["not-a-function", null, undefined, {}]) {
+      assert.strictEqual(
+        readPostDeliveryTaskWords(runtime, "lbl", callback, { kind: "diagnostic" }).readable,
+        false,
+      )
+    }
+    const roomOnly = readPostDeliveryTaskWords(runtime, "lbl", task, { kind: "room-state", roomId: "room-1" })
+    assert.deepStrictEqual(roomOnly, { readable: false, pairMismatch: true })
+    const leaseOnly = readPostDeliveryTaskWords(runtime, "lbl", task, { kind: "room-state", roomHandlerLease: lease })
+    assert.deepStrictEqual(leaseOnly, { readable: false, pairMismatch: true })
+    for (const options of [
+      { kind: "room-state", roomId: " room-1 ", roomHandlerLease: lease },
+      { kind: "room-state", roomId: "", roomHandlerLease: lease },
+      { kind: "room-state", roomId: 42, roomHandlerLease: lease },
+      { kind: "room-state", roomId: "room-1", roomHandlerLease: {} },
+      { kind: "room-state", roomId: "room-1", roomHandlerLease: "lease" },
+    ]) {
+      const words = readPostDeliveryTaskWords(runtime, "lbl", task, options)
+      assert.strictEqual(words.readable, false)
+      if (!words.readable) assert.strictEqual(words.pairMismatch, false)
+    }
+  })
+
+  it("reads the kind once, a changing getter cannot switch families", () => {
+    let reads = 0
+    const flip = {
+      get kind() {
+        reads += 1
+        return reads === 1 ? "room-state" : "diagnostic"
+      },
+      roomId: "room-1",
+      roomHandlerLease: lease,
+    }
+    const words = readPostDeliveryTaskWords(runtime, "lbl", task, flip)
+    assert.strictEqual(reads, 1)
+    assert.strictEqual(words.readable, true)
+    if (words.readable) assert.strictEqual(words.kind, "room-state")
+    const throwing = {
+      get kind(): string {
+        throw new Error("boom")
+      },
+    }
+    assert.strictEqual(readPostDeliveryTaskWords(runtime, "lbl", task, throwing).readable, false)
+  })
+
+  it("reads settlement room words exact, lease optional and kept by reference", () => {
+    const words = readPostDeliveryRoomWords(runtime, "room-1", lease)
+    assert.strictEqual(words?.roomId, "room-1")
+    assert.strictEqual(words?.lease, lease)
+    assert.strictEqual(readPostDeliveryRoomWords(runtime, "room-1", undefined)?.lease, undefined)
+    for (const roomId of [" room-1 ", "", "room\u200b1", 42, null, undefined]) {
+      assert.strictEqual(readPostDeliveryRoomWords(runtime, roomId, lease), undefined, JSON.stringify(roomId))
+    }
+    assert.strictEqual(readPostDeliveryRoomWords(runtime, "room-1", {}), undefined)
+    assert.strictEqual(readPostDeliveryRoomWords(null, "room-1", lease), undefined)
+  })
+
+  it("reads ambient ownership words, absent apart from unreadable", () => {
+    assert.strictEqual(readPostDeliveryOwnership(undefined), null)
+    const words = readPostDeliveryOwnership({ roomId: "room-1", lease })
+    assert.strictEqual(words?.roomId, "room-1")
+    assert.strictEqual(words?.lease, lease)
+    for (const value of [null, "room-1", {}, { roomId: " room-1 ", lease }, { roomId: "", lease }, { roomId: 42, lease }, { roomId: "room-1" }, { roomId: "room-1", lease: {} }]) {
+      assert.strictEqual(readPostDeliveryOwnership(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads a drain signal by its abort words, kept by reference", () => {
+    const controller = new AbortController()
+    assert.strictEqual(readPostDeliverySignal(controller.signal), controller.signal)
+    assert.strictEqual(readPostDeliverySignal(undefined), undefined)
+    for (const value of [null, "signal", 42, [], {}, { aborted: "no", addEventListener: () => {}, removeEventListener: () => {} }, { aborted: false }, { aborted: false, addEventListener: () => {} }]) {
+      assert.strictEqual(readPostDeliverySignal(value), null, JSON.stringify(value))
+    }
+    const words = readPostDeliveryDrainWords(runtime, { signal: controller.signal })
+    assert.strictEqual(words?.runtime, runtime)
+    assert.strictEqual(words?.signal, controller.signal)
+    assert.strictEqual(readPostDeliveryDrainWords(runtime, undefined)?.signal, undefined)
+    assert.strictEqual(readPostDeliveryDrainWords(runtime, {})?.signal, undefined)
+    for (const options of [null, "options", 42, { signal: "signal" }, { signal: { aborted: "no" } }]) {
+      assert.strictEqual(readPostDeliveryDrainWords(runtime, options), undefined)
+    }
+    assert.strictEqual(readPostDeliveryDrainWords(null, {}), undefined)
+  })
+})

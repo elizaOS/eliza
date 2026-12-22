@@ -1,0 +1,264 @@
+// spec/core/postDelivery.md, "Room-state work captures a live lease and belongs to both indexes"; spec/core/postDelivery.md, "Delivery permission is captured before room-state effects run"
+//
+// One shared reader for the core post-delivery task tracker words:
+// the runtime handle with its agent identifier, error reporter and
+// optional room handler queue, the task label and callback, the task
+// kind with its room identifier and lease, the settlement room
+// identifier and lease, the ambient ownership a queue reports, and
+// the drain abort signal. These are internal producer words with no
+// shipped respelling, so the kind and every identifier read as exact
+// tokens only: a respelled kind stays unreadable instead of quietly
+// becoming diagnostic work that skips the room index and the
+// explicit-ownership requirement, and a padded, blank or
+// invisible-character label, room or agent identifier stays
+// unreadable instead of being trimmed or folded into a room or task
+// it did not name. Handles, leases, callbacks and the abort signal
+// are kept by reference, as their identity owns the pending indexes,
+// the delivery boundary and the abort state; only the entry points
+// each handle must answer are checked.
+//
+// Each site used to read these words bare. Any kind other than the
+// exact room-state spelling, including a padded or respelled
+// room-state, registered as diagnostic work with its room and lease
+// silently dropped. A diagnostic task carrying a room and lease
+// dropped them the same way, and a null options object threw bare
+// while a string one registered. A blank, padded or non-string label
+// and a non-function callback registered as written. A padded, blank
+// or non-string settlement room identifier missed the live delivery
+// boundary and reported delivery settled without waiting or checking
+// the lease. An ambient ownership with a padded, blank or non-string
+// room identifier indexed the work under a room no exact drain would
+// find, or under no room at all. A changing kind getter was read four
+// times and could validate as room-state, then register as
+// diagnostic. A null runtime threw bare, a runtime with a blank agent
+// identifier and no error reporter registered, a queue whose entry
+// points were not functions threw bare, and a drain signal whose
+// aborted word was a truthy string quarantined the runtime while a
+// string signal had no abort listener to wait on.
+//
+// Every word now reads once, from its own field, before any
+// registration, boundary lookup or drain. An unreadable task,
+// settlement, delivery boundary or drain refuses with a coded error
+// instead of registering, settling or quarantining on words nobody
+// issued; a room identifier without its lease, or a lease without
+// its room, keeps the ownership refusal it already had. An
+// unreadable pending-count or quarantine-reason query matches
+// nothing, exactly as an unknown clean runtime or room already did.
+
+export type PostDeliveryTaskKindWord = "room-state" | "diagnostic"
+
+export interface PostDeliveryRuntimeWords {
+  readonly runtime: object
+  readonly agentId: string
+  readonly queue: object | undefined
+}
+
+export interface PostDeliveryTaskWords {
+  readonly readable: true
+  readonly runtime: PostDeliveryRuntimeWords
+  readonly label: string
+  readonly task: (signal: AbortSignal) => Promise<unknown>
+  readonly kind: PostDeliveryTaskKindWord
+  readonly roomId: string | undefined
+  readonly lease: object | undefined
+}
+
+export interface PostDeliveryTaskRefusal {
+  readonly readable: false
+  readonly pairMismatch: boolean
+}
+
+export interface PostDeliveryRoomWords {
+  readonly runtime: PostDeliveryRuntimeWords
+  readonly roomId: string
+  readonly lease: object | undefined
+}
+
+export interface PostDeliveryOwnershipWords {
+  readonly roomId: string
+  readonly lease: object
+}
+
+export interface PostDeliveryDrainWords {
+  readonly runtime: object
+  readonly signal: AbortSignal | undefined
+}
+
+// eslint-disable-next-line no-control-regex -- Identifiers refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedTokenCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readPostDeliveryToken(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined
+  if (value.trim() !== value || /\s/.test(value)) return undefined
+  return refusedTokenCharacter.test(value) ? undefined : value
+}
+
+function isPostDeliveryHandle(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+const unreadableField = Symbol("unreadableField")
+type UnreadableField = typeof unreadableField
+
+function readHandleField(
+  handle: object,
+  key: string,
+): unknown | UnreadableField {
+  try {
+    return (handle as Record<string, unknown>)[key]
+  } catch {
+    return unreadableField
+  }
+}
+
+function answersEntryPoint(handle: object, key: string): boolean {
+  return typeof readHandleField(handle, key) === "function"
+}
+
+export function readPostDeliveryRuntimeHandle(
+  value: unknown,
+): object | undefined {
+  return isPostDeliveryHandle(value) ? value : undefined
+}
+
+export function readPostDeliveryQueue(
+  value: unknown,
+): object | undefined | null {
+  if (value === undefined) return undefined
+  if (!isPostDeliveryHandle(value)) return null
+  for (const entry of [
+    "ownsLease",
+    "currentLease",
+    "currentOwnership",
+    "requiresExplicitOwnership",
+  ]) {
+    if (!answersEntryPoint(value, entry)) return null
+  }
+  return value
+}
+
+export function readPostDeliveryRuntime(
+  value: unknown,
+): PostDeliveryRuntimeWords | undefined {
+  if (!isPostDeliveryHandle(value)) return undefined
+  const agentId = readPostDeliveryToken(readHandleField(value, "agentId"))
+  if (!agentId || !answersEntryPoint(value, "reportError")) return undefined
+  const queue = readPostDeliveryQueue(readHandleField(value, "roomHandlerQueue"))
+  if (queue === null) return undefined
+  return { runtime: value, agentId, queue }
+}
+
+export function readPostDeliveryLease(value: unknown): object | undefined {
+  if (!isPostDeliveryHandle(value)) return undefined
+  return answersEntryPoint(value, "release") ? value : undefined
+}
+
+export function readPostDeliveryTaskWords(
+  runtime: unknown,
+  label: unknown,
+  task: unknown,
+  options: unknown,
+): PostDeliveryTaskWords | PostDeliveryTaskRefusal {
+  const refusal: PostDeliveryTaskRefusal = {
+    readable: false,
+    pairMismatch: false,
+  }
+  const runtimeWords = readPostDeliveryRuntime(runtime)
+  const labelWord = readPostDeliveryToken(label)
+  if (!runtimeWords || !labelWord || typeof task !== "function") return refusal
+  if (options === undefined) {
+    return {
+      readable: true,
+      runtime: runtimeWords,
+      label: labelWord,
+      task: task as PostDeliveryTaskWords["task"],
+      kind: "room-state",
+      roomId: undefined,
+      lease: undefined,
+    }
+  }
+  if (!isPostDeliveryHandle(options)) return refusal
+  const kind = readHandleField(options, "kind")
+  const roomRaw = readHandleField(options, "roomId")
+  const leaseRaw = readHandleField(options, "roomHandlerLease")
+  if (kind !== "room-state" && kind !== "diagnostic") return refusal
+  if (kind === "diagnostic") {
+    if (roomRaw !== undefined || leaseRaw !== undefined) return refusal
+    return {
+      readable: true,
+      runtime: runtimeWords,
+      label: labelWord,
+      task: task as PostDeliveryTaskWords["task"],
+      kind,
+      roomId: undefined,
+      lease: undefined,
+    }
+  }
+  if ((roomRaw === undefined) !== (leaseRaw === undefined)) {
+    return { readable: false, pairMismatch: true }
+  }
+  const roomId = roomRaw === undefined ? undefined : readPostDeliveryToken(roomRaw)
+  const lease = leaseRaw === undefined ? undefined : readPostDeliveryLease(leaseRaw)
+  if ((roomRaw !== undefined && !roomId) || (leaseRaw !== undefined && !lease)) {
+    return refusal
+  }
+  return {
+    readable: true,
+    runtime: runtimeWords,
+    label: labelWord,
+    task: task as PostDeliveryTaskWords["task"],
+    kind,
+    roomId,
+    lease,
+  }
+}
+
+export function readPostDeliveryRoomWords(
+  runtime: unknown,
+  roomId: unknown,
+  lease: unknown,
+): PostDeliveryRoomWords | undefined {
+  const runtimeWords = readPostDeliveryRuntime(runtime)
+  const roomWord = readPostDeliveryToken(roomId)
+  if (!runtimeWords || !roomWord) return undefined
+  if (lease === undefined) return { runtime: runtimeWords, roomId: roomWord, lease }
+  const leaseWord = readPostDeliveryLease(lease)
+  return leaseWord
+    ? { runtime: runtimeWords, roomId: roomWord, lease: leaseWord }
+    : undefined
+}
+
+export function readPostDeliveryOwnership(
+  value: unknown,
+): PostDeliveryOwnershipWords | undefined | null {
+  if (value === undefined) return null
+  if (!isPostDeliveryHandle(value)) return undefined
+  const roomId = readPostDeliveryToken(readHandleField(value, "roomId"))
+  const lease = readPostDeliveryLease(readHandleField(value, "lease"))
+  if (!roomId || !lease) return undefined
+  return { roomId, lease }
+}
+
+export function readPostDeliverySignal(
+  value: unknown,
+): AbortSignal | undefined | null {
+  if (value === undefined) return undefined
+  if (!isPostDeliveryHandle(value)) return null
+  if (typeof readHandleField(value, "aborted") !== "boolean") return null
+  if (!answersEntryPoint(value, "addEventListener")) return null
+  if (!answersEntryPoint(value, "removeEventListener")) return null
+  return value as AbortSignal
+}
+
+export function readPostDeliveryDrainWords(
+  runtime: unknown,
+  options: unknown,
+): PostDeliveryDrainWords | undefined {
+  const handle = readPostDeliveryRuntimeHandle(runtime)
+  if (!handle) return undefined
+  if (options === undefined) return { runtime: handle, signal: undefined }
+  if (!isPostDeliveryHandle(options)) return undefined
+  const signal = readPostDeliverySignal(readHandleField(options, "signal"))
+  if (signal === null) return undefined
+  return { runtime: handle, signal }
+}
