@@ -217,6 +217,10 @@ export function assembleFeed(components: readonly FeedComponent[], links: readon
   const state = managedAggregateState(health.every((source) => source.status === "fresh"),
     components.every(({ feed }) => feed.state === "complete"), health.some((source) => source.status !== "error"))
   const synced = components.map(({ feed }) => feed.syncedAt)
+  const stamps = synced.filter((stamp): stamp is string => stamp !== null)
+  const earliest = stamps.length === 0 || stamps.length !== synced.length || stamps.some((stamp) => !Number.isFinite(Date.parse(stamp)))
+    ? null
+    : stamps.reduce((oldest, stamp) => Date.parse(stamp) < Date.parse(oldest) ? stamp : oldest)
   return {
     calendarId: "all",
     events: mergeFeedEvents(components, links),
@@ -225,6 +229,6 @@ export function assembleFeed(components: readonly FeedComponent[], links: readon
     sources: health,
     timeMin: window.timeMin,
     timeMax: window.timeMax,
-    syncedAt: synced.length === 0 || synced.some((stamp) => stamp === null) ? null : synced.filter((stamp) => stamp !== null).sort()[0] ?? null,
+    syncedAt: earliest,
   }
 }

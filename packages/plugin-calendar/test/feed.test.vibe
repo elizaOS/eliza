@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import type { CloudLinkReply, CloudLinkRequest } from "@elizaos/agent-host"
 import { readSecretSetting } from "@elizaos/core"
-import { type CalendarEvent, type CalendarSummary, cloudCalendar, managedEventId, managedFeed, mergeFeedEvents, parseManagedGoogleCalendarFeed, type PurgeRefused, type AggregatePorts, type CalendarLinkRecord, type FeedComponent, type ImportedSourceScope, type ManagedCacheStore } from "@elizaos/plugin-calendar-client"
+import { type CalendarEvent, type CalendarSummary, assembleFeed, cloudCalendar, managedEventId, managedFeed, mergeFeedEvents, parseManagedGoogleCalendarFeed, type PurgeRefused, type AggregatePorts, type CalendarLinkRecord, type FeedComponent, type ImportedSourceScope, type ManagedCacheStore } from "@elizaos/plugin-calendar-client"
 import { calendarBrokerLink, calendarHost, calendarLinkOf, runCalendarAction, type CalendarApprovalRow } from "../src/index.vibe"
 import { Schemas as ManagedFeedSchemas } from "../gen/calendar__managedFeed.effect.vibe"
 import { memoryCache } from "./support/memory-cache.ts"
@@ -430,6 +430,11 @@ it.effect('Group copies by exact link or portable occurrence and show the ranked
     ]),
   ], [])
   assert.deepEqual(mixedOffsets.map(({ id }) => id), ["earlier-a", "earlier-b", "later"])
+  const offsetSynced = assembleFeed([
+    { ...component(google, []), feed: { ...component(google, []).feed, syncedAt: "2026-11-23T01:00:00+14:00" } },
+    { ...component(ics, []), feed: { ...component(ics, []).feed, syncedAt: "2026-11-22T12:00:00.000Z" } },
+  ], [], window)
+  assert.equal(offsetSynced.syncedAt, "2026-11-23T01:00:00+14:00")
   const lunch = merged.find((event) => event.id === "g-lunch")
   assert.deepEqual([lunch?.grantId, lunch?.connectorAccountId, lunch?.calendarSummary], [grant, grant, "work"])
   assert.deepEqual(merged.map((event) => event.startAt), [...merged.map((event) => event.startAt)].sort())
