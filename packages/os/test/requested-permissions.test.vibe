@@ -1,0 +1,30 @@
+// spec/os/image/provisioning.md, "A staged launcher is a privileged product app holding each permission it asks for in a way Android allows"
+import { assert, describe, it } from "@effect/vitest"
+import { requestedPermissions } from "../src/image/holdings.vibe"
+
+describe("requestedPermissions", () => {
+  it("counts a permission Android implies for an old target", () => {
+    const badging = [
+      "uses-permission: name='android.permission.INTERNET'",
+      "uses-implied-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' reason='targetSdkVersion < 4'",
+    ].join("\n")
+    assert.deepStrictEqual(requestedPermissions(badging, 36), [
+      "android.permission.INTERNET",
+      "android.permission.WRITE_EXTERNAL_STORAGE",
+    ])
+  })
+
+  it("names a permission once when it is both declared and implied", () => {
+    const badging = [
+      "uses-permission: name='android.permission.READ_PHONE_STATE'",
+      "uses-implied-permission: name='android.permission.READ_PHONE_STATE' reason='targetSdkVersion < 4'",
+    ].join("\n")
+    assert.deepStrictEqual(requestedPermissions(badging, 36), ["android.permission.READ_PHONE_STATE"])
+  })
+
+  it("still drops a permission capped below the image SDK", () => {
+    const badging = "uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='28'"
+    assert.deepStrictEqual(requestedPermissions(badging, 36), [])
+    assert.deepStrictEqual(requestedPermissions(badging, 28), ["android.permission.WRITE_EXTERNAL_STORAGE"])
+  })
+})
