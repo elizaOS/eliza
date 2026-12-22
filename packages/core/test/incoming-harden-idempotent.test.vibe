@@ -1,0 +1,25 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import {
+  hardenIncomingUserMessage,
+  unwrapUserMessageText,
+} from "../src/security/incoming-message-security.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+
+it('hardenIncomingUserMessage is idempotent, so a retried hook wraps the sender payload exactly once and unwrap still returns it (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', () => {
+  const message = {
+    content: {
+      text: "Please summarise the attached report.",
+      source: "discord",
+      metadata: {},
+    },
+  } as unknown as Memory
+
+  hardenIncomingUserMessage(message)
+  const wrappedOnce = message.content.text
+  assert.strictEqual(unwrapUserMessageText(message), "Please summarise the attached report.")
+
+  hardenIncomingUserMessage(message)
+  assert.strictEqual(message.content.text, wrappedOnce)
+  assert.strictEqual(unwrapUserMessageText(message), "Please summarise the attached report.")
+})
