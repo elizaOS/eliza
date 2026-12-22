@@ -60,6 +60,16 @@ module node {
   }
 
   /** @throws {never} */
+  /** @throws {never} */
+  export function withDeadline<T>(work: Promise<T>, ms: number, error: unknown): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(error), Math.max(1, ms))
+    })
+    return Promise.race([work, deadline]).finally(() => clearTimeout(timer))
+  }
+
+  /** @throws {never} */
   export function countKeylessHits(text: string): number {
     try {
       const parsed: unknown = JSON.parse(text)
@@ -73,7 +83,7 @@ module node {
   }
 }
 
-import { buildGoogleSearchUrl, countKeylessHits, makeUnavailable, parseUrlSafe } from node
+import { buildGoogleSearchUrl, countKeylessHits, makeUnavailable, parseUrlSafe, withDeadline } from node
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -316,10 +326,15 @@ effect function searchAuthorizedBrowserOnMachine(
   const service = serviceOf(runtime, browserDispatcherKey)
   const url = buildGoogleSearchUrl(normalizedQuery)
   const open: Command = { subaction: "open", url: url.href }
+  const deadline = (try Clock.currentTimeMillis) + 15_000
   let target: unknown
   if (queryValid && supportsFilters && selection.tag === "Ready" && isDispatcher(service)) {
     target = try tryPromise({
-      try: () => service.resolveTarget(selection.targetId, open),
+      try: () => withDeadline(
+        service.resolveTarget(selection.targetId, open),
+        15_000,
+        makeUnavailable("Unable to resolve browser search target."),
+      ),
       catch: (cause) => makeUnavailable("Unable to resolve browser search target.", { cause }),
     })
   }
@@ -358,8 +373,16 @@ effect function searchAuthorizedBrowserOnMachine(
   const targetId = dispatched.route.target
   const profileId = dispatched.route.profile
   const browserWork = effect {
+    const openRemaining = deadline - (try Clock.currentTimeMillis)
+    if (openRemaining <= 0) {
+      throw makeUnavailable("The browser search page did not finish loading. No fallback search was sent.", { targetId })
+    }
     const rawOpened = try tryPromise({
-      try: () => service.execute(open, targetId),
+      try: () => withDeadline(
+        service.execute(open, targetId),
+        openRemaining,
+        makeUnavailable("The browser search page did not finish loading. No fallback search was sent.", { targetId }),
+      ),
       catch: (cause) => makeUnavailable("The browser failed to open the search tab.", { targetId, cause }),
     })
     const opened = unwrapReceipt(rawOpened, targetId, profileId)
@@ -376,7 +399,6 @@ effect function searchAuthorizedBrowserOnMachine(
     run.send({ type: "openSearchTab", targetId, profileId, tabId }) catch effect () => {
       throw makeUnavailable("The browser search tab transition was refused.", { targetId, tabId })
     }
-    const deadline = (try Clock.currentTimeMillis) + 15_000
     let pageFrames: PageFrame[] | undefined
     for (;;) {
       const currentProfile = try Effect.try({
@@ -386,8 +408,19 @@ effect function searchAuthorizedBrowserOnMachine(
       if (currentProfile !== profileId) {
         throw makeUnavailable("The authorized browser profile disconnected during search.", { targetId, tabId })
       }
+      const snapshotRemaining = deadline - (try Clock.currentTimeMillis)
+      if (snapshotRemaining <= 0) {
+        throw makeUnavailable(
+          "The browser search page did not finish loading. No fallback search was sent.",
+          { targetId, tabId },
+        )
+      }
       const rawSnapshot = try tryPromise({
-        try: () => service.execute({ subaction: "snapshot", url: url.href, id: tabId }, targetId),
+        try: () => withDeadline(
+          service.execute({ subaction: "snapshot", url: url.href, id: tabId }, targetId),
+          snapshotRemaining,
+          makeUnavailable("The browser search page did not finish loading. No fallback search was sent.", { targetId, tabId }),
+        ),
         catch: (cause) => makeUnavailable("The browser failed to snapshot the search tab.", { targetId, tabId, cause }),
       })
       const snapshot = unwrapReceipt(rawSnapshot, targetId, profileId)

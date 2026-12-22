@@ -615,4 +615,41 @@ describe("Authorized browser-first web search", () => {
       await browserFailedSession.dispose()
     }
   })
+  it('fails typed instead of hanging when a dispatched snapshot never settles (spec/webSearch/index.md, "Browser reads stay on the dispatched target profile and tab")', async () => {
+    class HangingBrowserService extends Service {
+      static override serviceType = "browser"
+      override capabilityDescription = "Hanging browser dispatcher."
+      override stop(): Promise<void> {
+        return Promise.resolve()
+      }
+      resolveTarget = async () => ({
+        id: "chromium-device",
+        getProfileId: () => "owner-profile",
+        supports: () => true,
+      })
+      execute = async (cmd: { subaction: string; url: string; id?: string }) => {
+        if (cmd.subaction === "open") {
+          return { targetId: "chromium-device", value: { profileId: "owner-profile", result: { id: "42" } } }
+        }
+        return new Promise(() => undefined)
+      }
+    }
+    const runtime = makeBrowserRuntime(
+      { targetId: "chromium-device", profileId: "owner-profile" },
+      null,
+      new HangingBrowserService(),
+    )
+    const keylessMock = vi.fn(async () => mcpResponse("should-not-run"))
+    setGlobalFetch(keylessMock as typeof fetch)
+    vi.useFakeTimers()
+    try {
+      const pending = searchBrowserFirstWeb(runtime, "train schedules")
+      const assertion = expect(pending).rejects.toMatchObject({ code: "WEB_SEARCH_BROWSER_UNAVAILABLE" })
+      await vi.advanceTimersByTimeAsync(15_001)
+      await assertion
+      expect(keylessMock).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
