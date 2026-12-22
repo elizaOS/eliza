@@ -37,7 +37,7 @@ function openQuestions(runtime: IAgentRuntime): Map<string, OpenQuestion> {
 }
 
 function conversationOf(message: Memory): string {
-  return `${message.roomId}|${message.entityId}`
+  return JSON.stringify([message.roomId, message.entityId])
 }
 
 export function openChoice(runtime: IAgentRuntime, message: Memory, choice: PlaceChoice): void {
