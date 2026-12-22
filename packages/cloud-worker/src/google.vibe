@@ -230,7 +230,7 @@ function selectsGoogleScopes(consent: Consent) {
     (!consent.writeCalendar || consent.calendar)
 }
 
-effect function authorize(request: Request, env: GoogleEnv, db: Client, account: string) {
+effect function authorize(request: Request, env: GoogleEnv, db: Client, account: string, caller?: CallerWrite) {
   const config = try googleConfig(env)
   if (request.headers.get("content-type")?.split(";")[0] !== "application/json") throw new BadRequest()
   const message = HttpServerRequest.fromWeb(request)
@@ -251,13 +251,16 @@ effect function authorize(request: Request, env: GoogleEnv, db: Client, account:
   const challenge = try sha256(verifier)
   const codeChallenge = try sync(() => btoa(String.fromCharCode(...challenge)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""))
   const stateHash = hex(try sha256(state))
-  try forAccount(db, account, query(db, `
+  try forAccount(db, account, effect {
+    try recheckCallerWrite(caller)
+    try query(db, `
     INSERT INTO cloud_google_authorizations (account_id, state_hash, expected_email, mail, calendar, send_mail, trash_mail, write_calendar, expires_at)
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + $9 * interval '1 second')
     ON CONFLICT (account_id) DO UPDATE
       SET state_hash = EXCLUDED.state_hash, expected_email = EXCLUDED.expected_email,
           mail = EXCLUDED.mail, calendar = EXCLUDED.calendar, send_mail = EXCLUDED.send_mail, trash_mail = EXCLUDED.trash_mail, write_calendar = EXCLUDED.write_calendar, expires_at = EXCLUDED.expires_at
-  `, [account, stateHash, expected, consent.mail, consent.calendar, consent.send_mail, consent.trash_mail, consent.write_calendar, oauthSeconds]))
+  `, [account, stateHash, expected, consent.mail, consent.calendar, consent.send_mail, consent.trash_mail, consent.write_calendar, oauthSeconds])
+  })
   const params = new URLSearchParams({
     client_id: config.clientId, redirect_uri: config.redirectUri, response_type: "code",
     scope: selectedScopes(consent).join(" "), state, code_challenge: codeChallenge, code_challenge_method: "S256",
@@ -267,7 +270,7 @@ effect function authorize(request: Request, env: GoogleEnv, db: Client, account:
   return flowCookie(body(200, { authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth?" + params }), state, verifier, oauthSeconds)
 }
 
-effect function complete(request: Request, url: URL, env: GoogleEnv, db: Client, account: string) {
+effect function complete(request: Request, url: URL, env: GoogleEnv, db: Client, account: string, caller?: CallerWrite) {
   const config = try googleConfig(env)
   const proof = flow(request)
   const code = url.searchParams.get("code")
@@ -276,9 +279,12 @@ effect function complete(request: Request, url: URL, env: GoogleEnv, db: Client,
   const stateHash = hex(try sha256(proof.state))
   const errors = url.searchParams.getAll("error")
   if (code === null && errors.length === 1 && errors[0] === "access_denied") {
-    const cancelled = try forAccount(db, account, query(db,
-      "DELETE FROM cloud_google_authorizations WHERE account_id = $1 AND state_hash = $2 AND expires_at > now()",
-      [account, stateHash]))
+    const cancelled = try forAccount(db, account, effect {
+      try recheckCallerWrite(caller)
+      return try query(db,
+        "DELETE FROM cloud_google_authorizations WHERE account_id = $1 AND state_hash = $2 AND expires_at > now()",
+        [account, stateHash])
+    })
     if (!cancelled.rowCount) throw new AuthorizationFailed()
     return
   }
@@ -307,7 +313,7 @@ effect function complete(request: Request, url: URL, env: GoogleEnv, db: Client,
     readCalendar: intended.calendar, writeCalendar: intended.write_calendar
   }, grantedCapabilities(credentials.scope))
   if (!nativeConnectStoresAny(stored)) throw new AuthorizationFailed()
-  try link(env, config, db, account, profile, storedToCapabilities(stored), refreshToken, stateHash)
+  try link(env, config, db, account, profile, storedToCapabilities(stored), refreshToken, stateHash, caller)
 }
 
 function grantedCapabilities(scope: string | undefined) {
@@ -341,19 +347,21 @@ effect function verifiedProfile(credentials: OAuthResult) {
 }
 
 type DeviceWrite = { readonly kind: "DeviceWrite"; readonly current: () => Promise<boolean> }
+type BrowserWrite = { readonly kind: "BrowserWrite"; readonly current: () => Promise<boolean> }
+type CallerWrite = DeviceWrite | BrowserWrite
 
-effect function recheckDeviceWrite(device: DeviceWrite | undefined) {
-  if (device !== undefined) {
-    const current = try tryPromise({ try: device.current, catch: () => new DatabaseUnavailable() })
+effect function recheckCallerWrite(caller: CallerWrite | undefined) {
+  if (caller !== undefined) {
+    const current = try tryPromise({ try: caller.current, catch: () => new DatabaseUnavailable() })
     if (!current) throw new DeviceWriteDenied()
   }
 }
 
-effect function link(env: GoogleEnv, config: Config, db: Client, account: string, profile: { sub: string; email: string }, scopes: Capabilities, refreshToken: string, stateHash: string | null, device?: DeviceWrite) {
+effect function link(env: GoogleEnv, config: Config, db: Client, account: string, profile: { sub: string; email: string }, scopes: Capabilities, refreshToken: string, stateHash: string | null, caller?: CallerWrite) {
   const id = try (try SecureRandom.SecureRandom).uuidV4()
   const refresh = try seal(config, refreshToken, credentialContext(env, account, profile.sub, scopes))
   const { rowCount } = try forAccount(db, account, effect {
-    try recheckDeviceWrite(device)
+    try recheckCallerWrite(caller)
     return try query(db, `
     WITH approved AS (
       DELETE FROM cloud_google_authorizations
@@ -403,9 +411,9 @@ effect function connectNative(request: Request, env: GoogleEnv, db: Client, acco
   return try status(db, env, account)
 }
 
-effect function disconnect(db: Client, account: string, device: DeviceWrite | undefined) {
+effect function disconnect(db: Client, account: string, caller: CallerWrite | undefined) {
   try forAccount(db, account, effect {
-    try recheckDeviceWrite(device)
+    try recheckCallerWrite(caller)
     try query(db, `
       WITH canceled AS (DELETE FROM cloud_google_authorizations WHERE account_id = $1)
       DELETE FROM cloud_google_connections WHERE account_id = $1
@@ -459,8 +467,9 @@ effect function readAction<A>(request: Request, schema: Schema.Decoder<A>) {
   return result.value
 }
 
-effect function claim(db: Client, account: string, grant: string, operation: string, kind: string, hash: string, undo?: string) {
+effect function claim(db: Client, account: string, grant: string, operation: string, kind: string, hash: string, caller?: CallerWrite, undo?: string) {
   return try forAccount(db, account, effect {
+    try recheckCallerWrite(caller)
     const claimed = try query(db, `
       INSERT INTO cloud_google_operations (account_id, operation_id, connection_id, request_hash, kind)
       SELECT account_id, $2, id, $3, $5 FROM cloud_google_connections WHERE account_id = $1 AND id = $4
@@ -487,7 +496,7 @@ effect function finish(db: Client, account: string, operation: string, id: strin
 schema TrashChange { accountId: string; grantId: string; operationId: string; messageId: string; version: string; undoOf?: string }
 schema TrashEvidence { id: string; historyId: string; labelIds?: string[] }
 
-effect function changeTrash(request: Request, env: GoogleEnv, db: Client, account: string) {
+effect function changeTrash(request: Request, env: GoogleEnv, db: Client, account: string, caller?: CallerWrite) {
   const action = try readAction(request, TrashChange)
   if (action.accountId !== account || !uuid.test(action.operationId) || !uuid.test(action.grantId) ||
     !providerId.test(action.messageId) || !/^\d{1,32}$/.test(action.version) ||
@@ -508,7 +517,7 @@ effect function changeTrash(request: Request, env: GoogleEnv, db: Client, accoun
   if (Option.isNone(found) || found.value.id !== action.messageId || found.value.historyId !== action.version ||
     !(action.undoOf ? found.value.labelIds?.includes("TRASH") : found.value.labelIds?.includes("INBOX"))) throw new ItemChanged()
   const hash = hex(try sha256(JSON.stringify([kind, action.grantId, action.messageId, action.version, action.undoOf])))
-  if (!(try claim(db, account, action.grantId, action.operationId, kind, hash, action.undoOf))) throw new OperationUncertain()
+  if (!(try claim(db, account, action.grantId, action.operationId, kind, hash, caller, action.undoOf))) throw new OperationUncertain()
   const response = http(endpoint + (action.undoOf ? "/untrash" : "/trash"), { access, method: "POST" }) catch effect () => { throw new OperationUncertain() }
   if (!ok(response.status)) throw new OperationUncertain()
   const changed = Schema.decodeUnknownOption(TrashEvidence)(try timeout(response.json, "10 seconds"))
@@ -537,7 +546,7 @@ effect function cancelChangedReminders(db: Client, account: string, grant: strin
     [account, grant, event, version, series])
 }
 
-effect function changeCalendar(request: Request, env: GoogleEnv, db: Client, account: string) {
+effect function changeCalendar(request: Request, env: GoogleEnv, db: Client, account: string, caller?: CallerWrite) {
   const action = try readAction(request, CalendarChange)
   if (account !== action.accountId || !uuid.test(action.grantId) || !uuid.test(action.operationId)) throw new BadRequest()
   const creating = action.action === "create"
@@ -580,7 +589,7 @@ effect function changeCalendar(request: Request, env: GoogleEnv, db: Client, acc
     }
   }
   const hash = hex(try sha256(JSON.stringify(action)))
-  if (!(try claim(db, account, action.grantId, action.operationId, action.action, hash))) throw new OperationUncertain()
+  if (!(try claim(db, account, action.grantId, action.operationId, action.action, hash, caller))) throw new OperationUncertain()
   const json = draft ? {
     ...(creating ? { id: eventId } : {}), ...(repeat ? { recurrence: seriesRules } : {}), summary: draft.title, location: draft.location,
     start: allDay ? { date: draft.startAt } : { dateTime: draft.startAt, ...(seriesZone ? { timeZone: seriesZone } : {}) },
@@ -615,7 +624,7 @@ effect function changeCalendar(request: Request, env: GoogleEnv, db: Client, acc
   return try finish(db, account, action.operationId, saved.value.id, saved.value.etag)
 }
 
-effect function sendMail(request: Request, env: GoogleEnv, db: Client, account: string) {
+effect function sendMail(request: Request, env: GoogleEnv, db: Client, account: string, caller?: CallerWrite) {
   const draft = try readAction(request, SendMail)
   if (account !== draft.accountId || !uuid.test(draft.grantId) || !uuid.test(draft.operationId) ||
     !mailAddress.test(draft.recipient) || draft.recipient.length > 254 || draft.subject.length > 120 ||
@@ -626,12 +635,16 @@ effect function sendMail(request: Request, env: GoogleEnv, db: Client, account: 
     ? (try googleReplyTarget(googleReadApi(try accessFor(env, db, account, "mail", draft.grantId)), draft.replyTo))
     : undefined
   if (draft.replyTo && (!reply || reply.recipient !== draft.recipient || reply.subject !== draft.subject)) throw new ItemChanged()
-  if (!(try claim(db, account, draft.grantId, draft.operationId, "send", hash))) {
+  if (!(try claim(db, account, draft.grantId, draft.operationId, "send", hash, caller))) {
     const existing = try query<{ provider_id: string | null }>(db, `
-      SELECT provider_id FROM cloud_google_operations WHERE account_id = $1 AND operation_id = $2 AND request_hash = $3
-    `, [account, draft.operationId, hash])
+      SELECT o.provider_id
+      FROM cloud_google_operations o
+      JOIN cloud_google_connections g ON g.account_id = o.account_id AND g.id = o.connection_id
+      WHERE o.account_id = $1 AND o.operation_id = $2 AND o.connection_id = $3 AND o.request_hash = $4 AND g.send_mail
+    `, [account, draft.operationId, draft.grantId, hash])
     const prior = existing.rows[0]?.provider_id
     if (!prior) throw new OperationUncertain()
+    try recheckCallerWrite(caller)
     return body(200, { accountId: account, operationId: draft.operationId, messageId: prior })
   }
   const words = draft.subject.match(/.{1,10}/gu) ?? []
@@ -675,13 +688,16 @@ effect function sentMailReceipt(url: URL, db: Client, account: string) {
 schema ReminderChoice { accountId: string; grantId: string; occurrenceId: string; version: string; minutes: 0 | 60 | 1440 }
 type ReminderRow = { grant_id: string; occurrence_id: string; provider_version: string; lead_minutes: number; fire_at: string; display_title: string }
 
-effect function chooseReminder(request: Request, env: GoogleEnv, db: Client, account: string) {
+effect function chooseReminder(request: Request, env: GoogleEnv, db: Client, account: string, caller?: CallerWrite) {
   const selected = try readAction(request, ReminderChoice)
   const { grantId, occurrenceId, version, minutes } = selected
   if (selected.accountId !== account || !uuid.test(grantId) || !providerId.test(occurrenceId) || !version || version.length > 255) throw new BadRequest()
   if (minutes === 0) {
-    const removed = try query(db, `DELETE FROM cloud_google_calendar_reminders
-      WHERE account_id = $1 AND grant_id = $2 AND occurrence_id = $3 AND provider_version = $4`, [account, grantId, occurrenceId, version])
+    const removed = try forAccount(db, account, effect {
+      try recheckCallerWrite(caller)
+      return try query(db, `DELETE FROM cloud_google_calendar_reminders
+        WHERE account_id = $1 AND grant_id = $2 AND occurrence_id = $3 AND provider_version = $4`, [account, grantId, occurrenceId, version])
+    })
     if (!removed.rowCount) throw new ItemChanged()
     return body(200, { status: "cancelled", accountId: account, grantId, occurrenceId, version })
   }
@@ -691,16 +707,19 @@ effect function chooseReminder(request: Request, env: GoogleEnv, db: Client, acc
   const fireAt = Date.parse(item.startAt) - minutes * 60_000
   const now = try Clock.currentTimeMillis
   if (!Number.isSafeInteger(fireAt) || fireAt <= now) throw new BadRequest()
-  const saved = try query(db, `INSERT INTO cloud_google_calendar_reminders(account_id, grant_id, occurrence_id, provider_version, lead_minutes, fire_at, series_id, display_title)
-    SELECT account_id, id, $3, $4, $5, $6, $7, $8 FROM cloud_google_connections WHERE account_id = $1 AND id = $2 AND calendar
-    ON CONFLICT (account_id, grant_id, occurrence_id) DO UPDATE
-      SET provider_version = EXCLUDED.provider_version, lead_minutes = EXCLUDED.lead_minutes, fire_at = EXCLUDED.fire_at, series_id = EXCLUDED.series_id, display_title = EXCLUDED.display_title`,
-    [account, grantId, occurrenceId, version, minutes, fireAt, item.seriesId, item.title.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 160) || "Appointment"])
+  const saved = try forAccount(db, account, effect {
+    try recheckCallerWrite(caller)
+    return try query(db, `INSERT INTO cloud_google_calendar_reminders(account_id, grant_id, occurrence_id, provider_version, lead_minutes, fire_at, series_id, display_title)
+      SELECT account_id, id, $3, $4, $5, $6, $7, $8 FROM cloud_google_connections WHERE account_id = $1 AND id = $2 AND calendar
+      ON CONFLICT (account_id, grant_id, occurrence_id) DO UPDATE
+        SET provider_version = EXCLUDED.provider_version, lead_minutes = EXCLUDED.lead_minutes, fire_at = EXCLUDED.fire_at, series_id = EXCLUDED.series_id, display_title = EXCLUDED.display_title`,
+      [account, grantId, occurrenceId, version, minutes, fireAt, item.seriesId, item.title.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 160) || "Appointment"])
+  })
   if (!saved.rowCount) throw new ConnectionUnavailable()
   return body(200, { status: "saved", accountId: account, grantId, occurrenceId, version, minutes, fireAt })
 }
 
-export function reminderSchedule(request: Request, env: GoogleEnv, db: Client, account: string): Promise<Response> {
+export function reminderSchedule(request: Request, env: GoogleEnv, db: Client, account: string, send?: typeof fetch): Promise<Response> {
   return runPromise(Effect.provide(effect {
     const url = try Effect.try(() => new URL(request.url))
     const target = url.searchParams.get("verify")
@@ -742,8 +761,9 @@ export function reminderSchedule(request: Request, env: GoogleEnv, db: Client, a
       if (!selected) return body(404, { error: "reminder_unavailable" })
       const api = googleReadApi(try accessFor(env, db, account, "calendar", selected.grantId))
       const { item } = try googleCalendarItem(api, target)
-      const current = try query(db, `SELECT 1 FROM cloud_google_calendar_reminders
-        WHERE account_id = $1 AND grant_id = $2 AND occurrence_id = $3 AND provider_version = $4 AND fire_at = $5`,
+      const current = try query(db, `SELECT 1 FROM cloud_google_calendar_reminders r
+        JOIN cloud_google_connections c ON c.id = r.grant_id AND c.account_id = r.account_id
+        WHERE r.account_id = $1 AND r.grant_id = $2 AND r.occurrence_id = $3 AND r.provider_version = $4 AND r.fire_at = $5 AND c.calendar`,
         [account, selected.grantId, selected.occurrenceId, selected.version, selected.fireAt])
       if (!canReadCloudCalendarReminder(true, Boolean(current.rowCount), true,
           item.editable && !item.isAllDay && item.externalId === selected.occurrenceId,
@@ -755,7 +775,7 @@ export function reminderSchedule(request: Request, env: GoogleEnv, db: Client, a
       default: body(503, { error: "reminder_unavailable" });
     }
     return HttpServerResponse.toWeb(read)
-  }, providerLayer)).catch(() => HttpServerResponse.toWeb(body(503, { error: "reminder_unavailable" })))
+  }, providerLayer).pipe((program) => send === undefined ? program : Effect.provideService(program, FetchHttpClient.Fetch, send))).catch(() => HttpServerResponse.toWeb(body(503, { error: "reminder_unavailable" })))
 }
 
 schema TransferRequest { ticket: string }
@@ -835,30 +855,34 @@ effect function redeemAttachment(request: Request, env: GoogleEnv, db: Client, a
   return body(200, file)
 }
 
-type GoogleAuthorization = ArrivalAuthorization | DeviceWrite
+type GoogleAuthorization = ArrivalAuthorization | CallerWrite
 
 effect function routeGoogle(request: Request, env: GoogleEnv, db: Client, account: string, authorization?: GoogleAuthorization) {
   const url = try Effect.try({ try: () => new URL(request.url), catch: () => new BadRequest() })
   if (url.pathname === deviceAttachmentPath && request.method === "POST") return try redeemAttachment(request, env, db, account)
   const path = url.pathname.slice(route.length)
+  const writeCaller = authorization?.kind === "DeviceWrite" || authorization?.kind === "BrowserWrite" ? authorization : undefined
   if (request.method === "POST") {
     const origin = request.headers.get("origin")
     if (!request.headers.has("authorization") && origin !== env.PUBLIC_API_ORIGIN && origin !== env.WEB_ORIGIN) return body(403, { error: "forbidden_origin" })
-    if (path === "/connect/initiate") return try authorize(request, env, db, account)
+    if (path === "/connect/initiate") return try authorize(request, env, db, account, writeCaller)
     if (path === "/connect/native") return authorization?.kind === "DeviceWrite"
       ? try connectNative(request, env, db, account, authorization) : body(401, { error: "authentication_required" })
-    if (path === "/disconnect") return try disconnect(db, account, authorization?.kind === "DeviceWrite" ? authorization : undefined)
-    if (path === "/gmail/trash") return try changeTrash(request, env, db, account)
-    if (path === "/calendar/reminder") return try chooseReminder(request, env, db, account)
-    if (path === "/calendar/change") return try changeCalendar(request, env, db, account)
-    if (path === "/gmail/send") return try sendMail(request, env, db, account)
+    if (path === "/disconnect") return try disconnect(db, account, writeCaller)
+    if (path === "/gmail/trash") return try changeTrash(request, env, db, account, writeCaller)
+    if (path === "/calendar/reminder") return try chooseReminder(request, env, db, account, writeCaller)
+    if (path === "/calendar/change") return try changeCalendar(request, env, db, account, writeCaller)
+    if (path === "/gmail/send") return try sendMail(request, env, db, account, writeCaller)
   }
   if (request.method === "GET") {
     if (url.pathname === browserGoogleCallbackPath) {
       const suffix = effect {
-        try complete(request, url, env, db, account)
+        try complete(request, url, env, db, account, writeCaller)
         return "/#account"
-      } catch () => "/?googleConnectionError=authorization_failed#account"
+      } catch effect (error) => {
+        if (error._tag === "DeviceWriteDenied") throw error
+        return "/?googleConnectionError=authorization_failed#account"
+      }
       const response = HttpServerResponse.redirect(env.WEB_ORIGIN + suffix, { status: 303, headers: { "cache-control": "no-store", "referrer-policy": "no-referrer" } })
       return flowCookie(response, "", "", 0)
     }
@@ -897,6 +921,11 @@ effect function routeGoogle(request: Request, env: GoogleEnv, db: Client, accoun
       if (!row) throw new GoogleNotFound()
       const result = try googleCalendarItem(googleReadApi(try accessFor(env, db, account, "calendar", selected)), occurrence)
       if (!result.item.editable || result.item.isAllDay || result.item.etag !== row.provider_version) throw new ItemChanged()
+      const liveGrant = try query(db, "SELECT 1 FROM cloud_google_connections WHERE account_id = $1 AND id = $2 AND calendar", [account, selected])
+      if (!liveGrant.rowCount) throw new ConnectionUnavailable()
+      const liveReminder = try query(db, `SELECT 1 FROM cloud_google_calendar_reminders
+         WHERE account_id = $1 AND grant_id = $2 AND occurrence_id = $3 AND provider_version = $4`, [account, selected, occurrence, row.provider_version])
+      if (!liveReminder.rowCount) throw new ItemChanged()
       return body(200, { accountId: account, event: result.item })
     }
     if (path === "/calendar/series") {
@@ -907,6 +936,8 @@ effect function routeGoogle(request: Request, env: GoogleEnv, db: Client, accoun
       if (!occurrence.editable || !occurrence.seriesId) throw new ItemChanged()
       const target = try googleCalendarItem(api, occurrence.seriesId)
       if (!target.item.seriesEditable || !target.item.etag || target.item.seriesId) throw new ItemChanged()
+      const liveGrant = try query(db, "SELECT 1 FROM cloud_google_connections WHERE account_id = $1 AND id = $2 AND write_calendar", [account, selected])
+      if (!liveGrant.rowCount) throw new ConnectionUnavailable()
       return body(200, { accountId: account, occurrenceId: id, event: target.item })
     }
     if (path === "/calendar/feed") {

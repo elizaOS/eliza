@@ -106,8 +106,8 @@ function sessionCookies(session: BrowserSession) {
   return [cookieValue(accessCookie, session.access, session.accessSeconds), cookieValue(refreshCookie, session.refresh, session.refreshSeconds)]
 }
 
-export function sessionAccount(request: Request, db: Client, source: "cookie" | "bearer" = "cookie"): Promise<string | null> {
-  return runPromise(Effect.provide(effect { return (try browserAccount(request, db, source))?.id ?? null }, cryptoServices))
+export function sessionAccount(request: Request, db: Client, source: "cookie" | "bearer" = "cookie", lock = false): Promise<string | null> {
+  return runPromise(Effect.provide(effect { return (try browserAccount(request, db, source, lock))?.id ?? null }, cryptoServices))
 }
 
 function leaseSealKey(env: IdentityEnv) {

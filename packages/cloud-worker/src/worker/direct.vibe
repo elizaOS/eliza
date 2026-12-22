@@ -97,9 +97,16 @@ async function googleMountRequest<E extends MountBindings>(request: Request, env
     )
     return bounded(request, 16 * 1024, (body) => googleRequest(body, env, db, owner, ports.providerFetch, { kind: "DeviceWrite", current: locked }))
   }
-  const response = await googleRequest(request, env, db, owner, ports.providerFetch, credential === null ? undefined : { kind: "Arrival", credential, current })
-  if (!response.ok || request.method !== "GET" || access === "MountArrival") return response
+  const lockedBrowser = async () => await sessionAccount(request, db, "cookie", true) === owner
+  const authorization = credential !== null
+    ? { kind: "Arrival" as const, credential, current }
+    : browser
+      ? { kind: "BrowserWrite" as const, current: lockedBrowser }
+      : undefined
+  const response = await googleRequest(request, env, db, owner, ports.providerFetch, authorization)
+  if (!response.ok || access === "MountArrival") return response
   if (!browser) {
+    if (request.method !== "GET") return response
     const held = await admitMountedDevice(request, db, "MailLease", false)
     if (held.kind === "Refused") return held.response
     return held.owner === owner ? response : refusal(401, "authentication_required")
@@ -165,14 +172,16 @@ async function selectedAttachment<E extends MountBindings>(request: Request, env
   return response
 }
 
-async function reminders(request: Request, env: MountBindings, db: Client) {
+async function reminders<E extends MountBindings>(request: Request, env: E, db: Client, ports: WorkerPorts<E>) {
   const account = await inferenceAccount(request, db, env)
   if (!account) return refusal(401, "authentication_required")
   if (!request.headers.has("authorization")) return refusal(403, "device_required")
   const unserved = await db.query(`SELECT 1 WHERE EXISTS (SELECT 1 FROM google_connections WHERE user_id = $1 AND status <> 'Pending')
     AND NOT EXISTS (SELECT 1 FROM cloud_google_connections WHERE account_id = $1 AND calendar)`, [account])
   if (unserved.rows.length > 0) return refusal(409, "google_connection_unavailable")
-  return reminderSchedule(request, env, db, account)
+  const response = await reminderSchedule(request, env, db, account, ports.providerFetch)
+  if (response.ok && await inferenceAccount(request, db, env) !== account) return refusal(401, "authentication_required")
+  return response
 }
 
 async function decisions(request: Request, env: MountBindings, db: Client) {

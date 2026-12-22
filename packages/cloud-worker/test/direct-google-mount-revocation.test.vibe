@@ -1,0 +1,253 @@
+// Direct CF Worker Google Mount & calendar-reminders revocation and post-fetch grant recheck tests
+import { assert, describe, it } from "@effect/vitest"
+import { Digest, SecureRandom } from "effect/crypto"
+import { googleMountWorker, type CloudBindings } from "../src/index.vibe"
+import { signInWithProof } from "../src/identity-store.vibe"
+import { WorkerResponse } from "../src/worker-platform.vibe"
+import { startFakeServer } from "./support/fakes.ts"
+import { openBackupDatabase, webRequest } from "./support/password-backup.ts"
+import { registerClients, workerBindings } from "./support/worker.ts"
+
+async function sha256Hex(value: string) {
+  const bytes = await Effect.runPromise(Effect.provide(effect {
+    return try (try Digest.Digest).digest(Digest.sha256, new TextEncoder().encode(value))
+  }, Digest.layerWebCrypto))
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+async function recordedDevice(db: Awaited<ReturnType<typeof openBackupDatabase>>["db"], user: string, clientId: string, keyId: string) {
+  const token = "eliza_mobile_" + await sha256Hex(keyId)
+  const now = Date.now()
+  await db.query(`INSERT INTO device_grants (key, state, revision, user_id, client_id, phase,
+    credential_id, secret_digest, code_expires_at, key_expires_at, issued_at, updated_at)
+    VALUES ($1, jsonb_build_object('flatDeviceGrant','FlatTokenStarted','phase','Active'), 1, $2, $3, 'active', $1, $4, $5, $6, $5, $5)`,
+    [keyId, user, clientId, await sha256Hex(token), now, now + 86400000])
+  return { authorization: "Bearer " + token }
+}
+
+describe("direct Google mount and reminder revocation guards", () => {
+  it.live("rejects revoked browser sessions across callback, send, trash, and reminder writes, and enforces post-fetch device/grant rechecks", () => promise(async () => {
+    const fixture = await openBackupDatabase()
+    const fakes = await startFakeServer()
+    try {
+      const api = "https://api.example.test"
+      const web = "https://app.example.test"
+      const digest = "a".repeat(64)
+      const email = "direct-rev@example.test"
+      const subject = "google-direct-rev-subject"
+      const client = {
+        clientId: "com.example.direct",
+        androidPackage: "com.example.direct",
+        displayName: "Direct",
+        environment: "staging",
+        signInReturn: web + "/direct/callback",
+        billingReturn: web + "/billing",
+        certFingerprints: [Array(32).fill("AB").join(":")],
+        nativeGoogle: true,
+        enabled: true,
+      }
+      await registerClients(fixture.db, [client])
+      await fixture.db.query("INSERT INTO cloud_identity (digest, environment, created_at) VALUES ($1, 'staging', 1)", [digest])
+      const env = {
+        ...workerBindings({ api, web, digest, fakeUrl: fakes.url }),
+        DATABASE_URL: fixture.databaseUrl,
+        AI: { run: async () => { throw new Error("Unexpected inference") } },
+        NATIVE_CLIENT_ID: client.clientId,
+        NATIVE_AUTH_CALLBACK: client.signInReturn,
+        NATIVE_CLIENT_REGISTRY: JSON.stringify([client]),
+        GOOGLE_CLIENT_ID: "fixture-client",
+        GOOGLE_CLIENT_SECRET: "fixture-secret",
+        GOOGLE_CONNECT_TOKEN_KEY: "22".repeat(32),
+      } satisfies CloudBindings
+
+      const scopes = ["openid", "email", "gmail.readonly", "gmail.send", "gmail.modify", "calendar.events.readonly", "calendar.events.owned"]
+        .map((scope) => scope.includes(".") ? "https://www.googleapis.com/auth/" + scope : scope)
+      const calls: string[] = []
+      let onToken: (() => Promise<void>) | undefined
+      let onUserInfo: (() => Promise<void>) | undefined
+      let onMessageRead: (() => Promise<void>) | undefined
+      let onCalendarEventRead: (() => Promise<void>) | undefined
+      let onCalendarSeriesRead: (() => Promise<void>) | undefined
+      const futureStart = new Date(Date.now() + 72 * 3600_000).toISOString()
+      const futureEnd = new Date(Date.now() + 73 * 3600_000).toISOString()
+      const providerFetch: typeof fetch = async (input, init) => {
+        const request = webRequest(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, init)
+        const url = new URL(request.url)
+        calls.push(`${request.method} ${url.origin}${url.pathname}`)
+        if (url.href === "https://oauth2.googleapis.com/token") {
+          const hook = onToken
+          onToken = undefined
+          if (hook) await hook()
+          return WorkerResponse.json({ access_token: "fixture-access", refresh_token: "fixture-refresh", scope: scopes.join(" ") })
+        }
+        if (url.href === "https://openidconnect.googleapis.com/v1/userinfo") {
+          const hook = onUserInfo
+          onUserInfo = undefined
+          if (hook) await hook()
+          return WorkerResponse.json({ sub: subject, email, email_verified: true })
+        }
+        if (url.href === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send") {
+          return WorkerResponse.json({ id: "should-not-send" })
+        }
+        if (url.origin + url.pathname === "https://gmail.googleapis.com/gmail/v1/users/me/messages/msg-1") {
+          const hook = onMessageRead
+          onMessageRead = undefined
+          if (hook) await hook()
+          return WorkerResponse.json({ id: "msg-1", threadId: "thr-1", internalDate: "1764061200000", historyId: "500", labelIds: ["INBOX"], snippet: "Hello" })
+        }
+        if (url.origin + url.pathname === "https://gmail.googleapis.com/gmail/v1/users/me/messages/msg-1/trash") {
+          return WorkerResponse.json({ id: "msg-1", historyId: "501", labelIds: ["TRASH"] })
+        }
+        if (url.origin + url.pathname === "https://www.googleapis.com/calendar/v3/calendars/primary/events/occ_1") {
+          const hook = onCalendarEventRead
+          onCalendarEventRead = undefined
+          if (hook) await hook()
+          return WorkerResponse.json({
+            id: "occ_1", etag: "\"v1\"", status: "confirmed", eventType: "default", summary: "Doctor Visit", location: "Clinic",
+            organizer: { self: true }, recurringEventId: "series_1",
+            start: { dateTime: futureStart, timeZone: "UTC" }, end: { dateTime: futureEnd, timeZone: "UTC" },
+          })
+        }
+        if (url.origin + url.pathname === "https://www.googleapis.com/calendar/v3/calendars/primary/events/series_1") {
+          const hook = onCalendarSeriesRead
+          onCalendarSeriesRead = undefined
+          if (hook) await hook()
+          return WorkerResponse.json({
+            id: "series_1", etag: "\"sv1\"", status: "confirmed", eventType: "default", summary: "Doctor Visit", location: "Clinic",
+            organizer: { self: true }, recurrence: ["RRULE:FREQ=WEEKLY"],
+            start: { dateTime: futureStart, timeZone: "UTC" }, end: { dateTime: futureEnd, timeZone: "UTC" },
+          })
+        }
+        return WorkerResponse.json({ error: "unexpected: " + url.href }, { status: 500 })
+      }
+
+      const worker = googleMountWorker(undefined, providerFetch)
+      const root = api + "/api/v1/eliza/google/"
+      const signIn = () => Effect.runPromise(Effect.provide(signInWithProof(fixture.db, { provider: "email", subject: email, email }), SecureRandom.layerWebCrypto))
+      const logout = async (accountId: string) => {
+        await fixture.db.query("UPDATE sessions SET live = false WHERE user_id = $1", [accountId])
+      }
+      const openConsent = async (cookie: string) => {
+        const opened = await worker.fetch(webRequest(root + "connect/initiate", {
+          method: "POST", headers: { origin: web, cookie, "content-type": "application/json" },
+          body: JSON.stringify({ mail: true, calendar: true, sendMail: true, trashMail: true, writeCalendar: true, expectedEmail: email }),
+        }), env)
+        assert.equal(opened.status, 200)
+        const { authorizeUrl } = Schema.decodeUnknownSync(Schema.Struct({ authorizeUrl: Schema.String }))(await opened.json())
+        const authUrl = new URL(authorizeUrl)
+        const callback = new URL(authUrl.searchParams.get("redirect_uri") ?? "")
+        callback.search = new URLSearchParams({ code: "code-1", state: authUrl.searchParams.get("state") ?? "" }).toString()
+        const flow = opened.headers.get("set-cookie")?.split(";", 1)[0] ?? ""
+        return { callback: callback.href, callbackHeaders: { cookie: cookie + "; " + flow } }
+      }
+
+      // 1. Browser callback session revocation mid-OAuth -> 401 and no connection stored
+      let hookCount = 0
+      const s1 = await signIn()
+      const c1 = "__Host-eliza-session=" + s1.access
+      const consent1 = await openConsent(c1)
+      onUserInfo = async () => { hookCount += 1; await logout(s1.account.id) }
+      const revokedCallback = await worker.fetch(webRequest(consent1.callback, { headers: consent1.callbackHeaders }), env)
+      assert.equal(hookCount, 1)
+      assert.equal(revokedCallback.status, 401)
+      const connAfterRevokedCallback = await fixture.db.query("SELECT 1 FROM cloud_google_connections WHERE account_id = $1", [s1.account.id])
+      assert.equal(connAfterRevokedCallback.rows.length, 0)
+
+      // Link normally with a fresh session for subsequent write & read tests
+      const s2 = await signIn()
+      const c2 = "__Host-eliza-session=" + s2.access
+      const b2 = { origin: web, cookie: c2 }
+      const consent2 = await openConsent(c2)
+      const linkedCb = await worker.fetch(webRequest(consent2.callback, { headers: consent2.callbackHeaders }), env)
+      assert.equal(linkedCb.status, 303)
+      const grantId = (await fixture.db.query<{ id: string }>("SELECT id FROM cloud_google_connections WHERE account_id = $1", [s2.account.id])).rows[0]?.id
+      assert.ok(grantId)
+
+      // 2. POST /gmail/send with session revoked mid-token-refresh -> 401, no send, no operation claimed
+      onToken = async () => { hookCount += 1; await logout(s2.account.id) }
+      const sendRes = await worker.fetch(webRequest(root + "gmail/send", {
+        method: "POST", headers: { ...b2, "content-type": "application/json" },
+        body: JSON.stringify({ accountId: s2.account.id, grantId, operationId: "11111111-1111-4111-8111-111111111111", recipient: "r@example.test", subject: "Hi", text: "Body" }),
+      }), env)
+      assert.equal(hookCount, 2)
+      assert.equal(sendRes.status, 401)
+      assert.equal(calls.filter((line) => line.endsWith("/messages/send")).length, 0)
+      assert.equal((await fixture.db.query("SELECT 1 FROM cloud_google_operations WHERE account_id = $1", [s2.account.id])).rows.length, 0)
+
+      // 3. POST /gmail/trash with session revoked mid-message-fetch -> 401, no /trash call, no operation claimed
+      const s3 = await signIn()
+      const b3 = { origin: web, cookie: "__Host-eliza-session=" + s3.access }
+      onMessageRead = async () => { hookCount += 1; await logout(s3.account.id) }
+      const trashRes = await worker.fetch(webRequest(root + "gmail/trash", {
+        method: "POST", headers: { ...b3, "content-type": "application/json" },
+        body: JSON.stringify({ accountId: s3.account.id, grantId, operationId: "22222222-2222-4222-8222-222222222222", messageId: "msg-1", version: "500" }),
+      }), env)
+      assert.equal(hookCount, 3)
+      assert.equal(trashRes.status, 401)
+      assert.equal(calls.filter((line) => line.endsWith("/trash")).length, 0)
+
+      // 4. POST /calendar/reminder with session revoked mid-calendar-fetch -> 401, no reminder persisted
+      const s4 = await signIn()
+      const b4 = { origin: web, cookie: "__Host-eliza-session=" + s4.access }
+      onCalendarEventRead = async () => { hookCount += 1; await logout(s4.account.id) }
+      const remFail = await worker.fetch(webRequest(root + "calendar/reminder", {
+        method: "POST", headers: { ...b4, "content-type": "application/json" },
+        body: JSON.stringify({ accountId: s4.account.id, grantId, occurrenceId: "occ_1", version: "\"v1\"", minutes: 60 }),
+      }), env)
+      assert.equal(hookCount, 4)
+      assert.equal(remFail.status, 401)
+      assert.equal((await fixture.db.query("SELECT 1 FROM cloud_google_calendar_reminders WHERE account_id = $1", [s4.account.id])).rows.length, 0)
+
+      // Save a valid reminder so we can test GET /calendar/reminder/event, /calendar/series, and /calendar-reminders/device
+      const s5 = await signIn()
+      const b5 = { origin: web, cookie: "__Host-eliza-session=" + s5.access }
+      const remOk = await worker.fetch(webRequest(root + "calendar/reminder", {
+        method: "POST", headers: { ...b5, "content-type": "application/json" },
+        body: JSON.stringify({ accountId: s5.account.id, grantId, occurrenceId: "occ_1", version: "\"v1\"", minutes: 60 }),
+      }), env)
+      assert.equal(remOk.status, 200)
+
+      // 5. GET /api/v1/calendar-reminders/device?verify=occ_1 with device key revoked mid-fetch -> 401
+      const deviceHeaders = await recordedDevice(fixture.db, s5.account.id, "com.example.direct", "grant-rem-1")
+      onCalendarEventRead = async () => {
+        hookCount += 1
+        await fixture.db.query("DELETE FROM device_grants WHERE key = $1", ["grant-rem-1"])
+      }
+      const remDevRevoked = await worker.fetch(webRequest(api + "/api/v1/calendar-reminders/device?verify=occ_1", { headers: deviceHeaders }), env)
+      assert.equal(hookCount, 5)
+      assert.equal(remDevRevoked.status, 401)
+
+      // 6. GET /api/v1/calendar-reminders/device?verify=occ_1 with calendar capability stripped mid-fetch -> 409
+      const deviceHeaders2 = await recordedDevice(fixture.db, s5.account.id, "com.example.direct", "grant-rem-2")
+      onCalendarEventRead = async () => {
+        hookCount += 1
+        await fixture.db.query("UPDATE cloud_google_connections SET calendar = false WHERE account_id = $1 AND id = $2", [s5.account.id, grantId])
+      }
+      const remCapStripped = await worker.fetch(webRequest(api + "/api/v1/calendar-reminders/device?verify=occ_1", { headers: deviceHeaders2 }), env)
+      assert.equal(hookCount, 6)
+      assert.equal(remCapStripped.status, 409)
+
+      // 7. Restore calendar=true and test GET /calendar/reminder/event + GET /calendar/series mid-fetch grant disconnect -> 409
+      await fixture.db.query("UPDATE cloud_google_connections SET calendar = true WHERE account_id = $1 AND id = $2", [s5.account.id, grantId])
+      onCalendarEventRead = async () => {
+        hookCount += 1
+        await fixture.db.query("UPDATE cloud_google_connections SET calendar = false WHERE account_id = $1 AND id = $2", [s5.account.id, grantId])
+      }
+      const remEventDisconnected = await worker.fetch(webRequest(root + "calendar/reminder/event?" + new URLSearchParams({ grantId, occurrenceId: "occ_1" }), { headers: b5 }), env)
+      assert.equal(hookCount, 7)
+      assert.equal(remEventDisconnected.status, 409)
+
+      await fixture.db.query("UPDATE cloud_google_connections SET calendar = true, write_calendar = true WHERE account_id = $1 AND id = $2", [s5.account.id, grantId])
+      onCalendarSeriesRead = async () => {
+        hookCount += 1
+        await fixture.db.query("DELETE FROM cloud_google_connections WHERE account_id = $1 AND id = $2", [s5.account.id, grantId])
+      }
+      const seriesDisconnected = await worker.fetch(webRequest(root + "calendar/series?" + new URLSearchParams({ grantId, occurrenceId: "occ_1" }), { headers: b5 }), env)
+      assert.equal(hookCount, 8)
+      assert.equal(seriesDisconnected.status, 409)
+    } finally {
+      try { await fakes.close() }
+      finally { await fixture.close() }
+    }
+  }), 60_000)
+})
