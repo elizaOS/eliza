@@ -47,7 +47,7 @@ export interface DiscordAccountClientState {
   readonly account: ResolvedDiscordAccount
   client: DiscordJsClient | null
   settings: DiscordSettings
-  liveSettings?: DiscordLiveSettings
+  liveSettings: DiscordLiveSettings
   allowedChannelIds?: string[]
   listenChannelIds?: string[]
   readonly dynamicChannelIds: Set<string>

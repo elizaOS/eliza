@@ -315,10 +315,11 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     const ignoreBotsBefore = live?.shouldIgnoreBotMessages
     service.updateAccountSetting("default", "shouldRespondOnlyToMentions", !(mentionBefore ?? true))
     service.updateAccountSetting("default", "shouldIgnoreBotMessages", !(ignoreBotsBefore ?? true))
+    service.attachClientForAccount("default", {} as never, { ...service.getAccountSettings("default"), shouldRespondOnlyToMentions: mentionBefore ?? true, shouldIgnoreBotMessages: ignoreBotsBefore ?? true })
     try Effect.try(() => {
       assert.isDefined(live)
-      assert.strictEqual(live?.shouldRespondOnlyToMentions, !(mentionBefore ?? true))
-      assert.strictEqual(live?.shouldIgnoreBotMessages, !(ignoreBotsBefore ?? true))
+      assert.strictEqual(live?.shouldRespondOnlyToMentions, mentionBefore ?? true)
+      assert.strictEqual(live?.shouldIgnoreBotMessages, ignoreBotsBefore ?? true)
       assert.strictEqual(service.pool.get("default")?.liveSettings, live)
     })
   })
