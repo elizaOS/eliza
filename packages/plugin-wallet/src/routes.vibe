@@ -143,17 +143,17 @@ export function walletRoutes(wallet: Wallet): WalletRoute[] {
       query: [
         { key: "family", accepts: { kind: "pattern", pattern: "(evm|solana)" } },
         { key: "asset", accepts: { kind: "pattern", pattern: "[A-Za-z0-9._:-]{1,64}" } },
-        { key: "service", accepts: { kind: "pattern", pattern: "[A-Za-z0-9._:-]{1,64}" } },
+        { key: "service", accepts: { kind: "pattern", pattern: "[\\s\\S]{1,64}" } },
       ],
       handler: ({ query, signal }) => {
         const family = familyOf(query.get("family") ?? "")
         if (family === undefined) return malformed
         const asset = query.get("asset")
-        const service = query.get("service")
+        const service = query.get("service")?.trim()
         return replied(wallet.spendRoom({
           family,
           ...(asset === undefined ? {} : { asset }),
-          ...(service === undefined ? {} : { service }),
+          ...(service === undefined || service === "" ? {} : { service }),
         }), signal)
       },
     },
