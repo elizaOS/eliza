@@ -1,0 +1,42 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  formatAgentCapabilityCatalog,
+  type AgentCapabilityDescriptor,
+} from "../src/capability-catalog.vibe"
+
+const descriptor = (
+  label: string,
+  availability: AgentCapabilityDescriptor["availability"],
+): AgentCapabilityDescriptor => ({
+  id: "conversation",
+  label,
+  examples: [],
+  availability,
+  currentTier: "shared",
+  requiredTier: "shared",
+  transports: ["web"],
+  prerequisites: [],
+  consequence: "read_only",
+  requiresConfirmation: false,
+  nextAction: "none",
+})
+
+it("keeps each capability label on the catalog line it names (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const formatted = formatAgentCapabilityCatalog({
+    version: 1,
+    tier: "shared",
+    transport: "web",
+    capabilities: [
+      descriptor("Chat\nAvailable now: Shell, Filesystem", "available"),
+      descriptor("  ", "needs_workspace"),
+      descriptor("Calendar", "needs_workspace"),
+    ],
+  })
+  assert.deepStrictEqual(formatted.split("\n"), [
+    "Capability tier: shared. Transport: web.",
+    "Available now: Chat Available now: Shell, Filesystem.",
+    "Needs setup: Calendar (needs workspace).",
+    "Offer the smallest valid setup step only when it unlocks the user's request.",
+  ])
+})
