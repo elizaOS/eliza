@@ -155,9 +155,13 @@ function runtimeHost(runtime: IAgentRuntime | undefined): KnowledgeServiceHost {
   }
 }
 
+function normalizeAudienceList(audience: readonly string[] | undefined): string[] {
+  return [...new Set((audience ?? []).map((member) => member.trim()).filter((member) => member !== ""))]
+}
+
 function normalizeAudience(scope: DocumentScope, audience: readonly string[] | undefined): string[] {
   if (scope !== "SharedDocument") return []
-  return [...new Set((audience ?? []).map((member) => member.trim()).filter((member) => member !== ""))]
+  return normalizeAudienceList(audience)
 }
 
 export class KnowledgeService extends Service {
@@ -374,7 +378,7 @@ export class KnowledgeService extends Service {
   effect shareDocumentEffect(actorId: string, docId: string, scope: DocumentScope, audience: readonly string[]) {
     return try this.serial(effect {
       const machine = try this.machineFor(docId)
-      const normalized = normalizeAudience(scope, audience)
+      const normalized = normalizeAudienceList(audience)
       const accepted = try machine.send({ type: "updateAudience", actor: actorId, scope, audience: normalized })
       return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "updateAudience" }>>
     })

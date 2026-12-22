@@ -1,0 +1,36 @@
+// spec/knowledge/index.md, "Ownership is required for changes to a document or its audience"
+import { assert, describe, it } from "@effect/vitest"
+import { KnowledgeService } from "../src/index.vibe"
+
+describe("Sharing scope and audience (spec/knowledge/index.md, \"Ownership is required for changes to a document or its audience\")", () => {
+  it.effect("Refuses a share that names an audience for a non-shared scope instead of discarding the audience (spec/knowledge/index.md, \"Ownership is required for changes to a document or its audience\")", () => effect {
+    const service = new KnowledgeService()
+    try service.ingestDocumentEffect({
+      docId: "doc-share-scope",
+      ownerId: "owner-1",
+      title: "Share Scope Notes",
+      content: "Architecture notes about distributed consensus.",
+      scope: "OwnerDocument",
+    })
+
+    const ownerShare = try exit(service.shareDocumentEffect("owner-1", "doc-share-scope", "OwnerDocument", ["teammate-1"]))
+    const publicShare = try exit(service.shareDocumentEffect("owner-1", "doc-share-scope", "PublicDocument", ["teammate-1"]))
+    const detail = try service.readDocumentEffect("owner-1", "doc-share-scope")
+    const teammateDetail = try service.readDocumentEffect("teammate-1", "doc-share-scope")
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(ownerShare), true)
+      assert.strictEqual(Exit.isFailure(publicShare), true)
+      assert.strictEqual(detail?.doc.documentScope, "OwnerDocument")
+      assert.deepStrictEqual(detail?.doc.audience, [])
+      assert.strictEqual(teammateDetail, undefined)
+    })
+
+    const shared = try service.shareDocumentEffect("owner-1", "doc-share-scope", "SharedDocument", ["teammate-1"])
+    const sharedDetail = try service.readDocumentEffect("teammate-1", "doc-share-scope")
+    try Effect.try(() => {
+      assert.strictEqual(shared.doc.documentScope, "SharedDocument")
+      assert.deepStrictEqual(shared.doc.audience, ["teammate-1"])
+      assert.strictEqual(sharedDetail?.doc.docId, "doc-share-scope")
+    })
+  })
+})
