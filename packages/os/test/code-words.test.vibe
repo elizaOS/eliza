@@ -1,0 +1,51 @@
+// spec/os/build/sourceIntegrity.md, "Story: Build only from the committed tree I pinned"; spec/os/image/qualification.md, "Story: Qualify a device read-only"
+import { assert, describe, it } from "@effect/vitest"
+import { readCodeWord } from "../src/code-words.vibe"
+
+const entryModes: Readonly<Record<string, string>> = { "100644": "RegularEntry", "100755": "ExecutableEntry", "120000": "LinkEntry", "160000": "SubmoduleEntry" }
+const afModes: Readonly<Record<string, string>> = { 0: "OFF", 1: "AUTO", 2: "MACRO", 3: "CONTINUOUS_VIDEO", 4: "CONTINUOUS_PICTURE", 5: "EDOF" }
+const inherited = ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]
+const tables: readonly Readonly<Record<string, unknown>>[] = [entryModes, afModes]
+
+describe("code words", () => {
+  it("reads every entry mode and autofocus code its table names, exactly as pinned", () => {
+    assert.strictEqual(readCodeWord(entryModes, "100644"), "RegularEntry")
+    assert.strictEqual(readCodeWord(entryModes, "100755"), "ExecutableEntry")
+    assert.strictEqual(readCodeWord(entryModes, "120000"), "LinkEntry")
+    assert.strictEqual(readCodeWord(entryModes, "160000"), "SubmoduleEntry")
+    assert.strictEqual(readCodeWord(afModes, "0"), "OFF")
+    assert.strictEqual(readCodeWord(afModes, "1"), "AUTO")
+    assert.strictEqual(readCodeWord(afModes, "2"), "MACRO")
+    assert.strictEqual(readCodeWord(afModes, "3"), "CONTINUOUS_VIDEO")
+    assert.strictEqual(readCodeWord(afModes, "4"), "CONTINUOUS_PICTURE")
+    assert.strictEqual(readCodeWord(afModes, "5"), "EDOF")
+  })
+
+  it("reads a code listed in one table as unlisted in the other, as before", () => {
+    assert.strictEqual(readCodeWord(afModes, "100644"), undefined)
+    assert.strictEqual(readCodeWord(entryModes, "1"), undefined)
+    assert.strictEqual(readCodeWord(entryModes, "100664"), undefined)
+    assert.strictEqual(readCodeWord(afModes, "9"), undefined)
+  })
+
+  it("reads an inherited Object member name as the unlisted code it is, in every table", () => {
+    for (const table of tables) {
+      for (const word of inherited) {
+        assert.strictEqual(readCodeWord(table, word), undefined, word)
+      }
+    }
+  })
+
+  it("keeps the callers' refusal and upper-case fallbacks reachable for inherited and unlisted codes alike", () => {
+    for (const word of [...inherited, "unknown", ""]) {
+      assert.strictEqual(readCodeWord(entryModes, word) === undefined, true, word)
+      assert.strictEqual(readCodeWord(afModes, word) ?? word.toUpperCase(), word.toUpperCase(), word)
+    }
+  })
+
+  it("never trims, case-folds or cleans a code into the one it resembles", () => {
+    for (const word of [" 100644", "100644 ", "0100644", "100644.0", " 1", "1 ", "01", "+1", "\u00a01", "5\ufeff"]) {
+      for (const table of tables) assert.strictEqual(readCodeWord(table, word), undefined, JSON.stringify(word))
+    }
+  })
+})
