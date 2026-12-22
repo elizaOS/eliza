@@ -1,11 +1,13 @@
 // spec/cloud/billing/allowance.md, "Story: Spend my plan's allowance before my credits, and never carry it over"; spec/cloud/billing/subscriptions.md, "Story: Keep my plan as the provider says it is"
 import { assert, describe, it } from "@effect/vitest"
 import { allowanceOf } from "../gen/cloud__billing__plans.effect.vibe"
+import { hasPaidLimits } from "../gen/cloud__billing__subscriptions.effect.vibe"
 import { reservedFor } from "../gen/cloud__shared__metering.effect.vibe"
 import { addUtcMonths, openGrantMonths } from "../src/billing/allowance.vibe"
 import { addCredits } from "../src/billing/funds.vibe"
 import { reconcileSubscription } from "../src/billing/subscriptions.vibe"
-import { markDispatched, reserve, settle } from "../src/shared/metering.vibe"
+import { markDispatched, periodRows, reserve, settle } from "../src/shared/metering.vibe"
+import { stepRow } from "../src/store/rows.vibe"
 import { check, organization, sql, testCloud } from "./support/cloud.vibe"
 
 const dayMs = 24 * 3_600_000
@@ -137,5 +139,67 @@ describe("Reconciling a paid subscription immediately supersedes open grant peri
       reservedAllowance: reservedFor(1_000_000),
       usesRenewalPeriod: true
     }))
+  }), 60_000)
+
+  it.live("pins the exact hasPaidLimits status matrix: preserves grant periods on incomplete/canceled and closes them on active/dunning/past_due/unpaid", () => scoped(effect {
+    const cloud = try testCloud()
+    const now = try Clock.currentTimeMillis
+    const grantStart = now - 10 * dayMs
+    const grantEnd = addUtcMonths(grantStart, 1)
+
+    const cases = [
+      { key: "incomplete", seedActiveFirst: false, observedStatus: "incomplete" as const, expectedGrantStatus: "open", expectedHasPaidLimits: false },
+      { key: "incomplete_expired", seedActiveFirst: false, observedStatus: "incomplete_expired" as const, expectedGrantStatus: "open", expectedHasPaidLimits: false },
+      { key: "canceled", seedActiveFirst: true, observedStatus: "canceled" as const, expectedGrantStatus: "open", expectedHasPaidLimits: false },
+      { key: "past_due", seedActiveFirst: true, observedStatus: "past_due" as const, expectedGrantStatus: "closed", expectedHasPaidLimits: true },
+      { key: "unpaid", seedActiveFirst: true, observedStatus: "unpaid" as const, expectedGrantStatus: "closed", expectedHasPaidLimits: true },
+      { key: "active", seedActiveFirst: false, observedStatus: "active" as const, expectedGrantStatus: "closed", expectedHasPaidLimits: true },
+    ] as const
+
+    const results: Array<{ readonly key: string; readonly hasPaid: boolean; readonly grantStatus: unknown }> = []
+    for (const c of cases) {
+      const orgId = `org-matrix-${c.key}`
+      const grantId = `grant-matrix-${c.key}`
+      try organization(cloud, orgId)
+      if (c.seedActiveFirst) {
+        try cloud.inside(cloud.store.transaction((tx) => cloud.inside(reconcileSubscription(tx, orgId, {
+          customerId: `cus_${c.key}`,
+          subscriptionId: `sub_${c.key}`,
+          plan: "pro_monthly",
+          status: "active",
+          startsAt: now - 2_000,
+          endsAt: now + monthMs,
+          cancelAtPeriodEnd: false,
+          latestInvoice: "PeriodInvoicePaid",
+          payment: { id: `in_seed_${c.key}`, startsAt: now - 2_000, endsAt: now + monthMs, condition: "paid" as const }
+        }, now - 1_000, { kind: "Checkout", checkoutId: `cmd_seed_${c.key}` }))))
+      }
+      try sql(cloud, "INSERT INTO grants (id, organization_id, family, plan_key, effective_from, effective_until, created_at) VALUES ($1, $2, 'pilot', 'plus_monthly', $3, $4, $3)", [
+        grantId, orgId, grantStart, grantEnd
+      ])
+      try cloud.store.transaction((tx) => stepRow(tx, periodRows, `grant/${grantId}/0`, {
+        type: "openGrantMonth", grantId, month: 0, planKey: "PlusMonthly", startsAt: grantStart, endsAt: grantEnd, fullEndsAt: grantEnd
+      }, () => ({
+        organization_id: orgId, status: "open", period_start: grantStart, period_end: grantEnd, updated_at: now
+      })))
+      const reconciled = try cloud.inside(cloud.store.transaction((tx) => cloud.inside(reconcileSubscription(tx, orgId, {
+        customerId: `cus_${c.key}`,
+        subscriptionId: `sub_${c.key}`,
+        plan: "pro_monthly",
+        status: c.observedStatus,
+        startsAt: now - 1_000,
+        endsAt: now + monthMs,
+        cancelAtPeriodEnd: false,
+        latestInvoice: c.observedStatus === "active" ? "PeriodInvoicePaid" : "PeriodInvoiceFailed",
+        ...(c.observedStatus === "active" ? { payment: { id: `in_${c.key}`, startsAt: now - 1_000, endsAt: now + monthMs, condition: "paid" as const } } : {})
+      }, now, c.seedActiveFirst ? undefined : { kind: "Checkout", checkoutId: `cmd_${c.key}` }))))
+      const grantRows = try sql(cloud, "SELECT status FROM allowance_periods WHERE organization_id = $1 AND starts_with(key, 'grant/')", [orgId])
+      results.push({ key: c.key, hasPaid: hasPaidLimits(reconciled.status), grantStatus: grantRows[0]?.status })
+    }
+
+    try check(() => assert.deepStrictEqual(
+      results,
+      cases.map((c) => ({ key: c.key, hasPaid: c.expectedHasPaidLimits, grantStatus: c.expectedGrantStatus }))
+    ))
   }), 60_000)
 })
