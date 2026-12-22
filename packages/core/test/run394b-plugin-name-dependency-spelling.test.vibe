@@ -13,4 +13,6 @@ it("A plugin reads past its spelling", () => {
   const resolved = resolvePluginDependencies(plugins as never)
   assert.deepStrictEqual(resolved.map((p) => p.name), ["discord", "bot"])
   assert.strictEqual((resolved[1] as Record<string, unknown>).config, config)
+  assert.throws(() => resolvePluginDependencies(new Map([["discord", { name: "discord", description: "d" }], ["disc\u2069ord", { name: "other", description: "o" }]]) as never), /Plugin keys collide after canonicalisation/)
+  assert.throws(() => resolvePluginDependencies(new Map([["a", { name: "discord", description: "d" }], ["b", { name: "disc\u2069ord", description: "o" }]]) as never), /Plugin names collide after canonicalisation/)
 })

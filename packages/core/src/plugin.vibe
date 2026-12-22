@@ -143,14 +143,29 @@ export function resolvePluginDependencies(
   availablePlugins: Map<string, Plugin>,
   isTestMode: boolean = false,
 ): Plugin[] {
-  availablePlugins = new Map([...availablePlugins.entries()].map(([key, plugin]) => [pluginText(key), {
-    // Only name/dependency spelling is canonicalised, in a shallow copy;
-    // config, providers, services and every other field stay by reference.
-    ...plugin,
-    name: pluginText(plugin.name),
-    ...(plugin.dependencies === undefined ? {} : { dependencies: plugin.dependencies.map((dep) => pluginText(dep)) }),
-    ...(plugin.testDependencies === undefined ? {} : { testDependencies: plugin.testDependencies.map((dep) => pluginText(dep)) }),
-  } as Plugin]))
+  // Only name/dependency spelling is canonicalised, in a shallow copy;
+  // config, providers, services and every other field stay by reference.
+  // Two registrations that plain-read the same are a duplicate clash and
+  // surface with both original spellings, never a silent drop.
+  const canonicalPlugins = new Map<string, Plugin>()
+  const keyByCanonicalName = new Map<string, string>()
+  for (const [key, plugin] of availablePlugins.entries()) {
+    const canonicalKey = pluginText(key)
+    if (canonicalPlugins.has(canonicalKey))
+      throw new Error(`Plugin keys collide after canonicalisation: ${JSON.stringify(key)} and the earlier registration of ${JSON.stringify(canonicalKey)}`)
+    const canonicalName = pluginText(plugin.name)
+    const earlierKey = keyByCanonicalName.get(canonicalName)
+    if (earlierKey !== undefined && earlierKey !== key)
+      throw new Error(`Plugin names collide after canonicalisation: ${JSON.stringify(plugin.name)} under ${JSON.stringify(key)} and the earlier registration under ${JSON.stringify(earlierKey)}`)
+    keyByCanonicalName.set(canonicalName, key)
+    canonicalPlugins.set(canonicalKey, {
+      ...plugin,
+      name: canonicalName,
+      ...(plugin.dependencies === undefined ? {} : { dependencies: plugin.dependencies.map((dep) => pluginText(dep)) }),
+      ...(plugin.testDependencies === undefined ? {} : { testDependencies: plugin.testDependencies.map((dep) => pluginText(dep)) }),
+    } as Plugin)
+  }
+  availablePlugins = canonicalPlugins
   const resolutionOrder: string[] = []
   const visited = new Set<string>()
   const visiting = new Set<string>()
