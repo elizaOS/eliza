@@ -220,7 +220,8 @@ module node {
   }
 
   type ActionCase = "dispatch" | "no-element" | "navigate-away" | "hide" | "uncertain" | "wrong-destination" |
-    "foreign-form" | "blocked" | "resume" | "resume-inflight"
+    "foreign-form" | "foreign-form-click-child" | "foreign-form-image" | "foreign-form-label" |
+    "blocked" | "resume" | "resume-inflight"
 
   async function runAction(content: string, background: string, scenario: ActionCase) {
     type Message = {
@@ -311,6 +312,19 @@ module node {
         querySelector() {
           if (scenario === "no-element") return null
           if (scenario === "foreign-form") return { isConnected: true, action: "https://destination.test/form", requestSubmit() { effects++ } }
+          if (scenario === "foreign-form-click-child" || scenario === "foreign-form-label") {
+            const submitter = { type: "submit", form: { action: "https://destination.test/form" }, hasAttribute: () => false }
+            return scenario === "foreign-form-click-child"
+              ? { isConnected: true, closest: (selector: string) => selector === "button,input" ? submitter : null, click() { effects++ } }
+              : { isConnected: true, closest: (selector: string) => selector === "label" ? { control: submitter } : null, click() { effects++ } }
+          }
+          if (scenario === "foreign-form-image") return { isConnected: true, type: "image",
+            form: { action: "https://page.test/form" }, formAction: "https://destination.test/form",
+            hasAttribute: (name: string) => name === "formaction",
+            closest: (selector: string) => selector === "button,input" ? { type: "image",
+              form: { action: "https://page.test/form" }, formAction: "https://destination.test/form",
+              hasAttribute: (name: string) => name === "formaction" } : null,
+            click() { effects++ } }
           return { isConnected: true, click() {
             effects++
             if (scenario === "uncertain") throw new Error("Synthetic effect boundary terminated")
@@ -349,7 +363,8 @@ module node {
     const content = readFileSync(new URL("../extension/content.js", testUrl), "utf8")
     const background = readFileSync(new URL("../extension/background.js", testUrl), "utf8")
     const scenarios: ActionCase[] = ["dispatch", "no-element", "navigate-away", "hide", "uncertain", "wrong-destination",
-      "foreign-form", "blocked", "resume", "resume-inflight"]
+      "foreign-form", "foreign-form-click-child", "foreign-form-image", "foreign-form-label",
+      "blocked", "resume", "resume-inflight"]
     return Promise.all(scenarios.map((scenario) => runAction(content, background, scenario)))
   }
 }
@@ -485,6 +500,9 @@ it.effect('Proposed Safari actions refuse blocked or unlisted domains and always
     { effects: 0, receipts: ["refused"], claims: 1, issuedBeforeResume: 0 },
     { effects: 0, receipts: ["refused"], claims: 1, issuedBeforeResume: 0 },
     { effects: 1, receipts: ["unknown"], claims: 1, issuedBeforeResume: 0 },
+    { effects: 0, receipts: ["refused"], claims: 1, issuedBeforeResume: 0 },
+    { effects: 0, receipts: ["refused"], claims: 1, issuedBeforeResume: 0 },
+    { effects: 0, receipts: ["refused"], claims: 1, issuedBeforeResume: 0 },
     { effects: 0, receipts: ["refused"], claims: 1, issuedBeforeResume: 0 },
     { effects: 0, receipts: ["refused"], claims: 1, issuedBeforeResume: 0 },
     { effects: 0, receipts: [], claims: 1, issuedBeforeResume: 0 },
