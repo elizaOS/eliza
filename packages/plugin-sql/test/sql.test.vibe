@@ -245,3 +245,18 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Fall through blank SQL settings to the fallback tenant (spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent")`, effect () => {
+  const adapter = try tryPromise(async () =>
+    await sqlPlugin.adapter!(AGENT_A, {
+      ELIZA_TENANT_ID: "   ",
+      SQL_TENANT_ID: "tenant-fallback",
+      POSTGRES_URL: "",
+      DATABASE_URL: "",
+    }),
+  )
+  try ensuring(tryPromise(async () => {
+    await adapter.setCaches([{ key: "blank-settings", value: "fallback-tenant" }])
+    assert.strictEqual((await adapter.getCaches<string>(["blank-settings"])).get("blank-settings"), "fallback-tenant")
+  }), orDie(tryPromise(() => adapter.close())))
+})
