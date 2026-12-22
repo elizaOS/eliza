@@ -255,8 +255,10 @@ function knownList(document: RemindersSnapshot, listId: string | undefined): str
   return document.lists.find((list) => list.id === listId?.trim())?.id
 }
 
+const subtaskTitleControls = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f]/gu
+
 function subtasksOf(subtasks: readonly ReminderSubtask[]): ReminderSubtask[] {
-  return subtasks.map((sub, index) => ({ id: sub.id.trim() || `sub-${index + 1}`, title: sub.title.trim(), done: sub.done }))
+  return subtasks.map((sub, index) => ({ id: sub.id.trim() || `sub-${index + 1}`, title: sub.title.trim().replace(subtaskTitleControls, "").trim(), done: sub.done }))
 }
 
 export function createItem(document: RemindersSnapshot, now: number, input: NewItem): Changed<ReminderItem> {
