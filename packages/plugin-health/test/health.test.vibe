@@ -249,10 +249,23 @@ describe("Health connectors, interval summaries, and screen-time classification 
         sourceName: "Apple Watch",
       }],
     })
+    const decodedLower = try decodeAppleHealthPayload(ownerId, {
+      samples: [{
+        type: "HKCategoryTypeIdentifierSleepAnalysis",
+        value: "asleepDeep",
+        startDate: "2026-03-10t01:00:00",
+        endDate: "2026-03-10t08:30:00",
+        sourceName: "Apple Watch",
+      }],
+    })
     if (previousTz === undefined) delete process.env.TZ
     else process.env.TZ = previousTz
     try Effect.try(() => {
       assert.strictEqual(decoded.observations.length, 1)
+      assert.deepStrictEqual(decodedLower.observations[0]?.span, {
+        fromMs: Date.UTC(2026, 2, 10, 1, 0, 0),
+        untilMs: Date.UTC(2026, 2, 10, 8, 30, 0),
+      })
       assert.deepStrictEqual(decoded.observations[0]?.span, {
         fromMs: Date.UTC(2026, 2, 10, 1, 0, 0),
         untilMs: Date.UTC(2026, 2, 10, 8, 30, 0),
