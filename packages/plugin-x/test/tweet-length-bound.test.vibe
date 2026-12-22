@@ -1,8 +1,14 @@
 import { assert, it } from "@effect/vitest"
-import { boundedTweetMaxLength } from "../src/limits-and-text.vibe"
+import { boundedTweetMaxLength, splitTweetContent } from "../src/limits-and-text.vibe"
 
 it("NaN tweet maximum falls back to the default", () => {
   assert.strictEqual(boundedTweetMaxLength(Number.NaN), 280)
-  assert.strictEqual(boundedTweetMaxLength(Number.POSITIVE_INFINITY), 280)
+  assert.strictEqual(boundedTweetMaxLength(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedTweetMaxLength(Number.NEGATIVE_INFINITY), 1)
+  assert.strictEqual(boundedTweetMaxLength(-5), 280)
+  assert.strictEqual(boundedTweetMaxLength(0.5), 280)
   assert.strictEqual(boundedTweetMaxLength(20), 20)
+  assert.deepStrictEqual(splitTweetContent("hello world", Number.NaN), ["hello world"])
+  assert.deepStrictEqual(splitTweetContent("hello world", -5), ["hello world"])
+  assert.deepStrictEqual(splitTweetContent("hello world", Number.POSITIVE_INFINITY), ["hello world"])
 })
