@@ -144,6 +144,11 @@ module node {
           const raw = await readBody(req)
           const parsed = JSON.parse(raw) as { input?: string; dimensions?: number }
           state.embeddingDimensions.push(parsed.dimensions)
+          if (parsed.input === "overflow vector") {
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end("{\"data\":[{\"embedding\":[0.25,1e999]}]}")
+            return
+          }
           const len = (parsed.input ?? "").length
           sendJson(res, 200, { data: [{ embedding: [0.25, 0.5, len / 100] }] })
           return
@@ -403,6 +408,21 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.isTrue(plugin.models !== undefined && ModelType.TEXT_SMALL in plugin.models && ModelType.TRANSCRIPTION in plugin.models)
         assert.isTrue(server.state.seenAuthHeaders.every((h) => h === "Bearer eliza_secret_models_key"))
       })
+    }),
+  )
+
+  it.live('refuses an embedding vector with a non-finite component (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "eliza_secret_models_key",
+    }), (_server, runtime) => effect {
+      const refused = (tryPromise({
+        try: () => handleCloudTextEmbedding(runtime, { text: "overflow vector" }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => assert.strictEqual(refused, "refused"))
+      const vector = try tryPromise(() => handleCloudTextEmbedding(runtime, { text: "embed me" }))
+      try Effect.try(() => assert.deepStrictEqual(vector, [0.25, 0.5, 0.08]))
     }),
   )
 
