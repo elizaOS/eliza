@@ -5,4 +5,8 @@ it("NaN conversation limit falls back to 50", () => {
   assert.strictEqual(boundedConversationLimit(Number.NaN), 50)
   assert.strictEqual(boundedConversationLimit(Number.POSITIVE_INFINITY), 50)
   assert.strictEqual(boundedConversationLimit(10), 10)
+  assert.strictEqual(boundedConversationLimit(-1), 1)
+  assert.strictEqual(boundedConversationLimit(0), 1)
+  assert.strictEqual(boundedConversationLimit(2.5), 2)
+  assert.strictEqual(boundedConversationLimit(1_000_000_000), 50)
 })

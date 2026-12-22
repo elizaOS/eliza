@@ -481,7 +481,7 @@ module node {
   }
 
   export function boundedConversationLimit(limit: number): number {
-    return Number.isFinite(limit) ? limit : 50
+    return Number.isFinite(limit) ? Math.min(Math.max(Math.floor(limit), 1), 50) : 50
   }
 
   export function conversationRows(adapter: IDatabaseAdapter, by: SessionOwner, conversationId: string, which: Settled, limit: number): Promise<RequestRow[]> {
