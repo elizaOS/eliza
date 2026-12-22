@@ -347,6 +347,16 @@ final class OnDeviceIntelligenceTests: XCTestCase {
         )
         XCTAssertEqual(checkIns.kind, .ticket)
         // The keywords themselves still classify.
+        let order = OnDeviceIntelligence.extractHeuristically(
+            text: "Order #ABC123 shipped",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(order.kind, .receipt)
+        let nights = OnDeviceIntelligence.extractHeuristically(
+            text: "$120/nights for the cabin",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(nights.kind, .place)
         let bar = OnDeviceIntelligence.extractHeuristically(
             text: "Ramen bar downtown, must try the broth",
             titleHint: nil, urlHint: nil, capturedAt: Date()
