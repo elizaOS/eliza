@@ -52,8 +52,10 @@ import {
   redactGroupParticipantHandles,
 } from "@elizaos/cloud-shared/lib/services/shared-runtime/group-participant-labels";
 import {
+  isOpenNetworkAdmissionPolicy,
   type NetworkAdmissionEnvelope,
   networkAccountMatchesPolicy,
+  networkPolicyAllowsPhone,
   parseNetworkAdmissionPolicy,
   verifyNetworkHandledEnvelope,
   verifyNetworkOpenAdmission,
@@ -872,11 +874,12 @@ app.post("/", async (c) => {
       const policy = parseNetworkAdmissionPolicy(
         c.env.NETWORK_OWNED_INGRESS_POLICY,
       );
+      if (!policy || !networkPolicyAllowsPhone(policy, phoneNumber))
+        return false;
       const user =
         await usersRepository.findByPhoneNumberWithOrganization(phoneNumber);
+      if (!user) return isOpenNetworkAdmissionPolicy(policy);
       if (
-        !policy ||
-        !user ||
         !user.organization_id ||
         user.phone_number !== phoneNumber ||
         !user.phone_verified ||
@@ -1139,26 +1142,28 @@ app.post("/", async (c) => {
         );
         if (!policy)
           return jsonError(c, 403, "Invalid Network scope", "access_denied");
-        const agentId = personalSharedAgentId({
-          userId: policy.userId,
-          organizationId: policy.organizationId,
-        });
-        if (
-          await findActivePersonalDedicatedTarget(
-            policy.organizationId,
-            policy.userId,
-            agentId,
+        if (!isOpenNetworkAdmissionPolicy(policy)) {
+          const agentId = personalSharedAgentId({
+            userId: policy.userId,
+            organizationId: policy.organizationId,
+          });
+          if (
+            await findActivePersonalDedicatedTarget(
+              policy.organizationId,
+              policy.userId,
+              agentId,
+            )
           )
-        )
-          return c.json(
-            {
-              success: false,
-              code: "personal_eliza_dedicated",
-              error: "Dedicated owns this conversation",
-              retryable: false,
-            },
-            409,
-          );
+            return c.json(
+              {
+                success: false,
+                code: "personal_eliza_dedicated",
+                error: "Dedicated owns this conversation",
+                retryable: false,
+              },
+              409,
+            );
+        }
       }
       const worker = resolveSharedRuntimeWorkerRequestContext(c);
       if ("error" in worker)
@@ -1941,25 +1946,27 @@ app.post("/", async (c) => {
         );
         if (!policy)
           return jsonError(c, 403, "Invalid Network scope", "access_denied");
-        const agentId = personalSharedAgentId({
-          userId: policy.userId,
-          organizationId: policy.organizationId,
-        });
-        dedicated = await findActivePersonalDedicatedTarget(
-          policy.organizationId,
-          policy.userId,
-          agentId,
-        );
-        if (dedicated)
-          return c.json(
-            {
-              success: false,
-              code: "personal_eliza_dedicated",
-              error: "Dedicated owns this conversation",
-              retryable: false,
-            },
-            409,
+        if (!isOpenNetworkAdmissionPolicy(policy)) {
+          const agentId = personalSharedAgentId({
+            userId: policy.userId,
+            organizationId: policy.organizationId,
+          });
+          dedicated = await findActivePersonalDedicatedTarget(
+            policy.organizationId,
+            policy.userId,
+            agentId,
           );
+          if (dedicated)
+            return c.json(
+              {
+                success: false,
+                code: "personal_eliza_dedicated",
+                error: "Dedicated owns this conversation",
+                retryable: false,
+              },
+              409,
+            );
+        }
       }
       const delivery = await resolvePersonalDeliveryProjection(
         c.env,

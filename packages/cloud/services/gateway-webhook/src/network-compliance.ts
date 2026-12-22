@@ -43,16 +43,21 @@ export function isNetworkProject(project: string | undefined | null): boolean {
 }
 
 /**
- * Staged rollout: NETWORK_TAKEOVER_ALLOWLIST (comma-separated E.164 numbers).
- * When set, only these senders take the service path; everyone else keeps the
- * legacy path. Unset = every sender (full takeover).
+ * Staged rollout: NETWORK_TAKEOVER_ALLOWLIST (comma-separated E.164 numbers, or
+ * explicit "*" to open the route to all valid E.164 senders). When set to a
+ * list, only those senders take the service path; everyone else keeps the
+ * legacy path. Unset = every sender on the dedicated `network` project (still
+ * fails closed as `empty_allowlist` on the shared `eliza-app` project).
  */
+const E164_SENDER = /^\+[1-9]\d{6,14}$/u;
+
 export function takeoverAppliesTo(
   sender: string,
   env: Record<string, string | undefined> = process.env,
 ): boolean {
   const raw = env.NETWORK_TAKEOVER_ALLOWLIST?.trim();
   if (!raw) return true;
+  if (raw === "*") return E164_SENDER.test(sender.trim());
   const allowed = new Set(
     raw
       .split(",")

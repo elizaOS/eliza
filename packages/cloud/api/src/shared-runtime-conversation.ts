@@ -1,6 +1,7 @@
 import {
   type NetworkAdmissionEnvelope,
   networkAccountMatchesPolicy,
+  networkPolicyAllowsPhone,
   parseNetworkAdmissionPolicy,
   type VerifiedNetworkAdmission,
   verifyNetworkAdmissionEnvelope,
@@ -1881,7 +1882,7 @@ export class SharedRuntimeConversation {
         owner.project !== d.project ||
         owner.platform !== d.platform ||
         owner.connectorAccountId !== d.connectorAccountId ||
-        owner.phoneNumber !== d.phoneNumber ||
+        !networkPolicyAllowsPhone(owner, d.phoneNumber) ||
         !networkAccountMatchesPolicy(
           {
             userId: d.userId,

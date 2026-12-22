@@ -1140,6 +1140,67 @@ describe("Shared Network admission and consent boundaries", () => {
     expect(stoppedAt).toBeGreaterThanOrEqual(before - 1000);
     expect(stoppedAt).toBeLessThanOrEqual(after + 1000);
   });
+
+  test("explicit wildcard NETWORK_TAKEOVER_ALLOWLIST='*' + open NETWORK_OWNED_INGRESS_POLICY routes any valid E.164 direct sender", async () => {
+    const connectorAccountId = "+18087881821";
+    process.env.NETWORK_SHARED_PROJECT = "eliza-app";
+    process.env.NETWORK_TAKEOVER = "1";
+    process.env.NETWORK_TAKEOVER_ALLOWLIST = "*";
+    process.env.NETWORK_PERSONAL_CONTINUITY_ENABLED = "true";
+    process.env.NETWORK_OWNED_INGRESS_POLICY = JSON.stringify({
+      phoneNumber: "*",
+      project: "eliza-app",
+      platform: "blooio",
+      connectorAccountId,
+      messageIdPrefix: "blooio:eliza-app:",
+      userId: "*",
+      organizationId: "*",
+    });
+    process.env.ELIZA_APP_BLOOIO_PHONE_NUMBER = connectorAccountId;
+    process.env.ELIZA_APP_BLOOIO_API_KEY = "open-public-test-key";
+
+    // Non-E.164 sender still rejected even with "*"
+    expect(
+      networkTakeoverDecision("eliza-app", {
+        platform: "blooio",
+        senderId: "not-e164",
+        chatType: "private",
+      }),
+    ).toBe("sender_not_selected");
+
+    // Any arbitrary valid E.164 direct sender is selected and hits /internal/turn
+    const arbitrarySender = "+13105550199";
+    expect(
+      networkTakeoverDecision("eliza-app", {
+        platform: "blooio",
+        senderId: arbitrarySender,
+        chatType: "private",
+      }),
+    ).toBe("selected");
+
+    respond = () => ({
+      outcome: "handled",
+      replies: ["Welcome to The Network!"],
+      replyIds: ["open-welcome-1"],
+      delivery: "collected",
+      replyKind: "reply",
+      accountEligible: false,
+      reason: "onboarding_asked",
+      app: "ntwrk",
+      memberId: null,
+    });
+
+    expect(
+      await inbound("join ntwrk", arbitrarySender, "private", {
+        project: "eliza-app",
+        messageId: "open-public-sender-1",
+        adapter: fakeBlooio,
+      }),
+    ).toBe("delivered");
+    expect(turns).toHaveLength(1);
+    expect(turns[0]?.verified).toBe(true);
+    expect(turns[0]?.req.from).toBe(arbitrarySender);
+  });
 });
 
 describe("identity-link codes on per-agent routes", () => {

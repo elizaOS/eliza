@@ -266,4 +266,52 @@ describe("POST /api/internal/network/google/connect/initiate", () => {
     const omittedEnvRes = await signedPost(app, payload);
     expect(omittedEnvRes.status).toBe(400);
   });
+
+  test("accepts any verified owner under explicit all-wildcard open public NETWORK_OWNED_INGRESS_POLICY", async () => {
+    const app = new Hono().route(
+      NETWORK_GOOGLE_CONNECT_INITIATE_PATH,
+      createNetworkGoogleConnectInitiateApp({
+        resolveOwner: async () => ({
+          userId: USER_ID,
+          organizationId: ORG_ID,
+          phoneNumber: "+14155550888",
+        }),
+        listCredentials: async () => [],
+        initiateConnection: async (args) => ({
+          provider: "google",
+          side: "owner",
+          mode: "cloud_managed",
+          requestedCapabilities: [
+            "google.basic_identity",
+            "google.calendar.read",
+            "google.gmail.triage",
+          ],
+          redirectUri: args.redirectUrl ?? "/cloud/connectors",
+          authUrl:
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=test&state=state-open-1",
+          state: "state-open-1",
+        }),
+      }),
+    );
+
+    const openPolicy = JSON.stringify({
+      phoneNumber: "*",
+      project: "eliza-app",
+      platform: "blooio",
+      connectorAccountId: "+18087881821",
+      messageIdPrefix: "blooio:eliza-app:",
+      userId: "*",
+      organizationId: "*",
+    });
+    const res = await signedPost(
+      app,
+      {
+        personId: PERSON_ID,
+        phoneNumber: "+14155550888",
+        redirectUrl: "https://ntwrk.party/connect?connected=google",
+      },
+      { env: { NETWORK_OWNED_INGRESS_POLICY: openPolicy } },
+    );
+    expect(res.status).toBe(200);
+  });
 });

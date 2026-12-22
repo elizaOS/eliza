@@ -20,7 +20,10 @@ import {
   networkTakeoverAppliesTo,
   redisNetworkConsentLedger,
 } from "./network-compliance";
-import { parseNetworkAdmissionPolicy } from "./network-service";
+import {
+  networkPolicyAllowsPhone,
+  parseNetworkAdmissionPolicy,
+} from "./network-service";
 import type { GatewayRedis } from "./redis";
 import {
   isCanonicalTelegramProject,
@@ -589,7 +592,7 @@ export async function deliverInternalMessage(
       owner.platform !== "blooio" ||
       owner.project !== delivery.project ||
       !("phoneNumber" in delivery) ||
-      owner.phoneNumber !== delivery.phoneNumber ||
+      !networkPolicyAllowsPhone(owner, delivery.phoneNumber) ||
       owner.connectorAccountId !== delivery.networkReply.connectorAccountId ||
       owner.connectorAccountId !== configuredConnectorAccountId
     ) {
