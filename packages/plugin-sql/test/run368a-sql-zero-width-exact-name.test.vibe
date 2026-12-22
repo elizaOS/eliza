@@ -10,7 +10,7 @@ describe("getEntitiesByNames zero-width exact name", () => {
     const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT } })
     try ensuring(tryPromise(async () => {
       await adapter.createEntities([{ id: ENTITY, agentId: AGENT, names: ["Ada Lovelace"] }])
-      const found = await adapter.getEntitiesByNames({ names: ["Ada\u200b Lovelace"], agentId: AGENT })
+      const found = await adapter.getEntitiesByNames({ names: ["Ada\u200c Lovelace", "Ada\u200d Lovelace"], agentId: AGENT })
       assert.deepStrictEqual(found.map((entity) => entity.id), [ENTITY])
     }), orDie(tryPromise(() => adapter.close())))
   })
