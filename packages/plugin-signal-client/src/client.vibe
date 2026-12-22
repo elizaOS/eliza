@@ -280,7 +280,7 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     edit: (chat, message, text) => call(SignalChangeWire, "POST", "/edit", { chat, message, text }),
     remove: (chat, message, forEveryone) => call(SignalChangeWire, "POST", "/delete", { chat, message, forEveryone }),
     markRead: (chat, upTo) => call(SignalReadWire, "POST", "/read", { chat, upTo }),
-    effect sendTyping(chat, typing) { try call(Schema.Struct({ ok: Schema.Boolean }), "POST", "/typing", { chat, typing }) },
+    effect sendTyping(chat, typing) { try call(Schema.Struct({ ok: Schema.Literal(true) }), "POST", "/typing", { chat, typing }) },
     uploadAttachment: (input) => call(SignalAttachmentDataWire, "POST", "/attachments", input),
     getAttachment: (id) => call(SignalAttachmentDataWire, "GET", `/attachments/${encoded(id)}`),
     createGroup: (input) => call(SignalChatWire, "POST", "/groups", input),
@@ -294,7 +294,10 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     verifySafetyNumber: (chat) => call(SignalSafetyNumberWire, "POST", `/safety-number/${encoded(chat)}/verify`, {}),
     policy: () => call(SignalPolicyWire, "GET", "/policy"),
     updatePolicy: (next) => call(SignalPolicyWire, "PATCH", "/policy", next),
-    effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },
+    effect front(chat) {
+      const answer = try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat })
+      if (answer.chat !== chat) throw new SignalAccountInvalid({ path: "/front" })
+    },
     proposals: () => call(SignalProposalsWire, "GET", "/proposals"),
     approveProposal: (id, revision) => call(SignalDecisionWire, "POST", "/proposals/approve", { id, revision }),
     declineProposal: (id) => call(SignalDecisionWire, "POST", "/proposals/decline", { id }),
