@@ -5,6 +5,7 @@ import { admitRoute, turnNotes, type ModuleContext } from "@elizaos/agent-host"
 import { chatListScreen, conversationScreen, MessageMediaDataWire, telegramAccountClient, telegramAccountEvent, telegramMediaMaxBytes, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
 import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, mtcuteTelegram, telegramAccountModuleWith, verifyTelegramWebhookSecret } from "../src/index.vibe"
 import { host as telegramHostSender } from "../src/senders.auth.vibe"
+import { openTelegramAgent } from "../src/account/agent.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 
@@ -734,6 +735,31 @@ it.live(`Stopping a restored agent while its catch-up is still answering leaves 
       assert.deepStrictEqual(stateOf(dir), stopped)
     }
   }), sync(() => forget(dir)))
+})
+
+it.live('A proposal notice that fails to show is retried on the next shade instead of being marked noticed (spec/telegram/agent.md, "A proposal waiting for the owner\'s review has one notice that opens it, withdrawn once it is decided, replaced or dropped")', () => effect {
+  let sessionListener: ((signedIn: boolean) => void!!) | undefined
+  let shows = 0
+  const account = {
+    onSession: (listener: (signedIn: boolean) => void!!) => { sessionListener = listener },
+    chat: () => Effect.succeed({
+      chat: "user:2001", title: "Bo Chen", kind: "DirectMessage" as const, unread: 0, mentions: 0,
+      pinned: false, archived: false, muteUntil: 0, canPost: true, readInboxMaxId: 0,
+    }),
+  }
+  const agent = try openTelegramAgent(account as never, () => undefined, {
+    show: async () => {
+      shows += 1
+      if (shows === 1) throw new Error("notice store unavailable")
+    },
+    withdraw: async () => undefined,
+  })
+  assert.isDefined(sessionListener)
+  try sessionListener!(true)
+  try agent.propose("user:2001", "On my way")
+  assert.strictEqual(shows, 1)
+  try sessionListener!(true)
+  assert.strictEqual(shows, 2)
 })
 
 it.live('The owner\'s self-chat is titled Saved Messages in chat lists, lookups, and search while outgoing messages keep the owner\'s display name (spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")', () => effect {
