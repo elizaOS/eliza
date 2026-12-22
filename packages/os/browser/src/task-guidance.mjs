@@ -375,7 +375,8 @@ export function createTaskGuidance(
             typeof g.selector !== "string" ||
             !/^[0-9a-f-]{36}:0:\d+$/.test(g.selector) ||
             typeof g.text !== "string" ||
-            !g.text.trim() ||
+            (!g.text.trim() &&
+              (g.detail !== undefined || g.answers !== undefined)) ||
             g.text.length > 600 ||
             !Number.isSafeInteger(g.expiresAt) ||
             g.expiresAt <= Date.now() ||

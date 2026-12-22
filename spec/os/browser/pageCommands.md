@@ -364,3 +364,71 @@ pure def lawReportedPageIsSecure(selected: bool, leaseCurrent: bool, address: We
   currentPageReport(selected, leaseCurrent, address) != NoCurrentPage and currentPageReport(selected, leaseCurrent, address) != StaleCurrentPage
     implies (selected and leaseCurrent and isSecureWebAddress(address))
 ```
+
+## Story: See where to tap while the page keeps changing
+
+> As a person being shown where to tap, I want the ring to stay on its button
+> while the rest of the page changes, and to go when the button does, so that
+> I never lose the place and never tap the wrong thing.
+
+### A guide that only shows the way follows its control until the control changes, goes or is covered
+
+A guide with no action and no answers only shows. It can be drawn from an
+observation the page has moved past, as long as the document, its address and
+the control are the ones observed. After any change on the page it looks again
+at its own control: the same element, still on the page, with the same tag,
+role, name, hint text, link and form, and not newly disabled. Then it stays
+and follows the control as it moves. A control that changed ends the guide as
+`changed`, and one that left the page ends it as `gone`. A control that is
+hidden or scrolled away hides the guide until it is back. When something else
+is drawn over the middle of a control at rest, the guide is hidden at once,
+and it ends as `covered` when that lasts a quarter of a second. An ended guide
+is never drawn again; the host observes the page and shows a new one.
+
+```quint
+type GuideDuty = OnlyShows | ActsOrAsks
+type ControlSight = { pageMoved: bool, present: bool, unchanged: bool, onScreen: bool, coveredForLong: bool }
+type GuideState = Drawn | Hidden | EndedGone | EndedChanged | EndedCovered | EndedStale
+pure def guideState(duty: GuideDuty, sight: ControlSight): GuideState =
+  if (not(sight.present)) EndedGone
+  else if (duty == ActsOrAsks and sight.pageMoved) EndedStale
+  else if (not(sight.unchanged)) EndedChanged
+  else if (not(sight.onScreen)) Hidden
+  else if (duty == OnlyShows and sight.coveredForLong) EndedCovered
+  else Drawn
+pure val sightValues: Set[ControlSight] = tuples(Set(true, false), Set(true, false), Set(true, false), Set(true, false), Set(true, false))
+  .map(c => { pageMoved: c._1, present: c._2, unchanged: c._3, onScreen: c._4, coveredForLong: c._5 })
+pure def lawPageChangesAloneNeverEndAShownGuide(sight: ControlSight): bool =
+  guideState(OnlyShows, sight) == guideState(OnlyShows, { ...sight, pageMoved: not(sight.pageMoved) })
+pure def lawADrawnGuideMarksItsOwnOpenControl(sight: ControlSight): bool =
+  guideState(OnlyShows, sight) == Drawn implies (sight.present and sight.unchanged and sight.onScreen and not(sight.coveredForLong))
+```
+
+### A guide that acts or asks ends on any change to the page
+
+A guide that announces an action or offers answers keeps the strict check: it
+is drawn only from the current observation, and any change to the page outside
+the guide, any input and any other address ends it.
+
+```quint
+pure def lawAnActionGuideNeverOutlivesAPageChange(sight: ControlSight): bool =
+  sight.pageMoved implies (guideState(ActsOrAsks, sight) != Drawn and guideState(ActsOrAsks, sight) != Hidden)
+```
+
+### A guide without words is a ring alone, spoken to a screen reader
+
+A guide that only shows can come without words. It then draws the ring with
+no label, and tells a screen reader once which control it marks. A request
+that is refused leaves a guide that only shows where it was; a refused request
+still removes one that acts or asks.
+
+```quint
+type GuideWords = { title: bool, detail: bool }
+pure def wordsAdmitted(duty: GuideDuty, words: GuideWords): bool = words.title or (duty == OnlyShows and not(words.detail))
+pure def shownGuideStays(accepted: bool, shown: GuideDuty): bool = not(accepted) and shown == OnlyShows
+pure val wordsValues: Set[GuideWords] = tuples(Set(true, false), Set(true, false)).map(w => { title: w._1, detail: w._2 })
+pure def lawAWordlessGuideOnlyShows(duty: GuideDuty, words: GuideWords): bool =
+  (wordsAdmitted(duty, words) and not(words.title)) implies duty == OnlyShows
+pure def lawARefusedRequestLeavesOnlyAShownGuide(accepted: bool, shown: GuideDuty): bool =
+  shownGuideStays(accepted, shown) implies (not(accepted) and shown != ActsOrAsks)
+```

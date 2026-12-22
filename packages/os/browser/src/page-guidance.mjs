@@ -1,11 +1,13 @@
+// spec/os/browser/pageCommands.md, "Story: See where to tap while the page keeps changing"
 /** Fixed isolated-world renderer. Call only from the trusted browser task host. */
 export function pageGuidance(request, hostOptions = undefined) {
   const key = "__elizaPageGuidanceV1";
   const previous = globalThis[key];
-  if (!request || typeof request !== "object") {
-    previous?.destroy();
-    return { visible: false, reason: "invalid-context" };
-  }
+  const fail = (reason) => {
+    if (previous?.showOnly !== true) previous?.destroy();
+    return { visible: false, reason };
+  };
+  if (!request || typeof request !== "object") return fail("invalid-context");
   if (request.kind === "action-status")
     return {
       ready:
@@ -35,10 +37,6 @@ export function pageGuidance(request, hostOptions = undefined) {
     previous.pause();
     return { visible: false, paused: true };
   }
-  const fail = (reason) => {
-    previous?.destroy();
-    return { visible: false, reason };
-  };
   const invalidHost =
     hostOptions !== undefined &&
     (!hostOptions ||
@@ -52,6 +50,7 @@ export function pageGuidance(request, hostOptions = undefined) {
       ? Boolean(window.top) && window.parent === window.top
       : window === window.top);
   const answers = request.answers ?? [];
+  const showOnly = request.action === undefined && answers.length === 0;
   const keepClear = request.keepClear ?? [];
   if (
     request.kind !== "show" ||
@@ -71,7 +70,7 @@ export function pageGuidance(request, hostOptions = undefined) {
     !request.id ||
     request.id.length > 256 ||
     typeof request.text !== "string" ||
-    !request.text.trim() ||
+    (!request.text.trim() && (!showOnly || request.detail !== undefined)) ||
     request.text.length > 600 ||
     (request.detail !== undefined &&
       (typeof request.detail !== "string" ||
@@ -119,11 +118,13 @@ export function pageGuidance(request, hostOptions = undefined) {
     snapshot.snapshotId !== request.snapshotId ||
     snapshot.document !== document ||
     snapshot.url !== location.href ||
-    snapshot.domRevision !== monitor.domRevision ||
-    snapshot.inputRevision !== monitor.inputRevision
+    (!showOnly &&
+      (snapshot.domRevision !== monitor.domRevision ||
+        snapshot.inputRevision !== monitor.inputRevision))
   )
     return fail("stale-observation");
-  const target = snapshot.nodes.get(request.nodeId)?.node;
+  const observed = snapshot.nodes.get(request.nodeId);
+  const target = observed?.node;
   const scrollGuide =
     request.action === "scroll" ||
     snapshot.nodes.get(request.nodeId)?.scrollOnly === true;
@@ -151,6 +152,15 @@ export function pageGuidance(request, hostOptions = undefined) {
   };
   const path = target?.isConnected ? chain(target) : null;
   if (!path) return fail("missing-target");
+  const unchanged = () => {
+    const now = snapshot.identityOf(observed);
+    return (
+      now.words === observed.identity.words &&
+      now.form === observed.identity.form &&
+      (!now.disabled || observed.identity.disabled)
+    );
+  };
+  if (showOnly && !unchanged()) return fail("stale-observation");
   const styleOf = (node) =>
     (node?.ownerDocument?.defaultView ?? window).getComputedStyle(node);
   const contentBoxOf = (node) => {
@@ -219,6 +229,48 @@ export function pageGuidance(request, hostOptions = undefined) {
       height *= scaleY;
     }
     return { rect: new DOMRect(x, y, width, height), inside };
+  };
+  const covered = (rect) => {
+    if (scrollGuide) return false;
+    const views = [...path.frames].reverse();
+    let x = rect.left + rect.width / 2;
+    let y = rect.top + rect.height / 2;
+    let scope = document;
+    let hit = null;
+    for (let depth = 0; depth < 32; depth++) {
+      const next = scope
+        .elementsFromPoint(x, y)
+        .find((node) => !monitor.ownedHosts.has(node));
+      if (!next || next === hit) break;
+      hit = next;
+      if (hit === views[0]) {
+        const box = hit.getBoundingClientRect();
+        const style = styleOf(hit);
+        const scale = hit.offsetWidth > 0 ? box.width / hit.offsetWidth : 1;
+        x =
+          (x - box.x) / scale -
+          hit.clientLeft -
+          Number.parseFloat(style.paddingLeft || "0");
+        y =
+          (y - box.y) / scale -
+          hit.clientTop -
+          Number.parseFloat(style.paddingTop || "0");
+        scope = hit.contentDocument;
+        views.shift();
+      } else if (hit.shadowRoot) scope = hit.shadowRoot;
+      else break;
+    }
+    const inside = (outer, node) => {
+      for (let item = node; item; item = item.parentNode ?? item.host ?? null)
+        if (item === outer) return true;
+      return false;
+    };
+    return (
+      hit !== null &&
+      !inside(target, hit) &&
+      !inside(hit, target) &&
+      ![...(target.labels ?? [])].some((label) => inside(label, hit))
+    );
   };
   // Controls the label must not cover, for example the button she presses
   // next. A control that is gone is simply not avoided.
@@ -350,6 +402,7 @@ export function pageGuidance(request, hostOptions = undefined) {
       ".cards{display:flex;flex-direction:column;gap:10px}.card{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;min-height:64px;padding:12px 20px;border-radius:16px;text-align:left}.value{font:700 22px/28px var(--face);overflow-wrap:anywhere}.purpose{font:500 17px/22px var(--face);color:#4a3428}" +
       ".actions{display:flex;gap:10px}.actions button{flex:1 1 0}.actions button,.close{height:64px;padding:0 28px;white-space:nowrap}.actions .primary{background:#b3aad3;box-shadow:none}[hidden]{display:none!important}" +
       ".inset{position:fixed;left:0;bottom:0;width:0;height:0;padding-bottom:env(safe-area-inset-bottom,0px);visibility:hidden;pointer-events:none}" +
+      ".spoken{position:fixed;left:0;top:0;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;pointer-events:none}" +
       ".pointer{position:fixed;left:0;top:0;width:28px;height:32px;pointer-events:none;transition:left 1.4s cubic-bezier(.45,0,.25,1),top 1.4s cubic-bezier(.45,0,.25,1)}.pointer svg{display:block;fill:#141414;filter:drop-shadow(0 2px 3px #14141359)}" +
       ".tag{position:absolute;left:24px;top:28px;display:flex;align-items:center;gap:8px;min-height:34px;width:max-content;box-sizing:border-box;padding:4px 12px 4px 8px;border-radius:9px;background:#b3aad3;color:#141414;box-shadow:0 3px 10px #14141340;font:700 18px/1 var(--face);white-space:normal}.name{min-width:0;overflow-wrap:anywhere}.initial{flex-shrink:0;display:flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:5px;background:#141414;color:#b3aad3;font-size:12px}" +
       ".pointer.paused{transition:none}.paused svg{fill:#73726c}.paused .tag{background:#4a4a47;color:#fff}.paused .initial{background:#fff;color:#4a4a47}" +
@@ -398,6 +451,7 @@ export function pageGuidance(request, hostOptions = undefined) {
   const mark = element("span", "mark", tone === "success" ? "✓" : initial);
   mark.setAttribute("aria-hidden", "true");
   const words = element("div", "words");
+  const worded = Boolean(request.text.trim());
   words.append(element("p", "title", request.text));
   if (request.detail) words.append(element("p", "detail", request.detail));
   const row = element("div", "row");
@@ -473,10 +527,16 @@ export function pageGuidance(request, hostOptions = undefined) {
   close.hidden =
     !request.action && buttons.some((answer) => answer.kind === "secondary");
   label.append(...offered, close);
+  const spokenName = observed.identity.name
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
+  const spoken = element("p", "spoken");
+  spoken.setAttribute("role", "status");
   // Measures the bottom inset the page is drawn under (the navigation bar on Android).
   const inset = element("div", "inset");
   // The cursor shadow must not paint over the preview or its Cancel button.
-  root.append(ring, pointer, label, tap, inset);
+  root.append(ring, pointer, label, tap, inset, spoken);
   shadow.adoptedStyleSheets = [style];
   shadow.append(root);
   pointer.style.display = "none";
@@ -510,6 +570,8 @@ export function pageGuidance(request, hostOptions = undefined) {
     face = "",
     disposed = false,
     dirty = false,
+    recheck = false,
+    coveredAt = 0,
     lastGeometry = "",
     stable = 0,
     visibleSince = 0,
@@ -592,6 +654,7 @@ export function pageGuidance(request, hostOptions = undefined) {
     }
   };
   const moving = () => {
+    if (showOnly) return;
     hide();
     stable = 0;
   };
@@ -600,13 +663,21 @@ export function pageGuidance(request, hostOptions = undefined) {
     state.invalidated = true;
     hide();
   };
+  const end = (reason) => {
+    state.ended = reason;
+    invalidate();
+  };
+  const pageChanged = () => {
+    if (showOnly) recheck = true;
+    else invalidate();
+  };
   const observer = new MutationObserver((records) => {
     if (
       records.some(
         (record) => record.target !== host && !host.contains(record.target),
       )
     )
-      invalidate();
+      pageChanged();
   });
   for (const root of [document, ...path.roots]) {
     observer.observe(root, {
@@ -615,8 +686,8 @@ export function pageGuidance(request, hostOptions = undefined) {
       attributes: true,
       characterData: true,
     });
-    root.addEventListener("beforeinput", invalidate, true);
-    root.addEventListener("change", invalidate, true);
+    root.addEventListener("beforeinput", pageChanged, true);
+    root.addEventListener("change", pageChanged, true);
   }
   const viewport = window.visualViewport;
   const frameViews = path.frames
@@ -637,6 +708,8 @@ export function pageGuidance(request, hostOptions = undefined) {
     id: request.id,
     nodeId: request.nodeId,
     dismissed,
+    showOnly,
+    ended: null,
     host,
     shadow,
     visible: false,
@@ -695,8 +768,8 @@ export function pageGuidance(request, hostOptions = undefined) {
       viewport?.removeEventListener("scroll", moving);
       window.removeEventListener("pagehide", invalidate);
       for (const root of [document, ...path.roots]) {
-        root.removeEventListener("beforeinput", invalidate, true);
-        root.removeEventListener("change", invalidate, true);
+        root.removeEventListener("beforeinput", pageChanged, true);
+        root.removeEventListener("change", pageChanged, true);
       }
       host.remove();
       state.visible = false;
@@ -752,10 +825,22 @@ export function pageGuidance(request, hostOptions = undefined) {
       !target.isConnected ||
       (path.roots.length > 0 && !chain(target))
     ) {
+      if (showOnly) {
+        state.ended = "gone";
+        state.invalidated = true;
+      }
       state.destroy();
       return;
     }
     if (!lapsed && Date.now() >= request.expiresAt) lapse();
+    if (
+      recheck &&
+      !dirty &&
+      target.checkVisibility({ checkVisibilityCSS: true })
+    ) {
+      recheck = false;
+      if (!unchanged()) end("changed");
+    }
     if (dirty || state.dismissed) {
       hide();
       frame = requestAnimationFrame(update);
@@ -792,6 +877,7 @@ export function pageGuidance(request, hostOptions = undefined) {
     const cancelText = compact ? "Cancel" : "Cancel this action";
     if (request.action && close.textContent !== cancelText)
       close.textContent = cancelText;
+    const followed = showOnly && (state.appeared || travel !== "idle");
     const geometry = JSON.stringify([
       rect.x,
       rect.y,
@@ -802,11 +888,12 @@ export function pageGuidance(request, hostOptions = undefined) {
     if (geometry !== lastGeometry) {
       lastGeometry = geometry;
       stable = 0;
-      hide();
+      coveredAt = 0;
+      if (!followed) hide();
     } else stable++;
     const css = styleOf(target);
     if (
-      stable >= 2 &&
+      (stable >= 2 || followed) &&
       rect.width > 0 &&
       rect.height > 0 &&
       css.visibility === "visible" &&
@@ -817,7 +904,15 @@ export function pageGuidance(request, hostOptions = undefined) {
       rect.right <= view.left + view.width &&
       rect.bottom <= view.top + view.height
     ) {
-      label.hidden = false;
+      if (showOnly && !lapsed && covered(rect)) {
+        hide();
+        if (stable >= 2) coveredAt ||= Date.now();
+        if (coveredAt && Date.now() - coveredAt >= 250) end("covered");
+        frame = requestAnimationFrame(update);
+        return;
+      }
+      coveredAt = 0;
+      label.hidden = !worded;
       label.style.width = `${Math.min(compact ? view.width - 16 : answers.length ? 440 : 360, view.width - (compact ? 16 : 24))}px`;
       const height = label.getBoundingClientRect().height,
         width = label.getBoundingClientRect().width;
@@ -828,30 +923,32 @@ export function pageGuidance(request, hostOptions = undefined) {
         { x: rect.right + 22, y: rect.top },
         { x: rect.left - width - 22, y: rect.top },
       ];
-      const position = candidates
-        .map((p) => ({
-          ...p,
-          x: Math.max(
-            view.left + 8,
-            Math.min(p.x, view.left + view.width - width - 8),
-          ),
-          y: Math.max(
-            view.top + 8,
-            Math.min(p.y, view.top + view.height - height - 8),
-          ),
-        }))
-        .find(
-          (p) =>
-            p.y >= view.top + 8 &&
-            p.y + height <= view.top + view.height - 8 &&
-            [...(scrollGuide ? [] : [rect]), ...clearRects()].every(
-              (avoid) =>
-                p.x + width <= avoid.left - 8 ||
-                p.x >= avoid.right + 8 ||
-                p.y + height <= avoid.top - 8 ||
-                p.y >= avoid.bottom + 8,
-            ),
-        );
+      const position = !worded
+        ? { x: rect.left, y: rect.top }
+        : candidates
+            .map((p) => ({
+              ...p,
+              x: Math.max(
+                view.left + 8,
+                Math.min(p.x, view.left + view.width - width - 8),
+              ),
+              y: Math.max(
+                view.top + 8,
+                Math.min(p.y, view.top + view.height - height - 8),
+              ),
+            }))
+            .find(
+              (p) =>
+                p.y >= view.top + 8 &&
+                p.y + height <= view.top + view.height - 8 &&
+                [...(scrollGuide ? [] : [rect]), ...clearRects()].every(
+                  (avoid) =>
+                    p.x + width <= avoid.left - 8 ||
+                    p.x >= avoid.right + 8 ||
+                    p.y + height <= avoid.top - 8 ||
+                    p.y >= avoid.bottom + 8,
+                ),
+            );
       Object.assign(ring.style, {
         left: `${rect.left}px`,
         top: `${rect.top}px`,
@@ -892,6 +989,12 @@ export function pageGuidance(request, hostOptions = undefined) {
         } else if (travel === "moving" && now - travelAt >= 1400) {
           travel = "done";
           if (!request.action) pointer.style.display = "none";
+        } else if (
+          travel === "moving" &&
+          JSON.stringify(point) !== JSON.stringify(cursor.point)
+        ) {
+          place(point);
+          cursor.point = point;
         }
         if (travel !== "done") {
           label.hidden = true;
@@ -911,7 +1014,9 @@ export function pageGuidance(request, hostOptions = undefined) {
           tap.style.top = `${point[1] - 18}px`;
           tap.hidden = !acted;
         }
-        state.visible = true;
+        if (!worded && !lapsed && !spoken.textContent)
+          spoken.textContent = `${name} is pointing at ${spokenName || "this place"}.`;
+        state.visible = worded || !lapsed;
         state.appeared = true;
         if (!visibleSince) visibleSince = now;
       } else {

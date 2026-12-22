@@ -726,6 +726,20 @@ export function pageCommand(
   };
   const closestFormDeep = (el) =>
     el?.form ?? (is(el, "HTMLFormElement") ? el : closestDeep(el, "form"));
+  const identityOf = (node, name) => ({
+    name,
+    words: JSON.stringify([
+      node.localName,
+      node.getAttribute("role"),
+      name,
+      node.getAttribute("placeholder"),
+      is(node, "HTMLAnchorElement") ? node.href : null,
+    ]),
+    form: closestFormDeep(node),
+    disabled:
+      node.matches(":disabled") ||
+      node.getAttribute("aria-disabled") === "true",
+  });
   const submitControl = (element) =>
     (is(element, "HTMLButtonElement") && element.type === "submit") ||
     (is(element, "HTMLInputElement") &&
@@ -1643,9 +1657,11 @@ export function pageCommand(
       const geometry = bounds(node);
       const scroll = scrollState(node);
       const scrollOnly = !!scroll && !node.matches(NATIVE) && !custom.has(node);
+      const name = scrollOnly ? "" : accessibleName(node);
       // This equality sentinel never leaves the isolated page realm.
       nodes.set(id, {
         node,
+        identity: identityOf(node, name),
         bounds: geometry,
         href: is(node, "HTMLAnchorElement") ? node.href : null,
         scroll,
@@ -1704,7 +1720,7 @@ export function pageCommand(
                 ? frame.element.title.trim() || "Frame"
                 : "Page"
               : groupName(node) || "Scrollable region"
-            : accessibleName(node),
+            : name,
         ),
         ...(scroll ? { scroll, scrollOnly } : {}),
         type: node.getAttribute("type"),
@@ -2282,6 +2298,8 @@ export function pageCommand(
     store[key] = {
       snapshotId,
       nodes,
+      identityOf: ({ node, scrollOnly }) =>
+        identityOf(node, scrollOnly ? "" : accessibleName(node)),
       document,
       url: location.href,
       domRevision: monitor.domRevision,
