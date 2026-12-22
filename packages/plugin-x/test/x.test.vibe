@@ -1174,8 +1174,10 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
         },
       )
       const brokerCreds = try promise(() => broker.getBrokerCredentials())
+      const { runtime: paddedRuntime } = makeRuntime({ TWITTER_ACCOUNT_ID: "  acct-9  " })
       try Effect.try(() => {
         assert.strictEqual(resolveDefaultXAccountId(runtime, { TWITTER_DEFAULT_ACCOUNT_ID: "  " }), "acct-2")
+        assert.strictEqual(resolveDefaultXAccountId(paddedRuntime, { TWITTER_DEFAULT_ACCOUNT_ID: "  " }), "acct-9")
         assert.strictEqual(tokens.access_token, "tok-1")
         assert.ok(tokenForm.includes("client_id=cid-1"))
         assert.ok(tokenForm.includes(encodeURIComponent("http://127.0.0.1:9999/cb")))
