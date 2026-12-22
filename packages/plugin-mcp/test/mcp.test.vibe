@@ -604,3 +604,9 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it('filterMcpEnv blocks a declared name containing an equals sign (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', () => {
+  const filtered = filterMcpEnv({ "MCP_MODE=readonly": "x", MCP_SAFE_MODE: "readonly" })
+  assert.deepStrictEqual(filtered.env, { MCP_SAFE_MODE: "readonly" })
+  assert.deepStrictEqual(filtered.blocked, ["MCP_MODE=readonly"])
+})
