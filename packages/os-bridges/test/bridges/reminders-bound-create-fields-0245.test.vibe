@@ -1,0 +1,33 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderBoundOperation, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+const schedule = { at: 1_700_000_000_000, dueAt: 1_700_000_000_000, alertMinutes: 10, recurrence: null }
+const result = { version: 1, sourceId: "s-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1", status: "scheduled", at: 1_700_000_000_000, kind: "reminder_create" }
+const bound: AndroidReminderBoundOperation = { operationId: "op-1", bindingHash: "hash-1", operation: { type: "reminder_create", fields: { title: "Tea", body: "Bring the cup", schedule } } }
+
+it.live("no bound reminder creation receipt is handed over whose fields are not the title and body that were asked for", () => effect {
+  const replies: unknown[] = []
+  const plugin = {
+    operateReminder: async () => replies.shift(),
+    reminderOperationReceipt: async () => replies.shift(),
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+
+  for (const fields of [
+    { title: "Coffee", body: "Bring the cup", schedule },
+    { title: "Tea", body: "Bring the pot", schedule },
+    { title: "Coffee", body: "", schedule },
+  ]) {
+    replies.push({ status: "succeeded", result: { ...result, fields } })
+    assert.strictEqual(try promise(() => failureOf(reminders.operate(bound))), "MalformedReply")
+    replies.push({ status: "unknown", result: { ...result, fields }, message: "lost" })
+    assert.strictEqual(try promise(() => failureOf(reminders.operationReceipt(bound))), "MalformedReply")
+  }
+
+  const honest = { status: "succeeded", result: { ...result, fields: { title: "Tea", body: "Bring the cup", schedule } } }
+  replies.push(honest)
+  assert.deepStrictEqual(try promise(() => reminders.operate(bound)), honest)
+})
