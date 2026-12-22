@@ -1,0 +1,39 @@
+// spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies"; spec/nativeGateway/index.md, "Discovery does not create a connected gateway"
+//
+// One shared reader for the gateway identifier words every native-gateway
+// site binds: the endpoint word a connection, handshake confirmation and
+// event observation act on, the session identifier a connected reply
+// grants, the stable identifier and host a discovered endpoint is named
+// by, the wide-area domain discovery is scoped to, the RPC method word a
+// managed session sends, and the event word delivered to an observer.
+// Their producers issue them clean (shipped spellings:
+// "wss://gw-a.local", "wss://gw-b.local", "sess-wss://gw-a.local",
+// "gw-1", "127.0.0.1", "status", "tick", "scanning", "ready"), and clean
+// words pass through unchanged. What was not shipped is respelling: the
+// endpoint word was trimmed before binding while the native connect call
+// still received the padded original, a tab or newline inside the word
+// survived binding while URL parsers strip it and connect the clean
+// host, a blank-ish, padded or respelled session identifier was accepted
+// as the granted session, the send route trimmed the native side's
+// current endpoint word into the bound endpoint, a padded RPC method
+// word was sent for the native side to fold, and respelled discovered
+// stable identifiers, hosts and event words were handed to callers as
+// names to connect to or act on. Granting words therefore read
+// exact-literal only through this reader and a refused word is refused
+// rather than cleaned into the clean word.
+// eslint-disable-next-line no-control-regex -- Gateway identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readGatewayIdentifierWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function gatewayIdentifierWordsValid(
+  identifiers: readonly (readonly [string | undefined, number])[],
+): boolean {
+  return identifiers.every(
+    ([value, limit]) => value === undefined || readGatewayIdentifierWord(value, limit) === value,
+  )
+}
