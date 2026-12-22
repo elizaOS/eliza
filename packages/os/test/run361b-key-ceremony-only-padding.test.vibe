@@ -4,4 +4,8 @@ import { eligible } from "../src/image/key-ceremony.vibe"
 it("The ceremony selects the keys the --only list names", () => {
   assert.deepStrictEqual([...eligible(["release", "debug"], "release, debug,")], ["release", "debug"])
   assert.deepStrictEqual([...eligible(["release"], undefined)], ["release"])
+  // An unknown name is kept so both callers refuse it as not enrolled
+  // instead of silently signing a subset; an all-empty list selects none.
+  assert.deepStrictEqual([...eligible(["release", "debug"], "relese")], ["relese"])
+  assert.deepStrictEqual([...eligible(["release", "debug"], " , ")], [])
 })
