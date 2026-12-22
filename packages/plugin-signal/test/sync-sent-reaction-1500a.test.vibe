@@ -1,0 +1,56 @@
+// spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+import { assert, it } from "@effect/vitest"
+import { decodeSignalContent, padSignalPlaintext } from "../src/index.vibe"
+
+function varint(value: number): number[] {
+  const out: number[] = []
+  let remaining = BigInt(value)
+  while (remaining >= 0x80n) {
+    out.push(Number((remaining & 0x7fn) | 0x80n))
+    remaining >>= 7n
+  }
+  out.push(Number(remaining))
+  return out
+}
+
+function bytesField(field: number, payload: readonly number[]): number[] {
+  return [...varint((field << 3) | 2), ...varint(payload.length), ...payload]
+}
+
+function stringField(field: number, value: string): number[] {
+  return bytesField(field, [...new TextEncoder().encode(value)])
+}
+
+function varintField(field: number, value: number): number[] {
+  return [...varint(field << 3), ...varint(value)]
+}
+
+function syncSentContent(dataMessage: readonly number[], timestamp: number): Uint8Array {
+  const sent = [
+    ...stringField(1, "+15551234567"),
+    ...varintField(2, timestamp),
+    ...bytesField(3, dataMessage),
+  ]
+  return padSignalPlaintext(Uint8Array.from(bytesField(2, bytesField(1, sent))))
+}
+
+it("keeps a sync-sent reaction sent from another device", () => {
+  const reaction = [
+    ...stringField(1, "👍"),
+    ...varintField(2, 0),
+    ...stringField(3, "aci:alice"),
+    ...varintField(4, 1700000000000),
+  ]
+  const dataMessage = [...bytesField(16, reaction), ...varintField(7, 1700000001000)]
+  const decoded = decodeSignalContent(syncSentContent(dataMessage, 1700000001000))
+  assert.strictEqual(decoded.syncSentMessage?.destinationE164, "+15551234567")
+  assert.strictEqual(decoded.syncSentMessage?.reaction?.emoji, "👍")
+  assert.strictEqual(decoded.syncSentMessage?.reaction?.remove, false)
+  assert.strictEqual(decoded.syncSentMessage?.reaction?.targetSentTimestamp, 1700000000000)
+})
+
+it("keeps a sync-sent delete sent from another device", () => {
+  const dataMessage = [...bytesField(18, varintField(1, 1700000000000)), ...varintField(7, 1700000002000)]
+  const decoded = decodeSignalContent(syncSentContent(dataMessage, 1700000002000))
+  assert.strictEqual(decoded.syncSentMessage?.deleteTargetTimestamp, 1700000000000)
+})
