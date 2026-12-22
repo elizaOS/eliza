@@ -38,10 +38,14 @@ export function buildVoiceGatePrompt(
   const bio = Array.isArray(character?.bio)
     ? character.bio.filter((b) => typeof b === "string" && b.trim())
     : []
-  const style = [
-    ...(character?.style?.all ?? []),
-    ...(character?.style?.chat ?? []),
-  ].filter((s) => typeof s === "string" && s.trim())
+  const styleObj = character?.style && typeof character.style === "object"
+    ? character.style
+    : undefined
+  const styleAll = Array.isArray(styleObj?.all) ? styleObj.all : []
+  const styleChat = Array.isArray(styleObj?.chat) ? styleObj.chat : []
+  const style = [...styleAll, ...styleChat].filter(
+    (s) => typeof s === "string" && s.trim(),
+  )
 
   return joinLines(
     `You are ${name}. Rewrite the message below so it reads as if you, a real person, wrote it yourself in your own natural voice. It must sound human, never like a canned system string.`,
