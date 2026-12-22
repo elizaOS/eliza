@@ -24,6 +24,7 @@ it.effect(`Evaluate all seven trigger kinds deterministically (spec/scheduling/i
   const relative = evaluateTrigger({ kind: "relative_to_anchor", anchorName: "wake", anchorTimeMs: now - 1000, offsetMs: 500 }, now)
   const insideWindow = evaluateTrigger({ kind: "during_window", windowStartMs: now - 1000, windowEndMs: now + 1000 }, now)
   const outsideWindow = evaluateTrigger({ kind: "during_window", windowStartMs: now + 1000, windowEndMs: now + 2000 }, now)
+  const invertedWindow = evaluateTrigger({ kind: "during_window", windowStartMs: now + 2000, windowEndMs: now + 1000 }, now)
 
   try Effect.try(() => {
     assert.isTrue(cron.due)
@@ -38,6 +39,9 @@ it.effect(`Evaluate all seven trigger kinds deterministically (spec/scheduling/i
     assert.isTrue(relative.due)
     assert.isTrue(insideWindow.due)
     assert.isFalse(outsideWindow.due)
+    assert.strictEqual(outsideWindow.nextFireAtMs, now + 1000)
+    assert.isFalse(invertedWindow.due)
+    assert.isNull(invertedWindow.nextFireAtMs)
   })
 })
 
