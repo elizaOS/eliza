@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest"
 import {
+  canRequesterManageDocumentDirectGrants,
+  canRequesterMutateDocument,
   isDocumentVisibleToRequester,
   queryDocumentsInMemoryOrThrow,
   readDocumentMutationSnapshot,
@@ -224,3 +226,49 @@ it.live("document-list-query hardening: case-insensitive UUID grants/dedup, fini
     )
   }),
 )
+
+it.effect("case-insensitive UUID checks apply consistently to direct grants and mutation/grant-management checks", effect () => {
+  const upperRoom = ROOM_ID.toUpperCase() as UUID
+  const entityA = "00000000-0000-4000-8000-0000000000aa" as UUID
+  const entityB = "00000000-0000-4000-8000-0000000000bb" as UUID
+  const docId = "00000000-0000-4000-8000-0000000000cc" as UUID
+  const upperEntityA = entityA.toUpperCase() as UUID
+  const doc = {
+    id: docId,
+    agentId: AGENT_ID,
+    roomId: upperRoom,
+    entityId: upperEntityA,
+    content: { text: "private" },
+    metadata: {
+      type: MemoryType.DOCUMENT,
+      scope: "user-private",
+      scopedToEntityId: upperEntityA,
+      directGrantEntityIds: [entityB.toUpperCase()],
+      revision: 1,
+    },
+  } as never
+  assert.isTrue(
+    isDocumentVisibleToRequester(doc, {
+      agentId: AGENT_ID,
+      requesterRole: "USER",
+      requesterEntityId: entityB.toLowerCase() as UUID,
+      requesterRoomIds: [],
+    }),
+  )
+  assert.isTrue(
+    canRequesterMutateDocument(doc, {
+      agentId: AGENT_ID,
+      requesterRole: "USER",
+      requesterEntityId: entityA.toLowerCase() as UUID,
+      requesterRoomIds: [ROOM_ID.toLowerCase() as UUID],
+    }),
+  )
+  assert.isTrue(
+    canRequesterManageDocumentDirectGrants(doc, {
+      agentId: AGENT_ID,
+      requesterRole: "ADMIN",
+      requesterEntityId: entityB.toLowerCase() as UUID,
+      requesterRoomIds: [ROOM_ID.toLowerCase() as UUID],
+    }),
+  )
+})

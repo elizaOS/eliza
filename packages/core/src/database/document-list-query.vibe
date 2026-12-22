@@ -930,7 +930,9 @@ export function isDocumentVisibleToRequester(
   const normalizedRequesterEntityId = params.requesterEntityId.toLowerCase() as UUID
   if (
     snapshot.scope !== "agent-private"
-    && snapshot.directGrantEntityIds?.includes(normalizedRequesterEntityId)
+    && snapshot.directGrantEntityIds?.some(
+      (entityId) => entityId.toLowerCase() === normalizedRequesterEntityId,
+    )
   ) {
     return true
   }
@@ -966,11 +968,14 @@ export function canRequesterMutateDocument(
   if (params.requesterRole === "AGENT" || params.requesterRole === "RUNTIME") {
     return snapshot.scope === "agent-private"
   }
-  if (!params.requesterRoomIds.includes(snapshot.roomId)) return false
+  const hasRoomAccess = params.requesterRoomIds.some(
+    (roomId) => roomId.toLowerCase() === snapshot.roomId.toLowerCase(),
+  )
+  if (!hasRoomAccess) return false
   if (snapshot.scope !== "user-private") return false
   return (
     params.requesterRole === "ADMIN"
-    || snapshot.scopedToEntityId === params.requesterEntityId
+    || snapshot.scopedToEntityId?.toLowerCase() === params.requesterEntityId.toLowerCase()
   )
 }
 
@@ -983,7 +988,9 @@ export function canRequesterManageDocumentDirectGrants(
   if (params.requesterRole === "OWNER") return true
   if (params.requesterRole !== "ADMIN") return false
   return (
-    params.requesterRoomIds.includes(snapshot.roomId)
+    params.requesterRoomIds.some(
+      (roomId) => roomId.toLowerCase() === snapshot.roomId.toLowerCase(),
+    )
     && (snapshot.scope === "global" || snapshot.scope === "user-private")
   )
 }
