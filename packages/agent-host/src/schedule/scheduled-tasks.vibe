@@ -91,6 +91,10 @@ function view(row: StoredTask): ScheduledTaskView {
   }
 }
 
+export function normalizedTrigger(trigger: TaskTrigger): TaskTrigger {
+  return trigger.kind === "cron" ? { ...trigger, tz: timeZoneText(trigger.tz) } : trigger
+}
+
 function usable(trigger: TaskTrigger): string | undefined {
   switch (trigger.kind) {
     case "manual": return undefined
@@ -123,7 +127,7 @@ function nextDue(trigger: TaskTrigger, after: number): Due {
 }
 
 function editVerb(edit: TaskEdit): Verb {
-  const body = JSON.stringify({ promptInstructions: edit.promptInstructions, trigger: edit.trigger })
+  const body = JSON.stringify({ promptInstructions: edit.promptInstructions, trigger: edit.trigger === undefined ? undefined : normalizedTrigger(edit.trigger) })
   return edit.trigger === undefined ? { tag: "EditInstructions", body } : { tag: "EditTrigger", body }
 }
 
@@ -290,7 +294,7 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
         }
         const after = try commit(taskId, { type: "applyVerb", seenRevision: seen, key, verb, now, following }, (_, next) => ({
           ...(edit?.promptInstructions === undefined ? {} : { promptInstructions: edit.promptInstructions }),
-          ...(edit?.trigger === undefined ? {} : { trigger: edit.trigger }),
+          ...(edit?.trigger === undefined ? {} : { trigger: normalizedTrigger(edit.trigger) }),
           ...verbLog(verb, next),
         }))
         return { kind: "applied", task: after } satisfies VerbResult
@@ -306,7 +310,7 @@ export function scheduledTaskService(host: ScheduledTaskHost) {
       const now = try Clock.currentTimeMillis
       const made = try createScheduledTask(adapter, {
         taskId: newTaskId(), ownerVisible: task.ownerVisible, state: { ...initial, due: firstDue(task.trigger, now) },
-        details: { kind: task.kind, promptInstructions: task.promptInstructions, trigger: task.trigger, metadata: task.metadata ?? {} },
+        details: { kind: task.kind, promptInstructions: task.promptInstructions, trigger: normalizedTrigger(task.trigger), metadata: task.metadata ?? {} },
         ...(task.idempotencyKey === undefined ? {} : { idempotencyKey: task.idempotencyKey }),
       })
       const created: Created = { kind: made.kind, task: view(made.task) }
