@@ -45,13 +45,16 @@ export effect function readReviewedMedia(
   device: PermittedPhotosClient = permittedPhotosClient(),
 ): MediaItem!(MediaSelectionRefused | Cause.UnknownError) {
   const operation: MediaOperation = input.operation ?? "ReadMediaBytes"
+  if (input.revision !== undefined && input.revision.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim() !== input.revision) {
+    throw new MediaSelectionRefused({ operation, itemId: input.id })
+  }
   const access = try tryPromise(() => device.libraryAccess())
   const stillPermitted = input.reviewed.itemId === input.id && libraryPermits(access)
   try requireMediaFence(input.reviewed, input.observed, operation, stillPermitted, false)
   const item = try tryPromise(() =>
     device.readPermitted({
       id: input.id,
-      ...(input.revision === undefined ? {} : { revision: input.revision.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim() }),
+      ...(input.revision === undefined ? {} : { revision: input.revision }),
       ...(input.pixels === undefined ? {} : { pixels: input.pixels }),
       ...(input.edge === undefined ? {} : { edge: input.edge }),
     }),
