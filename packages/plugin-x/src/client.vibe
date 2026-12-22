@@ -201,7 +201,10 @@ export function parseTweetPayload(tweetV2: RawTweetV2, includes?: RawIncludesV2)
       ...(m.username ? { username: m.username } : {}),
     })),
     urls: (tweetV2.entities?.urls ?? [])
-      .map((u) => u.expanded_url ?? u.url ?? "")
+      .map((u) => {
+        const expanded = u.expanded_url?.trim()
+        return expanded ? expanded : (u.url?.trim() ?? "")
+      })
       .filter((u) => u.length > 0),
     photos,
     videos,
