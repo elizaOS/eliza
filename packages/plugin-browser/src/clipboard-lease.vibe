@@ -77,7 +77,8 @@ export effect function makeClipboardLease(backends: readonly ClipboardBackendPor
     if (bound !== undefined && current.available.includes(current.bound) && (try bound.isAvailable())) {
       const existing = try bound.read()
       if (heldSecret !== undefined && existing === heldSecret) {
-        try bound.clear()
+        const cleared = try bound.clear()
+        if (!cleared) return undefined
       }
     }
     heldSecret = undefined
