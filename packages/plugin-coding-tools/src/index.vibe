@@ -96,6 +96,14 @@ import {
 } from "./lib/security.vibe"
 import { availableToolsProvider, codingActions, shellHistoryProvider } from "./providers.vibe"
 import {
+  hasCodingRefusedCharacter,
+  readCodingConfirmationWord,
+  readCodingContentTypeWord,
+  readCodingExactWord,
+  readCodingIdentifierWord,
+  readCodingLabelWord,
+} from "./identifier-words.vibe"
+import {
   BackgroundShellService,
   DEFAULT_SAFE_BINS,
   ExecApprovalService,
@@ -232,6 +240,7 @@ export {
   formatCompactEditDiff,
   formatNumberedLines,
   guardedHttpsFetch,
+  hasCodingRefusedCharacter,
   htmlToReadableText,
   invalidateFileReadReferences,
   isAbsolutePath,
@@ -249,6 +258,11 @@ export {
   preserveSummaryText,
   publishFileReadReference,
   readAction,
+  readCodingConfirmationWord,
+  readCodingContentTypeWord,
+  readCodingExactWord,
+  readCodingIdentifierWord,
+  readCodingLabelWord,
   readPositiveIntSetting,
   readShellOutputArtifactPage,
   readStringSetting,

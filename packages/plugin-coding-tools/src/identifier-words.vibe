@@ -1,0 +1,91 @@
+// spec/codingTools/shellSession.md, "Destructive commands require a bound, unexpired, single-use confirmation challenge"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"; spec/codingTools/shellSession.md, "Leased output artifacts allow bounded paging until lease expiration"
+//
+// One shared reader for the coding-tools identifier words every
+// plugin-coding-tools site binds: the conversation identifier a
+// file, shell, worktree and history session is keyed by, the
+// background-session and output-artifact handles, the file-read
+// reference and expected revision, the destructive-confirmation
+// challenge token, and the worktree branch and base-ref words,
+// beside the descriptive allowlist-pattern, path, search-query
+// and content-type words. Their producers issue them clean
+// (shipped spellings: "room-1", "bg_0123456789abcdef",
+// "shell_0123456789abcdefghij", "file:<digest>", "feature/wt",
+// "HEAD", "pnpm test", "src/index.ts", "eliza docs",
+// "text/html"), and clean words pass through unchanged. What was
+// not shipped is respelling: an NBSP-padded confirm message
+// trimmed into the confirmation token, an NBSP-padded command
+// trimmed into an allowlist pattern, a tab-padded content type
+// trimmed and lowered into a JSON mime, an NBSP-padded path or
+// search query trimmed into the acted-on words, and a padded,
+// blank or invisible conversation id keying a separate session
+// namespace. Granting identifier words therefore read
+// exact-literal through this reader and a respelled word is
+// refused rather than cleaned into the clean word. Descriptive
+// allowlist-pattern, path and search-query words keep only
+// their shipped ASCII-space padding, with interior ASCII spaces
+// kept ("pnpm test", "my file.ts", "eliza docs"), the content
+// type keeps its shipped ASCII-space padding and ASCII case
+// fold (" Text/HTML "), and the confirmation message keeps only
+// ASCII-space padding around the exact "confirm <token>" words;
+// no other respelling is cleaned into the granting word.
+// Command, file-content and message text beyond these words is
+// untouched.
+// eslint-disable-next-line no-control-regex -- Coding identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+// eslint-disable-next-line no-control-regex -- Pattern, path, query and content-type words keep only the shipped interior ASCII space; every other control or invisible character is refused.
+const refusedLabelCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readCodingIdentifierWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function hasCodingRefusedCharacter(value: string): boolean {
+  return refusedLabelCharacter.test(value)
+}
+
+// A granting word from a fixed set reads exact-literal only: no
+// padding and no case fold was shipped for it.
+export function readCodingExactWord(
+  value: unknown,
+  allowed: readonly string[],
+): string | undefined {
+  const word = readCodingIdentifierWord(value, 128)
+  return word !== undefined && allowed.includes(word) ? word : undefined
+}
+
+// A descriptive allowlist pattern, path or search query keeps
+// only its shipped ASCII-space padding, with interior ASCII
+// spaces kept; any other respelling is refused rather than
+// cleaned into the granted, opened or searched words.
+export function readCodingLabelWord(value: unknown, limit = 8192): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/^ +| +$/gu, "")
+  if (folded === "" || folded.length > limit || refusedLabelCharacter.test(folded)) return undefined
+  return folded
+}
+
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]/gu, (ch) => ch.toLowerCase())
+}
+
+// The content-type word keeps its shipped ASCII-space padding
+// and ASCII case fold (" Text/HTML " read as text/html); any
+// other respelling is refused rather than trimmed into a mime
+// the fetch or search parser then acts on.
+export function readCodingContentTypeWord(value: unknown): string | undefined {
+  const word = readCodingLabelWord(value, 256)
+  return word === undefined || refusedIdentifierCharacter.test(word) ? undefined : asciiLower(word)
+}
+
+const codingConfirmationPattern = /^confirm (ct_confirm_[A-Za-z0-9_-]{24})$/u
+
+// The owner's confirmation message keeps only ASCII-space
+// padding around the exact "confirm <token>" words; an NBSP-,
+// tab- or invisible-respelled message is refused rather than
+// trimmed into the destructive-command confirmation token.
+export function readCodingConfirmationWord(value: unknown): string | undefined {
+  const word = readCodingLabelWord(value, 128)
+  return word === undefined ? undefined : codingConfirmationPattern.exec(word)?.[1]
+}

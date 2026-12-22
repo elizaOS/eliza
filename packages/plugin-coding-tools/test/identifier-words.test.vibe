@@ -1,0 +1,72 @@
+// spec/codingTools/shellSession.md, "Destructive commands require a bound, unexpired, single-use confirmation challenge"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  hasCodingRefusedCharacter,
+  readCodingConfirmationWord,
+  readCodingContentTypeWord,
+  readCodingExactWord,
+  readCodingIdentifierWord,
+  readCodingLabelWord,
+} from "../src/identifier-words.vibe"
+import { publishFileReadReference, resolveFileReadReference } from "../src/lib/artifacts.vibe"
+import { confirmationFrom } from "../src/lib/security.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+const token = `ct_confirm_${"A".repeat(24)}`
+
+describe(`coding identifier words (spec/codingTools/shellSession.md, "Destructive commands require a bound, unexpired, single-use confirmation challenge")`, () => {
+  it.effect(`reads conversation, handle, reference, revision, branch and base identifiers exact-literal only, with clean positive controls`, effect {
+    for (const word of ["room-1", "bg_0123456789abcdef", "shell_0123456789abcdefghij", `file:${"a".repeat(64)}`, "123:456:789:101", "feature/wt", "HEAD", token]) {
+      try equal(readCodingIdentifierWord(word), word)
+    }
+    for (const word of [" room-1", "room-1 ", "\u00a0bg_0123456789abcdef\u00a0", "\tfeature/wt", "HEAD\n", "ro\u200bom-1", "", " "]) {
+      try equal(readCodingIdentifierWord(word), undefined)
+    }
+    try equal(readCodingIdentifierWord("x".repeat(201), 200), undefined)
+    try equal(readCodingIdentifierWord(42), undefined)
+    try equal(readCodingExactWord("HEAD", ["HEAD", "main"]), "HEAD")
+    for (const word of ["head", " HEAD", "\u00a0HEAD", "HE\u200bAD", "develop"]) {
+      try equal(readCodingExactWord(word, ["HEAD", "main"]), undefined)
+    }
+    try equal(hasCodingRefusedCharacter("pnpm test"), false)
+    try equal(hasCodingRefusedCharacter("pnpm\u200b test"), true)
+  })
+
+  it.effect(`keeps shipped ASCII-space padding on descriptive pattern, path and query words and refuses respelling`, effect {
+    for (const word of ["pnpm test", "src/index.ts", "my file.ts", "eliza docs"]) {
+      try equal(readCodingLabelWord(word), word)
+    }
+    try equal(readCodingLabelWord(" pnpm test "), "pnpm test")
+    try equal(readCodingLabelWord(" src/index.ts "), "src/index.ts")
+    for (const word of ["\u00a0pnpm test\u00a0", "\tsrc/index.ts", "eliza\u200b docs", "pnpm test\u202e", "\ufeffeliza docs", "", "   "]) {
+      try equal(readCodingLabelWord(word), undefined)
+    }
+  })
+
+  it.effect(`keeps the shipped content-type space padding and case fold and refuses respelled mimes`, effect {
+    try equal(readCodingContentTypeWord("text/html"), "text/html")
+    try equal(readCodingContentTypeWord(" Text/HTML "), "text/html")
+    try equal(readCodingContentTypeWord("Application/JSON"), "application/json")
+    for (const word of ["\u00a0text/html\u00a0", "\tapplication/json", "text/\u200bhtml", "text html", "", "   "]) {
+      try equal(readCodingContentTypeWord(word), undefined)
+    }
+  })
+
+  it.effect(`reads the confirmation message exact apart from ASCII-space padding, through the reader and confirmationFrom`, effect {
+    try equal(readCodingConfirmationWord(`confirm ${token}`), token)
+    try equal(readCodingConfirmationWord(` confirm ${token} `), token)
+    try equal(confirmationFrom({ content: { text: `confirm ${token}` } } as never), token)
+    for (const word of [`\u00a0confirm ${token}\u00a0`, `\tconfirm ${token}`, `confirm ${token}\n`, `confirm\u00a0${token}`, `Confirm ${token}`, `confirm ct_confirm_${"A".repeat(23)}`, "confirm", ""]) {
+      try equal(readCodingConfirmationWord(word), undefined)
+    }
+    try equal(confirmationFrom({ content: { text: `\u00a0confirm ${token}` } } as never), undefined)
+  })
+
+  it.effect(`resolves a clean file reference and refuses padded reference or conversation words`, effect {
+    const reference = publishFileReadReference({ conversationId: "room-1", filePath: "/workspace/a.ts", revision: "1:2:3:4" })
+    try equal(resolveFileReadReference({ conversationId: "room-1", token: reference })?.filePath, "/workspace/a.ts")
+    try equal(resolveFileReadReference({ conversationId: "room-1", token: ` ${reference} ` }), undefined)
+    try equal(resolveFileReadReference({ conversationId: "\u00a0room-1", token: reference }), undefined)
+    try equal(resolveFileReadReference({ conversationId: "room-2", token: reference }), undefined)
+  })
+})
