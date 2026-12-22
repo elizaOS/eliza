@@ -63,6 +63,12 @@ export function readXAccountConfig(runtime: IAgentRuntime): XAccount | undefined
   if (accessToken === undefined || appKey === undefined || appSecret === undefined || accessSecret === undefined) return undefined
   const dmSetting = runtime.getSetting("TWITTER_DM_POLICY")
   const dm = typeof dmSetting === "string" ? dmSetting.trim().toLowerCase() : undefined
+  const allowedSetting = runtime.getSetting("TWITTER_ALLOWED_DM_SENDERS")
+  const allowedSenders = new Set(
+    typeof allowedSetting === "string"
+      ? allowedSetting.split(/[\s,]+/u).filter((id) => id.length > 0)
+      : [],
+  )
   const flag = (key: string) => parseBooleanValue(runtime.getSetting(key), explicitBoolean)
   return {
     binding: { accountId: "default", epoch: 1, auth: "XEnvironment" },
@@ -75,7 +81,7 @@ export function readXAccountConfig(runtime: IAgentRuntime): XAccount | undefined
       timelineActionsEnabled: flag("TWITTER_ENABLE_ACTIONS") ?? false,
     },
     dmMode: dm === "open" ? "XDmOpen" : dm === "disabled" ? "XDmDisabled" : dm === "allowlist" ? "XDmAllowlist" : "XDmPairing",
-    allowedSenders: new Set(),
+    allowedSenders,
     pollSeconds: 90,
   }
 }
