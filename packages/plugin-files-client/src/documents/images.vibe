@@ -102,7 +102,7 @@ export effect function decodedImage(image: Blob) {
 }
 
 export function boundedImageBound(value: number | undefined, fallback: number): number {
-  return value !== undefined && Number.isFinite(value) ? value : fallback
+  return value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback
 }
 
 export function fittedSize(width: number, height: number, bound?: number, minimum?: number) {
