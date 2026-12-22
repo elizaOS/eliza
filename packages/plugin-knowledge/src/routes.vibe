@@ -79,7 +79,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
     input: KnowledgeRouteInput,
     run: (service: KnowledgeRouteService, viewer: string, docId: string) => Promise<KnowledgeRouteReply>,
   ) => withService(input.principalId, (service, viewer) => {
-    const docId = (input.parameters.get("docId") ?? "").replace(/[\u200b\ufeff\u2060]/gu, "").trim()
+    const docId = (input.parameters.get("docId") ?? "").replace(/[\u00ad\u200b-\u200f\u2060-\u206f\ufeff]/gu, "").trim()
     return docId === "" ? Promise.resolve(refused(400, "KNOWLEDGE_INVALID_ID", "Document identifier is required.")) : run(service, viewer, docId)
   })
 

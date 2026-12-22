@@ -14,8 +14,8 @@ describe("knowledge route zero-width document id", () => {
     } as unknown as KnowledgeRouteService
     const route = knowledgeRoutes(async () => service)[1]!
     const replies = try tryPromise(async () => {
-      const found = await route.handler({ principalId: "owner-1", parameters: new Map([["docId", "doc\u200b-1"]]), query: new Map(), body: undefined })
-      const blank = await route.handler({ principalId: "owner-1", parameters: new Map([["docId", "\u200b"]]), query: new Map(), body: undefined })
+      const found = await route.handler({ principalId: "owner-1", parameters: new Map([["docId", " doc\u200d-1 "]]), query: new Map(), body: undefined })
+      const blank = await route.handler({ principalId: "owner-1", parameters: new Map([["docId", "\u00ad"]]), query: new Map(), body: undefined })
       return [found, blank]
     })
     try Effect.try(() => {
