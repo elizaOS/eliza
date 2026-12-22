@@ -4,6 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { listenerGates, type ListenerRequest } from "../gen/os__image__listener.effect.vibe"
 import type { SourceChange, SourceFacts } from "../gen/os__image__sourceLock.effect.vibe"
 import { parseDigest, readApkSigner } from "../src/image/apk.vibe"
+import { observeCommittedEntry, readArtifact } from "../src/image/artifact.vibe"
 import { prepareListenerSystemui, prepareListenerSystemuiSet, stageListener, verifyListenerQualification, verifyListenerSystemui } from "../src/image/listener.vibe"
 import { packageParts, wakeWords } from "../src/image/listener-admission.vibe"
 import { admitPatchEnvelope, assertStockVendorApi, loadProfile, verifySource } from "../src/image/source-lock.vibe"
@@ -516,3 +517,20 @@ it.live('Observe multi-project, multi-file, ignored, generated and patched check
     ])
   }
 }, 180_000)
+
+it.live('Bound artifact reads and committed link targets by a positive safe byte budget (spec/os/image/sourceLock.md, "Every observed platform project and manifest input is bound by the lock")', effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const work = try scratch("image-artifact")
+    const file = path.join(work, "artifact.bin")
+    try files.writeFileString(file, "abc")
+    try files.symlink("x".repeat(64), path.join(work, "link"))
+    assert.strictEqual((try exit(tryPromise(() => readArtifact(file, Number.NaN))))._tag, "Failure")
+    assert.strictEqual((try exit(tryPromise(() => readArtifact(file, 1.5))))._tag, "Failure")
+    assert.strictEqual((try exit(tryPromise(() => observeCommittedEntry(work, { path: "link", mode: "LinkEntry" }, 8))))._tag, "Failure")
+    const observed = try tryPromise(() => observeCommittedEntry(work, { path: "link", mode: "LinkEntry" }, 64))
+    assert.deepStrictEqual([observed.kind, observed.kind === "LinkFile" ? observed.size : -1], ["LinkFile", 64])
+    assert.strictEqual((try tryPromise(() => readArtifact(file, 3))).size, 3)
+  }
+})
