@@ -1,0 +1,21 @@
+// spec/discord/voice.md, "Story: Manage Discord voice claims, lane playback, and live transcription without leaks"
+import { assert, it } from "@effect/vitest"
+import { VoiceManager } from "../src/index.vibe"
+
+it.effect("only the owning account can stop Discord transcription and drain its transcript", () => effect {
+  const voice = new VoiceManager({ getSetting: () => undefined } as never)
+  const joined = try promise(() => voice.joinChannel({ accountId: "default", guildId: "g1", channelId: "v1" }))
+  const started = voice.startTranscription("default", "g1", "v1")
+  voice.recordTranscriptUtterance("g1", "v1", { speakerId: "u1", speakerName: "Ada", text: "Ship it", timestamp: 1000 })
+  const refused = voice.stopTranscription("alt", "g1", "v1")
+  const retained = voice.getTranscriptSnapshot("g1", "v1")
+  const stopped = voice.stopTranscription("default", "g1", "v1")
+  try Effect.try(() => {
+    assert.isTrue(joined.ok)
+    assert.isTrue(started)
+    assert.deepStrictEqual(refused, [])
+    assert.strictEqual(retained.length, 1)
+    assert.strictEqual(stopped.length, 1)
+    assert.strictEqual(stopped[0]?.text, "Ship it")
+  })
+})
