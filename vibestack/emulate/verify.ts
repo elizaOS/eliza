@@ -147,10 +147,11 @@ function shapeSignature(node: ShapeNode): string {
   switch (node.kind) {
     case "null":
     case "boolean":
-    case "number":
-    case "string":
     case "unknown":
       return node.kind;
+    case "number":
+    case "string":
+      return node.volatile ? `${node.kind}:${node.volatile}` : node.kind;
     case "array":
       return `array<${shapeSignature(node.item)}>`;
     case "object": {
