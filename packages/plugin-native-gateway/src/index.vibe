@@ -167,12 +167,22 @@ export effect function observeGatewayEvents(
 export effect function openManagedGatewaySession(options: GatewayConnectOptions, port: GatewayPlugin = Gateway) {
   const endpointId = options.url.trim()
   if (endpointId === "") throw new GatewaySessionRefused()
+  let scopes: string[] | undefined
+  if (options.scopes !== undefined) {
+    scopes = []
+    for (const scope of options.scopes) {
+      if (typeof scope !== "string" || scope.trim() === "") throw new GatewaySessionRefused()
+      const named = scope.trim()
+      if (!scopes.includes(named)) scopes.push(named)
+    }
+  }
+  const forwarded = scopes === undefined ? options : { ...options, scopes }
   const permit = sessionPermit(port)
   try acquireRelease(permit.take(1), () => permit.release(1))
   const pending = try connectGatewayEndpoint(endpointId)
   const gateway = try Machine
   const connected = try acquireRelease(
-    nativeReply("Gateway", "connect", ConnectedSchema, () => port.connect(options)),
+    nativeReply("Gateway", "connect", ConnectedSchema, () => port.connect(forwarded)),
     (opened) => effect {
       const sessionId = opened.sessionId
       if (opened.connected && sessionId !== undefined && sessionId !== "") {
