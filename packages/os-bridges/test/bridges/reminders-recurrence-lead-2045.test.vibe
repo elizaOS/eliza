@@ -1,0 +1,27 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderBoundOperation, AndroidReminderScheduleInput, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no reminder is scheduled whose recurrence lead is not a whole non-negative number of minutes", () => effect {
+  const asked: string[] = []
+  const plugin = {
+    listReminders: async () => { asked.push("list"); return { reminders: [], notificationsEnabled: true } },
+    scheduleReminder: async (input: AndroidReminderScheduleInput) => { asked.push("schedule"); return { id: input.id, status: "scheduled", at: input.at, mode: "inexact", message: "ok" } },
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+  const base = { id: "r-1", title: "Tea", at: 1_700_000_000_000, dueAt: 1_700_000_000_000, alertMinutes: 10 }
+  const recurrence = (leadMinutes: number) => ({ rule: "daily" as const, zone: "America/New_York", date: "2026-12-23", time: "07:30", leadMinutes })
+
+  for (const leadMinutes of [-1, 2.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const input = { ...base, recurrence: recurrence(leadMinutes) } as AndroidReminderScheduleInput
+    assert.strictEqual(try promise(() => failureOf(reminders.schedule(input))), "MalformedReply")
+  }
+  assert.deepStrictEqual(asked, [])
+
+  const plain = { ...base, recurrence: recurrence(0) } as AndroidReminderScheduleInput
+  assert.deepStrictEqual(try promise(() => reminders.schedule(plain)), { id: "r-1", status: "scheduled", at: base.at, mode: "inexact", message: "ok" })
+  assert.deepStrictEqual(asked, ["list", "schedule"])
+})
