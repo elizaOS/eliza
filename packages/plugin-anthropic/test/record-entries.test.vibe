@@ -1,0 +1,65 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"; spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
+import { assert, it } from "@effect/vitest"
+import { putRecordEntry } from "../src/record-entries.vibe"
+import { stripLocalAnthropicCacheOptions } from "../src/wire.vibe"
+
+const inherited = ["__proto__", "constructor", "toString", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]
+
+it('record entries keep every key as an own entry (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', () => {
+  // Positive controls: ordinary option and header names write exactly as before.
+  const options: Record<string, unknown> = {}
+  putRecordEntry(options, "temperature", 0.5)
+  putRecordEntry(options, "metadata", { user_id: "owner" })
+  assert.strictEqual(options.temperature, 0.5)
+  assert.deepStrictEqual(options.metadata, { user_id: "owner" })
+  const headers: Record<string, string> = {}
+  putRecordEntry(headers, "retry-after", "120")
+  putRecordEntry(headers, "x-request-id", "r1")
+  assert.strictEqual(headers["retry-after"], "120")
+  assert.strictEqual(headers["x-request-id"], "r1")
+
+  // Every inherited Object member name is an entry like any other, in both
+  // record shapes, and none of them touches the record's prototype.
+  for (const name of inherited) {
+    const optionRecord: Record<string, unknown> = {}
+    putRecordEntry(optionRecord, name, { written: name })
+    assert.isTrue(Object.hasOwn(optionRecord, name), `option ${name} is an own entry`)
+    assert.deepStrictEqual(optionRecord[name], { written: name })
+    assert.strictEqual(Object.getPrototypeOf(optionRecord), Object.prototype)
+    const headerRecord: Record<string, string> = {}
+    putRecordEntry(headerRecord, name, "hdr")
+    assert.isTrue(Object.hasOwn(headerRecord, name), `header ${name} is an own entry`)
+    assert.strictEqual(headerRecord[name], "hdr")
+    assert.strictEqual(Object.getPrototypeOf(headerRecord), Object.prototype)
+  }
+
+  // A written __proto__ entry is visible to enumeration and JSON, the two
+  // ways these records leave the package.
+  const visible: Record<string, unknown> = {}
+  putRecordEntry(visible, "__proto__", { written: true })
+  assert.deepStrictEqual(Object.keys(visible), ["__proto__"])
+  assert.strictEqual(JSON.stringify(visible), '{"__proto__":{"written":true}}')
+
+  // Overwriting an existing entry behaves exactly as assignment did.
+  putRecordEntry(headers, "retry-after", "30")
+  assert.strictEqual(headers["retry-after"], "30")
+  assert.deepStrictEqual(Object.keys(headers), ["retry-after", "x-request-id"])
+
+  // Keys are written under the exact word they arrived with, never cleaned
+  // into a word they merely resemble.
+  const exact: Record<string, string> = {}
+  putRecordEntry(exact, " Retry-After ", "120")
+  assert.isTrue(Object.hasOwn(exact, " Retry-After "))
+  assert.isFalse(Object.hasOwn(exact, "retry-after"))
+})
+
+it('stripLocalAnthropicCacheOptions keeps a __proto__ provider option (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', () => {
+  const options = JSON.parse('{"__proto__":{"written":true},"temperature":0.5,"thinking":{"type":"adaptive"}}')
+  const stripped = stripLocalAnthropicCacheOptions(options)
+  assert.isTrue(stripped !== undefined && Object.hasOwn(stripped, "__proto__"))
+  assert.deepStrictEqual(stripped?.["__proto__"], { written: true })
+  assert.strictEqual(Object.getPrototypeOf(stripped), Object.prototype)
+  // Positive controls: ordinary options pass through, local ones still strip.
+  assert.strictEqual(stripped?.temperature, 0.5)
+  assert.isFalse(stripped !== undefined && Object.hasOwn(stripped, "thinking"))
+})
