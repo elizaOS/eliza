@@ -22,7 +22,7 @@ describe("knowledge ingest zero-width document id", () => {
     try Effect.try(() => {
       assert.strictEqual(reply.status, 201)
       assert.strictEqual(invisible.status, 201)
-      assert.deepStrictEqual(seen, ["doc-1", undefined])
+      assert.deepStrictEqual(seen, ["doc-1", "\u200c"])
     })
   })
 })

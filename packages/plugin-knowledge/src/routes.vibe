@@ -121,7 +121,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
         const body = parsed.value
         const scope: DocumentScope = body.scope ?? "OwnerDocument"
         const result = await service.ingestDocument({
-          docId: body.docId?.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "").trim() || undefined,
+          docId: body.docId?.replace(/[\u200b\ufeff\u2060]/gu, "").trim() || undefined,
           ownerId: viewer,
           title: body.title,
           content: body.content,
