@@ -533,10 +533,22 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const fullBatch = try promise(() => wideService.executeDesktopAction({
         action: "batch", screenshotAfter: false, steps: Array.from({ length: 16 }, () => clickStep),
       }))
+      const nanService = new ComputerUseService(undefined, {
+        config: { approvalMode: "full_control", maxBatchSteps: Number.NaN, screenshotAfterAction: false },
+        driver: makeFakeDriver(png, []),
+      })
+      const infiniteService = new ComputerUseService(undefined, {
+        config: { approvalMode: "full_control", maxBatchSteps: Number.POSITIVE_INFINITY, screenshotAfterAction: false },
+        driver: makeFakeDriver(png, []),
+      })
       try Effect.try(() => {
         assert.deepStrictEqual(
           [wideService.getConfig().maxBatchSteps, tooWide.success, tooWide.errorCode, fullBatch.success, fullBatch.stepsExecuted, wideLog.length],
           [16, false, "invalid_batch", true, 16, 16],
+        )
+        assert.deepStrictEqual(
+          [nanService.getConfig().maxBatchSteps, infiniteService.getConfig().maxBatchSteps],
+          [16, 16],
         )
       })
 
