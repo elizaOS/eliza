@@ -576,6 +576,13 @@ export class VisionService extends Service {
           try: (signal) => subjectDetector({ dataUrl: captured.dataUrl, frameRef: captureId, revision, signal }),
           catch: () => new VisionRefused({ reason: "Scene subject detection failed." }),
         })
+        const stateAfterDetection = try tryPromise({
+          try: () => machineRuntime.runPromise(effect { const m = try Machine; return try m.get() }),
+          catch: () => new VisionRefused({ reason: "Vision state could not be read." }),
+        })
+        if (stateAfterDetection.revision !== revision || stateAfterDetection.phase !== "FrameReady" || stateAfterDetection.captureId !== captureId || stateAfterDetection.frameRef !== captureId) {
+          throw new VisionRefused({ reason: "The capture was invalidated while its subjects were being detected." })
+        }
         subjects = detected.filter((candidate) => subjectIsCurrent(snapshot, candidate))
         const detectorProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
         if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || detectorProtected) {
