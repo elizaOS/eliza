@@ -176,6 +176,9 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     },
     catch: (cause) => new CloudModelFailed({ stage: "stream", status: 0, detail: cause instanceof Error ? cause.message : "Cloud chat stream interrupted." }),
   })
+  if (collected.trim().length === 0) {
+    throw new CloudModelFailed({ stage: "chat", status: 502, detail: "Cloud chat returned an empty answer." })
+  }
   return collected
 }
 
