@@ -1,9 +1,100 @@
 import { assert, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { apkSource } from "../src/image/signing-apex.vibe"
+import { apkSource, embeddedApks, packageBytes } from "../src/image/signing-apex.vibe"
+
+module node {
+  import { Buffer } from "node:buffer"
+  import { chmod, mkdtemp, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import path from "node:path"
+
+  const table = Array.from({ length: 256 }, (_, n) => {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    return c >>> 0
+  })
+  function crc32(bytes: Buffer): number {
+    let c = 0xffffffff
+    for (const x of bytes) c = table[(c ^ x) & 0xff]! ^ (c >>> 8)
+    return (c ^ 0xffffffff) >>> 0
+  }
+  /** A stored (uncompressed) ZIP holding exactly the given entries. */
+  export function zipOf(entries: readonly (readonly [string, Buffer])[]): Buffer {
+    const chunks: Buffer[] = []
+    const central: Buffer[] = []
+    let offset = 0
+    for (const [name, data] of entries) {
+      const nameBytes = Buffer.from(name)
+      const crc = crc32(data)
+      const local = Buffer.alloc(30)
+      local.writeUInt32LE(0x04034b50, 0)
+      local.writeUInt16LE(20, 4)
+      local.writeUInt32LE(crc, 14)
+      local.writeUInt32LE(data.length, 18)
+      local.writeUInt32LE(data.length, 22)
+      local.writeUInt16LE(nameBytes.length, 26)
+      chunks.push(local, nameBytes, data)
+      const cen = Buffer.alloc(46)
+      cen.writeUInt32LE(0x02014b50, 0)
+      cen.writeUInt16LE(20, 4)
+      cen.writeUInt16LE(20, 6)
+      cen.writeUInt32LE(crc, 16)
+      cen.writeUInt32LE(data.length, 20)
+      cen.writeUInt32LE(data.length, 24)
+      cen.writeUInt16LE(nameBytes.length, 28)
+      cen.writeUInt32LE(offset, 42)
+      central.push(cen, nameBytes)
+      offset += 30 + nameBytes.length + data.length
+    }
+    const directory = Buffer.concat(central)
+    const end = Buffer.alloc(22)
+    end.writeUInt32LE(0x06054b50, 0)
+    end.writeUInt16LE(entries.length, 8)
+    end.writeUInt16LE(entries.length, 10)
+    end.writeUInt32LE(directory.length, 12)
+    end.writeUInt32LE(offset, 16)
+    return Buffer.concat([...chunks, directory, end])
+  }
+
+  /** An outer ZIP whose module.CAPEX wraps an inner ZIP holding original_apex, plus a fake deapexer. */
+  export async function signingFixture(): Promise<{ zip: string; tools: string }> {
+    const root = await mkdtemp(path.join(tmpdir(), "signing-apk-case-"))
+    const inner = zipOf([["original_apex", Buffer.from("apex-bytes")]])
+    const zip = path.join(root, "update.zip")
+    await writeFile(zip, zipOf([["module.CAPEX", inner], ["note.TXT", Buffer.from("hi")]]))
+    const tools = path.join(root, "tools")
+    const { mkdir } = await import("node:fs/promises")
+    await mkdir(tools)
+    const deapexer = path.join(tools, "deapexer")
+    await writeFile(deapexer, '#!/bin/sh\nfor last; do :; done\nmkdir -p "$last"\nprintf apk-bytes > "$last/APP.APK"\n')
+    await chmod(deapexer, 0o755)
+    return { zip, tools }
+  }
+}
+import { signingFixture } from node
 
 it("An embedded apk signs however its extension is cased", async () => {
   const source = await Effect.runPromise(Effect.provide(apkSource("APP.APK", "keys/app.X509.PEM"), NodeServices.layer))
   assert.strictEqual(source, "keys/app")
+})
+
+it("An uppercase .CAPEX entry unwraps to its original_apex, and an uppercase .APK is inventoried by its exact row", async () => {
+  const { zip, tools } = await signingFixture()
+  const run = <A, E>(effect: Effect.Effect<A, E, never>) => Effect.runPromise(Effect.provide(effect, NodeServices.layer) as Effect.Effect<A, E, never>)
+  const apex = await run(packageBytes(zip, "module.CAPEX"))
+  assert.strictEqual(new TextDecoder().decode(apex), "apex-bytes")
+  const note = await run(packageBytes(zip, "note.TXT"))
+  assert.strictEqual(new TextDecoder().decode(note), "hi")
+  const rows = new Map([["APP.APK", { certificate: "PRESIGNED" }]])
+  const apks = await run(embeddedApks(zip, "module.CAPEX", rows, { releasetools: tools } as never))
+  assert.strictEqual(apks.get("APP.APK")?.kind, "Presigned")
+  const lowercaseRows = new Map([["app.apk", { certificate: "PRESIGNED" }]])
+  let refused = false
+  try {
+    await run(embeddedApks(zip, "module.CAPEX", lowercaseRows, { releasetools: tools } as never))
+  } catch {
+    refused = true
+  }
+  assert.strictEqual(refused, true, "an uppercase APK never inherits a lowercase row")
 })
