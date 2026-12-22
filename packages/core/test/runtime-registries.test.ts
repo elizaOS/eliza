@@ -169,3 +169,22 @@ it("isolates a failing listener and stops delivery after unsubscription", async 
   await turns.runWith("room", () => Promise.resolve("again"));
   expect(seen).toEqual(["started", "completed"]);
 });
+
+it("lets a plugin register again after a failed registration attempt", async () => {
+  const runtime = createRuntime();
+  let fail = true;
+  const action = {
+    description: "retry action",
+    get name() {
+      if (fail) throw new Error("action unavailable");
+      return "RETRY_ACTION";
+    },
+  };
+  const plugin = { name: "retry-plugin", description: "retry", actions: [action] } as never;
+  await expect(runtime.registerPlugin(plugin)).rejects.toThrow();
+  expect(runtime.plugins.map((entry) => entry.name)).toEqual([]);
+  fail = false;
+  await runtime.registerPlugin(plugin);
+  expect(runtime.plugins.map((entry) => entry.name)).toEqual(["retry-plugin"]);
+  expect(runtime.actions.map((entry) => entry.name)).toContain("RETRY_ACTION");
+});
