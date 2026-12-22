@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedChatMaxChars, cleanForChat } from "../src/optimization.vibe"
+
+it("NaN chat text maximum falls back to the default", () => {
+  assert.strictEqual(boundedChatMaxChars(Number.NaN, 4_000), 4_000)
+  assert.strictEqual(boundedChatMaxChars(Number.POSITIVE_INFINITY, 160), 160)
+  assert.strictEqual(boundedChatMaxChars(80, 400), 80)
+  assert.strictEqual(cleanForChat("hello world", Number.NaN), "hello world")
+})
