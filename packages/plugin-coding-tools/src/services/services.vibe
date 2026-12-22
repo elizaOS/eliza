@@ -523,17 +523,26 @@ module node {
     wiki: [".wiki"],
     yang: [".yang"],
     zsh: [".zsh"],
+    gzip: [".gz", ".tgz", ".taz"],
+    brotli: [".br"],
+    bzip2: [".bz2"],
+    xz: [".xz"],
+    zstd: [".zst"],
+    lz4: [".lz4"],
+    lzma: [".lzma"],
+    alire: ["alire.toml"],
+    buildstream: [".bst"],
+    dvc: [".dvc", "Dvcfile"],
   }
 
-  // Real ripgrep types the extension map does not cover (mostly archive or
-  // config globs with no single extension). A search naming one of these
+  // Real ripgrep types the extension map does not cover (config/man
+  // globs with no single extension). A search naming one of these
   // falls back unfiltered instead of erroring, so a valid type is never
   // refused on hosts without ripgrep; a type ripgrep itself would reject
   // is reported as unknownType and surfaced as invalid_param, as ripgrep
   // does. "all" is ripgrep's match-everything type.
   const FALLBACK_GREP_KNOWN_UNMAPPED_TYPES: ReadonlySet<string> = new Set([
-    "alire", "all", "amake", "brotli", "buildstream", "bzip2", "config",
-    "dvc", "gzip", "lz4", "lzma", "man", "xz", "zstd",
+    "all", "amake", "config", "man",
   ])
 
   export async function fallbackGrepWalkNode(params: {
