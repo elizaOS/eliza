@@ -26,7 +26,7 @@ const contactsJournal: ActionJournalPlugin = {
 
 const VALID_VERSION = "a".repeat(64)
 
-function createFakeContactsBridge(status: AddressBookStatus) {
+function createFakeContactsBridge(status: AddressBookStatus, rows: { readonly phones?: string[]; readonly emails?: string[] } = {}) {
   const calls = { list: 0, save: 0 }
 
   const plugin: AddressBookNativePlugin = {
@@ -42,8 +42,8 @@ function createFakeContactsBridge(status: AddressBookStatus) {
             name: "Ada Lovelace",
             revision: "rev-1",
             starred: false,
-            phones: ["+14155550101"],
-            emails: ["ada@example.com"],
+            phones: rows.phones ?? ["+14155550101"],
+            emails: rows.emails ?? ["ada@example.com"],
           },
         ],
         more: options.limit === 1,
@@ -126,5 +126,29 @@ it.effect('Read-only grants refuse contact creation and write-only or unavailabl
     readOnlyCalls: { list: 1, save: 0 },
     noGrantsCalls: { list: 0, save: 0 },
     unavailableCalls: { list: 0, save: 0 },
+  })
+})
+
+it.effect('A listed contact carrying a blank or repeated phone or email row refuses the page instead of handing back rows that name nothing twice (spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions")', effect () => {
+  const blank = createFakeContactsBridge({ available: true, readable: true, writable: false }, { phones: ["+14155550101", ""], emails: ["ada@example.com", "  "] })
+  try tryPromise(() => blank.client.open())
+  const blankRefused = readNativeContacts(blank.client, { query: "", limit: 10 }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+
+  const repeated = createFakeContactsBridge({ available: true, readable: true, writable: false }, { phones: ["+14155550101", "+14155550101"] })
+  try tryPromise(() => repeated.client.open())
+  const repeatedRefused = readNativeContacts(repeated.client, { query: "", limit: 10 }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+
+  try equal({
+    blankRefused,
+    repeatedRefused,
+    blankCalls: blank.calls,
+    repeatedCalls: repeated.calls,
+  }, {
+    blankRefused: "unavailable",
+    repeatedRefused: "unavailable",
+    blankCalls: { list: 1, save: 0 },
+    repeatedCalls: { list: 1, save: 0 },
   })
 })
