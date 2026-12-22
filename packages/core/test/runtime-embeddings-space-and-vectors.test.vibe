@@ -156,5 +156,23 @@ describe("RuntimeEmbeddings space downgrade guard and finite vector validation",
     }
     assert.isTrue(batchErr instanceof ElizaError)
     assert.strictEqual((batchErr as ElizaError).code, "EMBEDDING_SPACE_MISMATCH")
+
+    // Batch vectors containing NaN/Infinity must also be rejected even when tagged with the expected space
+    const nanVec = [Number.NaN, 0.2]
+    identifyEmbeddingVectorOrThrow(nanVec, "space-b")
+    let nanBatchErr: unknown = null
+    try {
+      await embeddings.validateProviderOutput(
+        ModelType.TEXT_EMBEDDING_BATCH,
+        { texts: ["a"] },
+        [nanVec],
+        [[0.1, 0.2]],
+        "prov-b",
+      )
+    } catch (error) {
+      nanBatchErr = error
+    }
+    assert.isTrue(nanBatchErr instanceof ElizaError)
+    assert.strictEqual((nanBatchErr as ElizaError).code, "EMBEDDING_SPACE_MISMATCH")
   })
 })

@@ -288,10 +288,10 @@ effect function validateProviderOutput(
       }
       const vector = sources[index]
       if (
-        getEmbeddingVectorSpace(vector) !== expected
+        !isValidEmbeddingVector(vector)
+        || getEmbeddingVectorSpace(vector) !== expected
         || (state.pinnedDimension !== undefined
-          && (!Array.isArray(vector)
-            || vector.length !== state.pinnedDimension))
+          && vector.length !== state.pinnedDimension)
       ) {
         mismatch = true
       }
