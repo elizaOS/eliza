@@ -101,7 +101,12 @@ module node {
       const [account] = await getProgramDerivedAddress({ programAddress: associatedTokenProgram, seeds: [holder, program, mint].map((seed) => getAddressEncoder().encode(seed)) })
       const found = (await rpc("getAccountInfo", [account, jsonParsed], Account)).value
       const info = Option.getOrUndefined(Schema.decodeUnknownOption(TokenAccountData)(found?.data))?.parsed.info
-      return { account, units: found?.owner === program && info?.mint === mint && info.owner === holder ? BigInt(info.tokenAmount.amount) : undefined }
+      const rawInfo = field(field(found?.data, "parsed"), "info")
+      const extensions = field(rawInfo, "extensions")
+      const memo = Array.isArray(extensions) ? extensions.find((candidate) => field(candidate, "extension") === "memoTransfer" || field(candidate, "extension") === "requiredMemoOnTransfer") : undefined
+      const memoState = field(memo, "state")
+      const memoRequired = field(memoState, "requireMemoTransferTransfers") === true || field(memoState, "requiredMemoOnTransfer") === true
+      return { account, units: found?.owner === program && info?.mint === mint && info.owner === holder ? BigInt(info.tokenAmount.amount) : undefined, frozen: field(rawInfo, "state") === "frozen", memoRequired }
     }
     const instructionFor = async (transfer: AssetTransfer): Promise<Instruction<string, readonly AccountMeta[]>> => {
       const recipient = addressOf(transfer.recipient)
@@ -121,6 +126,9 @@ module node {
       if (source.units === undefined) throw new Error("This wallet has no account for this token")
       if (source.units < units) throw new Error("This wallet holds less of this token than the transfer sends")
       if (destination.units === undefined) throw new Error("The recipient has no account for this token yet")
+      if (source.frozen) throw new Error("This wallet's account for this token is frozen")
+      if (destination.frozen) throw new Error("The recipient's account for this token is frozen")
+      if (destination.memoRequired) throw new Error("The recipient's account requires a memo this wallet cannot attach")
       return {
         programAddress: program,
         accounts: [

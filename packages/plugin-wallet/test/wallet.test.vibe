@@ -992,12 +992,29 @@ it.live('Quote no Solana token transfer the mint extensions would change or reje
   chain.tokenAccount(payer.address, zeroFeeMint, 5_000_000n)
   chain.tokenAccount(payee.address, zeroFeeMint, 0n)
   const zeroFeeQuote = try promise(() => signer.quote({ asset: { kind: "token", address: zeroFeeMint }, recipient: payee.address, atomicUnits: "1250000" }))
-  try Effect.try(() => assert.deepStrictEqual({ refused, zeroFeeQuote, sends: chain.sent.length }, {
+  const accountCases: readonly (readonly [string, { readonly state?: string; readonly extensions?: readonly object[] } | undefined, { readonly state?: string; readonly extensions?: readonly object[] } | undefined])[] = [
+    ["frozenSource", { state: "frozen" }, undefined],
+    ["frozenDestination", undefined, { state: "frozen" }],
+    ["memoDestination", undefined, { extensions: [{ extension: "memoTransfer", state: { requireMemoTransferTransfers: true } }] }],
+  ]
+  const accountRefused = try Effect.forEach(accountCases, effect ([name, sourceShape, destinationShape]) => {
+    const mint = chain.mint("token2022", 6)
+    chain.tokenAccount(payer.address, mint, 5_000_000n, true, sourceShape)
+    chain.tokenAccount(payee.address, mint, 0n, true, destinationShape)
+    const outcome = try solanaOutcome(() => signer.quote({ asset: { kind: "token", address: mint }, recipient: payee.address, atomicUnits: "1250000" }))
+    return [name, outcome]
+  })
+  try Effect.try(() => assert.deepStrictEqual({ refused, accountRefused, zeroFeeQuote, sends: chain.sent.length }, {
     refused: [
       ["nonTransferable", "This token cannot be transferred"],
       ["transferFee", "This token withholds a transfer fee, so the recipient would receive less than the reviewed amount"],
       ["transferHook", "This token runs a transfer hook this wallet cannot call"],
       ["paused", "Transfers of this token are paused"],
+    ],
+    accountRefused: [
+      ["frozenSource", "This wallet's account for this token is frozen"],
+      ["frozenDestination", "The recipient's account for this token is frozen"],
+      ["memoDestination", "The recipient's account requires a memo this wallet cannot attach"],
     ],
     zeroFeeQuote: { maximumFee: SOLANA_FEE },
     sends: 0,
