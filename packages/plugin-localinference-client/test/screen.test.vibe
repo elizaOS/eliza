@@ -124,7 +124,9 @@ it.effect(`A streamed reply is said a sentence at a time, with dates, times, ran
     "The U.S. economy grew.",
     "Done.",
   ]))
-  for (const partial of ["J. K.", "The U.S."]) {
+  const numbered = takeCompleteSentences("See Fig. 2 and No. 5. Done.", false)
+  try Effect.try(() => assert.deepStrictEqual(numbered.ready, ["See Fig. 2 and No. 5.", "Done."]))
+  for (const partial of ["J. K.", "The U.S.", "See Fig.", "Item No."]) {
     const held = takeCompleteSentences(partial, false)
     try Effect.try(() => assert.deepStrictEqual([held.ready, held.consumed], [[], 0]))
   }
