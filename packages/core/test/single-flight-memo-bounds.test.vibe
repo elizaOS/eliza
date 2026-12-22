@@ -1,0 +1,25 @@
+// spec/core/memo.md, "Live entries expire as monotonic time advances"
+import { assert, describe, it } from "@effect/vitest"
+import { SingleFlightMemo } from "../src/runtime/single-flight-memo.vibe"
+
+describe("SingleFlightMemo bounds", () => {
+  it("retains nothing under a NaN ttl, a zero or NaN entry cap, and no more than a fractional cap floors to", () => {
+    const nanTtl = new SingleFlightMemo<string>(Number.NaN, 10)
+    nanTtl.put("a", undefined, Promise.resolve("a"))
+    assert.isNull(nanTtl.peek("a"))
+
+    const zeroCap = new SingleFlightMemo<string>(60_000, 0)
+    zeroCap.put("a", undefined, Promise.resolve("a"))
+    assert.isNull(zeroCap.peek("a"))
+
+    const nanCap = new SingleFlightMemo<string>(60_000, Number.NaN)
+    nanCap.put("a", undefined, Promise.resolve("a"))
+    assert.isNull(nanCap.peek("a"))
+
+    const fractionalCap = new SingleFlightMemo<string>(60_000, 1.5)
+    fractionalCap.put("a", undefined, Promise.resolve("a"))
+    fractionalCap.put("b", undefined, Promise.resolve("b"))
+    assert.isNull(fractionalCap.peek("a"))
+    assert.isNotNull(fractionalCap.peek("b"))
+  })
+})
