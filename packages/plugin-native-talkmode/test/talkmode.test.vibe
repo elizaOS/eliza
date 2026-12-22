@@ -256,3 +256,33 @@ it.effect('Call occupancy suspends capture and playback and shared-types browser
     missingRecognizer: undefined,
   })
 })
+
+it.effect('Transcript speaker and turn metadata survive observation (spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation")', effect () => {
+  const { port, emitTranscript } = createFakeTalkMode()
+  const session: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: true,
+    captureLease: true,
+    outputFocus: true,
+    onCall: false,
+  }
+  const transcripts: TalkModeTranscriptEvent[] = []
+
+  try scoped(effect {
+    try observeTalkTranscript(() => session, (event) => { transcripts.push(event) }, port)
+    emitTranscript({
+      transcript: "hello",
+      isFinal: true,
+      speaker: { entityId: "entity-1", name: "Alice", metadata: { role: "owner" } },
+      turn: { id: "turn-1", text: "hello", mode: "hands-free", isFinal: true, speaker: { entityId: "entity-1" } },
+    })
+  })
+
+  try equal(transcripts, [{
+    transcript: "hello",
+    isFinal: true,
+    speaker: { entityId: "entity-1", name: "Alice", metadata: { role: "owner" } },
+    turn: { id: "turn-1", text: "hello", mode: "hands-free", isFinal: true, speaker: { entityId: "entity-1" } },
+  }])
+})
