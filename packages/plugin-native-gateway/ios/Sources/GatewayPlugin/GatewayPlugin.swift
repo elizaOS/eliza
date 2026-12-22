@@ -230,6 +230,11 @@ extension GatewayPlugin {
         // Store options for reconnection
         options = call.jsObjectRepresentation
 
+        // A manual connect supersedes any pending reconnect timer too,
+        // or the timer would later replace this healthy connection.
+        reconnectTimer?.invalidate()
+        reconnectTimer = nil
+
         // Close existing connection
         closeConnection()
         isClosed = false
@@ -320,7 +325,10 @@ extension GatewayPlugin {
 
     private func establishConnection(url: URL, options: JSObject) async throws -> JSObject {
         connectionGeneration += 1
-        let generation = connectionGeneration
+        return try await establishConnection(url: url, options: options, generation: connectionGeneration)
+    }
+
+    private func establishConnection(url: URL, options: JSObject, generation: Int) async throws -> JSObject {
         // A second connect before the previous handshake settles would
         // overwrite connectContinuation and leak that promise forever
         // (the generation guards stop its error/timeout closures from
@@ -624,11 +632,20 @@ extension GatewayPlugin {
                 return
             }
 
+            // Claim this attempt's generation up front so its failure
+            // can tell whether it is still current: a manual connect
+            // superseding an in-flight reconnect resumes this attempt
+            // with "Connection replaced", and that catch must not run
+            // handleClose against the healthy replacement.
+            self.connectionGeneration += 1
+            let generation = self.connectionGeneration
             Task {
                 do {
-                    _ = try await self.establishConnection(url: url, options: self.options ?? [:])
+                    _ = try await self.establishConnection(url: url, options: self.options ?? [:], generation: generation)
                 } catch {
-                    self.handleClose(error: error)
+                    if self.connectionGeneration == generation {
+                        self.handleClose(error: error)
+                    }
                 }
             }
         }

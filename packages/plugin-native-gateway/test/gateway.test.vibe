@@ -25,6 +25,8 @@ module node {
 
   export function iosGatewayGenerationGuards(): Record<string, boolean> {
     const source = readFileSync(new URL("../ios/Sources/GatewayPlugin/GatewayPlugin.swift", import.meta.url), "utf8")
+    const reconnect = source.slice(source.indexOf("private func scheduleReconnect"))
+    const connect = source.slice(source.indexOf("@objc func connect"), source.indexOf("@objc func disconnect"))
     return {
       generationTracked: source.includes("private var connectionGeneration = 0"),
       receiveGuardedByGeneration: source.includes("self.connectionGeneration == generation"),
@@ -32,6 +34,9 @@ module node {
       closeSettlesConnect: source.includes("connecting?.resume(throwing:"),
       closeSettlesPending: source.includes("request.reject("),
       replacedConnectSettled: source.includes("replaced?.resume(throwing:"),
+      reconnectCatchGuardedByGeneration: reconnect.includes("if self.connectionGeneration == generation")
+        && reconnect.indexOf("if self.connectionGeneration == generation") < reconnect.indexOf("self.handleClose(error: error)"),
+      manualConnectCancelsReconnectTimer: connect.includes("reconnectTimer?.invalidate()"),
     }
   }
 }
@@ -202,5 +207,7 @@ it.effect('The iOS gateway retires a replaced socket generation and settles its 
     closeSettlesConnect: true,
     closeSettlesPending: true,
     replacedConnectSettled: true,
+    reconnectCatchGuardedByGeneration: true,
+    manualConnectCancelsReconnectTimer: true,
   })
 })
