@@ -1,6 +1,7 @@
 // spec/cloud/billing/allowance.md, "Story: Spend my plan's allowance before my credits, and never carry it over"; spec/cloud/billing/allowance.md, "Story: Get more allowance when I upgrade mid-period"; spec/cloud/billing/allowance.md, "Story: Lose the allowance of a refunded invoice, and get it back if I win the dispute"
 import { enabled, type Event, type Period, type Rejected } from "../../gen/cloud__billing__allowance.effect.vibe"
-import type { PlanKey } from "../../gen/cloud__billing__plans.effect.vibe"
+import { rankOf, type PlanKey } from "../../gen/cloud__billing__plans.effect.vibe"
+import { parseState as parsePlanCommandState } from "../../gen/cloud__billing__subscriptionCommands.effect.vibe"
 import type { Sweep } from "../http/routes.vibe"
 import { Deployment, type CloudEnvironment } from "@elizaos/cloud"
 import { allowanceStatus, periodRows, stepPeriod, type WireAllowanceState } from "../shared/metering.vibe"
@@ -200,10 +201,39 @@ interface InvoiceOwner {
   readonly invoiceId: string
 }
 
+effect function upgradePeriodForInvoice(tx: Tx, organizationId: string, invoiceId: string, environment: CloudEnvironment): ({ readonly key: string; readonly period: Period } | undefined)!(StoreFailure | RowCorrupt) {
+  const commandRow = (try tx.query(
+    `SELECT state FROM subscription_commands
+      WHERE organization_id = $1 AND kind = 'upgrade' AND status = 'succeeded' AND stripe_invoice_id = $2
+      LIMIT 1 FOR UPDATE`,
+    [organizationId, invoiceId]
+  ))[0]
+  if (commandRow === undefined) return undefined
+  const command = parsePlanCommandState(commandRow.state)
+  if (command === undefined || command.kind !== "UpgradeCommand") return undefined
+  const { periodStart, periodEnd, targetPlanKey } = command.quote
+  const rows = try tx.query(
+    `SELECT key FROM allowance_periods WHERE organization_id = $1
+      AND period_start = $2 AND period_end = $3
+      AND (starts_with(key, $4) OR starts_with(key, 'invoice/'))
+      ORDER BY key FOR UPDATE`,
+    [organizationId, periodStart, periodEnd, renewalKey(environment, "")]
+  )
+  if (rows.length !== 1) return undefined
+  const key = toText(rows[0]?.key)
+  if (key === undefined) return undefined
+  const loaded = try loadRow(tx, periodRows, key, false)
+  if (!loaded.found) return undefined
+  const period = loaded.state
+  if (period.source.tag !== "RenewalInvoice" || period.adjustment <= 0 || rankOf(period.planKey) < rankOf(targetPlanKey)) return undefined
+  return { key, period }
+}
+
 export effect function changeInvoiceAllowance(tx: Tx, owner: InvoiceOwner, change: InvoiceAllowanceChange, now: number): PeriodStep!(AllowanceFailure | InvalidAllowancePeriod)!Deployment {
   const environment = (try Deployment).environment
   try lockOrganization(tx, owner.organizationId)
-  const existing = try existingRenewalPeriod(tx, owner.organizationId, owner.invoiceId, environment)
+  const existing = (try existingRenewalPeriod(tx, owner.organizationId, owner.invoiceId, environment))
+    ?? (try upgradePeriodForInvoice(tx, owner.organizationId, owner.invoiceId, environment))
   if (existing === undefined) return { key: renewalKey(environment, owner.invoiceId), period: periodRows.initial, moved: false }
   return try stepWhenEnabled(tx, existing.key, change, now)
 }

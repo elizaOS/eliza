@@ -1,0 +1,176 @@
+// spec/cloud/billing/allowance.md, "Story: Get more allowance when I upgrade mid-period"; spec/cloud/billing/allowance.md, "Story: Lose the allowance of a refunded invoice, and get it back if I win the dispute"
+import { assert, describe, it } from "@effect/vitest"
+import { allowanceOf } from "../gen/cloud__billing__plans.effect.vibe"
+import { initial as initialSubscription } from "../gen/cloud__billing__subscriptions.effect.vibe"
+import { initial as initialPlanCommand, parseState as parsePlanCommandState, quoteOf, type Command } from "../gen/cloud__billing__subscriptionCommands.effect.vibe"
+import { claim, initial as initialReceipt, prepare, receiveReply, send } from "../gen/cloud__shared__dispatchOnce.effect.vibe"
+import { adjustForUpgrade, changeInvoiceAllowance, openRenewal } from "../src/billing/allowance.vibe"
+import { requestDigest } from "../src/shared/dispatch-once.vibe"
+import { check, sql, testCloud } from "./support/cloud.vibe"
+import { signedCaller } from "./support/caller.vibe"
+
+const dayMs = 86_400_000
+const minuteMs = 60_000
+
+describe("Mid-period upgrade proration invoice clawback and restore", () => {
+  it.live("claws back, restores on won dispute, and permanently claws back on refund when events reference the upgrade proration invoice", () => scoped(effect {
+    const cloud = try testCloud()
+    const owner = try signedCaller(cloud, "upgrade-clawback-owner")
+    const other = try signedCaller(cloud, "upgrade-clawback-other")
+    const now = try Clock.currentTimeMillis
+    const startsAt = now - dayMs
+    const endsAt = now + 29 * dayMs
+
+    const renewalInvoiceId = "in_renew_upgrade_cb"
+    const upgradeInvoiceId = "in_upgrade_proration_cb"
+    const subscriptionId = "sub_upgrade_cb"
+
+    // 1. Seed active PlusMonthly renewal allowance period (15_000_000 micros) for owner and other org.
+    try cloud.inside(cloud.store.transaction((tx) => cloud.inside(openRenewal(tx, owner.organizationId, {
+      invoiceId: renewalInvoiceId,
+      planKey: "PlusMonthly",
+      startsAt,
+      endsAt,
+    }, now))))
+    try cloud.inside(cloud.store.transaction((tx) => cloud.inside(openRenewal(tx, other.organizationId, {
+      invoiceId: "in_other_org_cb",
+      planKey: "PlusMonthly",
+      startsAt,
+      endsAt,
+    }, now))))
+
+    // 2. Apply mid-period upgrade PlusMonthly -> ProMonthly and persist the succeeded UpgradeCommand linked to upgradeInvoiceId.
+    const sub = { ...initialSubscription, planKey: "PlusMonthly" as const, periodStart: startsAt, periodEnd: endsAt }
+    const quote = quoteOf(sub, "UpgradeCommand", "ProMonthly", "quo_" + "a".repeat(32), 6500, now)
+    const adjusted = try cloud.inside(cloud.store.transaction((tx) => adjustForUpgrade(
+      tx,
+      owner.organizationId,
+      "ProMonthly",
+      quote.effectiveAt,
+      quote.adjustment,
+      now,
+      { periodStart: startsAt, periodEnd: endsAt, sourcePlanKey: "PlusMonthly" },
+    )))
+    try check(() => assert.strictEqual(adjusted.moved, true))
+
+    // Duplicate a production-scoped row in the same window to verify environment isolation during clawback.
+    const stagingKey = `renewal/staging/${renewalInvoiceId}`
+    const prodKey = `renewal/production/${renewalInvoiceId}`
+    try sql(cloud,
+      `INSERT INTO allowance_periods (key, state, revision, organization_id, status, period_start, period_end, updated_at)
+       SELECT $2, state, revision, organization_id, status, period_start, period_end, updated_at
+       FROM allowance_periods WHERE key = $1`,
+      [stagingKey, prodKey])
+
+    const commandId = "cmd_" + "b".repeat(32)
+    const ownerActor = { agentId: owner.organizationId, actorId: owner.userId, connector: "subscription_update" }
+    const digest = requestDigest({ kind: "UpgradeCommand", quoteId: quote.quoteId })
+    const claimed = claim(
+      prepare(
+        { ...initialReceipt, session: { ...initialReceipt.session, now } },
+        ownerActor,
+        digest,
+        { providerId: commandId, providerKind: "SubscriptionUpdate" },
+        5 * minuteMs,
+        now + 60 * minuteMs,
+      ),
+      ownerActor,
+    )
+    const appliedReceipt = receiveReply(send(claimed, ownerActor, claimed.session.currentClaim), { tag: "ShowsEffect" })
+    const upgradeCommand: Command = {
+      ...initialPlanCommand,
+      phase: "Applied",
+      kind: "UpgradeCommand",
+      commandId,
+      subscriptionId,
+      expectedRevision: 1,
+      resultRevision: 2,
+      createdAt: now,
+      quote,
+      receipt: appliedReceipt,
+    }
+    try check(() => assert.ok(parsePlanCommandState(upgradeCommand) !== undefined))
+    try sql(
+      cloud,
+      `INSERT INTO subscription_commands
+        (key, state, revision, organization_id, kind, status, expected_revision, result_revision, created_at, updated_at, stripe_plan_binding, stripe_invoice_id, stripe_request_id)
+       VALUES ($1, $2, 1, $3, 'upgrade', 'succeeded', 1, 2, $4, $4, $5::jsonb, $6, $7)`,
+      [
+        commandId,
+        JSON.stringify(upgradeCommand),
+        owner.organizationId,
+        now,
+        JSON.stringify({
+          customerId: "cus_upgrade_cb",
+          subscriptionItemId: "si_upgrade_cb",
+          sourcePriceId: "price_plus_monthly_test",
+          targetPriceId: "price_pro_monthly_test",
+          sourceProductId: "prod_plus_test",
+          targetProductId: "prod_pro_test",
+        }),
+        upgradeInvoiceId,
+        "req_upgrade_cb_1",
+      ],
+    )
+
+    const readPeriod = (key: string) => effect {
+      const row = (try sql(cloud, "SELECT status, state FROM allowance_periods WHERE key = $1", [key]))[0]
+      if (row === undefined) return undefined
+      const parsed = typeof row.state === "string"
+        ? try Effect.try(() => JSON.parse(row.state as string) as Record<string, unknown>)
+        : row.state as Record<string, unknown>
+      return { status: row.status, phase: parsed.phase, available: parsed.available, clawedBack: parsed.clawedBack, cause: parsed.clawbackCause }
+    }
+
+    // 3. Dispute clawback referencing the upgrade proration invoice must claw back the covering renewal period (including the upgrade adjustment).
+    const disputed = try cloud.inside(cloud.store.transaction((tx) => cloud.inside(
+      changeInvoiceAllowance(tx, { organizationId: owner.organizationId, invoiceId: upgradeInvoiceId }, { type: "clawBack", cause: "DisputeClawback" }, now + 1_000)
+    )))
+    const whileDisputed = try readPeriod(stagingKey)
+    try check(() => {
+      assert.strictEqual(disputed.moved, true)
+      assert.strictEqual(disputed.key, stagingKey)
+      assert.strictEqual(whileDisputed?.status, "clawed_back")
+      assert.strictEqual(whileDisputed?.available, 0)
+      assert.strictEqual(whileDisputed?.clawedBack, allowanceOf("PlusMonthly") + quote.adjustment)
+    })
+
+    // 4. Won dispute on the upgrade proration invoice restores allowance before period end.
+    const restored = try cloud.inside(cloud.store.transaction((tx) => cloud.inside(
+      changeInvoiceAllowance(tx, { organizationId: owner.organizationId, invoiceId: upgradeInvoiceId }, { type: "restore", now: now + 2_000 }, now + 2_000)
+    )))
+    const afterRestore = try readPeriod(stagingKey)
+    try check(() => {
+      assert.strictEqual(restored.moved, true)
+      assert.strictEqual(afterRestore?.status, "open")
+      assert.strictEqual(afterRestore?.available, allowanceOf("PlusMonthly") + quote.adjustment)
+      assert.strictEqual(afterRestore?.clawedBack, 0)
+    })
+
+    // 5. Another organization cannot claw back using owner's upgrade invoice id.
+    const crossOrg = try cloud.inside(cloud.store.transaction((tx) => cloud.inside(
+      changeInvoiceAllowance(tx, { organizationId: other.organizationId, invoiceId: upgradeInvoiceId }, { type: "clawBack", cause: "RefundClawback" }, now + 2_500)
+    )))
+    try check(() => assert.strictEqual(crossOrg.moved, false))
+
+    // 6. Refund clawback on the upgrade proration invoice is final and cannot be restored; other env and org stay untouched.
+    const refunded = try cloud.inside(cloud.store.transaction((tx) => cloud.inside(
+      changeInvoiceAllowance(tx, { organizationId: owner.organizationId, invoiceId: upgradeInvoiceId }, { type: "clawBack", cause: "RefundClawback" }, now + 3_000)
+    )))
+    const restoreAfterRefund = try cloud.inside(cloud.store.transaction((tx) => cloud.inside(
+      changeInvoiceAllowance(tx, { organizationId: owner.organizationId, invoiceId: upgradeInvoiceId }, { type: "restore", now: now + 4_000 }, now + 4_000)
+    )))
+    const finalPeriod = try readPeriod(stagingKey)
+    const prodStatus = (try sql(cloud, "SELECT status FROM allowance_periods WHERE key = $1", [prodKey]))[0]?.status
+    const otherStatus = (try sql(cloud, "SELECT status FROM allowance_periods WHERE organization_id = $1", [other.organizationId]))[0]?.status
+    try check(() => {
+      assert.strictEqual(refunded.moved, true)
+      assert.strictEqual(restoreAfterRefund.moved, false)
+      assert.strictEqual(finalPeriod?.status, "clawed_back")
+      assert.strictEqual(finalPeriod?.available, 0)
+      assert.strictEqual(finalPeriod?.clawedBack, allowanceOf("PlusMonthly") + quote.adjustment)
+      assert.strictEqual(prodStatus, "open")
+      assert.strictEqual(otherStatus, "open")
+    })
+  }), 60_000)
+})
