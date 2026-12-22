@@ -1,6 +1,7 @@
 // spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
 import { ElizaError, thrown } from "@elizaos/core"
 import type { AnthropicCacheControl, AnthropicEffortLevel } from "./config.vibe"
+import { readAnthropicDescriptiveWord, readAnthropicIdentifierWord } from "./identifier-words.vibe"
 
 export const MAX_ANTHROPIC_PROVIDER_OPTIONS_DEPTH = 32
 export const MAX_ANTHROPIC_PROVIDER_OPTIONS_NODES = 2_048
@@ -192,7 +193,19 @@ export effect function readProviderOptionsEffect(value: unknown): (ProviderOptio
   ) {
     return undefined
   }
-  return copied as ProviderOptions
+  const options = copied as ProviderOptions & Record<string, ProviderOptionValue | undefined>
+  for (const key of Object.keys(options)) {
+    if (readAnthropicIdentifierWord(key) === undefined) delete options[key]
+  }
+  const agentName = readAnthropicDescriptiveWord(options.agentName)
+  if (agentName === undefined) delete options.agentName
+  else options.agentName = agentName as never
+  if (options.anthropic && typeof options.anthropic === "object" && !Array.isArray(options.anthropic)) {
+    for (const key of Object.keys(options.anthropic)) {
+      if (readAnthropicIdentifierWord(key) === undefined) delete options.anthropic[key]
+    }
+  }
+  return options
 }
 
 export const readProviderOptions = thrown(readProviderOptionsEffect)

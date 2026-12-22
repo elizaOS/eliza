@@ -1,0 +1,80 @@
+// spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response"; spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"; spec/anthropic/index.md, "Completion follows the provider terminal reason"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  anthropicIdentifierWordsValid, readAnthropicConfigWord, readAnthropicDescriptiveWord,
+  readAnthropicIdentifierWord, readAnthropicTrimmedIdentifierWord,
+} from "../src/index.vibe"
+import {
+  createModelName, getAnthropicModelOutputLimit, getSmallModel, isTemperatureLockedModel,
+  resolveAnthropicBaseURL, resolveRequestedModelName, supportsExtendedEffort, type ModelName,
+} from "../src/config.vibe"
+import { readToolChoice, serializeToolsForWire } from "../src/tools.vibe"
+import { imageSourceForWire, stripLocalAnthropicCacheOptions } from "../src/wire.vibe"
+import { readProviderOptions } from "../src/provider-options.vibe"
+
+describe("Anthropic identifier words", () => {
+  it('read exact-literal through one shared reader (spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response")', () => {
+    // Positive controls: the shipped spellings.
+    for (const word of ["claude-sonnet-5", "claude-opus-4.8", "anthropic/claude-opus-4.7", "acct-a", "weather", "SHELL", "toolu_1", "image/png", "ephemeral", "1h", "end_turn", "rate_limit_error", "cacheControl", "https://api.anthropic.com/v1"]) {
+      assert.strictEqual(readAnthropicIdentifierWord(word), word)
+    }
+    assert.strictEqual(readAnthropicTrimmedIdentifierWord(" claude-sonnet-5 "), "claude-sonnet-5")
+    assert.strictEqual(readAnthropicTrimmedIdentifierWord(" acct-a "), "acct-a")
+    assert.strictEqual(readAnthropicConfigWord(" IMAGE/JPG "), "image/jpg")
+    assert.strictEqual(readAnthropicConfigWord("Text/Event-Stream"), "text/event-stream")
+    assert.strictEqual(readAnthropicDescriptiveWord(" quarterly report.pdf "), "quarterly report.pdf")
+    assert.strictEqual(anthropicIdentifierWordsValid([["weather"], [undefined]]), true)
+    // Padded, blank, invisible or respelled words refuse.
+    for (const word of [" weather", "weather ", "", " ", "tool\u200b_use", "\u00a0weather", "weather\u202e", "\ufeffweather", "claude sonnet", "ｗeather"]) {
+      assert.isUndefined(readAnthropicIdentifierWord(word))
+    }
+    for (const word of ["", "   ", "claude sonnet-5", "claude\u200b-sonnet-5", "Ｃlaude-sonnet-5"]) {
+      assert.isUndefined(readAnthropicTrimmedIdentifierWord(word))
+    }
+    for (const word of ["", "image\u200b/png", "image /png", "ｉmage/png"]) {
+      assert.isUndefined(readAnthropicConfigWord(word))
+    }
+    for (const word of ["", "   ", "doc\u200b.pdf", "ｄoc.pdf"]) {
+      assert.isUndefined(readAnthropicDescriptiveWord(word))
+    }
+    assert.strictEqual(anthropicIdentifierWordsValid([[" weather"]]), false)
+    assert.isUndefined(readAnthropicIdentifierWord("x".repeat(129), 128))
+
+    // Model and endpoint words keep their shipped trim, and a
+    // refused word falls back instead of reaching the wire.
+    assert.strictEqual(createModelName(" claude-sonnet-5 "), "claude-sonnet-5")
+    assert.throws(() => createModelName("claude sonnet-5"))
+    assert.throws(() => createModelName("claude\u200b-sonnet-5"))
+    const fallback = "claude-sonnet-5" as ModelName
+    assert.strictEqual(resolveRequestedModelName({ model: " claude-opus-4-8 " } as never, fallback), "claude-opus-4-8")
+    assert.strictEqual(resolveRequestedModelName({ model: "claude\u200b-opus-4-8" } as never, fallback), fallback)
+    assert.strictEqual(resolveAnthropicBaseURL(() => " https://api.anthropic.com/v1 "), "https://api.anthropic.com/v1")
+    assert.strictEqual(resolveAnthropicBaseURL(() => "https://api.anthropic.com/v1\u200b"), "https://api.anthropic.com/v1")
+    const runtime = { getSetting: (key: string) => key === "ANTHROPIC_SMALL_MODEL" ? "claude\u200b-sonnet-5" : key === "SMALL_MODEL" ? "claude-haiku-4-5" : key === "ANTHROPIC_TEMPERATURE_LOCKED_MODELS" ? "claude-opus-4-8, claude-sonnet-5" : undefined } as never
+    assert.strictEqual(getSmallModel(runtime), "claude-haiku-4-5")
+    assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
+    assert.strictEqual(isTemperatureLockedModel(runtime, "claude\u200b-opus-4-8"), false)
+    assert.strictEqual(getAnthropicModelOutputLimit("anthropic/claude-opus-4.8"), 128_000)
+    assert.isUndefined(getAnthropicModelOutputLimit("claude\u200b-opus-4-8"))
+    assert.strictEqual(supportsExtendedEffort("anthropic/claude-opus-4.7"), true)
+    assert.strictEqual(supportsExtendedEffort("claude\u200b-opus-4-8"), false)
+
+    // Tool words bind exact only.
+    assert.deepStrictEqual(readToolChoice({ type: "tool", name: "weather" } as never), { type: "tool", name: "weather" })
+    assert.isUndefined(readToolChoice({ type: "tool", name: " weather " } as never))
+    assert.isUndefined(readToolChoice({ type: "tool", name: "" } as never))
+    assert.deepStrictEqual(
+      serializeToolsForWire([{ name: "weather", inputSchema: { type: "object" } }, { name: " weather ", inputSchema: { type: "object" } }], undefined).map((tool) => tool.name),
+      ["weather"],
+    )
+
+    // Media and provider-option words keep shipped folding,
+    // and a respelled local option never reaches the wire.
+    assert.deepStrictEqual(imageSourceForWire(new Uint8Array([1]), " IMAGE/JPG; name=photo.jpg"), { type: "base64", media_type: "image/jpeg", data: "AQ==" })
+    assert.deepStrictEqual(imageSourceForWire(new Uint8Array([1]), "image\u200b/png"), { type: "base64", media_type: "image/png", data: "AQ==" })
+    assert.deepStrictEqual(stripLocalAnthropicCacheOptions({ "cache\u200bControl": { type: "ephemeral" }, serviceTier: "auto" } as never), { serviceTier: "auto" })
+    const options = readProviderOptions({ agentName: " Ada ", anthropic: { "cache\u200bControl": { type: "ephemeral" }, effort: "high" } })
+    assert.strictEqual(options?.agentName, "Ada")
+    assert.deepStrictEqual(Object.keys(options?.anthropic ?? {}), ["effort"])
+  })
+})

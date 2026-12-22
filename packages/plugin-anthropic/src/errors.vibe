@@ -5,6 +5,7 @@ import {
   logger,
 } from "@elizaos/core"
 import { anthropicIsRetryable, type AnthropicErrorKind } from "../gen/anthropic.effect.vibe"
+import { readAnthropicIdentifierWord } from "./identifier-words.vibe"
 
 export error AnthropicFailed {
   reason: string
@@ -141,7 +142,7 @@ export function classifyAnthropicErrorKind(error: unknown): AnthropicErrorKind {
 export function isRetryableModelError(error: unknown): boolean {
   if (isElizaError(error)) return false
   const shape = asShape(error)
-  if (shape?.name === "AbortError" || shape?.code === "ABORT_ERR") return false
+  if (readAnthropicIdentifierWord(shape?.name) === "AbortError" || readAnthropicIdentifierWord(shape?.code) === "ABORT_ERR") return false
   return anthropicIsRetryable(classifyAnthropicErrorKind(error))
 }
 
@@ -293,8 +294,8 @@ export function toAnthropicStreamError(error: unknown): AnthropicFailed | Error 
     typeof body?.message === "string" && body.message.trim()
       ? body.message.trim()
       : "Anthropic stream error"
-  const statusCode =
-    typeof body?.type === "string" ? ANTHROPIC_ERROR_TYPE_STATUS[body.type] : undefined
+  const errorType = readAnthropicIdentifierWord(body?.type)
+  const statusCode = errorType !== undefined ? ANTHROPIC_ERROR_TYPE_STATUS[errorType] : undefined
   const data = { type: "error", error: body ?? error }
   const responseBody = JSON.stringify(data)
   return new AnthropicFailed({

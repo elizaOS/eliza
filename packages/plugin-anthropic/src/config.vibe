@@ -10,6 +10,7 @@ import {
   type PluginAutoEnableContext,
 } from "@elizaos/core"
 import { anthropicApiKey, Schemas, type AnthropicEffort, type SecretAnthropicApiKey } from "../gen/anthropic.effect.vibe"
+import { readAnthropicDescriptiveWord, readAnthropicTrimmedIdentifierWord } from "./identifier-words.vibe"
 
 export type AnthropicApiKey = Redacted.Redacted<SecretAnthropicApiKey>
 export type ModelName = string & { readonly __brand: "ModelName" }
@@ -43,8 +44,8 @@ export const DEFAULT_LARGE_MODEL = "claude-opus-4-8"
 export const DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
 
 effect function createModelNameEffect(name: string): ModelName!ElizaError {
-  const trimmed = name.trim()
-  if (trimmed.length === 0) {
+  const trimmed = readAnthropicTrimmedIdentifierWord(name)
+  if (trimmed === undefined) {
     throw new ElizaError("Model name cannot be empty", { code: "ANTHROPIC_INVALID_MODEL_NAME" })
   }
   return trimmed as ModelName
@@ -53,14 +54,14 @@ effect function createModelNameEffect(name: string): ModelName!ElizaError {
 export const createModelName = thrown(createModelNameEffect)
 
 function envValue(key: string): string | undefined {
-  const raw = processEnv()[key]
-  return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined
+  return readAnthropicDescriptiveWord(processEnv()[key], 8192)
 }
 
 function getRawSetting(runtime: IAgentRuntime, key: string): string | undefined {
   const runtimeValue = runtime.getSetting(key)
-  if (typeof runtimeValue === "string" && runtimeValue.trim().length > 0) {
-    return runtimeValue.trim()
+  if (typeof runtimeValue === "string") {
+    const descriptive = readAnthropicDescriptiveWord(runtimeValue, 8192)
+    if (descriptive !== undefined) return descriptive
   }
   if (typeof runtimeValue === "number" && Number.isFinite(runtimeValue)) {
     return String(runtimeValue)
@@ -85,7 +86,15 @@ export function anthropicApiKeyFrom(text: string): AnthropicApiKey | undefined {
 }
 
 export function resolveAnthropicBaseURL(readSetting: EndpointSettingReader): string {
-  return readSetting("ANTHROPIC_BASE_URL")?.trim() || DEFAULT_BASE_URL
+  return readAnthropicTrimmedIdentifierWord(readSetting("ANTHROPIC_BASE_URL"), 2048) ?? DEFAULT_BASE_URL
+}
+
+function modelSetting(runtime: IAgentRuntime, keys: readonly string[], fallback: () => ModelName): ModelName {
+  for (const key of keys) {
+    const model = readAnthropicTrimmedIdentifierWord(getRawSetting(runtime, key))
+    if (model !== undefined) return model as ModelName
+  }
+  return fallback()
 }
 
 export function getBaseURL(runtime: IAgentRuntime): string {
@@ -93,89 +102,48 @@ export function getBaseURL(runtime: IAgentRuntime): string {
 }
 
 export function getSmallModel(runtime: IAgentRuntime): ModelName {
-  const model =
-    getRawSetting(runtime, "ANTHROPIC_SMALL_MODEL")
-    ?? getRawSetting(runtime, "SMALL_MODEL")
-    ?? getRawSetting(runtime, "ANTHROPIC_MODEL")
-    ?? DEFAULT_SMALL_MODEL
-  return model as ModelName
+  return modelSetting(runtime, ["ANTHROPIC_SMALL_MODEL", "SMALL_MODEL", "ANTHROPIC_MODEL"], () => DEFAULT_SMALL_MODEL as ModelName)
 }
 
 export function getNanoModel(runtime: IAgentRuntime): ModelName {
-  const model =
-    getRawSetting(runtime, "ANTHROPIC_NANO_MODEL")
-    ?? getRawSetting(runtime, "NANO_MODEL")
-    ?? getSmallModel(runtime)
-  return model as ModelName
+  return modelSetting(runtime, ["ANTHROPIC_NANO_MODEL", "NANO_MODEL"], () => getSmallModel(runtime))
 }
 
 export function getMediumModel(runtime: IAgentRuntime): ModelName {
-  const model =
-    getRawSetting(runtime, "ANTHROPIC_MEDIUM_MODEL")
-    ?? getRawSetting(runtime, "MEDIUM_MODEL")
-    ?? getSmallModel(runtime)
-  return model as ModelName
+  return modelSetting(runtime, ["ANTHROPIC_MEDIUM_MODEL", "MEDIUM_MODEL"], () => getSmallModel(runtime))
 }
 
 export function getLargeModel(runtime: IAgentRuntime): ModelName {
-  const model =
-    getRawSetting(runtime, "ANTHROPIC_LARGE_MODEL")
-    ?? getRawSetting(runtime, "LARGE_MODEL")
-    ?? getRawSetting(runtime, "ANTHROPIC_MODEL")
-    ?? DEFAULT_LARGE_MODEL
-  return model as ModelName
+  return modelSetting(runtime, ["ANTHROPIC_LARGE_MODEL", "LARGE_MODEL", "ANTHROPIC_MODEL"], () => DEFAULT_LARGE_MODEL as ModelName)
 }
 
 export function getMegaModel(runtime: IAgentRuntime): ModelName {
-  const model =
-    getRawSetting(runtime, "ANTHROPIC_MEGA_MODEL")
-    ?? getRawSetting(runtime, "MEGA_MODEL")
-    ?? getLargeModel(runtime)
-  return model as ModelName
+  return modelSetting(runtime, ["ANTHROPIC_MEGA_MODEL", "MEGA_MODEL"], () => getLargeModel(runtime))
 }
 
 export function getResponseHandlerModel(runtime: IAgentRuntime): ModelName {
-  const model =
-    getRawSetting(runtime, "ANTHROPIC_RESPONSE_HANDLER_MODEL")
-    ?? getRawSetting(runtime, "RESPONSE_HANDLER_MODEL")
-    ?? getSmallModel(runtime)
-  return model as ModelName
+  return modelSetting(runtime, ["ANTHROPIC_RESPONSE_HANDLER_MODEL", "RESPONSE_HANDLER_MODEL"], () => getSmallModel(runtime))
 }
 
 export function getActionPlannerModel(runtime: IAgentRuntime): ModelName {
-  const model =
-    getRawSetting(runtime, "ANTHROPIC_ACTION_PLANNER_MODEL")
-    ?? getRawSetting(runtime, "ACTION_PLANNER_MODEL")
-    ?? getLargeModel(runtime)
-  return model as ModelName
+  return modelSetting(runtime, ["ANTHROPIC_ACTION_PLANNER_MODEL", "ACTION_PLANNER_MODEL"], () => getLargeModel(runtime))
 }
 
 export function getReasoningSmallModel(runtime: IAgentRuntime): ModelName {
-  const model =
-    getRawSetting(runtime, "ANTHROPIC_REASONING_SMALL_MODEL")
-    ?? getRawSetting(runtime, "REASONING_SMALL_MODEL")
-    ?? getSmallModel(runtime)
-  return model as ModelName
+  return modelSetting(runtime, ["ANTHROPIC_REASONING_SMALL_MODEL", "REASONING_SMALL_MODEL"], () => getSmallModel(runtime))
 }
 
 export function getReasoningLargeModel(runtime: IAgentRuntime): ModelName {
-  const model =
-    getRawSetting(runtime, "ANTHROPIC_REASONING_LARGE_MODEL")
-    ?? getRawSetting(runtime, "REASONING_LARGE_MODEL")
-    ?? getLargeModel(runtime)
-  return model as ModelName
+  return modelSetting(runtime, ["ANTHROPIC_REASONING_LARGE_MODEL", "REASONING_LARGE_MODEL"], () => getLargeModel(runtime))
 }
 
 export function getImageModel(runtime: IAgentRuntime): ModelName {
-  const model = getRawSetting(runtime, "ANTHROPIC_IMAGE_MODEL") ?? getSmallModel(runtime)
-  return model as ModelName
+  return modelSetting(runtime, ["ANTHROPIC_IMAGE_MODEL"], () => getSmallModel(runtime))
 }
 
 export function resolveRequestedModelName(params: GenerateTextParams, fallback: ModelName): ModelName {
-  const requested = params.model
-  return typeof requested === "string" && requested.trim().length > 0
-    ? (requested.trim() as ModelName)
-    : fallback
+  const requested = readAnthropicTrimmedIdentifierWord(params.model)
+  return requested !== undefined ? (requested as ModelName) : fallback
 }
 
 function isAnthropicEffortLevel(value: string): value is AnthropicEffortLevel {
@@ -277,20 +245,23 @@ export effect function getCoTBudgetEffect(
 export const getCoTBudget = thrown(getCoTBudgetEffect)
 
 export function isOpus4Model(modelName: string): boolean {
-  return modelName.toLowerCase().includes("opus-4")
+  const name = readAnthropicTrimmedIdentifierWord(modelName)?.toLowerCase()
+  return name !== undefined && name.includes("opus-4")
 }
 
 export function isAlwaysAdaptiveModel(modelName: string): boolean {
-  return modelName.toLowerCase().includes("fable-5")
+  const name = readAnthropicTrimmedIdentifierWord(modelName)?.toLowerCase()
+  return name !== undefined && name.includes("fable-5")
 }
 
 export function supportsEffortParameter(modelName: string): boolean {
-  const name = modelName.toLowerCase()
-  return !name.includes("haiku") && !name.includes("claude-3")
+  const name = readAnthropicTrimmedIdentifierWord(modelName)?.toLowerCase()
+  return name !== undefined && !name.includes("haiku") && !name.includes("claude-3")
 }
 
 export function supportsExtendedEffort(modelName: string): boolean {
-  const name = modelName.trim().toLowerCase()
+  const name = readAnthropicTrimmedIdentifierWord(modelName)?.toLowerCase()
+  if (name === undefined) return false
   if (name.includes("fable-5")) return true
   const opus = name.match(/opus-4-(\d{1,2})(?=$|[-.:@])/) ?? name.match(/^(?:anthropic\/)?claude-opus-4\.(\d+)$/)
   return opus !== null && Number(opus[1]) >= 7
@@ -299,8 +270,8 @@ export function supportsExtendedEffort(modelName: string): boolean {
 export function isTemperatureLockedModel(runtime: IAgentRuntime, modelName: string): boolean {
   const raw = getRawSetting(runtime, "ANTHROPIC_TEMPERATURE_LOCKED_MODELS")
   if (!raw) return false
-  const target = modelName.trim().toLowerCase()
-  return target !== "" && raw.split(",").some((entry) => entry.trim().toLowerCase() === target)
+  const target = readAnthropicTrimmedIdentifierWord(modelName)?.toLowerCase()
+  return target !== undefined && raw.split(",").some((entry) => readAnthropicTrimmedIdentifierWord(entry)?.toLowerCase() === target)
 }
 
 const modelsWith128kOutput = new Set([
@@ -310,7 +281,8 @@ const modelsWith128kOutput = new Set([
 ])
 
 export function getAnthropicModelOutputLimit(modelName: string): number | undefined {
-  const name = modelName.trim().toLowerCase()
+  const name = readAnthropicTrimmedIdentifierWord(modelName)?.toLowerCase()
+  if (name === undefined) return undefined
   const publishedId = name.replace(/^anthropic\//, "").replaceAll(/(?<=\d)\.(?=\d)/g, "-")
   return modelsWith128kOutput.has(publishedId) ? 128_000 : undefined
 }

@@ -1,0 +1,69 @@
+// spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response"; spec/anthropic/index.md, "The API key leaves only in the x-api-key header of a request to the selected endpoint"; spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"; spec/anthropic/index.md, "Completion follows the provider terminal reason"
+//
+// One shared reader for the identifier words Anthropic binds:
+// model, base endpoint, subscription account, tool and
+// tool-use, media type, cache control, provider-option key,
+// agent, filename, CLI model-usage key, stop reason and
+// provider error type. Each site used to accept any string
+// for these words on its own, so a model name with an
+// internal space or an invisible character reached the wire
+// and the capacity lookup, a blank account word cleared every
+// cached OAuth token, a padded tool name missed its validator
+// and a padded or blank tool choice named no tool, a blank
+// tool-result id was forwarded, a respelled wire block type
+// passed through untouched, an invisible media type was sent
+// as the media_type, a padded cache control was forwarded,
+// and a respelled local provider-option key reached the wire
+// payload. These are granting, targeting or binding words, so
+// they read exact-literal only against the shipped spellings:
+// never trimmed, folded or cleaned into the word they
+// resemble, and a refused word targets, binds or grants
+// nothing. Words whose shipped producer already trims (model
+// and endpoint settings, protective account words) keep that
+// trim through the trimmed reader, and descriptive words
+// whose shipped handling folds case (media and content
+// types) keep trim and lowercase through the config reader;
+// both still refuse invisible, control and fullwidth
+// respellings and blank words instead of naming nothing.
+// Effort, auth-mode, cache-TTL and stream-switch config
+// words are a separate family and are not read here.
+// eslint-disable-next-line no-control-regex -- Anthropic identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+// eslint-disable-next-line no-control-regex -- Descriptive Anthropic words refuse the same characters except the ASCII space their shipped spellings already handle.
+const refusedDescriptiveCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+
+export function readAnthropicIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > limit) return undefined
+  return refusedIdentifierCharacter.test(value) ? undefined : value
+}
+
+// Model, endpoint and protective account words keep the trim
+// their shipped producers already apply, then read exact.
+export function readAnthropicTrimmedIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string" || value.length > limit + 64) return undefined
+  return readAnthropicIdentifierWord(value.trim(), limit)
+}
+
+// Descriptive media and content types keep their shipped trim
+// and lowercase, then read exact.
+export function readAnthropicConfigWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string" || value.length > limit + 64) return undefined
+  return readAnthropicIdentifierWord(value.trim().toLowerCase(), limit)
+}
+
+// Descriptive agent and filename words keep their shipped
+// trim. A blank word or an invisible, control or fullwidth
+// respelling refuses instead of naming nothing.
+export function readAnthropicDescriptiveWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string" || value.length > limit + 64) return undefined
+  const trimmed = value.trim()
+  if (trimmed.length === 0 || trimmed.length > limit || refusedDescriptiveCharacter.test(trimmed)) return undefined
+  return trimmed
+}
+
+export function anthropicIdentifierWordsValid(
+  words: ReadonlyArray<readonly [unknown, number?]>,
+): boolean {
+  return words.every(([word, limit]) => word === undefined || readAnthropicIdentifierWord(word, limit) !== undefined)
+}
