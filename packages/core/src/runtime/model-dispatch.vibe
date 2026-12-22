@@ -834,7 +834,12 @@ export function cloneModelRequestGraph<T>(value: T): T {
     const result: Record<string, unknown> = {}
     seen.set(candidate, result)
     for (const [key, nested] of Object.entries(candidate)) {
-      result[key] = clone(nested)
+      Object.defineProperty(result, key, {
+        value: clone(nested),
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      })
     }
     return result
   }
