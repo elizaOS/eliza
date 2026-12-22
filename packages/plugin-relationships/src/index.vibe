@@ -169,9 +169,10 @@ export effect function recordGraphIdentity(claim: GraphIdentity) {
   const store = try GraphStore
   const scoped = {
     ...claim,
-    identitySource: claim.identitySource.replace(/[\u200b\ufeff\u2060]/gu, "").trim(),
-    identityValue: claim.identityValue.replace(/[\u200b\ufeff\u2060]/gu, "").trim(),
+    identitySource: claim.identitySource.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "").trim(),
+    identityValue: claim.identityValue.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "").trim(),
   }
+  if (scoped.identitySource === "" || scoped.identityValue === "") throw new RelationshipStoreFailure({ reason: "An identity claim needs a source and a value that render as something" })
   return try store.mutate({ type: "recordIdentity", claim: scoped })
 }
 
