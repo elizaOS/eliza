@@ -604,3 +604,26 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.effect('Reconfiguring an unchanged MCP server keeps its epoch and discovered state (spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider")', effect () => {
+  const service = McpService.create({
+    servers: {
+      peer: { transport: "HttpTransport", url: "https://mcp.example.com/v1" },
+      local: { transport: "StdioTransport", command: "node", args: ["server.js"], env: { MODE: "test" } },
+    },
+  })
+  service.configure({
+    peer: { transport: "HttpTransport", url: "https://mcp.example.com/v1" },
+    local: { transport: "StdioTransport", command: "node", args: ["server.js"], env: { MODE: "test" } },
+  })
+  const unchanged = service.getServers()
+  service.configure({
+    peer: { transport: "HttpTransport", url: "https://mcp.example.com/v2" },
+    local: { transport: "StdioTransport", command: "node", args: ["server.js"], env: { MODE: "test" } },
+  })
+  const changed = service.getServers()
+  try Effect.try(() => {
+    assert.deepStrictEqual(unchanged.map((entry) => entry.server.serverEpoch), [1, 1])
+    assert.deepStrictEqual(changed.map((entry) => entry.server.serverEpoch), [2, 1])
+  })
+})
