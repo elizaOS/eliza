@@ -246,3 +246,27 @@ it.effect("mark-read from the chat list sends the last message id (spec/signal/c
     assert.deepStrictEqual(readBodies, [{ chat: "aci:alice", upTo: 42 }])
 })
 })
+
+it.effect("typing and front acknowledgements must confirm the request (spec/signal/conversation.md, \"Story: Read and write a Signal conversation safely\")", effect () => {
+  let typingOk = false
+  let frontedChat = "aci:bob"
+  const transport: SignalAccountTransport = {
+    request: (_method, path) => {
+      if (path === "/api/signal/account/typing") {
+        return Effect.succeed<SignalAccountReply>({ status: 200, body: { ok: typingOk } })
+      }
+      return Effect.succeed<SignalAccountReply>({ status: 200, body: { chat: frontedChat } })
+    },
+  }
+  const client = signalAccountClient(transport)
+  const typingFailure = try Effect.flip(client.sendTyping("aci:alice", true))
+  const frontFailure = try Effect.flip(client.front("aci:alice"))
+  typingOk = true
+  frontedChat = "aci:alice"
+  try client.sendTyping("aci:alice", true)
+  try client.front("aci:alice")
+  try Effect.try(() => {
+    assert.strictEqual(typingFailure._tag, "SignalAccountInvalid")
+    assert.strictEqual(frontFailure._tag, "SignalAccountInvalid")
+  })
+})
