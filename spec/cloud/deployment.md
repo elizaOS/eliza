@@ -480,7 +480,8 @@ write lock, and only from the same admitted credential if it remains active
 for the configured client. The write is allowed only if that owner is still
 the original account, and it changes only that owner's connection, never
 another account's. A native connection follows the selected-permission rule
-in [Google sign-in](identity/federatedSignIn.md).
+in [Google sign-in](identity/federatedSignIn.md), which also says when it
+links the owner's first Google identity.
 Other Workers and other paths use the server table and direct Worker routes
 in their usual order.
 

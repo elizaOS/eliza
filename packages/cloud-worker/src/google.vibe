@@ -1,8 +1,8 @@
-// spec/cloud/index.md, "Story: Connect Google mail and calendar"; spec/cloud/services/google/mailRead.md, "Story: Notice new mail while I sign in privately"; spec/cloud/identity/federatedSignIn.md, "Story: Connect mail and calendar from the same Google sheet"; spec/cloud/identity/federatedSignIn.md, "A native connect stores tokens only for the signed-in account's own Google identity and only the selected scopes Google granted"
+// spec/cloud/index.md, "Story: Connect Google mail and calendar"; spec/cloud/services/google/mailRead.md, "Story: Notice new mail while I sign in privately"; spec/cloud/identity/federatedSignIn.md, "Story: Connect mail and calendar from the same Google sheet"; spec/cloud/identity/federatedSignIn.md, "A native connect stores tokens only for the signed-in account's own Google identity and only the selected scopes Google granted"; spec/cloud/identity/federatedSignIn.md, "A native connect on the Google mount links a Google identity only to an account that has none and whose proven address Google verifies"
 import type { Client } from "pg"
 import type { cloudCredential } from "./identity.vibe"
 import { canReadCloudCalendarReminder, currentAttachmentTransfer } from "../gen/cloud.effect.vibe"
-import { nativeConnectAttempts, nativeConnectSelection, nativeConnectSelectionNamed, nativeConnectStores, nativeConnectStoresAny, nativeConnectWindowSeconds } from "../gen/cloud__identity__federatedSignIn.effect.vibe"
+import { nativeConnectAttempts, nativeConnectSelection, nativeConnectSelectionNamed, nativeConnectStores, nativeConnectStoresAny, nativeConnectSubject, nativeConnectWindowSeconds } from "../gen/cloud__identity__federatedSignIn.effect.vibe"
 import { inboxWatchCanAnswer } from "../gen/cloud__services__google__mailRead.effect.vibe"
 import { decodeInboxWatch, inboxArrivalBodyLimit, inboxArrivalPath, inboxWatchBinding, inboxWatchInput, observeInboxWatch, InboxHistoryInvalid, InboxWatchRequestInvalid } from "./services/google/inbox-arrival.vibe"
 import { Aead, Digest, SecureRandom } from "effect/crypto"
@@ -11,7 +11,9 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpServerResponse, Htt
 import { attachmentSelection, gmailSearchInput, googleCalendarFeed, googleCalendarItem, googleGmailAttachment, googleGmailMessage, googleGmailSearch, googleGmailTriage, googleReplyTarget, hasControlCharacter, mailAddress, GoogleAttachmentMissing, GoogleAttachmentStale, GoogleAttachmentUnsupported, GoogleReadInput, GoogleReadTooLarge, GoogleMailboxResponse, type GoogleReadApi } from "./google-read.vibe"
 
 import { boundedText, ProviderBodyTooLarge } from "./providers/bounded-body.vibe"
-import { rateLimit, RateLimited, StorageUnavailable } from "./identity-store.vibe"
+import { linkIdentity, lockIdentity, provenGoogleEmail, type Identity } from "./identity/accounts.vibe"
+import { identityTx, rateLimit, RateLimited, StorageUnavailable } from "./identity-store.vibe"
+import { Refused } from "./http/refusal.vibe"
 
 export type GoogleEnv = {
   PUBLIC_API_ORIGIN: string
@@ -37,10 +39,11 @@ schema Consent { mail: boolean; calendar: boolean; sendMail?: boolean; trashMail
 schema SendMail { accountId: string; grantId: string; operationId: string; recipient: string; subject: string; text: string; replyTo?: string }
 schema GmailAccepted { id: string; threadId?: string }
 schema OAuthResult { access_token: string; refresh_token?: string; scope?: string }
-schema GoogleProfile { sub: string; email: string; email_verified: boolean }
+schema GoogleProfile { sub: string; email: string; email_verified: boolean; hd?: string }
 
 error BadRequest
 error AuthorizationFailed
+error IdentityInUse
 error DeviceWriteDenied
 error ConnectionUnavailable
 error ProviderUnavailable
@@ -102,10 +105,11 @@ effect function query<Row extends Record<string, unknown>>(db: Client, statement
   return try tryPromise({ try: () => db.query<Row>(statement, args), catch: () => new DatabaseUnavailable() })
 }
 
-effect function forAccount<A, E, R>(db: Client, account: string, change: A!E!R) {
+effect function forAccount<A, E, R>(db: Client, account: string, change: A!E!R, connecting?: Identity) {
   return try Effect.uninterruptible(effect {
     try query(db, "BEGIN", [])
     const transaction = effect {
+      if (connecting !== undefined) try mapError(lockIdentity(identityTx(db), connecting), () => new DatabaseUnavailable())
       const owner = try query(db, "SELECT key FROM accounts WHERE key = $1 AND status = 'active' FOR UPDATE", [account])
       if (!owner.rowCount) throw new AuthorizationFailed()
       const changed = try change
@@ -337,10 +341,30 @@ effect function verifiedProfile(credentials: OAuthResult) {
   const profileRaw = timeout(profileResponse.json, "10 seconds") catch effect () => { throw new ProviderUnavailable() }
   const verified = Schema.decodeUnknownOption(GoogleProfile)(profileRaw)
   if (Option.isNone(verified) || !verified.value.email_verified || !/^[a-zA-Z0-9_-]{1,255}$/.test(verified.value.sub)) throw new AuthorizationFailed()
-  return { sub: verified.value.sub, email: verified.value.email.trim().toLowerCase() }
+  return { sub: verified.value.sub, email: verified.value.email.trim().toLowerCase(), hostedDomain: verified.value.hd?.trim().toLowerCase() }
 }
 
-type DeviceWrite = { readonly kind: "DeviceWrite"; readonly current: () => Promise<boolean> }
+type DeviceWrite = { readonly kind: "DeviceWrite"; readonly current: () => Promise<boolean>; readonly proEmailDomain: string | undefined }
+type NativeLink = { readonly device: DeviceWrite; readonly provenEmail: string }
+
+effect function googleOwner(db: Client, account: string) {
+  const { rows } = try query<{ email: string | null; provider_subject: string | null }>(db, `
+    SELECT a.email, p.provider_subject FROM accounts a
+    LEFT JOIN cloud_sign_in_identities p ON p.account_id = a.key AND p.provider = 'google'
+    WHERE a.key = $1 AND a.status = 'active'`, [account])
+  return { subject: rows[0]?.provider_subject ?? "", email: rows[0]?.email ?? "" }
+}
+
+effect function claimGoogle(db: Client, account: string, subject: string, native: NativeLink) {
+  const owner = try googleOwner(db, account)
+  if (nativeConnectSubject(owner.subject, owner.email, subject, native.provenEmail) !== subject) throw new AuthorizationFailed()
+  if (owner.subject !== "") return
+  const now = try Clock.currentTimeMillis
+  linkIdentity(identityTx(db), account, { method: "GoogleSignIn", subject }, now) catch effect (failure) => {
+    if (failure instanceof Refused) throw failure.refusal.code === "IdentityInUse" ? new IdentityInUse() : new AuthorizationFailed()
+    throw new DatabaseUnavailable()
+  }
+}
 
 effect function recheckDeviceWrite(device: DeviceWrite | undefined) {
   if (device !== undefined) {
@@ -349,11 +373,12 @@ effect function recheckDeviceWrite(device: DeviceWrite | undefined) {
   }
 }
 
-effect function link(env: GoogleEnv, config: Config, db: Client, account: string, profile: { sub: string; email: string }, scopes: Capabilities, refreshToken: string, stateHash: string | null, device?: DeviceWrite) {
+effect function link(env: GoogleEnv, config: Config, db: Client, account: string, profile: { sub: string; email: string }, scopes: Capabilities, refreshToken: string, stateHash: string | null, native?: NativeLink) {
   const id = try (try SecureRandom.SecureRandom).uuidV4()
   const refresh = try seal(config, refreshToken, credentialContext(env, account, profile.sub, scopes))
   const { rowCount } = try forAccount(db, account, effect {
-    try recheckDeviceWrite(device)
+    try recheckDeviceWrite(native?.device)
+    if (native !== undefined) try claimGoogle(db, account, profile.sub, native)
     return try query(db, `
     WITH approved AS (
       DELETE FROM cloud_google_authorizations
@@ -371,7 +396,7 @@ effect function link(env: GoogleEnv, config: Config, db: Client, account: string
       id = EXCLUDED.id, subject = EXCLUDED.subject, email = EXCLUDED.email, mail = EXCLUDED.mail,
       calendar = EXCLUDED.calendar, send_mail = EXCLUDED.send_mail, trash_mail = EXCLUDED.trash_mail, write_calendar = EXCLUDED.write_calendar, refresh_cipher = EXCLUDED.refresh_cipher, linked_at = now(), last_used_at = NULL
     `, [account, stateHash, id, profile.sub, profile.email, scopes.mail, scopes.calendar, scopes.send_mail, scopes.trash_mail, scopes.write_calendar, refresh])
-  })
+  }, native === undefined ? undefined : { method: "GoogleSignIn", subject: profile.sub })
   if (!rowCount) throw new AuthorizationFailed()
 }
 
@@ -388,18 +413,18 @@ effect function connectNative(request: Request, env: GoogleEnv, db: Client, acco
   if (!selectsGoogleScopes(consent) || !/^[A-Za-z0-9/_.~-]{10,2048}$/.test(action.serverAuthCode)) throw new BadRequest()
   if (!nativeConnectReady(env)) throw new ConnectionUnavailable()
   try rateLimit(db, "google:native:connect", account, nativeConnectAttempts, nativeConnectWindowSeconds)
-  const { rows } = try query<{ provider_subject: string }>(db, `
-    SELECT p.provider_subject FROM accounts a JOIN cloud_sign_in_identities p ON p.account_id = a.key
-    WHERE a.key = $1 AND a.status = 'active' AND p.provider = 'google'`, [account])
-  const signedInSubject = rows[0]?.provider_subject
-  if (!signedInSubject) throw new AuthorizationFailed()
+  const owner = try googleOwner(db, account)
+  if (owner.subject === "" && owner.email === "") throw new AuthorizationFailed()
   const config = try googleConfig(env)
   const credentials = try oauthToken(config, new URLSearchParams({ grant_type: "authorization_code", code: action.serverAuthCode, redirect_uri: "" }))
   const refreshToken = credentials.refresh_token ?? ""
   const profile = try verifiedProfile(credentials)
-  const stored = nativeConnectStores(signedInSubject, profile.sub, refreshToken !== "", selected, grantedCapabilities(credentials.scope))
+  const provenEmail = provenGoogleEmail(profile.email, device.proEmailDomain === undefined ? undefined
+    : { emailDomain: device.proEmailDomain, googleHostedDomain: profile.hostedDomain }) ?? ""
+  const subject = nativeConnectSubject(owner.subject, owner.email, profile.sub, provenEmail)
+  const stored = nativeConnectStores(subject, profile.sub, refreshToken !== "", selected, grantedCapabilities(credentials.scope))
   if (!nativeConnectStoresAny(stored)) throw new AuthorizationFailed()
-  try link(env, config, db, account, profile, storedToCapabilities(stored), refreshToken, null, device)
+  try link(env, config, db, account, profile, storedToCapabilities(stored), refreshToken, null, { device, provenEmail })
   return try status(db, env, account)
 }
 
@@ -938,6 +963,7 @@ export function googleResponse(request: Request, env: GoogleEnv, db: Client, acc
       when OperationUncertain: body(409, { error: "google_action_outcome_unknown" });
       when GoogleNotFound: body(404, { error: "google_item_not_found" });
       when AuthorizationFailed: body(409, { error: "google_reconnect_required" });
+      when IdentityInUse: body(409, { error: "identity_in_use" });
       when ConnectionUnavailable: body(409, { error: "google_connection_unavailable" });
       when DatabaseUnavailable: body(503, { error: "storage_unavailable" });
       when StorageUnavailable: body(503, { error: "storage_unavailable" });
