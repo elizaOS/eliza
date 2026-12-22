@@ -56,10 +56,12 @@ export interface CapabilityValidationResult {
 }
 
 export function validateCapabilityMatrix(registeredActionNames: readonly string[]): CapabilityValidationResult {
-  const registered = new Set(registeredActionNames)
+  const registered = new Set(registeredActionNames.map((name) => name.trim().toUpperCase()))
   const problems: CapabilityValidationProblem[] = []
+  const reported = new Set<string>()
   for (const cap of CAPABILITY_MATRIX) {
-    if ((cap.status === "have" || cap.status === "partial") && cap.elizaVerb && !registered.has(cap.elizaVerb)) {
+    if ((cap.status === "have" || cap.status === "partial") && cap.elizaVerb && !registered.has(cap.elizaVerb) && !reported.has(cap.elizaVerb)) {
+      reported.add(cap.elizaVerb)
       problems.push({ capabilityId: cap.id, message: `Missing registered action "${cap.elizaVerb}"` })
     }
   }
