@@ -979,8 +979,8 @@ function serializeCanonical(raw: unknown, shape: ComparisonShape, seen: Set<obje
       const mapShape = shape !== "scalar" && "map" in shape ? shape.map : "scalar";
       const entries: string[] = [];
       for (const [k, v] of value.entries()) {
-        const ks = serializeCanonical(k, "scalar", seen) ?? "null";
-        const vs = serializeCanonical(v, mapShape, seen) ?? "null";
+        const ks = serializeCanonical(k, "scalar", seen) ?? "undefined";
+        const vs = serializeCanonical(v, mapShape, seen) ?? "undefined";
         entries.push(`[${ks},${vs}]`);
       }
       if (entries.length > 1) entries.sort(compareText);
@@ -990,7 +990,7 @@ function serializeCanonical(raw: unknown, shape: ComparisonShape, seen: Set<obje
       const setElement = shape !== "scalar" && "set" in shape ? shape.set : "scalar";
       const items: string[] = [];
       for (const entry of value.values()) {
-        items.push(serializeCanonical(entry, setElement, seen) ?? "null");
+        items.push(serializeCanonical(entry, setElement, seen) ?? "undefined");
       }
       if (items.length > 1) items.sort(compareText);
       return `Set:[${items.join(",")}]`;
