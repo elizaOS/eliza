@@ -354,7 +354,7 @@ function listParentId(filter: DriveListFilter): string | undefined {
   if (parent !== undefined && parent !== "") return parent
   const folder = filter.folderId?.replace(/[\u200b\ufeff\u2060]/gu, "")
   if (folder !== undefined && folder !== "") return folder
-  return parent ?? folder
+  return undefined
 }
 
 function buildFilesQuery(filter: DriveListFilter, pageSize: number, pageToken: string | undefined, scope?: DriveScopeContext): string {

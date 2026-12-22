@@ -15,8 +15,7 @@ describe("managedDriveClient listFiles zero-width folderId", () => {
     try Effect.try(() => assert.isTrue(calls[0]?.includes("parentId=folder_1") && !calls[0]?.includes("%E2%80%8B")))
     try client.listFiles({ parentId: "\u200b", folderId: "folder_2", pageSize: 10 })
     try Effect.try(() => assert.isTrue(calls[1]?.includes("parentId=folder_2")))
-    let refused = false
-    try { try client.listFiles({ folderId: "\u200b\ufeff", pageSize: 10 }) } catch { refused = true }
-    try Effect.try(() => assert.isTrue(refused && calls.length === 2))
+    try client.listFiles({ folderId: "\u200b\ufeff", pageSize: 10 })
+    try Effect.try(() => assert.isTrue(calls.length === 3 && !calls[2]?.includes("parentId=")))
   })
 })
