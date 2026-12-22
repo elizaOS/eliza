@@ -1,5 +1,19 @@
 // spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"; spec/core/pairing/admission.md, "One read-check-write admission owns the captured row and exact payload"; spec/core/pairing/grants.md, "Both owner and grant-key indexes identify the same complete row"
 import { failingAs, thrown } from "../edge.vibe"
+
+module node {
+  /** @throws {never} */
+  export function isPlainOptionsObject(value: unknown): boolean {
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+  }
+
+  /** @throws {never} */
+  export function hasOwnKey(obj: object, key: string): boolean {
+    return Object.hasOwn(obj, key)
+  }
+}
+
+import { hasOwnKey, isPlainOptionsObject } from node
 import type { UUID } from "./primitives.vibe"
 
 export type PairingChannel =
@@ -88,8 +102,13 @@ export error InvalidPairingPageOptions { message: string }
 export effect function normalizePairingPageOptions(
   options: PairingPageOptions = {},
 ): Required<PairingPageOptions>!InvalidPairingPageOptions {
-  const limit = options.limit ?? DEFAULT_PAIRING_PAGE_LIMIT
-  const offset = options.offset ?? 0
+  if (!isPlainOptionsObject(options)) {
+    throw new InvalidPairingPageOptions({ message: "Pairing page options must be an object" })
+  }
+  const rawLimit = hasOwnKey(options, "limit") ? options.limit : undefined
+  const rawOffset = hasOwnKey(options, "offset") ? options.offset : undefined
+  const limit = rawLimit ?? DEFAULT_PAIRING_PAGE_LIMIT
+  const offset = rawOffset ?? 0
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAIRING_PAGE_LIMIT) {
     throw new InvalidPairingPageOptions({ message: `Pairing page limit must be an integer between 1 and ${MAX_PAIRING_PAGE_LIMIT}` })
   }
@@ -158,5 +177,8 @@ export const PAIRING_ID_LABELS: Record<string, string> = {
 }
 
 export function getPairingIdLabel(channel: PairingChannel): string {
-  return PAIRING_ID_LABELS[channel] ?? "userId"
+  if (typeof channel === "string" && hasOwnKey(PAIRING_ID_LABELS, channel)) {
+    return PAIRING_ID_LABELS[channel]
+  }
+  return "userId"
 }
