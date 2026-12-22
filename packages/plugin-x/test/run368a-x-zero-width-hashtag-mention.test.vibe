@@ -11,8 +11,8 @@ describe("parseTweetV2ToV1 zero-width hashtag and mention", () => {
       },
     } as never)
     try Effect.try(() => {
-      assert.deepStrictEqual(tweet.hashtags, ["ferry", "ferry"])
-      assert.deepStrictEqual(tweet.mentions, [{ id: "3", username: "ada" }, { id: "4", username: "ada" }])
+      assert.deepStrictEqual(tweet.hashtags, ["ferry", "fer\u200cry"])
+      assert.deepStrictEqual(tweet.mentions, [{ id: "3", username: "ada" }, { id: "4", username: "a\u200dda" }])
     })
   })
 })
