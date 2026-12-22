@@ -78,6 +78,8 @@ module node {
 
   function normalizeBaseUrl(raw: string): string {
     const url = new URL(raw)
+    url.username = ""
+    url.password = ""
     url.hash = ""
     url.search = ""
     url.pathname = url.pathname.replace(/\/+$/, "")
