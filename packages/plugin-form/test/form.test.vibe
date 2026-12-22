@@ -356,4 +356,23 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       assert.strictEqual(formPlugin.evaluators?.length, 1)
     })
   })
+
+  it.effect("Surfaces every working form session in turn context (spec/form/index.md, \"Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions\")", () => effect {
+    const { runtime, formService } = formRuntime(() => 1_000)
+    const ownerId = "00000000-0000-4000-8000-0000000000ac"
+    try formService.startSessionEffect(
+      { ownerId, sessionId: "s-intake" },
+      { formId: "intake", visible: ["name"], required: ["name"], deadline: 9_000 },
+    )
+    try formService.startSessionEffect(
+      { ownerId, sessionId: "s-survey" },
+      { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 9_000 },
+    )
+    const context = try promise(() => formContextProvider.get(runtime, participantMessage(ownerId, "hello"), emptyState))
+    try Effect.try(() => {
+      assert.strictEqual(context.values?.workingFormCount, 2)
+      assert.strictEqual(context.text?.includes("Active form: intake (session s-intake"), true)
+      assert.strictEqual(context.text?.includes("Other active forms: survey (session s-survey)"), true)
+    })
+  })
 })
