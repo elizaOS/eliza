@@ -87,3 +87,17 @@ it("a keycap with selectors or a second enclosing mark is not mutated", () => {
   assert.strictEqual(graphAddEntityValuesText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
   assert.strictEqual(graphAddEntityValuesText("1\u20E3\u20E3"), "1\u20E3")
 })
+
+it("dangling identity claims are not counted", () => {
+  const counts = graphAddEntityValuesCounts({
+    revision: 3,
+    entities: [{ space: "tenant-1", entityId: "ana-1", entityName: "Ana" }],
+    edges: [],
+    identities: [
+      { tenant: "tenant-1", entity: "ana-1", identitySource: "email", identityValue: "ana@example.com" },
+      { tenant: "tenant-1", entity: "ghost", identitySource: "email", identityValue: "ghost@example.com" },
+      { tenant: "tenant-2", entity: "ana-1", identitySource: "email", identityValue: "other@example.com" },
+    ],
+  } as never)
+  assert.deepStrictEqual(counts, { entityCount: 1, relationshipCount: 0, identityCount: 1 })
+})

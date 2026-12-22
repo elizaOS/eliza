@@ -449,7 +449,7 @@ export function graphAddEntityValuesCounts(graph: RelationshipGraph): { readonly
   const entities = graph.entities.filter((entity) => graphAddEntityValuesId(entity.space) === entity.space && graphAddEntityValuesId(entity.entityId) === entity.entityId && graphAddEntityValuesText(entity.entityName) !== undefined)
   const entityKeys = new Set(entities.map((entity) => `${entity.space}\u0000${entity.entityId}`))
   const edges = graph.edges.filter((edge) => graphAddEntityValuesId(edge.edgeSpace) === edge.edgeSpace && graphAddEntityValuesId(edge.fromId) === edge.fromId && graphAddEntityValuesId(edge.toId) === edge.toId && graphAddEntityValuesText(edge.relation) !== undefined && entityKeys.has(`${edge.edgeSpace}\u0000${edge.fromId}`) && entityKeys.has(`${edge.edgeSpace}\u0000${edge.toId}`))
-  const identities = graph.identities.filter((claim) => graphAddEntityValuesId(claim.tenant) === claim.tenant && graphAddEntityValuesId(claim.entity) === claim.entity && graphAddEntityValuesId(claim.identitySource) === claim.identitySource && graphAddEntityValuesId(claim.identityValue) === claim.identityValue)
+  const identities = graph.identities.filter((claim) => graphAddEntityValuesId(claim.tenant) === claim.tenant && graphAddEntityValuesId(claim.entity) === claim.entity && graphAddEntityValuesId(claim.identitySource) === claim.identitySource && graphAddEntityValuesId(claim.identityValue) === claim.identityValue && entityKeys.has(`${claim.tenant}\u0000${claim.entity}`))
   return { entityCount: entities.length, relationshipCount: edges.length, identityCount: identities.length }
 }
 
