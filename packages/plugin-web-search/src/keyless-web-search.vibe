@@ -361,7 +361,7 @@ module node {
     }
     if (
       options.objective !== undefined &&
-      (typeof options.objective !== "string" || !options.objective.trim() || options.objective.length > 1000)
+      (typeof options.objective !== "string" || !options.objective.trim() || [...options.objective].length > 1000)
     ) {
       throw new Error("Bounded web fetch objective required")
     }
@@ -386,7 +386,7 @@ module node {
         urlCount: urls.length,
         distinctCount,
         allCanonicalPublic,
-        objectiveLen: objective.length,
+        objectiveLen: [...objective].length,
         aborted: options.signal?.aborted === true,
       })
     ) {
