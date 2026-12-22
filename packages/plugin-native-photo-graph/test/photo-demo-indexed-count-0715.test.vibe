@@ -1,0 +1,30 @@
+import { assert, it } from "@effect/vitest"
+import {
+  PhotoGraphRefused,
+  runPhotoGraphDemoOCR,
+  type PhotoGraphPlugin,
+} from "../src/index.vibe"
+
+it.effect("a demo OCR count that is not a whole number of assets is refused", effect () => {
+  let indexed = -1
+  const port = {
+    runDemoOCR: async () => ({ indexed }),
+  } as unknown as PhotoGraphPlugin
+
+  const negative = runPhotoGraphDemoOCR(port) catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused" : "other"
+  assert.strictEqual(negative, "refused")
+
+  indexed = 1.5
+  const fractional = runPhotoGraphDemoOCR(port) catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused" : "other"
+  assert.strictEqual(fractional, "refused")
+
+  indexed = 0
+  const none = try runPhotoGraphDemoOCR(port)
+  assert.strictEqual(none.indexed, 0)
+
+  indexed = 5
+  const demo = try runPhotoGraphDemoOCR(port)
+  assert.strictEqual(demo.indexed, 5)
+})
