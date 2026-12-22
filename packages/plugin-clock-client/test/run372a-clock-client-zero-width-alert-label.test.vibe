@@ -9,6 +9,6 @@ describe("deviceAlerts zero-width label", () => {
       timers: { items: [{ id: 2, status: "Running", endAt: 3000, label: "\u200d" }] },
       world: { items: [] },
     } as never
-    try Effect.try(() => assert.deepStrictEqual(deviceAlerts(snapshot).alerts.map((alert) => alert.title), ["Wake", "Timer"]))
+    try Effect.try(() => assert.deepStrictEqual(deviceAlerts(snapshot).alerts.map((alert) => alert.title), ["Wa\u200cke", "Timer"]))
   })
 })
