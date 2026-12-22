@@ -24,6 +24,45 @@ export const DEFAULT_SUBACTION_KEYS: readonly string[] = [
   "__subaction",
 ]
 
+module guards {
+  import type { SubactionHandler } from "./subaction-dispatch.vibe"
+
+  /** @throws {never} */
+  export function isPlainParamRecord(value: unknown): value is Record<string, unknown> {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return false
+    }
+    const proto = Object.getPrototypeOf(value)
+    return proto === Object.prototype || proto === null
+  }
+
+  /** @throws {never} */
+  export function readOwnParam(record: unknown, key: string): unknown {
+    if (!isPlainParamRecord(record) || !Object.hasOwn(record, key)) {
+      return undefined
+    }
+    return record[key]
+  }
+
+  /** @throws {never} */
+  export function resolveOwnHandler<TContext>(
+    handlers: unknown,
+    subaction: string,
+  ): SubactionHandler<TContext> | undefined {
+    if (handlers === null || typeof handlers !== "object" || Array.isArray(handlers)) {
+      return undefined
+    }
+    if (!Object.hasOwn(handlers, subaction)) {
+      return undefined
+    }
+    const candidate = (handlers as Record<string, unknown>)[subaction]
+    return typeof candidate === "function"
+      ? (candidate as SubactionHandler<TContext>)
+      : undefined
+  }
+}
+import { isPlainParamRecord, readOwnParam, resolveOwnHandler } from guards
+
 export function normalizeSubaction(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   const normalized = value
@@ -42,8 +81,11 @@ export function readSubaction<TSubaction extends string>(
     defaultValue?: TSubaction
   },
 ): TSubaction | undefined {
+  if (!isPlainParamRecord(parameters)) {
+    return options.defaultValue
+  }
   for (const key of options.keys ?? DEFAULT_SUBACTION_KEYS) {
-    const normalized = normalizeSubaction(parameters?.[key])
+    const normalized = normalizeSubaction(readOwnParam(parameters, key))
     if (!normalized) continue
     const { aliases } = options
     const aliased = aliases && Object.hasOwn(aliases, normalized)
@@ -63,7 +105,8 @@ export effect function dispatchSubaction<TSubaction extends string, TContext>(
   handlers: SubactionHandlerMap<TSubaction, TContext>,
   context: TContext,
 ): ActionResult!Foreign {
-  if (!subaction || !Object.hasOwn(handlers, subaction)) {
+  const handler = subaction ? resolveOwnHandler<TContext>(handlers, subaction) : undefined
+  if (!subaction || !handler) {
     return {
       success: false,
       error: "UNKNOWN_SUBACTION",
@@ -71,7 +114,7 @@ export effect function dispatchSubaction<TSubaction extends string, TContext>(
       data: { subaction },
     }
   }
-  return try foreign(() => handlers[subaction](context))
+  return try foreign(() => handler(context))
 }
 
 module edge {
