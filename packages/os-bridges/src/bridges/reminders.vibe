@@ -1,7 +1,7 @@
 // spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
 import type { StoredStatus } from "../../gen/os__android__reminderAlarms.ts"
 import { canChangeReminder, initial } from "../../gen/os__android__reminderAlarms.effect.vibe"
-import { nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, nativeReply, settled } from "./bridge.vibe"
 import type {
   AndroidReminderBoundOperation,
   AndroidReminderCancelInput,
@@ -166,6 +166,16 @@ effect function guarded<A, E>(plugin: AndroidRemindersPlugin, name: string, acti
   return try write
 }
 
+effect function saveTodoChecked(plugin: AndroidRemindersPlugin, name: string, input: { id: string; title: string; body?: string }) {
+  const reply = try nativeReply(name, "saveTodo", TodoSaved, () => plugin.saveTodo(input))
+  if ("target" in reply) {
+    const target = reply.target
+    if ([target.sourceId, target.sourceRevision, target.reminderId, target.occurrenceId, target.revision].some((field) => field === "" || /[\s\u0000-\u001f\u007f]/.test(field)))
+      throw new MalformedReply({ plugin: name, method: "saveTodo", issue: "A saved todo target must name the todo exactly, field by field." })
+  }
+  return reply
+}
+
 export function remindersClient(options: RemindersClientOptions = {}): RemindersClient {
   const { name = "ElizaReminders", plugin = remindersPlugin(name) } = options
   const bound = (method: "operateReminder" | "reminderOperationReceipt", operation: AndroidReminderBoundOperation) =>
@@ -181,7 +191,7 @@ export function remindersClient(options: RemindersClientOptions = {}): Reminders
     operationReceipt: (operation) => bound("reminderOperationReceipt", operation),
     cancel: (input: AndroidReminderCancelInput) =>
       settled(guarded(plugin, name, "cancel", input.id, nativeReply(name, "cancelReminder", Cancelled, () => plugin.cancelReminder(input)))),
-    saveTodo: (input) => settled(nativeReply(name, "saveTodo", TodoSaved, () => plugin.saveTodo(input))),
+    saveTodo: (input) => settled(saveTodoChecked(plugin, name, input)),
     todoDecision: (input) => settled(nativeReply(name, "todoDecision", TodoDecided, () => plugin.todoDecision(input))),
     pendingTap: () => settled(nativeReply(name, "pendingReminderTap", PendingTap, () => plugin.pendingReminderTap())),
     consumeTap: (token) => tap("consumeReminderTap", token),
