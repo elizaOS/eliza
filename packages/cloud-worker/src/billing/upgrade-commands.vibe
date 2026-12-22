@@ -5,6 +5,7 @@ import {
 } from "../../gen/cloud__billing__subscriptionCommands.effect.vibe"
 import { holdsCommand } from "../../gen/cloud__billing__subscriptions.effect.vibe"
 import { refused } from "../http/refusal.vibe"
+import { recheckAccess, recheckAccessIn } from "../http/request-auth.vibe"
 import { json, jsonBody, type Route, type Sweep } from "../http/routes.vibe"
 import {
   bindPlanChange, dispatchPlanUpgrade, failureReply, findUpgradeOrigin, previewPlanChange,
@@ -17,7 +18,7 @@ import { commandIdOf, existingPlanCommandForKind, idempotencyKeyPattern, planCom
 import { commandAt, stepPlanCommand, insertPlanCommand, lockOrganization, planCommandView, savePlanCommand, upgradeTerms, type PlanCommandRecord } from "./plan-command-state.vibe"
 import {
   assertPlanBindingPrices, consumeReviewedPlanQuote, freshOwner, PlanConfirmation, PlanReviewBody, planCommandIdPattern, planProviderRead,
-  readPlanCommandForKind, readQuoteForConfirmation, readSubscriptionForConfirmation, recheckPlanQuoteOrUnavailable, reconfirmFreshOwner,
+  readPlanCommandForKind, readQuoteForConfirmation, readSubscriptionForConfirmation, recheckPlanQuoteOrUnavailable,
   requirePlanConfirmation, reviewPlanChange, sweepPendingPlanCommands, type ReviewedPlanQuote,
 } from "./plan-quotes.vibe"
 import { wirePlanKey } from "./plans.vibe"
@@ -143,14 +144,18 @@ effect function confirmUpgrade(authorization: string | undefined, input: PlanCon
   const commandId = commandIdOf(own.organizationId, own.userId, input.idempotencyKey)
   const digest = requestDigest({ kind: "UpgradeCommand", quoteId: input.quoteId, expectedRevision: input.expectedSubscriptionRevision ?? null })
   const existing = try store.transaction((tx) => existingUpgrade(tx, commandId, digest, own.organizationId, own.userId, false))
-  if (existing !== undefined) return planCommandView((try refreshUpgrade(existing)).row, try Clock.currentTimeMillis)
+  if (existing !== undefined) {
+    const refreshed = (try refreshUpgrade(existing)).row
+    try recheckAccess(authorization, own, "FreshSession")
+    return planCommandView(refreshed, try Clock.currentTimeMillis)
+  }
   const quote = try readQuoteForConfirmation(store, own, input.quoteId, "UpgradeCommand", input.expectedSubscriptionRevision)
   try recheckPlanQuoteOrUnavailable(recheckPrices(quote))
-  try reconfirmFreshOwner(authorization, own)
   const by = receiptOwner(own, "SubscriptionUpdate")
   const admitted = try store.transaction(effect (tx: Tx) => {
     try lockOrganization(tx, own.organizationId)
     try tx.query("SELECT key FROM subscriptions WHERE key=$1 FOR UPDATE", [own.organizationId])
+    try recheckAccessIn(tx, authorization, own, "FreshSession")
     const existing = try existingUpgrade(tx, commandId, digest, own.organizationId, own.userId, true)
     if (existing !== undefined) return { row: existing, newDispatch: false }
     const now = try Clock.currentTimeMillis
@@ -179,14 +184,9 @@ effect function confirmUpgrade(authorization: string | undefined, input: PlanCon
     })
   }
   const latest = try store.transaction((tx) => commandFor(tx, own.organizationId, commandId, false))
-  return planCommandView((try refreshUpgrade(latest)).row, try Clock.currentTimeMillis)
-}
-
-effect function findUpgrade(authorization: string | undefined, commandId: string) {
-  const own = try freshOwner(authorization)
-  if (!planCommandIdPattern.test(commandId)) throw refused("NotFound")
-  const store = try Store
-  return try store.transaction((tx) => commandFor(tx, own.organizationId, commandId, false))
+  const observed = (try refreshUpgrade(latest)).row
+  try recheckAccess(authorization, own, "FreshSession")
+  return planCommandView(observed, try Clock.currentTimeMillis)
 }
 
 function hostedPayment(url: string | null | undefined) {
@@ -200,11 +200,13 @@ function hostedPayment(url: string | null | undefined) {
 }
 
 effect function upgradePayment(authorization: string | undefined, commandId: string) {
-  const current = try findUpgrade(authorization, commandId)
+  const own = try freshOwner(authorization)
+  if (!planCommandIdPattern.test(commandId)) throw refused("NotFound")
+  const store = try Store
+  const current = try store.transaction((tx) => commandFor(tx, own.organizationId, commandId, false))
   const observed = try refreshUpgrade(current)
-  const owner = try freshOwner(authorization)
-  if (owner.organizationId !== current.organizationId || !mayContinuePayment(observed.row.command, true) ||
-      observed.invoice?.status !== "open") throw refused("BillingStateConflict")
+  try recheckAccess(authorization, own, "FreshSession")
+  if (!mayContinuePayment(observed.row.command, true) || observed.invoice?.status !== "open") throw refused("BillingStateConflict")
   const url = hostedPayment(observed.invoice.hosted_invoice_url)
   if (url === undefined) throw refused("ProviderUnavailable", "NoReason", (try Clock.currentTimeMillis) + 5_000)
   return { url }

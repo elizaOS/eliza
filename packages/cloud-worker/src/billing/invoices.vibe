@@ -1,6 +1,7 @@
 // spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"
 import { invoiceVisible, portalAllowed, customerIdOf, type Subscription } from "../../gen/cloud__billing__subscriptions.effect.vibe"
-import { json, owner, type Route } from "../http/routes.vibe"
+import { json, type Route } from "../http/routes.vibe"
+import { recheckAccess, signed, type Signed } from "../http/request-auth.vibe"
 import { refused, type Refused } from "../http/refusal.vibe"
 import { Deployment } from "@elizaos/cloud"
 import { Store, type StoreFailure } from "../store/connection.vibe"
@@ -184,7 +185,7 @@ effect function pinned(organizationId: string): Subscription!(StoreFailure | Row
   return try store.transaction((tx) => readSubscription(tx, organizationId))
 }
 
-effect function listInvoices(organizationId: string, limit: number, cursor: string | undefined): InvoicePage!(StoreFailure | RowCorrupt | ProviderMissing | ProviderFailed)!(Store | Deployment | HttpClient.HttpClient) {
+effect function listInvoices(organizationId: string, limit: number, cursor: string | undefined, authorization: string | undefined, caller: Signed): InvoicePage!(StoreFailure | RowCorrupt | ProviderMissing | ProviderFailed | Refused)!(Store | Deployment | HttpClient.HttpClient) {
   const subscription = try pinned(organizationId)
   if (!invoiceVisible(subscription, customerIdOf(subscription))) return { invoices: [], nextCursor: null }
   const listed = try provider({
@@ -192,6 +193,7 @@ effect function listInvoices(organizationId: string, limit: number, cursor: stri
     path: "/v1/invoices",
     params: [["customer", customerIdOf(subscription)], ["limit", String(limit)], ...(cursor === undefined ? [] : [["starting_after", cursor] as const])]
   }, ProviderInvoices)
+  try recheckAccess(authorization, caller, "ServiceAccess")
   const invoices = listed.data.flatMap((invoice) => {
     const status = issued(invoice)
     return status !== undefined && invoice.customer !== null && invoiceVisible(subscription, invoice.customer) ? [summaryOf(invoice, status)] : []
@@ -214,7 +216,7 @@ effect function remainingLines(invoiceId: string, after: string): ReadonlyArray<
   return lines
 }
 
-effect function readInvoice(organizationId: string, invoiceId: string): InvoiceDetail!(StoreFailure | RowCorrupt | ProviderFailed | Refused)!(Store | Deployment | HttpClient.HttpClient) {
+effect function readInvoice(organizationId: string, invoiceId: string, authorization: string | undefined, caller: Signed): InvoiceDetail!(StoreFailure | RowCorrupt | ProviderFailed | Refused)!(Store | Deployment | HttpClient.HttpClient) {
   if (!invoiceIdPattern.test(invoiceId)) throw refused("NotFound")
   const subscription = try pinned(organizationId)
   if (!invoiceVisible(subscription, customerIdOf(subscription))) throw refused("NotFound")
@@ -232,6 +234,7 @@ effect function readInvoice(organizationId: string, invoiceId: string): InvoiceD
         default: throw failure;
       }
     : []
+  try recheckAccess(authorization, caller, "ServiceAccess")
   return {
     ...summaryOf(invoice, status),
     lines: [...embedded, ...rest].map((line) => ({
@@ -288,16 +291,18 @@ effect function lockedConfiguration(): string!(ProviderMissing | ProviderFailed)
   return configuration.id
 }
 
-effect function openPortal(organizationId: string): { readonly url: string }!(StoreFailure | RowCorrupt | ProviderMissing | ProviderFailed | Refused)!(Store | Deployment | HttpClient.HttpClient) {
+effect function openPortal(organizationId: string, authorization: string | undefined, caller: Signed): { readonly url: string }!(StoreFailure | RowCorrupt | ProviderMissing | ProviderFailed | Refused)!(Store | Deployment | HttpClient.HttpClient) {
   const subscription = try pinned(organizationId)
   if (!portalAllowed(subscription, true)) throw refused("BillingStateConflict")
   const deployment = try Deployment
   const configuration = try lockedConfiguration()
+  try recheckAccess(authorization, caller, "FreshSession")
   const session = try provider({
     method: "POST",
     path: "/v1/billing_portal/sessions",
     params: [["customer", customerIdOf(subscription)], ["return_url", deployment.settings.web], ["configuration", configuration]]
   }, PortalSession)
+  try recheckAccess(authorization, caller, "FreshSession")
   if (!session.url.startsWith("https://")) throw new ProviderFailed({ path: "/v1/billing_portal/sessions", status: 200 })
   return { url: session.url }
 }
@@ -310,12 +315,12 @@ export const routes: ReadonlyArray<Route> = [
     area: "InvoiceRoutes",
     rateClass: "StandardRequests",
     handler: (context) => effect {
-      const signed = owner(context.caller)
-      if (signed === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+      const caller = signed(context.caller)
+      if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
       const limit = pageLimit(context.query)
       const cursor = context.query.get("cursor") ?? undefined
       if (limit === undefined || (cursor !== undefined && !invoiceIdPattern.test(cursor))) throw refused("InvalidRequest")
-      return json(try listInvoices(signed.organizationId, limit, cursor))
+      return json(try listInvoices(caller.organizationId, limit, cursor, context.request.headers.authorization, caller))
     }
   },
   {
@@ -325,9 +330,9 @@ export const routes: ReadonlyArray<Route> = [
     area: "InvoiceRoutes",
     rateClass: "StandardRequests",
     handler: (context) => effect {
-      const signed = owner(context.caller)
-      if (signed === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
-      return json(try readInvoice(signed.organizationId, context.params.invoiceId ?? ""))
+      const caller = signed(context.caller)
+      if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+      return json(try readInvoice(caller.organizationId, context.params.invoiceId ?? "", context.request.headers.authorization, caller))
     }
   },
   {
@@ -337,9 +342,9 @@ export const routes: ReadonlyArray<Route> = [
     area: "SubscriptionRoutes",
     rateClass: "StandardRequests",
     handler: (context) => effect {
-      const signed = owner(context.caller)
-      if (signed === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
-      return json(try openPortal(signed.organizationId))
+      const caller = signed(context.caller)
+      if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+      return json(try openPortal(caller.organizationId, context.request.headers.authorization, caller))
     }
   }
 ]

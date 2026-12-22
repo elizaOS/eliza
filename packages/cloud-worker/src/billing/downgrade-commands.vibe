@@ -6,6 +6,7 @@ import {
 } from "../../gen/cloud__billing__subscriptionCommands.effect.vibe"
 import { canScheduleDowngrade, holdsCommand } from "../../gen/cloud__billing__subscriptions.effect.vibe"
 import { refused } from "../http/refusal.vibe"
+import { recheckAccess, recheckAccessIn } from "../http/request-auth.vibe"
 import { json, jsonBody, type Route, type Sweep } from "../http/routes.vibe"
 import {
   bindPlanChange, configuredSchedule, dispatchScheduleChange, failureReply, previewPlanChange, readScheduleToConfigure,
@@ -19,7 +20,7 @@ import { commandIdOf, existingPlanCommandForKind, idempotencyKeyPattern, planCom
 import { commandAt, stepPlanCommand, insertPlanCommand, lockOrganization, planCommandActor, planCommandView, savePlanCommand, type PlanCommandRecord } from "./plan-command-state.vibe"
 import {
   assertPlanBindingPrices, consumeReviewedPlanQuote, freshOwner, PlanConfirmation, PlanReviewBody, planProviderRead,
-  readPlanCommandForKind, readQuoteForConfirmation, readSubscriptionForConfirmation, recheckPlanQuoteOrUnavailable, reconfirmFreshOwner,
+  readPlanCommandForKind, readQuoteForConfirmation, readSubscriptionForConfirmation, recheckPlanQuoteOrUnavailable,
   requirePlanConfirmation, reviewPlanChange, sweepPendingPlanCommands, type ReviewedPlanQuote,
 } from "./plan-quotes.vibe"
 import { readSubscription } from "./subscriptions.vibe"
@@ -249,14 +250,18 @@ effect function confirmDowngrade(authorization: string | undefined, input: PlanC
   const commandId = commandIdOf(own.organizationId, own.userId, input.idempotencyKey)
   const digest = requestDigest({ kind: "DowngradeCommand", quoteId: input.quoteId, expectedRevision: input.expectedSubscriptionRevision ?? null })
   const existing = try store.transaction((tx) => existingDowngrade(tx, commandId, digest, own.organizationId, own.userId, false))
-  if (existing !== undefined) return planCommandView(try observeDowngrade(existing), try Clock.currentTimeMillis)
+  if (existing !== undefined) {
+    const observed = try observeDowngrade(existing)
+    try recheckAccess(authorization, own, "FreshSession")
+    return planCommandView(observed, try Clock.currentTimeMillis)
+  }
   const quote = try readQuoteForConfirmation(store, own, input.quoteId, "DowngradeCommand", input.expectedSubscriptionRevision)
   try recheckPlanQuoteOrUnavailable(recheckDowngrade(quote))
-  try reconfirmFreshOwner(authorization, own)
   const by = receiptOwner(own, "SubscriptionSchedule")
   const admitted = try store.transaction(effect (tx: Tx) => {
     try lockOrganization(tx, own.organizationId)
     try tx.query("SELECT key FROM subscriptions WHERE key=$1 FOR UPDATE", [own.organizationId])
+    try recheckAccessIn(tx, authorization, own, "FreshSession")
     const prior = try existingDowngrade(tx, commandId, digest, own.organizationId, own.userId, true)
     if (prior !== undefined) return { row: prior, stage: undefined }
     const now = try Clock.currentTimeMillis
@@ -282,10 +287,16 @@ effect function confirmDowngrade(authorization: string | undefined, input: PlanC
     try insertPlanCommand(tx, row, now)
     return { row, stage }
   })
-  if (admitted.stage === undefined) return planCommandView(try observeDowngrade(admitted.row), try Clock.currentTimeMillis)
+  if (admitted.stage === undefined) {
+    const observed = try observeDowngrade(admitted.row)
+    try recheckAccess(authorization, own, "FreshSession")
+    return planCommandView(observed, try Clock.currentTimeMillis)
+  }
   try dispatchStage(store, admitted.row, admitted.stage)
   const latest = try store.transaction((tx) => commandFor(tx, own.organizationId, commandId, false))
-  return planCommandView(try continueDowngrade(store, latest), try Clock.currentTimeMillis)
+  const observed = try continueDowngrade(store, latest)
+  try recheckAccess(authorization, own, "FreshSession")
+  return planCommandView(observed, try Clock.currentTimeMillis)
 }
 
 export const routes: ReadonlyArray<Route> = [

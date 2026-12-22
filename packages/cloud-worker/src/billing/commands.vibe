@@ -7,7 +7,8 @@ import { canClaimCommand, holdsCommand, type Rejected as SubscriptionRejected, t
 import type { SessionOwner } from "../../gen/core__sessions.ts"
 import type { ProviderKind } from "../../gen/cloud__shared__types.ts"
 import { refused, type Refused } from "../http/refusal.vibe"
-import { json, jsonBody, owner, type CloudContext, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
+import { recheckAccess, recheckAccessIn, signed, type Signed } from "../http/request-auth.vibe"
+import { json, jsonBody, type CloudContext, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
 import { Deployment } from "@elizaos/cloud"
 import type { Sender } from "../../gen/_machine.ts"
 import { dispatchPlanUndo, failureReply, findUndoOutcome, type StripeUndoTerms } from "../providers/stripe.vibe"
@@ -250,17 +251,16 @@ effect function confirmReviewedUndo(request: CommandRequest, quoteId: string | u
   if (admitted.existing !== undefined) {
     try checkUndoReplay(admitted.existing, request, digest)
     try refreshReviewedUndo(admitted.existing)
+    try recheckAccess(authorization, before, "FreshSession")
     return (try readCommand(request.organizationId, commandId, "undo")).view
   }
-  if (admitted.quote === undefined) return try runCommand(undoCommand, request)
+  if (admitted.quote === undefined) return try runCommand(undoCommand, request, authorization, before)
   const reviewed = admitted.quote
   try recheckPlanQuoteOrUnavailable(recheckUndoPlanQuote(reviewed))
-  const fresh = try freshOwner(authorization)
-  if (fresh.sessionKey !== before.sessionKey || fresh.organizationId !== request.organizationId || fresh.userId !== request.userId)
-    throw refused("AuthenticationRequired", "CredentialUnknown")
   const started = try store.transaction(effect (tx: Tx) => {
     try lockOrganization(tx, request.organizationId)
     try tx.query("SELECT key FROM subscriptions WHERE key=$1 FOR UPDATE", [request.organizationId])
+    try recheckAccessIn(tx, authorization, before, "FreshSession")
     try refuseRetainedCommandConflict(tx, request.organizationId, commandId)
     const existing = try readPlanCommand(tx, commandId, true)
     if (existing !== undefined) {
@@ -286,6 +286,7 @@ effect function confirmReviewedUndo(request: CommandRequest, quoteId: string | u
   }
   const row = try store.transaction((tx) => readPlanCommand(tx, commandId, false))
   if (row !== undefined) try refreshReviewedUndo(row)
+  try recheckAccess(authorization, before, "FreshSession")
   return (try readCommand(request.organizationId, commandId, "undo")).view
 }
 
@@ -299,12 +300,13 @@ export function prepareCancellation(subscriptionId: string, commandId: string, d
     staleAfter: policy.staleAfter, expiresAt: now + commandLifetime }
 }
 
-effect function admit(spec: CommandSpec, request: CommandRequest, commandId: string, by: Sender<SessionOwner>, now: number): void!(StoreFailure | RowCorrupt | RowConflict | Rejected | SubscriptionRejected | Refused | CommandReplayed)!Store {
+effect function admit(spec: CommandSpec, request: CommandRequest, commandId: string, by: Sender<SessionOwner>, now: number, authorization: string | undefined, caller: Signed): void!(StoreFailure | RowCorrupt | RowConflict | Rejected | SubscriptionRejected | Refused | CommandReplayed)!Store {
   const store = try Store
   const digest = commandDigest(spec.kind, request)
   const prepare = prepareCancellation(request.subscriptionId, commandId, digest, now, spec)
   try store.transaction(effect (tx: Tx) => {
     try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [request.organizationId])
+    try recheckAccessIn(tx, authorization, caller, "FreshSession")
     try refuseRetainedCommandConflict(tx, request.organizationId, commandId)
     if ((try readPlanCommand(tx, commandId, true)) !== undefined) throw refused("IdempotencyConflict")
     const existing = try commandRow(tx, commandId, true)
@@ -370,13 +372,13 @@ effect function settle(spec: CommandSpec, organizationId: string, commandId: str
   try finish(spec, organizationId, commandId)
 }
 
-effect function runCommand(spec: CommandSpec, request: CommandRequest) {
+effect function runCommand(spec: CommandSpec, request: CommandRequest, authorization: string | undefined, caller: Signed) {
   const store = try Store
   const now = try Clock.currentTimeMillis
   if (!idempotencyKeyPattern.test(request.idempotencyKey)) throw refused("InvalidRequest")
   const commandId = commandIdOf(request.organizationId, request.userId, request.idempotencyKey)
   const by = receiptOwner(request, spec.providerKind)
-  const replayed = admit(spec, request, commandId, by, now) catch effect (failure) => match (failure) {
+  const replayed = admit(spec, request, commandId, by, now, authorization, caller) catch effect (failure) => match (failure) {
     when CommandReplayed: true;
     default: throw failure;
   }
@@ -392,6 +394,7 @@ effect function runCommand(spec: CommandSpec, request: CommandRequest) {
     }
   }
   try settle(spec, request.organizationId, commandId)
+  try recheckAccess(authorization, caller, "FreshSession")
   return (try readCommand(request.organizationId, commandId, wireKinds[spec.kind])).view
 }
 
@@ -587,32 +590,33 @@ schema CommandBody {
 }
 
 effect function signedOwner(context: RouteContext) {
-  const signed = owner(context.caller)
-  if (signed === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
-  return signed
+  const caller = signed(context.caller)
+  if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+  return caller
 }
 
 effect function startCommand(spec: CommandSpec, context: RouteContext) {
-  const signed = try signedOwner(context)
+  const caller = try signedOwner(context)
   const body = try jsonBody(context, CommandBody)
   if (!Number.isSafeInteger(body.expectedSubscriptionRevision) || body.expectedSubscriptionRevision < 1) throw refused("InvalidRequest")
   const request = {
-    ...signed, idempotencyKey: body.idempotencyKey, subscriptionId: body.subscriptionId, expectedRevision: body.expectedSubscriptionRevision
+    organizationId: caller.organizationId, userId: caller.userId, idempotencyKey: body.idempotencyKey, subscriptionId: body.subscriptionId, expectedRevision: body.expectedSubscriptionRevision
   }
-  if (spec.kind !== "UndoCommand") return json(try runCommand(spec, request))
+  if (spec.kind !== "UndoCommand") return json(try runCommand(spec, request, context.request.headers.authorization, caller))
   if (!idempotencyKeyPattern.test(body.idempotencyKey) || body.quoteId === "") throw refused("InvalidRequest")
   const confirmed = { ...request, terms: body.quoteId === undefined ? undefined : { quoteId: body.quoteId } }
   return json(try confirmReviewedUndo(confirmed, body.quoteId, context.request.headers.authorization))
 }
 
 effect function commandStatus(spec: CommandSpec, context: RouteContext) {
-  const signed = try signedOwner(context)
+  const caller = try signedOwner(context)
   const commandId = context.params.commandId ?? ""
   const kind = wireKinds[spec.kind]
-  const first = try readCommand(signed.organizationId, commandId, kind)
+  const first = try readCommand(caller.organizationId, commandId, kind)
   if (first.source === "retained") return json(first.view)
-  try settle(spec, signed.organizationId, commandId)
-  return json((try readCommand(signed.organizationId, commandId, kind)).view)
+  try settle(spec, caller.organizationId, commandId)
+  try recheckAccess(context.request.headers.authorization, caller, "FreshSession")
+  return json((try readCommand(caller.organizationId, commandId, kind)).view)
 }
 
 effect function undoReview(context: RouteContext) {
@@ -689,7 +693,9 @@ export function planCommandStatusRoute<E extends { readonly _tag: string }>(
       if (retained !== undefined) return json(retained)
       const store = try Store
       const row = try store.transaction((tx) => readPlanCommandForKind(tx, own.organizationId, commandId, kind, false))
-      return json(planCommandView(try observe(row), try Clock.currentTimeMillis))
+      const observed = try observe(row)
+      try recheckAccess(context.request.headers.authorization, own, "FreshSession")
+      return json(planCommandView(observed, try Clock.currentTimeMillis))
     },
   }
 }

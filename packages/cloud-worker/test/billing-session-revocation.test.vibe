@@ -1,0 +1,286 @@
+// spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"; spec/cloud/billing/subscriptionCommands.md, "Story: Change or cancel my plan without paying twice"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"
+import { assert, describe, it } from "@effect/vitest"
+import { initial as noSubscription, type Subscription } from "../gen/cloud__billing__subscriptions.effect.vibe"
+import { routes as commandRoutes } from "../src/billing/commands.vibe"
+import { routes as downgradeRoutes } from "../src/billing/downgrade-commands.vibe"
+import { readStripeSubscription, stripeClient } from "../src/billing/stripe-observation.vibe"
+import { reconcileSubscription } from "../src/billing/subscriptions.vibe"
+import { routes as upgradeRoutes } from "../src/billing/upgrade-commands.vibe"
+import { Store, type StoreFailure, type Tx } from "../src/store/connection.vibe"
+import { check, serveOnStore, sql, testCloud, type TestCloud } from "./support/cloud.vibe"
+import type { FakeRequest } from "./support/fakes.ts"
+import { stripePlanDowngrade, stripePlanUpgrade } from "./support/fakes/stripe-commands.ts"
+import { createStripeInvoicesFake } from "./support/fakes/stripe-invoices.ts"
+import { createStripeFake, fakeSecretKey, type StripeFake } from "./support/fakes/stripe.ts"
+import { callCloud } from "./support/http.ts"
+import { signedIn } from "./support/identity-fixture.ts"
+import { catalogPrices } from "./support/profile.ts"
+
+const planRoutes = [...commandRoutes, ...upgradeRoutes, ...downgradeRoutes]
+
+effect function seedPinned(cloud: TestCloud, organizationId: string, customerId: string, now: number) {
+  const state: Subscription = {
+    ...noSubscription, status: "Active", subscriptionId: `sub_${organizationId}`, customer: { tag: "PinnedCustomer", customerId },
+    planKey: "PlusMonthly", periodStart: now - 60_000, periodEnd: now + 30 * 24 * 3_600_000, revision: 4
+  }
+  try sql(cloud, "INSERT INTO subscriptions (key, state, revision, status, plan_key, customer_id, provider_subscription_id, period_end, updated_at) VALUES ($1, $2, 4, 'active', 'plus_monthly', $3, $4, $5, $6)", [
+    organizationId, JSON.stringify(state), customerId, state.subscriptionId, state.periodEnd, now
+  ])
+  return state
+}
+
+effect function seedPaidSubscription(cloud: TestCloud, fake: StripeFake, organizationId: string, plan: "plus_monthly" | "pro_monthly", now: number) {
+  const price = plan === "plus_monthly" ? catalogPrices[0] : catalogPrices[1]
+  const stripe = try Effect.try(() => stripeClient(fakeSecretKey, `${cloud.fakes.url}/stripe`))
+  const customer = try promise(() => stripe.customers.create({ metadata: { organization_id: organizationId } }))
+  const checkout = try promise(() => stripe.checkout.sessions.create({
+    customer: customer.id, mode: "subscription", line_items: [{ price: price.priceId, quantity: 1 }],
+    success_url: "https://example.com/return", cancel_url: "https://example.com/cancel"
+  }))
+  const paid = try Effect.try(() => fake.completeSession(checkout.id))
+  try check(() => assert.strictEqual(paid.kind, "paid"))
+  const observed = try promise(() => readStripeSubscription(stripe, {
+    STRIPE_PLAN: plan, STRIPE_PRICE_ID: price.priceId, STRIPE_PRODUCT_ID: price.productId, CLOUD_ENVIRONMENT: "staging"
+  }, customer.id))
+  const reconciled = try cloud.store.transaction((tx) => reconcileSubscription(tx, organizationId, observed.observation, now, { kind: "Checkout", checkoutId: checkout.id }))
+  return { customerId: customer.id, subscriptionId: paid.subscription.id, revision: reconciled.revision }
+}
+
+effect function serveWithOrgLockHook(cloud: TestCloud, onOrgLock: (tx: Tx, orgId: string) => void!StoreFailure) {
+  const wrapped: Store.Shape = {
+    ...cloud.store,
+    transaction: (body) => cloud.store.transaction((tx) => {
+      const intercepted: Tx = {
+        ...tx,
+        query: (text, params) => effect {
+          const rows = try tx.query(text, params)
+          const firstParam = params?.[0]
+          if (/SELECT\s+id\s+FROM\s+organizations\s+WHERE\s+id\s*=\s*\$1\s+FOR\s+UPDATE/i.test(text) && typeof firstParam === "string") {
+            try onOrgLock(tx, firstParam)
+          }
+          return rows
+        }
+      }
+      return body(intercepted)
+    })
+  }
+  return try serveOnStore({ ...cloud, store: wrapped }, planRoutes)
+}
+
+describe("Billing session revocation and atomic FreshSession recheck", () => {
+  it.live("Refuses invoice reads and billing portal URLs when the caller session is revoked or goes stale mid-Stripe fetch", () => scoped(effect {
+    const stripe = try sync(() => createStripeInvoicesFake())
+    let onStripeRequest: ((request: FakeRequest) => Promise<void>) | undefined = undefined
+    const cloud = try testCloud({
+      mount: (fakes) => fakes.mount("/stripe/", async (request) => {
+        if (onStripeRequest !== undefined) await onStripeRequest(request)
+        return stripe.handler(request)
+      })
+    })
+    const now = try Clock.currentTimeMillis
+    const day = 86_400
+    const at = Math.floor(now / 1000) - 60 * day
+
+    const listUser = try signedIn(cloud, "revoke-inv-list@example.com")
+    const detailUser = try signedIn(cloud, "revoke-inv-detail@example.com")
+    const portalPreUser = try signedIn(cloud, "revoke-portal-pre@example.com")
+    const portalPostUser = try signedIn(cloud, "revoke-portal-post@example.com")
+    try seedPinned(cloud, listUser.organizationId, "cus_rev_list", now)
+    try seedPinned(cloud, detailUser.organizationId, "cus_rev_detail", now)
+    try seedPinned(cloud, portalPreUser.organizationId, "cus_rev_portal_pre", now)
+    try seedPinned(cloud, portalPostUser.organizationId, "cus_rev_portal_post", now)
+
+    const invListId = try sync(() => stripe.invoice({ customer: "cus_rev_list", amountCents: 3_000, periodStart: at, periodEnd: at + 30 * day }))
+    const invDetailId = try sync(() => stripe.invoice({ customer: "cus_rev_detail", amountCents: 3_000, periodStart: at, periodEnd: at + 30 * day }))
+    try sync(() => {
+      stripe.customer("cus_rev_portal_pre")
+      stripe.customer("cus_rev_portal_post")
+    })
+
+    const revoke = (userId: string) => Effect.runPromise(sql(cloud, "UPDATE sessions SET live = false WHERE user_id = $1", [userId]))
+    const makeStale = (userId: string) => Effect.runPromise(sql(cloud, "UPDATE sessions SET auth_at = $2 WHERE user_id = $1", [userId, now - 2 * 3_600_000]))
+
+    try sync(() => {
+      onStripeRequest = async (request) => {
+        if (request.method === "GET" && request.path === "/v1/invoices") await revoke(listUser.user.id)
+      }
+    })
+    const listAns = try cloud.call("/api/v1/billing/invoices", { headers: { authorization: `Bearer ${listUser.accessToken}` } })
+
+    try sync(() => {
+      onStripeRequest = async (request) => {
+        if (request.method === "GET" && request.path === `/v1/invoices/${invDetailId}`) await revoke(detailUser.user.id)
+      }
+    })
+    const detailAns = try cloud.call(`/api/v1/billing/invoices/${invDetailId}`, { headers: { authorization: `Bearer ${detailUser.accessToken}` } })
+
+    try sync(() => {
+      onStripeRequest = async (request) => {
+        if (request.method === "GET" && request.path === "/v1/billing_portal/configurations") await makeStale(portalPreUser.user.id)
+      }
+    })
+    const portalPreAns = try cloud.call("/api/v1/subscriptions/portal", { method: "POST", headers: { authorization: `Bearer ${portalPreUser.accessToken}` } })
+    const sessionsAfterPre = try sync(() => stripe.portalSessions.length)
+
+    try sync(() => {
+      onStripeRequest = async (request) => {
+        if (request.method === "POST" && request.path === "/v1/billing_portal/sessions") await revoke(portalPostUser.user.id)
+      }
+    })
+    const portalPostAns = try cloud.call("/api/v1/subscriptions/portal", { method: "POST", headers: { authorization: `Bearer ${portalPostUser.accessToken}` } })
+
+    const err = (a: { readonly status: number; readonly body: unknown }) => [a.status, (a.body as { readonly error?: string }).error]
+    try check(() => assert.deepStrictEqual(
+      {
+        invListIdPresent: invListId.startsWith("in_"),
+        list: err(listAns),
+        detail: err(detailAns),
+        portalPre: [...err(portalPreAns), sessionsAfterPre],
+        portalPost: err(portalPostAns),
+      },
+      {
+        invListIdPresent: true,
+        list: [401, "authentication_required"],
+        detail: [401, "authentication_required"],
+        portalPre: [428, "fresh_session_required", 0],
+        portalPost: [401, "authentication_required"],
+      }
+    ))
+  }))
+
+  it.live("Atomically refuses /subscriptions/cancel when the session is revoked before the committing transaction acquires the org lock", () => scoped(effect {
+    const now = try Clock.currentTimeMillis
+    const stripe = try sync(() => createStripeFake({ now: () => now }))
+    const cloud = try testCloud({ stripe })
+    const user = try signedIn(cloud, "cancel-lock-revoke@example.com")
+    const sub = try seedPaidSubscription(cloud, stripe, user.organizationId, "plus_monthly", now)
+
+    let armed = false
+    const url = try serveWithOrgLockHook(cloud, (tx, orgId) => effect {
+      if (armed && orgId === user.organizationId) {
+        armed = false
+        try tx.query("UPDATE sessions SET live = false WHERE user_id = $1", [user.user.id])
+      }
+    })
+    try sync(() => { armed = true })
+    const answer = try promise(() => callCloud(url, "/api/v1/subscriptions/cancel", {
+      method: "POST",
+      headers: { authorization: `Bearer ${user.accessToken}` },
+      json: { subscriptionId: sub.subscriptionId, expectedSubscriptionRevision: sub.revision, idempotencyKey: "cancel-race-revoke" }
+    }))
+
+    const commands = try sql(cloud, "SELECT key FROM subscription_commands WHERE organization_id = $1", [user.organizationId])
+    const stripeCancelCalls = try sync(() => cloud.fakes.seen.filter((r) => r.method === "POST" && r.path === `/stripe/v1/subscriptions/${sub.subscriptionId}`).length)
+
+    try check(() => assert.deepStrictEqual(
+      { status: answer.status, error: (answer.body as { readonly error?: string }).error, commands: commands.length, stripeCancelCalls },
+      { status: 401, error: "authentication_required", commands: 0, stripeCancelCalls: 0 }
+    ))
+  }))
+
+  it.live("Atomically refuses upgrade review and confirm when the session is revoked before the committing transaction acquires the org lock", () => scoped(effect {
+    const now = try Clock.currentTimeMillis
+    const stripe = try sync(() => createStripeFake({ now: () => now }))
+    const upgrade = try sync(() => stripePlanUpgrade(stripe, () => now))
+    const cloud = try testCloud({ stripe: { ...stripe, handler: upgrade.handler } })
+    const reviewUser = try signedIn(cloud, "review-lock-revoke@example.com")
+    const confirmUser = try signedIn(cloud, "confirm-lock-revoke@example.com")
+    const reviewSub = try seedPaidSubscription(cloud, stripe, reviewUser.organizationId, "plus_monthly", now)
+    const confirmSub = try seedPaidSubscription(cloud, stripe, confirmUser.organizationId, "plus_monthly", now)
+
+    let armedOrg: string | undefined = undefined
+    let armedUser: string | undefined = undefined
+    const url = try serveWithOrgLockHook(cloud, (tx, orgId) => effect {
+      if (armedOrg !== undefined && armedUser !== undefined && orgId === armedOrg) {
+        const uid = armedUser
+        armedOrg = undefined
+        armedUser = undefined
+        try tx.query("UPDATE sessions SET live = false WHERE user_id = $1", [uid])
+      }
+    })
+
+    // 1) Revoke reviewUser right at organizations FOR UPDATE (after Stripe preview + outside auth)
+    try sync(() => { armedOrg = reviewUser.organizationId; armedUser = reviewUser.user.id })
+    const reviewAns = try promise(() => callCloud(url, "/api/v1/subscriptions/upgrade/review", {
+      method: "POST",
+      headers: { authorization: `Bearer ${reviewUser.accessToken}` },
+      json: { targetPlanKey: "pro_monthly", subscriptionId: reviewSub.subscriptionId, expectedSubscriptionRevision: reviewSub.revision }
+    }))
+    const reviewQuotes = try sql(cloud, "SELECT id FROM quotes WHERE organization_id = $1", [reviewUser.organizationId])
+
+    // 2) Create a valid quote for confirmUser, then revoke confirmUser right at organizations FOR UPDATE in confirmUpgrade
+    const goodReview = try promise(() => callCloud(url, "/api/v1/subscriptions/upgrade/review", {
+      method: "POST",
+      headers: { authorization: `Bearer ${confirmUser.accessToken}` },
+      json: { targetPlanKey: "pro_monthly", subscriptionId: confirmSub.subscriptionId, expectedSubscriptionRevision: confirmSub.revision }
+    }))
+    try check(() => assert.strictEqual(goodReview.status, 200))
+    const quoteId = (goodReview.body as { readonly quoteId: string }).quoteId
+
+    try sync(() => { armedOrg = confirmUser.organizationId; armedUser = confirmUser.user.id })
+    const confirmAns = try promise(() => callCloud(url, "/api/v1/subscriptions/upgrade/confirm", {
+      method: "POST",
+      headers: { authorization: `Bearer ${confirmUser.accessToken}` },
+      json: { quoteId, idempotencyKey: "upgrade-race-revoke" }
+    }))
+
+    const confirmQuotes = try sql(cloud, "SELECT id FROM quotes WHERE id = $1", [quoteId])
+    const confirmCommands = try sql(cloud, "SELECT key FROM subscription_commands WHERE organization_id = $1", [confirmUser.organizationId])
+    const stripeUpgradeCalls = try sync(() => cloud.fakes.seen.filter((r) => r.method === "POST" && r.path === `/stripe/v1/subscriptions/${confirmSub.subscriptionId}`).length)
+
+    try check(() => assert.deepStrictEqual(
+      {
+        review: [reviewAns.status, (reviewAns.body as { readonly error?: string }).error, reviewQuotes.length],
+        confirm: [confirmAns.status, (confirmAns.body as { readonly error?: string }).error, confirmQuotes.length, confirmCommands.length, stripeUpgradeCalls]
+      },
+      {
+        review: [401, "authentication_required", 0],
+        confirm: [401, "authentication_required", 1, 0, 0]
+      }
+    ))
+  }))
+
+  it.live("Atomically refuses downgrade confirm when the session is revoked before the committing transaction acquires the org lock", () => scoped(effect {
+    const now = try Clock.currentTimeMillis
+    const stripe = try sync(() => createStripeFake({ now: () => now }))
+    const downgrade = try sync(() => stripePlanDowngrade(stripe, () => now))
+    const cloud = try testCloud({ stripe: { ...stripe, handler: downgrade.handler } })
+    const downUser = try signedIn(cloud, "downgrade-lock-revoke@example.com")
+    const downSub = try seedPaidSubscription(cloud, stripe, downUser.organizationId, "pro_monthly", now)
+
+    let armedOrg: string | undefined = undefined
+    let armedUser: string | undefined = undefined
+    const url = try serveWithOrgLockHook(cloud, (tx, orgId) => effect {
+      if (armedOrg !== undefined && armedUser !== undefined && orgId === armedOrg) {
+        const uid = armedUser
+        armedOrg = undefined
+        armedUser = undefined
+        try tx.query("UPDATE sessions SET live = false WHERE user_id = $1", [uid])
+      }
+    })
+
+    const review = try promise(() => callCloud(url, "/api/v1/subscriptions/downgrade/review", {
+      method: "POST",
+      headers: { authorization: `Bearer ${downUser.accessToken}` },
+      json: { targetPlanKey: "plus_monthly", subscriptionId: downSub.subscriptionId, expectedSubscriptionRevision: downSub.revision }
+    }))
+    try check(() => assert.strictEqual(review.status, 200))
+    const quoteId = (review.body as { readonly quoteId: string }).quoteId
+
+    try sync(() => { armedOrg = downUser.organizationId; armedUser = downUser.user.id })
+    const downAns = try promise(() => callCloud(url, "/api/v1/subscriptions/downgrade/confirm", {
+      method: "POST",
+      headers: { authorization: `Bearer ${downUser.accessToken}` },
+      json: { quoteId, idempotencyKey: "downgrade-race-revoke" }
+    }))
+
+    const quotesLeft = try sql(cloud, "SELECT id FROM quotes WHERE id = $1", [quoteId])
+    const commands = try sql(cloud, "SELECT key FROM subscription_commands WHERE organization_id = $1", [downUser.organizationId])
+    const scheduleCalls = try sync(() => cloud.fakes.seen.filter((r) => r.method === "POST" && r.path.includes("/v1/subscription_schedules")).length)
+
+    try check(() => assert.deepStrictEqual(
+      { status: downAns.status, error: (downAns.body as { readonly error?: string }).error, quotesLeft: quotesLeft.length, commands: commands.length, scheduleCalls },
+      { status: 401, error: "authentication_required", quotesLeft: 1, commands: 0, scheduleCalls: 0 }
+    ))
+  }))
+})
