@@ -11,11 +11,41 @@ export function credManTestSource(value) {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "");
 }
 
+/**
+ * Replace the one anchor matching under plain spelling, splicing the
+ * original source: text outside the anchor (string literals and
+ * comments included) and the replacement itself are never rewritten.
+ * Returns undefined when the anchor is absent or ambiguous, so the
+ * caller's own replaceOnce keeps its error behaviour.
+ */
+export function credManTestReplace(source, oldText, newText) {
+  const plainSource = credManTestSource(source);
+  const plainOld = credManTestSource(oldText);
+  if (plainOld === "") return undefined;
+  const at = plainSource.indexOf(plainOld);
+  if (at < 0 || plainSource.indexOf(plainOld, at + 1) >= 0) return undefined;
+  // Plain spelling is a subsequence of the original (stripped
+  // characters simply never match), so a greedy scan maps the
+  // matched plain range back to original offsets.
+  let plainIndex = 0;
+  let start = -1;
+  let end = -1;
+  for (let i = 0; i < source.length && plainIndex < at + plainOld.length; i += 1) {
+    if (source[i] === plainSource[plainIndex]) {
+      if (plainIndex === at) start = i;
+      if (plainIndex === at + plainOld.length - 1) end = i + 1;
+      plainIndex += 1;
+    }
+  }
+  return source.slice(0, start) + newText + source.slice(end);
+}
+
 export function applyStandaloneCredManTests(edit, replaceOnce) {
   const rawEdit = edit;
   const rawReplace = replaceOnce;
-  const plainReplace = (source, oldText, newText, label) => rawReplace(credManTestSource(source), credManTestSource(oldText), credManTestSource(newText), credManTestText(label));
-  const plainEdit = (path, apply) => rawEdit(credManTestText(path), (source) => apply(credManTestSource(source)));
+  const plainReplace = (source, oldText, newText, label) =>
+    credManTestReplace(source, oldText, newText) ?? rawReplace(source, oldText, newText, credManTestText(label));
+  const plainEdit = (path, apply) => rawEdit(credManTestText(path), apply);
   edit = plainEdit;
   replaceOnce = plainReplace;
   edit(`${prefix}AuthenticatorImplTest.java`, (source) => {

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { applyStandaloneCredManTests, credManTestSource, credManTestText } from "../browser/chromium/standalone-credman-tests.mjs"
+import { applyStandaloneCredManTests, credManTestReplace, credManTestSource, credManTestText } from "../browser/chromium/standalone-credman-tests.mjs"
 
 it("A Credential Manager test patch reads past its spelling", () => {
   assert.strictEqual(credManTestText(" AuthenticatorImplTest.java\u2066 "), "AuthenticatorImplTest.java")
@@ -8,6 +8,13 @@ it("A Credential Manager test patch reads past its spelling", () => {
   const seen: string[] = []
   applyStandaloneCredManTests((path: string, apply: (source: string) => string) => { seen.push(path); apply("source\u206a") }, (source: string, oldText: string, newText: string, label: string) => { seen.push(source, label); return newText })
   assert.include(seen[0] ?? "", "AuthenticatorImplTest.java")
-  assert.strictEqual(seen[1], "source")
+  assert.strictEqual(seen[1], "source\u206a")
+  // Matching reads past spelling; splicing preserves the original,
+  // so a ZWJ inside a string literal survives untouched.
+  assert.strictEqual(
+    credManTestReplace("String s = \"a\u200db\";\nimport x\u2069;", "import x;", "import y;"),
+    "String s = \"a\u200db\";\nimport y;",
+  )
+  assert.strictEqual(credManTestReplace("nothing here", "import x;", "import y;"), undefined)
   assert.strictEqual(credManTestText("standalone authenticator test imports\ufe0f"), "standalone authenticator test imports")
 })
