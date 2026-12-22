@@ -128,8 +128,12 @@ function progressForRecords(records: readonly TrajectoryRecord[], errored: boole
 
 function normalizedLlmLabel(params: TrajectoryRuntimeLlmCallParams): string {
   const stepType = (params as TrajectoryLlmCallRecord).stepType
-  if (typeof stepType === "string" && stepType.trim() !== "") return stepType.trim()
-  if (typeof params.purpose === "string" && params.purpose.trim() !== "") return params.purpose.trim()
+  const stepLabel = typeof stepType === "string" ? stepType.trim() : ""
+  if (stepLabel !== "" && phaseOfRecord({ tag: "ModelCall", label: stepLabel }) !== "UnknownPhase") return stepLabel
+  const purposeLabel = typeof params.purpose === "string" ? params.purpose.trim() : ""
+  if (purposeLabel !== "" && phaseOfRecord({ tag: "ModelCall", label: purposeLabel }) !== "UnknownPhase") return purposeLabel
+  if (stepLabel !== "") return stepLabel
+  if (purposeLabel !== "") return purposeLabel
   return "response"
 }
 
