@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { openNativePhoneDialer, phoneClient, placeNativePhoneCall, type PhoneNativePlugin, type TelephonyStatus } from "../src/index.vibe"
+import { openNativePhoneDialer, phoneClient, phoneExtensionNumber, placeNativePhoneCall, type PhoneNativePlugin, type TelephonyStatus } from "../src/index.vibe"
 
 describe("native phone extension suffix", () => {
   it.effect("dials and calls the extension its suffix names", effect () => {
@@ -29,6 +29,11 @@ describe("native phone extension suffix", () => {
     try placeNativePhoneCall("+14155550199x456", client)
     try openNativePhoneDialer("+14155550199x789 ", client)
     try placeNativePhoneCall("+14155550199 ext. 789 ", client)
-    try Effect.try(() => assert.deepStrictEqual([dialed, placed], [["+14155550199,123", "+14155550199,123", "+14155550199,789"], ["+14155550199,456", "+14155550199,456", "+14155550199,789"]]))
+    try Effect.try(() => {
+      assert.deepStrictEqual([dialed, placed], [["+14155550199,123", "+14155550199,123", "+14155550199,789"], ["+14155550199,456", "+14155550199,456", "+14155550199,789"]])
+      assert.strictEqual(phoneExtensionNumber("+14155550199text123"), "+14155550199text123")
+      assert.strictEqual(phoneExtensionNumber("+14155550199;ext=123"), "+14155550199,123")
+      assert.strictEqual(phoneExtensionNumber("+14155550199 ext123"), "+14155550199,123")
+    })
   })
 })

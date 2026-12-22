@@ -50,13 +50,17 @@ export effect function readNativePhoneStatus(
   return try authorizePhoneOperation(device, options, "PhoneStatus")
 }
 
+export function phoneExtensionNumber(number: string): string {
+  return number.replace(/(?:\s*(?:;ext=|(?<![A-Za-z0-9])ext\.?)\s*|(?<=\d)\s*x\s*|\s+x\s*)(\d+)\s*$/i, ",$1")
+}
+
 export effect function openNativePhoneDialer(
   number: string,
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
   try authorizePhoneOperation(device, options, "OpenPhoneDialer")
-  return try tryPromise(() => device.dial(number.replace(/(?:\s*(?:;ext=|ext\.?)\s*|(?<=\d)\s*x\s*|\s+x\s*)(\d+)\s*$/i, ",$1")))
+  return try tryPromise(() => device.dial(phoneExtensionNumber(number)))
 }
 
 export effect function placeNativePhoneCall(
@@ -65,7 +69,7 @@ export effect function placeNativePhoneCall(
   options: PhoneAuthorityOptions = {},
 ) {
   try authorizePhoneOperation(device, options, "PlaceNativeCall")
-  return try tryPromise(() => device.placeCall(number.replace(/(?:\s*(?:;ext=|ext\.?)\s*|(?<=\d)\s*x\s*|\s+x\s*)(\d+)\s*$/i, ",$1")))
+  return try tryPromise(() => device.placeCall(phoneExtensionNumber(number)))
 }
 
 export effect function readNativeCallHistory(
