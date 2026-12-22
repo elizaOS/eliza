@@ -1,0 +1,48 @@
+// spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"; spec/nativeActionJournal/index.md, "A reservation binds the owner scope, proposal, operation and record digest"; spec/nativeActionJournal/index.md, "Every non-vacant journal entry holds a valid reservation and applying attempt identity"
+//
+// One reader for the native action journal identifier words:
+// the owner scope, proposal and operation a reservation binds,
+// the attempt identity that starts applying it, and the
+// operation, record, summary and result digests that confirm
+// it. Every one matched exactly, so a reservation made under
+// padded identities was stored padded (in the machine and in
+// the durable client row) and then missed by a clean read, a
+// clean replay of the same reservation conflicted with its
+// padded original instead of replaying, a padded attempt or
+// finish bound a different spelling than the reservation it
+// named, and a respelled identity or digest (zero-width, NBSP,
+// bidi or control characters) was stored or bound as-is.
+// Scope, proposal, operation and attempt words fold edge
+// space/tab padding and preserve case and interior spelling
+// (they are issued clean); blank reads as absent and is
+// refused where one is required, and a respelled word is
+// refused rather than cleaned into the clean identity.
+// Digests are confirmation words, so they stay exact-literal
+// and are never folded: a padded, blank, respelled or
+// comma-carrying digest is refused rather than cleaned into
+// the digest it resembles. Terminal status words keep their
+// own handling, and record and result payloads stay exact.
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- Journal identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readJournalIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const word = value.replace(asciiPadding, "")
+  if (word === "" || refusedIdentifierCharacter.test(word)) return undefined
+  return word
+}
+
+export function journalIdentifierRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readJournalIdentifierWord(value) === undefined
+}
+
+export function readJournalExactIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "" || value.replace(asciiPadding, "") !== value) return undefined
+  if (value.includes(",") || value.includes(" ") || value.includes("\t")) return undefined
+  return refusedIdentifierCharacter.test(value) ? undefined : value
+}
+
+export function journalExactIdentifierRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readJournalExactIdentifierWord(value) === undefined
+}

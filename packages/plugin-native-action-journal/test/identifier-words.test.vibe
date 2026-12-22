@@ -1,0 +1,114 @@
+// spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"; spec/nativeActionJournal/index.md, "A reservation binds the owner scope, proposal, operation and record digest"; spec/nativeActionJournal/index.md, "Every non-vacant journal entry holds a valid reservation and applying attempt identity"
+import { assert, it } from "@effect/vitest"
+import {
+  ActionJournalRefused,
+  currentJournalEntry,
+  finishJournalEntry,
+  journalExactIdentifierRefused,
+  journalIdentifierRefused,
+  markJournalEntryApplying,
+  nativeActionJournalMachine,
+  readJournalEntry,
+  readJournalExactIdentifierWord,
+  readJournalIdentifierWord,
+  reserveJournalEntry,
+  type Reservation,
+} from "../src/index.vibe"
+
+const sampleReservation: Reservation = {
+  ownerScope: "owner-1",
+  proposalId: "prop-42",
+  operationId: "op-42",
+  operationHash: "sha256:op42",
+  recordDigest: "sha256:rec42",
+}
+
+it.effect('Journal identifier words read shipped spellings exactly, fold edge padding, refuse blank and respelled (spec/nativeActionJournal/index.md, "A reservation binds the owner scope, proposal, operation and record digest")', () => effect {
+  try Effect.try(() => {
+    for (const value of ["owner-1", "prop-42", "op-42", "attempt-1", "__proto__", "constructor"]) {
+      assert.strictEqual(readJournalIdentifierWord(value), value)
+      assert.strictEqual(journalIdentifierRefused(value), false)
+    }
+    assert.strictEqual(readJournalIdentifierWord("  owner-1  "), "owner-1")
+    assert.strictEqual(readJournalIdentifierWord("\tprop-42\t"), "prop-42")
+    assert.strictEqual(readJournalIdentifierWord("OWNER-1"), "OWNER-1")
+    assert.strictEqual(readJournalIdentifierWord("   "), undefined)
+    assert.strictEqual(readJournalIdentifierWord(""), undefined)
+    assert.strictEqual(journalIdentifierRefused("   "), false)
+    assert.strictEqual(journalIdentifierRefused(undefined), false)
+    for (const value of ["owner-1\u200b", "\u00a0prop-42", "op-42\u202e", "attempt\u00001"]) {
+      assert.strictEqual(readJournalIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(journalIdentifierRefused(value), true, JSON.stringify(value))
+    }
+  })
+})
+
+it.effect('Journal digest words stay exact-literal and are never folded into the digest they resemble (spec/nativeActionJournal/index.md, "A reservation binds the owner scope, proposal, operation and record digest")', () => effect {
+  try Effect.try(() => {
+    for (const value of ["sha256:op42", "sha256:rec42", "sha256:sum", "sha256:res", "cancelled-by-owner", "none"]) {
+      assert.strictEqual(readJournalExactIdentifierWord(value), value)
+      assert.strictEqual(journalExactIdentifierRefused(value), false)
+    }
+    for (const value of ["  sha256:op42  ", "\tsha256:rec42\t", "sha256:sum\u200b", "sha256:sum,sha256:res", "sha256: sum"]) {
+      assert.strictEqual(readJournalExactIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(journalExactIdentifierRefused(value), true, JSON.stringify(value))
+    }
+  })
+})
+
+it.effect('A padded reservation binds clean across reserve, replay, read, applying and finish (spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts")', effect () => {
+  provide nativeActionJournalMachine() {
+    const blankReserve = reserveJournalEntry({ ...sampleReservation, ownerScope: "   " }) catch (error) => error instanceof ActionJournalRefused ? "blank" : "other"
+    const respelledReserve = reserveJournalEntry({ ...sampleReservation, proposalId: "prop-42\u200b" }) catch (error) => error instanceof ActionJournalRefused ? "respelled" : "other"
+    const paddedDigestReserve = reserveJournalEntry({ ...sampleReservation, operationHash: "  sha256:op42  " }) catch (error) => error instanceof ActionJournalRefused ? "padded-digest" : "other"
+    const reserved = try reserveJournalEntry({
+      ownerScope: "  owner-1  ",
+      proposalId: "\tprop-42\t",
+      operationId: " op-42 ",
+      operationHash: "sha256:op42",
+      recordDigest: "sha256:rec42",
+    })
+    const replayedClean = try reserveJournalEntry(sampleReservation)
+    const ownRead = try readJournalEntry("owner-1", "prop-42")
+    const paddedRead = try readJournalEntry("  owner-1  ", "\tprop-42\t")
+    const blankRead = try readJournalEntry("   ", "prop-42")
+    const respelledRead = try readJournalEntry("owner-1\u200b", "prop-42")
+    const caseRead = try readJournalEntry("OWNER-1", "prop-42")
+    const blankAttempt = markJournalEntryApplying("   ") catch (error) => error instanceof ActionJournalRefused ? "blank-attempt" : "other"
+    const respelledAttempt = markJournalEntryApplying("attempt-1\u200b") catch (error) => error instanceof ActionJournalRefused ? "respelled-attempt" : "other"
+    const applying = try markJournalEntryApplying("  attempt-1  ")
+    const respelledFinish = finishJournalEntry({
+      reserved: sampleReservation,
+      terminal: "JournalSucceeded",
+      summaryDigest: "sha256:sum\u200b",
+      resultDigest: "sha256:res",
+    }) catch (error) => error instanceof ActionJournalRefused ? "respelled-finish" : "other"
+    const finished = try finishJournalEntry({
+      reserved: { ...sampleReservation, ownerScope: " owner-1 ", proposalId: " prop-42 " },
+      terminal: "JournalSucceeded",
+      summaryDigest: "sha256:sum",
+      resultDigest: "sha256:res",
+    })
+    const finalEntry = try currentJournalEntry()
+
+    try Effect.try(() => {
+      assert.strictEqual(blankReserve, "blank")
+      assert.strictEqual(respelledReserve, "respelled")
+      assert.strictEqual(paddedDigestReserve, "padded-digest")
+      assert.strictEqual(reserved.tag, "Reserved")
+      assert.strictEqual(replayedClean.tag, "Reserved")
+      assert.isTrue(Option.isSome(ownRead))
+      assert.isTrue(Option.isSome(paddedRead))
+      assert.isTrue(Option.isNone(blankRead))
+      assert.isTrue(Option.isNone(respelledRead))
+      assert.isTrue(Option.isNone(caseRead))
+      assert.strictEqual(blankAttempt, "blank-attempt")
+      assert.strictEqual(respelledAttempt, "respelled-attempt")
+      assert.strictEqual(applying.tag, "Applying")
+      if (applying.tag === "Applying") assert.strictEqual(applying.attemptId, "attempt-1")
+      assert.strictEqual(respelledFinish, "respelled-finish")
+      assert.strictEqual(finished.tag, "Terminal")
+      assert.strictEqual(finalEntry.tag, "Terminal")
+    })
+  }
+})
