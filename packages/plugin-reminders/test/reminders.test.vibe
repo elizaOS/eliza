@@ -777,3 +777,28 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
+
+it.effect("A reminder that gains a due date gains its alert task (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const said = try tryPromise(async () => {
+    const created = itemOf(await phone.call("POST", "/api/reminders/items", { title: "Call the dentist" }))
+    const dated = await phone.call("PATCH", `/api/reminders/items/${created.id}`, { dueDate: "2026-12-01", dueMinute: 9 * 60 })
+    const item = itemOf(dated)
+    const quiet = itemOf(await phone.call("POST", "/api/reminders/items", { title: "Water the plants", dueDate: "2026-12-01", dueMinute: 8 * 60, alertMinutes: null }))
+    const moved = itemOf(await phone.call("PATCH", `/api/reminders/items/${quiet.id}`, { dueMinute: 10 * 60 }))
+    return {
+      created: { dueDate: created.dueDate, alertMinutes: created.alertMinutes, agentTaskId: created.agentTaskId },
+      dated: { status: dated.status, dueDate: item.dueDate, alertMinutes: item.alertMinutes, task: scheduled.tasks.get(item.agentTaskId ?? "")?.trigger },
+      quiet: { alertMinutes: quiet.alertMinutes, agentTaskId: quiet.agentTaskId },
+      moved: { alertMinutes: moved.alertMinutes, agentTaskId: moved.agentTaskId },
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    created: { dueDate: null, alertMinutes: null, agentTaskId: null },
+    dated: { status: 200, dueDate: "2026-12-01", alertMinutes: 0, task: { kind: "once", atIso: "2026-12-01T14:00:00.000Z" } },
+    quiet: { alertMinutes: null, agentTaskId: null },
+    moved: { alertMinutes: null, agentTaskId: null },
+  }))
+})
