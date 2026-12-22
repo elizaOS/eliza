@@ -24,7 +24,11 @@ module node {
   const commandExistsCache = new Map<string, boolean>()
 
   export function boundedNativeTimeout(timeoutMs: number | undefined): number {
-    return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : 10_000
+    // execFile requires an unsigned integer timeout; anything else
+    // (non-finite, non-positive, fractional, enormous) is normalised
+    // instead of throwing ERR_OUT_OF_RANGE at the call site.
+    if (timeoutMs === undefined || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return 10_000
+    return Math.min(Math.floor(timeoutMs), 600_000)
   }
 
   /** @throws {never} */
