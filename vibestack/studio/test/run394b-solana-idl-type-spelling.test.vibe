@@ -9,5 +9,7 @@ it("A Solana IDL reads past its spelling", () => {
   assert.strictEqual(root.program.name, "program")
   assert.strictEqual(root.program.instructions[0].arguments[0].type.kind, "numberTypeNode")
   assert.strictEqual(root.program.instructions[0].arguments[1].type.kind, "publicKeyTypeNode")
-  assert.deepStrictEqual(solanaValue({ name: "prog\u2066ram", docs: [" keep\nme\u200d "], default: " padded ", ["a\u2069"]: 1, a: 2 }), { name: "program", docs: [" keep\nme\u200d "], default: " padded ", a: 1 })
+  assert.deepStrictEqual(solanaValue({ name: "prog\u2066ram", docs: [" keep\nme\u200d "], default: " padded " }), { name: "program", docs: [" keep\nme\u200d "], default: " padded " })
+  assert.deepStrictEqual(solanaValue({ type: { defined: "Foo\u2069" }, generic: "T\u2069" }), { type: { defined: "Foo" }, generic: "T" })
+  assert.throws(() => solanaValue({ ["a\u2069"]: 1, a: 2 }), /collide after canonicalisation/)
 })

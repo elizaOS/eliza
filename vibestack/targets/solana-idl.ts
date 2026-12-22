@@ -120,7 +120,7 @@ export function solanaText(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
 }
 
-const SOLANA_FIELDS = new Set(["name", "kind", "type", "fieldName", "guard", "variant", "base"]);
+const SOLANA_FIELDS = new Set(["name", "kind", "type", "fieldName", "guard", "variant", "base", "defined", "generic"]);
 
 export function solanaValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
   // Keys read however they are spelled; only the identifier fields above
@@ -144,7 +144,12 @@ export function solanaValue(value: unknown, seen: WeakMap<object, unknown> = new
     seen.set(value, plain);
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
       const name = solanaText(key);
-      if (Object.hasOwn(plain, name)) continue;
+      if (Object.hasOwn(plain, name)) {
+        // Two keys that plain-read the same are a clash, never a silent drop.
+        if (JSON.stringify(plain[name]) !== JSON.stringify(solanaValue(item, seen, name)))
+          throw new Error(`Solana IDL keys collide after canonicalisation: ${name}`);
+        continue;
+      }
       Object.defineProperty(plain, name, { value: solanaValue(item, seen, name), enumerable: true, writable: true, configurable: true });
     }
     return plain;
@@ -508,6 +513,8 @@ export function indexDefinedTypes(program: CodamaRootNode["program"]): Map<strin
   program = solanaValue(program) as CodamaRootNode["program"];
   const definedTypes = new Map<string, CodamaTypeNode>();
   for (const dt of program.definedTypes) {
+    if (definedTypes.has(dt.name))
+      throw new Error(`Solana IDL defined types collide after canonicalisation: ${dt.name}`);
     definedTypes.set(dt.name, dt.type);
     definedTypes.set(normalizeName(dt.name), dt.type);
   }
