@@ -949,7 +949,7 @@ function scanYamlUnquoted(text: string, onChar: (ch: string, index: number) => b
     } else if (quote === "'") {
       if (ch === "'" && text[i + 1] === "'") i++;
       else if (ch === "'") quote = undefined;
-    } else if (ch === "'" || ch === '"') {
+    } else if ((ch === "'" || ch === '"') && (i === 0 || /[\s,\[{\-:]/.test(text[i - 1]!))) {
       quote = ch;
     } else if (onChar(ch, i) === true) {
       return;
