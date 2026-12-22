@@ -1,0 +1,21 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import { normalizeCharacterInput } from "../src/character.vibe"
+
+it("keeps a document declared in both documents and knowledge once (spec/core/runtime.md, \"Story: Initialize an explicit host composition\")", () => {
+  const normalized = normalizeCharacterInput({
+    name: "Guide",
+    documents: ["docs/guide.md"],
+    knowledge: [
+      "docs/guide.md",
+      { directory: "docs", shared: true },
+      { directory: "docs", shared: true },
+      { directory: "docs", shared: false },
+    ],
+  })
+  assert.deepStrictEqual(normalized.documents, [
+    { item: { case: "path", value: "docs/guide.md" } },
+    { item: { case: "directory", value: { path: "docs", shared: true } } },
+    { item: { case: "directory", value: { path: "docs", shared: false } } },
+  ])
+})
