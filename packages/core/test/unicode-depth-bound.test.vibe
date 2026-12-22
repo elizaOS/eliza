@@ -6,4 +6,6 @@ it("NaN schema depth falls back to the cap", () => {
   assert.strictEqual(boundedWellFormedDepth(Number.POSITIVE_INFINITY), 64)
   assert.strictEqual(boundedWellFormedDepth(undefined), 64)
   assert.strictEqual(boundedWellFormedDepth(8), 8)
+  assert.strictEqual(boundedWellFormedDepth(100000), 64)
+  assert.strictEqual(boundedWellFormedDepth(-5), 0)
 })

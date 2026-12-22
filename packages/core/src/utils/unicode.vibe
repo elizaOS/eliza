@@ -50,7 +50,12 @@ export const MAX_WELL_FORMED_DEPTH = 64
 export const MAX_WELL_FORMED_VISITS = 65_536
 
 export function boundedWellFormedDepth(value: number | undefined): number {
-  return value !== undefined && Number.isFinite(value) ? value : MAX_WELL_FORMED_DEPTH
+  // The cap is a maximum, not only a NaN guard: a finite value above it
+  // clamps down to it, and a negative maximum clamps to 0 (root only)
+  // instead of naming a depth no walk can satisfy.
+  return value !== undefined && Number.isFinite(value)
+    ? Math.min(MAX_WELL_FORMED_DEPTH, Math.max(0, value))
+    : MAX_WELL_FORMED_DEPTH
 }
 
 module walk {
