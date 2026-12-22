@@ -68,7 +68,7 @@ export function normalizeClockTimeZone(zone: unknown): string | undefined {
   if (typeof zone !== "string") return undefined
   if (zone === "+00:00" || zone === "-00:00") return "UTC"
   if (/^[+-](?:[01]\d|2[0-3]):[0-5]\d$/u.test(zone)) return resolveZone(zone) !== undefined ? zone : undefined
-  return /^[A-Za-z_]+(?:\/[A-Za-z0-9_+.-]+)*$/u.test(zone) && zone.length <= 100 && resolveZone(zone) !== undefined ? zone : undefined
+  return /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+.-]+)*$/u.test(zone) && zone.length <= 100 && resolveZone(zone) !== undefined ? zone : undefined
 }
 
 module node {
