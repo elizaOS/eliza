@@ -9,8 +9,21 @@ module node {
   import { tmpdir } from "node:os"
   import * as path from "node:path"
 
-  export function artifactBaseDir(): string {
-    return path.join(tmpdir(), "eliza-coding-tools-artifacts")
+  let artifactBase: { readonly tmp: string; readonly dir: Promise<string> } | undefined
+
+  export async function ensureArtifactBaseDir(): Promise<string> {
+    const tmp = tmpdir()
+    if (!artifactBase || artifactBase.tmp !== tmp) {
+      const dir = fs.mkdtemp(path.join(tmp, "eliza-coding-tools-artifacts-")).then(async (created) => {
+        await fs.chmod(created, 0o700).catch(() => undefined)
+        return created
+      })
+      artifactBase = { tmp, dir }
+      dir.catch(() => {
+        if (artifactBase?.dir === dir) artifactBase = undefined
+      })
+    }
+    return artifactBase.dir
   }
 
   export async function writeArtifactFile(dir: string, fileName: string, content: string): Promise<string> {
@@ -97,7 +110,7 @@ module node {
   }
 }
 
-import { artifactBaseDir, artifactIndex, readArtifactFile, removeArtifactDir, snapshotDirectoryFiles, writeArtifactFile } from node
+import { artifactIndex, ensureArtifactBaseDir, readArtifactFile, removeArtifactDir, snapshotDirectoryFiles, writeArtifactFile } from node
 
 export interface FileReadReferenceEntry {
   readonly token: string
@@ -241,7 +254,13 @@ export async function persistShellOutputArtifact(options: {
     }
   }
   const handle = `${options.kind ?? "shell"}_${newUuid().replace(/-/g, "").slice(0, 20)}`
-  const directory = `${artifactBaseDir()}/${handle}`
+  let baseDir: string
+  try {
+    baseDir = await ensureArtifactBaseDir()
+  } catch {
+    throw new Error("Could not persist tool output artifact")
+  }
+  const directory = `${baseDir}/${handle}`
   const [stdoutPath, stderrPath] = await Promise.allSettled([
     writeArtifactFile(directory, "stdout.txt", options.stdout),
     writeArtifactFile(directory, "stderr.txt", options.stderr),

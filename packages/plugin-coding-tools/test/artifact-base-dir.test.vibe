@@ -1,0 +1,55 @@
+// spec/codingTools/shellSession.md, "Leased output artifacts allow bounded paging until lease expiration"
+module node {
+  import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs"
+  import * as os from "node:os"
+  import * as path from "node:path"
+
+  const savedTmpEnv: Record<string, string | undefined> = {}
+
+  export function plantPredictableArtifactLink(): { readonly tmpRoot: string; readonly target: string } {
+    const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "artifact-base-"))
+    const target = path.join(tmpRoot, "link-target")
+    mkdirSync(target)
+    symlinkSync(target, path.join(tmpRoot, "eliza-coding-tools-artifacts"), "junction")
+    for (const key of ["TMPDIR", "TEMP", "TMP"]) {
+      savedTmpEnv[key] = process.env[key]
+      process.env[key] = tmpRoot
+    }
+    return { tmpRoot, target }
+  }
+
+  export function listNames(dir: string): readonly string[] {
+    return readdirSync(dir)
+  }
+
+  export function restoreTmpEnvAndRemove(tmpRoot: string): void {
+    for (const key of ["TMPDIR", "TEMP", "TMP"]) {
+      if (savedTmpEnv[key] === undefined) delete process.env[key]
+      else process.env[key] = savedTmpEnv[key]
+    }
+    rmSync(tmpRoot, { recursive: true, force: true })
+  }
+}
+import { listNames, plantPredictableArtifactLink, restoreTmpEnvAndRemove } from node
+import { assert, describe, it } from "@effect/vitest"
+import { deleteShellOutputArtifact, persistShellOutputArtifact } from "../src/lib/artifacts.vibe"
+
+describe("shell output artifacts (spec/codingTools/shellSession.md, \"Leased output artifacts allow bounded paging until lease expiration\")", () => {
+  it.effect("a pre-planted link at the predictable artifact path receives no artifact files", effect {
+    const planted = plantPredictableArtifactLink()
+    const runtime = {}
+    const artifact = try promise(() => persistShellOutputArtifact({
+      runtime,
+      conversationId: "conv-1",
+      stdout: "hello\n",
+      stderr: "",
+    }))
+    try Effect.try(() => {
+      assert.include(artifact.directory, "eliza-coding-tools-artifacts-")
+      assert.notInclude(artifact.directory, `eliza-coding-tools-artifacts/${artifact.handle}`)
+      assert.deepStrictEqual(listNames(planted.target), [])
+    })
+    try promise(() => deleteShellOutputArtifact({ runtime, conversationId: "conv-1", handle: artifact.handle }))
+    restoreTmpEnvAndRemove(planted.tmpRoot)
+  })
+})
