@@ -34,6 +34,9 @@ it.effect("sanitizeSpeechText strips bare www, ftp/ftps, and mailto addresses wi
     versionNumber: sanitizeSpeechText("Upgrade to version 1.2.3 today."),
     abbreviationEg: sanitizeSpeechText("Use a browser, e.g. Firefox, today."),
     fileNames: sanitizeSpeechText("Edit index.ts and www.ts."),
+    hindi: sanitizeSpeechText("हिन्दी"),
+    thai: sanitizeSpeechText("สวัสดี"),
+    persianZwnj: sanitizeSpeechText("می\u200cخواهم"),
   }, {
     bareWww: "Visit for details.",
     wwwWordSpacing: "see now",
