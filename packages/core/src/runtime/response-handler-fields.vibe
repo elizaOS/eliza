@@ -403,6 +403,16 @@ module edge {
     return include ? [...include].sort().join("\0") : ""
   }
 
+  function deepCopySchemaValue(value: unknown): unknown {
+    if (Array.isArray(value)) return value.map(deepCopySchemaValue)
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, entry]) => [key, deepCopySchemaValue(entry)]),
+      )
+    }
+    return value
+  }
+
   export class ResponseHandlerFieldRegistry {
     private evaluators = new Map<string, ResponseHandlerFieldEvaluator>()
     private cachedSchema: JSONSchema | null = null
@@ -444,15 +454,11 @@ module edge {
     composeSchema(options: ResponseHandlerFieldSelectionOptions = {}): JSONSchema {
       const selectionKey = fieldSelectionKey(options)
       if (!selectionKey && this.cachedSchema) {
-        return {
-          ...this.cachedSchema,
-          properties: { ...this.cachedSchema.properties },
-          required: [...(this.cachedSchema.required ?? [])],
-        }
+        return deepCopySchemaValue(this.cachedSchema) as JSONSchema
       }
       const sorted = this.sortedEvaluators(options)
       const properties: Record<string, JSONSchema> = Object.fromEntries(
-        sorted.map((evaluator) => [evaluator.name, evaluator.schema]),
+        sorted.map((evaluator) => [evaluator.name, deepCopySchemaValue(evaluator.schema) as JSONSchema]),
       )
       const required: string[] = sorted.map((evaluator) => evaluator.name)
       const schema: JSONSchema = {
@@ -464,7 +470,7 @@ module edge {
       if (selectionKey) return schema
       this.cachedSchema = schema
       this.cachedSchemaSignature = JSON.stringify(schema)
-      return schema
+      return deepCopySchemaValue(schema) as JSONSchema
     }
 
     /** @throws {never} */

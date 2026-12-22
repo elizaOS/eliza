@@ -186,9 +186,12 @@ it("keeps response-handler field registry caches and __proto__ fields intact", a
   expect(JSON.parse(JSON.stringify(schema)).properties).toHaveProperty("__proto__");
   delete schema.properties?.reply;
   schema.required?.pop();
+  const nested = registry.composeSchema();
+  (nested.properties?.reply as { type?: string }).type = "number";
   const again = registry.composeSchema();
   expect(again.required).toEqual(["__proto__", "reply"]);
   expect(Object.keys(again.properties ?? {})).toEqual(["__proto__", "reply"]);
+  expect((again.properties?.reply as { type?: string }).type).toBe("string");
   expect(registry.composeSchemaSignature()).toBe(JSON.stringify(again));
 
   const dispatched = await registry.dispatch({
