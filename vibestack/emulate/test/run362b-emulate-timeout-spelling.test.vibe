@@ -8,4 +8,7 @@ it("No emulator timeout reads from a spelling that is not an integer", () => {
   assert.strictEqual(timeoutMsOf("3000000000"), undefined)
   assert.strictEqual(timeoutMsOf("007"), 7)
   assert.strictEqual(timeoutMsOf("2147483647"), 2147483647)
+  assert.strictEqual(timeoutMsOf("250.0"), undefined)
+  assert.strictEqual(timeoutMsOf("+250"), undefined)
+  assert.strictEqual(timeoutMsOf(" 250"), undefined)
 })
