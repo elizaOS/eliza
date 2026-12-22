@@ -123,5 +123,7 @@ export effect function snoozeFollowing(book: Book, item: ReminderItem, untilMs: 
   }
   const snoozed = (try patchItem(book, item.id, { snoozedUntilMs: untilMs, notifiedAtMs: null })) ?? item
   if (snoozed.agentTaskId !== null) return { item: snoozed, followed: true }
-  return try makeTask(book, tasks, snoozed, untilMs)
+  const made = try makeTask(book, tasks, snoozed, untilMs)
+  if (made.followed) return made
+  return { item: (try patchItem(book, item.id, { snoozedUntilMs: item.snoozedUntilMs, notifiedAtMs: item.notifiedAtMs })) ?? item, followed: false }
 }
