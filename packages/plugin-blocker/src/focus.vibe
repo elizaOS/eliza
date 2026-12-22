@@ -54,7 +54,14 @@ export function createNativeFocusBackend(app: AppBlockerPlugin = AppBlocker, web
 const foldCase = (id: string) => id.toLowerCase()
 
 function canonicalWebsiteDomain(target: string): string {
-  const withoutScheme = target.trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//u, "").replace(/^\/\//u, "").replace(/^https?:/u, "")
+  const trimmed = target.trim().toLowerCase()
+  const scheme = trimmed.match(/^([a-z][a-z0-9+.-]*):(\/\/)?/u)
+  const schemeName = scheme?.[1] ?? ""
+  if (scheme && !["http", "https", "ws", "wss", "ftp"].includes(schemeName)) {
+    const rest = trimmed.slice(scheme[0].length)
+    if (scheme[2] || (!schemeName.includes(".") && !/^\d/u.test(rest))) return ""
+  }
+  const withoutScheme = trimmed.replace(/^[a-z][a-z0-9+.-]*:\/\//u, "").replace(/^\/\//u, "").replace(/^https?:/u, "")
   const authority = withoutScheme.split(/[/?#]/u)[0] ?? ""
   const host = authority.slice(authority.lastIndexOf("@") + 1)
   return host.replace(/:\d+$/u, "").replace(/\.$/u, "")
