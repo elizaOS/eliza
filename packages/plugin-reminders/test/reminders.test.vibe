@@ -777,3 +777,21 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
+
+it.effect("A reminder task naming a day that does not exist creates no reminder on a later day (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const taskRow = (taskId: string, atIso: string, title: string): Row => ({
+    taskId, kind: "personal-assistant.reminder", ownerVisible: true, promptInstructions: title,
+    trigger: { kind: "once", atIso }, metadata: { title },
+    status: "Scheduled", firedAt: undefined, lastDecisionLog: undefined, revision: 1,
+  })
+  scheduled.tasks.set("bad-day", taskRow("bad-day", "2026-02-30T14:00:00.000Z", "Pay rent"))
+  scheduled.tasks.set("good-day", taskRow("good-day", "2026-12-03T14:00:00.000Z", "Call mom"))
+  const phone = phoneOver(dir, scheduled.port)
+  const items = try tryPromise(async () => bodySnapshot(await phone.call("GET", "/api/reminders")).items)
+  try Effect.try(() => assert.deepStrictEqual(
+    items.map((item) => [item.title, item.dueDate, item.agentTaskId]),
+    [["Call mom", "2026-12-03", "good-day"]],
+  ))
+})
