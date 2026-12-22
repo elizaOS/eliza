@@ -20,7 +20,7 @@ import { cachedProviderInputAllowed, observeProviderCredential, type ProviderObs
 import { cachedGrantExpiry, cachedGrantRefusal, inferenceCredential } from "./inference-admission.vibe"
 import { canReturnUnpreparedInferenceState, deferInferenceSweep, inferenceDrainKey, type InferenceCache } from "./inference-cache.vibe"
 import { admission, initial as emptyHold } from "../../gen/cloud__shared__metering.effect.vibe"
-import { readOnlyDispatch, takeProviderCapacity, dispatchCachedSpeechWindow, finishInference, fundCachedSpeechWindow, type CachedSpeechHolds, type SpeechWindowOpening, type CachedInference } from "./inference-metering.vibe"
+import { readOnlyDispatch, takeProviderCapacity, dispatchCachedSpeechWindow, finishInference, fundCachedSpeechWindow, settleUnsentSpeechWindow, type CachedSpeechHolds, type SpeechWindowOpening, type CachedInference } from "./inference-metering.vibe"
 import type { DeferInference, InferenceRuntime } from "./inference-runtime.vibe"
 
 export type { Session, SessionEnd, WindowAdmission, WindowUsage }
@@ -909,7 +909,12 @@ export function cachedRelaySession(runtime: InferenceRuntime): RelaySession {
       synthesize: { key: holdKey(opened.organizationId, id, "Synthesize", window), quote: quoteOf("Synthesize", rates) }
     }, supplier)
     if (funding.kind === "short") return funding
-    state = try apply(state, { type: "admitWindow", window, expiresAt, now, funded: true, allowanceAvailable: true })
+    state = apply(state, { type: "admitWindow", window, expiresAt, now, funded: true, allowanceAvailable: true }) catch effect (failure) => {
+      try Effect.ignoreCause(settleUnsentSpeechWindow(access, socketKey(cache, id), funding.holds, supplier),
+        { log: "Warn", message: "Unsent realtime speech receipts await recovery" })
+      if (failure instanceof Rejected) throw refused("SessionClosed")
+      throw failure
+    }
     windows.set(window, { access, rates, expiresAt, supplierStartsBefore: funding.supplierStartsBefore,
       dispatched: opening === "first", receipt: { kind: "reserved", holds: funding.holds } })
     access.background(flushDailyUse(cache, funding.holds.transcribe))

@@ -675,7 +675,7 @@ function speechPermitKey(cache: InferenceCache, supplier: PublicInferencePermit)
   return cache.prefix + "usage:permit:" + supplier.id
 }
 
-effect function settleUnsentSpeechWindow(access: CachedInference, socket: string, holds: CachedSpeechHolds, supplier?: PublicInferencePermit) {
+export effect function settleUnsentSpeechWindow(access: CachedInference, socket: string, holds: CachedSpeechHolds, supplier?: PublicInferencePermit) {
   const { cache, grant } = access
   const now = try Clock.currentTimeMillis
   const keys = [socket, queueKey(cache), fundingKey(cache, grant.caller.organizationId),
