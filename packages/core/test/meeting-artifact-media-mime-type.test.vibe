@@ -1,0 +1,92 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(mimeType: unknown): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform: "local",
+      consent: { state: "granted" },
+      retentionPolicy: {
+        retainAudio: true,
+        retainTranscript: true,
+        scope: "owner-private",
+      },
+    },
+    media: [{
+      id: "media-1",
+      url: "/api/media/0123456789abcdef.mp3",
+      mimeType,
+    }],
+    sourceStreams: [{ id: "stream-1", kind: "local_mic", mediaRefId: "media-1" }],
+    platformParticipants: [],
+    diarizedSpeakers: [{ id: "speaker-1", sourceStreamIds: ["stream-1"] }],
+    entityBindings: [],
+    transcriptSpans: [{
+      id: "span-1",
+      sourceStreamId: "stream-1",
+      speakerId: "speaker-1",
+      startMs: 1000,
+      endMs: 2000,
+      text: "hello",
+      words: [{ text: "hello", startMs: 1000, endMs: 2000 }],
+    }],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+const ERROR =
+  "media[0].mimeType must be a media type of the form type/subtype"
+
+it("rejects a media mimeType that is not a type/subtype media type", () => {
+  for (
+    const mimeType of [
+      "banana",
+      "audio",
+      "/mpeg",
+      "audio/",
+      "audio mpeg",
+      "audio / mpeg",
+      "audio/mpeg/extra",
+      " audio/mpeg",
+    ]
+  ) {
+    const res = validateMeetingArtifact(validArtifact(mimeType))
+    assert.strictEqual(res.valid, false)
+    assert.include(res.errors, ERROR)
+  }
+})
+
+it("still rejects a missing or non-string mimeType as required", () => {
+  for (const mimeType of [undefined, "", "  ", 42, null, {}]) {
+    const res = validateMeetingArtifact(validArtifact(mimeType))
+    assert.strictEqual(res.valid, false)
+    assert.include(res.errors, "media[0].mimeType is required")
+  }
+})
+
+it("accepts the media types producers emit, with parameters", () => {
+  for (
+    const mimeType of [
+      "audio/mpeg",
+      "audio/wav",
+      "audio/mp4",
+      "video/mp4",
+      "text/vtt",
+      "image/png",
+      "application/octet-stream",
+      "text/vtt; charset=utf-8",
+    ]
+  ) {
+    const res = validateMeetingArtifact(validArtifact(mimeType))
+    assert.strictEqual(res.valid, true)
+    assert.deepStrictEqual(res.errors, [])
+  }
+})
