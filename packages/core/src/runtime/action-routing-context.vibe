@@ -33,7 +33,12 @@ const VALID_REPLY_OWNERS = new Set<string>(["planner"])
 const VALID_MODEL_CLASSES = new Set<string>(["TEXT_LARGE", "TEXT_SMALL", "LOCAL"])
 
 function readOwnData<T>(obj: Record<string, unknown>, key: string): T | undefined {
-  const desc = Object.getOwnPropertyDescriptor(obj, key)
+  let desc: PropertyDescriptor | undefined
+  try {
+    desc = Object.getOwnPropertyDescriptor(obj, key)
+  } catch {
+    return undefined
+  }
   if (!desc || !("value" in desc)) {
     return undefined
   }

@@ -72,6 +72,12 @@ describe("action-routing-context hardening", () => {
       expect(active?.replyOwner).toBeUndefined()
     })
 
+    const revocable = Proxy.revocable({ actionName: "TEST_ACTION" }, {})
+    revocable.revoke()
+    runWithActionRoutingContext(revocable.proxy as unknown as ActionRoutingContext, () => {
+      expect(getActionRoutingContext()).toBeUndefined()
+    })
+
     for (const invalid of [null, "bad", 42, { modelClass: "TEXT_SMALL" }, { actionName: "", modelClass: "TEXT_SMALL" }, { actionName: "   ", modelClass: "LOCAL" }]) {
       runWithActionRoutingContext(invalid as unknown as ActionRoutingContext, () => {
         expect(getActionRoutingContext()).toBeUndefined()
