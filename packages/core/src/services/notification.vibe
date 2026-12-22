@@ -8,9 +8,6 @@ import { loadService, serviceContractKey, serviceOf } from "../kinds/service.vib
 import { logger } from "../logger.vibe"
 import {
   type AgentNotification,
-  DEFAULT_NOTIFICATION_CATEGORY,
-  DEFAULT_NOTIFICATION_SOURCE,
-  defaultPriorityForCategory,
   NATIVE_NOTIFICATION_PAGE_BYTES,
   NATIVE_NOTIFICATION_PAGE_LIMIT,
   NATIVE_NOTIFICATION_RECORD_BYTES,
@@ -22,11 +19,16 @@ import {
   type NotificationEventData,
   type NotificationInboxSnapshot,
   type NotificationInput,
-  type NotificationPriority,
   type NotificationQuery,
   SILENT_TIER_DEFAULT_EXPIRY_MS,
   tierForPriority,
 } from "../types/notification.vibe"
+import {
+  readNotificationCategory,
+  readNotificationIdentifierWord,
+  readNotificationTitle,
+  resolveNotificationAdmissionWords,
+} from "./notification-admission-words.vibe"
 import type { AgentEventObserver } from "./agent-event.vibe"
 import { asUUID, type JsonValue, type UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
@@ -403,7 +405,9 @@ effect function hydrate(inbox: Inbox) {
   const stored = try foreign(() => inbox.runtime.getCache<unknown>(cacheKey(inbox)))
   if (stored == null || Array.isArray(stored)) {
     inbox.notifications = Array.isArray(stored)
-      ? stored.filter((n) => n && typeof n.id === "string" && n.title)
+      ? stored
+        .filter((n) => n && typeof n.id === "string" && n.title)
+        .map((n) => ({ ...n, ...resolveNotificationAdmissionWords(n) }))
       : []
     for (const n of inbox.notifications) {
       if (Object.hasOwn(inbox.nativeSequences, n.id)) throw inboxInvalid("Duplicate persisted notification id")
@@ -468,7 +472,10 @@ effect function restore(inbox: Inbox, value: unknown) {
     }
     previous = sequence
   }
-  inbox.notifications = state.notifications
+  inbox.notifications = state.notifications.map((n) => ({
+    ...n,
+    ...resolveNotificationAdmissionWords(n),
+  }))
   inbox.nativeEpoch = state.nativeEpoch
   inbox.nativeSequence = state.nativeSequence
   inbox.nativeSequences = state.nativeSequences
@@ -513,7 +520,10 @@ effect function ensureGroupedNotification(
   const admitted = copyNotification(input)
   return try enqueueWrite(inbox, effect {
     const now = Date.now()
-    const grouped = inbox.notifications.filter((entry) => entry.groupKey === admitted.groupKey && !isExpired(entry, now))
+    const groupKey = readNotificationIdentifierWord(admitted.groupKey)
+    const grouped = groupKey === undefined
+      ? []
+      : inbox.notifications.filter((entry) => entry.groupKey === groupKey && !isExpired(entry, now))
     if (grouped.length === 1 && try foreignSync(() => isExact(copyNotification(grouped[0])))) {
       return withNativeCoordinates(inbox, grouped[0])
     }
@@ -522,17 +532,15 @@ effect function ensureGroupedNotification(
 }
 
 effect function notifySerialized(inbox: Inbox, input: NotificationInput, coalesceGroup: boolean) {
-  const title = input.title?.trim()
+  const title = readNotificationTitle(input.title)
   if (!title) {
     throw new TitleRequired({ message: "[NotificationService] notification.title is required" })
   }
   if (inbox.nativeSequence >= Number.MAX_SAFE_INTEGER) {
     throw new NotificationNativeError("NOTIFICATION_SEQUENCE_EXHAUSTED", "Notification sequence exhausted", 503)
   }
-  const category = input.category ?? DEFAULT_NOTIFICATION_CATEGORY
-  const priority: NotificationPriority = input.priority ?? defaultPriorityForCategory(category)
+  const { category, priority, source, groupKey } = resolveNotificationAdmissionWords(input)
   const createdAt = Date.now()
-  const groupKey = input.groupKey
   inbox.notifications = inbox.notifications.filter((n) => !isExpired(n, createdAt))
   let superseded: AgentNotification | undefined
   if (groupKey) {
@@ -548,13 +556,13 @@ effect function notifySerialized(inbox: Inbox, input: NotificationInput, coalesc
     id: try asUUID(randomUuid()),
     title,
     body: input.body?.trim()
-      ? category === "reminder" && input.source === "assistant"
+      ? category === "reminder" && source === "assistant"
         ? input.body
         : input.body.trim()
       : undefined,
     category,
     priority,
-    source: input.source ?? DEFAULT_NOTIFICATION_SOURCE,
+    source,
     deepLink: input.deepLink,
     icon: input.icon,
     groupKey,
@@ -807,7 +815,8 @@ effect function markRead(inbox: Inbox, id: string) {
   return true
 }
 
-effect function markReadByGroupKey(inbox: Inbox, groupKey: string) {
+effect function markReadByGroupKey(inbox: Inbox, givenGroupKey: string) {
+  const groupKey = readNotificationIdentifierWord(givenGroupKey)
   if (!groupKey) return 0
   const now = Date.now()
   const changedNotifications: AgentNotification[] = []
@@ -921,7 +930,8 @@ export class NotificationService extends Service {
       result = result.filter((n) => !n.readAt)
     }
     if (query.category) {
-      result = result.filter((n) => n.category === query.category)
+      const category = readNotificationCategory(query.category)
+      result = result.filter((n) => n.category === category)
     }
     if (typeof query.limit === "number" && query.limit >= 0) {
       result = result.slice(0, query.limit)

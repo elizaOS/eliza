@@ -1,0 +1,100 @@
+// spec/core/notifications/index.md, "An explicit priority wins, otherwise the category sets it"; spec/core/notifications/index.md, "A native record carries only closed presentation data, and a workflow notice its exact run route"; spec/core/notifications/startup.md, "Hydration validates every row and the complete coordinate map"
+//
+// One shared reader for the notification admission words: the
+// category, the priority, and the source and group-key identifier
+// words, plus the title presence check. Each admission site used
+// to accept these words bare: a category written "approval" with
+// an invisible character or padding was stored as written, so it
+// took the default priority instead of the approval priority, a
+// respelled "system" or "low" lost its silent tier and default
+// expiry and still counted as unread, a respelled "workflow" or
+// "message" category (or "signal" source) dropped the native
+// workflow route or deep link, unknown category and priority
+// words were admitted into the durable inbox and the native
+// record, and a blank-rendering or bidi source or group key was
+// stored and coalesced on as a real producer or group. An
+// invisible-only title also passed the required-title check.
+//
+// Category and priority are descriptive words with shipped
+// spellings (the notification types), so respelled, padded or
+// case-varied spellings fold to the shipped word; a word naming
+// no shipped category or priority reads as absent, so admission
+// falls back to the default category and the category's default
+// priority instead of storing an unclosed word. Source and
+// group-key identifiers keep their case and internal spaces and
+// gain the trim other identifier words get, but an identifier
+// carrying control, bidi or invisible format characters reads
+// refused: an unreadable source falls back to the default source
+// and an unreadable group key simply does not coalesce. Titles
+// and bodies are free text and are otherwise untouched; only a
+// title with no visible character at all reads as missing.
+import {
+  DEFAULT_NOTIFICATION_CATEGORY,
+  DEFAULT_NOTIFICATION_SOURCE,
+  defaultPriorityForCategory,
+  type NotificationCategory,
+  type NotificationPriority,
+} from "../types/notification.vibe"
+
+// eslint-disable-next-line no-control-regex -- Notification admission words strip C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const invisibleNotificationCharacter = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/g
+// eslint-disable-next-line no-control-regex -- Notification identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedNotificationCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+function foldedNotificationWord(value: unknown): string {
+  return typeof value === "string"
+    ? value.replace(invisibleNotificationCharacter, "").trim().toLowerCase()
+    : ""
+}
+
+export function readNotificationCategory(value: unknown): NotificationCategory | undefined {
+  const word = foldedNotificationWord(value)
+  return word === "reminder" || word === "task" || word === "workflow" || word === "agent"
+    || word === "approval" || word === "message" || word === "health" || word === "system"
+    || word === "general"
+    ? word
+    : undefined
+}
+
+export function readNotificationPriority(value: unknown): NotificationPriority | undefined {
+  const word = foldedNotificationWord(value)
+  return word === "low" || word === "normal" || word === "high" || word === "urgent"
+    ? word
+    : undefined
+}
+
+export function readNotificationIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.replace(/^[ \t]+|[ \t]+$/g, "")
+  if (trimmed === "") return undefined
+  return refusedNotificationCharacter.test(trimmed) ? undefined : trimmed
+}
+
+export function readNotificationTitle(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const title = value.trim()
+  if (title === "") return undefined
+  return title.replace(invisibleNotificationCharacter, "").trim() === "" ? undefined : title
+}
+
+export interface NotificationAdmissionWords {
+  category: NotificationCategory
+  priority: NotificationPriority
+  source: string
+  groupKey: string | undefined
+}
+
+export function resolveNotificationAdmissionWords(input: {
+  category?: unknown
+  priority?: unknown
+  source?: unknown
+  groupKey?: unknown
+}): NotificationAdmissionWords {
+  const category = readNotificationCategory(input.category) ?? DEFAULT_NOTIFICATION_CATEGORY
+  return {
+    category,
+    priority: readNotificationPriority(input.priority) ?? defaultPriorityForCategory(category),
+    source: readNotificationIdentifierWord(input.source) ?? DEFAULT_NOTIFICATION_SOURCE,
+    groupKey: readNotificationIdentifierWord(input.groupKey),
+  }
+}
