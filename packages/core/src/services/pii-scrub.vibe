@@ -133,6 +133,13 @@ effect function handleScrubRequest(scrub: Scrub, payload: PiiScrubRequestPayload
     return
   }
   const rulesetVersion = piiScrubText(payload.rulesetVersion)
+  if (rulesetVersion.length === 0) {
+    runtime.logger.warn(
+      { src: SRC, agentId: runtime.agentId },
+      "Scrub request rulesetVersion renders as nothing, skipping (cannot key done-marker)",
+    )
+    return
+  }
   if (try isScrubDone(runtime, content, rulesetVersion)) {
     runtime.logger.debug(
       { src: SRC, agentId: runtime.agentId, itemRef: payload.itemRef },
