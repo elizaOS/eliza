@@ -3,6 +3,9 @@ import { apkSegmentWritten, safeArchiveEntry } from "../src/image/apk.vibe"
 
 it("No APK entry segment renders as nothing", () => {
   assert.isFalse(apkSegmentWritten("\u200b"))
+  assert.isFalse(apkSegmentWritten("\u2060"))
+  assert.isFalse(apkSegmentWritten("\u00ad"))
+  assert.isFalse(safeArchiveEntry("a/\u2060/b"))
   assert.isFalse(apkSegmentWritten("  "))
   assert.isTrue(apkSegmentWritten("classes.dex"))
   // Win32 strips trailing dots/spaces per segment, so disguised dot
