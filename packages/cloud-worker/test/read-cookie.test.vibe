@@ -1,0 +1,21 @@
+// spec/cloud/identity/sessions.md, "Story: Stay signed in"
+import { assert, describe, it } from "@effect/vitest"
+import { accessCookie, readCookie } from "../src/identity-store.vibe"
+
+function requestWith(cookie: string): Request {
+  return new Request("https://example.com/", { headers: { cookie } })
+}
+
+describe("readCookie", () => {
+  it("reads a session cookie value wrapped in quotes", () => {
+    assert.strictEqual(readCookie(requestWith(`${accessCookie}="eliza_session_abc"`), accessCookie), "eliza_session_abc")
+  })
+
+  it("reads a plain session cookie value beside other cookies", () => {
+    assert.strictEqual(readCookie(requestWith(`theme=dark; ${accessCookie}=eliza_session_abc`), accessCookie), "eliza_session_abc")
+  })
+
+  it("refuses a session cookie named twice", () => {
+    assert.strictEqual(readCookie(requestWith(`${accessCookie}=one; ${accessCookie}=two`), accessCookie), null)
+  })
+})
