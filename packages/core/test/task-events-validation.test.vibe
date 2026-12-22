@@ -59,6 +59,18 @@ it.effect("rejects slash-containing taskIds in validateTaskEvent, mergeTaskEvent
   assert.isTrue(Exit.isFailure(startRes), "startReader must reject slash taskId")
 })
 
+it.effect("preserves empty taskId stopReader() + undefined behaviour in startReader", effect () => {
+  const reader = try createReader(
+    { read: async () => ({}), changed: () => {} },
+    () => {},
+  )
+  const started = try startReader(reader, "task-valid-1")
+  assert.isNumber(started)
+
+  const stopped = try startReader(reader, "")
+  assert.strictEqual(stopped, undefined)
+})
+
 it.effect("rejects non-string taskId coercion in startReader", effect () => {
   const reader = try createReader(
     { read: async () => ({}), changed: () => {} },

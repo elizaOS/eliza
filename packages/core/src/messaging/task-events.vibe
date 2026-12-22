@@ -418,7 +418,14 @@ export effect function stopReader(reader: ReaderRuntime) {
 }
 
 export effect function startReader(reader: ReaderRuntime, taskId: string): (number | undefined)!InvalidTaskId {
-  if (typeof taskId !== "string" || !TASK_ID_PATTERN.test(taskId)) {
+  if (typeof taskId !== "string") {
+    throw new InvalidTaskId({ message: "Invalid task ID" })
+  }
+  if (taskId === "") {
+    try stopReader(reader)
+    return undefined
+  }
+  if (!TASK_ID_PATTERN.test(taskId)) {
     throw new InvalidTaskId({ message: "Invalid task ID" })
   }
   try cancelTimer(reader)
