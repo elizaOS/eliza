@@ -1,0 +1,20 @@
+// spec/os/android/networkPolicy.md, "A metered hint is Android's own flag for the active network, and anything Android did not answer is unknown"
+import { assert, it } from "@effect/vitest"
+import { networkPolicyClient } from "../src/bridges/network-policy.vibe"
+import type { NetworkPolicyPlugin } from "../src/bridges/definitions/network-policy.ts"
+
+it.live("no metered hint is read from a reply naming fields beyond metered and source", () => effect {
+  let reply: unknown = { metered: false, source: "android-os", activeNetwork: false }
+  const plugin = { getMeteredHint: async () => reply } as unknown as NetworkPolicyPlugin
+  const policy = networkPolicyClient(plugin)
+  const unknown = { metered: null, source: "android-os" }
+
+  assert.deepStrictEqual(try promise(() => policy.getMeteredHint()), unknown)
+  reply = { metered: true, source: "android-os", capabilitiesRead: false }
+  assert.deepStrictEqual(try promise(() => policy.getMeteredHint()), unknown)
+
+  reply = { metered: false, source: "android-os" }
+  assert.deepStrictEqual(try promise(() => policy.getMeteredHint()), { metered: false, source: "android-os" })
+  reply = { metered: true, source: "android-os" }
+  assert.deepStrictEqual(try promise(() => policy.getMeteredHint()), { metered: true, source: "android-os" })
+})
