@@ -4,6 +4,7 @@ import type { PluginListenerHandle } from "@capacitor/core"
 import {
   GatewaySessionRefused,
   currentGatewayConnection,
+  disconnectGatewayConnection,
   discoverGateways,
   gatewayMachine,
   listDiscoveredGateways,
@@ -211,5 +212,50 @@ it.effect('A failed native connect returns the machine to NoGateway so the next 
       afterSecondPhase: "NoGateway",
       connectCalls: 2,
     })
+  }
+})
+
+it.effect('A late native-connect rejection does not disconnect a newer session (spec/nativeGateway/index.md, "Connection generation never decreases across gateway transitions")', effect () => {
+  const { port } = makeFakeGatewayPort()
+  let rejectFirst: ((error: Error) => void) | undefined
+  let firstConnectStarted = false
+  const slow: GatewayPlugin = {
+    ...port,
+    connect() {
+      firstConnectStarted = true
+      return new Promise((_resolve, reject) => { rejectFirst = reject })
+    },
+  }
+  provide gatewayMachine() {
+    const fiber = try Effect.forkDaemon(Effect.scoped(openManagedGatewaySession({ url: "wss://gw-a.local" }, slow)))
+    try sleep("20 millis")
+    assert.strictEqual(firstConnectStarted, true)
+    try disconnectGatewayConnection()
+    let phaseBefore = ""
+    let phaseAfter = ""
+    let generationBefore = 0
+    let generationAfter = 0
+    try Effect.scoped(effect {
+      const session = try openManagedGatewaySession({ url: "wss://gw-b.local" }, port)
+      const before = try currentGatewayConnection()
+      phaseBefore = before.phase
+      generationBefore = before.connectionGeneration
+      assert.strictEqual(session.generation, generationBefore)
+      rejectFirst?.(new Error("gateway offline late"))
+      try sleep("20 millis")
+      const after = try currentGatewayConnection()
+      phaseAfter = after.phase
+      generationAfter = after.connectionGeneration
+    })
+    const first = Fiber.join(fiber) catch () => "failed" as const
+    try equal({ first, phaseBefore, phaseAfter, generationBefore, generationAfter }, {
+      first: "failed",
+      phaseBefore,
+      phaseAfter: phaseBefore,
+      generationBefore,
+      generationAfter: generationBefore,
+    })
+    assert.notStrictEqual(phaseBefore, "NoGateway")
+    assert.notStrictEqual(phaseBefore, "GatewayHandshaking")
   }
 })

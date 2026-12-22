@@ -177,7 +177,13 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
     // GatewayHandshaking forever. Return it to NoGateway before rethrowing
     // so a later attempt can connect.
     nativeReply("Gateway", "connect", ConnectedSchema, () => port.connect(options)) catch effect (error) => {
-      gateway.send({ type: "disconnectGateway" }) catch () => undefined
+      // Only unwind if this attempt is still the pending handshake. If it
+      // was disconnected manually and a newer session connected before this
+      // connect rejected late, disconnecting here would kill that session.
+      const current = gateway.get() catch () => undefined
+      if (current?.phase === "GatewayHandshaking" && current.connectionGeneration === pending.connectionGeneration) {
+        gateway.send({ type: "disconnectGateway" }) catch () => undefined
+      }
       throw error
     },
     (opened) => effect {
