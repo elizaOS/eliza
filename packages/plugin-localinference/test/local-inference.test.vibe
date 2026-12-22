@@ -16,6 +16,7 @@ import { EngineFailed, InferenceEngine, type InstalledModel, type PiiBatchScanRe
 import { openLocalModels, type LocalModelsApi } from "../src/models.vibe"
 import { createLocalPiiRecognizer, isLocalPiiEnabled, isLocalPiiLoaded, LOCAL_PII_REDACTION_ENABLED_SETTING, PII_ROUTER_ENABLED_SETTING, setLocalPiiEnabled } from "../src/pii.vibe"
 import { localInferencePlugin, localInferenceProvider } from "../src/plugin.vibe"
+import { speakLocally } from "../src/speech.vibe"
 import { endOfTurnPath, localInferenceRoutes } from "../src/routes.vibe"
 import { defaultTranscriptRedactor, openTranscriptPrivacy } from "../src/transcript-privacy.vibe"
 import {
@@ -326,6 +327,7 @@ it.effect(`Embed with the assigned model in its vector space and serve speech on
     assert.deepStrictEqual([wav?.sampleRate, wav?.samples.length], [24000, 3])
     const heard = try promise(() => runtime.getModel(ModelType.TRANSCRIPTION)!(runtime, { audio: encodeWav({ sampleRate: 16000, samples: new Float32Array(8) }) }))
     assert.strictEqual(heard, "heard 8 samples at 16000")
+    assert.strictEqual(try map(Effect.flip(speakLocally("hello \uD800 world")), (failure) => failure._tag === "SpeechInputRefused" ? failure.reason : failure._tag), "malformed-text")
     assert.includeMembers(calls, ["warm bge-small-en-v1.5", "speak Your keys are on the hook."])
     try promise(() => Promise.resolve(plugin.dispose?.()))
 
