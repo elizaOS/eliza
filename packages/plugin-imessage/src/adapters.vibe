@@ -100,8 +100,23 @@ function resolveTargetHandle(request: IMessageDispatchRequest, channelId?: strin
   return typeof candidate === "string" && candidate.trim().length > 0 ? candidate.trim() : undefined
 }
 
+function secureLink(candidate: string | undefined): string | undefined {
+  if (typeof candidate !== "string") return undefined
+  const trimmed = candidate.trim()
+  if (trimmed === "" || /[\s\u0000-\u001f\u007f]/u.test(trimmed)) return undefined
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return undefined
+  }
+  if (parsed.username !== "" || parsed.password !== "" || parsed.hostname === "") return undefined
+  const loopback = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" || parsed.hostname === "[::1]"
+  return parsed.protocol === "https:" || (parsed.protocol === "http:" && loopback) ? trimmed : undefined
+}
+
 function resolveLink(request: IMessageDispatchRequest): string | undefined {
-  return request.callback?.url ?? request.delivery?.linkBaseUrl ?? undefined
+  return secureLink(request.callback?.url) ?? secureLink(request.delivery?.linkBaseUrl)
 }
 
 function buildSensitiveRequestText(request: IMessageDispatchRequest): string {
