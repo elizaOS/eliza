@@ -73,7 +73,7 @@ export function boundedRetainTailTurns(retainTailTurns: number | undefined, tota
 
 export function boundedTextChars(maxChars: number, fallback: number): number {
   if (maxChars === Number.POSITIVE_INFINITY) return maxChars
-  return Number.isNaN(maxChars) || maxChars < 0 ? fallback : Math.max(3, Math.trunc(maxChars))
+  return Number.isNaN(maxChars) ? fallback : Math.max(3, Math.trunc(maxChars))
 }
 
 export function boundedBatchConcurrency(concurrency: number): number {
@@ -81,7 +81,7 @@ export function boundedBatchConcurrency(concurrency: number): number {
 }
 
 export function boundedPollRounds(maxRounds: number): number {
-  return Number.isNaN(maxRounds) || maxRounds < 0 ? 10 : Math.trunc(maxRounds)
+  return Number.isNaN(maxRounds) ? 10 : Math.max(0, Math.trunc(maxRounds))
 }
 
 export function boundedPollIntervalMs(intervalMs: number): number {
