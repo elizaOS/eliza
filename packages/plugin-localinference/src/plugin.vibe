@@ -10,6 +10,7 @@ import { openLocalModels, type LocalModelsApi } from "./models.vibe"
 import { createLocalPiiController, createLocalPiiRecognizerService, PiiScrubRefused, scrubPiiLocally, type LocalPiiController } from "./pii.vibe"
 import { localInferenceRoutes } from "./routes.vibe"
 import { SpeechInputRefused, speakLocally, transcribeLocally } from "./speech.vibe"
+import { readLocalInferenceIdentifierWord, readLocalInferenceTrimmedIdentifierWord } from "./identifier-words.vibe"
 
 export const localInferencePluginName = "@elizaos/plugin-local-inference"
 
@@ -47,7 +48,7 @@ function audioOf(params: unknown): Uint8Array | undefined {
 function scrubParamsOf(params: unknown): PiiScrubParams | undefined {
   if (typeof params !== "object" || params === null) return undefined
   const record = params as Record<string, unknown>
-  if (typeof record.text !== "string" || typeof record.rulesetVersion !== "string") return undefined
+  if (typeof record.text !== "string" || readLocalInferenceTrimmedIdentifierWord(record.rulesetVersion) === undefined) return undefined
   if (!Array.isArray(record.candidateSpans) || !record.candidateSpans.every((item) => typeof item === "string")) return undefined
   return record as unknown as PiiScrubParams
 }
@@ -56,10 +57,10 @@ function registerHandlers(runtime: IAgentRuntime, launch: LaunchDocument, models
   const serve = <A, E>(work: A!E!InferenceEngine, params: unknown) => runPromise(Effect.provideService(work, InferenceEngine, engine), { signal: signalOf(params) })
   const owner = embeddingsOwnedBy({
     operatorEndpoint: settingText(runtime, "EMBEDDING_BASE_URL") !== "" || !["", "local"].includes(settingText(runtime, "EMBEDDING_PROVIDER").toLowerCase()),
-    hostedConnected: launch.model.backend === "cloud",
+    hostedConnected: readLocalInferenceIdentifierWord(launch.model.backend) === "cloud",
     hostedChosen: settingOn(runtime, "ELIZAOS_CLOUD_USE_EMBEDDINGS"),
   })
-  const embedder: InstalledModel | undefined = launch.embeddings === "local" && owner === "LocalEmbeddings" ? Effect.runSync(models.embeddingModel()) : undefined
+  const embedder: InstalledModel | undefined = readLocalInferenceIdentifierWord(launch.embeddings) === "local" && owner === "LocalEmbeddings" ? Effect.runSync(models.embeddingModel()) : undefined
   if (embedder !== undefined) {
     runtime.registerModel(ModelType.TEXT_EMBEDDING, (_agent, params: unknown) => {
       const text = textOf(params)
@@ -101,7 +102,7 @@ export effect function localInferencePlugin(engine: InferenceEngine.Shape, host:
   const opened = Effect.provide(Effect.provideService(openLocalModels(host.stateDirectory, catalog), InferenceEngine, engine), Layer.mergeAll(NodeServices.layer, FetchHttpClient.layer))
   const models = try opened
   const space = (try models.embeddingModel())?.model.embedding?.space
-  if (launch.embeddings === "local" && space !== undefined && launch.embeddingDimensions !== undefined && launch.embeddingDimensions !== space.dimensions) {
+  if (readLocalInferenceIdentifierWord(launch.embeddings) === "local" && space !== undefined && launch.embeddingDimensions !== undefined && launch.embeddingDimensions !== space.dimensions) {
     throw new ModuleRefused({ module: localInferencePluginName, reason: `the launch asks for ${launch.embeddingDimensions}-dimensional embeddings and the local model writes ${space.dimensions}` })
   }
   const pii = createLocalPiiController(models, engine, launch.privacy?.localPiiRedaction === undefined ? {} : { enabled: launch.privacy.localPiiRedaction })
