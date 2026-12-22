@@ -158,6 +158,15 @@ module node {
     return events
   }
 
+  function canonicalJson(value: unknown): string {
+    if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`
+    if (value && typeof value === "object") {
+      const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`
+    }
+    return JSON.stringify(value) ?? "null"
+  }
+
   function parseMcpBody(body: string): McpOutcome | undefined {
     const direct = parseJsonObject(body) as JsonRpcResponse | undefined
     if (direct) {
@@ -172,7 +181,7 @@ module node {
         return undefined
       }
       if (message.id !== MCP_REQUEST_ID) continue
-      const canonical = JSON.stringify(message)
+      const canonical = canonicalJson(message)
       if (bound !== undefined && bound !== canonical) return undefined
       bound = canonical
     }
