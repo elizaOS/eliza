@@ -313,3 +313,36 @@ it.effect(`Validate this_and_following start times, preserve duration on start-o
     { amy: "yes" },
   ])
 })
+
+it.effect('Move a series twice without the override excluding the first occurrence (spec/calendar/seriesScope.md, "Story: Change one occurrence without changing its siblings")', effect () => {
+  const mint = minter()
+  const late: CalendarRow = { id: "standup", calendarId: "local", title: "Standup", body: "", location: "",
+    begin: Date.parse("2026-03-02T23:00:00.000Z"), end: Date.parse("2026-03-02T23:30:00.000Z"),
+    revision: "r1", timeZone: "UTC", repeat: "daily" }
+  const override: CalendarRow = { ...late, id: "override", begin: Date.parse("2026-03-03T23:30:00.000Z"),
+    end: Date.parse("2026-03-04T00:00:00.000Z"), revision: "r2", repeat: "none", seriesId: "standup",
+    occurrenceBegin: Date.parse("2026-03-03T23:00:00.000Z") }
+  const first = try saveScopedEdit([late, override], { id: "override", revision: "r2" }, "series",
+    { begin: Date.parse("2026-03-04T01:30:00.000Z"), end: Date.parse("2026-03-04T02:00:00.000Z") }, mint, "unused")
+  const movedOverride = first.rows.find((row) => row.id === "override")!
+  const second = try saveScopedEdit(first.rows, { id: "override", revision: movedOverride.revision }, "series",
+    { begin: Date.parse("2026-03-04T02:30:00.000Z"), end: Date.parse("2026-03-04T03:00:00.000Z") }, mint, "unused")
+  const laterOverride: CalendarRow = { ...override, id: "later", begin: Date.parse("2026-03-04T23:30:00.000Z"),
+    end: Date.parse("2026-03-05T00:00:00.000Z"), occurrenceBegin: Date.parse("2026-03-04T23:00:00.000Z") }
+  const split = try saveScopedEdit([late, laterOverride],
+    { id: occurrenceId("standup", Date.parse("2026-03-03T23:00:00.000Z")), revision: "r1" }, "this_and_following",
+    { begin: Date.parse("2026-03-04T01:00:00.000Z"), end: Date.parse("2026-03-04T01:30:00.000Z") }, mint, "standup-tail")
+  assert.deepStrictEqual([
+    movedOverride.occurrenceBegin,
+    second.rows.find((row) => row.id === "standup")?.excluded,
+    findRow(second.rows, occurrenceId("standup", Date.parse("2026-03-03T02:00:00.000Z"))) !== undefined,
+    split.rows.find((row) => row.id === "later")?.occurrenceBegin,
+    split.rows.find((row) => row.id === "standup-tail")?.excluded,
+  ], [
+    Date.parse("2026-03-04T01:00:00.000Z"),
+    [Date.parse("2026-03-04T02:00:00.000Z")],
+    true,
+    Date.parse("2026-03-05T01:00:00.000Z"),
+    [Date.parse("2026-03-05T01:00:00.000Z")],
+  ])
+})
