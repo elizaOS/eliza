@@ -1149,8 +1149,8 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
         runtime,
         { accountId: "acct-2", TWITTER_CLIENT_ID: "  ", TWITTER_REDIRECT_URI: "" },
         new RuntimeCacheTokenStore(runtime, "acct-2"),
-        async (_url: string, init?: RequestInit) => {
-          tokenForm = String(init?.body ?? "")
+        async (...args: Parameters<typeof fetch>) => {
+          tokenForm = String(args[1]?.body ?? "")
           return new Response(JSON.stringify({ access_token: "tok-1", expires_in: 3600 }), {
             status: 200,
             headers: { "content-type": "application/json" },
