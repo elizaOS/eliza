@@ -1,0 +1,11 @@
+// spec/files/scan/event.md, "A date is suggested only when every date printed agrees, and a year, weekday or relative day is inferred only from the device's clock and disclosed"
+import { assert, it } from "@effect/vitest"
+import { suggestScanEventDetails } from "../src/documents/scan-event.vibe"
+
+it('a scanned date split across lines keeps its printed year (spec/files/scan/event.md, "A date is suggested only when every date printed agrees, and a year, weekday or relative day is inferred only from the device\'s clock and disclosed")', () => {
+  const context = { now: new Date("2026-12-22T12:00:00Z"), timeZone: "UTC" }
+  assert.strictEqual(suggestScanEventDetails("Party\nOctober 10,\n2026\n6:30 PM", context).fields.date, "2026-10-10")
+  assert.strictEqual(suggestScanEventDetails("Party\nOctober\n10, 2026\n6:30 PM", context).fields.date, "2026-10-10")
+  assert.strictEqual(suggestScanEventDetails("Party\n10th\nOct.\n2026\n6:30 PM", context).fields.date, "2026-10-10")
+  assert.strictEqual(suggestScanEventDetails("Party\nOctober 10, 2026\n6:30 PM", context).fields.date, "2026-10-10")
+})
