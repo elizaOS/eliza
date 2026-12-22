@@ -1,0 +1,38 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
+import { assert, it } from "@effect/vitest"
+import { mcpToolDescription, mcpToolParameters } from "../src/schema.vibe"
+
+it("retains top-level pattern and additional-property constraints in the tool description", () => {
+  const patterned = {
+    type: "object",
+    properties: { name: { type: "string" } },
+    patternProperties: { "^x-": { type: "integer" } },
+    additionalProperties: false,
+    required: ["name"],
+  }
+  assert.deepStrictEqual(mcpToolParameters(patterned).map((parameter) => parameter.name), ["name"])
+  const described = mcpToolDescription("Set labels.", patterned)
+  assert.strictEqual(described.startsWith("Set labels. JSON schema: "), true)
+  assert.strictEqual(described.includes('"^x-"'), true)
+  assert.strictEqual(described.includes('"additionalProperties":false'), true)
+
+  const mapped = mcpToolDescription("Set labels.", {
+    type: "object",
+    additionalProperties: { type: "string" },
+  })
+  assert.strictEqual(mapped.includes('"additionalProperties":{"type":"string"}'), true)
+})
+
+it("leaves descriptions unchanged when the parameter projection retains the top level", () => {
+  assert.strictEqual(mcpToolDescription("Set labels.", {
+    type: "object",
+    properties: { name: { type: "string" } },
+    required: ["name"],
+  }), "Set labels.")
+  assert.strictEqual(mcpToolDescription("Set labels.", {
+    type: "object",
+    properties: { name: { type: "string" } },
+    additionalProperties: false,
+    required: ["name"],
+  }), "Set labels.")
+})

@@ -181,6 +181,17 @@ function parameterDescription(node: unknown): string {
   return original === undefined ? stated : `${stated} JSON schema: ${original}`.trim()
 }
 
+const TOP_LEVEL_RETAINED_KEYWORDS = new Set(["type", "properties", "required", "description", "title"])
+
+export function mcpToolDescription(description: string, inputSchema: SchemaNode): string {
+  const omittedTopLevel = Object.entries(inputSchema).some(([keyword, value]) =>
+    keyword === "patternProperties"
+    || (keyword === "additionalProperties" ? isSchemaNode(value) : !TOP_LEVEL_RETAINED_KEYWORDS.has(keyword)))
+  if (!omittedTopLevel) return description
+  const original = serialized(inputSchema)
+  return original === undefined ? description : `${description} JSON schema: ${original}`.trim()
+}
+
 export function mcpToolParameters(inputSchema: SchemaNode): ActionParameter[] {
   const properties = isSchemaNode(inputSchema.properties) ? inputSchema.properties : {}
   const required = Array.isArray(inputSchema.required) ? inputSchema.required : []

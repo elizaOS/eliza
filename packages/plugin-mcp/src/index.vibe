@@ -19,7 +19,7 @@ import {
   type McpServerConfig,
   type McpStdioServerConfig,
 } from "./policy.vibe"
-import { isSchemaNode, mcpToolParameters, projectMcpSchema, type SchemaNode } from "./schema.vibe"
+import { isSchemaNode, mcpToolDescription, mcpToolParameters, projectMcpSchema, type SchemaNode } from "./schema.vibe"
 import {
   createMcpPlugin,
   mcpPlugin,
@@ -100,7 +100,7 @@ export effect function mcpToolActions(server: McpServer) {
   const taken = new Set<string>()
   return listed.tools.map((tool): Action => ({
     name: actionName(server.serverId, tool.name, taken),
-    description: tool.description ?? `Call ${tool.name} on the ${server.serverId} MCP server.`,
+    description: mcpToolDescription(tool.description ?? `Call ${tool.name} on the ${server.serverId} MCP server.`, tool.inputSchema),
     contexts: ["connectors"],
     roleGate: { minRole: "ADMIN" },
     parameters: mcpToolParameters(tool.inputSchema),
