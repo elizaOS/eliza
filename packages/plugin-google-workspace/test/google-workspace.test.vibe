@@ -140,8 +140,29 @@ module node {
           return
         }
         if (req.method === "GET" && path === "/drive/v3/files/file-1") {
+          if (parsedUrl.searchParams.get("alt") === "media") {
+            res.writeHead(200, { "content-type": "text/plain" })
+            res.end("drive-file-contents")
+          } else {
+            sendJson(res, 200, { id: "file-1", mimeType: "text/plain" })
+          }
+          return
+        }
+        if (req.method === "GET" && path === "/drive/v3/files/doc-1") {
+          if (parsedUrl.searchParams.get("alt") === "media") {
+            sendJson(res, 403, { error: { message: "Export required" } })
+          } else {
+            sendJson(res, 200, { id: "doc-1", mimeType: "application/vnd.google-apps.document" })
+          }
+          return
+        }
+        if (req.method === "GET" && path === "/drive/v3/files/doc-1/export") {
+          if (parsedUrl.searchParams.get("mimeType") !== "text/plain") {
+            sendJson(res, 400, { error: { message: "Unsupported export type" } })
+            return
+          }
           res.writeHead(200, { "content-type": "text/plain" })
-          res.end("drive-file-contents")
+          res.end("exported-doc-contents")
           return
         }
         if (req.method === "POST" && path === "/upload/drive/v3/files") {
@@ -270,14 +291,16 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
       const calDelete = try runAction({ action: "calendar_delete", accountId: "work", calendarId: "primary", eventId: "evt-2" })
       const driveList = try runAction({ action: "drive_list", accountId: "work", query: "name contains 'spec'" })
       const driveRead = try runAction({ action: "drive_fetch", accountId: "work", fileId: "file-1" })
+      const driveDocRead = try runAction({ action: "drive_fetch", accountId: "work", fileId: "doc-1" })
       const driveUpload = try runAction({ action: "drive_upload", accountId: "work", name: "report.txt", mimeType: "text/plain", content: "hello drive" })
       const meetGet = try runAction({ action: "meet_get", accountId: "work", meetingCode: "abc-defg-hij" })
       const contacts = try runAction({ action: "contacts_search", accountId: "work", query: "Ada" })
       try Effect.try(() => {
-        for (const result of [gmailSearch, gmailSend, gmailDraft, calList, calCreate, calUpdate, calDelete, driveList, driveRead, driveUpload, meetGet, contacts]) {
+        for (const result of [gmailSearch, gmailSend, gmailDraft, calList, calCreate, calUpdate, calDelete, driveList, driveRead, driveDocRead, driveUpload, meetGet, contacts]) {
           assert.isTrue(result?.success)
         }
         assert.deepStrictEqual(driveRead?.data, { value: "drive-file-contents" })
+        assert.deepStrictEqual(driveDocRead?.data, { value: "exported-doc-contents" })
         assert.strictEqual(server.state.sentMessages.length, 1)
         assert.strictEqual(server.state.createdEvents.length, 1)
         assert.strictEqual(server.state.uploadedFiles.length, 1)
