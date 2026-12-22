@@ -1,0 +1,46 @@
+import { assert, it } from "@effect/vitest"
+import {
+  TalkBridgeError,
+  startTalkAudioFrames,
+  type TalkModePlugin,
+  type TalkSession,
+} from "../src/index.vibe"
+
+it.effect("audio frames starting at another rate or frame size are refused", effect () => {
+  const session: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: true,
+    captureLease: true,
+    outputFocus: true,
+    onCall: false,
+  }
+  let reply: { started: boolean; sampleRate?: number; frameSamples?: number; error?: string } =
+    { started: true, sampleRate: 8000, frameSamples: 160 }
+  const port = {
+    startAudioFrames: async () => reply,
+  } as unknown as TalkModePlugin
+
+  const wrongRate = startTalkAudioFrames(session, { sampleRate: 16000, frameMs: 20 }, port) catch (error) =>
+    error instanceof TalkBridgeError ? "refused" : "other"
+  assert.strictEqual(wrongRate, "refused")
+
+  reply = { started: true, sampleRate: 16000, frameSamples: 999 }
+  const wrongFrame = startTalkAudioFrames(session, { sampleRate: 16000, frameMs: 20 }, port) catch (error) =>
+    error instanceof TalkBridgeError ? "refused" : "other"
+  assert.strictEqual(wrongFrame, "refused")
+
+  reply = { started: true }
+  const unnamed = startTalkAudioFrames(session, { sampleRate: 16000, frameMs: 20 }, port) catch (error) =>
+    error instanceof TalkBridgeError ? "refused" : "other"
+  assert.strictEqual(unnamed, "refused")
+
+  reply = { started: false, error: "Microphone permission denied" }
+  const denied = try startTalkAudioFrames(session, { sampleRate: 16000, frameMs: 20 }, port)
+  assert.strictEqual(denied.started, false)
+
+  reply = { started: true, sampleRate: 16000, frameSamples: 320 }
+  const started = try startTalkAudioFrames(session, { sampleRate: 16000, frameMs: 20 }, port)
+  assert.strictEqual(started.started, true)
+  assert.strictEqual(started.frameSamples, 320)
+})
