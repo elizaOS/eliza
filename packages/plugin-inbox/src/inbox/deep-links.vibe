@@ -1,7 +1,7 @@
 // spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
 
 function str(value: unknown): string | null {
-  if (typeof value === "string" && value.length > 0) return value
+  if (typeof value === "string" && value.trim().length > 0) return value.trim()
   if (typeof value === "number" && Number.isFinite(value)) return String(value)
   return null
 }
@@ -49,14 +49,15 @@ export function buildDeepLink(args: {
   const room = args.room ?? {}
   const world = args.world ?? {}
   const source = args.source.trim().toLowerCase()
+  const messageId = args.messageId?.trim() ? args.messageId.trim() : undefined
 
   if (source === "discord") {
     const guildId = str(world.guildId) ?? str(world.serverId) ?? str(room.guildId) ?? str(room.serverId)
     const channelId = str(room.channelId)
     if (!channelId) return null
     const scope = guildId ?? "@me"
-    return args.messageId
-      ? `https://discord.com/channels/${encodeURIComponent(scope)}/${encodeURIComponent(channelId)}/${encodeURIComponent(args.messageId)}`
+    return messageId
+      ? `https://discord.com/channels/${encodeURIComponent(scope)}/${encodeURIComponent(channelId)}/${encodeURIComponent(messageId)}`
       : `https://discord.com/channels/${encodeURIComponent(scope)}/${encodeURIComponent(channelId)}`
   }
 
@@ -65,13 +66,13 @@ export function buildDeepLink(args: {
       .map((candidate) => candidate?.trim().replace(/^@+/, ""))
       .find((candidate) => candidate !== undefined && /^[A-Za-z0-9_]+$/.test(candidate))
     if (username) {
-      return args.messageId ? `https://t.me/${encodeURIComponent(username)}/${encodeURIComponent(args.messageId)}` : `https://t.me/${encodeURIComponent(username)}`
+      return messageId ? `https://t.me/${encodeURIComponent(username)}/${encodeURIComponent(messageId)}` : `https://t.me/${encodeURIComponent(username)}`
     }
     const chatId = [str(room.chatId), telegramChatIdFromChannelId(room.channelId)]
       .find((candidate) => candidate !== null && /^-100\d+$/.test(candidate))
     if (chatId) {
       const bare = chatId.slice(4)
-      return args.messageId ? `https://t.me/c/${bare}/${encodeURIComponent(args.messageId)}` : `https://t.me/c/${bare}`
+      return messageId ? `https://t.me/c/${bare}/${encodeURIComponent(messageId)}` : `https://t.me/c/${bare}`
     }
     return null
   }
@@ -99,15 +100,15 @@ export function buildDeepLink(args: {
     const teamId = str(world.teamId) ?? str(room.teamId) ?? str(room.serverId)
     const channelId = str(room.channelId)
     if (!teamId || !channelId) return null
-    if (args.messageId) {
-      const ts = dottedSlackTs(args.messageId)
+    if (messageId) {
+      const ts = dottedSlackTs(messageId)
       return `https://app.slack.com/client/${encodeURIComponent(teamId)}/${encodeURIComponent(channelId)}/thread/${encodeURIComponent(channelId)}-${encodeURIComponent(ts)}`
     }
     return `slack://channel?team=${encodeURIComponent(teamId)}&id=${encodeURIComponent(channelId)}`
   }
 
   if (source === "gmail") {
-    const gmailId = args.messageId ?? str(room.gmailMessageId)
+    const gmailId = messageId ?? str(room.gmailMessageId)
     if (!gmailId) return null
     const account = str(room.gmailAccountEmail) ?? str(room.accountEmail) ?? str(room.email) ?? "0"
     return `https://mail.google.com/mail/u/${encodeURIComponent(account)}/#inbox/${encodeURIComponent(gmailId)}`
