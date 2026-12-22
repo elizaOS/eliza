@@ -24,15 +24,20 @@ effect function requireSystemSurface(authority: SystemAuthority, operation: Syst
 
 effect function webLocaleFallback(options: { readonly fallbackLocale?: string; readonly fallbackHour24?: boolean }): NativeLocaleResult!! {
   const detected = Effect.try(() => {
-    const resolved = Intl.DateTimeFormat().resolvedOptions()
+    const resolved = Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions()
     return {
       locale: resolved.locale || "en-US",
       hour24: resolved.hourCycle === "h23" || resolved.hourCycle === "h24",
     }
   }) catch () => ({ locale: "en-US", hour24: false })
+  const locale = options.fallbackLocale ?? detected.locale
+  const localeHour24 = Effect.try(() => {
+    const cycle = Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions().hourCycle
+    return cycle === "h23" || cycle === "h24"
+  }) catch () => detected.hour24
   return {
-    locale: options.fallbackLocale ?? detected.locale,
-    hour24: options.fallbackHour24 ?? detected.hour24,
+    locale,
+    hour24: options.fallbackHour24 ?? localeHour24,
     source: "web-fallback",
     nativeAvailable: false,
   }
