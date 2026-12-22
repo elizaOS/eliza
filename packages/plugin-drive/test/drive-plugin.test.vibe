@@ -548,6 +548,14 @@ it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitiz
 
   const resolved = try promise(() => approvedWrite(runtime, plainMsg, driveShareAction, { action: "resolve_access_proposal", fileId: "file_1", proposalId: "prop_1", accept: true, role: "commenter" }))
   assert.isTrue(resolved?.success)
+  const denyCard = try promise(() => driveShareAction.handler(runtime, plainMsg, undefined, { parameters: { action: "resolve_access_proposal", fileId: "file_1", proposalId: "prop_1", accept: false, role: "writer" } }))
+  assert.equal(denyCard.data?.approvalRequired, true)
+  assert.isUndefined(denyCard.data?.role)
+  assert.notInclude(denyCard.userFacingText ?? "", "Role:")
+  const denied = try promise(() => runApprovedDriveAction(denyCard, plainMsg, turn => driveShareAction.handler(runtime, turn, undefined, { parameters: { action: "resolve_access_proposal", fileId: "file_1", proposalId: "prop_1", accept: false, role: "writer" } })))
+  assert.isTrue(denied?.success)
+  const resolveCall = server.state.calls.filter(c => c.path.includes("/access-proposals/prop_1/resolve")).at(-1)
+  assert.notInclude(JSON.stringify(resolveCall?.body ?? {}), "writer")
 })
 
 it.effect(`Stopping a reviewed Drive change before dispatch prevents writes and sends, while a dispatched change needs checking (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
