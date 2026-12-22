@@ -403,13 +403,13 @@ module node {
         const byEntity = groupByKey(await this.getComponentsForEntities(ids, params.worldId), (c) => c.entityId)
         list = list.flatMap((ent) => {
           const attached = ent.id ? (byEntity.get(ent.id) ?? []) : []
-          if (params.componentType || params.componentDataFilter) {
-            const ok = attached.some(
-              (c) => (!params.componentType || c.type === params.componentType) && objectMatches(c.data as Record<string, unknown> | undefined, params.componentDataFilter),
-            )
-            if (!ok) return []
-          }
-          return [params.includeAllComponents && ent.id ? { ...ent, components: attached } : ent]
+          const matching = params.componentType || params.componentDataFilter
+            ? attached.filter(
+                (c) => (!params.componentType || c.type === params.componentType) && objectMatches(c.data as Record<string, unknown> | undefined, params.componentDataFilter),
+              )
+            : attached
+          if ((params.componentType || params.componentDataFilter) && matching.length === 0) return []
+          return [ent.id ? { ...ent, components: params.includeAllComponents ? attached : matching } : ent]
         })
       }
       return slicePage(list, params.offset, params.limit)
