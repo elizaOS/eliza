@@ -108,7 +108,13 @@ module node {
   function findExecutable(name: string): string | undefined {
     const pathEnv = process.env.PATH ?? ""
     for (const entry of pathEnv.split(delimiter)) {
-      const dir = entry.trim()
+      // The entry as PATH named it wins first, so a directory whose real
+      // name starts or ends with a space is searched under that name;
+      // the trimmed and unquoted spellings are fallbacks for a padded
+      // or quoted entry.
+      const trimmed = entry.trim()
+      const unquoted = trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"') ? trimmed.slice(1, -1) : trimmed
+      for (const dir of [...new Set([entry, trimmed, unquoted])]) {
       if (dir === "") continue
       const candidate = join(dir, name)
       try {
@@ -116,6 +122,7 @@ module node {
         return candidate
       } catch {
         continue
+      }
       }
     }
     return undefined

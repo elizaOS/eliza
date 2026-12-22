@@ -13,7 +13,7 @@ module node {
     await chmod(expectedBin, 0o755)
     const previousPath = process.env.PATH
     try {
-      process.env.PATH = ` ${tools} `
+      process.env.PATH = ` "${tools}" `
       await run(expectedBin)
     } finally {
       if (previousPath === undefined) delete process.env.PATH
