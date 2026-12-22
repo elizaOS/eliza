@@ -372,7 +372,7 @@ effect function arrivalRoute(context: RouteContext) {
 }
 
 export function threadOffsetOf(value: string | null): number {
-  return value === null ? 0 : /^\d+$/.test(value) ? Number(value) : Number.NaN
+  return value === null ? 0 : /^(0|[1-9]\d*)$/.test(value) ? Number(value) : Number.NaN
 }
 
 effect function threadRoute(context: RouteContext) {
