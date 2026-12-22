@@ -157,10 +157,10 @@ const fold = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu
 const plain = (value: string) => fold(value).replace(/[.'’]/g, "")
 
 export function cityForZone(timeZone: string, city = ""): City | undefined {
-  const name = fold(city)
-  const zone = timeZone.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
-  return cities.find((entry) => entry.timeZone === zone && fold(entry.city) === name)
-    ?? cities.find((entry) => entry.timeZone === zone)
+  const name = fold(city.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, ""))
+  const zone = timeZone.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim().toLowerCase()
+  return cities.find((entry) => entry.timeZone.toLowerCase() === zone && fold(entry.city) === name)
+    ?? cities.find((entry) => entry.timeZone.toLowerCase() === zone)
     ?? (name === "" ? undefined : cities.find((entry) => fold(entry.city) === name))
 }
 
