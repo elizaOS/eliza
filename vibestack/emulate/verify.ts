@@ -695,7 +695,7 @@ export async function captureExchange(options: CaptureExchangeOptions): Promise<
       method,
       url: redactUrl(options.url),
       headers: redactHeaders(outboundHeaders),
-      ...(options.body !== undefined ? { body: redactPayload(options.body) } : {}),
+      ...(wireBody !== undefined ? { body: redactPayload(options.body) } : {}),
     },
     response: {
       status: res.status,
