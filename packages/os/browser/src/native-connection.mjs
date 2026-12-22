@@ -37,6 +37,8 @@ export function plainFrame(frame) {
   const receipt = typeof typeEntry?.[1] === "string" && ["chunk", "chunk-ack"].includes(nativeType(typeEntry[1]));
   for (const [key, value] of Object.entries(frame)) {
     const name = nativeText(key);
+    if ((name === "nonce" || name === "profileId") && typeof value === "string" && nativeId(value) !== value)
+      throw new BridgeError("INVALID_REQUEST", `Native frame field ${name} is not in its issued spelling.`);
     const entry = name === "type" && typeof value === "string" ? nativeType(value)
       : (name === "nonce" || name === "profileId") && typeof value === "string" ? nativeId(value)
       : receipt && (name === "index" || name === "count") ? nativeNumber(value) : value;

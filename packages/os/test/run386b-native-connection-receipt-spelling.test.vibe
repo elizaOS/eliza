@@ -20,6 +20,9 @@ it("A native connection reads past its spelling", async () => {
   assert.throws(() => plainFrame({ type: "chunk-ack", index: "1.5" }))
   assert.deepStrictEqual(plainFrame({ type: "command", index: "1.5", count: "two" }), { type: "command", index: "1.5", count: "two" })
   assert.deepStrictEqual(plainFrame({ index: "1.5" }), { index: "1.5" })
+  assert.throws(() => plainFrame({ type: "pong", nonce: " abc\u2066 " }))
+  assert.throws(() => plainFrame({ type: "hello-ack", profileId: "{123E4567-E89B-12D3-A456-426614174000}" }))
+  assert.strictEqual(plainFrame({ type: "pong", nonce: "abc-1" }).nonce, "abc-1")
   let created = 0
   const browser = { alarms: { get: async () => ({ periodInMinutes: "0.5\ufe0f" }), create: async () => { created += 1 }, onAlarm: { addListener: () => {} } } }
   const connection = new NativeConnection({ browser, nativeHost: "host", hello: async () => ({ profileId: "profile-1" }), onCommand: async () => {}, report: () => {} } as never)
