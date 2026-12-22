@@ -12,6 +12,7 @@ import {
   collectToolSearchCandidates, decisionTurnContext, plannerProfileOf, tokenize, toolSearchResult,
   type DecisionRoutingConfig, type ToolSearchCandidate,
 } from "./planner-profile.vibe"
+import { putRecordEntry } from "../record-entries.vibe"
 
 export type DecisionTurnRoute =
   | "answer_from_screen"
@@ -396,13 +397,13 @@ function compactParameters(parameters: Record<string, unknown>): Record<string, 
   for (const [key, value] of Object.entries(rawProps as Record<string, unknown>)) {
     if (typeof value === "object" && value !== null && !Array.isArray(value)) {
       const field = value as Record<string, unknown>
-      compactProps[key] = {
+      putRecordEntry(compactProps, key, {
         ...(field.type === undefined ? {} : { type: field.type }),
         ...(field.enum === undefined ? {} : { enum: field.enum }),
         ...(typeof field.description === "string" ? { description: field.description.slice(0, 120) } : {}),
-      }
+      })
     } else {
-      compactProps[key] = value
+      putRecordEntry(compactProps, key, value)
     }
   }
   return {

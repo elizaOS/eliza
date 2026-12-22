@@ -2,6 +2,7 @@
 import { type AgentRuntime, type JSONSchema, type Memory, type RegisteredEvaluator, type State, isTextGenerationModelType, logger, ModelType } from "@elizaos/core"
 import { runsNext } from "../../gen/agent__conversation__planning.ts"
 import { agentCache, sentAtMostTwice } from "./planning.vibe"
+import { putRecordEntry } from "../record-entries.vibe"
 
 const defaultPriority = 100
 
@@ -119,7 +120,7 @@ export async function runTurnEvaluators(runtime: AgentRuntime, message: Memory, 
     let allShareOwnerLine = true
     for (const entry of group) {
       if (entry.evaluator.schema === undefined) continue
-      properties[entry.evaluator.name] = entry.evaluator.schema
+      putRecordEntry(properties, entry.evaluator.name, entry.evaluator.schema)
       required.push(entry.evaluator.name)
       const text = entry.promptText ?? ""
       sections.push(`## ${entry.evaluator.name}\n${text}`)
