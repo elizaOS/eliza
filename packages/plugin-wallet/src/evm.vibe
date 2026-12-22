@@ -147,7 +147,7 @@ module node {
         const gasLimit = BigInt(plan.gasLimit)
         const maxFeePerGas = BigInt(plan.maxFeePerGas)
         const maxPriorityFeePerGas = BigInt(plan.maxPriorityFeePerGas)
-        if (gasLimit <= 0n || maxFeePerGas <= 0n || maxPriorityFeePerGas < 0n || maxPriorityFeePerGas > maxFeePerGas || gasLimit * maxFeePerGas > BigInt(quoted.maximumFee)) {
+        if (gasLimit <= 0n || maxFeePerGas < 0n || maxPriorityFeePerGas < 0n || maxPriorityFeePerGas > maxFeePerGas || gasLimit * maxFeePerGas > BigInt(quoted.maximumFee)) {
           throw new Error("The transaction exceeds the reviewed fee budget")
         }
         if (!(await onChain(rpc, network.chainId))) throw new Error("The EVM chain changed before signing")

@@ -20,6 +20,7 @@ export interface Chain {
   gateway: Gateway;
   automine: boolean;
   symbolEncoding: "string" | "bytes32";
+  zeroFees: boolean;
   readonly sent: string[];
   readonly refusals: string[];
   /** @throws {never} */
@@ -87,7 +88,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
       number: toQuantity(number), hash: blockHash(number), parentHash: number === 0 ? `0x${"0".repeat(64)}` : blockHash(number - 1),
       timestamp: toQuantity(1_800_000_000 + number * 12), nonce: "0x0000000000000000", difficulty: "0x0", gasLimit: toQuantity(30_000_000),
       gasUsed: toQuantity(transferGas * BigInt(transactions.length)), miner: `0x${"0".repeat(40)}`, extraData: "0x",
-      baseFeePerGas: toQuantity(baseFee), transactions,
+      baseFeePerGas: toQuantity(state.zeroFees ? 0n : baseFee), transactions,
     };
   };
   const receipt = (hash: unknown) => {
@@ -112,9 +113,10 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     if (pool.has(hash)) return refuse("already known");
     if (tx.nonce < pendingNonce(tx.from)) return refuse("nonce too low");
     if (tx.nonce > pendingNonce(tx.from)) return refuse("nonce too high");
-    if (tx.maxFeePerGas < baseFee) return refuse("max fee per gas less than block base fee");
+    const floor = state.zeroFees ? 0n : baseFee;
+    if (tx.maxFeePerGas < floor) return refuse("max fee per gas less than block base fee");
     if (balance(tx.from) < tx.value + tx.gasLimit * tx.maxFeePerGas) return refuse("insufficient funds for gas * price + value");
-    const price = baseFee + (tx.maxPriorityFeePerGas < tx.maxFeePerGas - baseFee ? tx.maxPriorityFeePerGas : tx.maxFeePerGas - baseFee);
+    const price = floor + (tx.maxPriorityFeePerGas < tx.maxFeePerGas - floor ? tx.maxPriorityFeePerGas : tx.maxFeePerGas - floor);
     const decoded: readonly unknown[] = tx.to.toLowerCase() === token.toLowerCase() ? erc20.decodeFunctionData("transfer", tx.data) : [];
     const payee = decoded[0];
     const units = decoded[1];
@@ -158,8 +160,8 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
         const asked = typeof first === "object" && first !== null && "from" in first && "value" in first ? { from: String(first.from), value: BigInt(String(first.value)) } : undefined;
         return asked !== undefined && balance(asked.from) < asked.value ? { error: { code: -32003, message: "EVM error: OutOfFunds" } } : { result: toQuantity(transferGas) };
       }
-      case "eth_gasPrice": return { result: toQuantity(baseFee + tip) };
-      case "eth_maxPriorityFeePerGas": return { result: toQuantity(tip) };
+      case "eth_gasPrice": return { result: toQuantity(state.zeroFees ? 0n : baseFee + tip) };
+      case "eth_maxPriorityFeePerGas": return { result: toQuantity(state.zeroFees ? 0n : tip) };
       case "eth_getTransactionReceipt": return { result: receipt(first) };
       case "eth_call": return view(first);
       case "eth_sendRawTransaction": return accept(String(first));
@@ -209,6 +211,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     gateway: "pass",
     automine: true,
     symbolEncoding: "string",
+    zeroFees: false,
     sent: [],
     refusals,
     fund: (address, wei) => { balances.set(address.toLowerCase(), balance(address) + wei); },

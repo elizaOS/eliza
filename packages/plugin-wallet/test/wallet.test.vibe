@@ -1068,6 +1068,28 @@ it.live('Read holdings and quote an EVM token whose symbol returns bytes32, and 
   }
 }, 60_000)
 
+it.live('Send a transfer on a zero-fee local EVM chain whose quote carries no network fee (spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "A submitted operation retains one durable binding through reconciliation")', () => effect {
+  provide NodeServices.layer {
+    const { chain, routes } = try world({}, (c) => { c.zeroFees = true })
+    const asked = (try called<WalletRequestRow>(routes, "POST", "/api/wallet/requests", { family: "evm", recipient: chain.recipient, amount: "0.001" })).body
+    const review = (try called<WalletReview>(routes, "POST", `/api/wallet/requests/${asked.id}/review`)).body
+    const decided = (try called<WalletDecided>(routes, "POST", `/api/wallet/requests/${asked.id}/decide`, { decision: "approve", intentId: review.intentId, commitment: review.commitment })).body
+    try Effect.try(() => assert.deepStrictEqual({
+      maximumFee: review.maximumFee,
+      decided: decided.status,
+      paid: String(chain.balance(chain.recipient)),
+      sends: chain.sent.length,
+      refusals: chain.refusals,
+    }, {
+      maximumFee: "0",
+      decided: "submitted",
+      paid: AMOUNT,
+      sends: 1,
+      refusals: [],
+    }))
+  }
+}, 60_000)
+
 it.live('Enforce real owner presence, exact per-request and daily spend limits, autonomous trade caps, and RemoteSigner operations (spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "A chain amount compares exactly at every digit"; spec/wallet/index.md, "The payment must fit each budget before it spends"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "A route quote answers the current amount and destination"; spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family")', () => effect {
   provide NodeServices.layer {
     const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
