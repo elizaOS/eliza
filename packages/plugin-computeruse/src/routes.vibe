@@ -184,7 +184,7 @@ export async function handleSandboxRoute(
   req: SandboxRouteRequest,
   manager: SandboxRouteManager | null,
 ): Promise<SandboxRouteResponse> {
-  if (!req.pathname.startsWith("/api/sandbox")) {
+  if (req.pathname !== "/api/sandbox" && !req.pathname.startsWith("/api/sandbox/")) {
     return { handled: false, status: 404 }
   }
   const method = req.method.toUpperCase()
