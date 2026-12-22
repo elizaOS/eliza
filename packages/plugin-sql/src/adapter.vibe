@@ -265,7 +265,10 @@ module node {
           await conn.query(`RELEASE SAVEPOINT ${savepoint}`)
           return result
         } catch (error) {
-          await conn.query(`ROLLBACK TO SAVEPOINT ${savepoint}`)
+          try {
+            await conn.query(`ROLLBACK TO SAVEPOINT ${savepoint}`)
+            await conn.query(`RELEASE SAVEPOINT ${savepoint}`)
+          } catch {}
           throw error
         }
       },
@@ -291,16 +294,27 @@ module node {
         },
         async transaction<T>(fn: (tx: SqlQueryClient) => Promise<T>): Promise<T> {
           const client = await pool.connect()
+          let begun = false
+          let releaseError: unknown
           try {
             await client.query("BEGIN")
+            begun = true
             const result = await fn(wrapPgConnection(client))
             await client.query("COMMIT")
             return result
           } catch (error) {
-            await client.query("ROLLBACK")
+            if (!begun) {
+              releaseError = error
+            } else {
+              try {
+                await client.query("ROLLBACK")
+              } catch (rollbackError) {
+                releaseError = rollbackError
+              }
+            }
             throw error
           } finally {
-            client.release()
+            client.release(releaseError as Error | undefined)
           }
         },
         async close(): Promise<void> {
@@ -325,7 +339,9 @@ module node {
           await client.query("COMMIT")
           return result
         } catch (error) {
-          await client.query("ROLLBACK")
+          try {
+            await client.query("ROLLBACK")
+          } catch {}
           throw error
         }
       },
