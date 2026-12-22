@@ -99,4 +99,34 @@ describe("post-delivery-task-tracker hardening", () => {
       )
       expect(Exit.isFailure(boundaryExit)).toBe(true)
     })
+
+  it.effect("rejects unpaired explicit roomId (including blank) without lease and unpaired lease without roomId", () =>
+    effect {
+      const runtime = makeRuntime({ owns: true })
+      const fakeLease = { roomId: "room-1" } as unknown as RoomHandlerLease
+
+      const blankRoomNoLease = try Effect.exit(
+        trackPostDeliveryTask(runtime as never, "blank-room-no-lease", () => Promise.resolve(), {
+          kind: "room-state",
+          roomId: "",
+        }),
+      )
+      expect(Exit.isFailure(blankRoomNoLease)).toBe(true)
+
+      const validRoomNoLease = try Effect.exit(
+        trackPostDeliveryTask(runtime as never, "room-no-lease", () => Promise.resolve(), {
+          kind: "room-state",
+          roomId: "room-1",
+        }),
+      )
+      expect(Exit.isFailure(validRoomNoLease)).toBe(true)
+
+      const leaseNoRoom = try Effect.exit(
+        trackPostDeliveryTask(runtime as never, "lease-no-room", () => Promise.resolve(), {
+          kind: "room-state",
+          roomHandlerLease: fakeLease,
+        }),
+      )
+      expect(Exit.isFailure(leaseNoRoom)).toBe(true)
+    })
 })
