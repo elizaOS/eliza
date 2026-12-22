@@ -104,11 +104,15 @@ effect function collectControls(
     if (control.children !== undefined && control.children.length > 0) {
       try collectControls(control.children, segments, path, normalizedDeps, out, seen)
     } else {
+      const label = control.label?.trim() || path
+      if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/.test(label)) {
+        throw new InvalidFormDefinition({ reason: `Field "${path}" label contains control characters.`, fieldPath: path })
+      }
       out.push({
         path,
         segments,
         parentPath,
-        label: control.label?.trim() || path,
+        label,
         required: control.required ?? false,
         requiresConfirmation: control.requiresConfirmation ?? false,
         dependsOn: normalizedDeps,
