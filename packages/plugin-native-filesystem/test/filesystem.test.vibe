@@ -131,6 +131,8 @@ it.effect('Escaped paths, link traversal, read-only roots, and ungranted storage
   const rootDelete = try deleteDeviceFiles({ rootPath: "/Documents", paths: ["/Documents"] }, client)
   const rootMove = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/"], dest: "/Documents/reports" }, client)
   const rootCopy = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents"], dest: "/Documents/reports", copy: true }, client)
+  const overlappingMove = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/reports", "/Documents/reports/notes.txt"], dest: "/Documents/archive" }, client)
+  const overlappingDelete = try deleteDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/reports/notes.txt", "/Documents/reports"] }, client)
 
   const deniedStorage = createFakeFilesBridge({ access: "denied", stateStatus: "denied" })
   const ungrantedRead = try readDeviceFile({ rootPath: "/Documents", path: "/Documents/notes.txt" }, deniedStorage.client)
@@ -145,6 +147,8 @@ it.effect('Escaped paths, link traversal, read-only roots, and ungranted storage
     rootDelete: rootDelete.outcome,
     rootMove: rootMove.outcome,
     rootCopy: rootCopy.outcome,
+    overlappingMove: overlappingMove.outcome,
+    overlappingDelete: overlappingDelete.outcome,
     ungrantedRead: ungrantedRead.outcome,
     calls,
     deniedCalls: deniedStorage.calls,
@@ -158,6 +162,8 @@ it.effect('Escaped paths, link traversal, read-only roots, and ungranted storage
     rootDelete: "FileDenied",
     rootMove: "FileDenied",
     rootCopy: "FileDenied",
+    overlappingMove: "FileDenied",
+    overlappingDelete: "FileDenied",
     ungrantedRead: "FileDenied",
     calls: { list: 1, select: 0, createFolder: 0, transfer: 0, trash: 0 },
     deniedCalls: { list: 0, select: 0, createFolder: 0, transfer: 0, trash: 0 },
