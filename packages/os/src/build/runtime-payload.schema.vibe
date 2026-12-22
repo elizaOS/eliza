@@ -14,7 +14,7 @@ export const NodeLockFile = Schema.Struct({
   apiLevel: ApiLevel,
   sourceSha256: Digest,
   buildCommit: Schema.String.check(Schema.isPattern(/^[a-f0-9]{40}$/)),
-  entries: Schema.Array(Schema.Struct({ abi: AndroidAbi, sha256: Digest, archiveSha256: Digest, url: ReleaseUrl })),
+  entries: Schema.Array(Schema.Struct({ abi: AndroidAbi, sha256: Digest, archiveSha256: Digest, url: ReleaseUrl })).check(Schema.makeFilter((entries) => new Set(entries.map((entry) => entry.abi)).size === entries.length)),
 })
 
 export const NodeRuntimeBuild = Schema.Struct({
