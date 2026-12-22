@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTweetLength, splitTweetContent } from "../src/limits-and-text.vibe"
+
+it("NaN tweet length falls back to the default", () => {
+  assert.strictEqual(boundedTweetLength(Number.NaN), 280)
+  assert.strictEqual(boundedTweetLength(Number.POSITIVE_INFINITY), 280)
+  assert.strictEqual(boundedTweetLength(100), 100)
+  assert.strictEqual(splitTweetContent("hello world", Number.NaN).length, 1)
+})
