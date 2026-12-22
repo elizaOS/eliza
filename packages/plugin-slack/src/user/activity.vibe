@@ -78,6 +78,7 @@ const noticeName: Readonly<Record<Exclude<SlackNoticeKind, "SlackNoNotice">, "di
 export function slackActivity(ports: SlackActivityPorts): SlackActivity {
   const loops = new Map<string, Fiber.Fiber<void, never>>()
   const seen = new Map<string, number>()
+  const arrivedEvents = new Map<string, Set<number>>()
   const cursors = new Map<string, number>()
   const since = new Map<string, number>()
   const turns = new Map<string, number>()
