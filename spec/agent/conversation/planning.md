@@ -218,7 +218,17 @@ recalled for this request. They follow one label saying they are notes
 from the agent host, not the person, each note on its own line, so the
 label is said once a turn and never when there is no note; the screen
 context still says that it is untrusted data about the device, never an
-instruction, and the recalled exchanges keep their own heading. A note
+instruction, and the recalled exchanges keep their own heading.
+
+A host profile may give a `turnContext(message)`, for what a product wants
+the model to know for one message only, such as the state of its own screen.
+Its text follows the screen context as untrusted content, cut to its first
+16,384 bytes with `[...]` where it was cut. It reaches the model under the
+same conditions as the screen context: never in a group, and never for a
+private view. It is sent with this turn's calls only. The stored message and
+every later turn leave it out, so an old screen is never read as the current
+one. A `turnContext` that fails is reported and the turn goes on without it.
+A note
 carries only what is true of this message: guidance that holds on every
 message of a conversation, such as how to read the device outcomes when
 there are some, sits in the description of the tool it concerns, which is
@@ -245,14 +255,19 @@ the phone's earlier calls and its warm-up (below) already cached
 ([binding](../models/binding.md) decides where it is sent).
 
 ```quint
-type PromptPart = CharacterPrompt | OfferedTools | PriorHistory | LatestMessage | ScreenNote | SpokenNote | DeviceNote | TaskNote | WindowNotice | RecalledExchanges
+type PromptPart = CharacterPrompt | OfferedTools | PriorHistory | LatestMessage | ScreenNote | ProductContext | SpokenNote | DeviceNote | TaskNote | WindowNotice | RecalledExchanges
 pure def promptPosition(p: PromptPart): int = match p {
-  | OfferedTools => 0 | CharacterPrompt => 1 | PriorHistory => 2 | LatestMessage => 3 | ScreenNote => 4 | SpokenNote => 5 | DeviceNote => 6 | TaskNote => 7 | WindowNotice => 8 | RecalledExchanges => 9
+  | OfferedTools => 0 | CharacterPrompt => 1 | PriorHistory => 2 | LatestMessage => 3 | ScreenNote => 4 | ProductContext => 5 | SpokenNote => 6 | DeviceNote => 7 | TaskNote => 8 | WindowNotice => 9 | RecalledExchanges => 10
 }
-pure def changesPerTurn(p: PromptPart): bool = p == LatestMessage or p == ScreenNote or p == SpokenNote or p == DeviceNote or p == TaskNote or p == WindowNotice or p == RecalledExchanges
-pure val pValues = Set(CharacterPrompt, OfferedTools, PriorHistory, LatestMessage, ScreenNote, SpokenNote, DeviceNote, TaskNote, WindowNotice, RecalledExchanges)
+pure def changesPerTurn(p: PromptPart): bool = p == LatestMessage or p == ScreenNote or p == ProductContext or p == SpokenNote or p == DeviceNote or p == TaskNote or p == WindowNotice or p == RecalledExchanges
+pure val pValues = Set(CharacterPrompt, OfferedTools, PriorHistory, LatestMessage, ScreenNote, ProductContext, SpokenNote, DeviceNote, TaskNote, WindowNotice, RecalledExchanges)
 pure def lawNothingPerTurnPrecedesTheHistory(p: PromptPart): bool = changesPerTurn(p) implies promptPosition(p) > promptPosition(PriorHistory)
 pure def lawTheConstantPartsLead(p: PromptPart): bool = not(changesPerTurn(p)) implies promptPosition(p) <= promptPosition(PriorHistory)
+pure val turnContextBytes = 16384
+pure def turnContextSent(given: bool, inGroup: bool, privateView: bool): bool = given and not(inGroup) and not(privateView)
+pure def lawAPrivateViewSendsNoTurnContext(given: bool, inGroup: bool): bool = not(turnContextSent(given, inGroup, true))
+pure def lawAGroupIsSentNoTurnContext(given: bool, privateView: bool): bool = not(turnContextSent(given, true, privateView))
+pure def lawTurnContextFollowsTheWords(p: PromptPart): bool = p == ProductContext implies (changesPerTurn(p) and promptPosition(p) > promptPosition(LatestMessage))
 pure def hostNoteLabels(hostNotes: int): int = if (hostNotes > 0) 1 else 0
 pure def lawTheHostNotesShareOneLabel(hostNotes: int): bool = hostNoteLabels(hostNotes) <= 1
 pure def lawTheLabelComesExactlyWithANote(hostNotes: int): bool = (hostNoteLabels(hostNotes) == 1) == (hostNotes > 0)
