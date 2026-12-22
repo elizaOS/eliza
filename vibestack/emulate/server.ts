@@ -922,7 +922,7 @@ export class RequestLog {
   readonly #capacity: number;
 
   constructor(capacity = DEFAULT_MAX_REQUEST_LOG) {
-    this.#capacity = Math.ceil(Math.max(1, capacity));
+    this.#capacity = Number.isFinite(capacity) ? Math.ceil(Math.max(1, capacity)) : DEFAULT_MAX_REQUEST_LOG;
   }
 
   get size(): number {
