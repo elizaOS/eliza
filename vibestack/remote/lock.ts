@@ -17,7 +17,9 @@ export function lockText(value: string): string {
 }
 
 export function lockPath(value: string): string {
-  return lockText(value).replace(/\/+$/, "")
+  const plain = lockText(value).replace(/\/+$/, "")
+  if (!plain) throw new Error("Lock path is empty")
+  return plain
 }
 
 export function lockPid(value: unknown): number {
@@ -30,8 +32,8 @@ export function lockPid(value: unknown): number {
 export function lockNumber(value: unknown, fallback: number): number {
   const plain = typeof value === "string" ? lockText(value) : value
   const number = typeof plain === "number" ? plain
-    : typeof plain === "string" && /^[0-9](?:_?[0-9])*(?:\.[0-9]+)?$/.test(plain) ? Number(plain.replace(/_/g, "")) : NaN
-  return Number.isFinite(number) && number >= 0 ? number : fallback
+    : typeof plain === "string" && /^-?[0-9](?:_?[0-9])*(?:\.[0-9]+)?$/.test(plain) ? Number(plain.replace(/_/g, "")) : NaN
+  return Number.isFinite(number) ? number : fallback
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
