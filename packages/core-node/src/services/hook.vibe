@@ -69,6 +69,31 @@ function normalizeHookPriority(
     : DEFAULT_HOOK_PRIORITY
 }
 
+function copyHookRequirements(
+  requirements: HookRequirements | undefined,
+): HookRequirements | undefined {
+  if (!requirements) return requirements
+  return {
+    ...requirements,
+    os: requirements.os ? [...requirements.os] : requirements.os,
+    bins: requirements.bins ? [...requirements.bins] : requirements.bins,
+    anyBins: requirements.anyBins ? [...requirements.anyBins] : requirements.anyBins,
+    env: requirements.env ? [...requirements.env] : requirements.env,
+    config: requirements.config ? [...requirements.config] : requirements.config,
+  }
+}
+
+function copyHookRegistration(registration: HookRegistration): HookRegistration {
+  return {
+    ...registration,
+    metadata: {
+      ...registration.metadata,
+      events: [...registration.metadata.events],
+      requires: copyHookRequirements(registration.metadata.requires),
+    },
+  }
+}
+
 export class HookService extends Service implements IHookService {
   static serviceType = ServiceType.HOOKS
   capabilityDescription = "Hook registration and execution"
@@ -179,7 +204,7 @@ export class HookService extends Service implements IHookService {
     handler: HookHandler,
     options: HookRegistrationOptions,
   ): string {
-    const eventArray = Array.isArray(events) ? events : [events]
+    const eventArray = [...new Set(Array.isArray(events) ? events : [events])]
 
     const id = `hook_${++this.idCounter}_${options.name.replace(/\s+/g, "_").toLowerCase()}`
 
@@ -192,7 +217,7 @@ export class HookService extends Service implements IHookService {
       priority: normalizeHookPriority(options.priority),
       enabled: true,
       always: options.always,
-      requires: options.requires,
+      requires: copyHookRequirements(options.requires),
     }
 
     const registration: HookRegistration = {
@@ -268,7 +293,7 @@ export class HookService extends Service implements IHookService {
     const hooks: HookSummary[] = Array.from(this.registry.values()).map(
       (reg) => ({
         name: reg.metadata.name,
-        events: reg.metadata.events,
+        events: [...reg.metadata.events],
         source: reg.metadata.source,
         enabled: reg.metadata.enabled,
         pluginId: reg.metadata.pluginId,
@@ -292,14 +317,16 @@ export class HookService extends Service implements IHookService {
     return Array.from(hookIds)
       .map((id) => this.registry.get(id))
       .filter((reg): reg is HookRegistration => reg !== undefined)
+      .map(copyHookRegistration)
   }
 
   getHook(hookId: string): HookRegistration | undefined {
-    return this.registry.get(hookId)
+    const registration = this.registry.get(hookId)
+    return registration ? copyHookRegistration(registration) : undefined
   }
 
   getAllHooks(): HookRegistration[] {
-    return Array.from(this.registry.values())
+    return Array.from(this.registry.values()).map(copyHookRegistration)
   }
 
   setEnabled(hookId: string, enabled: boolean): void {
@@ -319,7 +346,7 @@ export class HookService extends Service implements IHookService {
   }
 
   setConfig(config: Record<string, unknown>): void {
-    this.hookConfig = config
+    this.hookConfig = { ...config }
   }
 
   checkEligibility(hookId: string): HookEligibilityResult {
