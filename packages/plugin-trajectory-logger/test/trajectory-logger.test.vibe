@@ -168,3 +168,17 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Mark the latest recorded phase errored when a trajectory errors after returning to an earlier phase (spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-retry" })
+  const stepId = service.startStep(runId, { timestamp: 1000 })
+  service.annotateStep({ trajectoryId: runId, stepId, evaluatorName: "reflection" })
+  service.logProviderAccess({ stepId, providerName: "CURRENT_TODOS", purpose: "compose_state", durationMs: 5, runId })
+  try tryPromise(() => service.endTrajectory(runId, "error"))
+  try Effect.try(() => {
+    const inspection = service.inspectTrajectory(runId)
+    assert.strictEqual(inspection?.status.handling, "PhaseErrored")
+    assert.strictEqual(inspection?.status.evaluating, "PhaseDone")
+  })
+})
