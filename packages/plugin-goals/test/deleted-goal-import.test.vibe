@@ -1,0 +1,39 @@
+// spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, describe, it } from "@effect/vitest"
+import type { UUID } from "@elizaos/core"
+import { importGoal, inMemoryGoalDirectoryLayer, listGoals } from "../src/index.vibe"
+
+const ownerId = "00000000-0000-4000-8000-0000000000aa" as UUID
+
+describe("Deleted goal import", () => {
+  it.effect("Imports a goal whose stored row is deleted, then refuses the same id while it exists", () => effect {
+    const layer = inMemoryGoalDirectoryLayer({
+      goals: [
+        { ownerId, goalId: "goal-piano", title: "Practice piano", goalStatus: "GoalDeleted", goalReview: "ReviewIdle" },
+        { ownerId, goalId: "goal-run", title: "Run half marathon", goalStatus: "GoalActive", goalReview: "OnTrack" },
+      ],
+    })
+    provide layer {
+      const imported = try importGoal(ownerId, {
+        ownerId,
+        goalId: "goal-piano",
+        title: "Practice piano",
+        goalStatus: "GoalActive",
+        goalReview: "OnTrack",
+      })
+      const duplicate = try importGoal(ownerId, {
+        ownerId,
+        goalId: "goal-piano",
+        title: "Practice piano again",
+        goalStatus: "GoalActive",
+        goalReview: "ReviewIdle",
+      })
+      const all = try listGoals(ownerId, "AllGoals")
+      try Effect.try(() => {
+        assert.strictEqual(imported, true)
+        assert.strictEqual(duplicate, false)
+        assert.deepStrictEqual(all.map((row) => row.goalId), ["goal-run", "goal-piano"])
+      })
+    }
+  })
+})
