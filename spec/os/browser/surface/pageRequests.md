@@ -3,7 +3,8 @@
 A website on a native surface can ask the person for something: a
 JavaScript dialog, a file, a site permission (camera, microphone,
 location), a download, another app for a link, or a full browser for a
-sign-in page that refuses embedded WebViews. The surface holds each request
+sign-in page that refuses embedded WebViews. The person can also take the
+page itself to a full browser. The surface holds each request
 under an id, reports it to the app's renderer and waits for the answer.
 [Surface lifecycle](./lifecycle.md) owns the surfaces; this spec wraps its
 commands so that each also ends what it no longer lets a page ask. The
@@ -36,11 +37,13 @@ type RequestStatus = Waiting | PickerOpen | AskingAndroid | Saving | DialogAccep
   | PermissionAnswered({ answer: PermissionAnswer }) | Saved | SaveFailed | Dispatched | NoHandler | Dismissed
 type PageRequest = { id: int, surface: str, gen: int, kind: RequestKind, status: RequestStatus }
 type Picker = PickerIdle | PickerFor({ request: int })
-type PageRequests = { host: L::SurfaceHost, requests: List[PageRequest], issued: int, picker: Picker }
+type OpenBrowser = NoBrowser | BrowserFor({ surface: str, gen: int })
+type PageRequests = { host: L::SurfaceHost, requests: List[PageRequest], issued: int, picker: Picker, browser: OpenBrowser }
 type PageNotice = Asked({ surface: str, request: int, kind: RequestKind }) | PermissionWithdrawn({ surface: str, request: int })
   | Started({ surface: str, href: str }) | DownloadFinished({ surface: str, request: int, saved: bool })
+  | BrowserOpened({ surface: str, href: str }) | BrowserClosed({ surface: str })
 type PageChange = { state: PageRequests, out: List[PageNotice] }
-pure val initial: PageRequests = { host: L::initial, requests: List(), issued: 0, picker: PickerIdle }
+pure val initial: PageRequests = { host: L::initial, requests: List(), issued: 0, picker: PickerIdle, browser: NoBrowser }
 pure val maxWaiting = 4
 pure def active(st: RequestStatus): bool = st == Waiting or st == PickerOpen or st == AskingAndroid
 pure def shownOnly(kind: RequestKind): bool = kind != OtherApp and kind != BlockedSignIn
@@ -54,7 +57,7 @@ pure def allowedOn(x: L::NativeSurface, kind: RequestKind): bool =
 pure def mayHold(host: L::SurfaceHost, r: PageRequest): bool = host.surfaces.some(x => x.id == r.surface and x.gen == r.gen and allowedOn(x, r.kind))
 pure def canPageAsks(s: PageRequests, id: str, kind: RequestKind): bool = L::hasSurface(s.host, id)
 pure def pageAsks(s: PageRequests, id: str, kind: RequestKind): PageChange = {
-  val gen = s.host.surfaces.foldl(0, (g, x) => if (x.id == id) x.gen else g)
+  val gen = genOf(s.host, id)
   val waiting = s.requests.select(r => r.gen == gen and r.kind == kind and active(r.status)).length()
   val held = s.host.surfaces.some(x => x.id == id and x.gen == gen and allowedOn(x, kind) and not(pauseRefuses(kind) and x.paused)) and
     (oneAtATime(kind) or waiting < maxWaiting)
@@ -291,26 +294,80 @@ pure def alwaysASaveRunsOnlyWhileItsSurfaceIsOpen(s: PageRequests): bool =
 
 ## Story: Leave the page for another app or a full browser only when I choose
 
-> As the person, I want a link I tapped to open its app, and a sign-in page
-> that refuses embedded browsers to open in my full browser, only when I
-> say so.
+> As the person, I want a link I tapped to open its app, and a website
+> whose sign-in refuses embedded browsers, or that will not work here, to
+> open in my full browser, only when I say so.
 
-### Another app opens only for the held link I tapped, and a refused sign-in page opens in a full browser only when I choose
+### Another app opens only for the held link I tapped, and for a refused sign-in page the website that asked opens in a full browser only when I choose
 
 `openExternalLink` opens the held link with a fresh intent that only
-reviews (dial, compose or view; it never calls or sends by itself).
-`openIdentityProvider` opens the held sign-in page in the person's other
-browser, with its own storage. Either settles `Dispatched`, or `NoHandler`
-when nothing can open it (`EXTERNAL_APP_UNAVAILABLE`,
+reviews (dial, compose or view; it never calls or sends by itself). The
+request for a refused sign-in page, asked before anything is sent to the
+provider, says whether the device has another browser
+(`browserAvailable`), whether I tapped for it (`userGesture`), and which
+page would open (`openUrl`). `openIdentityProvider` opens that page in the
+person's other browser, with its own storage: the website that asked, never
+the provider's own address, since a sign-in finished there would return to
+a website that never started it. An address the app itself asked for is the
+website when it is a sign-in page. Either settles `Dispatched`, or
+`NoHandler` when nothing can open it (`EXTERNAL_APP_UNAVAILABLE`,
 `IDENTITY_BROWSER_UNAVAILABLE`); the page stays where it is.
 
 ```quint
 pure def canOpenExternalLink(s: PageRequests, realm: L::Realm, id: str, request: int, found: bool): bool = waitingOn(s, realm, id, request, OtherApp)
 pure def openExternalLink(s: PageRequests, realm: L::Realm, id: str, request: int, found: bool): PageRequests =
   setStatus(request, s, if (found) Dispatched else NoHandler)
-pure def canOpenIdentityProvider(s: PageRequests, realm: L::Realm, id: str, request: int, found: bool): bool = waitingOn(s, realm, id, request, BlockedSignIn)
-pure def openIdentityProvider(s: PageRequests, realm: L::Realm, id: str, request: int, found: bool): PageRequests =
-  setStatus(request, s, if (found) Dispatched else NoHandler)
+pure def canOpenIdentityProvider(s: PageRequests, realm: L::Realm, id: str, request: int, found: bool): bool =
+  waitingOn(s, realm, id, request, BlockedSignIn) and mayLeave(s.host, id)
+pure def openIdentityProvider(s: PageRequests, realm: L::Realm, id: str, request: int, found: bool): PageChange =
+  openInBrowser(id, setStatus(request, s, if (found) Dispatched else NoHandler), found)
 pure def sometimesSignInOpened(s: PageRequests): bool = s.requests.some(r => r.kind == BlockedSignIn and r.status == Dispatched)
 pure def sometimesNoAppForLink(s: PageRequests): bool = s.requests.some(r => r.kind == OtherApp and r.status == NoHandler)
+```
+
+### The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported
+
+`openPageInBrowser` names only the surface. The shell opens its last shown
+HTTPS page, the page that failed to load after it, or, when nothing was
+shown, the address it was asked to open;
+while a refused sign-in page waits, the page its request names; and a site
+without a secure version at its `http` address. The browser
+keeps its own sign-ins and gets only the address: no cookie, form or page
+content. A page under a security block, the host app's own page and an
+address with a user name are refused (`PAGE_NOT_OPENABLE`). The browser is
+named outright, never this app, a WebView test shell or a chooser: the
+person's default, before one that can show the page beside the app, before
+any other. It opens beside the app where there is room and over it where
+there is not. When the person closes it, `browserClosed` is reported once
+for a surface that is still open, so the app can load the page again.
+
+```quint
+pure def genOf(host: L::SurfaceHost, id: str): int = host.surfaces.foldl(0, (g, x) => if (x.id == id) x.gen else g)
+pure def opensOutside(x: L::NativeSurface, id: str): bool = x.id == id and x.page.result != L::PageBlocked
+pure def mayLeave(host: L::SurfaceHost, id: str): bool = host.surfaces.some(x => opensOutside(x, id))
+pure def openInBrowser(id: str, s: PageRequests, found: bool): PageChange =
+  if (found) { state: { ...s, browser: BrowserFor({ surface: id, gen: genOf(s.host, id) }) },
+    out: s.host.surfaces.select(x => opensOutside(x, id)).listMap(x => BrowserOpened({ surface: id, href: x.page.href })) }
+  else { state: s, out: List() }
+pure def canOpenPageInBrowser(s: PageRequests, realm: L::Realm, id: str, found: bool): bool = L::owns(s.host, realm, id) and mayLeave(s.host, id)
+pure def openPageInBrowser(s: PageRequests, realm: L::Realm, id: str, found: bool): PageChange = openInBrowser(id, s, found)
+pure def openedFor(s: PageRequests, x: L::NativeSurface): bool = s.browser == BrowserFor({ surface: x.id, gen: x.gen })
+pure def canBrowserClosed(s: PageRequests): bool = s.browser != NoBrowser
+pure def browserClosed(s: PageRequests): PageChange =
+  { state: { ...s, browser: NoBrowser }, out: s.host.surfaces.select(x => openedFor(s, x)).listMap(x => BrowserClosed({ surface: x.id })) }
+pure def stepABrowserOpensOnlyForThePageIChose(before: PageRequests, via: str, after: PageRequests, out: List[PageNotice]): bool =
+  (after.browser == before.browser or via == "openPageInBrowser" or via == "openIdentityProvider" or via == "browserClosed") and
+  out.every(n => match n {
+    | BrowserOpened(o) => (via == "openPageInBrowser" or via == "openIdentityProvider") and
+        before.host.surfaces.some(x => opensOutside(x, o.surface) and x.page.href == o.href)
+    | _ => true
+  })
+pure def stepAClosedBrowserIsReportedToAnOpenSurface(before: PageRequests, via: str, after: PageRequests, out: List[PageNotice]): bool =
+  out.every(n => match n {
+    | BrowserClosed(c) => via == "browserClosed" and after.browser == NoBrowser and
+        after.host.surfaces.some(x => x.id == c.surface and openedFor(before, x))
+    | _ => true
+  }) and (via == "browserClosed" and before.host.surfaces.some(x => openedFor(before, x)) implies out.length() > 0)
+pure def sometimesBrowserOpenForAPage(s: PageRequests): bool = s.host.surfaces.some(x => openedFor(s, x))
+pure def sometimesBrowserOutlivesItsPage(s: PageRequests): bool = s.browser != NoBrowser and not(s.host.surfaces.some(x => openedFor(s, x)))
 ```
