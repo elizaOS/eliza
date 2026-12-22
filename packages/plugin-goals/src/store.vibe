@@ -61,7 +61,7 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       try: () => cache.getCache<unknown>(rowsKey(ownerId)),
       catch: (cause) => cacheFailure("read rows", cause),
     })
-    if (raw === undefined) return []
+    if (raw === undefined || raw === null) return []
     const decoded = decodeRows(raw)
     if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored goals for owner "${ownerId}" are not valid goal rows.` })
     return [...decoded.value]
@@ -80,7 +80,7 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       try: () => cache.getCache<unknown>(checkinsKey(ownerId, goalId)),
       catch: (cause) => cacheFailure("read check-ins", cause),
     })
-    if (raw === undefined) return []
+    if (raw === undefined || raw === null) return []
     const decoded = decodeEntries(raw)
     if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored check-ins for goal "${goalId}" are not valid entries.` })
     return [...decoded.value]
