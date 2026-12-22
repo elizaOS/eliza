@@ -5,4 +5,8 @@ it("A release number reads as the decimal that is written", () => {
   assert.isTrue(Number.isNaN(positiveIntegerFlag("1e3")))
   assert.isTrue(Number.isNaN(positiveIntegerFlag("0x10")))
   assert.strictEqual(positiveIntegerFlag("1000"), 1000)
+  // Padded and over-long values are refused; leading zeros read as written.
+  assert.isTrue(Number.isNaN(positiveIntegerFlag(" 1000")))
+  assert.isTrue(Number.isNaN(positiveIntegerFlag("1234567890123456")))
+  assert.strictEqual(positiveIntegerFlag("0001000"), 1000)
 })
