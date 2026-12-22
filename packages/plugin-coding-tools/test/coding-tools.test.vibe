@@ -20,6 +20,7 @@ import {
   ShellService,
   appendCodingFeedback,
   appendCodingIteration,
+  basename,
   availableToolsProvider,
   classifyDestructiveCommand,
   classifyStdinTarget,
@@ -1837,6 +1838,10 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.equal(detectTerminalSupported({ ELIZA_BUILD_VARIANT: "store" }), false)
         assert.equal(truncateHead("a\nb\nc\nd\ne", 2, 100).truncated, true)
         assert.equal(truncateTail("a\nb\nc\nd\ne", 2, 100).text, "d\ne")
+        assert.equal(basename("src/lib/"), "lib")
+        assert.equal(basename("src\\lib\\"), "lib")
+        assert.equal(basename("src/lib/format.vibe"), "format.vibe")
+        assert.equal(basename("/"), "/")
         assert.deepEqual([exactTail.truncated, exactTail.totalLines, exactTail.shownLines, exactTail.startLine, exactTail.endLine], [false, 300, 300, 1, 300])
         assert.deepEqual([overTail.truncated, overTail.totalLines, overTail.shownLines, overTail.startLine, overTail.endLine], [true, 301, 300, 2, 301])
         assert.deepEqual([overHead.truncated, overHead.totalLines, overHead.shownLines, overHead.startLine, overHead.endLine], [true, 302, 300, 1, 300])
