@@ -869,13 +869,13 @@ export class SseHub {
         this.#clients.delete(client);
         continue;
       }
-      if (!client.filter || client.filter(envelope)) {
-        try {
+      try {
+        if (!client.filter || client.filter(envelope)) {
           client.res.write(wire);
-        } catch {
-          this.#clients.delete(client);
-          client.res.destroy();
         }
+      } catch {
+        this.#clients.delete(client);
+        client.res.destroy();
       }
     }
   }
