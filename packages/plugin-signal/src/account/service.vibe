@@ -797,7 +797,10 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
     for (const filter of ["all", "archived"] as const) {
       let cursor = ""
       const seenCursors = new Set<string>()
-      while (true) {
+      // Bound the walk at 200 pages of 50 (10,000 chats, matching the
+      // loopback chat-fetch bound) so a provider minting a fresh cursor
+      // on every page cannot loop hydration forever.
+      for (let pageCount = 0; pageCount < 200; pageCount += 1) {
         const page = callApi((api, signal) => api.chats({ filter, query: "", cursor, limit: 50 }, signal)) catch () => undefined
         if (page === undefined) break
         for (const c of page.chats) {

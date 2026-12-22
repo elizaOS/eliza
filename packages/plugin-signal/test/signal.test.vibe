@@ -822,3 +822,36 @@ it.live("Notice settings hydrate muted and archived chats beyond the first page 
   })
   try Effect.try(() => tmp.cleanup())
 })
+
+it.live("Notice hydration stops at the page bound when a provider mints a fresh cursor on every page (spec/signal/notices.md, \"Story: Hear about new Signal messages without noise\")", effect () => {
+  const tmp = tempDir()
+  const fake = createSignalFake()
+  let chatCalls = 0
+  const api = {
+    ...fake.api,
+    chats: async () => {
+      chatCalls += 1
+      return { chats: [], cursor: `fresh-${chatCalls}`, found: 0, unread: 0, requests: 0, now: Date.now() }
+    },
+  }
+  const account = try openSignalAccount({
+    api,
+    sessionFile: tmp.file,
+    publish: () => undefined,
+    notices: {
+      available: () => true,
+      post: async () => undefined,
+      withdraw: async () => undefined,
+    },
+  })
+  try account.registerStart("+15550100", "Sms")
+  const code = try Schema.decodeUnknownEffect(AccountSchemas.SecretVerifyCode)("123456")
+  try account.registerVerify(code)
+  const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
+  try account.registerProfilePin("Alice", pin, false)
+  try account.close()
+  try Effect.try(() => {
+    assert.strictEqual(chatCalls, 400)
+  })
+  try Effect.try(() => tmp.cleanup())
+})
