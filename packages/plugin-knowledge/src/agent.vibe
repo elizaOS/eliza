@@ -183,9 +183,11 @@ export const knowledgeContextProvider: Provider = defineProvider(knowledgeContex
     if (service === null) return { text: "", values: {}, data: {} }
     const viewerId = String(message.entityId)
     const visible = await service.listDocuments(viewerId, false)
-    const ready = await service.listDocuments(viewerId, true)
+    const ready = visible.filter((doc) => doc.documentState === "ReadyDocument")
     const query = (message.content.text ?? "").trim()
-    const hits = query === "" ? [] : await service.searchDocuments(viewerId, query, { limit: 5 })
+    const searched = query === "" ? [] : await service.searchDocuments(viewerId, query, { limit: 5 })
+    const readyIds = new Set(ready.map((doc) => doc.docId))
+    const hits = searched.filter((hit) => readyIds.has(hit.doc.docId))
     if (visible.length === 0) {
       return {
         text: "",
