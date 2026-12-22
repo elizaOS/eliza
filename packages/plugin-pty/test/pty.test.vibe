@@ -7,6 +7,7 @@ import {
   PtyConsoleBridge,
   PtyService,
   PtySessionStore,
+  bunTruePtySpawn,
   defaultSpawnResolver,
   formatBoundedTail,
   isBunRuntime,
@@ -934,6 +935,39 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(exitedHeader?.matched).toBe(false)
 
     await store.stopAll()
+  })
+
+  it('flushes a partial UTF-8 sequence when a Bun PTY exits (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    const globals = globalThis as { Bun?: unknown }
+    const previousBun = globals.Bun
+    let dataCallback: ((terminal: unknown, bytes: Uint8Array) => void) | undefined
+    let resolveExited: ((code: number) => void) | undefined
+    globals.Bun = {
+      spawn: (_cmd: string[], opts: { terminal: { data: (terminal: unknown, bytes: Uint8Array) => void } }) => {
+        dataCallback = opts.terminal.data
+        return {
+          pid: 4242,
+          terminal: { write: () => undefined, resize: () => undefined },
+          exited: new Promise<number>((resolve) => { resolveExited = resolve }),
+          kill: () => undefined,
+        }
+      },
+    }
+    try {
+      const handle = bunTruePtySpawn("fake", [], { cwd: fsTools.cwd() })
+      const received: string[] = []
+      const exits: number[] = []
+      handle.onData((data) => received.push(data))
+      handle.onExit(({ exitCode }) => exits.push(exitCode))
+      dataCallback?.(undefined, new Uint8Array([0x61, 0xe2, 0x82]))
+      resolveExited?.(0)
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(received.join("")).toBe("a\uFFFD")
+      expect(exits).toEqual([0])
+    } finally {
+      globals.Bun = previousBun
+    }
   })
 
   it.live('runs a real OS PTY end-to-end through the session store (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', effect () => {

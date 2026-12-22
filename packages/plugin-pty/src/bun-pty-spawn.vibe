@@ -58,6 +58,7 @@ module node {
     const fireExit = (code: number) => {
       if (exitFired) return
       exitFired = true
+      emitData(decoder.decode())
       for (const listener of exitListeners) listener({ exitCode: code })
     }
     const proc = Bun.spawn([file, ...args], {
