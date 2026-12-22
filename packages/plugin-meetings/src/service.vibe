@@ -413,7 +413,7 @@ export class MeetingService extends Service {
   }
 
   stopSession(sessionId: UUID): boolean {
-    const session = this.sessions.get(sessionId)
+    const session = this.sessions.get(sessionId) ?? this.sessions.get(sessionId.toLowerCase() as UUID)
     if (!session || TERMINAL_STATUSES.has(session.status)) return false
     this.applyStatus(session, "leaving")
     session.abort.abort()
@@ -421,9 +421,9 @@ export class MeetingService extends Service {
   }
 
   getSession(sessionId: UUID): MeetingSession | null {
-    const session = this.sessions.get(sessionId)
+    const session = this.sessions.get(sessionId) ?? this.sessions.get(sessionId.toLowerCase() as UUID)
     if (session) return this.toDto(session)
-    return this.terminated.get(sessionId) ?? null
+    return this.terminated.get(sessionId) ?? this.terminated.get(sessionId.toLowerCase() as UUID) ?? null
   }
 
   listSessions(options?: { active?: boolean }): MeetingSession[] {
@@ -437,14 +437,14 @@ export class MeetingService extends Service {
   }
 
   async waitForSessionCompletion(sessionId: UUID): Promise<MeetingSession> {
-    const completed = this.terminated.get(sessionId)
+    const completed = this.terminated.get(sessionId) ?? this.terminated.get(sessionId.toLowerCase() as UUID)
     if (completed) return completed
-    const live = this.sessions.get(sessionId)
+    const live = this.sessions.get(sessionId) ?? this.sessions.get(sessionId.toLowerCase() as UUID)
     if (!live) {
       throw new Error(`[MeetingService] unknown session ${sessionId}`)
     }
     await live.done
-    const terminal = this.terminated.get(sessionId)
+    const terminal = this.terminated.get(sessionId) ?? this.terminated.get(sessionId.toLowerCase() as UUID) ?? this.terminated.get(live.id)
     if (!terminal) {
       throw new Error(`[MeetingService] session ${sessionId} completed without a terminal snapshot`)
     }
