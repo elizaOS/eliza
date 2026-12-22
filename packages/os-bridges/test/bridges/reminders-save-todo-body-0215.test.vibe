@@ -1,0 +1,24 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+const target = { sourceId: "s-1", sourceRevision: "sr-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1" }
+
+it.live("no todo is saved under a body that is whitespace that says nothing", () => effect {
+  const asked: string[] = []
+  const plugin = {
+    saveTodo: async () => { asked.push("save"); return { id: "r-1", status: "saved", mode: "none", target, message: "ok" } },
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+
+  for (const body of [" ", "   ", "\t", " \n "]) {
+    assert.strictEqual(try promise(() => failureOf(reminders.saveTodo({ id: "r-1", title: "Tea", body }))), "MalformedReply")
+  }
+  assert.deepStrictEqual(asked, [])
+
+  for (const input of [{ id: "r-1", title: "Tea", body: "" }, { id: "r-1", title: "Tea", body: "Bring the cup" }, { id: "r-1", title: "Tea" }]) {
+    assert.strictEqual((try promise(() => reminders.saveTodo(input))).status, "saved")
+  }
+})
