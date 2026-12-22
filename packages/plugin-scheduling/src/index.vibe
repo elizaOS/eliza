@@ -90,9 +90,11 @@ const decodeAnchor = Schema.decodeUnknownOption(Schemas.AnchorState)
 export type ScheduleAnchorCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches" | "compareAndSetCache">
 
 export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter, keyPrefix = "eliza:scheduling:anchor:"): ScheduleAnchors.Shape {
+  const keyFor = (taskId: string): string =>
+    `${keyPrefix}${encodeURIComponent(taskId).replace(/[!'()*]/gu, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`)}`
   return {
     effect read(taskId: string) {
-      const key = `${keyPrefix}${taskId}`
+      const key = keyFor(taskId)
       const map = try tryPromise({
         try: () => adapter.getCaches<unknown>([key]),
         catch: () => new AnchorStoreUnavailable({ reason: "Failed to read anchor from database cache" }),
@@ -104,14 +106,14 @@ export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter,
       return decoded.value
     },
     effect write(taskId: string, anchor: AnchorState) {
-      const key = `${keyPrefix}${taskId}`
+      const key = keyFor(taskId)
       try tryPromise({
         try: () => adapter.setCaches([{ key, value: anchor }]),
         catch: () => new AnchorStoreUnavailable({ reason: "Failed to write anchor to database cache" }),
       })
     },
     effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
-      const key = `${keyPrefix}${taskId}`
+      const key = keyFor(taskId)
       return try tryPromise({
         try: () => adapter.compareAndSetCache(key, current, replacement),
         catch: () => new AnchorStoreUnavailable({ reason: "Failed to compare-and-swap anchor in database cache" }),
