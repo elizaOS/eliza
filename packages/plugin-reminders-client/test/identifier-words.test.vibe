@@ -1,0 +1,145 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "The default list always exists and is never deleted, and deleting another list moves its reminders to the default list or deletes them with it"
+import { assert, describe, it } from "@effect/vitest"
+import type { HttpClientRequest } from "effect/http"
+import { readReminderIdentifierWord, reminderIdentifierRefused } from "../src/identifier-words.vibe"
+import { reminderWriteRequest, RemindersInvalidIdentifier, type ReminderItem, type ReminderWrite } from "../src/index.vibe"
+
+const sampleItem: ReminderItem = {
+  id: "rem-1",
+  listId: "default",
+  title: "Pay rent",
+  notes: "Online portal",
+  dueDate: "2026-12-01",
+  dueMinute: 540,
+  alertMinutes: 0,
+  recurrence: "monthly",
+  priority: "high",
+  flagged: true,
+  subtasks: [{ id: "sub-1", title: "Confirm receipt", done: false }],
+  completed: false,
+  completedAtMs: null,
+  snoozedUntilMs: null,
+  notifiedAtMs: null,
+  agentTaskId: "task-1",
+  revision: 2,
+  createdAtMs: 1_700_000_000_000,
+  updatedAtMs: 1_700_000_002_000,
+}
+
+module node {
+  /** @throws {never} */
+  export function decodedJson(bytes: Uint8Array): unknown {
+    try {
+      return JSON.parse(new TextDecoder().decode(bytes))
+    } catch {
+      return undefined
+    }
+  }
+}
+import { decodedJson } from node
+
+function decodedBody(request: HttpClientRequest.HttpClientRequest): unknown {
+  return request.body._tag === "Uint8Array" ? decodedJson(request.body.body) : undefined
+}
+
+describe("reminders identifier words", () => {
+  it("reads shipped Reminders identifiers exactly, case preserved, edge padding folded, blank absent", () => {
+    for (const value of ["default", "list-work", "rem-1", "rem/1", "sub-1", "task-1", "idem-1", "__proto__", "constructor"]) {
+      assert.strictEqual(readReminderIdentifierWord(value), value)
+      assert.strictEqual(reminderIdentifierRefused(value), false)
+    }
+    assert.strictEqual(readReminderIdentifierWord("  rem-1  "), "rem-1")
+    assert.strictEqual(readReminderIdentifierWord("\tlist-work\t"), "list-work")
+    assert.strictEqual(readReminderIdentifierWord("   "), undefined)
+    assert.strictEqual(reminderIdentifierRefused("   "), false)
+    assert.strictEqual(reminderIdentifierRefused(""), false)
+    assert.strictEqual(reminderIdentifierRefused(undefined), false)
+  })
+
+  it("refuses respelled Reminders identifiers instead of aliasing a clean one", () => {
+    for (const value of ["rem-1\u200b", "\u200b", "\u00a0rem-1", "list-\u00a0work", "default\u202e", "sub\u0085-1", "rem-1\n", "\ufefftask-1", "idem-1\u2060"]) {
+      assert.strictEqual(readReminderIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(reminderIdentifierRefused(value), true, JSON.stringify(value))
+    }
+    assert.strictEqual(readReminderIdentifierWord(42), undefined)
+    assert.strictEqual(readReminderIdentifierWord(null), undefined)
+  })
+
+  it("builds every write against the item, list, subtask, task and key named with padding, text exact", () => {
+    const writes: readonly ReminderWrite[] = [
+      { kind: "createItem", item: { id: "  rem-2  ", listId: "\tlist-work\t", title: "  Buy milk  ", notes: "  oat  ", subtasks: [{ id: "  sub-2  ", title: "  Shop  ", done: false }] }, createOnly: true },
+      { kind: "updateItem", id: "  rem/1  ", item: { id: " rem/1 ", listId: " default ", title: "  Buy oat milk  ", expectedRevision: 2 } },
+      { kind: "completeItem", id: "  rem-1  " },
+      { kind: "reopenItem", id: "\trem-1\t", reviewed: { expectedRevision: 2, dueDate: "2026-12-05", dueMinute: 600 } },
+      { kind: "snoozeItem", id: " rem-1 ", minutes: 15, expectedRevision: 2 },
+      { kind: "restoreItem", id: "  rem-1  ", item: { ...sampleItem, id: " rem-1 ", listId: " default ", subtasks: [{ id: " sub-1 ", title: "Confirm receipt", done: false }], agentTaskId: " task-1 " } },
+      { kind: "deleteItem", id: "  rem-1  " },
+      { kind: "createList", list: { id: "  list-home  ", name: "  Errands  ", color: "green", icon: "shopping" } },
+      { kind: "updateList", id: "  list-work  ", list: { id: " list-work ", name: "  Office  " } },
+      { kind: "deleteList", id: "\tlist-work\t", removal: "cascade" },
+    ]
+    const built = writes.map((write, index) => {
+      const req = reminderWriteRequest(write, `  idem-${index + 1}  `)
+      return { method: req.method, url: req.url, params: req.urlParams, header: req.headers["idempotency-key"], body: decodedBody(req) }
+    })
+    assert.deepStrictEqual(
+      built.map((entry) => [entry.method, entry.url, entry.header]),
+      [
+        ["POST", "/api/reminders/items", "idem-1"],
+        ["PATCH", "/api/reminders/items/rem%2F1", "idem-2"],
+        ["POST", "/api/reminders/items/rem-1/complete", "idem-3"],
+        ["POST", "/api/reminders/items/rem-1/reopen", "idem-4"],
+        ["POST", "/api/reminders/items/rem-1/snooze", "idem-5"],
+        ["POST", "/api/reminders/items/rem-1/restore", "idem-6"],
+        ["DELETE", "/api/reminders/items/rem-1", "idem-7"],
+        ["POST", "/api/reminders/lists", "idem-8"],
+        ["PATCH", "/api/reminders/lists/list-work", "idem-9"],
+        ["DELETE", "/api/reminders/lists/list-work", "idem-10"],
+      ],
+    )
+    assert.deepStrictEqual(built[0].body, {
+      id: "rem-2",
+      listId: "list-work",
+      title: "  Buy milk  ",
+      notes: "  oat  ",
+      subtasks: [{ id: "sub-2", title: "  Shop  ", done: false }],
+      createOnly: true,
+      idempotencyKey: "idem-1",
+    })
+    assert.deepStrictEqual(built[1].body, { id: "rem/1", listId: "default", title: "  Buy oat milk  ", expectedRevision: 2, idempotencyKey: "idem-2" })
+    const restored = built[5].body as { item: ReminderItem; idempotencyKey: string }
+    assert.strictEqual(restored.item.id, "rem-1")
+    assert.strictEqual(restored.item.listId, "default")
+    assert.strictEqual(restored.item.subtasks[0]?.id, "sub-1")
+    assert.strictEqual(restored.item.agentTaskId, "task-1")
+    assert.strictEqual(restored.item.title, "Pay rent")
+    assert.deepStrictEqual(built[7].body, { id: "list-home", name: "  Errands  ", color: "green", icon: "shopping", idempotencyKey: "idem-8" })
+    assert.deepStrictEqual(built[8].body, { id: "list-work", name: "  Office  ", idempotencyKey: "idem-9" })
+    assert.deepStrictEqual(built[9].params.params, [["mode", "cascade"]])
+  })
+
+  it("reads a blank optional body identifier as absent, never as an empty field", () => {
+    const created = reminderWriteRequest({ kind: "createItem", item: { id: "   ", listId: "", title: "Buy milk" } }, "idem-blank")
+    assert.deepStrictEqual(decodedBody(created), { title: "Buy milk", idempotencyKey: "idem-blank" })
+    const listed = reminderWriteRequest({ kind: "createList", list: { id: "  ", name: "Errands" } }, "idem-blank-list")
+    assert.deepStrictEqual(decodedBody(listed), { name: "Errands", idempotencyKey: "idem-blank-list" })
+  })
+
+  it("refuses blank or respelled required identifiers and keys before any request is built", () => {
+    const refused: readonly (() => unknown)[] = [
+      () => reminderWriteRequest({ kind: "completeItem", id: "   " }, "idem-1"),
+      () => reminderWriteRequest({ kind: "completeItem", id: "rem-1\u200b" }, "idem-1"),
+      () => reminderWriteRequest({ kind: "deleteList", id: "list-work\u00a0", removal: "cascade" }, "idem-1"),
+      () => reminderWriteRequest({ kind: "createItem", item: { id: "rem-2\u202e", title: "Buy milk" } }, "idem-1"),
+      () => reminderWriteRequest({ kind: "createItem", item: { listId: "list-work\u2060", title: "Buy milk" } }, "idem-1"),
+      () => reminderWriteRequest({ kind: "createItem", item: { title: "Buy milk", subtasks: [{ id: "  ", title: "Shop", done: false }] } }, "idem-1"),
+      () => reminderWriteRequest({ kind: "restoreItem", id: "rem-1", item: { ...sampleItem, agentTaskId: "task-1\u200b" } }, "idem-1"),
+      () => reminderWriteRequest({ kind: "createList", list: { id: "\ufefflist-home", name: "Errands" } }, "idem-1"),
+      () => reminderWriteRequest({ kind: "completeItem", id: "rem-1" }, "   "),
+      () => reminderWriteRequest({ kind: "completeItem", id: "rem-1" }, "idem-1\u200b"),
+    ]
+    for (const build of refused) {
+      assert.throws(build, RemindersInvalidIdentifier)
+    }
+  })
+})

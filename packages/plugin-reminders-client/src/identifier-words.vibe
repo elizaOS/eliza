@@ -1,0 +1,34 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "The default list always exists and is never deleted, and deleting another list moves its reminders to the default list or deletes them with it"
+//
+// One reader for Reminders identifier words: the item and list
+// ids in paths and bodies, the list an item belongs to, subtask
+// ids, the agent task id on a restored item and the idempotency
+// key sent as header and body field. Every one matched exactly,
+// so an identifier named with edge padding asked the agent for a
+// padded reminder or list that does not exist (or created one
+// under a padded id), a blank one was sent as an empty path
+// segment or body field, a padded idempotency key missed the
+// clean key's deduplication, and a respelled one (zero-width,
+// NBSP, bidi or control characters) was sent as-is for the far
+// side to strip or miss. Edge space/tab padding folds; case and
+// interior spelling are preserved (ids and keys are issued
+// clean); blank reads as absent; a respelled word is refused
+// rather than cleaned into the clean identifier, so it never
+// aliases another reminder, list, subtask, task or key. Titles,
+// names, notes, due dates and the removal, colour, icon,
+// recurrence and priority words keep their own handling and
+// stay exact.
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- Reminders identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readReminderIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const word = value.replace(asciiPadding, "")
+  if (word === "" || refusedIdentifierCharacter.test(word)) return undefined
+  return word
+}
+
+export function reminderIdentifierRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readReminderIdentifierWord(value) === undefined
+}
