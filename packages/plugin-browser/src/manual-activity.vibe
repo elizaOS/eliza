@@ -64,7 +64,7 @@ export function makeManualActivityGuide(): ManualActivityGuide {
 
   function recordShownStep(shown: ManualShownFormStep): readonly ManualSubmitWindow[] {
     submitWindows = recordShownFormStep([...submitWindows], shown)
-    return submitWindows
+    return [...submitWindows]
   }
 
   function acceptPersonAnswer(questionKey: string, answerEpoch: number, currentEpoch: number): boolean {
@@ -133,7 +133,7 @@ export function makeManualActivityGuide(): ManualActivityGuide {
   return {
     recordPointedForm: (record) => { pointedForm = record },
     recordShownStep,
-    windows: () => submitWindows,
+    windows: () => [...submitWindows],
     acceptPersonAnswer,
     refresh,
     clearGuidance: () => {

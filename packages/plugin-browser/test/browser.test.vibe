@@ -889,6 +889,14 @@ it.effect(`Validate manual activity evidence, explain pointed gaps once, attribu
     documentId: "doc-1",
   })
 
+  const copyGuide = makeManualActivityGuide()
+  const returnedWindows = copyGuide.recordShownStep({
+    stepKey: "copy-step", origin: "https://site.example", documentId: "doc-1", epoch: 1,
+    idsKnown: true, ids: [], isPerson: true, knownControl: true, hasFormIndex: true, sameTaskOrigin: true, quiet: true, commits: false,
+  })
+  ;(returnedWindows as unknown[]).push({ forged: true })
+  ;(copyGuide.windows() as unknown[]).pop()
+
   const overflowInput = {
     rawActivity: { events: [], overflow: true, captureGap: false },
     origin: "https://site.example",
@@ -943,6 +951,7 @@ it.effect(`Validate manual activity evidence, explain pointed gaps once, attribu
     assert.isTrue(hostHeldBefore)
     assert.isFalse(hostHeldAfter)
     assert.isTrue(personHeldAfter)
+    assert.strictEqual(copyGuide.windows().length, 1)
   })
 })
 
