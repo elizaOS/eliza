@@ -610,7 +610,7 @@ function walletSpend(base: WalletCustody) {
     for (const row of rows) {
       if (row.reservedAt < dayStart) continue
       if (row.autonomous === true && row.status !== "notSent") autonomousTradesToday += 1
-      if (row.family !== net.name || row.chainId !== net.chainId || row.asset !== asset || (row.status === "failed" || row.status === "notSent") continue
+      if (row.family !== net.name || row.chainId !== net.chainId || row.asset !== asset || (row.status === "failed" || row.status === "notSent")) continue
       const amount = try parseAtomic(row.atomicUnits, "A journaled spend amount could not be read.")
       globalUsed += amount
       if ((row.service ?? defaultService) === service) {
