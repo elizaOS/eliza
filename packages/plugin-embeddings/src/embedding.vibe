@@ -397,9 +397,23 @@ effect function embed(
       throw abortFailure(callerSignal)
     }
     const failures: string[] = []
+    let lastFailure: EmbeddingProviderFailed | undefined
+    let lastAllowFallback = false
+    const exhaustedFailure = (failure: EmbeddingProviderFailed, allowFallback: boolean) =>
+      providerFailure({
+        reason: `${hasFallback && allowFallback ? "Embedding endpoints failed" : "Embedding API error"}: ${failures.join(" | ")}`,
+        ...(failure.status === undefined ? {} : { status: failure.status }),
+        ...(failure.statusCode === undefined ? {} : { statusCode: failure.statusCode }),
+        ...(failure.responseHeaders === undefined ? {} : { responseHeaders: failure.responseHeaders }),
+        ...(failure.responseBody === undefined ? {} : { responseBody: failure.responseBody }),
+        ...(failure.url === undefined ? {} : { url: failure.url }),
+        ...(failure.code === undefined ? {} : { code: failure.code }),
+        cause: failure.cause ?? failure,
+      })
     while (snapshot.phase === "Awaiting") {
       const endpoint = resolveEndpoint(runtime, snapshot.attempt)
       if (endpoint === undefined) {
+        if (lastFailure !== undefined) throw exhaustedFailure(lastFailure, lastAllowFallback)
         throw providerFailure({ reason: MISSING_ENDPOINT_MESSAGE })
       }
       const attempt = snapshot.attempt
@@ -451,6 +465,8 @@ effect function embed(
           })
       failures.push(`${endpoint.role} ${endpoint.baseUrl}: ${failure.reason}`)
       const allowFallback = !isConfidentialDenial(failure.code)
+      lastFailure = failure
+      lastAllowFallback = allowFallback
       snapshot = stepEmbeddingRun(run, {
         type: "failEmbedding",
         attempt,
@@ -471,19 +487,7 @@ effect function embed(
         )
         continue
       }
-      const label = hasFallback && allowFallback
-        ? "Embedding endpoints failed"
-        : "Embedding API error"
-      throw providerFailure({
-        reason: `${label}: ${failures.join(" | ")}`,
-        ...(failure.status === undefined ? {} : { status: failure.status }),
-        ...(failure.statusCode === undefined ? {} : { statusCode: failure.statusCode }),
-        ...(failure.responseHeaders === undefined ? {} : { responseHeaders: failure.responseHeaders }),
-        ...(failure.responseBody === undefined ? {} : { responseBody: failure.responseBody }),
-        ...(failure.url === undefined ? {} : { url: failure.url }),
-        ...(failure.code === undefined ? {} : { code: failure.code }),
-        cause: failure.cause ?? failure,
-      })
+      throw exhaustedFailure(failure, allowFallback)
     }
     throw providerFailure({ reason: "The embedding request did not complete." })
   }
