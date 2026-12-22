@@ -5,6 +5,8 @@ import { admitRoute, turnNotes, type ModuleContext } from "@elizaos/agent-host"
 import { chatListScreen, conversationScreen, MessageMediaDataWire, telegramAccountClient, telegramAccountEvent, telegramMediaMaxBytes, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
 import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, mtcuteTelegram, telegramAccountModuleWith, verifyTelegramWebhookSecret } from "../src/index.vibe"
 import { host as telegramHostSender } from "../src/senders.auth.vibe"
+import { findChat } from "../src/account/agent.vibe"
+import type { TelegramAccount } from "../src/account/service.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 
@@ -1002,4 +1004,21 @@ it.effect('Bot API webhook secret verification, monotonic offset deduplication, 
   assert.isTrue(try registry.step("cred-1", { type: "terminateTelegramPoller", claim: firstClaim! }, telegramHostSender))
   const secondClaim = try registry.claim("cred-1", { instanceId: "p-2", ownerId: "owner", accountId: "bot", mode: "TelegramStandalone" }, telegramHostSender)
   try Effect.try(() => assert.strictEqual(secondClaim?.generation, 2))
+})
+
+it.effect("an addressed @username or phone resolves only the person it names, never a chat whose title merely contains it", () => effect {
+  const builders = { chat: "channel:4001", title: "Builders", kind: "Supergroup", username: "builders", unread: 0, mentions: 0, pinned: false, archived: false, muteUntil: 0, canPost: true, readInboxMaxId: 106 }
+  const account = {
+    chats: (query: { readonly query: string }) => Effect.succeed({ chats: query.query.toLowerCase().includes("builder") ? [builders] : [], folders: [], found: 1, unread: 0, mentions: 0, now: 0, cursor: "" }),
+    chat: () => Effect.succeed(undefined),
+    resolve: () => Effect.succeed(undefined),
+  } as unknown as TelegramAccount
+  const addressedMiss = try findChat(account, "@builder")
+  const addressedHit = try findChat(account, "@builders")
+  const titleSearch = try findChat(account, "builder")
+  try Effect.try(() => {
+    assert.strictEqual(addressedMiss.kind, "none")
+    assert.strictEqual(addressedHit.kind, "found")
+    assert.strictEqual(titleSearch.kind, "found")
+  })
 })
