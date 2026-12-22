@@ -1,0 +1,50 @@
+// spec/os/signIn/cloudRequests.md, "A cancel disconnects only the page's own call still in flight, which then settles once as cancelled"
+import { assert, it } from "@effect/vitest"
+import { CloudRefused, cloudClient } from "../../src/bridges/cloud.vibe"
+import type { CloudRequest, ElizaCloudPlugin } from "../../src/bridges/definitions/cloud.ts"
+
+effect function failure(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(() => call()))
+  return cause
+}
+
+it.live('Settle a cancelled cloud request as cancelled even when the native call still answers (spec/os/signIn/cloudRequests.md, "A cancel disconnects only the page\'s own call still in flight, which then settles once as cancelled")', () => effect {
+  const cancels: string[] = []
+  let answer: "reply" | "reject" = "reply"
+  const plugin: ElizaCloudPlugin = {
+    request: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      if (answer === "reject") throw new Error("the native call ended after the cancel")
+      return { status: 200, body: "aGk=" }
+    },
+    readGrant: async () => ({ data: "", done: true }),
+    cancel: async ({ id }) => {
+      cancels.push(id)
+      return { cancelled: true }
+    },
+    openExternal: async () => ({ opened: true }),
+  }
+  const cloud = cloudClient(plugin)
+  const path = "/v1/ping" as CloudRequest["path"]
+  const answered = try promise(() => cloud.request({ method: "GET", path }))
+  const first = new AbortController()
+  const lateReply = cloud.request({ method: "GET", path, signal: first.signal })
+  first.abort()
+  const refusedReply = try failure(() => lateReply)
+  answer = "reject"
+  const second = new AbortController()
+  const lateFailure = cloud.request({ method: "GET", path, signal: second.signal })
+  second.abort()
+  const refusedFailure = try failure(() => lateFailure)
+
+  try Effect.try(() => {
+    assert.strictEqual(answered.status, 200)
+    assert.deepStrictEqual([...answered.body], [104, 105])
+    assert.instanceOf(refusedReply, CloudRefused)
+    assert.strictEqual((refusedReply as CloudRefused).failure, "cancelled")
+    assert.instanceOf(refusedFailure, CloudRefused)
+    assert.strictEqual((refusedFailure as CloudRefused).failure, "cancelled")
+    assert.strictEqual(cancels.length, 2)
+    assert.notStrictEqual(cancels[0], cancels[1])
+  })
+})
