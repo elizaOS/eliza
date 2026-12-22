@@ -3324,14 +3324,17 @@ public enum OnDeviceIntelligence {
         let pattern: String
         if keyword.allSatisfy({ $0.isLetter }) {
             pattern = "\\b" + escaped + "(?:e?s)?\\b"
-        } else if keyword.last?.isLetter == true
-            && keyword.contains(where: { $0 == " " || $0 == "-" })
-        {
-            // Multi-word / hyphenated keywords also allow a plural ending,
-            // so "boarding passes" and "check-ins" still classify.
+        } else if keyword.last?.isLetter == true {
+            // Multi-word / hyphenated / symbolic keywords ending in a
+            // letter also allow a plural ending, so "boarding passes",
+            // "check-ins", and "$120/nights" still classify, while
+            // "amazon.commercial" and "recheck-in" do not.
             pattern = "(?<![A-Za-z])" + escaped + "(?:e?s)?(?![A-Za-z])"
         } else {
-            pattern = "(?<![A-Za-z])" + escaped + "(?![A-Za-z])"
+            // Keywords ending in a symbol invite the value right after
+            // them ("order #ABC123", "total: $42"), so no trailing
+            // boundary is required.
+            pattern = "(?<![A-Za-z])" + escaped
         }
         return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
