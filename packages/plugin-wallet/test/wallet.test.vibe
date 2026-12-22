@@ -1072,19 +1072,29 @@ it.live('Serve no cached holdings under a network scope they were not read from 
   provide NodeServices.layer {
     const started = try world({})
     let chainId = "31337"
+    let flipDuringRead = true
     const baseHost = hostOver(started.files, started.chain)
-    const wallet = try openWallet({ ...baseHost, setting: (key) => key === "WALLET_EVM_CHAIN_ID" ? chainId : baseHost.setting(key) })
+    const wallet = try openWallet({ ...baseHost, setting: (key) => {
+      const value = key === "WALLET_EVM_CHAIN_ID" ? chainId : baseHost.setting(key)
+      if (flipDuringRead && key === "WALLET_SOLANA_CHAIN_ID") chainId = "1"
+      return value
+    } })
     const routes = walletPlugin(wallet, OWNER).routes ?? []
     const first = (try called<WalletHoldings>(routes, "GET", "/api/wallet/holdings")).body
+    flipDuringRead = false
+    chainId = "31337"
+    const cached = (try called<WalletHoldings>(routes, "GET", "/api/wallet/holdings")).body
     chainId = "1"
     const second = (try called<WalletHoldings>(routes, "GET", "/api/wallet/holdings")).body
     const status = (try called<WalletStatus>(routes, "GET", "/api/wallet")).body
     try Effect.try(() => assert.deepStrictEqual({
       first: [first.holdings.length, first.unread],
+      cached: [cached.holdings.length, cached.unread],
       second: [second.holdings, second.unread],
       statusChain: status.accounts.find((account) => account.family === "evm")?.chainId,
     }, {
       first: [2, []],
+      cached: [2, []],
       second: [[], ["evm"]],
       statusChain: "1",
     }))

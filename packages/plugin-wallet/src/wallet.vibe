@@ -1049,16 +1049,14 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
       return { account: { family: net.name, address }, holdings: rows ?? [], unread: rows === undefined ? [net.name] : [] }
     }
     const now = try Clock.currentTimeMillis
-    const scope = JSON.stringify(families.map((family) => {
-      const net = networkPlan(host.setting, family)
-      return net === undefined ? [family] : [family, net.chainId, net.rpc, net.tokens, accountOf(state, family)]
-    }))
+    const plans = families.map((family) => ({ family, net: networkPlan(host.setting, family), address: accountOf(state, family) }))
+    const scope = JSON.stringify(plans.map(({ family, net, address }) =>
+      net === undefined ? [family] : [family, net.chainId, net.rpc, net.tokens, address]))
     if (read.holdings !== undefined && read.scope === scope && now - read.at < holdingsTtlMs) return read.holdings
-    const each = try Effect.forEach(families, effect (family) => {
-      const net = networkPlan(host.setting, family)
+    const each = try Effect.forEach(plans, effect ({ net, address }) => {
       const unread: WalletFamilyName[] = []
       if (net === undefined) return { rows: [] as WalletHolding[], unread }
-      const rows = familyHoldings(net, accountOf(state, family)) catch () => undefined
+      const rows = familyHoldings(net, address) catch () => undefined
       return rows === undefined ? { rows: [], unread: [net.name] } : { rows, unread }
     }, { concurrency: 2 })
     const found: WalletHoldings = { holdings: each.flatMap((family) => family.rows), unread: each.flatMap((family) => family.unread) }
