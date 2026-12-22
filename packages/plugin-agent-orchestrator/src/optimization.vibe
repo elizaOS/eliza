@@ -14,6 +14,10 @@ import { randomHex } from "./security.vibe"
 import { ORDERED_ADAPTER_IDS } from "./adapters.vibe"
 
 const DEFAULT_MAX_OUTPUT_LINES = 200
+
+export function boundedOptimizationBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
 const DEFAULT_MAX_OUTPUT_BYTES = 16_384
 const PI_HARD_MAX_LINES = 2_000
 const PI_HARD_MAX_BYTES = 51_200
@@ -79,11 +83,11 @@ export function estimateTextTokens(text: string): number {
 export function truncateBounded(
   raw: string,
   mode: "head" | "tail",
-  maxLines = DEFAULT_MAX_OUTPUT_LINES,
-  maxBytes = DEFAULT_MAX_OUTPUT_BYTES,
+  maxLines?: number,
+  maxBytes?: number,
 ): TruncatedOutput {
-  const clampedLines = Math.max(1, Math.min(maxLines, PI_HARD_MAX_LINES))
-  const clampedBytes = Math.max(0, Math.min(Math.trunc(maxBytes), PI_HARD_MAX_BYTES))
+  const clampedLines = Math.max(1, Math.min(boundedOptimizationBound(maxLines, DEFAULT_MAX_OUTPUT_LINES), PI_HARD_MAX_LINES))
+  const clampedBytes = Math.max(0, Math.min(Math.trunc(boundedOptimizationBound(maxBytes, DEFAULT_MAX_OUTPUT_BYTES)), PI_HARD_MAX_BYTES))
   const encoder = new TextEncoder()
   const totalBytes = encoder.encode(raw).byteLength
   const allLines = raw.length === 0 ? [] : raw.split("\n")
@@ -151,7 +155,7 @@ export function buildShiftHandoffDigest(args: {
   readonly nextAction: string
   readonly maxTailBytes?: number
 }): ShiftHandoffDigest {
-  const tail = truncateTail(args.rawHistory, 40, args.maxTailBytes ?? 2_048)
+  const tail = truncateTail(args.rawHistory, 40, boundedOptimizationBound(args.maxTailBytes, 2_048))
   const sortedFiles = [...new Set(args.changedFiles)].sort()
   const sortedArtifacts = [...new Set(args.activeArtifacts)].sort()
   const body = {
@@ -182,7 +186,7 @@ export function compactContextWindow(args: {
     return { compacted: false, text: args.turns.join(separator), estimatedTokens: currentTokens, droppedTurns: 0 }
   }
   const budgetTokens = usableTokenBudget(args.windowTokens)
-  const keepCount = Math.max(1, Math.min(args.retainTailTurns ?? 3, args.turns.length))
+  const keepCount = Math.max(1, Math.min(boundedOptimizationBound(args.retainTailTurns, 3), args.turns.length))
   const dropped = args.turns.length - keepCount
   const retained = args.turns.slice(args.turns.length - keepCount)
   const olderSummary = dropped > 0

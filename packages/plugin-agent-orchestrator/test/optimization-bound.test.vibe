@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedOptimizationBound } from "../src/optimization.vibe"
+
+it("NaN compaction bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedOptimizationBound(Number.NaN, 200), 200)
+  assert.strictEqual(boundedOptimizationBound(Number.NaN, 16384), 16384)
+  assert.strictEqual(boundedOptimizationBound(Number.NaN, 3), 3)
+  assert.strictEqual(boundedOptimizationBound(5, 3), 5)
+})
