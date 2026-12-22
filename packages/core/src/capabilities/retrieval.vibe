@@ -69,10 +69,23 @@ function invalidRetrievalInput(message: string, context: Record<string, unknown>
   })
 }
 
+function isValidCapabilityId(entry: unknown): boolean {
+  if (!entry || typeof entry !== "object") return false
+  const id = (entry as { capabilityId?: unknown }).capabilityId
+  return typeof id === "string" && id.trim().length > 0
+}
+
+function isObjectRecord(value: unknown): boolean {
+  return value !== null && typeof value === "object"
+}
+
 effect function validateCatalog(catalog: readonly CapabilityCatalogEntry[]): void!ElizaError {
+  if (!Array.isArray(catalog)) {
+    throw invalidRetrievalInput("Capability catalog must be an array.", {})
+  }
   const seen = new Set<string>()
   for (const entry of catalog) {
-    if (entry.capabilityId.trim().length === 0) {
+    if (!isValidCapabilityId(entry)) {
       throw invalidRetrievalInput("Capability catalog entry has an empty capabilityId.", {})
     }
     if (seen.has(entry.capabilityId)) {
@@ -123,12 +136,18 @@ function scoreEntry(
 }
 
 effect function retrieveCapabilities(input: RetrieveCapabilitiesInput): CapabilityRetrievalResult!ElizaError {
+  if (!isObjectRecord(input)) {
+    throw invalidRetrievalInput("Capability retrieval input must be an object.", {})
+  }
+  if (typeof input.intentText !== "string") {
+    throw invalidRetrievalInput("Capability retrieval intentText must be a string.", {})
+  }
   const limit = input.limit ?? DEFAULT_LIMIT
-  if (!Number.isInteger(limit) || limit <= 0) {
-    throw invalidRetrievalInput("Capability retrieval limit must be a positive integer.", { limit })
+  if (!Number.isSafeInteger(limit) || limit <= 0) {
+    throw invalidRetrievalInput("Capability retrieval limit must be a positive safe integer.", { limit })
   }
   const ambiguityMargin = input.ambiguityMargin ?? DEFAULT_AMBIGUITY_MARGIN
-  if (!(ambiguityMargin >= 0 && ambiguityMargin < 1)) {
+  if (typeof ambiguityMargin !== "number" || !Number.isFinite(ambiguityMargin) || !(ambiguityMargin >= 0 && ambiguityMargin < 1)) {
     throw invalidRetrievalInput("Capability retrieval ambiguityMargin must be in [0, 1).", { ambiguityMargin })
   }
   try validateCatalog(input.catalog)
@@ -146,7 +165,7 @@ effect function retrieveCapabilities(input: RetrieveCapabilitiesInput): Capabili
   const queryTokens = tokenizeCapabilityIntent(input.intentText)
   const uniqueQueryTokens = new Set(queryTokens)
 
-  const scored = input.catalog
+  const allScored = input.catalog
     .map((entry) => ({ entry, ...scoreEntry(entry, uniqueQueryTokens) }))
     .filter((candidate) => candidate.score > 0)
     .sort((a, b) => {
@@ -154,14 +173,14 @@ effect function retrieveCapabilities(input: RetrieveCapabilitiesInput): Capabili
       if (a.entry.capabilityId === b.entry.capabilityId) return 0
       return a.entry.capabilityId < b.entry.capabilityId ? -1 : 1
     })
-    .slice(0, limit)
+  const scored = allScored.slice(0, limit)
 
   const results: CapabilityRetrievalMatch[] = scored.map(
     (candidate, index) => ({
       entry: candidate.entry,
       score: candidate.score,
       rank: index + 1,
-      matchedTokens: Object.freeze(candidate.matchedTokens.sort()),
+      matchedTokens: Object.freeze([...candidate.matchedTokens].sort()),
     }),
   )
 
@@ -170,8 +189,8 @@ effect function retrieveCapabilities(input: RetrieveCapabilitiesInput): Capabili
     margin: null,
     contenders: Object.freeze([]),
   }
-  if (results.length >= 2) {
-    const [first, second] = results
+  if (allScored.length >= 2) {
+    const [first, second] = allScored
     const margin = (first.score - second.score) / first.score
     if (
       first.entry.domain !== second.entry.domain
