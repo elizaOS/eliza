@@ -44,6 +44,7 @@ import {
   quoteTweetText,
   readXAccountConfig,
   resolveCloudApiKeyForXEndpoint,
+  resolveDefaultXAccountId,
   resolveTwitterAccountConfig,
   resolveTwitterDmPolicy,
   sealXCredential,
@@ -1134,4 +1135,52 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
       },
     )
   })
+
+  it.live('Blank state settings do not shadow configured X settings (spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts")', () =>
+    effect {
+      const { runtime } = makeRuntime({
+        TWITTER_ACCOUNT_ID: "acct-2",
+        TWITTER_CLIENT_ID: "cid-1",
+        TWITTER_REDIRECT_URI: "http://127.0.0.1:9999/cb",
+        TWITTER_BROKER_URL: "http://127.0.0.1:9/broker",
+      })
+      let tokenForm = ""
+      const oauth = new OAuth2PKCEAuthProvider(
+        runtime,
+        { accountId: "acct-2", TWITTER_CLIENT_ID: "  ", TWITTER_REDIRECT_URI: "" },
+        new RuntimeCacheTokenStore(runtime, "acct-2"),
+        async (_url: string, init?: RequestInit) => {
+          tokenForm = String(init?.body ?? "")
+          return new Response(JSON.stringify({ access_token: "tok-1", expires_in: 3600 }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          })
+        },
+        undefined,
+        undefined,
+        "http://127.0.0.1:9/2/oauth2/token",
+      )
+      const tokens = try promise(() => oauth.exchangeCodeForToken({ code: "code-1", codeVerifier: "verifier-1" }))
+      const broker = new BrokerAuthProvider(
+        runtime,
+        { TWITTER_BROKER_URL: " ", TWITTER_BROKER_TOKEN: "broker-token" },
+        {
+          allowLoopback: true,
+          fetchImpl: async () =>
+            new Response(JSON.stringify({ access_token: "broker-tok", expires_in: 3600 }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+        },
+      )
+      const brokerCreds = try promise(() => broker.getBrokerCredentials())
+      try Effect.try(() => {
+        assert.strictEqual(resolveDefaultXAccountId(runtime, { TWITTER_DEFAULT_ACCOUNT_ID: "  " }), "acct-2")
+        assert.strictEqual(tokens.access_token, "tok-1")
+        assert.ok(tokenForm.includes("client_id=cid-1"))
+        assert.ok(tokenForm.includes(encodeURIComponent("http://127.0.0.1:9999/cb")))
+        assert.strictEqual(brokerCreds.kind, "oauth2")
+      })
+    },
+  )
 })

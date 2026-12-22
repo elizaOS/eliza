@@ -218,18 +218,22 @@ export function getXSetting(runtime: IAgentRuntime, key: string): string | undef
   return undefined
 }
 
+function nonBlankSetting(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed !== undefined && trimmed.length > 0 ? trimmed : undefined
+}
+
 export function resolveDefaultXAccountId(
   runtime: IAgentRuntime,
   state?: TwitterClientState,
 ): string {
-  const candidate =
-    state?.TWITTER_DEFAULT_ACCOUNT_ID ??
-    state?.TWITTER_ACCOUNT_ID ??
+  return (
+    nonBlankSetting(state?.TWITTER_DEFAULT_ACCOUNT_ID) ??
+    nonBlankSetting(state?.TWITTER_ACCOUNT_ID) ??
     getXSetting(runtime, "TWITTER_DEFAULT_ACCOUNT_ID") ??
-    getXSetting(runtime, "TWITTER_ACCOUNT_ID")
-  return typeof candidate === "string" && candidate.trim().length > 0
-    ? candidate.trim()
-    : X_DEFAULT_ACCOUNT_ID
+    getXSetting(runtime, "TWITTER_ACCOUNT_ID") ??
+    X_DEFAULT_ACCOUNT_ID
+  )
 }
 
 export function resolveRequestedXAccountId(
@@ -526,13 +530,13 @@ export class OAuth2PKCEAuthProvider {
   }
 
   private async requireClientId(): Promise<string> {
-    const v = this.state?.TWITTER_CLIENT_ID ?? getXSetting(this.runtime, "TWITTER_CLIENT_ID")
+    const v = nonBlankSetting(this.state?.TWITTER_CLIENT_ID) ?? getXSetting(this.runtime, "TWITTER_CLIENT_ID")
     if (!v) throw new ElizaError("TWITTER_CLIENT_ID is required", { code: "X_AUTH_NOT_INITIALIZED" })
     return v
   }
 
   private async requireRedirectUri(): Promise<string> {
-    const v = this.state?.TWITTER_REDIRECT_URI ?? getXSetting(this.runtime, "TWITTER_REDIRECT_URI")
+    const v = nonBlankSetting(this.state?.TWITTER_REDIRECT_URI) ?? getXSetting(this.runtime, "TWITTER_REDIRECT_URI")
     if (!v) throw new ElizaError("TWITTER_REDIRECT_URI is required", { code: "X_AUTH_NOT_INITIALIZED" })
     return v
   }
@@ -693,7 +697,7 @@ export class BrokerAuthProvider {
 
   private async resolveBrokerUrl(): Promise<URL> {
     const raw =
-      this.state?.TWITTER_BROKER_URL ??
+      nonBlankSetting(this.state?.TWITTER_BROKER_URL) ??
       getXSetting(this.runtime, "TWITTER_BROKER_URL") ??
       "https://api.eliza.app/api/v1/x/broker/token"
     return assertPublicXEndpoint(raw, { allowLoopback: this.options.allowLoopback })
