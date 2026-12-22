@@ -47,6 +47,13 @@ module node {
 
   const refusedWord = { Failed: "failed", Cancelled: "cancelled", Denied: "denied" } as const
 
+  export function noticeBody(replyText: string): string {
+    const text = replyText.trim()
+    if (text.length <= 400) return text
+    const kept = text.slice(0, 399)
+    return `${/[\ud800-\udbff]$/.test(kept) ? kept.slice(0, -1) : kept}…`
+  }
+
   /** @throws {never} */
   export function runError(result: RunResult): string | undefined {
     switch (result.kind) {
@@ -105,9 +112,8 @@ module node {
       const [first] = replies
       const notifications = serviceOf(runtime, notificationServiceKey)
       if (first === undefined || !runNoticed(true, replies.length) || notifications === null) return
-      const text = (first.content.text ?? "").trim()
       await notifications.notify({
-        title: displayName, body: text.length > 400 ? `${text.slice(0, 399)}…` : text, category: "workflow", source: "triggers",
+        title: displayName, body: noticeBody(first.content.text ?? ""), category: "workflow", source: "triggers",
         groupKey: `trigger:${triggerId}`, deepLink: "/chat", data: { conversationId, ...(first.id === undefined ? {} : { messageId: first.id }), triggerId },
       })
     }
@@ -149,4 +155,4 @@ module node {
     }
   }
 }
-export { finishFacts, runError, triggerDelivery, type Delivery, type FiredPrompt, type ResolvedRoom, type RunResult, type TriggerDelivery, type TurnOutcome } from node
+export { finishFacts, noticeBody, runError, triggerDelivery, type Delivery, type FiredPrompt, type ResolvedRoom, type RunResult, type TriggerDelivery, type TurnOutcome } from node
