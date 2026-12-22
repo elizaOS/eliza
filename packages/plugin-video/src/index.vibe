@@ -195,7 +195,7 @@ const autoCaptions = Schema.Struct({
   events: Schema.Array(Schema.Struct({ segs: Schema.optionalKey(Schema.Array(Schema.Struct({ utf8: Schema.optionalKey(Schema.String) }))) })),
 })
 schema OfferedFormats { formats: readonly Schema.Unknown[] }
-schema AudioFormat { url: string; protocol: "https"; vcodec: "none"; acodec: string }
+schema AudioFormat { url: string; protocol: "https"; vcodec: "none"; acodec: string; has_drm?: boolean | null }
 
 export type VideoInfo = typeof videoMetadata.Type & { readonly uploaded: string | undefined }
 
@@ -225,7 +225,7 @@ function directAudio(raw: unknown): URL | undefined {
   if (Option.isNone(offered)) return undefined
   for (const candidate of offered.value.formats.toReversed()) {
     const format = Schema.decodeUnknownOption(AudioFormat)(candidate)
-    if (Option.isSome(format) && format.value.acodec !== "none" && format.value.acodec !== "") {
+    if (Option.isSome(format) && format.value.has_drm !== true && format.value.acodec !== "none" && format.value.acodec !== "") {
       const url = approvedVideoSource(format.value.url)
       if (url !== undefined) return url
     }
