@@ -541,6 +541,12 @@ function isBinaryMediaType(media: string): boolean {
 const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 
+function timeoutSignal(timeoutMs: number | undefined): AbortSignal {
+  const usable = timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs >= 0;
+  const ms = usable ? Math.min(Math.floor(timeoutMs), 4_294_967_295) : DEFAULT_FETCH_TIMEOUT_MS;
+  return AbortSignal.timeout(ms);
+}
+
 function parseSseDataValue(rawData: string): unknown {
   if (rawData === "[DONE]") return "[DONE]";
   if (rawData.trim() === "") return "";
@@ -668,7 +674,7 @@ export async function captureExchange(options: CaptureExchangeOptions): Promise<
   const outboundHeaders: Record<string, string> = { ...(options.headers ?? {}) };
   const wireBody = method === "GET" || method === "HEAD" ? undefined : serializeRequestBody(options.body, outboundHeaders);
   const doFetch = options.fetchImpl ?? globalThis.fetch;
-  const signal = options.signal ?? AbortSignal.timeout(options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS);
+  const signal = options.signal ?? timeoutSignal(options.timeoutMs);
 
   const res = await doFetch(options.url, {
     method,
@@ -754,7 +760,7 @@ export async function verifyEmulatorParity(
   const payload = options.body !== undefined ? options.body : options.realCapture.request.body;
   const wireBody = method === "GET" || method === "HEAD" ? undefined : serializeRequestBody(payload, outboundHeaders);
   const doFetch = options.fetchImpl ?? globalThis.fetch;
-  const signal = options.signal ?? AbortSignal.timeout(options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS);
+  const signal = options.signal ?? timeoutSignal(options.timeoutMs);
 
   const res = await doFetch(emulatorUrl, {
     method,
