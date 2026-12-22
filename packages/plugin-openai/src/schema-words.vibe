@@ -1,0 +1,9 @@
+// Schema, tool-parameter and message-part records are rebuilt entry by entry
+// before they reach the provider, and their words are owner-chosen: a JSON
+// Schema property may literally be named "__proto__". A plain assignment
+// drops that entry (or, for an object value, silently replaces the copy's
+// prototype), so every rebuilt record lands through this one writer, which
+// always creates an own, enumerable data entry under the exact word given.
+export function setOwnSchemaEntry<T>(record: Record<string, T>, word: string, value: T): void {
+  Object.defineProperty(record, word, { value, enumerable: true, writable: true, configurable: true })
+}

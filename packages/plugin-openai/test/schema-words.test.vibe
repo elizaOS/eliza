@@ -1,0 +1,50 @@
+// spec/openai/index.md, "An attempt can change upstream only before publishing any output"
+import { assert, it } from "@effect/vitest"
+import { factorResponseSchema, normalizeSchemaForCerebras } from "../src/index.vibe"
+import { setOwnSchemaEntry } from "../src/schema-words.vibe"
+
+const inheritedWords = ["__proto__", "constructor", "prototype", "toString", "hasOwnProperty", "valueOf", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__lookupGetter__"]
+
+it("lands every inherited word as an own enumerable entry", () => {
+  const record: Record<string, unknown> = {}
+  for (const word of inheritedWords) setOwnSchemaEntry(record, word, { word })
+  setOwnSchemaEntry(record, "name", { word: "name" })
+  assert.deepStrictEqual(Object.keys(record).sort(), [...inheritedWords, "name"].sort())
+  for (const word of inheritedWords) {
+    assert.strictEqual(Object.hasOwn(record, word), true, word)
+    assert.deepStrictEqual(record[word], { word }, word)
+  }
+  assert.strictEqual(Object.getPrototypeOf(record), Object.prototype)
+  assert.strictEqual(JSON.parse(JSON.stringify(record))["__proto__"].word, "__proto__")
+})
+
+it("overwrites an existing own entry under the exact word only", () => {
+  const record: Record<string, unknown> = {}
+  setOwnSchemaEntry(record, "__proto__", "first")
+  setOwnSchemaEntry(record, "__proto__", "second")
+  setOwnSchemaEntry(record, " __proto__ ", "spaced")
+  setOwnSchemaEntry(record, "__PROTO__", "upper")
+  assert.deepStrictEqual(Object.keys(record).sort(), [" __proto__ ", "__PROTO__", "__proto__"])
+  assert.strictEqual(record["__proto__"], "second")
+  assert.strictEqual(Object.getPrototypeOf(record), Object.prototype)
+})
+
+it("keeps a __proto__ tool property through Cerebras schema normalisation", () => {
+  const schema = JSON.parse('{"type":"object","properties":{"__proto__":{"type":"string"},"name":{"type":"string"}},"required":["__proto__","name"],"additionalProperties":false}')
+  const normalized = normalizeSchemaForCerebras(schema, true) as { properties: Record<string, unknown>; required: string[] }
+  assert.deepStrictEqual(Object.keys(normalized.properties).sort(), ["__proto__", "name"])
+  assert.deepStrictEqual(normalized.required.sort(), ["__proto__", "name"])
+})
+
+it("keeps a __proto__ response property when factoring repeated subschemas", () => {
+  const repeated = { type: "string", description: "x".repeat(240) }
+  const schema = JSON.parse(JSON.stringify({
+    type: "object",
+    properties: Object.fromEntries([["__proto__", repeated], ["name", repeated], ["other", repeated]]),
+    required: ["__proto__", "name", "other"],
+    additionalProperties: false,
+  }))
+  const factored = factorResponseSchema(schema) as { properties: Record<string, unknown> }
+  assert.deepStrictEqual(Object.keys(factored.properties).sort(), ["__proto__", "name", "other"])
+  assert.strictEqual(Object.hasOwn(factored.properties, "__proto__"), true)
+})
