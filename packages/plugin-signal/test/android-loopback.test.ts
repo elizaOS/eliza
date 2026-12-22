@@ -1117,3 +1117,37 @@ it('counts each group member once and refuses sends after leaving the group (spe
     globalThis.fetch = originalFetch
   }
 })
+
+it('loopback group creation dedupes member spellings and derives the count from the deduped list (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+  const bodies: Array<Record<string, unknown>> = []
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on("data", (chunk: Buffer) => chunks.push(chunk))
+    req.on("end", () => {
+      bodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>)
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({
+        ok: true,
+        group: {
+          id: "group:team-1",
+          kind: "GroupV2",
+          title: "Team",
+          memberCount: 99,
+          members: [{ aci: "aci:alice" }, { aci: "alice" }, { aci: "aci:bob" }],
+        },
+      }))
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  try {
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    const api = createAndroidLoopbackSignalApi(`http://127.0.0.1:${port}`, TEST_TOKEN, 10_000)
+    const created = await api.createGroup("Team", ["aci:alice", "alice", "aci:bob"], 0, false, new AbortController().signal)
+    assert.deepStrictEqual(bodies[0]?.members, ["aci:alice", "aci:bob"])
+    assert.deepStrictEqual(created.members?.map((member) => member.aci), ["aci:alice", "aci:bob"])
+    assert.strictEqual(created.memberCount, 2)
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})

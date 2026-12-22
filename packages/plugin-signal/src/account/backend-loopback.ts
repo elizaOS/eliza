@@ -447,7 +447,9 @@ function decodeBridgeChat(raw: unknown, state: LoopbackState): SignalChat | unde
     ...(readBool(rec, "inviteLinkRequiresApproval") === undefined ? {} : { inviteLinkRequiresApproval: readBool(rec, "inviteLinkRequiresApproval") }),
     ...(overlay?.pinnedMessageId !== undefined ? { pinnedMessageId: overlay.pinnedMessageId } : {}),
     ...(overlay?.pinnedUntil !== undefined ? { pinnedUntil: overlay.pinnedUntil } : {}),
-    ...(memberCount !== undefined && memberCount >= 0 ? { memberCount: Math.trunc(memberCount) } : {}),
+    ...(members !== undefined && members.length > 0
+      ? { memberCount: members.length + (state.profile !== undefined && !members.some((m) => m.aci === state.profile?.aci) ? 1 : 0) }
+      : memberCount !== undefined && memberCount >= 0 ? { memberCount: Math.trunc(memberCount) } : {}),
     ...(members !== undefined ? { members } : {}),
     ...(lastMessage !== undefined ? { lastMessage } : {}),
   }
@@ -1057,7 +1059,7 @@ function loopbackGroupAndSafetyMethods(ctx: LoopbackCtx): Pick<
   const { state, bridgeJson, emit, persistOverlays } = ctx
   return {
     async createGroup(title, members, disappearingSeconds, adminOnly, signal) {
-      const body = await callBridgeOrUnsupported("Creating groups", () => bridgeJson("POST", "/groups", { title, members: [...new Set(members)], disappearingSeconds, adminOnly }, signal))
+      const body = await callBridgeOrUnsupported("Creating groups", () => bridgeJson("POST", "/groups", { title, members: [...new Map(members.map((member) => [normalizeWireChatId(member), member])).values()], disappearingSeconds, adminOnly }, signal))
       const decoded = decodeBridgeChat(body.group ?? body.chat ?? body, state)
       if (decoded === undefined) throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Could not read created group.")
       emit({ kind: "changed", chat: decoded.chat })
@@ -1075,7 +1077,7 @@ function loopbackGroupAndSafetyMethods(ctx: LoopbackCtx): Pick<
     async addGroupMembers(id, members, signal) {
       const wire = normalizeWireChatId(id)
       const bridgeChat = toBridgeChatId(wire, state.bridgeChatIds)
-      const body = await callBridgeOrUnsupported("Adding group members", () => bridgeJson("POST", `/groups/${encodeURIComponent(bridgeChat)}/members`, { members: [...new Set(members)] }, signal))
+      const body = await callBridgeOrUnsupported("Adding group members", () => bridgeJson("POST", `/groups/${encodeURIComponent(bridgeChat)}/members`, { members: [...new Map(members.map((member) => [normalizeWireChatId(member), member])).values()] }, signal))
       const decoded = decodeBridgeChat(body.group ?? body.chat ?? state.chats.get(wire), state)
       if (decoded === undefined) throw new SignalWireError(502, "BRIDGE_MALFORMED_RESPONSE", "Could not update group members.")
       emit({ kind: "changed", chat: decoded.chat })

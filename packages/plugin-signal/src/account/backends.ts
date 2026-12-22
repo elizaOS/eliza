@@ -1552,7 +1552,14 @@ function httpGroupSafetyMethods(ctx: HttpServiceCtx): Pick<
       const res = await request("PATCH", `/v2/groups/${encodeURIComponent(id)}`, { addMembers: newMembers }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "GROUP_UPDATE_FAILED", "Could not add group members.")
       const merged = [...(current.members ?? []), ...newMembers.map((aci) => ({ aci, role: "member" as const }))]
-      const updated: SignalChat = { ...current, members: merged, memberCount: merged.length + 1 }
+      // Grow the known count by the members actually added instead of
+      // merged.length + 1, which double-counts self when current.members
+      // already includes it; fall back to the +1-for-self convention only
+      // when no count was known and self is not already listed.
+      const memberCount = current.memberCount !== undefined
+        ? current.memberCount + newMembers.length
+        : merged.length + (merged.some((m) => m.aci === state.profile?.aci) ? 0 : 1)
+      const updated: SignalChat = { ...current, members: merged, memberCount }
       state.chats.set(id, updated)
       await persist()
       emit({ kind: "changed", chat: id })
