@@ -7,6 +7,37 @@ module node {
 }
 import { monotonicNow } from node
 
+function freezeMetaSnapshot<T>(value: T, seen = new WeakMap<object, unknown>()): T {
+  if (value === null || typeof value !== "object") {
+    return value
+  }
+  const obj = value as object
+  if (seen.has(obj)) {
+    return seen.get(obj) as T
+  }
+  if (Array.isArray(obj)) {
+    const cloned: unknown[] = []
+    seen.set(obj, cloned)
+    for (let i = 0; i < obj.length; i += 1) {
+      cloned[i] = freezeMetaSnapshot(obj[i], seen)
+    }
+    return Object.freeze(cloned) as unknown as T
+  }
+  const proto = Object.getPrototypeOf(obj)
+  if (proto === Object.prototype || proto === null) {
+    const cloned: Record<string, unknown> = proto === null ? Object.create(null) : {}
+    seen.set(obj, cloned)
+    for (const key of Object.keys(obj)) {
+      cloned[key] = freezeMetaSnapshot((obj as Record<string, unknown>)[key], seen)
+    }
+    return Object.freeze(cloned) as unknown as T
+  }
+  if (obj instanceof Date) {
+    return Object.freeze(new Date(obj.getTime())) as unknown as T
+  }
+  return value
+}
+
 export class SingleFlightMemo<V, Meta = undefined> {
   private readonly entries = new Map<
     string,
@@ -34,7 +65,7 @@ export class SingleFlightMemo<V, Meta = undefined> {
       const oldest = this.entries.keys().next().value
       if (oldest !== undefined) this.entries.delete(oldest)
     }
-    this.entries.set(key, { at: monotonicNow(), meta, promise })
+    this.entries.set(key, { at: monotonicNow(), meta: freezeMetaSnapshot(meta), promise })
     return promise
   }
 
