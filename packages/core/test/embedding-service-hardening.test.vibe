@@ -125,8 +125,12 @@ it.live("modelRegistered from a foreign runtime does not activate a disabled emb
 
 it.live("refuses to persist non-finite (NaN / Infinity) embedding vectors", () =>
   Effect.promise(async () => {
+    let modelCalls = 0
     const { runtime, handlers, updated } = makeRuntime({
-      useModel: async () => [0.5, Number.NaN, Number.POSITIVE_INFINITY],
+      useModel: async () => {
+        modelCalls += 1
+        return [0.5, Number.NaN, Number.POSITIVE_INFINITY]
+      },
     })
     const svc = (await EmbeddingGenerationService.start(runtime)) as EmbeddingGenerationService
     try {
@@ -142,12 +146,12 @@ it.live("refuses to persist non-finite (NaN / Infinity) embedding vectors", () =
         },
         priority: "high",
       })
+    } finally {
       // Stop flushes high-priority items synchronously before resolving
       await svc.stop()
-      assert.strictEqual(updated.length, 0)
-    } catch {
-      await svc.stop()
     }
+    assert.strictEqual(modelCalls, 1)
+    assert.strictEqual(updated.length, 0)
   }))
 
 it.live("clears batchQueue when startBatchQueue fails so failed activation leaves no stale queue", () =>
