@@ -1,0 +1,46 @@
+import { assert, it } from "@effect/vitest"
+import {
+  PhotoGraphRefused,
+  listSavedPlaces,
+  type PhotoGraphPlugin,
+  type PhotoGraphRecord,
+} from "../src/index.vibe"
+
+it.effect("a saved place whose coordinates cannot hold is refused", effect () => {
+  const spot: PhotoGraphRecord = {
+    id: "spot-1",
+    source: "screenshot",
+    kind: "place",
+    title: "Saved Spot",
+    summary: "Neighborhood spot",
+    url: null,
+    placeName: "1 Main St, San Francisco, CA",
+    merchant: null,
+    amountText: null,
+    latitude: 37.76,
+    longitude: -122.42,
+    deadlineAt: null,
+    capturedAt: "2026-11-29T10:00:00Z",
+  }
+  let places: PhotoGraphRecord[] = [{ ...spot, latitude: 999 }]
+  const port = {
+    getSavedPlaces: async () => ({ places }),
+  } as unknown as PhotoGraphPlugin
+
+  const impossible = listSavedPlaces(port) catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused" : "other"
+  assert.strictEqual(impossible, "refused")
+
+  places = [{ ...spot, longitude: null }]
+  const oneSided = listSavedPlaces(port) catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused" : "other"
+  assert.strictEqual(oneSided, "refused")
+
+  places = [{ ...spot, latitude: null, longitude: null }]
+  const unlocated = try listSavedPlaces(port)
+  assert.strictEqual(unlocated.places.length, 1)
+
+  places = [spot]
+  const listed = try listSavedPlaces(port)
+  assert.strictEqual(listed.places[0]?.latitude, 37.76)
+})
