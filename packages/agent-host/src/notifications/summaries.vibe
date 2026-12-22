@@ -121,7 +121,7 @@ error ModelCallFailed { cause: unknown }
 const defaultModelTimeoutMs = 2_500
 
 export function boundedModelTimeout(modelTimeoutMs: number | undefined): number {
-  return modelTimeoutMs !== undefined && Number.isFinite(modelTimeoutMs) ? modelTimeoutMs : defaultModelTimeoutMs
+  return modelTimeoutMs !== undefined && Number.isFinite(modelTimeoutMs) && modelTimeoutMs > 0 ? modelTimeoutMs : defaultModelTimeoutMs
 }
 
 const summarySystemPrompt = [
