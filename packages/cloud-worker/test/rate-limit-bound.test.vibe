@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { boundedRateLimitMaximum, boundedRateLimitSeconds } from "../src/identity-store.vibe"
+import { boundedRateLimitMaximum, boundedRateLimitSeconds, rateLimitRetryAt } from "../src/identity-store.vibe"
 
 it("NaN rate limit fails closed", () => {
   assert.strictEqual(boundedRateLimitMaximum(Number.NaN), 1)
@@ -12,4 +12,21 @@ it("NaN rate limit fails closed", () => {
   assert.strictEqual(boundedRateLimitMaximum(0), 1)
   assert.strictEqual(boundedRateLimitMaximum(-1), 1)
   assert.strictEqual(boundedRateLimitMaximum(0.5), 1)
+})
+
+it.effect("countAuthLimit receives the bounded window and maximum", effect () => {
+  const seen: Array<readonly unknown[]> = []
+  const tx = {
+    query: async (_sql: string, params: readonly unknown[] = []) => {
+      seen.push(params)
+      return seen.length === 1 ? [] : [{ retry_at: "123456" }]
+    },
+    script: async () => undefined,
+  }
+  const retryAt = try rateLimitRetryAt(tx as never, { scope: "auth", subject: "subject-1", maximum: 0, seconds: -60 }, 1_000)
+  try Effect.try(() => {
+    assert.strictEqual(seen[0]?.[2], 60)
+    assert.strictEqual(seen[0]?.[3], 1)
+    assert.strictEqual(retryAt, 123456)
+  })
 })
