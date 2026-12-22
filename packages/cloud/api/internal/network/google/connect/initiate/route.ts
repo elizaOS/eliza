@@ -23,6 +23,7 @@ import {
 } from "@elizaos/cloud-shared/lib/services/oauth";
 import {
   networkAccountMatchesPolicy,
+  networkPolicyAllowsPhone,
   parseNetworkAdmissionPolicy,
 } from "@elizaos/cloud-shared/lib/services/shared-runtime/network-shared-admission";
 import { personalSharedAgentId } from "@elizaos/cloud-shared/lib/services/shared-runtime/personal-shared-identity";
@@ -306,7 +307,7 @@ export function createNetworkGoogleConnectInitiateApp(
       });
       if (
         !policy ||
-        policy.phoneNumber !== owner.phoneNumber ||
+        !networkPolicyAllowsPhone(policy, owner.phoneNumber) ||
         !networkAccountMatchesPolicy(
           {
             userId: owner.userId,

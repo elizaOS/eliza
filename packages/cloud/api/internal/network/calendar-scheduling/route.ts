@@ -19,7 +19,10 @@ import {
   fetchManagedGoogleCalendarFreeBusy,
   type ManagedGoogleFreeBusyInterval,
 } from "@elizaos/cloud-shared/lib/services/agent-google-connector";
-import { parseNetworkAdmissionPolicy } from "@elizaos/cloud-shared/lib/services/shared-runtime/network-shared-admission";
+import {
+  isOpenNetworkAdmissionPolicy,
+  parseNetworkAdmissionPolicy,
+} from "@elizaos/cloud-shared/lib/services/shared-runtime/network-shared-admission";
 import type { AppEnv } from "@elizaos/cloud-shared/types/cloud-worker-env";
 import {
   NETWORK_APP_IDS,
@@ -430,7 +433,7 @@ export function createCalendarSchedulingApp(
     try {
       candidates = (
         await listCredentials({
-          ...(policy
+          ...(policy && !isOpenNetworkAdmissionPolicy(policy)
             ? {
                 userId: policy.userId,
                 organizationId: policy.organizationId,

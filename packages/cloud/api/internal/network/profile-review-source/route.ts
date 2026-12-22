@@ -21,7 +21,10 @@ import {
   fetchManagedGoogleCalendarFreeBusy,
   fetchManagedGoogleGmailSearch,
 } from "@elizaos/cloud-shared/lib/services/agent-google-connector";
-import { parseNetworkAdmissionPolicy } from "@elizaos/cloud-shared/lib/services/shared-runtime/network-shared-admission";
+import {
+  networkPolicyAllowsPhone,
+  parseNetworkAdmissionPolicy,
+} from "@elizaos/cloud-shared/lib/services/shared-runtime/network-shared-admission";
 import { personalSharedAgentId } from "@elizaos/cloud-shared/lib/services/shared-runtime/personal-shared-identity";
 import type { AppEnv } from "@elizaos/cloud-shared/types/cloud-worker-env";
 import {
@@ -355,9 +358,10 @@ function credentialMatchesOptionalPolicy(
   const policy = parseNetworkAdmissionPolicy(rawPolicy);
   if (!policy) return false;
   return (
-    cred.userId === policy.userId &&
-    cred.organizationId === policy.organizationId &&
-    cred.phoneNumber === policy.phoneNumber
+    (policy.userId === "*" || cred.userId === policy.userId) &&
+    (policy.organizationId === "*" ||
+      cred.organizationId === policy.organizationId) &&
+    networkPolicyAllowsPhone(policy, cred.phoneNumber)
   );
 }
 

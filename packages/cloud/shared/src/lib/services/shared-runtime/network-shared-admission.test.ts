@@ -1,9 +1,11 @@
 /** Deterministic synthetic signed-envelope controls for canonical Shared Network admission. */
 import { expect, test } from "bun:test";
 import {
+  isOpenNetworkAdmissionPolicy,
   isVerifiedNetworkAdmission,
   networkAccountMatchesPolicy,
   networkIngressMatchesPolicy,
+  networkPolicyAllowsPhone,
   parseNetworkAdmissionPolicy,
   verifyNetworkAdmissionEnvelope,
   verifyNetworkHandledEnvelope,
@@ -288,4 +290,67 @@ test("Canonical handled envelopes reject missing, invalid and contradictory tran
       ),
     ).toBeUndefined();
   }
+});
+
+test("Explicit all-wildcard open public policy admits any valid E.164 sender and UUID account while rejecting partial wildcards", async () => {
+  const openPolicy = {
+    phoneNumber: "*",
+    project: "eliza-app" as const,
+    platform: "blooio" as const,
+    connectorAccountId: "owned-connector",
+    messageIdPrefix: "blooio:eliza-app:",
+    userId: "*",
+    organizationId: "*",
+  };
+  const parsedOpen = parseNetworkAdmissionPolicy(JSON.stringify(openPolicy));
+  expect(parsedOpen).toEqual(openPolicy);
+  expect(isOpenNetworkAdmissionPolicy(parsedOpen!)).toBe(true);
+  expect(isOpenNetworkAdmissionPolicy(policy)).toBe(false);
+
+  // Partial wildcards MUST fail closed
+  for (const partial of [
+    { ...policy, phoneNumber: "*" },
+    { ...policy, userId: "*" },
+    { ...policy, organizationId: "*" },
+    { ...openPolicy, phoneNumber: "+15555550100" },
+    { ...openPolicy, userId: policy.userId },
+  ]) {
+    expect(parseNetworkAdmissionPolicy(JSON.stringify(partial))).toBeUndefined();
+  }
+
+  // Arbitrary valid E.164 sender + UUID account admitted; non-E.164 / wrong connector still rejected
+  expect(networkPolicyAllowsPhone(parsedOpen!, "+14155550199")).toBe(true);
+  expect(networkPolicyAllowsPhone(parsedOpen!, "not-a-phone")).toBe(false);
+  expect(
+    networkIngressMatchesPolicy({ ...ingress, phoneNumber: "+14155550199" }, parsedOpen, "true"),
+  ).toBe(true);
+  expect(
+    networkIngressMatchesPolicy(
+      { ...ingress, phoneNumber: "+14155550199", connectorAccountId: "wrong-connector" },
+      parsedOpen,
+      "true",
+    ),
+  ).toBe(false);
+  expect(
+    networkAccountMatchesPolicy(
+      {
+        userId: "33333333-3333-4333-8333-333333333333",
+        organizationId: "44444444-4444-4444-8444-444444444444",
+        agentId: "personal:any",
+        roomId: "personal:any",
+      },
+      parsedOpen!,
+    ),
+  ).toBe(true);
+
+  // Service delivery envelope accepts any valid E.164 under open public policy
+  const openBindings = {
+    ...bindings,
+    NETWORK_OWNED_INGRESS_POLICY: JSON.stringify(openPolicy),
+  };
+  const delivered = await verifyNetworkServiceDeliveryEnvelope(
+    await signedService({ to: "+14155550199" }),
+    openBindings,
+  );
+  expect(delivered?.delivery.to).toBe("+14155550199");
 });

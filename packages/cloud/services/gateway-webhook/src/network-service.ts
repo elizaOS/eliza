@@ -40,12 +40,32 @@ export interface NetworkAdmissionPolicy {
   organizationId: string;
 }
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
+const E164 = /^\+[1-9]\d{6,14}$/u;
+
+export function networkPolicyAllowsPhone(
+  policy: NetworkAdmissionPolicy,
+  phoneNumber: string,
+): boolean {
+  return policy.phoneNumber === "*"
+    ? E164.test(phoneNumber)
+    : phoneNumber === policy.phoneNumber;
+}
+
 export function parseNetworkAdmissionPolicy(
   raw: string | undefined,
 ): NetworkAdmissionPolicy | undefined {
   if (!raw || raw.length > 2048) return undefined;
   try {
     const p = JSON.parse(raw) as NetworkAdmissionPolicy;
+    const openPublic =
+      p?.phoneNumber === "*" && p?.userId === "*" && p?.organizationId === "*";
+    const singleOwner =
+      typeof p?.phoneNumber === "string" &&
+      E164.test(p.phoneNumber) &&
+      typeof p?.userId === "string" &&
+      typeof p?.organizationId === "string" &&
+      UUID.test(p.userId) &&
+      UUID.test(p.organizationId);
     if (
       !p ||
       typeof p !== "object" ||
@@ -63,8 +83,7 @@ export function parseNetworkAdmissionPolicy(
           .sort()
           .join() ||
       p.project !== "eliza-app" ||
-      typeof p.phoneNumber !== "string" ||
-      !/^\+[1-9]\d{6,14}$/u.test(p.phoneNumber) ||
+      (!openPublic && !singleOwner) ||
       p.messageIdPrefix !== `${p.platform}:${p.project}:` ||
       !["blooio", "twilio"].includes(p.platform) ||
       typeof p.connectorAccountId !== "string" ||
@@ -72,11 +91,7 @@ export function parseNetworkAdmissionPolicy(
       p.connectorAccountId.length > 160 ||
       typeof p.messageIdPrefix !== "string" ||
       !p.messageIdPrefix ||
-      p.messageIdPrefix.length > 80 ||
-      typeof p.userId !== "string" ||
-      typeof p.organizationId !== "string" ||
-      !UUID.test(p.userId) ||
-      !UUID.test(p.organizationId)
+      p.messageIdPrefix.length > 80
     )
       return undefined;
     return p;
@@ -97,10 +112,10 @@ export function networkIngressMatchesPolicy(
     ingress.project === policy.project &&
     ingress.platform === policy.platform &&
     ingress.connectorAccountId === policy.connectorAccountId &&
-    ingress.phoneNumber === policy.phoneNumber &&
+    networkPolicyAllowsPhone(policy, ingress.phoneNumber) &&
     ingress.messageId.startsWith(policy.messageIdPrefix) &&
     ingress.messageId.length > policy.messageIdPrefix.length &&
-    /^\+[1-9]\d{6,14}$/u.test(ingress.phoneNumber) &&
+    E164.test(ingress.phoneNumber) &&
     !!ingress.message.trim()
   );
 }
