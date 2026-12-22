@@ -522,6 +522,17 @@ export function validateCapturedExchange(raw: unknown, source = "capture"): Capt
   if (typeof reqRec.url !== "string" || !reqRec.url.trim()) {
     throw new Error(`Invalid capture file (${source}): request.url must be a non-empty string`);
   }
+  const res = rec.response;
+  if (typeof res !== "object" || res === null || Array.isArray(res)) {
+    throw new Error(`Invalid capture file (${source}): missing response object`);
+  }
+  const resRec = res as Record<string, unknown>;
+  if (typeof resRec.status !== "number" || !Number.isInteger(resRec.status)) {
+    throw new Error(`Invalid capture file (${source}): response.status must be an integer`);
+  }
+  if (typeof resRec.contentType !== "string") {
+    throw new Error(`Invalid capture file (${source}): response.contentType must be a string`);
+  }
   if (!isResponseShape(rec.shape)) {
     throw new Error(`Invalid capture file (${source}): missing or malformed response shape`);
   }
