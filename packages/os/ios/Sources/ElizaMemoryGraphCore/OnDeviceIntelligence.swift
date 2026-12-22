@@ -3324,6 +3324,12 @@ public enum OnDeviceIntelligence {
         let pattern: String
         if keyword.allSatisfy({ $0.isLetter }) {
             pattern = "\\b" + escaped + "(?:e?s)?\\b"
+        } else if keyword.last?.isLetter == true
+            && keyword.contains(where: { $0 == " " || $0 == "-" })
+        {
+            // Multi-word / hyphenated keywords also allow a plural ending,
+            // so "boarding passes" and "check-ins" still classify.
+            pattern = "(?<![A-Za-z])" + escaped + "(?:e?s)?(?![A-Za-z])"
         } else {
             pattern = "(?<![A-Za-z])" + escaped + "(?![A-Za-z])"
         }
