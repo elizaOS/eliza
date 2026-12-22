@@ -259,7 +259,7 @@ it.effect(`Patch a component array element by index instead of replacing the arr
       sourceEntityId: ENTITY_1,
       type: "profile",
       createdAt: 1000,
-      data: { tags: ["eng", "math"], counts: [1, 2], rows: [{ name: "a" }] },
+      data: { tags: ["eng", "math"], counts: [1, 2], rows: [{ name: "a" }], countsById: { "2": 10 } },
     }])
     await adapter.patchComponents([{
       componentId: COMP_1,
@@ -271,9 +271,13 @@ it.effect(`Patch a component array element by index instead of replacing the arr
         { op: "increment", path: "counts.1", value: 3 },
         { op: "set", path: "rows.0.name", value: "b" },
         { op: "remove", path: "tags.1" },
+        { op: "increment", path: "countsById.2", value: 5 },
+        { op: "set", path: "__proto__.polluted", value: true },
+        { op: "set", path: "countsById.constructor.prototype.polluted", value: true },
       ],
     }])
     const [comp] = await adapter.getComponentsByIds([COMP_1])
-    assert.deepStrictEqual(comp?.data, { tags: ["sql"], counts: [1, 5], rows: [{ name: "b" }] })
+    assert.deepStrictEqual(comp?.data, { tags: ["sql"], counts: [1, 5], rows: [{ name: "b" }], countsById: { "2": 15 } })
+    assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
   }), orDie(tryPromise(() => adapter.close())))
 })

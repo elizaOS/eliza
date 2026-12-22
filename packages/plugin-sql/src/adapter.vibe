@@ -377,6 +377,7 @@ module node {
     for (const op of ops) {
       const segments = op.path.split(".").filter((s) => s.length > 0)
       if (segments.length === 0) continue
+      if (segments.some((s) => s === "__proto__" || s === "constructor" || s === "prototype")) continue
       let target: Record<string, unknown> | unknown[] = next
       let refused = false
       for (let i = 0; i < segments.length - 1; i += 1) {
@@ -384,7 +385,8 @@ module node {
         if (Array.isArray(target) && isIndex(key) && Number(key) > target.length) { refused = true; break }
         const child = Array.isArray(target) && isIndex(key) ? target[Number(key)] : (target as Record<string, unknown>)[key]
         const keepArray = Array.isArray(child) && isIndex(segments[i + 1])
-        if (isIndex(segments[i + 1]) && Number(segments[i + 1]) > (Array.isArray(child) ? child.length : 0)) { refused = true; break }
+        const childIsPlainObject = child !== null && typeof child === "object" && !Array.isArray(child)
+        if (!childIsPlainObject && isIndex(segments[i + 1]) && Number(segments[i + 1]) > (Array.isArray(child) ? child.length : 0)) { refused = true; break }
         if (child === null || typeof child !== "object" || (Array.isArray(child) && !keepArray)) {
           const replacement: Record<string, unknown> | unknown[] = isIndex(segments[i + 1]) ? [] : {}
           if (Array.isArray(target) && isIndex(key)) target[Number(key)] = replacement
