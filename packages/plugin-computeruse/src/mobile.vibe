@@ -191,7 +191,7 @@ export function normalizeAndroidAxNode(node: AndroidAxNode, displayId = ANDROID_
   return {
     id: `a${displayId}-${node.id}`,
     role: node.password ? "passwordField" : node.className,
-    label: node.password ? "[REDACTED_SECURE_FIELD]" : (node.text || node.contentDescription || ""),
+    label: node.password ? "[REDACTED_SECURE_FIELD]" : (node.text.trim() || node.contentDescription?.trim() || ""),
     bbox: node.bounds,
     actions,
     displayId,
