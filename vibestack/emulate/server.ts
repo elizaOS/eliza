@@ -1157,7 +1157,12 @@ export function tryParseJsonHeuristic(
     Boolean(options?.forceJson) ||
     trimmed.startsWith("{") ||
     trimmed.startsWith("[") ||
-    (Boolean(options?.primitives) && (trimmed === "null" || trimmed === "true" || trimmed === "false"));
+    (Boolean(options?.primitives) &&
+      (trimmed === "null" ||
+        trimmed === "true" ||
+        trimmed === "false" ||
+        trimmed.startsWith('"') ||
+        /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(trimmed)));
   if (!looksJson) return raw;
   try {
     const parsed = JSON.parse(trimmed) as unknown;
