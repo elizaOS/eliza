@@ -175,13 +175,13 @@ export const BotCallbackAnswerWire = Schema.Struct({
 })
 
 export const BotCommandWire = Schema.Struct({
-  command: Text,
-  description: Text,
+  command: Schema.String.check(Schema.isPattern(/^[a-z0-9_]{1,32}$/)),
+  description: Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed()),
 })
 
 export const BotCommandsWire = Schema.Struct({
   commands: Schema.Array(BotCommandWire),
-})
+}).check(Schema.makeFilter((reply) => new Set(reply.commands.map((entry) => entry.command)).size === reply.commands.length))
 
 export const WebAppWire = Schema.Struct({
   url: HttpsUrlWire,
