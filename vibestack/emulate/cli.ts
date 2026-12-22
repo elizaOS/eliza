@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -185,13 +186,18 @@ function sanitizeFilenameSegment(input: string): string {
 
 function defaultCaptureFile(service: string, method: string, rawUrl: string): string {
   let pathSlug: string;
+  let querySuffix = "";
   try {
     const parsed = new URL(rawUrl);
     pathSlug = sanitizeFilenameSegment(parsed.pathname);
+    if (parsed.search) {
+      const digest = createHash("sha256").update(`${parsed.pathname}${parsed.search}`).digest("hex").slice(0, 8);
+      querySuffix = `-q${digest}`;
+    }
   } catch {
     pathSlug = "endpoint";
   }
-  return path.posix.join("emulators", "captures", sanitizeFilenameSegment(service), `${method.toLowerCase()}-${pathSlug}.json`);
+  return path.posix.join("emulators", "captures", sanitizeFilenameSegment(service), `${method.toLowerCase()}-${pathSlug}${querySuffix}.json`);
 }
 
 function resolveEmulatorTarget(
