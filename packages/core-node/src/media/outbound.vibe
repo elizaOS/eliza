@@ -176,8 +176,8 @@ effect function fetchLocalMediaStoreBytes(
   } satisfies ResolvedAttachmentBytes
 }
 
-export function boundedOutboundBound(value: number | undefined, fallback: number): number {
-  return value !== undefined && Number.isFinite(value) ? value : fallback
+export function boundedOutboundBound(value: number | undefined, fallback: number, integer = false): number {
+  return value !== undefined && Number.isFinite(value) && value > 0 && (!integer || Number.isInteger(value)) ? value : fallback
 }
 
 effect function resolveOutboundAttachmentBytes(
@@ -191,7 +191,7 @@ effect function resolveOutboundAttachmentBytes(
       "outbound attachment URL is empty",
     )
   }
-  const maxBytes = boundedOutboundBound(opts.maxBytes, DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES)
+  const maxBytes = boundedOutboundBound(opts.maxBytes, DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES, true)
   const timeoutMs = boundedOutboundBound(opts.timeoutMs, DEFAULT_OUTBOUND_TIMEOUT_MS)
 
   if (isDataUrl(trimmed)) {
