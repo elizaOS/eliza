@@ -253,10 +253,15 @@ export effect function changeGoal(input: unknown, messageId: string) {
       const scheduler = try Scheduler
       const edited: Array<readonly [string, string]> = []
       for (const [slot, taskId] of Object.entries(record.tasks)) {
-        const answer = scheduler.edit(taskId, { promptInstructions: `Check in on "${title}"` }, `${key}:slot:${slot}`) catch () => undefined
+        // Key each edit by the task's current revision: applying (or rolling back) an edit bumps
+        // it, so retrying this same rename re-applies a rolled-back slot instead of hitting the
+        // scheduler's key dedup and renaming the record over a stale check-in prompt.
+        const row = scheduler.find(taskId) catch () => undefined
+        const answer = scheduler.edit(taskId, { promptInstructions: `Check in on "${title}"` }, `${key}:slot:${slot}:rev:${row?.revision ?? "unknown"}`) catch () => undefined
         if (answer?.kind !== "applied") {
           for (const [editedSlot, editedTaskId] of edited) {
-            scheduler.edit(editedTaskId, { promptInstructions: `Check in on "${record.title}"` }, `${key}:slot:${editedSlot}:rollback`) catch () => undefined
+            const editedRow = scheduler.find(editedTaskId) catch () => undefined
+            scheduler.edit(editedTaskId, { promptInstructions: `Check in on "${record.title}"` }, `${key}:slot:${editedSlot}:rollback:rev:${editedRow?.revision ?? "unknown"}`) catch () => undefined
           }
           const receipt = failedReceipt({ operation: "goal.rename", kind: "goal", id: record.goalId, key, at: try (try Facts).now() },
             answer === undefined ? "SCHEDULER_UNAVAILABLE" : "GOAL_RENAME_NOT_APPLIED", answer === undefined ? "unknown" : "rejected")

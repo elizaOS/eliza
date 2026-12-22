@@ -1957,5 +1957,11 @@ it.effect('Renaming a goal whose check-in edit is refused keeps the old title ev
     try equal([laterRefused.success, (try listGoals()).map(({ record }) => record.title),
       rowsOf(seen, goalCheckinKind).map((row) => row.promptInstructions)],
       [false, ["Read more"], ['Check in on "Read more"', 'Check in on "Read more"']])
+    // Retrying the same rename (same message id, so the same deterministic key) after that
+    // rollback must re-apply the rolled-back slot, not dedup it and rename over its old prompt.
+    const retried = try changeGoal({ op: "rename", target: "Read more", title: "Read daily" }, "gr3")
+    try equal([retried.success, (try listGoals()).map(({ record }) => record.title),
+      rowsOf(seen, goalCheckinKind).map((row) => row.promptInstructions)],
+      [true, ["Read daily"], ['Check in on "Read daily"', 'Check in on "Read daily"']])
   }
 })
