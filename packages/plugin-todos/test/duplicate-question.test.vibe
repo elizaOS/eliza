@@ -1,0 +1,53 @@
+// spec/assistant/todos.md, "An item is added unless an open item already says the same, unless the owner confirms the duplicate"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import { todosAction, TodosService } from "../src/index.vibe"
+
+const AGENT_ID = "00000000-0000-0000-0000-000000000601" as UUID
+const ROOM_ID = "00000000-0000-0000-0000-000000000602" as UUID
+const ENTITY_ID = "00000000-0000-0000-0000-000000000603" as UUID
+
+function makeRuntime(ownerId: string): IAgentRuntime {
+  return Object.assign(Object.create(null) as object, {
+    agentId: AGENT_ID,
+    getSetting: (key: string) => (key === "ELIZA_OWNER_ID" ? ownerId : null),
+  }) as IAgentRuntime
+}
+
+it.effect(`Ask before adding a duplicate even when the request opens with yes, then let the reply add the copy (spec/assistant/todos.md, "An item is added unless an open item already says the same, unless the owner confirms the duplicate")`, effect () => {
+  const runtime = makeRuntime("owner-duplicate-question")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000006${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+  const milkCount = async (n: number) => {
+    const listed = await todosAction.handler(runtime, msg(n, "list"), undefined, {
+      parameters: { action: "list_todos" },
+    })
+    return (listed?.text?.match(/Buy milk/gu) ?? []).length
+  }
+
+  try tryPromise(async () => {
+    const created = await todosAction.handler(runtime, msg(40, "add milk"), undefined, {
+      parameters: { action: "create", content: "Buy milk" },
+    })
+    assert.isTrue(created?.success)
+    assert.strictEqual(await milkCount(43), 1)
+
+    const unaskedYes = await todosAction.handler(runtime, msg(41, "yes"), undefined, {
+      parameters: { action: "create", content: "Buy milk" },
+    })
+    assert.include(unaskedYes?.text ?? "", "already on your list")
+    assert.strictEqual(await milkCount(44), 1)
+
+    const replyYes = await todosAction.handler(runtime, msg(42, "yes"), undefined, {
+      parameters: { action: "create", content: "Buy milk" },
+    })
+    assert.include(replyYes?.text ?? "", "Added")
+    assert.strictEqual(await milkCount(45), 2)
+  })
+})
