@@ -98,6 +98,10 @@ effect function mergeSplits(settings: SplitterSettings, splits: string[], separa
 }
 
 effect function splitRecursively(settings: SplitterSettings, text: string, separators: string[]): string[]!Foreign {
+  if (separators.length === 0) {
+    const whole = joinDocs([text], "")
+    return whole === null ? [] : [whole]
+  }
   const finalChunks: string[] = []
   let separator = separators[separators.length - 1] ?? ""
   let newSeparators: string[] | undefined
