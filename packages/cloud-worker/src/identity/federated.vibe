@@ -15,6 +15,7 @@ import { authorizeUrl, exchangeGoogleCode, readIdToken, type GoogleProfile } fro
 import { s256 } from "../shared/credential-crypto.vibe"
 import { admitCheck } from "../shared/rate-limit.vibe"
 import { newId, sameText, secretText, tokenDigest } from "../shared/sealing.vibe"
+import { readTableWord } from "../shared/table-words.vibe"
 import { loadRow, stepRow, type Columns, type MachineRows } from "../store/rows.vibe"
 import { Store, toText, type Row, type Tx } from "../store/connection.vibe"
 import { domainOfEmail, landAccount, type Identity } from "./accounts.vibe"
@@ -174,7 +175,7 @@ effect function authorize(context: RouteContext) {
   const query = context.query
   const clientId = query.get("client_id")
   const requestedEnvironment = query.get("environment") ?? ""
-  const environment = Object.hasOwn(environments, requestedEnvironment) ? environments[requestedEnvironment] : undefined
+  const environment = readTableWord(environments, requestedEnvironment)
   const rawRedirect = query.get("redirect_uri")
   const challenge = query.get("code_challenge") ?? ""
   const appState = query.get("state") ?? ""

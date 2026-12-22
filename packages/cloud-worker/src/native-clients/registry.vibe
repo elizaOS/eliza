@@ -7,6 +7,7 @@ import {
 import { Refused, refused } from "../http/refusal.vibe"
 import { json, type Route, type RouteContext } from "../http/routes.vibe"
 import { Deployment, rowOf } from "@elizaos/cloud"
+import { readTableWord } from "../shared/table-words.vibe"
 import { Store, toInt, toText, type Row, type Tx } from "../store/connection.vibe"
 
 export error RegistrationInvalid { problem: string }
@@ -150,7 +151,7 @@ export effect function disableClient(tx: Tx, clientId: string, now: number) {
 
 effect function readConfig(context: RouteContext) {
   const clientId = context.query.get("clientId")
-  const environment = environments[context.query.get("environment") ?? ""]
+  const environment = readTableWord(environments, context.query.get("environment") ?? "")
   const redirectUri = context.query.get("redirectUri")
   if (clientId === null || environment === undefined || redirectUri === null) throw refused("InvalidRequest")
   const url = parseReturn(redirectUri)

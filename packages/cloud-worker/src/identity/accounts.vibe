@@ -6,6 +6,7 @@ import { fundsRows } from "../billing/funds.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
 import { json, jsonBody, owner, type Route, type RouteContext } from "../http/routes.vibe"
 import { newId, secretText } from "../shared/sealing.vibe"
+import { readTableWord } from "../shared/table-words.vibe"
 import { loadRow, outputRows, stepRow, type RowConflict, type RowCorrupt, type Columns } from "../store/rows.vibe"
 import { Store, type StoreFailure, toText, type Row, type Tx } from "../store/connection.vibe"
 
@@ -45,7 +46,7 @@ function plain(identity: Identity): Identity {
 }
 
 function ownerOf(row: Row | undefined): Owner {
-  return row === undefined ? unowned : { tag: "OwnedBy", userId: toText(row.key) ?? "", status: statusOfColumn[toText(row.status) ?? ""] ?? "Erased" }
+  return row === undefined ? unowned : { tag: "OwnedBy", userId: toText(row.key) ?? "", status: readTableWord(statusOfColumn, toText(row.status) ?? "") ?? "Erased" }
 }
 
 function displayName(identity: Identity, email: string | undefined, givenName: string | undefined): string {

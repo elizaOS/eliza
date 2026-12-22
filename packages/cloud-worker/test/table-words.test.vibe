@@ -1,0 +1,60 @@
+// spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client"; spec/cloud/services/google/drive.md, "Story: Manage Trash, Sharing and Rate Limits without accidental loss or abuse"; spec/cloud/identity/accounts.md, "Story: Read my account"
+import { assert, describe, it } from "@effect/vitest"
+import { isTableWord, readTableWord } from "../src/shared/table-words.vibe"
+
+const statusOfColumn: Readonly<Record<string, string>> = { active: "Active", deleting: "Deleting", erased: "Erased" }
+const environments: Readonly<Record<string, string | undefined>> = { production: "Production", staging: "Staging" }
+const previewKindMap: Readonly<Record<string, string>> = { pdf: "PreviewPdf", html: "PreviewHtml", text: "PreviewText", agent_text: "PreviewAgentText", image: "PreviewImage", media_blob: "PreviewMediaBlob" }
+const permTypeMap: Readonly<Record<string, string>> = { user: "PermUser", group: "PermGroup", domain: "PermDomain", anyone: "PermAnyone" }
+const permRoleMap: Readonly<Record<string, string>> = { reader: "PermReader", commenter: "PermCommenter", writer: "PermWriter", fileOrganizer: "PermFileOrganizer", organizer: "PermOrganizer", owner: "PermOwner" }
+const sttKinds: Readonly<Record<string, string>> = { connected: "SttConnected", "turn.start": "StartOfTurn", "turn.resume": "TurnResumed", "turn.update": "TranscriptUpdate", "turn.eager_end": "EagerEndOfTurn", "turn.end": "EndOfTurn" }
+const vehicles: Readonly<Record<string, string>> = { BUS: "bus", SUBWAY: "subway", FERRY: "ferry" }
+const maneuvers: Readonly<Record<string, string>> = { DEPART: "depart", TURN_LEFT: "left", UTURN_RIGHT: "u-turn" }
+const sendable: Readonly<Record<string, RegExp>> = { "text/plain": /\.txt$/i, "application/pdf": /\.pdf$/i }
+const inherited = ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]
+const tables = [statusOfColumn, environments, previewKindMap, permTypeMap, permRoleMap, sttKinds, vehicles, maneuvers, sendable]
+
+describe("cloud-worker table words", () => {
+  it("reads every word its table names, exactly as shipped", () => {
+    assert.strictEqual(readTableWord(statusOfColumn, "active"), "Active")
+    assert.strictEqual(readTableWord(statusOfColumn, "deleting"), "Deleting")
+    assert.strictEqual(readTableWord(statusOfColumn, "erased"), "Erased")
+    assert.strictEqual(readTableWord(environments, "production"), "Production")
+    assert.strictEqual(readTableWord(environments, "staging"), "Staging")
+    assert.strictEqual(readTableWord(previewKindMap, "agent_text"), "PreviewAgentText")
+    assert.strictEqual(readTableWord(previewKindMap, "media_blob"), "PreviewMediaBlob")
+    assert.strictEqual(readTableWord(permTypeMap, "anyone"), "PermAnyone")
+    assert.strictEqual(readTableWord(permRoleMap, "fileOrganizer"), "PermFileOrganizer")
+    assert.strictEqual(readTableWord(permRoleMap, "owner"), "PermOwner")
+    assert.strictEqual(readTableWord(sttKinds, "turn.eager_end"), "EagerEndOfTurn")
+    assert.strictEqual(readTableWord(sttKinds, "connected"), "SttConnected")
+    assert.strictEqual(readTableWord(vehicles, "BUS"), "bus")
+    assert.strictEqual(readTableWord(maneuvers, "UTURN_RIGHT"), "u-turn")
+    assert.strictEqual(readTableWord(sendable, "application/pdf")?.test("report.pdf"), true)
+    assert.strictEqual(isTableWord(statusOfColumn, "active"), true)
+    assert.strictEqual(isTableWord(sttKinds, "turn.end"), true)
+  })
+
+  it("reads an inherited Object member name as the unknown word it is, in every table", () => {
+    for (const table of tables) {
+      for (const word of inherited) {
+        assert.strictEqual(readTableWord(table, word), undefined, word)
+        assert.strictEqual(isTableWord(table, word), false, word)
+      }
+    }
+  })
+
+  it("keeps the callers' fallbacks reachable for inherited and unlisted words alike", () => {
+    for (const word of [...inherited, "unknown", ""]) {
+      assert.strictEqual(readTableWord(statusOfColumn, word) ?? "Erased", "Erased", word)
+      assert.strictEqual(readTableWord(environments, word), undefined, word)
+      assert.strictEqual(readTableWord(vehicles, word) ?? "transit", "transit", word)
+    }
+  })
+
+  it("never trims, case-folds or cleans a word into the one it resembles", () => {
+    for (const word of [" active", "active ", "ACTIVE", "Active", " production", "Production", "PDF", " pdf", "Anyone", "anyone ", "BUS ", "bus", "turn.end ", "Turn.End", "\u00a0active", "active\ufeff"]) {
+      for (const table of tables) assert.strictEqual(readTableWord(table, word), undefined, JSON.stringify(word))
+    }
+  })
+})
