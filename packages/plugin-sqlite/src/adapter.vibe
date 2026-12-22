@@ -3,6 +3,7 @@ module node {
   import { randomUUID } from "node:crypto"
   import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite"
   import * as Core from "@elizaos/core"
+  import { readOptionalSqliteIdentifierWord, readSqliteIdentifierWord } from "./identifier-words.vibe"
 
   export const SQLITE_CORE_SCHEMA_SQL = [
     "CREATE TABLE IF NOT EXISTS eliza_agents (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, data TEXT NOT NULL);",
@@ -146,6 +147,9 @@ module node {
       private readonly agentId: Core.UUID,
     ) {
       super()
+      if (readSqliteIdentifierWord(agentId) === undefined) {
+        throw new Core.ElizaError("SQLite adapter requires a clean agentId", { code: "SQLITE_INVALID_AGENT" })
+      }
       this.db = database
       this.db.exec(SQLITE_CORE_SCHEMA_SQL)
       const dimRow = this.db.prepare("SELECT value FROM eliza_meta WHERE key = 'embedding_dimension'").get()
@@ -160,7 +164,22 @@ module node {
       return this.db
     }
 
+    private requireWord(value: string, limit: number, message: string, code: string): string {
+      const word = readSqliteIdentifierWord(value, limit)
+      if (word === undefined) throw new Core.ElizaError(message, { code })
+      return word
+    }
+
+    private optionalWord(value: string | undefined, limit: number, message: string, code: string): string | undefined {
+      const word = readOptionalSqliteIdentifierWord(value, limit)
+      if (word === null) throw new Core.ElizaError(message, { code })
+      return word
+    }
+
     private assertAgent(candidate: Core.UUID | undefined): Core.UUID {
+      if (candidate !== undefined && readSqliteIdentifierWord(candidate) === undefined) {
+        throw new Core.ElizaError("Record belongs to another agent", { code: "SQLITE_AGENT_MISMATCH" })
+      }
       const target = candidate ?? this.agentId
       if (target !== this.agentId) {
         throw new Core.ElizaError("Record belongs to another agent", { code: "SQLITE_AGENT_MISMATCH" })
@@ -210,7 +229,7 @@ module node {
       unique?: boolean,
     ): { id: Core.UUID; changes: number } {
       const agentId = this.assertAgent(memory.agentId)
-      if (!tableName) throw new Core.ElizaError("Memory tableName is required", { code: "SQLITE_INVALID_TABLE" })
+      tableName = this.requireWord(tableName, 128, "Memory tableName is required", "SQLITE_INVALID_TABLE")
       if (memory.embedding) {
         if (this.embeddingDimension !== undefined && memory.embedding.length !== this.embeddingDimension) {
           throw new Core.ElizaError("Memory embedding dimension mismatch", { code: "SQLITE_EMBEDDING_DIMENSION" })
@@ -742,22 +761,24 @@ module node {
     }
 
     async getMemoriesByIds(memoryIds: Core.UUID[], tableName?: string): Promise<Core.Memory[]> {
+      const table = this.optionalWord(tableName, 128, "Memory tableName is required", "SQLITE_INVALID_TABLE")
       if (memoryIds.length === 0) return []
-      const suffix = tableName ? " AND table_name = ?" : ""
-      const params: SQLInputValue[] = tableName ? [...memoryIds, tableName] : [...memoryIds]
+      const suffix = table ? " AND table_name = ?" : ""
+      const params: SQLInputValue[] = table ? [...memoryIds, table] : [...memoryIds]
       const rows = this.openDb().prepare(`SELECT id, data FROM eliza_memories WHERE id IN (${qMarks(memoryIds.length)})${suffix}`).all(...params)
       const lookup = new Map<Core.UUID, Core.Memory>(rows.map((r) => [String(r.id) as Core.UUID, decodeJson<Core.Memory>(r.data)]))
       return memoryIds.map((id) => lookup.get(id)).filter((m): m is Core.Memory => m !== undefined)
     }
 
     async getMemories(params: Parameters<Core.IDatabaseAdapter["getMemories"]>[0]): Promise<Core.Memory[]> {
+      const table = this.requireWord(params.tableName, 128, "Memory tableName is required", "SQLITE_INVALID_TABLE")
       if (params.agentId !== undefined) this.assertAgent(params.agentId)
       if (params.cursor && params.offset !== undefined) {
         throw new Core.ElizaError("Choose cursor or offset, not both", { code: "SQLITE_INVALID_PAGINATION" })
       }
       const { where, args } = buildFilterSql(
         params.unique ? ["table_name = ?", "agent_id = ?", "is_unique = 1"] : ["table_name = ?", "agent_id = ?"],
-        [params.tableName, this.agentId],
+        [table, this.agentId],
         [
           ["room_id = ?", params.roomId],
           ["world_id = ?", params.worldId],
@@ -786,15 +807,16 @@ module node {
           if (queryLower && !(mem.content.text?.toLowerCase().includes(queryLower))) return false
           return objectMatches(mem.metadata as Record<string, unknown> | undefined, params.metadata)
         })
-      const visible = this.applyReadAccess(filtered, params.tableName, params.accessContext)
+      const visible = this.applyReadAccess(filtered, table, params.accessContext)
       return this.stripEmbeddings(slicePage(visible, params.offset, params.limit ?? params.count), params.includeEmbedding)
     }
 
     async getMemoriesByRoomIds(params: Parameters<Core.IDatabaseAdapter["getMemoriesByRoomIds"]>[0]): Promise<Core.Memory[]> {
+      const table = this.requireWord(params.tableName, 128, "Memory tableName is required", "SQLITE_INVALID_TABLE")
       if (params.roomIds.length === 0) return []
       const roomSet = new Set(params.roomIds)
       const rows = await this.getMemories({
-        tableName: params.tableName,
+        tableName: table,
         textContains: params.textContains,
         includeEmbedding: params.includeEmbedding,
         accessContext: params.accessContext,
@@ -803,17 +825,19 @@ module node {
     }
 
     async getMemoriesByWorldId(params: { worldIds?: Core.UUID[]; limit?: number; tableName?: string }): Promise<Core.Memory[]> {
+      const table = this.optionalWord(params.tableName, 128, "Memory tableName is required", "SQLITE_INVALID_TABLE")
       const extraClauses = params.worldIds?.length ? ["agent_id = ?", `world_id IN (${qMarks(params.worldIds.length)})`] : ["agent_id = ?"]
       const extraArgs: SQLInputValue[] = params.worldIds?.length ? [this.agentId, ...params.worldIds] : [this.agentId]
-      const { where, args } = buildFilterSql(extraClauses, extraArgs, [["table_name = ?", params.tableName]])
+      const { where, args } = buildFilterSql(extraClauses, extraArgs, [["table_name = ?", table]])
       const found = this.openDb().prepare(`SELECT data FROM eliza_memories ${where} ORDER BY created_at DESC, id DESC`).all(...args).map((r) => decodeJson<Core.Memory>(r.data))
       return slicePage(found, 0, params.limit)
     }
 
     async searchMemories(params: Parameters<Core.IDatabaseAdapter["searchMemories"]>[0]): Promise<Core.Memory[]> {
+      const table = this.requireWord(params.tableName, 128, "Memory tableName is required", "SQLITE_INVALID_TABLE")
       const { where, args } = buildFilterSql(
         params.unique ? ["table_name = ?", "agent_id = ?", "embedding IS NOT NULL", "is_unique = 1"] : ["table_name = ?", "agent_id = ?", "embedding IS NOT NULL"],
-        [params.tableName, this.agentId],
+        [table, this.agentId],
         [
           ["room_id = ?", params.roomId],
           ["world_id = ?", params.worldId],
@@ -831,17 +855,18 @@ module node {
         if (sim >= minSim) ranked.push({ ...mem, similarity: sim })
       }
       ranked.sort((left, right) => ((right.similarity ?? -1) - (left.similarity ?? -1)) || ((right.createdAt ?? 0) - (left.createdAt ?? 0)))
-      const visible = this.applyReadAccess(ranked, params.tableName, params.accessContext)
+      const visible = this.applyReadAccess(ranked, table, params.accessContext)
       const paged = slicePage(visible, params.offset, params.count ?? params.limit)
       return this.stripEmbeddings(Core.rerankMemories(params.query, paged), params.includeEmbedding)
     }
 
     async searchMessages(params: Parameters<Core.IDatabaseAdapter["searchMessages"]>[0]): Promise<Core.MessageSearchHit[]> {
+      const table = this.optionalWord(params.tableName, 128, "Memory tableName is required", "SQLITE_INVALID_TABLE")
       const needle = params.query.trim().toLowerCase()
       if (!needle || params.roomIds.length === 0) return []
       const pool = await this.getMemoriesByRoomIds({
         roomIds: params.roomIds,
-        tableName: params.tableName ?? "messages",
+        tableName: table ?? "messages",
         accessContext: params.accessContext,
       })
       const hits: Core.MessageSearchHit[] = []
@@ -855,7 +880,8 @@ module node {
     }
 
     async getCachedEmbeddings(params: Parameters<Core.IDatabaseAdapter["getCachedEmbeddings"]>[0]) {
-      const rows = this.openDb().prepare("SELECT data, embedding FROM eliza_memories WHERE table_name = ? AND embedding IS NOT NULL").all(params.query_table_name)
+      const table = this.requireWord(params.query_table_name, 128, "Memory tableName is required", "SQLITE_INVALID_TABLE")
+      const rows = this.openDb().prepare("SELECT data, embedding FROM eliza_memories WHERE table_name = ? AND embedding IS NOT NULL").all(table)
       const hits: Array<{ embedding: number[]; levenshtein_score: number }> = []
       for (const row of rows) {
         const mem = decodeJson<Record<string, unknown>>(row.data)
@@ -874,11 +900,13 @@ module node {
     }
 
     async deleteAllMemories(roomIds: Core.UUID[], tableName: string): Promise<void> {
+      const table = this.requireWord(tableName, 128, "Memory tableName is required", "SQLITE_INVALID_TABLE")
       if (roomIds.length === 0) return
-      this.openDb().prepare(`DELETE FROM eliza_memories WHERE table_name = ? AND room_id IN (${qMarks(roomIds.length)})`).run(tableName, ...roomIds)
+      this.openDb().prepare(`DELETE FROM eliza_memories WHERE table_name = ? AND room_id IN (${qMarks(roomIds.length)})`).run(table, ...roomIds)
     }
 
     async countMemories(params: Parameters<Core.IDatabaseAdapter["countMemories"]>[0]): Promise<number> {
+      const table = this.optionalWord(params.tableName, 128, "Memory tableName is required", "SQLITE_INVALID_TABLE")
       if (params.agentId !== undefined) this.assertAgent(params.agentId)
       const baseClauses = ["agent_id = ?"]
       const baseArgs: SQLInputValue[] = [this.agentId]
@@ -888,7 +916,7 @@ module node {
       }
       if (params.unique) baseClauses.push("is_unique = 1")
       const { where, args } = buildFilterSql(baseClauses, baseArgs, [
-        ["table_name = ?", params.tableName],
+        ["table_name = ?", table],
         ["entity_id = ?", params.entityId],
       ])
       const rows = this.openDb().prepare(`SELECT data FROM eliza_memories ${where}`).all(...args)
@@ -1089,12 +1117,14 @@ module node {
     }
 
     async getCaches<T>(keys: string[]): Promise<Map<string, T>> {
+      for (const key of keys) this.requireWord(key, 512, "Cache key is required", "SQLITE_INVALID_CACHE_KEY")
       if (keys.length === 0) return new Map()
       const rows = this.openDb().prepare(`SELECT key, value FROM eliza_caches WHERE key IN (${qMarks(keys.length)})`).all(...keys)
       return new Map(rows.map((r) => [String(r.key), decodeJson<T>(r.value)]))
     }
 
     async setCaches<T>(entries: Array<{ key: string; value: T }>): Promise<boolean> {
+      for (const entry of entries) this.requireWord(entry.key, 512, "Cache key is required", "SQLITE_INVALID_CACHE_KEY")
       const stmt = this.openDb().prepare(
         "INSERT INTO eliza_caches (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
       )
@@ -1104,12 +1134,14 @@ module node {
     }
 
     async deleteCaches(keys: string[]): Promise<boolean> {
+      for (const key of keys) this.requireWord(key, 512, "Cache key is required", "SQLITE_INVALID_CACHE_KEY")
       if (keys.length === 0) return false
       const res = this.openDb().prepare(`DELETE FROM eliza_caches WHERE key IN (${qMarks(keys.length)})`).run(...keys)
       return Number(res.changes) > 0
     }
 
     async compareAndSetCache<T>(key: string, expected: unknown, replacement: T): Promise<boolean> {
+      this.requireWord(key, 512, "Cache key is required", "SQLITE_INVALID_CACHE_KEY")
       const nextJson = Core.encodeCacheCasValue(replacement)
       const prevJson = expected === undefined ? undefined : Core.encodeCacheCasValue(expected)
       return this.transaction(async () => {
@@ -1127,6 +1159,10 @@ module node {
     }
 
     async getPairingRequests(queries: Core.PairingRequestQuery[]): Promise<Core.PairingRequestsResult> {
+      for (const q of queries) {
+        this.assertAgent(q.agentId)
+        this.requireWord(q.channel, 128, "Pairing channel is required", "SQLITE_INVALID_PAIRING")
+      }
       const stmt = this.openDb().prepare("SELECT data FROM eliza_pairing_requests WHERE channel = ? AND agent_id = ? ORDER BY created_at ASC")
       return queries.map((q) => {
         let records = stmt.all(q.channel, q.agentId).map((row) => {
@@ -1143,6 +1179,10 @@ module node {
     }
 
     async getPairingAllowlists(queries: Core.PairingAllowlistQuery[]): Promise<Core.PairingAllowlistsResult> {
+      for (const q of queries) {
+        this.assertAgent(q.agentId)
+        this.requireWord(q.channel, 128, "Pairing channel is required", "SQLITE_INVALID_PAIRING")
+      }
       const stmt = this.openDb().prepare("SELECT data FROM eliza_pairing_allowlist WHERE channel = ? AND agent_id = ? ORDER BY created_at ASC")
       return queries.map((q) => {
         const records = stmt.all(q.channel, q.agentId).map((row) => {
@@ -1155,6 +1195,11 @@ module node {
     }
 
     async createPairingRequests(requests: Core.PairingRequest[]): Promise<Core.UUID[]> {
+      for (const req of requests) {
+        this.assertAgent(req.agentId)
+        this.requireWord(req.channel, 128, "Pairing channel is required", "SQLITE_INVALID_PAIRING")
+        this.requireWord(req.senderId, 256, "Pairing sender is required", "SQLITE_INVALID_PAIRING")
+      }
       const stmt = this.openDb().prepare("INSERT OR IGNORE INTO eliza_pairing_requests (id, channel, agent_id, sender_id, created_at, data) VALUES (?, ?, ?, ?, ?, ?)")
       const ids: Core.UUID[] = []
       for (const req of requests) {
@@ -1165,6 +1210,11 @@ module node {
     }
 
     async updatePairingRequests(requests: Core.PairingRequest[]): Promise<void> {
+      for (const req of requests) {
+        this.assertAgent(req.agentId)
+        this.requireWord(req.channel, 128, "Pairing channel is required", "SQLITE_INVALID_PAIRING")
+        this.requireWord(req.senderId, 256, "Pairing sender is required", "SQLITE_INVALID_PAIRING")
+      }
       const stmt = this.openDb().prepare("UPDATE eliza_pairing_requests SET data = ? WHERE id = ?")
       for (const req of requests) stmt.run(JSON.stringify({ ...req, createdAt: req.createdAt.toISOString(), lastSeenAt: req.lastSeenAt.toISOString() }), req.id)
     }
@@ -1174,6 +1224,11 @@ module node {
     }
 
     async createPairingAllowlistEntries(entries: Core.PairingAllowlistEntry[]): Promise<Core.UUID[]> {
+      for (const entry of entries) {
+        this.assertAgent(entry.agentId)
+        this.requireWord(entry.channel, 128, "Pairing channel is required", "SQLITE_INVALID_PAIRING")
+        this.requireWord(entry.senderId, 256, "Pairing sender is required", "SQLITE_INVALID_PAIRING")
+      }
       const stmt = this.openDb().prepare("INSERT OR IGNORE INTO eliza_pairing_allowlist (id, channel, agent_id, sender_id, created_at, data) VALUES (?, ?, ?, ?, ?, ?)")
       const ids: Core.UUID[] = []
       for (const entry of entries) {
@@ -1184,6 +1239,11 @@ module node {
     }
 
     async updatePairingAllowlistEntries(entries: Core.PairingAllowlistEntry[]): Promise<void> {
+      for (const entry of entries) {
+        this.assertAgent(entry.agentId)
+        this.requireWord(entry.channel, 128, "Pairing channel is required", "SQLITE_INVALID_PAIRING")
+        this.requireWord(entry.senderId, 256, "Pairing sender is required", "SQLITE_INVALID_PAIRING")
+      }
       const stmt = this.openDb().prepare("UPDATE eliza_pairing_allowlist SET data = ? WHERE id = ?")
       for (const entry of entries) stmt.run(JSON.stringify({ ...entry, createdAt: entry.createdAt.toISOString() }), entry.id)
     }

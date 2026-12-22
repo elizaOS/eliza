@@ -1,0 +1,30 @@
+// spec/sqlite/index.md, "A file opens for its bound agent only under a current process lease"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readOptionalSqliteIdentifierWord,
+  readSqliteIdentifierWord,
+  sqliteIdentifierWordsValid,
+} from "../src/identifier-words.vibe"
+
+describe("SQLite identifier words", () => {
+  it("reads the shipped owner, process-key, table, cache-key, channel and sender spellings exact", () => {
+    for (const word of ["00000000-0000-0000-0000-000000000101", "eliza-sqlite-host", "messages", "message_content_segments", "state", "scoped:3", "discord", "123456789012345678"]) {
+      assert.strictEqual(readSqliteIdentifierWord(word), word)
+    }
+    assert.strictEqual(readSqliteIdentifierWord("a".repeat(256)), "a".repeat(256))
+    assert.isUndefined(readOptionalSqliteIdentifierWord(undefined))
+    assert.strictEqual(readOptionalSqliteIdentifierWord("messages", 128), "messages")
+    assert.strictEqual(sqliteIdentifierWordsValid([["eliza-sqlite-host"], ["messages", 128], ["state", 512]]), true)
+  })
+
+  it("refuses padded, blank, invisible and respelled words instead of binding or targeting by them", () => {
+    for (const word of ["", " ", " eliza-sqlite-host", "eliza-sqlite-host ", "\u00a0", "\u00a0agent-1", "agent\u200b-1", "messages\ufeff", "state\u202e", "ｓtate", "my table", "discord\u0007", "a".repeat(257)]) {
+      assert.isUndefined(readSqliteIdentifierWord(word), JSON.stringify(word))
+    }
+    assert.isUndefined(readSqliteIdentifierWord(42))
+    assert.isUndefined(readSqliteIdentifierWord(null))
+    assert.isNull(readOptionalSqliteIdentifierWord("\u00a0messages", 128))
+    assert.isNull(readOptionalSqliteIdentifierWord("", 128))
+    assert.strictEqual(sqliteIdentifierWordsValid([["messages", 128], ["\u00a0"]]), false)
+  })
+})
