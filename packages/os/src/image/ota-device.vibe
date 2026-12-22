@@ -90,6 +90,16 @@ export effect function observeSlots(tool: DeviceTools, original: Slot, device: s
   return reading
 }
 
+export function stockFingerprintMatches(fingerprint: string, device: string, build: string): boolean {
+  const segments = fingerprint.split("/")
+  if (segments.length !== 6) return false
+  const [brand, product, deviceRelease, buildId, incrementalType, tags] = segments
+  const release = deviceRelease?.startsWith(`${device}:`) ? deviceRelease.slice(device.length + 1) : ""
+  const incremental = incrementalType?.endsWith(":user") ? incrementalType.slice(0, -":user".length) : ""
+  return brand === "google" && product === device && release !== "" && !release.includes(":") &&
+    buildId === build && incremental !== "" && !incremental.includes(":") && tags === "release-keys"
+}
+
 export effect function verifyStockRecovery(tool: DeviceTools, sourceLock: string) {
   const locked = try loadFactoryLock(sourceLock)
   const observed = try observeDevice(tool)
@@ -97,8 +107,7 @@ export effect function verifyStockRecovery(tool: DeviceTools, sourceLock: string
   const build = locked.factory.buildId
   if (observed.tag !== "OnAndroid") return { passed: false, observed, problems: ["Stock Android has not completed booting"] }
   const problems = [
-    ...(observed.device === device && observed.fingerprint.startsWith(`google/${device}/${device}:`) &&
-      observed.fingerprint.includes(`/${build}/`) && observed.fingerprint.endsWith(":user/release-keys") ? [] : ["The device is not running the locked stock build"]),
+    ...(observed.device === device && stockFingerprintMatches(observed.fingerprint, device, build) ? [] : ["The device is not running the locked stock build"]),
     ...(observed.selinux === "Enforcing" ? [] : ["Stock SELinux is not enforcing"]),
     ...(observed.verifiedBoot.tag === "BootRead" && (!observed.flashLocked || observed.verifiedBoot.booted === "Green") ? [] :
       ["Verified boot could not confirm the stock image"]),
