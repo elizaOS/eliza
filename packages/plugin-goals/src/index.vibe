@@ -212,6 +212,9 @@ export function createGoalsPlugin(): GoalsPlugin {
     init: (_config, runtime) => {
       started = runtime
     },
+    dispose: async (runtime) => {
+      if (started === runtime) started = undefined
+    },
   }
 }
 
