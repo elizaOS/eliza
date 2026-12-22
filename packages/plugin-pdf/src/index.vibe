@@ -311,33 +311,50 @@ export class PdfService extends Service {
   static override serviceType = ServiceType.PDF
   override capabilityDescription = "Extracts native or complete visual PDF text and metadata."
 
+  readonly #stopController = new AbortController()
+  #stopped = false
+
   static override start(runtime: IAgentRuntime): Promise<PdfService> {
     return Promise.resolve(new PdfService(runtime))
   }
 
   override stop(): Promise<void> {
+    this.#stopped = true
+    this.#stopController.abort()
     return Promise.resolve()
   }
 
+  #activeOptions(options: PdfReadOptions): PdfReadOptions {
+    if (this.#stopped) {
+      throw new PdfExtractionFailed({ reason: "PDF service is stopped.", cancelled: true })
+    }
+    const signal = options.signal === undefined
+      ? this.#stopController.signal
+      : AbortSignal.any([options.signal, this.#stopController.signal])
+    return { ...options, signal }
+  }
+
   async extractCompleteDocument(input: Uint8Array, options: PdfReadOptions = {}): Promise<PdfDocumentExtraction> {
-    if (options.session !== undefined) {
-      return options.session.extract(this.runtime, input, options, "CompleteDocument")
+    const active = this.#activeOptions(options)
+    if (active.session !== undefined) {
+      return active.session.extract(this.runtime, input, active, "CompleteDocument")
     }
     const session = new PdfReadSession()
     try {
-      return await session.extract(this.runtime, input, options, "CompleteDocument")
+      return await session.extract(this.runtime, input, active, "CompleteDocument")
     } finally {
       await session.dispose()
     }
   }
 
   async extractText(input: Uint8Array, options: PdfReadOptions = {}): Promise<PdfDocumentExtraction> {
-    if (options.session !== undefined) {
-      return options.session.extract(this.runtime, input, options, "NativeText")
+    const active = this.#activeOptions(options)
+    if (active.session !== undefined) {
+      return active.session.extract(this.runtime, input, active, "NativeText")
     }
     const session = new PdfReadSession()
     try {
-      return await session.extract(this.runtime, input, options, "NativeText")
+      return await session.extract(this.runtime, input, active, "NativeText")
     } finally {
       await session.dispose()
     }
