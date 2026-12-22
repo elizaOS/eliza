@@ -10,6 +10,7 @@ import type { ModuleContext } from "@elizaos/agent-host"
 import { openWallet, walletModule, walletPlugin, type RemoteSignerBackend, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
+import { openEvmAccount } from "../src/evm.vibe"
 import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
 import { startSolanaChain, type SolanaChain, type SolanaGateway, type TokenProgram } from "./support/solana-chain.ts"
 
@@ -1036,12 +1037,19 @@ it.live('Find a Solana transfer by its signature after its broadcast answer was 
   const signed = try promise(() => signer.sign(transfer, quote))
   chain.genesisHash = payer.address
   const moved = [try solanaOutcome(() => signer.sign(transfer, quote)), try solanaOutcome(() => signed.broadcast())]
-  try Effect.try(() => assert.deepStrictEqual({ rows, moved, sends: chain.sent.length }, {
+  const reads = [
+    try solanaOutcome(() => signer.nativeBalance()),
+    try solanaOutcome(() => signer.tokenHoldings([])),
+    try solanaOutcome(() => signer.quote(transfer)),
+    try solanaOutcome(() => signer.receipt(signed.operationRef)),
+  ]
+  try Effect.try(() => assert.deepStrictEqual({ rows, moved, reads, sends: chain.sent.length }, {
     rows: [
       { gateway: "lost", answered: "fetch failed", receipt: "confirmed", paid: "1000000" },
       { gateway: "refused", answered: "The wallet RPC refused sendTransaction", receipt: "unresolved", paid: "0" },
     ],
     moved: ["The Solana chain changed before signing", "The Solana chain changed before broadcast"],
+    reads: Array(4).fill("Wallet RPC answered from a different Solana chain"),
     sends: 2,
   }))
 })
@@ -1064,6 +1072,25 @@ it.live('Read holdings and quote an EVM token whose symbol returns bytes32, and 
       unread: [],
       token: expectedToken,
       quoted: [true, "2500000", "MKR"],
+    }))
+  }
+}, 60_000)
+
+it.live('Read no EVM balance, holdings, quote or receipt from an RPC that moved to another chain (spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope")', () => effect {
+  provide NodeServices.layer {
+    const started = try world({})
+    const account = try promise(() => openEvmAccount({ family: "EvmWallet", chainId: "31337", rpc: started.chain.url }, started.account))
+    const before = try promise(() => account.nativeBalance())
+    started.chain.chainId = 1337n
+    const reads = [
+      try solanaOutcome(() => account.nativeBalance()),
+      try solanaOutcome(() => account.tokenHoldings([started.chain.token])),
+      try solanaOutcome(() => account.quote({ asset: { kind: "native" }, recipient: started.chain.recipient, atomicUnits: "1" })),
+      try solanaOutcome(() => account.receipt(`0x${"a".repeat(64)}`)),
+    ]
+    try Effect.try(() => assert.deepStrictEqual({ before, reads }, {
+      before: "10000000000000000000",
+      reads: Array(4).fill("Wallet RPC answered from a different EVM chain"),
     }))
   }
 }, 60_000)
