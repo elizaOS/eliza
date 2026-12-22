@@ -82,6 +82,7 @@ effect function matchPiiSpansToWords(
 ): PiiSpanMatchResult!RedactionSpanError {
   const stream = try buildWordStream(words)
   const matches: AudioRedactionSpan[] = []
+  const seenMatches = new Set<string>()
   const unmatched: PiiTextSpan[] = []
   for (const pii of piiSpans) {
     const needle = normalizeSpokenText(pii.text)
@@ -97,11 +98,15 @@ effect function matchPiiSpansToWords(
       found = true
       const firstWord = stream.words[stream.charToWord[at]]
       const lastWord = stream.words[stream.charToWord[at + needle.length - 1]]
-      matches.push({
-        startMs: firstWord.startMs,
-        endMs: lastWord.endMs,
-        ...(pii.label !== undefined ? { labels: [pii.label] } : {}),
-      })
+      const matchKey = `${firstWord.startMs}:${lastWord.endMs}:${pii.label ?? ""}`
+      if (!seenMatches.has(matchKey)) {
+        seenMatches.add(matchKey)
+        matches.push({
+          startMs: firstWord.startMs,
+          endMs: lastWord.endMs,
+          ...(pii.label !== undefined ? { labels: [pii.label] } : {}),
+        })
+      }
       from = at + 1
     }
     if (!found) unmatched.push(pii)
