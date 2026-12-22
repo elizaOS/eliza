@@ -814,6 +814,10 @@ it.effect(`executeGetLiveContext enforces empty roleGate fail-closed default, co
   let noneOfGeneralReads = 0
   let allOfMissingReads = 0
   let anyOfOtherReads = 0
+  let legacyInternalReads = 0
+  let roleOnlyFallbackInternalReads = 0
+  let generalOrCodeReads = 0
+  let dualContextsReads = 0
   let publicReads = 0
 
   const providers: readonly Provider[] = [
@@ -872,6 +876,45 @@ it.effect(`executeGetLiveContext enforces empty roleGate fail-closed default, co
       },
     },
     {
+      name: "LEGACY_INTERNAL_CTX",
+      description: "Provider restricted to internal_audit via legacy contexts field without contextGate.",
+      contexts: ["internal_audit"],
+      roleGate: { minRole: "GUEST" },
+      get: async () => {
+        legacyInternalReads += 1
+        return { text: "LEAK_LEGACY_INTERNAL" }
+      },
+    },
+    {
+      name: "ROLE_ONLY_FALLBACK_INTERNAL_CTX",
+      description: "Provider with contexts fallback and role-only contextGate.",
+      contexts: ["internal_audit"],
+      contextGate: { roleGate: { minRole: "GUEST" } },
+      get: async () => {
+        roleOnlyFallbackInternalReads += 1
+        return { text: "LEAK_ROLE_ONLY_FALLBACK" }
+      },
+    },
+    {
+      name: "GENERAL_OR_CODE_CTX",
+      description: "Provider admissible in either general or code context via contextGate.anyOf.",
+      contextGate: { anyOf: ["general", "code"], roleGate: { minRole: "GUEST" } },
+      get: async () => {
+        generalOrCodeReads += 1
+        return { text: "OK_GENERAL_OR_CODE" }
+      },
+    },
+    {
+      name: "DUAL_CONTEXTS_GENERAL_CODE",
+      description: "Provider declaring both general and code in provider.contexts.",
+      contexts: ["general", "code"],
+      roleGate: { minRole: "GUEST" },
+      get: async () => {
+        dualContextsReads += 1
+        return { text: "OK_DUAL_CONTEXTS" }
+      },
+    },
+    {
       name: "PUBLIC_GENERAL_CTX",
       description: "Explicitly public general provider.",
       contextGate: { anyOf: ["general"], roleGate: { minRole: "GUEST" } },
@@ -897,7 +940,14 @@ it.effect(`executeGetLiveContext enforces empty roleGate fail-closed default, co
     executeGetLiveContext(runtime, message, state, { scopes }, ["GUEST"], true),
   )
   const ownerNonCodeRes = try Effect.tryPromise(() =>
-    executeGetLiveContext(runtime, message, state, { scopes: ["CODE_VIA_CONTEXT_GATE", "DENY_GENERAL_CTX", "REQUIRE_OPS_CTX", "INTERNAL_ONLY_CTX"] }, ["OWNER"], false),
+    executeGetLiveContext(
+      runtime,
+      message,
+      state,
+      { scopes: ["CODE_VIA_CONTEXT_GATE", "DENY_GENERAL_CTX", "REQUIRE_OPS_CTX", "INTERNAL_ONLY_CTX", "LEGACY_INTERNAL_CTX", "ROLE_ONLY_FALLBACK_INTERNAL_CTX", "GENERAL_OR_CODE_CTX", "DUAL_CONTEXTS_GENERAL_CODE"] },
+      ["OWNER"],
+      false,
+    ),
   )
 
   const guestParsed = try Effect.try(() => JSON.parse(guestRes.text ?? "{}") as Record<string, { readonly available?: boolean; readonly reason?: string; readonly text?: string }>)
@@ -911,6 +961,10 @@ it.effect(`executeGetLiveContext enforces empty roleGate fail-closed default, co
       noneOfGeneralReads,
       allOfMissingReads,
       anyOfOtherReads,
+      legacyInternalReads,
+      roleOnlyFallbackInternalReads,
+      generalOrCodeReads,
+      dualContextsReads,
       publicReads,
       guestEmptyRole: guestParsed.EMPTY_ROLE_GATE_CTX?.reason,
       guestEmptyCtxRole: guestParsed.EMPTY_CTX_ROLE_GATE?.reason,
@@ -918,11 +972,19 @@ it.effect(`executeGetLiveContext enforces empty roleGate fail-closed default, co
       guestDenyGeneral: guestParsed.DENY_GENERAL_CTX?.reason,
       guestRequireOps: guestParsed.REQUIRE_OPS_CTX?.reason,
       guestInternalOnly: guestParsed.INTERNAL_ONLY_CTX?.reason,
+      guestLegacyInternal: guestParsed.LEGACY_INTERNAL_CTX?.reason,
+      guestRoleOnlyFallback: guestParsed.ROLE_ONLY_FALLBACK_INTERNAL_CTX?.reason,
+      guestGeneralOrCode: guestParsed.GENERAL_OR_CODE_CTX?.text,
+      guestDualContexts: guestParsed.DUAL_CONTEXTS_GENERAL_CODE?.text,
       guestPublicText: guestParsed.PUBLIC_GENERAL_CTX?.text,
       ownerCodeGate: ownerParsed.CODE_VIA_CONTEXT_GATE?.reason,
       ownerDenyGeneral: ownerParsed.DENY_GENERAL_CTX?.reason,
       ownerRequireOps: ownerParsed.REQUIRE_OPS_CTX?.reason,
       ownerInternalOnly: ownerParsed.INTERNAL_ONLY_CTX?.reason,
+      ownerLegacyInternal: ownerParsed.LEGACY_INTERNAL_CTX?.reason,
+      ownerRoleOnlyFallback: ownerParsed.ROLE_ONLY_FALLBACK_INTERNAL_CTX?.reason,
+      ownerGeneralOrCode: ownerParsed.GENERAL_OR_CODE_CTX?.text,
+      ownerDualContexts: ownerParsed.DUAL_CONTEXTS_GENERAL_CODE?.text,
     }, {
       emptyRoleReads: 0,
       emptyContextRoleReads: 0,
@@ -930,6 +992,10 @@ it.effect(`executeGetLiveContext enforces empty roleGate fail-closed default, co
       noneOfGeneralReads: 0,
       allOfMissingReads: 0,
       anyOfOtherReads: 0,
+      legacyInternalReads: 0,
+      roleOnlyFallbackInternalReads: 0,
+      generalOrCodeReads: 2,
+      dualContextsReads: 2,
       publicReads: 1,
       guestEmptyRole: "denied_for_role_or_audience",
       guestEmptyCtxRole: "denied_for_role_or_audience",
@@ -937,11 +1003,19 @@ it.effect(`executeGetLiveContext enforces empty roleGate fail-closed default, co
       guestDenyGeneral: "denied_for_role_or_audience",
       guestRequireOps: "denied_for_role_or_audience",
       guestInternalOnly: "denied_for_role_or_audience",
+      guestLegacyInternal: "denied_for_role_or_audience",
+      guestRoleOnlyFallback: "denied_for_role_or_audience",
+      guestGeneralOrCode: "OK_GENERAL_OR_CODE",
+      guestDualContexts: "OK_DUAL_CONTEXTS",
       guestPublicText: "OK_PUBLIC_GENERAL",
       ownerCodeGate: "denied_for_role_or_audience",
       ownerDenyGeneral: "denied_for_role_or_audience",
       ownerRequireOps: "denied_for_role_or_audience",
       ownerInternalOnly: "denied_for_role_or_audience",
+      ownerLegacyInternal: "denied_for_role_or_audience",
+      ownerRoleOnlyFallback: "denied_for_role_or_audience",
+      ownerGeneralOrCode: "OK_GENERAL_OR_CODE",
+      ownerDualContexts: "OK_DUAL_CONTEXTS",
     })
   })
 })

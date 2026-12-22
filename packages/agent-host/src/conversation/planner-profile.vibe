@@ -1,8 +1,8 @@
 // spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
 // spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps"
 import {
-  authorizeOwnerExclusiveDisclosure, buildPlannerToolsFromActions, getTrustedDeliveryAudience, resolveProviderContexts, satisfiesContextGate, satisfiesRoleGate, validateSchema, wrapExternalContent,
-  type Action, type ActionResult, type AgentContext, type AgentRuntime, type IAgentRuntime, type JsonSchema, type Memory, type Provider, type ProviderValue, type RoleGate, type RoleGateRole, type State, type ToolDefinition,
+  authorizeOwnerExclusiveDisclosure, buildPlannerToolsFromActions, getTrustedDeliveryAudience, resolveProviderContextGate, resolveProviderContexts, satisfiesContextGate, satisfiesRoleGate, validateSchema, wrapExternalContent,
+  type Action, type ActionResult, type AgentContext, type AgentRuntime, type ContextGate, type IAgentRuntime, type JsonSchema, type Memory, type Provider, type ProviderValue, type RoleGate, type RoleGateRole, type State, type ToolDefinition,
 } from "@elizaos/core"
 import { withoutCodingTokens } from "../models/chat.vibe"
 import { admitsLiveScope } from "../../gen/agent__conversation__planning.ts"
@@ -818,11 +818,21 @@ function hasRoleGateConstraints(gate: RoleGate | undefined): boolean {
 }
 
 function providerIsCodeScoped(provider: Provider): boolean {
-  if (resolveProviderContexts(provider).includes("code")) return true
-  const gate = provider.contextGate
-  if (gate === undefined) return false
-  const terms = [...(gate.contexts ?? []), ...(gate.anyOf ?? []), ...(gate.allOf ?? [])]
-  return terms.some((ctx) => ctx.trim().toLowerCase() === "code")
+  const gate = resolveProviderContextGate(provider)
+  const contextOnlyGate: ContextGate = {
+    contexts: gate.contexts,
+    anyOf: gate.anyOf,
+    allOf: gate.allOf,
+    noneOf: gate.noneOf,
+  }
+  if (satisfiesContextGate(["general"], contextOnlyGate)) return false
+  if (satisfiesContextGate(["general", "code"], contextOnlyGate)) return true
+  const allOf = (gate.allOf ?? []).map((ctx) => ctx.trim().toLowerCase())
+  if (allOf.includes("code")) return true
+  const anyOf = [...(gate.contexts ?? []), ...(gate.anyOf ?? [])]
+    .map((ctx) => ctx.trim().toLowerCase())
+    .filter((ctx) => ctx.length > 0)
+  return anyOf.length > 0 && anyOf.every((ctx) => ctx === "code")
 }
 
 export function providerAdmitsRoles(provider: Provider, roles: readonly RoleGateRole[]): boolean {
@@ -935,12 +945,14 @@ export async function executeGetLiveContext(
         collected[rawScope] = deniedResult
         continue
       }
-      if (!runtime.providers.includes(provider) || (granted !== undefined) !== providerIsCodeScoped(provider)) {
+      const isCodeScoped = providerIsCodeScoped(provider)
+      const canBeCodeGranted = isCodeScoped || resolveProviderContexts(provider).includes("code")
+      if (!runtime.providers.includes(provider) || (granted === undefined ? isCodeScoped : !canBeCodeGranted)) {
         collected[rawScope] = deniedResult
         continue
       }
       const activeContexts: readonly AgentContext[] = granted !== undefined ? ["general", "code"] : ["general"]
-      if (provider.contextGate !== undefined && !satisfiesContextGate(activeContexts, provider.contextGate, callerRoles)) {
+      if (!satisfiesContextGate(activeContexts, resolveProviderContextGate(provider), callerRoles)) {
         collected[rawScope] = deniedResult
         continue
       }
