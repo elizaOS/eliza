@@ -43,6 +43,7 @@ import {
   type TransferMethod,
   type Transport,
 } from "./wire.schema.vibe"
+import { readSignalIdentifierWord, signalIdentifierRefused } from "./identifier-words.vibe"
 
 export const signalAccountRoot = "/api/signal/account"
 export const signalAccountEvent = "signal:account"
@@ -236,6 +237,20 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new SignalAccountInvalid({ path }) })
   }
   const encoded = (value: string) => encodeURIComponent(value)
+  const invalidIdentifier = () => Effect.fail(new SignalAccountRefused({ status: 0, code: "SIGNAL_INVALID_IDENTIFIER", message: "The Signal identifier could not be read." }))
+  const optionalId = (value: string | undefined): string | undefined | null =>
+    value === undefined ? undefined : signalIdentifierRefused(value) ? null : readSignalIdentifierWord(value)
+  const idList = (values: readonly string[]): readonly string[] | undefined => {
+    const read: string[] = []
+    for (const value of values) {
+      const word = readSignalIdentifierWord(value)
+      if (word === undefined) return undefined
+      read.push(word)
+    }
+    return read
+  }
+  const optionalIdList = (values: readonly string[] | undefined): readonly string[] | undefined | null =>
+    values === undefined ? undefined : idList(values) ?? null
   return {
     status: () => call(SignalStatusWire, "GET", "/status"),
     registerStart: (input) => call(SignalStatusWire, "POST", "/register/start", input),
@@ -249,7 +264,12 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     migrateStart: (input) => call(SignalStatusWire, "POST", "/migrate/start", input),
     migrateVerify: (input) => call(SignalStatusWire, "POST", "/migrate/verify", input),
     signOut: () => call(SignalStatusWire, "POST", "/sign-out", {}),
-    updateProfile: (input) => call(SignalAccountProfileWire, "PATCH", "/profile", input),
+    updateProfile: (input) => {
+      const username = optionalId(input.username)
+      return username === null
+        ? invalidIdentifier()
+        : call(SignalAccountProfileWire, "PATCH", "/profile", { ...input, ...(input.username === undefined ? {} : { username }) })
+    },
     privacy: () => call(SignalPrivacySettingsWire, "GET", "/privacy"),
     updatePrivacy: (input) => call(SignalPrivacySettingsWire, "PATCH", "/privacy", input),
     updatePin: (input) => call(SignalPinStatusWire, "POST", "/pin", input),
@@ -260,41 +280,178 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     unlinkDevice: (deviceId, confirm = true) => call(SignalStatusWire, "POST", "/devices/unlink", { deviceId, confirm }),
     confirmUnlinkDevice: () => call(SignalStatusWire, "POST", "/devices/unlink/confirm", {}),
     dismissUnlinkDevice: () => call(SignalStatusWire, "POST", "/devices/unlink/dismiss", {}),
-    chats: (asked) => call(SignalChatPageWire, "GET", `/chats${query({ filter: asked.filter, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
-    createChat: (recipient, title) => call(SignalChatWire, "POST", "/chats/new", title === undefined ? { recipient } : { recipient, title }),
-    pinChat: (chat, pinned) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin`, { pinned }),
-    muteChat: (chat, muted, mutedUntil) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/mute`, mutedUntil === undefined ? { muted } : { muted, mutedUntil }),
-    archiveChat: (chat, archived) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/archive`, { archived }),
-    blockChat: (chat, blocked) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/block`, { blocked }),
-    clearChat: (chat) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/clear`, {}),
-    deleteChat: (chat) => call(SignalChangeWire, "DELETE", `/chats/${encoded(chat)}`),
-    pinMessage: (chat, message, pinnedUntil) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin-message`, { message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) }),
-    respondRequest: (chat, decision) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/request`, { decision }),
-    setDisappearing: (chat, seconds) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/disappearing`, { seconds }),
-    history: (chat, cursor, limit) => call(SignalMessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
-    search: (text, chat, cursor, limit) => call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
-    send: (chat, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/send", { chat, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
-    reply: (chat, replyTo, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
-    forward: (fromChat, toChat, message) => call(SignalChangeWire, "POST", "/forward", { fromChat, toChat, message }),
-    react: (chat, message, emoji) => call(SignalChangeWire, "POST", "/react", { chat, message, emoji }),
-    edit: (chat, message, text) => call(SignalChangeWire, "POST", "/edit", { chat, message, text }),
-    remove: (chat, message, forEveryone) => call(SignalChangeWire, "POST", "/delete", { chat, message, forEveryone }),
-    markRead: (chat, upTo) => call(SignalReadWire, "POST", "/read", { chat, upTo }),
-    effect sendTyping(chat, typing) { try call(Schema.Struct({ ok: Schema.Boolean }), "POST", "/typing", { chat, typing }) },
+    chats: (asked) => {
+      const cursor = optionalId(asked.cursor)
+      return cursor === null
+        ? invalidIdentifier()
+        : call(SignalChatPageWire, "GET", `/chats${query({ filter: asked.filter, query: asked.query, cursor, limit: asked.limit })}`)
+    },
+    createChat: (recipient, title) => {
+      const recipientId = readSignalIdentifierWord(recipient)
+      return recipientId === undefined
+        ? invalidIdentifier()
+        : call(SignalChatWire, "POST", "/chats/new", title === undefined ? { recipient: recipientId } : { recipient: recipientId, title })
+    },
+    pinChat: (chat, pinned) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(SignalChangeWire, "POST", `/chats/${encoded(chatId)}/pin`, { pinned })
+    },
+    muteChat: (chat, muted, mutedUntil) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined
+        ? invalidIdentifier()
+        : call(SignalChangeWire, "POST", `/chats/${encoded(chatId)}/mute`, mutedUntil === undefined ? { muted } : { muted, mutedUntil })
+    },
+    archiveChat: (chat, archived) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(SignalChangeWire, "POST", `/chats/${encoded(chatId)}/archive`, { archived })
+    },
+    blockChat: (chat, blocked) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(SignalChangeWire, "POST", `/chats/${encoded(chatId)}/block`, { blocked })
+    },
+    clearChat: (chat) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(SignalChangeWire, "POST", `/chats/${encoded(chatId)}/clear`, {})
+    },
+    deleteChat: (chat) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(SignalChangeWire, "DELETE", `/chats/${encoded(chatId)}`)
+    },
+    pinMessage: (chat, message, pinnedUntil) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined
+        ? invalidIdentifier()
+        : call(SignalChangeWire, "POST", `/chats/${encoded(chatId)}/pin-message`, { message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) })
+    },
+    respondRequest: (chat, decision) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(SignalChangeWire, "POST", `/chats/${encoded(chatId)}/request`, { decision })
+    },
+    setDisappearing: (chat, seconds) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(SignalChangeWire, "POST", `/chats/${encoded(chatId)}/disappearing`, { seconds })
+    },
+    history: (chat, cursor, limit) => {
+      const chatId = readSignalIdentifierWord(chat)
+      const cursorId = optionalId(cursor)
+      return chatId === undefined || cursorId === null
+        ? invalidIdentifier()
+        : call(SignalMessagePageWire, "GET", `/history${query({ chat: chatId, cursor: cursorId, limit })}`)
+    },
+    search: (text, chat, cursor, limit) => {
+      const chatId = optionalId(chat)
+      const cursorId = optionalId(cursor)
+      return chatId === null || cursorId === null
+        ? invalidIdentifier()
+        : call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat: chatId, cursor: cursorId, limit })}`)
+    },
+    send: (chat, text, key, attachmentIds) => {
+      const chatId = readSignalIdentifierWord(chat)
+      const keyId = optionalId(key)
+      const attachments = optionalIdList(attachmentIds)
+      return chatId === undefined || keyId === null || attachments === null
+        ? invalidIdentifier()
+        : call(SignalChangeWire, "POST", "/send", { chat: chatId, text, ...(keyId === undefined ? {} : { key: keyId }), ...(attachments === undefined ? {} : { attachmentIds: attachments }) })
+    },
+    reply: (chat, replyTo, text, key, attachmentIds) => {
+      const chatId = readSignalIdentifierWord(chat)
+      const keyId = optionalId(key)
+      const attachments = optionalIdList(attachmentIds)
+      return chatId === undefined || keyId === null || attachments === null
+        ? invalidIdentifier()
+        : call(SignalChangeWire, "POST", "/reply", { chat: chatId, replyTo, text, ...(keyId === undefined ? {} : { key: keyId }), ...(attachments === undefined ? {} : { attachmentIds: attachments }) })
+    },
+    forward: (fromChat, toChat, message) => {
+      const fromId = readSignalIdentifierWord(fromChat)
+      const toId = readSignalIdentifierWord(toChat)
+      return fromId === undefined || toId === undefined
+        ? invalidIdentifier()
+        : call(SignalChangeWire, "POST", "/forward", { fromChat: fromId, toChat: toId, message })
+    },
+    react: (chat, message, emoji) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(SignalChangeWire, "POST", "/react", { chat: chatId, message, emoji })
+    },
+    edit: (chat, message, text) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(SignalChangeWire, "POST", "/edit", { chat: chatId, message, text })
+    },
+    remove: (chat, message, forEveryone) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(SignalChangeWire, "POST", "/delete", { chat: chatId, message, forEveryone })
+    },
+    markRead: (chat, upTo) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(SignalReadWire, "POST", "/read", { chat: chatId, upTo })
+    },
+    effect sendTyping(chat, typing) {
+      const chatId = readSignalIdentifierWord(chat)
+      if (chatId === undefined) throw new SignalAccountRefused({ status: 0, code: "SIGNAL_INVALID_IDENTIFIER", message: "The Signal identifier could not be read." })
+      try call(Schema.Struct({ ok: Schema.Boolean }), "POST", "/typing", { chat: chatId, typing })
+    },
     uploadAttachment: (input) => call(SignalAttachmentDataWire, "POST", "/attachments", input),
-    getAttachment: (id) => call(SignalAttachmentDataWire, "GET", `/attachments/${encoded(id)}`),
-    createGroup: (input) => call(SignalChatWire, "POST", "/groups", input),
-    updateGroup: (id, input) => call(SignalChatWire, "PATCH", `/groups/${encoded(id)}`, input),
-    addGroupMembers: (id, members) => call(SignalChatWire, "POST", `/groups/${encoded(id)}/members`, { members }),
-    removeGroupMember: (id, aci) => call(SignalChatWire, "DELETE", `/groups/${encoded(id)}/members/${encoded(aci)}`),
-    leaveGroup: (id) => call(SignalChangeWire, "POST", `/groups/${encoded(id)}/leave`, {}),
-    setGroupInviteLink: (id, input) => call(SignalGroupInviteLinkWire, "POST", `/groups/${encoded(id)}/invite-link`, input),
+    getAttachment: (id) => {
+      const attachmentId = readSignalIdentifierWord(id)
+      return attachmentId === undefined ? invalidIdentifier() : call(SignalAttachmentDataWire, "GET", `/attachments/${encoded(attachmentId)}`)
+    },
+    createGroup: (input) => {
+      const members = idList(input.members)
+      return members === undefined ? invalidIdentifier() : call(SignalChatWire, "POST", "/groups", { ...input, members })
+    },
+    updateGroup: (id, input) => {
+      const groupId = readSignalIdentifierWord(id)
+      const promoteAdmin = optionalId(input.promoteAdmin)
+      const demoteAdmin = optionalId(input.demoteAdmin)
+      return groupId === undefined || promoteAdmin === null || demoteAdmin === null
+        ? invalidIdentifier()
+        : call(SignalChatWire, "PATCH", `/groups/${encoded(groupId)}`, {
+            ...input,
+            ...(input.promoteAdmin === undefined ? {} : { promoteAdmin }),
+            ...(input.demoteAdmin === undefined ? {} : { demoteAdmin }),
+          })
+    },
+    addGroupMembers: (id, members) => {
+      const groupId = readSignalIdentifierWord(id)
+      const memberIds = idList(members)
+      return groupId === undefined || memberIds === undefined
+        ? invalidIdentifier()
+        : call(SignalChatWire, "POST", `/groups/${encoded(groupId)}/members`, { members: memberIds })
+    },
+    removeGroupMember: (id, aci) => {
+      const groupId = readSignalIdentifierWord(id)
+      const memberId = readSignalIdentifierWord(aci)
+      return groupId === undefined || memberId === undefined
+        ? invalidIdentifier()
+        : call(SignalChatWire, "DELETE", `/groups/${encoded(groupId)}/members/${encoded(memberId)}`)
+    },
+    leaveGroup: (id) => {
+      const groupId = readSignalIdentifierWord(id)
+      return groupId === undefined ? invalidIdentifier() : call(SignalChangeWire, "POST", `/groups/${encoded(groupId)}/leave`, {})
+    },
+    setGroupInviteLink: (id, input) => {
+      const groupId = readSignalIdentifierWord(id)
+      return groupId === undefined ? invalidIdentifier() : call(SignalGroupInviteLinkWire, "POST", `/groups/${encoded(groupId)}/invite-link`, input)
+    },
     joinGroupByLink: (inviteLink) => call(SignalChatWire, "POST", "/groups/join", { inviteLink }),
-    safetyNumber: (chat) => call(SignalSafetyNumberWire, "GET", `/safety-number/${encoded(chat)}`),
-    verifySafetyNumber: (chat) => call(SignalSafetyNumberWire, "POST", `/safety-number/${encoded(chat)}/verify`, {}),
+    safetyNumber: (chat) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(SignalSafetyNumberWire, "GET", `/safety-number/${encoded(chatId)}`)
+    },
+    verifySafetyNumber: (chat) => {
+      const chatId = readSignalIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(SignalSafetyNumberWire, "POST", `/safety-number/${encoded(chatId)}/verify`, {})
+    },
     policy: () => call(SignalPolicyWire, "GET", "/policy"),
-    updatePolicy: (next) => call(SignalPolicyWire, "PATCH", "/policy", next),
-    effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },
+    updatePolicy: (next) => {
+      const autoChats = idList(next.autoChats)
+      return autoChats === undefined ? invalidIdentifier() : call(SignalPolicyWire, "PATCH", "/policy", { ...next, autoChats })
+    },
+    effect front(chat) {
+      const chatId = readSignalIdentifierWord(chat)
+      if (chatId === undefined) throw new SignalAccountRefused({ status: 0, code: "SIGNAL_INVALID_IDENTIFIER", message: "The Signal identifier could not be read." })
+      try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat: chatId })
+    },
     proposals: () => call(SignalProposalsWire, "GET", "/proposals"),
     approveProposal: (id, revision) => call(SignalDecisionWire, "POST", "/proposals/approve", { id, revision }),
     declineProposal: (id) => call(SignalDecisionWire, "POST", "/proposals/decline", { id }),
@@ -310,7 +467,7 @@ export function readSignalAccountEvent(frame: unknown): SignalAccountEvent | und
 }
 
 export function signalChatDeepLink(chat: string): string {
-  return `/signal/chats/${encodeURIComponent(chat)}`
+  return `/signal/chats/${encodeURIComponent(readSignalIdentifierWord(chat) ?? chat)}`
 }
 
 export function signalProposalDeepLink(proposal: number): string {
