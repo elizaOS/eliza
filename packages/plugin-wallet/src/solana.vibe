@@ -73,6 +73,16 @@ module node {
       if (found === null || Option.isNone(data) || !tokenPrograms.includes(found.owner)) throw new Error("That address is not a token mint")
       return { program: found.owner, decimals: data.value.parsed.info.decimals }
     }
+    const rentExemptMinimum = async () => BigInt(await rpc("getMinimumBalanceForRentExemption", [0, confirmed], Count))
+    const checkRentRemainder = async (transfer: AssetTransfer, fee: bigint) => {
+      if (transfer.recipient === owner) return
+      const sent = transfer.asset.kind === "native" ? atomic(transfer.atomicUnits) : 0n
+      const balance = BigInt((await rpc("getBalance", [owner, confirmed], Balance)).value)
+      const remainder = balance - sent - fee
+      if (remainder > 0n && remainder < await rentExemptMinimum()) {
+        throw new Error("This transfer would leave this wallet holding less SOL than the rent-exempt minimum")
+      }
+    }
     const associatedAccount = async (holder: Address, mint: Address, program: Address) => {
       const [account] = await getProgramDerivedAddress({ programAddress: associatedTokenProgram, seeds: [holder, program, mint].map((seed) => getAddressEncoder().encode(seed)) })
       const found = (await rpc("getAccountInfo", [account, jsonParsed], Account)).value
@@ -83,6 +93,10 @@ module node {
       const recipient = addressOf(transfer.recipient)
       const units = atomic(transfer.atomicUnits)
       if (transfer.asset.kind === "native") {
+        const existing = (await rpc("getAccountInfo", [recipient, confirmed], Account)).value
+        if (existing === null && units < await rentExemptMinimum()) {
+          throw new Error("The recipient is a new account and this transfer is below the rent-exempt minimum it needs to open")
+        }
         return {
           programAddress: systemProgram,
           accounts: [{ address: owner, role: AccountRole.WRITABLE_SIGNER }, { address: recipient, role: AccountRole.WRITABLE }],
@@ -144,7 +158,11 @@ module node {
         }
         return [...held].filter(([, { units }]) => units > 0n).map(([mint, { decimals, units }]) => ({ ...factsOf(mint, decimals), atomicUnits: String(units) }))
       },
-      quote: async (transfer) => ({ maximumFee: String(await feeOf(await unsigned(transfer))) }),
+      quote: async (transfer) => {
+        const fee = await feeOf(await unsigned(transfer))
+        await checkRentRemainder(transfer, fee)
+        return { maximumFee: String(fee) }
+      },
       receipt: async (signature) => {
         const [status] = (await rpc("getSignatureStatuses", [[signature], { searchTransactionHistory: true }], Statuses)).value
         if (status?.confirmationStatus !== "finalized") return "unresolved"
@@ -152,7 +170,7 @@ module node {
       },
       close: () => {},
     }
-    return { account, rpc, genesis, unsigned, feeOf }
+    return { account, rpc, genesis, unsigned, feeOf, checkRentRemainder }
   }
 
   export async function solanaAccountOf(seed: Uint8Array): Promise<string> {
@@ -202,14 +220,16 @@ module node {
 
   export async function openSolanaSigner(network: WalletNetwork, seed: Uint8Array): Promise<ChainSigner> {
     const keys = await createKeyPairFromPrivateKeyBytes(seed)
-    const { account, rpc, genesis, unsigned, feeOf } = await connect(network, await getAddressFromPublicKey(keys.publicKey))
+    const { account, rpc, genesis, unsigned, feeOf, checkRentRemainder } = await connect(network, await getAddressFromPublicKey(keys.publicKey))
     return {
       ...account,
       supportsSigning: true,
       sign: async (transfer, quote) => {
         if (await genesis() !== account.chainId) throw new Error("The Solana chain changed before signing")
         const transaction = await unsigned(transfer)
-        if (await feeOf(transaction) > atomic(quote.maximumFee)) throw new Error("The transaction exceeds the reviewed fee budget")
+        const fee = await feeOf(transaction)
+        if (fee > atomic(quote.maximumFee)) throw new Error("The transaction exceeds the reviewed fee budget")
+        await checkRentRemainder(transfer, fee)
         const signed = await signTransaction([keys], transaction)
         const operationRef = getSignatureFromTransaction(signed)
         const wire = getBase64EncodedWireTransaction(signed)
