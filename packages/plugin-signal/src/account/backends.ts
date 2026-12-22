@@ -1,5 +1,5 @@
 // spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
-import { randomBytes, randomInt, randomUUID } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 import { Option, Schema } from "effect"
 import {
   SignalChatWire,
@@ -460,10 +460,15 @@ function registrationAndLinkMethods(ctx: HttpServiceCtx): Pick<
       if (normalized === undefined) throw new SignalWireError(400, "INVALID_PHONE", "Enter a valid phone number with country code.")
       state.phone = normalized
       const res = await request("POST", "/v1/verification/session", { number: normalized }, signal)
-      const sessionId = readStr(res.data, "id") ?? randomUUID()
+      const sessionId = readStr(res.data, "id")?.trim() ?? ""
+      if (res.status !== 402 && readStr(res.data, "code") !== "captcha_required" && res.status >= 400) {
+        throw errorFromStatus(res.status, res.data, "INVALID_PHONE", "Could not start phone verification.")
+      }
+      if (sessionId === "") {
+        throw new SignalWireError(502, "UNREACHABLE", "Verification session response did not include a session ID.")
+      }
       state.sessionId = sessionId
       if (res.status === 402 || readStr(res.data, "code") === "captcha_required") return { sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
-      if (res.status >= 400) throw errorFromStatus(res.status, res.data, "INVALID_PHONE", "Could not start phone verification.")
       const patch = await request("PATCH", `/v1/verification/session/${encodeURIComponent(sessionId)}`, { transport: transport === "Voice" ? "voice" : "sms" }, signal)
       if (patch.status === 402 || readStr(patch.data, "code") === "captcha_required") return { sessionId, needsCaptcha: true, resendAfterSeconds: 30 }
       if (patch.status >= 400) throw errorFromStatus(patch.status, patch.data, "UNREACHABLE", "Could not send verification code.")
@@ -703,9 +708,12 @@ function migrationAndAccountSettingsMethods(ctx: HttpServiceCtx): Pick<
     async startTransferSession(signal) {
       const res = await request("POST", "/v1/transfer/session", {}, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "UNREACHABLE", "Could not start device transfer.")
-      const transferId = readStr(res.data, "transferId") ?? readStr(res.data, "id") ?? randomUUID()
+      const transferId = (readStr(res.data, "transferId") ?? readStr(res.data, "id") ?? "").trim()
+      const sasCode = (readStr(res.data, "sas") ?? readStr(res.data, "sasCode") ?? "").trim()
+      if (transferId === "" || sasCode === "") {
+        throw new SignalWireError(502, "UNREACHABLE", "Transfer session response did not include a transfer ID and SAS code.")
+      }
       state.transferId = transferId
-      const sasCode = readStr(res.data, "sas") ?? readStr(res.data, "sasCode") ?? String(randomInt(100_000, 1_000_000))
       return { transferId, sasCode, qrUri: `sgnl://transfer?id=${encodeURIComponent(transferId)}` }
     },
     async applyTransfer(signal) {
@@ -1361,8 +1369,12 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
         ...(options?.caption === undefined ? {} : { caption: options.caption }),
       }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "ATTACHMENT_REJECTED", "Could not upload attachment.")
+      const attachmentId = readStr(res.data, "id")?.trim() ?? ""
+      if (attachmentId === "") {
+        throw new SignalWireError(502, "ATTACHMENT_REJECTED", "Attachment upload response did not include an attachment ID.")
+      }
       const stored: SignalAttachmentData = {
-        id: readStr(res.data, "id") ?? randomUUID(),
+        id: attachmentId,
         mime,
         base64: cleanB64,
         ...(fileName === undefined ? {} : { fileName }),
@@ -1494,7 +1506,10 @@ function httpGroupSafetyMethods(ctx: HttpServiceCtx): Pick<
     async createGroup(title, members, disappearingSeconds, adminOnly, signal) {
       const res = await request("POST", "/v2/groups", { title, members, disappearingSeconds, adminOnly }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "GROUP_CREATE_FAILED", "Could not create group.")
-      const rawId = readStr(res.data, "id") ?? `group:${randomUUID().replace(/-/g, "").slice(0, 16)}`
+      const rawId = readStr(res.data, "id")?.trim() ?? ""
+      if (rawId === "") {
+        throw new SignalWireError(502, "GROUP_CREATE_FAILED", "Group creation response did not include a group ID.")
+      }
       const chat = rawId.startsWith("group:") ? rawId : `group:${rawId}`
       const created: SignalChat = {
         chat,
@@ -1581,7 +1596,10 @@ function httpGroupSafetyMethods(ctx: HttpServiceCtx): Pick<
       if (current.adminOnly && !current.isAdmin) throw new SignalWireError(403, "ADMIN_REQUIRED", "Only group admins can manage invite links.")
       const res = await request("POST", `/v2/groups/${encodeURIComponent(id)}/invite-link`, { ...input }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "GROUP_UPDATE_FAILED", "Could not update group invite link.")
-      const inviteLink = readStr(res.data, "inviteLink") ?? (input.enabled ? `https://signal.group/#${randomBytes(12).toString("base64url")}` : "")
+      const inviteLink = readStr(res.data, "inviteLink")?.trim() ?? ""
+      if (input.enabled && inviteLink === "") {
+        throw new SignalWireError(502, "GROUP_UPDATE_FAILED", "Invite-link response did not include an invite link.")
+      }
       const result: SignalGroupInviteLink = {
         chat: id,
         inviteLink,
@@ -1602,7 +1620,10 @@ function httpGroupSafetyMethods(ctx: HttpServiceCtx): Pick<
       const res = await request("POST", "/v2/groups/join", { inviteLink }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "GROUP_JOIN_FAILED", "Could not join group.")
       const group = asRecord(res.data.group ?? res.data)
-      const rawId = readStr(group, "id") ?? `group:${randomUUID().replace(/-/g, "").slice(0, 16)}`
+      const rawId = readStr(group, "id")?.trim() ?? ""
+      if (rawId === "") {
+        throw new SignalWireError(502, "GROUP_JOIN_FAILED", "Group join response did not include a group ID.")
+      }
       const chat = rawId.startsWith("group:") ? rawId : `group:${rawId}`
       const joined: SignalChat = {
         chat,
