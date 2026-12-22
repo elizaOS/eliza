@@ -12,9 +12,15 @@ describe("makeDeviceDirectory zero-width name", () => {
       },
     }
     const made = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "No\u200btes" }, device as never)
+    const wordJoiner = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "No\u2060tes" }, device as never)
+    const softHyphen = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "No\u00adtes" }, device as never)
     try Effect.try(() => {
-      assert.deepStrictEqual(sent, ["Notes"])
+      // Deliberate: respellings of one visible name target that one
+      // directory; the storage layer's already-exists answer decides.
+      assert.deepStrictEqual(sent, ["Notes", "Notes", "Notes"])
       assert.strictEqual(made.path, "/Documents/Notes")
+      assert.strictEqual(wordJoiner.path, "/Documents/Notes")
+      assert.strictEqual(softHyphen.path, "/Documents/Notes")
     })
   })
 })
