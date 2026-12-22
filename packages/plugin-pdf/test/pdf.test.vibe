@@ -268,3 +268,35 @@ describe('Extract a complete document while active (spec/pdf/index.md, "Story: E
     }
   })
 })
+
+describe('Stop the PDF service (spec/pdf/index.md, "Story: Extract a complete document while my request is active")', () => {
+  it('refuses new extraction after stop and cancels extraction already in flight', async () => {
+    const pdf = buildMinimalPdf({ pages: [["First"], ["Second"]] })
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    const service = await PdfService.start(runtime)
+    try {
+      const inFlight = service
+        .extractText(pdf, {
+          onPageComplete: async () => {
+            await service.stop()
+          },
+        })
+        .catch((err: unknown) => err)
+      const cancelled = await inFlight
+      assert.ok(cancelled instanceof Error)
+
+      for (const attempt of [
+        () => service.extractText(pdf),
+        () => service.extractCompleteDocument(pdf),
+        () => service.convertPdfToText(pdf),
+      ]) {
+        const refused = await attempt().catch((err: unknown) => err)
+        assert.ok(refused instanceof PdfExtractionFailed)
+        assert.strictEqual(refused.reason, "PDF service is stopped.")
+      }
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+})
