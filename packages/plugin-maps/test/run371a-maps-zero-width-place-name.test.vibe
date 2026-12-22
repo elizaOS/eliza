@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { agentPlace, placeOf } from "../src/service.vibe"
+import { agentPlace, mapsService, placeOf } from "../src/service.vibe"
 
 describe("place name zero-width characters", () => {
   it.effect("names a place by the name its zero-width characters hide", effect () => {
@@ -7,6 +7,26 @@ describe("place name zero-width characters", () => {
     try Effect.try(() => {
       assert.strictEqual(placeOf(ref as never, 10).name, "Cafe Central")
       assert.strictEqual(agentPlace({ providerId: "google", id: "place-1", name: "Caf\u200be Central", coordinate: { latitude: 1, longitude: 2 }, attribution: "Google", fetchedAt: 10 } as never).name, "Cafe Central")
+      assert.strictEqual(placeOf({ ...ref, name: "\u200b" } as never, 10).name, "place-1")
+    })
+  })
+
+  it.effect("search returns the named place and no blank-named place", effect () => {
+    const at = Date.now()
+    const wire = (id: string, name: string) => ({ providerId: "google", id, name, coordinate: { latitude: 1, longitude: 2 }, attribution: "Google", fetchedAt: at })
+    const link = {
+      async request(request: { readonly path: string }) {
+        if (request.path === "/api/v1/maps/places/search") {
+          return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [wire("cafe", "Caf\u200be Central"), wire("blank", "\u200b\ufeff")] } }
+        }
+        return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", place: wire("blank", "\u200b") } }
+      },
+    }
+    const found = try mapsService(link as never).search("Cafe Central")
+    const detail = try mapsService(link as never).detail("blank")
+    try Effect.try(() => {
+      assert.deepStrictEqual(found.places.map((place) => place.name), ["Cafe Central"])
+      assert.strictEqual(detail, null)
     })
   })
 })

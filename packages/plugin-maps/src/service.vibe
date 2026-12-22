@@ -74,9 +74,13 @@ export function pointRef(point: Coordinate, name: string | undefined): AgentPlac
   return { provider: coordinatesProvider, providerPlaceId: `coordinates:${point.latitude},${point.longitude}`, name: name ?? `${point.latitude}, ${point.longitude}`, coordinates: point }
 }
 
+export function cleanPlaceName(name: string): string {
+  return name.replace(/[\u200b\ufeff\u2060]/gu, "")
+}
+
 export function placeOf(ref: AgentPlaceRef, fetchedAt: number): Place {
   return {
-    providerId: ref.provider, id: ref.providerPlaceId, name: ref.name.replace(/[\u200b\ufeff\u2060]/gu, ""), coordinate: ref.coordinates, attribution: "", fetchedAt,
+    providerId: ref.provider, id: ref.providerPlaceId, name: cleanPlaceName(ref.name).trim() === "" ? ref.providerPlaceId : cleanPlaceName(ref.name), coordinate: ref.coordinates, attribution: "", fetchedAt,
     ...(ref.formattedAddress === undefined ? {} : { address: ref.formattedAddress }), ...(ref.categories === undefined ? {} : { categories: ref.categories }),
   }
 }
@@ -85,7 +89,7 @@ export function agentPlace(found: Place): AgentPlaceRef {
   return {
     provider: found.providerId === coordinatesProvider ? coordinatesProvider : agentCloudProvider,
     providerPlaceId: found.id,
-    name: found.name.replace(/[\u200b\ufeff\u2060]/gu, ""),
+    name: cleanPlaceName(found.name).trim() === "" ? found.id : cleanPlaceName(found.name),
     coordinates: found.coordinate,
     ...(found.address === undefined ? {} : { formattedAddress: found.address }),
     categories: [...(found.categories ?? [])],
@@ -159,7 +163,8 @@ export function mapsService(link: MapsCloudLink) {
     const places: Place[] = []
     for (const item of answer.places) {
       const found = try mapError(place(item, answer.providerId), unusable)
-      places.push({ ...found, name: found.name.replace(/[\u200b\ufeff\u2060]/gu, "") })
+      const name = cleanPlaceName(found.name)
+      if (name.trim() !== "") places.push({ ...found, name })
     }
     return { providerId: answer.providerId, attribution: answer.attribution, places }
   }
@@ -168,13 +173,13 @@ export function mapsService(link: MapsCloudLink) {
     if (isMapsSelectionHandle(id) || !/^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$/.test(id)) return null
     const answer = try call({ method: "POST", path: "/api/v1/maps/places/details", body: { id } }, Detail, true)
     const found = answer.place === null ? null : try mapError(place(answer.place, answer.providerId), unusable)
-    return found === null ? null : { ...found, name: found.name.replace(/[\u200b\ufeff\u2060]/gu, "") }
+    return found === null || cleanPlaceName(found.name).trim() === "" ? null : { ...found, name: cleanPlaceName(found.name) }
   }
 
   effect function reverse(at: Coordinate): { readonly attribution: string; readonly place: Place | null }!MapsFailure {
     const answer = try call({ method: "POST", path: "/api/v1/maps/reverse", body: { coordinate: at } }, Detail, true)
     const found = answer.place === null ? null : try mapError(place(answer.place, answer.providerId), unusable)
-    return { attribution: answer.attribution, place: found === null ? null : { ...found, name: found.name.replace(/[\u200b\ufeff\u2060]/gu, "") } }
+    return { attribution: answer.attribution, place: found === null || cleanPlaceName(found.name).trim() === "" ? null : { ...found, name: cleanPlaceName(found.name) } }
   }
 
   effect function routes(from: Coordinate, to: Coordinate, mode: TravelMode, alternatives: boolean): RouteResults!MapsFailure {
