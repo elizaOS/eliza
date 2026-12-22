@@ -358,6 +358,12 @@ it.live("Read my recent calls newest first, a page at a time, without repeats or
     { id: "5", number: "+15550100105", cachedName: null, date: 5000, durationSeconds: 30, type: "incoming", isNew: false },
   ] }
   const outOfOrder = try refusal(() => client.recentCalls())
+  phone.callReply = { calls: [
+    { id: "4", number: "+15550100104", cachedName: null, date: 4000, durationSeconds: 30, type: "missed", isNew: false },
+    { id: "3", number: "+15550100103", cachedName: null, date: 3000, durationSeconds: 30, type: "outgoing", isNew: false },
+  ] }
+  const otherNumber = try refusal(() => client.recentCalls({ number: "+1 555-010-0104" }))
+  const otherLookahead = try refusal(() => client.recentCalls({ limit: 1, number: "+15550100104" }))
   phone.callReply = undefined
   phone.unlocked = false
   const locked = try refusal(() => client.recentCalls())
@@ -369,7 +375,7 @@ it.live("Read my recent calls newest first, a page at a time, without repeats or
   try Effect.try(() => assert.deepStrictEqual(
     {
       ungranted, first: ids(first), firstNext: first.next, second: ids(second), third: ids(third), thirdNext: third.next,
-      filtered: ids(filtered), otherQuery, forged, unbounded, badNumber, outOfOrder, locked, undeclared,
+      filtered: ids(filtered), otherQuery, forged, unbounded, badNumber, outOfOrder, otherNumber, otherLookahead, locked, undeclared,
     },
     {
       ungranted: "calls refused CallLogNotAdmitted PermissionRequired",
@@ -384,6 +390,8 @@ it.live("Read my recent calls newest first, a page at a time, without repeats or
       unbounded: "calls refused CallLogLimitRefused",
       badNumber: "request refused not-dialable",
       outOfOrder: "malformed listRecentCalls",
+      otherNumber: "malformed listRecentCalls",
+      otherLookahead: "malformed listRecentCalls",
       locked: "rejected unavailable",
       undeclared: "calls refused CallLogUnavailable",
     },
