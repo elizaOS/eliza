@@ -646,7 +646,7 @@ function serviceAsComputerInterface(service: ComputerUseService, signal?: AbortS
 }
 
 export function boundedComputerUseMaxSteps(maxSteps: number | undefined): number {
-  return maxSteps !== undefined && Number.isFinite(maxSteps) ? Math.max(1, Math.min(30, maxSteps)) : 10
+  return maxSteps === undefined || Number.isNaN(maxSteps) ? 10 : Math.max(1, Math.min(30, maxSteps))
 }
 
 export async function runComputerUseAgentLoop(

@@ -3,7 +3,8 @@ import { boundedComputerUseMaxSteps } from "../src/actions.vibe"
 
 it("NaN step maximum falls back to the default", () => {
   assert.strictEqual(boundedComputerUseMaxSteps(Number.NaN), 10)
-  assert.strictEqual(boundedComputerUseMaxSteps(Number.POSITIVE_INFINITY), 10)
+  assert.strictEqual(boundedComputerUseMaxSteps(Number.POSITIVE_INFINITY), 30)
+  assert.strictEqual(boundedComputerUseMaxSteps(Number.NEGATIVE_INFINITY), 1)
   assert.strictEqual(boundedComputerUseMaxSteps(undefined), 10)
   assert.strictEqual(boundedComputerUseMaxSteps(3), 3)
   assert.strictEqual(boundedComputerUseMaxSteps(99), 30)
