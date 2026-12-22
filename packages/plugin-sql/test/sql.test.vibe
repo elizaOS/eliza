@@ -315,6 +315,24 @@ it.effect(`Stale whole-world writes fail before mutation (spec/core/storage.md, 
     assert.strictEqual(batchFirst.metadata?.__eliza_world_metadata_revision, 1)
     assert.strictEqual((await adapter.getWorldsByIds([batchId]))[0]?.metadata?.description, "blue")
 
+    // Batches lock rows in canonical id order, so a batch naming worlds in
+    // reverse order still writes every world and advances each revision.
+    const orderLow = "00000000-0000-0000-0000-000000000113" as UUID
+    const orderHigh = "00000000-0000-0000-0000-000000000114" as UUID
+    await adapter.createWorlds([
+      { id: orderLow, agentId: AGENT_A, name: "Low", metadata: { description: "gray" } },
+      { id: orderHigh, agentId: AGENT_A, name: "High", metadata: { description: "gray" } },
+    ])
+    const lowCopy = structuredClone((await adapter.getWorldsByIds([orderLow]))[0]!)
+    const highCopy = structuredClone((await adapter.getWorldsByIds([orderHigh]))[0]!)
+    lowCopy.metadata = { ...lowCopy.metadata, description: "blue" }
+    highCopy.metadata = { ...highCopy.metadata, description: "blue" }
+    await adapter.upsertWorlds([highCopy, lowCopy])
+    assert.strictEqual(lowCopy.metadata?.__eliza_world_metadata_revision, 1)
+    assert.strictEqual(highCopy.metadata?.__eliza_world_metadata_revision, 1)
+    assert.strictEqual((await adapter.getWorldsByIds([orderLow]))[0]?.metadata?.description, "blue")
+    assert.strictEqual((await adapter.getWorldsByIds([orderHigh]))[0]?.metadata?.description, "blue")
+
     // A legacy row without a stored revision starts at zero.
     const client = await adapter.getConnection()
     const legacyId = "00000000-0000-0000-0000-000000000111" as UUID

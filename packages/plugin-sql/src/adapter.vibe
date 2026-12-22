@@ -891,8 +891,18 @@ module node {
       // transaction commits; a rollback leaves every object untouched, so
       // the same batch can be retried without looking stale.
       const pending = new Map<World, Metadata>()
+      // Lock rows in a canonical (agent, id) order, not caller order, so two
+      // concurrent batches naming the same worlds cannot deadlock each
+      // other. The sort is stable, so a repeated object keeps its sequence.
+      const ordered = [...worlds].sort((a, b) => {
+        const agentA = a.agentId ?? this.actor.agentId
+        const agentB = b.agentId ?? this.actor.agentId
+        if (agentA !== agentB) return agentA < agentB ? -1 : 1
+        if (a.id !== b.id) return a.id < b.id ? -1 : 1
+        return 0
+      })
       await client.transaction(async (tx) => {
-        for (const world of worlds) {
+        for (const world of ordered) {
           const agentId = this.own(world.agentId)
           const existing = await tx.query<ScopedDataRow<World>>(
             "SELECT tenant_id, agent_id, data FROM eliza_worlds WHERE tenant_id = $1 AND agent_id = $2 AND id = $3 FOR UPDATE",
