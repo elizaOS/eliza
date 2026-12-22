@@ -79,7 +79,7 @@ export function sanitizeHeaderValue(value: string): string | null {
 }
 
 export function boundedMailSnippetMaxChars(maxChars: number): number {
-  return Number.isFinite(maxChars) ? maxChars : 180
+  return Number.isInteger(maxChars) && maxChars > 0 && maxChars <= 1800 ? maxChars : 180
 }
 
 export function compactMailSnippet(text: string, maxChars = 180): string {
