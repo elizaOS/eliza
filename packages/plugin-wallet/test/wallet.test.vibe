@@ -1082,6 +1082,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
 
     let preflightAllowed = false
     let remoteSignCalls = 0
+    let remoteSignFails = false
     let allowedRecipientsSetting = ""
     const remoteHash = `0x${"b".repeat(64)}`
     const remoteSigner: RemoteSignerBackend = {
@@ -1091,6 +1092,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       quote: () => Promise.resolve({ maximumFee: "100000000000000" }),
       sign: () => {
         remoteSignCalls += 1
+        if (remoteSignFails) return Promise.reject(new Error("signer unavailable"))
         return Promise.resolve({ operationRef: remoteHash, broadcast: () => Promise.resolve() })
       },
       receipt: () => Promise.resolve("confirmed"),
@@ -1185,7 +1187,19 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       decision: "approve", intentId: remoteReviewAllowed.run.intent.intentId, commitment: remoteReviewAllowed.run.intent.commitment,
     })
 
+    const roomBeforeFailedSign = try wallet.spendRoom({ family: "EvmWallet", asset: "native", service: "inference" })
+    remoteSignFails = true
+    const remoteReviewFailedSign = try wallet.openOperationReview({
+      family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "GovernanceWrite", intentMode: "WalletExecution",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", governanceCalldata: "0xdeadbeef",
+    })
+    const failedSignDecision = try Effect.flip(wallet.decideOperation(remoteReviewFailedSign.run.intent.intentId, {
+      decision: "approve", intentId: remoteReviewFailedSign.run.intent.intentId, commitment: remoteReviewFailedSign.run.intent.commitment,
+    }))
+    const roomAfterFailedSign = try wallet.spendRoom({ family: "EvmWallet", asset: "native", service: "inference" })
+
     try Effect.try(() => assert.deepStrictEqual({
+      failedSign: [failedSignDecision._tag, roomAfterFailedSign.remaining.globalDay, roomAfterFailedSign.remaining.serviceDay],
       userCreate: userCreate.status,
       ownerCreate: [ownerCreate.status, ownerCreate.body.custody],
       overServiceReview: overServiceReview.status,
@@ -1202,6 +1216,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       remoteRevokedDecision: [revokedDecision._tag, signCallsBeforeAllowed],
       remoteAllowed: [allowedDecision, remoteSignCalls],
     }, {
+      failedSign: ["WalletUnreachable", roomBeforeFailedSign.remaining.globalDay, roomBeforeFailedSign.remaining.serviceDay],
       userCreate: 409,
       ownerCreate: [200, "ready"],
       overServiceReview: 409,
