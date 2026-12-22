@@ -1371,6 +1371,9 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         if (url.endsWith("/long-bytes")) {
           return { ok: true, status: 200, url, contentType: "text/plain", text: longByteBody }
         }
+        if (url.endsWith("/logo.png")) {
+          return { ok: true, status: 200, url, contentType: "image/png", text: "\uFFFD\uFFFDgarbled" }
+        }
         if (url.includes("json")) {
           return {
             ok: true,
@@ -1454,6 +1457,9 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       }
       const missingRead = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
         url: "https://docs.example.com/missing",
+      }))
+      const binaryRead = try tryPromise(() => mockFetchAction.handler(env.runtime, msg, emptyState, {
+        url: "https://docs.example.com/logo.png",
       }))
       const edgeAction = createWebFetchEdgeAction()
       const missingQuery = try tryPromise(() => webSearchAction.handler(env.runtime, msg, emptyState, {}))
@@ -1771,6 +1777,8 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.equal(missingRead.success, false)
         assert.match(missingRead.text ?? "", /HTTP 404/)
         assert.equal((missingRead.text ?? "").includes("missing page body"), false)
+        assert.equal(binaryRead.success, false)
+        assert.match(binaryRead.text ?? "", /unsupported content type image\/png/)
         assert.equal(edgeAction.roleGate?.minRole, "GUEST")
         assert.equal(missingQuery.success, false)
         assert.equal(searchEnabled, true)
