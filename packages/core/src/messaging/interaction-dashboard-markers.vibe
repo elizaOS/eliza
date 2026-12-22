@@ -81,17 +81,30 @@ function replaceDashboardBlocks(
   render: (body: string) => string,
 ): string {
   const opening = `[${kind}]\n`
-  const closing = `\n[/${kind}]`
+  const closeTag = `[/${kind}]`
+  const closing = `\n${closeTag}`
   const chunks: string[] = []
   let cursor = 0
   while (cursor < text.length) {
     const start = text.indexOf(opening, cursor)
     if (start < 0) break
-    const end = text.indexOf(closing, start + opening.length)
+    const bodyStart = start + opening.length
+    if (text.startsWith(closeTag, bodyStart)) {
+      chunks.push(text.slice(cursor, start))
+      cursor = bodyStart + closeTag.length
+      continue
+    }
+    const end = text.indexOf(closing, bodyStart)
     if (end < 0) break
+    const nestedStart = text.indexOf(opening, bodyStart)
+    if (nestedStart >= 0 && nestedStart < end) {
+      chunks.push(text.slice(cursor, nestedStart))
+      cursor = nestedStart
+      continue
+    }
     chunks.push(
       text.slice(cursor, start),
-      render(text.slice(start + opening.length, end)),
+      render(text.slice(bodyStart, end)),
     )
     cursor = end + closing.length
   }
