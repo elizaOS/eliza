@@ -51,4 +51,43 @@ describe("kinds/provider defineProvider hardening", () => {
     expect(provider.disclosureGate).toEqual({ require: "owner_exclusive" })
     expect(Object.isFrozen(provider.disclosureGate)).toBe(true)
   })
+
+  it("copies only own enumerable data properties from shell without invoking getters on stripped or regular keys", () => {
+    let strippedGetterCalls = 0
+    let extraGetterCalls = 0
+    const hostileShell = {
+      description: "safe",
+      get: async () => ({ text: "ok" }),
+    } as Record<string, unknown>
+    Object.defineProperty(hostileShell, "disclosureGate", {
+      enumerable: true,
+      get() {
+        strippedGetterCalls += 1
+        return { require: "public" }
+      },
+    })
+    Object.defineProperty(hostileShell, "extraGetter", {
+      enumerable: true,
+      get() {
+        extraGetterCalls += 1
+        return "boom"
+      },
+    })
+    const provider = defineProvider(
+      {
+        instance: {
+          name: "SAFE_PROVIDER",
+          contexts: [],
+          ownContexts: [],
+          role: "owner" as never,
+          ownerOnly: true,
+        },
+      },
+      hostileShell as never,
+    )
+    expect(strippedGetterCalls).toBe(0)
+    expect(extraGetterCalls).toBe(0)
+    expect("extraGetter" in provider).toBe(false)
+    expect(provider.disclosureGate).toEqual({ require: "owner_exclusive" })
+  })
 })

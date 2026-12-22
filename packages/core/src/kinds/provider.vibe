@@ -20,16 +20,26 @@ export function defineProvider(bound: { readonly instance: ProviderInstance }, s
   const { instance } = bound
   const safeShell: Record<string, unknown> = {}
   if (shell !== null && typeof shell === "object") {
-    for (const [key, value] of Object.entries(shell)) {
+    for (const key of Object.getOwnPropertyNames(shell)) {
       if (
-        key !== "name"
-        && key !== "contexts"
-        && key !== "contextGate"
-        && key !== "roleGate"
-        && key !== "disclosureGate"
+        key === "name"
+        || key === "contexts"
+        || key === "contextGate"
+        || key === "roleGate"
+        || key === "disclosureGate"
       ) {
-        safeShell[key] = value
+        continue
       }
+      const desc = Object.getOwnPropertyDescriptor(shell, key)
+      if (!desc || !desc.enumerable || !("value" in desc)) {
+        continue
+      }
+      Object.defineProperty(safeShell, key, {
+        value: desc.value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      })
     }
   }
   const contexts = Object.freeze([
