@@ -67,19 +67,47 @@ describe("extraction-evidence hardening", () => {
         message: { entityId: "user-1" } as never,
         options: { extraction: { messages: getterMessages } } as never,
       }),
-    ).toBe(true)
+    ).toBe(false)
     expect(elementGetterCalls).toBe(0)
 
+    // Unreadable / sparse / inherited / missing-entityId sources fail closed.
+    const sparseMessages = new Array(1)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: { extraction: { messages: sparseMessages } } as never,
+      }),
+    ).toBe(false)
     expect(
       hasNoPersonalExtractionSources({
         message: { entityId: "user-1" } as never,
         options: {
           extraction: {
-            messages: [null as never, Object.create({ entityId: "user-1" })],
+            messages: [null as never],
           },
         } as never,
       }),
-    ).toBe(true)
+    ).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: {
+          extraction: {
+            messages: [Object.create({ entityId: "user-2" })],
+          },
+        } as never,
+      }),
+    ).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: {
+          extraction: {
+            messages: [{} as never],
+          },
+        } as never,
+      }),
+    ).toBe(false)
     expect(
       hasNoPersonalExtractionSources({
         message: { entityId: "user-1" } as never,
@@ -88,6 +116,46 @@ describe("extraction-evidence hardening", () => {
             messages: [{ entityId: "user-1" }],
           },
         } as never,
+      }),
+    ).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: {
+          extraction: {
+            messages: [{ entityId: "user-2" }],
+          },
+        } as never,
+      }),
+    ).toBe(true)
+
+    // Throwing Proxy traps (e.g. revoked proxies or hostile getOwnPropertyDescriptor) fail closed without throwing.
+    const revoked = Proxy.revocable({}, {})
+    revoked.revoke()
+    expect(isProtectedMemoryEvidence(revoked.proxy as never)).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources(revoked.proxy as never),
+    ).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: { extraction: { messages: [revoked.proxy] } } as never,
+      }),
+    ).toBe(false)
+
+    const throwingTrapProxy = new Proxy(
+      {},
+      {
+        getOwnPropertyDescriptor() {
+          return (null as unknown as { boom: never }).boom
+        },
+      },
+    )
+    expect(isProtectedMemoryEvidence(throwingTrapProxy as never)).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: { extraction: { messages: [throwingTrapProxy] } } as never,
       }),
     ).toBe(false)
   })

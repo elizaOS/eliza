@@ -2,9 +2,22 @@
 import type { EvaluatorRunContext } from "../types/evaluator.vibe"
 import { isObjectRecord } from "./type-guards.vibe"
 
+function safeIsObjectRecord(value: unknown): value is Record<string, unknown> {
+  try {
+    return isObjectRecord(value)
+  } catch {
+    return false
+  }
+}
+
 function readOwnDataProperty(target: unknown, key: string): unknown {
   if (target === null || typeof target !== "object") return undefined
-  const desc = Object.getOwnPropertyDescriptor(target, key)
+  let desc: PropertyDescriptor | undefined
+  try {
+    desc = Object.getOwnPropertyDescriptor(target, key)
+  } catch {
+    return undefined
+  }
   if (!desc || !("value" in desc)) return undefined
   return desc.value
 }
@@ -14,11 +27,11 @@ export function isProtectedMemoryEvidence(memory: {
   metadata?: unknown
   content?: unknown
 }): boolean {
-  if (!isObjectRecord(memory)) return false
+  if (!safeIsObjectRecord(memory)) return false
   const rawMetadata = readOwnDataProperty(memory, "metadata")
   const rawContent = readOwnDataProperty(memory, "content")
-  const metadata = isObjectRecord(rawMetadata) ? rawMetadata : {}
-  const content = isObjectRecord(rawContent) ? rawContent : {}
+  const metadata = safeIsObjectRecord(rawMetadata) ? rawMetadata : {}
+  const content = safeIsObjectRecord(rawContent) ? rawContent : {}
   return (
     readOwnDataProperty(memory, "source") === "MEMORY"
     || readOwnDataProperty(metadata, "source") === "MEMORY"
@@ -32,10 +45,10 @@ export function isActiveMemoryEvidence(memory: {
   metadata?: unknown
   content?: unknown
 }): boolean {
-  if (!isObjectRecord(memory)) return false
+  if (!safeIsObjectRecord(memory)) return false
   if (isProtectedMemoryEvidence(memory)) return true
   const rawMetadata = readOwnDataProperty(memory, "metadata")
-  const metadata = isObjectRecord(rawMetadata) ? rawMetadata : {}
+  const metadata = safeIsObjectRecord(rawMetadata) ? rawMetadata : {}
   return (
     readOwnDataProperty(metadata, "extractionStatus") !== "source_invalidated"
     && readOwnDataProperty(metadata, "extractionReviewRequired") !== true
@@ -45,20 +58,30 @@ export function isActiveMemoryEvidence(memory: {
 export function hasNoPersonalExtractionSources(
   context: Pick<EvaluatorRunContext, "message" | "options">,
 ): boolean {
-  if (!isObjectRecord(context)) return false
+  if (!safeIsObjectRecord(context)) return false
   const rawOptions = readOwnDataProperty(context, "options")
-  if (!isObjectRecord(rawOptions)) return false
+  if (!safeIsObjectRecord(rawOptions)) return false
   const rawExtraction = readOwnDataProperty(rawOptions, "extraction")
-  if (!isObjectRecord(rawExtraction)) return false
+  if (!safeIsObjectRecord(rawExtraction)) return false
   const rawMessages = readOwnDataProperty(rawExtraction, "messages")
-  if (!Array.isArray(rawMessages)) return false
+  let isArray = false
+  try {
+    isArray = Array.isArray(rawMessages)
+  } catch {
+    return false
+  }
+  if (!isArray) return false
   const rawMessage = readOwnDataProperty(context, "message")
+  if (!safeIsObjectRecord(rawMessage)) return false
   const messageEntityId = readOwnDataProperty(rawMessage, "entityId")
   if (typeof messageEntityId !== "string" || messageEntityId.length === 0) return false
-  for (let i = 0; i < rawMessages.length; i += 1) {
-    const source = readOwnDataProperty(rawMessages, String(i))
-    if (!isObjectRecord(source)) continue
-    if (readOwnDataProperty(source, "entityId") === messageEntityId) {
+  const messages = rawMessages as unknown[]
+  for (let i = 0; i < messages.length; i += 1) {
+    const source = readOwnDataProperty(messages, String(i))
+    if (!safeIsObjectRecord(source)) return false
+    const sourceEntityId = readOwnDataProperty(source, "entityId")
+    if (typeof sourceEntityId !== "string" || sourceEntityId.length === 0) return false
+    if (sourceEntityId === messageEntityId) {
       return false
     }
   }
