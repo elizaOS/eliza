@@ -8,6 +8,10 @@ export const HISTORY_CONTINUITY_SOURCES = 10
 export const DEFAULT_COMPACT_THRESHOLD_TOKENS = 24_000
 export const DEFAULT_KEEP_RECENT_TOKENS = 8_000
 
+export function boundedHistoryBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 const RECALL_SOURCES = 3
 const RECALL_HOLDERS = 2
 const RECALL_REQUEST_WORDS = 40
@@ -311,8 +315,8 @@ function renderCompactionSummary(
 }
 
 export function compactHistory<S extends HistorySource>(sources: readonly S[], options: CompactionOptions = {}): CompactionResult<S> {
-  const threshold = options.compactThresholdTokens ?? DEFAULT_COMPACT_THRESHOLD_TOKENS
-  const keepRecent = Math.max(0, options.keepRecentTokens ?? DEFAULT_KEEP_RECENT_TOKENS)
+  const threshold = boundedHistoryBound(options.compactThresholdTokens, DEFAULT_COMPACT_THRESHOLD_TOKENS)
+  const keepRecent = Math.max(0, boundedHistoryBound(options.keepRecentTokens, DEFAULT_KEEP_RECENT_TOKENS))
   const previousCheckpoint = options.previousCheckpoint
   const checkpointIndex = previousCheckpoint === undefined
     ? -1
@@ -379,7 +383,7 @@ export function compactHistory<S extends HistorySource>(sources: readonly S[], o
       checkpoint,
     }
   }
-  const previousBoundary = Math.max(0, options.previousBoundary ?? 0)
+  const previousBoundary = Math.max(0, boundedHistoryBound(options.previousBoundary, 0))
   const totalTokens = sources.reduce((sum, source) => sum + sourceTokens(source), 0)
   if (!shouldCompactTokens(totalTokens, threshold) || sources.length <= 1) {
     return { compacted: false, boundary: 0, summary: undefined, kept: sources, deferred: [], totalTokens, standingInstructions: [], checkpoint: undefined }
