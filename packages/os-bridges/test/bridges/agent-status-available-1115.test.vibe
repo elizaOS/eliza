@@ -1,0 +1,30 @@
+// spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"
+import { assert, it } from "@effect/vitest"
+import { agentClient } from "../../src/bridges/agent.vibe"
+import type { ElizaAgentPlugin } from "../../src/bridges/definitions/agent.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no agent status is read available and unavailable at once", () => effect {
+  let reply: unknown
+  const agent = agentClient({ getStatus: async () => reply } as unknown as ElizaAgentPlugin)
+  const facts = { epoch: 3, requestBodyLimit: 1048576 }
+
+  for (const status of [
+    { ...facts, available: true, state: "unavailable" },
+    { ...facts, available: false, state: "running" },
+    { ...facts, available: false, state: "failed", failure: "storage" },
+  ]) {
+    reply = status
+    assert.strictEqual(try promise(() => failureOf(agent.getStatus())), "MalformedReply")
+  }
+  for (const status of [
+    { ...facts, available: false, state: "unavailable" },
+    { ...facts, available: true, state: "running" },
+    { ...facts, available: true, state: "stopped" },
+    { ...facts, available: true, state: "failed", failure: "storage" },
+  ]) {
+    reply = status
+    assert.strictEqual((try promise(() => agent.getStatus())).state, status.state)
+  }
+})
