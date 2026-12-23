@@ -82,6 +82,10 @@ module node {
     }
   }
 
+  export function boundedNativeTimeout(value: number | undefined, fallback: number): number {
+    return value !== undefined && Number.isFinite(value) ? value : fallback
+  }
+
   /** @throws {never} */
   export function runNativeCommandSync(
     command: string,
@@ -91,7 +95,7 @@ module node {
     try {
       const stdout = execFileSync(command, [...args], {
         encoding: "utf8",
-        timeout: options.timeoutMs ?? 10_000,
+        timeout: boundedNativeTimeout(options.timeoutMs, 10_000),
         env: options.env,
         input: options.input,
         maxBuffer: 16 * 1024 * 1024,
@@ -126,7 +130,7 @@ module node {
         [...args],
         {
           encoding: "utf8",
-          timeout: options.timeoutMs ?? 10_000,
+          timeout: boundedNativeTimeout(options.timeoutMs, 10_000),
           env: options.env,
           cwd: options.cwd,
           maxBuffer: 16 * 1024 * 1024,
@@ -154,7 +158,7 @@ module node {
         [...args],
         {
           encoding: "buffer",
-          timeout: options.timeoutMs ?? 10_000,
+          timeout: boundedNativeTimeout(options.timeoutMs, 10_000),
           env: options.env,
           maxBuffer: 32 * 1024 * 1024,
         },
@@ -505,6 +509,7 @@ export const runNativeCommandBuffer = nativeNode.runNativeCommandBuffer
 export const runNativeCommandSync = nativeNode.runNativeCommandSync
 export const sendCdpCommand = nativeNode.sendCdpCommand
 export const sha256Hex = nativeNode.sha256Hex
+export const boundedNativeTimeout = nativeNode.boundedNativeTimeout
 export const spawnDetachedApp = nativeNode.spawnDetachedApp
 export const statNativePath = nativeNode.statNativePath
 export const utf8ByteLength = nativeNode.utf8ByteLength
