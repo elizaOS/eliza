@@ -202,7 +202,8 @@ function extractResultLinks(page: PageFrame): Array<{ title: string; url: string
     let url = parseUrlSafe(element.href, page.url)
     if (!url) continue
     if ((url.protocol === "https:" || url.protocol === "http:") && isGoogleHost(url.hostname) && url.pathname === "/url") {
-      const destination = url.searchParams.get("q") ?? url.searchParams.get("url")
+      const qParam = url.searchParams.get("q")
+      const destination = qParam && qParam.trim() ? qParam : url.searchParams.get("url")
       if (!destination) continue
       url = parseUrlSafe(destination)
       if (!url) continue
