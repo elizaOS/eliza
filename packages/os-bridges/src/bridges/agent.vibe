@@ -56,7 +56,7 @@ const WalletImport: Schema.Codec<WalletPrivateKeyImport> = Schema.Union([
   Schema.Struct({
     kind: Schema.Literals(["added", "alreadyHeld"]),
     family: Schema.Literals(["evm", "solana"]),
-    address: Schema.String,
+    address: Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== "")),
   }),
   Schema.Struct({ kind: Schema.Literals(["cancelled", "unavailable"]) }),
 ])
