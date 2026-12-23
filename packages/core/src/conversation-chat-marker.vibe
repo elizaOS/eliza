@@ -4,13 +4,17 @@ import type { UUID } from "./types/primitives.vibe"
 import { stringToUuid } from "./utils/string-to-uuid.vibe"
 import type { InvalidUuidSource } from "./utils/uuid.vibe"
 
+export function boundedChatKeyLength(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export function normalizeChatIdempotencyKey(
   value: unknown,
   maxKeyLength = 128,
 ): string | null {
   if (typeof value !== "string") return null
   const normalized = value.trim()
-  return normalized.length > 0 && normalized.length <= maxKeyLength
+  return normalized.length > 0 && normalized.length <= boundedChatKeyLength(maxKeyLength, 128)
     ? normalized
     : null
 }
