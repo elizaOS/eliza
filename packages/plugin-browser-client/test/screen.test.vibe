@@ -8,7 +8,7 @@ import {
 } from "../src/index.vibe"
 import {
   BrowserLibrary, BrowserPage, BrowserPages, BrowserReader, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserSite, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, PageReading, Reviewing,
-  WebBrowsingStoreFailed, approve, browserScreenRunning, browserTabId, clearSiteShown, confirmExternal, confirmQuestion, decline, deviceTabHost, markPage,
+  WebBrowsingStoreFailed, WebFrames, approve, browserScreenRunning, browserTabId, clearSiteShown, confirmExternal, confirmQuestion, decline, deviceTabHost, markPage,
   offerNativeHandoff, offerShare, openAgentPage, openApproved, openFindFromMenu, pageInFront, pageOf, readingLabelOf, reviewPage, setMark, siteShown, submitTyped, tellPage, toggleDesktopSite,
   truncateCodePoints, webTabHost, type PagePlace, type PageStage, type ViewIntentDetail,
 } from "../src/screen/index.vibe"
@@ -1163,4 +1163,12 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
       "https://example.com/", "Example",
     ],
   )
+})
+
+it.effect('Restore a saved tab under the same canonical address navigation uses (spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/address.md, "Back and forward move through the tab\'s own pages")', effect () => {
+  const frames = new WebFrames(() => undefined)
+  frames.restore("tab-1", "https://example.com", "Example")
+  assert.deepEqual(frames.info("tab-1"), { url: "https://example.com/", title: "Example" })
+  assert.equal(frames.navigate("tab-1", 1, "https://example.com/"), true)
+  assert.equal(frames.move("tab-1", 2, "Backward"), false)
 })
