@@ -525,8 +525,8 @@ it('Android loopback Signal bridge adapter honors safety events before chat load
       missingId: "BRIDGE_MALFORMED_RESPONSE", unknownState: "BRIDGE_MALFORMED_RESPONSE",
       unavailable: "LIST_UNAVAILABLE", unavailableCreation: "LIST_UNAVAILABLE", unavailableSend: "LIST_UNAVAILABLE",
       incoming: "PendingRequest", request: "REQUEST_NOT_ACCEPTED", awaitingOwner: "REQUEST_NOT_ACCEPTED",
-      accepted: "allowed", blocked: "REQUEST_NOT_ACCEPTED", readUpTo: 0, receipts: 0,
-      sent: ["approved"],
+      accepted: "allowed", stillAccepted: "allowed", blocked: "REQUEST_NOT_ACCEPTED", readUpTo: 0, receipts: 0,
+      sent: ["approved", "still approved"],
     })
   } finally {
     await api.close()
