@@ -1,0 +1,30 @@
+// spec/os/android/calendar.md, "Story: Read my calendar and open Android's editor"
+import { assert, it } from "@effect/vitest"
+import { calendarClient } from "../../src/bridges/calendar.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no calendar or event is listed under a blank id", () => effect {
+  let reply: unknown
+  const calendar = calendarClient({ plugin: { list: async () => reply } } as unknown as Parameters<typeof calendarClient>[0])
+  const begin = 1_700_000_000_000
+  const listing = {
+    status: "ready",
+    calendars: [{ id: "cal-1", writable: true, local: false }],
+    events: [{ id: "event-1", calendarId: "cal-1", begin, end: begin + 3_600_000, allDay: false, recurring: false }],
+    truncated: false,
+  }
+
+  for (const bad of [
+    { ...listing, calendars: [{ ...listing.calendars[0], id: "" }] },
+    { ...listing, calendars: [{ ...listing.calendars[0], id: "  " }] },
+    { ...listing, events: [{ ...listing.events[0], id: "" }] },
+    { ...listing, events: [{ ...listing.events[0], calendarId: " " }] },
+    { ...listing, events: [{ ...listing.events[0], creationId: "" }] },
+  ]) {
+    reply = bad
+    assert.strictEqual(try promise(() => failureOf(calendar.list({ begin, end: begin + 3_600_000 }))), "MalformedReply")
+  }
+  reply = listing
+  assert.strictEqual((try promise(() => calendar.list({ begin, end: begin + 3_600_000 }))).status, "ready")
+})
