@@ -217,7 +217,8 @@ export function asString(value: unknown): string | undefined {
 export function asNumber(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim())) {
-    return Number(value.trim());
+    const parsed = Number(value.trim());
+    if (Number.isFinite(parsed)) return parsed;
   }
   return undefined;
 }

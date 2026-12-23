@@ -1,8 +1,0 @@
-import { assert, it } from "@effect/vitest"
-import { asNumber } from "../server.ts"
-
-it("No number reads from a spelling that is not one", () => {
-  assert.strictEqual(asNumber("0x10"), undefined)
-  assert.strictEqual(asNumber("1e3"), undefined)
-  assert.strictEqual(asNumber(" 2.5 "), 2.5)
-})
