@@ -139,12 +139,26 @@ export function agentsImportFor(project: string): string {
   return `@${target === undefined ? "AGENTS.md" : path.relative(path.dirname(target), realPath(agents) ?? agents).split(path.sep).join("/")}`;
 }
 
+/** A Markdown text without its indented code blocks: lines indented four spaces or a tab after a blank line, and the blank or indented lines that follow them. An indented line continuing a paragraph is prose, not code. */
+const withoutIndentedCode = (text: string) => {
+  let code = false;
+  let blank = true;
+  return text.split("\n").filter((line) => {
+    const indented = /^(?: {4}|\t)/.test(line);
+    const empty = line.trim() === "";
+    if (code && (indented || empty)) { blank = empty; return false; }
+    code = indented && blank;
+    blank = empty;
+    return !code;
+  }).join("\n");
+};
+
 /**
  * Whether a CLAUDE.md imports AGENTS.md as Claude Code reads an import: `@` and a path naming an AGENTS.md that, from one
  * of `bases`, is the project's, after a space or at a line's start, in a sentence or on its own line, outside code.
  */
 function importsAgentsMd(text: string, bases: readonly string[], agents: string): boolean {
-  const prose = text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gm, "").replace(/(`+)[\s\S]*?\1/g, "");
+  const prose = withoutIndentedCode(text).replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gm, "").replace(/(`+)[\s\S]*?\1/g, "");
   const real = realPath(agents);
   return [...prose.matchAll(/(?:^|\s)@((?:[^\s@()[\]]*\/)?AGENTS\.md)(?=$|\s|[.,;:!?)\]])/gm)]
     .some(([, file]) => bases.some((base) => realPath(path.resolve(base, file!)) === real));
