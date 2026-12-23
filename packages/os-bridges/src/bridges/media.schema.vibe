@@ -166,7 +166,7 @@ export const SelectedDocument = Schema.Struct({
   action: Schema.optionalKey(Schema.Literal("files")),
   message: Schema.optionalKey(Schema.String),
   selectionId: Schema.optionalKey(SelectionId),
-  uri: Schema.optionalKey(Schema.String),
+  uri: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))),
   name: Schema.optionalKey(Schema.String),
   mimeType: Schema.optionalKey(Schema.NullOr(Schema.String)),
   canRename: Schema.optionalKey(Schema.Boolean),
