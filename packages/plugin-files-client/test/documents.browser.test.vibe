@@ -21,6 +21,7 @@ module browser {
 }
 import { assert, it } from "@effect/vitest"
 import { encoded, rasterOf, readBytes } from "../src/documents/images.vibe"
+import { fileArchive } from "../src/documents/archive.vibe"
 import { correctionReview, validateScanCorners } from "../src/documents/scan-correction.vibe"
 import { createScanDocument } from "../src/documents/scan-document.vibe"
 import { createScanDraftStore } from "../src/documents/scan-draft.vibe"
@@ -126,4 +127,12 @@ it.effect('Preview a perspective correction and replace my page only by adoption
   assert.equal(try stale.adopt(), false)
   assert.equal((try stale.state()).hasText, true)
   assert.equal(replaced.length, 1)
+})
+
+it.effect('Refuse an archive whose paths collide only by case or unicode composition (spec/files/archive.md, "A multi-file download holds exactly the selected bytes in selection order under distinct names")', effect () => {
+  const bytes = new TextEncoder().encode("x") as Uint8Array<ArrayBuffer>
+  assert.equal(try reason(fileArchive([{ path: "Photos/A.jpg", bytes }, { path: "photos/a.jpg", bytes }])), "unsafe-path")
+  assert.equal(try reason(fileArchive([{ path: "Cafe\u0301.txt", bytes }, { path: "Caf\u00e9.txt", bytes }])), "unsafe-path")
+  const distinct = try fileArchive([{ path: "Photos/A.jpg", bytes }, { path: "Photos/B.jpg", bytes }])
+  assert.equal(distinct.type, "application/zip")
 })
