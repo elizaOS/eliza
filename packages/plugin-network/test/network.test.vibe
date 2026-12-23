@@ -120,6 +120,9 @@ describe(`Network calendar dates (spec/network/index.md, "A stated weekday or da
       ["I'm in Lisbon until Friday", null, "2026-10-16"], ["I'm in Lisbon until Wednesday", null, "2026-10-21"],
         ["I'm in Lisbon until Weds", null, "2026-10-21"],
     ])
+    for (const misspelled of ["I'm in Lisbon until Sunnesday", "I'm in Lisbon until Monurday", "I'm in Lisbon until Tuenesday", "I'm in Lisbon until Frisday"]) {
+      try equal(stated(misspelled, wednesday), [misspelled, null, null])
+    }
   })
 
   it.effect(`A range starts in next week when the member says next week, and an end that does not come after its start is read again from the start (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar")`, effect () => {
