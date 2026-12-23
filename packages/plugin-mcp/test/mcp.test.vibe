@@ -584,6 +584,12 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
   })
   const connected = try tryPromise(() => directService.connect("peer"))
   const reconnected = try tryPromise(() => directService.reconnect("peer"))
+  const snapshotTool = reconnected?.tools[0]
+  if (snapshotTool !== undefined) (snapshotTool as { name: string }).name = "mutated_snapshot"
+  const listedTool = directService.getTools()[0]
+  if (listedTool !== undefined) (listedTool as { name: string }).name = "mutated_listing"
+  const namesAfterMutation = directService.getTools().map((tool) => tool.name)
+  const snapshotNamesAfterMutation = directService.getServers()[0]?.tools.map((tool) => tool.name)
   try tryPromise(() => directService.stop())
   const afterStop = directService.getServers()
   try Effect.try(() => {
@@ -602,5 +608,7 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(reconnected?.server.serverEpoch, 2)
     assert.strictEqual(reconnected?.reconnectAttempts, 1)
     assert.strictEqual(afterStop[0]?.status, "disconnected")
+    assert.ok(namesAfterMutation.length > 0 && !namesAfterMutation.includes("mutated_snapshot") && !namesAfterMutation.includes("mutated_listing"))
+    assert.deepStrictEqual(snapshotNamesAfterMutation, namesAfterMutation)
   })
 }), 30_000)
