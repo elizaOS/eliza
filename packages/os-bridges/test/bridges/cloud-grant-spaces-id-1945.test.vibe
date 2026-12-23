@@ -1,0 +1,24 @@
+// spec/os/signIn/cloudRequests.md, "A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused"
+import { assert, it } from "@effect/vitest"
+import { cloudClient, type CloudPath } from "../../src/bridges/cloud.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no cloud reply body is read through a grant named only with spaces", () => effect {
+  let reply: unknown
+  let reads = 0
+  const cloud = cloudClient({
+    request: async () => reply,
+    readGrant: async () => { reads += 1; return { data: "aGk=", done: true } },
+    cancel: async () => ({ cancelled: false }),
+    openExternal: async () => ({ opened: true }),
+  } as never)
+  const ask = () => cloud.request({ method: "GET", path: "/api/items" as CloudPath })
+  const sha256 = "a".repeat(64)
+  reply = { status: 200, grant: { id: "   ", size: 2, sha256 } }
+  assert.strictEqual(try promise(() => failureOf(ask())), "MalformedReply")
+  assert.strictEqual(reads, 0)
+  reply = { status: 200, grant: { id: "grant-1", size: 2, sha256 } }
+  assert.strictEqual((try promise(() => ask())).status, 200)
+  assert.strictEqual(reads, 1)
+})
