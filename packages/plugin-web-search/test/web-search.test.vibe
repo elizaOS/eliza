@@ -644,7 +644,10 @@ describe("Authorized browser-first web search", () => {
     vi.useFakeTimers()
     try {
       const pending = searchBrowserFirstWeb(runtime, "train schedules")
-      const assertion = expect(pending).rejects.toMatchObject({ code: "WEB_SEARCH_BROWSER_UNAVAILABLE" })
+      const assertion = expect(pending).rejects.toMatchObject({
+        code: "WEB_SEARCH_BROWSER_UNAVAILABLE",
+        message: "The browser search page did not finish loading. No fallback search was sent.",
+      })
       await vi.advanceTimersByTimeAsync(15_001)
       await assertion
       expect(keylessMock).not.toHaveBeenCalled()
