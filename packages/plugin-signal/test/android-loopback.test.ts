@@ -10,6 +10,8 @@ import { openSignalAccount } from "../src/account/service.vibe"
 import { openSignalAgent } from "../src/account/agent.vibe"
 import { signalAccountRoutes } from "../src/account/routes.vibe"
 import { SignalWireError } from "../src/account/wire.ts"
+import { filterChatsPage } from "../src/account/backend-shared.ts"
+import type { SignalChat } from "@elizaos/plugin-signal-client"
 
 const OWNER_UUID = "11111111-2222-3333-4444-555555555555"
 const PEER_UUID = "550e8400-e29b-41d4-a716-446655440000"
@@ -1083,4 +1085,84 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.ok(linkErr instanceof SignalWireError)
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
+})
+
+function chatPageFixture(chat: string, title: string, pinned: boolean, lastMessageAt?: number): SignalChat {
+  return {
+    chat,
+    title,
+    kind: "DirectChat",
+    unread: 0,
+    pinned,
+    muted: false,
+    archived: false,
+    blocked: false,
+    requestState: "Accepted",
+    safetyState: "Unverified",
+    disappearingSeconds: 0,
+    isMember: true,
+    isAdmin: false,
+    adminOnly: false,
+    ...(lastMessageAt === undefined
+      ? {}
+      : {
+          lastMessage: {
+            id: 1,
+            chat,
+            senderId: chat,
+            timestamp: lastMessageAt,
+            text: "hello",
+            out: false,
+            reactions: [],
+          },
+        }),
+  }
+}
+
+it('pages Signal chats in one pinned, recency and identity order however the backend listed them (spec/signal/chats.md, "Choosing a filter, searching, refreshing or paging loads pages under ticketed reads and single-use cursors")', () => {
+  const chats = [
+    chatPageFixture("aci:aaa", "Zed", false, 9000),
+    chatPageFixture("aci:bbb", "Amy", false, 9000),
+    chatPageFixture("aci:ccc", "Caf\u00e9", false, 5000),
+    chatPageFixture("aci:ddd", "Cafe\u0301", false, 5000),
+    chatPageFixture("aci:eee", "Pinned old", true, 1000),
+    chatPageFixture("aci:fff", "No message", false),
+  ]
+  const expected = ["aci:eee", "aci:bbb", "aci:aaa", "aci:ddd", "aci:ccc", "aci:fff"]
+  const permutations = (items: readonly SignalChat[]): SignalChat[][] =>
+    items.length <= 1
+      ? [[...items]]
+      : items.flatMap((item, index) =>
+          permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]),
+        )
+  const orders = new Set<string>()
+  for (const permutation of permutations(chats)) {
+    const page = filterChatsPage(permutation, { filter: "all", query: "", cursor: "", limit: 10 })
+    orders.add(page.chats.map((chat) => chat.chat).join(","))
+  }
+  assert.strictEqual(orders.size, 1)
+  assert.deepStrictEqual([...orders][0]?.split(","), expected)
+
+  // Offset pages partition the same order with no repeats or skips.
+  const paged: string[] = []
+  let cursor = ""
+  for (let guard = 0; guard < 5; guard += 1) {
+    const page = filterChatsPage([...chats].reverse(), { filter: "all", query: "", cursor, limit: 2 })
+    paged.push(...page.chats.map((chat) => chat.chat))
+    cursor = page.cursor
+    if (cursor === "") break
+  }
+  assert.deepStrictEqual(paged, expected)
+
+  // Controls: pinned still beats recency, a newer last message still beats
+  // title order, and a chat with no last message trails its pinned group.
+  const control = filterChatsPage(
+    [
+      chatPageFixture("aci:zzz", "Aardvark", false),
+      chatPageFixture("aci:yyy", "Zebra", false, 7000),
+      chatPageFixture("aci:xxx", "Mole", true, 10),
+    ],
+    { filter: "all", query: "", cursor: "", limit: 10 },
+  )
+  assert.deepStrictEqual(control.chats.map((chat) => chat.chat), ["aci:xxx", "aci:yyy", "aci:zzz"])
 })
