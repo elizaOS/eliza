@@ -204,12 +204,12 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
       })
     }
   }
-  if (params.timeoutMs !== undefined && (!Number.isFinite(params.timeoutMs) || params.timeoutMs <= 0)) {
+  if (params.timeoutMs !== undefined && (!Number.isFinite(params.timeoutMs) || params.timeoutMs < 1 || params.timeoutMs > 4294967295)) {
     throw new DecisionModelFailed({
       provider,
       stage: "validation",
       status: 400,
-      detail: "Decision timeoutMs must be a positive finite number.",
+      detail: "Decision timeoutMs must be a finite number between 1 and 4294967295.",
       retryable: false,
     })
   }

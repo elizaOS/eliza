@@ -1,0 +1,16 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { validateDecisionParams } from "../src/validation.vibe"
+
+const questions = { q1: { type: "noul" as const, instructions: "ok" } }
+
+it.effect('a decision timeout is admitted only inside the timer range (spec/core/models.md, "Admission checks the complete request without changing its source bytes")', effect () => {
+  const subMillisecond = try Effect.exit(validateDecisionParams({ state: {}, questions, timeoutMs: 0.5 }, "test"))
+  assert.isTrue(Exit.isFailure(subMillisecond))
+  const oversized = try Effect.exit(validateDecisionParams({ state: {}, questions, timeoutMs: 1000000000000000 }, "test"))
+  assert.isTrue(Exit.isFailure(oversized))
+  const admitted = try Effect.exit(validateDecisionParams({ state: {}, questions, timeoutMs: 2000 }, "test"))
+  assert.isTrue(Exit.isSuccess(admitted))
+  const absent = try Effect.exit(validateDecisionParams({ state: {}, questions }, "test"))
+  assert.isTrue(Exit.isSuccess(absent))
+})
