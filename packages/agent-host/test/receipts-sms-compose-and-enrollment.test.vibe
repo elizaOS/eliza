@@ -1,0 +1,124 @@
+// spec/agent/deviceActions/index.md, "A later turn of the same conversation learns at most six outcomes of its own requests: what changed, and what ended without running"; spec/agent/conversation/planning.md, "A reply that says a text was sent or delivered past the phone's newest text receipt is asked for again, and that receipt's own status is the last resort"
+import { assert, it } from "@effect/vitest"
+import type { AgentRuntime, Memory, UUID } from "@elizaos/core"
+import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
+import {
+  changeEnrollment, offerRequest, recordRequestClaim, recordRequestDecision, recordRequestReceipt,
+  type AdmittedRequestReceipt, type RequestTerms,
+} from "../src/device-actions/store.vibe"
+import { deviceOutcomesNote, textSendCheck } from "../src/device-actions/proposal/receipts.vibe"
+import type { DeviceTurn } from "../src/device-actions/proposal/family.vibe"
+import { closeTestStore as closed, openTestStore as open, scratch } from "./support/kernel.vibe"
+
+const msgId = "00000000-0000-4000-8000-000000000001" as UUID
+const entityId = "00000000-0000-4000-8000-000000000002" as UUID
+const roomId = "00000000-0000-4000-8000-000000000003" as UUID
+const agentId = "00000000-0000-4000-8000-000000000004" as UUID
+
+it.live("deviceOutcomesNote records smsStatus/smsReading for applied sms_compose sends and textSendCheck ignores stale-enrollment or workflow-bound rows", effect () => {
+  const dir = try scratch("receipts-sms-compose")
+  const store = try open(dir.file("state"), true)
+  try ensuring(effect {
+    const owner = deviceOwner("agent-1", "owner-1")
+    const smsCap = "sms.compose.v1"
+    const composeOp = {
+      type: "sms_compose" as const,
+      target: { kind: "number" as const, number: "+15550100" },
+      body: "On my way",
+    }
+    const composeTerms: RequestTerms = {
+      operation: composeOp,
+      binding: "NoBinding",
+      boundProfile: { tag: "NoRevisionRead" },
+      need: { required: ["SmsComposeV1"], oneOf: [] },
+    }
+    const workflowTerms: RequestTerms = {
+      operation: composeOp,
+      binding: {
+        kind: "WorkflowBinding",
+        workflowId: "wf-1",
+        versionId: "v-1",
+        runId: "run-1",
+        stepId: "step-1",
+        specDigest: "a".repeat(64),
+      },
+      boundProfile: { tag: "NoRevisionRead" },
+      need: { required: ["SmsComposeV1"], oneOf: [] },
+    }
+
+    // 1. Enroll under old key, settle an sms_compose that ended Declined, then revoke & re-enroll under new key
+    try changeEnrollment(store.adapter, { type: "registerDevice", keyHash: "key-hash-old", capabilities: [smsCap], workflowProtocol: 1 }, owner)
+    const now1 = try Clock.currentTimeMillis
+    try offerRequest(store.adapter, {
+      type: "offer", proposalId: "prop-old-enrollment", digest: "digest-old", capability: smsCap,
+      expiresAt: now1 + 60_000, readBack: false, origin: { requestId: "req-old", conversationId: "conv-1", inReplyTo: msgId },
+    }, owner, composeTerms)
+    try recordRequestDecision(store.adapter, { proposalId: "prop-old-enrollment", digest: "digest-old", by: owner, approved: false })
+    try changeEnrollment(store.adapter, { type: "revokeEnrollment" }, owner)
+
+    // 2. Re-enroll under current key, settle an applied sms_compose with status="submitted", AND add a newer workflow-bound open sms_compose
+    try changeEnrollment(store.adapter, { type: "registerDevice", keyHash: "key-hash-current", capabilities: [smsCap], workflowProtocol: 1 }, owner)
+    const now2 = try Clock.currentTimeMillis
+    try offerRequest(store.adapter, {
+      type: "offer", proposalId: "prop-compose-submitted", digest: "digest-compose", capability: smsCap,
+      expiresAt: now2 + 60_000, readBack: false, origin: { requestId: "req-1", conversationId: "conv-1", inReplyTo: msgId },
+    }, owner, composeTerms)
+    try recordRequestDecision(store.adapter, { proposalId: "prop-compose-submitted", digest: "digest-compose", by: owner, approved: true })
+    const claimed = try recordRequestClaim(store.adapter, { proposalId: "prop-compose-submitted", digest: "digest-compose", by: owner })
+    if (claimed.kind !== "claimed") return try die(new Error("claim refused"))
+    const receipt: AdmittedRequestReceipt = {
+      proposalId: "prop-compose-submitted",
+      by: owner,
+      result: { kind: "sms-compose", status: "submitted" },
+      event: { type: "receipt", digest: "digest-compose", attemptId: claimed.binding.modelAttemptId, reportedOutcome: "ReportedApplied" },
+    }
+    try recordRequestReceipt(store.adapter, receipt)
+
+    // Newer workflow-bound open sms_compose in the same conversation must NOT shadow the conversation's own text receipt
+    try sleep(Duration.millis(5))
+    const now3 = try Clock.currentTimeMillis
+    try offerRequest(store.adapter, {
+      type: "offer", proposalId: "prop-workflow-sms", digest: "digest-wf", capability: smsCap,
+      expiresAt: now3 + 60_000, readBack: false, origin: { requestId: "req-wf", conversationId: "conv-1", inReplyTo: msgId },
+    }, owner, workflowTerms)
+
+    const runtime = {
+      agentId,
+      adapter: store.adapter,
+      getMemoryById: async (id: UUID) => id === msgId ? { id: msgId, agentId, entityId, roomId, content: { text: "text them" } } : null,
+    } as unknown as AgentRuntime
+
+    const turn = {
+      negotiation: { tag: "Negotiated", capabilities: ["SmsComposeV1"] },
+      capabilities: ["SmsComposeV1"],
+      admit: () => ({ operation: composeOp, opType: "SmsCompose", need: { required: [], oneOf: [] } }),
+      runtime,
+      by: owner,
+      message: { id: msgId, entityId, roomId, content: { text: "did it send?" } } as unknown as Memory & { readonly id: UUID },
+      ownerText: "did it send?",
+      completedActionNavigation: false,
+      completesReads: false,
+      conversationId: "conv-1",
+      requestId: "req-2",
+      assistantName: "Eliza",
+      swapped: [],
+      startedAt: now3 + 10,
+      timeZone: "UTC",
+      signal: new AbortController().signal,
+      earlier: () => succeed([]),
+    } as unknown as DeviceTurn
+
+    // 1. deviceOutcomesNote must include smsStatus and smsReading for applied sms_compose with status="submitted"
+    const note = try Effect.promise(() => deviceOutcomesNote(turn, true))
+    assert.isDefined(note)
+    assert.include(note!, '"smsStatus":"submitted"')
+    assert.include(note!, "Submitted is not sent")
+
+    // 2. textSendCheck must ignore workflow-bound prop-workflow-sms and report TextSubmitted from prop-compose-submitted
+    const check = try Effect.promise(() => textSendCheck(turn, "propose_device_action"))
+    assert.isDefined(check)
+    const ungrounded = check!("Your text was delivered!", [])
+    assert.isDefined(ungrounded)
+    assert.include(ungrounded!.fixed, "Android took that text")
+  }, Effect.orElseSucceed(closed(store.adapter), () => undefined))
+})
