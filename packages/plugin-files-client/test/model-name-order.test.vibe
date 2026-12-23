@@ -1,0 +1,77 @@
+// spec/files/screen/index.md, "Folders come before files in every sort: by name in the phone's order of names, by date the newest first, by size the largest first; choosing the sort again turns the order within the folders and within the files"
+import { assert, it } from "@effect/vitest"
+import { groupByFolder, sortEntries, type SortMode, type StorageEntry } from "../src/storage/model.vibe"
+
+const entry = (name: string, path: string, extra: Partial<StorageEntry> = {}): StorageEntry =>
+  ({ path, name, directory: false, mimeType: "application/pdf", size: 10, modified: 1000, ...extra })
+
+function permutations<T>(rows: T[]): T[][] {
+  if (rows.length <= 1) return [rows]
+  return rows.flatMap((one, at) =>
+    permutations([...rows.slice(0, at), ...rows.slice(at + 1)]).map((rest) => [one, ...rest]))
+}
+
+const names = (rows: readonly StorageEntry[]): string => rows.map((one) => one.name).join("|")
+const paths = (rows: readonly StorageEntry[]): string => rows.map((one) => one.path).join("|")
+
+// Case, accent and numeric-padding variants all tie under base sensitivity.
+const tied = [
+  entry("Report.pdf", "Docs/Report.pdf"),
+  entry("report.pdf", "Docs/report.pdf"),
+  entry("r\u00e9port.pdf", "Docs/r\u00e9port.pdf"),
+  entry("report1.pdf", "Docs/report1.pdf"),
+  entry("report01.pdf", "Docs/report01.pdf"),
+]
+const tiedOrder = "Report.pdf|report.pdf|r\u00e9port.pdf|report01.pdf|report1.pdf"
+
+for (const mode of ["name", "date", "size"] as SortMode[]) {
+  it(`orders base-equal names the same in ${mode} mode however the host lists them`, () => {
+    for (const listing of permutations(tied)) assert.strictEqual(names(sortEntries(listing, mode)), tiedOrder)
+  })
+}
+
+it("orders same-name rows from different folders by exact name, then path", () => {
+  const rows = [
+    entry("photo.jpg", "DCIM/photo.jpg", { mimeType: "image/jpeg" }),
+    entry("photo.jpg", "Download/photo.jpg", { mimeType: "image/jpeg" }),
+    entry("PHOTO.jpg", "Pictures/PHOTO.jpg", { mimeType: "image/jpeg" }),
+  ]
+  for (const listing of permutations(rows)) {
+    assert.strictEqual(paths(sortEntries(listing, "name")), "Pictures/PHOTO.jpg|DCIM/photo.jpg|Download/photo.jpg")
+  }
+})
+
+it("keeps the phone's numeric name order, folders first, and reverse within each kind", () => {
+  assert.strictEqual(names(sortEntries([entry("file10.txt", "file10.txt"), entry("file2.txt", "file2.txt")], "name")), "file2.txt|file10.txt")
+  const mixed = [entry("a.txt", "a.txt"), entry("Zoo", "Zoo", { directory: true, mimeType: "" })]
+  assert.strictEqual(names(sortEntries(mixed, "name")), "Zoo|a.txt")
+  assert.strictEqual(names(sortEntries(mixed, "name", true)), "Zoo|a.txt")
+  assert.strictEqual(names(sortEntries(tied, "name", true)), tiedOrder.split("|").reverse().join("|"))
+})
+
+it("still sorts by newest and largest first when date and size differ", () => {
+  assert.strictEqual(names(sortEntries([entry("a.txt", "a.txt", { modified: 1 }), entry("z.txt", "z.txt", { modified: 2 })], "date")), "z.txt|a.txt")
+  assert.strictEqual(names(sortEntries([entry("a.txt", "a.txt", { size: 1 }), entry("z.txt", "z.txt", { size: 2 })], "size")), "z.txt|a.txt")
+})
+
+it("does not mutate the listing it was given", () => {
+  const listing = [...tied]
+  sortEntries(listing, "name")
+  assert.strictEqual(names(listing), names(tied))
+  assert.strictEqual(sortEntries([], "name").length, 0)
+})
+
+it("orders equal-time folder groups the same however the host lists them", () => {
+  const composed = "Caf\u00e9"
+  const decomposed = "Cafe\u0301"
+  const rows = [
+    entry("a.jpg", `${composed}/a.jpg`, { mimeType: "image/jpeg", modified: 5 }),
+    entry("b.jpg", `${decomposed}/b.jpg`, { mimeType: "image/jpeg", modified: 5 }),
+    entry("c.jpg", "Zebra/c.jpg", { mimeType: "image/jpeg", modified: 5 }),
+  ]
+  for (const listing of permutations(rows)) {
+    assert.strictEqual(groupByFolder(listing).map((group) => group.folder).join("|"), `${decomposed}|${composed}|Zebra`)
+  }
+  const newer = [entry("a.jpg", "Alpha/a.jpg", { modified: 1 }), entry("b.jpg", "Zebra/b.jpg", { modified: 2 })]
+  assert.strictEqual(groupByFolder(newer).map((group) => group.folder).join("|"), "Zebra|Alpha")
+})
