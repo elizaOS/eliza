@@ -199,8 +199,22 @@ function formatGroupStamp(at: number, zone: string): string {
   }
 }
 
-function formatGroupEnvelope(text: string, storedAt: number, zone: string, speaker: string, role: string, entityId: string): string {
-  return `[t=${formatGroupStamp(storedAt, zone)} | speaker=${speaker} | role=${role} | id=${entityId}] ${text}`
+function sanitizeEnvelopeField(value: string, fallback: string, maxLength = 128): string {
+  const cleaned = value
+    .replace(/[\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/gu, " ")
+    .replace(/[\[\]|]/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .slice(0, maxLength)
+    .trim()
+  return cleaned === "" ? fallback : cleaned
+}
+
+export function formatGroupEnvelope(text: string, storedAt: number, zone: string, speaker: string, role: string, entityId: string): string {
+  const safeSpeaker = sanitizeEnvelopeField(speaker, "unknown")
+  const safeRole = sanitizeEnvelopeField(role, "GUEST", 32)
+  const safeEntityId = sanitizeEnvelopeField(entityId, "unknown", 128)
+  return `[t=${formatGroupStamp(storedAt, zone)} | speaker=${safeSpeaker} | role=${safeRole} | id=${safeEntityId}] ${text}`
 }
 
 function isLocalChannelSource(source: string | undefined): boolean {
