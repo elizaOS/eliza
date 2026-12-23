@@ -1,0 +1,319 @@
+// spec/agent/plugins/profile.md, "The worker is installed only after its executable digest matches the launch"; spec/agent/plugins/profile.md, "The worker never receives the credential, the launch token or the storage key"
+import { assert, it } from "@effect/vitest"
+import { host, scratch } from "./support/kernel.vibe"
+
+module node {
+  import { createHash } from "node:crypto"
+  import { realpathSync } from "node:fs"
+  import { writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import type { ChildProcessWithoutNullStreams } from "node:child_process"
+  import { Redacted } from "effect"
+  import { measureWorker, workerHost } from "../src/host/workflow-worker.vibe"
+
+  const workerScript = [
+    'const { realpathSync } = require("node:fs")',
+    'const { tmpdir } = require("node:os")',
+    'console.log("WORKER_OK=1")',
+    'console.log("OS_TMPDIR=" + realpathSync(tmpdir()))',
+    'for (const [name, value] of Object.entries(process.env)) console.log("ENV:" + name + "=" + value)',
+  ].join("\n")
+
+  const hijackScript = 'console.log("HIJACKED=1")\n'
+  const workerSha256 = createHash("sha256").update(workerScript).digest("hex")
+
+  async function writeFixtures(directory: string): Promise<{ readonly hijackPath: string; readonly workerPath: string }> {
+    const workerPath = `${directory}/worker.js`
+    const hijackPath = `${directory}/hijack.cjs`
+    await writeFile(workerPath, workerScript, { mode: 0o600 })
+    await writeFile(hijackPath, hijackScript, { mode: 0o600 })
+    return { workerPath, hijackPath }
+  }
+
+  async function collectOutput(child: ChildProcessWithoutNullStreams): Promise<{ readonly code: number | null; readonly lines: readonly string[] }> {
+    let stdout = ""
+    let stderr = ""
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk })
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk })
+    const code = await new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject)
+      child.once("close", (exitCode) => resolve(exitCode))
+    })
+    if (code !== 0) throw new Error(`worker exited with ${String(code)}: ${stderr}`)
+    return { code, lines: stdout.split("\n").filter((line) => line !== "") }
+  }
+
+  export async function runSpawnHijackCheck(dir: string) {
+    const { hijackPath } = await writeFixtures(dir)
+    const launch = { runtimeDir: dir, executable: "worker.js", sha256: workerSha256 }
+    const measured = await measureWorker(launch)
+    if (measured.kind !== "measured") throw new Error(`measureWorker refused: ${measured.reason}`)
+
+    const worker = workerHost(
+      launch,
+      measured.worker,
+      { SAFE_LAUNCH: "kept", LD_LIBRARY_PATH: "/evil/lib", BASH_ENV: "/evil/launch.sh", NODE_PATH: "/evil/node_path" },
+      { token: Redacted.make("tok-0123456789abcdef"), credential: Redacted.make("cred-0123456789abcdef"), storageKey: Redacted.make("seal-0123456789abcdef") },
+      async (offered) => offered.filter((entry) => entry === "PlainSetting"),
+    )
+
+    const child = await worker.spawnWorker([], {
+      env: {
+        SAFE_CALL: "ok",
+        NODE_OPTIONS: `--require=${hijackPath}`,
+        node_options: `--require=${hijackPath}`,
+        LD_PRELOAD: "/evil/preload.so",
+        ld_preload: "/evil/preload-lower.so",
+        DYLD_INSERT_LIBRARIES: "/evil/insert.dylib",
+        NODE_EXTRA_CA_CERTS: "/evil/ca.pem",
+        NODE_TLS_REJECT_UNAUTHORIZED: "0",
+        BASH_ENV: "/evil/env.sh",
+        ENV: "/evil/sh-env.sh",
+        ELECTRON_RUN_AS_NODE: "1",
+        ELIZA_AGENT_TOKEN: "forged",
+        PATH: "/evil/bin",
+        HOME: "/evil/home",
+        SHELL: "/evil/sh",
+        HTTPS_PROXY: "http://127.0.0.1:9999",
+      },
+    })
+    const ran = await collectOutput(child)
+    const envNames = ran.lines
+      .filter((line) => line.startsWith("ENV:"))
+      .map((line) => line.slice(4, line.indexOf("=")).toUpperCase())
+    const forbidden = [
+      "NODE_OPTIONS",
+      "LD_PRELOAD",
+      "LD_LIBRARY_PATH",
+      "DYLD_INSERT_LIBRARIES",
+      "NODE_EXTRA_CA_CERTS",
+      "NODE_TLS_REJECT_UNAUTHORIZED",
+      "NODE_PATH",
+      "BASH_ENV",
+      "ENV",
+      "ELECTRON_RUN_AS_NODE",
+      "ELIZA_AGENT_TOKEN",
+      "PATH",
+      "HOME",
+      "SHELL",
+      "HTTPS_PROXY",
+    ]
+    return {
+      hijacked: ran.lines.includes("HIJACKED=1"),
+      workerOk: ran.lines.includes("WORKER_OK=1"),
+      safeLaunch: ran.lines.includes("ENV:SAFE_LAUNCH=kept"),
+      safeCall: ran.lines.includes("ENV:SAFE_CALL=ok"),
+      leakedBlocked: forbidden.filter((name) => envNames.includes(name)),
+    }
+  }
+
+  export async function runSecretKeyLeakCheck(dir: string) {
+    await writeFixtures(dir)
+    const launch = { runtimeDir: dir, executable: "worker.js", sha256: workerSha256 }
+    const measured = await measureWorker(launch)
+    if (measured.kind !== "measured") throw new Error(`measureWorker refused: ${measured.reason}`)
+
+    const token = "tok-9f8e7d6c5b4a"
+    const credential = "cred-1a2b3c4d5e6f"
+    const storageKey = "seal-7a8b9c0d1e2f"
+    const nativeKey = "native-hmac-a1b2c3d4e5f6"
+
+    const worker = workerHost(
+      launch,
+      measured.worker,
+      { [`LAUNCH_${token}`]: "1", PLAIN_OK: "yes" },
+      {
+        token: Redacted.make(token),
+        credential: Redacted.make(credential),
+        storageKey: Redacted.make(storageKey),
+        extraSecrets: [Redacted.make(nativeKey)],
+      },
+      async (offered) => offered.filter((entry) => entry === "PlainSetting"),
+    )
+
+    const child = await worker.spawnWorker([], {
+      env: {
+        [`KEY_${token}`]: "1",
+        [`KEY_${token.toUpperCase()}`]: "1",
+        [`KEY_${credential}`]: "1",
+        [`KEY_${storageKey}`]: "1",
+        [`KEY_${storageKey.toUpperCase()}`]: "1",
+        [`KEY_${nativeKey}`]: "1",
+        VAL_NATIVE: `prefix-${nativeKey}`,
+        VAL_UPPER_TOKEN: `prefix-${token.toUpperCase()}`,
+        VAL_UPPER_KEY: `prefix-${storageKey.toUpperCase()}`,
+        CLEAN_SETTING: "visible",
+      },
+    })
+    const ran = await collectOutput(child)
+    const envLines = ran.lines.filter((line) => line.startsWith("ENV:"))
+    const joinedLower = envLines.join("\n").toLowerCase()
+    return {
+      plainOk: envLines.includes("ENV:PLAIN_OK=yes"),
+      cleanSetting: envLines.includes("ENV:CLEAN_SETTING=visible"),
+      leakedToken: joinedLower.includes(token.toLowerCase()),
+      leakedCredential: joinedLower.includes(credential.toLowerCase()),
+      leakedStorageKey: joinedLower.includes(storageKey.toLowerCase()),
+      leakedNativeKey: joinedLower.includes(nativeKey.toLowerCase()),
+    }
+  }
+
+  export async function runTmpdirPinningCheck(dir: string, evilTmp: string, hostTmp: string) {
+    await writeFixtures(dir)
+    const launch = { runtimeDir: dir, executable: "worker.js", sha256: workerSha256 }
+    const measured = await measureWorker(launch)
+    if (measured.kind !== "measured") throw new Error(`measureWorker refused: ${measured.reason}`)
+
+    const previous = process.env.TMPDIR
+    try {
+      delete process.env.TMPDIR
+      const expectedUnsetTmp = realpathSync(tmpdir())
+      const workerUnset = workerHost(
+        launch,
+        measured.worker,
+        { TMP: evilTmp, TEMP: evilTmp },
+        { token: Redacted.make("tok-tmpdir-unset"), credential: undefined, storageKey: undefined },
+        async (offered) => offered.filter((entry) => entry === "PlainSetting"),
+      )
+      const childUnset = await workerUnset.spawnWorker([], {
+        env: { TMPDIR: evilTmp, tmpdir: evilTmp, TmpDir: evilTmp, TMP: evilTmp, tmp: evilTmp, TEMP: evilTmp, temp: evilTmp },
+      })
+      const ranUnset = await collectOutput(childUnset)
+      const unsetTmpEntries = ranUnset.lines
+        .filter((line) => line.startsWith("ENV:"))
+        .map((line) => line.slice(4))
+        .filter((entry) => {
+          const key = entry.slice(0, entry.indexOf("=")).toUpperCase()
+          return key === "TMPDIR" || key === "TMP" || key === "TEMP"
+        })
+      const unsetOsTmp = ranUnset.lines.find((line) => line.startsWith("OS_TMPDIR="))?.slice("OS_TMPDIR=".length)
+
+      process.env.TMPDIR = hostTmp
+      const workerSet = workerHost(
+        launch,
+        measured.worker,
+        { TMP: evilTmp, TEMP: evilTmp },
+        { token: Redacted.make("tok-tmpdir-set"), credential: undefined, storageKey: undefined },
+        async (offered) => offered.filter((entry) => entry === "PlainSetting"),
+      )
+      const childSet = await workerSet.spawnWorker([], {
+        env: { TMPDIR: evilTmp, tmpdir: evilTmp, TmpDir: evilTmp, TMP: evilTmp, TEMP: evilTmp },
+      })
+      const ranSet = await collectOutput(childSet)
+      const setTmpEntries = ranSet.lines
+        .filter((line) => line.startsWith("ENV:"))
+        .map((line) => line.slice(4))
+        .filter((entry) => {
+          const key = entry.slice(0, entry.indexOf("=")).toUpperCase()
+          return key === "TMPDIR" || key === "TMP" || key === "TEMP"
+        })
+      const setOsTmp = ranSet.lines.find((line) => line.startsWith("OS_TMPDIR="))?.slice("OS_TMPDIR=".length)
+
+      return {
+        unsetMatchedHostDefault: unsetOsTmp === expectedUnsetTmp && unsetOsTmp !== evilTmp,
+        unsetTmpEntries,
+        setMatchedHostTmp: setOsTmp === hostTmp,
+        setTmpEntries,
+      }
+    } finally {
+      if (previous === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = previous
+    }
+  }
+
+  export async function runTamperBeforePermitCheck(dir: string) {
+    const { workerPath } = await writeFixtures(dir)
+    const launch = { runtimeDir: dir, executable: "worker.js", sha256: workerSha256 }
+    const measured = await measureWorker(launch)
+    if (measured.kind !== "measured") throw new Error(`measureWorker refused: ${measured.reason}`)
+
+    let permitCalls = 0
+    const worker = workerHost(
+      launch,
+      measured.worker,
+      {},
+      { token: Redacted.make("tok-tamper-check"), credential: undefined, storageKey: undefined },
+      async (offered) => {
+        permitCalls += 1
+        return offered.filter((entry) => entry === "PlainSetting")
+      },
+    )
+
+    await writeFile(workerPath, `${workerScript}\n// tampered\n`, { mode: 0o600 })
+    let rejected = false
+    try {
+      await worker.spawnWorker([])
+    } catch {
+      rejected = true
+    }
+
+    const mismatchedWorker = workerHost(
+      launch,
+      { ...measured.worker, expected: "0".repeat(64) },
+      {},
+      { token: Redacted.make("tok-mismatch-check"), credential: undefined, storageKey: undefined },
+      async (offered) => {
+        permitCalls += 1
+        return offered.filter((entry) => entry === "PlainSetting")
+      },
+    )
+    await writeFile(workerPath, workerScript, { mode: 0o600 })
+    let mismatchedRejected = false
+    try {
+      await mismatchedWorker.spawnWorker([])
+    } catch {
+      mismatchedRejected = true
+    }
+    return { rejected, mismatchedRejected, permitCalls }
+  }
+}
+
+import { runSecretKeyLeakCheck, runSpawnHijackCheck, runTamperBeforePermitCheck, runTmpdirPinningCheck } from node
+
+it.effect("spawnWorker strips spawn-hijack environment variables so NODE_OPTIONS and loader vars cannot bypass SHA-256 pinning", effect () => {
+  const dir = try scratch("ww-hijack")
+  const observed = try host("spawn hijack check", () => runSpawnHijackCheck(dir.path))
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    hijacked: false,
+    workerOk: true,
+    safeLaunch: true,
+    safeCall: true,
+    leakedBlocked: [],
+  }))
+}, 60_000)
+
+it.effect("spawnWorker scrubs launch secrets from both environment variable keys and values including case variants", effect () => {
+  const dir = try scratch("ww-secret-keys")
+  const observed = try host("secret key leak check", () => runSecretKeyLeakCheck(dir.path))
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    plainOk: true,
+    cleanSetting: true,
+    leakedToken: false,
+    leakedCredential: false,
+    leakedStorageKey: false,
+    leakedNativeKey: false,
+  }))
+}, 60_000)
+
+it.effect("spawnWorker strips case-variant TMPDIR, TMP, and TEMP whether host TMPDIR is unset or set", effect () => {
+  const dir = try scratch("ww-tmpdir")
+  const evilTmp = try scratch("ww-evil-tmp")
+  const hostTmp = try scratch("ww-host-tmp")
+  const observed = try host("tmpdir pinning check", () => runTmpdirPinningCheck(dir.path, evilTmp.path, hostTmp.path))
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    unsetMatchedHostDefault: true,
+    unsetTmpEntries: [],
+    setMatchedHostTmp: true,
+    setTmpEntries: [`TMPDIR=${hostTmp.path}`],
+  }))
+}, 60_000)
+
+it.effect("spawnWorker re-verifies executable digest before calling permit and refuses tampered workers", effect () => {
+  const dir = try scratch("ww-tamper")
+  const observed = try host("tamper before permit check", () => runTamperBeforePermitCheck(dir.path))
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    rejected: true,
+    mismatchedRejected: true,
+    permitCalls: 0,
+  }))
+}, 60_000)

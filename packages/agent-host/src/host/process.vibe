@@ -448,7 +448,12 @@ module node {
 
     const workflowWorker = launch.workflowWorker === undefined || pinned === undefined ? undefined
       : workerHost(launch.workflowWorker, pinned.worker, launch.environment ?? {},
-        { token: authority.token, credential: authority.credential?.value, storageKey: authority.storageKey },
+        {
+          token: authority.token,
+          credential: authority.credential?.value,
+          storageKey: authority.storageKey,
+          extraSecrets: [authority.nativeWalletKey, authority.nativeMessagesReviewKey, authority.nativeScheduledMessages?.token],
+        },
         (offered) => Effect.runPromise(composed.workerEnvironment(offered)))
     installedWorker = workflowWorker
     const swap = timedSwap(composed.swap, () => rebuildRouter(), stop)
