@@ -374,7 +374,7 @@ export default withWorkspaceBarrels(defineConfig(
               const report = (node) => found.push({ node, message: "Reach another package's service with serviceOf or loadService of @elizaos/core, by the key its spec declares (spec/kinds/service.md)." })
               return {
                 MemberExpression: (node) => {
-                  const name = node.computed ? node.property.type === "Literal" && node.property.value : node.property.name
+                  const name = node.computed ? node.property.type === "Literal" ? node.property.value : node.property.type === "TemplateLiteral" && node.property.expressions.length === 0 ? node.property.quasis[0]?.value.cooked : undefined : node.property.name
                   const outer = node.parent.type === "ChainExpression" ? node.parent.parent : node.parent
                   if (typeof name === "string" && lookup.test(name) && !(outer.type === "UnaryExpression" && outer.operator === "typeof")) report(node)
                 },
