@@ -515,7 +515,7 @@ it('Android loopback Signal bridge adapter honors safety events before chat load
       cold, restored, safety: rotated.chats[0]?.safetyState, staleVerification, changedNumber, requests: pending.requests,
       missingDigits, blockedAfterMissingDigits, incompleteList, missingId, unknownState,
       incomplete, unconfirmed, unavailable, unavailableCreation, unavailableSend, incoming: incoming.requestState,
-      request, awaitingOwner, accepted, blocked, readUpTo: unread.readUpTo,
+      request, awaitingOwner, accepted, stillAccepted, blocked, readUpTo: unread.readUpTo,
       receipts: bridge.requests.filter((r) => r.path === "/read").length,
       sent: bridge.requests.filter((r) => r.path === "/send").map((r) => r.body?.text),
     }, {
