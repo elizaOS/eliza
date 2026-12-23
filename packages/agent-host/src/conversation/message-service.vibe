@@ -758,11 +758,13 @@ function cutToTurnContext(text: string): string {
 async function turnContextFor(runtime: AgentRuntime, message: Memory, group: boolean, signal: AbortSignal): Promise<string | undefined> {
   const { turnContext } = plannerProfileOf(runtime)
   if (turnContext === undefined || !turnContextSent(true, group, readTurnContext(message).observation?.sensitive === true)) return undefined
+  const ended = new AbortController()
   try {
-    const reading = Effect.tryPromise({ try: async (ended) => turnContext(message, ended), catch: toElizaError })
+    const reading = Effect.tryPromise({ try: async () => turnContext(message, ended.signal), catch: toElizaError })
     const text = await Effect.runPromise(Effect.timeout(reading, turnContextWaitMillis), { signal })
     return text === undefined || text.trim() === "" ? undefined : cutToTurnContext(text)
   } catch (error: unknown) {
+    ended.abort(error)
     signal.throwIfAborted()
     runtime.reportError("MessageService.turnContext", error, { roomId: message.roomId, messageId: message.id, diagnosticOnly: true })
     return undefined

@@ -234,9 +234,13 @@ describe("Fast chat hot-path optimizations", () => {
           .map(({ body }) => (body as { readonly messages: readonly { readonly role: string; readonly content?: unknown }[] }).messages)
       }
       const withoutOption = try converse(plain.id)
+      let failed: AbortSignal | undefined
       let unanswered: AbortSignal | undefined
       configurePlannerProfile(runtime, { turnContext: async ({ content }, signal) => {
-        if (content.text === "And now?") throw new Error("the view could not be read")
+        if (content.text === "And now?") {
+          failed = signal
+          throw new Error("the view could not be read")
+        }
         if (content.text === "Once more?") {
           unanswered = signal
           return Promise.withResolvers<string>().promise
@@ -258,6 +262,7 @@ describe("Fast chat hot-path optimizations", () => {
         afterTheWords: latestOf(0).indexOf("Hello there.") < latestOf(0).indexOf(marker) && latestOf(0).indexOf(marker) < latestOf(0).indexOf("FIRST_VIEW"),
         cutTo: cutBytes(latestOf(1)),
         stored: told(stored.map(({ content }) => ({ content }))),
+        endedOnFailure: failed?.aborted,
         stoppedWaiting: unanswered?.aborted,
       }, {
         requests: 5,
@@ -266,6 +271,7 @@ describe("Fast chat hot-path optimizations", () => {
         afterTheWords: true,
         cutTo: 16_384,
         stored: [],
+        endedOnFailure: true,
         stoppedWaiting: true,
       }))
     }, 120_000)
