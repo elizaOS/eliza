@@ -1,0 +1,13 @@
+// spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"
+import { assert, it } from "@effect/vitest"
+import { SlackFailureWire } from "../src/wire.schema.vibe"
+
+it("no Slack failure is reported under a blank code or message", () => {
+  const failure = { error: { code: "channel_not_found", message: "channel not found" } }
+  const decode = Schema.decodeUnknownOption(SlackFailureWire)
+  assert.isTrue(Option.isNone(decode({ error: { ...failure.error, code: "" } })))
+  assert.isTrue(Option.isNone(decode({ error: { ...failure.error, code: "   " } })))
+  assert.isTrue(Option.isNone(decode({ error: { ...failure.error, message: "" } })))
+  assert.isTrue(Option.isNone(decode({ error: { ...failure.error, message: "\t" } })))
+  assert.isTrue(Option.isSome(decode(failure)))
+})
