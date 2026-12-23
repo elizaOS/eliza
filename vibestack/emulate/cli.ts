@@ -476,6 +476,12 @@ export async function runEmulateCommand(
   const manifestPath = getFlag(parsed, "manifest") ?? DEFAULT_MANIFEST_PATH;
 
   try {
+    const maxPositionals = subcommand === "start" || subcommand === "stop" || subcommand === "ps" ? 1 : 0;
+    const knownSubcommand = ["audit", "status", "capture", "verify", "start", "stop", "ps"].includes(subcommand);
+    const positionalLimit = maxPositionals === 1 && getFlag(parsed, "service") !== undefined ? 0 : maxPositionals;
+    if (knownSubcommand && parsed.positionals.length > positionalLimit) {
+      throw new CliUsageError(`unexpected argument: ${parsed.positionals[positionalLimit]}`);
+    }
     if (subcommand === "audit") {
       const audit = auditExternalServices(resolvedRoot, { manifestPath });
       if (json) {
