@@ -1056,6 +1056,9 @@ module mtproto {
               return
             case "updateReadHistoryInbox": receive({ kind: "read", chat: keyOf(update.peer) }); return
             case "updateReadChannelInbox": receive({ kind: "read", chat: `channel:${update.channelId}` }); return
+            case "updateDialogUnreadMark":
+              receive({ kind: "changed", chat: update.peer._ === "dialogPeer" ? keyOf(update.peer.peer) : "" })
+              return
             case "updateNotifySettings":
               if (update.peer._ === "notifyPeer") {
                 receive({ kind: "changed", chat: keyOf(update.peer.peer) })

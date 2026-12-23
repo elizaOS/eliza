@@ -12,6 +12,7 @@ module fake {
     archived: boolean
     pinned: boolean
     muteUntil?: number
+    unreadMark?: boolean
     readInboxMaxId: number
   }
 
@@ -155,6 +156,7 @@ module fake {
       readonly entities?: readonly tl.TypeMessageEntity[]
       readonly replyMarkup?: tl.TypeReplyMarkup
     }): number
+    markUnreadElsewhere(chat: string, unread: boolean): void
     setBotCommands(chat: string, commands: readonly { readonly command: string; readonly description: string }[]): void
     setBotCallbackReply(reply: FakeBotCallbackReply): void
     setWebViewUrl(url: string): void
@@ -458,7 +460,7 @@ module fake {
         _: "dialog", peer: peerOfKey(chat.key), topMessage: top(chat)?.id ?? 0, readInboxMaxId: chat.readInboxMaxId, readOutboxMaxId: 0,
         unreadCount: waiting.length, unreadMentionsCount: waiting.filter((m) => m.mentioned).length, unreadReactionsCount: 0, unreadPollVotesCount: 0,
         notifySettings: { _: "peerNotifySettings", ...(chat.muteUntil === undefined ? {} : { muteUntil: chat.muteUntil }) },
-        ...(chat.pinned ? { pinned: true } : {}), ...(chat.archived ? { folderId: 1 } : {}),
+        ...(chat.pinned ? { pinned: true } : {}), ...(chat.archived ? { folderId: 1 } : {}), ...(chat.unreadMark ? { unreadMark: true } : {}),
       }
     }
 
@@ -1153,6 +1155,12 @@ module fake {
         messages.push(created)
         push(wrap([updateOf(created)]))
         return created.id
+      },
+      markUnreadElsewhere(key, unread) {
+        const chat = chatOf(key)
+        if (chat === undefined) throw new Error(`No fake chat ${key}`)
+        chat.unreadMark = unread
+        push(wrap([{ _: "updateDialogUnreadMark", ...(unread ? { unread: true as const } : {}), peer: { _: "dialogPeer", peer: peerOfKey(key) } }]))
       },
       setBotCommands(chat, commands) { botCommandsByChat.set(chat, commands) },
       setBotCallbackReply(reply) { botCallbackReply = reply },

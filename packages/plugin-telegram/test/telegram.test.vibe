@@ -206,6 +206,24 @@ async function until(check: () => boolean): Promise<void> {
   assert.isTrue(check())
 }
 
+it.live('Marking a chat unread or read on another device refreshes the chat list (spec/telegram/chats.md, "Story: Browse and search my Telegram chats")', () => withAgent(async (agent, fake) => {
+  const { phone } = agent
+  assert.strictEqual((await signIn(phone)).auth.stage, "Authenticated")
+  const inUnread = async (chat: string) => (await run(phone.chats({ filter: "unread", limit: 10 }))).chats.some((entry) => entry.chat === chat)
+  assert.strictEqual(await inUnread("channel:4001"), false)
+  const chatsHeard = () => agent.events.filter((event) => event.kind === "chats").length
+  const messagesHeard = (chat: string) => agent.events.filter((event) => event.kind === "messages" && event.chat === chat).length
+  let chatsBefore = chatsHeard()
+  const messagesBefore = messagesHeard("channel:4001")
+  fake.markUnreadElsewhere("channel:4001", true)
+  await until(() => chatsHeard() > chatsBefore && messagesHeard("channel:4001") > messagesBefore)
+  assert.strictEqual(await inUnread("channel:4001"), true)
+  chatsBefore = chatsHeard()
+  fake.markUnreadElsewhere("channel:4001", false)
+  await until(() => chatsHeard() > chatsBefore)
+  assert.strictEqual(await inUnread("channel:4001"), false)
+}))
+
 it.live('Meet Telegram\'s flood wait while signing in, and be refused until it passes, with no Telegram action offered (spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow")', () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
