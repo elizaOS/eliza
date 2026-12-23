@@ -160,7 +160,7 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
         if (window === undefined) return refused(400, "CALENDAR_RANGE_INVALID", "The range must run forward and span at most 370 days.")
         const found = await runPromise(calendar.search(window))
         if (found === undefined) return refused(409, "CALENDAR_NO_ACCOUNT", "No calendar account is active.")
-        const event: CalendarEvent | null = found.events.find((row) => Date.parse(row.endAt) > now) ?? null
+        const event: CalendarEvent | null = found.events.find((row) => Date.parse(row.startAt) >= now && Date.parse(row.endAt) > now) ?? found.events.find((row) => Date.parse(row.endAt) > now) ?? null
         const startsAt = event === null ? null : event.startAt
         return { status: 200, body: {
           event, readScope: { selection: "next_event", timeMin: found.timeMin, timeMax: found.timeMax, exhaustive: false },
