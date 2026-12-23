@@ -1065,7 +1065,7 @@ export class FaultArmory {
     const headers = sanitizeHeadersRecord(rule.headers);
     const normalized: FaultRule = {
       method: rule.method?.toUpperCase(),
-      path: rule.path,
+      path: rule.path.trim() || "*",
       namespace: rule.namespace ? sanitizeNamespace(rule.namespace) : undefined,
       status,
       retryAfter: rule.retryAfter,
