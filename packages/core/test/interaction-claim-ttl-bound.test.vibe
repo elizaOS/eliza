@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedInteractionClaimTtl } from "../src/messaging/interaction-sessions.vibe"
+
+it("NaN interaction claim ttl falls back to the default", () => {
+  assert.strictEqual(boundedInteractionClaimTtl(Number.NaN, 30000), 30000)
+  assert.strictEqual(boundedInteractionClaimTtl(Number.POSITIVE_INFINITY, 30000), 30000)
+  assert.strictEqual(boundedInteractionClaimTtl(undefined, 30000), 30000)
+  assert.strictEqual(boundedInteractionClaimTtl(5000, 30000), 5000)
+})

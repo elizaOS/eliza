@@ -23,6 +23,10 @@ module node {
 import { secureRandomBytes } from node
 
 export const MESSAGE_INTERACTION_SESSION_VERSION = 1 as const
+
+export function boundedInteractionClaimTtl(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
 export const MESSAGE_INTERACTION_CALLBACK_PREFIX = "is1:"
 export const MESSAGE_INTERACTION_CALLBACK_BYTES = 36
 
@@ -1199,7 +1203,7 @@ effect function consumeSession(
     response: args.response,
     claimId: createOpaqueMessageInteractionReference(),
     now,
-    claimTtlMs: options.claimTtlMs ?? 30_000,
+    claimTtlMs: boundedInteractionClaimTtl(options.claimTtlMs, 30_000),
   }))
   if (claim.status === "replay") {
     return { status: "replay", receipt: claim.receipt }
