@@ -451,8 +451,8 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         )
         assert.isTrue(typeof named === "object" && named !== null && "toolCalls" in named)
         assert.isTrue(typeof emptyTools === "string")
-        assert.isTrue(typeof choiceOnly === "string")
-        assert.isFalse(server.state.chatBodies.some((body) => body.includes('"tool_choice":"none"')))
+        assert.isTrue(typeof choiceOnly === "object" && choiceOnly !== null && "toolCalls" in choiceOnly)
+        assert.isTrue(server.state.chatBodies.some((body) => body.includes('"tool_choice":"none"')))
       })
     }),
   )
