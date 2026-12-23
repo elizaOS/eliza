@@ -3056,6 +3056,9 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
       [nearest.status, placesOf(nearest), osm.calls.length - callsBeforeDistance, distanceCall?.query.get("limit"), distanceCall?.query.get("viewbox"), distanceCall?.query.has("rankPreference")],
       [200, [["W4031000", "1 Pariser Platz"]], 1, "20", osm.calls[1]?.query.get("viewbox"), false]
     ))
+    try sync(() => osm.script({ kind: "mismatchedLookup" }))
+    const mismatched = try post("places/details", "osm-details-mismatched", { id: "N240109189" })
+    try check(() => assert.deepStrictEqual([mismatched.status, errorOf(mismatched)], [502, "provider_invalid_response"]))
   }), 60_000)
 
   it.live("Find the closest places, not the closest of the most relevant: a distance search reads Google's largest page and answers its nearest places first at the same quote, a relevance search keeps Google's order, and a distance rank with no point is refused before any call (spec/cloud/services/maps.md, \"Story: Find the closest places, not the closest of the most relevant\"; spec/cloud/services/maps.md, \"A search ranked by distance needs a point to measure from\"; spec/cloud/services/maps.md, \"A search ranked by distance reads the provider's largest page and answers its nearest places first\")", () => scoped(effect {
