@@ -9,6 +9,7 @@ import {
   changeAutomation, editPrompt, namedAutomations, normalizePromptCron, otherAutomations, promptRuns, runAutomation, schedulePrompt,
   type AutomationChangeKind, type AutomationRow, type OtherAutomations, type PromptEdit,
 } from "./automations.vibe"
+import { compareWorkflowName } from "./name-order.vibe"
 import { askedDay, clockWords, dayWords, instantWords, localDay, nextOccurrence, occurrencesOn, type NextCron, type Schedule } from "./when.vibe"
 import {
   confirmationAnswer, nameMatchTier, namedInWords, normalizeWorkflowName, ownerWords, ownerZone, resolveWorkflowReference, searchWorkflows,
@@ -113,7 +114,7 @@ function unusedName(name: string, taken: ReadonlySet<string>): string {
 }
 
 function sortedWorkflows<View extends WorkflowView>(workflows: readonly View[]): View[] {
-  return [...workflows].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+  return [...workflows].sort((a, b) => compareWorkflowName(a.name, b.name) || compareWorkflowName(a.id, b.id))
 }
 
 function compactWorkflowItem(workflow: WorkflowView) {
