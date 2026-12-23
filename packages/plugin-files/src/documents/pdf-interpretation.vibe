@@ -198,7 +198,7 @@ export effect function interpretPdf<A>(mimeType: string, input: Uint8Array, port
     }
     const visionText = typeof described === "string" ? described.trim() : ""
     const pageText: PageText = {
-      nativeNonempty: nativeText !== "", noOperators: page.operatorCount === 0, ocrRan: ocr !== undefined, ocrNonempty: ocrText !== null,
+      nativeNonempty: nativeText !== "", noOperators: page.operatorCount === 0, ocrRan: ocr !== undefined && png !== undefined, ocrNonempty: ocrText !== null,
       visionNonempty: visionText !== "", visionBlank: visionText === "[BLANK PAGE]",
     }
     const method = pageMethod(pageText)
