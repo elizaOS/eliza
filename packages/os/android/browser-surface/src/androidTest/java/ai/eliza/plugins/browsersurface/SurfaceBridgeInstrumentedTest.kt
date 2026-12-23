@@ -781,7 +781,7 @@ class SurfaceBridgeInstrumentedTest {
         val loaded = listen("navigationChanged")
         create("above-host", url = "http://reset.test/shop")
         val sites = listOf("http://reset.test/shop", "http://closed.test", "http://shop.site.test/empty",
-            "http://shop.site.test/insecure", "http://my_shop.test/{id}?q=a|b")
+            "http://shop.site.test/insecure", "http://closed.my_shop.test/{id}?q=a|b")
         for ((index, address) in sites.withIndex()) {
             if (index > 0) openPage(address)
             val stopped = arrived(loaded) { it.optString("currentUrl") == address && it.optBoolean("insecureOnly") }
@@ -798,6 +798,10 @@ class SurfaceBridgeInstrumentedTest {
             openPage("$origin/page")
             navigationChanged(loaded, "/page")
         }
+        openPage("http://my_shop.test/{id}?q=a|b")
+        val stranger = arrived(loaded) { it.optString("currentUrl").startsWith("https://my_shop.test/") }
+        assertTrue(stranger.toString(), stranger.getBoolean("securityBlocked"))
+        assertFalse(stranger.getBoolean("insecureOnly"))
     }
 
     // spec/os/browser/surface/commands.md, "A page on an intercepting surface reaches another origin only through a load the app asked for, and a held navigation is reported and changes nothing"
@@ -847,6 +851,7 @@ class SurfaceBridgeInstrumentedTest {
         SystemClock.sleep(2_000)
         assertTrue(state().getBoolean("insecureOnly"))
         assertEquals(2, sites.requests.count { it == "shop.site.test/again" })
+        replies.results.clear()
         call("reloadSurface") { put("id", SURFACE) }
         assertEquals("http://shop.site.test/again", arrived(loaded) { it.optBoolean("insecureOnly") }.getString("currentUrl"))
         assertEquals("a reload tries the secure version once more", 3, sites.requests.count { it == "shop.site.test/again" })
