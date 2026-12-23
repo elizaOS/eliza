@@ -209,7 +209,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
   const [firstStop, ...restStop] = params.stopSequences ?? []
   const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
   const tools = cloudTools(params)
-  const toolChoice = tools === undefined ? undefined : cloudToolChoice(params)
+  const toolChoice = cloudToolChoice(params)
   const request: ChatRequest = {
     model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
     messages: [firstMessage, ...restMessages],
@@ -242,7 +242,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     },
     catch: (cause) => new CloudModelFailed({ stage: "stream", status: 0, detail: cause instanceof Error ? cause.message : "Cloud chat stream interrupted." }),
   })
-  if (params.tools !== undefined && params.tools.length > 0) {
+  if ((params.tools !== undefined && params.tools.length > 0) || toolChoice !== undefined) {
     return { text: collected, toolCalls: streamedToolCalls(toolSlots) }
   }
   return collected
@@ -313,6 +313,7 @@ effect function executeAuthorizedBinary(
 
 type CloudTextHandler = {
   (runtime: IAgentRuntime, params: GenerateTextParams & { readonly tools: NonNullable<GenerateTextParams["tools"]> }): Promise<GenerateTextResult>
+  (runtime: IAgentRuntime, params: GenerateTextParams & { readonly toolChoice: NonNullable<GenerateTextParams["toolChoice"]> }): Promise<GenerateTextResult>
   (runtime: IAgentRuntime, params: GenerateTextParams): Promise<string>
 }
 
