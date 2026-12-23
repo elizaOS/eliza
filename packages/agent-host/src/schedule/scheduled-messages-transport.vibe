@@ -59,7 +59,7 @@ module node {
         const residentNonce = randomBytes(16).toString("hex")
         expectedNativeProof = signature(secret, "native", reply.nonce, residentNonce, window)
         const proof = signature(secret, "resident", reply.nonce, residentNonce, window)
-        socket.write(JSON.stringify({ nonce: residentNonce, proof, ...window }) + "\n")
+        socket.write(JSON.stringify({ nonce: residentNonce, proof, startAt: window.startAt, endAt: window.endAt }) + "\n")
       } else if ("check" in reply) {
         if (expectedNativeProof === undefined || reply.check !== checks + 1) return unavailable
         if (checks === 0) {
