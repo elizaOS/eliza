@@ -1,0 +1,43 @@
+// spec/nativeElizaTasks/index.md, "Story: Schedule a background wake without stacking duplicate requests"
+import { assert, it } from "@effect/vitest"
+import {
+  TaskScheduleRefused,
+  readTaskStatus,
+  type ElizaTasksPlugin,
+} from "../src/index.vibe"
+
+it.effect("no task status is reported stamped at a wake time that cannot hold or refused by blanks", effect () => {
+  let reply: Record<string, unknown> = {
+    supported: true,
+    platform: "ios",
+    refreshScheduled: true,
+    processingScheduled: false,
+    lastWakeFiredAtMs: 1700000000000,
+    lastWakeKind: "refresh",
+    reason: null,
+  }
+  const port = { getStatus: async () => reply } as unknown as ElizaTasksPlugin
+  const read = () => readTaskStatus(port) catch (error) =>
+    error instanceof TaskScheduleRefused ? "refused" : "other"
+  for (const bad of [
+    { ...reply, lastWakeFiredAtMs: -1 },
+    { ...reply, lastWakeFiredAtMs: 1700000000000.5 },
+    { ...reply, reason: "" },
+    { ...reply, reason: "   " },
+  ]) {
+    reply = bad
+    assert.strictEqual(try read(), "refused")
+  }
+  reply = {
+    supported: true,
+    platform: "ios",
+    refreshScheduled: true,
+    processingScheduled: false,
+    lastWakeFiredAtMs: 1700000000000,
+    lastWakeKind: "refresh",
+    reason: null,
+  }
+  assert.strictEqual((try readTaskStatus(port)).lastWakeFiredAtMs, 1700000000000)
+  reply = { ...reply, lastWakeFiredAtMs: null, lastWakeKind: null }
+  assert.strictEqual((try readTaskStatus(port)).lastWakeKind, null)
+})
