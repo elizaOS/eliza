@@ -30,6 +30,8 @@ import {
 import { Schemas as SignalSchemas } from "../gen/signal.effect.vibe"
 import { Schemas as AccountSchemas } from "../gen/signal__account.effect.vibe"
 import { createSignalFake } from "./signal-fake.vibe"
+import { registerSignalAccountConnector } from "../src/account/connector.vibe"
+import type { SignalAccount } from "../src/index.vibe"
 
 module nodeHelpers {
   import { createHash } from "node:crypto"
@@ -342,11 +344,15 @@ it.effect("Secondary device QR linking refuses companion linking on LinkedDevice
   const fake = createSignalFake()
   const account = try openSignalAccount({ api: fake.api, sessionFile: tmp.file, publish: () => undefined, notices: undefined })
   const qr = try account.startLinkQr("Alpha Phone")
+  const cancelled = try account.cancelOnboarding()
+  const qrAgain = try account.startLinkQr("Alpha Phone")
   const linked = try account.confirmLink("Alpha Phone")
   const companionRefused = try Effect.result(account.linkCompanion("sgnl://linkdevice?uuid=u2&pub_key=k2", true))
   try Effect.try(() => {
     assert.strictEqual(qr.auth.stage, "LinkSecondaryNaming")
     assert.ok(qr.qrUri?.startsWith("sgnl://linkdevice?uuid="))
+    assert.strictEqual(cancelled.qrUri, undefined)
+    assert.ok(qrAgain.qrUri?.startsWith("sgnl://linkdevice?uuid="))
     assert.strictEqual(linked.auth.stage, "Authenticated")
     assert.strictEqual(linked.auth.mode, "LinkedDevice")
     assert.strictEqual(linked.auth.deviceId, 2)
@@ -770,5 +776,33 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(signalBridgeAdmits(true, verifyBearerConstantTime("Bearer secret-token-123456", "secret-token-123456")), true)
     assert.strictEqual(signalBridgeAdmits(false, true), false)
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
+  })
+})
+
+it.effect("Signal connector listRooms follows chat pages past the first page (spec/signal/agent.md, \"Bounded reads run only while signed in and change nothing\")", effect () => {
+  const cursors: string[] = []
+  const chatRow = (chat: string, title: string) => ({
+    chat, title, kind: "DirectChat" as const, unread: 0, pinned: false, muted: false, archived: false,
+    blocked: false, requestState: "Accepted" as const, safetyState: "Verified" as const,
+    disappearingSeconds: 0 as const, isMember: true, isAdmin: false, adminOnly: false,
+  })
+  const account = {
+    chats: (query: { readonly cursor?: string }) => {
+      cursors.push(query.cursor ?? "")
+      return Effect.succeed(query.cursor === "c2"
+        ? { chats: [chatRow("aci:bob", "Bob"), chatRow("aci:carol", "Carol")], cursor: "", found: 3, unread: 0, requests: 0, now: 1000 }
+        : { chats: [chatRow("aci:alice", "Alice"), chatRow("aci:bob", "Bob")], cursor: "c2", found: 3, unread: 0, requests: 0, now: 1000 })
+    },
+  } as unknown as SignalAccount
+  let connector: { readonly listRooms: () => Promise<readonly { readonly target: { readonly channelId?: string } }[]> } | undefined
+  const runtime = {
+    agentId: "agent-1",
+    registerMessageConnector: (registered: typeof connector) => { connector = registered },
+  } as unknown as IAgentRuntime
+  registerSignalAccountConnector(runtime, account, "aci:owner")
+  const rooms = try tryPromise(() => connector!.listRooms())
+  try Effect.try(() => {
+    assert.deepStrictEqual(cursors, ["", "c2"])
+    assert.deepStrictEqual(rooms.map((room) => room.target.channelId), ["aci:alice", "aci:bob", "aci:carol"])
   })
 })
