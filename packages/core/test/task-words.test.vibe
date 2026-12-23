@@ -1,0 +1,255 @@
+// spec/core/scheduling.md, "Pausing affects later selections while admitted work retains its outcome"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  hasTaskTag,
+  readTaskBlockingFlag,
+  readTaskConfirmationFlag,
+  readTaskCount,
+  readTaskDuration,
+  readTaskIdentifier,
+  readTaskInstant,
+  readTaskList,
+  readTaskName,
+  readTaskPatchOutcome,
+  readTaskPausedFlag,
+  readTaskScheduleError,
+  readTaskWakeInstant,
+  readTaskWorker,
+  readTaskWorkerResult,
+  snapshotTaskRecord,
+  snapshotTaskWords,
+  taskRepeatDueAt,
+} from "../src/services/task-words.vibe"
+
+const ID = "11111111-1111-4111-8111-111111111111"
+
+function repeatTask(metadata: Record<string, unknown> = {}) {
+  return {
+    id: ID,
+    name: "worker-a",
+    tags: ["queue", "repeat"],
+    metadata: { updateInterval: 60_000, updatedAt: 1_700_000_000_000, ...metadata },
+  }
+}
+
+describe("task service words", () => {
+  it("reads clean words exactly, with positive controls", () => {
+    assert.strictEqual(readTaskIdentifier(ID), ID)
+    assert.strictEqual(readTaskIdentifier(` ${ID} `), ID)
+    assert.strictEqual(readTaskName(" worker-a "), "worker-a")
+    assert.strictEqual(hasTaskTag(["queue", "repeat"], "repeat"), true)
+    assert.strictEqual(readTaskPausedFlag(true), true)
+    assert.strictEqual(readTaskPausedFlag(false), false)
+    assert.strictEqual(readTaskConfirmationFlag(true), true)
+    assert.strictEqual(readTaskBlockingFlag(undefined), true)
+    assert.strictEqual(readTaskBlockingFlag(false), false)
+    assert.strictEqual(readTaskInstant(1_700_000_000_000), 1_700_000_000_000)
+    assert.strictEqual(readTaskInstant(1_700_000_000_000n), 1_700_000_000_000)
+    assert.strictEqual(
+      readTaskInstant("2026-12-23T00:00:00.000Z"),
+      Date.parse("2026-12-23T00:00:00.000Z"),
+    )
+    assert.strictEqual(readTaskDuration(60_000), 60_000)
+    assert.strictEqual(readTaskCount(3), 3)
+    assert.strictEqual(readTaskWakeInstant(1_700_000_000_000), 1_700_000_000_000)
+    assert.strictEqual(readTaskPatchOutcome("patched"), "patched")
+    assert.strictEqual(readTaskPatchOutcome("unsupported"), "unsupported")
+    const words = snapshotTaskWords(repeatTask())
+    assert.strictEqual(words.isRepeat, true)
+    assert.strictEqual(words.invalidScheduleField, undefined)
+    assert.strictEqual(words.lastRanAtMs, 1_700_000_000_000)
+    assert.strictEqual(taskRepeatDueAt(words, false), 1_700_000_060_000)
+  })
+
+  it("folds the protective repeat tag and paused flag", () => {
+    for (const tag of [" Repeat ", "REPEAT", "rep\u200beat", "re-peat", "repeat\u202e"]) {
+      assert.strictEqual(hasTaskTag([tag], "repeat"), true, tag)
+    }
+    for (const paused of [true, 1, "true", " TRUE ", "yes", "tr\u200bue"]) {
+      assert.strictEqual(readTaskPausedFlag(paused), true, String(paused))
+    }
+    for (const paused of [false, 0, "false", "no", "", null, undefined, {}, []]) {
+      assert.strictEqual(readTaskPausedFlag(paused), false, String(paused))
+    }
+    assert.strictEqual(snapshotTaskWords(repeatTask({ paused: "false" })).paused, false)
+    assert.strictEqual(snapshotTaskWords(repeatTask({ paused: "true" })).paused, true)
+  })
+
+  it("never reads a bare tags string by substring", () => {
+    assert.strictEqual(hasTaskTag("repeat", "repeat"), false)
+    assert.strictEqual(hasTaskTag("nonrepeat", "repeat"), false)
+    assert.strictEqual(hasTaskTag({ includes: () => true }, "repeat"), false)
+    assert.strictEqual(hasTaskTag([42, null, "queue"], "repeat"), false)
+    assert.strictEqual(snapshotTaskWords({ ...repeatTask(), tags: "nonrepeat" }).isRepeat, false)
+  })
+
+  it("reads confirmation and blocking-lift words exactly", () => {
+    for (const bad of ["true", 1, "yes", " TRUE ", {}, []]) {
+      assert.strictEqual(readTaskConfirmationFlag(bad), false, String(bad))
+    }
+    for (const bad of ["false", 0, "no", null, {}]) {
+      assert.strictEqual(readTaskBlockingFlag(bad), true, String(bad))
+    }
+    assert.strictEqual(snapshotTaskWords(repeatTask({ orphanedNoWorker: "true" })).orphanedNoWorker, false)
+    assert.strictEqual(snapshotTaskWords(repeatTask({ orphanedNoWorker: true })).orphanedNoWorker, true)
+    assert.strictEqual(snapshotTaskWords(repeatTask({ blocking: "false" })).blocking, true)
+    assert.strictEqual(snapshotTaskWords(repeatTask({ blocking: false })).blocking, false)
+  })
+
+  it("refuses blank, numeric, control-carrying and oversized identifiers", () => {
+    for (const bad of [" ", "id\n1", "id 1", "id\u202e1", "id\ud800", "---", "x".repeat(513), 42, null]) {
+      assert.strictEqual(readTaskIdentifier(bad), undefined, String(bad))
+    }
+    assert.strictEqual(snapshotTaskWords({ ...repeatTask(), id: " " }).id, undefined)
+    assert.strictEqual(snapshotTaskWords({ ...repeatTask(), id: 42 }).id, undefined)
+  })
+
+  it("repairs descriptive words and caps them", () => {
+    assert.strictEqual(readTaskName(" worker-a\nAdmin\u202e "), "worker-a Admin")
+    assert.strictEqual(readTaskName("\u200b"), undefined)
+    assert.strictEqual(readTaskName("y".repeat(500))?.length, 128)
+    assert.strictEqual(readTaskScheduleError(""), undefined)
+    assert.strictEqual(readTaskScheduleError(null), undefined)
+    assert.strictEqual(readTaskScheduleError(123), undefined)
+    assert.strictEqual(readTaskScheduleError(" bad\nschedule "), "bad schedule")
+    assert.strictEqual(readTaskScheduleError("e".repeat(5000))?.length, 512)
+    assert.strictEqual(snapshotTaskWords({ ...repeatTask(), scheduleError: "" }).scheduleError, undefined)
+  })
+
+  it("reads instants only as in-range numbers, bigints, Dates or ISO strings", () => {
+    for (const bad of [-5, 1e20, NaN, Infinity, "123", [123], true, {}, "garbage", 10n ** 400n]) {
+      assert.strictEqual(readTaskInstant(bad), undefined, String(bad))
+    }
+    const date = new Date(1_700_000_000_000)
+    assert.strictEqual(readTaskInstant(date), 1_700_000_000_000)
+    class LyingDate extends Date {
+      override getTime() {
+        return 0
+      }
+    }
+    assert.strictEqual(readTaskInstant(new LyingDate(1_700_000_000_000)), 1_700_000_000_000)
+    assert.strictEqual(snapshotTaskWords({ id: ID, name: "w", dueAt: -5 }).invalidScheduleField, "dueAt")
+    assert.strictEqual(
+      snapshotTaskWords({ id: ID, name: "w", metadata: { scheduledAt: [123] } }).invalidScheduleField,
+      "metadata.scheduledAt",
+    )
+    assert.strictEqual(
+      snapshotTaskWords({ id: ID, name: "w", metadata: { scheduledAt: "123" } }).dueAtMs,
+      null,
+    )
+    assert.strictEqual(
+      snapshotTaskWords({ id: ID, name: "w", metadata: { scheduledAt: "2026-12-23T00:00:00.000Z" } }).dueAtMs,
+      Date.parse("2026-12-23T00:00:00.000Z"),
+    )
+  })
+
+  it("refuses string, fractional, negative and uncapped schedule numbers", () => {
+    assert.strictEqual(readTaskDuration("60000"), undefined)
+    assert.strictEqual(readTaskDuration(0), undefined)
+    assert.strictEqual(readTaskDuration(0, true), 0)
+    assert.strictEqual(readTaskDuration(1e20), undefined)
+    assert.strictEqual(readTaskCount(2.5), undefined)
+    assert.strictEqual(readTaskCount("2"), undefined)
+    assert.strictEqual(readTaskCount(-1), undefined)
+    assert.strictEqual(readTaskWakeInstant(9007199254740991), undefined)
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ updateInterval: "60000" }, "metadata.updateInterval"],
+      [{ updateInterval: 1e20 }, "metadata.updateInterval"],
+      [{ updatedAt: NaN }, "metadata.updatedAt"],
+      [{ updatedAt: -5 }, "metadata.updatedAt"],
+      [{ notBefore: 1e20 }, "metadata.notBefore"],
+      [{ notAfter: "5" }, "metadata.notAfter"],
+      [{ wakeAt: 9007199254740991 }, "metadata.wakeAt"],
+      [{ wakeRevision: 1.5 }, "metadata.wakeRevision"],
+      [{ failureCount: "2" }, "metadata.failureCount"],
+      [{ failureCount: 2.5 }, "metadata.failureCount"],
+      [{ baseInterval: 1e20 }, "metadata.baseInterval"],
+      [{ maxFailures: 2.5 }, "metadata.maxFailures"],
+      [{ maxFailures: NaN }, "metadata.maxFailures"],
+    ]
+    for (const [metadata, field] of cases) {
+      assert.strictEqual(snapshotTaskWords(repeatTask(metadata)).invalidScheduleField, field, field)
+    }
+    assert.strictEqual(snapshotTaskWords(repeatTask({ maxFailures: Infinity })).invalidScheduleField, undefined)
+    assert.strictEqual(snapshotTaskWords(repeatTask({ maxFailures: 0 })).invalidScheduleField, undefined)
+    assert.strictEqual(snapshotTaskWords(repeatTask({ failureCount: 2 })).failureCount, 2)
+  })
+
+  it("never lets a malformed metadata field spread index keys", () => {
+    assert.deepStrictEqual(snapshotTaskRecord("abc"), {})
+    assert.deepStrictEqual(snapshotTaskRecord([1, 2]), {})
+    assert.deepStrictEqual(snapshotTaskWords({ ...repeatTask(), metadata: "abc" }).metadata, {})
+    const snapshot = snapshotTaskRecord({ keep: 1, ["__proto__"]: { polluted: true } })
+    assert.deepStrictEqual(snapshot, { keep: 1 })
+    assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+  })
+
+  it("snapshots changing and throwing getters exactly once", () => {
+    let reads = 0
+    const changing = {
+      get id() {
+        reads += 1
+        return reads === 1 ? ID : "other-id"
+      },
+      name: "worker-a",
+      tags: ["repeat"],
+      metadata: { updateInterval: 1000 },
+    }
+    assert.strictEqual(snapshotTaskWords(changing).id, ID)
+    assert.strictEqual(reads, 1)
+    const throwing = {
+      id: ID,
+      name: "worker-a",
+      get tags() {
+        throw new Error("boom")
+      },
+      get metadata() {
+        throw new Error("boom")
+      },
+    }
+    const words = snapshotTaskWords(throwing)
+    assert.strictEqual(words.id, ID)
+    assert.strictEqual(words.isRepeat, false)
+    assert.deepStrictEqual(words.metadata, {})
+  })
+
+  it("reads worker, result and patch-outcome words exactly", () => {
+    const worker = {
+      marker: "bound",
+      execute(this: { marker: string }) {
+        return this.marker
+      },
+      shouldRun: "yes",
+    }
+    const read = readTaskWorker(worker)
+    assert.strictEqual(read.execute?.(), "bound")
+    assert.strictEqual(read.shouldRun, undefined)
+    assert.strictEqual(readTaskWorker(null).execute, undefined)
+    assert.strictEqual(readTaskWorkerResult({ preserveTask: true }).preserveTask, true)
+    for (const bad of ["false", "true", 1, {}]) {
+      assert.strictEqual(readTaskWorkerResult({ preserveTask: bad }).preserveTask, false, String(bad))
+    }
+    assert.strictEqual(readTaskWorkerResult("preserve").preserveTask, false)
+    for (const bad of ["Unsupported", "garbage", "", null, 42, {}]) {
+      assert.strictEqual(readTaskPatchOutcome(bad), undefined, String(bad))
+    }
+    assert.strictEqual(readTaskPatchOutcome("missing"), "missing")
+  })
+
+  it("reads only a real task list and a finite last-ran instant", () => {
+    assert.deepStrictEqual(readTaskList("ab"), [])
+    assert.deepStrictEqual(readTaskList(null), [])
+    assert.strictEqual(readTaskList([repeatTask()]).length, 1)
+    assert.strictEqual(snapshotTaskWords(repeatTask({ updatedAt: NaN })).lastRanAtMs, 0)
+    assert.strictEqual(
+      snapshotTaskWords({ ...repeatTask(), updatedAt: "garbage", metadata: { updateInterval: 1000 } }).lastRanAtMs,
+      0,
+    )
+    assert.strictEqual(
+      snapshotTaskWords({ ...repeatTask(), updatedAt: 10n ** 400n, metadata: { updateInterval: 1000 } }).lastRanAtMs,
+      0,
+    )
+    assert.strictEqual(snapshotTaskWords(repeatTask({ lastError: 42 })).lastError, undefined)
+    assert.strictEqual(snapshotTaskWords(repeatTask({ lastError: "x".repeat(5000) })).lastError?.length, 512)
+  })
+})

@@ -1,0 +1,486 @@
+// spec/core/scheduling.md, "Pausing affects later selections while admitted work retains its outcome"
+//
+// One shared reader for the core task-service words: the task identifier
+// and name, the repeat tag, the paused, orphaned and blocking flags, the
+// schedule error, the due, scheduled, updated and wake instants, the
+// interval, offset, failure-count and failure-cap numbers, the last
+// error, the worker execute and preflight functions, the worker result
+// preservation, next-interval and next-wake words, and the metadata
+// patch outcome.
+//
+// The decoding follows what each word can do. Words that only protect
+// read folded: the repeat tag (it is what stops a task being deleted
+// after it runs) and the paused flag fold case, padding, separators and
+// invisible characters, and a paused word written as "true" or 1 still
+// pauses, because a respelling there must not talk the service out of
+// a protection. Words that confirm or authorise read exactly: only the
+// exact boolean true marks a task orphaned-by-no-worker (the word that
+// authorises an automatic resume) or preserves a task on a worker's
+// say-so, and only the exact boolean false lifts blocking, so a
+// respelled, padded or unknown confirmation stays unconfirmed instead
+// of being folded into one. The patch outcome is likewise exact: only
+// "patched", "missing" and "unsupported" are outcomes, and anything
+// else fails loudly instead of being read as a successful patch.
+// Descriptive words (name, schedule error, last error) read trimmed and
+// repaired, with control, bidi and invisible characters removed and a
+// length cap, and the identifier reads as a clean token. Instants read
+// as a finite in-range millisecond number, bigint, intrinsic Date or
+// ISO-date string; durations and counts read as finite, capped numbers
+// and safe integers, so a string, fraction, negative or far-future
+// number is an invalid schedule field rather than arithmetic input.
+//
+// Each site used to read these words bare, and read most of them more
+// than once, so a changing getter answered one identifier to the
+// executing set and another to the delete, and a throwing tags or
+// metadata getter crashed the whole tick. A tags field stored as the
+// string "nonrepeat" counted as repeating by substring, while a repeat
+// tag respelled with padding, case or a zero-width character did not,
+// so the task was deleted after one run. The paused word was read three
+// ways at once: "false" paused in validation but not in status, and
+// "true" or 1 paused in validation while status and the quarantine
+// guard read it as unpaused. A blank, numeric, newline-carrying or
+// five-thousand-character identifier passed, a padded name missed its
+// worker and the task was orphan-quarantined, an empty, null or numeric
+// schedule error blocked a task forever, and a metadata field stored as
+// a string or array was spread into persisted index keys. A scheduledAt
+// stored as an array or a toString object, or as the bare string "123",
+// read as a year-123 instant, a negative or far-future dueAt passed, a
+// NaN, negative or huge updatedAt propagated into next-run arithmetic,
+// a failure count stored as the string "2" concatenated to "21" and
+// auto-paused the task, fractional failure counts and uncapped
+// intervals, offsets and next intervals passed, a worker result saying
+// preserveTask: "false" preserved the task forever, and any patch
+// outcome at all, including "Unsupported" or garbage, was read as a
+// successful patch so the bookkeeping silently never persisted.
+//
+// Every word now reads once, from a snapshot of its own record, before
+// validation, execution or bookkeeping, so every site reads the same
+// words and an unreadable field reads as absent instead of throwing.
+import { isObjectRecord } from "../utils/type-guards.vibe"
+import { toWellFormedUnicode, truncateWellFormed } from "../utils/unicode.vibe"
+
+const TASK_IDENTIFIER_MAX_CHARS = 512
+const TASK_NAME_MAX_CHARS = 128
+const TASK_ERROR_MAX_CHARS = 512
+const TASK_MAX_INSTANT_MS = 253402300799999
+const TASK_MAX_DURATION_MS = 315576000000
+
+const TASK_INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/u
+const TASK_INVISIBLE_ALL = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu
+const TASK_WHITESPACE = /\s/u
+const TASK_ALPHANUMERIC = /[\p{L}\p{N}]/u
+
+function foldProtectiveWord(value: string): string {
+  return value
+    .replace(TASK_INVISIBLE_ALL, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/gu, "")
+}
+
+export function isTaskRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  return isObjectRecord(value)
+}
+
+// Reads each own enumerable field of a record exactly once. A field
+// whose getter throws, a prototype-polluting key, and a value that is
+// not a record at all read as absent, so a changing or throwing getter
+// cannot answer one word to validation and another to execution, and a
+// metadata field stored as a string or array cannot spread index keys
+// into the persisted record.
+export function snapshotTaskRecord(
+  value: unknown,
+): Record<string, unknown> {
+  const snapshot: Record<string, unknown> = {}
+  if (!isObjectRecord(value)) return snapshot
+  let keys: string[]
+  try {
+    keys = Object.keys(value)
+  } catch {
+    return snapshot
+  }
+  for (const key of keys) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+      continue
+    }
+    try {
+      const field: unknown = value[key]
+      if (field !== undefined) snapshot[key] = field
+    } catch {
+      // An unreadable field reads as absent.
+    }
+  }
+  return snapshot
+}
+
+export function readTaskList(value: unknown): unknown[] {
+  if (!Array.isArray(value)) return []
+  try {
+    return [...value]
+  } catch {
+    return []
+  }
+}
+
+export function readTaskIdentifier(
+  value: unknown,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || trimmed.length > TASK_IDENTIFIER_MAX_CHARS
+    || TASK_WHITESPACE.test(trimmed)
+    || TASK_INVISIBLE.test(trimmed)
+    || toWellFormedUnicode(trimmed) !== trimmed
+    || !TASK_ALPHANUMERIC.test(trimmed)
+  ) {
+    return undefined
+  }
+  return trimmed
+}
+
+export function readTaskDescriptive(
+  value: unknown,
+  maxChars: number = TASK_NAME_MAX_CHARS,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const repaired = toWellFormedUnicode(
+    value.replace(TASK_INVISIBLE_ALL, " "),
+  )
+    .replace(/\s+/gu, " ")
+    .trim()
+  if (repaired.length === 0) return undefined
+  return truncateWellFormed(repaired, maxChars).trim() || undefined
+}
+
+export function readTaskName(value: unknown): string | undefined {
+  return readTaskDescriptive(value, TASK_NAME_MAX_CHARS)
+}
+
+export function readTaskScheduleError(
+  value: unknown,
+): string | undefined {
+  return readTaskDescriptive(value, TASK_ERROR_MAX_CHARS)
+}
+
+export function readTaskLastError(value: unknown): string | undefined {
+  return readTaskDescriptive(value, TASK_ERROR_MAX_CHARS)
+}
+
+// The repeat tag protects a task from deletion after it runs, so it
+// folds; the tags field itself must be an array of words, never a bare
+// string matched by substring.
+export function hasTaskTag(tags: unknown, word: string): boolean {
+  if (!Array.isArray(tags)) return false
+  const foldedWord = foldProtectiveWord(word)
+  try {
+    const length = Math.min(tags.length, 10_000)
+    for (let index = 0; index < length; index += 1) {
+      let entry: unknown
+      try {
+        entry = tags[index]
+      } catch {
+        continue
+      }
+      if (
+        typeof entry === "string"
+        && foldProtectiveWord(entry) === foldedWord
+      ) {
+        return true
+      }
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+// The paused flag only protects, so it folds: "true", "TRUE", "yes"
+// and 1 pause exactly as the boolean true does, and "false" no longer
+// pauses by truthiness.
+export function readTaskPausedFlag(value: unknown): boolean {
+  if (value === true || value === 1) return true
+  if (typeof value !== "string") return false
+  const folded = foldProtectiveWord(value)
+  return folded === "true" || folded === "yes" || folded === "1"
+}
+
+// Confirmation and authorisation words read exactly: only the boolean
+// true confirms, so a respelled or unknown word stays unconfirmed.
+export function readTaskConfirmationFlag(value: unknown): boolean {
+  return value === true
+}
+
+// Blocking protects against concurrent execution; only the exact
+// boolean false its producers issue lifts it.
+export function readTaskBlockingFlag(value: unknown): boolean {
+  return value !== false
+}
+
+export function readTaskInstant(value: unknown): number | undefined {
+  let instant: number | undefined
+  if (typeof value === "number") {
+    instant = value
+  } else if (typeof value === "bigint") {
+    instant = value >= 0n && value <= BigInt(TASK_MAX_INSTANT_MS)
+      ? Number(value)
+      : undefined
+  } else if (value instanceof Date) {
+    try {
+      instant = Date.prototype.getTime.call(value)
+    } catch {
+      instant = undefined
+    }
+  } else if (typeof value === "string") {
+    const trimmed = value.trim()
+    if (
+      trimmed.length <= 64
+      && !TASK_INVISIBLE.test(trimmed)
+      && /^\d{4}-\d{2}-\d{2}/u.test(trimmed)
+    ) {
+      const parsed = Date.parse(trimmed)
+      instant = Number.isNaN(parsed) ? undefined : parsed
+    }
+  }
+  if (
+    instant === undefined
+    || !Number.isFinite(instant)
+    || instant < 0
+    || instant > TASK_MAX_INSTANT_MS
+  ) {
+    return undefined
+  }
+  return Math.floor(instant)
+}
+
+export function readTaskDuration(
+  value: unknown,
+  allowZero: boolean = false,
+): number | undefined {
+  if (typeof value !== "number") return undefined
+  if (
+    !Number.isFinite(value)
+    || value < 0
+    || value > TASK_MAX_DURATION_MS
+    || (!allowZero && value === 0)
+  ) {
+    return undefined
+  }
+  return value
+}
+
+export function readTaskCount(value: unknown): number | undefined {
+  return typeof value === "number"
+    && Number.isSafeInteger(value)
+    && value >= 0
+    ? value
+    : undefined
+}
+
+export function readTaskWakeInstant(
+  value: unknown,
+): number | undefined {
+  const count = readTaskCount(value)
+  return count !== undefined && count <= TASK_MAX_INSTANT_MS
+    ? count
+    : undefined
+}
+
+export type TaskPatchOutcome = "patched" | "missing" | "unsupported"
+
+// The patch outcome is exact: an unknown or respelled outcome is not a
+// successful patch, so the caller can fail loudly instead of dropping
+// the bookkeeping.
+export function readTaskPatchOutcome(
+  value: unknown,
+): TaskPatchOutcome | undefined {
+  return value === "patched" || value === "missing" || value === "unsupported"
+    ? value
+    : undefined
+}
+
+export interface TaskWorkerWords {
+  execute:
+    | ((...args: never[]) => unknown)
+    | undefined
+  shouldRun:
+    | ((...args: never[]) => unknown)
+    | undefined
+}
+
+export function readTaskWorker(value: unknown): TaskWorkerWords {
+  const snapshot = snapshotTaskRecord(value)
+  return {
+    execute: typeof snapshot.execute === "function"
+      ? (snapshot.execute as (...args: never[]) => unknown).bind(value)
+      : undefined,
+    shouldRun: typeof snapshot.shouldRun === "function"
+      ? (snapshot.shouldRun as (...args: never[]) => unknown).bind(value)
+      : undefined,
+  }
+}
+
+export interface TaskWorkerResultWords {
+  preserveTask: boolean
+  nextInterval: unknown
+  nextWakeAt: unknown
+}
+
+export function readTaskWorkerResult(
+  value: unknown,
+): TaskWorkerResultWords {
+  const snapshot = snapshotTaskRecord(value)
+  return {
+    preserveTask: readTaskConfirmationFlag(snapshot.preserveTask),
+    nextInterval: snapshot.nextInterval,
+    nextWakeAt: snapshot.nextWakeAt,
+  }
+}
+
+export interface TaskWords {
+  id: string | undefined
+  name: string | undefined
+  isRepeat: boolean
+  paused: boolean
+  orphanedNoWorker: boolean
+  blocking: boolean
+  scheduleError: string | undefined
+  dueAtMs: number | null
+  metadata: Record<string, unknown>
+  updatedAtMs: number | undefined
+  updateInterval: number | undefined
+  baseInterval: number | undefined
+  notBefore: number | undefined
+  notAfter: number | undefined
+  wakeAt: number | undefined
+  wakeRevision: number | undefined
+  failureCount: number | undefined
+  maxFailures: number | undefined
+  lastError: string | undefined
+  lastRanAtMs: number
+  invalidScheduleField: string | undefined
+}
+
+function invalidScheduleFieldOf(
+  task: Record<string, unknown>,
+  metadata: Record<string, unknown>,
+  isRepeat: boolean,
+): string | undefined {
+  if (task.dueAt != null && readTaskInstant(task.dueAt) === undefined) {
+    return "dueAt"
+  }
+  if (
+    metadata.scheduledAt != null
+    && readTaskInstant(metadata.scheduledAt) === undefined
+  ) {
+    return "metadata.scheduledAt"
+  }
+  if (!isRepeat) return undefined
+  if (readTaskDuration(metadata.updateInterval) === undefined) {
+    return "metadata.updateInterval"
+  }
+  if (
+    metadata.updatedAt != null
+    && readTaskInstant(metadata.updatedAt) === undefined
+  ) {
+    return "metadata.updatedAt"
+  }
+  for (const field of ["notBefore", "notAfter"] as const) {
+    if (
+      metadata[field] != null
+      && readTaskDuration(metadata[field], true) === undefined
+    ) {
+      return `metadata.${field}`
+    }
+  }
+  if (
+    metadata.wakeAt != null
+    && readTaskWakeInstant(metadata.wakeAt) === undefined
+  ) {
+    return "metadata.wakeAt"
+  }
+  if (
+    metadata.wakeRevision != null
+    && readTaskCount(metadata.wakeRevision) === undefined
+  ) {
+    return "metadata.wakeRevision"
+  }
+  if (
+    metadata.failureCount != null
+    && readTaskCount(metadata.failureCount) === undefined
+  ) {
+    return "metadata.failureCount"
+  }
+  if (
+    metadata.baseInterval != null
+    && readTaskDuration(metadata.baseInterval) === undefined
+  ) {
+    return "metadata.baseInterval"
+  }
+  const maxFailures = metadata.maxFailures
+  if (
+    maxFailures != null
+    && maxFailures !== Infinity
+    && !(
+      typeof maxFailures === "number"
+      && Number.isFinite(maxFailures)
+      && Number.isInteger(maxFailures)
+    )
+  ) {
+    return "metadata.maxFailures"
+  }
+  return undefined
+}
+
+// Snapshots one task record and decodes every word the service reads
+// from it, exactly once.
+export function snapshotTaskWords(value: unknown): TaskWords {
+  const task = snapshotTaskRecord(value)
+  const metadata = snapshotTaskRecord(task.metadata)
+  const isRepeat = hasTaskTag(task.tags, "repeat")
+  const dueAtMs = task.dueAt != null
+    ? (readTaskInstant(task.dueAt) ?? null)
+    : metadata.scheduledAt != null
+      ? (readTaskInstant(metadata.scheduledAt) ?? null)
+      : null
+  const updatedAtMs = readTaskInstant(metadata.updatedAt)
+  const lastRanAtMs = updatedAtMs ?? readTaskInstant(task.updatedAt) ?? 0
+  const maxFailures = metadata.maxFailures
+  return {
+    id: readTaskIdentifier(task.id),
+    name: readTaskName(task.name),
+    isRepeat,
+    paused: readTaskPausedFlag(metadata.paused),
+    orphanedNoWorker: readTaskConfirmationFlag(metadata.orphanedNoWorker),
+    blocking: readTaskBlockingFlag(metadata.blocking),
+    scheduleError: readTaskScheduleError(task.scheduleError),
+    dueAtMs,
+    metadata,
+    updatedAtMs,
+    updateInterval: readTaskDuration(metadata.updateInterval),
+    baseInterval: readTaskDuration(metadata.baseInterval),
+    notBefore: readTaskDuration(metadata.notBefore, true),
+    notAfter: readTaskDuration(metadata.notAfter, true),
+    wakeAt: readTaskWakeInstant(metadata.wakeAt),
+    wakeRevision: readTaskCount(metadata.wakeRevision),
+    failureCount: readTaskCount(metadata.failureCount),
+    maxFailures: typeof maxFailures === "number" ? maxFailures : undefined,
+    lastError: readTaskLastError(metadata.lastError),
+    lastRanAtMs,
+    invalidScheduleField: invalidScheduleFieldOf(task, metadata, isRepeat),
+  }
+}
+
+export function taskRepeatDueAt(
+  words: TaskWords,
+  atomicWake: boolean,
+): number {
+  const idealNextRun = words.lastRanAtMs + (words.updateInterval ?? 0)
+  const wakeAt = atomicWake && !words.failureCount
+    ? words.wakeAt
+    : undefined
+  return Math.min(idealNextRun - (words.notBefore ?? 0), wakeAt ?? Infinity)
+}
