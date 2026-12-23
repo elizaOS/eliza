@@ -115,7 +115,7 @@ class BrowserSurfaceRequestsTest {
         for (facebook in listOf("https://www.facebook.com/dialog/oauth?client_id=1", "https://m.facebook.com/v19.0/dialog/oauth?state={\"a\":1}|2",
                 "https://facebook.com/V2.1/Dialog/OAuth/", "https://www.facebook.com/dialog/oauth"))
             assertEquals(facebook, "facebook", BrowserPageHandoffs.identityProvider(facebook))
-        for (page in listOf("https://www.facebook.com/grace", "https://www.facebook.com/", "https://www.facebook.com/login?next=/dialog/oauth",
+        for (page in listOf("https://www.facebook.com/somepage", "https://www.facebook.com/", "https://www.facebook.com/login?next=/dialog/oauth",
                 "https://www.facebook.com/#/dialog/oauth", "https://notfacebook.com/dialog/oauth", "https://facebook.com.evil.test/dialog/oauth",
                 "https://accounts.google.com.evil.test/", "https://myaccounts.google.com/", "https://google.com/accounts", "https://evil.test/accounts.google.com",
                 "http://accounts.google.com/", "http://www.facebook.com/dialog/oauth", "https://user@accounts.google.com/", "about:blank", null))
