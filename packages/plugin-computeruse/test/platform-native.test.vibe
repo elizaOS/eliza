@@ -1,6 +1,6 @@
 // spec/computerUse/index.md, "Story: Control an authorized computer session"
 import { assert, describe, it } from "@effect/vitest"
-import { listNativeDirectory, resolveCanonicalPath, sendCdpCommand } from "../src/index.vibe"
+import { listNativeDirectory, resolveCanonicalPath, sendCdpCommand, spawnDetachedApp } from "../src/index.vibe"
 import { createFileJourneyFixture, startClosingCdpWsServer } from "./support/native-fixtures.ts"
 
 describe('platform-native path canonicalization, directory listing, and CDP transport (spec/computerUse/index.md, "Story: Control an authorized computer session")', () => {
@@ -31,6 +31,16 @@ describe('platform-native path canonicalization, directory listing, and CDP tran
         },
         promise(() => fixture.cleanup()),
       )
+    },
+  )
+
+  it.effect('returns pid 0 without crashing when a detached app binary does not exist (spec/computerUse/index.md, "Story: Control an authorized computer session")', () =>
+    effect {
+      const pid = spawnDetachedApp("definitely-not-a-real-binary-eliza-test", [], {})
+      try promise(() => new Promise((resolve) => setTimeout(resolve, 100)))
+      try Effect.try(() => {
+        assert.strictEqual(pid, 0)
+      })
     },
   )
 
