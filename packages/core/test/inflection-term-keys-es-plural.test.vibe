@@ -1,0 +1,19 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { inflectionTermKeys } from "../src/utils/inflection-term-keys.vibe"
+
+describe("inflectionTermKeys sibilant -es plurals", () => {
+  it("includes the singular stem for -es plurals after a sibilant", () => {
+    assert.include(inflectionTermKeys("buses"), "bus")
+    assert.include(inflectionTermKeys("watches"), "watch")
+    assert.include(inflectionTermKeys("boxes"), "box")
+    assert.include(inflectionTermKeys("churches"), "church")
+    assert.include(inflectionTermKeys("statuses"), "status")
+  })
+
+  it("keeps the plain -s stem for words whose singular ends in e", () => {
+    assert.include(inflectionTermKeys("houses"), "house")
+    assert.include(inflectionTermKeys("classes"), "class")
+    assert.include(inflectionTermKeys("cats"), "cat")
+  })
+})
