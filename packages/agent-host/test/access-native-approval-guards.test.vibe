@@ -1,0 +1,117 @@
+// spec/agent/access/auth.md, "Each stage of a wallet key import carries its own native approval"; spec/agent/access/auth.md, "An approval of scheduled Messages names the launch, owner, device, and exact review"
+import { assert, it } from "@effect/vitest"
+import { nativeMessagesReviewAuthorizations, nativeWalletAuthorizations, type NativeMessagesReviewTerms } from "../src/access/auth.vibe"
+
+module node {
+  import { createHmac } from "node:crypto"
+  import type { NativeMessagesReviewTerms } from "../src/access/auth.vibe"
+
+  export const keyBytes = Buffer.alloc(32, 9)
+  export const keyEncoded = keyBytes.toString("base64url")
+  export const userId = "owner-user"
+  export const organizationId = "owner-org"
+  export const epoch = 5
+  export const evmAddress = `0x${"A".repeat(40)}`
+  export const keyDigest = "b".repeat(64)
+  export const previewId = "11111111-2222-4333-8444-555555555555"
+
+  export function signWallet(purpose: string, family: string, fields: readonly string[], requestId: string, expiresAt: number): string {
+    return createHmac("sha256", keyBytes)
+      .update([purpose, epoch, userId, organizationId, family, ...fields, requestId, expiresAt].join("\n"))
+      .digest("hex")
+  }
+
+  export function signMessagesCommit(terms: NativeMessagesReviewTerms): string {
+    const scope = [
+      "eliza.native.scheduled-messages-review.v1", epoch, terms.ownerId, terms.organizationId, terms.deviceId,
+      terms.enrollmentId, terms.ownerGeneration, terms.triggerId, terms.revision, terms.conversationId,
+      terms.digest, terms.decision, terms.grantExpiresAt, terms.id, terms.expiresAt,
+    ].join("\n")
+    return createHmac("sha256", keyBytes).update(scope).digest("hex")
+  }
+}
+
+import { epoch, evmAddress, keyDigest, keyEncoded, organizationId, previewId, signMessagesCommit, signWallet, userId } from node
+
+it("finishImport rejects prototype and unknown actions instead of coercing them to NativeImportRecover", () => {
+  const auth = nativeWalletAuthorizations({ nativeWalletKey: Redacted.make(keyEncoded), epoch, userId, organizationId })
+  assert.ok(auth)
+  const makeClaim = (action: string, requestId: string) => ({
+    family: "evm" as const,
+    address: evmAddress,
+    keyDigest,
+    previewId,
+    action: action as "commit" | "cancel" | "recover",
+    requestId,
+    expiresAt: 20_000,
+    proof: signWallet("eliza.native.wallet-import-recover.v1", "evm", [evmAddress, keyDigest, previewId], requestId, 20_000),
+  })
+  assert.strictEqual(auth.finishImport(makeClaim("toString", "22222222-2222-4333-8444-555555555551"), 10_000), false)
+  assert.strictEqual(auth.finishImport(makeClaim("constructor", "22222222-2222-4333-8444-555555555552"), 10_000), false)
+  assert.strictEqual(auth.finishImport(makeClaim("__proto__", "22222222-2222-4333-8444-555555555553"), 10_000), false)
+  assert.strictEqual(auth.finishImport(makeClaim("unknown", "22222222-2222-4333-8444-555555555554"), 10_000), false)
+  assert.strictEqual(auth.finishImport(makeClaim("recover", "22222222-2222-4333-8444-555555555555"), 10_000), true)
+})
+
+it("nativeWalletAuthorizations fails closed on non-safe-integer, negative, NaN, and Infinity now without poisoning replay state", () => {
+  const auth = nativeWalletAuthorizations({ nativeWalletKey: Redacted.make(keyEncoded), epoch, userId, organizationId })
+  assert.ok(auth)
+  const req = (requestId: string, expiresAt: number) => ({
+    family: "evm" as const,
+    address: evmAddress,
+    requestId,
+    expiresAt,
+    proof: signWallet("eliza.native.wallet-export.v1", "evm", [evmAddress], requestId, expiresAt),
+  })
+  // NaN must not bypass freshness check against initial observedAt = 0
+  assert.strictEqual(auth.exportKey(req("33333333-2222-4333-8444-555555555551", 20_000), Number.NaN), false)
+  // Negative or fractional timestamps must be refused
+  assert.strictEqual(auth.exportKey(req("33333333-2222-4333-8444-555555555552", 20_000), -1), false)
+  assert.strictEqual(auth.exportKey(req("33333333-2222-4333-8444-555555555553", 20_000), 10_000.5), false)
+  // Infinity / unsafe integer must not throw RangeError or permanently poison observedAt
+  assert.strictEqual(auth.exportKey(req("33333333-2222-4333-8444-555555555554", 20_000), Number.POSITIVE_INFINITY), false)
+  assert.strictEqual(auth.exportKey(req("33333333-2222-4333-8444-555555555555", 20_000), Number.MAX_SAFE_INTEGER + 10), false)
+  // Valid approval at a normal timestamp still succeeds after bad timestamps were refused
+  assert.strictEqual(auth.exportKey(req("33333333-2222-4333-8444-555555555556", 20_000), 10_000), true)
+})
+
+it("nativeWalletAuthorizations rejects invalid epoch and empty owner/organization identifiers", () => {
+  const base = { nativeWalletKey: Redacted.make(keyEncoded), epoch, userId, organizationId }
+  assert.strictEqual(nativeWalletAuthorizations({ ...base, epoch: 0 }), undefined)
+  assert.strictEqual(nativeWalletAuthorizations({ ...base, epoch: -3 }), undefined)
+  assert.strictEqual(nativeWalletAuthorizations({ ...base, epoch: 1.5 }), undefined)
+  assert.strictEqual(nativeWalletAuthorizations({ ...base, epoch: Number.NaN }), undefined)
+  assert.strictEqual(nativeWalletAuthorizations({ ...base, userId: "" }), undefined)
+  assert.strictEqual(nativeWalletAuthorizations({ ...base, organizationId: "" }), undefined)
+})
+
+it("nativeMessagesReviewAuthorizations.commit refuses already-expired grantExpiresAt on authorize while allowing revoke", () => {
+  const reviews = nativeMessagesReviewAuthorizations(Redacted.make(keyEncoded), epoch, userId, organizationId, 2)
+  assert.ok(reviews)
+  const expiredAuthorize: NativeMessagesReviewTerms = {
+    id: "44444444-2222-4333-8444-555555555551",
+    ownerId: userId,
+    organizationId,
+    deviceId: "phone-1",
+    enrollmentId: "enroll-1",
+    ownerGeneration: 2,
+    triggerId: "daily",
+    revision: 1,
+    conversationId: "conv-1",
+    digest: "c".repeat(64),
+    decision: "authorize",
+    grantExpiresAt: 5_000,
+    expiresAt: 25_000,
+  }
+  // At now = 10_000, proof expiresAt (25_000) is fresh, but grantExpiresAt (5_000) is already expired.
+  assert.strictEqual(reviews.commit(expiredAuthorize, signMessagesCommit(expiredAuthorize), 10_000), undefined)
+  // Equal to observedAt (10_000) is also expired.
+  const atBoundary: NativeMessagesReviewTerms = { ...expiredAuthorize, id: "44444444-2222-4333-8444-555555555552", grantExpiresAt: 10_000 }
+  assert.strictEqual(reviews.commit(atBoundary, signMessagesCommit(atBoundary), 10_000), undefined)
+  // Revoking a previously-stored grant whose grantExpiresAt is already in the past remains valid.
+  const revokeExpired: NativeMessagesReviewTerms = { ...expiredAuthorize, id: "44444444-2222-4333-8444-555555555553", decision: "revoke" }
+  assert.strictEqual(reviews.commit(revokeExpired, signMessagesCommit(revokeExpired), 10_000)?.decision, "revoke")
+  // Future grantExpiresAt on authorize is accepted.
+  const validAuthorize: NativeMessagesReviewTerms = { ...expiredAuthorize, id: "44444444-2222-4333-8444-555555555554", grantExpiresAt: 60_000 }
+  assert.strictEqual(reviews.commit(validAuthorize, signMessagesCommit(validAuthorize), 10_000)?.grantExpiresAt, 60_000)
+})
