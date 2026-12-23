@@ -101,7 +101,10 @@ effect function collectControls(
       const depPath = try normalizeControlPath([dep])
       if (!normalizedDeps.includes(depPath)) normalizedDeps.push(depPath)
     }
-    if (control.children !== undefined && control.children.length > 0) {
+    if (control.children !== undefined && control.children.length === 0) {
+      throw new InvalidFormDefinition({ reason: `Composite control "${path}" must declare at least one child field.`, fieldPath: path })
+    }
+    if (control.children !== undefined) {
       try collectControls(control.children, segments, path, normalizedDeps, out, seen)
     } else {
       out.push({
