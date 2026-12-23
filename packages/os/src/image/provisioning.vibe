@@ -498,7 +498,7 @@ export effect function writeListenerActivation(output: string, packageName: stri
 }
 
 export function clockLines(makefile: string): number {
-  const assignments = makefile.replace(/\\\r?\n/g, " ").matchAll(/^[ \t]*PRODUCT_PACKAGES[ \t]*[:+]?=(.*)$/gm)
+  const assignments = makefile.replace(/\\\r?\n/g, " ").matchAll(/^[ \t]*(?:(?:override|export|private)[ \t]+)*PRODUCT_PACKAGES[ \t]*(?:::=|[:+?]?=)(.*)$/gm)
   return [...assignments]
     .flatMap(([, packages = ""]) => packages.replace(/(^|[^\\])((?:\\\\)*)#.*$/, "$1$2").split(/\s+/))
     .filter((token) => token === CLOCK_MODULE).length

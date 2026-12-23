@@ -484,11 +484,11 @@ function lunchName(choice: LunchChoice): string {
 }
 
 function assignments(makefiles: string, name: string): string[] {
-  return [...makefiles.matchAll(new RegExp(`^\\s*${name}\\s*[:+?]?=\\s*(.*?)\\s*$`, "gm"))].map((found) => found[1] ?? "")
+  return [...makefiles.matchAll(new RegExp(`^\\s*(?:(?:override|export|private)\\s+)*${name}\\s*(?:::=|[:+?]?=)\\s*(.*?)\\s*$`, "gm"))].map((found) => found[1] ?? "")
 }
 
 function buildSettings(makefiles: readonly string[]): BuildSettings {
-  const all = makefiles.map((makefile) => makefile.replace(/#.*$/gm, "")).join("\n")
+  const all = makefiles.map((makefile) => makefile.replace(/\\\r?\n/g, " ").replace(/(^|[^\\])((?:\\\\)*)#.*$/gm, "$1$2")).join("\n")
   const stock = assignments(all, "USE_STOCK_KERNEL")
   const compression = assignments(all, "PRODUCT_VIRTUAL_AB_COMPRESSION_METHOD").at(-1)
   const abDisabled = [...assignments(all, "PRODUCT_VIRTUAL_AB_OTA"), ...assignments(all, "PRODUCT_VIRTUAL_AB_COMPRESSION")].some((value) => value === "false")
