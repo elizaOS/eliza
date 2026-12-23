@@ -309,6 +309,34 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
       assert.deepStrictEqual(detail?.chunks.map((chunk) => chunk.text), firstChunks.map((chunk) => chunk.text))
     })
   })
+
+  it.effect("Search never attributes a hit to a document the viewer cannot read through a mismatched chunk docId (spec/knowledge/index.md, \"Access follows the document owner, the resolved sharing audience, and the document's removal state\")", () => effect {
+    const { knowledgeService } = knowledgeRuntime()
+    try knowledgeService.ingestDocumentEffect({
+      docId: "doc-private",
+      ownerId: "owner-b",
+      title: "Private consensus notes",
+      content: "Distributed consensus notes.",
+      scope: "OwnerDocument",
+    })
+    try knowledgeService.ingestDocumentEffect({
+      docId: "doc-public",
+      ownerId: "owner-a",
+      title: "Public notes",
+      content: "Distributed consensus notes.",
+      scope: "PublicDocument",
+      autoIndex: false,
+    })
+    try knowledgeService.completeDocumentIndexEffect(
+      "doc-public",
+      chunkText("doc-private", "Distributed consensus notes."),
+    )
+    const hits = try knowledgeService.searchDocumentsEffect("viewer-c", "consensus")
+    try Effect.try(() => {
+      assert.strictEqual(hits.length, 0)
+      assert.strictEqual(hits.some((hit) => hit.doc.docId === "doc-private"), false)
+    })
+  })
 })
 
 describe("Knowledge agent action, context provider, and HTTP routes (spec/knowledge/index.md, \"Story: Expose knowledge search, management, and context through the agent runtime\"; spec/knowledge/index.md, \"Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT\")", () => {
