@@ -1,0 +1,440 @@
+// spec/core/capabilityRouting.md, "A request uses only a connected account the agent holds"; spec/core/capabilityRouting.md, "A pinned account is honored exactly or the request fails"; spec/core/capabilityRouting.md, "Without a pin the cheapest eligible account is chosen"
+//
+// One shared reader for the account-selection family: the intent
+// words a request presents, the policy words that bound it, the
+// connected-account records it may choose from, and the health and
+// cost signals that rank them. Selection reads through here, so a
+// word accepted at one seam is the same word at every seam.
+//
+// Selection words are authorisation words, so they read exactly as
+// shipped. Risk levels, account modes, account statuses and
+// capability statuses must be exact members of their shipped tables:
+// a capability whose risk level is not a shipped word no longer
+// slips past the risk gate (an unknown rank compared as neither
+// above nor below), and an unknown capability status no longer
+// leaks out as an outcome code with an undefined retryable flag.
+// The healthy flag is granting, so only an exact boolean reads; a
+// string "false" a config layer handed over no longer counts as
+// healthy. Policy lists must be whole lists of exact words: a bare
+// string is no longer searched by substring, so "cloud" cannot
+// grant a "loud" mode and a provider list cannot grant a provider
+// whose id merely appears inside it. Identifiers read exactly and
+// are never folded: a padded, blank or blank-rendering account,
+// provider, capability or pinned id names nothing selectable.
+//
+// Every intent, policy, account, capability and signal is read once
+// and materialised into a plain frozen snapshot, so an accessor
+// cannot present a connected status to validation and a revoked one
+// to selection, flip its account id past the blocked list, or
+// answer one unit cost to the cost cap and another to the ranking.
+// A list that is present but unreadable -- not an array, sparse, or
+// too long to read whole -- is invalid input rather than iterated
+// as characters, misread as a duplicate, or read as a partial
+// prefix that could miss a blocked account. The selected account
+// handed back is the materialised snapshot, not the caller's
+// mutable record.
+
+import {
+  CAPABILITY_RISK_LEVELS,
+  CAPABILITY_UNAVAILABLE_CODES,
+  CONNECTED_ACCOUNT_MODES,
+  CONNECTED_ACCOUNT_STATUSES,
+  type CapabilityRiskLevel,
+  type CapabilityUnavailableCode,
+  type ConnectedAccount,
+  type ConnectedAccountCapability,
+  type ConnectedAccountMode,
+  PROVIDER_INTEGRATION_CONTRACT_VERSION,
+} from "../types/provider-integrations.vibe"
+
+export interface AccountSelectionIntentWords {
+  readonly capabilityId: string
+  readonly riskLevel: CapabilityRiskLevel
+  readonly requestedAccountId: string | null
+}
+
+export interface AccountSelectionPolicyWords {
+  readonly allowedModes: ReadonlySet<ConnectedAccountMode> | null
+  readonly allowedProviderIds: ReadonlySet<string> | null
+  readonly blockedAccountIds: ReadonlySet<string>
+  readonly maxRiskLevel: CapabilityRiskLevel
+  readonly preferredRegion: string | null
+  readonly maxUnitCostMicros: number | null
+}
+
+export interface AccountSelectionAccountWords {
+  readonly account: ConnectedAccount
+  readonly capabilityById: ReadonlyMap<string, ConnectedAccountCapability>
+}
+
+export interface AccountSelectionSignalWords {
+  readonly accountId: string
+  readonly healthy: boolean
+  readonly region: string | null
+  readonly unitCostMicros: number
+}
+
+export interface AccountSelectionWords {
+  readonly intent: AccountSelectionIntentWords
+  readonly policy: AccountSelectionPolicyWords
+  readonly accounts: readonly AccountSelectionAccountWords[]
+  readonly signalsById: ReadonlyMap<string, AccountSelectionSignalWords>
+}
+
+export interface AccountSelectionInvalidWords {
+  readonly message: string
+  readonly context: Record<string, unknown>
+}
+
+export type ReadAccountSelectionWordsResult =
+  | { readonly ok: true; readonly words: AccountSelectionWords }
+  | { readonly ok: false; readonly invalid: AccountSelectionInvalidWords }
+
+const MAX_SELECTION_ENTRIES = 4096
+const MAX_IDENTIFIER_LENGTH = 256
+// Characters that render as nothing: C0/C1 controls, soft hyphen,
+// combining grapheme joiner, Arabic letter mark, Hangul fillers,
+// Mongolian vowel separators, zero-width and bidi controls, word
+// joiners and interlinear annotation anchors, and the BOM.
+const RENDERS_AS_NOTHING =
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/
+
+class InvalidWords extends Error {
+  readonly context: Record<string, unknown>
+
+  constructor(message: string, context: Record<string, unknown> = {}) {
+    super(message)
+    this.context = context
+  }
+}
+
+function invalid(message: string, context: Record<string, unknown> = {}): never {
+  throw new InvalidWords(message, context)
+}
+
+function readRecord(value: unknown, field: string): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    invalid(`Account selection ${field} must be an object.`, { field })
+  }
+  return value as Record<string, unknown>
+}
+
+function readField(
+  record: Record<string, unknown>,
+  key: string,
+  field: string,
+): unknown {
+  try {
+    return record[key]
+  } catch {
+    return invalid(`Account selection ${field} could not be read.`, { field })
+  }
+}
+
+function readList(value: unknown, field: string): unknown[] {
+  if (!Array.isArray(value) || value.length > MAX_SELECTION_ENTRIES) {
+    invalid(`Account selection ${field} must be a bounded array.`, { field })
+  }
+  const entries: unknown[] = []
+  for (let index = 0; index < value.length; index += 1) {
+    if (!(index in value)) {
+      invalid(`Account selection ${field} must not be sparse.`, { field })
+    }
+    try {
+      entries.push(value[index])
+    } catch {
+      invalid(`Account selection ${field} could not be read whole.`, { field })
+    }
+  }
+  return entries
+}
+
+function readIdentifier(value: unknown, field: string): string {
+  if (
+    typeof value !== "string"
+    || value.length === 0
+    || value.length > MAX_IDENTIFIER_LENGTH
+    || value !== value.trim()
+    || RENDERS_AS_NOTHING.test(value)
+  ) {
+    invalid(
+      `Account selection ${field} must be an exact non-empty identifier.`,
+      { field },
+    )
+  }
+  return value as string
+}
+
+function readNullableIdentifier(value: unknown, field: string): string | null {
+  return value === null ? null : readIdentifier(value, field)
+}
+
+function readWord<T extends string>(
+  value: unknown,
+  words: readonly T[],
+  field: string,
+): T {
+  if (typeof value !== "string" || !words.includes(value as T)) {
+    invalid(`Account selection ${field} has an unsupported value.`, { field })
+  }
+  return value as T
+}
+
+function readUnitCostMicros(value: unknown, field: string): number {
+  if (
+    typeof value !== "number"
+    || !Number.isSafeInteger(value)
+    || value < 0
+  ) {
+    invalid(
+      `Account selection ${field} must be a nonnegative safe integer.`,
+      { field },
+    )
+  }
+  return value as number
+}
+
+function readIntent(value: unknown): AccountSelectionIntentWords {
+  const record = readRecord(value, "intent")
+  return Object.freeze({
+    capabilityId: readIdentifier(
+      readField(record, "capabilityId", "intent.capabilityId"),
+      "intent.capabilityId",
+    ),
+    riskLevel: readWord(
+      readField(record, "riskLevel", "intent.riskLevel"),
+      CAPABILITY_RISK_LEVELS,
+      "intent.riskLevel",
+    ),
+    requestedAccountId: readNullableIdentifier(
+      readField(record, "requestedAccountId", "intent.requestedAccountId"),
+      "intent.requestedAccountId",
+    ),
+  })
+}
+
+function readPolicy(value: unknown): AccountSelectionPolicyWords {
+  const record = readRecord(value, "policy")
+  const allowedModes = readField(record, "allowedModes", "policy.allowedModes")
+  const allowedProviderIds = readField(
+    record,
+    "allowedProviderIds",
+    "policy.allowedProviderIds",
+  )
+  const maxUnitCostMicros = readField(
+    record,
+    "maxUnitCostMicros",
+    "policy.maxUnitCostMicros",
+  )
+  return Object.freeze({
+    allowedModes: allowedModes === null
+      ? null
+      : new Set(
+        readList(allowedModes, "policy.allowedModes").map((entry) =>
+          readWord(entry, CONNECTED_ACCOUNT_MODES, "policy.allowedModes")
+        ),
+      ),
+    allowedProviderIds: allowedProviderIds === null
+      ? null
+      : new Set(
+        readList(allowedProviderIds, "policy.allowedProviderIds").map(
+          (entry) => readIdentifier(entry, "policy.allowedProviderIds"),
+        ),
+      ),
+    blockedAccountIds: new Set(
+      readList(
+        readField(record, "blockedAccountIds", "policy.blockedAccountIds"),
+        "policy.blockedAccountIds",
+      ).map((entry) => readIdentifier(entry, "policy.blockedAccountIds")),
+    ),
+    maxRiskLevel: readWord(
+      readField(record, "maxRiskLevel", "policy.maxRiskLevel"),
+      CAPABILITY_RISK_LEVELS,
+      "policy.maxRiskLevel",
+    ),
+    preferredRegion: readNullableIdentifier(
+      readField(record, "preferredRegion", "policy.preferredRegion"),
+      "policy.preferredRegion",
+    ),
+    maxUnitCostMicros: maxUnitCostMicros === null
+      ? null
+      : readUnitCostMicros(maxUnitCostMicros, "policy.maxUnitCostMicros"),
+  })
+}
+
+function readCapability(value: unknown): ConnectedAccountCapability {
+  const record = readRecord(value, "capability")
+  const status = readField(record, "status", "capability.status")
+  return Object.freeze({
+    capabilityId: readIdentifier(
+      readField(record, "capabilityId", "capability.capabilityId"),
+      "capability.capabilityId",
+    ),
+    riskLevel: readWord(
+      readField(record, "riskLevel", "capability.riskLevel"),
+      CAPABILITY_RISK_LEVELS,
+      "capability.riskLevel",
+    ),
+    status: status === "available"
+      ? "available"
+      : readWord(
+        status,
+        CAPABILITY_UNAVAILABLE_CODES,
+        "capability.status",
+      ) as CapabilityUnavailableCode,
+  })
+}
+
+function readAccount(value: unknown): AccountSelectionAccountWords {
+  const record = readRecord(value, "account")
+  if (
+    readField(record, "contractVersion", "account.contractVersion")
+      !== PROVIDER_INTEGRATION_CONTRACT_VERSION
+  ) {
+    invalid("Connected account has an unsupported contract version.", {
+      field: "account.contractVersion",
+    })
+  }
+  const accountId = readIdentifier(
+    readField(record, "accountId", "account.accountId"),
+    "account.accountId",
+  )
+  const displayName = readField(record, "displayName", "account.displayName")
+  if (
+    displayName !== null
+    && (typeof displayName !== "string"
+      || displayName.replace(new RegExp(RENDERS_AS_NOTHING, "g"), "").trim()
+        .length === 0)
+  ) {
+    invalid("Connected account displayName must be a string or null.", {
+      accountId,
+    })
+  }
+  const lastUsedAt = readField(record, "lastUsedAt", "account.lastUsedAt")
+  if (
+    lastUsedAt !== null
+    && (typeof lastUsedAt !== "string" || Number.isNaN(Date.parse(lastUsedAt)))
+  ) {
+    invalid(
+      "Connected account lastUsedAt must be a parseable timestamp or null.",
+      { accountId },
+    )
+  }
+  const capabilities = readList(
+    readField(record, "capabilities", "account.capabilities"),
+    "account.capabilities",
+  ).map(readCapability)
+  const capabilityById = new Map<string, ConnectedAccountCapability>()
+  for (const capability of capabilities) {
+    if (capabilityById.has(capability.capabilityId)) {
+      invalid("Connected account has a duplicate capability grant.", {
+        accountId,
+      })
+    }
+    capabilityById.set(capability.capabilityId, capability)
+  }
+  const account: ConnectedAccount = Object.freeze({
+    contractVersion: PROVIDER_INTEGRATION_CONTRACT_VERSION,
+    accountId,
+    providerId: readIdentifier(
+      readField(record, "providerId", "account.providerId"),
+      "account.providerId",
+    ),
+    mode: readWord(
+      readField(record, "mode", "account.mode"),
+      CONNECTED_ACCOUNT_MODES,
+      "account.mode",
+    ),
+    status: readWord(
+      readField(record, "status", "account.status"),
+      CONNECTED_ACCOUNT_STATUSES,
+      "account.status",
+    ),
+    displayName: displayName as string | null,
+    capabilities: Object.freeze(capabilities),
+    lastUsedAt: lastUsedAt as string | null,
+  })
+  return Object.freeze({ account, capabilityById })
+}
+
+function readSignal(value: unknown): AccountSelectionSignalWords {
+  const record = readRecord(value, "signal")
+  const accountId = readIdentifier(
+    readField(record, "accountId", "signal.accountId"),
+    "signal.accountId",
+  )
+  const healthy = readField(record, "healthy", "signal.healthy")
+  if (typeof healthy !== "boolean") {
+    invalid("Account selection signal healthy must be a boolean.", {
+      accountId,
+    })
+  }
+  return Object.freeze({
+    accountId,
+    healthy,
+    region: readNullableIdentifier(
+      readField(record, "region", "signal.region"),
+      "signal.region",
+    ),
+    unitCostMicros: readUnitCostMicros(
+      readField(record, "unitCostMicros", "signal.unitCostMicros"),
+      "signal.unitCostMicros",
+    ),
+  })
+}
+
+export function readAccountSelectionWords(
+  intent: unknown,
+  accounts: unknown,
+  policy: unknown,
+  signals: unknown,
+): ReadAccountSelectionWordsResult {
+  try {
+    const intentWords = readIntent(intent)
+    const policyWords = readPolicy(policy)
+    const accountWords = readList(accounts, "accounts").map(readAccount)
+    const accountsById = new Map<string, AccountSelectionAccountWords>()
+    for (const entry of accountWords) {
+      if (accountsById.has(entry.account.accountId)) {
+        invalid("Connected accounts contain a duplicate accountId.", {})
+      }
+      accountsById.set(entry.account.accountId, entry)
+    }
+    const signalsById = new Map<string, AccountSelectionSignalWords>()
+    for (const signal of readList(signals, "signals").map(readSignal)) {
+      if (signalsById.has(signal.accountId)) {
+        invalid("Account selection signals contain a duplicate accountId.", {})
+      }
+      if (!accountsById.has(signal.accountId)) {
+        invalid("Account selection signal references an unknown accountId.", {
+          accountId: signal.accountId,
+        })
+      }
+      signalsById.set(signal.accountId, signal)
+    }
+    for (const entry of accountWords) {
+      if (!signalsById.has(entry.account.accountId)) {
+        invalid("Every connected account requires a selection signal.", {
+          accountId: entry.account.accountId,
+        })
+      }
+    }
+    return {
+      ok: true,
+      words: Object.freeze({
+        intent: intentWords,
+        policy: policyWords,
+        accounts: Object.freeze(accountWords),
+        signalsById,
+      }),
+    }
+  } catch (error) {
+    if (error instanceof InvalidWords) {
+      return {
+        ok: false,
+        invalid: { message: error.message, context: error.context },
+      }
+    }
+    throw error
+  }
+}

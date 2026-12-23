@@ -1,0 +1,370 @@
+// spec/core/capabilityRouting.md, "A request uses only a connected account the agent holds"; spec/core/capabilityRouting.md, "A pinned account is honored exactly or the request fails"; spec/core/capabilityRouting.md, "Without a pin the cheapest eligible account is chosen"
+import { assert, it } from "@effect/vitest"
+import type { ConnectedAccount } from "../src/types/provider-integrations.vibe"
+import {
+  type AccountSelectionIntent,
+  type AccountSelectionPolicy,
+  type AccountSelectionSignal,
+  selectConnectedAccountOrThrow,
+} from "../src/capabilities/account-selection.vibe"
+
+const account = (overrides: Record<string, unknown> = {}): ConnectedAccount =>
+  ({
+    contractVersion: 2,
+    accountId: "acct-1",
+    providerId: "prov-1",
+    mode: "cloud",
+    status: "connected",
+    displayName: "One",
+    capabilities: [
+      { capabilityId: "cap-1", riskLevel: "R3", status: "available" },
+    ],
+    lastUsedAt: null,
+    ...overrides,
+  }) as ConnectedAccount
+const intent = (
+  overrides: Record<string, unknown> = {},
+): AccountSelectionIntent =>
+  ({
+    capabilityId: "cap-1",
+    riskLevel: "R1",
+    requestedAccountId: null,
+    ...overrides,
+  }) as AccountSelectionIntent
+const policy = (
+  overrides: Record<string, unknown> = {},
+): AccountSelectionPolicy =>
+  ({
+    allowedModes: null,
+    allowedProviderIds: null,
+    blockedAccountIds: [],
+    maxRiskLevel: "R3",
+    preferredRegion: null,
+    maxUnitCostMicros: null,
+    ...overrides,
+  }) as AccountSelectionPolicy
+const signal = (
+  overrides: Record<string, unknown> = {},
+): AccountSelectionSignal =>
+  ({
+    accountId: "acct-1",
+    healthy: true,
+    region: null,
+    unitCostMicros: 100,
+    ...overrides,
+  }) as AccountSelectionSignal
+const select = (
+  intentValue: unknown = intent(),
+  accounts: unknown = [account()],
+  policyValue: unknown = policy(),
+  signals: unknown = [signal()],
+) =>
+  selectConnectedAccountOrThrow(
+    intentValue as AccountSelectionIntent,
+    accounts as ConnectedAccount[],
+    policyValue as AccountSelectionPolicy,
+    signals as AccountSelectionSignal[],
+  )
+const invalid = (run: () => unknown) => {
+  try {
+    run()
+  } catch (error) {
+    assert.strictEqual(
+      (error as { code?: unknown }).code,
+      "INVALID_ACCOUNT_SELECTION_INPUT",
+    )
+    return
+  }
+  throw new Error("expected invalid account selection input")
+}
+
+it("genuine selection, pin, denial and unavailability read exactly as before (spec/core/capabilityRouting.md, \"Without a pin the cheapest eligible account is chosen\")", () => {
+  const cheap = account({ accountId: "acct-2", displayName: "Two" })
+  const result = select(
+    intent(),
+    [account(), cheap],
+    policy({ preferredRegion: "eu" }),
+    [signal({ region: "eu" }),
+      signal({ accountId: "acct-2", region: "us", unitCostMicros: 50 })],
+  )
+  assert.strictEqual(result.outcome, "selected")
+  if (result.outcome === "selected") {
+    assert.strictEqual(result.account.accountId, "acct-2")
+    assert.strictEqual(result.rationale.regionMatched, false)
+    assert.strictEqual(result.rationale.unitCostMicros, 50)
+    assert.deepStrictEqual(result.rationale.consideredAccountIds, [
+      "acct-2",
+      "acct-1",
+    ])
+  }
+  const pinned = select(intent({ requestedAccountId: "acct-1" }))
+  assert.strictEqual(pinned.outcome, "selected")
+  assert.deepStrictEqual(
+    select(intent({ requestedAccountId: "missing" })),
+    { outcome: "unavailable", code: "not_configured", retryable: false },
+  )
+  assert.deepStrictEqual(
+    select(intent(), [account()], policy({ blockedAccountIds: ["acct-1"] })),
+    { outcome: "denied", reasonCode: "account_policy_denied", accountId: null },
+  )
+  assert.deepStrictEqual(
+    select(
+      intent({ riskLevel: "R3" }),
+      [account()],
+      policy({ maxRiskLevel: "R1" }),
+    ),
+    { outcome: "denied", reasonCode: "risk_policy_denied", accountId: null },
+  )
+  assert.deepStrictEqual(
+    select(intent(), [account({ status: "revoked" })]),
+    { outcome: "unavailable", code: "account_revoked", retryable: false },
+  )
+  assert.deepStrictEqual(
+    select(
+      intent(),
+      [account({
+        capabilities: [
+          { capabilityId: "cap-1", riskLevel: "R3", status: "needs_review" },
+        ],
+      })],
+    ),
+    { outcome: "unavailable", code: "needs_review", retryable: false },
+  )
+})
+
+it("an equal-cost tie goes to the preferred region, then the smaller account id, in either listing order", () => {
+  const second = account({ accountId: "acct-2" })
+  for (const accounts of [[account(), second], [second, account()]]) {
+    const result = select(
+      intent(),
+      accounts,
+      policy({ preferredRegion: "eu" }),
+      [signal({ region: "us" }), signal({ accountId: "acct-2", region: "eu" })],
+    )
+    assert.strictEqual(result.outcome, "selected")
+    if (result.outcome === "selected") {
+      assert.strictEqual(result.account.accountId, "acct-2")
+      assert.strictEqual(result.rationale.regionMatched, true)
+    }
+    const noRegion = select(intent(), accounts, policy(), [
+      signal(),
+      signal({ accountId: "acct-2" }),
+    ])
+    assert.strictEqual(noRegion.outcome, "selected")
+    if (noRegion.outcome === "selected") {
+      assert.strictEqual(noRegion.account.accountId, "acct-1")
+    }
+  }
+})
+
+it("risk, mode and status words that are not exact shipped words are invalid", () => {
+  invalid(() =>
+    select(
+      intent({ riskLevel: "R3" }),
+      [account({
+        capabilities: [
+          { capabilityId: "cap-1", riskLevel: "bogus", status: "available" },
+        ],
+      })],
+    )
+  )
+  invalid(() =>
+    select(
+      intent(),
+      [account({
+        capabilities: [
+          { capabilityId: "cap-1", riskLevel: "R3", status: "bogus" },
+        ],
+      })],
+    )
+  )
+  invalid(() => select(intent(), [account({ mode: "bogus" })]))
+  invalid(() => select(intent(), [account({ mode: "Cloud" })]))
+  invalid(() => select(intent(), [account({ status: "Connected" })]))
+  invalid(() => select(intent({ riskLevel: "r1" })))
+  invalid(() => select(intent(), [account()], policy({ maxRiskLevel: "R9" })))
+  invalid(() => select(intent(), [account({ contractVersion: 99 })]))
+})
+
+it("policy lists are whole lists of exact words, never substring-searched strings", () => {
+  invalid(() =>
+    select(
+      intent(),
+      [account({ mode: "loud" })],
+      policy({ allowedModes: "cloud" }),
+    )
+  )
+  invalid(() =>
+    select(intent(), [account()], policy({ allowedProviderIds: "xprov-1x" }))
+  )
+  invalid(() =>
+    select(intent(), [account()], policy({ blockedAccountIds: "xacct-1x" }))
+  )
+  invalid(() =>
+    select(intent(), [account()], policy({ allowedModes: ["cloud", "bogus"] }))
+  )
+  invalid(() =>
+    select(intent(), [account()], policy({ blockedAccountIds: [" acct-1"] }))
+  )
+  const sparse: unknown[] = []
+  sparse.length = 1
+  invalid(() =>
+    select(intent(), [account()], policy({ blockedAccountIds: sparse }))
+  )
+  assert.strictEqual(
+    select(
+      intent(),
+      [account()],
+      policy({ allowedModes: ["cloud"], allowedProviderIds: ["prov-1"] }),
+    ).outcome,
+    "selected",
+  )
+  assert.deepStrictEqual(
+    select(intent(), [account()], policy({ allowedModes: ["local"] })),
+    {
+      outcome: "denied",
+      reasonCode: "organization_policy_denied",
+      accountId: null,
+    },
+  )
+})
+
+it("identifiers read exactly: padded, blank and blank-rendering ids name nothing", () => {
+  invalid(() =>
+    select(
+      intent({ capabilityId: "\u200b" }),
+      [account({
+        capabilities: [
+          { capabilityId: "\u200b", riskLevel: "R3", status: "available" },
+        ],
+      })],
+    )
+  )
+  invalid(() => select(intent({ capabilityId: " cap-1" })))
+  invalid(() =>
+    select(intent(), [account({ accountId: " " })], policy(), [
+      signal({ accountId: " " }),
+    ])
+  )
+  invalid(() => select(intent(), [account({ providerId: "" })]))
+  invalid(() => select(intent({ requestedAccountId: " acct-1" })))
+  invalid(() =>
+    select(intent(), [account()], policy({ preferredRegion: "\ufeff" }))
+  )
+  invalid(() =>
+    select(intent(), [account()], policy(), [signal({ region: " eu" })])
+  )
+})
+
+it("the healthy flag and the costs read exactly, never by truthiness", () => {
+  invalid(() =>
+    select(intent(), [account()], policy(), [signal({ healthy: "false" })])
+  )
+  invalid(() =>
+    select(intent(), [account()], policy(), [signal({ healthy: 1 })])
+  )
+  assert.deepStrictEqual(
+    select(intent(), [account()], policy(), [signal({ healthy: false })]),
+    { outcome: "unavailable", code: "provider_unavailable", retryable: true },
+  )
+  invalid(() =>
+    select(intent(), [account()], policy(), [signal({ unitCostMicros: -1 })])
+  )
+  invalid(() =>
+    select(intent(), [account()], policy(), [signal({ unitCostMicros: 1.5 })])
+  )
+  invalid(() =>
+    select(intent(), [account()], policy({ maxUnitCostMicros: "100" }))
+  )
+  assert.deepStrictEqual(
+    select(intent(), [account()], policy({ maxUnitCostMicros: 50 })),
+    { outcome: "unavailable", code: "cost_blocked", retryable: false },
+  )
+})
+
+it("malformed records and lists are typed invalid input, never untyped crashes", () => {
+  invalid(() => select(null))
+  invalid(() => select(intent(), [null]))
+  invalid(() => select(intent(), [account()], null))
+  invalid(() => select(intent(), [account()], policy(), [null]))
+  invalid(() => select(intent(), "acct-1"))
+  invalid(() => select(intent(), [account({ capabilities: "cap-1" })]))
+  invalid(() => select(intent(), [account({ capabilities: [null] })]))
+  const sparseAccounts: unknown[] = []
+  sparseAccounts.length = 1
+  invalid(() => select(intent(), sparseAccounts))
+  invalid(() => select(intent(), [account(), account()], policy(), [signal()]))
+  invalid(() =>
+    select(intent(), [account()], policy(), [signal(), signal()])
+  )
+  invalid(() =>
+    select(intent(), [account()], policy(), [signal({ accountId: "other" })])
+  )
+  invalid(() => select(intent(), [account()], policy(), []))
+  invalid(() =>
+    select(
+      intent(),
+      [account({
+        capabilities: [
+          { capabilityId: "cap-1", riskLevel: "R3", status: "available" },
+          { capabilityId: "cap-1", riskLevel: "R1", status: "available" },
+        ],
+      })],
+    )
+  )
+  invalid(() => select(intent(), [account({ displayName: 42 })]))
+  invalid(() => select(intent(), [account({ lastUsedAt: 42 })]))
+  invalid(() => select(intent(), [account({ lastUsedAt: "not-a-date" })]))
+})
+
+it("every record is read once and materialised, so accessors cannot flip a word", () => {
+  let statusReads = 0
+  const flippingStatus = account()
+  Object.defineProperty(flippingStatus, "status", {
+    get: () => (++statusReads === 1 ? "disabled" : "connected"),
+  })
+  assert.deepStrictEqual(select(intent(), [flippingStatus]), {
+    outcome: "unavailable",
+    code: "account_disabled",
+    retryable: false,
+  })
+  assert.strictEqual(statusReads, 1)
+
+  let idReads = 0
+  const flippingId = account()
+  Object.defineProperty(flippingId, "accountId", {
+    get: () => (++idReads === 1 ? "acct-1" : "acct-9"),
+  })
+  assert.deepStrictEqual(
+    select(intent(), [flippingId], policy({ blockedAccountIds: ["acct-1"] })),
+    {
+      outcome: "denied",
+      reasonCode: "account_policy_denied",
+      accountId: null,
+    },
+  )
+  assert.strictEqual(idReads, 1)
+
+  let costReads = 0
+  const flippingCost = signal()
+  Object.defineProperty(flippingCost, "unitCostMicros", {
+    get: () => (++costReads === 1 ? 100 : -5),
+  })
+  assert.deepStrictEqual(
+    select(intent(), [account()], policy({ maxUnitCostMicros: 50 }), [
+      flippingCost,
+    ]),
+    { outcome: "unavailable", code: "cost_blocked", retryable: false },
+  )
+  assert.strictEqual(costReads, 1)
+
+  const callerAccount = account()
+  const result = select(intent(), [callerAccount])
+  assert.strictEqual(result.outcome, "selected")
+  if (result.outcome === "selected") {
+    assert.notStrictEqual(result.account, callerAccount)
+    assert.strictEqual(Object.isFrozen(result.account), true)
+    assert.strictEqual(Object.isFrozen(result.account.capabilities), true)
+    assert.strictEqual(result.account.accountId, "acct-1")
+  }
+})

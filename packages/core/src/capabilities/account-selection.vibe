@@ -1,16 +1,21 @@
 // spec/core/capabilityRouting.md, "A request uses only a connected account the agent holds"; spec/core/capabilityRouting.md, "A pinned account is honored exactly or the request fails"; spec/core/capabilityRouting.md, "Without a pin the cheapest eligible account is chosen"
 import { thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
-import {
-  CAPABILITY_RISK_LEVELS,
-  type CapabilityPolicyDenialCode,
-  type CapabilityRiskLevel,
-  type CapabilityUnavailableCode,
-  CONNECTED_ACCOUNT_STATUSES,
-  type ConnectedAccount,
-  type ConnectedAccountMode,
-  type ConnectedAccountStatus,
+import type {
+  CapabilityPolicyDenialCode,
+  CapabilityRiskLevel,
+  CapabilityUnavailableCode,
+  ConnectedAccount,
+  ConnectedAccountMode,
+  ConnectedAccountStatus,
 } from "../types/provider-integrations.vibe"
+import {
+  type AccountSelectionAccountWords,
+  type AccountSelectionIntentWords,
+  type AccountSelectionPolicyWords,
+  type AccountSelectionSignalWords,
+  readAccountSelectionWords,
+} from "./account-selection-words.vibe"
 
 const RISK_RANK: Readonly<Record<CapabilityRiskLevel, number>> = Object.freeze({
   R0: 0,
@@ -84,79 +89,6 @@ function invalidSelectionInput(
   })
 }
 
-function isUnitCostMicros(value: number): boolean {
-  return Number.isSafeInteger(value) && value >= 0
-}
-
-effect function validateSelectionFacts(
-  accounts: readonly ConnectedAccount[],
-  policy: AccountSelectionPolicy,
-  signals: readonly AccountSelectionSignal[],
-  accountIds: ReadonlySet<string>,
-  signalsById: ReadonlyMap<string, AccountSelectionSignal>,
-) {
-  if (!CAPABILITY_RISK_LEVELS.includes(policy.maxRiskLevel)) {
-    throw invalidSelectionInput("Account selection policy maxRiskLevel is invalid.", {
-      maxRiskLevel: policy.maxRiskLevel,
-    })
-  }
-  if (
-    policy.maxUnitCostMicros !== null
-    && !isUnitCostMicros(policy.maxUnitCostMicros)
-  ) {
-    throw invalidSelectionInput(
-      "Account selection policy maxUnitCostMicros must be a nonnegative safe integer.",
-      { maxUnitCostMicros: policy.maxUnitCostMicros },
-    )
-  }
-  for (const signal of signals) {
-    if (!accountIds.has(signal.accountId)) {
-      throw invalidSelectionInput(
-        "Account selection signal references an unknown accountId.",
-        { accountId: signal.accountId },
-      )
-    }
-    if (!isUnitCostMicros(signal.unitCostMicros)) {
-      throw invalidSelectionInput(
-        "Account selection signal unitCostMicros must be a nonnegative safe integer.",
-        { accountId: signal.accountId, unitCostMicros: signal.unitCostMicros },
-      )
-    }
-  }
-  for (const account of accounts) {
-    if (!CONNECTED_ACCOUNT_STATUSES.includes(account.status)) {
-      throw invalidSelectionInput("Connected account has an unknown status.", {
-        accountId: account.accountId,
-        status: account.status,
-      })
-    }
-    if (!signalsById.has(account.accountId)) {
-      throw invalidSelectionInput(
-        "Every connected account requires a selection signal.",
-        { accountId: account.accountId },
-      )
-    }
-    if (
-      account.lastUsedAt !== null
-      && Number.isNaN(Date.parse(account.lastUsedAt))
-    ) {
-      throw invalidSelectionInput(
-        "Connected account lastUsedAt must be a parseable timestamp or null.",
-        { accountId: account.accountId, lastUsedAt: account.lastUsedAt },
-      )
-    }
-    const capabilityIds = new Set(
-      account.capabilities.map((entry) => entry.capabilityId),
-    )
-    if (capabilityIds.size !== account.capabilities.length) {
-      throw invalidSelectionInput(
-        "Connected account has a duplicate capability grant.",
-        { accountId: account.accountId },
-      )
-    }
-  }
-}
-
 const ACCOUNT_STATUS_UNAVAILABILITY: Readonly<
   Record<
     Exclude<ConnectedAccountStatus, "connected">,
@@ -199,23 +131,24 @@ const UNAVAILABLE_PRECEDENCE: readonly CapabilityUnavailableCode[] = Object.free
 ])
 
 function evaluateAccount(
-  account: ConnectedAccount,
-  intent: AccountSelectionIntent,
-  policy: AccountSelectionPolicy,
-  signal: AccountSelectionSignal,
+  entry: AccountSelectionAccountWords,
+  intent: AccountSelectionIntentWords,
+  policy: AccountSelectionPolicyWords,
+  signal: AccountSelectionSignalWords,
 ): Ineligibility | null {
-  if (policy.blockedAccountIds.includes(account.accountId)) {
+  const { account } = entry
+  if (policy.blockedAccountIds.has(account.accountId)) {
     return { kind: "denied", reasonCode: "account_policy_denied" }
   }
   if (
     policy.allowedModes !== null
-    && !policy.allowedModes.includes(account.mode)
+    && !policy.allowedModes.has(account.mode)
   ) {
     return { kind: "denied", reasonCode: "organization_policy_denied" }
   }
   if (
     policy.allowedProviderIds !== null
-    && !policy.allowedProviderIds.includes(account.providerId)
+    && !policy.allowedProviderIds.has(account.providerId)
   ) {
     return { kind: "denied", reasonCode: "organization_policy_denied" }
   }
@@ -226,9 +159,7 @@ function evaluateAccount(
       ...ACCOUNT_STATUS_UNAVAILABILITY[account.status],
     }
   }
-  const capability = account.capabilities.find(
-    (entry) => entry.capabilityId === intent.capabilityId,
-  )
+  const capability = entry.capabilityById.get(intent.capabilityId)
   if (capability === undefined) {
     return { kind: "unavailable", code: "unsupported", retryable: false }
   }
@@ -264,36 +195,15 @@ effect function selectConnectedAccount(
   policy: AccountSelectionPolicy,
   signals: readonly AccountSelectionSignal[],
 ): AccountSelectionResult!ElizaError {
-  if (intent.capabilityId.trim().length === 0) {
-    throw invalidSelectionInput(
-      "Account selection intent capabilityId must be non-empty.",
-      {},
-    )
+  const read = readAccountSelectionWords(intent, accounts, policy, signals)
+  if (!read.ok) {
+    throw invalidSelectionInput(read.invalid.message, read.invalid.context)
   }
-  if (!CAPABILITY_RISK_LEVELS.includes(intent.riskLevel)) {
-    throw invalidSelectionInput("Account selection intent riskLevel is invalid.", {
-      riskLevel: intent.riskLevel,
-    })
-  }
-  const accountIds = new Set(accounts.map((account) => account.accountId))
-  if (accountIds.size !== accounts.length) {
-    throw invalidSelectionInput(
-      "Connected accounts contain a duplicate accountId.",
-      {},
-    )
-  }
-  const signalsById = new Map(
-    signals.map((signal) => [signal.accountId, signal]),
-  )
-  if (signalsById.size !== signals.length) {
-    throw invalidSelectionInput(
-      "Account selection signals contain a duplicate accountId.",
-      {},
-    )
-  }
-  try validateSelectionFacts(accounts, policy, signals, accountIds, signalsById)
+  const { intent: intentWords, policy: policyWords } = read.words
+  const accountWords = read.words.accounts
+  const { signalsById } = read.words
 
-  if (RISK_RANK[intent.riskLevel] > RISK_RANK[policy.maxRiskLevel]) {
+  if (RISK_RANK[intentWords.riskLevel] > RISK_RANK[policyWords.maxRiskLevel]) {
     return {
       outcome: "denied",
       reasonCode: "risk_policy_denied",
@@ -301,25 +211,32 @@ effect function selectConnectedAccount(
     }
   }
 
-  if (intent.requestedAccountId !== null) {
-    const account = accounts.find(
-      (candidate) => candidate.accountId === intent.requestedAccountId,
+  if (intentWords.requestedAccountId !== null) {
+    const entry = accountWords.find(
+      (candidate) => candidate.account.accountId === intentWords.requestedAccountId,
     )
-    if (account === undefined) {
+    if (entry === undefined) {
       return {
         outcome: "unavailable",
         code: "not_configured",
         retryable: false,
       }
     }
-    const signal = signalsById.get(account.accountId) as AccountSelectionSignal
-    const ineligibility = evaluateAccount(account, intent, policy, signal)
+    const signal = signalsById.get(
+      entry.account.accountId,
+    ) as AccountSelectionSignalWords
+    const ineligibility = evaluateAccount(
+      entry,
+      intentWords,
+      policyWords,
+      signal,
+    )
     if (ineligibility !== null) {
       return ineligibility.kind === "denied"
         ? {
           outcome: "denied",
           reasonCode: ineligibility.reasonCode,
-          accountId: account.accountId,
+          accountId: entry.account.accountId,
         }
         : {
           outcome: "unavailable",
@@ -329,26 +246,33 @@ effect function selectConnectedAccount(
     }
     return {
       outcome: "selected",
-      account,
+      account: entry.account,
       rationale: {
-        regionMatched: policy.preferredRegion !== null
-          && signal.region === policy.preferredRegion,
+        regionMatched: policyWords.preferredRegion !== null
+          && signal.region === policyWords.preferredRegion,
         unitCostMicros: signal.unitCostMicros,
-        consideredAccountIds: Object.freeze([account.accountId]),
+        consideredAccountIds: Object.freeze([entry.account.accountId]),
       },
     }
   }
 
   const eligible: Array<{
-    account: ConnectedAccount
-    signal: AccountSelectionSignal
+    entry: AccountSelectionAccountWords
+    signal: AccountSelectionSignalWords
   }> = []
   const ineligibilities: Ineligibility[] = []
-  for (const account of accounts) {
-    const signal = signalsById.get(account.accountId) as AccountSelectionSignal
-    const ineligibility = evaluateAccount(account, intent, policy, signal)
+  for (const entry of accountWords) {
+    const signal = signalsById.get(
+      entry.account.accountId,
+    ) as AccountSelectionSignalWords
+    const ineligibility = evaluateAccount(
+      entry,
+      intentWords,
+      policyWords,
+      signal,
+    )
     if (ineligibility === null) {
-      eligible.push({ account, signal })
+      eligible.push({ entry, signal })
     } else {
       ineligibilities.push(ineligibility)
     }
@@ -391,17 +315,33 @@ effect function selectConnectedAccount(
     }
   }
 
-  const ranked = eligible.sort((a, b) => a.signal.unitCostMicros - b.signal.unitCostMicros)
+  // Cheapest first; an equal-cost tie goes to the preferred region,
+  // then to the smaller account id, so the winner never depends on
+  // the order the caller listed the accounts in.
+  const regionRank = (signal: AccountSelectionSignalWords): number =>
+    policyWords.preferredRegion !== null
+      && signal.region === policyWords.preferredRegion
+      ? 0
+      : 1
+  const ranked = eligible.sort((a, b) =>
+    a.signal.unitCostMicros - b.signal.unitCostMicros
+    || regionRank(a.signal) - regionRank(b.signal)
+    || (a.entry.account.accountId < b.entry.account.accountId
+      ? -1
+      : a.entry.account.accountId > b.entry.account.accountId
+        ? 1
+        : 0)
+  )
   const winner = ranked[0]
   return {
     outcome: "selected",
-    account: winner.account,
+    account: winner.entry.account,
     rationale: {
-      regionMatched: policy.preferredRegion !== null
-        && winner.signal.region === policy.preferredRegion,
+      regionMatched: policyWords.preferredRegion !== null
+        && winner.signal.region === policyWords.preferredRegion,
       unitCostMicros: winner.signal.unitCostMicros,
       consideredAccountIds: Object.freeze(
-        ranked.map((candidate) => candidate.account.accountId),
+        ranked.map((candidate) => candidate.entry.account.accountId),
       ),
     },
   }
