@@ -1,0 +1,125 @@
+// spec/cloud/billing/entitlements.md, "A policy that cannot be read answers 503 and gives no plan"; spec/cloud/billing/entitlements.md, "Account-funded calls use eligible allowance before credits, and an unreadable policy funds nothing"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  laneFor,
+  PolicyUnreadable,
+  readLatestPeriod,
+  readPolicy,
+  readPolicyRead,
+} from "../src/billing/policy.vibe"
+import type { Row, Tx } from "../src/store/connection.vibe"
+import { RowCorrupt } from "../src/store/rows.vibe"
+
+function fakeTx(handlers: {
+  readonly subscriptions?: ReadonlyArray<Row>
+  readonly grants?: ReadonlyArray<Row>
+  readonly periods?: ReadonlyArray<Row>
+}): Tx {
+  return {
+    query: (sql) => {
+      if (sql.includes("FROM subscriptions")) return Effect.succeed(handlers.subscriptions ?? [])
+      if (sql.includes("FROM grants")) return Effect.succeed(handlers.grants ?? [])
+      if (sql.includes("FROM allowance_periods")) return Effect.succeed(handlers.periods ?? [])
+      return Effect.succeed([])
+    },
+    script: () => Effect.void,
+  }
+}
+
+describe("billing/policy fail-closed on unreadable grant bounds and allowance period keys", () => {
+  it.effect("returns PolicyUnreadable and FundingLane Refused when a grant row has a corrupt effective_from", effect () => {
+    const tx = fakeTx({
+      grants: [{
+        id: "grant-bad-start",
+        idempotency_key: "idem-1",
+        plan_key: "pro_monthly",
+        effective_from: "corrupt",
+        effective_until: null,
+        sponsored_inference: false,
+      }],
+    })
+    const read = try readPolicyRead(tx, "org-1")
+    assert.deepStrictEqual(read, { tag: "PolicyUnreadable" })
+
+    const policyExit = try exit(readPolicy(tx, "org-1", 10_000))
+    assert.isTrue(Exit.isFailure(policyExit) && Cause.squash(policyExit.cause) instanceof PolicyUnreadable)
+
+    const lane = try laneFor(tx, "org-1", "MeteredInference", 10_000)
+    assert.strictEqual(lane, "Refused")
+  })
+
+  it.effect("returns PolicyUnreadable and FundingLane Refused when a grant row has a corrupt non-null effective_until or empty id", effect () => {
+    const corruptEndTx = fakeTx({
+      grants: [{
+        id: "grant-bad-end",
+        idempotency_key: "idem-2",
+        plan_key: "plus_monthly",
+        effective_from: 1_000,
+        effective_until: "not-a-timestamp",
+        sponsored_inference: false,
+      }],
+    })
+    assert.deepStrictEqual(try readPolicyRead(corruptEndTx, "org-1"), { tag: "PolicyUnreadable" })
+    assert.strictEqual(try laneFor(corruptEndTx, "org-1", "MeteredMaps", 10_000, undefined, "MapsIncluded"), "Refused")
+
+    const missingEndTx = fakeTx({
+      grants: [{
+        id: "grant-undef-end",
+        idempotency_key: "idem-3",
+        plan_key: "plus_monthly",
+        effective_from: 1_000,
+        effective_until: undefined,
+        sponsored_inference: false,
+      }],
+    })
+    assert.deepStrictEqual(try readPolicyRead(missingEndTx, "org-1"), { tag: "PolicyUnreadable" })
+
+    const emptyIdTx = fakeTx({
+      grants: [{
+        id: "",
+        idempotency_key: "idem-4",
+        plan_key: "pro_monthly",
+        effective_from: 1_000,
+        effective_until: null,
+        sponsored_inference: false,
+      }],
+    })
+    assert.deepStrictEqual(try readPolicyRead(emptyIdTx, "org-1"), { tag: "PolicyUnreadable" })
+  })
+
+  it.effect("still reads valid lifetime and bounded grants cleanly", effect () => {
+    const tx = fakeTx({
+      grants: [
+        {
+          id: "grant-valid-life",
+          idempotency_key: "idem-ok-1",
+          plan_key: "pro_monthly",
+          effective_from: "1000",
+          effective_until: null,
+          sponsored_inference: false,
+        },
+        {
+          id: "grant-valid-bounded",
+          idempotency_key: "idem-ok-2",
+          plan_key: "plus_monthly",
+          effective_from: 1_000,
+          effective_until: 50_000,
+          sponsored_inference: false,
+        },
+      ],
+    })
+    const policy = try readPolicy(tx, "org-1", 10_000)
+    assert.strictEqual(policy.planKey, "ProMonthly")
+    assert.strictEqual(policy.source, "FromGrant")
+  })
+
+  it.effect("throws RowCorrupt from readLatestPeriod when an allowance_periods row has an unreadable key", effect () => {
+    const emptyTx = fakeTx({ periods: [] })
+    const none = try readLatestPeriod(emptyTx, "org-1", 10_000)
+    assert.strictEqual(none.key, undefined)
+
+    const corruptTx = fakeTx({ periods: [{ key: null }] })
+    const res = try exit(readLatestPeriod(corruptTx, "org-1", 10_000))
+    assert.isTrue(Exit.isFailure(res) && Cause.squash(res.cause) instanceof RowCorrupt)
+  })
+})
