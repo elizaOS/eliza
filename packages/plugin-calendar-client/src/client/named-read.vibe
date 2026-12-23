@@ -91,7 +91,7 @@ function modelTarget(target: CalendarTarget | undefined): EventTarget {
     : { sourceId: target.sourceId, sourceVersion: numbered(target.sourceRevision), eventId: target.eventId, eventVersion: numbered(target.revision) }
 }
 
-const fold = (value: string) => value.normalize("NFKC").toLowerCase().trim()
+const fold = (value: string) => value.normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ")
 const fail = (summary: string): NamedReadOutcome => ({ status: "failed", summary })
 
 export effect function executeNamedCalendarRead(provider: NamedCalendarReadProvider, operation: unknown, operationId: string,
