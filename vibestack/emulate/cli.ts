@@ -207,6 +207,9 @@ function resolveEmulatorTarget(
   if (parsedEmu.pathname && parsedEmu.pathname !== "/") {
     return { origin, requestPath: `${parsedEmu.pathname}${parsedEmu.search}` };
   }
+  if (parsedEmu.search) {
+    return { origin, requestPath: `/${parsedEmu.search}` };
+  }
   try {
     const parsedCapture = new URL(captureUrl);
     return { origin, requestPath: `${parsedCapture.pathname}${parsedCapture.search}` };
