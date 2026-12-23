@@ -1,0 +1,66 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { verifyApkChannel } from "../src/release/index.vibe"
+
+module node {
+  import { createServer } from "node:http"
+
+  export async function withRedirectServer(run: (base: string) => Promise<void>): Promise<void> {
+    const server = createServer((req, res) => {
+      if (req.url === "/manifest-304") {
+        res.writeHead(304, { location: "/manifest" })
+        res.end()
+        return
+      }
+      if (req.url === "/manifest-302") {
+        res.writeHead(302, { location: "/manifest" })
+        res.end()
+        return
+      }
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({
+        schema: "grace-update/v1",
+        variant: "tablet",
+        versionCode: 11,
+        versionName: "1.1.0",
+        apkUrl: `http://${req.headers.host}/grace-11.apk`,
+        sha256: "c".repeat(64),
+        sizeBytes: 42000000,
+        signerSha256: "a".repeat(64),
+      }))
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    try {
+      const address = server.address()
+      if (address === null || typeof address === "string") throw new Error("no server address")
+      await run(`http://127.0.0.1:${address.port}`)
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }
+}
+import { withRedirectServer } from node
+
+it.layer(NodeServices.layer)("release channel redirect statuses", (it) => {
+  it.effect('follow a 302 to the manifest but never a 304 carrying a Location (spec/os/image/product.md, "Story: Enroll my product\'s update channel")', () =>
+    effect {
+      const policy = {
+        allowedHosts: ["127.0.0.1"],
+        pinnedSignerSha256: "a".repeat(64),
+        expectedSchema: "grace-update/v1",
+        expectedVariant: "tablet",
+        allowLoopbackHttp: true,
+      }
+      try tryPromise(() => withRedirectServer(async (base) => {
+        const followed = await Effect.runPromise(verifyApkChannel({ manifestUrl: `${base}/manifest-302`, policy }))
+        if (!followed.ok) throw new Error(`302 manifest refused: ${followed.problems.join("; ")}`)
+        const refused = await Effect.runPromise(verifyApkChannel({ manifestUrl: `${base}/manifest-304`, policy }))
+        if (refused.ok) throw new Error("304 manifest was followed to another resource")
+        if (!refused.problems.some((problem) => problem.includes("HTTP 304"))) {
+          throw new Error(`304 manifest problems: ${refused.problems.join("; ")}`)
+        }
+      }))
+    },
+  )
+})
