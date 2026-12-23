@@ -96,6 +96,8 @@ function filterQuery(filter: FilesFilter) {
   }
 }
 
+const queryMost = 500
+
 export function nativeVolume(plugin: ElizaFilesPlugin = filesClient()) {
   return Layer.succeed(FilesVolume, {
     effect state() {
@@ -126,8 +128,9 @@ export function nativeVolume(plugin: ElizaFilesPlugin = filesClient()) {
     },
     effect query(filter) {
       const result = try read(() => plugin.storageQuery(filterQuery(filter)))
-      const partial = "truncated" in result && result.truncated === true
-      return listing((result.entries ?? []).filter((entry) => filterMatches(filter, entry)), { metadataKnown: result.entries !== undefined, partial, failed: false })
+      const raw = result.entries ?? []
+      const partial = result.truncated === true || (!("truncated" in result) && raw.length >= queryMost)
+      return listing(raw.filter((entry) => filterMatches(filter, entry)), { metadataKnown: result.entries !== undefined, partial, failed: false })
     },
     effect reviewedIdentities(paths) {
       const result = try read(() => plugin.storageReviewedIdentities({ paths }))
