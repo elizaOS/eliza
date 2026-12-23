@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRoleCasMaxAttempts } from "../src/roles.vibe"
+
+it("NaN role write attempt bound falls back to the default", () => {
+  assert.strictEqual(boundedRoleCasMaxAttempts(Number.NaN, 3), 3)
+  assert.strictEqual(boundedRoleCasMaxAttempts(Number.POSITIVE_INFINITY, 3), 3)
+  assert.strictEqual(boundedRoleCasMaxAttempts(undefined, 3), 3)
+  assert.strictEqual(boundedRoleCasMaxAttempts(5, 3), 5)
+})
