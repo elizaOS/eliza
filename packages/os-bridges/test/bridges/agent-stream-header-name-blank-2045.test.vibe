@@ -1,0 +1,24 @@
+// spec/os/agentService/channel.md, "Story: Stream a reply and stop it"
+import { assert, it } from "@effect/vitest"
+import { agentClient } from "../../src/bridges/agent.vibe"
+
+it.live("no streamed reply head is heard under a blank header name", () => effect {
+  const listeners = new Map<string, (raw: unknown) => void>()
+  const plugin = {
+    addListener: async (name: string, listener: (raw: unknown) => void) => {
+      listeners.set(name, listener)
+      return { remove: async () => { listeners.delete(name) } }
+    },
+  }
+  const heard: string[] = []
+  const agent = agentClient(plugin as never)
+  try promise(() => agent.addListener("streamData", (frame) => heard.push(frame.kind === "head" ? `head ${frame.status}` : `chunk ${frame.index}`)))
+  const emit = listeners.get("streamData")
+  const head = (headers: Record<string, string>) => ({ id: "reply-1", kind: "head", index: 0, status: 200, headers })
+  emit?.(head({ "   ": "text/event-stream" }))
+  emit?.(head({ "": "text/event-stream" }))
+  emit?.(head({ "content type": "text/event-stream" }))
+  emit?.(head({ "content-type": "text/event-stream", "x-empty": "" }))
+  try promise(async () => { for (let step = 0; step < 20; step++) await Promise.resolve() })
+  assert.deepStrictEqual(heard, ["head 200"])
+})
