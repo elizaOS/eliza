@@ -1,4 +1,4 @@
-// spec/workflow/budget.md, "Story: Compact step context, batch independent DAG steps and route fast evaluations"; spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored"; spec/workflow/hostedDigest.md, "Story: Keep a terminal digest result when the provisional cancellation returns again"; spec/workflow/notices.md, "Story: Reopen the exact run a workflow notice names"; spec/workflow/intents.md, "Story: Preserve the owner’s pending action across transport uncertainty"; spec/workflow/authoring.md, "A draft uses the advertised operation catalog and only earlier step outputs"
+// spec/workflow/budget.md, "Story: Compact step context, batch independent DAG steps and route fast evaluations"; spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored"; spec/workflow/hostedDigest.md, "Story: Keep a terminal digest result when the provisional cancellation returns again"; spec/workflow/notices.md, "Story: Reopen the exact run a workflow notice names"; spec/workflow/intents.md, "Story: Preserve the owner’s pending action across transport uncertainty"; spec/workflow/authoring.md, "A draft uses the advertised operation catalog and only earlier step outputs"; spec/workflow/screen/runs.md, "Story: Stop a run"; spec/workflow/screen/runs.md, "The agent's answer to a stop says whether it took it; a stop refused or lost can be asked again"
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
@@ -8,7 +8,7 @@ import {
   workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, workflowNoticeOffers, workflowNoticeReads, workflowOccurrenceNotRun,
   workflowRecovery, workflowResultNoticeIdentity, workflowRunDeepLink, workflowSpecDigest,
   type DigestResult, type PhoneStep, type PhoneWorkflowSpec, type WorkflowNoticeRoute, type WorkflowRequest,
-  WorkflowIntentConflict, WorkflowIntentUnreadable,
+  WorkflowIntentConflict, WorkflowIntentUnreadable, WorkflowResponseInvalid,
 } from "../src/index.vibe"
 
 it.effect('Compact oversized step outputs, plan parallel DAG waves without crossing barriers, and route model tiers (spec/workflow/budget.md, "Step context compaction bounds every prompt input to the configured window"; spec/workflow/budget.md, "Parallel DAG waves batch only ready non-barrier steps"; spec/workflow/budget.md, "Fast evaluations and short step drafts route to the fast model tier")', effect () => {
@@ -372,4 +372,37 @@ it.effect('Exercise workflow-client HTTP protocol, intent store custody, and ope
       helpers: ["missed", "Workflow needs clarification: add a step", true],
     }))
   }
+})
+
+it.effect('Take a workflow stop only when the agent answer confirms cancellation (spec/workflow/screen/runs.md, "Story: Stop a run"; spec/workflow/screen/runs.md, "The agent\'s answer to a stop says whether it took it; a stop refused or lost can be asked again")', effect () => {
+  const running = {
+    id: "run-1", workflowId: "wf-1", workflowVersionId: "v1", status: "running",
+    startedAt: "2026-12-01T08:00:00.000Z", finished: false, events: [],
+  }
+  let cancelAnswer: unknown = running
+  const request: WorkflowRequest = (path) => effect {
+    if (path === "/api/workflow/executions/run-1") return { execution: running }
+    if (path === "/api/workflow/executions/run-1/cancel") return { execution: cancelAnswer }
+    throw workflowHttpError(404, { error: "not found" })
+  }
+  const client = workflowClient(request)
+
+  const unconfirmed = try Effect.flip(client.cancel("run-1", "wf-1"))
+  cancelAnswer = { ...running, cancellationRequestedAt: "2026-12-01T08:01:00.000Z" }
+  const requested = try client.cancel("run-1", "wf-1")
+  cancelAnswer = {
+    ...running, status: "cancelled", finished: true, stoppedAt: "2026-12-01T08:02:00.000Z",
+    cancellationRequestedAt: "2026-12-01T08:01:00.000Z",
+  }
+  const stopped = try client.cancel("run-1", "wf-1")
+
+  try Effect.try(() => assert.deepStrictEqual({
+    unconfirmed: [unconfirmed instanceof WorkflowResponseInvalid, unconfirmed.message],
+    requested: [requested.finished, requested.status, requested.cancellationRequestedAt],
+    stopped: [stopped.finished, stopped.status, stopped.cancellationRequestedAt],
+  }, {
+    unconfirmed: [true, "Cancellation was not confirmed"],
+    requested: [false, "running", "2026-12-01T08:01:00.000Z"],
+    stopped: [true, "cancelled", "2026-12-01T08:01:00.000Z"],
+  }))
 })
