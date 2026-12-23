@@ -2157,7 +2157,7 @@ describe("WP6 Speech realtime (spec/cloud/services/speechRelay.md)", () => {
     ]))
   }), 60_000)
 
-  it.effect('Hear a held 20 s start whole beside a live minute, refuse the audio past them, and settle at what was sent (spec/cloud/services/speechRelay.md, "Device frames wait in one bounded queue, with room for the 20 s a device recorded while it connected"; spec/cloud/services/speechSession.md, "A window lasts a minute and carries at most 60 s of audio in, 4096 characters and 8 MiB of audio out")', () => scoped(effect {
+  it.effect('Hear a held 20 s start whole beside a live minute, refuse the audio past them, and settle at what was sent (spec/cloud/services/speechRelay.md, "Device frames wait in one bounded queue, with room for the 20 s a device recorded while it connected"; spec/cloud/services/speechSession.md, "A window lasts a minute and carries at most 60 s of audio in, or 80 s in the first, 4096 characters and 8 MiB of audio out")', () => scoped(effect {
     const { speech, cloud } = try relayCloud()
     const recorded = 20 * 32_000
     const open = effect (who: string) => {

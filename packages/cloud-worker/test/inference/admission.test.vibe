@@ -201,7 +201,7 @@ describe("WP5 Inference: chat admission", () => {
     ))
   }), 180_000)
 
-  it.effect('Refuse a release whose live window limit covers a 60 s window but not the 80 s first one (spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"; spec/cloud/services/speechSession.md, "A window lasts a minute and carries at most 60 s of audio in, 4096 characters and 8 MiB of audio out")', effect () => {
+  it.effect('Refuse a release whose live window limit covers a 60 s window but not the 80 s first one (spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"; spec/cloud/services/speechSession.md, "A window lasts a minute and carries at most 60 s of audio in, or 80 s in the first, 4096 characters and 8 MiB of audio out")', effect () => {
     const { staging } = (try parseProfile(try sync(() => testProfile("https://provider.example")))).environments
     const missing = (windowLimit: number) => missingPublicSupplierLimits(JSON.stringify({
       globalMicros: 5_000_000, accountMicros: 5_000_000, providers: { cartesia: 5_000_000 },

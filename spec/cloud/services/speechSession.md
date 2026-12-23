@@ -181,7 +181,7 @@ pure def stepIdentityNeverChanges(before: Session, after: Session): bool =
 > closed only when every minute has its receipt, so that a retry never
 > charges twice and nothing runs after I stop it.
 
-### A window lasts a minute and carries at most 60 s of audio in, 4096 characters and 8 MiB of audio out
+### A window lasts a minute and carries at most 60 s of audio in, or 80 s in the first, 4096 characters and 8 MiB of audio out
 
 A window holds `{speech, organization, sessionId, stt:n}` and `{…, tts:n}`,
 numbered from 1; each quote is the window's maximum at the provider's price.
@@ -192,7 +192,9 @@ carries at most 60 s. A window over its budget is a protocol end of the relay.
 A per-call limit on what a live window may cost covers the largest window, the
 first: 80 s of audio and 4096 characters at the configured rates
 (`windowLimitCovers`).
-Each window counts one minute of the day, window 1 included. Its day usage is
+Each window counts one minute of the day, window 1 included: the day counts
+live time, and the audio held while connecting is only charged
+([the daily limit](../billing/plans.md)). Its day usage is
 written once per window key, so a retried admission counts nothing again.
 
 ```quint
