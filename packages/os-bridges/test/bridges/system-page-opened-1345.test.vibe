@@ -1,0 +1,15 @@
+// spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off"
+import { assert, it } from "@effect/vitest"
+import { systemClient } from "../../src/bridges/system.vibe"
+
+it.live("no settings page is opened named by a blank page", () => effect {
+  let reply: unknown
+  const system = systemClient({ openSettingsPage: async () => reply } as unknown as Parameters<typeof systemClient>[0])
+
+  for (const page of ["", "   "]) {
+    reply = { status: "opened", page, specific: true }
+    assert.strictEqual((try promise(() => system.openSettingsPage({ page: "wifi" }))).specific, false)
+  }
+  reply = { status: "opened", page: "wifi", specific: true }
+  assert.strictEqual((try promise(() => system.openSettingsPage({ page: "wifi" }))).specific, true)
+})
