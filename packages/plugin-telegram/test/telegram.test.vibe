@@ -774,6 +774,20 @@ const samplePngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a,
 const sampleGifBytes = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00])
 const sampleWebpBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x0c, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20])
 
+it.live('A reaction added on another device refreshes the open conversation and chat list (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")', () => withAgent(async (agent, fake) => {
+  const { phone } = agent
+  assert.strictEqual((await signIn(phone)).auth.stage, "Authenticated")
+  const before = (await run(phone.history("user:2001"))).messages[0]!
+  const heard = () => agent.events.filter((event) => event.kind === "messages" && event.chat === "user:2001").length
+  const chatsHeard = () => agent.events.filter((event) => event.kind === "chats").length
+  const messagesBefore = heard()
+  const chatsBefore = chatsHeard()
+  fake.reactElsewhere("user:2001", before.id, "❤️")
+  await until(() => heard() > messagesBefore && chatsHeard() > chatsBefore)
+  const after = (await run(phone.history("user:2001"))).messages.find((m) => m.id === before.id)
+  assert.deepStrictEqual(after?.reactions.map(({ emoji, count }) => [emoji, count]), [["❤️", 1]])
+}))
+
 it.live('Message photos and allowed documents surface metadata, download within byte and MIME bounds, refresh expired references, and obey credential revocation (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow"; spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/account.md, "A Telegram photo is returned only while the credential under which it was requested still holds")', () => withAgent(async (agent, fake) => {
   const { phone } = agent
   const jpegBytes = decodeFixtureJpeg()

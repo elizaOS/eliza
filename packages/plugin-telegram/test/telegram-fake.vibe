@@ -148,6 +148,7 @@ module fake {
     readonly webAppRequests: readonly WebAppRecord[]
     readonly loggedOut: number
     readonly asked: Map<string, number>
+    reactElsewhere(chat: string, messageId: number, emoji: string): void
     deliver(chat: string, text: string, options?: {
       readonly mentioned?: boolean
       readonly from?: string
@@ -1140,6 +1141,12 @@ module fake {
       rpc: (ctx) => answer(ctx.request, ctx.manager),
       sent, sendRandomIds, forwarded, pins, sentMedia, botCallbacks, webAppRequests, asked,
       get loggedOut() { return loggedOut },
+      reactElsewhere(key, messageId, emoji) {
+        const found = messages.find((m) => m.chat === key && m.id === messageId)
+        if (found === undefined) throw new Error(`No fake message ${messageId} in ${key}`)
+        found.reaction = emoji
+        push(wrap([{ _: "updateMessageReactions", peer: peerOfKey(key), msgId: messageId, reactions: { _: "messageReactions", results: [{ _: "reactionCount", reaction: { _: "reactionEmoji", emoticon: emoji }, count: 1 }] } }]))
+      },
       deliver(key, text, options = {}) {
         const chat = chatOf(key)
         if (chat === undefined) throw new Error(`No fake chat ${key}`)
