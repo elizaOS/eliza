@@ -1,0 +1,16 @@
+// spec/os/android/wifi.md, "Only a report of the requested network itself confirms the join or a sign-in portal"
+import { assert, it } from "@effect/vitest"
+import { wifiClient } from "../../src/bridges/wifi.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no Wi-Fi capabilities are read from an Android version that cannot exist", () => effect {
+  let reply: unknown
+  const wifi = wifiClient({ getCapabilities: async () => reply } as never)
+  for (const sdk of [0, -1, 34.5]) {
+    reply = { sdk, approvedJoin: true, internetPanel: true }
+    assert.strictEqual(try promise(() => failureOf(wifi.getCapabilities())), "MalformedReply")
+  }
+  reply = { sdk: 34, approvedJoin: true, internetPanel: false }
+  assert.strictEqual((try promise(() => wifi.getCapabilities())).sdk, 34)
+})
