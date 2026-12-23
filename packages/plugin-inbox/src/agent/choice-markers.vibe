@@ -19,8 +19,12 @@ inbox archive ${id}=Archive
 [/CHOICE]`
 }
 
-export function appendInboxTriageChoiceMarkers(text: string, entries: readonly TriageEntry[], maxEntries = 8): string {
-  const bounded = entries.slice(0, maxEntries)
+export function boundedChoiceEntries(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
+export function appendInboxTriageChoiceMarkers(text: string, entries: readonly TriageEntry[], maxEntries?: number): string {
+  const bounded = entries.slice(0, boundedChoiceEntries(maxEntries, 8))
   if (bounded.length === 0) return text
   const blocks = bounded.map((entry) => {
     const id = safeChoiceId(entry.id)
