@@ -168,3 +168,16 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Record no action phase for an annotation naming neither evaluator nor action (spec/trajectoryLogger/index.md, "Known calls and events are assigned to their canonical phase")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-blank-annotation" })
+  const stepId = service.startStep(runId, { timestamp: 1000 })
+  service.annotateStep({ trajectoryId: runId, stepId })
+  service.annotateStep({ trajectoryId: runId, stepId, evaluatorName: "  ", actionName: "" })
+  try Effect.try(() => {
+    assert.deepStrictEqual(service.getTrajectory(runId)?.records, [])
+    assert.strictEqual(service.inspectTrajectory(runId)?.status.acting, "PhaseIdle")
+    assert.strictEqual(service.inspectTrajectory(runId)?.status.evaluating, "PhaseIdle")
+  })
+})
