@@ -46,6 +46,15 @@ module node {
           wake()
           after()
         }
+        const closeFeed = (liveFeed: LiveFeed) => {
+          if (closed) return
+          closed = true
+          try {
+            liveFeed.close()
+          } catch {
+            // Ensure teardown completes cleanly even if the hub close hook throws.
+          }
+        }
         const feed = hub.subscribe({ ...request, streams: [...new Set(request.streams)] }, {
           deliver: (event, ready) => {
             if (!live || feed.kind !== "live") return
@@ -53,10 +62,7 @@ module node {
             if (!feed.backlog(unread, bytes)) {
               return end(() => {
                 try {
-                  if (!closed) {
-                    closed = true
-                    feed.close()
-                  }
+                  closeFeed(feed)
                 } finally {
                   cut()
                 }
@@ -69,12 +75,7 @@ module node {
           end: () => end(cut),
         })
         if (feed.kind !== "live") return feed
-        const closeFeed = () => {
-          if (closed) return
-          closed = true
-          feed.close()
-        }
-        const hangUp = () => end(closeFeed)
+        const hangUp = () => end(() => closeFeed(feed))
         detach = () => signal.removeEventListener("abort", hangUp)
         signal.addEventListener("abort", hangUp, { once: true })
         if (signal.aborted) hangUp()

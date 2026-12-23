@@ -52,10 +52,54 @@ module node {
     const sub = feedsOver(hub).subscribe({ streams: ["conversation"], clientId: undefined }, ac.signal, () => { cutCalls += 1 })
     if (isRefused(sub)) throw new Error("unexpected refusal")
     sink?.deliver({ stream: "conversation", runId: "r1", seq: 1, payload: { over: true } })
-    return { closeCalls, cutCalls }
+    const step = await sub[Symbol.asyncIterator]().next()
+    return { closeCalls, cutCalls, done: step.done }
+  }
+
+  export async function runAbortAndReturnCloseThrowsTest() {
+    let abortCloseCalls = 0
+    const abortHub: FeedHub = {
+      subscribe: () => ({
+        kind: "live",
+        backlog: () => true,
+        close: () => {
+          abortCloseCalls += 1
+          throw new Error("abort close failure")
+        },
+      }),
+    }
+    const ac1 = new AbortController()
+    const sub1 = feedsOver(abortHub).subscribe({ streams: ["conversation"], clientId: undefined }, ac1.signal, () => {})
+    if (isRefused(sub1)) throw new Error("unexpected refusal")
+    ac1.abort()
+    const step1 = await sub1[Symbol.asyncIterator]().next()
+
+    let returnCloseCalls = 0
+    const returnHub: FeedHub = {
+      subscribe: () => ({
+        kind: "live",
+        backlog: () => true,
+        close: () => {
+          returnCloseCalls += 1
+          throw new Error("return close failure")
+        },
+      }),
+    }
+    const ac2 = new AbortController()
+    const sub2 = feedsOver(returnHub).subscribe({ streams: ["conversation"], clientId: undefined }, ac2.signal, () => {})
+    if (isRefused(sub2)) throw new Error("unexpected refusal")
+    const iter2 = sub2[Symbol.asyncIterator]()
+    const ret = await iter2.return?.()
+    ac2.abort()
+    return {
+      abortCloseCalls,
+      abortDone: step1.done,
+      returnCloseCalls,
+      returnDone: ret?.done === true,
+    }
   }
 }
-import { runBacklogCloseTest, runBacklogCloseThrowsTest } from node
+import { runAbortAndReturnCloseThrowsTest, runBacklogCloseTest, runBacklogCloseThrowsTest } from node
 
 it.effect("feedsOver closes the hub feed when backlog refuses delivery and terminates the iterator", effect () => {
   const res = try Effect.promise(() => runBacklogCloseTest())
@@ -66,10 +110,21 @@ it.effect("feedsOver closes the hub feed when backlog refuses delivery and termi
   })
 })
 
-it.effect("feedsOver still calls cut when feed.close throws on backlog overflow", effect () => {
+it.effect("feedsOver still calls cut and does not throw when feed.close throws on backlog overflow", effect () => {
   const res = try Effect.promise(() => runBacklogCloseThrowsTest())
   try Effect.try(() => {
     assert.strictEqual(res.closeCalls, 1)
     assert.strictEqual(res.cutCalls, 1)
+    assert.isTrue(res.done)
+  })
+})
+
+it.effect("feedsOver completes abort and iterator return cleanly when feed.close throws", effect () => {
+  const res = try Effect.promise(() => runAbortAndReturnCloseThrowsTest())
+  try Effect.try(() => {
+    assert.strictEqual(res.abortCloseCalls, 1)
+    assert.isTrue(res.abortDone)
+    assert.strictEqual(res.returnCloseCalls, 1)
+    assert.isTrue(res.returnDone)
   })
 })
