@@ -82,3 +82,21 @@ it.live('reply-draft preserves multiple quoted phrases and handles deeply nested
   const multiSingleQuoted = try Effect.promise(() => Promise.resolve(route!.handler(routeInput(thread))))
   assert.deepStrictEqual(multiSingleQuoted, { status: 200, body: { draft: "'Don't' or 'Do'" } })
 })
+
+it.live('reply-draft unwraps deeply nested quotes in linear time without O(L^2) slowdown', effect () => {
+  const depth = 60_000
+  const nested = "“".repeat(depth) + "See you at 6" + "”".repeat(depth)
+  const runtime = {
+    useModel: async () => nested,
+  } as unknown as AgentRuntime
+
+  const mod = try replyDraftModule({ runtime, binding: () => boundState } as unknown as ModuleContext)
+  const route = mod.plugin.routes?.[0]
+  assert.isDefined(route)
+
+  const startedAt = Date.now()
+  const reply = try Effect.promise(() => Promise.resolve(route!.handler(routeInput(thread))))
+  const elapsedMs = Date.now() - startedAt
+  assert.deepStrictEqual(reply, { status: 200, body: { draft: "See you at 6" } })
+  assert.isBelow(elapsedMs, 500)
+})
