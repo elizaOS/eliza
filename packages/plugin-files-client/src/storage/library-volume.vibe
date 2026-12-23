@@ -388,9 +388,9 @@ export function libraryVolume(archiveName = "Files.zip") {
         const valid = validName(folderName)
         if (at === undefined || valid === undefined || valid.startsWith(".")) throw refused("invalid", "Invalid name")
         const id = try folder(at, at === DOWNLOAD_FOLDER)
-        const name = try freeIn(id, valid, true)
-        try commit(insertPlan({ id: try allocateId, parentId: id, name, mimeType: "", directory: true, size: 0 }, try now))
-        return joinPath(at, name)
+        if (childrenOf(try rows(), id).some((row) => row.name.toLowerCase() === valid.toLowerCase())) throw refused("exists", "A file with that name is already there")
+        try commit(insertPlan({ id: try allocateId, parentId: id, name: valid, mimeType: "", directory: true, size: 0 }, try now))
+        return joinPath(at, valid)
       },
       effect rename(path, newName) {
         const from = visiblePath(path)
