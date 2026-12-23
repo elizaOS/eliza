@@ -6,6 +6,7 @@ import { authenticatorCode } from "../support/authenticator.ts"
 import { callAsOwner as asOwner, check, formatRefusal as refusal, serveOnStore, sql, testCloud, type TestCloud } from "../support/cloud.vibe"
 import { callCloud } from "../support/http.ts"
 import { signedIn } from "../support/identity-fixture.ts"
+import { latestCode } from "../support/inbox.ts"
 
 interface Enrolled {
   readonly secret: string
@@ -25,16 +26,28 @@ effect function enrollTotp(cloud: TestCloud, token: string) {
   return { secret: enrolled.secret, confirmedAt: now }
 }
 
+effect function enrollSms(cloud: TestCloud, token: string, phone: string) {
+  const enrolled = try asOwner(cloud, token, "/api/v1/auth/mfa/sms/enroll", { phone })
+  try check(() => assert.strictEqual(enrolled.status, 200))
+  const code = try latestCode(cloud, phone)
+  const confirmed = try asOwner(cloud, token, "/api/v1/auth/mfa/sms/confirm", { code })
+  try check(() => assert.strictEqual(confirmed.status, 200))
+}
+
 effect function serveWithPostAuthHook(cloud: TestCloud) {
-  let afterNextTx: (() => void!!) | undefined = undefined
+  let remaining = 0
+  let afterTx: (() => void!!) | undefined = undefined
   const wrapped: Store.Shape = {
     ...cloud.store,
     transaction: (body) => effect {
       const value = try cloud.store.transaction(body)
-      const hook = afterNextTx
-      if (hook !== undefined) {
-        afterNextTx = undefined
-        try hook()
+      if (afterTx !== undefined) {
+        remaining -= 1
+        if (remaining <= 0) {
+          const hook = afterTx
+          afterTx = undefined
+          try hook()
+        }
       }
       return value
     }
@@ -42,7 +55,7 @@ effect function serveWithPostAuthHook(cloud: TestCloud) {
   const url = try serveOnStore({ ...cloud, store: wrapped }, secondFactorRoutes)
   return {
     url,
-    arm: (hook: () => void!!) => sync(() => { afterNextTx = hook })
+    arm: (hook: () => void!!, afterTxCount = 1) => sync(() => { afterTx = hook; remaining = afterTxCount })
   }
 }
 
@@ -185,6 +198,61 @@ describe("WP1 Identity: second factor session recheck and revocation", () => {
         graceRead: "401 authentication_required credential_revoked",
         graceDelete: "401 authentication_required credential_revoked",
         graceTotpStillPresent: true
+      }
+    ))
+  }))
+
+  it.live("Refuses sendStepUpCode without sending SMS or committing CodeSent when sms_phone is cleared or changed between read and send transactions", () => scoped(effect {
+    const cloud = try testCloud()
+    const { url, arm } = try serveWithPostAuthHook(cloud)
+
+    // Case 1: sms_phone cleared between tx1 (read) and tx2 (commit CodeSent)
+    const heidi = try signedIn(cloud, "heidi-sms-cleared@example.com")
+    try enrollSms(cloud, heidi.accessToken, "+14155550101")
+    const beforeClearedCount = Number((try sql(cloud, "SELECT count(*)::int AS count FROM loopback_messages", []))[0]?.count ?? 0)
+    // tx1 = authenticate("SignedSession"), tx2 = forSession read of secrets.smsPhone
+    try arm(() => Effect.ignore(sql(cloud, "UPDATE second_factors SET sms_phone = NULL WHERE key = $1", [heidi.user.id])), 2)
+    const clearedReply = try promise(() => callCloud(url, "/api/v1/auth/mfa/sms/send", {
+      method: "POST",
+      headers: { authorization: `Bearer ${heidi.accessToken}` },
+      json: {}
+    }))
+    const afterClearedCount = Number((try sql(cloud, "SELECT count(*)::int AS count FROM loopback_messages", []))[0]?.count ?? 0)
+    const clearedRow = (try sql(cloud, "SELECT step_up_digest, state->'stepUpCode'->>'tag' AS step_up_tag FROM second_factors WHERE key = $1", [heidi.user.id]))[0]
+
+    // Case 2: sms_phone changed to a different number between tx1 (read) and tx2 (commit CodeSent)
+    const ivan = try signedIn(cloud, "ivan-sms-changed@example.com")
+    try enrollSms(cloud, ivan.accessToken, "+14155550102")
+    const beforeChangedCount = Number((try sql(cloud, "SELECT count(*)::int AS count FROM loopback_messages", []))[0]?.count ?? 0)
+    try arm(() => Effect.ignore(sql(cloud, "UPDATE second_factors SET sms_phone = '+14155550199' WHERE key = $1", [ivan.user.id])), 2)
+    const changedReply = try promise(() => callCloud(url, "/api/v1/auth/mfa/sms/send", {
+      method: "POST",
+      headers: { authorization: `Bearer ${ivan.accessToken}` },
+      json: {}
+    }))
+    const afterChangedCount = Number((try sql(cloud, "SELECT count(*)::int AS count FROM loopback_messages", []))[0]?.count ?? 0)
+    const changedRow = (try sql(cloud, "SELECT step_up_digest, state->'stepUpCode'->>'tag' AS step_up_tag FROM second_factors WHERE key = $1", [ivan.user.id]))[0]
+
+    try check(() => assert.deepStrictEqual(
+      {
+        clearedReply: refusal(clearedReply),
+        clearedSmsSent: afterClearedCount - beforeClearedCount,
+        clearedDigest: clearedRow?.step_up_digest ?? null,
+        clearedStepUpTag: clearedRow?.step_up_tag ?? null,
+        changedReply: refusal(changedReply),
+        changedSmsSent: afterChangedCount - beforeChangedCount,
+        changedDigest: changedRow?.step_up_digest ?? null,
+        changedStepUpTag: changedRow?.step_up_tag ?? null
+      },
+      {
+        clearedReply: "400 invalid_request",
+        clearedSmsSent: 0,
+        clearedDigest: null,
+        clearedStepUpTag: "NoCode",
+        changedReply: "400 invalid_request",
+        changedSmsSent: 0,
+        changedDigest: null,
+        changedStepUpTag: "NoCode"
       }
     ))
   }))

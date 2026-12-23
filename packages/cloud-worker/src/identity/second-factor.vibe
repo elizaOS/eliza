@@ -340,11 +340,12 @@ effect function sendStepUpCode(context: RouteContext, caller: SessionCaller) {
   const code = smsCode()
   const digest = try keyedDigest(`step-up:${caller.sessionKey}:${code}`)
   const sent = try forSession(context, caller, "SignedSession", effect (tx: Tx, who: Owner, family: Family, secrets: Held) => {
+    if (secrets.smsPhone !== phone) throw refused("InvalidRequest")
     const after = (stepFactors(tx, who, family, { type: "sendStepUpSms" }, { step_up_session: caller.sessionKey, step_up_digest: digest }) catch effect (failure) => match (failure) {
       when Rejected: throw refused("InvalidRequest");
       default: throw failure;
     }).state
-    return { to: secrets.smsPhone ?? "", expiresAt: after.stepUpCode.tag === "CodeSent" ? after.stepUpCode.codeExpiresAt : context.now }
+    return { to: secrets.smsPhone, expiresAt: after.stepUpCode.tag === "CodeSent" ? after.stepUpCode.codeExpiresAt : context.now }
   })
   try sendSms(sent.to, code)
   return json({ expiresAt: sent.expiresAt })
