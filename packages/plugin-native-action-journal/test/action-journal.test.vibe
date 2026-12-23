@@ -89,6 +89,11 @@ const sampleReservation: Reservation = {
   recordDigest: "sha256:rec42",
 }
 
+effect function reserveOutcome(held: Reservation, client: ActionJournalClient) {
+  const entry = reserveJournalEntry(held, client) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+  return typeof entry === "string" ? entry : entry.tag
+}
+
 it.effect('Reserving, applying, finishing, replaying, and scope-filtering a journal entry enforce durable receipt immutability (spec/nativeActionJournal/index.md, "A reservation binds the owner scope, proposal, operation and record digest"; spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change")', effect () => {
   const { client, calls } = makeFakeJournalClient()
   provide nativeActionJournalMachine() {
@@ -263,6 +268,77 @@ it.effect('A durable phase change between the journal check and reserve leaves t
       afterRaceTag: "Vacant",
       retriedReserve: "refused",
       afterRetryTag: "Vacant",
+    })
+  }
+})
+
+it.effect('Concurrent reservations for different proposals on one vacant journal store only the accepted proposal durably (spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"; spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change")', effect () => {
+  const raced = makeFakeJournalClient()
+  const client: ActionJournalClient = {
+    ...raced.client,
+    async get(input) {
+      await Promise.resolve()
+      await Promise.resolve()
+      return raced.client.get(input)
+    },
+  }
+  const competing: Reservation = {
+    ...sampleReservation,
+    proposalId: "prop-43",
+    operationId: "op-43",
+    operationHash: "sha256:op43",
+    recordDigest: "sha256:rec43",
+  }
+  provide nativeActionJournalMachine() {
+    const outcomes = try Effect.all([
+      reserveOutcome(sampleReservation, client),
+      reserveOutcome(competing, client),
+    ], { concurrency: "unbounded" })
+    const finalEntry = try currentJournalEntry()
+    try equal({
+      outcomes: [...outcomes].sort(),
+      durableReserveCalls: raced.calls.length,
+      finalTag: finalEntry.tag,
+    }, {
+      outcomes: ["Reserved", "refused"],
+      durableReserveCalls: 1,
+      finalTag: "Reserved",
+    })
+  }
+})
+
+it.effect('Replaying a restored reserved snapshot refuses when another writer already finished the proposal durably (spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"; spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change")', effect () => {
+  const finished = makeFakeJournalClient()
+  const receipt: Receipt = {
+    reserved: sampleReservation,
+    terminal: "JournalSucceeded",
+    summaryDigest: "sha256:sum",
+    resultDigest: "sha256:res",
+  }
+  provide nativeActionJournalMachine() {
+    try reserveJournalEntry(sampleReservation, finished.client)
+    try markJournalEntryApplying("attempt-1", finished.client)
+    try finishJournalEntry(receipt, finished.client)
+  }
+  provide nativeActionJournalMachine() {
+    // A restored Reserved snapshot: local entry reserved, durable entry
+    // already terminal from the other writer above.
+    try reserveJournalEntry(sampleReservation)
+    const replayed = reserveJournalEntry(sampleReservation, finished.client) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+    const afterReplay = try currentJournalEntry()
+    try equal({
+      replayed,
+      afterReplayTag: afterReplay.tag,
+      calls: finished.calls,
+    }, {
+      replayed: "refused",
+      afterReplayTag: "Reserved",
+      calls: [
+        "reserve:owner-1:prop-42",
+        "markApplying:attempt-1",
+        "finish:succeeded",
+        "reserve:owner-1:prop-42",
+      ],
     })
   }
 })
