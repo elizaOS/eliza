@@ -103,6 +103,7 @@ import {
   type DiscordTurnDrainRegistry,
 } from "./messaging.vibe"
 import { nextDiscordNonce } from "./native.vibe"
+import { setOwnDiscordEntry } from "./record-entries.vibe"
 import {
   asRecord,
   DISCORD_SERVICE_NAME,
@@ -238,7 +239,7 @@ export effect function dispatchDiscordInteraction(
   const opts: Record<string, string | number | boolean | undefined> = {}
   for (const opt of chat.options.data) {
     if (typeof opt.value === "string" || typeof opt.value === "number" || typeof opt.value === "boolean") {
-      opts[opt.name] = opt.value
+      setOwnDiscordEntry(opts, opt.name, opt.value)
     }
   }
   tryPromise(() => handleSlashCommand(chat.commandName, {
@@ -644,8 +645,8 @@ function wrapDiscordGuildBackend(guild: Guild): ManageableGuildBackend {
         throw new ElizaError("Channel does not support permission overwrites", { code: "DISCORD_UNSUPPORTED_OVERWRITES" })
       }
       const patch: Record<string, boolean> = {}
-      for (const perm of allow) patch[perm] = true
-      for (const perm of deny) patch[perm] = false
+      for (const perm of allow) setOwnDiscordEntry(patch, perm, true)
+      for (const perm of deny) setOwnDiscordEntry(patch, perm, false)
       await ch.permissionOverwrites.edit(targetId, patch, { reason })
     },
     async assignRole(memberId, roleId, reason) {
