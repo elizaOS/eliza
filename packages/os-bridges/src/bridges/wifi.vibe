@@ -28,21 +28,22 @@ const ANSWERED: HostFacts = { foreground: true, unlocked: true, focused: true, g
 
 const NOT_REGISTERED = new Set(["UNIMPLEMENTED", "DISABLED"])
 
+const NamedText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 schema Network {
   ssid: string
-  bssid: string
+  bssid: NamedText
   rssi: number
   frequency: number
-  capabilities: string
+  capabilities: NamedText
   secured: boolean
   security?: "open" | "owe" | "wpa2" | "wpa3" | "eap" | "wep"
 }
 schema Offer {
   ssid: string
-  bssid: string
+  bssid: NamedText
   rssi: number
   frequency: number
-  capabilities: string
+  capabilities: NamedText
   secured: boolean
   security: "open" | "owe" | "wpa2" | "wpa3" | "eap" | "wep"
 }
