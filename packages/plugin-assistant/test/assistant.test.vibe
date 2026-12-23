@@ -572,12 +572,15 @@ it.effect('A reminder I named nudges me again on the channels I chose until I an
     seen.now += 10 * 60_000
     try deliverEscalation(inApp)
     seen.now = Date.UTC(2026, 10, 23, 4, 0)
+    const held = try deliverEscalation(push)
+    seen.now = Date.UTC(2026, 10, 23, 12, 0)
     try deliverEscalation(push)
     try answerReminder({ op: "acknowledge", target }, "e7")
     seen.now = Date.UTC(2026, 10, 23, 16, 0)
     try deliverEscalation(push)
+    try equal(held, { kind: "retry", afterMs: 480 * 60_000, reason: "quiet hours" })
     try equal(seen.presented.map((shown) => [shown.presentation.chatText, shown.conversationOnly ?? false]), [
-      ["Call the dentist", false], ["Call the dentist still needs your attention", true],
+      ["Call the dentist", false], ["Call the dentist still needs your attention", true], ["Call the dentist still needs your attention", false],
     ])
   }
 })
