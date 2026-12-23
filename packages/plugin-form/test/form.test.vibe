@@ -356,4 +356,24 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       assert.strictEqual(formPlugin.evaluators?.length, 1)
     })
   })
+  it.effect("Does not fire a submission callback unregistered by an earlier callback during dispatch (spec/form/index.md, \"External submission callbacks fire only for active registrations matching a submitted form\")", () => effect {
+    const { formService } = formRuntime(() => 1_000)
+    const ownerId = "00000000-0000-4000-8000-0000000000ac"
+    const fired: string[] = []
+    try formService.registerSubmissionCallbackEffect("cb-first", "intake", () => {
+      fired.push("first")
+      formService.unregisterSubmissionCallback("cb-second")
+    })
+    try formService.registerSubmissionCallbackEffect("cb-second", "intake", () => {
+      fired.push("second")
+    })
+    try formService.startSessionEffect({ ownerId, sessionId: "s-dispatch" }, { formId: "intake", visible: ["name"], required: ["name"], deadline: 5_000 })
+    try formService.recordAnswerEffect({ ownerId, sessionId: "s-dispatch" }, { question: "name", answerText: "Ada", confirmed: true })
+    const submitted = try formService.submitSessionEffect({ ownerId, sessionId: "s-dispatch" })
+    try Effect.try(() => {
+      assert.deepStrictEqual(fired, ["first"])
+      assert.deepStrictEqual(submitted.callbacks?.map((cb) => cb.callbackId), ["cb-first"])
+    })
+  })
+
 })

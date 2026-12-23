@@ -446,7 +446,7 @@ export class FormService extends Service {
     const results: CallbackDispatchResult[] = []
     for (const cb of eligible) {
       const registered = this.callbacks.get(cb.callbackId)
-      if (registered === undefined) continue
+      if (registered === undefined || !registered.meta.active || registered.meta.formId !== cb.formId) continue
       const ran = tryPromise(() => Promise.resolve(registered.handler({ sessionId, session, answers }))) catch (cause) => ({
         failed: cause instanceof Error ? cause.message : String(cause),
       })
