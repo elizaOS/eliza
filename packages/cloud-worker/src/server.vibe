@@ -93,11 +93,15 @@ export interface RunningCloud {
   close(): Promise<void>
 }
 
+export function boundedCloudWorkerServerPort(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export effect function prepare(options: StartOptions): CloudLayerOptions!(ProfileInvalid | StoreLocationInvalid) {
   const profile = try parseProfile(options.profile)
   const environment = try parseEnvironment(options.environment)
   const store = try parseStoreLocation(options.store)
-  return { profile, environment, store, seed: options.seed, port: options.port ?? 0, host: options.host ?? "127.0.0.1" }
+  return { profile, environment, store, seed: options.seed, port: boundedCloudWorkerServerPort(options.port, 0), host: options.host ?? "127.0.0.1" }
 }
 
 export error NotTcp { address: string }
