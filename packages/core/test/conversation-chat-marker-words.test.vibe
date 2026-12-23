@@ -1,0 +1,155 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  normalizeChatIdempotencyKey,
+  readDurableConversationChatMarker,
+} from "../src/conversation-chat-marker.vibe"
+import {
+  readChatIdempotencyKeyWord,
+  readChatMarkerFingerprintWord,
+  readChatMarkerJsonWord,
+  readChatMarkerScopeWord,
+} from "../src/conversation-chat-marker-words.vibe"
+
+const FINGERPRINT = "a".repeat(64)
+const SCOPE = '["agent-1","user-1","room-1"]'
+const marker = (overrides: Record<string, unknown> = {}) => ({
+  version: 1,
+  scope: SCOPE,
+  clientMessageId: "msg-1",
+  fingerprint: FINGERPRINT,
+  ...overrides,
+})
+
+describe("conversation chat marker words", () => {
+  it("reads a clean marker and key exactly as before", () => {
+    assert.deepStrictEqual(readDurableConversationChatMarker(marker({
+      outcomeJson: '{"ok":true}',
+      replyRecoveryJson: '{"text":"hi"}',
+    })), {
+      version: 1,
+      scope: SCOPE,
+      clientMessageId: "msg-1",
+      fingerprint: FINGERPRINT,
+      outcomeJson: '{"ok":true}',
+      replyRecoveryJson: '{"text":"hi"}',
+    })
+    assert.strictEqual(normalizeChatIdempotencyKey(" msg-1 "), "msg-1")
+    assert.strictEqual(normalizeChatIdempotencyKey("Msg-1"), "Msg-1")
+    assert.strictEqual(readChatMarkerScopeWord(SCOPE), SCOPE)
+    assert.strictEqual(readChatMarkerFingerprintWord(FINGERPRINT), FINGERPRINT)
+    assert.strictEqual(readChatMarkerJsonWord('{"ok":true}'), '{"ok":true}')
+  })
+
+  it("refuses respelled, invisible and internally spaced keys", () => {
+    for (
+      const value of [
+        "",
+        "   ",
+        "msg 1",
+        "msg\u200b-1",
+        "msg\u202e-1",
+        "msg\u0007-1",
+        "\u200b",
+        "x".repeat(129),
+        42,
+        null,
+        Symbol("msg-1"),
+      ]
+    ) {
+      assert.strictEqual(readChatIdempotencyKeyWord(value), undefined)
+      assert.strictEqual(normalizeChatIdempotencyKey(value), null)
+    }
+    assert.strictEqual(
+      readDurableConversationChatMarker(marker({ clientMessageId: "\u200b" })),
+      null,
+    )
+    assert.strictEqual(
+      readDurableConversationChatMarker(marker({ clientMessageId: " msg-1 " })),
+      null,
+    )
+  })
+
+  it("falls back to the default cap for a junk key-length cap", () => {
+    for (const cap of [Number.NaN, 0, -1, 3.5, "3", null]) {
+      assert.strictEqual(
+        normalizeChatIdempotencyKey("msg-1", cap as number),
+        "msg-1",
+      )
+    }
+    assert.strictEqual(normalizeChatIdempotencyKey("abcd", 3), null)
+    assert.strictEqual(normalizeChatIdempotencyKey("abc", 3), "abc")
+  })
+
+  it("reads no marker by a padded, blank or respelled scope", () => {
+    for (
+      const scope of [
+        "",
+        ` ${SCOPE} `,
+        "\u200b\ufeff",
+        '["a\u202e","u","r"]',
+        '["a\u0007","u","r"]',
+        "x".repeat(1025),
+        42,
+      ]
+    ) {
+      assert.strictEqual(readChatMarkerScopeWord(scope), undefined)
+      assert.strictEqual(readDurableConversationChatMarker(marker({ scope })), null)
+    }
+  })
+
+  it("keeps the fingerprint canonical and the version exact", () => {
+    for (
+      const fingerprint of [
+        "A".repeat(64),
+        ` ${FINGERPRINT} `,
+        "a".repeat(63),
+        "g".repeat(64),
+        42,
+      ]
+    ) {
+      assert.strictEqual(readChatMarkerFingerprintWord(fingerprint), undefined)
+      assert.strictEqual(
+        readDurableConversationChatMarker(marker({ fingerprint })),
+        null,
+      )
+    }
+    assert.strictEqual(readDurableConversationChatMarker(marker({ version: 2 })), null)
+    assert.strictEqual(readDurableConversationChatMarker(marker({ version: "1" })), null)
+  })
+
+  it("reads no marker whose outcome or recovery text is not JSON", () => {
+    for (const text of ["", "not json", "{", ' {"ok":true} ', 42, null]) {
+      assert.strictEqual(readChatMarkerJsonWord(text), undefined)
+      assert.strictEqual(
+        readDurableConversationChatMarker(marker({ outcomeJson: text })),
+        null,
+      )
+      assert.strictEqual(
+        readDurableConversationChatMarker(marker({ replyRecoveryJson: text })),
+        null,
+      )
+    }
+  })
+
+  it("reads own fields only, once, without crashing on junk", () => {
+    assert.strictEqual(
+      readDurableConversationChatMarker(Object.create(marker())),
+      null,
+    )
+    let reads = 0
+    const accessor = marker()
+    Object.defineProperty(accessor, "scope", {
+      enumerable: true,
+      get() {
+        reads += 1
+        return SCOPE
+      },
+    })
+    assert.strictEqual(readDurableConversationChatMarker(accessor), null)
+    assert.strictEqual(reads, 0)
+    for (const value of [null, undefined, 42, "marker", [], Symbol("m")]) {
+      assert.strictEqual(readDurableConversationChatMarker(value), null)
+    }
+  })
+})
