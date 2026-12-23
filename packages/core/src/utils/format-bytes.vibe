@@ -10,18 +10,19 @@ type ByteSizeFormatterOptions = {
   tbPrecision?: number
 }
 
+export function boundedBytePrecision(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export function formatByteSize(
   bytes: number | null | undefined,
   options: ByteSizeFormatterOptions = {},
 ): string {
-  const {
-    unknownLabel = "unknown",
-    precision,
-    kbPrecision = precision ?? 1,
-    mbPrecision = precision ?? 1,
-    gbPrecision = precision ?? 1,
-    tbPrecision = precision ?? 1,
-  } = options
+  const unknownLabel = options.unknownLabel ?? "unknown"
+  const kbPrecision = boundedBytePrecision(options.kbPrecision ?? options.precision, 1)
+  const mbPrecision = boundedBytePrecision(options.mbPrecision ?? options.precision, 1)
+  const gbPrecision = boundedBytePrecision(options.gbPrecision ?? options.precision, 1)
+  const tbPrecision = boundedBytePrecision(options.tbPrecision ?? options.precision, 1)
 
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) {
     return unknownLabel
