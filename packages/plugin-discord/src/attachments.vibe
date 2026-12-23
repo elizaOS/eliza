@@ -98,6 +98,23 @@ function normalizeMime(contentType?: string | null): string {
   return (contentType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? ""
 }
 
+const EXTENSION_MIMES: Readonly<Record<string, string>> = {
+  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif",
+  ogg: "audio/ogg", mp3: "audio/mpeg", wav: "audio/wav", m4a: "audio/mp4",
+  txt: "text/plain", md: "text/markdown", json: "application/json",
+}
+
+export function resolveAttachmentMime(contentType: string | null | undefined, name: string | null | undefined, url: string): string {
+  const declared = normalizeMime(contentType)
+  if (declared !== "") return declared
+  for (const candidate of [name ?? "", url.split(/[?#]/, 1)[0] ?? ""]) {
+    const extension = /\.([a-z0-9]+)$/i.exec(candidate.trim())?.[1]?.toLowerCase()
+    const mime = extension === undefined ? undefined : EXTENSION_MIMES[extension]
+    if (mime !== undefined) return mime
+  }
+  return ""
+}
+
 interface CachedAttachmentEntry {
   readonly media: Media
   readonly cachedAt: number
@@ -152,7 +169,7 @@ export class AttachmentManager {
       return null
     }
 
-    const mime = normalizeMime(attachment.contentType)
+    const mime = resolveAttachmentMime(attachment.contentType, attachment.name, attachment.url)
     let media: Media
     if (mime.startsWith("image/")) {
       media = await this.processImageAttachment(attachment, mime)
