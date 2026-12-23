@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedActivityBound } from "../src/activity-plaintext.vibe"
+
+it("NaN activity bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedActivityBound(Number.NaN, 120), 120)
+  assert.strictEqual(boundedActivityBound(Number.NaN, 6), 6)
+  assert.strictEqual(boundedActivityBound(Number.NaN, 180), 180)
+  assert.strictEqual(boundedActivityBound(40, 120), 40)
+})
