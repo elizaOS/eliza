@@ -1,0 +1,317 @@
+// spec/agent/tasks/index.md, "Story: Run one task operation without losing or repeating its effect"; spec/agent/tasks/index.md, "Every task request comes from the launch account of a started host"; spec/agent/tasks/index.md, "Only the current dispatch records the actuator's result, and a reply without evidence is unknown"
+import { assert, it } from "@effect/vitest"
+import { createTaskHost } from "../src/tasks/host.vibe"
+import { createTaskStore } from "../src/tasks/store.vibe"
+import { scratch, SupportFailed } from "./support/kernel.vibe"
+
+module node {
+  import { randomBytes } from "node:crypto"
+  import { Redacted } from "effect"
+  import type { InteractiveTask, TaskActionProposal, TaskObservation, TaskOutcome, TaskOwner } from "@elizaos/core"
+  import { openNodeTaskDatabase, storageKeySource, type TaskDatabaseOpener } from "../src/tasks/store.vibe"
+  import type { AuthorizedTaskGoal, TaskActuator, TaskDispatchContext, TaskGoalAuthorizer } from "../src/tasks/host.vibe"
+
+  export const ownerA: TaskOwner = { agentId: "agent-1", actorId: "owner-1", connector: { source: "device", accountId: "owner-account-a" } }
+  export const ownerB: TaskOwner = { agentId: "agent-1", actorId: "owner-2", connector: { source: "device", accountId: "owner-account-a" } }
+  export const origin = "https://example.com"
+  export const nextOrigin = "https://next.example.com"
+
+  export function newKey(): string {
+    return randomBytes(32).toString("base64")
+  }
+
+  export function keyFor(key: string) {
+    return {
+      take(scope: { readonly account: string; readonly namespace: string }) {
+        return storageKeySource(Redacted.make(key)).take(scope)
+      },
+    }
+  }
+
+  export function proposal(task: InteractiveTask, id: string, now: number): TaskActionProposal {
+    const observed = task.observation
+    return {
+      id, taskId: task.id, epoch: task.epoch, observationId: observed?.id ?? "none", observationVersion: observed?.version ?? 0,
+      inputRevision: observed?.inputRevision ?? 0, targetRef: "button-1", capability: "read", authorizationId: task.authorization.decisionId, expiresAt: now + 60_000,
+    }
+  }
+
+  export function failingSaveDatabase() {
+    let armed = false
+    let openCount = 0
+    let closeCount = 0
+    const open: TaskDatabaseOpener = (path) => {
+      openCount += 1
+      const db = openNodeTaskDatabase(path)
+      return {
+        exec: (sql) => db.exec(sql),
+        close: () => {
+          closeCount += 1
+          db.close()
+        },
+        prepare(sql) {
+          const statement = db.prepare(sql)
+          return {
+            all: (...parameters) => statement.all(...parameters),
+            run: (...parameters) => {
+              if (armed && /INSERT INTO task_records|UPDATE task_records/i.test(sql)) throw new Error("disk full on save")
+              return statement.run(...parameters)
+            },
+          }
+        },
+      }
+    }
+    return {
+      open,
+      arm: () => { armed = true },
+      disarm: () => { armed = false },
+      handles: () => ({ openCount, closeCount }),
+    }
+  }
+
+  export function harness() {
+    let clock = 1_000
+    let version = 0
+    let executeGate: { entered: () => void; release: Promise<void> } | undefined
+    let observeGate: { entered: () => void; release: Promise<void> } | undefined
+    let reconcileGate: { entered: () => void; release: Promise<void> } | undefined
+    let authorizeGate: { entered: () => void; release: Promise<void> } | undefined
+    let nextOutcome: TaskOutcome = { status: "succeeded", evidenceRef: "receipt-ok" }
+    let nextReadback: TaskOutcome = { status: "succeeded", evidenceRef: "readback-ok" }
+    const signals: { execute: AbortSignal[]; observe: AbortSignal[]; reconcile: AbortSignal[] } = { execute: [], observe: [], reconcile: [] }
+    let scopeChangedCalls = 0
+
+    const actuator: TaskActuator = {
+      capabilities: ["read"],
+      async observe({ signal }) {
+        signals.observe.push(signal)
+        if (observeGate !== undefined) {
+          const gate = observeGate
+          observeGate = undefined
+          gate.entered()
+          await gate.release
+        }
+        version += 1
+        return { id: `obs-${version}`, pageId: "page-1", origin, version, inputRevision: version, observedAt: clock } satisfies TaskObservation
+      },
+      async execute(_proposal, context) {
+        signals.execute.push(context.signal)
+        if (executeGate !== undefined) {
+          const gate = executeGate
+          executeGate = undefined
+          gate.entered()
+          await gate.release
+        }
+        return nextOutcome
+      },
+      async reconcile(_proposal, context) {
+        signals.reconcile.push(context.signal)
+        if (reconcileGate !== undefined) {
+          const gate = reconcileGate
+          reconcileGate = undefined
+          gate.entered()
+          await gate.release
+        }
+        return nextReadback
+      },
+      async scopeChanged() {
+        scopeChangedCalls += 1
+      },
+    }
+
+    const goals: TaskGoalAuthorizer = {
+      async authorize(goalRef) {
+        if (authorizeGate !== undefined) {
+          const gate = authorizeGate
+          authorizeGate = undefined
+          gate.entered()
+          await gate.release
+        }
+        return {
+          id: `task-${goalRef}`, goalRef,
+          authorization: { decisionId: `decision-${goalRef}`, policyRevision: "1", decidedAt: "2026-01-01T00:00:00.000Z", state: "active", revokedAt: null },
+          allowedCapabilities: ["read"], allowedOrigins: [origin],
+        } satisfies AuthorizedTaskGoal
+      },
+    }
+
+    const makeGate = () => {
+      const entered = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      return { entered: entered.promise, release: release.resolve, gate: { entered: entered.resolve, release: release.promise } }
+    }
+
+    return {
+      actuator, goals, signals,
+      now: () => clock,
+      scopeChangedCalls: () => scopeChangedCalls,
+      holdExecute: () => { const g = makeGate(); executeGate = g.gate; return { entered: g.entered, release: g.release } },
+      holdObserve: () => { const g = makeGate(); observeGate = g.gate; return { entered: g.entered, release: g.release } },
+      holdReconcile: () => { const g = makeGate(); reconcileGate = g.gate; return { entered: g.entered, release: g.release } },
+      holdAuthorize: () => { const g = makeGate(); authorizeGate = g.gate; return { entered: g.entered, release: g.release } },
+      setOutcome: (o: TaskOutcome) => { nextOutcome = o },
+      setReadback: (o: TaskOutcome) => { nextReadback = o },
+    }
+  }
+}
+
+import { failingSaveDatabase, harness, keyFor, newKey, nextOrigin, ownerA, ownerB, proposal } from node
+
+effect function support<A>(step: string, fn: () => A) {
+  return try Effect.try({ try: fn, catch: (cause) => new SupportFailed({ step, cause }) })
+}
+
+effect function waitFor(step: string, fn: () => Promise<void>) {
+  try tryPromise({ try: fn, catch: (cause) => new SupportFailed({ step, cause }) })
+}
+
+effect function code<A, E>(run: A!E) {
+  const ran = try exit(run)
+  if (Exit.isSuccess(ran)) return "accepted"
+  const cause = Cause.squash(ran.cause)
+  return typeof cause === "object" && cause !== null && "code" in cause && typeof cause.code === "string" ? cause.code : "untyped"
+}
+
+effect function hostOver(directory: string, key: string, fx: ReturnType<typeof harness>, db?: ReturnType<typeof failingSaveDatabase>) {
+  const store = try createTaskStore({ directory, keys: try support("key", () => keyFor(key)), now: () => fx.now(), ...(db === undefined ? {} : { database: db.open }) })
+  return try createTaskHost({ store, now: () => fx.now(), actuator: fx.actuator, authorizer: fx.goals })
+}
+
+it.effect("Interrupting an in-flight execute() aborts the actuator, settles the dispatch as unknown, and does not deadlock the host", effect () => {
+  const state = try scratch("task-exec-interrupt")
+  const fx = try support("harness", () => harness())
+  const host = try hostOver(state.file("tasks"), try support("key", () => newKey()), fx)
+  try host.start(ownerA)
+  const created = try host.create("errand")
+  const taskId = created.task?.id ?? ""
+  const observed = try host.observe(taskId, 0)
+  const gate = try support("hold execute", () => fx.holdExecute())
+  const prop = try support("proposal", () => proposal(observed.task!, "op-1", fx.now()))
+  const running = fork host.execute(taskId, observed.task?.revision ?? 0, prop)
+  try waitFor("execute entered", () => gate.entered)
+
+  try Fiber.interrupt(running)
+  try support("release execute", () => gate.release())
+
+  const afterInterrupt = try host.state()
+  const reconciled = try host.reconcile(taskId, afterInterrupt.task.revision)
+  try host.close()
+
+  try support("verify no deadlock and clean unknown settlement", () => {
+    assert.strictEqual(fx.signals.execute[0]?.aborted, true)
+    assert.strictEqual(afterInterrupt.actuator.tag, "ActuatorIdle")
+    assert.strictEqual(afterInterrupt.task.status, "Blocked")
+    assert.strictEqual(afterInterrupt.task.operation.status, "Unknown")
+    assert.strictEqual(reconciled.task?.status, "paused")
+    assert.strictEqual(reconciled.task?.operations[0]?.status, "succeeded")
+  })
+}, 60_000)
+
+it.effect("Interrupting observe() or reconcile() aborts the actuator signal and releases the busy slot", effect () => {
+  const state = try scratch("task-obs-rec-interrupt")
+  const fx = try support("harness", () => harness())
+  const host = try hostOver(state.file("tasks"), try support("key", () => newKey()), fx)
+  try host.start(ownerA)
+  const created = try host.create("errand")
+  const taskId = created.task?.id ?? ""
+
+  const obsGate = try support("hold observe", () => fx.holdObserve())
+  const obsFiber = fork host.observe(taskId, 0)
+  try waitFor("observe entered", () => obsGate.entered)
+  try Fiber.interrupt(obsFiber)
+  try support("release observe", () => obsGate.release())
+  const observed = try host.observe(taskId, 0)
+
+  try support("script unknown outcome", () => fx.setOutcome({ status: "unknown" }))
+  const blocked = try host.execute(taskId, observed.task?.revision ?? 0, try support("proposal", () => proposal(observed.task!, "op-1", fx.now())))
+
+  const recGate = try support("hold reconcile", () => fx.holdReconcile())
+  const recFiber = fork host.reconcile(taskId, blocked?.revision ?? 0)
+  try waitFor("reconcile entered", () => recGate.entered)
+  try Fiber.interrupt(recFiber)
+  try support("release reconcile", () => recGate.release())
+  const settled = try host.reconcile(taskId, blocked?.revision ?? 0)
+  try host.close()
+
+  try support("verify observe and reconcile abort signals on interrupt", () => {
+    assert.strictEqual(fx.signals.observe[0]?.aborted, true)
+    assert.strictEqual(fx.signals.reconcile[0]?.aborted, true)
+    assert.strictEqual(settled.task?.status, "paused")
+  })
+}, 60_000)
+
+it.effect("A failed start() rolls back in-memory custody and closes the opened store handle", effect () => {
+  const state = try scratch("task-start-rollback")
+  const dir = state.file("tasks")
+  const key = try support("key", () => newKey())
+  const fx = try support("harness", () => harness())
+  const db = try support("db", () => failingSaveDatabase())
+  const first = try hostOver(dir, key, fx, db)
+  try first.start(ownerA)
+  try first.create("errand")
+  try first.close()
+
+  // Recovery save fails on a fresh host: store must be closed and custody rolled back cleanly.
+  try support("arm save failure", () => db.arm())
+  const failing = try hostOver(dir, key, fx, db)
+  const failedSave = try code(failing.start(ownerA))
+  const afterFailedSave = try failing.state()
+  const handlesAfterFail = try support("handles", () => db.handles())
+
+  // Once disk is healthy, starting the same host instance succeeds cleanly.
+  try support("disarm save failure", () => db.disarm())
+  const recovered = try failing.start(ownerA)
+  try failing.close()
+
+  // Restarting with a different account must not corrupt custody or leave store open.
+  const wrongAccount = try code(failing.start(ownerB))
+  const afterWrongAccount = try failing.state()
+  const restarted = try failing.start(ownerA)
+  try failing.close()
+
+  try support("verify rollback and store close on failed start", () => {
+    assert.strictEqual(failedSave, "TASK_STORAGE_UNAVAILABLE")
+    assert.strictEqual(afterFailedSave.started, false)
+    assert.strictEqual(afterFailedSave.task.status, "Absent")
+    assert.strictEqual(afterFailedSave.owner.agentId, "")
+    assert.strictEqual(handlesAfterFail.openCount, handlesAfterFail.closeCount)
+    assert.strictEqual(recovered?.status, "paused")
+    assert.strictEqual(wrongAccount, "TASK_ACCOUNT_CHANGED")
+    assert.strictEqual(afterWrongAccount.started, false)
+    assert.strictEqual(afterWrongAccount.task.status, "Paused")
+    assert.strictEqual(restarted?.status, "paused")
+  })
+}, 60_000)
+
+it.effect("create() rejects authorization across a host restart and extendOrigin() is fenced while observe() is in flight", effect () => {
+  const state = try scratch("task-cross-launch-and-busy")
+  const fx = try support("harness", () => harness())
+  const host = try hostOver(state.file("tasks"), try support("key", () => newKey()), fx)
+  try host.start(ownerA)
+
+  const authGate = try support("hold authorize", () => fx.holdAuthorize())
+  const creating = fork host.create("errand")
+  try waitFor("authorize entered", () => authGate.entered)
+  try host.close()
+  try host.start(ownerA)
+  try support("release authorize", () => authGate.release())
+  const staleCreate = try code(Fiber.join(creating))
+  const afterStaleCreate = try host.current()
+
+  const created = try host.create("fresh")
+  const taskId = created.task?.id ?? ""
+  const obsGate = try support("hold observe", () => fx.holdObserve())
+  const observing = fork host.observe(taskId, 0)
+  try waitFor("observe entered", () => obsGate.entered)
+  const concurrentExtend = try code(host.extendOrigin(taskId, 0, nextOrigin, async () => "check-1"))
+  try support("release observe", () => obsGate.release())
+  try Fiber.join(observing)
+  try host.close()
+
+  try support("verify cross-launch create refusal and extendOrigin busy fence", () => {
+    assert.strictEqual(staleCreate, "TASK_ACCOUNT_CHANGED")
+    assert.strictEqual(afterStaleCreate, null)
+    assert.strictEqual(concurrentExtend, "TASK_BUSY")
+    assert.strictEqual(fx.scopeChangedCalls(), 0)
+  })
+}, 60_000)
