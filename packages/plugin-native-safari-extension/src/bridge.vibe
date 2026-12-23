@@ -140,7 +140,14 @@ export effect function currentSafariActionState() {
 }
 
 export effect function readSafariStatus(port: SafariExtensionPlugin = SafariExtension) {
-  return try nativeReply("ElizaSafariExtension", "getStatus", SafariStatusSchema, () => port.getStatus())
+  const status = try nativeReply("ElizaSafariExtension", "getStatus", SafariStatusSchema, () => port.getStatus())
+  if (!status.ok) {
+    throw new SafariActionRefused({
+      reason: "Safari extension status could not be read; refusing to trust its domain policy.",
+      domain: "",
+    })
+  }
+  return status
 }
 
 export effect function updateSafariPolicy(policy: SafariPolicyUpdate, port: SafariExtensionPlugin = SafariExtension) {

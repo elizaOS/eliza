@@ -12,6 +12,7 @@ import {
   dismissManagedSafariAction,
   executeManagedSafariAction,
   proposeManagedSafariAction,
+  readSafariStatus,
   resetManagedSafariSlot,
   safariExtensionMachine,
   searchSafariMemory,
@@ -647,6 +648,24 @@ it.effect('Managed Safari action machine enforces propose, approve, execute, dis
       dismissedPhase: "ActionDismissed",
       reset2Phase: "ActionEmpty",
       finalExecutedCount: 1,
+    })
+  }
+})
+
+it.effect('A Safari status reply that reports failure supplies no domain policy to propose under (spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured")', effect () => {
+  const { port, queued } = createFakeSafariPort({ ok: false })
+  provide safariExtensionMachine() {
+    const statusRefused = readSafariStatus(port) catch (error) => error instanceof SafariActionRefused ? "refused" : "unexpected"
+    const proposeRefused = proposeManagedSafariAction({
+      id: "act-failed-status",
+      kind: "click",
+      targetDomain: "amazon.com",
+      reason: "Status read failed",
+    }, port) catch (error) => error instanceof SafariActionRefused ? "refused" : "unexpected"
+    try equal({ statusRefused, proposeRefused, queuedCount: queued.length }, {
+      statusRefused: "refused",
+      proposeRefused: "refused",
+      queuedCount: 0,
     })
   }
 })
