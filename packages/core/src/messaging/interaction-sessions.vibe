@@ -1178,6 +1178,10 @@ effect function createSession(
   return { session: structuredClone(session), callbackData }
 }
 
+export function boundedClaimTtl(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 effect function consumeSession(
   store: MessageInteractionSessionStore,
   options: MessageInteractionAuthorityOptions,
@@ -1199,7 +1203,7 @@ effect function consumeSession(
     response: args.response,
     claimId: createOpaqueMessageInteractionReference(),
     now,
-    claimTtlMs: options.claimTtlMs ?? 30_000,
+    claimTtlMs: boundedClaimTtl(options.claimTtlMs, 30_000),
   }))
   if (claim.status === "replay") {
     return { status: "replay", receipt: claim.receipt }
