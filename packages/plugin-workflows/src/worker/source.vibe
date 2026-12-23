@@ -8,7 +8,7 @@ export error SourceRefused { reason: string }
 module node {
   import { Effect } from "effect"
   import { constants } from "node:fs"
-  import { lstat, mkdir, open, readFile, realpath, rename, rm, rmdir, stat } from "node:fs/promises"
+  import { lstat, mkdir, open, readFile, realpath, rename, rm, rmdir } from "node:fs/promises"
   import { randomUUID } from "node:crypto"
   import { join } from "node:path"
 
@@ -135,7 +135,7 @@ module node {
 
   export async function readExact(file: string, maximum: number): Promise<Uint8Array | undefined> {
     try {
-      const info = await stat(file)
+      const info = await lstat(file)
       if (!info.isFile() || info.size > maximum || (uid() >= 0 && info.uid !== uid()) || (info.mode & 0o077) !== 0) return undefined
       return new Uint8Array(await readFile(file))
     } catch {
@@ -206,6 +206,8 @@ export effect function publishWorkflowSource(directory: string, name: string, by
 }
 
 export effect function importWorkflowSource(directory: string, name: string, expected: Uint8Array): Uint8Array!SourceRefused {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(name)) throw new SourceRefused({ reason: "Invalid source name" })
+  if (!(try io(() => parentAdmitted(directory)))) throw new SourceRefused({ reason: "The source directory is not private to this worker" })
   const bytes = try io(() => readExact(sourceFile(directory, name), expected.byteLength))
   if (bytes === undefined || bytes.byteLength !== expected.byteLength || !bytes.every((byte, index) => byte === expected[index])) {
     throw new SourceRefused({ reason: "The published source is not the reviewed source" })

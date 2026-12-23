@@ -2303,3 +2303,13 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     unfiltered: [true, ["Taco Night Prep"]],
   }))
 })
+
+it.live('Import no workflow source by a name that escapes its private directory (spec/workflow/sourcePublication.md, "Story: Import only complete reviewed workflow source")', effect () => {
+  const dir = try acquireRelease(promise(() => scratch("workflow-source-import-")), (made) => promise(() => made.remove()))
+  const other = try acquireRelease(promise(() => scratch("workflow-source-other-")), (made) => promise(() => made.remove()))
+  const bytes = new TextEncoder().encode("{\"reviewed\":true}")
+  const key = try workflowSha({ reviewed: true })
+  try publishWorkflowSource(dir.path, `${key}.json`, bytes, key)
+  const escaped = try Effect.flip(importWorkflowSource(other.path, `../${dir.path.split("/").at(-1)}/${key}.json`, bytes))
+  try check(() => assert.isTrue(escaped instanceof SourceRefused))
+})
