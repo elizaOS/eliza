@@ -1,0 +1,95 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, it } from "@effect/vitest"
+import { GoogleSpeakerIdentity } from "../src/index.vibe"
+
+type DomState = { names: string[]; speaking: string[] }
+
+function deferredReader() {
+  const pending: Array<(state: DomState) => void> = []
+  let calls = 0
+  return {
+    pending,
+    calls: () => calls,
+    readState: (): Promise<DomState> => {
+      calls += 1
+      return new Promise<DomState>((resolve) => {
+        pending.push(resolve)
+      })
+    },
+  }
+}
+
+function recordingSink(joined: string[], left: string[], named: string[]) {
+  return {
+    pushSpeakerAudio: () => undefined,
+    setSpeakerName: (_key: string, name: string) => named.push(name),
+    flushSpeaker: () => undefined,
+    participantJoined: (p: { displayName: string }) => joined.push(p.displayName),
+    participantLeft: (id: string) => left.push(id),
+  }
+}
+
+it.effect('Google roster polls do not overlap, so a slow scrape cannot apply a stale roster over a newer one (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', () =>
+  effect {
+    const joined: string[] = []
+    const left: string[] = []
+    const named: string[] = []
+    const reader = deferredReader()
+    const identity = new GoogleSpeakerIdentity({} as never, recordingSink(joined, left, named), "Eliza Bot", {
+      readState: reader.readState,
+      now: () => 1_000,
+    })
+
+    const first = identity.pollRoster()
+    const overlapping = identity.pollRoster()
+    try Effect.tryPromise(() => overlapping)
+    try Effect.try(() => assert.strictEqual(reader.calls(), 1))
+
+    reader.pending[0]?.({ names: ["Priya"], speaking: ["Priya"] })
+    try Effect.tryPromise(() => first)
+    const second = identity.pollRoster()
+    reader.pending[1]?.({ names: ["Priya", "Grace"], speaking: ["Grace"] })
+    try Effect.tryPromise(() => second)
+
+    try Effect.try(() => {
+      assert.deepStrictEqual(joined, ["Priya", "Grace"])
+      assert.deepStrictEqual(left, [])
+    })
+    identity.stop()
+  },
+)
+
+it.effect('Google identity reads that finish after stop emit nothing to the sink (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', () =>
+  effect {
+    const joined: string[] = []
+    const left: string[] = []
+    const named: string[] = []
+    const reader = deferredReader()
+    let nowMs = 1_000
+    const identity = new GoogleSpeakerIdentity({} as never, recordingSink(joined, left, named), "Eliza Bot", {
+      readState: reader.readState,
+      now: () => nowMs,
+    })
+
+    const poll = identity.pollRoster()
+    const attribution = identity.observeAudio("0")
+    nowMs = 3_000
+    const overlappingAttribution = identity.observeAudio("0")
+    try Effect.tryPromise(() => overlappingAttribution)
+    try Effect.try(() => assert.strictEqual(reader.calls(), 2))
+
+    identity.stop()
+    reader.pending[0]?.({ names: ["Grace"], speaking: ["Grace"] })
+    reader.pending[1]?.({ names: ["Grace"], speaking: ["Grace"] })
+    try Effect.tryPromise(() => poll)
+    try Effect.tryPromise(() => attribution)
+
+    try Effect.tryPromise(() => identity.observeAudio("0"))
+    try Effect.try(() => {
+      assert.deepStrictEqual(joined, [])
+      assert.deepStrictEqual(left, [])
+      assert.deepStrictEqual(named, [])
+      assert.strictEqual(reader.calls(), 2)
+    })
+  },
+)

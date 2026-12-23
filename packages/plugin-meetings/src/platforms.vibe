@@ -822,6 +822,9 @@ export class GoogleSpeakerIdentity {
   private readonly announced = new Set<string>()
   private roster = new Map<string, { readonly id: string; readonly displayName: string }>()
   private rosterHandle: CancelableHandle | null = null
+  private stopped = false
+  private pollInFlight = false
+  private attributionInFlight = false
   private readonly startedAt: number
   private readonly readState: GoogleMeetStateReader
   private readonly sink: MeetingAudioSink
@@ -842,12 +845,14 @@ export class GoogleSpeakerIdentity {
 
   start(): void {
     if (this.rosterHandle) return
+    this.stopped = false
     this.rosterHandle = schedulePeriodic(GOOGLE_ROSTER_POLL_MS, () => {
       void this.pollRoster()
     })
   }
 
   stop(): void {
+    this.stopped = true
     this.rosterHandle?.cancel()
     this.rosterHandle = null
     this.table.clear()
@@ -858,12 +863,19 @@ export class GoogleSpeakerIdentity {
     if (!Number.isInteger(track)) return
     const now = this.now()
     this.lastAudioMs.set(track, now)
+    if (this.stopped || this.attributionInFlight) return
     if (this.table.isLocked(track)) return
     const last = this.lastAttributionMs.get(track) ?? 0
     if (now - last < GOOGLE_ATTRIBUTION_THROTTLE_MS) return
     this.lastAttributionMs.set(track, now)
-    const state = await this.readState()
-    if (!state) return
+    this.attributionInFlight = true
+    let state: Awaited<ReturnType<GoogleMeetStateReader>>
+    try {
+      state = await this.readState()
+    } finally {
+      this.attributionInFlight = false
+    }
+    if (this.stopped || !state) return
     const { speaking } = state
     if (speaking.length === 1 && speaking[0]) {
       this.vote(track, speaking[0], 1.0)
@@ -886,8 +898,15 @@ export class GoogleSpeakerIdentity {
   }
 
   async pollRoster(): Promise<void> {
-    const state = await this.readState()
-    if (!state) return
+    if (this.stopped || this.pollInFlight) return
+    this.pollInFlight = true
+    let state: Awaited<ReturnType<GoogleMeetStateReader>>
+    try {
+      state = await this.readState()
+    } finally {
+      this.pollInFlight = false
+    }
+    if (this.stopped || !state) return
     const next = new Map<string, { readonly id: string; readonly displayName: string }>()
     for (const displayName of state.names) {
       next.set(displayName, { id: displayName, displayName })
