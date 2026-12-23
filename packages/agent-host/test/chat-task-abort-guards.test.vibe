@@ -1,0 +1,77 @@
+// spec/agent/tasks/wire.md, "A chat turn names a task only while the host presents it at that epoch"; spec/agent/tasks/wire.md, "A choice batch is shown only when every choice is valid for the task and epoch"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { Effect } from "effect"
+  import type { IAgentRuntime, TaskChoiceWidget } from "@elizaos/core"
+  import type { TaskHostHandle } from "../src/tasks/host.vibe"
+  import { beginChatTask, bindTaskPresentation } from "../src/tasks/chat-task.vibe"
+
+  const sampleChoice: TaskChoiceWidget = {
+    schemaVersion: 1,
+    taskId: "task-abort-1",
+    epoch: 1,
+    contextKey: "a".repeat(64),
+    callbackData: "is1:11111111111111111111111111111111",
+    expiresAt: new Date(Date.now() + 300_000).toISOString(),
+    state: "pending",
+    block: { kind: "choice", id: "pick", scope: "task", prompt: "Pick one", options: [{ value: "a", label: "A" }] },
+  }
+
+  export async function runChatTaskAbortChecks() {
+    const runtime = {} as IAgentRuntime
+    let choiceCalls = 0
+    let presentCalls = 0
+    let abortDuringSecondPresent: AbortController | undefined
+
+    const host = {
+      presentationForConversation: () => Effect.promise(async () => {
+        presentCalls += 1
+        if (presentCalls >= 2 && abortDuringSecondPresent !== undefined) {
+          abortDuringSecondPresent.abort(new Error("aborted mid-present"))
+        }
+        return { tag: "Presented" as const, taskId: "task-abort-1", epoch: 1, revision: 1 }
+      }),
+    } as unknown as TaskHostHandle
+
+    const unbind = bindTaskPresentation(runtime, host, {
+      format: ({ taskId }) => `Task ${taskId}`,
+      choice: async () => {
+        choiceCalls += 1
+        return sampleChoice
+      },
+    })
+
+    try {
+      const turn1 = await beginChatTask(runtime, { taskId: "task-abort-1", expectedEpoch: 1 }, "owner-1")
+      if (turn1.kind !== "Admitted") throw new Error("turn1 not admitted")
+      const preAborted = new AbortController()
+      preAborted.abort(new Error("cancelled before end"))
+      const end1 = await turn1.end(preAborted.signal)
+      const afterEnd1 = { choiceCalls, presentCalls }
+
+      presentCalls = 0
+      const turn2 = await beginChatTask(runtime, { taskId: "task-abort-1", expectedEpoch: 1 }, "owner-1")
+      if (turn2.kind !== "Admitted") throw new Error("turn2 not admitted")
+      const midAbort = new AbortController()
+      abortDuringSecondPresent = midAbort
+      const end2 = await turn2.end(midAbort.signal)
+      return { end1, afterEnd1, end2, totalChoiceCalls: choiceCalls }
+    } finally {
+      unbind()
+    }
+  }
+}
+import { runChatTaskAbortChecks } from node
+
+it.effect("ChatTaskTurn.end refuses pre-aborted signals without invoking choice() and refuses when aborted during final presentation check", effect () => {
+  const res = try Effect.promise(() => runChatTaskAbortChecks())
+  assert.strictEqual(res.end1.kind, "Refused")
+  if (res.end1.kind === "Refused") assert.strictEqual(res.end1.error, "TASK_UNAVAILABLE")
+  assert.strictEqual(res.afterEnd1.choiceCalls, 0)
+  assert.strictEqual(res.afterEnd1.presentCalls, 1)
+
+  assert.strictEqual(res.end2.kind, "Refused")
+  if (res.end2.kind === "Refused") assert.strictEqual(res.end2.error, "TASK_UNAVAILABLE")
+  assert.strictEqual(res.totalChoiceCalls, 1)
+})
