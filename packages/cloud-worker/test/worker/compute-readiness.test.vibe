@@ -1,0 +1,182 @@
+// spec/cloud/deployment.md, "A Worker serves only after the server's own start checks pass and its bindings agree with its profile"
+import { it } from "@effect/vitest"
+
+module readiness {
+  import assert from "node:assert/strict"
+  import { createServer } from "node:http"
+  import { Effect } from "effect"
+  import { cachedCloudWorker, readOnlyCloudWorker, type CloudBindings } from "../../src/index.vibe"
+  import { computeRuntime, keepWorking } from "../../src/worker/table.vibe"
+  import { workerBindings } from "../support/worker.ts"
+
+  async function startFakeRedisRest() {
+    const commands: Array<ReadonlyArray<string | number>> = []
+    let clefSettled = 0
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (chunk: Buffer) => chunks.push(chunk))
+      req.on("end", () => {
+        const args = JSON.parse(Buffer.concat(chunks).toString("utf8")) as ReadonlyArray<string | number>
+        commands.push(args)
+        const op = String(args[0] ?? "").toUpperCase()
+        let result: unknown = null
+        if (op === "ZRANGEBYSCORE" && String(args[1] ?? "").endsWith("clef:pending")) {
+          result = clefSettled === 0 ? ["clef-orphan-1"] : []
+        } else if (op === "EVAL" && String(args[3] ?? "").includes("clef:attempt:")) {
+          clefSettled += 1
+          result = 1
+        }
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ result }))
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const address = server.address()
+    if (address === null || typeof address === "string") throw new Error("fake redis has no TCP port")
+    return {
+      url: `http://127.0.0.1:${address.port}`,
+      token: "fake-redis-token",
+      commands,
+      settledClef: () => clefSettled,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    }
+  }
+
+  async function runtimeTag(bindings: CloudBindings, keepAlive: (work: Promise<unknown>) => void): Promise<string> {
+    return Effect.runPromise(
+      computeRuntime(bindings, keepAlive).pipe(
+        Effect.as("Ready"),
+        Effect.catch((failure) => Effect.succeed(failure._tag))
+      )
+    )
+  }
+
+  export async function verifyComputeReadiness() {
+    const redis = await startFakeRedisRest()
+    const work = new Set<Promise<unknown>>()
+    const lifetime = { waitUntil(task: Promise<unknown>) { work.add(task) } }
+    const drain = async () => {
+      while (work.size > 0) {
+        const jobs = [...work]
+        work.clear()
+        await Promise.all(jobs)
+      }
+    }
+    try {
+      const api = "https://api.example.test"
+      const web = "https://app.example.test"
+      const digest = "d".repeat(64)
+      const validOffline: CloudBindings = {
+        ...workerBindings({ api, web, digest, fakeUrl: "https://fakes.example.test" }),
+        DATABASE_URL: "postgres://unavailable@127.0.0.1:1/unavailable",
+        INFERENCE_CACHE_URL: redis.url,
+        INFERENCE_CACHE_TOKEN: redis.token,
+        GOOGLE_CLIENT_ID: "fixture-client",
+        GOOGLE_CONNECT_TOKEN_KEY: "11".repeat(32),
+      }
+      const bearer = { authorization: `Bearer eliza_mobile_${"a".repeat(64)}` }
+      const durable = cachedCloudWorker()
+      const readOnly = readOnlyCloudWorker()
+
+      const missingSecret: CloudBindings = { ...validOffline }
+      Reflect.deleteProperty(missingSecret, "LLM_API_KEY")
+
+      const rawProfile = JSON.parse(validOffline.CLOUD_PROFILE) as {
+        environments: { staging: { inference: { providers: Array<Record<string, unknown>> }; mail: Record<string, unknown> } }
+      }
+      const workersAiProfile = JSON.stringify({
+        ...rawProfile,
+        environments: {
+          ...rawProfile.environments,
+          staging: {
+            ...rawProfile.environments.staging,
+            inference: {
+              ...rawProfile.environments.staging.inference,
+              providers: [...rawProfile.environments.staging.inference.providers, { id: "cf-ai", kind: "workers-ai", binding: "AI_TEST" }]
+            }
+          }
+        }
+      })
+      const validWorkersAi = { ...validOffline, CLOUD_PROFILE: workersAiProfile, AI_TEST: { run: async () => ({}) } } as CloudBindings
+      const brokenWorkersAi = { ...validOffline, CLOUD_PROFILE: workersAiProfile, AI_TEST: {} } as CloudBindings
+      const missingWorkersAi = { ...validOffline, CLOUD_PROFILE: workersAiProfile } as CloudBindings
+      const corruptRegistry: CloudBindings = { ...validOffline, NATIVE_CLIENT_REGISTRY: "not-json" }
+      const loopbackProfile: CloudBindings = {
+        ...validOffline,
+        CLOUD_PROFILE: JSON.stringify({
+          ...rawProfile,
+          environments: {
+            ...rawProfile.environments,
+            staging: { ...rawProfile.environments.staging, mail: { kind: "loopback" } }
+          }
+        })
+      }
+
+      const validTags = [
+        await runtimeTag(validOffline, keepWorking(lifetime)),
+        await runtimeTag(validWorkersAi, keepWorking(lifetime)),
+      ]
+
+      const badCases = [missingSecret, brokenWorkersAi, missingWorkersAi, corruptRegistry, loopbackProfile]
+      const badRuntimeTags: string[] = []
+      const badModelAnswers: Array<readonly [number, string | null]> = []
+      const badReadOnlyAnswers: Array<readonly [number, string | null]> = []
+      const badRelayAnswers: Array<readonly [number, string | null]> = []
+
+      const commandsBeforeBad = redis.commands.length
+      for (const bad of badCases) {
+        badRuntimeTags.push(await runtimeTag(bad, keepWorking(lifetime)))
+        const models = await durable.fetch(new Request(`${api}/api/v1/models`, { headers: bearer }), bad, lifetime)
+        await models.text()
+        badModelAnswers.push([models.status, models.headers.get("retry-after")])
+
+        const ro = await readOnly.fetch(new Request(`${api}/api/v1/models`, { headers: bearer }), bad, lifetime)
+        await ro.text()
+        badReadOnlyAnswers.push([ro.status, ro.headers.get("retry-after")])
+
+        const relay = await durable.fetch(new Request(`${api}/api/v1/voice/speech/ws?sessionId=s1`, { headers: { upgrade: "websocket" } }), bad, lifetime)
+        await relay.text()
+        badRelayAnswers.push([relay.status, relay.headers.get("retry-after")])
+
+        await durable.scheduled({ scheduledTime: Date.now() }, bad)
+      }
+      await drain()
+      const commandsDuringBad = redis.commands.length - commandsBeforeBad
+      const clefSettledDuringBad = redis.settledClef()
+
+      // Valid offline bindings still execute sweepClefAttempts without DB connectivity
+      await durable.scheduled({ scheduledTime: Date.now() }, validOffline)
+      const clefSettledWhenValid = redis.settledClef()
+
+      assert.deepStrictEqual(
+        {
+          validTags,
+          badRuntimeTags,
+          badModelAnswers,
+          badReadOnlyAnswers,
+          badRelayAnswers,
+          commandsDuringBad,
+          clefSettledDuringBad,
+          clefSettledWhenValid,
+        },
+        {
+          validTags: ["Ready", "Ready"],
+          badRuntimeTags: ["WorkerUnready", "WorkerUnready", "WorkerUnready", "WorkerUnready", "WorkerUnready"],
+          badModelAnswers: [[503, "5"], [503, "5"], [503, "5"], [503, "5"], [503, "5"]],
+          badReadOnlyAnswers: [[503, "5"], [503, "5"], [503, "5"], [503, "5"], [503, "5"]],
+          badRelayAnswers: [[503, "5"], [503, "5"], [503, "5"], [503, "5"], [503, "5"]],
+          commandsDuringBad: 0,
+          clefSettledDuringBad: 0,
+          clefSettledWhenValid: 1,
+        }
+      )
+    } finally {
+      await drain()
+      await redis.close()
+    }
+  }
+}
+
+import { verifyComputeReadiness } from readiness
+
+it("refuses cached compute requests, relays and Clef sweeps before touching Redis when required secrets, bindings, registry or profile fail local start checks", () => verifyComputeReadiness(), 30_000)

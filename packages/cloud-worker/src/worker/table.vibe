@@ -138,6 +138,25 @@ effect function registryAgrees(env: ProfileBindings) {
   return stored !== undefined && registryText(stored) === registryText(bound)
 }
 
+effect function localReadiness(env: ProfileBindings, ready: Prepared): void!WorkerUnready {
+  if (started.has(env)) return
+  const settings = ready.profile.environments[ready.environment]
+  const agrees = bindingsAgree(env, ready) && boundRegistrations(env) !== null
+  const unobserved = workerStart(
+    specProfile(ready.profile),
+    ready.environment === "production" ? "Production" : "Staging",
+    { tag: "ReadDigest", digest: settings.databaseIdentity },
+    agrees,
+    { tag: "NoCatalog" }
+  )
+  const catalogPending = unobserved.tag === "WorkerRefused" && unobserved.problem.tag === "CatalogMissing"
+  if (unobserved.tag === "WorkerBindingsDisagree") throw new WorkerUnready({ problem: "a Worker binding disagrees with the profile or with the database's registrations" })
+  if (unobserved.tag === "WorkerRefused" && !catalogPending) throw new WorkerUnready({ problem: unobserved.problem.tag })
+  provide ready.baseLayer {
+    requireSecrets() catch effect (missing) => { throw new WorkerUnready({ problem: `the secret ${missing.name} is not bound` }) }
+  }
+}
+
 effect function start(env: ProfileBindings, ready: Prepared) {
   if (started.has(env)) return
   const identity = try observeIdentity()
@@ -185,8 +204,10 @@ effect function runDatabaseWork<A, E>(env: ProfileBindings, ready: Prepared, wor
       const cache = inferenceCacheFor(env)
       if (cache !== undefined) {
         const draining = try inferenceAdmissionDraining(cache)
-        if (!draining) try transferSpeechTickets(cache)
-        transferredSpeech.add(env)
+        if (!draining) {
+          try transferSpeechTickets(cache)
+          transferredSpeech.add(env)
+        }
       }
     }
     return try work
@@ -195,8 +216,9 @@ effect function runDatabaseWork<A, E>(env: ProfileBindings, ready: Prepared, wor
 
 export effect function computeRuntime(env: ProfileBindings, keepAlive: (work: Promise<void>) => void, afterReply?: Promise<void>): InferenceRuntime!WorkerUnready {
   const ready = try preparedFor(env)
+  try localReadiness(env, ready)
   const cache = inferenceCacheFor(env)
-  if (cache === undefined || !bindingsAgree(env, ready)) throw new WorkerUnready({ problem: "inference cache or deployment bindings unavailable" })
+  if (cache === undefined) throw new WorkerUnready({ problem: "inference cache unavailable" })
   const run = <A, E>(work: A!E!(Store | Deployment)) => runPromise(scoped(runDatabaseWork(env, ready, work)))
   const refresh = <E>(load: InferenceDecision!E!(Store | Deployment)) => runPromise(timeout(scoped(runDatabaseWork(env, ready, effect {
     const decision = try load
@@ -378,6 +400,7 @@ export function sweepTable(env: ProfileBindings, scheduledAt: number, cached = f
     const ready = try preparedFor(env)
     const cache = cached && bindingsAgree(env, ready) ? inferenceCacheFor(env) : undefined
     if (cache !== undefined) {
+      try localReadiness(env, ready)
       sweepClefAttempts(cache, scheduledAt) catch effect () => { try logWarning("Clef attempts await the next scheduled sweep") }
     }
     const { db, store } = try connected(env)
