@@ -44,6 +44,7 @@ class BrowserNavigationPolicyTest {
         assertEquals(Decision.REQUEST, decide("https://example.com/", "https://my_host.example/"))
         assertEquals(Decision.BLOCK, decide("https://example.com/", "https://user:secret@my_host.example/"))
         assertEquals(Decision.BLOCK, decide("https://example.com/", "https://my_host..example/"))
+        assertEquals(Decision.BLOCK, decide("https://example.com/", "https://caf\u00e9_host.example/"))
     }
 
     @Test
