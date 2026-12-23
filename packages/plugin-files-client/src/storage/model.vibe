@@ -91,6 +91,10 @@ export function inCategory(category: FilesCategory, entry: Pick<StorageEntry, "p
   }
 }
 
+function byCodeUnit(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
 export function groupByFolder(entries: readonly StorageEntry[], counted?: readonly CategoryFolder[]) {
   const groups = new Map<string, { count: number; latest: StorageEntry }>()
   for (const group of counted ?? []) groups.set(group.folder, { count: group.count, latest: group.latest })
@@ -103,7 +107,7 @@ export function groupByFolder(entries: readonly StorageEntry[], counted?: readon
     }
   }
   return [...groups].map(([folder, { count, latest }]) => ({ folder, name: folder === "" ? "Internal storage" : baseName(folder), count, latest }))
-    .sort((a, b) => b.latest.modified - a.latest.modified || a.folder.localeCompare(b.folder))
+    .sort((a, b) => b.latest.modified - a.latest.modified || a.folder.localeCompare(b.folder) || byCodeUnit(a.folder, b.folder))
 }
 
 // eslint-disable-next-line no-control-regex -- File names reject path separators, C0 controls, and DEL.
@@ -137,8 +141,19 @@ export function freeName(name: string, taken: Iterable<string>, directory = fals
   return undefined
 }
 
-export function sortEntries<T extends Pick<StorageEntry, "name" | "directory" | "modified" | "size">>(entries: readonly T[], mode: SortMode, reverse = false): T[] {
+export function sortEntries<T extends Pick<StorageEntry, "name" | "directory" | "modified" | "size"> & { readonly path?: string }>(entries: readonly T[], mode: SortMode, reverse = false): T[] {
+  // Base sensitivity is the phone's order of names, but it cannot tell
+  // "Report.pdf" from "report.pdf" or "réport.pdf", nor "report01.pdf"
+  // from "report1.pdf": those rows kept whatever order the host listed
+  // them in, in every sort mode. Keep the phone's order first, then break
+  // its ties by the exact name and path (code-unit order, so the result
+  // cannot drift with locale), then by the remaining row fields, so the
+  // same listing always shows the same way however the host lists it.
   const byName = (a: T, b: T) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
+    || byCodeUnit(a.name, b.name)
+    || byCodeUnit(a.path ?? "", b.path ?? "")
+    || (Number.isFinite(a.modified) && Number.isFinite(b.modified) ? b.modified - a.modified : 0)
+    || (Number.isFinite(a.size) && Number.isFinite(b.size) ? b.size - a.size : 0)
   const order = (a: T, b: T) => a.directory && b.directory ? byName(a, b)
     : mode === "date" ? b.modified - a.modified || byName(a, b)
     : mode === "size" ? b.size - a.size || byName(a, b)
