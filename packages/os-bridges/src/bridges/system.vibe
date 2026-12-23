@@ -164,19 +164,7 @@ schema LocaleInfo { locale: string; hour24: boolean }
 schema DefaultApp { role: "dial"; available: boolean; packageName?: string; label?: string; icon?: string }
 schema ClockAnswerReply { action: "set" | "show" | "dismiss" | "snooze"; status: "opened" | "unavailable" | "denied" | "failed" | "unknown"; message: string; receiver?: string }
 schema SetupOpened { outcome: "OPENED" | "UNSUPPORTED_BROWSER" | "UNSUPPORTED_PASSWORD_MANAGER" | "UNSUPPORTED_PACKAGE" | "UNAVAILABLE" }
-schema Readiness {
-  installedBrowsers: string[]
-  configuredBrowserPackage: string
-  browserDispatchStatus: "not-configured" | "not-installed" | "untrusted" | "unavailable" | "ready"
-  browserObservationAvailable: false
-  installedPasswordManagers: string[]
-  preferredBrowserPackage: string | null
-  preferredBrowserIsSupported: boolean
-  autofillProviderPackage: string | null
-  autofillProviderIsSupported: boolean
-  providerVaultReadinessKnown: false
-  canChangeDefaultsSilently: false
-}
+const Readiness = Schema.Struct({ installedBrowsers: Schema.Array(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))), configuredBrowserPackage: Schema.String, browserDispatchStatus: Schema.Literals(["not-configured", "not-installed", "untrusted", "unavailable", "ready"]), browserObservationAvailable: Schema.Literal(false), installedPasswordManagers: Schema.Array(Schema.String), preferredBrowserPackage: Schema.NullOr(Schema.String), preferredBrowserIsSupported: Schema.Boolean, autofillProviderPackage: Schema.NullOr(Schema.String), autofillProviderIsSupported: Schema.Boolean, providerVaultReadinessKnown: Schema.Literal(false), canChangeDefaultsSilently: Schema.Literal(false) })
 const CrashLogReply = Schema.Struct({ entries: Schema.optionalKey(Schema.Unknown), exitHistory: Schema.optionalKey(Schema.Unknown) })
 schema Listed { apps: Schema.Unknown[] }
 
