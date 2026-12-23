@@ -28,6 +28,7 @@ import {
   handleBatchTextEmbedding,
   handleTextEmbedding,
   plugin,
+  redactEmbeddingEndpointUrl,
   shouldEnable,
   validateEmbeddingDimension,
 } from "../src/index.vibe"
@@ -326,6 +327,8 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
     assert.strictEqual(getEmbeddingFallbackModel(configured), "custom-model")
     assert.strictEqual(getBooleanSetting(configured, "FEATURE_FLAG", false), true)
     assert.strictEqual(getBooleanSetting(configured, "MISSING_FLAG", true), true)
+    assert.strictEqual(redactEmbeddingEndpointUrl("https://user:secret@embedding.test/v1?api-key=abc#frag"), "https://embedding.test/v1")
+    assert.strictEqual(redactEmbeddingEndpointUrl("https://embedding.test/v1/embeddings"), "https://embedding.test/v1/embeddings")
     assert.strictEqual(validateEmbeddingDimension(384), 384)
 
     for (const bad of ["1536abc", "384.0", "1e3", "+384", "-384", "0", "0x180"]) {
