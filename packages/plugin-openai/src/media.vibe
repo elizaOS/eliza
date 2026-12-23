@@ -173,6 +173,7 @@ export function handleTextEmbedding(
 export interface ExtendedImageGenerationParams extends ImageGenerationParams {
   quality?: "standard" | "hd"
   style?: "vivid" | "natural"
+  signal?: AbortSignal
 }
 
 export interface ExtendedImageGenerationResult extends ImageGenerationResult {
@@ -236,7 +237,7 @@ export function handleImageGeneration(
       }
     }
     return results
-  })
+  }, { signal: params.signal })
 }
 
 export function parseImageDescriptionResponse(content: string): ImageDescriptionResult {
