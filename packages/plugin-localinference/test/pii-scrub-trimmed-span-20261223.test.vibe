@@ -1,0 +1,36 @@
+// spec/localInference/models.md, "Story: Run a model of my choice on my device"
+import { assert, it } from "@effect/vitest"
+import { InferenceEngine } from "../src/engine.vibe"
+import type { LocalModelsApi } from "../src/models.vibe"
+import { scrubPiiLocally } from "../src/pii.vibe"
+
+it.effect("a detector span with edge whitespace still covers the bare name elsewhere in the text", effect () => {
+  const detector = { model: { name: "detector" }, directory: "", files: [] }
+  const models = {
+    withPii: (work: unknown) => work,
+    effect piiDetectorModel() {
+      return detector
+    },
+  } as unknown as LocalModelsApi
+  const engine = {
+    effect scanPii() {
+      return {
+        routed: false,
+        spans: [{ kind: "person", value: " Nadia ", start: 14, end: 21, score: 0.9 }],
+      }
+    },
+  } as unknown as InferenceEngine.Shape
+  const result = try Effect.provideService(
+    scrubPiiLocally(models, {
+      text: "Nadia called. Patient Nadia rests.",
+      candidateSpans: ["Nadia"],
+      rulesetVersion: "v1",
+    }),
+    InferenceEngine,
+    engine,
+  )
+  assert.deepStrictEqual(
+    result.verdicts.map((verdict) => [verdict.span, verdict.kind]),
+    [["Nadia", "pii"]],
+  )
+})

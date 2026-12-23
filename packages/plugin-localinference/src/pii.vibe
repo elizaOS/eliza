@@ -486,18 +486,18 @@ export effect function scrubPiiLocally(
   const emitted = new Set<string>()
   const piiRawRanges: TextRange[] = []
 
-  const sortedSpans = [...result.spans].sort((a, b) => b.value.length - a.value.length || a.start - b.start)
+  const sortedSpans = [...result.spans].sort((a, b) => b.value.trim().length - a.value.trim().length || a.start - b.start)
   for (const span of sortedSpans) {
     const trimmed = span.value.trim()
-    if (trimmed.length === 0 || emitted.has(trimmed) || !params.text.includes(span.value)) continue
-    const ranges = occurrencesOf(params.text, span.value)
+    if (trimmed.length === 0 || emitted.has(trimmed) || !params.text.includes(trimmed)) continue
+    const ranges = occurrencesOf(params.text, trimmed)
     if (piiRawRanges.length > 0 && isFullyCovered(ranges, mergeRanges(piiRawRanges))) continue
     emitted.add(trimmed)
     const kind = canonicalKind(span.kind)
     verdicts.push({
-      span: span.value,
+      span: trimmed,
       kind: "pii",
-      replacement: nonEchoingSurrogate(params.rulesetVersion, kind, span.value),
+      replacement: nonEchoingSurrogate(params.rulesetVersion, kind, trimmed),
     })
     for (const range of ranges) piiRawRanges.push(range)
   }
@@ -505,18 +505,18 @@ export effect function scrubPiiLocally(
   const mergedPii = mergeRanges(piiRawRanges)
   for (const candidate of params.candidateSpans) {
     const trimmed = candidate.trim()
-    if (trimmed.length === 0 || emitted.has(trimmed) || !params.text.includes(candidate)) continue
-    const ranges = occurrencesOf(params.text, candidate)
+    if (trimmed.length === 0 || emitted.has(trimmed) || !params.text.includes(trimmed)) continue
+    const ranges = occurrencesOf(params.text, trimmed)
     if (isFullyCovered(ranges, mergedPii)) continue
     emitted.add(trimmed)
     if (hasAnyOverlap(ranges, mergedPii)) {
       verdicts.push({
-        span: candidate,
+        span: trimmed,
         kind: "pii",
-        replacement: nonEchoingSurrogate(params.rulesetVersion, "other", candidate),
+        replacement: nonEchoingSurrogate(params.rulesetVersion, "other", trimmed),
       })
     } else {
-      verdicts.push({ span: candidate, kind: "safe" })
+      verdicts.push({ span: trimmed, kind: "safe" })
     }
   }
 
