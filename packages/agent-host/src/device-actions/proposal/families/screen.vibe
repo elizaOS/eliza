@@ -245,10 +245,14 @@ function dismissed(word: string | undefined, label: string, screen: ScreenDescri
   return word === label || (backShape.test(label) && !labels.some((one) => one === "cancel" || one === "close" || one === "dismiss") && labels.filter((one) => backShape.test(one)).length === 1)
 }
 
+const politeQuestionStart = /^(?:please[ ,]+)?(?:can|could|would) you /iu
+const pressNegatedOrHedged = /\b(?:don['’]t|do not|never|instead|unless|but|then|whether|what|not|maybe|wait|if)\b/u
+
 function pressRequest(press: string, reply: ReplyBefore | undefined, screen: ScreenDescription, control: ScreenControl): ScreenRequest {
   const label = normalized(control.label)
   const backOut = answersOf(screen).length === 0 ? null : backOutShape.exec(press)
   if (backOut !== null) return backedOut(backOut[1], backOut[2] === undefined, reply, screen, control) ? "ScreenExplicit" : "ScreenNotAsked"
+  if (pressNegatedOrHedged.test(press)) return "ScreenNotAsked"
   const knownTargets = controlPhrases.get(screen.view)?.get(press) ?? settingTargets(press, screen)
   if (knownTargets !== undefined) return knownTargets.includes(label) ? "ScreenExplicit" : "ScreenNotAsked"
   const target = pressShape.exec(press)?.[1]
@@ -261,6 +265,7 @@ function pressRequest(press: string, reply: ReplyBefore | undefined, screen: Scr
 
 function ownerRequest(turn: Hearing, words: OwnerScreenWords, screen: ScreenDescription, control: ScreenControl, operation: ScreenOperation): OwnerScreenRequest {
   const command = words.kind === "Command" ? words.command : ""
+  if (words.kind === "Command" && command.includes("?") && (!politeQuestionStart.test(turn.ownerText.trim()) || command.replace(/\?+$/u, "").includes("?"))) return "ScreenNotAsked"
   const press = unpunctuated(normalized(command)).replace(politeEnd, "")
   if (operation.type === "screen_fill") {
     if (inboxRewrite.test(command)) return rewriteRequest(screen, control, operation.value)

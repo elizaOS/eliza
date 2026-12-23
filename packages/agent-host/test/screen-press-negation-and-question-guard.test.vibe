@@ -1,0 +1,91 @@
+// spec/agent/deviceActions/operations.md, "A screen press or fill acts on the one control its label names, at once only when that control is not consequential or answers the question in front as the owner's words chose, and never on a review card"
+import { assert, it } from "@effect/vitest"
+import { readOperation } from "@elizaos/agent"
+import { screenFamily } from "../src/device-actions/proposal/families/screen.vibe"
+import type { DeviceTurn } from "../src/device-actions/proposal/family.vibe"
+
+module node {
+  import { Effect } from "effect"
+  import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+  import type { ScreenControl, ScreenDescription } from "@elizaos/agent"
+  import { authenticated } from "../gen/_machine.ts"
+  import type { DeviceTurn } from "../src/device-actions/proposal/family.vibe"
+
+  /** @throws {never} */
+  export function makeScreenTurn(ownerText: string, controls: readonly ScreenControl[], layer?: string): DeviceTurn {
+    const screen = {
+      view: "settings",
+      revision: 1,
+      controls: controls.map((c) => ({ ...c })),
+      text: "",
+      truncated: false,
+      ...(layer === undefined ? {} : { layer }),
+    }
+    const message = {
+      id: "00000000-0000-4000-8000-000000000001" as UUID,
+      entityId: "00000000-0000-4000-8000-000000000002" as UUID,
+      roomId: "00000000-0000-4000-8000-000000000003" as UUID,
+      createdAt: 1000,
+      content: {
+        text: ownerText,
+        source: "device",
+        metadata: {
+          observation: { view: "settings", revision: 1, sensitive: false },
+          screen,
+        },
+      },
+    } as unknown as Memory & { readonly id: UUID }
+    return {
+      runtime: {} as IAgentRuntime,
+      by: authenticated({ agentId: "a", actorId: "u", connector: "c" }),
+      message,
+      ownerText,
+      observation: { view: "settings", revision: 1, sensitive: false },
+      completedActionNavigation: true,
+      completesReads: false,
+      conversationId: "conv-1",
+      requestId: "req-1",
+      assistantName: "Eliza",
+      swapped: [],
+      startedAt: 1000,
+      timeZone: "UTC",
+      signal: new AbortController().signal,
+      negotiation: { tag: "Negotiated", capabilities: [] } as unknown as DeviceTurn["negotiation"],
+      capabilities: [],
+      admit: () => undefined,
+      earlier: () => Effect.succeed([]),
+    }
+  }
+}
+import { makeScreenTurn } from node
+
+it.effect("screenFamily refuses negated, conditional, or informational-question dismiss/press/fill requests", effect () => {
+  const controls = [
+    { role: "button" as const, label: "Cancel" },
+    { role: "button" as const, label: "Settings" },
+    { role: "field" as const, label: "Search" },
+  ]
+  const cancelOp = readOperation({ type: "screen_press", label: "Cancel" })!
+  const settingsOp = readOperation({ type: "screen_press", label: "Settings" })!
+  const fillOp = readOperation({ type: "screen_fill", label: "Search", value: "hello" })!
+
+  const negatedDismiss = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this — don't actually", controls))
+  const conditionalDismiss = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel it unless it's saved", controls))
+  const hedgedDismiss = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this, wait, maybe not", controls))
+  const questionPress = try screenFamily.ground(settingsOp, makeScreenTurn("Press Settings?", controls))
+  const questionFill = try screenFamily.ground(fillOp, makeScreenTurn("Type hello in Search?", controls))
+  const politeQuestionPress = try screenFamily.ground(settingsOp, makeScreenTurn("Can you press Settings?", controls))
+  const cleanDismiss = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this", controls))
+  const dismissWithoutSaving = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this without saving", controls))
+
+  try Effect.try(() => {
+    assert.strictEqual(negatedDismiss.kind, "Refused")
+    assert.strictEqual(conditionalDismiss.kind, "Refused")
+    assert.strictEqual(hedgedDismiss.kind, "Refused")
+    assert.strictEqual(questionPress.kind, "Refused")
+    assert.strictEqual(questionFill.kind, "Refused")
+    assert.strictEqual(politeQuestionPress.kind, "Grounded")
+    assert.strictEqual(cleanDismiss.kind, "Grounded")
+    assert.strictEqual(dismissWithoutSaving.kind, "Grounded")
+  })
+})
