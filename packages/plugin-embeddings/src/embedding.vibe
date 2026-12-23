@@ -167,7 +167,7 @@ effect function requestEndpoint(
   const response = try tryPromise({
     try: (signal) =>
       requestEmbedding(
-        url: displayUrl,
+        url,
         endpoint.model,
         endpoint.apiKey,
         wireInput,
