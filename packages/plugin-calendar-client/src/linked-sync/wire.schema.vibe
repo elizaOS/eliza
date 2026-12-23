@@ -7,7 +7,12 @@ const Text = (max: number) => Schema.String.check(Schema.isMinLength(1), Schema.
 const InstantWire = Schema.String.check(Schema.isMaxLength(64), Schema.makeFilter((value) => Number.isFinite(Date.parse(value))))
 const Instant = sampledWireInstant(InstantWire)
 const TimedInstant = sampledWireInstant(InstantWire.check(Schema.isPattern(/(Z|[+-]\d{2}:\d{2})$/)), { allowDateOnly: false })
-const CivilDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/))
+const CivilDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/), Schema.makeFilter((value) => {
+  const [year, month, day] = value.split("-").map(Number)
+  const date = new Date(0)
+  date.setUTCFullYear(year, month - 1, day)
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}))
 
 export const SemanticAttendee = Schema.Struct({ email: Text(320), optional: Schema.Boolean })
 
