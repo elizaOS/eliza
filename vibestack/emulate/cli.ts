@@ -169,6 +169,14 @@ function parseHeaderFlags(rawHeaders: readonly string[]): Record<string, string>
   return out;
 }
 
+function parseIgnoreKeyFlags(rawKeys: readonly string[]): string[] {
+  return rawKeys.map((raw) => {
+    const key = raw.trim();
+    if (!key) throw new CliUsageError("--ignore-key must be a non-empty string");
+    return key;
+  });
+}
+
 function parseBodyFlag(raw: string | undefined): unknown {
   if (raw === undefined || raw.trim() === "") return undefined;
   return tryParseJsonHeuristic(raw, { primitives: true });
@@ -259,6 +267,7 @@ async function runVerifySubcommand(
   if (!service) throw new Error("verify requires --service <name>");
   if (!captureFlag) throw new Error("verify requires --capture <file|dir>");
   if (!emulatorUrl) throw new Error("verify requires --emulator-url <url>");
+  const ignoreKeys = parseIgnoreKeyFlags(getAllFlags(parsed, "ignore-key"));
 
   const captureAbs = path.resolve(resolvedRoot, captureFlag);
   const captureStat = fs.statSync(captureAbs, { throwIfNoEntry: false });
@@ -275,7 +284,6 @@ async function runVerifySubcommand(
   const explicitMethod = getFlag(parsed, "method");
   const headers = parseHeaderFlags(getAllFlags(parsed, "header"));
   const body = parseBodyFlag(getFlag(parsed, "body"));
-  const ignoreKeys = getAllFlags(parsed, "ignore-key");
   const allowExtraKeys = parsed.booleans.has("allow-extra-keys");
 
   const runs: Array<{
