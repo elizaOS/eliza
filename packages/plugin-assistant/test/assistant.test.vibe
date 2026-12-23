@@ -569,7 +569,10 @@ it.effect('A reminder I named nudges me again on the channels I chose until I an
     try equal([inApp, push].map((row) => [row?.metadata.channel, row?.trigger]), [
       ["in_app", { kind: "once", atIso: new Date(seen.now + 10 * 60_000).toISOString() }], ["push", { kind: "once", atIso: new Date(seen.now + 30 * 60_000).toISOString() }],
     ])
+    try setReminderIntensity("minimal", target, { messageId: "e6b", text: "" })
     seen.now += 10 * 60_000
+    try deliverEscalation(inApp)
+    try setReminderIntensity("normal", target, { messageId: "e6c", text: "" })
     try deliverEscalation(inApp)
     seen.now = Date.UTC(2026, 10, 23, 4, 0)
     try deliverEscalation(push)
@@ -621,6 +624,9 @@ it.effect(`Reminders and routines chase me only as hard as I asked: the first al
     try deliverRoutine(rowsOf(seen, routineKind)[0])
     const secondNudge = rowsOf(seen, routineNudgeKind)[1]
     seen.now += 60 * 60_000
+    try setReminderIntensity("minimal", "stretch", said("i14b"))
+    if (secondNudge !== undefined) try deliverRoutineNudge(secondNudge)
+    try setReminderIntensity("persistent", "stretch", said("i14c"))
     if (secondNudge !== undefined) try deliverRoutineNudge(secondNudge)
     try answerReminder({ op: "complete", target: "call the dentist" }, "i11")
     seen.now += 4 * 86_400_000
