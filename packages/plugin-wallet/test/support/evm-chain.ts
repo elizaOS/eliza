@@ -20,6 +20,7 @@ export interface Chain {
   gateway: Gateway;
   automine: boolean;
   symbolEncoding: "string" | "bytes32";
+  failNextView: boolean;
   readonly sent: string[];
   readonly refusals: string[];
   /** @throws {never} */
@@ -128,6 +129,10 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     return { result: hash };
   };
   const view = (request: unknown): Answer => {
+    if (state.failNextView) {
+      state.failNextView = false;
+      return { error: { code: -32603, message: "transient view failure" } };
+    }
     const to = typeof request === "object" && request !== null && "to" in request ? String(request.to) : "";
     const data = typeof request === "object" && request !== null && "data" in request ? String(request.data) : "";
     const fundedToken = to.toLowerCase() === token.toLowerCase();
@@ -209,6 +214,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     gateway: "pass",
     automine: true,
     symbolEncoding: "string",
+    failNextView: false,
     sent: [],
     refusals,
     fund: (address, wei) => { balances.set(address.toLowerCase(), balance(address) + wei); },

@@ -1086,6 +1086,23 @@ it.live('Keep the native and readable token holdings when one listed EVM token c
   }
 }, 60_000)
 
+it.live('Report complete holdings with no unread family when a transient batch token read fails but every single-token read succeeds (spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes")', () => effect {
+  provide NodeServices.layer {
+    const started = try world()
+    const fresh = try openWallet(hostOver(started.files, started.chain))
+    const routes = walletPlugin(fresh, OWNER).routes ?? []
+    started.chain.failNextView = true
+    const holdings = (try called<WalletHoldings>(routes, "GET", "/api/wallet/holdings")).body
+    try Effect.try(() => assert.deepStrictEqual(
+      { assets: holdings.holdings.map(({ asset, atomicUnits }) => [asset, atomicUnits]), unread: holdings.unread },
+      {
+        assets: [["native", "10000000000000000000"], [started.chain.token, "50000000"]],
+        unread: [],
+      },
+    ))
+  }
+}, 60_000)
+
 it.live('Enforce real owner presence, exact per-request and daily spend limits, autonomous trade caps, and RemoteSigner operations (spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "A chain amount compares exactly at every digit"; spec/wallet/index.md, "The payment must fit each budget before it spends"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "A route quote answers the current amount and destination"; spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family")', () => effect {
   provide NodeServices.layer {
     const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
