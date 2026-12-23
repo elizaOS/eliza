@@ -1,0 +1,13 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackFileWire } from "../src/wire.schema.vibe"
+
+it("no Slack file is listed under a blank id or name", () => {
+  const file = { id: "F1", name: "report.pdf" }
+  const decode = Schema.decodeUnknownOption(SlackFileWire)
+  assert.isTrue(Option.isNone(decode({ ...file, id: "" })))
+  assert.isTrue(Option.isNone(decode({ ...file, id: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...file, name: "" })))
+  assert.isTrue(Option.isNone(decode({ ...file, name: "\t" })))
+  assert.isTrue(Option.isSome(decode(file)))
+})
