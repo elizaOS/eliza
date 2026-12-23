@@ -1134,4 +1134,34 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
       },
     )
   })
+
+  it.effect('Reads per-account broker, endpoint, and policy fields from TWITTER_ACCOUNTS (spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts")', effect () => {
+    const { runtime } = makeRuntime({
+      TWITTER_DRY_RUN: "false",
+      TWITTER_DM_POLICY: "open",
+      TWITTER_ACCOUNTS: JSON.stringify([
+        {
+          accountId: "work",
+          authMode: "broker",
+          TWITTER_BROKER_URL: "https://broker.example/token",
+          TWITTER_BROKER_TOKEN: "work-broker-token",
+          TWITTER_API_BASE_URL: "https://api.example",
+          TWITTER_DRY_RUN: true,
+          TWITTER_ENABLE_POST: "true",
+          TWITTER_DM_POLICY: "disabled",
+        },
+      ]),
+    })
+    const config = try promise(() => resolveTwitterAccountConfig(runtime, { accountId: "work" }))
+    const service = new XService(runtime)
+    const status = try promise(() => service.getAccountStatus("work"))
+    try Effect.try(() => {
+      assert.strictEqual(config.TWITTER_BROKER_URL, "https://broker.example/token")
+      assert.ok(config.secretBrokerToken !== undefined)
+      assert.strictEqual(config.TWITTER_API_BASE_URL, "https://api.example")
+      assert.strictEqual(status.configured, true)
+      assert.strictEqual(status.dryRun, true)
+      assert.strictEqual(status.dmPolicy, "disabled")
+    })
+  })
 })

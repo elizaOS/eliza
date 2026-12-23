@@ -281,6 +281,18 @@ function readRecordString(rec: Record<string, unknown>, keys: readonly string[])
   return undefined
 }
 
+function readRecordFlag(
+  rec: Record<string, unknown>,
+  keys: readonly string[],
+): string | boolean | undefined {
+  for (const key of keys) {
+    const val = rec[key]
+    if (typeof val === "boolean") return val
+    if (typeof val === "string" && val.trim().length > 0) return val.trim()
+  }
+  return undefined
+}
+
 function normalizeAuthMode(raw: unknown): TwitterAuthMode | undefined {
   if (typeof raw !== "string") return undefined
   const lower = raw.trim().toLowerCase()
@@ -332,6 +344,32 @@ export async function resolveTwitterAccountConfig(
       TWITTER_CLIENT_ID: readRecordString(merged, ["TWITTER_CLIENT_ID", "clientId"]),
       TWITTER_REDIRECT_URI: readRecordString(merged, ["TWITTER_REDIRECT_URI", "redirectUri"]),
       TWITTER_SCOPES: readRecordString(merged, ["TWITTER_SCOPES", "scopes", "scope"]),
+      TWITTER_BROKER_URL:
+        readRecordString(merged, ["TWITTER_BROKER_URL", "brokerUrl"]) ??
+        options.state?.TWITTER_BROKER_URL,
+      secretBrokerToken:
+        sealXCredential(readRecordString(merged, ["TWITTER_BROKER_TOKEN", "brokerToken"])) ??
+        options.state?.secretBrokerToken,
+      TWITTER_API_BASE_URL:
+        readRecordString(merged, ["TWITTER_API_BASE_URL", "apiBaseUrl"]) ??
+        options.state?.TWITTER_API_BASE_URL,
+      TWITTER_DM_POLICY:
+        readRecordString(merged, ["TWITTER_DM_POLICY", "dmPolicy"]) ??
+        options.state?.TWITTER_DM_POLICY,
+      TWITTER_DRY_RUN:
+        readRecordFlag(merged, ["TWITTER_DRY_RUN", "dryRun"]) ?? options.state?.TWITTER_DRY_RUN,
+      TWITTER_ENABLE_POST:
+        readRecordFlag(merged, ["TWITTER_ENABLE_POST", "enablePost"]) ??
+        options.state?.TWITTER_ENABLE_POST,
+      TWITTER_ENABLE_REPLIES:
+        readRecordFlag(merged, ["TWITTER_ENABLE_REPLIES", "enableReplies"]) ??
+        options.state?.TWITTER_ENABLE_REPLIES,
+      TWITTER_ENABLE_DMS:
+        readRecordFlag(merged, ["TWITTER_ENABLE_DMS", "enableDms"]) ??
+        options.state?.TWITTER_ENABLE_DMS,
+      TWITTER_ENABLE_ACTIONS:
+        readRecordFlag(merged, ["TWITTER_ENABLE_ACTIONS", "enableActions"]) ??
+        options.state?.TWITTER_ENABLE_ACTIONS,
     }
   }
 
