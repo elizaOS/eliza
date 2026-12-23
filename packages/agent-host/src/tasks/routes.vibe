@@ -88,7 +88,12 @@ const refused = (error: TaskError): Reply => ({ status: httpStatus(error), body:
 
 function codeOf(value: unknown): string {
   if (typeof value !== "object" || value === null || !("code" in value)) return ""
-  return typeof value.code === "string" ? value.code : ""
+  try {
+    const code = (value as { readonly code?: unknown }).code
+    return typeof code === "string" ? code : ""
+  } catch {
+    return ""
+  }
 }
 
 function hostRefusal(value: unknown): Reply {
@@ -198,7 +203,9 @@ effect function serve(host: TaskRoutesHost, owner: Owner | undefined, caller: Ca
   const admission = admit(bound !== undefined, bound !== undefined && serves(state, bound), routeOf(command, verb, id), try host.helperReady(), bodyOf(input), query)
   if (admission.tag === "Refused") return refused(admission.error)
   if (admission.command === "StorageCommand") {
-    const probed = storageProbe(state, modelStorage[try host.storageProbe()])
+    const inspected = modelStorage[try host.storageProbe()]
+    const latest = try host.state()
+    const probed = storageProbe(state.poisoned ? state : latest, inspected)
     return { status: 200, body: { schemaVersion: 1, taskStorage: wireStorage[probed] } }
   }
   if (bound === undefined) return refused("TaskUnauthorized")
@@ -221,8 +228,13 @@ effect function serve(host: TaskRoutesHost, owner: Owner | undefined, caller: Ca
     }
     case "AcknowledgeUnreadableCommand": {
       try host.acknowledgeUnreadable(taskId)
-      const records = try host.unreadable()
-      return try written(host, bound, true, true, () => ({ status: 200, body: { records } }))
+      const records = try exit(host.unreadable())
+      if (Exit.isSuccess(records)) {
+        return try written(host, bound, true, true, () => ({ status: 200, body: { records: records.value } }))
+      }
+      const after = afterWrite(true, try stillServing(host, bound), true)
+      if (after.tag === "WriteRefused") return refused(after.error)
+      return try Effect.failCause(records.cause)
     }
   }
 }

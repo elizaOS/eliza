@@ -1,0 +1,125 @@
+// spec/agent/tasks/wire.md, "A reply after the host stopped serving says whether a change was saved"; spec/agent/tasks/wire.md, "The storage probe reports unavailable for a poisoned host"; spec/agent/tasks/wire.md, "Every refusal is one documented code with a fixed status"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { Effect, Redacted } from "effect"
+  import { initial as emptyTaskHost, type TaskHost as TaskHostModel } from "../gen/agent__tasks.effect.vibe"
+  import type { Owner } from "../gen/core__interactiveTask.effect.vibe"
+  import { createRouter } from "../src/access/router.vibe"
+  import { taskRoutes, type TaskRoutesHost } from "../src/tasks/routes.vibe"
+
+  const owner: Owner = { agentId: "agent-1", actorId: "owner-1", connector: "device:acc-1" }
+  const token = Redacted.make("task-routes-test-token")
+  const authHeader = "Bearer task-routes-test-token"
+
+  function makeMockHost(overrides: Partial<TaskRoutesHost>, stateRef: { current: TaskHostModel }): TaskRoutesHost {
+    const unavailable = Effect.fail({ code: "TASK_UNAVAILABLE" })
+    return {
+      state: () => Effect.sync(() => stateRef.current),
+      helperReady: () => Effect.succeed(true),
+      current: () => Effect.succeed(null),
+      view: () => unavailable,
+      events: () => unavailable,
+      create: () => unavailable,
+      pauseCurrent: () => unavailable,
+      pause: () => unavailable,
+      cancel: () => unavailable,
+      resume: () => unavailable,
+      acknowledgeUnknown: () => unavailable,
+      acknowledgeUnreadable: () => unavailable,
+      unreadable: () => Effect.succeed([]),
+      storageProbe: () => Effect.succeed("ok"),
+      ...overrides,
+    }
+  }
+
+  export async function runAcknowledgeUnreadableAfterStop() {
+    const stateRef: { current: TaskHostModel } = {
+      current: { ...emptyTaskHost, owner, started: true, poisoned: false },
+    }
+    const host = makeMockHost({
+      acknowledgeUnreadable: (taskId) => Effect.sync(() => {
+        stateRef.current = { ...stateRef.current, started: false }
+        return { taskId, reason: "corrupt", heldAt: 100, releasedAt: 200 }
+      }),
+      unreadable: () => Effect.fail({ code: "TASK_UNAVAILABLE" }),
+    }, stateRef)
+    const router = createRouter({ token, epoch: 1, instanceId: "inst-1", routes: taskRoutes(host, owner) })
+    const response = await router({
+      method: "POST",
+      target: "/api/tasks/task-1/acknowledge-unreadable",
+      streamed: false,
+      authorization: authHeader,
+      headers: new Map([["content-type", "application/json"]]),
+      body: new TextEncoder().encode("{}"),
+    }, new AbortController().signal)
+    return { status: response.status, body: await response.json() as unknown }
+  }
+
+  export async function runProbeAndThrowingCodeError() {
+    const stateRef: { current: TaskHostModel } = {
+      current: { ...emptyTaskHost, owner, started: true, poisoned: false },
+    }
+    const throwingCodeError = Object.defineProperty({}, "code", {
+      enumerable: true,
+      get() {
+        throw new Error("hostile code getter")
+      },
+    })
+    const host = makeMockHost({
+      storageProbe: () => Effect.sync(() => {
+        stateRef.current = { ...stateRef.current, poisoned: true }
+        return "ok" as const
+      }),
+      view: () => Effect.fail(throwingCodeError),
+    }, stateRef)
+    const router = createRouter({ token, epoch: 1, instanceId: "inst-1", routes: taskRoutes(host, owner) })
+
+    const viewResponse = await router({
+      method: "GET",
+      target: "/api/tasks/task-1",
+      streamed: false,
+      authorization: authHeader,
+      headers: new Map(),
+      body: undefined,
+    }, new AbortController().signal)
+    const viewBody: unknown = await viewResponse.json()
+
+    const probeResponse = await router({
+      method: "GET",
+      target: "/api/tasks/storage",
+      streamed: false,
+      authorization: authHeader,
+      headers: new Map(),
+      body: undefined,
+    }, new AbortController().signal)
+    const probeBody: unknown = await probeResponse.json()
+
+    return {
+      viewStatus: viewResponse.status,
+      viewBody,
+      probeStatus: probeResponse.status,
+      probeBody,
+    }
+  }
+}
+
+import { runAcknowledgeUnreadableAfterStop, runProbeAndThrowingCodeError } from node
+
+it.effect('AcknowledgeUnreadable reports 409 TASK_ACCOUNT_CHANGED when host stops serving after saving (spec/agent/tasks/wire.md, "A reply after the host stopped serving says whether a change was saved")', effect () => {
+  const res = try Effect.promise(() => runAcknowledgeUnreadableAfterStop())
+  try Effect.try(() => {
+    assert.strictEqual(res.status, 409)
+    assert.deepStrictEqual(res.body, { code: "TASK_ACCOUNT_CHANGED" })
+  })
+})
+
+it.effect('Storage probe rechecks poisoned host state after probing and codeOf isolates throwing error getters (spec/agent/tasks/wire.md, "The storage probe reports unavailable for a poisoned host"; spec/agent/tasks/wire.md, "Every refusal is one documented code with a fixed status")', effect () => {
+  const res = try Effect.promise(() => runProbeAndThrowingCodeError())
+  try Effect.try(() => {
+    assert.strictEqual(res.viewStatus, 503)
+    assert.deepStrictEqual(res.viewBody, { code: "TASK_UNAVAILABLE" })
+    assert.strictEqual(res.probeStatus, 200)
+    assert.deepStrictEqual(res.probeBody, { schemaVersion: 1, taskStorage: "unavailable" })
+  })
+})
