@@ -5425,11 +5425,16 @@ export function dismissBlockerCommand(snapshot, options = {}) {
   const snapshotId =
     typeof snapshot?.snapshotId === "string" ? snapshot.snapshotId : undefined;
   const rank = { viewport: 0, target: 1, partial: 2 };
+  // A covers word the snapshot carries ranks only when the table
+  // itself names it: an inherited Object member name ("constructor",
+  // "toString", "__proto__" and their kin) is an unlisted word like
+  // any other and takes the unlisted rank, instead of a function or
+  // the prototype object turning the comparison into NaN.
+  const rankOf = (covers) => (Object.hasOwn(rank, covers) ? rank[covers] : 3);
   const ordered = blockers
     .map((blocker, blockerIndex) => ({ blocker, blockerIndex }))
     .sort(
-      (left, right) =>
-        (rank[left.blocker?.covers] ?? 3) - (rank[right.blocker?.covers] ?? 3),
+      (left, right) => rankOf(left.blocker?.covers) - rankOf(right.blocker?.covers),
     );
   const findElement = (ref) => {
     if (typeof ref !== "string" || !ref) return null;

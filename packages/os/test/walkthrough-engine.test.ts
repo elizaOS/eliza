@@ -5229,4 +5229,77 @@ describe('Host-only embeddedRoot opt-in for direct child cross-origin iframes (s
       await cdp.detach();
     }
   });
+  it("reads an inherited Object member name as the unlisted word it is in compact controls and blocker ranks", () => {
+    const lineFor = (consequence: string | undefined) =>
+      formatObservationCompact({
+        urlOriginPath: "https://example.com/",
+        controls: [{ ref: "1", tag: "button", label: "Go", consequence }],
+      })
+        .split("\n")
+        .find((line) => line.includes('"Go"'));
+    // Positive controls: listed consequences keep their compact labels.
+    expect(lineFor("commit")).toContain("btn[COMMIT]");
+    expect(lineFor("observe")).toContain("btn[obs]");
+    expect(lineFor("navigate")).toContain("btn[nav]");
+    expect(lineFor("stage")).toContain("btn[stage]");
+    expect(lineFor("person_only")).toContain("btn[PERSON_ONLY]");
+    // Unlisted words pass through exactly as written, and a missing
+    // consequence still defaults to nav.
+    expect(lineFor("unknown-x")).toContain("btn[unknown-x]");
+    expect(lineFor(undefined)).toContain("btn[nav]");
+    // Inherited Object member names are unlisted words, not labels:
+    // they pass through instead of rendering a function/prototype.
+    for (const word of [
+      "constructor",
+      "toString",
+      "valueOf",
+      "hasOwnProperty",
+      "__proto__",
+      "isPrototypeOf",
+      "propertyIsEnumerable",
+      "toLocaleString",
+      "__defineGetter__",
+      "__defineSetter__",
+      "__lookupGetter__",
+      "__lookupSetter__",
+    ]) {
+      expect(lineFor(word), word).toContain(`btn[${word}]`);
+    }
+    // No trimming or case-folding into a listed word.
+    expect(lineFor(" commit")).toContain("btn[ commit]");
+    expect(lineFor("Commit")).toContain("btn[Commit]");
+
+    const dismiss = (covers: string) =>
+      dismissBlockerCommand({
+        snapshotId: "s",
+        elements: [
+          { id: "a", selector: "#a" },
+          { id: "b", selector: "#b" },
+        ],
+        blockers: [
+          { kind: "cookie-consent", covers, rejectRef: "a" },
+          { kind: "cookie-consent", covers: "viewport", rejectRef: "b" },
+        ],
+      });
+    // Positive control: a listed covers word outranks viewport only
+    // when its rank is lower; partial/unknown rank after viewport.
+    expect(dismiss("partial")?.element.id).toBe("b");
+    expect(dismiss("unknown-x")?.element.id).toBe("b");
+    // Inherited names take the unlisted rank, so the viewport
+    // blocker is dismissed first instead of the comparison going NaN.
+    for (const word of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+      expect(dismiss(word)?.element.id, word).toBe("b");
+    }
+    // A lone inherited-name blocker is still dismissible.
+    expect(
+      dismissBlockerCommand({
+        snapshotId: "s",
+        elements: [{ id: "a", selector: "#a" }],
+        blockers: [
+          { kind: "cookie-consent", covers: "constructor", rejectRef: "a" },
+        ],
+      })?.element.id,
+    ).toBe("a");
+  });
+
 });
