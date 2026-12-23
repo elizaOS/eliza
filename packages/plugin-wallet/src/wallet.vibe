@@ -360,6 +360,14 @@ effect function walletCustody(host: WalletHost) {
   effect function signer(net: NetworkPlan, sender: string): ChainSigner!(WalletRefused | WalletUnreachable) {
     const state = try serving()
     const held = try heldAccount(state, net.family, sender)
+    if (held.kind === "imported") {
+      const chain = try reach(() => net.family === "EvmWallet"
+        ? openEvmSigner(net, Redacted.value(held.privateKey))
+        : openImportedSolanaSigner(net, Redacted.value(held.privateKey)))
+      if (reviewedSenderMatches(sender, chain.account)) return chain
+      chain.close()
+      throw new WalletRefused({ reason: "The signing wallet differs from the reviewed one." })
+    }
     const keys = try openedKeys(state)
     return try ensuring(effect {
       const chain = held.kind === "primary"
