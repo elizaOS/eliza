@@ -1,0 +1,18 @@
+// spec/os/android/noticeRoutes.md, "An approval notice is offered or kept only while its approval is pending"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+import type { NotificationsNativePlugin } from "../../src/bridges/definitions/notices.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no workflow notice is reported under a blank status", () => effect {
+  let reply: unknown
+  const notices = noticesClient({ plugin: { postWorkflow: async () => reply, workflowReceipt: async () => reply } as unknown as NotificationsNativePlugin })
+  for (const status of ["", "   ", "\t"]) {
+    reply = { status }
+    assert.strictEqual(try promise(() => failureOf(notices.postWorkflow({} as never))), "MalformedReply")
+    assert.strictEqual(try promise(() => failureOf(notices.workflowReceipt({} as never))), "MalformedReply")
+  }
+  reply = { status: "posted" }
+  assert.strictEqual(try promise(() => notices.postWorkflow({} as never)), "posted")
+})
