@@ -84,6 +84,7 @@ export interface SurfaceListeners {
 const PLUGIN = "ElizaSurfaceManager"
 
 schema Sharing = "isolated" | "shared"
+const ShownText = Schema.String.check(Schema.makeFilter((text: string) => text === "" || text.trim() !== ""))
 schema State {
   exists: boolean
   foregrounded: boolean
@@ -94,11 +95,11 @@ schema State {
   owner: string | null
   session: string | null
   epoch: number | null
-  title?: string | null
+  title?: ShownText | null
   canGoBack?: boolean
   canGoForward?: boolean
   progress?: number
-  pageError?: string | null
+  pageError?: ShownText | null
   securityBlocked?: boolean
   textZoom?: number | null
   pageScale?: number | null
@@ -117,11 +118,11 @@ schema Navigation {
   currentUrl?: string | null
   process?: Sharing | null
   storage?: Sharing | null
-  title?: string | null
+  title?: ShownText | null
   canGoBack?: boolean
   canGoForward?: boolean
   progress?: number
-  pageError?: string | null
+  pageError?: ShownText | null
   securityBlocked?: boolean
   textZoom?: number | null
   pageScale?: number | null
