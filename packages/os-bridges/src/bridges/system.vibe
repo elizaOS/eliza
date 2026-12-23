@@ -162,7 +162,7 @@ schema BuildInfo { launcher: boolean; version: string }
 schema LaunchInfo { assistant: boolean }
 schema LocaleInfo { locale: string; hour24: boolean }
 schema DefaultApp { role: "dial"; available: boolean; packageName?: string; label?: string; icon?: string }
-schema ClockAnswerReply { action: "set" | "show" | "dismiss" | "snooze"; status: "opened" | "unavailable" | "denied" | "failed" | "unknown"; message: string; receiver?: string }
+const ClockAnswerReply = Schema.Struct({ action: Schema.Literals(["set", "show", "dismiss", "snooze"]), status: Schema.Literals(["opened", "unavailable", "denied", "failed", "unknown"]), message: Schema.String, receiver: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))) })
 schema SetupOpened { outcome: "OPENED" | "UNSUPPORTED_BROWSER" | "UNSUPPORTED_PASSWORD_MANAGER" | "UNSUPPORTED_PACKAGE" | "UNAVAILABLE" }
 schema Readiness {
   installedBrowsers: string[]
