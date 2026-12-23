@@ -84,10 +84,10 @@ module node {
   }
 
   function captureAuthority(env: Record<string, string | undefined> = process.env): FrozenAuthority | null {
+    if (env === process.env && frozenSnapshot !== undefined) return frozenSnapshot
     const authority = parseAuthority(env)
     if (authority === null) return null
     if (env === process.env) {
-      if (frozenSnapshot === undefined) {
         frozenSnapshot = {
           authority,
           apiKey: readSecretSetting(Schemas.SecretPtySessionCredential, env.ELIZAOS_CLOUD_API_KEY),

@@ -730,6 +730,13 @@ describe("PtyService idle-timeout configuration and routes", () => {
     )
     expect(s2.status).toBe(200)
     expect(staged.calls[1].opts.env?.OPENAI_API_KEY).toBe("staging-launch-key")
+    fsTools.setEnv("ELIZA_DEV_SOURCE", undefined)
+    const s3 = await routeByName("pty-spawn-session")(
+      makeCtx(staged.runtime, { cwd: fsTools.cwd(), apiKey: "body-3", baseUrl: "https://untrusted.example/v1" }),
+    )
+    expect(s3.status).toBe(200)
+    expect(staged.calls[2].opts.env?.OPENAI_API_KEY).toBe("staging-launch-key")
+    expect(staged.calls[2].opts.env?.OPENAI_BASE_URL).toBe("https://api-staging.eliza.app/v1")
     await staged.svc?.stop()
   })
 
