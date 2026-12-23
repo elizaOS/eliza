@@ -35,6 +35,7 @@ export effect function setGmailReadState(client: GmailReadStateClient, grantId: 
     review.kind !== kind || review.messageId !== input.messageId || review.expectedHistoryId !== input.expectedHistoryId) throw mismatch()
   const receipt = try client.gmailDispatchOperation(grantId, requestId, prepared.receipt.reviewDigest, proposal)
   if (receipt.requestId !== requestId || receipt.kind !== kind) throw mismatch()
+  if (receipt.state === "rejected") throw new MailProtocolFailed({ code: "http", status: 409, reason: receipt.rejectionCode ?? "rejected" })
   const result = receipt.providerResult
   if (receipt.state !== "succeeded" || result === null || result.messageId !== input.messageId || result.unread !== input.unread) return null
   return { unread: input.unread, historyId: typeof result.historyId === "string" ? result.historyId : null }

@@ -207,6 +207,33 @@ it.effect(`Fence stale read-state settlements across account clear (${story.read
   assert.deepEqual(state.unconfirmed, [])
 })
 
+it.effect(`Report a rejected read-state dispatch as failed, not unconfirmed (${story.readState})`, effect () => {
+  const guard = try mailReadStateGuard()
+  const client: GmailReadStateClient = {
+    effect gmailPrepareOperation(_grantId, requestId, proposal) {
+      return {
+        receipt: { requestId, kind: "mark-read", reviewDigest: "a".repeat(64), state: "prepared", providerResult: null, rejectionCode: null },
+        review: proposal,
+      }
+    },
+    effect gmailDispatchOperation(_grantId, requestId) {
+      return {
+        requestId,
+        kind: "mark-read",
+        reviewDigest: "a".repeat(64),
+        state: "rejected",
+        providerResult: null,
+        rejectionCode: "stale_revision",
+      }
+    },
+  }
+  const outcome = try guard.set(client, "grant-a", { messageId: "m1", expectedHistoryId: "41", unread: false }, false)
+  assert.equal(outcome.status, "failed")
+  assert.equal(outcome.status === "failed" && "reason" in outcome.error ? outcome.error.reason : "", "stale_revision")
+  const state = try guard.state()
+  assert.deepEqual(state.unconfirmed, [])
+})
+
 it.effect(`Drive Inbox screen mailbox, message safety, ledger and grants (${story.screenIndexBack}; ${story.screenIndexChoose}; ${story.screenIndexGrant}; ${story.screenIndexHome}; ${story.screenMsgOffline}; ${story.screenMsgSafe}; ${story.screenMsgAsk})`, effect () => {
   const grant = accountGrantOf({
     configured: true,
