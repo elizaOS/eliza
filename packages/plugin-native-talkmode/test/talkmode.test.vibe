@@ -256,3 +256,24 @@ it.effect('Call occupancy suspends capture and playback and shared-types browser
     missingRecognizer: undefined,
   })
 })
+
+it.effect('Speak refuses contradictory local and system TTS requests without reaching the native bridge (spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation")', effect () => {
+  const { port, calls } = createFakeTalkMode()
+  const session: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: true,
+    captureLease: true,
+    outputFocus: true,
+    onCall: false,
+  }
+  const contradictory = speakTalkMode(session, { text: "Hello", useLocalInferenceTts: true, useSystemTts: true }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const localOnly = try speakTalkMode(session, { text: "Local hello", useLocalInferenceTts: true }, port)
+  const systemOnly = try speakTalkMode(session, { text: "System hello", useSystemTts: true }, port)
+  try equal({ contradictory, localCompleted: localOnly.completed, systemCompleted: systemOnly.completed, calls }, {
+    contradictory: "TalkPlaybackFrame",
+    localCompleted: true,
+    systemCompleted: true,
+    calls: ["speak:Local hello", "speak:System hello"],
+  })
+})
