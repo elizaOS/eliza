@@ -1,0 +1,19 @@
+// spec/os/launcherUpdate/page.md, "A page answers each activation at most once"
+import { assert, it } from "@effect/vitest"
+import { LauncherUpdates, phoneLauncherUpdates } from "../../src/bridges/launcher-update.vibe"
+
+it.live("no launcher activation is read named or ended by blanks", () => effect {
+  let reply: unknown
+  const port = { plugin: { updateState: async () => reply }, name: "ElizaLauncherUpdate", ready: "ready", settled: "settled" } as unknown as Parameters<typeof phoneLauncherUpdates>[0]
+  const read = () => Effect.provide(effect { return try (try LauncherUpdates).activation() }, phoneLauncherUpdates(port))
+  for (const bad of [{ activationId: "", bridgeId: "b1" }, { activationId: "a1", bridgeId: "   " }, { outcome: "\t" }]) {
+    reply = bad
+    assert.strictEqual(Exit.isFailure(try Effect.exit(read())), true)
+  }
+  reply = { activationId: "a1", bridgeId: "b1", outcome: "installed" }
+  assert.strictEqual(Option.isSome((try read()).ids), true)
+  assert.strictEqual(Option.isSome((try read()).outcome), true)
+  reply = {}
+  assert.strictEqual(Option.isNone((try read()).ids), true)
+  assert.strictEqual(Option.isNone((try read()).outcome), true)
+})
