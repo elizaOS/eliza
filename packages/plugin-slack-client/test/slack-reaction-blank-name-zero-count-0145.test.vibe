@@ -1,0 +1,13 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackReactionWire } from "../src/wire.schema.vibe"
+
+it("no Slack reaction is shown named by blanks or counted by nobody", () => {
+  const reaction = { name: "thumbsup", count: 3, mine: true }
+  const decode = Schema.decodeUnknownOption(SlackReactionWire)
+  assert.isTrue(Option.isNone(decode({ ...reaction, name: "" })))
+  assert.isTrue(Option.isNone(decode({ ...reaction, name: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...reaction, count: 0 })))
+  assert.isTrue(Option.isSome(decode(reaction)))
+  assert.isTrue(Option.isSome(decode({ ...reaction, count: 1, mine: false })))
+})
