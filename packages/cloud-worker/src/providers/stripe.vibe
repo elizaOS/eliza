@@ -720,6 +720,10 @@ export effect function retrieveCharge(chargeId: string, call: StripeRead): Strip
   return try read(StripeCharge, { method: "GET", path: `/v1/charges/${id(chargeId)}`, params: [], timeout: call.timeout })
 }
 
+export effect function listDisputes(chargeId: string, call: StripeRead): ReadonlyArray<StripeDispute>!StripeFailure!StripeContext {
+  return try everyPage(StripeDispute, "/v1/disputes", [["charge", chargeId]], call.timeout)
+}
+
 export function verifiedWebhookTime(raw: string, header: string, secret: string, now: number): number | undefined {
   const fields = header.split(",").map((field) => {
     const at = field.indexOf("=")

@@ -7,7 +7,7 @@ import { parseState as parseClaim, type SessionOwner } from "../../gen/core__ses
 import { refused } from "../http/refusal.vibe"
 import { json, type CloudContext, type Route, type RouteContext, type Sweep } from "../http/routes.vibe"
 import { Deployment } from "@elizaos/cloud"
-import { retrieveCharge, retrieveInvoice, StripeCharge, StripeCheckoutSession, StripeDispute, StripeEvent, StripeInvoice, StripeSubscription, StripeUnavailable, verifiedWebhookTime } from "../providers/stripe.vibe"
+import { listDisputes, retrieveCharge, retrieveInvoice, StripeCharge, StripeCheckoutSession, StripeDispute, StripeEvent, StripeInvoice, StripeSubscription, StripeUnavailable, verifiedWebhookTime } from "../providers/stripe.vibe"
 import { sha256Hex } from "../shared/sealing.vibe"
 import { Store, StoreFailure, toInt, toText, type Row, type Tx } from "../store/connection.vibe"
 import { RowCorrupt } from "../store/rows.vibe"
@@ -233,18 +233,23 @@ effect function reconcileOrganization(tx: Tx, organizationId: string, now: numbe
   return applied
 }
 
+function disputeCleared(status: string): boolean {
+  return status === "won" || status === "warning_closed"
+}
+
 effect function settleInvoiceCharge(tx: Tx, charge: StripeCharge, funds: "refunded" | "withdrawn" | "reinstated", deadline: number, now: number) {
   const live = (try Deployment).environment === "production"
   const invoiceId = charge.invoice ?? null
   const customerId = charge.customer
-  if (invoiceId === null || customerId === null || charge.livemode !== live || (funds === "refunded" && charge.amount_refunded <= 0)) return nothing
+  const effectiveFunds = charge.amount_refunded > 0 ? "refunded" : funds
+  if (invoiceId === null || customerId === null || charge.livemode !== live || (effectiveFunds === "refunded" && charge.amount_refunded <= 0)) return nothing
   const invoice = try retrieveInvoice(invoiceId, { timeout: Math.max(1, deadline - now) })
   if (invoice.id !== invoiceId || invoice.customer !== customerId || invoice.livemode !== live || !invoice.parent?.subscription_details?.subscription) return nothing
   const organizationId = try organizationOf(tx, customerId)
   if (organizationId === undefined) return nothing
-  const change: InvoiceAllowanceChange = funds === "reinstated"
+  const change: InvoiceAllowanceChange = effectiveFunds === "reinstated"
     ? { type: "restore", now }
-    : { type: "clawBack", cause: funds === "refunded" ? "RefundClawback" : "DisputeClawback" }
+    : { type: "clawBack", cause: effectiveFunds === "refunded" ? "RefundClawback" : "DisputeClawback" }
   try changeInvoiceAllowance(tx, { organizationId, invoiceId }, change, now)
   return try reconcileOrganization(tx, organizationId, now)
 }
@@ -255,9 +260,25 @@ effect function applySink(tx: Tx, sink: Sink, deadline: number, now: number) {
     case "subscription": return try reconcileCustomer(tx, sink.customerId, now)
     case "refund": return try settleInvoiceCharge(tx, sink.charge, "refunded", deadline, now)
     case "dispute": {
-      if (sink.dispute.livemode !== ((try Deployment).environment === "production")) return nothing
+      const live = (try Deployment).environment === "production"
+      if (sink.dispute.livemode !== live) return nothing
       const charge = try retrieveCharge(sink.dispute.charge, { timeout: Math.max(1, deadline - now) })
-      return charge.id === sink.dispute.charge ? try settleInvoiceCharge(tx, charge, sink.funds, deadline, now) : nothing
+      if (charge.id !== sink.dispute.charge || charge.livemode !== live || (charge.invoice ?? null) === null || charge.customer === null) return nothing
+      if (charge.amount_refunded > 0) return try settleInvoiceCharge(tx, charge, "refunded", deadline, now)
+      const disputes = (try listDisputes(charge.id, { timeout: Math.max(1, deadline - now) }))
+        .filter((dispute) => dispute.charge === charge.id && dispute.livemode === live)
+      const hasOpenDispute = disputes.some((dispute) => !disputeCleared(dispute.status))
+      if (sink.funds === "withdrawn") {
+        return hasOpenDispute
+          ? try settleInvoiceCharge(tx, charge, "withdrawn", deadline, now)
+          : try reconcileCustomer(tx, charge.customer, now)
+      }
+      if (hasOpenDispute) return try settleInvoiceCharge(tx, charge, "withdrawn", deadline, now)
+      const cleared = disputeCleared(sink.dispute.status) &&
+        disputes.some((dispute) => dispute.id === sink.dispute.id && disputeCleared(dispute.status))
+      return cleared
+        ? try settleInvoiceCharge(tx, charge, "reinstated", deadline, now)
+        : try reconcileCustomer(tx, charge.customer, now)
     }
     default: {
       const _exhaustive: never = sink
