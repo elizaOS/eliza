@@ -169,6 +169,65 @@ describe('PII context pack room-scoping and input validation (spec/core/privacy.
     expect(pack.contextPack).toBe("")
   })
 
+  it("fails closed when options.roomIds contains only blank, invisible, or non-string entries", async () => {
+    let memoryCalled = false
+    let documentCalled = false
+    let embeddingCalled = false
+    let messageCalled = false
+
+    const runtime = {
+      agentId: AGENT_ID,
+      getService: (name: string) =>
+        name === "documents"
+          ? {
+            searchDocuments: async () => {
+              documentCalled = true
+              return [{ id: DOC_A, content: { text: "Unscoped secret doc" } }]
+            },
+          }
+          : null,
+      getModel: (type: string) => (type === ModelType.TEXT_EMBEDDING ? async () => [0.1] : undefined),
+      useModel: async () => {
+        embeddingCalled = true
+        return [0.1]
+      },
+      searchMemories: async () => {
+        memoryCalled = true
+        return [makeMemory(MEM_C, ROOM_C, "Unscoped secret memory")]
+      },
+      adapter: {
+        searchMessages: async () => {
+          messageCalled = true
+          return [{ memory: makeMemory(MEM_C, ROOM_C, "Unscoped secret message"), trigramSimilarity: 0.9 }]
+        },
+      },
+    } as unknown as IAgentRuntime
+
+    for (const invalidRoomIds of [
+      [""],
+      ["   "],
+      ["\u200b"],
+      [null, undefined, 123, ""],
+    ]) {
+      const sources = sourcesFromRuntime(runtime, {
+        roomIds: invalidRoomIds as unknown as readonly UUID[],
+      })
+      expect(sources.searchMessages).toBeUndefined()
+      const pack = await assembleContextPackPromise(sources, {
+        chunk: "Alice",
+        candidates: [{ surfaceForm: "Alice", kind: "person" }],
+        map: new CorpusPseudonymMap(),
+        rulesetVersion: "v1",
+      })
+      expect(pack.contextPack).toBe("")
+    }
+
+    expect(embeddingCalled).toBe(false)
+    expect(memoryCalled).toBe(false)
+    expect(documentCalled).toBe(false)
+    expect(messageCalled).toBe(false)
+  })
+
   it("rejects non-finite or out-of-range minEntityConfidence and entity.confidence without mutating the map", async () => {
     const map = new CorpusPseudonymMap()
     await expect(

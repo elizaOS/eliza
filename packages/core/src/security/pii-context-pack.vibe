@@ -136,7 +136,11 @@ function isValidConfidence(value: unknown): value is number {
 function dedupeRoomIds(roomIds: readonly UUID[]): readonly UUID[] {
   const seen = new Set<UUID>()
   const unique: UUID[] = []
+  if (!Array.isArray(roomIds)) return unique
   for (const roomId of roomIds) {
+    if (typeof roomId !== "string" || roomId.trim() !== roomId || !hasVisibleText(roomId)) {
+      continue
+    }
     if (!seen.has(roomId)) {
       seen.add(roomId)
       unique.push(roomId)
