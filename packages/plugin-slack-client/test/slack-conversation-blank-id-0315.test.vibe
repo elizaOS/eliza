@@ -1,0 +1,13 @@
+// spec/slack/activity.md, "Each section lists the conversations it names"
+import { assert, it } from "@effect/vitest"
+import { SlackConversationWire } from "../src/wire.schema.vibe"
+
+it("no Slack conversation is listed under a blank id", () => {
+  const conversation = { id: "C1", kind: "channel", name: "general", title: "General", latestTs: "1700000000.000100", lastRead: "1700000000.000100", counted: true, unread: 0, unreadAtLeast: false, mentions: 0, threadReplies: 0, muted: false }
+  const decode = Schema.decodeUnknownOption(SlackConversationWire)
+  assert.isTrue(Option.isNone(decode({ ...conversation, id: "" })))
+  assert.isTrue(Option.isNone(decode({ ...conversation, id: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...conversation, id: "\t" })))
+  assert.isTrue(Option.isSome(decode(conversation)))
+  assert.isTrue(Option.isSome(decode({ ...conversation, name: "", title: "", latestTs: "", lastRead: "" })))
+})
