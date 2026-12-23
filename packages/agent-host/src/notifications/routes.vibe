@@ -174,7 +174,10 @@ effect function markAnswered(runtime: AgentRuntime, id: string) {
     return markReply(runtime, markReadAnswer(requested, inbox.status, rows, notWritten))
   }
   const written = try marked(service, id)
-  if (written === false) return markReply(runtime, markReadAnswer(requested, inbox.status, service.listIncludingExpired().map(noticeOf), notWritten))
+  if (written === false) {
+    const refreshed = try inboxOf(runtime)
+    return markReply(runtime, markReadAnswer(requested, refreshed.status, refreshed.notices.map(noticeOf), notWritten))
+  }
   return markReply(runtime, markReadAnswer(requested, inbox.status, rows, written === true ? "Acknowledged" : "LostAcknowledgement"))
 }
 
