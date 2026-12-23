@@ -1535,6 +1535,20 @@ it.live('Turn on generated code only after review and resume it without repeatin
   [422, 422, 422]))
   const legitIndex = (try rig.request("/api/workflow/workflows", { name: "LegitIndex", description: "Indexes", source: generatedSource.replace("return { text, signal }", "const items = [1, 2, 3]; const i = 1; return String(items[i])"), mutationId: "88888888-8888-4888-8888-888888888888" })) as { readonly receipt: { readonly workflowId: string } }
   try check(() => assert.isString(legitIndex.receipt.workflowId))
+  const bypassConcat = try Effect.flip(rig.request("/api/workflow/workflows", { name: "BypassConcat", source: generatedSource.replace("return { text, signal }", "const key = \"constr\" + \"uctor\"; const obj = ({} as any)[key] as any; return String(typeof obj)"), mutationId: "99999999-9999-4999-8999-999999999995" }))
+  try check(() => assert.deepStrictEqual(bypassConcat._tag === "WorkflowHttpError" ? bypassConcat.status : 0, 422))
+  const aliasedSource = `import type { WorkflowContext } from "eliza-workflow"
+export default async function (ctx: WorkflowContext) {
+  const { approval } = ctx
+  const generate = ctx.generate
+  const approved = await approval("review", { title: "Draft a summary", summary: "Ask the model for a summary", operation: "Draft", target: "Run history", account: "This agent" })
+  if (!approved) return "skipped"
+  return generate("draft", { prompt: "Summarize" })
+}
+`
+  const aliased = (try rig.request("/api/workflow/workflows", { name: "Aliased", description: "Aliased calls", source: aliasedSource, mutationId: "88888888-8888-4888-8888-888888888889" })) as { readonly receipt: { readonly workflowId: string } }
+  const aliasedListed = try rig.client.detail(aliased.receipt.workflowId)
+  try check(() => assert.deepStrictEqual(aliasedListed.steps.map((step) => step.label), ["approval: review", "generate: draft"]))
   const created = try rig.request("/api/workflow/workflows", { name: "Summary", description: "Drafts a summary", source: generatedSource, mutationId: "44444444-4444-4444-8444-444444444444" })
   const receipt = (created as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
   const replay = try rig.request("/api/workflow/workflows", { name: "Summary", description: "Drafts a summary", source: generatedSource, mutationId: "44444444-4444-4444-8444-444444444444" })
