@@ -143,6 +143,12 @@ it.effect('Active talk conversation runs start, audio frames, transcripts, playb
     emitTranscript({ transcript: "what time is it", isFinal: true })
     emitAudio({ pcm16: "AAAA", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1000, frameIndex: 0 })
     emitPlayback({ provider: "elevenlabs", pcm16: "BBBB", sampleRate: 24000, channels: 1, samples: 480, timestamp: 1020, frameIndex: 0 })
+    emitAudio({ pcm16: "CCCC", sampleRate: 16000, channels: 1, samples: 320, rms: 0.2, timestamp: 1020, frameIndex: 0 })
+    emitAudio({ pcm16: "DDDD", sampleRate: 16000, channels: 1, samples: 320, rms: 0.2, timestamp: 980, frameIndex: 2 })
+    emitAudio({ pcm16: "EEEE", sampleRate: 16000, channels: 1, samples: 320, rms: 0.2, timestamp: 1040, frameIndex: 1 })
+    emitPlayback({ provider: "elevenlabs", pcm16: "FFFF", sampleRate: 24000, channels: 1, samples: 480, timestamp: 1040, frameIndex: 0 })
+    emitPlayback({ provider: "elevenlabs", pcm16: "GGGG", sampleRate: 24000, channels: 1, samples: 480, timestamp: 1000, frameIndex: 2 })
+    emitPlayback({ provider: "elevenlabs", pcm16: "HHHH", sampleRate: 24000, channels: 1, samples: 480, timestamp: 1060, frameIndex: 1 })
 
     session = { ...session, conversationId: "talk-2" }
 
@@ -174,8 +180,8 @@ it.effect('Active talk conversation runs start, audio frames, transcripts, playb
     capturingAfter: false,
     spokenCompleted: true,
     transcriptCount: 1,
-    audioCount: 1,
-    playbackCount: 1,
+    audioCount: 2,
+    playbackCount: 2,
     retiredActive: false,
     calls: ["start", "startAudioFrames:16000:320", "speak:Hello there", "stopAudioFrames", "stop"],
     removed: { transcript: 1, audio: 1, playback: 1 },
