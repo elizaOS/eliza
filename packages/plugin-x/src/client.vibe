@@ -5,6 +5,7 @@ import { xMayRetryRequest } from "../gen/x__auth.effect.vibe"
 import { sameXCredentials, xClient } from "./client.egress.vibe"
 import {
   maxResultsFor,
+  pageItemCap,
   parseIsoTimestampSec,
   quoteTweetText,
 } from "./limits-and-text.vibe"
@@ -251,8 +252,9 @@ function mapTweetPage(
 ): QueryTweetsResponse {
   const list = Array.isArray(rawList) ? (rawList as RawTweetV2[]) : []
   const tweets = list.map((t) => parseTweetPayload(t, includes as RawIncludesV2 | undefined))
+  const cap = pageItemCap(limit)
   return {
-    tweets: limit !== undefined ? tweets.slice(0, limit) : tweets,
+    tweets: cap !== undefined ? tweets.slice(0, cap) : tweets,
     ...(typeof nextToken === "string" ? { next: nextToken } : {}),
   }
 }
@@ -718,7 +720,9 @@ export class XApiClient {
   }
 
   async searchProfiles(query: string, maxProfiles: number): Promise<QueryProfilesResponse> {
-    const page = await this.searchTweetsPage(query, Math.max(maxProfiles, X_RECENT_SEARCH_MIN_RESULTS), SearchMode.Top)
+    const cap = pageItemCap(maxProfiles) ?? Number.POSITIVE_INFINITY
+    if (cap === 0) return { profiles: [] }
+    const page = await this.searchTweetsPage(query, Math.max(cap, X_RECENT_SEARCH_MIN_RESULTS), SearchMode.Top)
     const seen = new Set<string>()
     const profiles: TwitterProfile[] = []
     for (const tweet of page.tweets) {
@@ -731,7 +735,7 @@ export class XApiClient {
         bio: "",
         nicknames: [],
       })
-      if (profiles.length >= maxProfiles) break
+      if (profiles.length >= cap) break
     }
     return { profiles, ...(page.next ? { next: page.next } : {}) }
   }
