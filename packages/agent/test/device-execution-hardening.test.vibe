@@ -6,6 +6,7 @@ import {
   type DeviceExecutionPorts,
   type DeviceJournal,
   type DeviceProposal,
+  type DeviceReceipt,
   type JournalEntry,
   type JournalIdentity,
   type ScreenCheck,
@@ -49,9 +50,7 @@ function makeJournal(initial: JournalEntry[] = []): { journal: DeviceJournal; en
 }
 
 function deferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>((r) => { resolve = r })
-  return { promise, resolve }
+  return Promise.withResolvers<T>()
 }
 
 const validateOp = (raw: unknown): TestOp | undefined => {
@@ -240,5 +239,204 @@ describe("DeviceExecution recover concurrency, acknowledged re-upload, retired c
     )
     assert.deepStrictEqual(outcome, { kind: "noAuthority" })
     assert.strictEqual(decideCalls, 0)
+  })
+
+  it("clears acknowledged and re-uploads receipt once when recover() resolves an acknowledged Unknown entry to Applied", async () => {
+    const receipts: DeviceReceipt[] = []
+    const ackedUnknown: JournalEntry = {
+      ...identity,
+      proposalId: "prop-acked-unknown",
+      revision: 4,
+      digest: "digest-acked-unknown",
+      operationId: "prop-acked-unknown",
+      operation: JSON.stringify({ type: "notes_filter", text: "resolved" }),
+      attempt: {
+        phase: { tag: "Settled", result: { tag: "Unknown" } },
+        operationId: "prop-acked-unknown",
+        attemptId: 9,
+        authority: "Approval",
+        retired: true,
+        calls: 1,
+        uploads: 1,
+      },
+      evidence: {},
+      acknowledged: true,
+    }
+    const { journal, entries } = makeJournal([ackedUnknown])
+    const exec = new DeviceExecution<TestOp>({
+      identity,
+      journal,
+      agent: {
+        decide: async () => ({ ok: true }),
+        claim: async () => ({ attemptId: 9 }),
+        receipt: async (_id, body) => { receipts.push(body.receipt); return { ok: true } },
+        reconcile: async () => ({ ok: true }),
+      },
+      validate: validateOp,
+      execute: async () => ({ kind: "applied" }),
+      readBack: async () => ({ kind: "found", result: { rowId: "row-42" } }),
+    })
+
+    const first = await exec.recover("prop-acked-unknown", 9)
+    assert.deepStrictEqual(first, { kind: "settled", result: { tag: "Applied" }, synced: true })
+    assert.deepStrictEqual(receipts, [{ reported: "applied", operationId: "prop-acked-unknown", result: { rowId: "row-42" } }])
+    assert.strictEqual(entries.get("prop-acked-unknown")?.acknowledged, true)
+
+    // Subsequent recover() after the Applied receipt is acknowledged must not re-upload.
+    const second = await exec.recover("prop-acked-unknown", 9)
+    assert.deepStrictEqual(second, { kind: "settled", result: { tag: "Applied" }, synced: true })
+    assert.strictEqual(receipts.length, 1)
+  })
+
+  it("persists acknowledged: false when acknowledged Unknown resolves via readBack so sync() retries after an upload failure", async () => {
+    const receipts: DeviceReceipt[] = []
+    let failNextReceipt = true
+    const ackedUnknown: JournalEntry = {
+      ...identity,
+      proposalId: "prop-acked-unknown-retry",
+      revision: 4,
+      digest: "digest-acked-unknown-retry",
+      operationId: "prop-acked-unknown-retry",
+      operation: JSON.stringify({ type: "notes_filter", text: "retry" }),
+      attempt: {
+        phase: { tag: "Settled", result: { tag: "Unknown" } },
+        operationId: "prop-acked-unknown-retry",
+        attemptId: 11,
+        authority: "Approval",
+        retired: true,
+        calls: 1,
+        uploads: 1,
+      },
+      evidence: {},
+      acknowledged: true,
+    }
+    const { journal, entries } = makeJournal([ackedUnknown])
+    const exec = new DeviceExecution<TestOp>({
+      identity,
+      journal,
+      agent: {
+        decide: async () => ({ ok: true }),
+        claim: async () => ({ attemptId: 11 }),
+        receipt: async (_id, body) => {
+          receipts.push(body.receipt)
+          if (failNextReceipt) {
+            failNextReceipt = false
+            throw new Error("offline")
+          }
+          return { ok: true }
+        },
+        reconcile: async () => ({ ok: true }),
+      },
+      validate: validateOp,
+      execute: async () => ({ kind: "applied" }),
+      readBack: async () => ({ kind: "refused", code: "ROW_ABSENT" }),
+    })
+
+    const recovered = await exec.recover("prop-acked-unknown-retry", 11)
+    assert.deepStrictEqual(recovered, { kind: "settled", result: { tag: "NoEffect", proof: "RefusedOnReadback" }, synced: false })
+    assert.strictEqual(entries.get("prop-acked-unknown-retry")?.acknowledged, false)
+    assert.strictEqual(receipts.length, 1)
+
+    const synced = await exec.sync()
+    assert.deepStrictEqual(synced, { sent: 1, unsent: 0 })
+    assert.strictEqual(entries.get("prop-acked-unknown-retry")?.acknowledged, true)
+    assert.deepStrictEqual(receipts.at(-1), { reported: "failed", operationId: "prop-acked-unknown-retry", code: "ROW_ABSENT" })
+    assert.deepStrictEqual(await exec.sync(), { sent: 0, unsent: 0 })
+  })
+
+  it("refuses confirmReview() while recover() holds the live reservation (both during journal load and readBack) and reserves live during confirmReview()", async () => {
+    const getGate = deferred<void>()
+    const getStarted = deferred<void>()
+    const readBackGate = deferred<{ kind: "found"; result: { ok: true } }>()
+    const readBackStarted = deferred<void>()
+    const reconcileGate = deferred<void>()
+    const reconcileStarted = deferred<void>()
+    let getCalls = 0
+    let reconcileCalls = 0
+    let receiptCalls = 0
+
+    const unknownEntry: JournalEntry = {
+      ...identity,
+      proposalId: "prop-review-race",
+      revision: 3,
+      digest: "digest-review-race",
+      operationId: "prop-review-race",
+      operation: JSON.stringify({ type: "notes_filter", text: "review" }),
+      attempt: {
+        phase: { tag: "Settled", result: { tag: "Unknown" } },
+        operationId: "prop-review-race",
+        attemptId: 12,
+        authority: "Approval",
+        retired: true,
+        calls: 1,
+        uploads: 1,
+      },
+      evidence: {},
+      acknowledged: true,
+    }
+    const { journal: baseJournal } = makeJournal([unknownEntry])
+    const journal: DeviceJournal = {
+      get: async (proposalId) => {
+        getCalls += 1
+        if (getCalls === 1) {
+          getStarted.resolve()
+          await getGate.promise
+        }
+        return await baseJournal.get(proposalId)
+      },
+      edit: (proposalId, expectedRevision, next) => baseJournal.edit(proposalId, expectedRevision, next),
+      list: () => baseJournal.list(),
+    }
+    const exec = new DeviceExecution<TestOp>({
+      identity,
+      journal,
+      agent: {
+        decide: async () => ({ ok: true }),
+        claim: async () => ({ attemptId: 12 }),
+        receipt: async () => { receiptCalls += 1; return { ok: true } },
+        reconcile: async () => {
+          reconcileCalls += 1
+          reconcileStarted.resolve()
+          await reconcileGate.promise
+          return { ok: true }
+        },
+      },
+      validate: validateOp,
+      execute: async () => ({ kind: "applied" }),
+      readBack: async () => {
+        readBackStarted.resolve()
+        return await readBackGate.promise
+      },
+    })
+
+    // Window 1: recover() has reserved live with null while awaiting stored() -> journal.get()
+    const recovering = exec.recover("prop-review-race", 12)
+    await getStarted.promise
+    const reviewDuringNull = await exec.confirmReview("prop-review-race", "ReviewedUnresolved")
+    assert.strictEqual(reviewDuringNull, "refused")
+    assert.strictEqual(getCalls, 1)
+    assert.strictEqual(reconcileCalls, 0)
+
+    // Window 2: recover() has populated live with attempt and is awaiting readBack()
+    getGate.resolve()
+    await readBackStarted.promise
+    const reviewDuringReadBack = await exec.confirmReview("prop-review-race", "ReviewedUnresolved")
+    assert.strictEqual(reviewDuringReadBack, "refused")
+    assert.strictEqual(reconcileCalls, 0)
+
+    readBackGate.resolve({ kind: "found", result: { ok: true } })
+    const recovered = await recovering
+    assert.deepStrictEqual(recovered, { kind: "settled", result: { tag: "Applied" }, synced: true })
+    assert.strictEqual(receiptCalls, 1)
+    assert.strictEqual(reconcileCalls, 0)
+
+    // After recover() completes, confirmReview() succeeds and guards live against concurrent recover()/confirmReview()
+    const reviewing = exec.confirmReview("prop-review-race", "ReviewedApplied")
+    await reconcileStarted.promise
+    assert.deepStrictEqual(await exec.recover("prop-review-race", 12), { kind: "live" })
+    assert.strictEqual(await exec.confirmReview("prop-review-race", "ReviewedApplied"), "refused")
+    reconcileGate.resolve()
+    assert.strictEqual(await reviewing, "sent")
+    assert.strictEqual(reconcileCalls, 1)
   })
 })

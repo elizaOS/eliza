@@ -1,7 +1,7 @@
 // spec/agent/deviceActions/execution.md, "An effect needs review unless the current request may act directly"; spec/agent/deviceActions/direct.md, "A message runs at most four operations directly, at most one of them opening a web page, never after a newer message did, and none once one of its direct runs failed"; spec/agent/deviceActions/direct.md, "A direct run that does not apply ends its message's direct runs: the rest of the message waits for review"; spec/agent/deviceActions/direct.md, "The device calls an executor only while no other operation is being carried out, and the one carried out frees the device when it settles"; spec/agent/deviceActions/execution.md, "Dispatch needs an exact reservation and the agent's claim"; spec/agent/deviceActions/execution.md, "A lost journal write answer needs an exact readback"; spec/agent/deviceActions/execution.md, "The executor is called at most once, for a live claim"; spec/agent/deviceActions/execution.md, "No effect needs a trusted refusal or no call"; spec/agent/deviceActions/execution.md, "An abandoned entry closes without running again"; spec/agent/deviceActions/execution.md, "An unknown result is resolved only by exact readback"; spec/agent/deviceActions/execution.md, "A settled result is durable before upload and upload never repeats the call"; spec/agent/deviceActions/execution.md, "A review the owner confirms matches the saved evidence"
 import {
   authorityOf, canCloseAbandoned, canReadBack, canSync, initial, journalWriteHeld, machineOver, needsJournalReread, parseState, settledResult,
-  type AttemptStep, type AuthorityCheck, type DeviceAttempt, type DeviceResult, type Event, type ExecutorAnswer, type JournalAnswer,
+  type AttemptPhase, type AttemptStep, type AuthorityCheck, type DeviceAttempt, type DeviceResult, type Event, type ExecutorAnswer, type JournalAnswer,
   type JournalReread, type JournalWrite,
 } from "../../gen/agent__deviceActions__execution.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
@@ -211,6 +211,15 @@ effect function readEntry(journal: DeviceJournal, proposalId: string): Found!Jou
   return found(try mapError(tryPromise(() => journal.get(proposalId)), () => new JournalLost({ proposalId })))
 }
 
+function sameDeviceResult(a: DeviceResult, b: DeviceResult): boolean {
+  if (a.tag !== b.tag) return false
+  return a.tag !== "NoEffect" || b.tag !== "NoEffect" || a.proof === b.proof
+}
+
+function sameSettledPhase(a: AttemptPhase, b: AttemptPhase): boolean {
+  return a.tag === "Settled" && b.tag === "Settled" && sameDeviceResult(a.result, b.result)
+}
+
 effect function load(journal: DeviceJournal, identity: JournalIdentity, slot: Slot): DeviceAttempt!JournalLost {
   if (!slot.written) return slot.memo
   const proposalId = slot.binding.proposalId
@@ -219,6 +228,7 @@ effect function load(journal: DeviceJournal, identity: JournalIdentity, slot: Sl
   const attempt = parseState(seen.entry.attempt)
   if (attempt === undefined) throw new JournalLost({ proposalId })
   slot.base = seen.entry.revision
+  slot.memo = attempt
   slot.evidence = seen.entry.evidence
   slot.agentAttemptId = seen.entry.agentAttemptId
   slot.acknowledged = seen.entry.acknowledged
@@ -243,10 +253,11 @@ effect function keep(journal: DeviceJournal, identity: JournalIdentity, slot: Sl
   if (slot.agentAttemptId !== undefined && (next.attemptId <= 0 || agentAttemptId !== slot.agentAttemptId)) {
     return try die(new JournalLost({ proposalId: binding.proposalId }))
   }
+  const acknowledged = slot.acknowledged && sameSettledPhase(slot.memo.phase, next.phase) && slot.pending === undefined
   const entry: JournalEntry = {
     proposalId: binding.proposalId, revision: slot.base + 1, ownerId: identity.ownerId, agentId: identity.agentId, origin: identity.origin,
     installationId: identity.installationId, enrollmentId: identity.enrollmentId, digest: binding.digest, operationId: binding.operationId,
-    operation: binding.operation, attempt: next, evidence, acknowledged: slot.acknowledged,
+    operation: binding.operation, attempt: next, evidence, acknowledged,
     ...(next.attemptId <= 0 || agentAttemptId === undefined ? {} : { agentAttemptId }),
   }
   const written = map(tryPromise(() => journal.edit(binding.proposalId, slot.base, entry)), (kept): JournalWrite => kept ? "WriteKept" : "WriteRefused")
@@ -255,14 +266,16 @@ effect function keep(journal: DeviceJournal, identity: JournalIdentity, slot: Sl
   if (!journalWriteHeld(written, reread)) return try die(new JournalLost({ proposalId: binding.proposalId }))
   slot.base = entry.revision
   slot.written = true
+  slot.memo = next
   slot.evidence = evidence
   slot.agentAttemptId = entry.agentAttemptId
+  slot.acknowledged = entry.acknowledged
   slot.pending = undefined
 }
 
 export effect function openAttempt(journal: DeviceJournal, identity: JournalIdentity, binding: AttemptBinding, entry?: JournalEntry): JournaledAttempt!JournalLost {
   const slot: Slot = {
-    binding, base: entry?.revision ?? 0, written: entry !== undefined, memo: initial,
+    binding, base: entry?.revision ?? 0, written: entry !== undefined, memo: (entry !== undefined ? parseState(entry.attempt) : undefined) ?? initial,
     evidence: entry?.evidence ?? {}, pending: undefined, agentAttemptId: entry?.agentAttemptId, pendingAgentAttemptId: undefined,
     acknowledged: entry?.acknowledged ?? false,
   }
@@ -485,23 +498,29 @@ effect function syncAll<Op>(ports: DeviceExecutionPorts<Op>, live: LiveAttempts)
 }
 
 effect function confirmReview<Op>(ports: DeviceExecutionPorts<Op>, live: LiveAttempts, proposalId: string, review: ReviewOutcome): ReviewResult!! {
-  const attempt = live.get(proposalId) ?? try stored(ports, proposalId)
-  const step = attempt === undefined ? undefined : try sendOr(attempt, { type: "confirmReview", review })
-  if (attempt === undefined || step === undefined) return "refused"
-  let result: ReviewResult = "unsent"
-  for (const emitted of step.out) {
-    if (emitted.tag !== "SendReview") continue
-    const { binding, agentAttemptId } = attempt.slot
-    const { result: savedResult } = attempt.slot.evidence
-    const applied = emitted.review === "ReviewedApplied"
-      ? { applied: { operationId: binding.operationId, ...(savedResult === undefined ? {} : { result: savedResult }) } }
-      : {}
-    const body = { digest: binding.digest, attemptId: emitted.attemptId, review: reviewWire[emitted.review], ...applied, ...(agentAttemptId === undefined ? {} : { agentAttemptId }) }
-    if (!(try agentAnswered(() => ports.agent.reconcile(proposalId, body)))) continue
-    fileReceipt("agent__deviceActions__execution", emitted.tag, step)
-    result = "sent"
-  }
-  return result
+  if (live.has(proposalId)) return "refused"
+  live.set(proposalId, null)
+  return try ensuring(effect {
+    const attempt = try stored(ports, proposalId)
+    if (attempt === undefined) return "refused" satisfies ReviewResult
+    live.set(proposalId, attempt)
+    const step = try sendOr(attempt, { type: "confirmReview", review })
+    if (step === undefined) return "refused" satisfies ReviewResult
+    let result: ReviewResult = "unsent"
+    for (const emitted of step.out) {
+      if (emitted.tag !== "SendReview") continue
+      const { binding, agentAttemptId } = attempt.slot
+      const { result: savedResult } = attempt.slot.evidence
+      const applied = emitted.review === "ReviewedApplied"
+        ? { applied: { operationId: binding.operationId, ...(savedResult === undefined ? {} : { result: savedResult }) } }
+        : {}
+      const body = { digest: binding.digest, attemptId: emitted.attemptId, review: reviewWire[emitted.review], ...applied, ...(agentAttemptId === undefined ? {} : { agentAttemptId }) }
+      if (!(try agentAnswered(() => ports.agent.reconcile(proposalId, body)))) continue
+      fileReceipt("agent__deviceActions__execution", emitted.tag, step)
+      result = "sent"
+    }
+    return result
+  }, sync(() => live.delete(proposalId)))
 }
 
 export class DeviceExecution<Op> {
