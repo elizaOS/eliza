@@ -228,7 +228,7 @@ public final class CloudDeviceAccount {
    var request = new JSONObject().put(method.field, destination).put("clientId", clientId)
      .put("codeChallenge", challenge(pending)).put("codeChallengeMethod", "S256");
    Exchange reply = ask(method.route("send"), request);
-   if (reply == null || (reply.status() != 200 && reply.status() != 202)) {
+   if (reply == null || reply.body() == null || (reply.status() != 200 && reply.status() != 202)) {
     CodeAnswer refusal = refusedCode(reply);
     held = refusal.codeMayArrive();
     return held ? new CodeAnswer(CodeOutcome.UNAVAILABLE, 0, CODE_LENGTH) : refusal;
@@ -267,6 +267,7 @@ public final class CloudDeviceAccount {
   }
   String refresh = null;
   try {
+   if (reply.body() == null) throw new IOException("Unreadable sign-in answer");
    var result = new JSONObject(reply.body());
    if ("mfa_required".equals(result.optString("status"))) return new CodeAnswer(CodeOutcome.ADDITIONAL_VERIFICATION);
    if (!"signed_in".equals(result.optString("status"))) throw new IOException("Invalid sign-in answer");
@@ -313,11 +314,12 @@ public final class CloudDeviceAccount {
 
  private Exchange ask(String path, JSONObject body) {
   try { return transfer("POST", path, body.toString().getBytes(StandardCharsets.UTF_8), null, Map.of(), 4096); }
+  catch (UnreadAnswer unread) { return new Exchange(unread.status, null); }
   catch (IOException unanswered) { return null; }
  }
 
  private static CodeAnswer refusedCode(Exchange reply) {
-  if (reply == null) return new CodeAnswer(CodeOutcome.UNAVAILABLE);
+  if (reply == null || reply.body() == null) return new CodeAnswer(CodeOutcome.UNAVAILABLE);
   JSONObject refusal;
   try { refusal = new JSONObject(reply.body()); }
   catch (JSONException unreadable) { refusal = new JSONObject(); }
@@ -1052,6 +1054,14 @@ public final class CloudDeviceAccount {
   return finishAcknowledgment();
  }
 
+ private static final class UnreadAnswer extends IOException {
+  private final int status;
+  UnreadAnswer(int status, IOException cause) {
+   super(cause.getMessage(), cause);
+   this.status = status;
+  }
+ }
+
  private record Exchange(int status, String body) {
   @Override public String toString() { return "CloudDeviceAccount.Exchange(" + status + ")"; }
  }
@@ -1065,6 +1075,19 @@ public final class CloudDeviceAccount {
   for (int retired : retires) if (answer.status() == retired) return answer;
   if (answer.status() != expected) throw new IOException("Device account request was refused");
   return answer;
+ }
+
+ private static String readBody(InputStream stream, int limit) throws IOException {
+  if (stream == null) return "";
+  try (InputStream input = stream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+   byte[] chunk = new byte[8192];
+   int count;
+   while ((count = input.read(chunk)) != -1) {
+    if (output.size() + count > limit) throw new IOException("Device account response is too large");
+    output.write(chunk, 0, count);
+   }
+   return new String(output.toByteArray(), StandardCharsets.UTF_8);
+  }
  }
 
  private Exchange transfer(String method, String path, byte[] body, String bearer, Map<String, String> headers, int limit) throws IOException {
@@ -1085,17 +1108,8 @@ public final class CloudDeviceAccount {
     try (var output = connection.getOutputStream()) { output.write(body); }
    }
    int status = connection.getResponseCode();
-   InputStream stream = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
-   if (stream == null) return new Exchange(status, "");
-   try (InputStream input = stream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-    byte[] chunk = new byte[8192];
-    int count;
-    while ((count = input.read(chunk)) != -1) {
-     if (output.size() + count > limit) throw new IOException("Device account response is too large");
-     output.write(chunk, 0, count);
-    }
-    return new Exchange(status, new String(output.toByteArray(), StandardCharsets.UTF_8));
-   }
+   try { return new Exchange(status, readBody(status >= 400 ? connection.getErrorStream() : connection.getInputStream(), limit)); }
+   catch (IOException unread) { throw new UnreadAnswer(status, unread); }
   } finally { connection.disconnect(); }
  }
 

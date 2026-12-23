@@ -793,6 +793,7 @@ public final class CloudDeviceAccountJourney {
     String verify = "/api/v1/auth/" + (method == CloudDeviceAccount.CodeMethod.PHONE ? "sms" : "email") + "/code/verify";
     Map<String, Map.Entry<String, Reply>> spent = new LinkedHashMap<>();
     spent.put("an unreadable answer", Map.entry(verify, new Reply(200, "<html>", null, false)));
+    spent.put("an answer too long to read", Map.entry(verify, Reply.json(200, new JSONObject().put("status", "signed_in").put("note", "n".repeat(5000)))));
     spent.put("an answer without a session", Map.entry(verify, Reply.json(200, new JSONObject().put("status", "signed_in"))));
     spent.put("an unknown answer", Map.entry(verify, Reply.json(200, new JSONObject().put("status", "later"))));
     spent.put("an unusable key", Map.entry("/api/v1/app-auth/mobile/token", Reply.json(200, new JSONObject()
