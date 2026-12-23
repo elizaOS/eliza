@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { readListenerPermissions } from "../src/image/listener-admission.vibe"
+
+it.effect('Count an implied permission among the listener grants read from the dump (spec/os/image/listener.md, "Story: Put the wake listener in an image only as reviewed")', () => effect {
+  const grants = try readListenerPermissions([
+    "package: com.example.sense",
+    "uses-permission: name='android.permission.RECORD_AUDIO'",
+    "uses-implied-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' reason='requested android.permission.READ_EXTERNAL_STORAGE'",
+    "uses-implied-permission: name='android.permission.RECORD_AUDIO' reason='requested android.permission.RECORD_AUDIO'",
+    "permission: com.example.sense.CONTROL",
+    "uses-implied-permission: name='com.example.sense.CONTROL' reason='requested com.example.sense.CONTROL'",
+  ].join("\n"), "com.example.sense")
+  try Effect.try(() => {
+    assert.strictEqual(grants.packageName, "com.example.sense")
+    assert.deepStrictEqual(grants.requested, ["android.permission.RECORD_AUDIO", "android.permission.WRITE_EXTERNAL_STORAGE"])
+  })
+})

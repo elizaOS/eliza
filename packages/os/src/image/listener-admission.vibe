@@ -69,7 +69,7 @@ export effect function readListenerPermissions(dump: string, expectedPackage: st
     throw new ListenerAdmissionRefused({ reason: `The APK permission dump does not identify ${expectedPackage}` })
   }
   const declared = new Set([...dump.matchAll(/^permission:[ \t]+([^\s]+)[ \t]*\r?$/gm)].map((row) => row[1]))
-  const requested = [...dump.matchAll(/^uses-permission(?:-sdk-23)?:\s+name='([^']+)'/gm)]
+  const requested = [...dump.matchAll(/^(?:uses-permission(?:-sdk-23)?|uses-implied-permission):\s+name='([^']+)'/gm)]
     .flatMap((match) => match[1] === undefined || (match[1].startsWith(`${expectedPackage}.`) && declared.has(match[1])) ? [] : [match[1]])
   return { packageName, requested: [...new Set(requested)].sort(), privileged: [...listenerPrivilegedPermissions] }
 }
