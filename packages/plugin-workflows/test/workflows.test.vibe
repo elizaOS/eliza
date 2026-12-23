@@ -1206,6 +1206,7 @@ it.live(`Chat workflow creation surfaces clarification refusals without locking 
     httpRefusal: [routeRefusal.status, parsedHttp.code, parsedHttp.clarification],
     unparsedRefusal: [unparsed.error, unparsed.userFacingText, unparsed.verifiedUserFacing],
     schedulePromptGuidesSingleRun: schedulePrompt.includes("configured separately in the Workflows view after review"),
+    generateRouteAdmitsFullPrompt: (clarifyRig.routes.find((route) => route.path === "/api/workflow/workflows/generate")?.maxBodyBytes ?? 0) >= new TextEncoder().encode(JSON.stringify({ prompt: "界".repeat(4000) })).byteLength,
     actionGuidesPhoneLimits: (workflowAction.description ?? "").includes("cannot read phone Notes/Calendar/Reminders")
       && (workflowAction.descriptionCompressed ?? "").includes("cannot read phone Notes/Calendar/Reminders"),
   }, {
@@ -1220,6 +1221,7 @@ it.live(`Chat workflow creation surfaces clarification refusals without locking 
     httpRefusal: [422, "WORKFLOW_NEEDS_CLARIFICATION", "Workflow needs clarification: Cannot read phone notes from generated code"],
     unparsedRefusal: ["WORKFLOW_NOT_APPLIED", "The workflow was not created.", true],
     schedulePromptGuidesSingleRun: true,
+    generateRouteAdmitsFullPrompt: true,
     actionGuidesPhoneLimits: true,
   }))
 })
