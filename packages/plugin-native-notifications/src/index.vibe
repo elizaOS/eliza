@@ -52,7 +52,7 @@ function appAllowsPreview(status: MirrorStatus, row: NoticeRow, previewsEnabled:
 }
 
 export function projectNoticePreview(row: NoticeRow, access: NoticeRowAccess, previewsEnabled: boolean): NoticeRow {
-  if (mayExposeNoticePreview(access, previewsEnabled)) return row
+  if (row.redacted !== true && mayExposeNoticePreview(access, previewsEnabled)) return row
   return { ...row, title: "", text: "", redacted: true }
 }
 
