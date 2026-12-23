@@ -1,0 +1,23 @@
+// spec/agent/plugins/profile.md, "CALCULATE works out one arithmetic expression for any member and changes nothing"
+import { assert, it } from "@effect/vitest"
+import { calculate } from "../src/plugins/basic-actions.vibe"
+
+it.effect('calculate preserves exact integer division and avoids BigInt float overflow on large integer quotients (spec/agent/plugins/profile.md, "CALCULATE works out one arithmetic expression for any member and changes nothing")', effect () => {
+  const sameLarge = try calculate("(10 ^ 400) / (10 ^ 400)")
+  const halfLarge = try calculate("(10 ^ 400) / 2")
+  const exactTwenty = try calculate("(10 ^ 20 + 2) / 2")
+  const scaledRatio = try calculate("(3 * 10 ^ 400) / (2 * 10 ^ 400)")
+  const divZero = try Effect.result(calculate("10 / 0"))
+
+  try Effect.try(() => {
+    assert.strictEqual(sameLarge.value, "1")
+    assert.isTrue(sameLarge.exact)
+    assert.strictEqual(halfLarge.value, `5${"0".repeat(399)}`)
+    assert.isTrue(halfLarge.exact)
+    assert.strictEqual(exactTwenty.value, "50000000000000000001")
+    assert.isTrue(exactTwenty.exact)
+    assert.strictEqual(scaledRatio.value, "1.5")
+    assert.isFalse(scaledRatio.exact)
+    assert.isTrue(Result.isFailure(divZero))
+  })
+})
