@@ -1,0 +1,17 @@
+// spec/os/android/noticeRoutes.md, "The host answers presentation protocol 2, and a renderer presents only through a host that answers it"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+import type { NotificationsNativePlugin } from "../../src/bridges/definitions/notices.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("workflow notices are presented through no host answering a protocol that cannot exist", () => effect {
+  let reply: unknown
+  const notices = noticesClient({ plugin: { workflowPresentationCapabilities: async () => reply } as unknown as NotificationsNativePlugin })
+  for (const protocol of [-1, 1.5]) {
+    reply = { protocol }
+    assert.strictEqual(try promise(() => failureOf(notices.presentsWorkflow())), "MalformedReply")
+  }
+  reply = { protocol: 2 }
+  assert.strictEqual(try promise(() => notices.presentsWorkflow()), true)
+})
