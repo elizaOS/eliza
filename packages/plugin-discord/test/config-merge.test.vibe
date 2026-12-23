@@ -1,0 +1,33 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, it } from "@effect/vitest"
+import { getMultiAccountConfig } from "../src/accounts.vibe"
+
+it('discord config from both settings locations merges nested accounts, dm and guilds instead of replacing them (spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them")', () => {
+  const runtime = {
+    character: {
+      settings: {
+        channels: {
+          discord: {
+            accounts: { alpha: { token: "tok-alpha", dm: { allowFrom: ["111"] } } },
+            dm: { allowFrom: ["111"] },
+            guilds: { g1: { requireMention: true } },
+          },
+        },
+        discord: {
+          accounts: { beta: { token: "tok-beta" }, alpha: { name: "Alpha" } },
+          dm: { policy: "open" },
+          guilds: { g2: { requireMention: false } },
+        },
+      },
+    },
+  } as never
+  const merged = getMultiAccountConfig(runtime)
+  assert.strictEqual(merged.accounts?.alpha?.token, "tok-alpha")
+  assert.strictEqual(merged.accounts?.alpha?.name, "Alpha")
+  assert.deepStrictEqual(merged.accounts?.alpha?.dm?.allowFrom, ["111"])
+  assert.strictEqual(merged.accounts?.beta?.token, "tok-beta")
+  assert.strictEqual(merged.dm?.policy, "open")
+  assert.deepStrictEqual(merged.dm?.allowFrom, ["111"])
+  assert.strictEqual(merged.guilds?.g1?.requireMention, true)
+  assert.strictEqual(merged.guilds?.g2?.requireMention, false)
+})
