@@ -161,7 +161,14 @@ export function placePlan(change: { readonly id: string; readonly expectedRevisi
 
 export function subtreeOf(rows: readonly LibraryRow[], id: string): string[] {
   const out = [id]
-  for (let index = 0; index < out.length; index++) out.push(...childrenOf(rows, out[index]).map((row) => row.id))
+  const seen = new Set(out)
+  for (let index = 0; index < out.length; index++) {
+    for (const row of childrenOf(rows, out[index])) {
+      if (seen.has(row.id)) continue
+      seen.add(row.id)
+      out.push(row.id)
+    }
+  }
   return out
 }
 

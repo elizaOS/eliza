@@ -1,0 +1,14 @@
+// spec/files/library.md, "A batch of library changes commits every row or none"
+import { assert, it } from "@effect/vitest"
+import { subtreeOf, type LibraryRow } from "../src/storage/library.vibe"
+
+const row = (id: string, parentId: string): LibraryRow => ({
+  id, parentId, name: id, mimeType: "", directory: true, size: 0,
+  revision: "r1", createdAt: 0, modifiedAt: 0,
+})
+
+it.effect('a library subtree lists each row once even when stored parents form a cycle (spec/files/library.md, "A batch of library changes commits every row or none")', effect () => {
+  const rows = [row("a", "b"), row("b", "a"), row("c", "a"), row("d", "c")]
+  assert.deepEqual(subtreeOf(rows, "a"), ["a", "b", "c", "d"])
+  assert.deepEqual(subtreeOf(rows, "d"), ["d"])
+})
