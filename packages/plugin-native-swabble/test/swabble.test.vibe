@@ -169,3 +169,28 @@ it.effect('Swabble refuses start without microphone grant or owner consent and b
     missingRecognizer: undefined,
   })
 })
+
+it.effect('Wake transcripts with impossible segment timing are not forwarded under a current lease (spec/nativeSwabble/index.md, "Wake observations and transcripts are bound to a current microphone lease")', effect () => {
+  const { port, emitTranscript } = createFakeSwabble()
+  const lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const transcripts: SwabbleTranscriptEvent[] = []
+  try scoped(effect {
+    try observeWakeTranscript(() => lease, (event) => { transcripts.push(event) }, port)
+    emitTranscript({ transcript: "play music", isFinal: true, segments: [
+      { text: "play", start: 0, duration: 0.3, isFinal: true },
+      { text: "music", start: 0.3, duration: 0.4, isFinal: true },
+    ] })
+    emitTranscript({ transcript: "negative", isFinal: true, segments: [
+      { text: "negative", start: -1, duration: 0.5, isFinal: true },
+    ] })
+    emitTranscript({ transcript: "overlap", isFinal: true, segments: [
+      { text: "over", start: 0, duration: 0.8, isFinal: true },
+      { text: "lap", start: 0.4, duration: 0.4, isFinal: true },
+    ] })
+    emitTranscript({ transcript: "backwards", isFinal: true, segments: [
+      { text: "back", start: 1, duration: 0.2, isFinal: true },
+      { text: "wards", start: 0.5, duration: 0.2, isFinal: true },
+    ] })
+  })
+  try equal(transcripts.map((event) => event.transcript), ["play music"])
+})
