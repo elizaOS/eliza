@@ -861,7 +861,7 @@ const NEGATED_COMPUTER_USE_PATTERN =
   /\b(?:do\s+not|don[’']t|never|stop|cancel|forget|skip)\s+(?:use\s+)?(?:computer\s*use|computeruse|it|that|this|doing\s+that|clicking|typing)\b|\b(?:actually|instead|never\s*mind)[, ]+\s*(?:don[’']t|do\s+not|cancel|skip)\b/i
 
 const LEADING_NEGATION_PATTERN =
-  /\b(?:do\s+not|don[’']t|never)(?:[\s,]+(?:ever|please|under\s+any\s+circumstances|in\s+any\s+case|for\s+any\s+reason|at\s+all|you\s+dare))*[\s,]*$/i
+  /\b(?:do\s+not|don[’']t|never)(?:[\s,;:—–-]+(?:ever|please|under\s+any\s+circumstances|in\s+any\s+case|for\s+any\s+reason|at\s+all|you\s+dare))*[\s,;:—–-]*$/i
 
 export function looksLikeExplicitComputerUseRequest(text: string): boolean {
   const normalized = text.normalize("NFKC").replaceAll(/"[^"]*"|'[^']*'/g, " ").trim()
