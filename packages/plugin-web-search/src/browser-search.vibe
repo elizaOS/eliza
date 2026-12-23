@@ -494,6 +494,30 @@ export async function searchAuthorizedBrowser(
   return runPromise(searchAuthorizedBrowserEffect(runtime, query, options))
 }
 
+function limitKeylessResult(
+  result: KeylessWebSearchResult,
+  options?: SearchOptions,
+): KeylessWebSearchResult | undefined {
+  const offset =
+    options?.offset !== undefined && Number.isInteger(options.offset) && options.offset > 0
+      ? options.offset
+      : 0
+  const limit =
+    options?.limit !== undefined && Number.isInteger(options.limit) && options.limit > 0
+      ? options.limit
+      : undefined
+  if (offset === 0 && limit === undefined) return result
+  try {
+    const parsed: unknown = JSON.parse(result.text)
+    if (!isRecord(parsed) || !Array.isArray(parsed.results)) return result
+    const results = parsed.results.slice(offset, limit === undefined ? undefined : offset + limit)
+    if (results.length === 0) return undefined
+    return { ...result, text: JSON.stringify({ ...parsed, results }) }
+  } catch {
+    return result
+  }
+}
+
 async function runSearchOnSession(
   session: WebSearchSession,
   runtime: IAgentRuntime,
@@ -510,12 +534,14 @@ async function runSearchOnSession(
   if (current.phase !== "CallingApi") return null
   try {
     const keylessResult = await searchKeylessWeb(query, options)
-    if (keylessResult === undefined) {
+    const limited =
+      keylessResult === undefined ? undefined : limitKeylessResult(keylessResult, options.searchOptions)
+    if (limited === undefined) {
       await session.readKeyless(0)
       return null
     }
-    await session.readKeyless(countKeylessHits(keylessResult.text))
-    return keylessResult
+    await session.readKeyless(countKeylessHits(limited.text))
+    return limited
   } catch (error) {
     await session.fail().catch(() => undefined)
     throw error
