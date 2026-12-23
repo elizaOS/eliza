@@ -145,7 +145,8 @@ schema Snapshot {
   readonly appSigner?: string
   readonly appAutomaticUpdates?: "starting" | "permission-required" | "supported" | "unsupported"
 }
-schema Channel { readonly manifest?: string; readonly manifestSha256?: string }
+const ChannelText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+schema Channel { readonly manifest?: ChannelText; readonly manifestSha256?: ChannelText }
 schema Installing {
   readonly status?: "offer-unavailable" | "offer-withdrawn" | "offer-response-changed" | "starting" | "permission-required" | "unsupported"
 }
