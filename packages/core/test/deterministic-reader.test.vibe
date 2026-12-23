@@ -1,0 +1,165 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  buildDeterministicSeed,
+  createDeterministicRandom,
+  deterministicPick,
+  deterministicSample,
+  deterministicShuffle,
+  getDeterministicNames,
+  hashArtworkSeed,
+  hashStringToUint32,
+  shortStringHash,
+  stableStringify,
+} from "../src/utils/deterministic.vibe"
+
+const asNever = (value: unknown) => value as never
+
+describe("deterministic values through one shared reader", () => {
+  it("keeps genuine seeds, hashes and shuffles exactly as a positive control", () => {
+    assert.strictEqual(buildDeterministicSeed("agent", 42, " room "), "agent::42::room")
+    assert.strictEqual(buildDeterministicSeed(), "default")
+    assert.strictEqual(buildDeterministicSeed(null, undefined, "  "), "default")
+    assert.strictEqual(hashStringToUint32("eliza"), 250644642)
+    assert.strictEqual(hashStringToUint32(""), 2166136261)
+    assert.strictEqual(shortStringHash(""), "1505")
+    assert.strictEqual(hashArtworkSeed("eliza"), 96597833)
+    assert.deepStrictEqual(deterministicShuffle([1, 2, 3, 4, 5], "seed"), [3, 2, 4, 1, 5])
+    assert.deepStrictEqual(deterministicSample([1, 2, 3, 4, 5], 2, "seed"), [3, 2])
+    assert.strictEqual(deterministicPick([1, 2, 3, 4, 5], "seed"), 3)
+    assert.strictEqual(getDeterministicNames(3, "seed").length, 3)
+    assert.deepStrictEqual(
+      getDeterministicNames(3, "seed"),
+      getDeterministicNames(3, "seed"),
+    )
+    assert.strictEqual(
+      createDeterministicRandom("seed")(),
+      createDeterministicRandom("seed")(),
+    )
+    assert.strictEqual(
+      createDeterministicRandom(42)(),
+      createDeterministicRandom(42)(),
+    )
+  })
+
+  it("keeps one seed part apart from two, and hears no posing part", () => {
+    assert.notStrictEqual(
+      buildDeterministicSeed("a::b"),
+      buildDeterministicSeed("a", "b"),
+    )
+    assert.notStrictEqual(
+      buildDeterministicSeed("a\\:b"),
+      buildDeterministicSeed("a", "b"),
+    )
+    assert.strictEqual(
+      buildDeterministicSeed(asNever({}), "x", asNever(true), NaN, Infinity, asNever(new String("y"))),
+      "x",
+    )
+    assert.strictEqual(buildDeterministicSeed(asNever(["a", "b"])), "default")
+  })
+
+  it("reads text and seeds only in their genuine types", () => {
+    assert.strictEqual(hashStringToUint32(asNever(null)), hashStringToUint32(""))
+    assert.strictEqual(hashStringToUint32(asNever(new String("eliza"))), hashStringToUint32(""))
+    assert.strictEqual(shortStringHash(asNever(42)), shortStringHash(""))
+    assert.strictEqual(hashArtworkSeed(asNever(null)), 0)
+    assert.strictEqual(
+      createDeterministicRandom(asNever(true))(),
+      createDeterministicRandom(0)(),
+    )
+    assert.strictEqual(
+      createDeterministicRandom(asNever({ toString: () => "seed" }))(),
+      createDeterministicRandom(0)(),
+    )
+    assert.strictEqual(createDeterministicRandom(NaN)(), createDeterministicRandom(0)())
+    assert.strictEqual(
+      createDeterministicRandom(Infinity)(),
+      createDeterministicRandom(0)(),
+    )
+    // The one artwork hash whose absolute value leaves the signed range.
+    assert.strictEqual(
+      hashArtworkSeed(String.fromCharCode(2325, 9, 30, 12, 2)),
+      2147483647,
+    )
+  })
+
+  it("shuffles only the own data elements of a genuine array", () => {
+    assert.deepStrictEqual(deterministicShuffle(asNever("abcd"), "s"), [])
+    assert.deepStrictEqual(deterministicShuffle(asNever(null), "s"), [])
+    assert.deepStrictEqual(deterministicShuffle(asNever(new Set([1, 2])), "s"), [])
+    const sparse = deterministicShuffle(asNever([1, , 3]), "s")
+    assert.deepStrictEqual([...sparse].sort(), [1, 3])
+    const throwing = [1, 2]
+    Object.defineProperty(throwing, "1", {
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.deepStrictEqual(deterministicShuffle(throwing, "s"), [1])
+    const revoked = Proxy.revocable([1, 2], {})
+    revoked.revoke()
+    assert.deepStrictEqual(deterministicShuffle(asNever(revoked.proxy), "s"), [])
+    assert.strictEqual(deterministicPick(asNever(null), "s"), undefined)
+  })
+
+  it("reads a count only as a finite whole number", () => {
+    assert.deepStrictEqual(deterministicSample([1, 2, 3], asNever("2"), "s"), [])
+    assert.deepStrictEqual(deterministicSample([1, 2, 3], Infinity, "s"), [])
+    assert.deepStrictEqual(deterministicSample([1, 2, 3], NaN, "s"), [])
+    assert.strictEqual(deterministicSample([1, 2, 3, 4], 2.9, "s").length, 2)
+    assert.deepStrictEqual(getDeterministicNames(Infinity, "s"), [])
+    assert.deepStrictEqual(getDeterministicNames(asNever("2"), "s"), [])
+    assert.strictEqual(getDeterministicNames(2.9, "s").length, 2)
+  })
+
+  it("writes stable json for genuine values exactly as before", () => {
+    assert.strictEqual(
+      stableStringify({ b: 1, a: [2, { d: 4, c: 3 }] }),
+      "{\"a\":[2,{\"c\":3,\"d\":4}],\"b\":1}",
+    )
+    assert.strictEqual(stableStringify(null), "null")
+    assert.strictEqual(stableStringify("text"), "\"text\"")
+    assert.strictEqual(stableStringify([1, "a", true, null]), "[1,\"a\",true,null]")
+    assert.strictEqual(
+      stableStringify({ when: new Date("2026-01-01T00:00:00.000Z") }),
+      "{\"when\":\"2026-01-01T00:00:00.000Z\"}",
+    )
+    const shared = { x: 1 }
+    assert.strictEqual(
+      stableStringify({ first: shared, second: shared }),
+      "{\"first\":{\"x\":1},\"second\":{\"x\":1}}",
+    )
+  })
+
+  it("writes no non-json, circular, accessor or revoked value as itself", () => {
+    assert.strictEqual(stableStringify(undefined), "null")
+    assert.strictEqual(stableStringify(asNever(10n)), "null")
+    assert.strictEqual(stableStringify(Number.NaN), "null")
+    const circular: Record<string, unknown> = { a: 1 }
+    circular.self = circular
+    assert.strictEqual(stableStringify(circular), "{\"a\":1,\"self\":null}")
+    assert.strictEqual(
+      stableStringify({
+        keep: 1,
+        get boom() {
+          throw new Error("boom")
+        },
+      }),
+      "{\"keep\":1}",
+    )
+    assert.strictEqual(
+      stableStringify({ a: () => 1, b: Symbol("s"), c: undefined, d: 2 }),
+      "{\"d\":2}",
+    )
+    const revoked = Proxy.revocable({}, {})
+    revoked.revoke()
+    assert.strictEqual(stableStringify(revoked.proxy), "null")
+    let deep: Record<string, unknown> = {}
+    let cursor = deep
+    for (let index = 0; index < 100000; index += 1) {
+      cursor.next = {}
+      cursor = cursor.next as Record<string, unknown>
+    }
+    assert.strictEqual(typeof stableStringify(deep), "string")
+  })
+})
