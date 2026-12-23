@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSigningMaxBytes } from "../src/image/signing-keys.vibe"
+
+it("NaN signing maximum falls back to the default", () => {
+  assert.strictEqual(boundedSigningMaxBytes(Number.NaN), 2097152)
+  assert.strictEqual(boundedSigningMaxBytes(Number.POSITIVE_INFINITY), 2097152)
+  assert.strictEqual(boundedSigningMaxBytes(undefined), 2097152)
+  assert.strictEqual(boundedSigningMaxBytes(1024), 1024)
+})
