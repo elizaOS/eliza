@@ -11,6 +11,7 @@ module node {
   import { Effect } from "effect"
   import { startCumulativeMicrophoneCapture } from "../src/voice/capture.vibe"
   import { attachProgressiveSpeech, SegmentedSpeechPlayback, type SegmentedSpeechState } from "../src/voice/index.vibe"
+  import { speechSegmentsWithSource } from "../src/voice/playback.vibe"
   import { FakeMicrophone, FakePlayer, FakeSpeechSource, fakeCaptureAudio, fakeSpeechMedia, tone } from "./support/audio-fake.ts"
 
   const turn = () => Effect.runPromise(Effect.sleep("1 millis"))
@@ -77,8 +78,11 @@ module node {
       },
     }
   }
+  export function segmentTexts(text: string): string[] {
+    return speechSegmentsWithSource(text).map((segment) => segment.text)
+  }
 }
-import { recordThenSpeak } from node
+import { recordThenSpeak, segmentTexts } from node
 
 it.live('Record and play speech in the screen without losing a segment (spec/agent/voice/clientAudio.md, "Story: Record and play speech in the screen without losing a segment"; spec/agent/voice/clientAudio.md, "The capture keeps a bounded prefix in arrival order while the meter keeps counting"; spec/agent/voice/clientAudio.md, "Segments play in order once each, and Stop silences the reply at once"; spec/agent/voice/clientAudio.md, "The progressive attachment is ready at its first appended frame, or at the end without streaming")', () => effect {
   assert.deepStrictEqual(try host("record a turn, then speak a reply and stop it", () => recordThenSpeak()), {
@@ -89,4 +93,11 @@ it.live('Record and play speech in the screen without losing a segment (spec/age
       created: ["blob:speech-1", "blob:speech-2"], revoked: ["blob:speech-1", "blob:speech-2"],
     },
   })
+})
+
+it.effect("Record and play speech in the screen without losing a segment: a word ending like an abbreviation still ends its segment", () => effect {
+  assert.deepStrictEqual(segmentTexts("That was the greatest. Next we eat. Then sleep."),
+    ["That was the greatest.", "Next we eat.", "Then sleep."])
+  assert.deepStrictEqual(segmentTexts("Meet Dr. Smith today. Then sleep."),
+    ["Meet Dr. Smith today.", "Then sleep."])
 })
