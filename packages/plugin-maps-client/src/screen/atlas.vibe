@@ -126,6 +126,7 @@ export service Atlas {
   readonly handleOf: (place: number) => string
   readonly forgetDetails: () => void
   readonly forget: () => void
+  readonly detailsEpoch: () => number
 }
 
 export type AtlasStore = Effect.Success<typeof Atlas>
@@ -138,6 +139,7 @@ export function createAtlas(): AtlasStore {
   const handles = new Map<number, string>()
   const tiles = new Map<string, Uint8Array>()
   let next = 1
+  let epoch = 0
 
   const update = (change: (current: Seen) => Seen): void => {
     seen = change(seen)
@@ -215,11 +217,15 @@ export function createAtlas(): AtlasStore {
       handles.set(place, made)
       return made
     },
-    forgetDetails: () => update((current) => ({
-      ...current,
-      spots: new Map([...current.spots].map(([place, spot]) => [place, withoutDetails(spot)])),
-    })),
+    forgetDetails: () => {
+      epoch += 1
+      update((current) => ({
+        ...current,
+        spots: new Map([...current.spots].map(([place, spot]) => [place, withoutDetails(spot)])),
+      }))
+    },
     forget: () => {
+      epoch += 1
       byProvider.clear()
       handles.clear()
       tiles.clear()
@@ -234,6 +240,7 @@ export function createAtlas(): AtlasStore {
         return { ...empty(), spots: kept, here: current.here, view: current.view, showings: current.showings }
       })
     },
+    detailsEpoch: () => epoch,
   }
 }
 
