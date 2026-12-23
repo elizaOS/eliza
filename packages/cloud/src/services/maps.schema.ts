@@ -9,7 +9,19 @@ const nonNegative = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const meters = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const instant = Schema.String.check(
   Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/),
-  Schema.makeFilter((value: string) => Number.isFinite(Date.parse(value))),
+  Schema.makeFilter((value: string) => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-](\d{2}):(\d{2}))$/.exec(value);
+    if (match === null) return false;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const date = new Date(0);
+    date.setUTCFullYear(year, month - 1, day);
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+      && Number(match[4]) <= 23 && Number(match[5]) <= 59 && Number(match[6] ?? 0) <= 59
+      && Number(match[7] ?? 0) <= 23 && Number(match[8] ?? 0) <= 59
+      && Number.isFinite(Date.parse(value));
+  }),
 );
 
 export const strictParse = { onExcessProperty: "error" } as const;
