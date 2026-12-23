@@ -298,8 +298,15 @@ export class PdfReadSession {
     })
   }
 
-  extract(runtime: IAgentRuntime, bytes: Uint8Array, options: PdfReadOptions, mode: PdfReadMode): Promise<PdfDocumentExtraction> {
-    return this.#runtime.runPromise(extractPdfOnMachine(runtime, bytes, { ...options }, mode), { signal: options.signal })
+  async extract(runtime: IAgentRuntime, bytes: Uint8Array, options: PdfReadOptions, mode: PdfReadMode): Promise<PdfDocumentExtraction> {
+    try {
+      return await this.#runtime.runPromise(extractPdfOnMachine(runtime, bytes, { ...options }, mode), { signal: options.signal })
+    } catch (cause) {
+      if (options.signal?.aborted === true && !(cause instanceof PdfExtractionFailed && cause.cancelled === true)) {
+        throw new PdfExtractionFailed({ reason: "PDF extraction was cancelled.", cancelled: true, cause })
+      }
+      throw cause
+    }
   }
 
   dispose(): Promise<void> {

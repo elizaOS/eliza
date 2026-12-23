@@ -267,4 +267,38 @@ describe('Extract a complete document while active (spec/pdf/index.md, "Story: E
       await runtime.stop()
     }
   })
+
+  it('reports an abort landing during page OCR as a typed cancellation (spec/pdf/index.md, "Story: Extract a complete document while my request is active")', async () => {
+    const pdf = buildMinimalPdf({ pages: [["First"]] })
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async () => ({ title: "Page", description: "First" }),
+      "pdf-cancel-test",
+    )
+    const service = await PdfService.start(runtime)
+    const session = new PdfReadSession()
+    const controller = new AbortController()
+    try {
+      const cancelled = await service
+        .extractCompleteDocument(pdf, {
+          session,
+          signal: controller.signal,
+          renderScale: 1,
+          ocrPage: async () => {
+            controller.abort()
+            throw new Error("ocr aborted")
+          },
+        })
+        .catch((err: unknown) => err)
+      assert.ok(cancelled instanceof PdfExtractionFailed)
+      assert.strictEqual(cancelled.cancelled, true)
+      assert.strictEqual((await session.state()).phase, "PdfCancelled")
+    } finally {
+      await session.dispose()
+      await service.stop()
+      await runtime.stop()
+    }
+  })
 })
