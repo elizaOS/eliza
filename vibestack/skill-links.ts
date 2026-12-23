@@ -307,6 +307,9 @@ const isObject = isRecord;
 
 const readText = (file: string) => { try { return fs.readFileSync(file, "utf8"); } catch { return undefined; } };
 
+/** JSON as editors may save it, with a byte-order mark `JSON.parse` alone rejects. */
+const parseJson = (text: string): unknown => JSON.parse(text.replace(/^\uFEFF/, ""));
+
 function git(cwd: string, args: string[]): string | undefined {
   try { return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); } catch { return undefined; }
 }
@@ -348,8 +351,8 @@ export function claudeSettingsGenerated(project: string): boolean {
 function ownClaudeSettingsHold(project: string): { hooks: boolean; permissions: boolean } {
   let own: unknown;
   let given: unknown;
-  try { own = JSON.parse(readText(path.join(project, ".claude/settings.json")) ?? ""); } catch { return { hooks: false, permissions: false }; }
-  try { given = JSON.parse(readText(path.join(project, AGENT_HOOKS.claude.file)) ?? "{}"); } catch { given = {}; }
+  try { own = parseJson(readText(path.join(project, ".claude/settings.json")) ?? ""); } catch { return { hooks: false, permissions: false }; }
+  try { given = parseJson(readText(path.join(project, AGENT_HOOKS.claude.file)) ?? "{}"); } catch { given = {}; }
   const listAt = (json: unknown, group: string, key: string) => isObject(json) && isObject(json[group]) && Array.isArray(json[group][key]) ? json[group][key] as unknown[] : [];
   const starts = listAt(own, "hooks", "SessionStart").some((item) => isOurHook(item) || (isObject(item) && Array.isArray(item.hooks) && item.hooks.some(isOurHook)));
   const permissions = ["deny", "ask"].every((key) => listAt(given, "permissions", key).every((rule) => listAt(own, "permissions", key).includes(rule)));
@@ -405,7 +408,7 @@ function editAgentHooks(project: string, warn: (message: string) => void, remove
     const text = readText(where);
     if (text === undefined && take) continue;
     let json: unknown;
-    try { json = text === undefined ? (host === "cursor" ? { version: 1 } : {}) : JSON.parse(text); } catch { json = undefined; }
+    try { json = text === undefined ? (host === "cursor" ? { version: 1 } : {}) : parseJson(text); } catch { json = undefined; }
     const holder = !isObject(json) ? undefined : group === undefined ? json : json[group] ?? {};
     if (!isObject(json) || !isObject(holder) || !(holder[event] === undefined || Array.isArray(holder[event]))) {
       warn(`Preserved ${file}. Expected a JSON object with a list at ${group === undefined ? "" : `${group}.`}${event}, so its worktree hook is not set.`);
@@ -623,7 +626,7 @@ export function worktreeHookStatus(project: string): { ok: boolean; detail: stri
 /** Whether Vibestack's PreToolUse entry for every guarded tool is in the Claude Code settings file `file`, read through any link. */
 function guards(project: string, file: string): "all" | "some" | undefined {
   let json: unknown;
-  try { json = JSON.parse(readText(path.join(project, file)) ?? ""); } catch { return undefined; }
+  try { json = parseJson(readText(path.join(project, file)) ?? ""); } catch { return undefined; }
   const list = isObject(json) && isObject(json.hooks) && Array.isArray(json.hooks.PreToolUse) ? json.hooks.PreToolUse as unknown[] : [];
   const ours = list.filter((item) => isObject(item) && Array.isArray(item.hooks) && item.hooks.some(isOurHook)) as Record<string, unknown>[];
   return ours.some((item) => item.matcher === GUARDED_TOOLS) ? "all" : ours.length ? "some" : undefined;
