@@ -1,0 +1,13 @@
+// spec/os/android/deletionWindow.md, "Story: Undo a reviewed deletion before it is sent"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { parseStagedDeletion } from "../../src/bridges/deletion-window.vibe"
+
+it.live("no staged deletion is read whose undo window closed before the epoch", () => effect {
+  const refused = try flip(parseStagedDeletion("ElizaTelephony", "deleteThread", "thread", { id: "op-2", kind: "thread", deadline: { expiresAt: -1 } }))
+  assert.instanceOf(refused, MalformedReply)
+  const atEpoch = try parseStagedDeletion("ElizaTelephony", "deleteThread", "thread", { id: "op-2", kind: "thread", deadline: { expiresAt: 0 } })
+  assert.strictEqual(atEpoch.expiresAt, 0)
+  const staged = try parseStagedDeletion("ElizaTelephony", "deleteThread", "thread", { id: "op-2", kind: "thread", deadline: { expiresAt: 1_700_000_010_000 } })
+  assert.strictEqual(staged.expiresAt, 1_700_000_010_000)
+})
