@@ -135,9 +135,11 @@ it.effect(`Read only the exact selected calendar and window through the cloud li
       card("work", "e2", { iCalUID: null, createdAt: null, updatedAt: null }),
       card("work", "e2-created", { createdAt: created, updatedAt: null }),
       card("work", "e2-unreadable", { updatedAt: 42, createdAt: created }),
+      card("work", "e2-blank-updated", { updated: "", updatedAt: created }),
+      card("work", "e2-blank-created", { created: " ", createdAt: created, updatedAt: null }),
     ]))
     assert.deepEqual((try feed.read(work, window)).events.map(({ externalId, updatedAt }) => [externalId, updatedAt]), [
-      ["e2", ""], ["e2-created", created], ["e2-unreadable", ""],
+      ["e2", ""], ["e2-created", created], ["e2-unreadable", ""], ["e2-blank-updated", created], ["e2-blank-created", created],
     ])
 
     const e3 = managedEventId(grant, "work", "e3")

@@ -51,7 +51,7 @@ type Reading =
   | { readonly clock: "ClockRecent"; readonly iso: string }
 
 function reading(metadata: Readonly<Record<string, unknown>>, keys: readonly string[]): Reading {
-  const value = keys.map((key) => metadata[key]).find((candidate) => candidate !== undefined && candidate !== null)
+  const value = keys.map((key) => metadata[key]).find((candidate) => candidate !== undefined && candidate !== null && !(typeof candidate === "string" && candidate.trim() === ""))
   if (value === undefined) return { clock: "ClockAbsent" }
   const stamp = typeof value === "string" ? Date.parse(value) : Number.NaN
   return Number.isFinite(stamp) ? { clock: "ClockRecent", iso: new Date(stamp).toISOString() } : { clock: "ClockInvalid" }
