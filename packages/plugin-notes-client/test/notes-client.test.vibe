@@ -150,7 +150,7 @@ it.effect('Notes list filter machine admits valid list proposals and refuses sco
 it.effect('Notes client controller tracks owner binding, reads, drafts, and receipt targets on gen/notes__client (spec/notes/client.md, "Story: Read and save a note under the current connection")', () => effect {
   const note1 = sampleNote("note-1", "Shopping", "milk")
   const initialSnap: NotesSnapshot = { notes: [note1], revision: 1, deleteAtRevision: true, trash: [] }
-  const updatedNote = sampleNote("note-1", "Shopping", "oat milk")
+  const updatedNote: StickyNote = { ...sampleNote("note-1", "Shopping", "oat milk"), format: { kind: "list", data: { items: [{ t: "oat milk", done: false }] } } }
   const savedSnap: NotesSnapshot = { notes: [updatedNote], revision: 2, deleteAtRevision: true, trash: [] }
 
   const client = createNotesClient({
@@ -172,6 +172,12 @@ it.effect('Notes client controller tracks owner binding, reads, drafts, and rece
   const opened = try controller.openDraft(1, true)
   const afterSave = try controller.save("update-note", { id: "note-1", content: "Shopping\noat milk", expectedRevision: 1 })
   const snap = try controller.snapshot()
+  if (snap?.notes[0]) {
+    snap.notes[0].title = "Mutated"
+    snap.notes[0].format = { kind: "list", data: { items: [] } }
+    snap.notes.push(sampleNote("note-2", "Extra", "extra"))
+  }
+  const snapAgain = try controller.snapshot()
   const retired = try controller.retire()
 
   try Effect.try(() => {
@@ -182,6 +188,9 @@ it.effect('Notes client controller tracks owner binding, reads, drafts, and rece
     assert.strictEqual(afterSave.revision, 2)
     assert.strictEqual(afterSave.committedTarget, "note-1")
     assert.strictEqual(snap?.revision, 2)
+    assert.strictEqual(snapAgain?.notes.length, 1)
+    assert.strictEqual(snapAgain?.notes[0]?.title, "Shopping")
+    assert.deepStrictEqual(snapAgain?.notes[0]?.format, { kind: "list", data: { items: [{ t: "oat milk", done: false }] } })
     assert.strictEqual(retired?.status, "Retired")
     assert.strictEqual(retired?.owner, 0)
   })

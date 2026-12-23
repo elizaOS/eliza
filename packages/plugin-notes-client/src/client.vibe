@@ -73,10 +73,10 @@ const acknowledgedOf = (value: unknown) => mapError(decodeAcknowledged(value), r
 
 function snapshot(state: typeof Snapshot.Type): NotesSnapshot {
   return {
-    notes: state.notes.map((note) => ({ ...note })),
+    notes: state.notes.map((note) => structuredClone(note)),
     revision: state.revision,
     ...(state.deleteAtRevision === true ? { deleteAtRevision: true as const } : {}),
-    ...(state.trash === undefined ? {} : { trash: state.trash.map((entry) => ({ note: { ...entry.note }, deletedAt: entry.deletedAt })) }),
+    ...(state.trash === undefined ? {} : { trash: state.trash.map((entry) => ({ note: structuredClone(entry.note), deletedAt: entry.deletedAt })) }),
   }
 }
 
@@ -93,7 +93,7 @@ effect function brokerResult(value: unknown, capability: string, params?: Record
   const result = try resultOf(envelope.result)
   const state = snapshot(try snapshotOf(result.state))
   const data = result.data
-  const note = typeof data === "object" && data !== null && "note" in data ? { ...(try noteOf(data.note)) } : undefined
+  const note = typeof data === "object" && data !== null && "note" in data ? structuredClone(try noteOf(data.note)) : undefined
   if (mutations.has(capability) && note === undefined) throw new NotesClientRefused({ message: "Notes mutation returned no note identity." })
   if (note !== undefined) {
     const committed = [...state.notes, ...(state.trash ?? []).map((entry) => entry.note)].find((item) => item.id === note.id)
@@ -226,7 +226,10 @@ export effect function notesViewController(client: NotesClient): NotesViewContro
   return {
     state: session.state,
     step: session.step,
-    snapshot: () => Ref.get(keptSnapshot),
+    snapshot: () => effect {
+      const kept = try Ref.get(keptSnapshot)
+      return kept === undefined ? undefined : structuredClone(kept)
+    },
     bind: (ownerId) => effect {
       const next = try session.step({ type: "bind", ownerId })
       if (next !== undefined) try Ref.set(keptSnapshot, undefined)
