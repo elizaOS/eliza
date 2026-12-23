@@ -658,6 +658,18 @@ function inferServiceFromHost(hostname: string, pathname: string, ignoreHosts: r
   const labels = lower.split(".").filter(Boolean);
   if (labels.length >= 2) {
     const core = labels[labels.length - 2]!;
+    // Two-part public suffixes (co.uk, com.au, org.uk, ...) put the
+    // registrable label one position further left.
+    const secondLevel = new Set(["ac", "co", "com", "edu", "gov", "net", "org"]);
+    if (
+      labels.length >= 3 &&
+      labels[labels.length - 1]!.length === 2 &&
+      secondLevel.has(core)
+    ) {
+      const registrable = labels[labels.length - 3]!;
+      if (registrable && registrable !== "www") return normalizeServiceSlug(registrable);
+      if (registrable === "www") return normalizeServiceSlug(core);
+    }
     if (core && core !== "co" && core !== "com") return normalizeServiceSlug(core);
   }
   return normalizeServiceSlug(lower);
