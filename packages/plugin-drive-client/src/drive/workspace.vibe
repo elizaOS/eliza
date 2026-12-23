@@ -346,6 +346,15 @@ function extractDocBodyElements(elements: unknown, chunks: string[]): void {
   }
 }
 
+function extractDocSegments(segments: unknown, chunks: string[]): void {
+  const map = asRecord(segments)
+  if (map === null) return
+  for (const segment of Object.values(map)) {
+    const record = asRecord(segment)
+    if (record !== null) extractDocBodyElements(record.content, chunks)
+  }
+}
+
 export function extractDocPlainText(doc: DriveDocDocument): string {
   const chunks: string[] = []
   if (doc.tabs.length > 0) {
@@ -355,10 +364,16 @@ export function extractDocPlainText(doc: DriveDocDocument): string {
       const docTab = asRecord(tab.documentTab)
       const body = asRecord(docTab?.body)
       if (title !== "" && doc.tabs.length > 1) chunks.push(`# ${title}\n`)
+      extractDocSegments(docTab?.headers, chunks)
       extractDocBodyElements(body?.content, chunks)
+      extractDocSegments(docTab?.footnotes, chunks)
+      extractDocSegments(docTab?.footers, chunks)
     }
   } else {
+    extractDocSegments(doc.raw.headers, chunks)
     extractDocBodyElements(doc.body?.content, chunks)
+    extractDocSegments(doc.raw.footnotes, chunks)
+    extractDocSegments(doc.raw.footers, chunks)
   }
   return chunks.join("").trim()
 }
