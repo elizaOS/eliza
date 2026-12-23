@@ -551,6 +551,26 @@ it.effect("retired voicemail callbacks stay inert while a replacement waits for 
   }))
 })
 
+it.effect("a voicemail change raised while observation is being enabled still refreshes", () => effect {
+  const phone = device({ voicemailGrant: true, sources: "ready" })
+  const native = androidTelephony(phone)
+  const client = phoneClient({
+    ...native,
+    observeVoicemail: async ({ enabled }) => {
+      if (enabled) phone.listeners[0]?.({ sequence: 1 })
+      return native.observeVoicemail({ enabled })
+    },
+  }, androidJournal(phone))
+  const changes: Promise<VoicemailListing>[] = []
+  const stop = try promise(() => client.observeVoicemail((listing) => { changes.push(listing) }))
+  const delivered = try promise(() => changes[0] ?? Promise.reject(new Error("No change raised during enabling was delivered")))
+  try promise(stop)
+  try Effect.try(() => assert.deepStrictEqual(
+    { published: changes.length, rows: rows(delivered), observing: phone.observing, listeners: phone.listeners.length },
+    { published: 1, rows: ["11 new AudioOnPhone", "12 new AudioNotAsked", "13 heard AudioNotAsked", "14 new AudioOnPhone"], observing: false, listeners: 0 },
+  ))
+})
+
 // spec/os/android/voicemail.md, "A delete waits in the deletion window, and its row is hidden only while it is queued"
 it.effect("carries an exact listed voicemail witness and preserves a definitive stale result", () => effect {
   const phone = device({ voicemailGrant: true, sources: "ready" })

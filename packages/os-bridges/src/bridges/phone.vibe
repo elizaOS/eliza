@@ -546,11 +546,11 @@ effect function observe(store: Voicemails, observer: VoicemailObservation, plugi
     }
     lease.listener = handle as VoicemailListener
     lease.disablePending = true
+    lease.active = true
     nativeCall(PLUGIN, "observeVoicemail", () => plugin.observeVoicemail({ enabled: true })) catch effect (failure) => {
       try ignore(retireObservation(observer, plugin, lease))
       throw failure
     }
-    lease.active = true
     return () => {
       lease.active = false
       return settled(observer.lock.withPermits(1)(retireObservation(observer, plugin, lease)))
