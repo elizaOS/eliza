@@ -47,7 +47,7 @@ function listedIds(results: readonly ActionResult[]): Set<string> {
   return new Set(results.filter((result) => result.success && result.data?.actionName === "NOTES_LIST").flatMap((result) => {
     const notes: unknown = result.data?.notes
     return Array.isArray(notes) ? notes.flatMap((note: unknown) =>
-      typeof note === "object" && note !== null && "id" in note && typeof note.id === "string" && noteIdPattern.test(note.id) ? [note.id] : []) : []
+      typeof note === "object" && note !== null && Object.hasOwn(note, "id") && typeof (note as { readonly id?: unknown }).id === "string" && noteIdPattern.test((note as { readonly id: string }).id) ? [(note as { readonly id: string }).id] : []) : []
   }))
 }
 
@@ -102,8 +102,9 @@ async function noteIsHeld(runtime: IAgentRuntime, noteId: string): Promise<boole
   const service = serviceOf(runtime, notesSnapshotKey)
   if (service === null) return false
   const held: unknown = await service.snapshot()
-  return typeof held === "object" && held !== null && "notes" in held && Array.isArray(held.notes)
-    && held.notes.some((note: unknown) => typeof note === "object" && note !== null && "id" in note && note.id === noteId)
+  return typeof held === "object" && held !== null && Object.hasOwn(held, "notes") && Array.isArray((held as { readonly notes?: unknown }).notes)
+    && (held as { readonly notes: readonly unknown[] }).notes.some((note: unknown) =>
+      typeof note === "object" && note !== null && Object.hasOwn(note, "id") && (note as { readonly id?: unknown }).id === noteId)
 }
 
 async function noteIsCurrent(runtime: IAgentRuntime, noteId: string, query: string): Promise<boolean> {
@@ -164,9 +165,20 @@ effect function show(views: ViewHost.Shape, labels: ReadonlyMap<string, string>,
   const binding = pending.binding
   const view = declaredAt(try views.current(), binding.viewId)
   const label = labels.get(view.viewId) ?? view.label
-  if (binding.requestId !== requestId || binding.clientId !== clientId || binding.viewType !== "gui" || binding.installationId !== view.installationId) {
+  const allowedOnScreen = screenShows(message, view)
+  if (
+    binding.requestId !== requestId
+    || binding.clientId !== clientId
+    || binding.viewType !== "gui"
+    || view.viewId !== binding.viewId
+    || binding.installationId !== view.installationId
+    || (noteId !== undefined && binding.viewId !== "notes")
+    || !allowedOnScreen
+  ) {
     try views.abandon(requestId)
-    return refused("The prepared navigation is not bound to this turn's renderer.")
+    return refused(!allowedOnScreen && view.viewId === binding.viewId
+      ? `The owner's screen here has no ${label}, so it was not opened and will not open on this screen.`
+      : "The prepared navigation is not bound to this turn's renderer.")
   }
   const oneHop = hasDeferredToolProfile(runtime)
   return {
