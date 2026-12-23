@@ -18,6 +18,7 @@ import {
   type DiscordPolicy,
 } from "../gen/discord.effect.vibe"
 import { resolveDiscordDmPolicy } from "./accounts.vibe"
+import { compareDiscordSnowflake } from "./coordination.vibe"
 import {
   defaultDiscordStateDir,
   readJsonFileSyncSafe,
@@ -367,6 +368,23 @@ export interface DmChannelRecord {
   readonly lastSeenAt: number
 }
 
+/**
+ * Total order for DM registry records: most recently seen first, ties broken
+ * by channel id. Channel ids are unique here (the registry is a Map keyed by
+ * them), so records sharing a lastSeenAt millisecond list — and survive
+ * bound eviction — identically regardless of record or file arrival order.
+ * The raw id is the final fallback because a padded id and its trimmed twin
+ * are distinct Map keys that compare equal as snowflakes.
+ */
+export function dmChannelRecordOrder(a: DmChannelRecord, b: DmChannelRecord): number {
+  if (a.lastSeenAt !== b.lastSeenAt) return b.lastSeenAt - a.lastSeenAt
+  const byChannel = compareDiscordSnowflake(a.channelId, b.channelId)
+  if (byChannel !== 0) return byChannel
+  if (a.channelId < b.channelId) return -1
+  if (a.channelId > b.channelId) return 1
+  return 0
+}
+
 interface DmRegistryFile {
   readonly version: 1
   readonly entries: readonly DmChannelRecord[]
@@ -400,16 +418,18 @@ export class DmChannelRegistry {
 
   private enforceBound(): void {
     while (this.entries.size > DM_REGISTRY_MAX_ENTRIES) {
-      let oldestKey: string | undefined
-      let oldestAt = Infinity
+      // Evict the record that lists last under dmChannelRecordOrder, so which
+      // same-millisecond record is dropped never depends on arrival order.
+      let evictKey: string | undefined
+      let evictEntry: DmChannelRecord | undefined
       for (const [key, entry] of this.entries) {
-        if (entry.lastSeenAt < oldestAt) {
-          oldestAt = entry.lastSeenAt
-          oldestKey = key
+        if (evictEntry === undefined || dmChannelRecordOrder(entry, evictEntry) > 0) {
+          evictKey = key
+          evictEntry = entry
         }
       }
-      if (!oldestKey) break
-      this.entries.delete(oldestKey)
+      if (!evictKey) break
+      this.entries.delete(evictKey)
     }
   }
 
@@ -426,7 +446,7 @@ export class DmChannelRegistry {
   }
 
   list(): DmChannelRecord[] {
-    return Array.from(this.entries.values()).sort((a, b) => b.lastSeenAt - a.lastSeenAt)
+    return Array.from(this.entries.values()).sort(dmChannelRecordOrder)
   }
 
   size(): number {
