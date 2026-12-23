@@ -134,16 +134,26 @@ export effect function watchDeviceLocation(
     },
   )
   const watchId = started.watchId
+  let publishing: Promise<void> = Promise.resolve()
   const listener = try acquireRelease(
     Effect.uninterruptible(tryPromise(() => client.onLocation((update) => {
-      const current = runSync(watch.get())
-      const nowMs = runSync(Clock.currentTimeMillis)
-      const fix = toSpecFix(update.coords, update.cached)
-      if (!mayPublishWatch(current, watchId, grant)) return
-      if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
-          !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
-          !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) return
-      onFix(update, current)
+      publishing = publishing.then(async () => {
+        let freshGrant: LocationGrant
+        try {
+          freshGrant = toSpecGrant(accessOf(await client.checkPermissions()))
+        } catch {
+          return
+        }
+        if (freshGrant !== grant) return
+        const current = runSync(watch.get())
+        const nowMs = runSync(Clock.currentTimeMillis)
+        const fix = toSpecFix(update.coords, update.cached)
+        if (!mayPublishWatch(current, watchId, grant)) return
+        if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
+            !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
+            !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) return
+        onFix(update, current)
+      })
     }))),
     (handle) => effect {
       tryPromise(() => handle.remove()) catch () => undefined

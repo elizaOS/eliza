@@ -15,11 +15,12 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-function makeFakeLocationClient(config: {
+function makeFakeLocationClient(initialConfig: {
   permission: LocationPermissionStatus
   reading: LocationReading
   watchId?: string
 }) {
+  let config = initialConfig
   let listener: ((location: LocationResult) => void) | undefined
   let clearedIds: string[] = []
   let removed = 0
@@ -54,6 +55,9 @@ function makeFakeLocationClient(config: {
   }
   return {
     client,
+    setPermission: (permission: LocationPermissionStatus) => {
+      config = { ...config, permission }
+    },
     emitFix: (result: LocationResult) => listener?.(result),
     getClearedIds: () => clearedIds,
     getRemoved: () => removed,
@@ -123,6 +127,25 @@ it.effect('Location watch acquires and clears its watch identifier on scope exit
       granted.emitFix({
         coords: { latitude: 99, longitude: 0, accuracy: 5, timestamp: nowMs },
         cached: false,
+      })
+      try tryPromise(async () => {
+        for (let tick = 0; tick < 20; tick += 1) await Promise.resolve()
+      })
+      granted.setPermission({ location: "denied", accuracy: "none" })
+      granted.emitFix({
+        coords: { latitude: 37.79, longitude: -122.43, accuracy: 5, timestamp: nowMs },
+        cached: false,
+      })
+      try tryPromise(async () => {
+        for (let tick = 0; tick < 20; tick += 1) await Promise.resolve()
+      })
+      granted.setPermission({ location: "granted", accuracy: "approximate" })
+      granted.emitFix({
+        coords: { latitude: 37.8, longitude: -122.44, accuracy: 5, timestamp: nowMs },
+        cached: false,
+      })
+      try tryPromise(async () => {
+        for (let tick = 0; tick < 20; tick += 1) await Promise.resolve()
       })
     })
     const afterClose = try currentLocationWatch()
