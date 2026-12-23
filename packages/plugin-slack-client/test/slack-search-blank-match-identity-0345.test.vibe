@@ -1,0 +1,14 @@
+// spec/slack/activity.md, "Each section lists the conversations it names"
+import { assert, it } from "@effect/vitest"
+import { SlackSearchWire } from "../src/wire.schema.vibe"
+
+it("no Slack search match is listed in a blank channel at a blank time", () => {
+  const match = { channel: "C1", channelName: "general", ts: "1700000000.000100", user: "U1", userName: "Ada", text: "hello", permalink: "https://acme.slack.com/archives/C1/p1700000000000100" }
+  const decode = Schema.decodeUnknownOption(SlackSearchWire)
+  assert.isTrue(Option.isNone(decode({ matches: [{ ...match, channel: "" }], total: 1 })))
+  assert.isTrue(Option.isNone(decode({ matches: [{ ...match, ts: "   " }], total: 1 })))
+  assert.isTrue(Option.isNone(decode({ matches: [{ ...match, user: "" }], total: 1 })))
+  assert.isTrue(Option.isNone(decode({ matches: [{ ...match, permalink: "\t" }], total: 1 })))
+  assert.isTrue(Option.isSome(decode({ matches: [match], total: 1 })))
+  assert.isTrue(Option.isSome(decode({ matches: [], total: 0 })))
+})
