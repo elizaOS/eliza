@@ -650,3 +650,24 @@ it.effect('Managed Safari action machine enforces propose, approve, execute, dis
     })
   }
 })
+
+it.effect('Safari memory search returns no more captured pages than the limit asked for (spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains")', effect () => {
+  const { port } = createFakeSafariPort()
+  const overLimitPort: SafariExtensionPlugin = {
+    ...port,
+    getCapturedPages: async () => ({
+      pages: Array.from({ length: 3 }, (_, index) => ({
+        id: `safari:over-${index}`,
+        url: `https://www.airbnb.com/rooms/over-${index}`,
+        domain: "www.airbnb.com",
+        title: `Over limit ${index}`,
+        summary: "Captured page",
+        kind: "place",
+        amountText: null,
+        capturedAt: "2026-11-29T12:00:00Z",
+      })),
+    }),
+  }
+  const result = try searchSafariMemory("kyoto", 2, overLimitPort)
+  try equal(result.pages.map((page) => page.id), ["safari:over-0", "safari:over-1"])
+})
