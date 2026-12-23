@@ -1,0 +1,71 @@
+// spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"
+import { assert, it } from "@effect/vitest"
+import { calendarEventOrder, type CalendarEventOrderKey } from "../src/plugin/host.vibe"
+
+const permutations = [
+  [0, 1, 2],
+  [0, 2, 1],
+  [1, 0, 2],
+  [1, 2, 0],
+  [2, 0, 1],
+  [2, 1, 0],
+] as const
+
+const key = (extra: Partial<CalendarEventOrderKey> = {}): CalendarEventOrderKey => ({
+  startAt: "2026-12-24T09:00:00.000Z",
+  endAt: "2026-12-24T10:00:00.000Z",
+  id: "event-1",
+  provider: "google",
+  side: "managed",
+  calendarId: "cal-a",
+  externalId: "ext-1",
+  title: "Standup",
+  ...extra,
+})
+
+it.effect("events sharing a start and an id order by source, not listing order", () => effect {
+  // A search merges every listed calendar and de-duplicates by source
+  // plus event id, so the same id at the same start on three calendars
+  // is three kept events. Start-and-id ordering tied them and kept
+  // provider listing order; the source identity breaks the tie, so the
+  // merged order and any bounded slice of it (the next event, the first
+  // ambiguous matches) are the same in every listing order.
+  const tied = [
+    key({ calendarId: "cal-c", title: "C copy" }),
+    key({ calendarId: "cal-a", title: "A copy" }),
+    key({ calendarId: "cal-b", title: "B copy" }),
+  ]
+  const expected = ["cal-a", "cal-b", "cal-c"]
+  for (const order of permutations) {
+    const listed = order.map((index) => tied[index])
+    assert.deepStrictEqual([...listed].sort(calendarEventOrder).map((row) => row.calendarId), expected)
+    assert.deepStrictEqual([...listed].sort(calendarEventOrder).slice(0, 1).map((row) => row.calendarId), expected.slice(0, 1))
+    assert.deepStrictEqual([...listed].sort(calendarEventOrder).slice(0, 2).map((row) => row.calendarId), expected.slice(0, 2))
+  }
+  // The rest of the source identity breaks ties the calendar cannot:
+  // provider, side, grant, and connector account each order before the
+  // calendar is reached, and end, external id, and title order copies
+  // that share the whole source.
+  assert.ok(calendarEventOrder(key({ provider: "eliza", calendarId: "cal-z" }), key()) < 0)
+  assert.ok(calendarEventOrder(key({ side: "device", calendarId: "cal-z" }), key()) < 0)
+  assert.ok(calendarEventOrder(key({ grantId: "grant-a", calendarId: "cal-z" }), key({ grantId: "grant-b" })) < 0)
+  assert.ok(calendarEventOrder(key({ connectorAccountId: "acct-a", calendarId: "cal-z" }), key({ connectorAccountId: "acct-b" })) < 0)
+  assert.ok(calendarEventOrder(key({ endAt: "2026-12-24T09:30:00.000Z", title: "Zulu" }), key()) < 0)
+  assert.ok(calendarEventOrder(key({ externalId: "ext-0", title: "Zulu" }), key()) < 0)
+  assert.ok(calendarEventOrder(key({ title: "Alpha" }), key()) < 0)
+})
+
+it.effect("earlier starts and smaller ids still win over the source tie-break", () => effect {
+  // Positive controls: the order that existed before is preserved -- an
+  // earlier start lists first however its source sorts, and at one start
+  // a smaller id lists first -- and a key compared with itself is equal
+  // while the tie-break is antisymmetric.
+  const early = key({ startAt: "2026-12-24T08:00:00.000Z", id: "event-9", calendarId: "cal-z" })
+  assert.ok(calendarEventOrder(early, key()) < 0)
+  assert.isAbove(calendarEventOrder(key(), early), 0)
+  assert.ok(calendarEventOrder(key({ id: "event-0", calendarId: "cal-z" }), key()) < 0)
+  assert.isAbove(calendarEventOrder(key(), key({ id: "event-0", calendarId: "cal-z" })), 0)
+  assert.strictEqual(calendarEventOrder(key(), key()), 0)
+  assert.isAbove(calendarEventOrder(key({ calendarId: "cal-b" }), key()), 0)
+  assert.ok(calendarEventOrder(key(), key({ calendarId: "cal-b" })) < 0)
+})

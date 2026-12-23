@@ -115,8 +115,50 @@ function writableRow(row: CalendarSummary): boolean {
   return row.accessRole === "owner" || row.accessRole === "writer"
 }
 
-function byStart(left: CalendarEvent, right: CalendarEvent): number {
-  return Date.parse(left.startAt) - Date.parse(right.startAt) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
+export interface CalendarEventOrderKey {
+  readonly startAt: string
+  readonly endAt: string
+  readonly id: string
+  readonly provider: string
+  readonly side: string
+  readonly calendarId: string
+  readonly grantId?: string
+  readonly connectorAccountId?: string
+  readonly externalId: string
+  readonly title: string
+}
+
+const textOrder = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
+
+// A search merges every listed calendar of the active account, and the
+// de-duplication key is the source plus the event id, so two kept events
+// can share a start and an id while living on different calendars,
+// providers, or grants. Ordering by start and id alone leaves those
+// tied events in provider listing order, and bounded readers (the next
+// event, the first ambiguous matches) then keep a listing-dependent
+// subset. Break the tie on the whole source identity the rest of the
+// plugin already keys events by, then on end, external id, and title,
+// so the merged order is the same however the providers listed them.
+export function calendarEventOrder(left: CalendarEventOrderKey, right: CalendarEventOrderKey): number {
+  const start = Date.parse(left.startAt) - Date.parse(right.startAt)
+  if (Number.isFinite(start) && start !== 0) return start
+  const id = textOrder(left.id, right.id)
+  if (id !== 0) return id
+  const provider = textOrder(left.provider, right.provider)
+  if (provider !== 0) return provider
+  const side = textOrder(left.side, right.side)
+  if (side !== 0) return side
+  const grant = textOrder(left.grantId ?? "", right.grantId ?? "")
+  if (grant !== 0) return grant
+  const connector = textOrder(left.connectorAccountId ?? "", right.connectorAccountId ?? "")
+  if (connector !== 0) return connector
+  const calendar = textOrder(left.calendarId, right.calendarId)
+  if (calendar !== 0) return calendar
+  const end = Date.parse(left.endAt) - Date.parse(right.endAt)
+  if (Number.isFinite(end) && end !== 0) return end
+  const external = textOrder(left.externalId, right.externalId)
+  if (external !== 0) return external
+  return textOrder(left.title, right.title)
 }
 
 export function ledgerOutcome(outcome: CalendarMutationOutcome): CalendarLedgerOutcome {
@@ -218,7 +260,7 @@ export effect function calendarHost(options: CalendarHostOptions) {
       }
     }
     return {
-      account, events: (request.query === undefined ? events : lookupMatches(events, request.query)).sort(byStart), complete, sources, unavailable: [...new Set(unavailable)], connection,
+      account, events: (request.query === undefined ? events : lookupMatches(events, request.query)).sort(calendarEventOrder), complete, sources, unavailable: [...new Set(unavailable)], connection,
       timeMin: new Date(request.timeMin).toISOString(), timeMax: new Date(request.timeMax).toISOString(),
     }
   }
