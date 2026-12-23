@@ -1,0 +1,273 @@
+// spec/core/views.md, "Completion requires matching request renderer installation and view identities"
+//
+// One shared reader for the shell navigate view words: the view id,
+// path and label, the view type, the source, the action, the
+// subview, the view list, the layout and placement, the
+// always-on-top flag, the carried payload and the completed-action
+// handoff id, as payload normalisation and WebSocket frame
+// creation read them.
+//
+// The decoding follows what each word can do. The source names who
+// asked for the navigation, the view type names the renderer that
+// must present it, the always-on-top flag asks the shell to keep
+// the view above others, and the handoff id binds the navigation
+// to a completed action, so those words read exactly: only the
+// exact "agent" or "user", the exact "gui", "tui" or "xr", the
+// exact boolean and the exact handoff id spelling read. A
+// respelled source or view type ("Agent", " agent ", "GUI") is not
+// folded into the request it resembles, because no shipped
+// producer writes it that way and folding would widen who the
+// shell believes asked, and on which renderer. The remaining
+// words name or describe the view rather than granting anything,
+// so they read trimmed: a view id, action, subview, layout or
+// placement written with padding names the same word, keeping its
+// case, while a control, bidi or invisible character inside the
+// word refuses it instead of rewriting it into a different name.
+// The view path keeps its inner spacing under the same refusal,
+// and the view label is single-line display text: whitespace
+// collapses to single spaces and control, bidi and invisible
+// characters repair away, so no label can forge an extra line.
+// The view list reads array-only, except that a bare string
+// plainly naming one view reads as that one entry; each view
+// lists once, under its first readable spelling.
+//
+// Each site used to read these words bare. Normalising a null
+// payload or a throwing getter crashed, and fields inherited
+// through the prototype were accepted as if the frame had sent
+// them. A padded, blank, invisible-only, newline-carrying or
+// unbounded view id, action, subview, layout or placement was
+// kept raw, as were a blank, padded, CRLF-carrying or unbounded
+// view path and a newline-carrying, invisible-only or unbounded
+// view label. The view list kept blank, invisible and duplicated
+// entries and an unbounded number of them, and dropped a bare
+// string naming one view. Creating a WebSocket frame spread the
+// caller's record after the frame type, so a crafted record
+// could spoof the emitted event type, carried unknown fields
+// raw, spread a string into index keys, and crashed on a
+// throwing getter.
+//
+// Every word now reads once, from the payload's own fields only,
+// so an unreadable or inherited field reads as absent instead of
+// throwing or being believed, no snapshot aliases the caller's
+// view list, and a frame is rebuilt only from words that read,
+// under the one frame type.
+import { isObjectRecord } from "./utils/type-guards.vibe"
+import { toWellFormedUnicode } from "./utils/unicode.vibe"
+
+const SHELL_NAVIGATE_WORD_MAX_CHARS = 256
+const SHELL_NAVIGATE_PATH_MAX_CHARS = 1024
+const SHELL_NAVIGATE_LABEL_MAX_CHARS = 120
+const SHELL_NAVIGATE_VIEWS_MAX_ENTRIES = 64
+const SHELL_NAVIGATE_LIST_MAX_ENTRIES = 512
+
+const SHELL_NAVIGATE_INVISIBLE_ALL = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu
+const SHELL_NAVIGATE_CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u
+const SHELL_NAVIGATE_WHITESPACE = /\s/u
+const SHELL_NAVIGATE_HANDOFF_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/
+
+export type ShellNavigateViewTypeWord = "gui" | "tui" | "xr"
+
+export type ShellNavigateSourceWord = "agent" | "user"
+
+export interface ShellNavigateWords {
+  viewId?: string
+  viewPath?: string
+  viewLabel?: string
+  viewType?: ShellNavigateViewTypeWord
+  source?: ShellNavigateSourceWord
+  action?: string
+  subview?: string
+  views?: string[]
+  layout?: string
+  placement?: string
+  alwaysOnTop: boolean
+  hasPayload: boolean
+  payload?: unknown
+  completedActionHandoffId?: string
+}
+
+const SHELL_NAVIGATE_VIEW_TYPE_WORDS: ReadonlySet<string> = new Set([
+  "gui",
+  "tui",
+  "xr",
+])
+
+const SHELL_NAVIGATE_SOURCE_WORDS: ReadonlySet<string> = new Set([
+  "agent",
+  "user",
+])
+
+// Reads one own field of a record exactly once. An inherited field
+// was not sent by the frame, and a field whose getter throws
+// reads as absent, so neither is believed nor crashes the read.
+function readOwnField(
+  record: Record<string, unknown>,
+  key: string,
+): { present: boolean; value?: unknown } {
+  try {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) {
+      return { present: false }
+    }
+    return { present: true, value: record[key] }
+  } catch {
+    return { present: false }
+  }
+}
+
+// An identifier word (a view id, an action, a subview, a layout, a
+// placement) keeps its case under trimming, and a whitespace,
+// control or invisible character inside it refuses it rather than
+// rewriting it into a different name. A name that renders as
+// nothing names no view.
+export function readShellNavigateIdentifier(
+  value: unknown,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || trimmed.length > SHELL_NAVIGATE_WORD_MAX_CHARS
+    || SHELL_NAVIGATE_WHITESPACE.test(trimmed)
+    || SHELL_NAVIGATE_CONTROL_OR_FORMAT.test(trimmed)
+  ) {
+    return undefined
+  }
+  return toWellFormedUnicode(trimmed)
+}
+
+// The view path keeps its inner spacing, so only its padding
+// trims; a control, bidi or invisible character anywhere in it
+// refuses it, and a path that renders as nothing names no path.
+export function readShellNavigatePath(
+  value: unknown,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || trimmed.length > SHELL_NAVIGATE_PATH_MAX_CHARS
+    || SHELL_NAVIGATE_CONTROL_OR_FORMAT.test(trimmed)
+  ) {
+    return undefined
+  }
+  return toWellFormedUnicode(trimmed)
+}
+
+// Single-line display text: whitespace collapses to single spaces
+// and control, bidi and invisible characters repair away, so the
+// label stays on the one line it names. A label that renders as
+// nothing, or past its bound, names nothing.
+export function readShellNavigateLabel(
+  value: unknown,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const text = toWellFormedUnicode(
+    value.replace(SHELL_NAVIGATE_INVISIBLE_ALL, " "),
+  )
+    .replace(/\s+/gu, " ")
+    .trim()
+  if (
+    text.length === 0
+    || text.length > SHELL_NAVIGATE_LABEL_MAX_CHARS
+    || SHELL_NAVIGATE_CONTROL_OR_FORMAT.test(text)
+  ) {
+    return undefined
+  }
+  return text
+}
+
+// Exact view type word: only the exact spelling names the
+// renderer that must present the view.
+export function readShellNavigateViewType(
+  value: unknown,
+): ShellNavigateViewTypeWord | undefined {
+  return typeof value === "string"
+      && SHELL_NAVIGATE_VIEW_TYPE_WORDS.has(value)
+    ? (value as ShellNavigateViewTypeWord)
+    : undefined
+}
+
+// Exact source word: only the exact spelling names who asked for
+// the navigation.
+export function readShellNavigateSource(
+  value: unknown,
+): ShellNavigateSourceWord | undefined {
+  return typeof value === "string" && SHELL_NAVIGATE_SOURCE_WORDS.has(value)
+    ? (value as ShellNavigateSourceWord)
+    : undefined
+}
+
+// Always-on-top word: only the exact boolean asks the shell to
+// keep the view above others.
+export function readShellNavigateAlwaysOnTop(value: unknown): boolean {
+  return value === true
+}
+
+// The completed-action handoff id binds the navigation to a
+// completed action, so it holds its exact spelling and shape.
+export function readShellNavigateHandoffId(
+  value: unknown,
+): string | undefined {
+  return typeof value === "string"
+      && SHELL_NAVIGATE_HANDOFF_ID_PATTERN.test(value)
+    ? value
+    : undefined
+}
+
+// The view list, read once: each readable view lists once, under
+// its first spelling, and a bare string naming one view reads as
+// that one entry.
+export function readShellNavigateViews(
+  value: unknown,
+): string[] | undefined {
+  const entries: unknown[] = Array.isArray(value)
+    ? value.slice(0, SHELL_NAVIGATE_LIST_MAX_ENTRIES)
+    : typeof value === "string"
+      ? [value]
+      : []
+  const views: string[] = []
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    if (views.length >= SHELL_NAVIGATE_VIEWS_MAX_ENTRIES) break
+    const view = readShellNavigateIdentifier(entry)
+    if (view !== undefined && !seen.has(view)) {
+      seen.add(view)
+      views.push(view)
+    }
+  }
+  return views.length > 0 ? views : undefined
+}
+
+// One payload, read once, from its own fields only. A value that
+// is not a record at all reads as an empty payload, so a string
+// or array in a payload's place cannot spread index keys.
+export function snapshotShellNavigateWords(
+  value: unknown,
+): ShellNavigateWords {
+  if (!isObjectRecord(value)) {
+    return { alwaysOnTop: false, hasPayload: false }
+  }
+  const payload = readOwnField(value, "payload")
+  return {
+    viewId: readShellNavigateIdentifier(readOwnField(value, "viewId").value),
+    viewPath: readShellNavigatePath(readOwnField(value, "viewPath").value),
+    viewLabel: readShellNavigateLabel(readOwnField(value, "viewLabel").value),
+    viewType: readShellNavigateViewType(readOwnField(value, "viewType").value),
+    source: readShellNavigateSource(readOwnField(value, "source").value),
+    action: readShellNavigateIdentifier(readOwnField(value, "action").value),
+    subview: readShellNavigateIdentifier(readOwnField(value, "subview").value),
+    views: readShellNavigateViews(readOwnField(value, "views").value),
+    layout: readShellNavigateIdentifier(readOwnField(value, "layout").value),
+    placement: readShellNavigateIdentifier(
+      readOwnField(value, "placement").value,
+    ),
+    alwaysOnTop: readShellNavigateAlwaysOnTop(
+      readOwnField(value, "alwaysOnTop").value,
+    ),
+    hasPayload: payload.present,
+    ...(payload.present ? { payload: payload.value } : {}),
+    completedActionHandoffId: readShellNavigateHandoffId(
+      readOwnField(value, "completedActionHandoffId").value,
+    ),
+  }
+}

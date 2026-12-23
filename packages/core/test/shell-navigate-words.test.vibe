@@ -1,0 +1,248 @@
+// spec/core/views.md, "Completion requires matching request renderer installation and view identities"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  createShellNavigateViewWsFrame,
+  normalizeCompletedActionHandoffId,
+  normalizeShellNavigateViewPayload,
+} from "../src/events.vibe"
+import {
+  readShellNavigateIdentifier,
+  readShellNavigateLabel,
+  readShellNavigatePath,
+  readShellNavigateSource,
+  readShellNavigateViewType,
+  readShellNavigateViews,
+  snapshotShellNavigateWords,
+} from "../src/shell-navigate-words.vibe"
+
+function cleanPayload(overrides: Record<string, unknown> = {}) {
+  return {
+    viewId: "chat",
+    viewPath: "/chat",
+    viewLabel: "Chat",
+    viewType: "gui",
+    source: "agent",
+    action: "open",
+    subview: "main",
+    views: ["chat", "settings"],
+    layout: "split",
+    placement: "left",
+    alwaysOnTop: true,
+    payload: { threadId: "t-1" },
+    completedActionHandoffId: "h-1",
+    ...overrides,
+  }
+}
+
+describe("shell navigate words", () => {
+  it("reads a clean payload exactly as before", () => {
+    assert.deepStrictEqual(
+      normalizeShellNavigateViewPayload(cleanPayload()),
+      cleanPayload(),
+    )
+    assert.deepStrictEqual(
+      createShellNavigateViewWsFrame({ viewId: "chat" }),
+      { viewId: "chat", type: "shell:navigate:view" },
+    )
+    assert.strictEqual(normalizeCompletedActionHandoffId("abc-1.2:3"), "abc-1.2:3")
+  })
+
+  it("reads identifier words trimmed, keeping case", () => {
+    assert.strictEqual(readShellNavigateIdentifier("  Chat  "), "Chat")
+    assert.strictEqual(
+      normalizeShellNavigateViewPayload({
+        viewId: " chat ",
+        action: " open ",
+        subview: " main ",
+        layout: " split ",
+        placement: " left ",
+      }).viewId,
+      "chat",
+    )
+    const words = snapshotShellNavigateWords({
+      action: " open ",
+      subview: " main ",
+      layout: " split ",
+      placement: " left ",
+    })
+    assert.strictEqual(words.action, "open")
+    assert.strictEqual(words.subview, "main")
+    assert.strictEqual(words.layout, "split")
+    assert.strictEqual(words.placement, "left")
+  })
+
+  it("refuses identifier words that render as nothing or carry controls", () => {
+    for (const value of [
+      "",
+      "   ",
+      "\u200b\u200b",
+      "chat\nsettings",
+      "chat\u202esettings",
+      "ch\u200bat",
+      "two words",
+      "x".repeat(257),
+      42,
+      null,
+    ]) {
+      assert.strictEqual(readShellNavigateIdentifier(value), undefined)
+    }
+    assert.strictEqual(
+      normalizeShellNavigateViewPayload({ viewId: "\u200b" }).viewId,
+      undefined,
+    )
+  })
+
+  it("reads the view path trimmed and refuses control-carrying paths", () => {
+    assert.strictEqual(readShellNavigatePath(" /chat main "), "/chat main")
+    for (const value of [
+      "",
+      "   ",
+      "\u200b",
+      "/chat\r\nX-Injected: 1",
+      "/chat\u202e",
+      `/${"x".repeat(1024)}`,
+      null,
+    ]) {
+      assert.strictEqual(readShellNavigatePath(value), undefined)
+    }
+  })
+
+  it("reads the view label as single-line display text", () => {
+    assert.strictEqual(
+      readShellNavigateLabel("  Chat\n  Settings\u202e "),
+      "Chat Settings",
+    )
+    assert.strictEqual(readShellNavigateLabel("\u200b"), undefined)
+    assert.strictEqual(readShellNavigateLabel("x".repeat(121)), undefined)
+    assert.strictEqual(readShellNavigateLabel(42), undefined)
+  })
+
+  it("holds source and view type to their exact spelling", () => {
+    assert.strictEqual(readShellNavigateSource("agent"), "agent")
+    assert.strictEqual(readShellNavigateSource("user"), "user")
+    assert.strictEqual(readShellNavigateViewType("gui"), "gui")
+    assert.strictEqual(readShellNavigateViewType("tui"), "tui")
+    assert.strictEqual(readShellNavigateViewType("xr"), "xr")
+    for (const value of ["Agent", " agent ", "agent\u200b", "system", ""]) {
+      assert.strictEqual(readShellNavigateSource(value), undefined)
+    }
+    for (const value of ["GUI", " gui ", "gui\u200b", "web", ""]) {
+      assert.strictEqual(readShellNavigateViewType(value), undefined)
+    }
+  })
+
+  it("holds always-on-top and the handoff id exact", () => {
+    assert.strictEqual(
+      normalizeShellNavigateViewPayload({ alwaysOnTop: true }).alwaysOnTop,
+      true,
+    )
+    for (const value of ["true", 1, {}, []]) {
+      assert.strictEqual(
+        normalizeShellNavigateViewPayload({ alwaysOnTop: value })
+          .alwaysOnTop,
+        false,
+      )
+    }
+    assert.strictEqual(normalizeCompletedActionHandoffId("h-1"), "h-1")
+    for (const value of [" h-1 ", "H 1", "h\u200b1", "", "x".repeat(129), 42]) {
+      assert.strictEqual(normalizeCompletedActionHandoffId(value), undefined)
+    }
+  })
+
+  it("reads the view list once, each view once", () => {
+    assert.deepStrictEqual(
+      readShellNavigateViews([" chat ", "chat", " ", "\u200b", "settings", 42]),
+      ["chat", "settings"],
+    )
+    assert.deepStrictEqual(readShellNavigateViews("chat"), ["chat"])
+    assert.strictEqual(readShellNavigateViews([]), undefined)
+    assert.strictEqual(readShellNavigateViews("   "), undefined)
+    assert.strictEqual(readShellNavigateViews({ 0: "chat" }), undefined)
+    const many = Array.from({ length: 200 }, (_, index) => `view-${index}`)
+    assert.strictEqual(readShellNavigateViews(many)?.length, 64)
+  })
+
+  it("does not alias the caller's view list", () => {
+    const views = ["chat"]
+    const normalized = normalizeShellNavigateViewPayload({ views })
+    views.push("settings")
+    assert.deepStrictEqual(normalized.views, ["chat"])
+  })
+
+  it("reads malformed payloads as empty instead of throwing", () => {
+    for (const value of [null, undefined, "chat", 42, ["chat"]]) {
+      const normalized = normalizeShellNavigateViewPayload(value)
+      assert.strictEqual(normalized.viewId, undefined)
+      assert.strictEqual(normalized.alwaysOnTop, false)
+      assert.strictEqual("payload" in normalized, false)
+    }
+    const throwing = Object.defineProperty({}, "viewId", {
+      enumerable: true,
+      get() {
+        throw new Error("unreadable")
+      },
+    })
+    assert.strictEqual(
+      normalizeShellNavigateViewPayload(throwing).viewId,
+      undefined,
+    )
+  })
+
+  it("believes only the payload's own fields", () => {
+    const inherited = Object.create({
+      viewId: "chat",
+      source: "agent",
+      alwaysOnTop: true,
+      payload: { threadId: "t-1" },
+      completedActionHandoffId: "h-1",
+    })
+    const normalized = normalizeShellNavigateViewPayload(inherited)
+    assert.strictEqual(normalized.viewId, undefined)
+    assert.strictEqual(normalized.source, undefined)
+    assert.strictEqual(normalized.alwaysOnTop, false)
+    assert.strictEqual("payload" in normalized, false)
+    assert.strictEqual(normalized.completedActionHandoffId, undefined)
+  })
+
+  it("keeps an own payload, even an undefined one", () => {
+    assert.deepStrictEqual(
+      normalizeShellNavigateViewPayload({ payload: { a: 1 } }).payload,
+      { a: 1 },
+    )
+    assert.strictEqual(
+      "payload" in normalizeShellNavigateViewPayload({ payload: undefined }),
+      true,
+    )
+  })
+
+  it("rebuilds the frame from words that read, under the one type", () => {
+    const frame = createShellNavigateViewWsFrame({
+      viewId: " chat ",
+      source: "agent",
+      alwaysOnTop: false,
+    } as never)
+    assert.deepStrictEqual(frame, {
+      viewId: "chat",
+      source: "agent",
+      alwaysOnTop: false,
+      type: "shell:navigate:view",
+    })
+    const spoofed = createShellNavigateViewWsFrame({
+      type: "evil",
+      viewId: "chat",
+      unknownField: "x",
+    } as never)
+    assert.deepStrictEqual(spoofed, {
+      viewId: "chat",
+      type: "shell:navigate:view",
+    })
+    const respelled = createShellNavigateViewWsFrame({
+      viewId: "chat",
+      source: "Agent",
+    } as never)
+    assert.deepStrictEqual(respelled, {
+      viewId: "chat",
+      type: "shell:navigate:view",
+    })
+  })
+})
