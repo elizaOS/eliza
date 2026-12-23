@@ -83,13 +83,17 @@ export interface PairingAllowlistQuery extends PairingQueryOptions {
   agentId: UUID
 }
 
+export function boundedPairingBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export error InvalidPairingPageOptions { message: string }
 
 export effect function normalizePairingPageOptions(
   options: PairingPageOptions = {},
 ): Required<PairingPageOptions>!InvalidPairingPageOptions {
-  const limit = options.limit ?? DEFAULT_PAIRING_PAGE_LIMIT
-  const offset = options.offset ?? 0
+  const limit = boundedPairingBound(options.limit, DEFAULT_PAIRING_PAGE_LIMIT)
+  const offset = boundedPairingBound(options.offset, 0)
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAIRING_PAGE_LIMIT) {
     throw new InvalidPairingPageOptions({ message: `Pairing page limit must be an integer between 1 and ${MAX_PAIRING_PAGE_LIMIT}` })
   }
