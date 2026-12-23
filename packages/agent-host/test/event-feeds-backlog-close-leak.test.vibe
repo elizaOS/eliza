@@ -1,0 +1,75 @@
+// spec/agent/conversation/events.md, "A feed whose next frame passes 256 KiB, or whose unread bytes would pass 1 MiB, is closed"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { feedsOver, type FeedHub, type FeedSink } from "../src/access/event-feeds.vibe"
+  import { isRefused } from "../src/access/events-port.vibe"
+
+  export async function runBacklogCloseTest() {
+    let sink: FeedSink | undefined
+    let closeCalls = 0
+    let cutCalls = 0
+    let allowNext = true
+    const hub: FeedHub = {
+      subscribe: (_request, givenSink) => {
+        sink = givenSink
+        return {
+          kind: "live",
+          backlog: () => allowNext,
+          close: () => { closeCalls += 1 },
+        }
+      },
+    }
+    const ac = new AbortController()
+    const sub = feedsOver(hub).subscribe({ streams: ["conversation"], clientId: undefined }, ac.signal, () => { cutCalls += 1 })
+    if (isRefused(sub)) throw new Error("unexpected refusal")
+    sink?.deliver({ stream: "conversation", runId: "r1", seq: 1, payload: { ok: true } })
+    allowNext = false
+    sink?.deliver({ stream: "conversation", runId: "r1", seq: 2, payload: { huge: true } })
+    const iter = sub[Symbol.asyncIterator]()
+    const step = await iter.next()
+    return { closeCalls, cutCalls, done: step.done }
+  }
+
+  export async function runBacklogCloseThrowsTest() {
+    let sink: FeedSink | undefined
+    let closeCalls = 0
+    let cutCalls = 0
+    const hub: FeedHub = {
+      subscribe: (_request, givenSink) => {
+        sink = givenSink
+        return {
+          kind: "live",
+          backlog: () => false,
+          close: () => {
+            closeCalls += 1
+            throw new Error("hub close failure")
+          },
+        }
+      },
+    }
+    const ac = new AbortController()
+    const sub = feedsOver(hub).subscribe({ streams: ["conversation"], clientId: undefined }, ac.signal, () => { cutCalls += 1 })
+    if (isRefused(sub)) throw new Error("unexpected refusal")
+    sink?.deliver({ stream: "conversation", runId: "r1", seq: 1, payload: { over: true } })
+    return { closeCalls, cutCalls }
+  }
+}
+import { runBacklogCloseTest, runBacklogCloseThrowsTest } from node
+
+it.effect("feedsOver closes the hub feed when backlog refuses delivery and terminates the iterator", effect () => {
+  const res = try Effect.promise(() => runBacklogCloseTest())
+  try Effect.try(() => {
+    assert.strictEqual(res.closeCalls, 1)
+    assert.strictEqual(res.cutCalls, 1)
+    assert.isTrue(res.done)
+  })
+})
+
+it.effect("feedsOver still calls cut when feed.close throws on backlog overflow", effect () => {
+  const res = try Effect.promise(() => runBacklogCloseThrowsTest())
+  try Effect.try(() => {
+    assert.strictEqual(res.closeCalls, 1)
+    assert.strictEqual(res.cutCalls, 1)
+  })
+})
