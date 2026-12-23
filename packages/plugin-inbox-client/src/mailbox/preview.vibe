@@ -80,7 +80,7 @@ export function sanitizeHeaderValue(value: string): string | null {
 
 export function boundedMailSnippetChars(maxChars: number): number {
   if (maxChars === Number.POSITIVE_INFINITY || maxChars === Number.NEGATIVE_INFINITY) return maxChars
-  return Number.isNaN(maxChars) || maxChars <= 0 ? 180 : Math.trunc(maxChars)
+  return Number.isNaN(maxChars) ? 180 : Math.trunc(maxChars)
 }
 
 export function compactMailSnippet(text: string, maxChars = 180): string {
