@@ -22,12 +22,20 @@ export function foldName(name: string): string {
   return name.trim().toLocaleLowerCase("en-US")
 }
 
+function normalizePath(path: string): string {
+  const trimmed = path.trim()
+  if (trimmed === "") return ""
+  return trimmed.length > 1 ? trimmed.replace(/\/+$/u, "") : trimmed
+}
+
 function folded(view: DeclaredView): DeclaredView {
-  return { ...view, viewId: foldName(view.viewId), label: foldName(view.label), aliases: view.aliases.map(foldName) }
+  return { ...view, viewId: foldName(view.viewId), label: foldName(view.label), path: normalizePath(view.path), aliases: view.aliases.map(foldName) }
 }
 
 function replaces(launched: ViewDeclaration, builtin: PluginView): boolean {
-  return builtin.id === launched.id && builtin.path === launched.path && builtin.viewKind === "preview"
+  return foldName(builtin.id) === foldName(launched.id)
+    && normalizePath(builtin.path ?? "") === normalizePath(launched.path)
+    && builtin.viewKind === "preview"
 }
 
 function pluginViews(plugin: Plugin, installationId: string, launched: readonly ViewDeclaration[]): DeclaredView[] {
@@ -45,7 +53,11 @@ function pluginViews(plugin: Plugin, installationId: string, launched: readonly 
 export effect function declareViews(plugins: readonly Plugin[], launched: readonly ViewDeclaration[]) {
   const refuse = (reason: string) => new ModuleRefused({ module: viewsModuleName, reason })
   const builtins = plugins.flatMap((plugin) => plugin.views ?? []).filter((view) => getViewModalities(view).includes("gui"))
-  const clash = launched.find((own) => builtins.some((view) => (view.id === own.id || view.path === own.path) && !replaces(own, view)))
+  const clash = launched.find((own) => builtins.some((view) => {
+    const viewPath = normalizePath(view.path ?? "")
+    const ownPath = normalizePath(own.path)
+    return (foldName(view.id) === foldName(own.id) || (viewPath !== "" && viewPath === ownPath)) && !replaces(own, view)
+  }))
   if (clash !== undefined) throw refuse(`Launch view ${clash.id} replaces a built-in view`)
   const launchInstallation = newInstallationId()
   const declared = [
