@@ -848,7 +848,7 @@ async function fetchWithR2Retry(
   for (let attempt = 1; ; attempt += 1) {
     try {
       const response = await send();
-      const ambiguous = response.status === 500 || response.status === 502 || response.status === 504;
+      const ambiguous = response.status >= 500;
       if (attempt >= attempts || !R2_RETRYABLE_STATUSES.has(response.status) || (ambiguous && !retryAmbiguous)) return response;
       await cancelBody(response);
     } catch (error) {

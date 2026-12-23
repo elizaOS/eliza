@@ -436,6 +436,32 @@ describe("alchemy.ts hardening and shared Worker helpers", () => {
     expect(keys[0]).toBe("a&lt;b&#99999999;.txt");
   });
 
+  it("does not retry a conditional R2 write or delete after a 503, but still retries 429 and unconditional writes", async () => {
+    const counts = new Map<string, number>();
+    const client = createR2BucketClient({
+      kind: "api",
+      accountId: "acct",
+      bucket: "demo",
+      apiToken: "token",
+      maxRetries: 2,
+      fetch: (input: string | URL | Request, init?: RequestInit) => {
+        const key = `${init?.method ?? "GET"} ${String(input)}`;
+        const count = (counts.get(key) ?? 0) + 1;
+        counts.set(key, count);
+        if (key.includes("conditional-")) return Promise.resolve(new Response("unavailable", { status: 503 }));
+        if (count === 1) {
+          return Promise.resolve(new Response("retry", { status: key.includes("rate-limited") ? 429 : 503 }));
+        }
+        return Promise.resolve(new Response(null, { status: 200, headers: { etag: "v2" } }));
+      },
+    });
+    await expect(client.write("conditional-put", "body", { ifAbsent: true })).rejects.toThrow(/HTTP 503/);
+    await expect(client.delete("conditional-delete", "v1")).rejects.toThrow(/HTTP 503/);
+    await expect(client.write("rate-limited-put", "body", { ifVersion: "v1" })).resolves.toBe("v2");
+    await expect(client.write("unconditional-put", "body")).resolves.toBe("v2");
+    expect([...counts.values()]).toEqual([1, 1, 2, 2]);
+  });
+
   it("provides boundedJsonBody, securityHeaders, and constantTimeTokenEqual", async () => {
     const okReq = new Request("https://example.com", {
       method: "POST",
