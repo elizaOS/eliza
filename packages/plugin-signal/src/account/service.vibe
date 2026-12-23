@@ -475,6 +475,8 @@ function onboardingMethods(core: AccountCore): Pick<
       machine.send({ type: "provisioningReceived", ticket: before.ticket, ok: false, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
     }
     const moved = machine.send({ type: "startLinkQr", deviceName, now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused() }
+    try Ref.set(qrUriRef, undefined)
+    try Ref.set(sasCodeRef, undefined)
     const qr = callApi((api, signal) => api.startLinkQr(deviceName, signal)) catch (failure) => ({ failed: failure })
     if ("failed" in qr) {
       machine.send({ type: "provisioningReceived", ticket: moved.state.ticket, ok: false, now: try Clock.currentTimeMillis }, From.service) catch () => undefined
@@ -490,6 +492,8 @@ function onboardingMethods(core: AccountCore): Pick<
   effect function runStartTransfer(): SignalStatus!SignalAccountRefused {
     if (host.api === undefined) throw notConfigured
     const moved = machine.send({ type: "startDeviceTransfer", now: try Clock.currentTimeMillis }, From.owner) catch effect () => { throw stepRefused() }
+    try Ref.set(qrUriRef, undefined)
+    try Ref.set(sasCodeRef, undefined)
     const started = callApi((api, signal) => api.startTransferSession(signal)) catch (failure) => ({ failed: failure })
     if (!("failed" in started)) {
       try Ref.set(sasCodeRef, started.sasCode)
@@ -864,8 +868,10 @@ export effect function openSignalAccount(host: SignalAccountHost): SignalAccount
         try Ref.set(profileRef, undefined); try Ref.set(devicesRef, []); try Ref.set(qrUriRef, undefined); try Ref.set(sasCodeRef, undefined); try Ref.set(recoveryPhoneRef, undefined)
         if (host.api !== undefined) tryPromise(() => host.api!.forget()) catch () => undefined
         fileReceipt("signal__account", eff.tag, moved)
-      } else if (eff.tag === "StopOnboarding" && host.api !== undefined) {
-        tryPromise(() => host.api!.cancelOnboarding()) catch () => undefined
+      } else if (eff.tag === "StopOnboarding") {
+        try Ref.set(qrUriRef, undefined)
+        try Ref.set(sasCodeRef, undefined)
+        if (host.api !== undefined) tryPromise(() => host.api!.cancelOnboarding()) catch () => undefined
         fileReceipt("signal__account", eff.tag, moved)
       }
     }
