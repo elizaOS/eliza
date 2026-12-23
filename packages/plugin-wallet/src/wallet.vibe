@@ -1032,10 +1032,16 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
         family: net.name, chainId: chain.chainId, asset: "native", symbol: net.nativeSymbol, decimals: net.nativeDecimals,
         atomicUnits: try reach(() => chain.nativeBalance()),
       }
-      const tokens = (try reach(() => chain.tokenHoldings(net.tokens))).map((token): WalletHolding =>
-        ({ family: net.name, chainId: chain.chainId, asset: token.address, symbol: token.symbol, decimals: token.decimals, atomicUnits: token.atomicUnits }))
-      return [native, ...tokens].filter((holding) =>
+      const listed = reach(() => chain.tokenHoldings(net.tokens)) catch () => undefined
+      const tokens = listed === undefined
+        ? (try Effect.forEach(net.tokens, effect (token) =>
+            reach(() => chain.tokenHoldings([token])) catch () => [] as const)).flat()
+        : listed
+      const rows = [native, ...tokens.map((token): WalletHolding =>
+        ({ family: net.name, chainId: chain.chainId, asset: token.address, symbol: token.symbol, decimals: token.decimals, atomicUnits: token.atomicUnits }))].filter((holding) =>
         walletObservationMatches(scope, { sourceAccount: chain.account, onChain: holding.chainId, observedKind: "ReadBalances", assetId: holding.asset }))
+        .filter((holding, index, all) => all.findIndex((other) => other.asset === holding.asset) === index)
+      return { rows, partial: listed === undefined }
     }, sync(() => chain.close()))
   }
 
@@ -1045,8 +1051,8 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
       try present()
       const net = try planOf(selected.family)
       const { address } = try heldAccount(state, selected.family, selected.address)
-      const rows = familyHoldings(net, address) catch () => undefined
-      return { account: { family: net.name, address }, holdings: rows ?? [], unread: rows === undefined ? [net.name] : [] }
+      const readFamily = familyHoldings(net, address) catch () => undefined
+      return { account: { family: net.name, address }, holdings: readFamily?.rows ?? [], unread: readFamily === undefined || readFamily.partial ? [net.name] : [] }
     }
     const now = try Clock.currentTimeMillis
     if (read.holdings !== undefined && now - read.at < holdingsTtlMs) return read.holdings
@@ -1054,8 +1060,8 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
       const net = networkPlan(host.setting, family)
       const unread: WalletFamilyName[] = []
       if (net === undefined) return { rows: [] as WalletHolding[], unread }
-      const rows = familyHoldings(net, accountOf(state, family)) catch () => undefined
-      return rows === undefined ? { rows: [], unread: [net.name] } : { rows, unread }
+      const readFamily = familyHoldings(net, accountOf(state, family)) catch () => undefined
+      return readFamily === undefined ? { rows: [], unread: [net.name] } : { rows: readFamily.rows, unread: readFamily.partial ? [net.name] : unread }
     }, { concurrency: 2 })
     const found: WalletHoldings = { holdings: each.flatMap((family) => family.rows), unread: each.flatMap((family) => family.unread) }
     read.at = now
