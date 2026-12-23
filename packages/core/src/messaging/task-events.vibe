@@ -379,8 +379,12 @@ export interface ReaderRuntime {
   owned: Owned<TaskReader, ReaderEvent, TaskReader, Rejected, ReaderPayload>
 }
 
+export function boundedPollInterval(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export effect function createReader(options: TaskEventReaderOptions, poll: () => void): ReaderRuntime!InvalidPollingInterval {
-  const interval = options.pollIntervalMs ?? 2000
+  const interval = boundedPollInterval(options.pollIntervalMs, 2000)
   if (!Number.isSafeInteger(interval) || interval < 1 || interval > 2147483647) {
     throw new InvalidPollingInterval({ message: "Invalid task event polling interval" })
   }
