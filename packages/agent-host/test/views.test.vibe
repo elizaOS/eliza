@@ -17,7 +17,7 @@ const loaded = {
   launch: {
     load: [viewsModuleName],
     views: [
-      { id: "notes", label: "Notes", path: "/notes", aliases: ["jottings"] },
+      { id: "notes", label: "Notes", path: "/notes", aliases: ["jottings", "my jottings"] },
       { id: "chat", label: "Chat", path: "/chat" },
     ],
   },
@@ -734,6 +734,7 @@ it.effect(`The VIEWS show action prepares a navigation for the turn's renderer b
   const onChat = note?.(agent.agent.runtime, turn({ viewClientId: "c2", viewDelivery: "completed-action", observation: { view: "chat", revision: 3, sensitive: false } }))
   const unbound = note?.(agent.agent.runtime, turn({ observation: { view: "chat", revision: 3, sensitive: false } }))
   const shown = try show(agent, renderer, "Jottings")
+  const spaced = try show(agent, renderer, "my   jottings")
   const unknown = try show(agent, renderer, "nowhere")
   const noRenderer = try show(agent, turn({ viewClientId: "c2" }), "notes")
   const values = shown.values as Record<string, unknown>
@@ -743,7 +744,8 @@ it.effect(`The VIEWS show action prepares a navigation for the turn's renderer b
   const switched = try result(agent, binding, claimIdOf(claimed.body), true)
   try Effect.try(() => {
     assert.isTrue(shown.success)
-    assert.include(action?.description ?? "", "The owner's views are Notes (jottings), Chat.")
+    assert.include(action?.description ?? "", "The owner's views are Notes (jottings, my jottings), Chat.")
+    assert.deepStrictEqual([spaced.success, (spaced.values as Record<string, unknown>).viewId], [true, "notes"])
     assert.include(action?.description ?? "", "Going to a view by its name, such as go home, go to Calendar or back to Notes, is showing that view with VIEWS")
     assert.include(action?.description ?? "", "Tapping, pressing or clicking a control the screen description lists is PROPOSE_DEVICE_ACTION screen_press, not VIEWS.")
     assert.include(onChat ?? "", "The owner's screen showed Chat as they sent this message")
