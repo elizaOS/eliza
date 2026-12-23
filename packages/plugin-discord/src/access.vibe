@@ -73,7 +73,7 @@ export interface DiscordDmAccessResult {
 }
 
 export function isDiscordUserAddressed(
-  message: Pick<Message, "content" | "mentions" | "reference"> & { readonly botUserId?: string },
+  message: Pick<Message, "content" | "mentions" | "reference" | "guild"> & { readonly botUserId?: string },
   botUserId: string | undefined,
   repliedToAuthorId?: string,
 ): boolean {
@@ -81,7 +81,14 @@ export function isDiscordUserAddressed(
   if (message.mentions?.users?.has(botUserId)) return true
   if (repliedToAuthorId && repliedToAuthorId === botUserId) return true
   const content = message.content ?? ""
-  return content.includes(`<@${botUserId}>`) || content.includes(`<@!${botUserId}>`)
+  if (content.includes(`<@${botUserId}>`) || content.includes(`<@!${botUserId}>`)) return true
+  const botRoles = message.guild?.members.me?.roles.cache
+  if (botRoles) {
+    for (const roleId of botRoles.keys()) {
+      if (roleId !== message.guild?.id && (message.mentions?.roles?.has(roleId) || content.includes(`<@&${roleId}>`))) return true
+    }
+  }
+  return false
 }
 
 export function normalizeDiscordSlug(value: string): string {

@@ -427,6 +427,19 @@ describe("Route Discord messages and commands through the account that received 
       { content: "hey <@111111111111111111> check this", mentions: { users: new Map() } as never, reference: null },
       "111111111111111111",
     )
+    const botGuild = { id: "999999999999999999", members: { me: { roles: { cache: new Map([["999999999999999999", {}], ["333333333333333333", {}]]) } } } } as never
+    const roleAddressed = isDiscordUserAddressed(
+      { content: "hey <@&333333333333333333> check this", mentions: { users: new Map(), roles: new Map([["333333333333333333", {}]]) } as never, reference: null, guild: botGuild },
+      "111111111111111111",
+    )
+    const everyoneAddressed = isDiscordUserAddressed(
+      { content: "hey <@&999999999999999999> check this", mentions: { users: new Map(), roles: new Map([["999999999999999999", {}]]) } as never, reference: null, guild: botGuild },
+      "111111111111111111",
+    )
+    const otherRoleAddressed = isDiscordUserAddressed(
+      { content: "hey <@&444444444444444444> check this", mentions: { users: new Map(), roles: new Map([["444444444444444444", {}]]) } as never, reference: null, guild: botGuild },
+      "111111111111111111",
+    )
     const tmp = try Effect.try(() => createTempPath("discord-dm-reg-"))
     const registry = new DmChannelRegistry(`${tmp.dir}/dm.json`)
     registry.record("222222222222222222", "123456789012345678", 1000)
@@ -460,6 +473,9 @@ describe("Route Discord messages and commands through the account that received 
       assert.isFalse(adminBlockedInAllowlist.allowed)
       assert.isTrue(adminAllowedInPairing.allowed)
       assert.isTrue(addressed)
+      assert.isTrue(roleAddressed)
+      assert.isFalse(everyoneAddressed)
+      assert.isFalse(otherRoleAddressed)
       assert.strictEqual(storedEntry?.userId, "123456789012345678")
       assert.isFalse(ssrfLoopback)
       assert.isFalse(ssrfMetadata)
