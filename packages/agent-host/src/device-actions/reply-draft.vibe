@@ -83,13 +83,29 @@ function userText(thread: ReadThread): string {
   ].join("\n\n")
 }
 
+const endsWordChar = /[\p{L}\p{N}\p{M}]$/u
+const startsWordChar = /^[\p{L}\p{N}]/u
+
+function isContractionApostrophe(text: string, index: number): boolean {
+  const ch = text[index]
+  if (ch !== "'" && ch !== "’") return false
+  return index > 0 && index + 1 < text.length
+    && endsWordChar.test(text.slice(Math.max(0, index - 2), index))
+    && startsWordChar.test(text.slice(index + 1, index + 3))
+}
+
 function wrapsWhole(text: string, open: string, close: string): boolean {
   if (text.length < 2 || !text.startsWith(open) || !text.endsWith(close)) return false
-  if (open === close) return !text.slice(1, -1).includes(close)
+  if (open === close) {
+    for (let i = 1; i < text.length - 1; i += 1) {
+      if (text[i] === close && !isContractionApostrophe(text, i)) return false
+    }
+    return true
+  }
   let depth = 0
   for (let i = 0; i < text.length; i += 1) {
     if (text[i] === open) depth += 1
-    else if (text[i] === close) depth -= 1
+    else if (text[i] === close && !isContractionApostrophe(text, i)) depth -= 1
     if (depth === 0 && i < text.length - 1) return false
   }
   return depth === 0

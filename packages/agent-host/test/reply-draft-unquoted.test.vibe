@@ -41,6 +41,10 @@ it.live('reply-draft preserves multiple quoted phrases and handles deeply nested
     '"Yes" or "No"',
     "“".repeat(6_000) + "”".repeat(6_000),
     '  "Sure, see you at 6"  ',
+    "'Don't worry, I'll be there'",
+    "‘Don’t worry, I’ll be there’",
+    "`'Don't worry'`",
+    "'Don't' or 'Do'",
   ]
   const runtime = {
     useModel: async () => outputs.shift() ?? "",
@@ -61,4 +65,20 @@ it.live('reply-draft preserves multiple quoted phrases and handles deeply nested
   // Single surrounding quote pair is still unwrapped cleanly
   const singleQuoted = try Effect.promise(() => Promise.resolve(route!.handler(routeInput(thread))))
   assert.deepStrictEqual(singleQuoted, { status: 200, body: { draft: "Sure, see you at 6" } })
+
+  // Single-quoted draft containing contraction apostrophes still unwraps cleanly
+  const singleContraction = try Effect.promise(() => Promise.resolve(route!.handler(routeInput(thread))))
+  assert.deepStrictEqual(singleContraction, { status: 200, body: { draft: "Don't worry, I'll be there" } })
+
+  // Curly single-quoted draft containing curly contraction apostrophes still unwraps cleanly
+  const curlyContraction = try Effect.promise(() => Promise.resolve(route!.handler(routeInput(thread))))
+  assert.deepStrictEqual(curlyContraction, { status: 200, body: { draft: "Don’t worry, I’ll be there" } })
+
+  // Mixed nested backtick + single quote with contraction unwraps both outer layers cleanly
+  const mixedNested = try Effect.promise(() => Promise.resolve(route!.handler(routeInput(thread))))
+  assert.deepStrictEqual(mixedNested, { status: 200, body: { draft: "Don't worry" } })
+
+  // Multiple single-quoted phrases where one contains a contraction are still preserved intact
+  const multiSingleQuoted = try Effect.promise(() => Promise.resolve(route!.handler(routeInput(thread))))
+  assert.deepStrictEqual(multiSingleQuoted, { status: 200, body: { draft: "'Don't' or 'Do'" } })
 })
