@@ -112,10 +112,10 @@ function header(bytes: Uint8Array): boolean {
 }
 
 function decodeDataUrl(url: string): Uint8Array<ArrayBuffer> | undefined {
-  if (!url.startsWith("data:image/") || !url.includes(";base64,")) return undefined
-  const text = url.slice(url.indexOf(",") + 1)
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return undefined
-  return base64Bytes(text)
+  const matched = /^data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/]+={0,2})$/i.exec(url)
+  if (matched === null || matched[1].length % 4 !== 0) return undefined
+  const bytes = base64Bytes(matched[1])
+  return bytes.length === 0 ? undefined : bytes
 }
 
 function json(value: unknown): string {
@@ -187,6 +187,7 @@ export effect function interpretPdf<A>(mimeType: string, input: Uint8Array, port
     const nativeText = clean(page.nativeText)
     const url = page.render() catch effect () => try fail("page-failed")
     const png = decodeDataUrl(url)
+    if (url.startsWith("data:image/") && png === undefined) return try fail("page-failed")
     try send({ type: "renderPdfPage", pageNumber, imageDecoded: png !== undefined, scope: try current() }, "page-failed")
     const ocr = ports.ocr
     const recognized = ocr === undefined || png === undefined ? undefined : (ocr(pageNumber, png) catch effect () => try fail("page-failed"))
