@@ -109,13 +109,13 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
     for (const msg of params.messages) {
       const role = msg.role === "developer" ? "system" : msg.role === "tool" ? "user" : msg.role
       if (typeof msg.content === "string") {
-        if (msg.content !== "") messages.push({ role, content: msg.content })
+        if (msg.content.trim() !== "") messages.push({ role, content: msg.content })
         continue
       }
       if (!Array.isArray(msg.content)) continue
       const parts: ContentPart[] = []
       for (const part of msg.content) {
-        if (part.type === "text" && "text" in part && typeof part.text === "string" && part.text !== "") {
+        if (part.type === "text" && "text" in part && typeof part.text === "string" && part.text.trim() !== "") {
           parts.push({ type: "text", text: part.text })
         } else {
           const url = imageUrlOf(part)
