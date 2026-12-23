@@ -25,7 +25,8 @@ const answered = {
   access: Schema.optionalKey(Schema.Literals(["granted", "denied", "unsupported"])),
   externalStoragePermissions: Schema.optionalKey(Schema.Boolean),
 }
-schema Volume { id: string; name: string; primary: boolean; free: number; total: number }
+const NamedText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+schema Volume { id: NamedText; name: NamedText; primary: boolean; free: number; total: number }
 schema Entry { path: string; name: string; directory: boolean; mimeType: string; size: number; modified: number; children?: number }
 schema Folder { folder: string; count: number; latest: Entry }
 schema TrashItem { id: string; name: string; origin: string; directory: boolean; mimeType: string; size: number; deletedAt: number; unreadable?: Schema.Undefined }
