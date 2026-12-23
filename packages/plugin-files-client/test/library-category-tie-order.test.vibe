@@ -1,0 +1,67 @@
+import { assert, it } from "@effect/vitest"
+import { compareCategoryEntries } from "../src/storage/library-volume.vibe"
+
+function permutations<T>(rows: T[]): T[][] {
+  if (rows.length <= 1) return [rows]
+  return rows.flatMap((one, at) =>
+    permutations([...rows.slice(0, at), ...rows.slice(at + 1)]).map((rest) => [one, ...rest]))
+}
+
+// One bulk import: every file carries the same modified time, including
+// the same name in two folders, a case-only pair, and composed vs
+// decomposed accents.
+const tied = [
+  "b/photo.jpg",
+  "a/photo.jpg",
+  "a/Photo.jpg",
+  "z.jpg",
+  "a/caf\u00e9.jpg",
+  "a/cafe\u0301.jpg",
+  "m/nested/deep.jpg",
+].map((path) => ({ path, modified: 1_700_000_000_000 }))
+const tiedOrder = [
+  "a/Photo.jpg",
+  "a/cafe\u0301.jpg",
+  "a/caf\u00e9.jpg",
+  "a/photo.jpg",
+  "b/photo.jpg",
+  "m/nested/deep.jpg",
+  "z.jpg",
+].join("|")
+
+it("orders equal-modified category entries the same however the walk visits them", () => {
+  for (const walk of permutations(tied)) {
+    assert.strictEqual([...walk].sort(compareCategoryEntries).map((entry) => entry.path).join("|"), tiedOrder)
+  }
+})
+
+it("puts exactly one of two equal-modified entries before the other", () => {
+  for (const first of tied) {
+    for (const second of tied) {
+      if (first.path === second.path) continue
+      assert.notStrictEqual(compareCategoryEntries(first, second), 0)
+      assert.strictEqual(
+        Math.sign(compareCategoryEntries(first, second)),
+        -Math.sign(compareCategoryEntries(second, first)),
+      )
+    }
+  }
+  assert.strictEqual(compareCategoryEntries(tied[0], tied[0]), 0)
+})
+
+it("keeps newest first wherever the modified times themselves decide", () => {
+  const mixed = [
+    { path: "old.jpg", modified: 100 },
+    { path: "new.jpg", modified: 300 },
+    { path: "mid.jpg", modified: 200 },
+    { path: "epoch.jpg", modified: 0 },
+    { path: "before.jpg", modified: -5 },
+  ]
+  for (const walk of permutations(mixed)) {
+    assert.deepEqual([...walk].sort(compareCategoryEntries).map((entry) => entry.path),
+      ["new.jpg", "mid.jpg", "old.jpg", "epoch.jpg", "before.jpg"])
+  }
+  // A newer file still wins over an alphabetically earlier path.
+  assert.strictEqual(Math.sign(compareCategoryEntries({ path: "z.jpg", modified: 2 }, { path: "a.jpg", modified: 1 })), -1)
+  assert.deepEqual([].sort(compareCategoryEntries), [])
+})
