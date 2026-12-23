@@ -109,7 +109,7 @@ function shaped(pattern: RegExp) {
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const Moment = Schema.Int.check(Schema.isGreaterThan(0))
-const Name = Schema.NullOr(text(256))
+const Name = Schema.NullOr(text(256).check(Schema.makeFilter((name: string) => name === "" || name.trim() !== "")))
 
 const CallLog = Schema.Struct({
   calls: Schema.Array(Schema.Struct({
