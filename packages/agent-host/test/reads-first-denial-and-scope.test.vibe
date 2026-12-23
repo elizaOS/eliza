@@ -23,6 +23,14 @@ it.effect("reads-first honors text-message/call-history denials, trailing polite
     "review",
   )
   assert.strictEqual(
+    senderAddressRequest("Ask me first, then show me the full phone number of my latest text sender"),
+    "review",
+  )
+  assert.strictEqual(
+    senderAddressRequest("Ask me first and then show me the full phone number of my latest text sender"),
+    "review",
+  )
+  assert.strictEqual(
     senderAddressRequest("Let me approve it first, and tell me the complete number that texted me last"),
     "review",
   )
