@@ -1,0 +1,253 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readCharacterConfirmation,
+  readCharacterDocument,
+  readCharacterIdentifier,
+  readCharacterName,
+  readCharacterValidationErrors,
+  snapshotCharacterWords,
+} from "../src/character-words.vibe"
+
+const ID = "11111111-1111-4111-8111-111111111111"
+
+function cleanCharacter() {
+  return {
+    id: ID,
+    name: "Eliza",
+    username: "eliza",
+    system: "You are Eliza.\nBe kind.",
+    templates: { greeting: "Hello {{name}}" },
+    bio: ["An agent."],
+    messageExamples: [
+      { examples: [{ name: "{{name1}}", content: { text: "hi" } }] },
+    ],
+    postExamples: ["gm"],
+    topics: ["ai"],
+    adjectives: ["kind"],
+    documents: ["docs/a.md", { directory: "docs", shared: true }],
+    plugins: ["@elizaos/plugin-sql"],
+    settings: { defaultTemperature: 0.7 },
+    secrets: { API_KEY: "secret" },
+    style: { all: ["be nice"], chat: [], post: [] },
+    advancedPlanning: true,
+    advancedMemory: false,
+  }
+}
+
+describe("character words", () => {
+  it("reads clean words exactly, with positive controls", () => {
+    const words = snapshotCharacterWords(cleanCharacter())
+    assert.strictEqual(words.id, ID)
+    assert.strictEqual(words.name, "Eliza")
+    assert.strictEqual(words.username, "eliza")
+    assert.strictEqual(words.system, "You are Eliza.\nBe kind.")
+    assert.deepStrictEqual(words.templates, { greeting: "Hello {{name}}" })
+    assert.deepStrictEqual(words.bio, ["An agent."])
+    assert.strictEqual(words.messageExamples[0]?.examples[0]?.name, "{{name1}}")
+    assert.deepStrictEqual(words.topics, ["ai"])
+    assert.deepStrictEqual(words.documents, [
+      { item: { case: "path", value: "docs/a.md" } },
+      { item: { case: "directory", value: { path: "docs", shared: true } } },
+    ])
+    assert.deepStrictEqual(words.plugins, ["@elizaos/plugin-sql"])
+    assert.deepStrictEqual(words.settings, { defaultTemperature: 0.7 })
+    assert.deepStrictEqual(words.secrets, { API_KEY: "secret" })
+    assert.deepStrictEqual(words.style, { all: ["be nice"], chat: [], post: [] })
+    assert.strictEqual(words.advancedPlanning, true)
+    assert.strictEqual(words.advancedMemory, false)
+    assert.strictEqual(readCharacterIdentifier(` ${ID} `), ID)
+    assert.strictEqual(readCharacterName(" Eliza "), "Eliza")
+    assert.strictEqual(readCharacterConfirmation(true), true)
+  })
+
+  it("reads a non-record character as empty instead of crashing", () => {
+    for (const input of [null, undefined, "Eliza", 42, [{ name: "x" }]]) {
+      const words = snapshotCharacterWords(input)
+      assert.strictEqual(words.name, undefined)
+      assert.deepStrictEqual(words.bio, [])
+      assert.deepStrictEqual(words.documents, [])
+      assert.deepStrictEqual(words.templates, {})
+    }
+    const words = snapshotCharacterWords({
+      name: "Eliza",
+      get bio(): never {
+        throw new Error("boom")
+      },
+    })
+    assert.strictEqual(words.name, "Eliza")
+    assert.deepStrictEqual(words.bio, [])
+  })
+
+  it("repairs descriptive words and drops blank or non-string ones", () => {
+    const words = snapshotCharacterWords({
+      id: 42,
+      name: "   ",
+      username: " eliza\u200b ",
+      system: "  prompt\u202e\nline two  ",
+    })
+    assert.strictEqual(words.id, undefined)
+    assert.strictEqual(words.name, undefined)
+    assert.strictEqual(words.username, "eliza")
+    assert.strictEqual(words.system, "prompt\nline two")
+    assert.strictEqual(
+      snapshotCharacterWords({ name: `E\n${"x".repeat(5000)}` }).name?.length,
+      128,
+    )
+    assert.strictEqual(readCharacterIdentifier("a b"), undefined)
+    assert.strictEqual(readCharacterIdentifier("a\u200bb"), undefined)
+    assert.strictEqual(readCharacterName({}), undefined)
+  })
+
+  it("reads bio and lists array-only, cleaned, deduped and unaliased", () => {
+    const bio = ["ok", 42, "", null, " two "]
+    const words = snapshotCharacterWords({
+      bio,
+      topics: "ai",
+      adjectives: ["Kind", "kind", " smart "],
+      postExamples: [1, "gm", ""],
+      plugins: "@elizaos/plugin-sql",
+    })
+    assert.deepStrictEqual(words.bio, ["ok", "two"])
+    assert.deepStrictEqual(words.topics, [])
+    assert.deepStrictEqual(words.adjectives, ["Kind", "smart"])
+    assert.deepStrictEqual(words.postExamples, ["gm"])
+    assert.deepStrictEqual(words.plugins, [])
+    bio.push("later")
+    assert.deepStrictEqual(words.bio, ["ok", "two"])
+    assert.deepStrictEqual(snapshotCharacterWords({ bio: " one " }).bio, ["one"])
+    assert.deepStrictEqual(snapshotCharacterWords({ bio: 123 }).bio, [])
+    assert.deepStrictEqual(
+      snapshotCharacterWords({
+        plugins: ["@elizaos/plugin-sql", "@elizaos/plugin-sql", "", "a b", "a\nb"],
+      }).plugins,
+      ["@elizaos/plugin-sql"],
+    )
+  })
+
+  it("reads documents as whole paths, deduped across knowledge", () => {
+    assert.deepStrictEqual(
+      snapshotCharacterWords({ documents: "a.md" }).documents,
+      [{ item: { case: "path", value: "a.md" } }],
+    )
+    assert.deepStrictEqual(
+      snapshotCharacterWords({ documents: { path: "a.md" } }).documents,
+      [{ item: { case: "path", value: "a.md" } }],
+    )
+    assert.deepStrictEqual(
+      snapshotCharacterWords({
+        documents: ["a.md", "  ", "b\nc.md", { path: " d.md " }],
+        knowledge: ["a.md", { directory: "docs", shared: "false" }],
+      }).documents,
+      [
+        { item: { case: "path", value: "a.md" } },
+        { item: { case: "path", value: "d.md" } },
+        { item: { case: "directory", value: { path: "docs" } } },
+      ],
+    )
+    assert.strictEqual(
+      readCharacterDocument({ item: { case: "Path", value: "a.md" }, path: "b.md" }),
+      null,
+    )
+    const item = { item: { case: "path", value: "a.md", extra: 1 } }
+    assert.deepStrictEqual(readCharacterDocument(item), {
+      item: { case: "path", value: "a.md" },
+    })
+    assert.notStrictEqual(readCharacterDocument(item), item)
+  })
+
+  it("reads each message example entry by its own shape", () => {
+    const words = snapshotCharacterWords({
+      messageExamples: [
+        [{ name: "a", content: { text: "one" } }],
+        { examples: [{ name: "b", content: { text: "two" } }, 42, { name: 7, content: "x" }] },
+        { examples: "nope" },
+        [],
+      ],
+    })
+    assert.strictEqual(words.messageExamples.length, 2)
+    assert.strictEqual(words.messageExamples[0]?.examples[0]?.name, "a")
+    assert.strictEqual(words.messageExamples[1]?.examples.length, 1)
+    assert.strictEqual(words.messageExamples[1]?.examples[0]?.name, "b")
+    assert.deepStrictEqual(
+      snapshotCharacterWords({ messageExamples: { examples: [] } })
+        .messageExamples,
+      [],
+    )
+  })
+
+  it("snapshots templates, settings, secrets and style as records", () => {
+    const fn = () => "templated"
+    const words = snapshotCharacterWords({
+      templates: { greeting: " hi ", render: fn, bad: 42, " ": "x" },
+      settings: { defaultTemperature: 0.7, nested: { ok: true }, fn, nan: Number.NaN },
+      secrets: { API_KEY: "s", count: 3, flag: true, bad: {}, " ": "x" },
+      style: { all: "be nice", chat: ["short", ""], extra: ["dropped"] },
+    })
+    assert.deepStrictEqual(words.templates, { greeting: "hi", render: fn })
+    assert.deepStrictEqual(words.settings, {
+      defaultTemperature: 0.7,
+      nested: { ok: true },
+    })
+    assert.deepStrictEqual(words.secrets, { API_KEY: "s", count: 3, flag: true })
+    assert.deepStrictEqual(words.style, { all: [], chat: ["short"], post: [] })
+    for (const input of [
+      { templates: "x" },
+      { settings: "x" },
+      { secrets: ["k"] },
+      { style: "y" },
+    ]) {
+      const snapshot = snapshotCharacterWords(input)
+      assert.deepStrictEqual(snapshot.templates, {})
+      assert.deepStrictEqual(snapshot.settings, {})
+      assert.deepStrictEqual(snapshot.secrets, {})
+      assert.strictEqual(snapshot.style, undefined)
+    }
+  })
+
+  it("keeps a secret named __proto__ as an own key", () => {
+    const secrets = JSON.parse('{"__proto__":"kept","API_KEY":"s"}') as unknown
+    const words = snapshotCharacterWords({ secrets })
+    assert.strictEqual(
+      Object.prototype.hasOwnProperty.call(words.secrets, "__proto__"),
+      true,
+    )
+    assert.strictEqual(words.secrets["__proto__"], "kept")
+    assert.strictEqual(Object.getPrototypeOf(words.secrets), Object.prototype)
+  })
+
+  it("reads authorisation flags exact-literal only", () => {
+    for (const value of ["false", "true", 1, 0, null, {}]) {
+      const words = snapshotCharacterWords({
+        advancedPlanning: value,
+        advancedMemory: value,
+      })
+      assert.strictEqual(words.advancedPlanning, undefined, String(value))
+      assert.strictEqual(words.advancedMemory, undefined, String(value))
+    }
+    assert.strictEqual(readCharacterConfirmation(false), false)
+    assert.strictEqual(readCharacterConfirmation("false"), undefined)
+  })
+
+  it("reads validation errors through the snapshot", () => {
+    assert.deepStrictEqual(
+      readCharacterValidationErrors({
+        issues: [
+          { path: ["name"], message: "Required" },
+          { path: ["documents", 0], message: "Bad\u202e path" },
+          { path: "nope", message: 42 },
+        ],
+      }),
+      ["name: Required", "documents.0: Bad path"],
+    )
+    assert.deepStrictEqual(readCharacterValidationErrors({ message: " nope " }), [
+      "nope",
+    ])
+    assert.deepStrictEqual(readCharacterValidationErrors(null), [
+      "Unknown validation error",
+    ])
+    assert.deepStrictEqual(readCharacterValidationErrors({ issues: "x" }), [
+      "Unknown validation error",
+    ])
+  })
+})
