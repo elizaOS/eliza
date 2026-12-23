@@ -1,0 +1,16 @@
+// spec/os/android/contacts.md, "Story: Change only the contact I reviewed"
+import { assert, it } from "@effect/vitest"
+import { parseAddressBookPage, parseContactDetail } from "../../src/bridges/contacts.vibe"
+
+it.live("no contact is listed or read under a blank lookup", () => effect {
+  const detail = { id: "1", lookup: "lookup-1", displayName: "Ada", givenName: "Ada", familyName: "", starred: false, phoneNumbers: [], emailAddresses: [], version: "a".repeat(64) }
+  const row = { id: "1", lookup: "lookup-1", name: "Ada", starred: false, phones: [], emails: [] }
+  for (const lookup of ["", "   "]) {
+    assert.strictEqual(Exit.isFailure(try Effect.exit(parseContactDetail({ ...detail, lookup }, "1" as never))), true)
+    const page = { contacts: [{ ...row, lookup }], more: false }
+    assert.strictEqual(Exit.isFailure(try Effect.exit(parseAddressBookPage(page, { query: "", limit: 50, start: { tag: "FromFirst" } as never }))), true)
+  }
+  assert.strictEqual((try parseContactDetail(detail, "1" as never)).lookup, "lookup-1")
+  const listed = try parseAddressBookPage({ contacts: [row], more: false }, { query: "", limit: 50, start: { tag: "FromFirst" } as never })
+  assert.strictEqual(listed.contacts[0]?.lookup, "lookup-1")
+})
