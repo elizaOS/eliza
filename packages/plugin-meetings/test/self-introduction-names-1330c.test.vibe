@@ -1,0 +1,27 @@
+// spec/meetings/streams.md, "Story: Buffer per-speaker audio with LocalAgreement confirmation, hard-cap flushes, and generation isolation"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, UUID } from "@elizaos/core"
+import { createMeetingTranscriptionPipeline } from "../src/pipeline.vibe"
+
+it.effect("a speaker who introduces a non-ASCII name or the name Will is attributed (spec/meetings/streams.md, \"Story: Buffer per-speaker audio with LocalAgreement confirmation, hard-cap flushes, and generation isolation\")", effect () => {
+  const pipeline = createMeetingTranscriptionPipeline(
+    {
+      runtime: {} as IAgentRuntime,
+      sessionId: "00000000-0000-4000-8000-000000000001" as UUID,
+      retainAudio: false,
+    },
+    { transcribe: async () => ({ text: "" }) },
+  )
+  const selfIntroduction = (
+    pipeline as unknown as { selfIntroduction: (text: string) => string | null }
+  ).selfIntroduction.bind(pipeline)
+  assert.strictEqual(selfIntroduction("My name is Will Smith."), "Will Smith")
+  assert.strictEqual(selfIntroduction("I am Will."), "Will")
+  assert.strictEqual(selfIntroduction("My name is José García."), "José García")
+  assert.strictEqual(selfIntroduction("I am Łukasz."), "Łukasz")
+  assert.strictEqual(selfIntroduction("My name is Renée."), "Renée")
+  assert.strictEqual(selfIntroduction("Hi, my name is Anaïs Nin and I lead design."), "Anaïs Nin")
+  assert.strictEqual(selfIntroduction("My name is Alice Chen."), "Alice Chen")
+  assert.strictEqual(selfIntroduction("My name is will."), null)
+  assert.strictEqual(selfIntroduction("I am working on it."), null)
+})
