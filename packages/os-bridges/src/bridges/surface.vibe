@@ -133,7 +133,7 @@ schema Bounds { x: number; y: number; width: number; height: number }
 schema Dock { supported: boolean; embedded: boolean; bounds: Bounds }
 schema HelperEntry { permissionGranted: boolean; visible: boolean; fullScreen: boolean }
 schema HelperReturned { presentation: "full-screen" }
-schema HelperReturnFailed { code: string }
+const HelperReturnFailed = Schema.Struct({ code: Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== "")) })
 schema HelperWindowClosed { reason: "website-opened" | "permission-revoked" }
 
 function sameRealm(realm: SurfaceOwnerOptions, event: SurfaceOwnerOptions): boolean {
