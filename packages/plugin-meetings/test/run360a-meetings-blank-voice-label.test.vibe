@@ -8,6 +8,8 @@ describe("parseWebVtt blank-rendering voice label", () => {
       assert.strictEqual(cues[0]?.speakerLabel, undefined)
       assert.strictEqual(cues[0]?.text, "Hello there")
       assert.strictEqual(cues[1]?.speakerLabel, "Ada")
+      assert.strictEqual(cues[2]?.speakerLabel, undefined)
+      assert.strictEqual(cues[2]?.text, "Still here")
     })
   })
 })
