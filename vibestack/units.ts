@@ -647,22 +647,31 @@ function projectionOf(output: any, name: string): Typed | undefined {
   return { ir: { modules: [module], types }, signature: signatureOf(output, name) };
 }
 
-function encodeIrBigInts(value: unknown): unknown {
+/** A plain IR object that itself holds only a tag key, escaped so it is not read back as the value the tag names. */
+const IR_OBJ_TAG = "#vb_obj";
+
+export function encodeIrBigInts(value: unknown): unknown {
   if (typeof value === "bigint") return { "#vb_bigint": value.toString() };
   if (Array.isArray(value)) return value.map(encodeIrBigInts);
   if (!value || typeof value !== "object") return value;
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value)) out[k] = encodeIrBigInts(v);
-  return out;
+  const keys = Object.keys(out);
+  return keys.length === 1 && (keys[0] === "#vb_bigint" || keys[0] === IR_OBJ_TAG) ? { [IR_OBJ_TAG]: out } : out;
 }
 
-function decodeIrBigInts(value: unknown): unknown {
+export function decodeIrBigInts(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(decodeIrBigInts);
   if (!value || typeof value !== "object") return value;
   const rec = value as Record<string, unknown>;
   const keys = Object.keys(rec);
-  if (keys.length === 1 && keys[0] === "#vb_bigint" && typeof rec["#vb_bigint"] === "string") {
+  if (keys.length === 1 && keys[0] === "#vb_bigint" && typeof rec["#vb_bigint"] === "string" && /^-?\d+$/.test(rec["#vb_bigint"])) {
     return BigInt(rec["#vb_bigint"]);
+  }
+  if (keys.length === 1 && keys[0] === IR_OBJ_TAG && rec[IR_OBJ_TAG] !== null && typeof rec[IR_OBJ_TAG] === "object" && !Array.isArray(rec[IR_OBJ_TAG])) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rec[IR_OBJ_TAG] as Record<string, unknown>)) out[k] = decodeIrBigInts(v);
+    return out;
   }
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(rec)) out[k] = decodeIrBigInts(v);
