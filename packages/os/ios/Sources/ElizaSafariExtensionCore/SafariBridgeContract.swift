@@ -150,14 +150,25 @@ public struct SafariAllowlistPolicy: Codable, Equatable, Sendable {
     }
 
     public func isBlocked(_ host: String) -> Bool {
-        let clean = normalizedDomain(host)
-        return blockedDomains.contains { clean == $0 || clean.hasSuffix(".\($0)") }
+        matches(host, in: blockedDomains)
     }
 
     public func isAllowed(_ host: String) -> Bool {
+        if isBlocked(host) { return false }
+        return matches(host, in: allowedDomains)
+    }
+
+    // Policy entries are compared in the same normalized form as the host:
+    // a stored entry such as "Chase.com", "www.chase.com" or
+    // "https://chase.com/" must block exactly like "chase.com", not silently
+    // never match because only the host side was normalized.
+    private func matches(_ host: String, in domains: [String]) -> Bool {
         let clean = normalizedDomain(host)
-        if isBlocked(clean) { return false }
-        return allowedDomains.contains { clean == $0 || clean.hasSuffix(".\($0)") }
+        guard !clean.isEmpty else { return false }
+        return domains.contains { entry in
+            let domain = normalizedDomain(entry)
+            return !domain.isEmpty && (clean == domain || clean.hasSuffix(".\(domain)"))
+        }
     }
 
     func captureRefusal(_ host: String, purpose: SafariCapturePurpose) -> String? {
