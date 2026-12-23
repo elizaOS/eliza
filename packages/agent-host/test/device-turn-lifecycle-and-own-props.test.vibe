@@ -1,0 +1,98 @@
+// spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"; spec/agent/views.md, "The agent prepares a navigation only for the renderer bound to its turn and one view its name resolves to"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { Effect } from "effect"
+  import { stringToUuid, type AgentRuntime, type Memory, type UUID } from "@elizaos/core"
+  import { authenticated } from "../gen/_machine.ts"
+  import { completedActionRenderer, deviceTurnPort, turnLive } from "../src/device-actions/proposal/turn.vibe"
+  import type { DeviceTurn } from "../src/device-actions/proposal/family.vibe"
+
+  export async function runDeviceTurnHardeningTest() {
+    const agentId = stringToUuid("turn-hardening-agent") as UUID
+    const ownerId = stringToUuid("turn-hardening-owner") as UUID
+    const roomId = stringToUuid("turn-hardening-room") as UUID
+
+    // 1. completedActionRenderer must ignore prototype-inherited viewDelivery
+    const inheritedMetadata = Object.create({ viewDelivery: "completed-action" }) as Record<string, unknown>
+    inheritedMetadata.viewClientId = "renderer-1"
+    const spoofedMsg: Memory = {
+      id: stringToUuid("turn-hardening-spoofed") as UUID,
+      entityId: ownerId,
+      agentId,
+      roomId,
+      content: { text: "Open notes", metadata: inheritedMetadata as never },
+    }
+    const inheritedRenderer = completedActionRenderer(spoofedMsg)
+
+    // Own viewDelivery still resolves the renderer
+    const ownMsg: Memory = {
+      ...spoofedMsg,
+      content: {
+        text: "Open notes",
+        metadata: { viewDelivery: "completed-action", viewClientId: "renderer-1" },
+      },
+    }
+    const ownRenderer = completedActionRenderer(ownMsg)
+
+    // 2. If options.agenda(turn) throws during deviceTurnPort.begin(), live must be cleaned up (turnLive(turn) === false)
+    let capturedTurn: DeviceTurn | undefined
+    const runtime = {
+      agentId,
+      character: { name: "Alpha" },
+      adapter: {
+        getConnection: async () => { throw new Error("no-db") },
+      },
+    } as unknown as AgentRuntime
+    const by = authenticated({ agentId, actorId: ownerId, connector: agentId })
+    const port = deviceTurnPort(
+      runtime,
+      () => Effect.succeed(by),
+      {
+        completesReads: false,
+        viewsAllowed: false,
+        agenda: async (turn) => {
+          capturedTurn = turn
+          throw new Error("agenda_probe_failed")
+        },
+      },
+    )
+    let beginError: string | undefined
+    try {
+      await port.begin({
+        headers: new Map(),
+        conversationId: "conv-1",
+        requestId: "req-1",
+        message: {
+          id: stringToUuid("turn-hardening-msg") as UUID,
+          entityId: ownerId,
+          agentId,
+          roomId,
+          content: { text: "hello" },
+        },
+        signal: new AbortController().signal,
+      })
+    } catch (error) {
+      beginError = error instanceof Error ? error.message : String(error)
+    }
+    return {
+      inheritedRenderer,
+      ownRenderer,
+      beginError,
+      capturedDefined: capturedTurn !== undefined,
+      turnStillLiveAfterFailedBegin: capturedTurn !== undefined ? turnLive(capturedTurn) : undefined,
+    }
+  }
+}
+import { runDeviceTurnHardeningTest } from node
+
+it.effect("completedActionRenderer ignores prototype-inherited viewDelivery and deviceTurnPort.begin cleans up live state when agenda fails", effect () => {
+  const res = try Effect.promise(() => runDeviceTurnHardeningTest())
+  try Effect.try(() => {
+    assert.isUndefined(res.inheritedRenderer)
+    assert.strictEqual(res.ownRenderer, "renderer-1")
+    assert.strictEqual(res.beginError, "agenda_probe_failed")
+    assert.isTrue(res.capturedDefined)
+    assert.isFalse(res.turnStillLiveAfterFailedBegin)
+  })
+})
