@@ -1,0 +1,192 @@
+// spec/agent/deviceActions/capabilities.md, "The enabled-view profile changes only against the revision the device read"; spec/agent/deviceActions/index.md, "A revoked enrollment retires every open offer, and nothing offered under it is served again"
+import { assert, it } from "@effect/vitest"
+import type { IDatabaseAdapter } from "@elizaos/core"
+import { changeViewProfile, viewProfile } from "../src/device-actions/store.vibe"
+import { closeTestStore as closed, host, openTestStore as open, scratch } from "./support/kernel.vibe"
+
+module node {
+  import { Effect } from "effect"
+  import { stringToUuid, type IDatabaseAdapter } from "@elizaos/core"
+  import type { RouteInput } from "@elizaos/agent"
+  import { deviceEnrollment } from "../src/device-actions/enrollment.vibe"
+  import { parseLaunch } from "../src/host/launch.vibe"
+  import { launchDocument, launchFrame } from "./support/scratch.ts"
+
+  interface SqlLike {
+    query<Row = Record<string, unknown>>(sql: string, params?: readonly unknown[]): Promise<{ readonly rows: Row[]; readonly affectedRows?: number }>
+  }
+
+  function interceptAdapter(
+    adapter: IDatabaseAdapter,
+    onQuery: (realSql: SqlLike, sql: string, params?: readonly unknown[]) => Promise<{ readonly rows: unknown[]; readonly affectedRows?: number }>,
+  ): IDatabaseAdapter {
+    return Object.assign(Object.create(adapter), {
+      transaction: <A>(work: (tx: IDatabaseAdapter) => Promise<A>) =>
+        adapter.transaction(async (tx) => {
+          const realSql = (await tx.getConnection()) as unknown as SqlLike
+          const wrappedSql: SqlLike = {
+            query: <Row = Record<string, unknown>>(sql: string, params?: readonly unknown[]) =>
+              onQuery(realSql, sql, params) as Promise<{ readonly rows: Row[]; readonly affectedRows?: number }>,
+          }
+          const wrappedTx = Object.assign(Object.create(tx), { getConnection: async () => wrappedSql })
+          return work(wrappedTx as IDatabaseAdapter)
+        }),
+    }) as IDatabaseAdapter
+  }
+
+  function routeInput(body: unknown, headers: Record<string, string>): RouteInput {
+    return {
+      parameters: new Map(),
+      query: new Map(),
+      headers: new Map(Object.entries(headers)),
+      body,
+      rawBodyBytes: 0,
+      signal: new AbortController().signal,
+    }
+  }
+
+  export async function runUnauthenticatedInvalidProfileCheck(adapter: IDatabaseAdapter) {
+    const { launch } = await Effect.runPromise(parseLaunch(JSON.stringify(launchDocument({ callerRole: "owner" })), JSON.stringify(launchFrame())))
+    const agentId = stringToUuid("agent-view-profile-auth")
+    const ownerEntityId = stringToUuid(`device-owner:${agentId}`)
+    const runtime = { agentId, adapter, logger: { error: () => undefined } } as unknown as Parameters<typeof deviceEnrollment>[0]["runtime"]
+    const enrolled = deviceEnrollment({ runtime, launch, ownerEntityId }, true)
+    const setRoute = enrolled.routes.find((r) => r.method === "POST" && r.path === "/api/client-devices/view-profile")
+    const registerRoute = enrolled.routes.find((r) => r.method === "POST" && r.path === "/api/client-devices/register")
+    if (!setRoute || !registerRoute) throw new Error("Missing enrollment routes")
+    const validKey = "a".repeat(64)
+    const wrongKey = "b".repeat(64)
+    const reg = await registerRoute.handler(routeInput({ workflowProtocol: 1 }, { "x-eliza-device-id": agentId, "x-eliza-device-key": validKey }))
+    const invalidAsAnonymous = await setRoute.handler(routeInput({ version: 1, expectedRevision: null, views: ["not-a-view"] }, {}))
+    const invalidAsWrongKey = await setRoute.handler(
+      routeInput({ version: 1, expectedRevision: null, views: ["not-a-view"] }, { "x-eliza-device-id": agentId, "x-eliza-device-key": wrongKey }),
+    )
+    return {
+      registered: "status" in reg ? reg.status : 0,
+      anonymous: "status" in invalidAsAnonymous ? { status: invalidAsAnonymous.status, body: invalidAsAnonymous.body } : undefined,
+      wrongKey: "status" in invalidAsWrongKey ? { status: invalidAsWrongKey.status, body: invalidAsWrongKey.body } : undefined,
+    }
+  }
+
+  export async function runConcurrentRevokeSetProfileRace(adapter: IDatabaseAdapter) {
+    const { launch } = await Effect.runPromise(parseLaunch(JSON.stringify(launchDocument({ callerRole: "owner" })), JSON.stringify(launchFrame())))
+    const agentId = stringToUuid("agent-view-profile-revoke-race")
+    const ownerEntityId = stringToUuid(`device-owner:${agentId}`)
+    const validKey = "c".repeat(64)
+
+    let holdRevokeWrite = false
+    let notifyRevokePaused: (() => void) | undefined
+    let releaseRevoke: (() => void) | undefined
+    const revokePaused = new Promise<void>((resolve) => { notifyRevokePaused = resolve })
+    const revokeReleased = new Promise<void>((resolve) => { releaseRevoke = resolve })
+
+    const racingAdapter = interceptAdapter(adapter, async (realSql, sql, params) => {
+      if (holdRevokeWrite && sql.includes("UPDATE device_enrollment")) {
+        holdRevokeWrite = false
+        notifyRevokePaused?.()
+        await revokeReleased
+      }
+      return realSql.query(sql, params)
+    })
+
+    const runtime = { agentId, adapter: racingAdapter, logger: { error: () => undefined } } as unknown as Parameters<typeof deviceEnrollment>[0]["runtime"]
+    const enrolled = deviceEnrollment({ runtime, launch, ownerEntityId }, true)
+    const registerRoute = enrolled.routes.find((r) => r.method === "POST" && r.path === "/api/client-devices/register")!
+    const revokeRoute = enrolled.routes.find((r) => r.method === "POST" && r.path === "/api/client-devices/revoke")!
+    const setRoute = enrolled.routes.find((r) => r.method === "POST" && r.path === "/api/client-devices/view-profile")!
+    const headers = { "x-eliza-device-id": agentId, "x-eliza-device-key": validKey }
+
+    await registerRoute.handler(routeInput({ workflowProtocol: 1 }, headers))
+
+    // Start revoke first so it holds enrollment lock, pause right before UPDATE device_enrollment
+    holdRevokeWrite = true
+    const revokePromise = Promise.resolve(revokeRoute.handler(routeInput({}, headers)))
+    await revokePaused
+    // Launch setProfile while revoke holds the lock; give it a moment to reach its first await
+    const setPromise = Promise.resolve(setRoute.handler(routeInput({ version: 1, expectedRevision: null, views: ["home", "notes"] }, headers)))
+    await new Promise((r) => setTimeout(r, 30))
+    releaseRevoke?.()
+    const [revokeAnswer, setAnswer] = await Promise.all([revokePromise, setPromise])
+    return {
+      revokeStatus: "status" in revokeAnswer ? revokeAnswer.status : 0,
+      setStatus: "status" in setAnswer ? setAnswer.status : 0,
+      setBody: "status" in setAnswer ? setAnswer.body : undefined,
+    }
+  }
+
+  export async function wrapProfileCasConflict(adapter: IDatabaseAdapter, competitorRevision: string) {
+    const seenSelects: string[] = []
+    let injected = false
+    const wrapped = interceptAdapter(adapter, async (realSql, sql, params) => {
+      if (sql.includes("FROM device_view_profile")) {
+        seenSelects.push(sql)
+        const res = await realSql.query(sql, params)
+        if (!injected) {
+          injected = true
+          await realSql.query(
+            `INSERT INTO device_view_profile (singleton, revision, views) VALUES (true, $1, $2::jsonb)
+             ON CONFLICT (singleton) DO UPDATE SET revision = EXCLUDED.revision, views = EXCLUDED.views`,
+            [competitorRevision, JSON.stringify(["HomeView", "CalendarView"])],
+          )
+        }
+        return res
+      }
+      return realSql.query(sql, params)
+    })
+    return { seenSelects, adapter: wrapped }
+  }
+}
+
+import { runConcurrentRevokeSetProfileRace, runUnauthenticatedInvalidProfileCheck, wrapProfileCasConflict } from node
+
+it.live('POST /api/client-devices/view-profile authenticates before body validation and serializes auth with revoke', effect () => {
+  const state = try scratch("device-view-profile-auth")
+  const opened = try open(state.file("state"), true)
+  const authCheck = try host("check unauthenticated invalid profile", () => runUnauthenticatedInvalidProfileCheck(opened.adapter))
+  assert.strictEqual(authCheck.registered, 200)
+  assert.deepStrictEqual(authCheck.anonymous, { status: 401, body: { error: "device_unauthorized" } })
+  assert.deepStrictEqual(authCheck.wrongKey, { status: 401, body: { error: "device_unauthorized" } })
+  try closed(opened.adapter)
+
+  const raceState = try scratch("device-view-profile-revoke-race")
+  const raceDb = try open(raceState.file("state"), true)
+  const race = try host("race setProfile against revoke", () => runConcurrentRevokeSetProfileRace(raceDb.adapter))
+  assert.strictEqual(race.revokeStatus, 200)
+  assert.strictEqual(race.setStatus, 401)
+  assert.deepStrictEqual(race.setBody, { error: "device_unauthorized" })
+  assert.deepStrictEqual(try viewProfile(raceDb.adapter), { tag: "NoProfile" })
+  try closed(raceDb.adapter)
+}, 120_000)
+
+it.live('writeViewProfile locks with FOR UPDATE and enforces revision CAS against concurrent writers', effect () => {
+  const state = try scratch("device-view-profile-cas")
+  const opened = try open(state.file("state"), true)
+  const competitorRev = "11111111-1111-4111-8111-111111111111"
+
+  // Case 1: Concurrent insert while caller read NoProfile
+  const firstRace = try host("wrap NoProfile CAS race", () => wrapProfileCasConflict(opened.adapter, competitorRev))
+  const firstAttempt = try changeViewProfile(firstRace.adapter, { tag: "NoRevisionRead" }, ["HomeView", "NotesView"])
+  assert.isTrue(firstRace.seenSelects[0]?.includes("FOR UPDATE") === true)
+  assert.strictEqual(firstAttempt.kind, "stale")
+  assert.deepStrictEqual(firstAttempt.profile, { tag: "Profile", revision: competitorRev, views: ["HomeView", "CalendarView"] })
+  assert.deepStrictEqual(try viewProfile(opened.adapter), { tag: "Profile", revision: competitorRev, views: ["HomeView", "CalendarView"] })
+
+  // Case 2: Concurrent update while caller read competitorRev
+  const secondCompetitorRev = "22222222-2222-4222-8222-222222222222"
+  const secondRace = try host("wrap Profile CAS race", () => wrapProfileCasConflict(opened.adapter, secondCompetitorRev))
+  const secondAttempt = try changeViewProfile(secondRace.adapter, { tag: "ReadAt", revision: competitorRev }, ["HomeView"])
+  assert.isTrue(secondRace.seenSelects[0]?.includes("FOR UPDATE") === true)
+  assert.strictEqual(secondAttempt.kind, "stale")
+  assert.deepStrictEqual(secondAttempt.profile, { tag: "Profile", revision: secondCompetitorRev, views: ["HomeView", "CalendarView"] })
+  assert.deepStrictEqual(try viewProfile(opened.adapter), { tag: "Profile", revision: secondCompetitorRev, views: ["HomeView", "CalendarView"] })
+
+  // Case 3: Matching revision succeeds cleanly
+  const clean = try changeViewProfile(opened.adapter, { tag: "ReadAt", revision: secondCompetitorRev }, ["HomeView"])
+  assert.strictEqual(clean.kind, "set")
+  assert.strictEqual(clean.profile.tag, "Profile")
+  if (clean.profile.tag === "Profile") {
+    assert.notStrictEqual(clean.profile.revision, secondCompetitorRev)
+    assert.deepStrictEqual(clean.profile.views, ["HomeView"])
+  }
+  try closed(opened.adapter)
+}, 120_000)

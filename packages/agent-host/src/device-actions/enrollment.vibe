@@ -181,10 +181,10 @@ export function deviceEnrollment(context: Pick<ModuleContext, "runtime" | "launc
   }
 
   effect function setProfile(input: RouteInput): Answer!DeviceStoreUnavailable {
+    if ((try deviceSender(input)) === undefined) return failure(401, "device_unauthorized")
     const change = readViewProfileChange(input.body ?? {}, negotiation(true, input.headers.get(capabilitiesHeader)))
     if (change === undefined) return failure(400, "invalid_view_profile")
-    if ((try deviceSender(input)) === undefined) return failure(401, "device_unauthorized")
-    const written = try lock.withPermits(1)(changeViewProfile(adapter, change.read, change.views))
+    const written = try changeViewProfile(adapter, change.read, change.views)
     switch (written.kind) {
       case "stale": return failure(409, "view_profile_changed")
       case "set": return { status: 200, body: { version: 1, profile: viewProfileWire(written.profile) } }
@@ -213,7 +213,7 @@ export function deviceEnrollment(context: Pick<ModuleContext, "runtime" | "launc
         handler: (input: RouteInput) => answered(lock.withPermits(1)(served(input, true))),
       } satisfies LocalRoute] : []),
       { method: "GET", path: "/api/client-devices/view-profile", handler: (input) => answered(profile(input)) },
-      { method: "POST", path: "/api/client-devices/view-profile", handler: (input) => answered(setProfile(input)) },
+      { method: "POST", path: "/api/client-devices/view-profile", handler: (input) => answered(lock.withPermits(1)(setProfile(input))) },
     ],
   }
 }
