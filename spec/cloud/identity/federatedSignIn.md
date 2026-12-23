@@ -489,7 +489,9 @@ first sight must accept Google's proof of it, so a Google sign-in would land
 on this account too. The identity is linked through `accounts` in the
 transaction that stores the connection, which reads the account's identity
 and address again under its lock. A later Google sign-in opens the same
-account.
+account. The answer is the connection's status with `signInMethodAdded`,
+true only when this connect linked the identity, so the client can tell the
+person that Google now signs them in too.
 
 Any other case links and stores nothing. A different address, an unverified
 one, or an account with no proven address answers `409

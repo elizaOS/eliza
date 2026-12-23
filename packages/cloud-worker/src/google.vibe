@@ -209,20 +209,20 @@ export effect function openDirectRefreshToken(origin: string, rawKey: string | u
   }
 }
 
-effect function status(db: Client, env: GoogleEnv, account: string) {
+effect function connectionStatus(db: Client, env: GoogleEnv, account: string) {
   const { rows } = try query<Connection>(db, "SELECT * FROM cloud_google_connections WHERE account_id = $1", [account])
   const connection = rows[0]
   const configured = enabled(env)
   const capabilities = connection
     ? ["google.basic_identity", ...(connection.mail ? ["google.gmail.triage"] : []), ...(connection.calendar ? ["google.calendar.read"] : []), ...(connection.send_mail ? ["google.gmail.send"] : []), ...(connection.trash_mail ? ["google.gmail.trash"] : []), ...(connection.write_calendar ? ["google.calendar.write"] : [])]
     : []
-  return body(200, {
+  return {
     accountId: account, provider: "google", side: "owner", mode: "cloud_managed", configured, connected: Boolean(connection),
     reason: connection ? "connected" : "disconnected", identity: connection ? { email: connection.email } : null,
     grantedCapabilities: capabilities, grantedScopes: connection ? selectedScopes(connection) : [], expiresAt: null,
     hasRefreshToken: Boolean(connection), connectionId: connection?.id ?? null,
     linkedAt: connection?.linked_at ?? null, lastUsedAt: connection?.last_used_at ?? null
-  })
+  }
 }
 
 function selectedScopes(consent: Capabilities) {
@@ -358,12 +358,13 @@ effect function googleOwner(db: Client, account: string) {
 effect function claimGoogle(db: Client, account: string, subject: string, native: NativeLink) {
   const owner = try googleOwner(db, account)
   if (nativeConnectSubject(owner.subject, owner.email, subject, native.provenEmail) !== subject) throw new AuthorizationFailed()
-  if (owner.subject !== "") return
+  if (owner.subject !== "") return false
   const now = try Clock.currentTimeMillis
   linkIdentity(identityTx(db), account, { method: "GoogleSignIn", subject }, now) catch effect (failure) => {
     if (failure instanceof Refused) throw failure.refusal.code === "IdentityInUse" ? new IdentityInUse() : new AuthorizationFailed()
     throw new DatabaseUnavailable()
   }
+  return true
 }
 
 effect function recheckDeviceWrite(device: DeviceWrite | undefined) {
@@ -376,10 +377,10 @@ effect function recheckDeviceWrite(device: DeviceWrite | undefined) {
 effect function link(env: GoogleEnv, config: Config, db: Client, account: string, profile: { sub: string; email: string }, scopes: Capabilities, refreshToken: string, stateHash: string | null, native?: NativeLink) {
   const id = try (try SecureRandom.SecureRandom).uuidV4()
   const refresh = try seal(config, refreshToken, credentialContext(env, account, profile.sub, scopes))
-  const { rowCount } = try forAccount(db, account, effect {
+  const { rowCount, signInMethodAdded } = try forAccount(db, account, effect {
     try recheckDeviceWrite(native?.device)
-    if (native !== undefined) try claimGoogle(db, account, profile.sub, native)
-    return try query(db, `
+    const added = native === undefined ? false : try claimGoogle(db, account, profile.sub, native)
+    const stored = try query(db, `
     WITH approved AS (
       DELETE FROM cloud_google_authorizations
       WHERE account_id = $1 AND state_hash = $2 AND expires_at > now()
@@ -396,8 +397,10 @@ effect function link(env: GoogleEnv, config: Config, db: Client, account: string
       id = EXCLUDED.id, subject = EXCLUDED.subject, email = EXCLUDED.email, mail = EXCLUDED.mail,
       calendar = EXCLUDED.calendar, send_mail = EXCLUDED.send_mail, trash_mail = EXCLUDED.trash_mail, write_calendar = EXCLUDED.write_calendar, refresh_cipher = EXCLUDED.refresh_cipher, linked_at = now(), last_used_at = NULL
     `, [account, stateHash, id, profile.sub, profile.email, scopes.mail, scopes.calendar, scopes.send_mail, scopes.trash_mail, scopes.write_calendar, refresh])
+    return { rowCount: stored.rowCount, signInMethodAdded: added }
   }, native === undefined ? undefined : { method: "GoogleSignIn", subject: profile.sub })
   if (!rowCount) throw new AuthorizationFailed()
+  return signInMethodAdded
 }
 
 effect function connectNative(request: Request, env: GoogleEnv, db: Client, account: string, device: DeviceWrite) {
@@ -424,8 +427,8 @@ effect function connectNative(request: Request, env: GoogleEnv, db: Client, acco
   const subject = nativeConnectSubject(owner.subject, owner.email, profile.sub, provenEmail)
   const stored = nativeConnectStores(subject, profile.sub, refreshToken !== "", selected, grantedCapabilities(credentials.scope))
   if (!nativeConnectStoresAny(stored)) throw new AuthorizationFailed()
-  try link(env, config, db, account, profile, storedToCapabilities(stored), refreshToken, null, { device, provenEmail })
-  return try status(db, env, account)
+  const signInMethodAdded = try link(env, config, db, account, profile, storedToCapabilities(stored), refreshToken, null, { device, provenEmail })
+  return body(200, { ...(try connectionStatus(db, env, account)), signInMethodAdded })
 }
 
 effect function disconnect(db: Client, account: string, device: DeviceWrite | undefined) {
@@ -892,7 +895,7 @@ effect function routeGoogle(request: Request, env: GoogleEnv, db: Client, accoun
       ? try inboxArrival(request, url, env, db, account, authorization)
       : body(401, { error: "authentication_required" })
     if (path === "/gmail/send/status") return try sentMailReceipt(url, db, account)
-    if (path === "/status") return try status(db, env, account)
+    if (path === "/status") return body(200, try connectionStatus(db, env, account))
     const selected = url.searchParams.get("grantId")
     const now = new Date(try Clock.currentTimeMillis).toISOString()
     if (url.pathname === selectedAttachmentPath) {

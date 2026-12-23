@@ -6142,8 +6142,8 @@ module node {
           const response = await mountedWorker.fetch(new Request(root + "connect/native", {
             method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(selection),
           }), bindings)
-          const answer = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.optionalKey(Schema.String) }))(await response.json())
-          return [response.status, answer.error]
+          const answer = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.optionalKey(Schema.String), signInMethodAdded: Schema.optionalKey(Schema.Boolean) }))(await response.json())
+          return [response.status, answer.error ?? answer.signInMethodAdded]
         }
         return { id: account.id, connect, holds: () => holdings(account.id) }
       }
@@ -6822,8 +6822,8 @@ it.live(`Use mounted Google consent on the web and tablet, send once, ask for ac
       mail: [200, 200, true, "Mail for this mounted account"],
       codeAccount: {
         refused: Array.from({ length: 2 }, () => [409, "google_reconnect_required"]), before: { methods: ["email coded@example.test"], connected: [] },
-        connected: [200, undefined], after: { methods: ["email coded@example.test", "google coded-google"], connected: ["coded-google"] }, sameAccount: true,
-        second: [409, "google_reconnect_required"], again: [[200, undefined], [200, undefined]], limited: [[429, "rate_limited"], 0],
+        connected: [200, true], after: { methods: ["email coded@example.test", "google coded-google"], connected: ["coded-google"] }, sameAccount: true,
+        second: [409, "google_reconnect_required"], again: [[200, false], [200, false]], limited: [[429, "rate_limited"], 0],
         finally: { methods: ["email coded@example.test", "google coded-google"], connected: ["coded-google"] },
         inUse: [409, "identity_in_use"], inUseUnchanged: [{ methods: ["email claimant@example.test"], connected: [] }, true],
         raced: {
@@ -6833,7 +6833,7 @@ it.live(`Use mounted Google consent on the web and tablet, send once, ask for ac
         },
         phone: [[409, "google_reconnect_required"], 0, { methods: ["sms +14155550123"], connected: [] }],
         workspace: [[409, "google_reconnect_required"], { methods: ["email staff@workspace.example"], connected: [] },
-          [200, undefined], { methods: ["email staff@workspace.example", "google inside-workspace"], connected: ["inside-workspace"] }],
+          [200, true], { methods: ["email staff@workspace.example", "google inside-workspace"], connected: ["inside-workspace"] }],
       },
       disconnected: [200, true, 200, true, true, 200, false],
     },
