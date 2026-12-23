@@ -124,6 +124,13 @@ it.effect(`A streamed reply is said a sentence at a time, with dates, times, ran
     "The U.S. economy grew.",
     "Done.",
   ]))
+  const unspaced = takeCompleteSentences("J.K. Rowling wrote it. The U.S. Government announced it. It runs at 3 P.M. He left.", false)
+  try Effect.try(() => assert.deepStrictEqual(unspaced.ready, [
+    "J.K. Rowling wrote it.",
+    "The U.S. Government announced it.",
+    "It runs at 3 P.M.",
+    "He left.",
+  ]))
   for (const partial of ["J. K.", "The U.S."]) {
     const held = takeCompleteSentences(partial, false)
     try Effect.try(() => assert.deepStrictEqual([held.ready, held.consumed], [[], 0]))
