@@ -1,0 +1,75 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  findNextCloseTag,
+  findNextOpenTag,
+  hasReasoningResidue,
+  REASONING_TAG_ALTERNATION,
+  stripPairedTagBlocks,
+  stripReasoningPrefixes,
+  stripSelfClosingTags,
+  stripUnclosedTagSuffix,
+} from "../src/utils/reasoning-tags.vibe"
+
+const paired = (text: unknown, alternation: unknown) =>
+  stripPairedTagBlocks(text as never, alternation as never)
+const selfClosing = (text: unknown, alternation: unknown) =>
+  stripSelfClosingTags(text as never, alternation as never)
+const unclosed = (text: unknown, alternation: unknown) =>
+  stripUnclosedTagSuffix(text as never, alternation as never)
+const open = (text: unknown, from: unknown, alternation: unknown) =>
+  findNextOpenTag(text as never, from as never, alternation as never)
+const close = (text: unknown, from: unknown, alternation: unknown) =>
+  findNextCloseTag(text as never, from as never, alternation as never)
+const prefixes = (text: unknown) => stripReasoningPrefixes(text as never)
+const residue = (text: unknown) => hasReasoningResidue(text as never)
+
+const ALT = REASONING_TAG_ALTERNATION
+const TEXT = "hi <think>secret</think> bye <thinking/> end"
+
+describe("reasoning tag text, alternation and index through one shared reader", () => {
+  it("keeps genuine reasoning tags exactly as a positive control", () => {
+    assert.strictEqual(paired(TEXT, ALT), "hi  bye <thinking/> end")
+    assert.strictEqual(selfClosing(TEXT, ALT), "hi <think>secret</think> bye  end")
+    assert.strictEqual(unclosed("hi <think>secret", ALT), "hi ")
+    assert.strictEqual(prefixes("<think>s</think>answer"), "answer")
+    assert.strictEqual(residue(TEXT), true)
+    assert.strictEqual(residue("plain text"), false)
+    assert.deepStrictEqual(open(TEXT, 0, ALT), { start: 3, end: 10, closing: false })
+    assert.deepStrictEqual(close(TEXT, 0, ALT), { start: 16, end: 24, closing: true })
+    assert.strictEqual(paired("", ALT), "")
+    assert.strictEqual(paired("a <foo>x</foo> b", "foo|bar"), "a  b")
+    assert.deepStrictEqual(open(TEXT, -2, ALT), { start: 3, end: 10, closing: false })
+  })
+
+  it("reads a non-string text as the empty text instead of crashing or posing", () => {
+    for (const bad of [null, undefined, 123, true, [TEXT], new String(TEXT), { toString: () => TEXT }]) {
+      assert.strictEqual(paired(bad, ALT), "")
+      assert.strictEqual(selfClosing(bad, ALT), "")
+      assert.strictEqual(unclosed(bad, ALT), "")
+      assert.strictEqual(prefixes(bad), "")
+      assert.strictEqual(residue(bad), false)
+      assert.strictEqual(open(bad, 0, ALT), null)
+      assert.strictEqual(close(bad, 0, ALT), null)
+    }
+  })
+
+  it("reads a non-string, empty or uncompilable alternation as no tag names", () => {
+    for (const bad of [null, undefined, 123, "", ["think", "thinking"], new String("think"), { toString: () => "thinking" }, "think("]) {
+      assert.strictEqual(paired(TEXT, bad), TEXT)
+      assert.strictEqual(selfClosing(TEXT, bad), TEXT)
+      assert.strictEqual(unclosed("hi <think>secret", bad), "hi <think>secret")
+      assert.strictEqual(open(TEXT, 0, bad), null)
+      assert.strictEqual(close(TEXT, 0, bad), null)
+    }
+  })
+
+  it("reads the scan index as a finite genuine number only", () => {
+    for (const bad of ["3", null, undefined, new Number(3), Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.strictEqual(open(TEXT, bad, ALT), null)
+      assert.strictEqual(close(TEXT, bad, ALT), null)
+    }
+    assert.deepStrictEqual(open(TEXT, 3, ALT), { start: 3, end: 10, closing: false })
+    assert.strictEqual(open(TEXT, 100, ALT), null)
+  })
+})
