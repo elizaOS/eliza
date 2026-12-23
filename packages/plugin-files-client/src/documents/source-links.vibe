@@ -72,7 +72,7 @@ function field(value: unknown, key: string): unknown {
 function referenceKind(reference: unknown): LinkRef {
   if (reference === undefined) return "NoRef"
   if (typeof reference === "string" && /^a1:[a-f0-9]{64}$/.test(reference)) return "AndroidRef"
-  if (typeof reference === "string" && /^b1:[a-f0-9-]{36}$/.test(reference)) return "BrowserRef"
+  if (typeof reference === "string" && /^b1:[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(reference)) return "BrowserRef"
   return "MalformedRef"
 }
 

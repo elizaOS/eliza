@@ -1,0 +1,15 @@
+// spec/files/sourceReferences.md, "Link metadata names approved content without authorizing a read"
+import { assert, it } from "@effect/vitest"
+import { documentSourceOf } from "../src/documents/source-links.vibe"
+
+it('a browser reference is kept only when it is a well-formed UUID (spec/files/sourceReferences.md, "Link metadata names approved content without authorizing a read")', () => {
+  const base = { version: 1, name: "notes.txt", mimeType: "text/plain", sha256: "a".repeat(64), size: 100 }
+  const kept = documentSourceOf({ ...base, reference: "b1:123e4567-e89b-12d3-a456-426614174000" })
+  assert.strictEqual(kept?.reference, "b1:123e4567-e89b-12d3-a456-426614174000")
+  assert.isUndefined(documentSourceOf({ ...base, reference: `b1:${"-".repeat(36)}` })?.reference)
+  assert.isUndefined(documentSourceOf({ ...base, reference: `b1:${"a".repeat(36)}` })?.reference)
+  assert.isUndefined(documentSourceOf({ ...base, reference: "b1:123e4567e89b-12d3-a456-426614174000" })?.reference)
+  assert.isUndefined(documentSourceOf({ ...base, reference: "b1:123E4567-E89B-12D3-A456-426614174000" })?.reference)
+  const android = documentSourceOf({ ...base, reference: `a1:${"b".repeat(64)}` })
+  assert.strictEqual(android?.reference, `a1:${"b".repeat(64)}`)
+})
