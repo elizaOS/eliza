@@ -172,7 +172,7 @@ module node {
     const smartModel = trimmed(opts.smartModel) ?? DEFAULT_MODEL
     const tier = opts.tier ?? "fast"
     const runner = trimmed(opts.runner) ?? "node"
-    const cwd = path.resolve(opts.cwd)
+    const cwd = path.resolve(opts.cwd.trim())
     const smallModel = tier === "smart" ? smartModel : fastModel
     const env: Record<string, string | undefined> = {
       ...Object.fromEntries(Object.entries(opts.extraEnv ?? {}).filter(([key]) => !isAuthorityControlledChildEnvKey(key))),
@@ -187,7 +187,7 @@ module node {
     }
     return {
       command: runner,
-      args: [opts.binPath, "--interactive", "--coding-only"],
+      args: [opts.binPath.trim(), "--interactive", "--coding-only"],
       cwd,
       env,
       credentials: { OPENAI_API_KEY: apiKey },

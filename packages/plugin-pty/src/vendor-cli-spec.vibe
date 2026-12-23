@@ -26,16 +26,18 @@ module node {
 
   /** @throws {Error} */
   export function buildClaudeCliSpec(opts: ClaudeCliSpecOptions): PtySpawnSpec {
-    if (!opts.cwd?.trim()) {
+    const cwd = opts.cwd?.trim()
+    if (!cwd) {
       throw new Error("claude interactive session requires a cwd.")
     }
-    if (!opts.binPath?.trim()) {
+    const binPath = opts.binPath?.trim()
+    if (!binPath) {
       throw new Error("claude interactive session requires a resolved binPath (the claude launcher).")
     }
     return {
-      command: opts.binPath,
+      command: binPath,
       args: [],
-      cwd: path.resolve(opts.cwd),
+      cwd: path.resolve(cwd),
       env: { ...(opts.extraEnv ?? {}) },
       credentials: opts.oauthToken === undefined ? {} : { CLAUDE_CODE_OAUTH_TOKEN: opts.oauthToken },
       label: "claude · interactive",
@@ -45,16 +47,18 @@ module node {
 
   /** @throws {Error} */
   export function buildCodexCliSpec(opts: CodexCliSpecOptions): PtySpawnSpec {
-    if (!opts.cwd?.trim()) {
+    const trimmedCwd = opts.cwd?.trim()
+    if (!trimmedCwd) {
       throw new Error("codex interactive session requires a cwd.")
     }
-    if (!opts.binPath?.trim()) {
+    const binPath = opts.binPath?.trim()
+    if (!binPath) {
       throw new Error("codex interactive session requires a resolved binPath (the codex launcher).")
     }
-    const cwd = path.resolve(opts.cwd)
+    const cwd = path.resolve(trimmedCwd)
     const codexHome = opts.codexHome?.trim()
     return {
-      command: opts.binPath,
+      command: binPath,
       args: [],
       cwd,
       env: {
