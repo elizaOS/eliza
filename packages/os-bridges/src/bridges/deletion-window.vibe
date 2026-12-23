@@ -177,7 +177,7 @@ function entryOf(row: typeof WireEntry.Type): DeferredDeletionEntry {
     window: row.window === undefined ? "WindowExpired" : WINDOWS[row.window],
     hold: phase === "Paused" ? holdOf(row.blocked) : "NotHeld",
     expiresAt: row.expiresAt ?? row.deadline?.expiresAt ?? null,
-    title: row.target?.row?.title || row.target?.fields?.title || row.original?.title || null,
+    title: [row.target?.row?.title, row.target?.fields?.title, row.original?.title].find((title) => title !== undefined && title.trim() !== "") ?? null,
     record: recordOf(row),
   }
 }
