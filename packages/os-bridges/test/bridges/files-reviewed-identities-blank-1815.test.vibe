@@ -1,0 +1,19 @@
+// spec/files/reviewedOperations.md, "A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../../src/bridges/files.vibe"
+import type { ElizaFilesPlugin } from "../../src/bridges/definitions/files.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no reviewed file is confirmed under a blank identity", () => effect {
+  let reply: unknown
+  const files = filesClient({ storageReviewedIdentities: async () => reply } as unknown as ElizaFilesPlugin)
+  for (const reviewed of [[""], ["   "], ["file-1", "  "]]) {
+    reply = { status: "ready", reviewed }
+    assert.strictEqual(try promise(() => failureOf(files.storageReviewedIdentities({} as never))), "MalformedReply")
+  }
+  reply = { status: "ready", reviewed: ["file-1", "file-2"] }
+  assert.deepStrictEqual((try promise(() => files.storageReviewedIdentities({} as never))).reviewed, ["file-1", "file-2"])
+  reply = { status: "ready" }
+  assert.strictEqual((try promise(() => files.storageReviewedIdentities({} as never))).status, "ready")
+})
