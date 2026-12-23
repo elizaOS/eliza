@@ -175,7 +175,7 @@ export const SelectedDocument = Schema.Struct({
 })
 export const PdfPage = Schema.Struct({
   status: Schema.Literals(["rendered", "unavailable", "unsupported", "failed"]),
-  message: Schema.String,
+  message: Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== "")),
   page: Schema.optionalKey(Count),
   pageCount: Schema.optionalKey(Count),
   imageUri: Schema.optionalKey(Schema.String),
