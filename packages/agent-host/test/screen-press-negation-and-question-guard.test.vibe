@@ -89,3 +89,38 @@ it.effect("screenFamily refuses negated, conditional, or informational-question 
     assert.strictEqual(dismissWithoutSaving.kind, "Grounded")
   })
 })
+
+it.effect("screenFamily refuses bare retractions (no/nope/stop/forget it/scratch that/never mind) while still grounding controls literally labelled No or Stop", effect () => {
+  const controls = [
+    { role: "button" as const, label: "Cancel" },
+    { role: "button" as const, label: "Close" },
+    { role: "button" as const, label: "No" },
+    { role: "button" as const, label: "Stop" },
+  ]
+  const cancelOp = readOperation({ type: "screen_press", label: "Cancel" })!
+  const closeOp = readOperation({ type: "screen_press", label: "Close" })!
+  const noOp = readOperation({ type: "screen_press", label: "No" })!
+  const stopOp = readOperation({ type: "screen_press", label: "Stop" })!
+
+  const bareNo = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this, no", controls))
+  const bareStop = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel it, stop", controls))
+  const forgetIt = try screenFamily.ground(closeOp, makeScreenTurn("Close this, forget it", controls))
+  const scratchThat = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this, scratch that", controls))
+  const nope = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this, nope", controls))
+  const neverMind = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this, never mind", controls))
+  const pressNo = try screenFamily.ground(noOp, makeScreenTurn("Press No", controls))
+  const pressStop = try screenFamily.ground(stopOp, makeScreenTurn("Press Stop", controls))
+  const cleanDismiss = try screenFamily.ground(cancelOp, makeScreenTurn("Cancel this", controls))
+
+  try Effect.try(() => {
+    assert.strictEqual(bareNo.kind, "Refused")
+    assert.strictEqual(bareStop.kind, "Refused")
+    assert.strictEqual(forgetIt.kind, "Refused")
+    assert.strictEqual(scratchThat.kind, "Refused")
+    assert.strictEqual(nope.kind, "Refused")
+    assert.strictEqual(neverMind.kind, "Refused")
+    assert.strictEqual(pressNo.kind, "Grounded")
+    assert.strictEqual(pressStop.kind, "Grounded")
+    assert.strictEqual(cleanDismiss.kind, "Grounded")
+  })
+})

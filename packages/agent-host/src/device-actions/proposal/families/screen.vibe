@@ -246,17 +246,23 @@ function dismissed(word: string | undefined, label: string, screen: ScreenDescri
 }
 
 const politeQuestionStart = /^(?:please[ ,]+)?(?:can|could|would) you /iu
-const pressNegatedOrHedged = /\b(?:don['’]t|do not|never|instead|unless|but|then|whether|what|not|maybe|wait|if)\b/u
+const pressNegatedOrHedged = /\b(?:don['’]t|do not|never|instead|unless|but|then|whether|what|not|maybe|wait|if|nope|forget it|scratch that|never mind|nevermind)\b/u
+const pressBareRetraction = /\b(?:no|stop)\b/u
 
 function pressRequest(press: string, reply: ReplyBefore | undefined, screen: ScreenDescription, control: ScreenControl): ScreenRequest {
   const label = normalized(control.label)
   const backOut = answersOf(screen).length === 0 ? null : backOutShape.exec(press)
   if (backOut !== null) return backedOut(backOut[1], backOut[2] === undefined, reply, screen, control) ? "ScreenExplicit" : "ScreenNotAsked"
   if (pressNegatedOrHedged.test(press)) return "ScreenNotAsked"
-  const knownTargets = controlPhrases.get(screen.view)?.get(press) ?? settingTargets(press, screen)
-  if (knownTargets !== undefined) return knownTargets.includes(label) ? "ScreenExplicit" : "ScreenNotAsked"
   const target = pressShape.exec(press)?.[1]
   const phrase = target === undefined ? undefined : phraseOf(target)
+  if (pressBareRetraction.test(press)) {
+    const namesRetractionControl = target !== undefined && phrase !== undefined && namesControl(phrase, control, screen)
+      && pressBareRetraction.test(label) && !pressBareRetraction.test(press.replace(target, ""))
+    if (!namesRetractionControl) return "ScreenNotAsked"
+  }
+  const knownTargets = controlPhrases.get(screen.view)?.get(press) ?? settingTargets(press, screen)
+  if (knownTargets !== undefined) return knownTargets.includes(label) ? "ScreenExplicit" : "ScreenNotAsked"
   if (phrase !== undefined && approvalWords.has(bareOf(phrase))) return bareOf(phrase) === label ? "ScreenUnclear" : "ScreenNotAsked"
   if (phrase !== undefined && namesControl(phrase, control, screen)) return "ScreenExplicit"
   if (dismissed(dismissShape.exec(press)?.[1], label, screen)) return "ScreenExplicit"
