@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedModePriority } from "../src/runtime/dispatch.vibe"
+
+it("NaN mode priority falls back to the default", () => {
+  assert.strictEqual(boundedModePriority(Number.NaN, 100), 100)
+  assert.strictEqual(boundedModePriority(Number.POSITIVE_INFINITY, 100), 100)
+  assert.strictEqual(boundedModePriority(undefined, 100), 100)
+  assert.strictEqual(boundedModePriority(10, 100), 10)
+})
