@@ -156,6 +156,14 @@ function getAllFlags(parsed: ParsedFlags, name: string): readonly string[] {
   return parsed.values.get(name) ?? [];
 }
 
+function resolveServiceArg(parsed: ParsedFlags, subcommand: string): string | undefined {
+  const raw = getFlag(parsed, "service") ?? parsed.positionals[0];
+  if (raw === undefined) return undefined;
+  const service = raw.trim();
+  if (!service) throw new CliUsageError(`${subcommand} requires a non-blank service name`);
+  return service;
+}
+
 function parseHeaderFlags(rawHeaders: readonly string[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const raw of rawHeaders) {
@@ -586,7 +594,7 @@ export async function runEmulateCommand(
     }
 
     if (subcommand === "start" || subcommand === "stop") {
-      const service = getFlag(parsed, "service") ?? parsed.positionals[0];
+      const service = resolveServiceArg(parsed, subcommand);
       const timeoutRaw = getFlag(parsed, "timeout");
       let timeoutMs: number | undefined;
       if (timeoutRaw !== undefined) {
@@ -630,7 +638,7 @@ export async function runEmulateCommand(
     }
 
     if (subcommand === "ps") {
-      const service = getFlag(parsed, "service") ?? parsed.positionals[0];
+      const service = resolveServiceArg(parsed, subcommand);
       const status = await listEmulatorProcesses(resolvedRoot, { service, fetchImpl: io?.fetchImpl });
       if (json) {
         out(
