@@ -823,6 +823,7 @@ export class GoogleSpeakerIdentity {
   private roster = new Map<string, { readonly id: string; readonly displayName: string }>()
   private rosterHandle: CancelableHandle | null = null
   private stopped = false
+  private generation = 0
   private pollInFlight = false
   private attributionInFlight = false
   private readonly startedAt: number
@@ -853,6 +854,7 @@ export class GoogleSpeakerIdentity {
 
   stop(): void {
     this.stopped = true
+    this.generation += 1
     this.rosterHandle?.cancel()
     this.rosterHandle = null
     this.table.clear()
@@ -868,6 +870,7 @@ export class GoogleSpeakerIdentity {
     const last = this.lastAttributionMs.get(track) ?? 0
     if (now - last < GOOGLE_ATTRIBUTION_THROTTLE_MS) return
     this.lastAttributionMs.set(track, now)
+    const generation = this.generation
     this.attributionInFlight = true
     let state: Awaited<ReturnType<GoogleMeetStateReader>>
     try {
@@ -875,7 +878,7 @@ export class GoogleSpeakerIdentity {
     } finally {
       this.attributionInFlight = false
     }
-    if (this.stopped || !state) return
+    if (this.stopped || generation !== this.generation || !state) return
     const { speaking } = state
     if (speaking.length === 1 && speaking[0]) {
       this.vote(track, speaking[0], 1.0)
@@ -899,6 +902,7 @@ export class GoogleSpeakerIdentity {
 
   async pollRoster(): Promise<void> {
     if (this.stopped || this.pollInFlight) return
+    const generation = this.generation
     this.pollInFlight = true
     let state: Awaited<ReturnType<GoogleMeetStateReader>>
     try {
@@ -906,7 +910,7 @@ export class GoogleSpeakerIdentity {
     } finally {
       this.pollInFlight = false
     }
-    if (this.stopped || !state) return
+    if (this.stopped || generation !== this.generation || !state) return
     const next = new Map<string, { readonly id: string; readonly displayName: string }>()
     for (const displayName of state.names) {
       next.set(displayName, { id: displayName, displayName })
