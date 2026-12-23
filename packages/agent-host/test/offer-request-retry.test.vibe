@@ -1,0 +1,72 @@
+import { assert, it } from "@effect/vitest"
+import type { IDatabaseAdapter } from "@elizaos/core"
+import { initial, step } from "../gen/agent__deviceActions.effect.vibe"
+import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
+import { DeviceStoreUnavailable, offerRequest } from "../src/device-actions/store.vibe"
+
+module node {
+  import type { IDatabaseAdapter } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeStaleEnrollmentAdapter(enrolledState: unknown): { adapter: IDatabaseAdapter; seedChecks: () => number } {
+    let lockReads = 0
+    const connection = {
+      async query(text: string) {
+        if (text === "BEGIN" || text === "COMMIT" || text === "ROLLBACK") return { rows: [], affectedRows: 0 }
+        if (text.includes("FROM device_enrollment")) {
+          if (text.includes("FOR UPDATE")) {
+            lockReads += 1
+            return {
+              rows: [{ revision: lockReads + 1, state: enrolledState, incarnation: "11111111-1111-4111-8111-111111111111", owner_controls: [] }],
+              affectedRows: 1,
+            }
+          }
+          return {
+            rows: [{ revision: 1, state: enrolledState, incarnation: "11111111-1111-4111-8111-111111111111", owner_controls: [] }],
+            affectedRows: 1,
+          }
+        }
+        return { rows: [], affectedRows: 0 }
+      },
+    }
+    const adapter = {
+      async getConnection() { return connection },
+      async transaction<A>(fn: (tx: IDatabaseAdapter) => Promise<A>) { return await fn(adapter) },
+    } as unknown as IDatabaseAdapter
+    return { adapter, seedChecks: () => lockReads }
+  }
+}
+import { makeStaleEnrollmentAdapter } from node
+
+it.effect("offerRequest fails with DeviceStoreUnavailable after bounded stale-enrollment retries instead of recursing forever", effect () => {
+  const by = deviceOwner("owner-1", "device-1")
+  const enrolledState = step(initial, {
+    type: "registerDevice",
+    keyHash: "k1",
+    capabilities: ["calendar.day-read.v1"],
+    workflowProtocol: 1,
+  }, by)
+  const { adapter, seedChecks } = makeStaleEnrollmentAdapter(enrolledState)
+
+  const outcome = try Effect.exit(offerRequest(adapter, {
+    type: "offer",
+    proposalId: "prop-stale-1",
+    digest: "prop-stale-1",
+    capability: "calendar.day-read.v1",
+    expiresAt: (try Clock.currentTimeMillis) + 600_000,
+    readBack: false,
+    origin: { requestId: "prop-stale-1", conversationId: "c1", inReplyTo: "m1" },
+  }, by, {
+    operation: { type: "calendar_read_day", date: "2026-12-23" },
+    binding: "NoBinding",
+    boundProfile: { tag: "NoRevisionRead" },
+    need: { required: ["CalendarDayReadV1"], oneOf: [] },
+  }))
+
+  try Effect.try(() => {
+    if (!Exit.isFailure(outcome)) assert.fail("expected offerRequest to fail after bounded stale retries")
+    const err = Cause.squash(outcome.cause)
+    assert.instanceOf(err, DeviceStoreUnavailable)
+    assert.strictEqual(seedChecks(), 5)
+  })
+})
