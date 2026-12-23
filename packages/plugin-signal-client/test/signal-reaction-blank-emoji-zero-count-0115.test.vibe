@@ -1,0 +1,13 @@
+// spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+import { assert, it } from "@effect/vitest"
+import { SignalReactionWire } from "../src/wire.schema.vibe"
+
+it("no Signal reaction is shown named by blanks or counted by nobody", () => {
+  const reaction = { emoji: "\u{1F44D}", count: 3, chosen: true }
+  const decode = Schema.decodeUnknownOption(SignalReactionWire)
+  assert.isTrue(Option.isNone(decode({ ...reaction, emoji: "" })))
+  assert.isTrue(Option.isNone(decode({ ...reaction, emoji: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...reaction, count: 0 })))
+  assert.isTrue(Option.isSome(decode(reaction)))
+  assert.isTrue(Option.isSome(decode({ ...reaction, count: 1, chosen: false })))
+})
