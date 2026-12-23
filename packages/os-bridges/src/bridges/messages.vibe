@@ -328,23 +328,28 @@ effect function withoutQueued<Row extends ThreadRow | MessageRow>(journal: Actio
   return rows.filter((row) => !hidden.has(row.id))
 }
 
-effect function bounded(limit: number, before: number | undefined) {
-  if (!Number.isSafeInteger(limit)) try refuse("invalid-limit")
-  const asked = checkPageAsk(limit, before !== undefined, before !== undefined && Number.isSafeInteger(before) ? before : 0)
+export function boundedMessagePageLimit(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
+effect function bounded(limit: number, before: number | undefined, fallback: number) {
+  const boundedLimit = boundedMessagePageLimit(limit, fallback)
+  if (!Number.isSafeInteger(boundedLimit)) try refuse("invalid-limit")
+  const asked = checkPageAsk(boundedLimit, before !== undefined, before !== undefined && Number.isSafeInteger(before) ? before : 0)
   if (asked === "PageLimitRefused") try refuse("invalid-limit")
   if (asked === "PageDateRefused") try refuse("invalid-cursor")
-  return before === undefined ? { limit } : { limit, before }
+  return before === undefined ? { limit: boundedLimit } : { limit: boundedLimit, before }
 }
 
 effect function listThreads(plugin: MessagesNativePlugin, journal: ActionJournalPlugin, limit: number, before: number | undefined) {
-  const page = try bounded(limit, before)
-  return try withoutQueued(journal, "thread", try checked("listThreads", (raw) => parseThreads(raw, limit), try nativeCall(PLUGIN, "listThreads", () => plugin.listThreads(page))))
+  const page = try bounded(limit, before, 20)
+  return try withoutQueued(journal, "thread", try checked("listThreads", (raw) => parseThreads(raw, page.limit), try nativeCall(PLUGIN, "listThreads", () => plugin.listThreads(page))))
 }
 
 effect function listMessages(plugin: MessagesNativePlugin, journal: ActionJournalPlugin, threadId: ThreadId, limit: number, before: number | undefined) {
   const thread = try requestThread(threadId)
-  const page = try bounded(limit, before)
-  return try withoutQueued(journal, "message", try checked("listMessages", (raw) => parseMessages(raw, thread, limit), try nativeCall(PLUGIN, "listMessages", () => plugin.listMessages({ threadId: thread, ...page }))))
+  const page = try bounded(limit, before, 25)
+  return try withoutQueued(journal, "message", try checked("listMessages", (raw) => parseMessages(raw, thread, page.limit), try nativeCall(PLUGIN, "listMessages", () => plugin.listMessages({ threadId: thread, ...page }))))
 }
 
 effect function threadPage(plugin: MessagesNativePlugin, journal: ActionJournalPlugin, cursor: ThreadCursor | undefined) {
