@@ -1,0 +1,29 @@
+// spec/os/android/files/handoff.md, "A chooser reply reports dispatch only, and a start that comes after the timeout never changes it"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../../src/bridges/files.vibe"
+import type { ElizaFilesPlugin } from "../../src/bridges/definitions/files.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no file selection is read named or typed as nothing", () => effect {
+  let reply: unknown
+  const files = filesClient({ storageSelect: async () => reply } as unknown as ElizaFilesPlugin)
+  const picked = { status: "selected", action: "files", selectionId: "sel-1", name: "notes.txt", mimeType: "text/plain", canRename: true }
+
+  for (const bad of [
+    { ...picked, selectionId: "" },
+    { ...picked, selectionId: "   " },
+    { ...picked, name: "  " },
+    { ...picked, mimeType: "" },
+    { ...picked, uri: "   " },
+  ]) {
+    reply = bad
+    assert.strictEqual(try promise(() => failureOf(files.storageSelect({ path: "/" }))), "MalformedReply")
+  }
+  reply = { ...picked, uri: "content://docs/1" }
+  assert.strictEqual((try promise(() => files.storageSelect({ path: "/" }))).status, "selected")
+  reply = picked
+  assert.strictEqual((try promise(() => files.storageSelect({ path: "/" }))).status, "selected")
+  reply = { status: "denied" }
+  assert.strictEqual((try promise(() => files.storageSelect({ path: "/" }))).status, "denied")
+})
