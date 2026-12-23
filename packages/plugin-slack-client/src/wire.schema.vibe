@@ -131,8 +131,9 @@ export const SlackUserWire = Schema.Struct({
   isBot: Schema.optionalKey(Schema.Boolean),
 })
 export const SlackUsersWire = Schema.Struct({ users: Schema.Array(SlackUserWire) })
+const SearchText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackSearchWire = Schema.Struct({
-  matches: Schema.Array(Schema.Struct({ channel: Text, channelName: Text, ts: Text, user: Text, userName: Text, text: Text, threadTs: Schema.optionalKey(Text), permalink: Text })),
+  matches: Schema.Array(Schema.Struct({ channel: SearchText, channelName: Text, ts: SearchText, user: SearchText, userName: Text, text: Text, threadTs: Schema.optionalKey(Text), permalink: SearchText })),
   total: Count,
 })
 
