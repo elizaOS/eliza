@@ -7,7 +7,7 @@ import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { decodeState as decodeFamily, elapse, initial as noFamily, signIn, type Family } from "../../gen/cloud__identity__sessions.effect.vibe"
 import { sendLimits, sendPerDestination, smsBudgetRefusal, smsSendBudget, verifyPerDestination, verifyPerIp } from "../../gen/cloud__identity__codeChallenges.effect.vibe"
 import { refused, Refused, type Refusal } from "../http/refusal.vibe"
-import { authenticate, type Caller } from "../http/request-auth.vibe"
+import { authenticate, recheckAccessIn, type Caller, type RouteClass } from "../http/request-auth.vibe"
 import { json, sessionReply, jsonBody, type Route, type RouteContext } from "../http/routes.vibe"
 import { Deployment } from "@elizaos/cloud"
 import { deliverSms } from "../providers/sms.vibe"
@@ -245,10 +245,11 @@ effect function inTransaction<A, E, R>(body: (tx: Tx) => A!E!R) {
   return try store.transaction(body)
 }
 
-effect function forSession<A, E, R>(caller: SessionCaller, now: number, body: (tx: Tx, who: Owner, family: Family, secrets: Held) => A!E!R) {
+effect function forSession<A, E, R>(context: RouteContext, caller: SessionCaller, routeClass: RouteClass, body: (tx: Tx, who: Owner, family: Family, secrets: Held) => A!E!R) {
   return try inTransaction(effect (tx: Tx) => {
     const who = try owner(tx, caller.userId)
-    const family = try sessionFamily(tx, caller.sessionKey, now)
+    const family = try sessionFamily(tx, caller.sessionKey, context.now)
+    try recheckAccessIn(tx, context.request.headers.authorization, caller, routeClass)
     return try body(tx, who, family, try held(tx, who.userId))
   })
 }
@@ -333,20 +334,20 @@ effect function sendChallengeCode(context: RouteContext, challengeId: string) {
 }
 
 effect function sendStepUpCode(context: RouteContext, caller: SessionCaller) {
-  const phone = try inTransaction(effect (tx: Tx) => toText((try tx.query("SELECT sms_phone FROM second_factors WHERE key = $1", [caller.userId]))[0]?.sms_phone))
+  const phone = try forSession(context, caller, "SignedSession", effect (_tx: Tx, _who: Owner, _family: Family, secrets: Held) => secrets.smsPhone)
   if (phone === undefined) throw refused("InvalidRequest")
   try sendLimited(context, phone)
   const code = smsCode()
   const digest = try keyedDigest(`step-up:${caller.sessionKey}:${code}`)
-  const expiresAt = try forSession(caller, context.now, effect (tx: Tx, who: Owner, family: Family) => {
+  const sent = try forSession(context, caller, "SignedSession", effect (tx: Tx, who: Owner, family: Family, secrets: Held) => {
     const after = (stepFactors(tx, who, family, { type: "sendStepUpSms" }, { step_up_session: caller.sessionKey, step_up_digest: digest }) catch effect (failure) => match (failure) {
       when Rejected: throw refused("InvalidRequest");
       default: throw failure;
     }).state
-    return after.stepUpCode.tag === "CodeSent" ? after.stepUpCode.codeExpiresAt : context.now
+    return { to: secrets.smsPhone ?? "", expiresAt: after.stepUpCode.tag === "CodeSent" ? after.stepUpCode.codeExpiresAt : context.now }
   })
-  try sendSms(phone, code)
-  return json({ expiresAt })
+  try sendSms(sent.to, code)
+  return json({ expiresAt: sent.expiresAt })
 }
 
 effect function sendMfaSms(context: RouteContext) {
@@ -361,7 +362,7 @@ effect function stepUp(context: RouteContext) {
   const method = methodOf[body.method]
   const code = try sixDigits(body.code)
   try verifyLimited(context, caller.userId)
-  const at = try forSession(caller, context.now, effect (tx: Tx, who: Owner, family: Family, secrets: Held) => {
+  const at = try forSession(context, caller, "SignedSession", effect (tx: Tx, who: Owner, family: Family, secrets: Held) => {
     const before = try current(tx, who, family)
     if (method === "Sms" && isConfirmed(before.factors, method) && before.stepUpCode.tag === "NoCode") {
       throw refused("CredentialProofInvalid")
@@ -382,7 +383,7 @@ effect function stepUp(context: RouteContext) {
 
 effect function readFactors(context: RouteContext) {
   const caller = try sessionOf(context.caller)
-  return json(try forSession(caller, context.now, effect (tx: Tx, who: Owner, family: Family) => try factorsAnswer(tx, who, family, caller)))
+  return json(try forSession(context, caller, "SignedSession", effect (tx: Tx, who: Owner, family: Family) => try factorsAnswer(tx, who, family, caller)))
 }
 
 effect function enrollTotp(context: RouteContext) {
@@ -391,7 +392,7 @@ effect function enrollTotp(context: RouteContext) {
   const issuer = deployment.profile.name
   const seed = newTotpSeed()
   const sealed = try seal("totp-secret", seed)
-  return json(try forSession(caller, context.now, effect (tx: Tx, who: Owner, family: Family) => {
+  return json(try forSession(context, caller, "SignedSession", effect (tx: Tx, who: Owner, family: Family) => {
     const after = (stepFactors(tx, who, family, { type: "enroll", method: "Totp" }, { totp_seed: sealed }) catch effect (failure) => match (failure) {
       when Rejected: throw changeRefusal(failure.state);
       default: throw failure;
@@ -413,7 +414,7 @@ effect function enrollSms(context: RouteContext) {
   try sendLimited(context, body.phone)
   const code = smsCode()
   const digest = try keyedDigest(`setup:${caller.userId}:${code}`)
-  const expiresAt = try forSession(caller, context.now, effect (tx: Tx, who: Owner, family: Family) => {
+  const expiresAt = try forSession(context, caller, "SignedSession", effect (tx: Tx, who: Owner, family: Family) => {
     const after = (stepFactors(tx, who, family, { type: "enroll", method: "Sms" }, { pending_phone: body.phone, setup_digest: digest }) catch effect (failure) => match (failure) {
       when Rejected: throw changeRefusal(failure.state);
       default: throw failure;
@@ -429,7 +430,7 @@ effect function confirmFactor(context: RouteContext, method: FactorMethod) {
   const body = try jsonBody(context, CodeBody)
   const code = try sixDigits(body.code)
   try verifyLimited(context, caller.userId)
-  return json(try forSession(caller, context.now, effect (tx: Tx, who: Owner, family: Family, secrets: Held) => {
+  return json(try forSession(context, caller, "SignedSession", effect (tx: Tx, who: Owner, family: Family, secrets: Held) => {
     const before = try current(tx, who, family)
     const seen = try observe(method, secrets, code, before, `setup:${who.userId}`, secrets.setupDigest)
     const confirmed = factorCodeAccepted(before.factors, method, family.now, seen.codeMatches, seen.matchedStep)
@@ -449,7 +450,7 @@ effect function removeFactor(context: RouteContext) {
   if (wire !== "totp" && wire !== "sms") throw refused("NotFound")
   const method = methodOf[wire]
   const cleared: Columns = method === "Totp" ? { totp_seed: null } : { sms_phone: null, pending_phone: null, setup_digest: null, challenge_digest: null, step_up_digest: null }
-  return json(try forSession(caller, context.now, effect (tx: Tx, who: Owner, family: Family) => {
+  return json(try forSession(context, caller, "StepUp", effect (tx: Tx, who: Owner, family: Family) => {
     stepFactors(tx, who, family, { type: "removeFactor", method }, cleared) catch effect (failure) => match (failure) {
       when Rejected: throw enrollmentOf(failure.state.factors, method).tag === "Absent" ? refused("NotFound") : refused("FreshSessionRequired");
       default: throw failure;

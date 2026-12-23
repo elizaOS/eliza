@@ -1,0 +1,191 @@
+// spec/cloud/identity/secondFactor.md, "Story: Set up and change my second factor"; spec/cloud/identity/secondFactor.md, "Story: Confirm it is me before a sensitive change"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"
+import { assert, describe, it } from "@effect/vitest"
+import { routes as secondFactorRoutes } from "../../src/identity/second-factor.vibe"
+import { Store } from "../../src/store/connection.vibe"
+import { authenticatorCode } from "../support/authenticator.ts"
+import { callAsOwner as asOwner, check, formatRefusal as refusal, serveOnStore, sql, testCloud, type TestCloud } from "../support/cloud.vibe"
+import { callCloud } from "../support/http.ts"
+import { signedIn } from "../support/identity-fixture.ts"
+
+interface Enrolled {
+  readonly secret: string
+}
+
+interface FactorsView {
+  readonly factors: ReadonlyArray<{ readonly id: string; readonly method: string; readonly status: string }>
+  readonly stepUpAt: number | null
+  readonly mfaAt: number | null
+}
+
+effect function enrollTotp(cloud: TestCloud, token: string) {
+  const enrolled = (try asOwner(cloud, token, "/api/v1/auth/mfa/totp/enroll", {})).body as Enrolled
+  const now = try Clock.currentTimeMillis
+  const confirmed = try asOwner(cloud, token, "/api/v1/auth/mfa/totp/confirm", { code: try sync(() => authenticatorCode(enrolled.secret, now)) })
+  try check(() => assert.strictEqual(confirmed.status, 200))
+  return { secret: enrolled.secret, confirmedAt: now }
+}
+
+effect function serveWithPostAuthHook(cloud: TestCloud) {
+  let afterNextTx: (() => void!!) | undefined = undefined
+  const wrapped: Store.Shape = {
+    ...cloud.store,
+    transaction: (body) => effect {
+      const value = try cloud.store.transaction(body)
+      const hook = afterNextTx
+      if (hook !== undefined) {
+        afterNextTx = undefined
+        try hook()
+      }
+      return value
+    }
+  }
+  const url = try serveOnStore({ ...cloud, store: wrapped }, secondFactorRoutes)
+  return {
+    url,
+    arm: (hook: () => void!!) => sync(() => { afterNextTx = hook })
+  }
+}
+
+describe("WP1 Identity: second factor session recheck and revocation", () => {
+  it.live("Rejects a rotated gen-1 access token on removeFactor, stepUp, and sendStepUpCode without modifying factors or stepping up gen-2", () => scoped(effect {
+    const cloud = try testCloud()
+    const { url, arm } = try serveWithPostAuthHook(cloud)
+
+    // Case 1: rotated gen-1 token attempting DELETE /api/v1/auth/mfa/totp
+    const alice = try signedIn(cloud, "alice-rotate-del@example.com")
+    const aliceTotp = try enrollTotp(cloud, alice.accessToken)
+    const aliceStepUp = try asOwner(cloud, alice.accessToken, "/api/v1/auth/mfa/step-up", {
+      method: "totp",
+      code: try sync(() => authenticatorCode(aliceTotp.secret, aliceTotp.confirmedAt, 1))
+    })
+    try check(() => assert.strictEqual(aliceStepUp.status, 200))
+
+    let aliceGen2Token = ""
+    try arm(() => effect {
+      const rotated = try cloud.call("/api/v1/auth/refresh", { json: { refreshToken: alice.refreshToken } })
+      aliceGen2Token = (rotated.body as { readonly accessToken: string }).accessToken
+    })
+    const deleteWithGen1 = try promise(() => callCloud(url, "/api/v1/auth/mfa/totp", {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${alice.accessToken}` }
+    }))
+    const aliceAfter = (try asOwner(cloud, aliceGen2Token, "/api/v1/auth/mfa")).body as FactorsView
+
+    // Case 2: rotated gen-1 token attempting POST /api/v1/auth/mfa/step-up
+    const bob = try signedIn(cloud, "bob-rotate-stepup@example.com")
+    const bobTotp = try enrollTotp(cloud, bob.accessToken)
+    let bobGen2Token = ""
+    try arm(() => effect {
+      const rotated = try cloud.call("/api/v1/auth/refresh", { json: { refreshToken: bob.refreshToken } })
+      bobGen2Token = (rotated.body as { readonly accessToken: string }).accessToken
+    })
+    const bobCode = try sync(() => authenticatorCode(bobTotp.secret, bobTotp.confirmedAt, 1))
+    const stepUpWithGen1 = try promise(() => callCloud(url, "/api/v1/auth/mfa/step-up", {
+      method: "POST",
+      headers: { authorization: `Bearer ${bob.accessToken}` },
+      json: { method: "totp", code: bobCode }
+    }))
+    const bobAfter = (try asOwner(cloud, bobGen2Token, "/api/v1/auth/mfa")).body as FactorsView
+
+    // Case 3: rotated gen-1 token attempting POST /api/v1/auth/mfa/sms/send (step-up SMS)
+    const carol = try signedIn(cloud, "carol-rotate-sms@example.com")
+    try arm(() => effect {
+      try cloud.call("/api/v1/auth/refresh", { json: { refreshToken: carol.refreshToken } })
+    })
+    const sendSmsWithGen1 = try promise(() => callCloud(url, "/api/v1/auth/mfa/sms/send", {
+      method: "POST",
+      headers: { authorization: `Bearer ${carol.accessToken}` },
+      json: {}
+    }))
+
+    try check(() => assert.deepStrictEqual(
+      {
+        deleteWithGen1: refusal(deleteWithGen1),
+        aliceFactorsIntact: aliceAfter.factors,
+        stepUpWithGen1: refusal(stepUpWithGen1),
+        bobGen2StepUpAt: bobAfter.stepUpAt,
+        sendSmsWithGen1: refusal(sendSmsWithGen1)
+      },
+      {
+        deleteWithGen1: "401 authentication_required credential_unknown",
+        aliceFactorsIntact: [{ id: "totp", method: "totp", status: "confirmed" }],
+        stepUpWithGen1: "401 authentication_required credential_unknown",
+        bobGen2StepUpAt: null,
+        sendSmsWithGen1: "401 authentication_required credential_unknown"
+      }
+    ))
+  }))
+
+  it.live("Rejects logged-out and epoch-revoked sessions with 401 on GET /api/v1/auth/mfa (un-enrolled and enrolled) and DELETE /api/v1/auth/mfa/totp", () => scoped(effect {
+    const cloud = try testCloud()
+    const { url, arm } = try serveWithPostAuthHook(cloud)
+
+    // Logged out while un-enrolled
+    const dave = try signedIn(cloud, "dave-logout-empty@example.com")
+    try arm(() => effect {
+      try cloud.call("/api/v1/auth/logout", { method: "POST", headers: { authorization: `Bearer ${dave.accessToken}` } })
+    })
+    const daveRead = try promise(() => callCloud(url, "/api/v1/auth/mfa", {
+      headers: { authorization: `Bearer ${dave.accessToken}` }
+    }))
+
+    // Logged out while enrolled
+    const erin = try signedIn(cloud, "erin-logout-enrolled@example.com")
+    try enrollTotp(cloud, erin.accessToken)
+    try arm(() => effect {
+      try cloud.call("/api/v1/auth/logout", { method: "POST", headers: { authorization: `Bearer ${erin.accessToken}` } })
+    })
+    const erinRead = try promise(() => callCloud(url, "/api/v1/auth/mfa", {
+      headers: { authorization: `Bearer ${erin.accessToken}` }
+    }))
+
+    // Epoch-revoked while un-enrolled
+    const frank = try signedIn(cloud, "frank-epoch-empty@example.com")
+    try arm(() => Effect.ignore(sql(cloud, "UPDATE accounts SET sessions_revoked_before = sessions_revoked_before + 1 WHERE key = $1", [frank.user.id])))
+    const frankRead = try promise(() => callCloud(url, "/api/v1/auth/mfa", {
+      headers: { authorization: `Bearer ${frank.accessToken}` }
+    }))
+
+    // Epoch-revoked while enrolled (GET + DELETE)
+    const grace = try signedIn(cloud, "grace-epoch-enrolled@example.com")
+    const graceTotp = try enrollTotp(cloud, grace.accessToken)
+    const graceStepUp = try asOwner(cloud, grace.accessToken, "/api/v1/auth/mfa/step-up", {
+      method: "totp",
+      code: try sync(() => authenticatorCode(graceTotp.secret, graceTotp.confirmedAt, 1))
+    })
+    try check(() => assert.strictEqual(graceStepUp.status, 200))
+
+    try arm(() => Effect.ignore(sql(cloud, "UPDATE accounts SET sessions_revoked_before = sessions_revoked_before + 1 WHERE key = $1", [grace.user.id])))
+    const graceRead = try promise(() => callCloud(url, "/api/v1/auth/mfa", {
+      headers: { authorization: `Bearer ${grace.accessToken}` }
+    }))
+
+    // Reset epoch to verify DELETE path under epoch revocation too
+    try sql(cloud, "UPDATE accounts SET sessions_revoked_before = 0 WHERE key = $1", [grace.user.id])
+    try arm(() => Effect.ignore(sql(cloud, "UPDATE accounts SET sessions_revoked_before = sessions_revoked_before + 1 WHERE key = $1", [grace.user.id])))
+    const graceDelete = try promise(() => callCloud(url, "/api/v1/auth/mfa/totp", {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${grace.accessToken}` }
+    }))
+    const graceRows = try sql(cloud, "SELECT totp_seed FROM second_factors WHERE key = $1", [grace.user.id])
+
+    try check(() => assert.deepStrictEqual(
+      {
+        daveRead: refusal(daveRead),
+        erinRead: refusal(erinRead),
+        frankRead: refusal(frankRead),
+        graceRead: refusal(graceRead),
+        graceDelete: refusal(graceDelete),
+        graceTotpStillPresent: typeof graceRows[0]?.totp_seed === "string" && graceRows[0].totp_seed.length > 0
+      },
+      {
+        daveRead: "401 authentication_required credential_revoked",
+        erinRead: "401 authentication_required credential_revoked",
+        frankRead: "401 authentication_required credential_revoked",
+        graceRead: "401 authentication_required credential_revoked",
+        graceDelete: "401 authentication_required credential_revoked",
+        graceTotpStillPresent: true
+      }
+    ))
+  }))
+})
