@@ -49,11 +49,21 @@ function slackCoverage(data: unknown): string {
       ...(unreturned === 0 ? [] : [`${unreturned} indexed but not returned`]),
       ...(invalid === 0 ? [] : [`${invalid} without a usable timestamp`]),
     ]
-    const label = workspace.replace(/[!-/:-@[-`{-~]/g, "\\$&")
+    const sanitized = workspace.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim()
+    const label = (sanitized.length === 0 ? "unnamed" : sanitized).replace(/[!-/:-@[-`{-~]/g, "\\$&")
     return `${label} ${coverage}${gaps.length === 0 ? "" : ` (${gaps.join(", ")})`}`
   })
   if (reports.skippedWorkspaces > 0) details.push(`${reports.skippedWorkspaces} unread ${reports.skippedWorkspaces === 1 ? "workspace" : "workspaces"}`)
   return details.length === 0 ? "" : ` (${details.join(". ")})`
+}
+
+function allSlackWorkspacesUnavailable(data: unknown): boolean {
+  const reports = Option.getOrUndefined(slackReports(data))
+  return reports !== undefined && reports.workspaces.length > 0 && reports.workspaces.every(({ coverage }) => coverage === "unavailable")
+}
+
+function hasPayload(record: Record<string, unknown> | undefined): boolean {
+  return record !== undefined && Object.keys(record).some((key) => key !== "actionName")
 }
 
 async function readPhoneMessages(read: ScheduledRecap["readPhoneMessages"], signal: AbortSignal): Promise<RecapRead> {
@@ -78,6 +88,7 @@ export async function readCommunicationsRecap(
   { readPhoneMessages: readNative, startAt, endAt }: ScheduledRecap,
   signal: AbortSignal,
 ): Promise<{ readonly coverage: string; readonly evidence: string }> {
+  signal.throwIfAborted()
   const connected = sources.map(async ({ name, action, limit, scope }): Promise<RecapRead> => {
     const params = limit === undefined ? { startAt, endAt } : { startAt, endAt, limit }
     const unavailable = { coverage: `${name}: unavailable` }
@@ -87,10 +98,17 @@ export async function readCommunicationsRecap(
       }))
       const result = Option.getOrUndefined(await runPromise(Effect.timeoutOption(read, "30 seconds"), { signal }))
       const data = result?.data
-      const covered = recapCoverage(result?.success === true && data !== undefined, data?.complete === true || data?.coverage === "complete")
+      const record = typeof data === "object" && data !== null && !Array.isArray(data) ? data as Record<string, unknown> : undefined
+      const reportedUnavailable = record?.coverage === "unavailable"
+        || (action === "SLACK_SEARCH_MESSAGES" && allSlackWorkspacesUnavailable(data))
+      const hasData = hasPayload(record)
+      const covered = recapCoverage(
+        result?.success === true && hasData && !reportedUnavailable,
+        record?.complete === true || record?.coverage === "complete",
+      )
       const slack = action === "SLACK_SEARCH_MESSAGES" ? slackCoverage(data) : ""
-      if (data === undefined || covered === "RecapUnavailable") {
-        const reason = action === "INBOX_READ" && data?.refusal === "several-accounts"
+      if (!hasData || covered === "RecapUnavailable") {
+        const reason = action === "INBOX_READ" && record?.refusal === "several-accounts"
           ? " (more than one Gmail account has read access)" : slack
         return { coverage: unavailable.coverage + reason }
       }
