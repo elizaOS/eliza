@@ -1,0 +1,24 @@
+// spec/files/screen/shared.md, "A file has a number, a name, a revision that changes whenever the file does, a kind, its size, and the storage volume it is on"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { FileHandles, fileHandles } from "../src/screen/handles.vibe"
+
+it.effect('a handle number is issued only once its spot is stored (spec/files/screen/shared.md, "A file has a number")', effect () => {
+  let refuse = true
+  const bindings = Layer.effect(KeyValueStore.KeyValueStore, effect {
+    const store = try KeyValueStore.KeyValueStore
+    return { ...store, set: (key: string, value: string | Uint8Array) => effect {
+      if (refuse) throw new KeyValueStore.KeyValueStoreError({ message: "The store is full", method: "set", key })
+      try store.set(key, value)
+    } }
+  }) |> Layer.provide(%, KeyValueStore.layerMemory)
+  provide Layer.provide(fileHandles("files/handles-save"), bindings) {
+    const numbered = try FileHandles
+    const spot = { volume: "primary", path: "Download/a.txt" }
+    assert.deepEqual(try numbered.many([spot]), [0])
+    assert.deepEqual(try numbered.spot(1), Option.none())
+    refuse = false
+    assert.deepEqual(try numbered.many([spot]), [1])
+    assert.deepEqual(try numbered.spot(1), Option.some(spot))
+  }
+})
