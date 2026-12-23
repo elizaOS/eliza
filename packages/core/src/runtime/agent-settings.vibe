@@ -11,7 +11,7 @@ import { DEFAULT_PSEUDONYM_BLOCKLIST, PII_SWAP_DISABLED_KINDS_SETTING, PII_SWAP_
 import { redactWithSecrets } from "../security/redact.vibe"
 import { createSecretSwapStableKey, parseSecretSwapExemptValues, pseudonymSaltFromStableKey, SECRET_SWAP_ENABLED_SETTING, SECRET_SWAP_EXEMPT_VALUES_SETTING, SecretSwapSession } from "../security/secret-swap.vibe"
 import { deriveKnownSecrets } from "../security/secrets.vibe"
-import { readSecretSetting, SecretSettingRefused, sealedBy, settingNames, type SecretSettingInput, type SecretSettingInstance, type SettingInstance } from "../kinds/setting.vibe"
+import { readSecretSetting, readSettingDeclaration, readSettingName, SecretSettingRefused, sealedBy, type SecretSettingInput, type SecretSettingInstance, type SettingInstance } from "../kinds/setting.vibe"
 import { decryptStringValue, envelopeKind, getSalt, type UnsafeProductionSalt } from "../settings.vibe"
 import type { Agent, Character } from "../types/agent.vibe"
 import type { LLMModeType } from "../types/model.vibe"
@@ -166,20 +166,22 @@ export effect function restoreSealedKeys(before: ReadonlySet<string>, settings: 
 
 // spec/core/settings.md, "Story: Isolate settings between agents and keys"
 export effect function getSetting(key: string): (string | boolean | number | null)!SettingsFailure!RuntimeKernel {
-  if ((try sealedKeys()).has(key)) throw new SecretSettingRefused({ key })
-  const value = try storedSetting(key)
+  const name = readSettingName(key)
+  if (name !== null && (try sealedKeys()).has(name)) throw new SecretSettingRefused({ key })
+  const value = try storedSetting(name ?? key)
   if (value === "true") return true
   if (value === "false") return false
   return value
 }
 
 export effect function getSecret<S>(setting: SecretSettingInstance, input: SecretSettingInput<S>): (Redacted.Redacted<S> | undefined)!SettingsFailure!RuntimeKernel {
-  const names = settingNames(setting)
+  const declaration = readSettingDeclaration(setting)
+  const names = declaration.names
   for (const name of names) {
     const held = readSecretSetting(input, try storedSetting(name))
     if (held !== undefined) return held
   }
-  if (!setting.fromProcess) return undefined
+  if (!declaration.fromProcess) return undefined
   for (const name of names) {
     const held = readSecretSetting(input, rawEnv(name))
     if (held !== undefined) return held

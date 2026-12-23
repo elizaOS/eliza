@@ -1,6 +1,14 @@
 // spec/kinds/setting.md, "A setting is a key, its aliases, whether it is a credential and whether the process may supply it"; spec/core/settings.md, "A key declared secret never reads as text"; spec/core/settings.md, "A sealed key reaches its owner only through the owner's Schema"
 import { Schemas, sealing } from "../../gen/core__settings.effect.vibe"
 import { owned } from "./setting.egress.vibe"
+import {
+  readSecretSettingText,
+  readSettingDeclaration,
+  readSettingName,
+} from "./setting-words.vibe"
+
+export { readSecretSettingText, readSettingDeclaration, readSettingName }
+export type { SettingDeclaration } from "./setting-words.vibe"
 
 export interface SettingInstance {
   readonly key: string
@@ -16,15 +24,19 @@ export type SecretSettingInput<S> = Schema.Decoder<S> & (string extends S ? neve
 export error SecretSettingRefused { key: string }
 
 export function settingNames(setting: SettingInstance): readonly string[] {
-  return [setting.key, ...setting.aliases]
+  return [...readSettingDeclaration(setting).names]
 }
 
 export function sealedBy(sealed: ReadonlySet<string>, settings: readonly SettingInstance[]): ReadonlySet<string> {
-  return settings.reduce((into, setting) => new Set(sealing([...into], [...settingNames(setting)], setting.secret)), sealed)
+  if (!Array.isArray(settings)) return new Set(sealed)
+  return settings.reduce((into, setting) => {
+    const declaration = readSettingDeclaration(setting)
+    return new Set(sealing([...into], [...declaration.names], declaration.secret))
+  }, sealed)
 }
 
 export function readSecretSetting<S>(input: SecretSettingInput<S>, raw: unknown): Redacted.Redacted<S> | undefined {
-  const text = typeof raw === "string" ? raw.trim() : ""
-  if (text === "") return undefined
+  const text = readSecretSettingText(raw)
+  if (text === null) return undefined
   return Option.getOrUndefined(Option.flatMap(Schema.decodeUnknownOption(Schemas.SecretSettingText)(text), (sealed) => owned(input, sealed)))
 }

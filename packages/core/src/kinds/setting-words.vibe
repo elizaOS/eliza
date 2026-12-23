@@ -1,0 +1,132 @@
+// spec/kinds/setting.md, "A setting is a key, its aliases, whether it is a credential and whether the process may supply it"; spec/core/settings.md, "A key declared secret never reads as text"; spec/core/settings.md, "A sealed key reaches its owner only through the owner's Schema"
+//
+// One shared reader for the setting-declaration family: the key and
+// alias names a declaration claims, whether it is a credential,
+// whether the process may supply it, and the secret text read under
+// those names. Declaring, sealing, looking a secret up and refusing
+// a sealed key all read through here, so a name accepted at one seam
+// is the same name at every seam.
+//
+// A sealed name is protective: believing the declaration is what
+// stops a credential reading back as plain text. A name therefore
+// reads in its plain spelling -- padding and characters that render
+// as nothing are stripped, so a key declared with stray whitespace
+// or an invisible character seals the exact name a later lookup
+// uses instead of a respelling nothing ever asks for. Case is never
+// folded: setting names are identifiers, and two spellings that
+// render differently may be different settings. A name that is
+// blank once stripped, or that still contains whitespace, names no
+// setting and is dropped.
+//
+// The declaration is read once and materialised: key, aliases, the
+// credential flag and the process flag are each read a single time
+// into a plain snapshot, so an accessor cannot seal one name and
+// look another up, or answer "secret" to the sealer and "not
+// secret" to the next reader. Aliases must be an array; a string
+// alias list is not spread into single-character names.
+//
+// The credential flag is protective, so it fails closed: anything
+// other than an exact `false` or an absent/empty value seals the
+// names, including a string `"false"` a config layer handed over.
+// The process flag is granting -- it lets a secret be read from the
+// process environment -- so only an exact `true` grants it; a
+// string `"false"` no longer does.
+
+export interface SettingDeclaration {
+  readonly names: readonly string[]
+  readonly secret: boolean
+  readonly fromProcess: boolean
+}
+
+const MAX_NAME_LENGTH = 256
+const MAX_ALIASES = 64
+// Characters that render as nothing: C0/C1 controls, soft hyphen,
+// combining grapheme joiner, Arabic letter mark, Hangul fillers,
+// Mongolian vowel separators, zero-width and bidi controls, word
+// joiners and interlinear annotation anchors, and the BOM.
+const RENDERS_AS_NOTHING =
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g
+
+export function readSettingName(value: unknown): string | null {
+  if (typeof value !== "string") return null
+  const name = value.replace(RENDERS_AS_NOTHING, "").trim()
+  if (name.length === 0 || name.length > MAX_NAME_LENGTH) return null
+  if (/\s/.test(name)) return null
+  return name
+}
+
+function readField(
+  value: object,
+  key: string,
+): { present: boolean; field: unknown; threw: boolean } {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor === undefined) {
+      // Inherited declaration fields are read once, here, and the
+      // value answered is the value every later reader sees.
+      return { present: key in value, field: value[key as keyof object], threw: false }
+    }
+    return {
+      present: true,
+      field: "value" in descriptor ? descriptor.value : value[key as keyof object],
+      threw: false,
+    }
+  } catch {
+    return { present: false, field: undefined, threw: true }
+  }
+}
+
+function readSecretFlag(value: unknown, threw: boolean): boolean {
+  if (threw) return true
+  return !(
+    value === false
+    || value === undefined
+    || value === null
+    || value === 0
+    || value === ""
+  )
+}
+
+export function readSettingDeclaration(value: unknown): SettingDeclaration {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { names: [], secret: false, fromProcess: false }
+  }
+  const key = readField(value, "key")
+  const aliases = readField(value, "aliases")
+  const secret = readField(value, "secret")
+  const fromProcess = readField(value, "fromProcess")
+
+  const names: string[] = []
+  const seen = new Set<string>()
+  const claim = (candidate: unknown): void => {
+    const name = readSettingName(candidate)
+    if (name === null || seen.has(name)) return
+    seen.add(name)
+    names.push(name)
+  }
+  claim(key.field)
+  if (Array.isArray(aliases.field)) {
+    const count = Math.min(aliases.field.length, MAX_ALIASES)
+    for (let index = 0; index < count; index += 1) {
+      let entry: unknown
+      try {
+        entry = aliases.field[index]
+      } catch {
+        continue
+      }
+      claim(entry)
+    }
+  }
+  return {
+    names,
+    secret: names.length > 0 && readSecretFlag(secret.field, secret.threw),
+    fromProcess: fromProcess.field === true,
+  }
+}
+
+export function readSecretSettingText(value: unknown): string | null {
+  if (typeof value !== "string") return null
+  const text = value.trim()
+  if (text.replace(RENDERS_AS_NOTHING, "").trim().length === 0) return null
+  return text
+}
