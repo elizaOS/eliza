@@ -1,0 +1,23 @@
+// spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
+import { assert, it } from "@effect/vitest"
+import { agentSaves, type AgentSavedPlaceStore } from "../src/saves.vibe"
+
+it.effect("a place with a long name saves under a shortened default label (spec/maps/savedPlaces.md, \"A save under a known key repeats its first outcome, and only a new change writes\")", effect () => {
+  const documents = new Map<string, { readonly revision: number; readonly text: string }>()
+  const store: AgentSavedPlaceStore = {
+    read: (owner) => sync(() => documents.get(owner)),
+    write: (owner, expected, text) => sync(() => {
+      const current = documents.get(owner)
+      if (current?.revision !== expected) return false
+      documents.set(owner, { revision: (current?.revision ?? 0) + 1, text })
+      return true
+    }),
+  }
+  const name = "The International Museum of ".repeat(6).trim()
+  const outcome = try agentSaves(store).save("owner-1", {
+    provider: "test", providerPlaceId: "place-1", name,
+    coordinates: { latitude: 37.8, longitude: -122.4 },
+  })
+  assert.strictEqual(outcome.savedPlace.label, Array.from(name).slice(0, 120).join("").trimEnd())
+  assert.isTrue(outcome.savedPlace.label.length <= 120)
+})
