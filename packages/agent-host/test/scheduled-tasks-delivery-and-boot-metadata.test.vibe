@@ -1,0 +1,97 @@
+// spec/agent/schedule/scheduledTasks.md, "Story: Keep a recurring task exact through retries, races and restarts"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { randomUUID } from "node:crypto"
+  import { Effect } from "effect"
+  import { AgentRuntime, type IDatabaseAdapter, type Task, type UUID } from "@elizaos/core"
+  import { openDeviceStorage } from "../src/storage/index.vibe"
+  import { scheduledTaskService, scheduledTasksTick, startScheduledTaskTicks } from "../src/schedule/scheduled-tasks.vibe"
+  import { mkdtemp, rm } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export async function runScheduledTasksDeliveryAndBootTest() {
+    const dir = await mkdtemp(join(tmpdir(), "eliza-sched-hardening-"))
+    const opened = await openDeviceStorage({ stateDirectory: dir, persistMemory: false, account: null, embeddingDimensions: 0 })
+    try {
+      const deliveriesCalled: string[] = []
+      const tasks = scheduledTaskService({
+        adapter: opened.adapter,
+        processStart: 1_000,
+        defaultDelivery: async () => {
+          deliveriesCalled.push("default")
+          return { kind: "delivered" }
+        },
+      })
+
+      // 1. Register original delivery handler via initial task creation
+      const created = await Effect.runPromise(tasks.create({
+        kind: "custom-kind",
+        ownerVisible: true,
+        promptInstructions: "Original",
+        trigger: { kind: "manual" },
+        idempotencyKey: "idem-1",
+        delivery: async () => {
+          deliveriesCalled.push("original")
+          return { kind: "delivered" }
+        },
+      }))
+
+      // 2. Idempotency replay with a DIFFERENT delivery handler must NOT clobber the registered handler
+      const replayed = await Effect.runPromise(tasks.create({
+        kind: "custom-kind",
+        ownerVisible: true,
+        promptInstructions: "Original",
+        trigger: { kind: "manual" },
+        idempotencyKey: "idem-1",
+        delivery: async () => {
+          deliveriesCalled.push("hijacked")
+          return { kind: "delivered" }
+        },
+      }))
+
+      await Effect.runPromise(tasks.fire(created.task.taskId))
+
+      // 3. bootWrite must preserve existing metadata.updatedAt when updating an existing AGENT_SCHEDULED_TASKS task
+      const existingUpdatedAt = 1_700_000_000_000
+      const taskId = randomUUID() as UUID
+      let updatedMetadata: Record<string, unknown> | undefined
+      const fakeAdapter = {
+        ...opened.adapter,
+        getTasksByName: async (name: string): Promise<Task[]> => name === scheduledTasksTick
+          ? [{ id: taskId, name, description: "tick", tags: ["queue", "repeat"], metadata: { updatedAt: existingUpdatedAt, updateInterval: 60_000, baseInterval: 60_000, blocking: true } }]
+          : [],
+        deleteTasks: async () => undefined,
+        createTasks: async () => [],
+        updateTasks: async (updates: readonly { id: UUID; task: Partial<Task> }[]) => {
+          updatedMetadata = updates[0]?.task.metadata as Record<string, unknown> | undefined
+        },
+      } as unknown as IDatabaseAdapter
+
+      const runtime = new AgentRuntime({ agentId: opened.agentId, character: { name: "SchedTest", bio: [] } })
+      runtime.registerDatabaseAdapter(fakeAdapter)
+      const ticking = await Effect.runPromise(startScheduledTaskTicks(runtime, tasks))
+      await Effect.runPromise(ticking.stop())
+
+      return {
+        replayedKind: replayed.kind,
+        deliveriesCalled,
+        preservedUpdatedAt: updatedMetadata?.updatedAt,
+      }
+    } finally {
+      await opened.adapter.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+}
+import { runScheduledTasksDeliveryAndBootTest } from node
+
+it.effect('scheduledTaskService does not overwrite kind delivery on idempotency replay and startScheduledTaskTicks preserves updatedAt on reboot (spec/agent/schedule/scheduledTasks.md, "Story: Keep a recurring task exact through retries, races and restarts")', effect () => {
+  const res = try Effect.promise(() => runScheduledTasksDeliveryAndBootTest())
+  try Effect.try(() => {
+    assert.strictEqual(res.replayedKind, "existing")
+    assert.deepStrictEqual(res.deliveriesCalled, ["original"])
+    assert.strictEqual(res.preservedUpdatedAt, 1_700_000_000_000)
+  })
+})
