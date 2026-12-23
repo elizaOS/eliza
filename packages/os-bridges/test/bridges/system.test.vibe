@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { receiptOf } from "../../src/bridges/bridge.vibe"
 import { locationClient } from "../../src/bridges/location.vibe"
-import { createLauncher, createSystemLauncherBridge, deviceSetupClient, systemClient } from "../../src/bridges/system.vibe"
+import { createLauncher, createSystemLauncherBridge, deviceSetupClient, sanitizeCrashEntries, systemClient } from "../../src/bridges/system.vibe"
 
 module android {
   import { CapacitorException, registerPlugin } from "@capacitor/core"
@@ -426,4 +426,19 @@ it.live("Show my apps and open the one I chose (spec/os/android/home.md, \"Story
       launched: ["launchApp:org.example.notes", "launchApp:org.example.maps", "launchApp:org.example.notes"],
     },
   ))
+})
+
+it.live("Keep the same tied crash entries at the cap, whichever order they were reported in (spec/os/android/system.md, \"A problem entry shows only the fields its source allows\")", () => effect {
+  const now = 1800000000000
+  const newer = Array.from({ length: 49 }, (_, index) => ({ at: now - 1000 + index, source: "uncaught", errorClass: `E${index}` }))
+  const alpha = { at: now - 5000, source: "uncaught", errorClass: "AlphaError" }
+  const zeta = { at: now - 5000, source: "uncaught", errorClass: "ZetaError" }
+  const first = sanitizeCrashEntries([zeta, alpha, ...newer], now)
+  const second = sanitizeCrashEntries([alpha, zeta, ...newer], now)
+  const distinct = sanitizeCrashEntries([newer[2], newer[0], newer[1]], now)
+  try Effect.try(() => assert.deepStrictEqual(
+    { first, second, distinct: distinct.map((entry) => entry.errorClass) },
+    { first, second: first, distinct: ["E0", "E1", "E2"] },
+  ))
+  try Effect.try(() => assert.deepStrictEqual([first.length, first[0]?.errorClass], [50, "ZetaError"]))
 })

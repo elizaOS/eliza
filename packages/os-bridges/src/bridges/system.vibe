@@ -462,9 +462,15 @@ function crashEntry(raw: unknown, now: number): NativeCrashEntry | undefined {
   }
 }
 
+function crashOrder(a: NativeCrashEntry, b: NativeCrashEntry): number {
+  const key = (entry: NativeCrashEntry) => [entry.source, entry.kind ?? "", entry.errorClass ?? "", entry.rootClass ?? "", entry.reason ?? "", entry.process ?? "", entry.thread ?? ""].join("\0")
+  const [left, right] = [key(a), key(b)]
+  return a.at - b.at || (left < right ? -1 : left > right ? 1 : 0)
+}
+
 export function sanitizeCrashEntries(value: unknown, now: number): NativeCrashEntry[] {
   const raw: readonly unknown[] = Array.isArray(value) ? value : []
-  return raw.flatMap((item) => crashEntry(item, now) ?? []).sort((a, b) => a.at - b.at).slice(-CRASH_LOG_MAX_ENTRIES)
+  return raw.flatMap((item) => crashEntry(item, now) ?? []).sort(crashOrder).slice(-CRASH_LOG_MAX_ENTRIES)
 }
 
 export function errorClassOf(error: unknown): string {

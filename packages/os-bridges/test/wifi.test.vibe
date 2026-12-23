@@ -230,3 +230,18 @@ it.live("Find the networks around me, join one through Android's approval, see w
     },
   ))
 })
+
+it.live("Offer tied networks in name order at the limit, whichever order the scan reported them (spec/os/android/wifi.md, \"A scan offers one row per disclosed network name, the strongest usable one\")", () => effect {
+  const tied = { mid: { rssi: -40, security: "open" }, zeta: { rssi: -50, security: "open" }, alpha: { rssi: -50, security: "open" } } as const
+  const reversed = { alpha: tied.alpha, zeta: tied.zeta, mid: tied.mid } as const
+  const first = wifiClient(androidWifi(device({ location: "granted", nearby: tied })))
+  const second = wifiClient(androidWifi(device({ location: "granted", nearby: reversed })))
+  const limitedFirst = try promise(() => first.listAvailableNetworks({ joinable: true, limit: 2 }))
+  const limitedSecond = try promise(() => second.listAvailableNetworks({ joinable: true, limit: 2 }))
+  const allFirst = try promise(() => first.listAvailableNetworks({ joinable: true }))
+  const allSecond = try promise(() => second.listAvailableNetworks({ joinable: true }))
+  try Effect.try(() => assert.deepStrictEqual(
+    [limitedFirst, limitedSecond, allFirst, allSecond].map((result) => result.networks.map((network) => network.ssid)),
+    [["mid", "alpha"], ["mid", "alpha"], ["mid", "alpha", "zeta"], ["mid", "alpha", "zeta"]],
+  ))
+})
