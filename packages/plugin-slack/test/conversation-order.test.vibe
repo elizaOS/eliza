@@ -1,0 +1,68 @@
+// spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/activity.md, "See what is unread and what needs me in each workspace"
+import { assert, it } from "@effect/vitest"
+import { slackConversationActivityOrder, slackStaleCountOrder } from "../src/user/workspace.vibe"
+
+const permutations = [
+  [0, 1, 2],
+  [0, 2, 1],
+  [1, 0, 2],
+  [1, 2, 0],
+  [2, 0, 1],
+  [2, 1, 0],
+] as const
+
+it.effect("conversations sharing an activity value order by id, not listing order", () => effect {
+  // Activity is microsecond-scaled but coarse underneath: the fallback is
+  // Slack's millisecond `updated` or second-granular `created`, and a
+  // conversation carrying neither sits at zero, so tied conversations are
+  // ordinary. The conversation id is unique within a workspace listing,
+  // so it breaks the tie in every listing order Slack returns.
+  const tied = [
+    { activity: 0, id: "C003" },
+    { activity: 0, id: "C001" },
+    { activity: 0, id: "C002" },
+  ]
+  const expected = ["C001", "C002", "C003"]
+  for (const order of permutations) {
+    const listed = order.map((index) => tied[index])
+    assert.deepStrictEqual([...listed].sort(slackConversationActivityOrder).map((row) => row.id), expected)
+    // Which tied conversations a bounded slice keeps (a conversations
+    // page, the recent slice, and the counting limit all slice this
+    // order) is the same in every listing order.
+    assert.deepStrictEqual([...listed].sort(slackConversationActivityOrder).slice(0, 2).map((row) => row.id), expected.slice(0, 2))
+  }
+  // Positive controls: newer activity still lists first and beats the
+  // tie-break, a key compared with itself is equal, and the order is
+  // antisymmetric across the tie.
+  assert.ok(slackConversationActivityOrder({ activity: 1, id: "C009" }, tied[1]) < 0)
+  assert.isAbove(slackConversationActivityOrder(tied[1], { activity: 1, id: "C009" }), 0)
+  assert.strictEqual(slackConversationActivityOrder(tied[0], { ...tied[0] }), 0)
+  assert.isAbove(slackConversationActivityOrder(tied[0], tied[1]), 0)
+  assert.ok(slackConversationActivityOrder(tied[1], tied[0]) < 0)
+})
+
+it.effect("stale recounts counted in the same millisecond queue by id, not listing order", () => effect {
+  // `at` is a millisecond clock stamp, and a refused batch stamps every
+  // conversation with the one `at`, so stale conversations sharing a
+  // stamp tie. The id breaks the tie, so the counting limit recounts the
+  // same subset in every listing order.
+  const tied = [
+    { at: 1_700_000_000_000, id: "C003" },
+    { at: 1_700_000_000_000, id: "C001" },
+    { at: 1_700_000_000_000, id: "C002" },
+  ]
+  const expected = ["C001", "C002", "C003"]
+  for (const order of permutations) {
+    const listed = order.map((index) => tied[index])
+    assert.deepStrictEqual([...listed].sort(slackStaleCountOrder).map((row) => row.id), expected)
+    assert.deepStrictEqual([...listed].sort(slackStaleCountOrder).slice(0, 2).map((row) => row.id), expected.slice(0, 2))
+  }
+  // Positive controls: the oldest count still queues first and beats the
+  // tie-break, a key compared with itself is equal, and the order is
+  // antisymmetric across the tie.
+  assert.ok(slackStaleCountOrder({ at: 1_699_999_999_999, id: "C009" }, tied[1]) < 0)
+  assert.isAbove(slackStaleCountOrder(tied[1], { at: 1_699_999_999_999, id: "C009" }), 0)
+  assert.strictEqual(slackStaleCountOrder(tied[0], { ...tied[0] }), 0)
+  assert.isAbove(slackStaleCountOrder(tied[0], tied[1]), 0)
+  assert.ok(slackStaleCountOrder(tied[1], tied[0]) < 0)
+})

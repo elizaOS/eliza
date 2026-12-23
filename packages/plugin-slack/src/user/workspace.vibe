@@ -738,6 +738,40 @@ function workspaceDirectory(web: SlackWeb, accounts: SlackUserAccounts) {
   return { caches, cacheOf, readCall, listed, directory, safeDirectory, member, safeOwner, channelMap }
 }
 
+export interface SlackConversationActivityKey {
+  readonly activity: number
+  readonly id: string
+}
+
+export interface SlackStaleCountKey {
+  readonly at: number
+  readonly id: string
+}
+
+// Conversation activity is microsecond-scaled but coarse underneath: the
+// counted latest message is exact, while the fallback is Slack's
+// millisecond `updated` or second-granular `created`, and a conversation
+// carrying neither sits at zero. Conversations sharing an activity value
+// therefore tie on activity alone and kept whatever order Slack listed
+// them in, so which tied conversations a page, the recent slice, or the
+// counting limit kept depended on listing order. The conversation id is
+// unique within a workspace listing (the counts and channel maps already
+// key by it), so it breaks the tie: newest activity first, then id.
+export function slackConversationActivityOrder(a: SlackConversationActivityKey, b: SlackConversationActivityKey): number {
+  if (a.activity !== b.activity) return b.activity - a.activity
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
+// Stale recounts queue oldest count first, but `at` is a millisecond
+// clock stamp: counts landing in the same millisecond (a refused batch
+// stamps every conversation with the one `at`) tie and kept listing
+// order, so the counting limit recounted a listing-dependent subset.
+// Break the tie by conversation id, as above.
+export function slackStaleCountOrder(a: SlackStaleCountKey, b: SlackStaleCountKey): number {
+  if (a.at !== b.at) return a.at - b.at
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
 export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): SlackWorkspaces {
   const { caches, cacheOf, readCall, listed, directory, safeDirectory, member, safeOwner, channelMap } = workspaceDirectory(web, accounts)
   const counting = new Map<string, Semaphore.Semaphore>()
@@ -763,7 +797,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
   }
 
   const activityOf = (cache: Cache, conversation: SlackConversation) => Math.max(conversation.activity, slackTsMicros(cache.counts.get(conversation.id)?.latestTs ?? "0"))
-  const sorted = (cache: Cache, list: readonly SlackConversation[]) => [...list].sort((a, b) => activityOf(cache, b) - activityOf(cache, a))
+  const sorted = (cache: Cache, list: readonly SlackConversation[]) => [...list].sort((a, b) => slackConversationActivityOrder({ activity: activityOf(cache, a), id: a.id }, { activity: activityOf(cache, b), id: b.id }))
 
   effect function countDue(accountId: string, limit: number): number!(SlackFailure | SlackNoAccount) {
     const cache = cacheOf(accountId)
@@ -772,7 +806,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     const unsettled = listedNow.filter((conversation) => cache.counts.get(conversation.id)?.dirty !== false)
     const stale = listedNow
       .filter((conversation) => { const counted = cache.counts.get(conversation.id); return counted !== undefined && !counted.dirty && at - counted.at >= countLife })
-      .sort((a, b) => (cache.counts.get(a.id)?.at ?? 0) - (cache.counts.get(b.id)?.at ?? 0))
+      .sort((a, b) => slackStaleCountOrder({ at: cache.counts.get(a.id)?.at ?? 0, id: a.id }, { at: cache.counts.get(b.id)?.at ?? 0, id: b.id }))
     const waiting = [...unsettled, ...stale].slice(0, limit)
     let counted = 0
     for (const conversation of waiting) {
