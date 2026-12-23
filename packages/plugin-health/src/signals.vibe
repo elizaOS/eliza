@@ -101,9 +101,16 @@ const inactivityLabels = new Set(["idle", "inactivity", "inactivity_placeholder"
 const foregroundLabels = new Set(["foreground", "foreground_use", "active", "active_use", "interactive"])
 
 function normalizedTokens(input: ScreenEventInput): readonly string[] {
-  return [input.appId, input.bundleId, input.processName]
+  const tokens = [input.appId, input.bundleId]
     .filter((value): value is string => typeof value === "string" && value.trim() !== "")
     .map((value) => value.trim().toLowerCase())
+  const process = typeof input.processName === "string" ? input.processName.trim().toLowerCase() : ""
+  if (process !== "") {
+    tokens.push(process)
+    const basename = process.split(/[\\/]+/).filter((segment) => segment !== "").at(-1)
+    if (basename !== undefined && basename !== process) tokens.push(basename)
+  }
+  return tokens
 }
 
 function normalizedClassification(raw: string | undefined): string {
