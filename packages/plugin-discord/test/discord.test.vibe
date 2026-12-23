@@ -60,6 +60,7 @@ import {
   normalizeDiscordAllowList,
   normalizeDiscordMessageText,
   normalizePermissionList,
+  normalizePermissionName,
   operationToManagementKind,
   persistDiscordAccountDisabled,
   postDiscordPart,
@@ -68,6 +69,7 @@ import {
   reconcileStrandedStatusReactions,
   removeCommand,
   renderDiscordInteractions,
+  renderTemplateString,
   resetPairRateLimitStateForTesting,
   resolveDiscordAllowListMatch,
   resolveDiscordChannelConfig,
@@ -764,6 +766,8 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     }))
     const tplValid = BUILT_IN_GUILD_TEMPLATES.every((t) => validateGuildTemplate(t).valid)
     const permCheck = normalizePermissionList(["SendMessages", "Administrator"])
+    const protoPermCheck = normalizePermissionList(["constructor", "toString"])
+    const protoTemplate = renderTemplateString("{{toString}} {{constructor}} {{name}}", { name: "general" })
 
     const runtime = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
     const dest = try promise(() => resolveDiscordManageServerDestination(runtime, { serverId: backend.id }, "default"))
@@ -934,6 +938,11 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(closedResult.error, "DISCORD_GUILD_GATE_DENIED")
       assert.isFalse(adminRejected.ok)
       assert.isTrue(permCheck.rejectedAdmin)
+      assert.isUndefined(normalizePermissionName("constructor"))
+      assert.isFalse(protoPermCheck.valid)
+      assert.deepStrictEqual(protoPermCheck.permissions, [])
+      assert.deepStrictEqual(protoPermCheck.unknown, ["constructor", "toString"])
+      assert.strictEqual(protoTemplate, "  general")
       assert.isTrue(allowedCreate.ok)
       assert.deepStrictEqual(createdChannels, ["ops-alerts"])
       assert.isTrue(tplValid)
