@@ -1,0 +1,38 @@
+// spec/agent/conversation/planning.md, "Each turn's model sees the clock of the phone's zone, else the launch zone, else the host's, and it is the owner's local time only from the phone or, for the owner, the launch"
+import { assert, it } from "@effect/vitest"
+import { stringToUuid, type Content, type Memory, type UUID } from "@elizaos/core"
+import { turnClock } from "../src/conversation/clock.vibe"
+
+function makeMessage(metadata?: Content["metadata"]): Memory {
+  return {
+    id: stringToUuid("clock-tz-msg") as UUID,
+    entityId: stringToUuid("clock-tz-owner") as UUID,
+    agentId: stringToUuid("clock-tz-agent") as UUID,
+    roomId: stringToUuid("clock-tz-room") as UUID,
+    content: {
+      text: "What time is it?",
+      ...(metadata === undefined ? {} : { metadata }),
+    },
+  }
+}
+
+it("turnClock validates observation.timeZone and launchZone with knownZone instead of throwing RangeError", () => {
+  const instant = Date.parse("2026-11-18T15:30:00.000Z")
+
+  const badObsMsg = makeMessage({
+    observation: {
+      view: "calendar",
+      revision: 1,
+      sensitive: false,
+      timeZone: "Invalid/Zone",
+    },
+  })
+  const fromLaunch = turnClock(badObsMsg, "America/New_York", true, instant)
+  assert.strictEqual(fromLaunch.zone, "America/New_York")
+  assert.isTrue(fromLaunch.line.includes("America/New_York"))
+
+  const plainMsg = makeMessage()
+  const fromHost = turnClock(plainMsg, "Mars/Olympus", true, instant)
+  assert.notStrictEqual(fromHost.zone, "Mars/Olympus")
+  assert.isAbove(fromHost.reading.length, 0)
+})
