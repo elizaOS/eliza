@@ -111,8 +111,16 @@ module node {
   export function makeBaseRuntime(): CoreIAgentRuntime {
     return new CoreAgentRuntime({ enableAutonomy: false, character: { name: "Ada", bio: [] }, logLevel: "fatal" })
   }
+
+  export function everyMillis(ms: number, fn: () => void): ReturnType<typeof setInterval> {
+    return setInterval(fn, ms)
+  }
+
+  export function stopEvery(timer: ReturnType<typeof setInterval>): void {
+    clearInterval(timer)
+  }
 }
-import { makeBaseRuntime, startOpenAiTestServer } from node
+import { everyMillis, makeBaseRuntime, startOpenAiTestServer, stopEvery } from node
 
 interface RecordedEvent {
   readonly event: string
@@ -1196,5 +1204,35 @@ it('Wire strict gating inspects objects nested in combinator and definition subs
     ])
   } finally {
     await srv.stop()
+  }
+})
+
+it('Keep a steadily flowing OpenAI stream alive past the header deadline (spec/openai/index.md, "An attempt can change upstream only before publishing any output")', async () => {
+  const server = await startOpenAiTestServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    let sent = 0
+    const timer = everyMillis(30, () => {
+      sent += 1
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "x" }, finish_reason: null }] })}\n\n`)
+      if (sent === 6) {
+        stopEvery(timer)
+        endSseWithUsage(res, 6, "stop")
+      }
+    })
+  })
+  const originalTimeout = AbortSignal.timeout
+  try {
+    // Shrink every AbortSignal.timeout deadline to 50ms: a deadline attached
+    // to the streaming fetch would abort the body mid-stream even though
+    // chunks keep arriving every 30ms for ~180ms in total.
+    AbortSignal.timeout = () => originalTimeout(50)
+    const runtime = makeRuntime({ OPENAI_BASE_URL: server.endpoint })
+    const handler = plugin.models?.[ModelType.TEXT_SMALL] as (runtime: IAgentRuntime, params: unknown) => Promise<TextStreamResult>
+    const streamed = await handler(runtime, { prompt: "Stream slowly.", stream: true })
+    assert.strictEqual(await streamed.text, "xxxxxx")
+    assert.strictEqual(await streamed.finishReason, "stop")
+  } finally {
+    AbortSignal.timeout = originalTimeout
+    await server.stop()
   }
 })

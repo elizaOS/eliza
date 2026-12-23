@@ -593,23 +593,19 @@ effect function openStreamingAttempt(args: AttemptExecutionBase & { readonly cer
     path: "/chat/completions",
     apiKey: target.apiKey,
     body: wireBody,
-    timeoutMs: target.idleTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS,
     allowKeyless: target.allowKeyless,
   })
-  const response = target.idleTimeoutMs !== undefined
-    ? do {
-      const raced = try Effect.timeoutOption(postEffect, Duration.millis(target.idleTimeoutMs))
-      if (Option.isNone(raced)) {
-        throw new OpenAiFailure({
-          reason: `OpenAI stream headers timed out after ${target.idleTimeoutMs}ms.`,
-          retryable: false,
-          code: MODEL_ATTEMPT_IDLE_TIMEOUT,
-          url,
-        })
-      }
-      raced.value
-    }
-    : try postEffect
+  const headerTimeoutMs = target.idleTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS
+  const raced = try Effect.timeoutOption(postEffect, Duration.millis(headerTimeoutMs))
+  if (Option.isNone(raced)) {
+    throw new OpenAiFailure({
+      reason: `OpenAI stream headers timed out after ${headerTimeoutMs}ms.`,
+      retryable: target.idleTimeoutMs === undefined,
+      ...(target.idleTimeoutMs === undefined ? {} : { code: MODEL_ATTEMPT_IDLE_TIMEOUT }),
+      url,
+    })
+  }
+  const response = raced.value
 
   if (!isEventStreamResponse(response) || response.body === null) {
     if (response.body !== null) {
@@ -635,7 +631,7 @@ effect function openStreamingAttempt(args: AttemptExecutionBase & { readonly cer
 
   const pumpFrames = effect (stopOnVisible: boolean) => {
     while (!state.done && (!stopOnVisible || !state.publishedFirst)) {
-      const step = try nextBoundedSseEvent(iterator, target.idleTimeoutMs)
+      const step = try nextBoundedSseEvent(iterator, target.idleTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS)
       if (step.done) break
       const outcome = try processStreamFrame({
         data: step.value.data,
