@@ -1,0 +1,27 @@
+// spec/calendar/availability.md, "Choose a bounded interval and accept occupancy-only rows"; spec/calendar/managedFeed.md, "The resident accepts only a whole Cloud answer for the exact selected calendar"
+import { assert, it } from "@effect/vitest"
+import { sampledWireInstant } from "../src/availability/availability.schema.vibe"
+import { ProviderEventWire } from "../src/linked-sync/wire.schema.vibe"
+
+it('a wire instant is a real calendar instant, not a spelling Date.parse rolls over (spec/calendar/availability.md, "Choose a bounded interval and accept occupancy-only rows")', () => {
+  const decode = Schema.decodeUnknownOption(sampledWireInstant(Schema.String.check(Schema.isPattern(/\S/))))
+  const decodeTimed = Schema.decodeUnknownOption(sampledWireInstant(Schema.String.check(Schema.isPattern(/\S/)), { allowDateOnly: false }))
+  for (const bad of ["2026-02-30T10:00:00Z", "2026-01-01T24:00:00Z", "Jan 1 2026 Z", "2026-01-01 10:00:00Z", "2026-02-30"]) {
+    assert.isTrue(Option.isNone(decode(bad)))
+  }
+  for (const good of ["2026-02-28", "2024-02-29T10:00:00Z", "2026-01-01T10:00+07:00", "2026-01-01T10:00:00.123456789-05:30"]) {
+    assert.isTrue(Option.isSome(decode(good)))
+  }
+  assert.isTrue(Option.isNone(decodeTimed("2026-02-28")))
+  const event = (startAt: string) => ({
+    eventId: "evt-1",
+    etag: "etag-1",
+    event: {
+      title: "Standup", description: "", location: "", isAllDay: false,
+      startAt, endAt: "2026-03-02T11:00:00Z", timeZone: "UTC", attendees: [],
+    },
+  })
+  const decodeEvent = Schema.decodeUnknownOption(ProviderEventWire)
+  assert.isTrue(Option.isNone(decodeEvent(event("2026-02-30T10:00:00Z"))))
+  assert.isTrue(Option.isSome(decodeEvent(event("2026-03-02T10:00:00Z"))))
+})
