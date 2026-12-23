@@ -1,0 +1,68 @@
+// spec/agent/access/transport.md, "Story: Answer each local request exactly once"; spec/agent/host/process.md, "Story: Boot from a launch and serve only when ready"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { spawn } from "node:child_process"
+  import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  import { Redacted } from "effect"
+  import { createRouter } from "../src/access/router.vibe"
+  import { listenOnSocket } from "../src/access/socket.vibe"
+
+  async function leaveDeadSocket(path: string): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        ["-e", "require('node:net').createServer().listen(process.argv[1], () => { require('node:fs').writeSync(1, 'ready'); setInterval(() => {}, 1000) })", path],
+        { stdio: ["ignore", "pipe", "pipe"] },
+      )
+      child.once("error", reject)
+      child.stdout?.once("data", () => {
+        child.kill("SIGKILL")
+        child.once("exit", () => resolve())
+      })
+      child.once("exit", (code) => {
+        if (code !== null) reject(new Error(`helper exited early with code ${code}`))
+      })
+    })
+  }
+
+  export async function runLongStaleSocketTest() {
+    const root = mkdtempSync(join(tmpdir(), "eliza-sock-"))
+    let dir = root
+    const targetName = "agent.sock"
+    while (Buffer.byteLength(join(dir, targetName)) < 96) {
+      const needed = Math.min(20, 96 - Buffer.byteLength(join(dir, targetName)) - 1)
+      dir = join(dir, "d".repeat(Math.max(1, needed)))
+      mkdirSync(dir, { mode: 0o700 })
+      chmodSync(dir, 0o700)
+    }
+    chmodSync(root, 0o700)
+    const socketPath = join(dir, targetName)
+    const byteLen = Buffer.byteLength(socketPath)
+
+    const token = Redacted.make("socket-sunpath-test-token")
+    const router = createRouter({ token, epoch: 1, instanceId: "inst-sock", routes: [] })
+    const feeds = { token, events: { subscribe: () => ({ kind: "refused" as const, reason: "busy" as const }) } }
+
+    try {
+      await leaveDeadSocket(socketPath)
+      const close = await listenOnSocket(socketPath, router, feeds)
+      await close()
+      return { byteLen, bound: true }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+}
+import { runLongStaleSocketTest } from node
+
+it.effect('listenOnSocket reclaims a stale Unix socket whose valid sun_path would overflow when appending .stale-pid', effect () => {
+  const res = try Effect.promise(() => runLongStaleSocketTest())
+  try Effect.try(() => {
+    assert.isAtLeast(res.byteLen, 95)
+    assert.isAtMost(res.byteLen, 103)
+    assert.isTrue(res.bound)
+  })
+})

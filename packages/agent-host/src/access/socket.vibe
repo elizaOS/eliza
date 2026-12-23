@@ -3,9 +3,9 @@ module node {
   import { processOwnerUid } from "../host/process-owner.vibe"
   import { Effect, Schema, type Redacted } from "effect"
   import { once, type EventEmitter } from "node:events"
-  import { chmod, lstat, rename, unlink } from "node:fs/promises"
+  import { chmod, link, lstat, rename, unlink } from "node:fs/promises"
   import { connect, createServer, type Socket } from "node:net"
-  import { dirname } from "node:path"
+  import { dirname, join } from "node:path"
   import {
     admit, enabled, feedCount, frameLimitBytes, initial, isLive, isTerminal, step,
     type Address, type Event, type Frame, type Inbound, type RouteClass, type Transport,
@@ -376,30 +376,62 @@ module node {
 
   type SocketProbe = "answered" | "refused" | "unproven"
 
+  const maxSunPathBytes = process.platform === "darwin" ? 103 : 107
+
   function probeSocket(path: string): Promise<SocketProbe> {
     return new Promise((resolve) => {
+      let settled = false
       const probe = connect(path)
+      const timer = setTimeout(() => settle("unproven"), 1_000)
+      timer.unref()
       const settle = (outcome: SocketProbe) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
         probe.destroy()
         resolve(outcome)
       }
       probe.once("connect", () => settle("answered"))
       probe.once("error", (failure: Error) => settle((failure as NodeJS.ErrnoException).code === "ECONNREFUSED" ? "refused" : "unproven"))
-      AbortSignal.timeout(1_000).addEventListener("abort", () => settle("unproven"), { once: true })
     })
+  }
+
+  async function pickStaleClaimPath(path: string): Promise<string | undefined> {
+    const preferred = `${path}.stale-${process.pid}`
+    if (Buffer.byteLength(preferred) <= maxSunPathBytes) return preferred
+    const dir = dirname(path)
+    const pidTag = process.pid.toString(36).slice(-3)
+    const candidates = [
+      join(dir, `.s${pidTag}`),
+      ...Array.from({ length: 16 }, (_, index) => join(dir, `.s${index.toString(36)}`)),
+      ...Array.from({ length: 16 }, (_, index) => join(dir, `s${index.toString(36)}`)),
+    ]
+    for (const candidate of candidates) {
+      if (candidate === path || Buffer.byteLength(candidate) > maxSunPathBytes) continue
+      const exists = await lstat(candidate).then(() => true, () => false)
+      if (!exists) return candidate
+    }
+    return undefined
   }
 
   async function clearStaleSocket(path: string): Promise<void> {
     const existing = await lstat(path).catch(() => undefined)
     if (existing === undefined || !existing.isSocket()) return
     if (await probeSocket(path) !== "refused") return
-    const claim = `${path}.stale-${process.pid}`
+    const claim = await pickStaleClaimPath(path)
+    if (claim === undefined) {
+      const current = await lstat(path).catch(() => undefined)
+      if (current !== undefined && current.isSocket() && current.dev === existing.dev && current.ino === existing.ino && await probeSocket(path) === "refused") {
+        await unlink(path).catch(() => undefined)
+      }
+      return
+    }
     const claimed = await rename(path, claim).then(() => true, () => false)
     if (!claimed) return
     if (await probeSocket(claim) === "refused") {
       await unlink(claim).catch(() => undefined)
     } else {
-      await rename(claim, path).catch(() => undefined)
+      await link(claim, path).then(() => unlink(claim), () => unlink(claim)).catch(() => undefined)
     }
   }
 
