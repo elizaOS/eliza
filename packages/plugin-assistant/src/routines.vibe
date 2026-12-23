@@ -395,9 +395,10 @@ export effect function changeRoutine(input: unknown, messageId: string) {
     if (routineCrons(request) === undefined) {
       return { success: false, text: "Say when the routine comes: morning, afternoon, evening or night, or exact times such as 07:30, every day or on named weekdays.", data: { outcome: "ROUTINE_TIME_INVALID" } } satisfies ActionResult
     }
-    const made = try createRoutine({ ...request, idempotencyKey: `chat:${messageId}` })
+    const payload = try Effect.orDie(Effect.try(() => stringToUuid(JSON.stringify([request.title, [...(request.windows ?? [])].sort(), [...(request.times ?? [])].sort(), [...(request.days ?? [])].sort()]))))
+    const made = try createRoutine({ ...request, idempotencyKey: `chat:${messageId}:${payload}` })
     const id = made.routine?.id ?? ""
-    const facts = { operation: "routine.create", kind: "routine", id, key: `routine:create:${messageId}`, at }
+    const facts = { operation: "routine.create", kind: "routine", id, key: `routine:create:${messageId}:${payload}`, at }
     return attributed([{ actionName: routineActionName, success: made.routine !== undefined, receipts: [appliedReceipt(facts, !made.created)] }], `routine:${id}`, {
       done: made.created ? `Added the routine "${request.title}" for ${routineTimes({ windows: request.windows ?? [], times: request.times ?? [], days: request.days ?? [] })}.` : `"${request.title}" was already added by this request; nothing new was created.`,
       notDone: `"${request.title}" was not added.`,
