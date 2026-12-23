@@ -369,7 +369,8 @@ export effect function viewportAttribution(basemap: CloudMapsBasemap) {
   let attributed: MapsViewport | undefined
 
   const inside = (view: MapsViewport, area: MapsViewport) =>
-    view.north <= area.north && view.south >= area.south && view.east <= area.east && view.west >= area.west && Math.round(view.zoom) === Math.round(area.zoom)
+    view.north <= area.north && view.south >= area.south && Math.round(view.zoom) === Math.round(area.zoom)
+    && (area.west === -180 && area.east === 180 || (view.east >= view.west && view.east <= area.east && view.west >= area.west))
 
   effect function move(view: MapsViewport): void!! {
     try serialize(effect {
