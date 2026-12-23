@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validateFilePath } from "../src/security.vibe"
+
+describe("validateFilePath environment secrets files", () => {
+  it("blocks dotenv and direnv files that carry secrets", () => {
+    for (const path of [
+      "/home/user/project/.env",
+      "/home/user/project/.env.local",
+      "/home/user/project/.env.production",
+      "/home/user/project/.envrc",
+      "C:\\Users\\user\\project\\.env",
+    ]) {
+      assert.strictEqual(validateFilePath(path).allowed, false, path)
+    }
+  })
+
+  it("still allows dotenv templates and ordinary project files", () => {
+    for (const path of [
+      "/home/user/project/.env.example",
+      "/home/user/project/.env.sample",
+      "/home/user/project/.env.template",
+      "/home/user/project/src/index.ts",
+      "/home/user/project/environment.ts",
+    ]) {
+      assert.strictEqual(validateFilePath(path).allowed, true, path)
+    }
+  })
+})
