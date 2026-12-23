@@ -1,10 +1,14 @@
 // spec/core/voice.md, "Reason ownership precedes unlinking and signal abortion follows callbacks"; spec/core/voiceRegistry.md, "Captured calls retain token identity through callbacks and publication"
-export type VoiceCancellationReason =
-  | "barge-in"
-  | "eot-revoked"
-  | "user-cancel"
-  | "timeout"
-  | "external"
+import {
+  readVoiceCancellationReason,
+  readVoiceIdWord,
+  readVoiceLinkSignal,
+  readVoiceOwnField,
+  readVoiceSlot,
+  type VoiceCancellationReason,
+} from "./voice-cancellation-words.vibe"
+
+export type { VoiceCancellationReason } from "./voice-cancellation-words.vibe"
 
 export type VoiceCancellationListener = (
   reason: VoiceCancellationReason,
@@ -47,35 +51,52 @@ export function createVoiceCancellationToken(
   const controller = new AbortController()
   const listeners = new Set<VoiceCancellationListener>()
 
+  // The option words read once, from the options object's own
+  // fields only: a padded run id reads as the run it names, a
+  // blank or respelled run id reads as no run, and a junk slot
+  // or linked signal is dropped rather than stored or crashed on.
+  const runId = readVoiceIdWord(readVoiceOwnField(opts, "runId")) ?? ""
+  const slot = readVoiceSlot(readVoiceOwnField(opts, "slot"))
+  const linkSignal = readVoiceLinkSignal(
+    readVoiceOwnField(opts, "linkSignal"),
+  )
+
   let abortReason: VoiceCancellationReason | null = null
   let unlinkSignal: (() => void) | null = null
 
-  const trip = (reason: VoiceCancellationReason): void => {
+  const trip = (rawReason: unknown): void => {
     if (abortReason !== null) return
+    // Cancelling is protective: a readable reason is recorded
+    // as the word it names, and an unreadable one still trips
+    // the token as the generic external reason instead of
+    // leaving the voice running or recording a junk word.
+    const reason = readVoiceCancellationReason(rawReason) ?? "external"
     abortReason = reason
     unlinkSignal?.()
     unlinkSignal = null
 
-    for (const listener of Array.from(listeners)) notify(listener, reason)
+    for (const listener of Array.from(listeners)) {
+      // A listener unsubscribed during dispatch is not notified.
+      if (listeners.has(listener)) notify(listener, reason)
+    }
 
     listeners.clear()
     controller.abort()
   }
 
-  const linkSignal = opts.linkSignal
   if (linkSignal) {
     if (linkSignal.aborted) {
       trip("external")
     } else {
       const onLinkAbort = () => trip("external")
-      linkSignal.addEventListener("abort", onLinkAbort, { once: true })
-      unlinkSignal = () => linkSignal.removeEventListener("abort", onLinkAbort)
+      linkSignal.addEventListener(onLinkAbort)
+      unlinkSignal = () => linkSignal.removeEventListener(onLinkAbort)
     }
   }
 
   return {
-    runId: opts.runId,
-    ...(opts.slot !== undefined ? { slot: opts.slot } : {}),
+    runId,
+    ...(slot !== undefined ? { slot } : {}),
     get aborted() {
       return abortReason !== null
     },
@@ -85,6 +106,7 @@ export function createVoiceCancellationToken(
     signal: controller.signal,
     abort: trip,
     onAbort(listener: VoiceCancellationListener) {
+      if (typeof listener !== "function") return () => undefined
       if (abortReason !== null) {
         notify(listener, abortReason)
         return () => undefined
@@ -104,27 +126,33 @@ export class VoiceCancellationRegistry {
     roomId: string,
     opts: CreateVoiceCancellationTokenOptions,
   ): VoiceCancellationToken {
-    const previous = this.byRoom.get(roomId)
+    const room = readVoiceIdWord(roomId)
+    const token = createVoiceCancellationToken(opts)
+    // An unreadable room registers nowhere and aborts nothing:
+    // a blank or respelled room never matches a room's token.
+    if (!room) return token
+    const previous = this.byRoom.get(room)
     if (previous && !previous.aborted) {
       previous.abort("external")
     }
-    const token = createVoiceCancellationToken(opts)
-    this.byRoom.set(roomId, token)
+    this.byRoom.set(room, token)
 
     token.onAbort(() => {
-      if (this.byRoom.get(roomId) === token) {
-        this.byRoom.delete(roomId)
+      if (this.byRoom.get(room) === token) {
+        this.byRoom.delete(room)
       }
     })
     return token
   }
 
   current(roomId: string): VoiceCancellationToken | null {
-    return this.byRoom.get(roomId) ?? null
+    const room = readVoiceIdWord(roomId)
+    return room ? (this.byRoom.get(room) ?? null) : null
   }
 
   abort(roomId: string, reason: VoiceCancellationReason): boolean {
-    const token = this.byRoom.get(roomId)
+    const room = readVoiceIdWord(roomId)
+    const token = room ? this.byRoom.get(room) : undefined
     if (!token || token.aborted) return false
     token.abort(reason)
     return true
@@ -149,6 +177,15 @@ export class VoiceCancellationRegistry {
   }
 
   clear(): void {
+    // Clearing forgets no live token: every armed token is
+    // aborted first, so no voice is left running with its
+    // cancellation thrown away. The map empties before the
+    // aborts dispatch, so a listener arming a fresh token
+    // during dispatch keeps it.
+    const tokens = Array.from(this.byRoom.values())
     this.byRoom.clear()
+    for (const token of tokens) {
+      if (!token.aborted) token.abort("external")
+    }
   }
 }
