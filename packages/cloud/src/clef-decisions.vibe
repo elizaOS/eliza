@@ -119,7 +119,7 @@ module node {
   }
 
     export function boundedClefTimeout(value: number | undefined, fallback: number): number {
-    return value !== undefined && Number.isFinite(value) ? value : fallback
+    return value !== undefined && Number.isSafeInteger(value) && value >= 1 && value <= 2147483647 ? value : fallback
   }
 
   export function createClefDecisionsClient(options: ClefDecisionsClientOptions) {
