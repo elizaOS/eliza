@@ -223,3 +223,46 @@ it.effect('A restarted journal refuses to reserve a proposal the durable journal
     })
   }
 })
+
+it.effect('A durable phase change between the journal check and reserve leaves the local entry vacant, including on retry (spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"; spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change")', effect () => {
+  const raced = makeFakeJournalClient()
+  const client: ActionJournalClient = {
+    ...raced.client,
+    async get() {
+      return null
+    },
+    async reserve(input) {
+      return {
+        created: false,
+        entry: {
+          phase: "terminal",
+          scope: input.scope,
+          proposalId: input.proposalId,
+          operationId: input.operationId,
+          operationHash: input.operationHash,
+          record: input.record,
+          createdAt: 1,
+          status: "succeeded",
+          summary: "sha256:sum",
+        },
+      }
+    },
+  }
+  provide nativeActionJournalMachine() {
+    const racedReserve = reserveJournalEntry(sampleReservation, client) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+    const afterRace = try currentJournalEntry()
+    const retriedReserve = reserveJournalEntry(sampleReservation, client) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+    const afterRetry = try currentJournalEntry()
+    try equal({
+      racedReserve,
+      afterRaceTag: afterRace.tag,
+      retriedReserve,
+      afterRetryTag: afterRetry.tag,
+    }, {
+      racedReserve: "refused",
+      afterRaceTag: "Vacant",
+      retriedReserve: "refused",
+      afterRetryTag: "Vacant",
+    })
+  }
+})
