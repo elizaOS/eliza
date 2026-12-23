@@ -21,7 +21,7 @@ export type FilesMethod = keyof ElizaFilesPlugin
 
 const answered = {
   status: Schema.Literals(["ready", "denied", "unavailable", "invalid", "exists", "missing", "failed", "changed", "confirmation-required", "superseded", "unsupported"]),
-  message: Schema.optionalKey(Schema.String),
+  message: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))),
   access: Schema.optionalKey(Schema.Literals(["granted", "denied", "unsupported"])),
   externalStoragePermissions: Schema.optionalKey(Schema.Boolean),
 }
