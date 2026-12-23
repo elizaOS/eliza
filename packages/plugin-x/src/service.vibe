@@ -201,6 +201,11 @@ export class TwitterPostService implements IPostService {
   ) {}
 
   async createPost(options: CreatePostOptions): Promise<Post> {
+    if (options.media && options.media.length > 4) {
+      throw new ElizaError("X posts accept at most four media attachments", {
+        code: "X_MEDIA_LIMIT_EXCEEDED",
+      })
+    }
     const profile = await ensureHandleProfile(this.handle)
     const writeKind = options.quotedPostId
       ? "XQuotePost"
@@ -233,7 +238,7 @@ export class TwitterPostService implements IPostService {
 
     const mediaIds: string[] = []
     if (options.media && options.media.length > 0) {
-      for (const item of options.media.slice(0, 4)) {
+      for (const item of options.media) {
         const mediaId = await this.handle.api.queue.add(
           () => this.handle.api.uploadMedia(item),
           NO_REQUEST_RETRY,

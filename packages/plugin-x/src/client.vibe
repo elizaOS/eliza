@@ -817,8 +817,13 @@ export class XApiClient {
     if (options.replyToTweetId) {
       payload.reply = { in_reply_to_tweet_id: options.replyToTweetId }
     }
+    if (options.mediaIds && options.mediaIds.length > 4) {
+      throw new ElizaError("X posts accept at most four media attachments", {
+        code: "X_MEDIA_LIMIT_EXCEEDED",
+      })
+    }
     if (options.mediaIds && options.mediaIds.length > 0) {
-      payload.media = { media_ids: options.mediaIds.slice(0, 4) }
+      payload.media = { media_ids: [...options.mediaIds] }
     }
     if (this.apiBaseUrl) {
       const json = await this.httpCall("POST", "/2/tweets", payload)
