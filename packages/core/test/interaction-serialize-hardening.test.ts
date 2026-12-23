@@ -31,6 +31,60 @@ describe("interaction-serialize hardening", () => {
     }),
   )
 
+  it.live("skips throwing accessor elements in form fields, options, and mimeTypes arrays", () =>
+    Effect.promise(async () => {
+      const options: unknown[] = [{ value: "a", label: "Alpha" }]
+      Object.defineProperty(options, "1", {
+        enumerable: true,
+        configurable: true,
+        get() {
+          throw new Error("option array element getter must not run")
+        },
+      })
+      const mimeTypes: unknown[] = ["image/png"]
+      Object.defineProperty(mimeTypes, "1", {
+        enumerable: true,
+        configurable: true,
+        get() {
+          throw new Error("mimeTypes array element getter must not run")
+        },
+      })
+      const fields: unknown[] = [
+        {
+          name: "choice",
+          type: "select",
+          options,
+        },
+        {
+          name: "attachment",
+          type: "file",
+          mimeTypes,
+        },
+      ]
+      Object.defineProperty(fields, "2", {
+        enumerable: true,
+        configurable: true,
+        get() {
+          throw new Error("fields array element getter must not run")
+        },
+      })
+      const out = serializeInteractionBlock({
+        kind: "form",
+        id: "f-getters",
+        fields: fields as unknown as { name: string; type: "file" }[],
+      })
+      const parsed = parseInteractionBlocks(out)
+      expect(parsed.blocks).toHaveLength(1)
+      const form = parsed.blocks[0]
+      expect(form?.kind).toBe("form")
+      if (form?.kind === "form") {
+        expect(form.fields).toHaveLength(2)
+        expect(form.fields[0]?.options).toEqual([{ value: "a", label: "Alpha" }])
+        expect(form.fields[1]?.mimeTypes).toEqual(["image/png"])
+      }
+    }),
+  )
+
   it.live("lowercases task threadId and strips embedded task markers so tasks survive round-trip cleanly", () =>
     Effect.promise(async () => {
       const out = serializeInteractionBlock({

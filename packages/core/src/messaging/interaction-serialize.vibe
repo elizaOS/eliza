@@ -47,12 +47,22 @@ function sanitizeFormField(raw: unknown): Record<string, unknown> | undefined {
   const rawOptions = ownData(raw, "options")
   const rawMimeTypes = ownData(raw, "mimeTypes")
   const maxBytes = ownData(raw, "maxBytes")
-  const options = Array.isArray(rawOptions)
-    ? rawOptions.map(sanitizeFormOption).filter((o): o is Record<string, unknown> => o !== undefined)
-    : undefined
-  const mimeTypes = Array.isArray(rawMimeTypes)
-    ? rawMimeTypes.filter((m): m is string => typeof m === "string")
-    : undefined
+  let options: Record<string, unknown>[] | undefined
+  if (Array.isArray(rawOptions)) {
+    options = []
+    for (let i = 0; i < rawOptions.length; i += 1) {
+      const opt = sanitizeFormOption(ownData(rawOptions, String(i)))
+      if (opt !== undefined) options.push(opt)
+    }
+  }
+  let mimeTypes: string[] | undefined
+  if (Array.isArray(rawMimeTypes)) {
+    mimeTypes = []
+    for (let i = 0; i < rawMimeTypes.length; i += 1) {
+      const m = ownData(rawMimeTypes, String(i))
+      if (typeof m === "string") mimeTypes.push(m)
+    }
+  }
   return {
     name,
     type,
@@ -71,9 +81,13 @@ function serializeForm(block: FormInteraction): string {
   const description = ownData(block, "description")
   const submitLabel = ownData(block, "submitLabel")
   const rawFields = ownData(block, "fields")
-  const fields = Array.isArray(rawFields)
-    ? rawFields.map(sanitizeFormField).filter((f): f is Record<string, unknown> => f !== undefined)
-    : []
+  const fields: Record<string, unknown>[] = []
+  if (Array.isArray(rawFields)) {
+    for (let i = 0; i < rawFields.length; i += 1) {
+      const field = sanitizeFormField(ownData(rawFields, String(i)))
+      if (field !== undefined) fields.push(field)
+    }
+  }
   const body = {
     id: typeof id === "string" ? id : "",
     ...(typeof title === "string" && title ? { title } : {}),
