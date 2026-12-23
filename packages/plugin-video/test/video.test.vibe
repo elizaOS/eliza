@@ -1,7 +1,7 @@
 // spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
 import { assert, describe, it } from "@effect/vitest"
 import { AgentRuntime, ModelType } from "@elizaos/core"
-import { normalizeCaptionText, pinVideoCaption, VideoFailure, VideoService } from "../src/index.vibe"
+import { captionPayloadText, normalizeCaptionText, pinVideoCaption, VideoFailure, VideoService } from "../src/index.vibe"
 
 module node {
   import dns from "node:dns"
@@ -141,6 +141,9 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
       pinVideoCaption(video({}, { en: [], "en-GB": [timedText("en-GB", "json3")] })),
       pinVideoCaption(video({}, { "en-US": [timedText("en-US", "json3")], en: [timedText("en", "json3")] })),
       pinVideoCaption(video({}, { fr: [timedText("fr", "json3")] })),
+      pinVideoCaption(video({}, { en: [timedText("en", "vtt")] })),
+      pinVideoCaption(video({}, { en: [timedText("en", "srt")] })),
+      pinVideoCaption(video({}, { en: [timedText("en", "vtt")], "en-GB": [timedText("en-GB", "json3")] })),
     ]
     assert.deepStrictEqual(pinned, [
       { sourceUrl: timedText("en-GB", "srt").url, formatKind: "Srt" },
@@ -153,6 +156,9 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
       { sourceUrl: timedText("en-GB", "json3").url, formatKind: "JsonCaptions" },
       { sourceUrl: timedText("en", "json3").url, formatKind: "JsonCaptions" },
       { sourceUrl: "", formatKind: "ExtractAudio" },
+      { sourceUrl: timedText("en", "vtt").url, formatKind: "WebVtt" },
+      { sourceUrl: timedText("en", "srt").url, formatKind: "Srt" },
+      { sourceUrl: timedText("en", "vtt").url, formatKind: "WebVtt" },
     ])
   })
 
@@ -190,6 +196,10 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
     assert.strictEqual(normalizeCaptionText(vtt.split("\n").join("\r")), "Hello & welcome 42 Turn left --> then right")
     assert.strictEqual(normalizeCaptionText(srt), "First line 42")
     assert.strictEqual(normalizeCaptionText("WEBVTT\nKind: captions\nLanguage: en\n"), "")
+    assert.strictEqual(captionPayloadText("WebVtt", "{laughs} Hello there"), "{laughs} Hello there")
+    assert.strictEqual(captionPayloadText("Srt", "{laughs} Hello there"), "{laughs} Hello there")
+    assert.strictEqual(captionPayloadText("JsonCaptions", "{laughs} Hello there"), undefined)
+    assert.strictEqual(captionPayloadText("JsonCaptions", JSON.stringify({ events: [{ segs: [{ utf8: "Hello" }, { utf8: " there" }] }] })), "Hello there")
   })
 
   it('Read captionless audio through the bounded media guard and transition to VideoJobFailed on error (spec/video/index.md, "Media and caption sources have separate byte limits"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "A stable source and format own the metadata download or conversion result")', async () => {
