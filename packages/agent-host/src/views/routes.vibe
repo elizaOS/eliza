@@ -1,6 +1,6 @@
 // spec/agent/views.md, "Story: Switch to the view the agent named"; spec/agent/views.md, "A navigation is prepared only for a declared view and a request id not seen before"; spec/agent/views.md, "A claim names its request's exact binding and succeeds once"; spec/agent/views.md, "A result is accepted once, with its claim id, and a navigation result says whether it switched"
 import type { LocalRoute, RouteInput } from "@elizaos/agent"
-import { waiterAt } from "../../gen/agent__views.effect.vibe"
+import { known, waiterAt } from "../../gen/agent__views.effect.vibe"
 import { replyOf, type ViewBinding, type ViewHost } from "./host.vibe"
 
 const ClientId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9._-]{1,128}$/))
@@ -94,7 +94,7 @@ export function viewRoutes(views: ViewHost.Shape): LocalRoute[] {
         }
         return runPromise(effect {
           const state = try views.current()
-          const kind = waiterAt(state, binding.requestId).kind
+          const kind = known(state, binding.requestId) ? waiterAt(state, binding.requestId).kind : undefined
           const accepted = try views.answer(binding, sent.claimId, replyOf(answer, kind), answer)
           return { status: 200, body: { ok: true, accepted } }
         })

@@ -61,7 +61,42 @@ module node {
       }, new AbortController().signal)
       const resultJson = await resultResp.json() as { ok: boolean; accepted: boolean }
       const waited = resultJson.accepted ? await Effect.runPromise(asked.wait) : undefined
-      return { booted, askedKind: asked.kind, claimStatus: claimResp.status, resultStatus: resultResp.status, resultJson, waited, payload }
+
+      const replayResp = await router({
+        method: "POST",
+        target: "/api/views/interact-result",
+        streamed: false,
+        authorization: authHeader,
+        headers: new Map([["content-type", "application/json"]]),
+        body: new TextEncoder().encode(JSON.stringify({
+          ...asked.binding,
+          claimId: claimJson.claimId,
+          success: true,
+          result: payload,
+        })),
+      }, new AbortController().signal)
+      const replayJson = await replayResp.json() as { ok: boolean; accepted: boolean }
+
+      const unknownResp = await router({
+        method: "POST",
+        target: "/api/views/interact-result",
+        streamed: false,
+        authorization: authHeader,
+        headers: new Map([["content-type", "application/json"]]),
+        body: new TextEncoder().encode(JSON.stringify({
+          ...asked.binding,
+          requestId: "unknown-request-id",
+          claimId: claimJson.claimId,
+          success: true,
+          result: payload,
+        })),
+      }, new AbortController().signal)
+      const unknownJson = await unknownResp.json() as { ok: boolean; accepted: boolean }
+
+      return {
+        booted, askedKind: asked.kind, claimStatus: claimResp.status, resultStatus: resultResp.status, resultJson, waited, payload,
+        replayStatus: replayResp.status, replayJson, unknownStatus: unknownResp.status, unknownJson,
+      }
     } finally {
       await Effect.runPromise(views.close())
     }
@@ -78,5 +113,9 @@ it.effect('POST /api/views/interact-result accepts Interaction results whose pay
     assert.strictEqual(res.resultStatus, 200)
     assert.deepStrictEqual(res.resultJson, { ok: true, accepted: true })
     assert.deepStrictEqual(res.waited, { kind: "Replied", reply: "Answered", answer: { success: true, result: res.payload } })
+    assert.strictEqual(res.replayStatus, 200)
+    assert.deepStrictEqual(res.replayJson, { ok: true, accepted: false })
+    assert.strictEqual(res.unknownStatus, 200)
+    assert.deepStrictEqual(res.unknownJson, { ok: true, accepted: false })
   })
 })
