@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRecognizerBound } from "../src/security/entity-recognizer.vibe"
+
+it("NaN recognizer bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedRecognizerBound(Number.NaN, 2048), 2048)
+  assert.strictEqual(boundedRecognizerBound(Number.NaN, 65_536), 65_536)
+  assert.strictEqual(boundedRecognizerBound(undefined, 2048), 2048)
+  assert.strictEqual(boundedRecognizerBound(16, 2048), 16)
+})
