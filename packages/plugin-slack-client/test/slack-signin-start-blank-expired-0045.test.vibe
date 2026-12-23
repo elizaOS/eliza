@@ -1,0 +1,14 @@
+// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"
+import { assert, it } from "@effect/vitest"
+import { SlackSignInStartWire } from "../src/wire.schema.vibe"
+
+it("no Slack sign-in is started at a blank address under a blank state already expired", () => {
+  const start = { authorizeUrl: "https://slack.com/oauth/v2/authorize?state=abc", state: "abc", expiresAt: 1700003600000 }
+  const decode = Schema.decodeUnknownOption(SlackSignInStartWire)
+  assert.isTrue(Option.isNone(decode({ ...start, authorizeUrl: "" })))
+  assert.isTrue(Option.isNone(decode({ ...start, authorizeUrl: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...start, state: "" })))
+  assert.isTrue(Option.isNone(decode({ ...start, state: "\t" })))
+  assert.isTrue(Option.isNone(decode({ ...start, expiresAt: 0 })))
+  assert.isTrue(Option.isSome(decode(start)))
+})
