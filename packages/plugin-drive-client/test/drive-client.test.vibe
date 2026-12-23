@@ -280,6 +280,10 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   const doc = try client.getDoc("file_123", { grantId: "conn-1" })
   assert.equal(extractDocPlainText(doc), "Hello Drive")
   const imageUrl = "https://example.com/image.png"
+  assert.deepEqual((buildDocInsertInlineImage(1, imageUrl, 100) as { insertInlineImage: { objectSize?: unknown } }).insertInlineImage.objectSize, { width: { magnitude: 100, unit: "PT" } })
+  assert.deepEqual((buildDocInsertInlineImage(1, imageUrl, undefined, 50) as { insertInlineImage: { objectSize?: unknown } }).insertInlineImage.objectSize, { height: { magnitude: 50, unit: "PT" } })
+  assert.deepEqual((buildDocInsertInlineImage(1, imageUrl, 100, 50) as { insertInlineImage: { objectSize?: unknown } }).insertInlineImage.objectSize, { width: { magnitude: 100, unit: "PT" }, height: { magnitude: 50, unit: "PT" } })
+  assert.equal((buildDocInsertInlineImage(1, imageUrl) as { insertInlineImage: { objectSize?: unknown } }).insertInlineImage.objectSize, undefined)
   const writesBefore = calls.length
   const blockedDoc = try Effect.flip(client.batchUpdateDoc("file_123", "rev_1", [
     buildDocInsertText(1, "Updated "),
