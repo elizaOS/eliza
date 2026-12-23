@@ -1,0 +1,25 @@
+// spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation"
+import { assert, it } from "@effect/vitest"
+import {
+  activityCollectorMachine,
+  parseCollectorLine,
+  startActivityCollector,
+  stopActivityCollector,
+} from "../src/index.vibe"
+
+it.effect("a collector focus line from a blank app is no observation", effect () => {
+  provide activityCollectorMachine() {
+    const started = try startActivityCollector("MacCollector", true)
+    const blankBundle = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"","appName":"Safari"}', started.generation)
+    const blankName = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"   "}', started.generation)
+    const blankClosed = try parseCollectorLine('{"ts":1714000000000,"event":"deactivate","bundleId":"\\t","appName":"Safari"}', started.generation)
+    const real = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari"}', started.generation)
+    const idle = try parseCollectorLine('{"ts":1714000000000,"event":"hid_idle","idleSeconds":0}', started.generation)
+    try stopActivityCollector()
+    assert.isTrue(Option.isNone(blankBundle))
+    assert.isTrue(Option.isNone(blankName))
+    assert.isTrue(Option.isNone(blankClosed))
+    assert.isTrue(Option.isSome(real))
+    assert.isTrue(Option.isSome(idle))
+  }
+})
