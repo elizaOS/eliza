@@ -140,6 +140,7 @@ export interface FakeSlack {
   failNext(method: string, errors: readonly string[]): void;
   overrideNextUploadUrl(url: string): void;
   returnEmptyNextCompleteUpload(): void;
+  misdirectNextInfo(method: string, id: string): void;
   refuseIn(method: string, channel: string, error: string | undefined): void;
   expireGrantsIn(seconds: number | undefined): void;
   holdNextReplyOf(method: string, channel?: string): { readonly started: Promise<void>; finish(): void };
@@ -227,6 +228,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   const pendingUploads = new Map<string, { fileName: string; expectedLength: number; bytes?: Buffer; mimeType?: string; hadAuthHeader: boolean }>();
   let nextUploadUrlOverride: string | undefined;
   let emptyNextCompleteUpload = false;
+  const misdirectedInfo = new Map<string, string>();
   let mailboxRefusing = false;
   let minted = 0;
   let mintedUpload = 0;
@@ -364,7 +366,12 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
           if (heldReplies.has(method)) await waitForReply(method, workspace.id);
           return answer({ channels: state.filter((candidate) => candidate.members.includes(user)).map((candidate) => view(candidate, user)), response_metadata: { next_cursor: "" } });
         }
-        case "conversations.info": return member ? answer({ channel: view(channel, user) }) : reply(response, { ok: false, error: "channel_not_found" });
+        case "conversations.info": {
+          const as = misdirectedInfo.get(method);
+          misdirectedInfo.delete(method);
+          const shown = as === undefined ? channel : find(as);
+          return shown !== undefined && (member || as !== undefined) ? answer({ channel: view(shown, user) }) : reply(response, { ok: false, error: "channel_not_found" });
+        }
         case "conversations.history": {
           if (!member) return reply(response, { ok: false, error: "channel_not_found" });
           if (fields.oldest === neverRead) return reply(response, { ok: false, error: "invalid_ts_oldest" });
@@ -517,7 +524,9 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
           return answer({ members: slackUsers, response_metadata: { next_cursor: "" } });
         }
         case "users.info": {
-          const person = [...slackUsers, ...strangers].find((candidate) => candidate.id === fields.user);
+          const as = misdirectedInfo.get(method);
+          misdirectedInfo.delete(method);
+          const person = [...slackUsers, ...strangers].find((candidate) => candidate.id === (as ?? fields.user));
           return person === undefined ? reply(response, { ok: false, error: "user_not_found" }) : answer({ user: person });
         }
         default: return reply(response, { ok: false, error: "unknown_method" }, 404);
@@ -570,6 +579,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
     failNext: (method, errors) => { failing.set(method, [...errors]); },
     overrideNextUploadUrl: (url) => { nextUploadUrlOverride = url; },
     returnEmptyNextCompleteUpload: () => { emptyNextCompleteUpload = true; },
+    misdirectNextInfo: (method, id) => { misdirectedInfo.set(method, id); },
     refuseIn: (method, channel, error) => {
       if (error === undefined) refusedIn.delete(`${method} ${channel}`);
       else refusedIn.set(`${method} ${channel}`, error);
