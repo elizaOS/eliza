@@ -1,0 +1,14 @@
+// spec/files/screen/index.md, "Story: Arrange and filter what I see"
+import { assert, it } from "@effect/vitest"
+import { filterMatches, type StorageEntry } from "../src/storage/model.vibe"
+
+const entry = (name: string): StorageEntry => ({ path: `Download/${name}`, name, directory: false, mimeType: "application/pdf", size: 1, modified: 0 })
+
+it('a name filter folds letters that do not decompose (spec/files/screen/index.md, "Story: Arrange and filter what I see")', () => {
+  assert.strictEqual(filterMatches({ text: "strasse" }, entry("Straße.pdf")), true)
+  assert.strictEqual(filterMatches({ text: "straße" }, entry("Strasse.pdf")), true)
+  assert.strictEqual(filterMatches({ text: "lodz" }, entry("Łódź.pdf")), true)
+  assert.strictEqual(filterMatches({ text: "aesop" }, entry("Æsop.pdf")), true)
+  assert.strictEqual(filterMatches({ text: "soren" }, entry("Søren.pdf")), true)
+  assert.strictEqual(filterMatches({ text: "strassf" }, entry("Straße.pdf")), false)
+})
