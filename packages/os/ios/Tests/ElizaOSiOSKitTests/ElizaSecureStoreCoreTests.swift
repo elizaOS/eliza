@@ -74,7 +74,12 @@ final class ElizaSecureStoreCoreTests: XCTestCase {
             "sms-draft:v2:thread:12345678901234567890",
             "sms-draft:v2:recipients:\(invalidHexUpper)",
             "sms-draft:v2:recipients:\(invalidHexShort)",
-            "sms-outgoing:v2:cloud"
+            "sms-outgoing:v2:cloud",
+            "notes-draft:1\n",
+            "notes-folders:1\r\n",
+            "messaging-sessions:v1\n",
+            "inbox-saved-bodies\n",
+            "sms-outgoing:v2:device\u{2028}"
         ]
 
         for slot in invalidSlots {

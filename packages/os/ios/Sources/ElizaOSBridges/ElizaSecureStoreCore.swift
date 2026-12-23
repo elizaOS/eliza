@@ -75,7 +75,13 @@ public final class ElizaSecureStoreCore: @unchecked Sendable {
             return
         }
         guard let matched = allowedRules.first(where: { rule in
-            slot.range(of: rule.pattern, options: .regularExpression) != nil
+            guard let range = slot.range(of: rule.pattern, options: .regularExpression) else {
+                return false
+            }
+            // ICU `$` also matches before a final line terminator, so a
+            // pattern match alone would admit e.g. "notes-draft:1\n" as a
+            // distinct keychain account. The match must cover the slot.
+            return range.lowerBound == slot.startIndex && range.upperBound == slot.endIndex
         }) else {
             throw ElizaSecureStoreError.slotForbidden(slot)
         }
