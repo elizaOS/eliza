@@ -105,8 +105,12 @@ function cameraVerdict(turn: DeviceTurn, lens: CameraChoice): SurfaceVerdict {
   return captureLensVerdict(cameraWords(turn.ownerText, turn.assistantName), canNameCamera(turn), lens)
 }
 
-const startsWord = /^[\p{L}\p{N}_]/u
-const endsWord = /[\p{L}\p{N}_]$/u
+const startsWord = /^[\p{L}\p{N}\p{M}_]/u
+const endsWord = /[\p{L}\p{N}\p{M}_]$/u
+const startsApostropheWord = /^['’][\p{L}\p{N}\p{M}_]/u
+const endsWordApostrophe = /[\p{L}\p{N}\p{M}_]['’]$/u
+const trailingWordLink = /(?:[\p{L}\p{N}\p{M}_]|[\p{L}\p{N}\p{M}_]['’])$/u
+const leadingWordLink = /^(?:[\p{L}\p{N}\p{M}_]|['’][\p{L}\p{N}\p{M}_])/u
 
 function normalWords(text: string): string {
   return text.toLowerCase().replace(/\s+/g, " ").trim().replace(/[.!?]+$/, "")
@@ -114,10 +118,16 @@ function normalWords(text: string): string {
 
 function saysPhrase(said: string, phrase: string): boolean {
   if (phrase === "") return false
-  const lead = startsWord.test(phrase)
-  const trail = endsWord.test(phrase)
+  const leadWord = startsWord.test(phrase)
+  const leadApos = startsApostropheWord.test(phrase)
+  const trailWord = endsWord.test(phrase)
+  const trailApos = endsWordApostrophe.test(phrase)
   for (let at = said.indexOf(phrase); at !== -1; at = said.indexOf(phrase, at + 1)) {
-    if ((!lead || !endsWord.test(said.slice(0, at))) && (!trail || !startsWord.test(said.slice(at + phrase.length)))) return true
+    const before = said.slice(0, at)
+    const after = said.slice(at + phrase.length)
+    const leftBlocked = (leadWord && trailingWordLink.test(before)) || (leadApos && endsWord.test(before))
+    const rightBlocked = (trailWord && leadingWordLink.test(after)) || (trailApos && startsWord.test(after))
+    if (!leftBlocked && !rightBlocked) return true
   }
   return false
 }

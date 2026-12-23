@@ -72,4 +72,28 @@ it.live('surfacesFamily.ground keeps confirmation card for empty/punctuation-onl
   const midWord = try surfacesFamily.ground(checkedNote("Cat", "Go"), noteTurn("Make a note about categories"))
   assert.strictEqual(midWord.kind, "Grounded")
   if (midWord.kind === "Grounded") assert.strictEqual(midWord.grounding, "GroundedForReview")
+
+  const contractionPrefix = try surfacesFamily.ground(checkedNote("Don", "forget"), noteTurn("don't forget milk"))
+  assert.strictEqual(contractionPrefix.kind, "Grounded")
+  if (contractionPrefix.kind === "Grounded") assert.strictEqual(contractionPrefix.grounding, "GroundedForReview")
+
+  const curlyContractionPrefix = try surfacesFamily.ground(checkedNote("Don", "forget"), noteTurn("don’t forget milk"))
+  assert.strictEqual(curlyContractionPrefix.kind, "Grounded")
+  if (curlyContractionPrefix.kind === "Grounded") assert.strictEqual(curlyContractionPrefix.grounding, "GroundedForReview")
+
+  const contractionSuffix = try surfacesFamily.ground(checkedNote("t", "forget"), noteTurn("don't forget milk"))
+  assert.strictEqual(contractionSuffix.kind, "Grounded")
+  if (contractionSuffix.kind === "Grounded") assert.strictEqual(contractionSuffix.grounding, "GroundedForReview")
+
+  const combiningMark = try surfacesFamily.ground(checkedNote("cafe", "visit"), noteTurn("visit cafe\u0301 tomorrow"))
+  assert.strictEqual(combiningMark.kind, "Grounded")
+  if (combiningMark.kind === "Grounded") assert.strictEqual(combiningMark.grounding, "GroundedForReview")
+
+  const fullContraction = try surfacesFamily.ground(checkedNote("Don't", "don't forget milk"), noteTurn("don't forget milk"))
+  assert.strictEqual(fullContraction.kind, "Grounded")
+  if (fullContraction.kind === "Grounded") assert.strictEqual(fullContraction.grounding, "GroundedAsAsked")
+
+  const quotedWord = try surfacesFamily.ground(checkedNote("Don", "forget"), noteTurn("note 'Don' and forget"))
+  assert.strictEqual(quotedWord.kind, "Grounded")
+  if (quotedWord.kind === "Grounded") assert.strictEqual(quotedWord.grounding, "GroundedAsAsked")
 })
