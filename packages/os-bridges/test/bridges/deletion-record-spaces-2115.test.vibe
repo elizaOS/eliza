@@ -1,0 +1,16 @@
+// spec/os/android/deferredDeletion.md, "Story: Undo a deleted message, conversation, voicemail or contact"
+import { assert, it } from "@effect/vitest"
+import { hiddenRecords, parseDeletionsPending } from "../../src/bridges/deletion-window.vibe"
+
+it.effect("a pending deletion named only with spaces hides no record", () => effect {
+  const parsed = try parseDeletionsPending({
+    pending: [
+      { id: "op-1", kind: "message", phase: "queued", window: "open", target: { id: "   " } },
+      { id: "op-2", kind: "thread", phase: "queued", window: "open", target: { threadId: "\t" } },
+      { id: "op-3", kind: "message", phase: "queued", window: "open", target: { id: "msg-9" } },
+    ],
+  })
+  assert.deepStrictEqual(parsed.deletions.map((entry) => entry.record), [null, null, "msg-9"])
+  assert.deepStrictEqual([...hiddenRecords(parsed.deletions, "message")], ["msg-9"])
+  assert.deepStrictEqual([...hiddenRecords(parsed.deletions, "thread")], [])
+})
