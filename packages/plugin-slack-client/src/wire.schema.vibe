@@ -202,7 +202,8 @@ export const SlackCommandResultWire = Schema.Struct({
   ts: Schema.optionalKey(Text),
 })
 
-export const SlackFailureWire = Schema.Struct({ error: Schema.Struct({ code: Text, message: Text }) })
+const FailureText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+export const SlackFailureWire = Schema.Struct({ error: Schema.Struct({ code: FailureText, message: FailureText }) })
 
 export type SlackSectionName = typeof SlackSectionName.Type
 export type SlackConversationKind = typeof SlackConversationKind.Type
