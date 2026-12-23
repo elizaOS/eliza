@@ -1,0 +1,20 @@
+// spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"
+import { assert, it } from "@effect/vitest"
+import { agentClient } from "../../src/bridges/agent.vibe"
+import type { ElizaAgentPlugin } from "../../src/bridges/definitions/agent.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no wallet is imported under a blank address", () => effect {
+  let reply: unknown
+  const agent = agentClient({ importWalletPrivateKey: async () => reply } as unknown as ElizaAgentPlugin)
+  for (const address of ["", "   "]) {
+    reply = { kind: "added", family: "evm", address }
+    assert.strictEqual(try promise(() => failureOf(agent.importWalletPrivateKey({ family: "evm" } as never))), "MalformedReply")
+  }
+  reply = { kind: "added", family: "evm", address: "0x0000000000000000000000000000000000000001" }
+  const named = try promise(() => agent.importWalletPrivateKey({ family: "evm" } as never))
+  assert.strictEqual(named.kind === "added" ? named.address : undefined, "0x0000000000000000000000000000000000000001")
+  reply = { kind: "cancelled" }
+  assert.strictEqual((try promise(() => agent.importWalletPrivateKey({ family: "evm" } as never))).kind, "cancelled")
+})
