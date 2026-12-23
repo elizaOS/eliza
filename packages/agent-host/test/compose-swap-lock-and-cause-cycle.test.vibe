@@ -1,0 +1,133 @@
+// spec/agent/plugins/profile.md, "Story: Swap a listed plugin's code while the agent runs"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { Effect } from "effect"
+  import { stringToUuid, type IMessageService, type UUID } from "@elizaos/core"
+  import type { LaunchDocument } from "@elizaos/agent"
+  import { initial as initialModelBinding } from "../gen/agent__models__binding.ts"
+  import { cloudLinkPlugin, storagePlugin } from "../gen/agent__plugins__profile.effect.vibe"
+  import { composeAgent } from "../src/host/compose.vibe"
+  import type { AgentPlugin } from "../src/host/module.vibe"
+
+  const pluginName = "test-swap-concurrent-plugin"
+
+  const stubMessageService = {
+    shouldRespond: () => ({ shouldRespond: false, skipEvaluation: true, reason: "stub" }),
+    handleMessage: async () => ({ didRespond: false, responseContent: null, responseMessages: [], state: { values: {}, data: {}, text: "" }, mode: "none" }),
+    deleteMessage: async () => undefined,
+    clearChannel: async () => undefined,
+  } as unknown as IMessageService
+
+  const minimalLaunch: LaunchDocument = {
+    schema: 1,
+    character: { name: "SwapTest", system: "Test system" },
+    policy: {
+      actions: { allowed: ["TEST_SWAP_ACTION"] },
+      plugins: { load: [pluginName] },
+    },
+    model: { backend: "none" },
+    embeddings: "none",
+    persistMemory: false,
+    callerRole: "owner",
+  }
+
+  function makePlugin(version: string): AgentPlugin {
+    return {
+      name: pluginName,
+      description: `Swap plugin v${version}`,
+      actions: [{
+        name: "TEST_SWAP_ACTION",
+        description: `Action v${version}`,
+        validate: async () => true,
+        handler: async () => ({ success: true, text: version }),
+      }],
+    }
+  }
+
+  async function makeComposed() {
+    const initial = makePlugin("1")
+    return Effect.runPromise(composeAgent({
+      agentId: stringToUuid("compose-swap-agent") as UUID,
+      character: { name: "SwapTest", system: "Test system" },
+      settings: {},
+      policy: {
+        actionsAllowed: ["TEST_SWAP_ACTION"],
+        pluginsLoad: [pluginName],
+        productPlugin: { tag: "NoProductPlugin" },
+      },
+      bundled: new Map([[pluginName, initial]]),
+      modules: new Map(),
+      context: {
+        launch: minimalLaunch,
+        stateDirectory: "/tmp",
+        timeZone: "UTC",
+        epoch: 1,
+        ownerEntityId: stringToUuid("swap-owner") as UUID,
+        binding: () => initialModelBinding,
+      },
+      storage: { name: storagePlugin, description: "stub storage" },
+      cloudLink: { name: cloudLinkPlugin, description: "stub cloud" },
+      privacy: { kind: "off" },
+      messageService: () => stubMessageService,
+      worker: { kind: "none" },
+    }))
+  }
+
+  export async function runConcurrentSwapTest() {
+    const composed = await makeComposed()
+    const originalReload = composed.runtime.reloadPlugin.bind(composed.runtime)
+    let firstStarted = false
+    let releaseFirst!: () => void
+    const gate = new Promise<void>((resolve) => { releaseFirst = resolve })
+    composed.runtime.reloadPlugin = async (plugin) => {
+      if (!firstStarted) {
+        firstStarted = true
+        await gate
+      }
+      return originalReload(plugin)
+    }
+    const p1 = Effect.runPromise(composed.swap({ packageName: pluginName, plugin: makePlugin("2") }))
+    await new Promise((resolve) => setTimeout(resolve, 15))
+    const p2 = Effect.runPromise(composed.swap({ packageName: pluginName, plugin: makePlugin("3") }))
+    releaseFirst()
+    const [r1, r2] = await Promise.all([p1, p2])
+    return { r1, r2 }
+  }
+
+  export async function runCyclicCauseSwapTest() {
+    const composed = await makeComposed()
+    const originalReload = composed.runtime.reloadPlugin.bind(composed.runtime)
+    let failOnce = true
+    composed.runtime.reloadPlugin = async (plugin) => {
+      if (failOnce) {
+        failOnce = false
+        const a: { message: string; cause?: unknown } = { message: "errA" }
+        const b: { message: string; cause?: unknown } = { message: "errB", cause: a }
+        a.cause = b
+        throw a
+      }
+      return originalReload(plugin)
+    }
+    return Effect.runPromise(composed.swap({ packageName: pluginName, plugin: makePlugin("broken") }))
+  }
+}
+import { runConcurrentSwapTest, runCyclicCauseSwapTest } from node
+
+it.effect("composeAgent serializes overlapping swap() calls instead of falsely returning AdapterChanged", effect () => {
+  const { r1, r2 } = try Effect.promise(() => runConcurrentSwapTest())
+  try Effect.try(() => {
+    assert.strictEqual(r1.kind, "settled")
+    assert.strictEqual(r2.kind, "settled")
+    if (r1.kind === "settled") assert.strictEqual(r1.outcome.tag, "Swapped")
+    if (r2.kind === "settled") assert.strictEqual(r2.outcome.tag, "Swapped")
+  })
+})
+
+it.effect("composeAgent handles cyclic error.cause chains in reloadPlugin without stack overflow", effect () => {
+  const res = try Effect.promise(() => runCyclicCauseSwapTest())
+  try Effect.try(() => {
+    assert.strictEqual(res.kind, "settled")
+    if (res.kind === "settled") assert.notStrictEqual(res.outcome.tag, "Swapped")
+  })
+})
