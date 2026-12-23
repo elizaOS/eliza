@@ -662,6 +662,7 @@ public final class CloudDeviceAccountJourney {
     refuseCodes(account, cloud, method, destination);
     receiveUnconfirmedCodes(account, cloud, method, destination);
     interruptExchange(account, cloud, method, destination);
+    endSpentCodes(account, cloud, method, destination);
     account.sendSignInCode(CLIENT_ID, "staging", method, destination);
     cloud.code = "222222";
     expect(CloudDeviceAccount.CodeOutcome.SENT, account.sendSignInCode(CLIENT_ID, "staging", method, destination), "A code was not sent again");
@@ -786,6 +787,28 @@ public final class CloudDeviceAccountJourney {
         account.clear();
         account.retryRevocation();
       }
+  }
+
+  private static void endSpentCodes(CloudDeviceAccount account, Cloud cloud, CloudDeviceAccount.CodeMethod method, String destination) throws Exception {
+    String verify = "/api/v1/auth/" + (method == CloudDeviceAccount.CodeMethod.PHONE ? "sms" : "email") + "/code/verify";
+    Map<String, Map.Entry<String, Reply>> spent = new LinkedHashMap<>();
+    spent.put("an unreadable answer", Map.entry(verify, new Reply(200, "<html>", null, false)));
+    spent.put("an answer without a session", Map.entry(verify, Reply.json(200, new JSONObject().put("status", "signed_in"))));
+    spent.put("an unknown answer", Map.entry(verify, Reply.json(200, new JSONObject().put("status", "later"))));
+    spent.put("an unusable key", Map.entry("/api/v1/app-auth/mobile/token", Reply.json(200, new JSONObject()
+        .put("secret", "k".repeat(43)).put("credentialId", ACCOUNT).put("user", new JSONObject().put("id", ACCOUNT))
+        .put("organizationId", ORGANIZATION).put("expiresAt", "soon"))));
+    spent.put("a refused acknowledgement", Map.entry("/api/v1/app-auth/mobile/ack", Reply.refused("credential_unknown")));
+    for (var broken : spent.entrySet()) {
+      account.sendSignInCode(CLIENT_ID, "staging", method, destination);
+      cloud.brokenPath = broken.getValue().getKey();
+      cloud.brokenReply = broken.getValue().getValue();
+      expect(CloudDeviceAccount.CodeOutcome.INTERRUPTED, account.verifySignInCode(method, destination, "123456"), "A spent code had the wrong answer after " + broken.getKey());
+      cloud.brokenPath = null;
+      cloud.brokenReply = null;
+      if (account.session() != null || cloud.sessionAccess != null || !account.isDeviceOnly())
+        throw new AssertionError("A spent code stayed on the device after " + broken.getKey());
+    }
   }
 
   private static void readWrittenPhoneNumbers(CloudDeviceAccount account, Cloud cloud) throws Exception {

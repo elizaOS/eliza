@@ -265,45 +265,46 @@ public final class CloudDeviceAccount {
    if (!refusal.outcome().keepsAttempt()) clearPending(method.offer, state);
    return refusal;
   }
-  var result = new JSONObject(reply.body());
-  if ("mfa_required".equals(result.optString("status"))) {
-   clearPending(method.offer, state);
-   return new CodeAnswer(CodeOutcome.ADDITIONAL_VERIFICATION);
-  }
-  if (!"signed_in".equals(result.optString("status"))) throw new IOException("Invalid sign-in answer");
-  String session = result.getString("accessToken"), refresh = result.getString("refreshToken");
-  if (!session.matches("eliza_session_[A-Za-z0-9_-]{43}") || !refresh.matches("eliza_refresh_[A-Za-z0-9_-]{54}"))
-   throw new IOException("Invalid sign-in session");
+  String refresh = null;
   try {
-   return new CodeAnswer(exchangeSession(method, snapshot, result) ? CodeOutcome.SIGNED_IN : CodeOutcome.REFUSED);
-  } catch (IOException | JSONException interrupted) {
+   var result = new JSONObject(reply.body());
+   if ("mfa_required".equals(result.optString("status"))) return new CodeAnswer(CodeOutcome.ADDITIONAL_VERIFICATION);
+   if (!"signed_in".equals(result.optString("status"))) throw new IOException("Invalid sign-in answer");
+   String offered = result.getString("refreshToken");
+   if (!offered.matches("eliza_refresh_[A-Za-z0-9_-]{54}")) throw new IOException("Invalid sign-in session");
+   refresh = offered;
+   if (!result.getString("accessToken").matches("eliza_session_[A-Za-z0-9_-]{43}")) throw new IOException("Invalid sign-in session");
+   return new CodeAnswer(exchangeSession(method, snapshot, result));
+  } catch (Exception interrupted) {
    return new CodeAnswer(awaitingAcknowledgment() ? CodeOutcome.ACKNOWLEDGMENT_PENDING : CodeOutcome.INTERRUPTED);
   } finally {
-   try { post(SESSION_LOGOUT, new JSONObject().put("refreshToken", refresh), null, 204, 401); }
-   catch (Exception unavailable) { }
+   if (refresh != null) {
+    try { post(SESSION_LOGOUT, new JSONObject().put("refreshToken", refresh), null, 204, 401); }
+    catch (Exception unavailable) { }
+   }
    clearPending(method.offer, state);
   }
  }
 
- private boolean exchangeSession(CodeMethod method, String snapshot, JSONObject result) throws Exception {
+ private CodeOutcome exchangeSession(CodeMethod method, String snapshot, JSONObject result) throws Exception {
   JSONObject pending = new JSONObject(snapshot), client = pending.getJSONObject("client");
   String state = pending.getString("state");
-  if (!snapshot.equals(pendingSnapshot(state, method.offer)) || result.getLong("accessExpiresAt") <= System.currentTimeMillis()) return false;
+  if (!snapshot.equals(pendingSnapshot(state, method.offer)) || result.getLong("accessExpiresAt") <= System.currentTimeMillis()) return CodeOutcome.INTERRUPTED;
   String exchangeVerifier = randomValue();
   var connect = new JSONObject(client.toString()).put("state", state).put("codeChallenge", digest(exchangeVerifier))
     .put("codeChallengeMethod", "S256").put("flow", "mobile_pkce");
   var enrollment = new JSONObject(post(DEVICE_CONNECT, connect, result.getString("accessToken"), 200).body());
   String grant = enrollment.getString("code");
-  if (!grant.matches("emac_[a-f0-9]{64}") || !snapshot.equals(pendingSnapshot(state, method.offer))) return false;
+  if (!grant.matches("emac_[a-f0-9]{64}") || !snapshot.equals(pendingSnapshot(state, method.offer))) return CodeOutcome.INTERRUPTED;
   var request = new JSONObject(client.toString()).put("grantType", "authorization_code").put("code", grant)
     .put("state", state).put("codeVerifier", exchangeVerifier);
   var key = new JSONObject(post(DEVICE_TOKEN, request, null, 200).body());
   if (!identifier(result.getJSONObject("user"), "id").equals(identifier(key.getJSONObject("user"), "id"))
       || !identifier(result, "organizationId").equals(identifier(key, "organizationId"))) {
    synchronized (LOCK) { oweRevocation(duty(deviceKey(key))); }
-   return false;
+   return CodeOutcome.REFUSED;
   }
-  return keepDeviceKey(key, snapshot);
+  return keepDeviceKey(key, snapshot) ? CodeOutcome.SIGNED_IN : CodeOutcome.INTERRUPTED;
  }
 
  public void cancelSignInCode() throws Exception {

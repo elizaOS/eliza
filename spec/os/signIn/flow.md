@@ -209,7 +209,9 @@ pure def sometimesSecondFactorAsked(s: SignIn): bool = s.phase == SecondFactor
 The standalone email screen has no second-factor input. If the cloud asks
 for a factor, the custodian retires that local attempt and reports that
 additional verification is required. It starts no credential exchange.
-An unaccepted answer does not exchange a session. On receipt of a usable
+An unaccepted answer does not exchange a session: it keeps the attempt when
+its code may still be right and ends it otherwise, as the next rule says.
+On receipt of a usable
 temporary session, the custodian exchanges it for the same user and
 organization's device key and acknowledges the key before publishing
 sign-in. It requests logout with the temporary session's refresh token
@@ -218,17 +220,20 @@ custodian discards the local session and keeps any key it has acknowledged.
 The shared plugin's second-factor flow can continue when the cloud asks.
 
 ```quint
-type StandaloneEmailAnswer = EmailCodeUnaccepted | EmailFactorRequired | EmailSessionIssued
-type StandaloneEmailPlan = KeepEmailAttempt | EndForAdditionalVerification | ExchangeAndRequestLogout
+type StandaloneEmailAnswer = EmailCodeUnaccepted({ refusal: StandaloneCodeRefusal }) | EmailFactorRequired | EmailSessionIssued
+type StandaloneEmailPlan = KeepEmailAttempt | EndEmailAttempt | EndForAdditionalVerification | ExchangeAndRequestLogout
 pure def standaloneEmailPlan(standaloneEmailAnswer: StandaloneEmailAnswer): StandaloneEmailPlan = match standaloneEmailAnswer {
-  | EmailCodeUnaccepted => KeepEmailAttempt
+  | EmailCodeUnaccepted(u) => if (standaloneKeepsAttempt(u.refusal)) KeepEmailAttempt else EndEmailAttempt
   | EmailFactorRequired => EndForAdditionalVerification
   | EmailSessionIssued => ExchangeAndRequestLogout }
-pure val standaloneEmailAnswerValues = Set(EmailCodeUnaccepted, EmailFactorRequired, EmailSessionIssued)
+pure def standaloneAnswerKeeps(answer: StandaloneEmailAnswer): bool = match answer { | EmailCodeUnaccepted(u) => standaloneKeepsAttempt(u.refusal) | _ => false }
+pure val standaloneEmailAnswerValues = Set(EmailCodeUnaccepted({ refusal: StandaloneWrongCode }), EmailCodeUnaccepted({ refusal: StandaloneOutage }),
+  EmailCodeUnaccepted({ refusal: StandaloneExpired }), EmailCodeUnaccepted({ refusal: StandaloneTooManyTries }), EmailFactorRequired, EmailSessionIssued)
 pure def lawStandaloneEmailExchangeRequiresASession(standaloneEmailAnswer: StandaloneEmailAnswer): bool = {
   val plan = standaloneEmailPlan(standaloneEmailAnswer)
   (plan == ExchangeAndRequestLogout iff standaloneEmailAnswer == EmailSessionIssued)
     and (plan == EndForAdditionalVerification iff standaloneEmailAnswer == EmailFactorRequired)
+    and (plan == KeepEmailAttempt iff standaloneAnswerKeeps(standaloneEmailAnswer))
 }
 ```
 
@@ -254,11 +259,14 @@ retry time, or no answer at all, may have come after it: the custodian keeps
 the new attempt, reports the outage with the code's length, and a code that
 arrives signs in.
 
-Once the cloud accepts a code, that code is spent. If the exchange for the
-device key stops before the key is stored, the attempt ends as interrupted
-and the person needs a new code. If only the acknowledgement is missing, the
-stored key waits: sending or checking a code reports that instead, until the
-acknowledgement is finished.
+Once the cloud accepts a code, that code is spent. If its answer cannot be
+read, if the exchange for the device key stops before the key is stored, or
+if the cloud refuses to acknowledge the stored key, the attempt ends as
+interrupted and the person needs a new code. A key issued for another person
+or organization than the code proved is never stored and is owed a
+revocation; that attempt ends as refused. If only the acknowledgement is
+missing, the stored key waits: sending or checking a code reports that
+instead, until the acknowledgement is finished.
 
 ```quint
 type StandaloneCodeRefusal = StandaloneWrongCode | StandaloneOutdated | StandaloneExpired | StandaloneTooManyTries | StandaloneWait | StandaloneOutage | StandaloneBadDestination | StandaloneInterrupted | StandaloneKeyWaiting | StandaloneRefused
@@ -274,7 +282,9 @@ pure def standaloneCodeRefusal(code: T::RefusalCode, reason: T::RefusalReason): 
 pure def standaloneKeepsAttempt(refusal: StandaloneCodeRefusal): bool =
   Set(StandaloneWrongCode, StandaloneOutdated, StandaloneWait, StandaloneOutage).contains(refusal)
 pure def standaloneNewCodeMayArrive(refusal: StandaloneCodeRefusal, hasRetryTime: bool): bool = refusal == StandaloneOutage and not(hasRetryTime)
-pure def standaloneExchangeStopped(keyStored: bool): StandaloneCodeRefusal = if (keyStored) StandaloneKeyWaiting else StandaloneInterrupted
+type StandaloneExchangeStop = AnswerUnreadable | KeyNotStored | KeyForAnother | AcknowledgmentRefused | AcknowledgmentUnanswered
+pure def standaloneExchangeStopped(stop: StandaloneExchangeStop): StandaloneCodeRefusal =
+  if (stop == AcknowledgmentUnanswered) StandaloneKeyWaiting else if (stop == KeyForAnother) StandaloneRefused else StandaloneInterrupted
 pure def lawStandalonePassingTroubleKeepsTheCode(code: T::RefusalCode, reason: T::RefusalReason): bool =
   (T::isRetryable(code) or T::statusOf(code) >= 500) implies Set(StandaloneWait, StandaloneOutage).contains(standaloneCodeRefusal(code, reason))
 pure def lawStandaloneOnlyAWrongCodeMayBeTypedAgainAtOnce(code: T::RefusalCode, reason: T::RefusalReason): bool =
@@ -282,7 +292,10 @@ pure def lawStandaloneOnlyAWrongCodeMayBeTypedAgainAtOnce(code: T::RefusalCode, 
     (standaloneKeepsAttempt(standaloneCodeRefusal(code, reason)) iff (code == T::CredentialProofInvalid or (code == T::AuthenticationRequired and reason == T::CredentialUnknown)))
 pure def lawStandaloneOnlyAnOutageWithoutATimeKeepsTheNewCode(code: T::RefusalCode, reason: T::RefusalReason, hasRetryTime: bool): bool =
   standaloneNewCodeMayArrive(standaloneCodeRefusal(code, reason), hasRetryTime) iff (T::statusOf(code) >= 500 and not(hasRetryTime))
-pure def lawStandaloneASpentCodeEndsItsAttempt(keyStored: bool): bool = not(standaloneKeepsAttempt(standaloneExchangeStopped(keyStored)))
+pure def lawStandaloneASpentCodeEndsItsAttempt(stop: StandaloneExchangeStop): bool = not(standaloneKeepsAttempt(standaloneExchangeStopped(stop)))
+pure def lawStandaloneOnlyAnUnansweredAcknowledgmentKeepsTheKey(stop: StandaloneExchangeStop): bool =
+  (standaloneExchangeStopped(stop) == StandaloneKeyWaiting iff stop == AcknowledgmentUnanswered)
+    and (standaloneExchangeStopped(stop) == StandaloneRefused iff stop == KeyForAnother)
 ```
 
 ### The person is signed in only when the credential has the new key acknowledged
