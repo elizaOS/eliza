@@ -188,4 +188,14 @@ it.live(`Give plugins the owner's cloud link: a managed Gmail, calendar or Drive
   assert.deepStrictEqual([gmail?.authorization, gmail?.body], [`Bearer ${deviceKey}`, { kind: "archive", threadId: "thread-1" }])
   const drive = cloud.calls.find((made) => made.method === "POST" && made.path === `${google}/drive/files`)
   assert.deepStrictEqual([drive?.authorization, drive?.body], [`Bearer ${deviceKey}`, { name: "Notes", mimeType: "application/vnd.google-apps.folder" }])
+  const link = consented.agent.runtime.getService("cloud") as unknown as CloudLinkService | null
+  if (link === null) throw new Error("The cloud link service is not registered")
+  const callsBefore = cloud.calls.length
+  const unencodable = try host("cloud link unencodable body", () => link.request({
+    method: "POST", path: `${google}/drive/files/file_1/download`, body: () => ({}),
+  }).then(() => "answered", (failure: unknown) => {
+    const refused = failure as { _tag?: unknown; reason?: unknown }
+    return [refused._tag, refused.reason]
+  }))
+  assert.deepStrictEqual([unencodable, cloud.calls.length], [["CloudLinkRequestRefused", "body"], callsBefore])
 }, 300_000)
