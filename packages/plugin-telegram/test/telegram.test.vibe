@@ -1003,3 +1003,18 @@ it.effect('Bot API webhook secret verification, monotonic offset deduplication, 
   const secondClaim = try registry.claim("cred-1", { instanceId: "p-2", ownerId: "owner", accountId: "bot", mode: "TelegramStandalone" }, telegramHostSender)
   try Effect.try(() => assert.strictEqual(secondClaim?.generation, 2))
 })
+
+it.live('A message deleted on another device refreshes the chat list and the open channel (spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")', () => withAgent(async (agent, fake) => {
+  assert.strictEqual((await signIn(agent.phone)).auth.stage, "Authenticated")
+  const direct = fake.deliver("user:2001", "Delete me from the phone")
+  const channel = fake.deliver("channel:4001", "Delete me from the channel")
+  await until(() => agent.events.some((event) => event.kind === "messages" && event.chat === "channel:4001"))
+  agent.events.length = 0
+  fake.deleteElsewhere("user:2001", direct)
+  await until(() => agent.events.some((event) => event.kind === "chats"))
+  agent.events.length = 0
+  fake.deleteElsewhere("channel:4001", channel)
+  await until(() => agent.events.some((event) => event.kind === "messages" && event.chat === "channel:4001") && agent.events.some((event) => event.kind === "chats"))
+  const history = await run(agent.phone.history("channel:4001", undefined, 20))
+  assert.isFalse(history.messages.some((message) => message.id === channel))
+}))
