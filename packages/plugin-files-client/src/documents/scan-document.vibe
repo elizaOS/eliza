@@ -257,7 +257,9 @@ export effect function createScanDocument(options: ScanDocumentOptions = {}) {
     const current = try machine.get()
     if (port === undefined || !allowsKeep(current.keep)) return undefined
     const running = try orDie(machine.send({ type: "requestKeep" }))
-    const outcome = try port(image, `${review}:${running.keep.operation}`)
+    const answered = try exit(port(image, `${review}:${running.keep.operation}`))
+    const outcome: ScanKeepOutcome = Exit.isSuccess(answered) ? answered.value
+      : { status: "unknown", message: "The save could not be confirmed." }
     try orDie(machine.send({ type: "resolveKeep", keepResult: keepStates[outcome.status] ?? "KeepUnknown" }))
     return outcome
   }
