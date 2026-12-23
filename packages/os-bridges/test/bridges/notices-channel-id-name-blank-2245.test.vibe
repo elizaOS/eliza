@@ -1,0 +1,21 @@
+// spec/os/android/noticeRoutes.md, "Story: Keep my notices to the account I am signed in to"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+import type { NotificationsNativePlugin } from "../../src/bridges/definitions/notices.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no notice channel is listed under a blank id or name", () => effect {
+  let reply: unknown
+  const notices = noticesClient({ plugin: { status: async () => reply } as unknown as NotificationsNativePlugin })
+  const channel = { id: "alerts", name: "Alerts", importance: 3, blocked: false, groupBlocked: false }
+  const delivery = { appEnabled: true, permissionGranted: true, interruption: "all", scope: "s" }
+  for (const bad of [{ ...channel, id: "" }, { ...channel, id: "   " }, { ...channel, name: "" }, { ...channel, name: "\t" }]) {
+    reply = { ...delivery, channels: [bad] }
+    assert.strictEqual(try promise(() => failureOf(notices.delivery())), "MalformedReply")
+  }
+  reply = { ...delivery, channels: [channel] }
+  assert.strictEqual((try promise(() => notices.delivery())).channels[0]?.id, "alerts")
+  reply = { ...delivery, channels: [] }
+  assert.strictEqual((try promise(() => notices.delivery())).channels.length, 0)
+})
