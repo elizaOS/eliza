@@ -8,7 +8,8 @@ export const slackUploadMaxBodyBytes = 6_291_456
 export const SlackSectionName = Schema.Literals(["all", "unread", "mentions", "channels", "direct"])
 export const SlackConversationKind = Schema.Literals(["channel", "private", "direct", "group"])
 
-export const SlackAccountWire = Schema.Struct({ accountId: Text, teamId: Text, teamName: Text, userId: Text, userName: Text })
+const AccountText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+export const SlackAccountWire = Schema.Struct({ accountId: AccountText, teamId: AccountText, teamName: AccountText, userId: AccountText, userName: AccountText })
 export const SlackAccountsWire = Schema.Struct({ accounts: Schema.Array(SlackAccountWire), signIn: Schema.Literals(["available", "unconfigured"]) })
 export const SlackSignInRequestWire = Schema.Struct({ redirect: Schema.optionalKey(Schema.NonEmptyString) })
 export const SlackSignInStartWire = Schema.Struct({ authorizeUrl: Text, state: Text, expiresAt: Count })
