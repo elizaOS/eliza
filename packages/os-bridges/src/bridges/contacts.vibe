@@ -217,7 +217,7 @@ const Page = Schema.Struct({
 const Detail = Schema.Struct({
   id: Id,
   lookup: text(1024),
-  displayName: text(CONTACT_MAX_NAME),
+  displayName: Schema.String.pipe(Schema.refine(namePart)),
   givenName: Schema.String.pipe(Schema.refine(namePart)),
   familyName: Schema.String.pipe(Schema.refine(namePart)),
   notes: Schema.optionalKey(Schema.String.pipe(Schema.refine(notesText))),
