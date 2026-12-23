@@ -53,6 +53,11 @@ module pure {
   const bareClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`
   const meridiem = String.raw`[ \t]*[aApP]\.?[ \t]*[mM](?:\.(?=[ \t]*[,;!?–—−-]|[ \t]+(?:\p{Ll}|[tT][oO][ \t])))?`
   const rangeSeparator = String.raw`(?:[ \t]*[-–—−][ \t]*|[ \t]+[tT][oO][ \t]+)`
+  const dateDay = String.raw`(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?`
+  const dateRange = new RegExp(
+    String.raw`\b(?:(${weekdayNames})\.?,?[ \t]+)?(${monthNames})\.?[ \t]+${dateDay}${rangeSeparator}(?:(${monthNames})\.?[ \t]+)?${dateDay}(?![\p{L}\d/-]|[.:]\d)`,
+    "gu",
+  )
   const clockEnd = String.raw`(?![\p{L}\d:/-]|\.\d)`
   const clockStart = String.raw`(?<![\p{L}\d:+./−-])`
   const clockRange = new RegExp(String.raw`${clockStart}(?:(${clock}(?:${meridiem})?)${rangeSeparator}(${clock}${meridiem})|(${bareClock})${rangeSeparator}(${bareClock}))${clockEnd}`, "gu")
@@ -89,6 +94,7 @@ module pure {
       .replace(unfinishedDotted, hidePeriods))
       .replace(abbreviation, hidePeriods)
       .replace(dottedName, hidePeriods)
+      .replace(dateRange, hidePeriods)
       .replace(namedDate, hidePeriods)
       .replace(clockRange, hidePeriods)
       .replace(clockWithMeridiem, hidePeriods)
@@ -127,6 +133,12 @@ module pure {
   /** @throws {never} */
   export function spokenForm(sentence: string): string {
     return sentence
+      .replace(dateRange, (_, day: string | undefined, month: string, from: string, toMonth: string | undefined, to: string) => {
+        const fullDay = day === undefined ? undefined : weekdays.find((name) => name.toLowerCase().startsWith(day.toLowerCase()))
+        const fullMonth = months.find((name) => name.toLowerCase().startsWith(month.toLowerCase())) ?? month
+        const fullToMonth = toMonth === undefined ? undefined : months.find((name) => name.toLowerCase().startsWith(toMonth.toLowerCase())) ?? toMonth
+        return `${fullDay === undefined ? "" : `${fullDay}, `}${fullMonth} ${ordinals[Number(from)] ?? from} to ${fullToMonth === undefined ? "" : `${fullToMonth} `}${ordinals[Number(to)] ?? to}`
+      })
       .replace(namedDate, (_, day: string | undefined, month: string, date: string) => {
         const fullDay = day === undefined ? undefined : weekdays.find((name) => name.toLowerCase().startsWith(day.toLowerCase()))
         const fullMonth = months.find((name) => name.toLowerCase().startsWith(month.toLowerCase())) ?? month
