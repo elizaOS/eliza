@@ -64,11 +64,17 @@ export effect function reconcilePublicPermit(tx: Tx, id: string, captured: numbe
   if (!prior || !Array.isArray(prior.scopes)) return
   const maximum = toInt(prior.maximum)
   const known = toInt(prior.cost_upper)
-  const paid = toInt(prior.captured) + captured
-  const cost = upper === undefined || upper > maximum ? known : Math.min(upper, known)
-  const released = maximum - Math.max(0, cost - paid)
-  const delta = released - toInt(prior.released)
-  if (delta > 0) try tx.query("UPDATE public_inference_capacity SET reserved=reserved-$1 WHERE period_end=$2 AND scope=ANY($3::text[])", [delta, prior.period_end, prior.scopes])
+  const priorReleased = toInt(prior.released)
+  const credited = Number.isSafeInteger(captured) && captured > 0 ? captured : 0
+  const paid = toInt(prior.captured) + credited
+  const boundedUpper = upper !== undefined && Number.isSafeInteger(upper) && upper >= 0 && upper <= maximum ? upper : known
+  const cost = Math.min(boundedUpper, known)
+  const released = Math.max(priorReleased, maximum - Math.max(0, cost - paid))
+  const delta = released - priorReleased
+  if (delta > 0) {
+    try tx.query("SELECT 1 FROM public_inference_capacity WHERE period_end=$1 AND scope=ANY($2::text[]) ORDER BY period_end, scope FOR UPDATE", [prior.period_end, prior.scopes])
+    try tx.query("UPDATE public_inference_capacity SET reserved=GREATEST(0, reserved-$1) WHERE period_end=$2 AND scope=ANY($3::text[])", [delta, prior.period_end, prior.scopes])
+  }
   try tx.query("UPDATE public_inference_permits SET cost_upper=$2, captured=$3, released=$4 WHERE id=$1", [id, cost, paid, released])
 }
 
@@ -98,9 +104,20 @@ export effect function sweepPublicInferenceCapacity(env: object, now: number) {
   })
 }
 
+function canonicalChatBaseUrl(baseUrl: string): string {
+  const trimmed = baseUrl.trim()
+  try {
+    const parsed = new URL(trimmed)
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`
+  } catch {
+    return trimmed.replace(/\/+$/, "")
+  }
+}
+
 function permittedChatRoute(limits: typeof limitsSchema.Type | undefined, baseUrl: string, operation: PublicInferenceOperation): ReturnType<PublicInferenceCapacity["chatRoute"]> {
-  if (baseUrl === "https://api.openai.com/v1") return { service_tier: "default" }
-  if (baseUrl !== "https://openrouter.ai/api/v1") return {}
+  const canonical = canonicalChatBaseUrl(baseUrl)
+  if (canonical === "https://api.openai.com/v1") return { service_tier: "default" }
+  if (canonical !== "https://openrouter.ai/api/v1") return {}
   const tariffs = limits?.reportedTokenPrices?.[operation.provider]?.[operation.operation]
   const priced = tariffs?.router
   if (!tariffs || !priced || priced.maximumPromptPer1K > tariffs.inputPer1K || priced.maximumCompletionPer1K > tariffs.outputPer1K) return refused("ServiceUnavailable")
@@ -228,8 +245,9 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
     const maximum = limits?.maximumPerCallMicros[operation.provider]?.[operation.operation]
     if (!limits || typeof providerCap !== "number" || typeof maximum !== "number" || now < grant.checkedAt || now >= until) return retry()
     const perSecond = limits.batchMicrosPerSecond ?? (operation.operation === "transcription/pcm" ? limits.pcmBatchMicrosPerSecond : undefined)
+    if (operation.maximumAudioSeconds !== undefined && (!Number.isFinite(operation.maximumAudioSeconds) || operation.maximumAudioSeconds <= 0)) return retry()
     const cost = operation.maximumAudioSeconds === undefined || perSecond === undefined ? maximum :
-      Math.pow(2, Math.ceil(Math.log2(operation.maximumAudioSeconds))) * perSecond
+      Math.pow(2, Math.ceil(Math.log2(Math.max(1, operation.maximumAudioSeconds)))) * perSecond
     if (!Number.isSafeInteger(cost) || cost < 1 || cost > maximum) return retry()
     const { slots } = stageFor(namespace, run, now, defer)
     const owner = grant.caller
@@ -298,15 +316,18 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
     if (acquired === undefined) return retry()
     const tariffs = limits.reportedTokenPrices?.[operation.provider]?.[operation.operation]
     let returned = false
+    let used = false
     return { id: acquired, startsBefore: slot.end, returnUnused() {
-      if (returned) return
+      if (returned || used) return
       returned = true
       if (Date.now() < slot.end && slots.get(key) === slot) slot.available.push(acquired)
       else defer(() => run(returnUnusedCapacity([acquired])))
     }, reportTokens(raw) {
       if (returned) return
       const usage = Option.getOrUndefined(supplierTokens(raw))
-      if (!tariffs || !usage) return
+      if (!usage) return
+      used = true
+      if (!tariffs) return
       const upper = Math.ceil((usage.prompt_tokens * tariffs.inputPer1K + usage.completion_tokens * tariffs.outputPer1K) / 1000)
       if (!Number.isSafeInteger(upper) || upper < 0 || upper > cost) return
       defer(() => run(effect {
