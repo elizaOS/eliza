@@ -3,6 +3,7 @@ import { assert, afterEach, beforeEach, describe, expect, it, vi } from "@effect
 import { readSecretSetting, type ElizaError, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
 import {
   ELIZA_CLOUD_SMART_MODEL,
+  buildCodexCliSpec,
   buildElizaCodeCerebrasSpec,
   PtyConsoleBridge,
   PtyService,
@@ -15,6 +16,7 @@ import {
   ptyRoutes,
   ptySessionAction,
   resetDevCloudEnvAuthorityForTests,
+  resolveCodexCliBin,
   resolveIdleTimeoutMs,
   type PtyRouteContext,
   type PtyRouteInput,
@@ -349,6 +351,23 @@ function makeCtx(
 }
 
 describe("PtySessionStore and PtyConsoleBridge", () => {
+  it('resolves vendor CLI bins to absolute paths and keeps the explicit Codex home (spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed")', () => {
+    const resolved = resolveCodexCliBin({
+      env: { PATH: "relative-bin" },
+      exists: (candidate) => candidate === "relative-bin/codex",
+    })
+    expect(resolved).not.toBe("relative-bin/codex")
+    expect(resolved.endsWith("/relative-bin/codex")).toBe(true)
+    const spec = buildCodexCliSpec({
+      cwd: "/tmp",
+      binPath: "/bin/codex",
+      codexHome: "/accounts/c1",
+      extraEnv: { CODEX_HOME: "/accounts/other", TERM: "xterm" },
+    })
+    expect(spec.env?.CODEX_HOME).toBe("/accounts/c1")
+    expect(spec.env?.TERM).toBe("xterm")
+  })
+
   const savedEnv = new Map<string, string | undefined>()
   const setEnv = (key: string, value: string) => {
     if (!savedEnv.has(key)) savedEnv.set(key, fsTools.getEnv(key))
