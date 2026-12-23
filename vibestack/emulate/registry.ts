@@ -142,7 +142,7 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
     ...(typeof rec.docsUrl === "string" ? { docsUrl: rec.docsUrl } : {}),
     files: rec.files.map(normalizeRelPosix),
     status: rec.status as EmulatorVerificationStatus,
-    contractHash: rec.contractHash,
+    contractHash: rec.contractHash.trim(),
     ...(typeof rec.verifiedAt === "string" ? { verifiedAt: rec.verifiedAt } : {}),
     ...(verifiedEndpoints ? { verifiedEndpoints } : {}),
     ...(typeof rec.capturesDir === "string" ? { capturesDir: normalizeRelPosix(rec.capturesDir) } : {}),
