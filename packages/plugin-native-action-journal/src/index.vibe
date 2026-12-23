@@ -38,19 +38,36 @@ export effect function reserveJournalEntry(
   record: Readonly<Record<string, unknown>> = {},
 ) {
   const journal = try Machine
+  const current = try journal.get()
+  const fresh = current.tag !== "Reserved" && current.tag !== "Applying" && current.tag !== "Terminal"
+  const valid = held.ownerScope !== "" && held.proposalId !== "" && held.operationId !== "" &&
+    held.operationHash !== "" && held.recordDigest !== ""
+  if (client !== undefined && fresh && valid) {
+    const existing = try tryPromise(() => client.get({ scope: held.ownerScope, proposalId: held.proposalId }))
+    if (existing !== null && existing.phase !== "reserved") {
+      throw new ActionJournalRefused({
+        reason: `Proposal "${held.proposalId}" in scope "${held.ownerScope}" is already ${existing.phase} in the durable journal and cannot be reserved again.`,
+      })
+    }
+  }
   const next = journal.send({ type: "reserve", held }) catch effect (error) => {
     throw new ActionJournalRefused({
       reason: `Cannot reserve proposal "${held.proposalId}" in scope "${held.ownerScope}" from phase ${error.state.tag}.`,
     })
   }
   if (client !== undefined) {
-    try tryPromise(() => client.reserve({
+    const reply = try tryPromise(() => client.reserve({
       scope: held.ownerScope,
       proposalId: held.proposalId,
       operationId: held.operationId,
       operationHash: held.operationHash,
       record,
     }))
+    if (fresh && reply.entry.phase !== "reserved") {
+      throw new ActionJournalRefused({
+        reason: `Proposal "${held.proposalId}" in scope "${held.ownerScope}" is already ${reply.entry.phase} in the durable journal and cannot be reserved again.`,
+      })
+    }
   }
   return next
 }

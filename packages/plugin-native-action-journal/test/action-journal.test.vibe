@@ -175,3 +175,51 @@ it.effect('A reserved entry can finish directly as cancelled or unknown but neve
     try equal({ prematureSuccess, cancelledTag: cancelled.tag }, { prematureSuccess: "refused", cancelledTag: "Terminal" })
   }
 })
+
+it.effect('A restarted journal refuses to reserve a proposal the durable journal already finished or is applying (spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"; spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change")', effect () => {
+  const finished = makeFakeJournalClient()
+  const receipt: Receipt = {
+    reserved: sampleReservation,
+    terminal: "JournalSucceeded",
+    summaryDigest: "sha256:sum",
+    resultDigest: "sha256:res",
+  }
+  provide nativeActionJournalMachine() {
+    try reserveJournalEntry(sampleReservation, finished.client)
+    try markJournalEntryApplying("attempt-1", finished.client)
+    try finishJournalEntry(receipt, finished.client)
+  }
+  const applying = makeFakeJournalClient()
+  provide nativeActionJournalMachine() {
+    try reserveJournalEntry(sampleReservation, applying.client)
+    try markJournalEntryApplying("attempt-1", applying.client)
+  }
+  provide nativeActionJournalMachine() {
+    const replayedFinished = reserveJournalEntry(sampleReservation, finished.client) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+    const afterFinished = try currentJournalEntry()
+    const replayedApplying = reserveJournalEntry(sampleReservation, applying.client) catch (error) => error instanceof ActionJournalRefused ? "refused" : "other"
+    const afterApplying = try currentJournalEntry()
+    try equal({
+      replayedFinished,
+      afterFinishedTag: afterFinished.tag,
+      replayedApplying,
+      afterApplyingTag: afterApplying.tag,
+      finishedCalls: finished.calls,
+      applyingCalls: applying.calls,
+    }, {
+      replayedFinished: "refused",
+      afterFinishedTag: "Vacant",
+      replayedApplying: "refused",
+      afterApplyingTag: "Vacant",
+      finishedCalls: [
+        "reserve:owner-1:prop-42",
+        "markApplying:attempt-1",
+        "finish:succeeded",
+      ],
+      applyingCalls: [
+        "reserve:owner-1:prop-42",
+        "markApplying:attempt-1",
+      ],
+    })
+  }
+})
