@@ -118,7 +118,7 @@ export function sdkDirText(value: unknown): string | undefined {
   return dir.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().length > 0 ? dir : undefined;
 }
 
-function discoverCodamaSdkDirs(ownerDir: string): string[] {
+export function discoverCodamaSdkDirs(ownerDir: string): string[] {
   const codamaCfg = path.join(ownerDir, "codama.json");
   if (!fs.existsSync(codamaCfg)) return [];
   let parsed: Record<string, unknown>;
@@ -131,8 +131,6 @@ function discoverCodamaSdkDirs(ownerDir: string): string[] {
   const sdkDir = sdkDirText(parsed.sdkDir);
   if (sdkDir !== undefined) {
     found.push(path.resolve(ownerDir, sdkDir));
-  } else if (typeof parsed.sdkDir === "string" && parsed.sdkDir.trim() !== "") {
-    throw new Error(`invalid sdkDir in codama.json: ${JSON.stringify(parsed.sdkDir)} renders as nothing`);
   }
   const scripts = parsed.scripts;
   if (scripts && typeof scripts === "object" && !Array.isArray(scripts)) {
