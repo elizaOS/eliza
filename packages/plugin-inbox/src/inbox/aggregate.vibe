@@ -232,7 +232,7 @@ export function normalizeGeneratedGmailReplyDraftBody(value: string): string | n
   const withoutThink = fragments.join("").trim()
   if (!withoutThink) return null
   const withoutFences = withoutThink.replace(/^```[a-z0-9_-]*\s*/i, "").replace(/\s*```$/i, "").trim()
-  const withoutSubject = withoutFences.replace(/^subject:\s*.+\n+/i, "")
+  const withoutSubject = withoutFences.replace(/^subject:(?:\s*.+)?(?:\n+|$)/i, "")
   const normalized = withoutSubject.replace(/\r\n/g, "\n").replace(/^["'`]+|["'`]+$/g, "").replace(/\n{3,}/g, "\n\n").trim()
   return normalized.length > 0 ? normalized : null
 }
