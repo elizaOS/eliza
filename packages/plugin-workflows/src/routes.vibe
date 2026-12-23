@@ -76,7 +76,7 @@ export function workflowRoutes(target: WorkflowRouteTarget): LocalRoute[] {
     route("GET", "/api/workflow/workflows", (_input, { service }) => map(service.list(false), (workflows) => ({ workflows }))),
     route("GET", "/api/workflow/removed-workflows", (_input, { service }) => map(service.list(true), (workflows) => ({ workflows }))),
     route("GET", "/api/workflow/workflows/{id}", (input, { service }) => service.detail(id(input))),
-    route("POST", "/api/workflow/workflows/generate", (input, { generated }) => generated.draft(input.body), { maxBodyBytes: 8000 }),
+    route("POST", "/api/workflow/workflows/generate", (input, { generated }) => generated.draft(input.body), { maxBodyBytes: 32_768 }),
     route("POST", "/api/workflow/workflows", (input, { generated }) => generated.save(input.body), { maxBodyBytes: 80_000, status: 201 }),
     route("PUT", "/api/workflow/workflows/{id}", (input, { generated }) => generated.save(input.body, id(input)), { maxBodyBytes: 80_000 }),
     route("GET", "/api/workflow/workflows/{id}/source", (input, { generated }) => generated.source(id(input))),
