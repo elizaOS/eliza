@@ -30,8 +30,12 @@ export function estimateWorkflowCostMicros(tokens: number, tier: ModelTier): num
   return estimatedWorkflowCost(tokens, tier)
 }
 
-export function compactStepOutput(text: string, maxChars: number = defaultContextWindowChars): CompactedText {
-  const target = compactedLength(text.length, maxChars)
+export function boundedCompactChars(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
+export function compactStepOutput(text: string, maxChars?: number): CompactedText {
+  const target = compactedLength(text.length, boundedCompactChars(maxChars, defaultContextWindowChars))
   if (target <= 0) return { text: "", compacted: text.length > 0, originalChars: text.length, retainedChars: 0 }
   if (text.length <= target) return { text, compacted: false, originalChars: text.length, retainedChars: text.length }
   const marker = `\n...[compacted ${text.length - target} chars of ${text.length}]...\n`
