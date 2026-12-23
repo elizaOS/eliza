@@ -237,6 +237,24 @@ describe('plugin-computeruse docker sandbox ownership', () => {
   })
 })
 
+describe('plugin-computeruse docker sandbox concurrent start', () => {
+  it.effect('Concurrent starts of a docker sandbox issue one create, and stopping it removes the container it created', () => effect {
+    const calls: string[][] = []
+    const backend = new DockerBackend({
+      containerName: "raced",
+      runDocker: async (args) => {
+        calls.push([...args])
+        return { exitCode: 0, stderr: "" }
+      },
+    })
+    try promise(() => Promise.all([backend.start(), backend.start()]))
+    try promise(() => backend.stop())
+    try Effect.try(() => {
+      assert.deepStrictEqual(calls.map((args) => args[0]), ["run", "rm"])
+    })
+  })
+})
+
 describe('plugin-computeruse journeys (spec/computerUse/index.md, "Story: Control an authorized computer session")', () => {
   it.effect('Control an authorized computer session and leased session lifecycle (spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations")', () =>
     effect {

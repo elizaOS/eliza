@@ -104,6 +104,7 @@ export class DockerBackend implements SandboxBackend {
   private readonly runDocker?: DockerBackendOptions["runDocker"]
   private started = false
   private ownsContainer = false
+  private starting: Promise<void> | undefined
 
   constructor(options: DockerBackendOptions = {}) {
     this.image = options.image ?? "elizaos/computeruse-sandbox:latest"
@@ -118,6 +119,15 @@ export class DockerBackend implements SandboxBackend {
 
   async start(): Promise<void> {
     if (this.started) return
+    // Concurrent callers share one start attempt, so a second `docker run`
+    // cannot conflict with the first and overwrite its ownership. Clearing
+    // the memo when the attempt settles lets a failed start retry and a
+    // stopped backend start again.
+    this.starting ??= this.startOnce().finally(() => { this.starting = undefined })
+    return this.starting
+  }
+
+  private async startOnce(): Promise<void> {
     if (!this.runDocker && !commandExists("docker")) {
       throw new SandboxBackendUnavailableError({ backend: "docker", reason: "docker binary is not available on PATH" })
     }
