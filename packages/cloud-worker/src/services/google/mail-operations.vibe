@@ -484,11 +484,6 @@ effect function requireLiveMailAccessIn(tx: Tx, authorization: string | undefine
   try requireActiveMailGrantIn(tx, caller, grant, capability)
 }
 
-effect function requireLiveMailAccess(authorization: string | undefined, caller: Signed, grant: GrantIdentity, capability: GoogleCapability) {
-  const store = try Store
-  try store.transaction((tx) => requireLiveMailAccessIn(tx, authorization, caller, grant, capability))
-}
-
 effect function scopeOf(context: RouteContext, grantId: string, requestId: string): { readonly scope: Scope; readonly caller: Signed }!Refused {
   const caller = signed(context.caller)
   const owner = ownerOf(context.caller)
@@ -566,7 +561,7 @@ effect function dispatchRoute(context: RouteContext) {
     }
   ], settledAt, outcome.result))
   if (operation.receipt.settlement === "Unsettled") try annotateLogs(logWarning("a Gmail change has an unknown outcome until it is looked up"), { requestId: scope.requestId, kind: existing.kind })
-  try requireLiveMailAccess(context.request.headers.authorization, caller, reviewed.grant, capabilityOf[existing.kind])
+  try recheckAccess(context.request.headers.authorization, caller, "SignedSession")
   return answer(scope, operation, settledAt)
 }
 

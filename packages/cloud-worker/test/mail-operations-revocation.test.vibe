@@ -184,7 +184,7 @@ describe("Gmail mail-operations session and grant revocation guards", () => {
     })
   }))
 
-  it.live("settles dispatch in store but withholds providerResult when grant or session is revoked mid-perform", () => scoped(effect {
+  it.live("returns settled dispatch receipt when grant is revoked mid-perform, but withholds it when session is revoked mid-perform", () => scoped(effect {
     const google = try Effect.try(() => googleFakeState())
     const now = try Clock.currentTimeMillis
     const mailbox = try Effect.try(() => readableMailbox([
@@ -257,7 +257,9 @@ describe("Gmail mail-operations session and grant revocation guards", () => {
     const phaseB = (try cloud.store.transaction((tx) => tx.query("SELECT phase FROM mail_operations WHERE request_id = $1", [reqB])))[0]?.phase
 
     try check(() => {
-      assert.deepStrictEqual(errorOf(dispA), [409, "google_reauth_required"])
+      assert.strictEqual(dispA.status, 200)
+      assert.strictEqual((dispA.body as OperationAnswer).receipt.state, "succeeded")
+      assert.strictEqual(((dispA.body as OperationAnswer).receipt.providerResult as { messageId?: string } | null)?.messageId, "msg-a")
       assert.strictEqual(phaseA, "succeeded")
       assert.deepStrictEqual(errorOf(dispB), [401, "authentication_required"])
       assert.strictEqual(phaseB, "succeeded")
