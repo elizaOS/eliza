@@ -1,0 +1,33 @@
+// spec/os/android/camera.md, "Story: See the live view I opened"
+import { assert, it } from "@effect/vitest"
+import { cameraClient } from "../../src/bridges/camera.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no photo or video is captured at a size, length or file it cannot hold", () => effect {
+  let photo: unknown
+  let video: unknown
+  let state: unknown
+  const camera = cameraClient({ capturePhoto: async () => photo, stopRecording: async () => video, getRecordingState: async () => state } as unknown as Parameters<typeof cameraClient>[0])
+  const goodPhoto = { format: "jpeg", width: 4032, height: 3024, path: "/tmp/a.jpg" }
+  const goodVideo = { path: "/tmp/a.mp4", duration: 12, width: 1920, height: 1080, fileSize: 2048, mimeType: "video/mp4" }
+
+  for (const bad of [{ ...goodPhoto, width: 0 }, { ...goodPhoto, height: -1 }, { ...goodPhoto, width: 10.5 }, { ...goodPhoto, format: "" }, { ...goodPhoto, path: "  " }]) {
+    photo = bad
+    assert.strictEqual(try promise(() => failureOf(camera.capturePhoto({} as never))), "MalformedReply")
+  }
+  for (const bad of [{ ...goodVideo, duration: 0 }, { ...goodVideo, duration: -3 }, { ...goodVideo, fileSize: 0 }, { ...goodVideo, width: 0 }, { ...goodVideo, path: "" }, { ...goodVideo, mimeType: " " }]) {
+    video = bad
+    assert.strictEqual(try promise(() => failureOf(camera.stopRecording())), "MalformedReply")
+  }
+  for (const bad of [{ isRecording: true, duration: -1, fileSize: 10 }, { isRecording: false, duration: 0, fileSize: -10 }]) {
+    state = bad
+    assert.strictEqual(try promise(() => failureOf(camera.getRecordingState())), "MalformedReply")
+  }
+  photo = goodPhoto
+  assert.strictEqual((try promise(() => camera.capturePhoto({} as never))).width, 4032)
+  video = goodVideo
+  assert.strictEqual((try promise(() => camera.stopRecording())).duration, 12)
+  state = { isRecording: false, duration: 0, fileSize: 0 }
+  assert.strictEqual((try promise(() => camera.getRecordingState())).isRecording, false)
+})
