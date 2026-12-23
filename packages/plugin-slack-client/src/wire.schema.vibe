@@ -165,9 +165,10 @@ export const SlackOpenDirectWire = Schema.Struct({ user: Text })
 export const SlackOpenedWire = Schema.Struct({ channel: Text })
 export const SlackFrontWire = Schema.Struct({ accountId: Schema.optionalKey(Text), channel: Schema.optionalKey(Text) })
 
+const OutcomeText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackSendOutcomeWire = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("sent"), ts: Text }),
-  Schema.Struct({ kind: Schema.Literal("not_sent"), reason: Text }),
+  Schema.Struct({ kind: Schema.Literal("sent"), ts: OutcomeText }),
+  Schema.Struct({ kind: Schema.Literal("not_sent"), reason: OutcomeText }),
   Schema.Struct({ kind: Schema.Literal("unconfirmed") }),
 ])
 
