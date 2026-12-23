@@ -1073,6 +1073,15 @@ module mtproto {
               cache.folders = undefined
               receive({ kind: "changed", chat: "" })
               return
+            case "updateChatDefaultBannedRights":
+              receive({ kind: "changed", chat: keyOf(update.peer) })
+              return
+            case "updateChatParticipant":
+              receive({ kind: "changed", chat: `chat:${update.chatId}` })
+              return
+            case "updateChannelParticipant":
+              receive({ kind: "changed", chat: `channel:${update.channelId}` })
+              return
             default: return
           }
         }
