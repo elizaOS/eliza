@@ -1,0 +1,264 @@
+// spec/cloud/services/speechRelay.md, "Story: Start speech only from a consent I gave"; spec/cloud/services/speechRelay.md, "Story: Keep a live session funded and close it with receipts"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"
+import { deploymentLayer, parseProfile } from "@elizaos/cloud"
+import { assert, describe, it } from "@effect/vitest"
+import { ConfigProvider, Effect, Layer } from "effect"
+import type { Session } from "../gen/cloud__services__speechRelay.effect.vibe"
+import { addCredits } from "../src/billing/funds.vibe"
+import { admitWindow, directRelaySession, openSocket, relaySession, retire, sessionColumns, sessionEnding, sessionRows, sessionSpeechRoutes } from "../src/services/speech-session.vibe"
+import { Store } from "../src/store/connection.vibe"
+import { stepRow } from "../src/store/rows.vibe"
+import { check, formatRefusal as refusal, serveOnStore, sql, testCloud, type TestCloud } from "./support/cloud.vibe"
+import { callCloud } from "./support/http.ts"
+import { signedIn } from "./support/identity-fixture.ts"
+import { ledger, within } from "./support/ledger.ts"
+import { secrets, testProfile } from "./support/profile.ts"
+
+const deployment = Layer.mergeAll(
+  Layer.unwrap(Effect.map(parseProfile(testProfile("http://127.0.0.1:9")), (profile) =>
+    deploymentLayer(profile, "staging"),
+  )).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(secrets)))),
+  FetchHttpClient.layer
+)
+
+function refusalCodeOf(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !("refusal" in error)) return undefined
+  const r = error.refusal
+  return typeof r === "object" && r !== null && "code" in r && typeof r.code === "string" ? r.code : undefined
+}
+
+effect function serveSpeechWithPostAuthHook(cloud: TestCloud) {
+  let afterNextTx: (() => void!!) | undefined = undefined
+  const wrapped: Store.Shape = {
+    ...cloud.store,
+    transaction: (body) => effect {
+      const value = try cloud.store.transaction(body)
+      const hook = afterNextTx
+      if (hook !== undefined) {
+        afterNextTx = undefined
+        try hook()
+      }
+      return value
+    }
+  }
+  const url = try serveOnStore({ ...cloud, store: wrapped }, sessionSpeechRoutes)
+  return {
+    url,
+    arm: (hook: () => void!!) => sync(() => { afterNextTx = hook })
+  }
+}
+
+describe("Speech session direct-mode revocation enforcement", () => {
+  it.live("Refuses openSocket, admitWindow, dispatchWindow, and live observe after session/device/account revocation or retire", effect () => {
+    const cloud = try Effect.try(() => ledger())
+    try ensuring(effect {
+      const orgs = ["org-logout", "org-epoch", "org-d", "org-del", "org-disp-ret", "org-disp-rev", "org-obs"]
+      try tryPromise(() => cloud.reset(orgs))
+      for (const org of orgs) {
+        const funded = try tryPromise(() => cloud.run(addCredits({ organizationId: org, amount: 1_000_000_000, requestKey: `fund-${org}` })))
+        assert.strictEqual(funded.kind, "done")
+      }
+      const mintSession = (key: string, userId: string, orgId: string, credKind: "session" | "device_key", credRef: string) => effect {
+        try tryPromise(() => cloud.sql(
+          "INSERT INTO speech_consents (nonce, user_id, organization_id, credential_kind, credential_ref, expires_at, consumed_at, created_at) VALUES ($1, $2, $3, $4, $5, 300000, 0, 0)",
+          [`n-${key}`, userId, orgId, credKind, credRef]
+        ))
+        const minted = try tryPromise(() => cloud.run(within((tx) => stepRow(
+          tx, sessionRows, key,
+          { type: "mint", tokenDigest: "d", expiresAt: 60_000, credentialExpiresAt: 10 ** 13, now: 0, consentConsumed: true },
+          (s: Session) => ({
+            ...sessionColumns(0)(s),
+            consent_nonce: `n-${key}`,
+            user_id: userId,
+            organization_id: orgId,
+            credential_kind: credKind,
+            credential_ref: credRef,
+            credential_expires_at: 10 ** 13,
+            created_at: 0
+          })
+        ))))
+        assert.strictEqual(minted.kind, "done")
+      }
+      try Effect.try(() => cloud.at(10))
+
+      // 1. Logged-out and epoch-revoked sessions cannot openSocket; phase remains 'minted'
+      try tryPromise(() => cloud.sql("INSERT INTO accounts (key, state, revision, organization_id, status, created_at, updated_at) VALUES ('u-logout', '{}', 1, 'org-logout', 'active', 0, 0)"))
+      try tryPromise(() => cloud.sql("INSERT INTO sessions (key, state, revision, user_id, access_digest, refresh_digest, live, access_expires_at, refresh_expires_at, auth_at, updated_at) VALUES ('s-logout', '{\"epoch\":0}', 1, 'u-logout', 'ad1', 'rd1', true, 10000000000000, 10000000000000, 0, 0)"))
+      try tryPromise(() => cloud.sql("INSERT INTO accounts (key, state, revision, organization_id, status, created_at, updated_at) VALUES ('u-epoch', '{}', 1, 'org-epoch', 'active', 0, 0)"))
+      try tryPromise(() => cloud.sql("INSERT INTO sessions (key, state, revision, user_id, access_digest, refresh_digest, live, access_expires_at, refresh_expires_at, auth_at, updated_at) VALUES ('s-epoch', '{\"epoch\":0}', 1, 'u-epoch', 'ad2', 'rd2', true, 10000000000000, 10000000000000, 0, 0)"))
+      try mintSession("sess-logout", "u-logout", "org-logout", "session", "s-logout")
+      try mintSession("sess-epoch", "u-epoch", "org-epoch", "session", "s-epoch")
+
+      try tryPromise(() => cloud.sql("UPDATE sessions SET live = false WHERE key = 's-logout'"))
+      try tryPromise(() => cloud.sql("UPDATE accounts SET sessions_revoked_before = 1 WHERE key = 'u-epoch'"))
+      const openLoggedOut = try tryPromise(() => cloud.run(openSocket("sess-logout")))
+      const openEpochRevoked = try tryPromise(() => cloud.run(openSocket("sess-epoch")))
+      const openPhases = try tryPromise(() => cloud.sql("SELECT key, phase FROM speech_sessions WHERE key IN ('sess-logout', 'sess-epoch') ORDER BY key"))
+
+      // 2. Revoked device key cannot admitWindow; 0 holds, 0 speech_usage_days
+      try tryPromise(() => cloud.sql("INSERT INTO accounts (key, state, revision, organization_id, status, created_at, updated_at) VALUES ('u-dev', '{}', 1, 'org-d', 'active', 0, 0)"))
+      try tryPromise(() => cloud.sql(
+        "INSERT INTO device_grants (key, state, revision, user_id, client_id, phase, code_expires_at, key_expires_at, issued_at, updated_at, device_epoch) VALUES ('g-dev', '{\"flatDeviceGrant\":\"FlatTokenStarted\"}', 1, 'u-dev', 'client-1', 'active', 1000, 10000000000000, 0, 0, 0)"
+      ))
+      try mintSession("sess-dev", "u-dev", "org-d", "device_key", "g-dev")
+      assert.strictEqual((try tryPromise(() => cloud.run(openSocket("sess-dev")))).kind, "done")
+      try tryPromise(() => cloud.sql("UPDATE device_grants SET phase = 'ended' WHERE key = 'g-dev'"))
+      const admitRevokedDevice = try tryPromise(() => cloud.run(Effect.provide(admitWindow("sess-dev", 1), deployment)))
+      const devHolds = try tryPromise(() => cloud.sql("SELECT count(*)::int AS c FROM holds WHERE organization_id = 'org-d'"))
+      const devUsage = try tryPromise(() => cloud.sql("SELECT count(*)::int AS c FROM speech_usage_days WHERE user_id = 'u-dev'"))
+
+      // 3. Deleting account cannot admitWindow; 0 holds, 0 speech_usage_days
+      try tryPromise(() => cloud.sql("INSERT INTO accounts (key, state, revision, organization_id, status, created_at, updated_at) VALUES ('u-del', '{}', 1, 'org-del', 'active', 0, 0)"))
+      try tryPromise(() => cloud.sql("INSERT INTO sessions (key, state, revision, user_id, access_digest, refresh_digest, live, access_expires_at, refresh_expires_at, auth_at, updated_at) VALUES ('s-del', '{\"epoch\":0}', 1, 'u-del', 'ad3', 'rd3', true, 10000000000000, 10000000000000, 0, 0)"))
+      try mintSession("sess-del", "u-del", "org-del", "session", "s-del")
+      assert.strictEqual((try tryPromise(() => cloud.run(openSocket("sess-del")))).kind, "done")
+      try tryPromise(() => cloud.sql("UPDATE accounts SET status = 'deleting' WHERE key = 'u-del'"))
+      const admitDeleting = try tryPromise(() => cloud.run(Effect.provide(admitWindow("sess-del", 1), deployment)))
+      const delHolds = try tryPromise(() => cloud.sql("SELECT count(*)::int AS c FROM holds WHERE organization_id = 'org-del'"))
+      const delUsage = try tryPromise(() => cloud.sql("SELECT count(*)::int AS c FROM speech_usage_days WHERE user_id = 'u-del'"))
+
+      // 4. dispatchWindow refuses after retire or credential revocation; holds remain 'reserved'
+      try tryPromise(() => cloud.sql("INSERT INTO accounts (key, state, revision, organization_id, status, created_at, updated_at) VALUES ('u-disp-ret', '{}', 1, 'org-disp-ret', 'active', 0, 0)"))
+      try tryPromise(() => cloud.sql("INSERT INTO sessions (key, state, revision, user_id, access_digest, refresh_digest, live, access_expires_at, refresh_expires_at, auth_at, updated_at) VALUES ('s-disp-ret', '{\"epoch\":0}', 1, 'u-disp-ret', 'ad4', 'rd4', true, 10000000000000, 10000000000000, 0, 0)"))
+      try mintSession("sess-disp-ret", "u-disp-ret", "org-disp-ret", "session", "s-disp-ret")
+      assert.strictEqual((try tryPromise(() => cloud.run(openSocket("sess-disp-ret")))).kind, "done")
+      assert.strictEqual((try tryPromise(() => cloud.run(Effect.provide(admitWindow("sess-disp-ret", 1), deployment)))).kind, "done")
+      assert.strictEqual((try tryPromise(() => cloud.run(retire("sess-disp-ret", "Revoked")))).kind, "done")
+      const dispatchAfterRetire = try tryPromise(() => cloud.run(Effect.provide(relaySession.dispatchWindow("sess-disp-ret", 1), deployment)))
+
+      try tryPromise(() => cloud.sql("INSERT INTO accounts (key, state, revision, organization_id, status, created_at, updated_at) VALUES ('u-disp-rev', '{}', 1, 'org-disp-rev', 'active', 0, 0)"))
+      try tryPromise(() => cloud.sql("INSERT INTO sessions (key, state, revision, user_id, access_digest, refresh_digest, live, access_expires_at, refresh_expires_at, auth_at, updated_at) VALUES ('s-disp-rev', '{\"epoch\":0}', 1, 'u-disp-rev', 'ad5', 'rd5', true, 10000000000000, 10000000000000, 0, 0)"))
+      try mintSession("sess-disp-rev", "u-disp-rev", "org-disp-rev", "session", "s-disp-rev")
+      assert.strictEqual((try tryPromise(() => cloud.run(openSocket("sess-disp-rev")))).kind, "done")
+      assert.strictEqual((try tryPromise(() => cloud.run(Effect.provide(admitWindow("sess-disp-rev", 1), deployment)))).kind, "done")
+      try tryPromise(() => cloud.sql("UPDATE sessions SET live = false WHERE key = 's-disp-rev'"))
+      const dispatchAfterRevoke = try tryPromise(() => cloud.run(Effect.provide(relaySession.dispatchWindow("sess-disp-rev", 1), deployment)))
+      const dispHoldPhases = try tryPromise(() => cloud.sql("SELECT DISTINCT phase FROM holds WHERE organization_id IN ('org-disp-ret', 'org-disp-rev')"))
+
+      // 5. Direct-mode observe + beforeProviderStart terminate an already-open session on credential revocation without speechReaper
+      try tryPromise(() => cloud.sql("INSERT INTO accounts (key, state, revision, organization_id, status, created_at, updated_at) VALUES ('u-obs', '{}', 1, 'org-obs', 'active', 0, 0)"))
+      try tryPromise(() => cloud.sql("INSERT INTO sessions (key, state, revision, user_id, access_digest, refresh_digest, live, access_expires_at, refresh_expires_at, auth_at, updated_at) VALUES ('s-obs', '{\"epoch\":0}', 1, 'u-obs', 'ad6', 'rd6', true, 10000000000000, 10000000000000, 0, 0)"))
+      try mintSession("sess-obs", "u-obs", "org-obs", "session", "s-obs")
+      const direct = directRelaySession()
+      assert.strictEqual((try tryPromise(() => cloud.run(Effect.provide(direct.openSocket("sess-obs"), deployment)))).kind, "done")
+      assert.strictEqual((try tryPromise(() => cloud.run(direct.beforeProviderStart(1)))).kind, "done")
+      const waitingEnd = try Effect.try(() => cloud.run(sessionEnding("sess-obs")))
+      try Effect.sleep(50)
+      try tryPromise(() => cloud.sql("UPDATE sessions SET live = false WHERE key = 's-obs'"))
+      const beforeStartRevoked = try tryPromise(() => cloud.run(direct.beforeProviderStart(1)))
+      const inputAllowedAfterRevoke = try tryPromise(() => cloud.run(direct.providerInputAllowed()))
+      const observed = try tryPromise(() => cloud.run(Effect.provide(direct.observe("sess-obs"), deployment)))
+      const endOption = try Effect.timeoutOption(tryPromise(() => waitingEnd), Duration.millis(500))
+      const endSignal = Option.isSome(endOption) ? (endOption.value.kind === "done" ? endOption.value.value : endOption.value.kind) : "timeout"
+
+      assert.deepStrictEqual(
+        {
+          openLoggedOut: openLoggedOut.kind === "failed" ? refusalCodeOf(openLoggedOut.error) : "done",
+          openEpochRevoked: openEpochRevoked.kind === "failed" ? refusalCodeOf(openEpochRevoked.error) : "done",
+          openPhases: openPhases.map((r) => [r.key, r.phase]),
+          admitRevokedDevice: admitRevokedDevice.kind === "failed" ? refusalCodeOf(admitRevokedDevice.error) : "done",
+          devCounts: [devHolds[0]?.c, devUsage[0]?.c],
+          admitDeleting: admitDeleting.kind === "failed" ? refusalCodeOf(admitDeleting.error) : "done",
+          delCounts: [delHolds[0]?.c, delUsage[0]?.c],
+          dispatchAfterRetire: dispatchAfterRetire.kind === "failed" ? refusalCodeOf(dispatchAfterRetire.error) : "done",
+          dispatchAfterRevoke: dispatchAfterRevoke.kind === "failed" ? refusalCodeOf(dispatchAfterRevoke.error) : "done",
+          dispHoldPhases: dispHoldPhases.map((r) => r.phase),
+          beforeStartRevoked: beforeStartRevoked.kind === "failed" ? refusalCodeOf(beforeStartRevoked.error) : "done",
+          inputAllowedAfterRevoke: inputAllowedAfterRevoke.kind === "done" ? inputAllowedAfterRevoke.value : "failed",
+          observed: observed.kind === "failed" ? refusalCodeOf(observed.error) : "done",
+          endSignal
+        },
+        {
+          openLoggedOut: "AuthenticationRequired",
+          openEpochRevoked: "AuthenticationRequired",
+          openPhases: [["sess-epoch", "minted"], ["sess-logout", "minted"]],
+          admitRevokedDevice: "AuthenticationRequired",
+          devCounts: [0, 0],
+          admitDeleting: "AccessDenied",
+          delCounts: [0, 0],
+          dispatchAfterRetire: "SessionClosed",
+          dispatchAfterRevoke: "AuthenticationRequired",
+          dispHoldPhases: ["reserved"],
+          beforeStartRevoked: "AuthenticationRequired",
+          inputAllowedAfterRevoke: false,
+          observed: "AuthenticationRequired",
+          endSignal: "CredentialRefused"
+        }
+      )
+    }, Effect.ignore(Effect.tryPromise(() => cloud.dispose())))
+  })
+
+  it.live("Rejects direct-mode acquireConsent, mint, and revoke when the session is revoked between tx1 and tx2", () => scoped(effect {
+    const cloud = try testCloud()
+    const { url, arm } = try serveSpeechWithPostAuthHook(cloud)
+
+    // 1. acquireConsent
+    const alice = try signedIn(cloud, "speech-consent-rev@example.com")
+    try arm(() => effect {
+      try cloud.call("/api/v1/auth/logout", { method: "POST", headers: { authorization: `Bearer ${alice.accessToken}` } })
+    })
+    const consentRes = try promise(() => callCloud(url, "/api/v1/voice/speech/consent", {
+      method: "POST",
+      headers: { authorization: `Bearer ${alice.accessToken}` },
+      json: {}
+    }))
+    const aliceConsents = try sql(cloud, "SELECT count(*)::int AS c FROM speech_consents WHERE user_id = $1", [alice.user.id])
+
+    // 2. mint (with prior nonce)
+    const bob = try signedIn(cloud, "speech-mint-rev@example.com")
+    const bobConsent = try cloud.call("/api/v1/voice/speech/consent", {
+      method: "POST",
+      headers: { authorization: `Bearer ${bob.accessToken}` },
+      json: {}
+    })
+    const bobNonce = (bobConsent.body as { readonly consentNonce: string }).consentNonce
+    try arm(() => effect {
+      try cloud.call("/api/v1/auth/logout", { method: "POST", headers: { authorization: `Bearer ${bob.accessToken}` } })
+    })
+    const mintRes = try promise(() => callCloud(url, "/api/v1/voice/speech/session", {
+      method: "POST",
+      headers: { authorization: `Bearer ${bob.accessToken}` },
+      json: { consentNonce: bobNonce }
+    }))
+    const bobSessions = try sql(cloud, "SELECT count(*)::int AS c FROM speech_sessions WHERE user_id = $1", [bob.user.id])
+    const bobNonceRow = try sql(cloud, "SELECT consumed_at FROM speech_consents WHERE nonce = $1", [bobNonce])
+
+    // 3. revoke
+    const carol = try signedIn(cloud, "speech-revoke-rev@example.com")
+    const carolMinted = try cloud.call("/api/v1/voice/speech/session", {
+      method: "POST",
+      headers: { authorization: `Bearer ${carol.accessToken}` },
+      json: { consent: true }
+    })
+    const carolSessionId = (carolMinted.body as { readonly sessionId: string }).sessionId
+    try arm(() => effect {
+      try cloud.call("/api/v1/auth/logout", { method: "POST", headers: { authorization: `Bearer ${carol.accessToken}` } })
+    })
+    const revokeRes = try promise(() => callCloud(url, `/api/v1/voice/speech/session/${carolSessionId}/revoke`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${carol.accessToken}` },
+      json: {}
+    }))
+    const carolPhase = try sql(cloud, "SELECT phase FROM speech_sessions WHERE key = $1", [carolSessionId])
+
+    try check(() => assert.deepStrictEqual(
+      {
+        consentRes: refusal(consentRes),
+        aliceConsents: aliceConsents[0]?.c,
+        mintRes: refusal(mintRes),
+        bobSessions: bobSessions[0]?.c,
+        bobNonceUnconsumed: bobNonceRow[0]?.consumed_at === null,
+        revokeRes: refusal(revokeRes),
+        carolPhase: carolPhase[0]?.phase
+      },
+      {
+        consentRes: "401 authentication_required credential_revoked",
+        aliceConsents: 0,
+        mintRes: "401 authentication_required credential_revoked",
+        bobSessions: 0,
+        bobNonceUnconsumed: true,
+        revokeRes: "401 authentication_required credential_revoked",
+        carolPhase: "minted"
+      }
+    ))
+  }))
+})

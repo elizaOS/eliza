@@ -9,7 +9,7 @@ import { readDevice, validUplink, writeRelay, type RelayWire } from "@elizaos/cl
 import { refused, Refused } from "../http/refusal.vibe"
 import type { CloudContext, Route, RouteContext } from "../http/routes.vibe"
 import { openStt, openTts, realtimeOpenBudget, type CloseCode, type SpeechWriteFailure, type SttEdge, type SttLink, type TtsEdge, type TtsLink } from "../providers/speech.vibe"
-import { cachedRelaySession, phaseLogOf, relaySession, timedPhase, type PhaseLog } from "./speech-session.vibe"
+import { cachedRelaySession, directRelaySession, phaseLogOf, timedPhase, type PhaseLog } from "./speech-session.vibe"
 import { speechObservationRefreshMs } from "../../gen/cloud__identity__requestAuth.effect.vibe"
 
 export type Failure = { readonly _tag: string }
@@ -690,5 +690,5 @@ effect function relay(ports: RelayPorts, context: RouteContext): HttpServerRespo
 
 export const relaySpeechRoutes: ReadonlyArray<Route> = [{
   method: "GET", upgrade: "websocket", path: "/api/v1/voice/speech/ws", auth: "Public", area: "SpeechRelayRoutes",
-  handler: (context) => relay({ session: context.compute === undefined ? relaySession : cachedRelaySession(context.compute), links: { openStt, openTts } }, context),
+  handler: (context) => relay({ session: context.compute === undefined ? directRelaySession() : cachedRelaySession(context.compute), links: { openStt, openTts } }, context),
 }]
