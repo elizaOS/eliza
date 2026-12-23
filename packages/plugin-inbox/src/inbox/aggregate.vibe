@@ -115,6 +115,37 @@ export function stripSubjectReplyPrefixes(value: string): string {
   return value.slice(cursor)
 }
 
+const INBOX_INSTANT = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|[+-](\d{2}):?(\d{2}))?)?$/
+
+/**
+ * Read an ISO-8601 inbox instant (a `since` bound or a snooze target) as epoch
+ * milliseconds. Only a day the calendar holds is read: a spelling such as
+ * `2026-02-30T09:00:00Z` names no instant, so it reads as undefined instead of
+ * rolling over to 2 March the way a bare `Date.parse` reads it, and a loose
+ * spelling such as `Dec 25 2026` is not the ISO-8601 the parameters promise.
+ * A real date, a minute- or second-precision time, a fractional second, an
+ * offset or `Z`, and the end-of-day `24:00` all read exactly as before.
+ */
+export function parseInboxInstant(value: string): number | undefined {
+  const text = value.trim()
+  const match = INBOX_INSTANT.exec(text)
+  if (match === null) return undefined
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const civil = new Date(0)
+  civil.setUTCFullYear(year, month - 1, day)
+  if (civil.getUTCFullYear() !== year || civil.getUTCMonth() !== month - 1 || civil.getUTCDate() !== day) return undefined
+  const hour = match[4] === undefined ? 0 : Number(match[4])
+  const minute = match[5] === undefined ? 0 : Number(match[5])
+  const second = match[6] === undefined ? 0 : Number(match[6])
+  const endOfDay = hour === 24 && minute === 0 && second === 0 && (match[7] === undefined || /^0+$/.test(match[7]))
+  if (!endOfDay && (hour > 23 || minute > 59 || second > 59)) return undefined
+  if (Number(match[9] ?? 0) > 23 || Number(match[10] ?? 0) > 59) return undefined
+  const parsed = Date.parse(text)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
 export function compareInboxItemsByReceivedAt(a: InboxItem, b: InboxItem): number {
   const aTime = Date.parse(a.receivedAt)
   const bTime = Date.parse(b.receivedAt)
@@ -175,7 +206,7 @@ export effect function fetchInboxItems(args: {
   readonly degraded: readonly InboxDegradedPlatform[]
   readonly capped: readonly InboxPlatform[]
 }!! {
-  const sinceMs = args.since ? Date.parse(args.since) : Number.NaN
+  const sinceMs = args.since ? parseInboxInstant(args.since) ?? Number.NaN : Number.NaN
   const probeLimit = args.limit !== undefined ? args.limit + 1 : undefined
 
   const settled = try Effect.forEach(args.platforms, (platform) => effect {

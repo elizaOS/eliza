@@ -20,6 +20,7 @@ import {
   canClaimCleanEmptyInbox,
   fetchInboxItems,
   getInboxDispatchers,
+  parseInboxInstant,
   resolveInboxPlatforms,
 } from "../inbox/aggregate.vibe"
 import { InboxRepository } from "../inbox/repository.vibe"
@@ -121,8 +122,8 @@ function parseClassification(value: unknown): TriageClassification | null {
 function canonicalSince(value: unknown): { readonly ok: true; readonly value: string | undefined } | { readonly ok: false; readonly error: string } {
   if (value === undefined || value === null || value === "") return { ok: true, value: undefined }
   if (typeof value !== "string") return { ok: false, error: "valid since timestamp is required" }
-  const parsed = Date.parse(value.trim())
-  if (!Number.isFinite(parsed)) return { ok: false, error: "valid since timestamp is required" }
+  const parsed = parseInboxInstant(value)
+  if (parsed === undefined) return { ok: false, error: "valid since timestamp is required" }
   return { ok: true, value: new Date(parsed).toISOString() }
 }
 
@@ -130,8 +131,8 @@ function resolveSnoozeUntil(params: InboxActionParameters): string | null {
   const raw = params.snoozedUntil ?? params.until
   if (raw === undefined) return new Date(Date.now() + DEFAULT_SNOOZE_MS).toISOString()
   if (typeof raw !== "string" || raw.trim() === "") return null
-  const parsed = Date.parse(raw.trim())
-  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null
+  const parsed = parseInboxInstant(raw)
+  return parsed === undefined ? null : new Date(parsed).toISOString()
 }
 
 function toInboundMessage(item: InboxItem): InboundMessage {

@@ -31,6 +31,7 @@ import {
   managedInboxRead,
   normalizeGeneratedGmailReplyDraftBody,
   parseFlagsEffect,
+  parseInboxInstant,
   parseListUnsubscribeTargets,
   parseMailtoUnsubscribe,
   parseTriageResults,
@@ -1233,6 +1234,19 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   const snoozeRoute = pluginRoutes.find((r) => r.path === "/api/inbox/{id}/snooze")!
   const snoozed = try promise(() => Promise.resolve(snoozeRoute.handler(routeInput({ until: "2027-01-01T00:00:00.000Z" }, new Map([["id", second.id]])))))
   assert.equal(snoozed.status, 200)
+  // An ISO spelling of a day the calendar does not hold names no instant: it is
+  // refused, never rolled over to a later day the way a bare Date.parse reads it.
+  for (const impossible of ["2027-02-30T09:00:00Z", "2027-02-29T09:00:00Z", "2027-04-31T09:00:00Z", "2027-13-01T09:00:00Z", "2027-01-01T24:30:00Z", "2027-01-01T09:60:00Z", "Dec 25 2027 09:00", "2027/12/25 09:00"]) {
+    assert.equal(parseInboxInstant(impossible), undefined, impossible)
+  }
+  assert.equal(parseInboxInstant("2028-02-29T09:00:00Z"), Date.parse("2028-02-29T09:00:00Z"))
+  assert.equal(parseInboxInstant("2027-01-01"), Date.parse("2027-01-01"))
+  assert.equal(parseInboxInstant("2027-01-01T09:00+07:00"), Date.parse("2027-01-01T09:00+07:00"))
+  assert.equal(parseInboxInstant("2027-01-01T24:00:00Z"), Date.parse("2027-01-02T00:00:00Z"))
+  const impossibleSnoozeEntry = repo.storeTriage({ source: "slack", sourceMessageId: "s-impossible-snooze", channelName: "ops", channelType: "group", classification: "needs_reply", urgency: "medium", confidence: 0.8, snippet: "Deploy check?" })
+  const impossibleSnooze = try promise(() => Promise.resolve(snoozeRoute.handler(routeInput({ until: "2027-02-30T09:00:00.000Z" }, new Map([["id", impossibleSnoozeEntry.id]])))))
+  assert.equal(impossibleSnooze.status, 400)
+  assert.equal(repo.getById(impossibleSnoozeEntry.id)?.snoozedUntil, null)
   const archiveRoute = pluginRoutes.find((r) => r.path === "/api/inbox/{id}/archive")!
   const archived = try promise(() => Promise.resolve(archiveRoute.handler(routeInput({}, new Map([["id", second.id]])))))
   assert.equal(archived.status, 200)
