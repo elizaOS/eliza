@@ -1,0 +1,21 @@
+// spec/os/android/system.md, "A location fix needs a grant at the time of the read, and a cached fix is never older than asked"
+import { assert, it } from "@effect/vitest"
+import { locationClient, type LocationErrorEvent } from "../../src/bridges/location.vibe"
+
+it.live("a location failure with a blank message is not reported", () => effect {
+  const listeners = new Map<string, (raw: unknown) => void>()
+  const plugin = {
+    addListener: async (name: string, listener: (raw: unknown) => void) => {
+      listeners.set(name, listener)
+      return { remove: async () => { listeners.delete(name) } }
+    },
+  }
+  const heard: LocationErrorEvent[] = []
+  const listening = try tryPromise(() => locationClient(plugin as never).onError((failure) => heard.push(failure)))
+  const emit = listeners.get("error")
+  emit?.({ code: "TIMEOUT", message: "" })
+  emit?.({ code: "TIMEOUT", message: "   " })
+  emit?.({ code: "TIMEOUT", message: "No fix arrived in time" })
+  try tryPromise(() => listening.remove())
+  assert.deepStrictEqual(heard, [{ code: "TIMEOUT", message: "No fix arrived in time" }])
+})
