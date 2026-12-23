@@ -13,4 +13,6 @@ it("No interaction text renders as nothing", () => {
   assert.strictEqual(toPlainTextFallback({ kind: "secret", reason: "Connect", url: "\u2066" } as never), "Connect\nA secure link for this is not available here yet.")
   assert.strictEqual(toPlainTextFallback({ kind: "secret", reason: "Connect", url: "https://exam\u2066ple.com" } as never), "Connect\nA secure link for this is not available here yet.")
   assert.strictEqual(toPlainTextFallback({ kind: "secret", reason: "Connect", url: "https://example.com" } as never), "Connect\nhttps://example.com")
+  assert.strictEqual(toPlainTextFallback({ kind: "followups", options: [{ kind: "reply", label: "\ufe0f", payload: "a" }, { kind: "reply", label: "\u200d", payload: "b" }] } as never), undefined)
+  assert.strictEqual(toPlainTextFallback({ kind: "form", title: "\ufe0f", description: "\u200d" } as never), "Reply with your answer.")
 })
