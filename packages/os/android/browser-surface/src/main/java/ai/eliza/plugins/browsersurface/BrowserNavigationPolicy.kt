@@ -49,6 +49,9 @@ object BrowserNavigationPolicy {
         first != null && second != null &&
             (first == second || (BrowserWebOrigin.sameOrigin(first, second) && afterServer(first) == afterServer(second)))
 
+    fun sameDocument(first: String?, second: String?): Boolean =
+        sameAddress(first?.substringBefore('#'), second?.substringBefore('#'))
+
     private class Server(val host: String, val port: Boolean, val userInfo: Boolean)
 
     private fun serverEnd(url: String): Int =

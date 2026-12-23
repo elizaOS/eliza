@@ -1522,7 +1522,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
-                    if (BrowserNavigationPolicy.sameAddress(url, mainRequest.get())) gate.settle(url)
+                    if (BrowserNavigationPolicy.sameDocument(url, mainRequest.get())) gate.settle(url)
                     val surface = surfaces[id] ?: return
                     if (surface.webView !== view || surface.disposed) return
                     if (url == mainRequest.get() || BrowserNavigationPolicy.sameAddress(url, surface.askedUrl)) endAsked(surface)

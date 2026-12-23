@@ -822,6 +822,20 @@ class SurfaceBridgeInstrumentedTest {
         assertEquals("https://store.site.test/page", navigationChanged(loaded, "/page").getString("currentUrl"))
     }
 
+    // spec/os/browser/surface/commands.md, "A page on an intercepting surface reaches another origin only through a load the app asked for, and a held navigation is reported and changes nothing"
+    @Test
+    fun aGuardedPageOpenedAtOneOfItsPartsAsksBeforePostingToItsHttpAddress() = SecureSites(instrumentation.context).use { sites ->
+        val loaded = listen("navigationChanged")
+        val requested = listen("navigationRequested")
+        create("above-host", intercept = true, url = "http://shop.site.test/page#part")
+        assertEquals("https://shop.site.test/page#part", navigationChanged(loaded, "/page#part").getString("currentUrl"))
+        js(site(), "(()=>{const f=document.createElement('form');f.method='post';f.action='http://shop.site.test/post';document.body.append(f);f.submit()})()")
+        val held = reply(requested)
+        assertEquals("http://shop.site.test/post", held.getString("url"))
+        assertEquals("POST", held.getString("method"))
+        assertTrue(sites.requests.toString(), sites.requests.none { it.endsWith("/post") })
+    }
+
     // spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"
     @Test
     fun aSiteThatMovesThePageOnTooManyTimesIsAFailedPageAndOneThatLoadsStartsTheCountAgain() = SecureSites(instrumentation.context).use { sites ->

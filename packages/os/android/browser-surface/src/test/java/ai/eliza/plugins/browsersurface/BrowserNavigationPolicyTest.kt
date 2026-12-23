@@ -79,6 +79,10 @@ class BrowserNavigationPolicyTest {
         assertEquals(false, same("https://a.test/#one", "https://a.test/#two"))
         assertEquals(false, same("https://a.test/", "https://b.test/"))
         assertEquals(false, same(null, null))
+        fun document(first: String?, second: String?) = BrowserNavigationPolicy.sameDocument(first, second)
+        assertEquals(true, document("https://a.test/#one", "https://a.test"))
+        assertEquals(false, document("https://a.test/one#top", "https://a.test/two#top"))
+        assertEquals(false, document(null, null))
     }
 
     @Test
