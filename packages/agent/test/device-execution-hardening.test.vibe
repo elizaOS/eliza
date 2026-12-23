@@ -1,0 +1,244 @@
+// spec/agent/deviceActions/execution.md, "Story: Approve a device operation on the screen that reviewed it"; spec/agent/deviceActions/execution.md, "Dispatch needs an exact reservation and the agent's claim"; spec/agent/deviceActions/execution.md, "Story: Preserve a device result when the screen retires"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  DeviceExecution,
+  type DeviceAgent,
+  type DeviceExecutionPorts,
+  type DeviceJournal,
+  type DeviceProposal,
+  type JournalEntry,
+  type JournalIdentity,
+  type ScreenCheck,
+} from "../src/client/device-execution.vibe"
+
+interface TestOp {
+  readonly type: "notes_filter"
+  readonly text: string
+}
+
+const identity: JournalIdentity = {
+  ownerId: "owner-1",
+  agentId: "agent-1",
+  origin: "http://127.0.0.1:3000",
+  installationId: "install-1",
+  enrollmentId: "enroll-1",
+}
+
+const approvedScreen: ScreenCheck = {
+  live: true,
+  nonsensitive: true,
+  exact: true,
+  forceReview: false,
+  requestEligible: true,
+  reviewed: true,
+}
+
+function makeJournal(initial: JournalEntry[] = []): { journal: DeviceJournal; entries: Map<string, JournalEntry> } {
+  const entries = new Map<string, JournalEntry>(initial.map((e) => [e.proposalId, e]))
+  const journal: DeviceJournal = {
+    get: async (proposalId) => entries.get(proposalId),
+    edit: async (proposalId, expectedRevision, next) => {
+      const current = entries.get(proposalId)
+      if ((current?.revision ?? 0) !== expectedRevision) return false
+      entries.set(proposalId, next)
+      return true
+    },
+    list: async () => [...entries.values()],
+  }
+  return { journal, entries }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => { resolve = r })
+  return { promise, resolve }
+}
+
+const validateOp = (raw: unknown): TestOp | undefined => {
+  if (typeof raw === "object" && raw !== null && (raw as { type?: unknown }).type === "notes_filter" && typeof (raw as { text?: unknown }).text === "string") {
+    return raw as TestOp
+  }
+  return undefined
+}
+
+describe("DeviceExecution recover concurrency, acknowledged re-upload, retired claim guard, and finite expiry", () => {
+  it("guards recover() in live tracking so concurrent approve(), recover(), and sync() cannot race or double-upload", async () => {
+    const readBackGate = deferred<{ kind: "found"; result: { ok: true } }>()
+    const readBackStarted = deferred<void>()
+    let readBackCalls = 0
+    let receiptCalls = 0
+    let executeCalls = 0
+
+    const unknownEntry: JournalEntry = {
+      ...identity,
+      proposalId: "prop-race",
+      revision: 3,
+      digest: "digest-race",
+      operationId: "prop-race",
+      operation: JSON.stringify({ type: "notes_filter", text: "groceries" }),
+      attempt: {
+        phase: { tag: "Settled", result: { tag: "Unknown" } },
+        operationId: "prop-race",
+        attemptId: 7,
+        authority: "Approval",
+        retired: true,
+        calls: 1,
+        uploads: 0,
+      },
+      evidence: {},
+      acknowledged: false,
+    }
+    const { journal } = makeJournal([unknownEntry])
+    const agent: DeviceAgent = {
+      decide: async () => ({ ok: true }),
+      claim: async () => ({ attemptId: 7 }),
+      receipt: async () => { receiptCalls += 1; return { ok: true } },
+      reconcile: async () => ({ ok: true }),
+    }
+    const ports: DeviceExecutionPorts<TestOp> = {
+      identity,
+      journal,
+      agent,
+      validate: validateOp,
+      execute: async () => { executeCalls += 1; return { kind: "applied" } },
+      readBack: async () => {
+        readBackCalls += 1
+        if (readBackCalls === 1) {
+          readBackStarted.resolve()
+          return await readBackGate.promise
+        }
+        return { kind: "found", result: { ok: true } }
+      },
+    }
+
+    const exec = new DeviceExecution(ports)
+    const firstRecover = exec.recover("prop-race", 7)
+    await readBackStarted.promise
+
+    // While recover() is awaiting readBack(), concurrent recover(), approve(), and sync() must see it as live/busy.
+    const secondRecover = await exec.recover("prop-race", 7)
+    const concurrentApprove = await exec.approve(
+      { id: "prop-race", digest: "digest-race", expiresAt: Date.now() + 60_000, operation: { type: "notes_filter", text: "groceries" } },
+      approvedScreen,
+    )
+    const concurrentSync = await exec.sync()
+
+    readBackGate.resolve({ kind: "found", result: { ok: true } })
+    const finished = await firstRecover
+    assert.deepStrictEqual(secondRecover, { kind: "live" })
+    assert.deepStrictEqual(concurrentApprove, { kind: "busy" })
+    assert.deepStrictEqual(concurrentSync, { sent: 0, unsent: 0 })
+    assert.deepStrictEqual(finished, { kind: "settled", result: { tag: "Applied" }, synced: true })
+    assert.strictEqual(readBackCalls, 1)
+    assert.strictEqual(receiptCalls, 1)
+    assert.strictEqual(executeCalls, 0)
+  })
+
+  it("does not re-upload receipts during recover() for an already acknowledged settled entry", async () => {
+    let receiptCalls = 0
+    const ackedEntry: JournalEntry = {
+      ...identity,
+      proposalId: "prop-acked",
+      revision: 5,
+      digest: "digest-acked",
+      operationId: "prop-acked",
+      operation: JSON.stringify({ type: "notes_filter", text: "done" }),
+      attempt: {
+        phase: { tag: "Settled", result: { tag: "Applied" } },
+        operationId: "prop-acked",
+        attemptId: 4,
+        authority: "Approval",
+        retired: true,
+        calls: 1,
+        uploads: 1,
+      },
+      evidence: { result: { matched: 2 } },
+      acknowledged: true,
+    }
+    const { journal, entries } = makeJournal([ackedEntry])
+    const exec = new DeviceExecution<TestOp>({
+      identity,
+      journal,
+      agent: {
+        decide: async () => ({ ok: true }),
+        claim: async () => ({ attemptId: 4 }),
+        receipt: async () => { receiptCalls += 1; return { ok: true } },
+        reconcile: async () => ({ ok: true }),
+      },
+      validate: validateOp,
+      execute: async () => ({ kind: "applied" }),
+      readBack: async () => ({ kind: "found" }),
+    })
+
+    const result = await exec.recover("prop-acked", 4)
+    assert.deepStrictEqual(result, { kind: "settled", result: { tag: "Applied" }, synced: true })
+    assert.strictEqual(receiptCalls, 0)
+    assert.strictEqual(entries.get("prop-acked")?.revision, 5)
+  })
+
+  it("does not call agent.claim() if retire() happens while agent.decide() is in flight", async () => {
+    const decideGate = deferred<void>()
+    const decideStarted = deferred<void>()
+    let claimCalls = 0
+    let executeCalls = 0
+    const { journal } = makeJournal()
+    const exec = new DeviceExecution<TestOp>({
+      identity,
+      journal,
+      agent: {
+        decide: async () => {
+          decideStarted.resolve()
+          await decideGate.promise
+          return { ok: true }
+        },
+        claim: async () => { claimCalls += 1; return { attemptId: 1 } },
+        receipt: async () => ({ ok: true }),
+        reconcile: async () => ({ ok: true }),
+      },
+      validate: validateOp,
+      execute: async () => { executeCalls += 1; return { kind: "applied" } },
+      readBack: async () => ({ kind: "refused" }),
+    })
+
+    const proposal: DeviceProposal = {
+      id: "prop-retire-mid-decide",
+      digest: "digest-retire",
+      expiresAt: Date.now() + 60_000,
+      operation: { type: "notes_filter", text: "retire" },
+    }
+    const approving = exec.approve(proposal, approvedScreen)
+    await decideStarted.promise
+    await exec.retire(proposal.id)
+    decideGate.resolve()
+
+    const outcome = await approving
+    assert.deepStrictEqual(outcome, { kind: "retired" })
+    assert.strictEqual(claimCalls, 0)
+    assert.strictEqual(executeCalls, 0)
+  })
+
+  it("refuses non-finite expiresAt values such as Infinity instead of treating them as unexpired", async () => {
+    let decideCalls = 0
+    const { journal } = makeJournal()
+    const exec = new DeviceExecution<TestOp>({
+      identity,
+      journal,
+      agent: {
+        decide: async () => { decideCalls += 1; return { ok: true } },
+        claim: async () => ({ attemptId: 1 }),
+        receipt: async () => ({ ok: true }),
+        reconcile: async () => ({ ok: true }),
+      },
+      validate: validateOp,
+      execute: async () => ({ kind: "applied" }),
+      readBack: async () => ({ kind: "refused" }),
+    })
+
+    const outcome = await exec.approve(
+      { id: "prop-inf", digest: "digest-inf", expiresAt: Number.POSITIVE_INFINITY, operation: { type: "notes_filter", text: "inf" } },
+      approvedScreen,
+    )
+    assert.deepStrictEqual(outcome, { kind: "noAuthority" })
+    assert.strictEqual(decideCalls, 0)
+  })
+})

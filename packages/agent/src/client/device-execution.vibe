@@ -304,8 +304,10 @@ effect function resolveUnknown<Op>(ports: DeviceExecutionPorts<Op>, attempt: Jou
   const read = decodeReadback(raw)
   if (Option.isNone(read)) return
   attempt.slot.pending = evidenceOf(read.value)
-  try sendOr(attempt, { type: "readBack", readback: read.value.kind === "found" ? "RowFound" : "DefiniteRefusal" })
-  attempt.slot.pending = undefined
+  try ensuring(
+    sendOr(attempt, { type: "readBack", readback: read.value.kind === "found" ? "RowFound" : "DefiniteRefusal" }),
+    sync(() => { attempt.slot.pending = undefined }),
+  )
 }
 
 effect function sendClaim(attempt: JournaledAttempt, claim: DeviceClaim, type: "acceptClaim" | "closeAbandoned") {
@@ -325,8 +327,10 @@ effect function carryOut<Op>(ports: DeviceExecutionPorts<Op>, attempt: Journaled
       const done = try callExecutor(ports, operation, { proposalId: attempt.slot.binding.proposalId, operationId: emitted.operationId, attemptId: emitted.attemptId })
       fileReceipt("agent__deviceActions__execution", emitted.tag, invoked)
       attempt.slot.pending = done.evidence
-      try sendOr(attempt, { type: "settleCall", answer: done.answer })
-      attempt.slot.pending = undefined
+      try ensuring(
+        sendOr(attempt, { type: "settleCall", answer: done.answer }),
+        sync(() => { attempt.slot.pending = undefined }),
+      )
     }
   }
   try resolveUnknown(ports, attempt, operation)
@@ -378,8 +382,15 @@ effect function upload<Op>(ports: DeviceExecutionPorts<Op>, attempt: JournaledAt
 effect function finish<Op>(ports: DeviceExecutionPorts<Op>, attempt: JournaledAttempt): Finished!! {
   const state = try attempt.machine.get()
   if (!canSync(state)) return { kind: "history" }
+  if (attempt.slot.acknowledged) return { kind: "settled", result: settledResult(state.phase), synced: true }
   return { kind: "settled", result: settledResult(state.phase), synced: try upload(ports, attempt) }
 }
+
+function isUnexpired(now: number, expiresAt: number): boolean {
+  return Number.isFinite(expiresAt) && now < expiresAt
+}
+
+type LiveAttempts = Map<string, JournaledAttempt | null>
 
 effect function encode(operation: unknown): (string | undefined)!! {
   return Effect.try({ try: (): string | undefined => JSON.stringify(operation), catch: () => undefined }) catch () => undefined
@@ -390,13 +401,13 @@ effect function decodeOperation<Op>(ports: DeviceExecutionPorts<Op>, operation: 
   return parsed === undefined ? undefined : ports.validate(parsed)
 }
 
-effect function approve<Op>(ports: DeviceExecutionPorts<Op>, live: Map<string, JournaledAttempt>, direct: DirectRuns, proposal: DeviceProposal, screen: ScreenCheck): ApproveResult!! {
+effect function approve<Op>(ports: DeviceExecutionPorts<Op>, live: LiveAttempts, direct: DirectRuns, proposal: DeviceProposal, screen: ScreenCheck): ApproveResult!! {
   const operation = ports.validate(proposal.operation)
   const encoded = operation === undefined ? undefined : try encode(operation)
   if (operation === undefined || encoded === undefined || proposal.id === "" || proposal.digest === "") return { kind: "invalid" }
   if (live.has(proposal.id)) return { kind: "busy" }
   const now = try Clock.currentTimeMillis
-  const check: AuthorityCheck = { ...screen, unexpired: now < proposal.expiresAt }
+  const check: AuthorityCheck = { ...screen, unexpired: isUnexpired(now, proposal.expiresAt) }
   const authority = authorityOf(check)
   if (authority === "NoAuthority") return { kind: "noAuthority" }
   const message = authority === "DirectRequest" ? messageOf(direct, proposal.requestMessageId) : 0
@@ -411,7 +422,7 @@ effect function approve<Op>(ports: DeviceExecutionPorts<Op>, live: Map<string, J
 }
 
 effect function directly<Op>(ports: DeviceExecutionPorts<Op>, direct: DirectRuns, message: number, attempt: JournaledAttempt, operation: Op, proposal: DeviceProposal, check: AuthorityCheck): ApproveResult!! {
-  const current: AuthorityCheck = { ...check, unexpired: (try Clock.currentTimeMillis) < proposal.expiresAt }
+  const current: AuthorityCheck = { ...check, unexpired: isUnexpired(try Clock.currentTimeMillis, proposal.expiresAt) }
   if (authorityOf(current) !== "DirectRequest") return { kind: "noAuthority" }
   if (!(try admitted(direct, message, proposal))) return { kind: "noAuthority" }
   return try onExit(attempted(ports, attempt, operation, proposal, current, (work) => work), effect (ended) => {
@@ -425,7 +436,9 @@ effect function attempted<Op>(ports: DeviceExecutionPorts<Op>, attempt: Journale
   if (reserved === undefined || reserved.state.phase.tag !== "Reserved") return { kind: "history" }
   if ((try attempt.machine.get()).retired) return { kind: "retired" }
   const decided = try agentAnswered(() => ports.agent.decide(proposal.id, { digest: proposal.digest, approved: true }))
-  const answered: unknown = decided ? (tryPromise(() => ports.agent.claim(proposal.id, { digest: proposal.digest })) catch () => undefined) : undefined
+  if (!decided) return { kind: "unclaimed" }
+  if ((try attempt.machine.get()).retired) return { kind: "retired" }
+  const answered: unknown = tryPromise(() => ports.agent.claim(proposal.id, { digest: proposal.digest })) catch () => undefined
   const claimed = decodeClaimed(answered)
   if (Option.isNone(claimed)) return { kind: "unclaimed" }
   try carry(carryOut(ports, attempt, operation, claimed.value))
@@ -438,20 +451,24 @@ effect function stored<Op>(ports: DeviceExecutionPorts<Op>, proposalId: string):
   return openAttempt(ports.journal, ports.identity, bindingOf(seen.entry), seen.entry) catch () => undefined
 }
 
-effect function recover<Op>(ports: DeviceExecutionPorts<Op>, live: Map<string, JournaledAttempt>, proposalId: string, claim: DeviceClaim): RecoverResult!! {
+effect function recover<Op>(ports: DeviceExecutionPorts<Op>, live: LiveAttempts, proposalId: string, claim: DeviceClaim): RecoverResult!! {
   if (live.has(proposalId)) return { kind: "live" }
-  const attempt = try stored(ports, proposalId)
-  if (attempt === undefined) return { kind: "history" }
-  const current = try attempt.machine.get()
-  if (current.attemptId > 0 && (current.attemptId !== claim.attemptId || attempt.slot.agentAttemptId !== claim.agentAttemptId)) return { kind: "history" }
-  if (!current.retired) try sendOr(attempt, { type: "retire" })
-  if (canCloseAbandoned(try attempt.machine.get(), claim.attemptId)) try sendClaim(attempt, claim, "closeAbandoned")
-  const operation = try decodeOperation(ports, attempt.slot.binding.operation)
-  if (operation !== undefined) try resolveUnknown(ports, attempt, operation)
-  return try finish(ports, attempt)
+  live.set(proposalId, null)
+  return try ensuring(effect {
+    const attempt = try stored(ports, proposalId)
+    if (attempt === undefined) return { kind: "history" } satisfies RecoverResult
+    live.set(proposalId, attempt)
+    const current = try attempt.machine.get()
+    if (current.attemptId > 0 && (current.attemptId !== claim.attemptId || attempt.slot.agentAttemptId !== claim.agentAttemptId)) return { kind: "history" } satisfies RecoverResult
+    if (!current.retired) try sendOr(attempt, { type: "retire" })
+    if (canCloseAbandoned(try attempt.machine.get(), claim.attemptId)) try sendClaim(attempt, claim, "closeAbandoned")
+    const operation = try decodeOperation(ports, attempt.slot.binding.operation)
+    if (operation !== undefined) try resolveUnknown(ports, attempt, operation)
+    return try finish(ports, attempt)
+  }, sync(() => live.delete(proposalId)))
 }
 
-effect function syncAll<Op>(ports: DeviceExecutionPorts<Op>, live: Map<string, JournaledAttempt>): { readonly sent: number; readonly unsent: number }!! {
+effect function syncAll<Op>(ports: DeviceExecutionPorts<Op>, live: LiveAttempts): { readonly sent: number; readonly unsent: number }!! {
   const listed = tryPromise(() => ports.journal.list()) catch (): readonly unknown[] => []
   let sent = 0
   let unsent = 0
@@ -467,7 +484,7 @@ effect function syncAll<Op>(ports: DeviceExecutionPorts<Op>, live: Map<string, J
   return { sent, unsent }
 }
 
-effect function confirmReview<Op>(ports: DeviceExecutionPorts<Op>, live: Map<string, JournaledAttempt>, proposalId: string, review: ReviewOutcome): ReviewResult!! {
+effect function confirmReview<Op>(ports: DeviceExecutionPorts<Op>, live: LiveAttempts, proposalId: string, review: ReviewOutcome): ReviewResult!! {
   const attempt = live.get(proposalId) ?? try stored(ports, proposalId)
   const step = attempt === undefined ? undefined : try sendOr(attempt, { type: "confirmReview", review })
   if (attempt === undefined || step === undefined) return "refused"
@@ -489,7 +506,7 @@ effect function confirmReview<Op>(ports: DeviceExecutionPorts<Op>, live: Map<str
 
 export class DeviceExecution<Op> {
   readonly #ports: DeviceExecutionPorts<Op>
-  readonly #live = new Map<string, JournaledAttempt>()
+  readonly #live: LiveAttempts = new Map()
   readonly #direct = runSync(directRuns())
 
   constructor(ports: DeviceExecutionPorts<Op>) {
@@ -506,7 +523,7 @@ export class DeviceExecution<Op> {
 
   retire(proposalId: string): Promise<void> {
     const attempt = this.#live.get(proposalId)
-    return attempt === undefined ? Promise.resolve() : runPromise(map(sendOr(attempt, { type: "retire" }), () => undefined))
+    return attempt === undefined || attempt === null ? Promise.resolve() : runPromise(map(sendOr(attempt, { type: "retire" }), () => undefined))
   }
 
   recover(proposalId: string, claim: number | DeviceClaim): Promise<RecoverResult> {
