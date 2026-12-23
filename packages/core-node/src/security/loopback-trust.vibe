@@ -2,7 +2,6 @@
 import type http from "node:http"
 import { headerAllowsLocalTrust, type ProxyElement } from "../../gen/core__security.effect.vibe"
 import { isLoopbackBindHost, stripOptionalHostPort } from "@elizaos/core"
-import { firstHeaderValue } from "./request-token.vibe"
 
 module node {
   import { BlockList, isIP } from "node:net"
@@ -89,7 +88,10 @@ const CLIENT_IP_PROXY_HEADERS = new Set([
   "x-forwarded-for",
   "x-original-forwarded-for",
   "x-real-ip",
+  "real-ip",
   "x-client-ip",
+  "client-ip",
+  "connecting-ip",
   "x-forwarded-client-ip",
   "x-cluster-client-ip",
   "cf-connecting-ip",
@@ -97,6 +99,8 @@ const CLIENT_IP_PROXY_HEADERS = new Set([
   "fastly-client-ip",
   "x-appengine-user-ip",
   "x-azure-clientip",
+  "x-envoy-external-address",
+  "x-nf-client-connection-ip",
 ])
 
 function headerValues(value: string | string[] | undefined): string[] {
@@ -107,10 +111,25 @@ function headerValues(value: string | string[] | undefined): string[] {
   return []
 }
 
+function readSingleHeaderValue(
+  value: string | string[] | undefined,
+): { readonly ok: true; readonly value: string | null } | { readonly ok: false } {
+  if (value === undefined) return { ok: true, value: null }
+  if (typeof value === "string") return { ok: true, value }
+  if (Array.isArray(value)) {
+    if (value.length === 0) return { ok: true, value: null }
+    if (value.length === 1 && typeof value[0] === "string") {
+      return { ok: true, value: value[0] }
+    }
+  }
+  return { ok: false }
+}
+
 function isClientIpProxyHeaderName(name: string): boolean {
   const normalized = name.toLowerCase()
   return (
     CLIENT_IP_PROXY_HEADERS.has(normalized)
+    || normalized.endsWith("-forwarded-for")
     || normalized.endsWith("-client-ip")
     || normalized.endsWith("-connecting-ip")
     || normalized.endsWith("-real-ip")
@@ -336,13 +355,24 @@ function isTrustedLocalBrowserUrl(
   return effectiveOriginPort === hostAuthority.port
 }
 
+function isTrustedLocalAppUrl(parsed: URL, allowPath: boolean): boolean {
+  if (!LOCAL_APP_PROTOCOLS.has(parsed.protocol)) return false
+  if (parsed.username || parsed.password) return false
+  if (parsed.protocol === "file:") {
+    const hostname = parsed.hostname.toLowerCase()
+    return hostname === "" || hostname === "localhost"
+  }
+  if (!allowPath && (parsed.search || parsed.hash)) return false
+  return true
+}
+
 function isTrustedLocalOrigin(raw: string, host: string | null): boolean {
   const trimmed = raw.trim()
   if (!trimmed || trimmed === "null") return true
   const parsed = URL.parse(trimmed)
   if (!parsed) return false
   if (LOCAL_APP_PROTOCOLS.has(parsed.protocol)) {
-    return true
+    return isTrustedLocalAppUrl(parsed, false)
   }
   return isTrustedLocalBrowserUrl(trimmed, host, false)
 }
@@ -351,7 +381,7 @@ function isTrustedLocalReferer(raw: string, host: string | null): boolean {
   const trimmed = raw.trim()
   const parsed = URL.parse(trimmed)
   if (parsed && LOCAL_APP_PROTOCOLS.has(parsed.protocol)) {
-    return true
+    return isTrustedLocalAppUrl(parsed, true)
   }
   return isTrustedLocalBrowserUrl(trimmed, host, true)
 }
@@ -368,12 +398,14 @@ export function isTrustedLocalRequest(
   if (!isLoopbackRemoteAddress(req.socket?.remoteAddress)) return false
   if (proxyClientHeaderBlocksLocalTrust(req.headers)) return false
 
-  const host = firstHeaderValue(req.headers.host)
+  const hostHeader = readSingleHeaderValue(req.headers.host)
+  if (!hostHeader.ok) return false
+  const host = hostHeader.value
   if (host && !parseLoopbackHostAuthority(host)) return false
 
-  const secFetchSite = firstHeaderValue(
-    req.headers["sec-fetch-site"],
-  )?.toLowerCase()
+  const secFetchSiteHeader = readSingleHeaderValue(req.headers["sec-fetch-site"])
+  if (!secFetchSiteHeader.ok) return false
+  const secFetchSite = secFetchSiteHeader.value?.trim().toLowerCase()
   if (
     secFetchSite
     && secFetchSite !== "same-origin"
@@ -382,10 +414,14 @@ export function isTrustedLocalRequest(
     return false
   }
 
-  const origin = firstHeaderValue(req.headers.origin)
+  const originHeader = readSingleHeaderValue(req.headers.origin)
+  if (!originHeader.ok) return false
+  const origin = originHeader.value
   if (origin && !isTrustedLocalOrigin(origin, host)) return false
 
-  const referer = firstHeaderValue(req.headers.referer)
+  const refererHeader = readSingleHeaderValue(req.headers.referer)
+  if (!refererHeader.ok) return false
+  const referer = refererHeader.value
   const normalizedOrigin = origin?.trim().toLowerCase()
   if (
     (!normalizedOrigin || normalizedOrigin === "null")

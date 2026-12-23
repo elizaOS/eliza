@@ -1,0 +1,177 @@
+// spec/core/security.md, "Story: Trust only a request from this machine"; spec/core/security.md, "Every element of a proxy client header must name this machine for a request to be trusted as local"
+import { assert, describe, it } from "@effect/vitest"
+import type { IncomingMessage } from "node:http"
+import {
+  isTrustedLocalRequest,
+  proxyClientHeaderBlocksLocalTrust,
+} from "../src/security/loopback-trust.vibe"
+
+const policy = { localAuthRequired: false, cloudProvisioned: false }
+
+function fakeReq(
+  remoteAddress: string,
+  headers: Record<string, string | string[] | undefined>,
+): Pick<IncomingMessage, "headers"> & { socket: { remoteAddress: string } } {
+  return { socket: { remoteAddress }, headers }
+}
+
+describe("loopback-trust multi-value header smuggling, remote file:// origins, and proxy header coverage", () => {
+  it("refuses multi-value Host, Origin, Referer, and Sec-Fetch-Site arrays instead of trusting only index 0", () => {
+    assert.isFalse(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          origin: ["http://127.0.0.1:3000", "https://evil.example"],
+        }),
+        policy,
+      ),
+    )
+    assert.isFalse(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          origin: ["", "https://evil.example"],
+        }),
+        policy,
+      ),
+    )
+    assert.isFalse(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          "sec-fetch-site": ["same-origin", "cross-site"],
+        }),
+        policy,
+      ),
+    )
+    assert.isFalse(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          "sec-fetch-site": ["", "cross-site"],
+        }),
+        policy,
+      ),
+    )
+    assert.isFalse(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: ["127.0.0.1:3000", "evil.example"],
+        }),
+        policy,
+      ),
+    )
+    assert.isFalse(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          origin: "null",
+          referer: ["http://127.0.0.1:3000/app", "https://evil.example/csrf"],
+        }),
+        policy,
+      ),
+    )
+    assert.isFalse(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          origin: "null",
+          referer: ["", "https://evil.example/csrf"],
+        }),
+        policy,
+      ),
+    )
+  })
+
+  it("refuses remote-host file:// UNC/SMB URLs and credentialed local app URLs in Origin and Referer", () => {
+    assert.isFalse(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          origin: "file://evil.example/share/csrf.html",
+        }),
+        policy,
+      ),
+    )
+    assert.isFalse(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          origin: "null",
+          referer: "file://evil.example/share/csrf.html",
+        }),
+        policy,
+      ),
+    )
+    assert.isFalse(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          origin: "capacitor://user:pass@localhost",
+        }),
+        policy,
+      ),
+    )
+    assert.isTrue(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          origin: "file://localhost/app/index.html",
+        }),
+        policy,
+      ),
+    )
+    assert.isTrue(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          origin: "null",
+          referer: "file:///app/index.html",
+        }),
+        policy,
+      ),
+    )
+    assert.isTrue(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          origin: "capacitor://localhost",
+        }),
+        policy,
+      ),
+    )
+  })
+
+  it("blocks remote IPs in bare client-ip/real-ip/connecting-ip, *-forwarded-for, and envoy/netlify proxy headers", () => {
+    assert.isTrue(proxyClientHeaderBlocksLocalTrust({ "client-ip": "203.0.113.5" }))
+    assert.isTrue(proxyClientHeaderBlocksLocalTrust({ "real-ip": "203.0.113.5" }))
+    assert.isTrue(proxyClientHeaderBlocksLocalTrust({ "connecting-ip": "203.0.113.5" }))
+    assert.isTrue(proxyClientHeaderBlocksLocalTrust({ "x-vercel-forwarded-for": "203.0.113.5" }))
+    assert.isTrue(proxyClientHeaderBlocksLocalTrust({ "x-amzn-forwarded-for": "203.0.113.5" }))
+    assert.isTrue(proxyClientHeaderBlocksLocalTrust({ "x-envoy-external-address": "203.0.113.5" }))
+    assert.isTrue(proxyClientHeaderBlocksLocalTrust({ "x-nf-client-connection-ip": "203.0.113.5" }))
+    assert.isFalse(proxyClientHeaderBlocksLocalTrust({ "x-vercel-forwarded-for": "127.0.0.1" }))
+    assert.isFalse(proxyClientHeaderBlocksLocalTrust({ "client-ip": "::1" }))
+  })
+
+  it("accepts padded same-origin/none Sec-Fetch-Site and refuses padded cross-site", () => {
+    assert.isTrue(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          "sec-fetch-site": " same-origin ",
+        }),
+        policy,
+      ),
+    )
+    assert.isFalse(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:3000",
+          "sec-fetch-site": " cross-site ",
+        }),
+        policy,
+      ),
+    )
+  })
+})
