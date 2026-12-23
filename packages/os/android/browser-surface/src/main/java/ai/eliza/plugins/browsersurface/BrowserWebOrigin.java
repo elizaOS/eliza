@@ -89,7 +89,7 @@ public final class BrowserWebOrigin {
     return scheme + "://" + host.toLowerCase(Locale.ROOT) + (standard ? "" : ":" + port);
   }
 
-  /** Plain dot-separated labels of letters, digits, hyphen and underscore, one trailing dot. */
+  /** Plain dot-separated labels of ASCII letters, digits, hyphen and underscore, one trailing dot. */
   private static boolean underscoreHost(String host) {
     if (!host.contains("_"))
       return false;
@@ -101,7 +101,8 @@ public final class BrowserWebOrigin {
         return false;
       for (int i = 0; i < label.length(); i++) {
         char c = label.charAt(i);
-        if (!Character.isLetterOrDigit(c) && c != '-' && c != '_')
+        boolean asciiAlnum = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        if (!asciiAlnum && c != '-' && c != '_')
           return false;
       }
     }
