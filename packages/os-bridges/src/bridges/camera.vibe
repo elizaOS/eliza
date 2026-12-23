@@ -94,15 +94,17 @@ schema Device {
   supportedCaptureAspectRatios?: CaptureAspect[]
 }
 schema Devices { devices: Device[] }
+const PreviewText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+const PreviewZoom = Schema.Number.check(Schema.makeFilter((value: number) => Number.isFinite(value) && value > 0))
 schema Preview {
   width: number
   height: number
-  deviceId: string
+  deviceId: PreviewText
   previewSize?: Resolution
   captureSize?: Resolution
-  minZoom: number
-  maxZoom: number
-  zoom: number
+  minZoom: PreviewZoom
+  maxZoom: PreviewZoom
+  zoom: PreviewZoom
   hasFlash: boolean
   flash: "on" | "off"
 }
