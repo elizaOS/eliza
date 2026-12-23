@@ -68,7 +68,8 @@ const NON_SECRET_KEY_METADATA_KEYS: ReadonlySet<string> = new Set([
 ])
 
 export function isSensitiveLogKey(key: string): boolean {
-  const normalized = key.toLowerCase().replace(/[_\-. ]/g, "")
+  const trimmed = key.trim()
+  const normalized = trimmed.toLowerCase().replace(/[_\-. ]/g, "")
   if (NON_SECRET_KEY_METADATA_KEYS.has(normalized)) return false
   if (SENSITIVE_KEY_EXACT.has(normalized)) return true
   if (SENSITIVE_KEY_SUBSTRINGS.some((needle) => normalized.includes(needle))) {
@@ -76,7 +77,7 @@ export function isSensitiveLogKey(key: string): boolean {
   }
   if (normalized.includes("token")) return true
 
-  if (/(?:^|[_\-. ])key$/i.test(key) || /[a-z]Key$/.test(key)) return true
+  if (/(?:^|[_\-. ])key$/i.test(trimmed) || /[a-z](?:Key|KEY)$/.test(trimmed)) return true
 
   if (/(?:master|signing|ssh|encryption)key$/.test(normalized)) return true
   return false

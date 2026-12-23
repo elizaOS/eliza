@@ -1,0 +1,12 @@
+// spec/core/security.md, "A secret never appears in a log line"
+import { assert, it } from "@effect/vitest"
+import { isSensitiveLogKey } from "../src/security/log-redaction.vibe"
+
+it("A key suffix spelled KEY or padded with spaces is still sensitive", () => {
+  for (const key of ["primaryKey", "primaryKEY", "PrimaryKEY", "primary-key", "primaryKey ", "primary-key "]) {
+    assert.strictEqual(isSensitiveLogKey(key), true, key)
+  }
+  for (const key of ["monkey", "donkey", "hockey", "keyboard"]) {
+    assert.strictEqual(isSensitiveLogKey(key), false, key)
+  }
+})
