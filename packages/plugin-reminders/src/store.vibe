@@ -23,7 +23,7 @@ module edge {
   /** @throws {never} */
   export function parsed(text: string): unknown {
     try {
-      return JSON.parse(text)
+      return JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text)
     } catch {
       return undefined
     }
