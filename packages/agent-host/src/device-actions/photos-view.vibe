@@ -91,7 +91,7 @@ function returnedRevisions(read: EarlierRequest): readonly NamedItem[] {
 }
 
 function returned(items: readonly NamedItem[], known: readonly NamedItem[]): boolean {
-  return items.every(({ id, revision }) => known.some((seen) => seen.id === id && (revision === undefined || seen.revision === revision)))
+  return items.length > 0 && items.every(({ id, revision }) => known.some((seen) => seen.id === id && (revision === undefined || seen.revision === revision)))
 }
 
 type Refusal = Extract<Grounding, { readonly kind: "Refused" | "Coached" }>
@@ -123,7 +123,8 @@ export function listedLabelOpened(operation: unknown, turn: DeviceTurn): Coachin
   }
 }
 
-function openLibraryId(observation: Observation | undefined): readonly NamedItem[] {
+function openLibraryId(observation: Observation | undefined, negotiation: Negotiation): readonly NamedItem[] {
+  if (!negotiatedHas(negotiation, "PhotosLibraryV1") || !negotiatedHas(negotiation, "PhotosViewV1")) return []
   const id = observation?.view === photosView && observation.sensitive === false ? libraryIdOf(observation) : undefined
   return id === undefined ? [] : [{ id }]
 }
@@ -137,7 +138,7 @@ export effect function photosDecision(proposed: CheckedOperation, turn: DeviceTu
   const names = photoNames(proposed.operation)
   const shown = shownPhoto(turn.observation, turn.negotiation)
   const reads = names.naming === "LibraryIdsNamed" ? (try turn.earlier(returningReads, scanned)) : []
-  const known = [...reads.flatMap(returnedRevisions), ...openLibraryId(turn.observation)]
+  const known = [...reads.flatMap(returnedRevisions), ...openLibraryId(turn.observation, turn.negotiation)]
   return {
     verdict: photosVerdict(names.naming, shown !== undefined && "selected" in shown, returned(names.items, known)),
     refusal: names.naming === "OpenItemNamed" ? openItemUnshown : idsUnreturned,
