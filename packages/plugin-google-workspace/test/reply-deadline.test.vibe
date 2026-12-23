@@ -1,0 +1,40 @@
+// spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected"
+import { assert, it } from "@effect/vitest"
+import { executeWorkspaceRequest } from "../src/api.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+
+  export function workspaceRequest() {
+    return HttpClientRequest.get("https://workspace.example.test/gmail/v1/users/me/messages/msg-1")
+  }
+
+  export function replyLayer(body: string | null) {
+    const client = HttpClient.make((request) =>
+      Effect.succeed(HttpClientResponse.fromWeb(request, new Response(
+        body === null
+          ? new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new TextEncoder().encode('{"id":'))
+              },
+            })
+          : body,
+        { status: 200, headers: { "content-type": "application/json" } },
+      ))),
+    )
+    return Layer.succeed(HttpClient.HttpClient, client)
+  }
+}
+import { replyLayer, workspaceRequest } from node
+
+it.live('bounds a Workspace reply body that never finishes by the request deadline (spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected")', effect () => {
+  provide replyLayer('{"id":"msg-1"}') {
+    const complete = try executeWorkspaceRequest(workspaceRequest(), "gmail", false, 5_000)
+    try Effect.try(() => assert.deepStrictEqual(complete, { id: "msg-1" }))
+  }
+  provide replyLayer(null) {
+    const outcome = executeWorkspaceRequest(workspaceRequest(), "gmail", false, 100) catch (err) => `${err._tag}:${err.source}:${err.status}`
+    try Effect.try(() => assert.strictEqual(outcome, "GoogleWorkspaceFailure:gmail:0"))
+  }
+})
