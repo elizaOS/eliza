@@ -2185,12 +2185,13 @@ it.effect('Tasks last active at the same moment list in one order however the st
     return ids(new OrchestratorTaskService(undefined, store).listTasks({ limit: 2 }))
   })
   const dir = makeTempDir("orch-task-order-")
-  const fileOrders = permutations.map((listed, index) => {
+  const fileOrders: string[][] = []
+  for (const [index, listed] of permutations.entries()) {
     const path = joinPath(dir, `tasks-${index}.json`)
     const store = try Effect.try(() => new FileTaskStore(path))
     for (const held of listed) store.saveDocument(held)
-    return ids((try Effect.try(() => new FileTaskStore(path))).listDocuments())
-  })
+    fileOrders.push(ids((try Effect.try(() => new FileTaskStore(path))).listDocuments()))
+  }
   removeTempDir(dir)
   try Effect.try(() => assert.deepStrictEqual({
     memoryOrders,
