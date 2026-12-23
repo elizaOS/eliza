@@ -146,6 +146,23 @@ it.effect(`Attach inspector routes onto trajectoryLoggerPlugin and drive RUN_STA
     assert.strictEqual(service.getTrajectory(runIdTimeout)?.status, "timeout")
     assert.strictEqual(service.getTrajectory(runIdTimeout)?.errored, true)
 
+    const runIdCancelled = "00000000-0000-4000-8000-000000000104" as UUID
+    await runStarted!({ runtime, source: "task", runId: runIdCancelled, messageId: msgId, roomId, entityId, startTime: 2600, status: "started" })
+    await runEnded!({ runtime, source: "task", runId: runIdCancelled, messageId: msgId, roomId, entityId, startTime: 2600, endTime: 2700, duration: 100, status: "cancelled" })
+    assert.strictEqual(service.getTrajectory(runIdCancelled)?.status, "terminated")
+    assert.strictEqual(service.getTrajectory(runIdCancelled)?.errored, false)
+
+    const runIdDenied = "00000000-0000-4000-8000-000000000105" as UUID
+    await runStarted!({ runtime, source: "task", runId: runIdDenied, messageId: msgId, roomId, entityId, startTime: 2800, status: "started" })
+    await runEnded!({ runtime, source: "task", runId: runIdDenied, messageId: msgId, roomId, entityId, startTime: 2800, endTime: 2900, duration: 100, status: "denied" })
+    assert.strictEqual(service.getTrajectory(runIdDenied)?.status, "terminated")
+
+    const runIdFailed = "00000000-0000-4000-8000-000000000106" as UUID
+    await runStarted!({ runtime, source: "task", runId: runIdFailed, messageId: msgId, roomId, entityId, startTime: 3000, status: "started" })
+    await runEnded!({ runtime, source: "task", runId: runIdFailed, messageId: msgId, roomId, entityId, startTime: 3000, endTime: 3100, duration: 100, status: "failed" })
+    assert.strictEqual(service.getTrajectory(runIdFailed)?.status, "error")
+    assert.strictEqual(service.getTrajectory(runIdFailed)?.errored, true)
+
     await service.stop()
     await runtime.stop()
   })
