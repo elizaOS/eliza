@@ -110,8 +110,40 @@ export function withoutMapsCards(text: string): string {
   return lines.filter((_, index) => !hidden.has(index)).join("\n").replace(/\n{3,}/g, "\n\n").trim()
 }
 
+function recognizablePlace(place: MapsCardPlace): MapsCardPlace {
+  const categories: string[] = []
+  for (const category of place.categories) {
+    const label = category.trim()
+    if (boundedText(label, 80) && !categories.includes(label)) categories.push(label)
+    if (categories.length >= 32) break
+  }
+  return { ...place, categories }
+}
+
+function recognizableCard(card: MapsCard): MapsCard {
+  switch (card.kind) {
+    case "place":
+      return { ...card, place: recognizablePlace(card.place) }
+    case "places":
+      return {
+        ...card,
+        places: card.places.map(recognizablePlace),
+        ...(card.near === undefined ? {} : { near: recognizablePlace(card.near) }),
+      }
+    case "route":
+      return { ...card, origin: recognizablePlace(card.origin), destination: recognizablePlace(card.destination) }
+    case "handoff":
+      return { ...card, place: recognizablePlace(card.place) }
+    case "locate":
+      return {
+        ...card,
+        ...(card.destination === undefined ? {} : { destination: recognizablePlace(card.destination) }),
+      }
+  }
+}
+
 export function serializeMapsCard(card: MapsCard): string {
-  return `[${mapsCardMarker}]\n${JSON.stringify(card)}\n[/${mapsCardMarker}]`
+  return `[${mapsCardMarker}]\n${JSON.stringify(recognizableCard(card))}\n[/${mapsCardMarker}]`
 }
 
 export function appendMapsCard(text: string, card: MapsCard): string {

@@ -9,7 +9,7 @@ import {
 import { destinationSource, mapsSavedRemove, removeCourse, type MapsSavedRemoveInput } from "../gen/maps__savedPlaces.effect.vibe"
 import { appendInteractionBlock, ChannelType, defineAction, defineProvider, requireConfirmation, unwrapUserMessageText, type Action, type ActionResult, type ContextDefinition, type Handled, type IAgentRuntime, type Memory, type Refused } from "@elizaos/core"
 import {
-  appendMapsCard, recognizedMapsCards, serializeMapsCard, type MapsCard, type MapsCardPlace, type MapsCardRouteOption, MapsFailure, TravelMode, travelModes, type Coordinate, type Place, type AgentPlaceRef, type DeviceNavigationFailure, type MapsDeviceNavigationStatus,
+  appendMapsCard, boundedText, recognizedMapsCards, serializeMapsCard, type MapsCard, type MapsCardPlace, type MapsCardRouteOption, MapsFailure, TravelMode, travelModes, type Coordinate, type Place, type AgentPlaceRef, type DeviceNavigationFailure, type MapsDeviceNavigationStatus,
 } from "@elizaos/plugin-maps-client"
 import type { MapsDeviceNavigation } from "./relay.vibe"
 import {
@@ -100,7 +100,8 @@ function cardPlace(found: Place | AgentPlaceRef): MapsCardPlace {
   const ref = "coordinates" in found ? found : agentPlace(found)
   return {
     name: ref.name, latitude: ref.coordinates.latitude, longitude: ref.coordinates.longitude, provider: ref.provider, providerPlaceId: ref.providerPlaceId,
-    ...(ref.formattedAddress === undefined ? {} : { formattedAddress: ref.formattedAddress }), categories: [...(ref.categories ?? [])].slice(0, 32),
+    ...(ref.formattedAddress === undefined ? {} : { formattedAddress: ref.formattedAddress }),
+    categories: [...new Set((ref.categories ?? []).map((category) => category.trim()).filter((category) => boundedText(category, 80)))].slice(0, 32),
   }
 }
 
