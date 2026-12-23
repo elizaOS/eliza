@@ -2,6 +2,12 @@
 import type { JsonValue } from "../types/primitives.vibe"
 import { defineOwnValue } from "../utils/type-guards.vibe"
 import { toWellFormedUnicode } from "../utils/unicode.vibe"
+import {
+  readTrajectoryJsonErrorWords,
+  readTrajectoryJsonFunctionName,
+  readTrajectoryJsonLeafWord,
+  readTrajectoryJsonSeenSet,
+} from "./trajectory-words.vibe"
 
 export type SanitizationState = {
   seen: WeakSet<object>
@@ -19,37 +25,19 @@ function sanitizeTrajectoryJsonValueInternal(
   if (typeof value === "bigint") return value.toString()
   if (value === undefined) return undefined
   if (typeof value === "function") {
-    const fnName = (value as { name?: string }).name
     return toWellFormedUnicode(
-      `[Function ${typeof fnName === "string" && fnName ? fnName : "anonymous"}]`,
+      `[Function ${readTrajectoryJsonFunctionName(value)}]`,
     )
   }
   if (typeof value === "symbol") {
     return toWellFormedUnicode(value.toString())
   }
 
-  if (value instanceof Date) return value.toJSON()
+  const leaf = readTrajectoryJsonLeafWord(value)
+  if (leaf.handled) return leaf.value
   if (value instanceof Error) {
     return sanitizeTrajectoryJsonValueInternal(
-      { name: value.name, message: value.message, stack: value.stack },
-      state,
-    )
-  }
-  if (value instanceof RegExp) {
-    return toWellFormedUnicode(value.toString())
-  }
-  if (value instanceof ArrayBuffer) {
-    return sanitizeTrajectoryJsonValueInternal(
-      { type: "ArrayBuffer", byteLength: value.byteLength },
-      state,
-    )
-  }
-  if (ArrayBuffer.isView(value)) {
-    return sanitizeTrajectoryJsonValueInternal(
-      {
-        type: value.constructor.name || "ArrayBufferView",
-        byteLength: value.byteLength,
-      },
+      readTrajectoryJsonErrorWords(value),
       state,
     )
   }
@@ -58,7 +46,7 @@ function sanitizeTrajectoryJsonValueInternal(
     state.seen.add(value)
     const output: Record<string, JsonValue> = {}
     for (const [keyValue, entry] of value.entries()) {
-      const key = String(keyValue)
+      const key = toWellFormedUnicode(String(keyValue))
       const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
       if (sanitized !== undefined) defineOwnValue(output, key, sanitized)
     }
@@ -102,7 +90,9 @@ function sanitizeTrajectoryJsonValueInternal(
     const output: Record<string, JsonValue> = {}
     for (const [key, entry] of entries) {
       const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
-      if (sanitized !== undefined) defineOwnValue(output, key, sanitized)
+      if (sanitized !== undefined) {
+        defineOwnValue(output, toWellFormedUnicode(key), sanitized)
+      }
     }
     state.seen.delete(value)
     return output
@@ -132,7 +122,9 @@ export function sanitizeTrajectoryJsonValueInBudget(
   value: unknown,
   budget: TrajectoryJsonBudget,
 ): JsonValue | undefined {
-  return sanitizeTrajectoryJsonValueInternal(value, budget.state)
+  return sanitizeTrajectoryJsonValueInternal(value, {
+    seen: readTrajectoryJsonSeenSet(budget),
+  })
 }
 
 export function sanitizeTrajectoryJsonObject(
