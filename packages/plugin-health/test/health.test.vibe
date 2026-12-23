@@ -307,7 +307,12 @@ describe("Health connectors, interval summaries, and screen-time classification 
 
     try Effect.try(() => {
       assert.strictEqual(isValidTimeZone("America/New_York"), true)
+      assert.strictEqual(isValidTimeZone(" America/New_York "), true)
       assert.strictEqual(isValidTimeZone("Not/AZone"), false)
+      assert.strictEqual(isValidTimeZone(" Not/AZone "), false)
+      assert.deepStrictEqual(localDayWindow("2026-03-08", " America/New_York "), springForward)
+      assert.strictEqual(localDayOfInstant(Date.UTC(2026, 2, 10, 2, 0, 0), " America/New_York "), "2026-03-09")
+      assert.deepStrictEqual(splitObservationByLocalDay(overnightSleep, " America/New_York ").map((slice) => [slice.day, slice.timeZone]), [["2026-03-09", "America/New_York"], ["2026-03-10", "America/New_York"]])
       assert.strictEqual(invalidDate, undefined)
       assert.strictEqual(invalidZone, undefined)
       assert.ok(springForward !== undefined)
