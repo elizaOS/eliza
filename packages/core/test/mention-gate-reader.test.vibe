@@ -1,0 +1,201 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  resolveMentionGating,
+  resolveMentionGatingWithBypass,
+} from "../src/utils/channel-utils.vibe"
+
+const gate = (value: unknown) => resolveMentionGating(value as never)
+const gateWithBypass = (value: unknown) =>
+  resolveMentionGatingWithBypass(value as never)
+
+const bypassParams = {
+  isGroup: true,
+  requireMention: true,
+  canDetectMention: true,
+  wasMentioned: false,
+  hasAnyMention: false,
+  allowTextCommands: true,
+  commandAuthorized: true,
+  hasControlCommand: true,
+}
+
+describe("mention gate params through one shared reader", () => {
+  it.effect("keeps genuine mention gates exactly as a positive control", () => effect {
+    assert.deepStrictEqual(
+      gate({ requireMention: true, canDetectMention: true, wasMentioned: true }),
+      { effectiveWasMentioned: true, shouldSkip: false },
+    )
+    assert.deepStrictEqual(
+      gate({ requireMention: true, canDetectMention: true, wasMentioned: false }),
+      { effectiveWasMentioned: false, shouldSkip: true },
+    )
+    assert.deepStrictEqual(
+      gate({ requireMention: false, canDetectMention: true, wasMentioned: false }),
+      { effectiveWasMentioned: false, shouldSkip: false },
+    )
+    assert.deepStrictEqual(
+      gate({ requireMention: true, canDetectMention: false, wasMentioned: false }),
+      { effectiveWasMentioned: false, shouldSkip: false },
+    )
+    assert.deepStrictEqual(
+      gate({
+        requireMention: true,
+        canDetectMention: true,
+        wasMentioned: false,
+        implicitMention: true,
+      }),
+      { effectiveWasMentioned: true, shouldSkip: false },
+    )
+    assert.deepStrictEqual(
+      gate({
+        requireMention: true,
+        canDetectMention: true,
+        wasMentioned: false,
+        shouldBypassMention: true,
+      }),
+      { effectiveWasMentioned: true, shouldSkip: false },
+    )
+    assert.deepStrictEqual(gateWithBypass(bypassParams), {
+      effectiveWasMentioned: true,
+      shouldSkip: false,
+      shouldBypassMention: true,
+    })
+    assert.deepStrictEqual(
+      gateWithBypass({ ...bypassParams, commandAuthorized: false }),
+      { effectiveWasMentioned: false, shouldSkip: true, shouldBypassMention: false },
+    )
+    assert.deepStrictEqual(
+      gateWithBypass({ ...bypassParams, hasAnyMention: true }),
+      { effectiveWasMentioned: false, shouldSkip: true, shouldBypassMention: false },
+    )
+    assert.deepStrictEqual(
+      gateWithBypass({ ...bypassParams, wasMentioned: true }),
+      { effectiveWasMentioned: true, shouldSkip: false, shouldBypassMention: false },
+    )
+    const nullPrototype = Object.assign(Object.create(null), bypassParams)
+    assert.deepStrictEqual(gateWithBypass(nullPrototype), {
+      effectiveWasMentioned: true,
+      shouldSkip: false,
+      shouldBypassMention: true,
+    })
+  })
+
+  it.effect("grants no gate condition to the word false or other truthy values", () => effect {
+    for (const key of [
+      "isGroup",
+      "requireMention",
+      "allowTextCommands",
+      "commandAuthorized",
+      "hasControlCommand",
+    ]) {
+      assert.deepStrictEqual(
+        gateWithBypass({ ...bypassParams, [key]: "false" }),
+        { effectiveWasMentioned: false, shouldSkip: key === "requireMention" ? false : true, shouldBypassMention: false },
+      )
+    }
+    assert.deepStrictEqual(
+      gateWithBypass({ ...bypassParams, hasAnyMention: "false" }),
+      { effectiveWasMentioned: true, shouldSkip: false, shouldBypassMention: true },
+    )
+    assert.deepStrictEqual(
+      gate({ requireMention: true, canDetectMention: true, wasMentioned: "false" }),
+      { effectiveWasMentioned: false, shouldSkip: true },
+    )
+    assert.deepStrictEqual(
+      gate({ requireMention: "false", canDetectMention: true, wasMentioned: false }),
+      { effectiveWasMentioned: false, shouldSkip: false },
+    )
+    assert.deepStrictEqual(
+      gate({ requireMention: true, canDetectMention: "false", wasMentioned: false }),
+      { effectiveWasMentioned: false, shouldSkip: false },
+    )
+    assert.deepStrictEqual(
+      gate({ requireMention: true, canDetectMention: true, wasMentioned: 1 }),
+      { effectiveWasMentioned: false, shouldSkip: true },
+    )
+    assert.deepStrictEqual(
+      gate({
+        requireMention: true,
+        canDetectMention: true,
+        wasMentioned: false,
+        implicitMention: "true",
+      }),
+      { effectiveWasMentioned: false, shouldSkip: true },
+    )
+    assert.deepStrictEqual(
+      gateWithBypass({ ...bypassParams, commandAuthorized: "true" }),
+      { effectiveWasMentioned: false, shouldSkip: true, shouldBypassMention: false },
+    )
+  })
+
+  it.effect("reads a missing or malformed params record as no condition met", () => effect {
+    const empty = { effectiveWasMentioned: false, shouldSkip: false }
+    assert.deepStrictEqual(gate(null), empty)
+    assert.deepStrictEqual(gate(undefined), empty)
+    assert.deepStrictEqual(gate("requireMention"), empty)
+    assert.deepStrictEqual(gate(42), empty)
+    assert.deepStrictEqual(gate({}), empty)
+    assert.deepStrictEqual(gateWithBypass(null), {
+      ...empty,
+      shouldBypassMention: false,
+    })
+    const { proxy, revoke } = Proxy.revocable({ ...bypassParams }, {})
+    revoke()
+    assert.deepStrictEqual(gate(proxy), empty)
+    assert.deepStrictEqual(gateWithBypass(proxy), {
+      ...empty,
+      shouldBypassMention: false,
+    })
+  })
+
+  it.effect("ends posing through array records, inheritance and accessors", () => effect {
+    assert.deepStrictEqual(gateWithBypass(Object.assign([], bypassParams)), {
+      effectiveWasMentioned: false,
+      shouldSkip: false,
+      shouldBypassMention: false,
+    })
+    const { commandAuthorized: _commandAuthorized, ...ownParams } = bypassParams
+    const inherited = Object.assign(
+      Object.create({ commandAuthorized: true }),
+      ownParams,
+    )
+    assert.deepStrictEqual(gateWithBypass(inherited), {
+      effectiveWasMentioned: false,
+      shouldSkip: true,
+      shouldBypassMention: false,
+    })
+    const inheritedMention = Object.assign(
+      Object.create({ wasMentioned: true }),
+      { requireMention: true, canDetectMention: true },
+    )
+    assert.deepStrictEqual(gate(inheritedMention), {
+      effectiveWasMentioned: false,
+      shouldSkip: true,
+    })
+    const accessorAuthorized = Object.defineProperty(
+      { ...bypassParams },
+      "commandAuthorized",
+      { enumerable: true, get: () => true },
+    )
+    assert.deepStrictEqual(gateWithBypass(accessorAuthorized), {
+      effectiveWasMentioned: false,
+      shouldSkip: true,
+      shouldBypassMention: false,
+    })
+    const throwingMention = Object.defineProperty(
+      { requireMention: true, canDetectMention: true },
+      "wasMentioned",
+      {
+        enumerable: true,
+        get: () => {
+          throw new Error("boom")
+        },
+      },
+    )
+    assert.deepStrictEqual(gate(throwingMention), {
+      effectiveWasMentioned: false,
+      shouldSkip: true,
+    })
+  })
+})

@@ -54,34 +54,94 @@ export type MentionGateWithBypassResult = MentionGateResult & {
   shouldBypassMention: boolean
 }
 
+type MentionGateFields = {
+  requireMention: boolean
+  canDetectMention: boolean
+  wasMentioned: boolean
+  implicitMention: boolean
+  shouldBypassMention: boolean
+  isGroup: boolean
+  hasAnyMention: boolean
+  allowTextCommands: boolean
+  hasControlCommand: boolean
+  commandAuthorized: boolean
+}
+
+function readMentionGateField(
+  record: Record<string, unknown>,
+  key: keyof MentionGateFields,
+): boolean {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key)
+    return descriptor !== undefined
+      && "value" in descriptor
+      && descriptor.value === true
+  } catch {
+    return false
+  }
+}
+
+function readMentionGateParams(params: unknown): MentionGateFields {
+  const fields: MentionGateFields = {
+    requireMention: false,
+    canDetectMention: false,
+    wasMentioned: false,
+    implicitMention: false,
+    shouldBypassMention: false,
+    isGroup: false,
+    hasAnyMention: false,
+    allowTextCommands: false,
+    hasControlCommand: false,
+    commandAuthorized: false,
+  }
+  let record: Record<string, unknown>
+  try {
+    if (params === null || typeof params !== "object" || Array.isArray(params)) {
+      return fields
+    }
+    record = params as Record<string, unknown>
+  } catch {
+    return fields
+  }
+  for (const key of Object.keys(fields) as Array<keyof MentionGateFields>) {
+    fields[key] = readMentionGateField(record, key)
+  }
+  return fields
+}
+
+function mentionGateResult(
+  fields: MentionGateFields,
+  shouldBypassMention: boolean,
+): MentionGateResult {
+  const effectiveWasMentioned = fields.wasMentioned
+    || fields.implicitMention
+    || shouldBypassMention
+  const shouldSkip = fields.requireMention
+    && fields.canDetectMention
+    && !effectiveWasMentioned
+  return { effectiveWasMentioned, shouldSkip }
+}
+
 export function resolveMentionGating(
   params: MentionGateParams,
 ): MentionGateResult {
-  const implicit = params.implicitMention === true
-  const bypass = params.shouldBypassMention === true
-  const effectiveWasMentioned = params.wasMentioned || implicit || bypass
-  const shouldSkip = params.requireMention && params.canDetectMention && !effectiveWasMentioned
-  return { effectiveWasMentioned, shouldSkip }
+  const fields = readMentionGateParams(params)
+  return mentionGateResult(fields, fields.shouldBypassMention)
 }
 
 export function resolveMentionGatingWithBypass(
   params: MentionGateWithBypassParams,
 ): MentionGateWithBypassResult {
-  const shouldBypassMention = params.isGroup
-    && params.requireMention
-    && !params.wasMentioned
-    && !(params.hasAnyMention ?? false)
-    && params.allowTextCommands
-    && params.commandAuthorized
-    && params.hasControlCommand
+  const fields = readMentionGateParams(params)
+  const shouldBypassMention = fields.isGroup
+    && fields.requireMention
+    && !fields.wasMentioned
+    && !fields.hasAnyMention
+    && fields.allowTextCommands
+    && fields.commandAuthorized
+    && fields.hasControlCommand
   return {
-    ...resolveMentionGating({
-      requireMention: params.requireMention,
-      canDetectMention: params.canDetectMention,
-      wasMentioned: params.wasMentioned,
-      implicitMention: params.implicitMention,
-      shouldBypassMention,
-    }),
+    ...mentionGateResult(fields, shouldBypassMention),
     shouldBypassMention,
   }
 }
