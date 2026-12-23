@@ -255,6 +255,23 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     expect(astral.results[0]?.snippet.isWellFormed()).toBe(true)
   })
 
+  it('keeps a __proto__ provider field in the source evidence text (spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches")', () => {
+    const evidence = webSearchSourceEvidence(
+      '{"results":[{"url":"https://example.com/a","title":"T","__proto__":"provider-note","constructor":"c","count":3,"excerpts":["hi"]}]}',
+    )
+    expect(evidence.sourceUrls).toEqual(["https://example.com/a"])
+    expect(evidence.sources).toHaveLength(1)
+    const parsed = JSON.parse(evidence.sources[0]?.text ?? "{}") as Record<string, unknown>
+    expect(Object.hasOwn(parsed, "__proto__")).toBe(true)
+    expect(parsed["__proto__"]).toBe("provider-note")
+    expect(parsed.title).toBe("T")
+    expect(parsed.constructor).toBe("c")
+    expect(parsed.count).toBe(3)
+    expect(parsed.excerpts).toEqual(["hi"])
+    expect(parsed.url).toBe("https://example.com/a")
+    expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype)
+  })
+
   it('handles callbacks, oversized queries, typed outages, zero hits, abort, and fallback opt-in (spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches")', async () => {
     const callback = vi.fn()
     setGlobalFetch(vi.fn(async () => mcpResponse('{"results":[{"url":"https://example.com/a","text":"ok"}]}')) as typeof fetch)
