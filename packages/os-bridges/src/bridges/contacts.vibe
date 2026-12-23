@@ -307,6 +307,9 @@ export effect function parseContactSave(value: unknown, updated?: ContactId): Co
   if (updated === undefined && (saved.status === "stale" || saved.status === "not-found")) {
     throw new MalformedContactReply({ method: "save", issue: "A new contact has no earlier version" })
   }
+  if (updated !== undefined && saved.status === "saved" && saved.id !== updated) {
+    throw new MalformedContactReply({ method: "save", issue: "The reply names another contact" })
+  }
   return saved
 }
 
