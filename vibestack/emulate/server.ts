@@ -644,6 +644,11 @@ export function acceptWebSocket(
           : Buffer.isBuffer(payload)
             ? payload
             : Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength);
+      if (buf.byteLength > 125) {
+        throw new RangeError(
+          `WebSocket ping payload must be at most 125 bytes (got ${buf.byteLength})`,
+        );
+      }
       writeFrame(0x9, buf);
     },
     close(code = 1000, reason = ""): void {
