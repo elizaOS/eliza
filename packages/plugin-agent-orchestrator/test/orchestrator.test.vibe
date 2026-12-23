@@ -224,6 +224,7 @@ import {
   CodingWorkspaceService,
   CuratedCodingMemoryStore,
   FileTaskStore,
+  InMemoryTaskStore,
   NativeStdioAcpTransport,
   OrchestratorTaskService,
   SubAgentRouter,
@@ -2161,4 +2162,47 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok((sessionDetail.text ?? "").includes("goal: Migrate auth service and pass unit tests"), "detail lookup by sessionId shows the archived task goal")
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
+})
+
+it.effect('Tasks last active at the same moment list in one order however the store holds them (spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion")', effect () => {
+  const template = new OrchestratorTaskService().createTask({ title: "Tie order" })
+  assert.ok(template)
+  const doc = (id: string, lastActivityAt: number) => ({ ...template, task: { ...template.task, id, lastActivityAt } })
+  const tied = [doc("task-c", 1000), doc("task-a", 1000), doc("task-b", 1000)]
+  const permutations = [
+    tied, [tied[0]!, tied[2]!, tied[1]!], [tied[1]!, tied[0]!, tied[2]!],
+    [tied[1]!, tied[2]!, tied[0]!], [tied[2]!, tied[0]!, tied[1]!], [tied[2]!, tied[1]!, tied[0]!],
+  ]
+  const ids = (docs: readonly { readonly task: { readonly id: string } }[]) => docs.map((held) => held.task.id)
+  const memoryOrders = permutations.map((listed) => {
+    const store = new InMemoryTaskStore()
+    for (const held of listed) store.saveDocument(held)
+    return ids(store.listDocuments())
+  })
+  const limitedOrders = permutations.map((listed) => {
+    const store = new InMemoryTaskStore()
+    for (const held of [...listed, doc("task-z-newer", 2000), doc("task-a-older", 500)]) store.saveDocument(held)
+    return ids(new OrchestratorTaskService(undefined, store).listTasks({ limit: 2 }))
+  })
+  const dir = makeTempDir("orch-task-order-")
+  const fileOrders = permutations.map((listed, index) => {
+    const path = joinPath(dir, `tasks-${index}.json`)
+    const store = try Effect.try(() => new FileTaskStore(path))
+    for (const held of listed) store.saveDocument(held)
+    return ids((try Effect.try(() => new FileTaskStore(path))).listDocuments())
+  })
+  removeTempDir(dir)
+  try Effect.try(() => assert.deepStrictEqual({
+    memoryOrders,
+    limitedOrders,
+    fileOrders,
+    newerWins: ids(new OrchestratorTaskService(undefined, (() => { const store = new InMemoryTaskStore(); store.saveDocument(doc("task-a", 1000)); store.saveDocument(doc("task-z", 2000)); return store })()).listTasks()),
+    empty: ids(new InMemoryTaskStore().listDocuments()),
+  }, {
+    memoryOrders: Array.from({ length: 6 }, () => ["task-a", "task-b", "task-c"]),
+    limitedOrders: Array.from({ length: 6 }, () => ["task-z-newer", "task-a"]),
+    fileOrders: Array.from({ length: 6 }, () => ["task-a", "task-b", "task-c"]),
+    newerWins: ["task-z", "task-a"],
+    empty: [],
+  }))
 })
