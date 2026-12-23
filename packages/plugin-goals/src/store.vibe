@@ -119,10 +119,16 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       return row
     }),
     recordCheckin: (entry) => serialize(effect {
-      if (entry.reviewOwner === "" || entry.reviewGoal === "") return false
-      const existing = try readEntries(entry.reviewOwner, entry.reviewGoal)
-      const next = [...existing, entry].sort((left, right) => left.recordedAt - right.recordedAt)
-      try writeEntries(entry.reviewOwner, entry.reviewGoal, next)
+      const stored: GoalReviewEntry = {
+        reviewOwner: entry.reviewOwner.trim(),
+        reviewGoal: entry.reviewGoal.trim(),
+        recordedAt: entry.recordedAt,
+        reviewText: entry.reviewText.trim(),
+      }
+      if (stored.reviewOwner === "" || stored.reviewGoal === "" || stored.reviewText === "" || !Number.isFinite(stored.recordedAt) || stored.recordedAt < 0) return false
+      const existing = try readEntries(stored.reviewOwner, stored.reviewGoal)
+      const next = [...existing, stored].sort((left, right) => left.recordedAt - right.recordedAt)
+      try writeEntries(stored.reviewOwner, stored.reviewGoal, next)
       return true
     }),
   }
