@@ -172,6 +172,11 @@ it.effect(`Drive ID validation, single query escaper, export pairs, SSRF checks,
   assert.isNotNull(parseBoundedSheetRange("'Bob''s Sheet'!$A$1:$Z$50"))
   assert.isNull(parseBoundedSheetRange("Sheet1!A1:A201"))
   assert.isNull(parseBoundedSheetRange("Sheet1!A1:ZZ10"))
+  assert.isNull(parseBoundedSheetRange("My Sheet!A1:B2"))
+  assert.isNull(parseBoundedSheetRange("2026Budget!A1:B2"))
+  assert.isNull(parseBoundedSheetRange("A1!B2:C3"))
+  assert.isNotNull(parseBoundedSheetRange("'My Sheet'!A1:B2"))
+  assert.isNotNull(parseBoundedSheetRange("'2026Budget'!A1:B2"))
 
   assert.isTrue(isExternalImageUrlSafe("https://images.example.com/chart.png"))
   assert.isFalse(isExternalImageUrlSafe("https://intranet/chart.png"))

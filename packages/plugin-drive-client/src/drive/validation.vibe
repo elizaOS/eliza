@@ -169,7 +169,7 @@ export function isPreviewSizeAllowed(kind: PreviewKind, bytes: number): boolean 
   return previewFits(kind, bytes)
 }
 
-const a1CellPattern = /^(?:(?:'(?:[^']|'')+'|[A-Za-z0-9_ ]+)!)?\$?([A-Za-z]{1,4})\$?(\d{1,7})(?::\$?([A-Za-z]{1,4})\$?(\d{1,7}))?$/
+const a1CellPattern = /^(?:(?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_]*)!)?\$?([A-Za-z]{1,4})\$?(\d{1,7})(?::\$?([A-Za-z]{1,4})\$?(\d{1,7}))?$/
 
 function columnLettersToIndex(letters: string): number {
   let result = 0
@@ -182,6 +182,11 @@ function columnLettersToIndex(letters: string): number {
 
 export function parseBoundedSheetRange(range: string): { readonly rows: number; readonly cols: number } | null {
   const trimmed = range.trim()
+  const bang = trimmed.indexOf("!")
+  if (bang > 0 && !trimmed.startsWith("'")) {
+    const sheetName = trimmed.slice(0, bang)
+    if (/^[A-Za-z]{1,3}\d+$/i.test(sheetName) || /^[Rr]\d+[Cc]\d+$/.test(sheetName)) return null
+  }
   const match = a1CellPattern.exec(trimmed)
   if (match === null) return null
   const startCol = columnLettersToIndex(match[1])
