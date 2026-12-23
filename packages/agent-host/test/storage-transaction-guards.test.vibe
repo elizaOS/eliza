@@ -1,0 +1,29 @@
+// spec/agent/storage/database.md, "Queries run only while the store is open, and close waits for every one in flight"
+import { assert, it } from "@effect/vitest"
+import { currentFiber, readFirst, sqlConnection } from "../src/storage/transaction.vibe"
+
+it("sqlConnection rejects null and non-objects with the store-specific TypeError", () => {
+  for (const invalid of [null, undefined, 42, "conn", {}]) {
+    let caught: unknown
+    try {
+      sqlConnection(invalid, "schedule")
+    } catch (error) {
+      caught = error
+    }
+    assert.isTrue(caught instanceof TypeError)
+    assert.strictEqual((caught as TypeError).message, "The schedule needs a SQL connection")
+  }
+  const valid = { query: async <R,>() => ({ rows: [] as R[] }) }
+  assert.strictEqual(sqlConnection(valid, "schedule"), valid)
+})
+
+it.effect("readFirst preserves an explicitly recorded undefined read value and still dies when missing", effect () => {
+  const reads = new Map<number, string | undefined>()
+  const fiber = try currentFiber()
+  reads.set(fiber, undefined)
+  const recorded = try readFirst(reads, "schedule")
+  assert.strictEqual(recorded, undefined)
+  assert.strictEqual(reads.has(fiber), false)
+  const second = try Effect.exit(readFirst(reads, "schedule"))
+  assert.strictEqual(second._tag, "Failure")
+})
