@@ -255,9 +255,13 @@ async function runVerifySubcommand(
 ): Promise<number> {
   const service = getFlag(parsed, "service");
   const captureFlag = getFlag(parsed, "capture");
-  const emulatorUrl = getFlag(parsed, "emulator-url");
+  const rawEmulatorUrl = getFlag(parsed, "emulator-url");
+  const emulatorUrl = rawEmulatorUrl?.trim();
   if (!service) throw new Error("verify requires --service <name>");
   if (!captureFlag) throw new Error("verify requires --capture <file|dir>");
+  if (rawEmulatorUrl !== undefined && !emulatorUrl) {
+    throw new CliUsageError("--emulator-url must be a non-empty string");
+  }
   if (!emulatorUrl) throw new Error("verify requires --emulator-url <url>");
 
   const captureAbs = path.resolve(resolvedRoot, captureFlag);
