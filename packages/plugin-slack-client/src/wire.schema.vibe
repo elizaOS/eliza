@@ -24,7 +24,8 @@ export const SlackConversationWire = Schema.Struct({
   purpose: Schema.optionalKey(Text),
   memberCount: Schema.optionalKey(Count),
 })
-export const SlackConversationsWire = Schema.Struct({ conversations: Schema.Array(SlackConversationWire), nextCursor: Schema.optionalKey(Text) })
+const ConversationsCursorText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+export const SlackConversationsWire = Schema.Struct({ conversations: Schema.Array(SlackConversationWire), nextCursor: Schema.optionalKey(ConversationsCursorText) })
 
 export const SlackReactionWire = Schema.Struct({ name: Text, count: Count, mine: Schema.Boolean })
 export const SlackBlockConfirmWire = Schema.Struct({ title: Text, text: Text, confirm: Text, deny: Text })
