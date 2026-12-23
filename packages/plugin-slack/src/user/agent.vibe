@@ -44,10 +44,14 @@ effect function boundedLimit(limit: number): number!SlackAsked {
 export effect function slackUncountedConversations(workspaces: SlackWorkspaces, accountId: string): number!(SlackFailure | SlackNoAccount) {
   let uncounted = 0
   let cursor: string | undefined
+  const seen = new Set<string>()
   while (true) {
     const page = try workspaces.conversations(accountId, "all", "", cursor)
     uncounted += page.conversations.filter((conversation) => !conversation.counted).length
-    if (page.nextCursor === undefined) return uncounted
+    // A provider that repeats a cursor (or cycles back to one) would page
+    // forever; stop with the count so far instead of hanging the action.
+    if (page.nextCursor === undefined || seen.has(page.nextCursor)) return uncounted
+    seen.add(page.nextCursor)
     cursor = page.nextCursor
   }
 }

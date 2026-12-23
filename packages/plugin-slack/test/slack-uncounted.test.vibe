@@ -17,4 +17,19 @@ describe("Slack uncounted conversation warning (spec/slack/activity.md, \"Each s
     assert.strictEqual(uncounted, 2)
     assert.deepStrictEqual(cursors, [undefined, "50"])
   })
+
+  it.effect("stops when the provider repeats a cursor instead of paging forever", () => effect {
+    const cursors: Array<string | undefined> = []
+    const workspaces = {
+      effect conversations(_accountId: string, _section: string, _query: string, cursor?: string) {
+        cursors.push(cursor)
+        return cursor === undefined
+          ? { conversations: [{ counted: false }], nextCursor: "50" }
+          : { conversations: [{ counted: false }, { counted: true }], nextCursor: "50" }
+      },
+    }
+    const uncounted = try slackUncountedConversations(workspaces as never, "T1")
+    assert.strictEqual(uncounted, 2)
+    assert.deepStrictEqual(cursors, [undefined, "50"])
+  })
 })
