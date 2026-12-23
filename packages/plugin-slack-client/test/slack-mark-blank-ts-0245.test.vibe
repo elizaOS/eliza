@@ -1,0 +1,12 @@
+// spec/slack/activity.md, "Each section lists the conversations it names"
+import { assert, it } from "@effect/vitest"
+import { SlackMarkWire } from "../src/wire.schema.vibe"
+
+it("no Slack conversation is marked read at a blank time", () => {
+  const mark = { ts: "1700000000.000100" }
+  const decode = Schema.decodeUnknownOption(SlackMarkWire)
+  assert.isTrue(Option.isNone(decode({ ts: "" })))
+  assert.isTrue(Option.isNone(decode({ ts: "   " })))
+  assert.isTrue(Option.isNone(decode({ ts: "\t" })))
+  assert.isTrue(Option.isSome(decode(mark)))
+})
