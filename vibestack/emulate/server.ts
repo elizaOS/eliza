@@ -1543,6 +1543,10 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
           break;
         }
       }
+      // The cap is a hard bound: when only the default namespace remains
+      // (e.g. maxNamespaces: 1), it is the last-resort victim rather than
+      // letting the map grow past the cap.
+      if (victim === undefined) victim = states.keys().next().value;
       if (victim === undefined) break;
       states.delete(victim);
     }
