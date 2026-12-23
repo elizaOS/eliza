@@ -1,0 +1,158 @@
+// spec/core/roles.md, "Gate role names map USER to MEMBER and rank unknown names zero"; spec/core/authorization.md, "Role gates combine exclusions, minimum rank and all required memberships"
+//
+// One shared reader for the role gate words a gate decision is
+// made from: the caller's role names and the gate's own roles,
+// anyOf, allOf, noneOf and minRole names.
+//
+// Gate names are configuration words, so they read the way the
+// shipped gate has always read them: trimmed, uppercased, with
+// USER keyed to MEMBER, and custom or blank names retaining
+// their membership identity at rank zero. A name spelled with
+// characters that render as nothing is a different, unknown
+// name: it retains that identity and ranks zero, never the rank
+// of the name it resembles. Only a string is a name at all: a
+// value that merely stringifies to a role name -- an array, an
+// object with a toString, a number -- names no role.
+//
+// A missing gate allows, as before. A present gate must be a
+// record declaring its fields as own data, read once each: a
+// junk truthy gate, an inherited or accessor field, a list that
+// is not a list, a list entry that is not a name, or a minimum
+// that is not a name is a gate that cannot be read, and an
+// unreadable gate denies instead of allowing everyone or
+// crashing the decision. The caller's names read from an array's
+// own data entries only; a hole, accessor or non-name entry
+// grants no membership (a sparse caller used to gain an
+// "UNDEFINED" membership, a null entry a "NULL" one). A list too
+// long to read whole is unreadable, never a partial prefix.
+//
+// Each site used to read these words bare. A string, number or
+// array gate allowed every caller, inherited gate fields were
+// believed, array and toString caller entries coerced into
+// ADMIN, sparse allOf lists passed anyone, non-list fields and
+// throwing getters crashed the gate, gate fields were read more
+// than once so a later reading decided, and a minimum spelled
+// with padding ranked zero and admitted everyone.
+
+import { gateRoleKey } from "../../gen/core__roles.effect.vibe"
+
+const ROLE_WORD_LIST_MAX_ENTRIES = 10_000
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/**
+ * A gate role name word, trimmed, uppercased and keyed (USER to
+ * MEMBER), or undefined when the value is not a string at all.
+ * Custom and blank names retain their identity.
+ */
+export function readGateRoleWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return gateRoleKey(value.trim().toUpperCase())
+}
+
+/**
+ * The caller's role name words from an array's own data entries.
+ * Null and undefined name no caller roles; a non-array or a list
+ * too long to read whole is unreadable (undefined). Holes,
+ * accessor entries and non-names grant no membership.
+ */
+export function readCallerRoleWords(
+  value: unknown,
+): string[] | undefined {
+  if (value === null || value === undefined) return []
+  if (!Array.isArray(value)) return undefined
+  try {
+    if (value.length > ROLE_WORD_LIST_MAX_ENTRIES) return undefined
+    const words: string[] = []
+    for (let index = 0; index < value.length; index++) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, index)
+      if (!descriptor || !("value" in descriptor)) continue
+      const word = readGateRoleWord(descriptor.value)
+      if (word !== undefined) words.push(word)
+    }
+    return words
+  } catch {
+    return undefined
+  }
+}
+
+export interface RoleGateWords {
+  roles: string[]
+  anyOf: string[]
+  allOf: string[]
+  noneOf: string[]
+  minRole: string | undefined
+}
+
+const ABSENT = Symbol("absent")
+const UNREADABLE = Symbol("unreadable")
+
+/** A gate field's own data value, ABSENT, or UNREADABLE. */
+function readGateField(
+  gate: Record<string, unknown>,
+  key: string,
+): unknown {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(gate, key)
+    if (!descriptor) return key in gate ? UNREADABLE : ABSENT
+    if (!("value" in descriptor)) return UNREADABLE
+    return descriptor.value === null || descriptor.value === undefined
+      ? ABSENT
+      : descriptor.value
+  } catch {
+    return UNREADABLE
+  }
+}
+
+/** A gate name list: every entry an own-data name, or UNREADABLE. */
+function readGateNameList(value: unknown): string[] | typeof UNREADABLE {
+  if (value === ABSENT) return []
+  if (!Array.isArray(value)) return UNREADABLE
+  try {
+    if (value.length > ROLE_WORD_LIST_MAX_ENTRIES) return UNREADABLE
+    const words: string[] = []
+    for (let index = 0; index < value.length; index++) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, index)
+      if (!descriptor || !("value" in descriptor)) return UNREADABLE
+      const word = readGateRoleWord(descriptor.value)
+      if (word === undefined) return UNREADABLE
+      words.push(word)
+    }
+    return words
+  } catch {
+    return UNREADABLE
+  }
+}
+
+/**
+ * The words a present gate declares, "missing" for a null or
+ * undefined gate (which allows, as before), or undefined for a
+ * present gate that cannot be read (which denies).
+ */
+export function readRoleGateWords(
+  gate: unknown,
+): RoleGateWords | "missing" | undefined {
+  if (gate === null || gate === undefined) return "missing"
+  if (!isRecord(gate)) return undefined
+  const roles = readGateNameList(readGateField(gate, "roles"))
+  const anyOf = readGateNameList(readGateField(gate, "anyOf"))
+  const allOf = readGateNameList(readGateField(gate, "allOf"))
+  const noneOf = readGateNameList(readGateField(gate, "noneOf"))
+  if (
+    roles === UNREADABLE
+    || anyOf === UNREADABLE
+    || allOf === UNREADABLE
+    || noneOf === UNREADABLE
+  ) {
+    return undefined
+  }
+  const minField = readGateField(gate, "minRole")
+  if (minField === UNREADABLE) return undefined
+  const minRole = minField === ABSENT
+    ? undefined
+    : readGateRoleWord(minField)
+  if (minField !== ABSENT && minRole === undefined) return undefined
+  return { roles, anyOf, allOf, noneOf, minRole }
+}
