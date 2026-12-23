@@ -47,6 +47,10 @@ export interface RetrieveCapabilitiesInput {
 }
 
 const DEFAULT_LIMIT = 5
+
+export function boundedRetrievalBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
 const DEFAULT_AMBIGUITY_MARGIN = 0.25
 
 const KEYWORD_WEIGHT = 3
@@ -123,11 +127,11 @@ function scoreEntry(
 }
 
 effect function retrieveCapabilities(input: RetrieveCapabilitiesInput): CapabilityRetrievalResult!ElizaError {
-  const limit = input.limit ?? DEFAULT_LIMIT
+  const limit = boundedRetrievalBound(input.limit, DEFAULT_LIMIT)
   if (!Number.isInteger(limit) || limit <= 0) {
     throw invalidRetrievalInput("Capability retrieval limit must be a positive integer.", { limit })
   }
-  const ambiguityMargin = input.ambiguityMargin ?? DEFAULT_AMBIGUITY_MARGIN
+  const ambiguityMargin = boundedRetrievalBound(input.ambiguityMargin, DEFAULT_AMBIGUITY_MARGIN)
   if (!(ambiguityMargin >= 0 && ambiguityMargin < 1)) {
     throw invalidRetrievalInput("Capability retrieval ambiguityMargin must be in [0, 1).", { ambiguityMargin })
   }
