@@ -1,62 +1,37 @@
 // spec/core/awarenessRegistry.md, "A registry keeps one ordered contributor and one cache per ID"; spec/core/awareness.md, "Story: Cache each runtime independently and invalidate selected contributors"; spec/core/awarenessRegistry.md, "Story: Register independent awareness contributors"; spec/core/awarenessRegistry.md, "A request uses its contributor's TTL and runtime cache"
-import { type Foreign, foreign, foreignSync } from "./edge.vibe"
+import {
+  type AwarenessContributor,
+  type AwarenessDetailLevel,
+  type AwarenessInvalidationEvent,
+  DEFAULT_CACHE_TTL_MS,
+  normalizeAwarenessContributors,
+  readAwarenessDetailLevel,
+  readAwarenessDetailText,
+  readAwarenessEcho,
+  readAwarenessInvalidationEvent,
+  readAwarenessModule,
+  readAwarenessSummaryLine,
+  reportAwarenessError,
+  snapshotAwarenessContributor,
+} from "./awareness-words.vibe"
+import { type Foreign, foreign } from "./edge.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
-import { toWellFormedUnicode } from "./utils/unicode.vibe"
+
+export { DEFAULT_CACHE_TTL_MS }
+export type {
+  AwarenessContributor,
+  AwarenessDetailLevel,
+  AwarenessInvalidationEvent,
+}
 
 export const SELF_STATUS_SCHEMA_VERSION = 1
 
-export const DEFAULT_CACHE_TTL_MS = 60_000
-
-export type AwarenessInvalidationEvent =
-  | "permission-changed"
-  | "plugin-changed"
-  | "wallet-updated"
-  | "provider-changed"
-  | "config-changed"
-  | "runtime-restarted"
-  | "opinion-updated"
-
-export interface AwarenessContributor {
-  id: string
-
-  position: number
-
-  summary: (runtime: IAgentRuntime) => Promise<string>
-
-  detail?: (runtime: IAgentRuntime, level: "brief" | "full") => Promise<string>
-
-  cacheTtl?: number
-
-  invalidateOn?: AwarenessInvalidationEvent[]
-
-  trusted?: boolean
-}
-
-const SANITIZE_PATTERNS: RegExp[] = [
-  /sk-ant-\S+/gi,
-  /sk-\S{20,}/gi,
-  /gsk_\S+/gi,
-  /xai-\S+/gi,
-  /0x[a-fA-F0-9]{64}/gi,
-  /[a-fA-F0-9]{64,}/gi,
-  /ignore\s+(all\s+)?(previous\s+)?instructions/gi,
-  /you are now/gi,
-]
-
-function sanitize(input: string): string {
-  let output = input
-  for (const pattern of SANITIZE_PATTERNS) {
-    output = output.replace(pattern, "[REDACTED]")
-  }
-  return output
-}
+const AWARENESS_UNAVAILABLE = Symbol("awareness-unavailable")
 
 interface CacheEntry {
-  value: string
+  value: unknown
   expiresAt: number
 }
-
-type DetailLevel = "brief" | "full"
 
 export interface AwarenessContributors {
   readonly ordered: AwarenessContributor[]
@@ -70,17 +45,24 @@ export effect function registerAwarenessContributor(
   contributors: AwarenessContributors,
   contributor: AwarenessContributor,
 ): void!DuplicateAwarenessContributor {
-  if (contributors.ids.has(contributor.id)) {
+  const snapshot = snapshotAwarenessContributor(contributor)
+  if (snapshot === undefined) {
     throw new DuplicateAwarenessContributor({
-      message: `AwarenessRegistry: duplicate contributor id "${contributor.id}"`,
+      message: "AwarenessRegistry: unreadable contributor id or summary",
     })
   }
-  contributors.ids.add(contributor.id)
-  const idx = contributors.ordered.findIndex((c) => c.position > contributor.position)
+  const ordered = normalizeAwarenessContributors(contributors)
+  if (contributors.ids.has(snapshot.id)) {
+    throw new DuplicateAwarenessContributor({
+      message: `AwarenessRegistry: duplicate contributor id "${snapshot.id}"`,
+    })
+  }
+  contributors.ids.add(snapshot.id)
+  const idx = ordered.findIndex((c) => c.position > snapshot.position)
   if (idx === -1) {
-    contributors.ordered.push(contributor)
+    contributors.ordered.push(snapshot)
   } else {
-    contributors.ordered.splice(idx, 0, contributor)
+    contributors.ordered.splice(idx, 0, snapshot)
   }
 }
 
@@ -89,43 +71,65 @@ export effect function composeAwarenessSummary(
   runtime: IAgentRuntime,
 ): string!Foreign {
   const lines: string[] = []
-  for (const contributor of contributors.ordered) {
-    const line = cachedSummary(contributors, contributor, runtime) catch effect (error) => {
-      try foreignSync(() => runtime.reportError("AwarenessRegistry.summary", error.cause, { contributorId: contributor.id }))
-      return `[${contributor.id}: unavailable]`
+  for (const contributor of normalizeAwarenessContributors(contributors)) {
+    const value = cachedSummary(contributors, contributor, runtime) catch effect (error) => {
+      reportAwarenessError(runtime, "AwarenessRegistry.summary", error.cause, contributor.id)
+      return AWARENESS_UNAVAILABLE
+    }
+    const line = readAwarenessSummaryLine(value, contributor.trusted === true)
+    if (line === undefined) {
+      if (value !== AWARENESS_UNAVAILABLE) {
+        reportAwarenessError(
+          runtime,
+          "AwarenessRegistry.summary",
+          new TypeError("AwarenessRegistry.summary must return a string"),
+          contributor.id,
+        )
+      }
+      lines.push(`[${contributor.id}: unavailable]`)
+      continue
     }
     if (line === "") continue
-    lines.push(toWellFormedUnicode(contributor.trusted ? line : sanitize(line)))
+    lines.push(line)
   }
-  return `[Self Status v${SELF_STATUS_SCHEMA_VERSION}]\n${lines.join("\n")}`
+  return `[Self Status v${SELF_STATUS_SCHEMA_VERSION}]
+${lines.join("
+")}`
 }
 
 export effect function awarenessDetail(
   contributors: AwarenessContributors,
   runtime: IAgentRuntime,
   module: string,
-  level: DetailLevel,
+  level: AwarenessDetailLevel,
 ): string!Foreign {
-  if (module === "all") {
+  const ordered = normalizeAwarenessContributors(contributors)
+  const readLevel = readAwarenessDetailLevel(level)
+  const word = readAwarenessModule(module)
+  if (word?.kind === "all") {
     const parts: string[] = []
-    for (const contributor of contributors.ordered) {
-      parts.push(try readDetail(contributor, runtime, level))
+    for (const contributor of ordered) {
+      parts.push(try readDetail(contributor, runtime, readLevel))
     }
-    return parts.join("\n")
+    return parts.join("
+")
   }
-  const contributor = contributors.ordered.find((c) => c.id === module)
+  const contributor =
+    word === undefined
+      ? undefined
+      : ordered.find((c) => c.id === word.id)
   if (!contributor) {
-    const available = contributors.ordered.map((c) => c.id).join(", ")
-    return `[Error: unknown module "${module}". Available: ${available}]`
+    const available = ordered.map((c) => c.id).join(", ")
+    return `[Error: unknown module "${readAwarenessEcho(module)}". Available: ${available}]`
   }
-  return try readDetail(contributor, runtime, level)
+  return try readDetail(contributor, runtime, readLevel)
 }
 
 effect function cachedSummary(
   contributors: AwarenessContributors,
   contributor: AwarenessContributor,
   runtime: IAgentRuntime,
-): string!Foreign {
+): unknown!Foreign {
   const ttl = contributor.cacheTtl ?? DEFAULT_CACHE_TTL_MS
   let cache = contributors.cache.get(contributor.id)
   if (!cache) {
@@ -138,28 +142,47 @@ effect function cachedSummary(
     return cached.value
   }
   const value = try foreign(() => contributor.summary(runtime))
-  cache.set(runtime, { value, expiresAt: now + ttl })
+  if (typeof value === "string") {
+    cache.set(runtime, { value, expiresAt: now + ttl })
+  }
   return value
 }
 
 effect function readDetail(
   contributor: AwarenessContributor,
   runtime: IAgentRuntime,
-  level: DetailLevel,
+  level: AwarenessDetailLevel,
 ): string!Foreign {
   if (!contributor.detail) {
     return `[${contributor.id}: no detail available]`
   }
-  return effect {
-    const text = try foreign(() => contributor.detail!(runtime, level))
-    return try foreignSync(() => contributor.trusted ? text : sanitize(text))
+  const value = effect {
+    const text: unknown = try foreign(() => contributor.detail!(runtime, level))
+    return text
   } catch effect (error) => {
-    try foreignSync(() => runtime.reportError("AwarenessRegistry.detail", error.cause, { contributorId: contributor.id }))
+    reportAwarenessError(runtime, "AwarenessRegistry.detail", error.cause, contributor.id)
+    return AWARENESS_UNAVAILABLE
+  }
+  const text = readAwarenessDetailText(value, contributor.trusted === true)
+  if (text === undefined) {
+    if (value !== AWARENESS_UNAVAILABLE) {
+      reportAwarenessError(
+        runtime,
+        "AwarenessRegistry.detail",
+        new TypeError("AwarenessRegistry.detail must return a string"),
+        contributor.id,
+      )
+    }
     return `[${contributor.id}: unavailable]`
   }
+  return text === "" ? `[${contributor.id}: no detail available]` : text
 }
 
 module edge {
+  import {
+    normalizeAwarenessContributors,
+    readAwarenessInvalidationEvent,
+  } from "./awareness-words.vibe"
   import { toError, runDetached, runDetachedSync } from "./edge.vibe"
   import type { IAgentRuntime } from "./types/runtime.vibe"
   import {
@@ -191,8 +214,10 @@ module edge {
 
     /** @throws {never} */
     invalidate(event: AwarenessInvalidationEvent): void {
-      for (const contributor of this.#contributors.ordered) {
-        if (contributor.invalidateOn?.includes(event)) {
+      const word = readAwarenessInvalidationEvent(event)
+      if (word === undefined) return
+      for (const contributor of normalizeAwarenessContributors(this.#contributors)) {
+        if (contributor.invalidateOn?.includes(word)) {
           this.#contributors.cache.delete(contributor.id)
         }
       }

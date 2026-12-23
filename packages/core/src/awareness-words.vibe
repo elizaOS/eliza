@@ -1,0 +1,407 @@
+// spec/core/awarenessRegistry.md, "A registry keeps one ordered contributor and one cache per ID"
+//
+// One shared reader for the awareness contributor words: the
+// contributor id, position, summary and detail functions, cache
+// TTL, trust flag and invalidation events at registration, the
+// module and detail level a detail request names, the invalidation
+// event a host raises, and the summary line and detail text a
+// contributor returns.
+//
+// The decoding follows what each word can do. The trust flag
+// decides whether contributor text reaches the agent unsanitised,
+// so only the exact boolean true reads as trusted: a truthy
+// "yes" or 1 does not widen who is believed. The detail level
+// decides how much a contributor is asked to reveal, so only the
+// exact "full" reads as full and anything else reads as the
+// lesser "brief"; likewise only the exact module word "all"
+// asks for every contributor, while a padded " all " names at
+// most one contributor whose id reads "all". Invalidation only
+// ever drops cached text, so an invalidation event reads
+// protectively, trimmed and lowercased against the known events:
+// a respelled event drops the cache it plainly names instead of
+// leaving stale text served. The contributor id and the module
+// word name a contributor rather than granting anything, so they
+// read trimmed, keeping case, while a whitespace, control, bidi
+// or invisible character inside the name refuses it instead of
+// rewriting it into a different contributor.
+//
+// Each site used to read these words bare. A padded, blank,
+// invisible-only, newline-carrying or unbounded contributor id
+// registered raw, so " a " and "a" were two contributors and an
+// id could forge a self-status line. A NaN position ordered by
+// accident of comparison, a non-function summary registered and
+// failed on every compose, a truthy trust flag and fields
+// inherited through the prototype bypassed sanitisation, and a
+// throwing getter crashed registration. The registered object
+// itself was kept, so mutating its id, position, trust flag or
+// invalidation list after registration rewrote the registry: a
+// trust flip after registration bypassed sanitisation, an id
+// change duplicated a live contributor, and pushing an event
+// into the caller's list changed what invalidated the cache. A
+// string invalidation list matched by substring, a respelled
+// event in the list never matched, and a non-finite or string
+// TTL cached forever or under a string expiry. A non-string
+// summary crashed the whole compose, an invisible-only line was
+// kept, a multi-line summary forged extra self-status lines,
+// control and bidi characters and unbounded text were kept raw,
+// and a bearer credential or an invisible-split instruction was
+// not redacted. A throwing error reporter broke peer isolation,
+// detail text kept lone surrogates and bearer credentials, an
+// unknown module was echoed raw and unbounded, and a respelled
+// detail level passed through as written.
+//
+// Every contributor now reads once, from its own fields only,
+// into a snapshot the registry owns, so later mutation of the
+// caller's object or lists changes nothing registered, and an
+// unreadable or inherited field reads as absent instead of
+// throwing or being believed. Returned text reads as one bounded
+// summary line or bounded detail text, well-formed, with
+// control, bidi and invisible characters repaired away before
+// untrusted text is sanitised, so no spelling of a secret or an
+// instruction hides behind a character that renders as nothing.
+import type { IAgentRuntime } from "./types/runtime.vibe"
+import { isObjectRecord } from "./utils/type-guards.vibe"
+import { toWellFormedUnicode, truncateWellFormed } from "./utils/unicode.vibe"
+
+export const DEFAULT_CACHE_TTL_MS = 60_000
+
+const AWARENESS_ID_MAX_CHARS = 256
+const AWARENESS_SUMMARY_MAX_CHARS = 2_000
+const AWARENESS_DETAIL_MAX_CHARS = 20_000
+const AWARENESS_ECHO_MAX_CHARS = 120
+const AWARENESS_CACHE_TTL_MAX_MS = 86_400_000
+const AWARENESS_EVENTS_MAX_ENTRIES = 32
+const AWARENESS_LIST_MAX_ENTRIES = 512
+const AWARENESS_CONTRIBUTORS_MAX_ENTRIES = 4_096
+
+// Whitespace survives this repair so the one-line collapse below
+// can turn it into single spaces instead of joining words.
+const AWARENESS_INVISIBLE_ALL =
+  /[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu
+const AWARENESS_DETAIL_INVISIBLE =
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu
+const AWARENESS_CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u
+const AWARENESS_WHITESPACE = /\s/u
+
+export type AwarenessInvalidationEvent =
+  | "permission-changed"
+  | "plugin-changed"
+  | "wallet-updated"
+  | "provider-changed"
+  | "config-changed"
+  | "runtime-restarted"
+  | "opinion-updated"
+
+export interface AwarenessContributor {
+  id: string
+
+  position: number
+
+  summary: (runtime: IAgentRuntime) => Promise<string>
+
+  detail?: (runtime: IAgentRuntime, level: "brief" | "full") => Promise<string>
+
+  cacheTtl?: number
+
+  invalidateOn?: AwarenessInvalidationEvent[]
+
+  trusted?: boolean
+}
+
+export type AwarenessDetailLevel = "brief" | "full"
+
+export type AwarenessModuleWord =
+  | { kind: "all" }
+  | { kind: "contributor"; id: string }
+
+const AWARENESS_INVALIDATION_EVENTS: ReadonlySet<string> = new Set([
+  "permission-changed",
+  "plugin-changed",
+  "wallet-updated",
+  "provider-changed",
+  "config-changed",
+  "runtime-restarted",
+  "opinion-updated",
+])
+
+const AWARENESS_SANITIZE_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/sk-ant-\S+/gi, "[REDACTED]"],
+  [/sk-\S{20,}/gi, "[REDACTED]"],
+  [/gsk_\S+/gi, "[REDACTED]"],
+  [/xai-\S+/gi, "[REDACTED]"],
+  [/gh[pousr]_\S+/gi, "[REDACTED]"],
+  [/github_pat_\S+/gi, "[REDACTED]"],
+  [/xox[baprs]-\S+/gi, "[REDACTED]"],
+  [/AKIA[0-9A-Z]{16}/g, "[REDACTED]"],
+  [/AIza\S+/g, "[REDACTED]"],
+  [/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "[REDACTED]"],
+  [/-----BEGIN[^-]*PRIVATE KEY-----/gi, "[REDACTED]"],
+  [/authorization\s*[:=]\s*(?:bearer\s+)?\S+/gi, "[REDACTED]"],
+  [/\bbearer\s+\S+/gi, "[REDACTED]"],
+  [
+    /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|password|passwd|secret)\s*[:=]\s*\S+/gi,
+    "[REDACTED]",
+  ],
+  [/(\/\/[^/\s:@]+:)[^/\s@]+@/g, "$1[REDACTED]@"],
+  [/0x[a-fA-F0-9]{64}/gi, "[REDACTED]"],
+  [/[a-fA-F0-9]{64,}/gi, "[REDACTED]"],
+  [/(?:ignore|disregard|forget)\s*(?:all\s*)?(?:previous\s*)?instructions/gi, "[REDACTED]"],
+  [/you\s*are\s*now/gi, "[REDACTED]"],
+]
+
+// Reads one own field of a record exactly once. An inherited field
+// was not sent by the registrant, and a field whose getter throws
+// reads as absent, so neither is believed nor crashes the read.
+function readOwnField(
+  record: Record<string, unknown>,
+  key: string,
+): { present: boolean; value?: unknown } {
+  try {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) {
+      return { present: false }
+    }
+    return { present: true, value: record[key] }
+  } catch {
+    return { present: false }
+  }
+}
+
+// A contributor name keeps its case under trimming, and a
+// whitespace, control or invisible character inside it refuses it
+// rather than rewriting it into a different contributor. A name
+// that renders as nothing names nobody.
+export function readAwarenessContributorId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (trimmed.length === 0 || trimmed.length > AWARENESS_ID_MAX_CHARS) {
+    return undefined
+  }
+  if (
+    AWARENESS_WHITESPACE.test(trimmed) ||
+    AWARENESS_CONTROL_OR_FORMAT.test(trimmed)
+  ) {
+    return undefined
+  }
+  return toWellFormedUnicode(trimmed)
+}
+
+// A position orders the contributor; anything that is not a
+// finite number orders as position zero, wherever it registers.
+export function readAwarenessPosition(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0
+}
+
+// A cache TTL is a usable duration or the default: a non-finite,
+// negative or non-number TTL falls back instead of caching
+// forever or under a string expiry, and no TTL caches past a day.
+export function readAwarenessCacheTtl(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return DEFAULT_CACHE_TTL_MS
+  }
+  return Math.min(value, AWARENESS_CACHE_TTL_MAX_MS)
+}
+
+// Invalidation only drops cached text, so an event reads
+// protectively: trimmed and lowercased against the known events.
+export function readAwarenessInvalidationEvent(
+  value: unknown,
+): AwarenessInvalidationEvent | undefined {
+  if (typeof value !== "string") return undefined
+  const word = value.trim().toLowerCase()
+  return AWARENESS_INVALIDATION_EVENTS.has(word)
+    ? (word as AwarenessInvalidationEvent)
+    : undefined
+}
+
+// The invalidation list reads array-only into a fresh list, each
+// known event once; a bare string names no list and matches
+// nothing by substring.
+export function readAwarenessInvalidateOn(
+  value: unknown,
+): AwarenessInvalidationEvent[] {
+  if (!Array.isArray(value)) return []
+  const events: AwarenessInvalidationEvent[] = []
+  const seen = new Set<string>()
+  const scanned = Math.min(value.length, AWARENESS_LIST_MAX_ENTRIES)
+  for (let index = 0; index < scanned; index += 1) {
+    let entry: unknown
+    try {
+      entry = value[index]
+    } catch {
+      continue
+    }
+    const event = readAwarenessInvalidationEvent(entry)
+    if (event === undefined || seen.has(event)) continue
+    seen.add(event)
+    events.push(event)
+    if (events.length >= AWARENESS_EVENTS_MAX_ENTRIES) break
+  }
+  return events
+}
+
+// Reads one contributor from its own fields only into a snapshot
+// the registry owns. A contributor with no readable id or no
+// summary function reads as no contributor; a malformed optional
+// field reads as absent, and only the exact boolean true reads
+// as trusted.
+export function snapshotAwarenessContributor(
+  value: unknown,
+): AwarenessContributor | undefined {
+  if (!isObjectRecord(value)) return undefined
+  const id = readAwarenessContributorId(readOwnField(value, "id").value)
+  if (id === undefined) return undefined
+  const summary = readOwnField(value, "summary").value
+  if (typeof summary !== "function") return undefined
+  const detail = readOwnField(value, "detail").value
+  const snapshot: AwarenessContributor = {
+    id,
+    position: readAwarenessPosition(readOwnField(value, "position").value),
+    summary: summary as AwarenessContributor["summary"],
+    cacheTtl: readAwarenessCacheTtl(readOwnField(value, "cacheTtl").value),
+    invalidateOn: readAwarenessInvalidateOn(
+      readOwnField(value, "invalidateOn").value,
+    ),
+    trusted: readOwnField(value, "trusted").value === true,
+  }
+  if (typeof detail === "function") {
+    snapshot.detail = detail as AwarenessContributor["detail"]
+  }
+  return snapshot
+}
+
+// Reads a contributor list into ordered snapshots, one per id,
+// the first readable registration of an id winning. Equal
+// positions keep their list order.
+export function snapshotAwarenessContributors(
+  value: unknown,
+): AwarenessContributor[] {
+  if (!Array.isArray(value)) return []
+  const contributors: AwarenessContributor[] = []
+  const seen = new Set<string>()
+  const scanned = Math.min(value.length, AWARENESS_CONTRIBUTORS_MAX_ENTRIES)
+  for (let index = 0; index < scanned; index += 1) {
+    let entry: unknown
+    try {
+      entry = value[index]
+    } catch {
+      continue
+    }
+    const contributor = snapshotAwarenessContributor(entry)
+    if (contributor === undefined || seen.has(contributor.id)) continue
+    seen.add(contributor.id)
+    contributors.push(contributor)
+  }
+  return contributors
+    .map((contributor, index) => ({ contributor, index }))
+    .sort(
+      (a, b) =>
+        a.contributor.position - b.contributor.position || a.index - b.index,
+    )
+    .map(({ contributor }) => contributor)
+}
+
+// Rewrites a registry's ordered list and id set from readable
+// snapshots, so entries pushed or mutated outside registration
+// are read by the same words as registered ones.
+export function normalizeAwarenessContributors(registry: {
+  ordered: AwarenessContributor[]
+  ids: Set<string>
+}): AwarenessContributor[] {
+  const contributors = snapshotAwarenessContributors(registry.ordered)
+  registry.ordered.splice(0, registry.ordered.length, ...contributors)
+  registry.ids.clear()
+  for (const contributor of contributors) registry.ids.add(contributor.id)
+  return contributors
+}
+
+// Only the exact "full" asks for full detail; anything else
+// reads as the lesser "brief".
+export function readAwarenessDetailLevel(value: unknown): AwarenessDetailLevel {
+  return value === "full" ? "full" : "brief"
+}
+
+// Only the exact module word "all" asks for every contributor; a
+// padded or respelled word names at most one contributor by id.
+export function readAwarenessModule(value: unknown): AwarenessModuleWord | undefined {
+  if (value === "all") return { kind: "all" }
+  const id = readAwarenessContributorId(value)
+  return id === undefined ? undefined : { kind: "contributor", id }
+}
+
+function sanitizeAwarenessText(input: string): string {
+  let output = input
+  for (const [pattern, replacement] of AWARENESS_SANITIZE_PATTERNS) {
+    output = output.replace(pattern, replacement)
+  }
+  return output
+}
+
+// A summary is one line of the self-status block. Non-string
+// output reads as unreadable, a line that renders as nothing
+// reads as empty, and no line forges another line of the block.
+export function readAwarenessSummaryLine(
+  value: unknown,
+  trusted: boolean,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const repaired = toWellFormedUnicode(value).replace(
+    AWARENESS_INVISIBLE_ALL,
+    "",
+  )
+  const collapsed = repaired.replace(/\s+/gu, " ").trim()
+  const text = trusted ? collapsed : sanitizeAwarenessText(collapsed)
+  const line = text.replace(/\s+/gu, " ").trim()
+  return truncateWellFormed(line, AWARENESS_SUMMARY_MAX_CHARS).trim()
+}
+
+// Detail text keeps its lines, bounded and well-formed, with
+// control, bidi and invisible characters repaired away before
+// untrusted text is sanitised.
+export function readAwarenessDetailText(
+  value: unknown,
+  trusted: boolean,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const repaired = toWellFormedUnicode(value)
+    .replace(/\r\n?/g, "\n")
+    .replace(AWARENESS_DETAIL_INVISIBLE, "")
+  const text = trusted ? repaired : sanitizeAwarenessText(repaired)
+  return truncateWellFormed(text.trim(), AWARENESS_DETAIL_MAX_CHARS).trim()
+}
+
+// A word echoed back in an error reads as one bounded line, so
+// an unknown module cannot forge lines or flood the reply.
+export function readAwarenessEcho(value: unknown): string {
+  if (typeof value !== "string") return "unreadable"
+  const line = toWellFormedUnicode(value)
+    .replace(AWARENESS_INVISIBLE_ALL, "")
+    .replace(/\s+/gu, " ")
+    .trim()
+  const echo = truncateWellFormed(line, AWARENESS_ECHO_MAX_CHARS).trim()
+  return echo.length > 0 ? echo : "unreadable"
+}
+
+// Error reporting never breaks peer isolation: a missing or
+// throwing reporter is swallowed, and the contributor's failure
+// still renders its unavailable marker.
+export function reportAwarenessError(
+  runtime: unknown,
+  source: string,
+  cause: unknown,
+  contributorId: string,
+): void {
+  try {
+    if (
+      (typeof runtime !== "object" && typeof runtime !== "function") ||
+      runtime === null
+    ) {
+      return
+    }
+    const report = (runtime as { reportError?: unknown }).reportError
+    if (typeof report === "function") {
+      report.call(runtime, source, cause, { contributorId })
+    }
+  } catch {
+    // Reporting must not fail the contributors that still work.
+  }
+}
