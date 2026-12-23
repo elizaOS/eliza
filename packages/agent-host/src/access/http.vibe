@@ -28,7 +28,8 @@ module node {
           output.writeHead(frame.result.status, frame.result.headers)
           output.write(frame.result.body)
         } else {
-          output.writeHead(refusalStatus[frame.error] ?? 400, jsonHead)
+          const status = Object.hasOwn(refusalStatus, frame.error) ? refusalStatus[frame.error] : 400
+          output.writeHead(status, jsonHead)
           output.write(JSON.stringify({ error: frame.error }))
         }
         return
@@ -59,7 +60,7 @@ module node {
   function subscription(query: string, authorization: string | undefined): Parsed {
     const params = new URLSearchParams(query)
     const keys = [...params.keys()]
-    if (new Set(keys).size !== keys.length) return { kind: "unreadable", id: undefined }
+    if (new Set(keys).size !== keys.length || params.has("headers")) return { kind: "unreadable", id: undefined }
     return parseFrame(Buffer.from(JSON.stringify({
       id: "events", method: "events_subscribe",
       payload: {
@@ -70,6 +71,20 @@ module node {
     })))
   }
 
+  function rawAuthorization(request: IncomingMessage): { readonly value: string | undefined } | undefined {
+    const raw = request.rawHeaders
+    if (!Array.isArray(raw) || raw.length === 0) return { value: request.headers.authorization }
+    let value: string | undefined
+    let count = 0
+    for (let index = 0; index + 1 < raw.length; index += 2) {
+      if (raw[index].toLowerCase() !== "authorization") continue
+      count += 1
+      if (count > 1) return undefined
+      value = raw[index + 1]
+    }
+    return { value }
+  }
+
   function handle(exchanges: Exchanges, conn: number, request: IncomingMessage, output: ServerResponse, route: AgentRouter, feeds: FeedAccess): void {
     const handler = new AbortController()
     if (!exchanges.accept(conn, wiring(output, handler))) { output.destroy(); return }
@@ -78,7 +93,13 @@ module node {
     output.once("close", () => { exchanges.peerClose(conn); handler.abort() })
     const target = request.url ?? ""
     const method = request.method ?? ""
-    const authorization = request.headers.authorization
+    const auth = rawAuthorization(request)
+    if (auth === undefined) {
+      request.resume()
+      receive(exchanges, connection, { kind: "unreadable", id: undefined }, route, feeds)
+      return
+    }
+    const authorization = auth.value
     const at = target.indexOf("?")
     if (method === "GET" && (at < 0 ? target : target.slice(0, at)) === "/api/events") {
       request.resume()

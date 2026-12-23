@@ -1,0 +1,114 @@
+// spec/agent/access/transport.md, "An unreadable frame gets one refusal and dispatches nothing"; spec/agent/access/auth.md, "Only the token of this launch makes a caller Root"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { connect } from "node:net"
+  import { Redacted } from "effect"
+  import { createRouter } from "../src/access/router.vibe"
+  import { listenOnHttp } from "../src/access/http.vibe"
+  import type { EventSubscriptions } from "../src/access/events-port.vibe"
+
+  const token = "http-hardening-token"
+  const auth = `Bearer ${token}`
+
+  function rawHttp(port: number, rawRequest: string): Promise<{ readonly status: number; readonly body: string }> {
+    return new Promise((resolve, reject) => {
+      const chunks: Buffer[] = []
+      let settled = false
+      const socket = connect({ host: "127.0.0.1", port })
+      const finish = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        socket.destroy()
+        const text = Buffer.concat(chunks).toString("utf8")
+        const [head = "", ...rest] = text.split("\r\n\r\n")
+        const statusLine = head.split("\r\n")[0] ?? ""
+        const status = Number(statusLine.split(" ")[1] ?? 0)
+        resolve({ status, body: rest.join("\r\n\r\n") })
+      }
+      const timer = setTimeout(finish, 400)
+      socket.on("error", (err) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(err)
+      })
+      socket.on("connect", () => socket.write(rawRequest))
+      socket.on("data", (chunk: Buffer) => {
+        chunks.push(chunk)
+        const text = Buffer.concat(chunks).toString("utf8")
+        if (text.includes("text/event-stream")) finish()
+      })
+      socket.on("end", finish)
+      socket.on("close", finish)
+    })
+  }
+
+  export async function runHttpHardeningChecks() {
+    const calls: string[] = []
+    let refusalReason: string | undefined
+    const events: EventSubscriptions = {
+      subscribe: () => {
+        if (refusalReason !== undefined) return { kind: "refused", reason: refusalReason }
+        return {
+          async *[Symbol.asyncIterator]() {
+            await new Promise(() => undefined)
+          },
+        }
+      },
+    }
+    const router = createRouter({
+      token: Redacted.make(token),
+      epoch: 1,
+      instanceId: "http-hardening",
+      routes: [
+        { method: "GET", path: "/api/echo", handler: () => { calls.push("echo"); return { status: 200, body: { ok: true } } } },
+      ],
+    })
+    const server = await listenOnHttp(0, router, { token: Redacted.make(token), events })
+    try {
+      const dupRoute = await rawHttp(
+        server.port,
+        `GET /api/echo HTTP/1.0\r\nHost: 127.0.0.1:${server.port}\r\nAuthorization: ${auth}\r\nAuthorization: Bearer wrong-token\r\n\r\n`,
+      )
+
+      const dupEvents = await rawHttp(
+        server.port,
+        `GET /api/events?streams=conversation HTTP/1.0\r\nHost: 127.0.0.1:${server.port}\r\nAuthorization: ${auth}\r\nAuthorization: Bearer wrong-token\r\n\r\n`,
+      )
+
+      const headersQuery = await rawHttp(
+        server.port,
+        `GET /api/events?streams=conversation&headers=injected HTTP/1.0\r\nHost: 127.0.0.1:${server.port}\r\nAuthorization: ${auth}\r\n\r\n`,
+      )
+
+      refusalReason = "constructor"
+      const protoRefusal = await rawHttp(
+        server.port,
+        `GET /api/events?streams=conversation HTTP/1.0\r\nHost: 127.0.0.1:${server.port}\r\nAuthorization: ${auth}\r\n\r\n`,
+      )
+
+      return { dupRoute, dupEvents, headersQuery, protoRefusal, calls }
+    } finally {
+      await server.close()
+    }
+  }
+}
+
+import { runHttpHardeningChecks } from node
+
+it.effect('HTTP transport refuses duplicate Authorization headers, excess /api/events headers query param, and prototype refusal status names (spec/agent/access/transport.md, "An unreadable frame gets one refusal and dispatches nothing"; spec/agent/access/auth.md, "Only the token of this launch makes a caller Root")', effect () => {
+  const result = try Effect.promise(() => runHttpHardeningChecks())
+  try Effect.try(() => {
+    assert.strictEqual(result.dupRoute.status, 400)
+    assert.deepStrictEqual(JSON.parse(result.dupRoute.body), { error: "unreadable" })
+    assert.deepStrictEqual(result.calls, [])
+    assert.strictEqual(result.dupEvents.status, 400)
+    assert.deepStrictEqual(JSON.parse(result.dupEvents.body), { error: "unreadable" })
+    assert.strictEqual(result.headersQuery.status, 400)
+    assert.deepStrictEqual(JSON.parse(result.headersQuery.body), { error: "unreadable" })
+    assert.strictEqual(result.protoRefusal.status, 400)
+    assert.deepStrictEqual(JSON.parse(result.protoRefusal.body), { error: "constructor" })
+  })
+})
