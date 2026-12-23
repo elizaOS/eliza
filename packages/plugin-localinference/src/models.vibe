@@ -352,6 +352,10 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
 
   effect function fetchModel(model: CatalogModel) {
     const plan = try fetchPlan(http, model)
+    const planned = new Set(plan.files.map((file) => file.path))
+    for (const file of plan.files) {
+      if (planned.has(`${file.path}.part`)) throw failed(model, `the plan gives ${file.path} a staging name another file owns`)
+    }
     const directory = directoryOf(model)
     const fetched: InstalledFile[] = []
     for (const file of plan.files) {
