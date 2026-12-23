@@ -48,8 +48,27 @@ module node {
   export function encodeBase64Url(text: string): string {
     return Buffer.from(text, "utf8").toString("base64url")
   }
+
+  export function encodeSubjectHeader(text: string): string {
+    if (/^[\x20-\x7e]*$/.test(text) && !text.includes("=?")) return text
+    const words: string[] = []
+    let chunk = ""
+    let chunkBytes = 0
+    for (const character of text) {
+      const bytes = Buffer.byteLength(character, "utf8")
+      if (chunk !== "" && chunkBytes + bytes > 39) {
+        words.push(`=?UTF-8?B?${Buffer.from(chunk, "utf8").toString("base64")}?=`)
+        chunk = ""
+        chunkBytes = 0
+      }
+      chunk += character
+      chunkBytes += bytes
+    }
+    if (chunk !== "") words.push(`=?UTF-8?B?${Buffer.from(chunk, "utf8").toString("base64")}?=`)
+    return words.join("\r\n ")
+  }
 }
-import { encodeBase64Url } from node
+import { encodeBase64Url, encodeSubjectHeader } from node
 
 effect function verifyCredential(
   principal: WorkspacePrincipal,
@@ -92,9 +111,9 @@ effect function authorizedWorkspaceRequest(
   return data
 }
 
-function buildRfc2822Raw(to: string, subject: string, body: string): string {
+export function buildRfc2822Raw(to: string, subject: string, body: string): string {
   const cleanTo = to.replace(/[\r\n]/gu, "")
-  const cleanSubject = subject.replace(/[\r\n]/gu, "")
+  const cleanSubject = encodeSubjectHeader(subject.replace(/[\r\n]/gu, ""))
   return encodeBase64Url(`To: ${cleanTo}\r\nSubject: ${cleanSubject}\r\nContent-Type: text/plain; charset="UTF-8"\r\n\r\n${body}`)
 }
 

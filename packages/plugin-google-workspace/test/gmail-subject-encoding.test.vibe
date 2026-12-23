@@ -1,0 +1,22 @@
+// spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient"
+import { assert, it } from "@effect/vitest"
+import { buildRfc2822Raw } from "../src/api.vibe"
+
+module node {
+  export function decodeRaw(raw: string): string {
+    return Buffer.from(raw, "base64url").toString("utf8")
+  }
+}
+import { decodeRaw } from node
+
+it('a non-ASCII Gmail subject is sent as an encoded-word header (spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient")', () => {
+  const message = decodeRaw(buildRfc2822Raw("ada@example.com", "Réunion ☕ demain", "Body"))
+  assert.include(message, "Subject: =?UTF-8?B?UsOpdW5pb24g4piVIGRlbWFpbg==?=")
+  assert.notInclude(message.split("\r\n\r\n")[0] ?? "", "Réunion")
+  const ascii = decodeRaw(buildRfc2822Raw("ada@example.com", "Hello", "Body"))
+  assert.include(ascii, "Subject: Hello\r\n")
+  const long = decodeRaw(buildRfc2822Raw("ada@example.com", "Réunion ".repeat(12).trim(), "Body"))
+  const header = long.split("\r\n\r\n")[0] ?? ""
+  assert.isTrue(/^[\x00-\x7f]*$/.test(header))
+  for (const line of header.split("\r\n")) assert.isTrue(line.length <= 78)
+})
