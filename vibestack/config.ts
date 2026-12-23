@@ -1184,7 +1184,7 @@ export function expandWorkspacePattern(root: string, pattern: string): string[] 
   if (!norm) return [];
   if (norm === ".") return ["."];
   if (norm.startsWith("/") || /^[A-Za-z]:/.test(norm)) return [];
-  const parts = norm.split("/").filter(Boolean);
+  const parts = norm.split("/").filter((part) => part !== "" && part !== ".");
   if (parts.some((part) => part === "..")) return [];
   const rootAbs = path.resolve(root);
   const withinRoot = (candidateAbs: string): boolean => {
