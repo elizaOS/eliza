@@ -1,0 +1,13 @@
+// spec/slack/activity.md, "Each section lists the conversations it names"
+import { assert, it } from "@effect/vitest"
+import { SlackActivityWire } from "../src/wire.schema.vibe"
+
+it("no Slack activity is reported in a present channel or at a present time of blanks", () => {
+  const event = { sequence: 1, kind: "message", accountId: "A1" }
+  const decode = Schema.decodeUnknownOption(SlackActivityWire)
+  assert.isTrue(Option.isNone(decode({ ...event, channel: "" })))
+  assert.isTrue(Option.isNone(decode({ ...event, ts: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...event, channel: "\t", ts: "1700000000.000100" })))
+  assert.isTrue(Option.isSome(decode(event)))
+  assert.isTrue(Option.isSome(decode({ ...event, channel: "C1", ts: "1700000000.000100", notice: "mention" })))
+})
