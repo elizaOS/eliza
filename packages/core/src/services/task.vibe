@@ -16,6 +16,10 @@ import {
   unregisterTaskSchedulerRuntime,
 } from "./task-scheduler.vibe"
 
+export function boundedTaskBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 function resolveDueTime(task: Task): number | null {
   if (task.dueAt != null) return Number(task.dueAt)
   const scheduledAt = task.metadata?.scheduledAt
@@ -807,7 +811,7 @@ effect function persistFailure(runner: TaskRunner, task: Task, taskId: UUID, err
   const failureCount = (meta?.failureCount ?? 0) + 1
   const rawMax = meta?.maxFailures
   const neverPause = rawMax === Infinity || (typeof rawMax === "number" && rawMax <= 0)
-  const maxFailures = neverPause ? Infinity : (rawMax ?? 5)
+  const maxFailures = neverPause ? Infinity : boundedTaskBound(rawMax, 5)
   const failedAt = try clockNow(runner)
   const newMeta: Partial<TaskMetadata> = {
     updatedAt: failedAt,
@@ -821,7 +825,7 @@ effect function persistFailure(runner: TaskRunner, task: Task, taskId: UUID, err
       "Task auto-paused after max failures",
     ))
   } else {
-    const baseInterval = meta?.baseInterval ?? meta?.updateInterval ?? 1000
+    const baseInterval = boundedTaskBound(meta?.baseInterval, boundedTaskBound(meta?.updateInterval, 1000))
     const backoff = Math.min(baseInterval * 2 ** failureCount, 300_000)
     newMeta.baseInterval = baseInterval
     newMeta.updateInterval = error instanceof ElizaError
