@@ -97,10 +97,17 @@ type Body =
   | { readonly kind: "too-large" }
   | { readonly kind: "unreadable" }
 
-async function boundedBody(response: Response, signal: AbortSignal): Promise<Body> {
+async function boundedBody(response: Response, signal: AbortSignal, charset: string | undefined): Promise<Body> {
   const reader = response.body?.getReader()
   if (reader === undefined) return { kind: "unreadable" }
-  const decoder = new TextDecoder("utf-8", { fatal: true })
+  let decoder: TextDecoder
+  try {
+    decoder = new TextDecoder(charset ?? "utf-8", { fatal: true })
+  } catch {
+    await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+    return { kind: "unreadable" }
+  }
   let bytes = 0
   let source = ""
   try {
@@ -121,7 +128,9 @@ async function boundedBody(response: Response, signal: AbortSignal): Promise<Bod
 
 async function publicSource(url: string, request: AbortSignal, ports: PageSourcePorts): Promise<PageSource | undefined> {
   const response = await publicRequest(url, request, ports.fetch)
-  const type = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase()
+  const contentType = response.headers.get("content-type") ?? ""
+  const type = contentType.split(";")[0]?.trim().toLowerCase()
+  const charset = /;\s*charset\s*=\s*"?([^";\s]+)"?/i.exec(contentType)?.[1]
   if (!response.ok || (type !== "text/html" && type !== "text/plain")) {
     await response.body?.cancel()
     return undefined
