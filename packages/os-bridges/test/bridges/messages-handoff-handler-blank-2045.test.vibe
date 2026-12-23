@@ -1,0 +1,20 @@
+// spec/os/android/messages.md, "Story: Send only what I reviewed, once"
+import { assert, it } from "@effect/vitest"
+import { messagesClient } from "../../src/bridges/messages.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no message composer is opened handed off to a blank handler", () => effect {
+  let reply: unknown
+  const messages = messagesClient({ composeSms: async () => reply } as never, {} as never)
+  const review = { recipients: ["+15550100105"], body: "hello", subscriptionId: null }
+  const handoff = (handler: unknown) => ({ status: "handed-off", target: "sms", handler, message: "Your message app is open with the text." })
+  for (const handler of ["   ", ""]) {
+    reply = handoff(handler)
+    assert.strictEqual(try promise(() => failureOf(messages.composeSms(review as never))), "MalformedReply")
+  }
+  reply = handoff(null)
+  assert.strictEqual((try promise(() => messages.composeSms(review as never))).handler, null)
+  reply = handoff("com.example.sms")
+  assert.strictEqual((try promise(() => messages.composeSms(review as never))).handler, "com.example.sms")
+})
