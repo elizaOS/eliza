@@ -13,6 +13,10 @@ import type { IAgentRuntime } from "../types/runtime.vibe"
 import type { State } from "../types/state.vibe"
 import type { ContextProviderEvent } from "./context-object.vibe"
 import { TurnAbortedError } from "./turn-aborted-error.vibe"
+
+export function boundedResponseHandlerEvaluatorPriority(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
 import { scopeProtectedKeys } from "../../gen/core__responseEvaluation.effect.vibe"
 
 export interface ResponseHandlerPatch {
@@ -406,7 +410,7 @@ effect function runResponseHandlerEvaluators(args: ResponseHandlerEvaluatorsArgs
     ...(args.evaluators ?? []),
     ...(args.runtime.responseHandlerEvaluators ?? []),
   ].sort(
-    (a, b) => (a.priority ?? 100) - (b.priority ?? 100) || a.name.localeCompare(b.name),
+    (a, b) => boundedResponseHandlerEvaluatorPriority(a.priority, 100) - boundedResponseHandlerEvaluatorPriority(b.priority, 100) || a.name.localeCompare(b.name),
   )
   const result: ResponseHandlerEvaluationRunResult = {
     activeEvaluators: [],
