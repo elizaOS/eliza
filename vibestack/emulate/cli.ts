@@ -254,9 +254,13 @@ async function runVerifySubcommand(
   fetchImpl?: typeof fetch,
 ): Promise<number> {
   const service = getFlag(parsed, "service");
-  const captureFlag = getFlag(parsed, "capture");
+  const rawCaptureFlag = getFlag(parsed, "capture");
+  const captureFlag = rawCaptureFlag?.trim();
   const emulatorUrl = getFlag(parsed, "emulator-url");
   if (!service) throw new Error("verify requires --service <name>");
+  if (rawCaptureFlag !== undefined && !captureFlag) {
+    throw new CliUsageError("--capture must be a non-empty string");
+  }
   if (!captureFlag) throw new Error("verify requires --capture <file|dir>");
   if (!emulatorUrl) throw new Error("verify requires --emulator-url <url>");
 
