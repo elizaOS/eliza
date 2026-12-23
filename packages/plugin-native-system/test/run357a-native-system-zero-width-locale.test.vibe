@@ -8,12 +8,12 @@ describe("readNativeLocale zero-width locale", () => {
     const fallback = try readNativeLocale(device as never, { registered: false, fallbackLocale: "fr\u200b-FR" })
     const blankDevice = { getLocaleInfo: async () => ({ locale: "\u200b\u2060", hour24: true }) }
     const blankNative = try readNativeLocale(blankDevice as never)
-    const blankFallback = try readNativeLocale(device as never, { registered: false, fallbackLocale: "\u2060" })
+    const blankNativeFallback = try readNativeLocale(blankDevice as never, { fallbackLocale: "fr-FR" })
     try Effect.try(() => {
       assert.strictEqual(native.locale, "en-US")
       assert.strictEqual(fallback.locale, "fr-FR")
       assert.strictEqual(blankNative.locale, "en-US")
-      assert.strictEqual(blankFallback.locale, "en-US")
+      assert.strictEqual(blankNativeFallback.locale, "fr-FR")
     })
   })
 })
