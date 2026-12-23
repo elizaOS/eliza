@@ -8,6 +8,8 @@ it('foldForSearch folds Latin letters that do not decompose under NFKD (spec/cor
   assert.strictEqual(foldForSearch("Łódź"), "lodz")
   assert.strictEqual(foldForSearch("Æsop œuvre"), "aesop oeuvre")
   assert.strictEqual(foldForSearch("Đà Nẵng"), "da nang")
+  assert.strictEqual(foldForSearch("Ħal"), "hal")
+  assert.strictEqual(foldForSearch("Ŋ"), "n")
   assert.strictEqual(foldForSearch("Café"), "cafe")
 })
 
