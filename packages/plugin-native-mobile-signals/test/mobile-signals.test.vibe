@@ -83,7 +83,7 @@ const screenTimeSignal: MobileSignalsHealthSnapshot = {
   observedAt: 5000,
 }
 
-function makeFakeSignalsPort(supported = true) {
+function makeFakeSignalsPort(supported = true, emitOnStart = false) {
   let listener: ((signal: MobileSignalsSignal) => void) | undefined
   let stops = 0
   let listenerRemoved = 0
@@ -101,6 +101,7 @@ function makeFakeSignalsPort(supported = true) {
       return { presented: false, reason: null }
     },
     async startMonitoring() {
+      if (emitOnStart) listener?.(deviceWake)
       return { enabled: supported, supported, platform: "ios", snapshot: deviceBattery, healthSnapshot: healthBase }
     },
     async stopMonitoring() {
@@ -222,6 +223,27 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       deviceSnapshotOk: true,
       afterRunning: false,
       afterGeneration: 1,
+      stops: 1,
+      listenerRemoved: 1,
+    })
+  }
+})
+
+it.effect('A signal the platform emits while monitoring starts is published once the monitor generation is known (spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source")', effect () => {
+  const { port, getStops, getListenerRemoved } = makeFakeSignalsPort(true, true)
+  const seen: MobileSignal[] = []
+  const grants: SignalGrants = {
+    deviceAllowed: true,
+    screenTimeAllowed: false,
+    healthAllowed: false,
+    protectedDataAvailable: true,
+  }
+  provide mobileSignalsMachine() {
+    try Effect.scoped(observeMobileSignals(() => grants, (_signal, kind) => {
+      seen.push(kind)
+    }, { emitInitial: true }, port))
+    try equal({ seen, stops: getStops(), listenerRemoved: getListenerRemoved() }, {
+      seen: ["DeviceWake"],
       stops: 1,
       listenerRemoved: 1,
     })
