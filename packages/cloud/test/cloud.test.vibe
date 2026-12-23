@@ -175,8 +175,128 @@ module node {
       clock.mockRestore()
     }
   }
+
+  export async function verifyClientAbortPropagation(chunk1: string, chunk2: string) {
+    const encoder = new TextEncoder()
+
+    const streamReadReason = new Error("abort-stream-read")
+    const streamReadController = new AbortController()
+    let markSecondPull: (() => void) | undefined
+    const secondPullReached = new Promise<void>((resolve) => {
+      markSecondPull = resolve
+    })
+    const streamReadClient = createCloudClient({
+      baseUrl: "https://api.example.com",
+      credential: () => "eliza_mobile_abort",
+      fetch: async () => {
+        let pulls = 0
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            pulls += 1
+            if (pulls === 1) {
+              controller.enqueue(encoder.encode(`data: ${chunk1}\n\n`))
+              return
+            }
+            controller.error(streamReadReason)
+            markSecondPull?.()
+          },
+        })
+        return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8" } })
+      },
+    })
+    const streamReadChunks: string[] = []
+    let streamReadError: unknown
+    try {
+      const stream = await streamReadClient.chatCompletionStream(
+        { model: "test-chat", messages: [{ role: "user", content: "hi" }] },
+        { signal: streamReadController.signal },
+      )
+      for await (const item of stream) {
+        streamReadChunks.push(item.choices[0]?.delta.content ?? "")
+        await secondPullReached
+        for (let i = 0; i < 6; i += 1) await Promise.resolve()
+        streamReadController.abort(streamReadReason)
+      }
+    } catch (error) {
+      streamReadError = error
+    }
+
+    const bufferedReason = new Error("abort-between-events")
+    const bufferedController = new AbortController()
+    const bufferedClient = createCloudClient({
+      baseUrl: "https://api.example.com",
+      credential: () => "eliza_mobile_abort",
+      fetch: async () => streamResponse([`data: ${chunk1}\n\ndata: ${chunk2}\n\ndata: [DONE]\n\n`]),
+    })
+    const bufferedChunks: string[] = []
+    let bufferedError: unknown
+    try {
+      const stream = await bufferedClient.chatCompletionStream(
+        { model: "test-chat", messages: [{ role: "user", content: "hi" }] },
+        { signal: bufferedController.signal },
+      )
+      for await (const item of stream) {
+        bufferedChunks.push(item.choices[0]?.delta.content ?? "")
+        bufferedController.abort(bufferedReason)
+      }
+    } catch (error) {
+      bufferedError = error
+    }
+
+    const bodyAbortedResponse = (status: number, contentType: string, controller: AbortController, reason: Error) => {
+      const body = new ReadableStream<Uint8Array>({
+        pull() {
+          return Promise.resolve().then(() => {
+            controller.abort(reason)
+            throw reason
+          })
+        },
+      })
+      return new Response(body, { status, headers: { "content-type": contentType } })
+    }
+
+    const jsonReason = new Error("abort-json-body")
+    const jsonController = new AbortController()
+    const jsonClient = createCloudClient({
+      baseUrl: "https://api.example.com",
+      credential: () => "eliza_mobile_abort",
+      fetch: async () => bodyAbortedResponse(200, "application/json", jsonController, jsonReason),
+    })
+    const jsonError = await jsonClient.models({ signal: jsonController.signal }).catch((error: unknown) => error)
+
+    const bytesReason = new Error("abort-binary-body")
+    const bytesController = new AbortController()
+    const bytesClient = createCloudClient({
+      baseUrl: "https://api.example.com",
+      credential: () => "eliza_mobile_abort",
+      fetch: async () => bodyAbortedResponse(200, "image/png", bytesController, bytesReason),
+    })
+    const bytesError = await bytesClient.mapsTile({ z: 12, x: 655, y: 1583 }, { signal: bytesController.signal }).catch((error: unknown) => error)
+
+    const refusalReason = new Error("abort-error-body")
+    const refusalController = new AbortController()
+    const refusalClient = createCloudClient({
+      baseUrl: "https://api.example.com",
+      credential: () => "eliza_mobile_abort",
+      fetch: async () => bodyAbortedResponse(503, "application/json", refusalController, refusalReason),
+    })
+    const refusalError = await refusalClient.models({ signal: refusalController.signal }).catch((error: unknown) => error)
+
+    const describeOutcome = (error: unknown, expected: Error) =>
+      error === expected ? "aborted" : error instanceof CloudError ? `CloudError:${error.failure.tag}` : String(error)
+
+    return {
+      streamReadChunks,
+      streamRead: describeOutcome(streamReadError, streamReadReason),
+      bufferedChunks,
+      buffered: describeOutcome(bufferedError, bufferedReason),
+      jsonBody: describeOutcome(jsonError, jsonReason),
+      binaryBody: describeOutcome(bytesError, bytesReason),
+      errorBody: describeOutcome(refusalError, refusalReason),
+    }
+  }
 }
-import { bytesResponse, emptyResponse, jsonResponse, mockCloudResponse, recordingFetch, retryTimes, scriptedFetch, signEntitlementFixture, streamResponse, utf8Bytes, type RecordedRequest } from node
+import { bytesResponse, emptyResponse, jsonResponse, mockCloudResponse, recordingFetch, retryTimes, scriptedFetch, signEntitlementFixture, streamResponse, utf8Bytes, verifyClientAbortPropagation, type RecordedRequest } from node
 
 it.effect('The browser-safe cloud root barrel serves client, profile and Clef decisions contracts (spec/cloud/client.md, "Every call reads the credential when it is sent"; spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile")', effect () => {
   const seen: string[] = []
@@ -687,5 +807,20 @@ it.effect('Speech session, SSE streaming, identity/device sign-out, error decodi
     ],
     routes: ["Listed", "/api/v1/models", true, true, true, true],
     secretLeaked: false,
+  })
+})
+
+it.effect('Propagates caller AbortSignal aborts instead of reporting CloudNetwork across SSE, JSON, binary and error body reads (spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read")', effect () => {
+  const chunk1 = JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "test-chat", choices: [{ index: 0, delta: { role: "assistant", content: "Hi " }, finish_reason: null }] })
+  const chunk2 = JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "test-chat", choices: [{ index: 0, delta: { content: "Ada" }, finish_reason: "stop" }] })
+  const observed = try Effect.promise(() => verifyClientAbortPropagation(chunk1, chunk2))
+  assert.deepStrictEqual(observed, {
+    streamReadChunks: ["Hi "],
+    streamRead: "aborted",
+    bufferedChunks: ["Hi "],
+    buffered: "aborted",
+    jsonBody: "aborted",
+    binaryBody: "aborted",
+    errorBody: "aborted",
   })
 })

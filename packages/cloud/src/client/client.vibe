@@ -188,11 +188,16 @@ function transportOf(options: CloudClientOptions): CloudTransport {
       const answer = {
         status: response.status,
         headers: { get: (name: string) => response.headers[name.toLowerCase()] ?? null },
+        ...(request.signal === undefined ? {} : { signal: request.signal }),
         text: () => Effect.runPromise(response.text, { signal: request.signal }),
         arrayBuffer: () => Effect.runPromise(response.arrayBuffer, { signal: request.signal }),
         stream: () => Stream.toReadableStream(response.stream)
       }
-      if (answer.status < 200 || answer.status >= 300) throw await readCloudError(answer)
+      if (answer.status < 200 || answer.status >= 300) {
+        const error = await readCloudError(answer)
+        request.signal?.throwIfAborted()
+        throw error
+      }
       return answer
     }
   }
@@ -227,10 +232,12 @@ async function* chunksOf(call: () => Promise<TransportAnswer>, signal: AbortSign
     if (contentType?.split(";", 1)[0]?.trim().toLowerCase() !== "text/event-stream") throw unreadable("expected an event stream")
     signal?.throwIfAborted()
     while (true) {
+      signal?.throwIfAborted()
       let read: ReadableStreamReadResult<Uint8Array>
       try {
         read = await reader.read()
       } catch (cause) {
+        signal?.throwIfAborted()
         throw networkError(cause)
       }
       signal?.throwIfAborted()
@@ -239,6 +246,7 @@ async function* chunksOf(call: () => Promise<TransportAnswer>, signal: AbortSign
         const fed = pushByte(state, byte)
         state = fed.segmenter
         for (const event of fed.events) {
+          signal?.throwIfAborted()
           if (isDone(event)) return
           yield await chunkOf(event)
         }
