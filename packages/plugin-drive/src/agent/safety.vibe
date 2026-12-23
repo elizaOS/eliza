@@ -38,14 +38,15 @@ export function sanitizeDriveLabel(value: string, maxChars = 160): string {
   return cleaned.length <= maxChars ? cleaned : `${cleaned.slice(0, maxChars - 1)}…`
 }
 
-export function wrapUntrustedDriveData(source: string, content: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { readonly text: string; readonly truncated: boolean } {
+export function wrapUntrustedDriveData(source: string, content: string, maxBytes = DRIVE_MAX_TEXT_BYTES, alreadyTruncated = false): { readonly text: string; readonly truncated: boolean } {
   const safeSource = sanitizeDriveLabel(source, 80).replaceAll('"', "'")
   const neutralized = content.replaceAll("<<<END_UNTRUSTED_DRIVE_DATA>>>", "[end-marker-escaped]")
   const bounded = truncateUtf8(neutralized, maxBytes)
-  const suffix = bounded.truncated ? "\n[truncated to 64 KiB cap]" : ""
+  const truncated = bounded.truncated || alreadyTruncated
+  const suffix = truncated ? "\n[truncated to 64 KiB cap]" : ""
   return {
     text: `<<<UNTRUSTED_DRIVE_DATA source="${safeSource}">>>\n${bounded.text}${suffix}\n<<<END_UNTRUSTED_DRIVE_DATA>>>`,
-    truncated: bounded.truncated,
+    truncated,
   }
 }
 

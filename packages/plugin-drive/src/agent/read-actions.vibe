@@ -222,7 +222,8 @@ async function handleReadFileBody(
   if (outcome.kind === "refused") return refusedFromGrantReason(outcome.reason, outcome.accounts)
   if (outcome.kind === "failed") return refusedFromReadFailure("read_file", outcome.error)
   const { file, bodyText, revisionId } = outcome.value
-  const framed = wrapUntrustedDriveData(`file:${file.id}:${file.name}`, bodyText, maxBytes)
+  const rangeTruncated = isReadableTextMime(file.mimeType) && file.size !== null && file.size > maxBytes
+  const framed = wrapUntrustedDriveData(`file:${file.id}:${file.name}`, bodyText, maxBytes, rangeTruncated)
   return {
     text: framed.text,
     data: {
