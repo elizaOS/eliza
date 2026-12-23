@@ -1240,6 +1240,10 @@ effect function requireWorldMetadataCasCapability(adapter: IAgentRuntime["adapte
   )
 }
 
+export function boundedRoleCasAttempts(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 effect function setEntityRoleCas(
   runtime: IAgentRuntime,
   message: Memory,
@@ -1260,7 +1264,7 @@ effect function setEntityRoleCas(
   } = {},
 ): EntityRoleCasResult!(ElizaError | Foreign | InvalidUuidSource) {
   const source = options.source ?? "manual"
-  const maxAttempts = options.maxAttempts ?? ROLE_WRITE_CAS_MAX_ATTEMPTS
+  const maxAttempts = boundedRoleCasAttempts(options.maxAttempts, ROLE_WRITE_CAS_MAX_ATTEMPTS)
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
     throw new ElizaError("Role write CAS maxAttempts must be an integer >= 1", {
       code: "INVALID_ROLE_CAS_MAX_ATTEMPTS",
