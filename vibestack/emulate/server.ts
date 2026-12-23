@@ -731,6 +731,13 @@ export function acceptWebSocket(
 
       if (opcode === 0x8) {
         const closeCode = payload.byteLength >= 2 ? payload.readUInt16BE(0) : 1005;
+        const validCloseCode =
+          (closeCode >= 1000 && closeCode < 1015 && closeCode !== 1004 && closeCode !== 1005 && closeCode !== 1006) ||
+          (closeCode >= 3000 && closeCode < 5000);
+        if (payload.byteLength >= 2 && !validCloseCode) {
+          failClose(1002, "invalid_close_code");
+          return;
+        }
         const closeReason = payload.byteLength > 2 ? payload.subarray(2).toString("utf8") : "";
         failClose(closeCode === 1005 ? 1000 : closeCode, closeReason);
         return;
