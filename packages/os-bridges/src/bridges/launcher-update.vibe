@@ -149,14 +149,15 @@ schema Channel { readonly manifest?: string; readonly manifestSha256?: string }
 schema Installing {
   readonly status?: "offer-unavailable" | "offer-withdrawn" | "offer-response-changed" | "starting" | "permission-required" | "unsupported"
 }
+const UpdateStateText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 schema UpdateState {
   readonly pending?: boolean
   readonly phase?: "preparing" | "paused"
-  readonly activationId?: string
-  readonly bridgeId?: string
+  readonly activationId?: UpdateStateText
+  readonly bridgeId?: UpdateStateText
   readonly canContinue?: boolean
   readonly automatic?: boolean
-  readonly outcome?: string
+  readonly outcome?: UpdateStateText
   readonly resume?: boolean
   readonly idle?: boolean
 }
