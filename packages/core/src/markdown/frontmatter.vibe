@@ -4,6 +4,10 @@ import { isPlainObject } from "../utils/type-guards.vibe"
 
 export const DEFAULT_FRONTMATTER_MAX_DEPTH = 32
 
+export function boundedFrontmatterDepth(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export type FrontmatterParseErrorCode =
   | "invalid-delimiter"
   | "invalid-yaml"
@@ -91,7 +95,7 @@ export function parseFrontmatterDocument(
   if (raw.includes("\0")) {
     return { kind: "invalid", code: "nul-byte", body, raw }
   }
-  const maxDepth = options.maxDepth ?? DEFAULT_FRONTMATTER_MAX_DEPTH
+  const maxDepth = boundedFrontmatterDepth(options.maxDepth, DEFAULT_FRONTMATTER_MAX_DEPTH)
   if (!Number.isInteger(maxDepth) || maxDepth < 1) {
     return { kind: "invalid", code: "nest-bound", body, raw }
   }
