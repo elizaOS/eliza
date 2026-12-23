@@ -12,8 +12,7 @@ export error GoogleCredentialRejected
 
 export function authorizedPresenterOf(azp: unknown): string | undefined {
   if (typeof azp !== "string") return undefined
-  const cleaned = azp.replace(/[\p{Cf}\u034f\ufe00-\ufe0f]/gu, "").trim()
-  return cleaned !== "" && !/\s/.test(cleaned) ? cleaned : undefined
+  return azp !== "" && azp.trim() === azp && !/[\s\p{Cf}\u034f\ufe00-\ufe0f]/u.test(azp) ? azp : undefined
 }
 
 export interface VerifiedNativeGoogle {
