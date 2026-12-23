@@ -301,6 +301,11 @@ export effect function createNotificationSummaryCoordinator(options: Notificatio
   }
 
   let digestRecords: NotificationDigestRecord[] = []
+  const policyLock = Semaphore.makeUnsafe(1)
+
+  function serial<A, E>(work: A!E): A!E {
+    return policyLock.withPermits(1)(work)
+  }
 
   effect function readFreeRamMb() {
     const value = try orDie(Effect.try(() => freeRamMb()))
@@ -373,7 +378,7 @@ export effect function createNotificationSummaryCoordinator(options: Notificatio
       try stateMachine.get()
       return buildDigest()
     },
-    updatePolicy: effect (patch: NotificationSummaryPolicyPatch) => {
+    updatePolicy: (patch: NotificationSummaryPolicyPatch) => serial(effect {
       const current = try stateMachine.get()
       const nextSummarizationEnabled = patch.summarizationEnabled ?? current.summarizationEnabled
       const nextCloudFallbackEnabled = patch.cloudFallbackEnabled ?? current.cloudFallbackEnabled
@@ -393,12 +398,12 @@ export effect function createNotificationSummaryCoordinator(options: Notificatio
       try persistPolicy(proof)
       policyReadable = true
       return { status: try buildStatus(proof), proof }
-    },
-    clearDigest: effect () => {
+    }),
+    clearDigest: () => serial(effect {
       const proof = try stateMachine.send({ type: "clearDigest" })
       digestRecords = []
       return { digest: buildDigest(), proof }
-    },
+    }),
     summarize: effect (payload: NotificationSummaryPayload, signal?: AbortSignal) => {
       const current = try stateMachine.get()
       const routerMode = payload.routerMode === undefined ? defaultRouterMode : routerModeOf(payload.routerMode)
@@ -410,67 +415,75 @@ export effect function createNotificationSummaryCoordinator(options: Notificatio
 
       let localOutcome: ModelOutcome = "ModelFailed"
       let cloudOutcome: ModelOutcome = "ModelFailed"
-      let chosenSummary = ""
+      let localSummary = ""
+      let cloudSummary = ""
 
       if (classified.sensitivity === "SensitivityClear") {
         const wrappedPrompt = buildWrappedModelPrompt(payload)
         if (localProvider !== undefined && mayTryLocal(routerMode, localReady, ramMb)) {
           const verified = try invokeModelProvider(options.runtime, localProvider, wrappedPrompt, modelTimeoutMs, signal)
           localOutcome = verified.outcome
-          if (verified.outcome === "ModelClear") chosenSummary = verified.summary
+          if (verified.outcome === "ModelClear") localSummary = verified.summary
         }
-        if (chosenSummary === "" && cloudProvider !== undefined && cloudEligible(current.cloudFallbackEnabled, routerMode, cloudReady)) {
+        if (localSummary === "" && cloudProvider !== undefined && cloudEligible(current.cloudFallbackEnabled, routerMode, cloudReady)) {
           const verified = try invokeModelProvider(options.runtime, cloudProvider, wrappedPrompt, modelTimeoutMs, signal)
           cloudOutcome = verified.outcome
-          if (verified.outcome === "ModelClear") chosenSummary = verified.summary
-        }
-        if (chosenSummary === "") {
-          chosenSummary = buildDeterministicNotificationSummary(payload)
+          if (verified.outcome === "ModelClear") cloudSummary = verified.summary
         }
       }
 
-      const proof = try stateMachine.send({
-        type: "summarize",
-        id: payload.id,
-        notice: classified.signal,
-        routerMode,
-        localReady,
-        freeRamMb: ramMb,
-        cloudReady,
-        localOutcome,
-        cloudOutcome,
-      })
-      const recorded = proof.lastOutcome
-      const timestampMs = payload.timestampMs ?? (try readNow())
-      const backendName = backendWireNames[recorded.backend]
-      const bundleName = bundleWireNames[recorded.bundle]
-
-      if (!recorded.redacted && backendName !== "redacted") {
-        appendDigestRecord({
-          id: recorded.id,
-          packageName: recorded.packageName,
-          appName: payload.appName?.trim() || null,
-          title: payload.title?.trim() || null,
-          summary: chosenSummary,
-          bundle: bundleName,
-          backend: backendName,
-          timestampMs,
+      return try serial(effect {
+        const proof = try stateMachine.send({
+          type: "summarize",
+          id: payload.id,
+          notice: classified.signal,
+          routerMode,
+          localReady,
+          freeRamMb: ramMb,
+          cloudReady,
+          localOutcome,
+          cloudOutcome,
         })
-      }
+        const recorded = proof.lastOutcome
+        const timestampMs = payload.timestampMs ?? (try readNow())
+        const backendName = backendWireNames[recorded.backend]
+        const bundleName = bundleWireNames[recorded.bundle]
 
-      return {
-        result: {
-          id: recorded.id,
-          packageName: recorded.packageName,
-          summary: recorded.redacted ? "" : chosenSummary,
-          redacted: recorded.redacted,
-          sensitivity: sensitivityWireNames[recorded.sensitivity],
-          backend: backendName,
-          bundle: bundleName,
-          timestampMs,
-        },
-        proof,
-      }
+        const finalSummary = recorded.redacted || recorded.backend === "BackendRedacted"
+          ? ""
+          : recorded.backend === "BackendLocal"
+            ? (localSummary !== "" ? localSummary : buildDeterministicNotificationSummary(payload))
+            : recorded.backend === "BackendCloud"
+              ? (cloudSummary !== "" ? cloudSummary : buildDeterministicNotificationSummary(payload))
+              : buildDeterministicNotificationSummary(payload)
+
+        if (!recorded.redacted && backendName !== "redacted") {
+          appendDigestRecord({
+            id: recorded.id,
+            packageName: recorded.packageName,
+            appName: payload.appName?.trim() || null,
+            title: payload.title?.trim() || null,
+            summary: finalSummary,
+            bundle: bundleName,
+            backend: backendName,
+            timestampMs,
+          })
+        }
+
+        return {
+          result: {
+            id: recorded.id,
+            packageName: recorded.packageName,
+            summary: finalSummary,
+            redacted: recorded.redacted,
+            sensitivity: sensitivityWireNames[recorded.sensitivity],
+            backend: backendName,
+            bundle: bundleName,
+            timestampMs,
+          },
+          proof,
+        }
+      })
     },
   } satisfies NotificationSummaryCoordinator
 }
