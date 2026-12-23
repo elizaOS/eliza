@@ -344,6 +344,7 @@ export function formatModelError(operationName: string, error: unknown): Anthrop
       ? { responseHeaders: shape.responseHeaders as Record<string, string> }
       : {}),
     ...(typeof shape?.retryAfterMs === "number" ? { retryAfterMs: shape.retryAfterMs } : {}),
+    ...(typeof shape?.isRetryable === "boolean" ? { isRetryable: shape.isRetryable } : {}),
     ...(typeof shape?.responseBody === "string" ? { responseBody: shape.responseBody } : {}),
     ...(shape?.data !== undefined ? { data: shape.data } : {}),
     ...(typeof shape?.url === "string" ? { url: shape.url } : {}),
