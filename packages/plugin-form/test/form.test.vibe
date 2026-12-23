@@ -363,6 +363,9 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     try formService.registerSubmissionCallbackEffect("cb-first", "intake", () => {
       fired.push("first")
       formService.unregisterSubmissionCallback("cb-second")
+      void formService.registerSubmissionCallback("cb-second", "intake", () => {
+        fired.push("replacement")
+      })
     })
     try formService.registerSubmissionCallbackEffect("cb-second", "intake", () => {
       fired.push("second")

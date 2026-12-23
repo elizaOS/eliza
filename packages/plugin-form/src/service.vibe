@@ -440,13 +440,14 @@ export class FormService extends Service {
   }
 
   private effect dispatchSubmissionCallbacks(sessionId: string, session: FormSession): readonly CallbackDispatchResult[]!! {
-    const metas = [...this.callbacks.values()].map((entry) => entry.meta)
+    const snapshot = new Map(this.callbacks)
+    const metas = [...snapshot.values()].map((entry) => entry.meta)
     const eligible = eligibleCallbacks(metas, session)
     const answers = Object.fromEntries(session.answers.map((a) => [a.question, a.answerText] as const))
     const results: CallbackDispatchResult[] = []
     for (const cb of eligible) {
       const registered = this.callbacks.get(cb.callbackId)
-      if (registered === undefined || !registered.meta.active || registered.meta.formId !== cb.formId) continue
+      if (registered === undefined || registered !== snapshot.get(cb.callbackId) || !registered.meta.active || registered.meta.formId !== cb.formId) continue
       const ran = tryPromise(() => Promise.resolve(registered.handler({ sessionId, session, answers }))) catch (cause) => ({
         failed: cause instanceof Error ? cause.message : String(cause),
       })
