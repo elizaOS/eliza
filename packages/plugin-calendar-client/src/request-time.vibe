@@ -69,9 +69,10 @@ function weekdaySource(name: string): string {
   return `${hanCountBefore}${source}${name.endsWith("日") ? "(?![程期子常记記历曆])" : "(?![天次个個年月周週遍回])"}`
 }
 
+const monthNames = longestFirst(Object.keys(monthMap).filter((name) => name !== "out" && name !== "set"))
 const monthNamePattern = compiled(
-  `(${longestFirst(Object.keys(monthMap)).map(wholeWord).join("|")})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, "iu")
-const dayFirstMonthNames = longestFirst(Object.keys(monthMap).filter((name) => name !== "out" && name !== "set")).map(wholeWord).join("|")
+  `(${monthNames.map(wholeWord).join("|")})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, "iu")
+const dayFirstMonthNames = monthNames.map(wholeWord).join("|")
 const dayFirstMonthPattern = compiled(
   `(?<!${spacedWordChar})(?<!\\d:)(?<!\\d:\\d{2}[-–—])(?<!\\d:\\d[-–—])(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*[-–—]\\s*\\d{1,2}(?:st|nd|rd|th)?)?\\s+(?:of\\s+)?(${dayFirstMonthNames})\\.?(?:,?\\s+(\\d{4}))?\\b`, "iu")
 const weekdayNamePattern = compiled(

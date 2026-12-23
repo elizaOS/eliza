@@ -28,6 +28,13 @@ describe("parseExplicitLocalDate", () => {
     expect(read("2027-06/02")).toBeUndefined()
   })
 
+  it("reads no month out of the English verbs set and out", () => {
+    expect(read("set 5 alarms for tomorrow")).toEqual({ year: 2026, month: 2, day: 12 })
+    expect(read("worked out 5 problems")).toBeUndefined()
+    expect(read("meet sep 5")).toEqual({ year: 2026, month: 9, day: 5 })
+    expect(read("meet outubro 5")).toEqual({ year: 2026, month: 10, day: 5 })
+  })
+
   it("reads no date out of clock ranges", () => {
     expect(read("from 0900 to 1100")).toBeUndefined()
     expect(read("at 11:30-13:30")).toBeUndefined()
