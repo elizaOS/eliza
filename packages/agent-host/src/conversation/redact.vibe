@@ -68,9 +68,10 @@ module node {
     const copy: Record<string, unknown> = Object.getPrototypeOf(value) === null ? Object.create(null) : {}
     clones.set(value, copy)
     for (const [key, item] of Object.entries(value)) {
+      const nextKey = scrubString(key, forms)
       const next = scrubbed(item, text, forms, clones)
-      if (key === "__proto__") Object.defineProperty(copy, key, { value: next, enumerable: true, configurable: true, writable: true })
-      else copy[key] = next
+      if (nextKey === "__proto__") Object.defineProperty(copy, nextKey, { value: next, enumerable: true, configurable: true, writable: true })
+      else copy[nextKey] = next
     }
     return copy
   }
@@ -81,7 +82,7 @@ module node {
     if (seen.has(value)) return false
     seen.add(value)
     if (Array.isArray(value)) return value.some((item) => holds(item, text, forms, seen))
-    return Object.values(value).some((item) => holds(item, text, forms, seen))
+    return Object.entries(value).some(([key, item]) => stringHolds(key, forms) || holds(item, text, forms, seen))
   }
 
   async function scrubLogs(adapter: IDatabaseAdapter, record: ConversationRecord, text: string): Promise<number> {

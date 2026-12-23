@@ -119,8 +119,74 @@ module node {
       doubleEscapedSecret,
     }
   }
+
+  export async function runRedactKeyOnlyTest() {
+    const ownerId = "00000000-0000-4000-8000-000000000101" as UUID
+    const roomId = "00000000-0000-4000-8000-000000000102" as UUID
+    const msgId = "00000000-0000-4000-8000-000000000103" as UUID
+    const logId = "00000000-0000-4000-8000-000000000111" as UUID
+    const secret = "key-only-s3cr3t-42"
+
+    const memories: Memory[] = [
+      { id: msgId, entityId: ownerId, roomId, createdAt: 1000, content: { text: secret } },
+    ]
+    const keyOnlyBody: Record<string, unknown> = { [`k:${secret}`]: 1 }
+    let logs: Log[] = [
+      { id: logId, type: "useModel:TEXT_SMALL", entityId: ownerId, roomId, createdAt: new Date(1500), body: keyOnlyBody },
+    ]
+    const ckKey = compactionCheckpointCacheKey(String(roomId))
+    const caches = new Map<string, unknown>([[ckKey, { [`token=${secret}`]: "x" }]])
+    const deletedCaches: string[] = []
+
+    const adapter = {
+      transaction: async <T>(fn: (tx: IDatabaseAdapter) => Promise<T>) => fn(adapter as unknown as IDatabaseAdapter),
+      getMemories: async () => memories,
+      getMemoriesByIds: async (ids: UUID[]) => memories.filter((m) => m.id !== undefined && ids.includes(m.id)),
+      updateMemories: async (updates: { id: UUID; content: Memory["content"] }[]) => {
+        for (const u of updates) {
+          const found = memories.find((m) => m.id === u.id)
+          if (found) found.content = u.content
+        }
+      },
+      deleteMemories: async () => undefined,
+      getLogs: async () => logs,
+      createLogs: async (created: Omit<Log, "id">[]) => {
+        logs = [...logs, ...created.map((c, idx) => ({ ...c, id: `00000000-0000-4000-8000-00000000012${idx}` as UUID }))]
+      },
+      deleteLogs: async (ids: UUID[]) => {
+        logs = logs.filter((l) => l.id === undefined || !ids.includes(l.id))
+      },
+      getCaches: async () => new Map(caches),
+      deleteCaches: async (keys: string[]) => {
+        for (const k of keys) {
+          caches.delete(k)
+          deletedCaches.push(k)
+        }
+      },
+    }
+    const runtime = {
+      adapter,
+      roomHandlerQueue: { withLease: async <T>(_roomId: UUID, fn: () => Promise<T>) => fn() },
+    } as unknown as AgentRuntime
+    const record: ConversationRecord = {
+      id: "conv-key-1", roomId, title: "Key Test", createdAt: 1000, updatedAt: 2000, seq: 1, publication: "Published",
+    }
+    const store = { find: async (id: string) => (id === "conv-key-1" ? record : undefined) } as unknown as ConversationStore
+    const [route] = redactRoutes(runtime, store, ownerId)
+    const response = await route.handler({
+      parameters: new Map([["id", "conv-key-1"], ["messageId", msgId]]),
+      query: new Map(), headers: new Map(), body: { expectedText: secret }, rawBodyBytes: 0, signal: new AbortController().signal,
+    })
+    return {
+      status: response instanceof Response ? response.status : response.status,
+      logsJson: JSON.stringify(logs),
+      checkpointDeleted: deletedCaches.includes(ckKey),
+      secret,
+      privateNotice,
+    }
+  }
 }
-import { runRedactHardeningTest } from node
+import { runRedactHardeningTest, runRedactKeyOnlyTest } from node
 
 it.effect("redactRoutes handles cyclic log/checkpoint objects and scrubs JSON-escaped copies in logs, checkpoints, and wireText", effect () => {
   const res = try Effect.promise(() => runRedactHardeningTest())
@@ -132,6 +198,16 @@ it.effect("redactRoutes handles cyclic log/checkpoint objects and scrubs JSON-es
     assert.isFalse(res.escapedNestedStr.includes(res.doubleEscapedSecret))
     assert.isFalse(res.escapedNestedStr.includes("s3cr3t"))
     assert.strictEqual(res.parsedWireEcho, res.privateNotice)
+    assert.isTrue(res.checkpointDeleted)
+  })
+})
+
+it.effect("redactRoutes detects and scrubs secrets appearing only as object keys in logs and checkpoints", effect () => {
+  const res = try Effect.promise(() => runRedactKeyOnlyTest())
+  try Effect.try(() => {
+    assert.strictEqual(res.status, 200)
+    assert.isFalse(res.logsJson.includes(res.secret))
+    assert.isTrue(res.logsJson.includes(res.privateNotice))
     assert.isTrue(res.checkpointDeleted)
   })
 })
