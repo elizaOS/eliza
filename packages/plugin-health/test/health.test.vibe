@@ -237,6 +237,38 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("Stores no part of an ingest whose screen-event write fails, then accepts the retry whole (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const inner = createMemoryHealthCache()
+    let refuseScreenWrite = true
+    const cache = {
+      getCache: <T>(key: string) => inner.getCache<T>(key),
+      setCache: <T>(key: string, value: T) => {
+        if (refuseScreenWrite && key.startsWith("health:screen-events:")) return Promise.resolve(false)
+        return inner.setCache(key, value)
+      },
+      deleteCache: (key: string) => inner.deleteCache(key),
+    }
+    const store = try runtimeHealthStore(cache)
+    const payload = {
+      observations: [{ subjectId: ownerId, sourceId: "watch", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 2000 } }],
+      screenEvents: [{ subjectId: ownerId, sourceId: "phone", fromMs: 3000, untilMs: 4000, appId: "com.example.notes", foreground: true }],
+    }
+    const refused = try exit(store.ingest(ownerId, "raw", payload))
+    const afterRefusal = try store.allObservations(ownerId)
+    refuseScreenWrite = false
+    const retried = try store.ingest(ownerId, "raw", payload)
+    const afterRetry = try store.allObservations(ownerId)
+    const retriedEvents = try store.screenEvents(ownerId)
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(refused), true)
+      assert.deepStrictEqual(afterRefusal, [])
+      assert.strictEqual(retried.ingestedObservations, 2)
+      assert.strictEqual(retried.ingestedScreenEvents, 1)
+      assert.strictEqual(afterRetry.length, 2)
+      assert.strictEqual(retriedEvents.length, 1)
+    })
+  })
+
   it.effect("Classifies platform lock, screen-blank, inactivity placeholders, and unconfirmed signals as non-active use (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => effect {
     const window = { fromMs: 1000, untilMs: 10_000 }
     const classified = {

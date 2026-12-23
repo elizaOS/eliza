@@ -520,24 +520,28 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
     if (!saved) throw new HealthReadFailed({ reason: `Cache refused to store screen events for "${ownerId}".` })
   }
 
-  effect function appendObservations(ownerId: string, items: readonly HealthObservation[]): number!HealthReadFailed {
+  effect function appendObservationsUnlocked(ownerId: string, items: readonly HealthObservation[]): number!HealthReadFailed {
     if (ownerId === "" || items.length === 0) return 0
-    return try serialize(effect {
-      const existing = try readObservations(ownerId)
-      const merged = deduplicateObservations([...existing, ...items])
-      try writeObservations(ownerId, merged)
-      return merged.length - existing.length
-    })
+    const existing = try readObservations(ownerId)
+    const merged = deduplicateObservations([...existing, ...items])
+    try writeObservations(ownerId, merged)
+    return merged.length - existing.length
+  }
+
+  effect function appendObservations(ownerId: string, items: readonly HealthObservation[]): number!HealthReadFailed {
+    return try serialize(appendObservationsUnlocked(ownerId, items))
+  }
+
+  effect function appendScreenEventsUnlocked(ownerId: string, events: readonly RecordedScreenEvent[]): number!HealthReadFailed {
+    if (ownerId === "" || events.length === 0) return 0
+    const existing = try readScreenEvents(ownerId)
+    const merged = deduplicateScreenEvents([...existing, ...events])
+    try writeScreenEvents(ownerId, merged)
+    return merged.length - existing.length
   }
 
   effect function appendScreenEvents(ownerId: string, events: readonly RecordedScreenEvent[]): number!HealthReadFailed {
-    if (ownerId === "" || events.length === 0) return 0
-    return try serialize(effect {
-      const existing = try readScreenEvents(ownerId)
-      const merged = deduplicateScreenEvents([...existing, ...events])
-      try writeScreenEvents(ownerId, merged)
-      return merged.length - existing.length
-    })
+    return try serialize(appendScreenEventsUnlocked(ownerId, events))
   }
 
   return {
@@ -557,8 +561,20 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
     addScreenEvents: appendScreenEvents,
     ingest: (ownerId, provider, payload) => effect {
       const batch = try decodeHealthConnectorPayload(ownerId, provider, payload)
-      const ingestedObservations = try appendObservations(ownerId, batch.observations)
-      const ingestedScreenEvents = try appendScreenEvents(ownerId, batch.screenEvents)
+      const subjectId = ownerId.trim()
+      const stored = try serialize(effect {
+        const existingObservations = batch.observations.length === 0 ? [] : try readObservations(subjectId)
+        const ingestedObservations = try appendObservationsUnlocked(subjectId, batch.observations)
+        const screenResult = try Effect.result(appendScreenEventsUnlocked(subjectId, batch.screenEvents))
+        if (Result.isFailure(screenResult)) {
+          if (batch.observations.length > 0) {
+            try writeObservations(subjectId, existingObservations) catch () => undefined
+          }
+          throw screenResult.failure
+        }
+        return { ingestedObservations, ingestedScreenEvents: screenResult.success }
+      })
+      const { ingestedObservations, ingestedScreenEvents } = stored
       const byKind = {
         SleepInterval: batch.observations.filter((item) => item.kind === "SleepInterval").length,
         ScreenInterval: batch.observations.filter((item) => item.kind === "ScreenInterval").length,
