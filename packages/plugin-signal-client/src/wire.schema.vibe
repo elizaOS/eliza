@@ -149,17 +149,19 @@ export const SignalSafetyNumberWire = Schema.Struct({
   verifiedAt: Schema.optionalKey(Count),
 })
 
+const ProfileText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+
 export const SignalAccountProfileWire = Schema.Struct({
-  aci: Text,
+  aci: ProfileText,
   pni: Schema.optionalKey(Text),
   phone: Schema.optionalKey(Text),
-  displayName: Text,
+  displayName: ProfileText,
   about: Schema.optionalKey(Text),
   aboutEmoji: Schema.optionalKey(Text),
   avatar: Schema.optionalKey(Text),
   username: Schema.optionalKey(Text),
   deviceId: Positive,
-  deviceName: Text,
+  deviceName: ProfileText,
   mode: AccountSchemas.AccountMode,
   regLock: Schema.Boolean,
 })
