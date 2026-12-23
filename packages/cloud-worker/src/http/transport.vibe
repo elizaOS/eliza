@@ -19,7 +19,7 @@ import { authenticateIn, deviceKeyPerMinute, inferenceCredential, type Caller } 
 import { defaultMaxBodyBytes, matchRoute, type CloudContext, type Route } from "./routes.vibe"
 
 export function boundedTransportBodyBytes(value: number | undefined, fallback: number): number {
-  return value !== undefined && Number.isFinite(value) ? value : fallback
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? value : fallback
 }
 
 const requestIdPattern = /^[A-Za-z0-9._:-]{8,128}$/
