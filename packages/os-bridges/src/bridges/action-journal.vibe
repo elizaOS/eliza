@@ -109,6 +109,8 @@ export function createActionJournalClient(plugin: ActionJournalPlugin = actionJo
     }),
     finish: (input) => settled(effect {
       try checkTarget(input)
+      if (typeof input.summary !== "string" || input.summary.trim().length === 0)
+        throw new InvalidJournalRequest({ problem: "invalid-operation" })
       return (try nativeReply(PLUGIN, "finish", Stored, () => plugin.finish(input))).entry
     }),
     get: (input) => settled(effect {
