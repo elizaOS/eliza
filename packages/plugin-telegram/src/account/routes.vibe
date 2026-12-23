@@ -142,7 +142,7 @@ function botAccountRoutes(account: TelegramAccount): LocalRoute[] {
       }),
     },
     {
-      method: "POST", path: `${telegramAccountRoot}/web-app`, maxBodyBytes: 2048,
+      method: "POST", path: `${telegramAccountRoot}/web-app`, maxBodyBytes: 16_384,
       handler: (input) => answer(effect {
         const body = try bodyOf(WebAppBody, input, "web app")
         const bot = body.bot ?? (body.chat.startsWith("user:") ? body.chat : undefined)
