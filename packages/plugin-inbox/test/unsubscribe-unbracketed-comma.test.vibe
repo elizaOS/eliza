@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseListUnsubscribeTargets } from "../src/inbox/unsubscribe.vibe"
+
+describe("parseListUnsubscribeTargets unbracketed entries", () => {
+  it("keeps a comma that belongs to the target query", () => {
+    assert.deepStrictEqual(
+      parseListUnsubscribeTargets("https://promo.example/unsub?list=1,2"),
+      { httpUrl: "https://promo.example/unsub?list=1,2", mailto: null },
+    )
+  })
+
+  it("still separates the next target after a comma-bearing query", () => {
+    assert.deepStrictEqual(
+      parseListUnsubscribeTargets("https://promo.example/unsub?list=1,2, mailto:unsub@example.com"),
+      { httpUrl: "https://promo.example/unsub?list=1,2", mailto: "mailto:unsub@example.com" },
+    )
+    assert.deepStrictEqual(
+      parseListUnsubscribeTargets("https://promo.example/unsub, mailto:unsub@example.com"),
+      { httpUrl: "https://promo.example/unsub", mailto: "mailto:unsub@example.com" },
+    )
+  })
+})
