@@ -1,0 +1,72 @@
+// spec/agent/tasks/store.md, "Storage opens only with a private path, the exclusive lock, a 32-byte key and the launch account"
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+
+module node {
+  import { execFileSync } from "node:child_process"
+  import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  import { releaseLock, takeLock } from "../src/tasks/store.vibe"
+
+  export function testTakeLockOwnPropsAndFifo() {
+    const dir = mkdtempSync(join(tmpdir(), "eliza-task-lock-"))
+    chmodSync(dir, 0o700)
+    try {
+      // 1. Inherited Object.prototype.pid must NOT make an empty/fresh lock appear owned by a dead pid.
+      const freshLock = join(dir, "fresh.lock")
+      writeFileSync(freshLock, "{}", { mode: 0o600 })
+      let claimedWithPollutedPid: ReturnType<typeof takeLock>
+      Object.defineProperty(Object.prototype, "pid", {
+        value: 999_999_999,
+        configurable: true,
+        writable: true,
+        enumerable: false,
+      })
+      try {
+        claimedWithPollutedPid = takeLock(freshLock)
+        if (claimedWithPollutedPid !== undefined) releaseLock(claimedWithPollutedPid)
+      } finally {
+        delete (Object.prototype as Record<string, unknown>).pid
+      }
+
+      // 2. A planted FIFO at lock path must fail closed immediately without blocking.
+      const fifoLock = join(dir, "fifo.lock")
+      let fifoTested = false
+      let fifoClaimed: ReturnType<typeof takeLock> = undefined
+      try {
+        execFileSync("mkfifo", [fifoLock])
+        fifoTested = true
+        fifoClaimed = takeLock(fifoLock)
+      } catch {
+        // mkfifo unavailable on this platform
+      }
+
+      // 3. A symlink at lock path must not be followed or reclaimed.
+      const target = join(dir, "target.json")
+      writeFileSync(target, JSON.stringify({ pid: 999_999_999, owner: "dead" }), { mode: 0o600 })
+      const symLock = join(dir, "sym.lock")
+      symlinkSync(target, symLock)
+      const symClaimed = takeLock(symLock)
+
+      return {
+        claimedWithPollutedPid: claimedWithPollutedPid !== undefined,
+        fifoTested,
+        fifoClaimed: fifoClaimed !== undefined,
+        symClaimed: symClaimed !== undefined,
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+}
+import { testTakeLockOwnPropsAndFifo } from node
+
+it.effect("takeLock ignores inherited Object.prototype.pid, refuses symlinks, and never blocks on a FIFO", effect () => {
+  const res = try Effect.try(() => testTakeLockOwnPropsAndFifo())
+  try Effect.try(() => {
+    assert.isFalse(res.claimedWithPollutedPid)
+    assert.isFalse(res.symClaimed)
+    if (res.fifoTested) assert.isFalse(res.fifoClaimed)
+  })
+})

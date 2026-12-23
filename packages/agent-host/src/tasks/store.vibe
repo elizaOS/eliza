@@ -31,11 +31,11 @@ export type TaskStorageStatus = "ok" | "deferred" | "unavailable"
 
 module node {
   import { randomUUID } from "node:crypto"
-  import { closeSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs"
+  import { closeSync, constants as fsConstants, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, rmSync, unlinkSync, writeSync } from "node:fs"
   import { DatabaseSync } from "node:sqlite"
   import { Redacted, Result } from "effect"
   import { ElizaError, validateInteractiveTask, validateTaskEvent, type InteractiveTask, type TaskEvent } from "@elizaos/core"
-  import { isError, processAlive, processStart } from "../host/process-owner.vibe"
+  import { isError, processAlive, processOwnerUid, processStart } from "../host/process-owner.vibe"
   import { deriveTaskKeys, isPrivateFile, privateDirectory, storageCorrupt, type TaskKeys } from "./sealing.vibe"
   import type { KeyRead } from "../../gen/agent__tasks__store.ts"
 
@@ -107,18 +107,37 @@ module node {
   const heldOwners = new Set<string>()
 
   function holderGone(path: string): boolean {
-    const status = lstatSync(path)
-    if (!status.isFile()) return false
+    if (fsConstants.O_NOFOLLOW === undefined) {
+      const pre = lstatSync(path)
+      if (!pre.isFile()) return false
+    }
+    const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0)
+    let fd: number
+    try {
+      fd = openSync(path, flags)
+    } catch (error) {
+      if (isError(error, "ELOOP")) return false
+      throw error
+    }
+    let status
+    let raw: string
+    try {
+      status = fstatSync(fd)
+      if (!status.isFile()) return false
+      raw = readFileSync(fd, "utf8")
+    } finally {
+      closeSync(fd)
+    }
     let holder: unknown
     try {
-      holder = JSON.parse(readFileSync(path, "utf8"))
+      holder = JSON.parse(raw)
     } catch (error) {
       if (error instanceof SyntaxError) {
         return Date.now() - status.mtimeMs >= UNPARSEABLE_LOCK_GRACE_MS
       }
       throw error
     }
-    const field = (name: string): unknown => typeof holder === "object" && holder !== null && name in holder ? (holder as Record<string, unknown>)[name] : undefined
+    const field = (name: string): unknown => typeof holder === "object" && holder !== null && !Array.isArray(holder) && Object.hasOwn(holder, name) ? (holder as Record<string, unknown>)[name] : undefined
     const [pid, owner, start] = [field("pid"), field("owner"), field("start")]
     if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid <= 0) {
       return Date.now() - status.mtimeMs >= UNPARSEABLE_LOCK_GRACE_MS
@@ -199,8 +218,14 @@ module node {
     try {
       privateDirectory(directory)
       if (!isPrivateFile(file)) return false
-      closeSync(openSync(file, "a", 0o600))
-      return isPrivateFile(file)
+      const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0)
+      const fd = openSync(file, flags, 0o600)
+      try {
+        const status = fstatSync(fd)
+        return status.isFile() && status.nlink === 1 && (status.mode & 0o077) === 0 && status.uid === processOwnerUid()
+      } finally {
+        closeSync(fd)
+      }
     } catch {
       return false
     }
@@ -230,13 +255,20 @@ module node {
     payload TEXT NOT NULL
   ) STRICT`
 
-  const nullableNumber = (value: unknown) => value === null || typeof value === "number"
+  const nullableNumber = (value: unknown) => value === null || (typeof value === "number" && Number.isSafeInteger(value))
 
   function parseRow(value: unknown): TaskRow {
-    if (typeof value !== "object" || value === null) throw storageCorrupt("Invalid task row")
+    if (typeof value !== "object" || value === null || Array.isArray(value)) throw storageCorrupt("Invalid task row")
     const row = value as Record<string, unknown>
-    const { id, unfinished, hold, reason, held_at, released_at, payload } = row
-    if (typeof id !== "string" || (unfinished !== 0 && unfinished !== 1) || (hold !== "readable" && hold !== "held" && hold !== "released")
+    const own = (key: string) => Object.hasOwn(row, key) ? row[key] : undefined
+    const id = own("id")
+    const unfinished = own("unfinished")
+    const hold = own("hold")
+    const reason = own("reason")
+    const held_at = own("held_at")
+    const released_at = own("released_at")
+    const payload = own("payload")
+    if (typeof id !== "string" || id.length === 0 || (unfinished !== 0 && unfinished !== 1) || (hold !== "readable" && hold !== "held" && hold !== "released")
       || (reason !== null && typeof reason !== "string") || !nullableNumber(held_at) || !nullableNumber(released_at) || typeof payload !== "string") {
       throw storageCorrupt("Invalid task row")
     }
