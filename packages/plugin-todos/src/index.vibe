@@ -226,11 +226,14 @@ export class TodosService extends Service {
   capabilityDescription = "Owner-scoped persistent to-do list backed by the idempotent assistant to-do machine"
 
   private readonly store: TodoStore.Shape
+  private readonly previousService: TodosService | undefined
+  private stopped = false
 
   constructor(runtime?: IAgentRuntime, store?: TodoStore.Shape) {
     super(runtime)
     const adapter = runtime?.adapter
     this.store = store ?? (adapter ? makeDatabaseTodoStore(adapter) : makeMemoryTodoStore())
+    this.previousService = runtime ? runtimeTodoServices.get(runtime) : undefined
     if (runtime) runtimeTodoServices.set(runtime, this)
   }
 
@@ -241,8 +244,12 @@ export class TodosService extends Service {
   }
 
   override stop(): Promise<void> {
+    this.stopped = true
     if (this.runtime && runtimeTodoServices.get(this.runtime) === this) {
-      runtimeTodoServices.delete(this.runtime)
+      let previous = this.previousService
+      while (previous?.stopped) previous = previous.previousService
+      if (previous) runtimeTodoServices.set(this.runtime, previous)
+      else runtimeTodoServices.delete(this.runtime)
     }
     return Promise.resolve()
   }

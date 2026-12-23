@@ -226,3 +226,24 @@ it.effect(`Keep a newer TodosService registered when an older one stops (spec/to
     assert.include(created?.text ?? "", "Added")
   })
 })
+
+it.effect(`Restore the previous TodosService when the newer one stops first (spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy")`, effect () => {
+  try tryPromise(async () => {
+    const runtime = makeRuntime("owner-stop-newer")
+    const older = new TodosService(runtime)
+    const newer = new TodosService(runtime)
+    void older
+    await newer.stop()
+
+    const created = await todosAction.handler(runtime, {
+      id: "00000000-0000-0000-0000-000000000611" as UUID,
+      entityId: ENTITY_ID,
+      roomId: ROOM_ID,
+      content: { text: "add milk" },
+    }, undefined, {
+      parameters: { action: "create", content: "Buy milk" },
+    })
+    assert.isTrue(created?.success)
+    assert.include(created?.text ?? "", "Added")
+  })
+})
