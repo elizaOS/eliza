@@ -85,7 +85,7 @@ const itemFields = {
   takenAt: Schema.optionalKey(Size),
   dateTaken: Schema.optionalKey(Size),
   bucket: Schema.optionalKey(Schema.String),
-  folder: Schema.optionalKey(Schema.String),
+  folder: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))),
   taken: Schema.optionalKey(Size),
 }
 export const MediaItem = Schema.Struct(itemFields)
