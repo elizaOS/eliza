@@ -477,7 +477,7 @@ function assignWeightedShard(
   for (const spec of ordered) {
     let target = bins[0]!;
     for (let i = 1; i < bins.length; i++) {
-      if (bins[i]!.weight < target.weight) target = bins[i]!;
+      if (bins[i]!.weight < target.weight || (bins[i]!.weight === target.weight && bins[i]!.specs.length < target.specs.length)) target = bins[i]!;
     }
     target.weight += weightOf.get(spec)!;
     target.specs.push(spec);
