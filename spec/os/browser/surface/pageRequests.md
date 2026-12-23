@@ -38,10 +38,11 @@ type RequestStatus = Waiting | PickerOpen | AskingAndroid | Saving | DialogAccep
 type PageRequest = { id: int, surface: str, gen: int, kind: RequestKind, status: RequestStatus }
 type Picker = PickerIdle | PickerFor({ request: int })
 type OpenBrowser = { surface: str, gen: int }
+type OtherBrowser = NoOtherBrowser | OpensAsItsOwnApp | OpensBesideTheApp
 type PageRequests = { host: L::SurfaceHost, requests: List[PageRequest], issued: int, picker: Picker, browsers: List[OpenBrowser] }
 type PageNotice = Asked({ surface: str, request: int, kind: RequestKind }) | PermissionWithdrawn({ surface: str, request: int })
   | Started({ surface: str, href: str }) | DownloadFinished({ surface: str, request: int, saved: bool })
-  | BrowserOpened({ surface: str, href: str }) | BrowserClosed({ surface: str })
+  | BrowserOpened({ surface: str, href: str, reportsClosing: bool }) | BrowserClosed({ surface: str })
 type PageChange = { state: PageRequests, out: List[PageNotice] }
 pure val initial: PageRequests = { host: L::initial, requests: List(), issued: 0, picker: PickerIdle, browsers: List() }
 pure val maxWaiting = 4
@@ -323,10 +324,10 @@ stays held. Either settles `Dispatched`, or
 pure def canOpenExternalLink(s: PageRequests, realm: L::Realm, id: str, request: int, found: bool): bool = waitingOn(s, realm, id, request, OtherApp)
 pure def openExternalLink(s: PageRequests, realm: L::Realm, id: str, request: int, found: bool): PageRequests =
   setStatus(request, s, if (found) Dispatched else NoHandler)
-pure def canOpenIdentityProvider(s: PageRequests, realm: L::Realm, id: str, request: int, found: bool): bool =
+pure def canOpenIdentityProvider(s: PageRequests, realm: L::Realm, id: str, request: int, browser: OtherBrowser): bool =
   waitingOn(s, realm, id, request, BlockedSignIn) and mayLeave(s.host, id)
-pure def openIdentityProvider(s: PageRequests, realm: L::Realm, id: str, request: int, found: bool): PageChange =
-  openInBrowser(id, setStatus(request, s, if (found) Dispatched else NoHandler), found)
+pure def openIdentityProvider(s: PageRequests, realm: L::Realm, id: str, request: int, browser: OtherBrowser): PageChange =
+  openInBrowser(id, setStatus(request, s, if (browser == NoOtherBrowser) NoHandler else Dispatched), browser)
 pure def sometimesSignInOpened(s: PageRequests): bool = s.requests.some(r => r.kind == BlockedSignIn and r.status == Dispatched)
 pure def sometimesNoAppForLink(s: PageRequests): bool = s.requests.some(r => r.kind == OtherApp and r.status == NoHandler)
 ```
@@ -347,21 +348,19 @@ any other. It opens beside the app where there is room and over it where
 there is not. Several may be open at once. When the person closes one that
 opened beside or over the app, `browserClosed` is reported once to the
 surface that opened it, if that is still open, so the app can load the page
-again. Android tells the shell nothing about a browser that can only open as
-an app of its own, so the shell reports no closing for it and never takes a
-return to the app for one. Each open answers with `reportsClosing`, so the
-app offers its own way to load the page again when that is false.
+again. A browser that opens as an app of its own is the next rule's.
 
 ```quint
 pure def genOf(host: L::SurfaceHost, id: str): int = host.surfaces.foldl(0, (g, x) => if (x.id == id) x.gen else g)
 pure def opensOutside(x: L::NativeSurface, id: str): bool = x.id == id and x.page.result != L::PageBlocked
 pure def mayLeave(host: L::SurfaceHost, id: str): bool = host.surfaces.some(x => opensOutside(x, id))
-pure def openInBrowser(id: str, s: PageRequests, found: bool): PageChange =
-  if (found) { state: { ...s, browsers: s.browsers.append({ surface: id, gen: genOf(s.host, id) }) },
-    out: s.host.surfaces.select(x => opensOutside(x, id)).listMap(x => BrowserOpened({ surface: id, href: x.page.href })) }
-  else { state: s, out: List() }
-pure def canOpenPageInBrowser(s: PageRequests, realm: L::Realm, id: str, found: bool): bool = L::owns(s.host, realm, id) and mayLeave(s.host, id)
-pure def openPageInBrowser(s: PageRequests, realm: L::Realm, id: str, found: bool): PageChange = openInBrowser(id, s, found)
+pure def openInBrowser(id: str, s: PageRequests, browser: OtherBrowser): PageChange =
+  if (browser == NoOtherBrowser) { state: s, out: List() }
+  else { state: if (browser == OpensBesideTheApp) { ...s, browsers: s.browsers.append({ surface: id, gen: genOf(s.host, id) }) } else s,
+    out: s.host.surfaces.select(x => opensOutside(x, id))
+      .listMap(x => BrowserOpened({ surface: id, href: x.page.href, reportsClosing: browser == OpensBesideTheApp })) }
+pure def canOpenPageInBrowser(s: PageRequests, realm: L::Realm, id: str, browser: OtherBrowser): bool = L::owns(s.host, realm, id) and mayLeave(s.host, id)
+pure def openPageInBrowser(s: PageRequests, realm: L::Realm, id: str, browser: OtherBrowser): PageChange = openInBrowser(id, s, browser)
 pure def openedFor(b: OpenBrowser, x: L::NativeSurface): bool = b.surface == x.id and b.gen == x.gen
 pure def closingOf(host: L::SurfaceHost, b: OpenBrowser): List[PageNotice] =
   host.surfaces.select(x => openedFor(b, x)).listMap(x => BrowserClosed({ surface: x.id }))
@@ -387,4 +386,21 @@ pure def sometimesBrowserOpenForAPage(s: PageRequests): bool = s.host.surfaces.s
 pure def sometimesBrowserOutlivesItsPage(s: PageRequests): bool = s.browsers.some(b => not(s.host.surfaces.some(x => openedFor(b, x))))
 pure def sometimesTwoBrowsersOpenForOnePage(s: PageRequests): bool =
   s.host.surfaces.some(x => s.browsers.select(b => openedFor(b, x)).length() >= 2)
+```
+
+### Each open says whether its closing will be reported, and only a browser that opens beside or over the app is waited for
+
+Android tells the shell nothing about a browser that can only open as an app
+of its own, so the shell keeps no record of it, reports no closing for it and
+never takes a return to the app for one. Each open answers with
+`reportsClosing`, true exactly when the browser opened beside or over the app,
+so the app offers its own way to load the page again when it is false.
+
+```quint
+pure def stepOnlyABrowserThatReportsItsClosingIsWaitedFor(before: PageRequests, via: str, after: PageRequests, out: List[PageNotice]): bool =
+  out.every(n => match n {
+    | BrowserOpened(o) => after.browsers ==
+        (if (o.reportsClosing) before.browsers.append({ surface: o.surface, gen: genOf(before.host, o.surface) }) else before.browsers)
+    | _ => true
+  }) and (after.browsers.length() > before.browsers.length() implies out.some(n => match n { | BrowserOpened(o) => o.reportsClosing | _ => false }))
 ```

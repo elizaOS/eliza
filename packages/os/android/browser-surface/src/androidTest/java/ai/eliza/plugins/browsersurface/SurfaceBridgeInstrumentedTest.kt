@@ -22,6 +22,7 @@ import android.webkit.SafeBrowsingResponse
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.browser.customtabs.CustomTabsService
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -528,7 +529,7 @@ class SurfaceBridgeInstrumentedTest {
         call("destroySurface") { put("id", SURFACE) }
     }
 
-    // spec/os/browser/surface/pageRequests.md, "The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported"
+    // spec/os/browser/surface/pageRequests.md, "The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported"; spec/os/browser/surface/pageRequests.md, "Each open says whether its closing will be reported, and only a browser that opens beside or over the app is waited for"
     @Test
     fun aFailedPageOpensInTheOtherBrowserAndItsClosingIsReportedOnce() {
         val loaded = listen("navigationChanged")
@@ -539,9 +540,19 @@ class SurfaceBridgeInstrumentedTest {
         call("navigate") { put("id", SURFACE).put("url", "https://127.0.0.2/shop") }
         val failed = generateSequence { reply(loaded) }.first { !it.isNull("pageError") }
         assertEquals("https://127.0.0.2/shop", failed.getString("currentUrl"))
-        val opened = answer(send("openPageInBrowser") { put("id", SURFACE) })
+        val launched = CopyOnWriteArrayList<String>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action == Intent.ACTION_VIEW) launched += intent.`package`.orEmpty()
+                return null
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        val opened = try { answer(send("openPageInBrowser") { put("id", SURFACE) }) } finally { instrumentation.removeMonitor(monitor) }
         if (opened.optString("error").contains("BROWSER_UNAVAILABLE")) return
         assertEquals(opened.toString(), "dispatched", opened.optString("status"))
+        val reports = opensBesideTheApp(launched.single())
+        assertEquals(reports, opened.getBoolean("reportsClosing"))
         fun front() = ParcelFileDescriptor.AutoCloseInputStream(
             instrumentation.uiAutomation.executeShellCommand("dumpsys activity activities")).bufferedReader().readText()
             .lines().firstOrNull { "topResumedActivity" in it }.orEmpty()
@@ -560,7 +571,7 @@ class SurfaceBridgeInstrumentedTest {
                 instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             }
         }
-        if (opened.getBoolean("reportsClosing")) assertEquals(SURFACE, reply(closed).getString("id"))
+        if (reports) assertEquals(SURFACE, reply(closed).getString("id"))
         assertTrue("one closing is reported once, and never one Android cannot see", quiet(closed))
     }
 
@@ -585,12 +596,18 @@ class SurfaceBridgeInstrumentedTest {
         assertEquals("http://127.0.0.2:${server.localPort}/shop", stopped().getString("currentUrl"))
     }
 
+    private fun opensBesideTheApp(browser: String): Boolean = browser.isNotEmpty() && instrumentation.targetContext.packageManager
+        .queryIntentServices(Intent(CustomTabsService.ACTION_CUSTOM_TABS_CONNECTION).setPackage(browser), 0).isNotEmpty()
+
+    private val launchedBrowsers = CopyOnWriteArrayList<String>()
+
     private fun browserLaunches(run: (List<String>) -> Unit) {
         val opened = CopyOnWriteArrayList<String>()
         val monitor = object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
                 if (intent.action != Intent.ACTION_VIEW) return null
                 opened += intent.dataString.orEmpty()
+                launchedBrowsers += intent.`package`.orEmpty()
                 intent.setPackage(null).setClassName(instrumentation.context, Sheet::class.java.name)
                 return null
             }
@@ -618,7 +635,9 @@ class SurfaceBridgeInstrumentedTest {
     private fun openInBrowser(method: String, requestId: String? = null, id: String = SURFACE): Boolean {
         val opened = call(method) { put("id", id); requestId?.let { put("requestId", it) } }
         assertEquals("dispatched", opened.getString("status"))
-        return opened.getBoolean("reportsClosing")
+        val reports = opensBesideTheApp(launchedBrowsers.last())
+        assertEquals(reports, opened.getBoolean("reportsClosing"))
+        return reports
     }
 
     // spec/os/browser/surface/pageRequests.md, "Another app opens only for the held link I tapped, and for a refused sign-in page the website that asked opens in a full browser only when I choose"
@@ -724,7 +743,7 @@ class SurfaceBridgeInstrumentedTest {
         assertTrue(refused("openPageInBrowser") { put("id", SURFACE) }.contains("PAGE_NOT_OPENABLE"))
     }
 
-    // spec/os/browser/surface/pageRequests.md, "The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported"
+    // spec/os/browser/surface/pageRequests.md, "The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported"; spec/os/browser/surface/pageRequests.md, "Each open says whether its closing will be reported, and only a browser that opens beside or over the app is waited for"
     @Test
     fun eachBrowserIsReportedClosedToTheSurfaceThatOpenedIt() = SecureSites(instrumentation.context).use {
         val loaded = listen("navigationChanged")
@@ -816,6 +835,44 @@ class SurfaceBridgeInstrumentedTest {
             assertTrue(navigationChanged(loaded, "/step/$step").isNull("pageError"))
         }
         assertEquals(SecureUpgrades.MOST + 1, sites.requests.count { it.startsWith("shop.site.test/step/") })
+    }
+
+    // spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"
+    @Test
+    fun aFinishedPageThatSendsItselfBackToItsHttpAddressStopsAsInsecureOnly() = SecureSites(instrumentation.context).use { sites ->
+        val loaded = listen("navigationChanged")
+        create("above-host", url = "https://shop.site.test/again")
+        val stopped = arrived(loaded) { it.optBoolean("insecureOnly") }
+        assertEquals("http://shop.site.test/again", stopped.getString("currentUrl"))
+        SystemClock.sleep(2_000)
+        assertTrue(state().getBoolean("insecureOnly"))
+        assertEquals(2, sites.requests.count { it == "shop.site.test/again" })
+        call("reloadSurface") { put("id", SURFACE) }
+        assertEquals("http://shop.site.test/again", arrived(loaded) { it.optBoolean("insecureOnly") }.getString("currentUrl"))
+        assertEquals("a reload tries the secure version once more", 3, sites.requests.count { it == "shop.site.test/again" })
+    }
+
+    // spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"
+    @Test
+    fun aLoadThatMovesOnTooOftenIsReportedOverAnEarlierBlockThatStillKeepsItsAddress() = SecureSites(instrumentation.context).use { sites ->
+        val loaded = listen("navigationChanged")
+        create("above-host", url = "https://hosting.test/shop")
+        arrived(loaded) { it.optBoolean("securityBlocked") && it.optInt("progress") == 100 }
+        openPage("http://shop.site.test/hop/${SecureUpgrades.MOST}")
+        val failed = arrived(loaded) { it.optString("pageError") == BrowserSurfaceRequests.MOVED_TOO_OFTEN }
+        assertEquals("https://shop.site.test/hop/0", failed.getString("currentUrl"))
+        assertFalse(failed.getBoolean("securityBlocked"))
+        openPage("https://store.site.test/nothing")
+        val end = SystemClock.uptimeMillis() + 20_000
+        while ("store.site.test/nothing" !in sites.requests) {
+            check(SystemClock.uptimeMillis() < end) { "the empty answer was never requested" }
+            SystemClock.sleep(100)
+        }
+        val now = state()
+        assertEquals("https://hosting.test/shop", now.getString("currentUrl"))
+        assertEquals(BrowserSurfaceRequests.CERTIFICATE_REFUSED, now.getString("pageError"))
+        assertTrue(now.getBoolean("securityBlocked"))
+        assertTrue(refused("openPageInBrowser") { put("id", SURFACE) }.contains("PAGE_NOT_OPENABLE"))
     }
 
     // spec/os/browser/surface/lifecycle.md, "A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model"

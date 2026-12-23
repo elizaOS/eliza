@@ -303,11 +303,16 @@ be someone between the person and the site, so the `http` address is not
 offered outside either. Any other failure, such as no network, is a failed
 page.
 
-An address is tried securely once for each load, and at most five addresses
-are, so addresses that point at each other never loop. A sixth ends the load
-as a failed page at its secure address, never as a site without a secure
-version, and Reload asks for it afresh. The count starts again when the app
-or the person asks for a page and when a page finishes loading.
+An address is tried securely once after the app or the person asks for a
+page, and at most five addresses are before one loads, so addresses that
+point at each other never loop. A sixth ends the load as a failed page at
+its secure address, never as a site without a secure version, and Reload
+asks for it afresh. It is reported in place of an earlier security block at
+another address; that block still holds, and is reported again if the next
+load shows no page. When a page finishes loading the count starts again, but
+the addresses already tried are remembered until the app or the person next
+asks: a page that finishes and then sends itself to an `http` address already
+tried stops there as insecure-only.
 
 ```quint
 type HttpLoad = LoadAsWritten | LoadSecurely | StopInsecure | StopMovedTooOften
@@ -324,6 +329,29 @@ pure def lawASecureVersionIsTriedOnceAndOnlyForAnHttpAddress(address: WebAddress
     (tried == StopMovedTooOften implies (not(retried) and secureTries >= mostSecureTries))
 }
 pure val secureTriesValues = Set(0, 4, 5)
+type SecureTries = { tried: List[str], sinceLoaded: int }
+type SecureTriesChange = PageAsked | TriedSecurely({ secure: str }) | PageShown
+pure def secureTriesAfter(tries: SecureTries, change: SecureTriesChange): SecureTries = match change {
+  | PageAsked => { tried: List(), sinceLoaded: 0 }
+  | TriedSecurely(t) => { tried: tries.tried.append(t.secure), sinceLoaded: tries.sinceLoaded + 1 }
+  | PageShown => { ...tries, sinceLoaded: 0 }
+}
+pure def lawOnlyAskingForAPageForgetsATriedAddress(tries: SecureTries, change: SecureTriesChange): bool = {
+  val after = secureTriesAfter(tries, change)
+  match change {
+    | PageAsked => after.tried.length() == 0 and after.sinceLoaded == 0
+    | TriedSecurely(t) => after.tried.includes(t.secure) and tries.tried.every(a => after.tried.includes(a)) and after.sinceLoaded == tries.sinceLoaded + 1
+    | PageShown => after.tried == tries.tried and after.sinceLoaded == 0
+  }
+}
+pure def lawALoadedPageSentBackToATriedAddressStops(address: WebAddress, secure: str, tries: SecureTries): bool = {
+  val after = secureTriesAfter(secureTriesAfter(tries, TriedSecurely({ secure: secure })), PageShown)
+  (address.scheme == HttpScheme and not(address.userInfo)) implies
+    httpLoad(address, false, false, after.tried.includes(secure), after.sinceLoaded) == StopInsecure
+}
+pure val secureValues = Set("https://example.test/", "https://other.test/")
+pure val triesValues: Set[SecureTries] = Set({ tried: List(), sinceLoaded: 0 }).union(Set({ tried: List("https://example.test/"), sinceLoaded: 1 }))
+pure val changeValues: Set[SecureTriesChange] = Set(PageAsked).union(Set(PageShown)).union(Set(TriedSecurely({ secure: "https://other.test/" })))
 type SecureFailure = NoSecureServer | CertificateNotAccepted | OtherLoadFailure
 pure def secureLoadFailed(upgraded: bool, failure: SecureFailure): PageResult =
   if (failure == CertificateNotAccepted) PageBlocked

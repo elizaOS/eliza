@@ -86,21 +86,30 @@ sealed interface HttpLoad {
 
 class SecureUpgrades {
     private val tried = HashSet<String>()
+    private var sinceLoaded = 0
 
-    fun restart() = tried.clear()
+    fun asked() {
+        tried.clear()
+        sinceLoaded = 0
+    }
+
+    fun loaded() {
+        sinceLoaded = 0
+    }
 
     fun next(url: String, cleartextPermitted: (String) -> Boolean): HttpLoad {
         val secure = secureVersion(url, cleartextPermitted)
         return when {
             secure == null -> HttpLoad.AsWritten
             secure in tried -> HttpLoad.StopInsecure
-            tried.size >= MOST -> HttpLoad.StopMoving(secure)
+            sinceLoaded >= MOST -> HttpLoad.StopMoving(secure)
             else -> HttpLoad.Securely(secure)
         }
     }
 
     fun started(load: HttpLoad.Securely) {
         tried.add(load.address)
+        sinceLoaded += 1
     }
 
     companion object {

@@ -502,6 +502,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         val hostSaves: MutableSet<Runnable> = mutableSetOf(),
         var flaggedUnsafe: Boolean = false,
         var insecureOnly: InsecureOnly? = null,
+        var movedTooOften: String? = null,
         val upgrades: SecureUpgrades = SecureUpgrades(),
         var upgrading: Pair<String, String>? = null,
         var askedUrl: String? = null,
@@ -529,10 +530,12 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         }
     }
 
-    private fun blockedAddress(surface: Surface): String? = surface.securityBlocked?.takeIf { surface.insecureOnly == null }
+    private fun blockedAddress(surface: Surface): String? =
+        surface.securityBlocked?.takeIf { surface.insecureOnly == null && (surface.movedTooOften ?: it) == it }
 
     private fun pageFailure(surface: Surface): String? =
-        BrowserSurfaceRequests.pageFailure(surface.pageError, blockedAddress(surface), surface.flaggedUnsafe, surface.insecureOnly != null)
+        BrowserSurfaceRequests.pageFailure(if (surface.movedTooOften == null) surface.pageError else BrowserSurfaceRequests.MOVED_TOO_OFTEN,
+            blockedAddress(surface), surface.flaggedUnsafe, surface.insecureOnly != null)
 
     private fun historyReady(surface: Surface): Boolean =
         !surface.disposed && surface.foregrounded && !surface.paused && pageFailure(surface) == null &&
@@ -892,20 +895,21 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         surface.signIn?.committedUrl = null
         surface.historyObservation = null
         closeRequests(id, surface)
+        surface.upgrades.asked()
         load()
     }
 
     private fun cleartextPermitted(host: String): Boolean =
         NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted(host)
 
-    private fun shownUrl(surface: Surface): String? = (surface.failedUrl ?: surface.webView.url)?.takeIf { it.isNotEmpty() && it != "about:blank" }
+    private fun shownUrl(surface: Surface): String? = (surface.movedTooOften ?: surface.failedUrl ?: surface.webView.url)?.takeIf { it.isNotEmpty() && it != "about:blank" }
 
     private fun endAsked(surface: Surface) {
         if (shownUrl(surface) != null) surface.askedUrl = null
     }
 
     private fun loadAsked(id: String, surface: Surface, url: String, userGesture: Boolean) {
-        surface.upgrades.restart()
+        surface.upgrades.asked()
         loadAddress(id, surface, url, userGesture, true)
     }
 
@@ -924,6 +928,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         }
         if (asked) {
             surface.insecureOnly = null
+            surface.movedTooOften = null
             surface.failedUrl = null
             surface.blockRetried = true
         }
@@ -941,8 +946,8 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         when (next) {
             is HttpLoad.StopInsecure -> reportInsecureOnly(id, surface, url, null)
             is HttpLoad.StopMoving -> {
-                surface.pageError = BrowserSurfaceRequests.MOVED_TOO_OFTEN
-                surface.failedUrl = next.address
+                surface.insecureOnly = null
+                surface.movedTooOften = next.address
                 reportStopped(id, surface)
             }
             else -> return false
@@ -952,6 +957,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
 
     private fun reportInsecureOnly(id: String, surface: Surface, address: String, secure: String?) {
         surface.insecureOnly = InsecureOnly(address, secure)
+        surface.movedTooOften = null
         reportStopped(id, surface)
     }
 
@@ -968,6 +974,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         surface.securityBlocked = address
         surface.flaggedUnsafe = flagged
         surface.insecureOnly = null
+        surface.movedTooOften = null
         surface.blockRetried = false
         surface.askedUrl = null
         surface.historyObservation = null
@@ -1336,7 +1343,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                         if (redirect) endAsked(surface)
                         return true
                     }
-                    if (request.isForMainFrame && request.hasGesture() && !redirect && surface.upgrading == null) surface.upgrades.restart()
+                    if (request.isForMainFrame && request.hasGesture() && !redirect && surface.upgrading == null) surface.upgrades.asked()
                     if (redirect) surface.upgrading = null
                     val address = if (request.isForMainFrame) SecureUpgrades.secureVersion(target, ::cleartextPermitted) ?: target else target
                     fun allow(): Boolean {
@@ -1423,6 +1430,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                         it.pageRevision += 1
                         it.pageError = null
                         it.failedUrl = null
+                        it.movedTooOften = null
                         // The error page of a blocked address commits at that address.
                         if (it.securityBlocked != url) {
                             it.securityBlocked = null
@@ -1504,6 +1512,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                     val failed = request.url.toString()
                     surface.pageError = reason
                     surface.failedUrl = failed
+                    surface.movedTooOften = null
                     surface.askedUrl = null
                     cancelSignIn(surface)
                     surface.signIn?.committedUrl = null
@@ -1518,7 +1527,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                     if (surface.webView !== view || surface.disposed) return
                     if (url == mainRequest.get() || BrowserNavigationPolicy.sameAddress(url, surface.askedUrl)) endAsked(surface)
                     if (view.url != url && surface.failedUrl != url) return
-                    if (url == mainRequest.get() && pageFailure(surface) == null) surface.upgrades.restart()
+                    if (url == mainRequest.get() && pageFailure(surface) == null) surface.upgrades.loaded()
                     surface.upgrading = null
                     if (!isLive(surface)) return
                     surface.signIn?.fields?.retry()
@@ -1999,7 +2008,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             val surface = ownedSurface(call, id, identity, "reloadSurface")
                 ?: return@runOnUiThread
             loadForHost(id, surface) {
-                val stopped = surface.insecureOnly?.address ?: surface.failedUrl?.takeIf { surface.pageError == BrowserSurfaceRequests.MOVED_TOO_OFTEN }
+                val stopped = surface.insecureOnly?.address ?: surface.movedTooOften
                 surface.blockRetried = true
                 if (stopped == null) surface.webView.reload() else loadAsked(id, surface, stopped, true)
             }
@@ -2423,6 +2432,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             packages.queryIntentActivities(anyPage, PackageManager.MATCH_ALL).map { it.activityInfo.packageName }, besideTheApp())
     }
 
+    // spec/os/browser/surface/pageRequests.md, "Each open says whether its closing will be reported, and only a browser that opens beside or over the app is waited for"
     private fun openInBrowser(call: PluginCall, id: String, surface: Surface, address: String?, code: String) {
         if (address == null) {
             call.reject("This page cannot open in another browser", "PAGE_NOT_OPENABLE")
@@ -2999,7 +3009,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         put("exists", true)
         put("foregrounded", surface.foregrounded)
         put("paused", surface.paused)
-        put("currentUrl", surfaceAddress(surface, surface.insecureOnly?.address ?: surface.securityBlocked ?: surface.failedUrl ?: surface.webView.url) ?: JSObject.NULL)
+        put("currentUrl", surfaceAddress(surface, surface.insecureOnly?.address ?: surface.movedTooOften ?: surface.securityBlocked ?: surface.failedUrl ?: surface.webView.url) ?: JSObject.NULL)
         put("process", surface.process)
         put("storage", surface.storage)
         put("owner", surface.owner)

@@ -226,7 +226,8 @@ const nativeSuites: readonly { name: string; tests: Readonly<Record<string, read
       "ai.eliza.plugins.browsersurface.BrowserNavigationPolicyTest": [
         "anHttpAddressAndroidRefusesGoesToItsSecureVersionUnchangedOtherwise", "aSecureVersionIsTriedOnceForEachLoad",
         "onlyAMissingSecureServerMakesAPageInsecureOnly", "anAddressThatChromiumLeavesUnescapedStillHasASecureVersion",
-        "oneAddressIsTheSameHoweverChromiumWritesIt", "aCertificateRefusedOnAnUpgradeMeansNoSecureVersionAndAnywhereElseBlocks",
+        "oneAddressIsTheSameHoweverChromiumWritesIt", "aCertificateRefusedOnAnUpgradeIsNeverAMissingSecureVersion",
+        "aGuardedPageIsCheckedAtTheSecureVersionOfTheAddressItMovesTo",
       ],
       "ai.eliza.plugins.browsersurface.BrowserSurfaceRequestsTest": [
         "theOtherBrowserIsTheDefaultThenOneThatOpensBesideTheAppAndNeverAWebViewShell", "onlyAnUnblockedPageOutsideTheAppOpensInAnotherBrowser",
@@ -443,6 +444,8 @@ it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Open a page in an
     "SurfaceBridgeInstrumentedTest#aSiteWithoutASecureVersionStopsAtItsHttpAddress",
     "SurfaceBridgeInstrumentedTest#aSiteWhoseSecureServerDropsTheConnectionStopsAsInsecureOnlyAndOneWithARefusedCertificateIsBlocked",
     "SurfaceBridgeInstrumentedTest#aSiteThatMovesThePageOnTooManyTimesIsAFailedPageAndOneThatLoadsStartsTheCountAgain",
+    "SurfaceBridgeInstrumentedTest#aFinishedPageThatSendsItselfBackToItsHttpAddressStopsAsInsecureOnly",
+    "SurfaceBridgeInstrumentedTest#aLoadThatMovesOnTooOftenIsReportedOverAnEarlierBlockThatStillKeepsItsAddress",
     "SurfaceBridgeInstrumentedTest#aGuardedPageThatMovesOnManyTimesStillAsksBeforeAnotherSite",
     "SurfaceBridgeInstrumentedTest#aPageStartsAtTheAppsTextSizeAndOnlyItsOwnRealmChangesIt",
     "SurfaceBridgeInstrumentedTest#theAppEndsAPagesFullScreenOnceAndThePageIsTold",

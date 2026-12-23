@@ -224,10 +224,11 @@ public final class PageRequestsReplay {
         return androidAnswered ? "AndroidRefused" : "Ended";
     }
 
-    private void openInBrowser(Surface x, boolean found) {
-        if (!found) return;
-        browsers.add(x);
-        out.add("{\"tag\":\"BrowserOpened\",\"surface\":" + quote(x.id) + ",\"href\":" + quote(x.href) + "}");
+    private void openInBrowser(Surface x, String browser) {
+        if (browser.equals("NoOtherBrowser")) return;
+        boolean beside = browser.equals("OpensBesideTheApp");
+        if (beside) browsers.add(x);
+        out.add("{\"tag\":\"BrowserOpened\",\"surface\":" + quote(x.id) + ",\"href\":" + quote(x.href) + ",\"reportsClosing\":" + beside + "}");
     }
 
     private boolean apply(Map<?, ?> e) {
@@ -363,13 +364,15 @@ public final class PageRequestsReplay {
             case "openExternalLink", "openIdentityProvider" -> {
                 Request r = waitingOn(e, type.equals("openExternalLink") ? "OtherApp" : "BlockedSignIn");
                 if (r == null) return false;
-                r.status = (Boolean) e.get("found") ? "Dispatched" : "NoHandler";
-                if (r.kind.equals("BlockedSignIn")) openInBrowser(surface(r.surface), (Boolean) e.get("found"));
+                String browser = (String) e.get("browser");
+                boolean found = browser == null ? (Boolean) e.get("found") : !browser.equals("NoOtherBrowser");
+                r.status = found ? "Dispatched" : "NoHandler";
+                if (r.kind.equals("BlockedSignIn")) openInBrowser(surface(r.surface), browser);
             }
             case "openPageInBrowser" -> {
                 String id = (String) e.get("id");
                 if (!owns(Realm.of(e.get("realm")), id)) return false;
-                openInBrowser(surface(id), (Boolean) e.get("found"));
+                openInBrowser(surface(id), (String) e.get("browser"));
             }
             case "browserClosed" -> {
                 long position = (Long) e.get("position");

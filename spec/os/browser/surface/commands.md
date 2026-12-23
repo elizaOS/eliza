@@ -202,14 +202,15 @@ pure def sometimesHistoryObserved(s: SurfaceCommands): bool = s.controls.some(c 
 
 A surface is created with its text size as a percentage, the device's own
 font size unless the app says otherwise, so the first page is drawn at the
-person's size and never redrawn. `setTextZoom` changes it, from 50 to 300, and `setMuted` its
-sound. Creating a surface that is still open with a text size is the same
-change as `setTextZoom`, and without one keeps its size; both last until the app changes them, whatever page loads, and a
-WebView that cannot mute refuses (`UNSUPPORTED`). A shown, running page may
-fill the screen, one at a time. `exitFullscreen` ends it for the person as
-Back does: the page is told and `fullscreenChanged` is reported once with
-`active: false`; on a page that does not fill the screen it does nothing. A
-load, a new page, hiding or pausing ends it the same way (shell).
+person's size and never redrawn. `setTextZoom` changes it, from 50 to 300,
+and `setMuted` its sound. Both last until the app changes them, whatever page
+loads, and a WebView that cannot mute refuses (`UNSUPPORTED`). When the app
+creates a surface that is still open again and gives a text size, the shell
+applies it as `setTextZoom`; given none, the page keeps its size. A shown,
+running page may fill the screen, one at a time. `exitFullscreen` ends it for
+the person as Back does: the page is told and `fullscreenChanged` is reported
+once with `active: false`; on a page that does not fill the screen it does
+nothing. A load, a new page, hiding or pausing ends it the same way (shell).
 
 ```quint
 pure def readable(textZoom: int): bool = textZoom >= 50 and textZoom <= 300
