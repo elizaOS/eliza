@@ -270,6 +270,20 @@ module mtproto {
     kept.media.set(key, entry)
   }
 
+  function rememberWebPage(kept: ClientCache | undefined, chat: string, raw: tl.RawMessage): void {
+    if (kept === undefined || raw.media?._ !== "messageMediaWebPage") return
+    const page = raw.media.webpage
+    if (page._ !== "webPagePending" && page._ !== "webPage") return
+    const id = page.id.toString()
+    if (id === "0") return
+    kept.webPages.delete(id)
+    if (kept.webPages.size >= knownMediaLimit) {
+      const oldest = kept.webPages.keys().next()
+      if (!oldest.done) kept.webPages.delete(oldest.value)
+    }
+    kept.webPages.set(id, chat)
+  }
+
   function extractPhotoMedia(photo: tl.RawPhoto, chat: string, messageId: number, kept?: ClientCache): TelegramMessageMedia | undefined {
     const chosen = choosePhotoSize(photo.sizes)
     if (chosen === undefined) return undefined
@@ -351,6 +365,7 @@ module mtproto {
     const media = raw._ === "message" ? extractMedia(raw, chat, kept) : undefined
     const isService = chat === serviceAccount || sender === serviceAccount
     const entities = raw._ === "message" && !isService ? extractEntities(raw) : undefined
+    if (raw._ === "message" && !isService) rememberWebPage(kept, chat, raw)
     const webPage = raw._ === "message" && !isService
       ? extractWebPage(raw.media, (photo) => extractPhotoMedia(photo, chat, raw.id, kept))
       : undefined
@@ -431,6 +446,7 @@ module mtproto {
   interface ClientCache {
     readonly photos: Map<string, ChatPhoto>
     readonly media: Map<string, KnownMedia>
+    readonly webPages: Map<string, string>
     selfPhoto?: { readonly chat: string; readonly photo: ChatPhoto }
     folders?: Promise<readonly tl.TypeDialogFilter[]>
     defaults?: Promise<MuteDefaults>
@@ -1054,6 +1070,12 @@ module mtproto {
             case "updateEditChannelMessage":
               if (update.message._ !== "messageEmpty") receive({ kind: "changed", chat: keyOf(update.message.peerId) })
               return
+            case "updateWebPage": {
+              const page = update.webpage
+              const chat = page._ === "webPage" ? cache.webPages.get(page.id.toString()) : undefined
+              receive({ kind: "changed", chat: chat ?? "" })
+              return
+            }
             case "updateReadHistoryInbox": receive({ kind: "read", chat: keyOf(update.peer) }); return
             case "updateReadChannelInbox": receive({ kind: "read", chat: `channel:${update.channelId}` }); return
             case "updateNotifySettings":
@@ -1107,7 +1129,7 @@ module mtproto {
     const cacheOf = (client: TelegramClient) => {
       const found = caches.get(client)
       if (found !== undefined) return found
-      const made: ClientCache = { photos: new Map(), media: new Map() }
+      const made: ClientCache = { photos: new Map(), media: new Map(), webPages: new Map() }
       caches.set(client, made)
       return made
     }
