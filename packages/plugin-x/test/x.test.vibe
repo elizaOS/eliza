@@ -336,6 +336,28 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.ok(countTwitterWeightedLength(postedPayloads[1]!) <= 280)
             })
 
+            const payloadsBefore = postedPayloads.length
+            const concurrent = try promise(() =>
+              Promise.allSettled([
+                service.createPostForAccount(undefined, {
+                  text: "concurrent duplicate guard",
+                  checkDuplicate: true,
+                }),
+                service.createPostForAccount(undefined, {
+                  text: "concurrent duplicate guard",
+                  checkDuplicate: true,
+                }),
+              ]),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(postedPayloads.length, payloadsBefore + 1)
+              assert.strictEqual(concurrent.filter((r) => r.status === "fulfilled").length, 1)
+              const rejected = concurrent.find((r) => r.status === "rejected") as
+                | PromiseRejectedResult
+                | undefined
+              assert.strictEqual((rejected?.reason as { code?: string })?.code, "X_POST_DUPLICATE")
+            })
+
             const cjkChunks = splitTweetContent("東京".repeat(150), 280)
             try Effect.try(() => {
               assert.strictEqual(cjkChunks.length, 3)
