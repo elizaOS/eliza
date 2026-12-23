@@ -36,8 +36,10 @@ function local(origin: Point, p: Point): readonly [number, number] {
 }
 
 export function meters(a: Point, b: Point): number {
-  const [x, y] = local(a, b)
-  return Math.round(Math.hypot(x, y))
+  const dLat = radians(b.lat - a.lat)
+  const dLng = radians(b.lng - a.lng)
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(radians(a.lat)) * Math.cos(radians(b.lat)) * Math.sin(dLng / 2) ** 2
+  return Math.round(2 * earth * Math.asin(Math.min(1, Math.sqrt(h))))
 }
 
 function toSegment(p: Point, a: Point, b: Point): { readonly away: number; readonly along: number } {

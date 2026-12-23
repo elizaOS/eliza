@@ -1,0 +1,11 @@
+// spec/maps/screen/navigation.md, "A fix moves guidance only when it is precise, fresh and close: arrival within 25 meters, a turn passed within 40 meters or after two fixes beyond 60, the route left beyond 75"
+import { assert, it } from "@effect/vitest"
+import { meters } from "../src/screen/geometry.vibe"
+
+it.effect("a fix near the pole measures its true distance to the destination (spec/maps/screen/navigation.md, \"A fix moves guidance only when it is precise, fresh and close: arrival within 25 meters, a turn passed within 40 meters or after two fixes beyond 60, the route left beyond 75\")", effect () => {
+  assert.strictEqual(meters({ lat: 89_999_900, lng: 0 }, { lat: 89_999_900, lng: 180_000_000 }), 22)
+  assert.strictEqual(meters({ lat: 89_000_000, lng: 0 }, { lat: 89_000_000, lng: 180_000_000 }), 222_390)
+  assert.strictEqual(meters({ lat: 37_774_900, lng: -122_419_400 }, { lat: 37_795_500, lng: -122_393_700 }), 3_217)
+  assert.strictEqual(meters({ lat: 0, lng: 179_900_000 }, { lat: 0, lng: -179_900_000 }), 22_239)
+  assert.strictEqual(meters({ lat: 89_999_900, lng: 0 }, { lat: 89_999_900, lng: 0 }), 0)
+})
