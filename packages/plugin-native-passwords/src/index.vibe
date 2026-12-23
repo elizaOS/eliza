@@ -57,10 +57,18 @@ export effect function listVaultMetadata(
 ): PasswordEntrySummary[]!(VaultOperationRefused | Cause.UnknownError) {
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "ListVaultMetadata")
-  // Vault ids are exact identities: entries whose ids differ only by
-  // invisible characters are distinct and all stay listed, never merged.
   const entries = try tryPromise(() => device.list())
-  return try guardPublicVaultPayload("ListVaultMetadata", "PublicVaultMetadata", entries)
+  // An id respelled with invisible characters is the same entry: list
+  // each cleaned id once (first spelling wins), never a split duplicate.
+  const seen = new Set<string>()
+  const listed = []
+  for (const entry of entries) {
+    const id = entry.id.replace(/[\p{Cf}\u200b-\u200f\ufeff]/gu, "")
+    if (id === "" || seen.has(id)) continue
+    seen.add(id)
+    listed.push(id === entry.id ? entry : { ...entry, id })
+  }
+  return try guardPublicVaultPayload("ListVaultMetadata", "PublicVaultMetadata", listed)
 }
 
 export effect function openVaultEditor(
