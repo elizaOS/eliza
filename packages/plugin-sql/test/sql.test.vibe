@@ -245,3 +245,28 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Let only one of two concurrent replacements of the same expected content win (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-publish-race", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    const created = await adapter.publishMessageContentSegments({
+      mode: "create",
+      parent: { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "original" }, createdAt: 100 },
+      segments: [],
+    })
+    assert.strictEqual(created.status, "created")
+    const replace = (text: string) => adapter.publishMessageContentSegments({
+      mode: "replace",
+      messageId: MEM_1,
+      agentId: AGENT_A,
+      expectedContent: { text: "original" },
+      replacementContent: { text },
+      removeSegmentIds: [],
+      segments: [],
+    })
+    const results = await Promise.all([replace("first"), replace("second")])
+    assert.deepStrictEqual(results.map((r) => r.status).sort(), ["conflict", "updated"])
+    const [stored] = await adapter.getMemoriesByIds([MEM_1], "messages")
+    assert.isTrue(stored?.content.text === "first" || stored?.content.text === "second")
+  }), orDie(tryPromise(() => adapter.close())))
+})
