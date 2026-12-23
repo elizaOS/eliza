@@ -136,7 +136,14 @@ module node {
     const pending = await store.findPending(prior.forkId)
     if (pending === undefined) throw new Error("The fork's conversation was not stored")
     const held = await runtime.adapter.getMemories({ roomId: pending.roomId, tableName: "messages" })
-    if (held.length !== prior.copies) await copyPrefix(runtime, source, prefixOf(source, placed, modelIdOf(placed, prior.boundary)), pending)
+    if (held.length > prior.copies) throw new Error("The fork's copied messages exceed the recorded prefix")
+    if (held.length !== prior.copies) {
+      const boundaryId = modelIdOf(placed, prior.boundary)
+      if (boundaryId === 0) throw new Error("The fork's boundary message was not stored")
+      const prefix = prefixOf(source, placed, boundaryId)
+      if (prefix.length !== prior.copies) throw new Error("The fork's prefix does not match the recorded copy count")
+      await copyPrefix(runtime, source, prefix, pending)
+    }
     return pending
   }
 
@@ -174,10 +181,7 @@ module node {
     return {
       begin: (source: ConversationRecord, request: ForkRequest, signal?: AbortSignal) =>
         runtime.roomHandlerQueue.withLease(source.roomId, () => begin(source, request), signal === undefined ? undefined : { signal }),
-      finish: async (forkId: string) => {
-        const pending = await store.findPending(forkId)
-        return pending === undefined ? undefined : store.publish(pending.id)
-      },
+      finish: (forkId: string) => store.publish(forkId),
     }
   }
 
