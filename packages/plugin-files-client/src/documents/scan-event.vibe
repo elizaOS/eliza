@@ -227,20 +227,22 @@ module edge {
       const value = civilDate(Number(match[1]), Number(match[2]), Number(match[3]))
       dates.push(value === undefined ? {} : { value })
     }
-    const yearless = (month: number, day: number, source: string) => {
+    const yearless = (month: number, day: number, source: string, span?: string) => {
       const value = context === undefined ? undefined : nextOccurrence(month, day, today)
-      dates.push(value === undefined ? {} : { value, note: `Year inferred: “${source.trim()}” has no year, so the next occurrence (${value}) is suggested.` })
+      dates.push(value === undefined ? {} : { value, note: `Year inferred: “${source.trim()}” has no year, so the next occurrence (${value}) is suggested.${span === undefined ? "" : ` ${span}`}` })
     }
-    const named = (year: string | undefined, month: number, day: number, source: string) => {
-      if (year === undefined) return yearless(month, day, source)
+    const named = (year: string | undefined, month: number, day: number, source: string, endDay?: number) => {
+      if (endDay !== undefined && endDay <= day) return dates.push({})
+      const span = endDay === undefined ? undefined : `The poster spans “${source.trim()}”, so the first day is suggested. Check the end day on the photo.`
+      if (year === undefined) return yearless(month, day, source, span)
       const value = civilDate(Number(year), month, day)
-      dates.push(value === undefined ? {} : { value })
+      dates.push(value === undefined ? {} : { value, ...(span === undefined ? {} : { note: span }) })
     }
-    for (const match of text.matchAll(new RegExp(`\\b${monthPattern}[ \\t]+(\\d{1,2})(?:st|nd|rd|th)?(?:,?[ \\t]+(\\d{4}))?\\b`, "gi"))) {
-      named(match[3], monthIndex(match[1] ?? ""), Number(match[2]), match[0])
+    for (const match of text.matchAll(new RegExp(`\\b${monthPattern}[ \\t]+(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*[-–—]\\s*(\\d{1,2})(?:st|nd|rd|th)?(?![\\d:]|\\s*[ap]\\.?m\\.?\\b))?(?:,?[ \\t]+(\\d{4}))?\\b`, "gi"))) {
+      named(match[4], monthIndex(match[1] ?? ""), Number(match[2]), match[0], match[3] === undefined ? undefined : Number(match[3]))
     }
-    for (const match of text.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[ \\t]+${monthPattern}(?:,?[ \\t]+(\\d{4}))?\\b`, "gi"))) {
-      named(match[3], monthIndex(match[2] ?? ""), Number(match[1]), match[0])
+    for (const match of text.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?(?:\\s*[-–—]\\s*(\\d{1,2})(?:st|nd|rd|th)?(?![\\d:]|\\s*[ap]\\.?m\\.?\\b))?[ \\t]+${monthPattern}(?:,?[ \\t]+(\\d{4}))?\\b`, "gi"))) {
+      named(match[4], monthIndex(match[3] ?? ""), Number(match[1]), match[0], match[2] === undefined ? undefined : Number(match[2]))
     }
     if (/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/.test(text)) {
       dates.push({})
