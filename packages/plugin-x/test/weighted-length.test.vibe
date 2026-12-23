@@ -1,0 +1,32 @@
+// spec/x/threads.md, "A thread reserves the quote URL budget on its first post and tracks exact remaining weighted text"
+import { assert, describe, it } from "@effect/vitest"
+import { countTwitterWeightedLength, splitTweetContent } from "../src/limits-and-text.vibe"
+
+const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"
+
+describe("X weighted length emoji sequences", () => {
+  it("counts one emoji sequence as two weighted characters, however it is composed", () => {
+    assert.strictEqual(countTwitterWeightedLength(family), 2)
+    assert.strictEqual(countTwitterWeightedLength("\u{1F1EE}\u{1F1E9}"), 2)
+    assert.strictEqual(countTwitterWeightedLength("\u{1F44D}\u{1F3FD}"), 2)
+    assert.strictEqual(countTwitterWeightedLength("\u2600\uFE0F"), 2)
+    assert.strictEqual(countTwitterWeightedLength("1\uFE0F\u20E3"), 2)
+    assert.strictEqual(countTwitterWeightedLength("\u{1F3F3}\uFE0F\u200D\u{1F308}"), 2)
+    assert.strictEqual(countTwitterWeightedLength(`a\u{1F44D}\u{1F3FD}b`), 4)
+  })
+
+  it("keeps single-weight text symbols and the existing URL and CJK weights", () => {
+    assert.strictEqual(countTwitterWeightedLength("\u00A9"), 1)
+    assert.strictEqual(countTwitterWeightedLength("\u00A9\uFE0F"), 2)
+    assert.strictEqual(countTwitterWeightedLength("\u00A9\uFE0E"), 3)
+    assert.strictEqual(countTwitterWeightedLength("\u2600\uFE0E"), 4)
+    assert.strictEqual(countTwitterWeightedLength("see https://example.com."), 28)
+    assert.strictEqual(countTwitterWeightedLength("\u6771\u4EAC"), 4)
+  })
+
+  it("splits a long emoji token on sequence boundaries at the weighted limit", () => {
+    const chunks = splitTweetContent(family.repeat(141), 280)
+    assert.deepStrictEqual(chunks.map((chunk) => countTwitterWeightedLength(chunk)), [280, 2])
+    assert.strictEqual(chunks.join(""), family.repeat(141))
+  })
+})
