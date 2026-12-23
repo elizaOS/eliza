@@ -1,0 +1,55 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { compareInboxItemsByReceivedAt, dedupeInboxItems } from "../src/inbox/aggregate.vibe"
+import type { InboxItem } from "../src/inbox/types.vibe"
+
+const permutations = [
+  [0, 1, 2],
+  [0, 2, 1],
+  [1, 0, 2],
+  [1, 2, 0],
+  [2, 0, 1],
+  [2, 1, 0],
+] as const
+
+it.effect("inbox items received in the same millisecond order by platform and id, not fetch order", () => effect {
+  const at = "2026-12-23T10:00:00.000Z"
+  const item = (platform: InboxItem["platform"], id: string, extra: Partial<InboxItem> = {}): InboxItem =>
+    ({ id, platform, channel: "inbox", senderName: "Ana", snippet: "hi", receivedAt: at, ...extra })
+  // An id names an item only within its platform (the dedupe key is
+  // platform::id), so the same id received in one millisecond on three
+  // platforms ties on receivedAt and id alike; only the order the
+  // platform fetches landed in separated them.
+  const tied = [item("slack", "m-1"), item("gmail", "m-1"), item("discord", "m-1")]
+  const expected = ["discord/m-1", "gmail/m-1", "slack/m-1"]
+  for (const order of permutations) {
+    const fetched = order.map((index) => tied[index]!)
+    assert.deepStrictEqual([...fetched].sort(compareInboxItemsByReceivedAt).map((row) => `${row.platform}/${row.id}`), expected)
+    assert.deepStrictEqual(dedupeInboxItems(fetched).map((row) => `${row.platform}/${row.id}`), expected)
+    // Which tied items a bounded slice keeps is the same in every
+    // fetch order.
+    assert.deepStrictEqual([...fetched].sort(compareInboxItemsByReceivedAt).slice(0, 2).map((row) => `${row.platform}/${row.id}`), expected.slice(0, 2))
+  }
+  // Which copy of a duplicated item dedupe keeps is the same however
+  // the copies arrived.
+  const copies = [item("gmail", "m-9", { snippet: "zzz" }), item("gmail", "m-9", { snippet: "aaa" })]
+  assert.strictEqual(dedupeInboxItems(copies)[0]?.snippet, "aaa")
+  assert.strictEqual(dedupeInboxItems([...copies].reverse())[0]?.snippet, "aaa")
+  // Unparseable stamps tie the same way and break by platform too.
+  const undated = [item("slack", "m-2", { receivedAt: "not-a-date" }), item("gmail", "m-2", { receivedAt: "also-not" })]
+  assert.deepStrictEqual([...undated].sort(compareInboxItemsByReceivedAt).map((row) => row.platform), ["gmail", "slack"])
+  assert.deepStrictEqual([...undated].reverse().sort(compareInboxItemsByReceivedAt).map((row) => row.platform), ["gmail", "slack"])
+  // Positive controls: a newer millisecond still lists first and beats
+  // the tie-break, an older one still lists last, dated items still
+  // list before undated ones, the same platform still breaks by id, an
+  // item compared with itself is equal, and the order is antisymmetric.
+  assert.isBelow(compareInboxItemsByReceivedAt(item("slack", "a", { receivedAt: "2026-12-23T10:00:00.001Z" }), item("discord", "z")), 0)
+  assert.isAbove(compareInboxItemsByReceivedAt(item("discord", "a", { receivedAt: "2026-12-23T09:59:59.999Z" }), item("slack", "z")), 0)
+  assert.isBelow(compareInboxItemsByReceivedAt(item("slack", "z"), item("discord", "a", { receivedAt: "nope" })), 0)
+  assert.isAbove(compareInboxItemsByReceivedAt(item("discord", "a", { receivedAt: "nope" }), item("slack", "z")), 0)
+  assert.isBelow(compareInboxItemsByReceivedAt(item("gmail", "a"), item("gmail", "b")), 0)
+  assert.isBelow(compareInboxItemsByReceivedAt(item("gmail", "m", { threadKey: "t-a" }), item("gmail", "m", { threadKey: "t-b" })), 0)
+  assert.strictEqual(compareInboxItemsByReceivedAt(item("gmail", "m"), item("gmail", "m")), 0)
+  assert.isAbove(compareInboxItemsByReceivedAt(tied[0]!, tied[1]!), 0)
+  assert.deepStrictEqual(dedupeInboxItems([]), [])
+})
