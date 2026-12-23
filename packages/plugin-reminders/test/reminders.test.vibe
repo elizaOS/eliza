@@ -9,7 +9,7 @@ import { importReminder, overdueReminders, reminderRecordsStore, ReminderRecords
 import { remindersAction, remindersProvider, remindersRoutes } from "../src/agent.vibe"
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
 import { remindersStore } from "../src/store.vibe"
-import { createItem, createList, emptyReminders } from "../src/document.vibe"
+import { createItem, createList, emptyReminders, restoreItem } from "../src/document.vibe"
 
 module node {
   import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -775,5 +775,24 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
   try Effect.try(() => assert.deepStrictEqual(
     [item.title, item.notes, list.name],
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
+  ))
+})
+
+it.effect("Restoring a reminder stores only the bounded fields a created reminder may hold (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const document = emptyReminders(start)
+  const prior: ReminderItem = {
+    id: "rem-restored", listId: "missing-list", title: ` ${"x".repeat(500)} `, notes: "n".repeat(3000),
+    dueDate: "not-a-date", dueMinute: 99999, alertMinutes: -5, recurrence: "daily", priority: "high",
+    flagged: true, subtasks: [{ id: " sub-1 ", title: " step ", done: true }, { id: "", title: "  ", done: false }],
+    completed: true, completedAtMs: null, snoozedUntilMs: -1, notifiedAtMs: 1.5, agentTaskId: "task-old",
+    revision: -3, createdAtMs: start + 1000, updatedAtMs: start,
+  }
+  const restored = restoreItem(document, start, prior).value
+  try Effect.try(() => assert.deepStrictEqual(
+    [restored.title.length, restored.notes.length, restored.dueDate, restored.dueMinute, restored.alertMinutes,
+      restored.recurrence, restored.completedAtMs, restored.snoozedUntilMs, restored.notifiedAtMs,
+      restored.agentTaskId, restored.createdAtMs, restored.revision, restored.subtasks],
+    [240, 2000, null, null, null, "none", start, null, null, null, start, 1,
+      [{ id: "sub-1", title: "step", done: true }, { id: "sub-2", title: "", done: false }]],
   ))
 })

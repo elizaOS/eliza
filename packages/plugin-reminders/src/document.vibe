@@ -367,9 +367,24 @@ export function deleteItem(document: RemindersSnapshot, now: number, id: string)
 
 export function restoreItem(document: RemindersSnapshot, now: number, prior: ReminderItem): Changed<ReminderItem> {
   const current = document.items.find((entry) => entry.id === prior.id)
+  const dueDate = prior.dueDate !== null && parseCivilDate(prior.dueDate) !== undefined ? prior.dueDate.trim() : null
   const restored: ReminderItem = {
-    ...prior, listId: knownList(document, prior.listId) ?? defaultListId, agentTaskId: current?.agentTaskId ?? null,
-    revision: Math.max(prior.revision, current?.revision ?? 0) + 1, updatedAtMs: now,
+    ...prior,
+    listId: knownList(document, prior.listId) ?? defaultListId,
+    title: capped(prior.title.trim(), 240) || "Reminder",
+    notes: capped(prior.notes.trim(), 2000),
+    dueDate,
+    dueMinute: dueDate === null || prior.dueMinute === null ? null : clamp(prior.dueMinute, 0, 1439),
+    alertMinutes: dueDate === null || prior.alertMinutes === null ? null : clamp(prior.alertMinutes, 0, 1440),
+    recurrence: dueDate === null ? "none" : prior.recurrence,
+    subtasks: subtasksOf(prior.subtasks),
+    completedAtMs: prior.completed ? prior.completedAtMs ?? now : null,
+    snoozedUntilMs: prior.snoozedUntilMs !== null && Number.isSafeInteger(prior.snoozedUntilMs) && prior.snoozedUntilMs >= 0 ? prior.snoozedUntilMs : null,
+    notifiedAtMs: prior.notifiedAtMs !== null && Number.isSafeInteger(prior.notifiedAtMs) && prior.notifiedAtMs >= 0 ? prior.notifiedAtMs : null,
+    agentTaskId: current?.agentTaskId ?? null,
+    createdAtMs: Number.isSafeInteger(prior.createdAtMs) && prior.createdAtMs >= 0 && prior.createdAtMs <= now ? prior.createdAtMs : now,
+    revision: Math.max(Number.isSafeInteger(prior.revision) && prior.revision >= 0 ? prior.revision : 0, current?.revision ?? 0) + 1,
+    updatedAtMs: now,
   }
   const items = current === undefined ? [...document.items, restored] : document.items.map((entry) => entry === current ? restored : entry)
   return { next: saved(document, now, { items }), value: restored }
