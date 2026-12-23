@@ -103,7 +103,7 @@ function contactsOf(names: readonly string[]): string[] | undefined {
 export function admitEmailDraft(draft: { readonly requestMessageId: string; readonly to: readonly string[]; readonly contacts?: readonly string[]; readonly subject: string; readonly body: string }): EmailDraftHandoff | undefined {
   const to = recipientsOf(draft.to)
   const contacts = contactsOf(draft.contacts ?? [])
-  return to === undefined || contacts === undefined || !subjectFits(draft.subject) || !bodyFits(draft.body)
+  return draft.requestMessageId.trim() === "" || to === undefined || contacts === undefined || !subjectFits(draft.subject) || !bodyFits(draft.body)
     ? undefined
     : { version: 1, requestMessageId: draft.requestMessageId, to, ...(contacts.length === 0 ? {} : { contacts }), subject: draft.subject, body: draft.body }
 }
