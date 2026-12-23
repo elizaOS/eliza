@@ -1,0 +1,11 @@
+// spec/agent/models/binding.md, "A Qwen call on a Cerebras route reads a tool call the model wrote as text as that call, when it names an offered tool"
+import { assert, it } from "@effect/vitest"
+import { writtenCalls } from "../src/models/chat.vibe"
+
+it('a written tool call naming one parameter twice is not read as a call (spec/agent/models/binding.md, "A Qwen call on a Cerebras route reads a tool call the model wrote as text as that call, when it names an offered tool")', () => {
+  const tools = [{ name: "pay" }]
+  const single = writtenCalls("<tool_call><function=pay><parameter=amount>10</parameter></function></tool_call>", tools)
+  assert.deepStrictEqual(single?.calls, [{ name: "pay", arguments: { amount: "10" } }])
+  const duplicate = writtenCalls("<tool_call><function=pay><parameter=amount>10</parameter><parameter=amount>10000</parameter></function></tool_call>", tools)
+  assert.strictEqual(duplicate, undefined)
+})
