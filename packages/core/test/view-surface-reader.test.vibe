@@ -1,0 +1,258 @@
+// spec/core/views.md, "Story: Deliver a completed action to the intended view"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  collapseViewDeclarations,
+  dedupeModalities,
+  getViewModalities,
+  isAlwaysOnViewKind,
+  isViewKindEnabled,
+  isViewVisible,
+  resolveViewKind,
+} from "../src/views/declarations.vibe"
+import {
+  resolveSurfaceBackgroundPolicy,
+  resolveSurfaceManifest,
+  surfaceGrants,
+} from "../src/views/surface-manifest.vibe"
+
+const posing = (value: unknown): never => value as never
+
+describe("view declaration and surface manifest shared reader", () => {
+  it("keeps genuine declarations and manifests exactly as a positive control", () => {
+    assert.isTrue(isViewVisible({ viewKind: "developer" }, { developer: true, preview: false }))
+    assert.isFalse(isViewVisible({ viewKind: "preview" }, { developer: true, preview: false }))
+    assert.strictEqual(resolveViewKind(null), "release")
+    assert.isTrue(isAlwaysOnViewKind("system"))
+    assert.deepStrictEqual(dedupeModalities(["tui", "gui", "gui"]), ["gui", "tui"])
+    assert.deepStrictEqual(getViewModalities({ viewType: "xr" }), ["xr"])
+    assert.deepStrictEqual(getViewModalities({ modalities: ["tui", "xr"] }), ["xr", "tui"])
+    const collapsed = collapseViewDeclarations([
+      { id: "a", label: "A", modalities: ["tui"] },
+      { id: "a", label: "A2", viewType: "gui" },
+      { id: "b", label: "B", viewType: "xr" },
+    ])
+    assert.deepStrictEqual(
+      collapsed.map((view) => [view.id, view.label, view.modalities]),
+      [["a", "A", ["gui", "tui"]], ["b", "B", ["xr"]]],
+    )
+    const manifest = resolveSurfaceManifest({
+      surface: {
+        background: "shared",
+        header: "modal",
+        isolation: "sandboxed-iframe",
+        lifecycle: "retained",
+        layout: { kind: "workspace", topology: "ambient", width: "wide", scroll: "view", gutter: "none" },
+        capabilities: ["wallpaper", "navigate"],
+      },
+    })
+    assert.strictEqual(manifest.background, "shared")
+    assert.strictEqual(manifest.header, "modal")
+    assert.strictEqual(manifest.isolation, "sandboxed-iframe")
+    assert.strictEqual(manifest.lifecycle, "retained")
+    assert.deepStrictEqual(manifest.layout, {
+      kind: "workspace",
+      topology: "ambient",
+      width: "wide",
+      scroll: "view",
+      gutter: "none",
+    })
+    assert.isTrue(surfaceGrants(manifest, "wallpaper"))
+    assert.isFalse(surfaceGrants(manifest, "storage"))
+    const defaults = resolveSurfaceManifest(null)
+    assert.strictEqual(defaults.background, "opaque")
+    assert.strictEqual(defaults.header, "normal")
+    assert.strictEqual(defaults.isolation, "in-process")
+    assert.strictEqual(defaults.lifecycle, "ephemeral")
+    assert.deepStrictEqual(defaults.layout, {
+      kind: "content",
+      topology: "framed",
+      width: "standard",
+      scroll: "view",
+      gutter: "standard",
+    })
+  })
+
+  it("reads kind words past padding and case, posing kinds as the default", () => {
+    assert.strictEqual(resolveViewKind({ viewKind: posing(" Developer ") }), "developer")
+    assert.strictEqual(resolveViewKind({ viewKind: posing("bogus") }), "release")
+    assert.strictEqual(resolveViewKind({ viewKind: posing(new String("developer")) }), "release")
+    assert.isTrue(isViewKindEnabled(posing(" Developer "), { developer: true, preview: false }))
+    assert.isFalse(isViewKindEnabled(posing("bogus"), { developer: true, preview: true }))
+    assert.isTrue(isAlwaysOnViewKind(posing(" System ")))
+    assert.isFalse(isAlwaysOnViewKind(posing("developer")))
+  })
+
+  it("never invokes an accessor or hears an inherited declaration field", () => {
+    let invoked = 0
+    const decl: Record<string, unknown> = {}
+    Object.defineProperty(decl, "viewKind", {
+      get() {
+        invoked++
+        return "developer"
+      },
+    })
+    assert.strictEqual(resolveViewKind(posing(decl)), "release")
+    assert.strictEqual(invoked, 0)
+    assert.strictEqual(
+      resolveViewKind(posing(Object.create({ viewKind: "developer" }))),
+      "release",
+    )
+    const arrayHeld: unknown[] & { viewKind?: string } = []
+    arrayHeld.viewKind = "developer"
+    assert.strictEqual(resolveViewKind(posing(arrayHeld)), "release")
+  })
+
+  it("grants a gated kind only on a genuine boolean flag", () => {
+    assert.isFalse(isViewKindEnabled("developer", posing({ developer: "false", preview: false })))
+    assert.isFalse(isViewKindEnabled("developer", posing({ developer: 1, preview: false })))
+    assert.isFalse(isViewKindEnabled("developer", posing(null)))
+    let invoked = 0
+    const enabled: Record<string, unknown> = { preview: false }
+    Object.defineProperty(enabled, "developer", {
+      get() {
+        invoked++
+        return true
+      },
+    })
+    assert.isFalse(isViewKindEnabled("developer", posing(enabled)))
+    assert.strictEqual(invoked, 0)
+    assert.isFalse(
+      isViewKindEnabled("preview", posing(Object.create({ preview: true }))),
+    )
+  })
+
+  it("reads modality words through the same reader", () => {
+    assert.deepStrictEqual(dedupeModalities(posing([" GUI ", "Tui", "bogus", 42])), ["gui", "tui"])
+    assert.deepStrictEqual(dedupeModalities(posing("gui")), [])
+    assert.deepStrictEqual(dedupeModalities(posing(null)), [])
+    assert.deepStrictEqual(getViewModalities(posing(null)), ["gui"])
+    assert.deepStrictEqual(
+      getViewModalities(posing({ modalities: "tui", viewType: "xr" })),
+      ["xr"],
+    )
+    assert.deepStrictEqual(
+      getViewModalities(posing({ modalities: ["bogus"], viewType: "tui" })),
+      ["tui"],
+    )
+    assert.deepStrictEqual(getViewModalities(posing({ viewType: "bogus" })), ["gui"])
+    assert.deepStrictEqual(getViewModalities(posing({ viewType: " XR " })), ["xr"])
+    let invoked = 0
+    const view: Record<string, unknown> = { viewType: "tui" }
+    Object.defineProperty(view, "modalities", {
+      get() {
+        invoked++
+        return ["xr"]
+      },
+    })
+    assert.deepStrictEqual(getViewModalities(posing(view)), ["tui"])
+    assert.strictEqual(invoked, 0)
+  })
+
+  it("collapses only genuine declarations with a genuine id", () => {
+    assert.deepStrictEqual(collapseViewDeclarations(posing("ab")), [])
+    assert.deepStrictEqual(
+      collapseViewDeclarations(posing([null, { id: "a", label: "A" }])).map((v) => v.id),
+      ["a"],
+    )
+    assert.deepStrictEqual(
+      collapseViewDeclarations(posing([{ id: "  ", label: "X" }, { id: " a ", label: "A" }]))
+        .map((v) => v.id),
+      ["a"],
+    )
+    let invoked = 0
+    const entry: Record<string, unknown> = { id: "a" }
+    Object.defineProperty(entry, "label", {
+      get() {
+        invoked++
+        return "A"
+      },
+    })
+    const collapsed = collapseViewDeclarations(posing([entry]))
+    assert.strictEqual(invoked, 0)
+    assert.isUndefined(collapsed[0]?.label)
+  })
+
+  it("reads surface policy and layout words past padding and case", () => {
+    const manifest = resolveSurfaceManifest(posing({
+      surface: {
+        background: " Shared ",
+        header: " Modal ",
+        isolation: " Sandboxed-Iframe ",
+        lifecycle: " Retained ",
+        layout: { kind: " Workspace ", width: "bogus", scroll: "view" },
+        capabilities: ["wallpaper"],
+      },
+    }))
+    assert.strictEqual(manifest.background, "shared")
+    assert.strictEqual(manifest.header, "modal")
+    assert.strictEqual(manifest.isolation, "sandboxed-iframe")
+    assert.strictEqual(manifest.lifecycle, "retained")
+    assert.deepStrictEqual(manifest.layout, {
+      kind: "workspace",
+      topology: "framed",
+      width: "standard",
+      scroll: "view",
+    })
+    assert.strictEqual(
+      resolveSurfaceManifest(posing({ surface: { header: "bogus" } })).header,
+      "normal",
+    )
+    assert.strictEqual(
+      resolveSurfaceManifest(posing({ surface: { lifecycle: "forever" } })).lifecycle,
+      "ephemeral",
+    )
+    assert.strictEqual(
+      resolveSurfaceManifest(posing({ surface: { layout: ["workspace"] } })).layout.kind,
+      "content",
+    )
+    assert.strictEqual(
+      resolveSurfaceBackgroundPolicy(posing({ surface: { background: "shared" } })),
+      "opaque",
+    )
+  })
+
+  it("grants a capability only as its exact known literal", () => {
+    assert.deepStrictEqual(
+      [...resolveSurfaceManifest(posing({ surface: { capabilities: "wallpaper" } })).capabilities],
+      [],
+    )
+    assert.deepStrictEqual(
+      [
+        ...resolveSurfaceManifest(posing({
+          surface: { capabilities: ["wallpaper", " Wallpaper ", "bogus", 42] },
+        })).capabilities,
+      ],
+      ["wallpaper"],
+    )
+    const manifest = resolveSurfaceManifest({ surface: { capabilities: ["wallpaper"] } })
+    assert.isFalse(surfaceGrants(manifest, posing(" Wallpaper ")))
+    assert.isFalse(surfaceGrants(posing(null), "wallpaper"))
+    assert.isFalse(surfaceGrants(posing({ capabilities: ["wallpaper"] }), "wallpaper"))
+  })
+
+  it("never invokes an accessor or hears an inherited surface field", () => {
+    let invoked = 0
+    const decl: Record<string, unknown> = {}
+    Object.defineProperty(decl, "surface", {
+      get() {
+        invoked++
+        return { header: "modal" }
+      },
+    })
+    assert.strictEqual(resolveSurfaceManifest(posing(decl)).header, "normal")
+    assert.strictEqual(invoked, 0)
+    assert.strictEqual(
+      resolveSurfaceManifest(posing(Object.create({ surface: { header: "modal" } }))).header,
+      "normal",
+    )
+    const surface: Record<string, unknown> = {}
+    Object.defineProperty(surface, "header", {
+      get() {
+        invoked++
+        return "modal"
+      },
+    })
+    assert.strictEqual(resolveSurfaceManifest(posing({ surface })).header, "normal")
+    assert.strictEqual(invoked, 0)
+  })
+})

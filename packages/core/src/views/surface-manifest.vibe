@@ -4,8 +4,10 @@ import type {
   PageLayoutManifest,
   ResolvedSurfaceManifest,
   SurfaceCapability,
+  SurfaceLifecyclePolicy,
   SurfaceManifest,
   SurfaceManifestBearer,
+  ViewHeaderPolicy,
 } from "../types/surface-manifest.vibe"
 
 export const SURFACE_ISOLATION_LEVELS = [
@@ -31,16 +33,79 @@ const DEFAULT_PAGE_LAYOUT_MANIFEST: PageLayoutManifest = Object.freeze({
   gutter: "standard",
 })
 
+// One shared reader for the whole surface-manifest family: a manifest
+// field counts only as an own data value (an accessor is never invoked and
+// an inherited or array-held field is never heard), a descriptive policy
+// or layout word only as one of its known words read past padding and
+// letter case with anything else reading as the existing default, and a
+// capability — which grants — only as its exact known literal held as an
+// own data entry of a genuine list.
+function readOwnValue(record: unknown, key: string): unknown {
+  if (!record || typeof record !== "object" || Array.isArray(record)) {
+    return undefined
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(record, key)
+  return descriptor && "value" in descriptor ? descriptor.value : undefined
+}
+
+function readWord<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  const word = typeof value === "string" ? value.trim().toLowerCase() : ""
+  return (allowed as readonly string[]).includes(word) ? (word as T) : fallback
+}
+
+function readCapabilities(value: unknown): ReadonlySet<SurfaceCapability> {
+  const capabilities = new Set<SurfaceCapability>()
+  if (!Array.isArray(value)) return capabilities
+  for (let index = 0; index < value.length; index++) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, index)
+    if (!descriptor || !("value" in descriptor)) continue
+    const entry: unknown = descriptor.value
+    if (
+      typeof entry === "string"
+      && (SURFACE_CAPABILITIES as readonly string[]).includes(entry)
+    ) {
+      capabilities.add(entry as SurfaceCapability)
+    }
+  }
+  return capabilities
+}
+
+function resolveLayout(value: unknown): PageLayoutManifest {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return DEFAULT_PAGE_LAYOUT_MANIFEST
+  }
+  const gutter = readOwnValue(value, "gutter")
+  return {
+    topology: readWord(readOwnValue(value, "topology"), ["framed", "ambient"], "framed"),
+    kind: readWord(readOwnValue(value, "kind"), ["content", "workspace", "immersive"], "content"),
+    width: readWord(
+      readOwnValue(value, "width"),
+      ["reading", "standard", "wide", "full"],
+      "standard",
+    ),
+    scroll: readWord(readOwnValue(value, "scroll"), ["shell", "view"], "view"),
+    ...(gutter === undefined
+      ? {}
+      : { gutter: readWord(gutter, ["standard", "none"], "standard") }),
+  } as PageLayoutManifest
+}
+
 export function resolveSurfaceManifest(
   decl: SurfaceManifestBearer | null | undefined,
 ): ResolvedSurfaceManifest {
-  const surface = decl?.surface
+  const surface = readOwnValue(decl, "surface")
 
-  const capabilities: ReadonlySet<SurfaceCapability> = new Set(
-    surface?.capabilities,
+  const capabilities = readCapabilities(readOwnValue(surface, "capabilities"))
+
+  const declaredBackground = readWord<AppShellBackgroundPolicy>(
+    readOwnValue(surface, "background"),
+    ["opaque", "shared"],
+    "opaque",
   )
-
-  const declaredBackground = surface?.background ?? "opaque"
 
   const background: AppShellBackgroundPolicy = declaredBackground === "shared" && capabilities.has("wallpaper")
     ? "shared"
@@ -48,12 +113,22 @@ export function resolveSurfaceManifest(
 
   return {
     background,
-    header: surface?.header ?? "normal",
-    isolation: surface?.isolation ?? "in-process",
-    lifecycle: surface?.lifecycle ?? "ephemeral",
-    layout: surface?.layout
-      ? { topology: "framed", ...surface.layout }
-      : DEFAULT_PAGE_LAYOUT_MANIFEST,
+    header: readWord<ViewHeaderPolicy>(
+      readOwnValue(surface, "header"),
+      ["normal", "fullscreen", "modal", "immersive"],
+      "normal",
+    ),
+    isolation: readWord(
+      readOwnValue(surface, "isolation"),
+      SURFACE_ISOLATION_LEVELS,
+      "in-process",
+    ),
+    lifecycle: readWord<SurfaceLifecyclePolicy>(
+      readOwnValue(surface, "lifecycle"),
+      ["ephemeral", "retained"],
+      "ephemeral",
+    ),
+    layout: resolveLayout(readOwnValue(surface, "layout")),
     capabilities,
   }
 }
@@ -68,7 +143,13 @@ export function surfaceGrants(
   manifest: ResolvedSurfaceManifest,
   capability: SurfaceCapability,
 ): boolean {
-  return manifest.capabilities.has(capability)
+  const capabilities = readOwnValue(manifest, "capabilities")
+  return (
+    capabilities instanceof Set
+    && typeof capability === "string"
+    && (SURFACE_CAPABILITIES as readonly string[]).includes(capability)
+    && capabilities.has(capability)
+  )
 }
 
 export const IMMERSIVE_WALLPAPER_SURFACE: SurfaceManifest = {

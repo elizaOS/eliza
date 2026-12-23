@@ -24,25 +24,75 @@ export const VIEW_KINDS = [
   "preview",
 ] as const
 
+// One shared reader for the whole view-declaration family: a declaration
+// field counts only as an own data value (an accessor is never invoked and
+// an inherited or array-held field is never heard), a kind/modality word
+// only as one of its known words read past padding and letter case, and an
+// enabling flag only as a genuine boolean, so a posing value can neither
+// hide a view it names nor grant one it does not.
+function readOwnValue(record: unknown, key: string): unknown {
+  if (!record || typeof record !== "object" || Array.isArray(record)) {
+    return undefined
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(record, key)
+  return descriptor && "value" in descriptor ? descriptor.value : undefined
+}
+
+function readKnownWord<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+): T | undefined {
+  const word = typeof value === "string" ? value.trim().toLowerCase() : ""
+  return (allowed as readonly string[]).includes(word) ? (word as T) : undefined
+}
+
+function readOwnEntries(value: unknown): unknown[] {
+  if (!Array.isArray(value)) return []
+  const entries: unknown[] = []
+  for (let index = 0; index < value.length; index++) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, index)
+    if (descriptor && "value" in descriptor) entries.push(descriptor.value)
+  }
+  return entries
+}
+
+function readOwnSnapshot(record: unknown): Record<string, unknown> {
+  const snapshot: Record<string, unknown> = {}
+  if (!record || typeof record !== "object" || Array.isArray(record)) {
+    return snapshot
+  }
+  for (const key of Object.keys(record)) {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key)
+    if (descriptor && "value" in descriptor) {
+      Object.defineProperty(snapshot, key, {
+        value: descriptor.value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+  }
+  return snapshot
+}
+
 export function resolveViewKind(
   decl: ViewKindBearer | null | undefined,
 ): ViewKind {
-  if (decl?.viewKind) return decl.viewKind
-  return "release"
+  return readKnownWord(readOwnValue(decl, "viewKind"), VIEW_KINDS) ?? "release"
 }
 
 export function isViewKindEnabled(
   kind: ViewKind,
   enabled: EnabledViewKinds,
 ): boolean {
-  switch (kind) {
+  switch (readKnownWord(kind, VIEW_KINDS)) {
     case "system":
     case "release":
       return true
     case "developer":
-      return enabled.developer
+      return readOwnValue(enabled, "developer") === true
     case "preview":
-      return enabled.preview
+      return readOwnValue(enabled, "preview") === true
     default:
       return false
   }
@@ -56,7 +106,8 @@ export function isViewVisible(
 }
 
 export function isAlwaysOnViewKind(kind: ViewKind): boolean {
-  return kind === "system" || kind === "release"
+  const word = readKnownWord(kind, VIEW_KINDS)
+  return word === "system" || word === "release"
 }
 
 export const VIEW_KIND_META: Record<
@@ -90,35 +141,47 @@ const MODALITY_ORDER: readonly ViewModality[] = ["gui", "xr", "tui"]
 export function dedupeModalities(
   mods: readonly ViewModality[],
 ): ViewModality[] {
-  const seen = new Set(mods)
+  const seen = new Set<ViewModality>()
+  for (const entry of readOwnEntries(mods)) {
+    const word = readKnownWord(entry, MODALITY_ORDER)
+    if (word) seen.add(word)
+  }
   return MODALITY_ORDER.filter((m) => seen.has(m))
+}
+
+function readViewType(view: unknown): ViewModality {
+  return readKnownWord(readOwnValue(view, "viewType"), MODALITY_ORDER) ?? "gui"
 }
 
 export function getViewModalities(
   view: Pick<ViewDeclaration, "modalities" | "viewType">,
 ): ViewModality[] {
-  if (view.modalities && view.modalities.length > 0) {
-    return dedupeModalities(view.modalities)
-  }
-  return [view.viewType ?? "gui"]
+  const modalities = dedupeModalities(
+    readOwnValue(view, "modalities") as readonly ViewModality[],
+  )
+  return modalities.length > 0 ? modalities : [readViewType(view)]
 }
 
 export function collapseViewDeclarations(
   views: readonly ViewDeclaration[],
 ): CollapsedView[] {
   const byId = new Map<string, CollapsedView>()
-  for (const view of views) {
+  for (const entry of readOwnEntries(views)) {
+    const rawId = readOwnValue(entry, "id")
+    const id = typeof rawId === "string" ? rawId.trim() : ""
+    if (!id) continue
+    const view = entry as ViewDeclaration
     const mods = getViewModalities(view)
-    const existing = byId.get(view.id)
+    const existing = byId.get(id)
     if (!existing) {
-      byId.set(view.id, { ...view, modalities: mods })
+      byId.set(id, { ...readOwnSnapshot(view), id, modalities: mods } as CollapsedView)
       continue
     }
     const merged = dedupeModalities([...existing.modalities, ...mods])
-    const isGui = (view.viewType ?? "gui") === "gui"
-    const baseWasGui = (existing.viewType ?? "gui") === "gui"
-    const base = isGui && !baseWasGui ? view : existing
-    byId.set(view.id, { ...base, modalities: merged })
+    const isGui = readViewType(view) === "gui"
+    const baseWasGui = readViewType(existing) === "gui"
+    const base = isGui && !baseWasGui ? readOwnSnapshot(view) : existing
+    byId.set(id, { ...base, id, modalities: merged } as CollapsedView)
   }
   return Array.from(byId.values())
 }
