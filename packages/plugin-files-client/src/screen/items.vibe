@@ -7,7 +7,7 @@ import type { Kind as PreviewKind } from "../../gen/files__screen__preview.effec
 const collator = new Intl.Collator()
 
 export function nameContains(name: string, text: string): boolean {
-  return name.toLocaleLowerCase().includes(text.toLocaleLowerCase())
+  return name.normalize("NFC").toLocaleLowerCase().includes(text.normalize("NFC").toLocaleLowerCase())
 }
 
 export function compareFileNames(first: string, second: string): number {
