@@ -245,6 +245,7 @@ module node {
                 modelUsage?: Record<string, { inputTokens?: number; outputTokens?: number }>
               }
               completed = rec.subtype === "success" && rec.is_error !== true
+              if (!completed) continue
               const usageEntry = rec.modelUsage ? Object.values(rec.modelUsage)[0] : undefined
               if (!usageEntry || typeof usageEntry.inputTokens !== "number" || typeof usageEntry.outputTokens !== "number") continue
               data = {
@@ -265,6 +266,7 @@ module node {
                 terminal = encoder.encode("data: " + JSON.stringify(value.event) + "\n\n")
                 continue
               }
+              if (terminal !== undefined) continue
               data = value.event
             }
             controller.enqueue(encoder.encode("data: " + JSON.stringify(data) + "\n\n"))
