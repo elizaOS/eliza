@@ -531,12 +531,23 @@ export interface Applied {
  */
 /** `spare`: paths whose deletion is skipped (outputs the other side never sends back). */
 export async function applyDelta(worktree: string, base: Sha, target: Sha, priority: Priority, ours?: (file: string, entry: Entry | null) => boolean, spare?: (file: string) => boolean): Promise<Applied> {
-  const delta = (await diffTrees(worktree, base, target)).filter((d) => !(d.target === null && spare?.(d.path)));
+  const allDelta = await diffTrees(worktree, base, target);
+  const spared = allDelta.filter((d) => d.target === null && spare?.(d.path));
+  const delta = allDelta.filter((d) => !spared.includes(d));
   const unsafe = delta.find((d) => !safePath(d.path));
   if (unsafe) throw new Error(`refusing to write ${JSON.stringify(unsafe.path)}`);
   const algo = target.length === 64 ? "sha256" : "sha1";
   const disk = onDisk(worktree, delta.map((d) => d.path), algo);
   const steps = planDelta(delta, (file) => disk.get(file) ?? null, priority, ours);
+  // A write at, above or below a spared deletion cannot land without removing the spared path:
+  // commitWriteTarget replaces a directory recursively, and a parent that is a spared file blocks
+  // every child. Refuse before deleting or writing anything, so the spared output survives.
+  const conflict = steps.find((step) => step.kind === "write" && spared.some((d) =>
+    step.path.startsWith(`${d.path}/`) || d.path.startsWith(`${step.path}/`)));
+  if (conflict?.kind === "write") {
+    const sparedPath = spared.find((d) => conflict.path.startsWith(`${d.path}/`) || d.path.startsWith(`${conflict.path}/`))!.path;
+    throw new Error(`refusing to write ${JSON.stringify(conflict.path)} over spared ${JSON.stringify(sparedPath)}`);
+  }
   const root = path.resolve(worktree);
   const realRoot = fs.realpathSync(root);
   const targetsByBlob = new Map<Sha, BlobTargets>();
