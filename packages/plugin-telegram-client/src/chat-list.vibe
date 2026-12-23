@@ -29,6 +29,16 @@ export function failureOf(failure: TelegramAccountFailure): Failure {
   }
 }
 
+function mergedChats(shown: readonly TelegramChat[], page: readonly TelegramChat[]): readonly TelegramChat[] {
+  const merged = [...shown]
+  for (const chat of page) {
+    const at = merged.findIndex((row) => row.chat === chat.chat)
+    if (at >= 0) merged[at] = chat
+    else merged.push(chat)
+  }
+  return merged
+}
+
 export effect function chatListScreen(client: TelegramAccountClient, limit = 25): ChatListScreen!! {
   const kept = try Ref.make(initial)
   const machine = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
@@ -52,7 +62,7 @@ export effect function chatListScreen(client: TelegramAccountClient, limit = 25)
       }
       return
     }
-    try Ref.update(rows, (shown) => effect.cursor === "" ? page.chats : [...shown, ...page.chats])
+    try Ref.update(rows, (shown) => mergedChats(effect.cursor === "" ? [] : shown, page.chats))
     try Ref.set(folders, page.folders)
   }
 

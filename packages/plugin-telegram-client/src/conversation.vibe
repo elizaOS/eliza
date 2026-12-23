@@ -22,11 +22,21 @@ function failedChange(failure: TelegramAccountFailure): Change {
   return failure._tag === "TelegramAccountRefused" ? { outcome: "not-delivered", reason: failure.code } : { outcome: "unknown" }
 }
 
+function mergedMessages(shown: readonly TelegramMessage[], page: readonly TelegramMessage[]): readonly TelegramMessage[] {
+  const merged = [...shown]
+  for (const message of page) {
+    const at = merged.findIndex((row) => row.id === message.id)
+    if (at >= 0) merged[at] = message
+    else merged.push(message)
+  }
+  return merged.sort((left, right) => right.id - left.id)
+}
+
 function shownAfter(rows: readonly TelegramMessage[], effect: Changing, change: Change): readonly TelegramMessage[] {
   if (change.outcome !== "delivered") return rows
   const message = change.message
   switch (effect.tag) {
-    case "SendMessage": return message === undefined ? rows : [message, ...rows]
+    case "SendMessage": return message === undefined ? rows : mergedMessages(rows, [message])
     case "DeleteMessage": return rows.filter((row) => row.id !== effect.msg)
     case "EditMessage":
     case "ReactMessage": return message === undefined ? rows : rows.map((row) => row.id === message.id ? message : row)
@@ -64,7 +74,7 @@ export effect function conversationScreen(client: TelegramAccountClient): Conver
           if (page !== undefined) fileReceipt("telegram__conversation", effect.tag, moved)
           const taken = machine.send(answer) catch () => undefined
           if (taken === undefined || page === undefined) break
-          try Ref.update(rows, (shown) => effect.cursor === "" ? page.messages : [...shown, ...page.messages])
+          try Ref.update(rows, (shown) => mergedMessages(effect.cursor === "" ? [] : shown, page.messages))
           if (effect.cursor === "" && taken.state.front) try report(effect.chat)
           try carry(taken)
           break
