@@ -25,7 +25,7 @@ export function disableReasonWritten(comment: string): boolean {
   const after = rule < 0 ? "" : comment.slice(rule + "design-system/no-literal-colors".length)
   const match = after.match(/^(?:\s*,\s*[\w@/-]+)*\s+--\s+([\s\S]*)$/)
   const reason = match ? match[1] : ""
-  return reason.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+  return reason.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2800\u3164\ufeff]/gu, "").trim().length > 0
 }
 
 const noLiteralColors = {
