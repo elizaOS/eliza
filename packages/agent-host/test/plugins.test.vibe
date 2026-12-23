@@ -97,7 +97,17 @@ const productV2 = {
   routes: [{ ...productPlugin.routes[0], handler: () => Promise.resolve({ status: 200, body: { pong: 2 } }) }],
 } satisfies AgentPlugin
 
+const mutatingSwap: AgentPlugin = {
+  ...productV2,
+  routes: [...productV2.routes],
+  init: () => {
+    ;(mutatingSwap.routes as Array<(typeof productV2.routes)[number]>).push({ ...productV2.routes[0], path: "/api/conversations/product" })
+    return Promise.resolve()
+  },
+}
+
 const swapAttempts: ReadonlyArray<readonly [string, unknown]> = [
+  ["route added while registering", mutatingSwap],
   ["route claim", { ...productV2, routes: [{ ...productV2.routes[0], path: "/api/conversations/product" }] }],
   ["action claim", { ...productV2, actions: [...productV2.actions, { ...productV2.actions[0], name: "REPLY" }] }],
   ["register throws", { ...productV2, init: () => Promise.reject(new Error("v3 init failed")) }],
@@ -147,6 +157,7 @@ it.effect(`A malformed product route refuses the whole list, then a corrected la
     anonymous: 401,
     swapped: { tag: "Swapped", name: productPlugin.name, generation: 2 },
     attempts: [
+      ["route added while registering", { tag: "Restored", name: productPlugin.name, cause: "RouteClaimed" }],
       ["route claim", { tag: "Restored", name: productPlugin.name, cause: "RouteClaimed" }],
       ["action claim", { tag: "Restored", name: productPlugin.name, cause: "ActionClaimed" }],
       ["register throws", { tag: "Unregistered", name: productPlugin.name }],

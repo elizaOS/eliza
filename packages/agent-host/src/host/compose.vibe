@@ -166,11 +166,14 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
     const prefixes = routePrefixes(product)
     const claimed = overlaps(prefixes, state.moduleRoutes)
     const actions = claimed ? [] : try register(runtime, product)
+    // Registration can change the routes a plugin declares (its init runs there): the plan
+    // judges the routes it will actually serve, not the ones read before registering.
+    const servedPrefixes = claimed ? prefixes : routePrefixes(product)
     if (!claimed) {
       registered.set(name, product)
       routesByPlugin.set(name, product.routes ?? [])
     }
-    try orDie(plan.send({ type: "registerProduct", actions, routes: prefixes }))
+    try orDie(plan.send({ type: "registerProduct", actions, routes: servedPrefixes }))
     state = try settled(plan, name)
   }
   if (state.worker.tag === "Unverified") {
@@ -225,8 +228,13 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
         return try failedSwap(try restore(previous))
       }
       const actions = [...new Set([...declared, ...ownedActions(runtime, next.name)])]
-      if (swapClaims(began.value, actions, routes, listAccepted).tag !== "Swapped" && !(try restore(previous))) return try failedSwap(false)
-      const settledPlan = try orDie(plan.send({ type: "finishSwap", actions, routes, listAccepted }))
+      // As with actions above, routes are re-read after registration: init can add a route
+      // claiming another owner's prefix that the pre-reload list never showed.
+      const servedRoutes = routePrefixes(next)
+      candidate.set(next.name, next.routes ?? [])
+      const servedListAccepted = Effect.try({ try: () => pluginRouteListAccepted(routesOf(candidate)), catch: () => new ModuleRefused({ module: next.name, reason: "The route list was refused whole" }) }) catch () => false
+      if (swapClaims(began.value, actions, servedRoutes, servedListAccepted).tag !== "Swapped" && !(try restore(previous))) return try failedSwap(false)
+      const settledPlan = try orDie(plan.send({ type: "finishSwap", actions, routes: servedRoutes, listAccepted: servedListAccepted }))
       if (settledPlan.lastSwap.tag === "Swapped") {
         registered.set(next.name, next)
         routesByPlugin.set(next.name, next.routes ?? [])
