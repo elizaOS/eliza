@@ -1,0 +1,13 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackDeleteWire } from "../src/wire.schema.vibe"
+
+it("no Slack message is deleted in a blank channel at a blank time", () => {
+  const del = { channel: "C1", ts: "1700000000.000100" }
+  const decode = Schema.decodeUnknownOption(SlackDeleteWire)
+  assert.isTrue(Option.isNone(decode({ ...del, channel: "" })))
+  assert.isTrue(Option.isNone(decode({ ...del, channel: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...del, ts: "" })))
+  assert.isTrue(Option.isNone(decode({ ...del, ts: "\t" })))
+  assert.isTrue(Option.isSome(decode(del)))
+})
