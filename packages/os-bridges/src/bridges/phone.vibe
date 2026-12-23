@@ -282,6 +282,7 @@ effect function placeCall(plugin: PhoneNativePlugin, number: string) {
 effect function parseCallLog(raw: unknown, limit: number) {
   const { calls } = try parsed("listRecentCalls", CallLog, raw)
   if (calls.length > limit + 1) try malformed("listRecentCalls", "The page is longer than its limit and lookahead")
+  if (new Set(calls.map((call) => call.id)).size !== calls.length) try malformed("listRecentCalls", "A call row is repeated")
   return calls.map((call): TelephonyCallLogEntry => ({ ...call }))
 }
 
