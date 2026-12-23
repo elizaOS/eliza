@@ -1256,6 +1256,28 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
   )
 })
 
+it.effect('Background sessions past the retained cap are evicted on list, not only on the next start (spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts")', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("ct-bg-retain-"))
+  const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: root }))
+  try Effect.ensuring(
+    effect {
+      const bg = env.services.get(BACKGROUND_SHELL_SERVICE) as BackgroundShellService
+      const rooms = Array.from({ length: 65 }, (_, i) => `room-bg-retain-${i}`)
+      for (const room of rooms) {
+        const started = bg.startSession({ conversationId: room, command: "true", cwd: root })
+        assert.equal(started.ok, true)
+      }
+      try tryPromise(() => waitBriefly(2000))
+      const retained = rooms.reduce((sum, room) => sum + bg.list(room).length, 0)
+      try check(() => assert.equal(retained, 64))
+    },
+    Effect.ignore(effect {
+      try tryPromise(() => env.stopAll())
+      try tryPromise(() => removeDir(root))
+    }),
+  )
+})
+
 it.effect('WORKTREE enter and exit with real git repo, dynamic sandbox roots, and LIFO cwd restoration (spec/codingTools/worktree.md, "Story: Enter and exit git worktrees without losing the previous working directory")', effect () => {
   const parent = try tryPromise(() => makeTempWorkspace("ct-wt-"))
   const repo = joinFs(parent, "repo")
