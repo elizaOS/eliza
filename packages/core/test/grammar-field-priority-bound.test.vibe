@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedGrammarFieldPriority } from "../src/runtime/response-grammar.vibe"
+
+it("NaN grammar field priority falls back to the default", () => {
+  assert.strictEqual(boundedGrammarFieldPriority(Number.NaN, 100), 100)
+  assert.strictEqual(boundedGrammarFieldPriority(Number.POSITIVE_INFINITY, 100), 100)
+  assert.strictEqual(boundedGrammarFieldPriority(undefined, 100), 100)
+  assert.strictEqual(boundedGrammarFieldPriority(10, 100), 10)
+})
