@@ -290,6 +290,14 @@ describe("Membership codes (spec/cloud/billing/grantCodes.md)", () => {
     const throttled = try redeem(code, "member-throttled")
     const throttledOutcome = try Schema.decodeUnknownEffect(refusedCode)(throttled.body)
     const periods = try sql(cloud, "SELECT organization_id, count(*)::int AS count FROM allowance_periods WHERE organization_id IN ('org-member','org-member-peer') AND starts_with(key, 'grant/') AND status = 'closed' GROUP BY organization_id ORDER BY organization_id", [])
+    let movedAttempts = 0
+    const moved = cloud.inside(operate(["grants", "revoke"], [{
+      words: ["grants", "revoke"], operatorCommand: "RevokeGrants", valued: [], repeated: [], switches: [],
+      run: () => effect {
+        movedAttempts += 1
+        throw { _tag: "GrantRevocationMoved" }
+      }
+    }])) catch (failure) => failure._tag
     try check(() => assert.deepStrictEqual(
       [issued.status, original.replayed, original.grant.planKey, original.grant.effectiveUntil, original.plan,
         peerIssued.status, peer.replayed, peer.grant.id !== original.grant.id, peer.plan,
@@ -297,7 +305,7 @@ describe("Membership codes (spec/cloud/billing/grantCodes.md)", () => {
         memberLimits.status, memberAfterIndividual.plan.key,
         disabled, replayed.status, replay, revoked, retired.status, after, limits.status, snapshot.plan, snapshot.grant?.revoked,
         peerRetired.status, afterPeer, invalid.status, invalidOutcome.error, unknown.status, unknownOutcome.error,
-        throttled.status, throttledOutcome.error, periods.map(({ organization_id, count }) => [organization_id, count]), refusals],
+        throttled.status, throttledOutcome.error, periods.map(({ organization_id, count }) => [organization_id, count]), refusals, moved, movedAttempts],
       [200, false, "plus_monthly", null, { key: "plus_monthly", source: "grant", effectiveUntil: null },
         200, false, true, original.plan,
         "OperatorUsageInvalid", "OperatorUsageInvalid", { kind: "done", lines: ["1 grants revoked"] }, { kind: "done", lines: ["0 grants revoked"] },
@@ -307,7 +315,7 @@ describe("Membership codes (spec/cloud/billing/grantCodes.md)", () => {
         200, { key: "free", source: "free", effectiveUntil: null }, true,
         200, { kind: "ended", id: peer.grant.id, planKey: "plus_monthly" }, 400, "grant_code_invalid", 400, "grant_code_invalid", 429, "rate_limited",
         [["org-member", 3], ["org-member-peer", 3]],
-        [[400, "grant_code_invalid"], [409, "idempotency_conflict"], [409, "subscription_grant_already_redeemed"], [409, "subscription_grant_paid_plan_active"]]]
+        [[400, "grant_code_invalid"], [409, "idempotency_conflict"], [409, "subscription_grant_already_redeemed"], [409, "subscription_grant_paid_plan_active"]], "GrantRevocationMoved", 10]
     ))
   }), 60_000)
 })
