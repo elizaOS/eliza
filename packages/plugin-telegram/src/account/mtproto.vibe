@@ -117,6 +117,27 @@ module mtproto {
     readonly peers: readonly KeptPeer[]
   }
 
+  /**
+   * Total order for the peers a kept-file snapshot persists: most recently
+   * updated first, ties broken by marked peer id. `updated` is a
+   * millisecond stamp (`Date.now()` in mtcute's peers service), and one
+   * update batch stores every peer it carries within the same millisecond,
+   * so same-stamp peers are common; sorting by `updated` alone kept Map
+   * insertion order — restore-file order, then arrival — and the
+   * `keptPeerLimit` slice then persisted whichever tied peers happened to
+   * be inserted first, forgetting the rest on the next restore. The marked
+   * id is unique here — entities are a Map keyed by it, with users, chats,
+   * and channels in disjoint marked ranges — so it makes the order total.
+   */
+  export function keptPeerOrder(
+    left: { readonly id: number; readonly updated: number },
+    right: { readonly id: number; readonly updated: number },
+  ): number {
+    const byUpdated = right.updated - left.updated
+    if (byUpdated !== 0) return byUpdated
+    return left.id - right.id
+  }
+
   const keptUpdatesPrefix = "updates_"
 
   function isKeptPeer(value: unknown): value is KeptPeer {
@@ -185,7 +206,7 @@ module mtproto {
     }
     function snapshot(): Kept {
       const updates = [...kv.state].flatMap(([key, value]) => key.startsWith(keptUpdatesPrefix) ? [[key, Buffer.from(value).toString("base64")] as const] : [])
-      const known = [...peers.state.entities.values()].filter((peer) => !peer.isMin).sort((a, b) => b.updated - a.updated).slice(0, keptPeerLimit)
+      const known = [...peers.state.entities.values()].filter((peer) => !peer.isMin).sort(keptPeerOrder).slice(0, keptPeerLimit)
       return {
         updates,
         peers: known.map((peer) => ({ id: peer.id, accessHash: peer.accessHash, usernames: peer.usernames, updated: peer.updated, ...(peer.phone === undefined ? {} : { phone: peer.phone }), complete: Buffer.from(peer.complete).toString("base64") })),

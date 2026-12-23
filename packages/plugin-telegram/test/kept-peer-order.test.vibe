@@ -1,0 +1,38 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"
+import { assert, it } from "@effect/vitest"
+import { keptPeerOrder } from "../src/account/mtproto.vibe"
+
+const permutations = [
+  [0, 1, 2],
+  [0, 2, 1],
+  [1, 0, 2],
+  [1, 2, 0],
+  [2, 0, 1],
+  [2, 1, 0],
+] as const
+
+it.effect("kept peers sharing an updated millisecond order by marked id, not insertion order", () => effect {
+  const peer = (id: number, updated: number) => ({ id, updated })
+  // One update batch stores every peer it carries within the same
+  // millisecond, so same-stamp peers are common. Marked ids: a user, a
+  // chat (negated), and a channel (the -100… marked range) — disjoint
+  // ranges, and entities are a Map keyed by the marked id, so no two
+  // kept peers share one.
+  const tied = [peer(30, 1000), peer(-10, 1000), peer(-1000000000020, 1000)]
+  const expected = [-1000000000020, -10, 30]
+  for (const order of permutations) {
+    const arrival = order.map((index) => tied[index])
+    assert.deepStrictEqual([...arrival].sort(keptPeerOrder).map((row) => row.id), expected)
+    // Which tied peers survive a bounded kept-file slice is the same in
+    // every insertion order (restore-file order, then arrival).
+    assert.deepStrictEqual([...arrival].sort(keptPeerOrder).slice(0, 2).map((row) => row.id), expected.slice(0, 2))
+  }
+  // Positive controls: a more recently updated peer still lists first and
+  // beats the tie-break, a peer compared with itself is equal, and the
+  // order is antisymmetric across the marked ranges.
+  assert.isBelow(keptPeerOrder(peer(99, 2000), peer(-1000000000020, 1000)), 0)
+  assert.isAbove(keptPeerOrder(peer(-1000000000020, 1000), peer(99, 2000)), 0)
+  assert.strictEqual(keptPeerOrder(peer(-10, 1000), peer(-10, 1000)), 0)
+  assert.isBelow(keptPeerOrder(peer(-10, 1000), peer(30, 1000)), 0)
+  assert.isAbove(keptPeerOrder(peer(30, 1000), peer(-10, 1000)), 0)
+})
