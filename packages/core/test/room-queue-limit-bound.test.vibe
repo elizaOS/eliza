@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRoomQueueLimit } from "../src/runtime/room-handler-queue.vibe"
+
+it("NaN room queue limits fall back to the defaults", () => {
+  assert.strictEqual(boundedRoomQueueLimit(Number.NaN, 32), 32)
+  assert.strictEqual(boundedRoomQueueLimit(Number.NaN, 512), 512)
+  assert.strictEqual(boundedRoomQueueLimit(Number.NaN, 256), 256)
+  assert.strictEqual(boundedRoomQueueLimit(undefined, 32), 32)
+  assert.strictEqual(boundedRoomQueueLimit(4, 32), 4)
+})
