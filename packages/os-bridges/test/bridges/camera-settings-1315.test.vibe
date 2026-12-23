@@ -1,0 +1,25 @@
+// spec/os/android/camera.md, "Story: See the live view I opened"
+import { assert, it } from "@effect/vitest"
+import { cameraClient } from "../../src/bridges/camera.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no camera settings are read at a zoom, sensitivity or shutter they cannot hold", () => effect {
+  let reply: unknown
+  const camera = cameraClient({ getSettings: async () => reply } as unknown as Parameters<typeof cameraClient>[0])
+  const settings = { flash: "auto", zoom: 2, focusMode: "continuous", exposureMode: "auto", exposureCompensation: 0, whiteBalance: "auto", iso: 200, shutterSpeed: 0.01 }
+
+  for (const bad of [
+    { ...settings, zoom: 0 },
+    { ...settings, zoom: -2 },
+    { ...settings, iso: 0 },
+    { ...settings, iso: -100 },
+    { ...settings, shutterSpeed: 0 },
+    { ...settings, shutterSpeed: -0.01 },
+  ]) {
+    reply = { settings: bad }
+    assert.strictEqual(try promise(() => failureOf(camera.getSettings())), "MalformedReply")
+  }
+  reply = { settings }
+  assert.strictEqual((try promise(() => camera.getSettings())).settings.zoom, 2)
+})
