@@ -1,0 +1,49 @@
+import { assert, describe, it } from "@effect/vitest"
+import { sanitizeTrajectoryJsonValue } from "../src/services/trajectory-json.vibe"
+
+describe("sanitizeTrajectoryJsonValue errors", () => {
+  it("keeps the cause chain and own error fields", () => {
+    const root = new Error("connection refused") as Error & { code: string }
+    root.code = "ECONNREFUSED"
+    const wrapped = new Error("provider request failed", {
+      cause: root,
+    }) as Error & { statusCode: number }
+    wrapped.statusCode = 503
+    const sanitized = sanitizeTrajectoryJsonValue(wrapped) as Record<
+      string,
+      unknown
+    >
+    assert.strictEqual(sanitized.name, "Error")
+    assert.strictEqual(sanitized.message, "provider request failed")
+    assert.strictEqual(sanitized.statusCode, 503)
+    const cause = sanitized.cause as Record<string, unknown>
+    assert.strictEqual(cause.message, "connection refused")
+    assert.strictEqual(cause.code, "ECONNREFUSED")
+  })
+
+  it("marks a cyclic cause instead of recursing forever", () => {
+    const cyclic = new Error("cyclic failure") as Error & { cause?: unknown }
+    cyclic.cause = cyclic
+    const sanitized = sanitizeTrajectoryJsonValue(cyclic) as Record<
+      string,
+      unknown
+    >
+    assert.strictEqual(sanitized.cause, "[Circular]")
+  })
+
+  it("keeps the member errors of an aggregate error", () => {
+    const aggregate = new AggregateError(
+      [new Error("first"), new Error("second")],
+      "both failed",
+    )
+    const sanitized = sanitizeTrajectoryJsonValue(aggregate) as Record<
+      string,
+      unknown
+    >
+    const errors = sanitized.errors as Array<Record<string, unknown>>
+    assert.deepStrictEqual(
+      errors.map((entry) => entry.message),
+      ["first", "second"],
+    )
+  })
+})
