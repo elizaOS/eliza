@@ -117,6 +117,21 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
           assert.strictEqual(ranked.length, 1)
           assert.strictEqual(ranked[0]?.id, MEM_1)
 
+          const otherAgent = "00000000-0000-0000-0000-000000000002" as UUID
+          const rawDb = await adapter.getConnection()
+          rawDb.prepare("INSERT INTO eliza_memories (id, agent_id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+            .run("00000000-0000-0000-0000-000000000052", otherAgent, ENTITY_1, ROOM_1, WORLD_1, "messages", 0, 30, "[1,0]", JSON.stringify({ id: "00000000-0000-0000-0000-000000000052", agentId: otherAgent, embedding: [1, 0] }))
+          assert.deepStrictEqual(await adapter.clearEmbeddingsOutsideActiveDimension(), [])
+          const otherRow = rawDb.prepare("SELECT embedding FROM eliza_memories WHERE id = ?").get("00000000-0000-0000-0000-000000000052")
+          assert.strictEqual(otherRow?.embedding, "[1,0]")
+          let pairingRefused = false
+          try {
+            await adapter.getPairingRequests([{ channel: "cli", agentId: otherAgent }])
+          } catch {
+            pairingRefused = true
+          }
+          assert.isTrue(pairingRefused)
+
           const relIds = await adapter.createRelationships([{ sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2, tags: ["colleague"] }])
           assert.strictEqual(relIds.length, 1)
           const rels = await adapter.getRelationships({ entityIds: [ENTITY_1], tags: ["colleague"] })
