@@ -4,6 +4,7 @@ import {
   promptTriggersServiceType, scheduledTasksServiceType,
   type PromptTriggersApi, type SavedTrigger, type ScheduledTaskView, type ScheduledTasksApi, type TriggerDraft,
 } from "@elizaos/agent-host"
+import { compareWorkflowName } from "./name-order.vibe"
 import { serviceWith } from "./runtime.vibe"
 import { clockWords, spokenName, type Schedule } from "./when.vibe"
 
@@ -79,7 +80,7 @@ function taskRow(task: ScheduledTaskView, ownerZone: string): AutomationRow {
 }
 
 function sorted(rows: readonly AutomationRow[]): AutomationRow[] {
-  return [...rows].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+  return [...rows].sort((a, b) => compareWorkflowName(a.name, b.name) || compareWorkflowName(a.id, b.id))
 }
 
 export effect function otherAutomations(runtime: IAgentRuntime, ownerZone: string): OtherAutomations!! {
