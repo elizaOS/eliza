@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPtySize } from "../src/bun-pty-spawn.vibe"
+
+it("NaN terminal size bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedPtySize(Number.NaN, 120), 120)
+  assert.strictEqual(boundedPtySize(Number.POSITIVE_INFINITY, 30), 30)
+  assert.strictEqual(boundedPtySize(undefined, 120), 120)
+  assert.strictEqual(boundedPtySize(80, 120), 80)
+})
