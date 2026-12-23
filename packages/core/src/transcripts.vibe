@@ -234,6 +234,10 @@ export interface TranscriptKnowledgeFragment {
 
 export const TRANSCRIPT_FRAGMENT_MAX_CHARS = 2000
 
+export function boundedTranscriptBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 error InvalidFragmentLimit { message: string }
 error MissingSegmentId { message: string }
 error InvalidSegmentTiming { message: string }
@@ -242,6 +246,7 @@ effect function transcriptKnowledgeFragments(
   segments: ReadonlyArray<TranscriptSegment>,
   maxChars = TRANSCRIPT_FRAGMENT_MAX_CHARS,
 ) {
+  maxChars = boundedTranscriptBound(maxChars, TRANSCRIPT_FRAGMENT_MAX_CHARS)
   if (!Number.isFinite(maxChars) || maxChars <= 0) {
     throw new InvalidFragmentLimit({
       message: `transcriptKnowledgeFragments: maxChars must be a positive finite number, got ${String(maxChars)}`,
@@ -551,6 +556,8 @@ effect function validateAsrWordTimings(
   audioDurationMs = 0,
   toleranceMs = 1,
 ) {
+  audioDurationMs = boundedTranscriptBound(audioDurationMs, 0)
+  toleranceMs = boundedTranscriptBound(toleranceMs, 1)
   if (!Number.isFinite(audioDurationMs) || audioDurationMs < 0) {
     throw new InvalidTimingBound({
       message: `validateAsrWordTimings: audioDurationMs must be a non-negative finite number, got ${String(audioDurationMs)}`,
