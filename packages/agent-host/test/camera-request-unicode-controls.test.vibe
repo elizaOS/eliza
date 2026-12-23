@@ -1,0 +1,24 @@
+// spec/agent/deviceActions/surfaces.md, "A photo runs without its card only when the owner's own message asks for one now"
+import { assert, it } from "@effect/vitest"
+import { cameraWords } from "../src/device-actions/proposal/surfaces/camera-request.ts"
+
+it.effect("cameraWords flags Unicode line/paragraph separators, C1 controls, and bidi overrides as hasControl and rejects direct capture", effect () => {
+  const lineSep = cameraWords("take a\u2028photo", "Eliza")
+  const paraSep = cameraWords("take a photo\u2029", "Eliza")
+  const nel = cameraWords("take a photo\u0085", "Eliza")
+  const bidi = cameraWords("\u202Etake a photo", "Eliza")
+  const clean = cameraWords("take a photo", "Eliza")
+
+  try Effect.try(() => {
+    assert.isTrue(lineSep.hasControl)
+    assert.isFalse(lineSep.commanded)
+    assert.isTrue(paraSep.hasControl)
+    assert.isFalse(paraSep.commanded)
+    assert.isTrue(nel.hasControl)
+    assert.isFalse(nel.commanded)
+    assert.isTrue(bidi.hasControl)
+    assert.isFalse(bidi.commanded)
+    assert.isFalse(clean.hasControl)
+    assert.isTrue(clean.commanded)
+  })
+})

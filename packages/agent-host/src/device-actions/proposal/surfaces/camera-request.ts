@@ -1,7 +1,7 @@
 // spec/agent/deviceActions/surfaces.md, "A photo runs without its card only when the owner's own message asks for one now"; spec/agent/deviceActions/surfaces.md, "A named camera is captured only as the owner requested and the phone supports"
 import { cameraWordsMaxUnits, type CameraWords } from "../../../../gen/agent__deviceActions__surfaces.ts";
 
-const CONTROL = /(?=\p{ASCII})\p{Cc}/u;
+const CONTROL = /[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]/u;
 const FRONT = /^(?:front|front-facing|selfie)$/i;
 const BACK = /^(?:back|rear|rear-facing|main)$/i;
 const cameraName = "front|front-facing|selfie|back|rear|rear-facing|main";
