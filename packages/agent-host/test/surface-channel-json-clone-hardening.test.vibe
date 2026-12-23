@@ -1,0 +1,59 @@
+// spec/agent/surfaceChannel.md, "Story: Retire delivered page commands without repeating a possible effect"
+import { assert, it } from "@effect/vitest"
+import { openSurfaceChannel, type SurfaceChannel } from "../src/tasks/surface-channel.vibe"
+
+interface Reply { readonly status: number; readonly body: unknown }
+
+effect function routeCall(channel: SurfaceChannel, path: string, body: unknown, signal: AbortSignal = new AbortController().signal) {
+  const route = channel.routes.find((candidate) => candidate.path === `/api/surface/${path}`)
+  if (route === undefined) return try Effect.die(`no route ${path}`)
+  const answer = try promise(async () => await route.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body, signal }))
+  return answer as Reply
+}
+
+effect function settle() {
+  for (let round = 0; round < 20; round += 1) try Effect.yieldNow
+}
+
+it.live("surface channel decodes the JSON-cloned request and reply payload instead of raw live properties with toJSON", effect () => {
+  const channel = try openSurfaceChannel()
+  try ensuring(effect {
+    // 1. A connect body whose toJSON() hides invalid/empty payload must be decoded from the JSON clone, not live properties
+    const spoofedConnect = {
+      clientId: "page-1",
+      epoch: 1,
+      toJSON() {
+        return {}
+      },
+    }
+    const connectAttempt = try routeCall(channel, "connect", spoofedConnect)
+
+    // 2. Establish a real connection (higher epoch so even if step 1 falsely succeeded we don't hang) and send a command
+    const realConnect = try routeCall(channel, "connect", { clientId: "page-1", epoch: 2 })
+    const connectionId = (realConnect.body as { connectionId: string }).connectionId
+    const sent = try fork channel.send({ connectionId, effect: false, input: { read: "title" } })
+    try settle()
+    const pulled = try routeCall(channel, "pull", { connectionId })
+    const cmdId = (pulled.body as { command: { id: string } | null }).command?.id ?? ""
+
+    // 3. A reply whose live properties claim an error while its toJSON() returns a valid result
+    // must be decoded from the JSON clone (so the answered result is delivered, not the spoofed live error)
+    const spoofedReply = {
+      connectionId,
+      id: cmdId,
+      error: { code: "SPOOFED_ERROR", message: "raw live error" },
+      toJSON() {
+        return { connectionId, id: cmdId, result: { title: "Clean JSON" } }
+      },
+    }
+    const replyRes = try routeCall(channel, "reply", spoofedReply)
+    const settled = try join sent
+
+    try Effect.try(() => {
+      assert.strictEqual(connectAttempt.status, 400)
+      assert.strictEqual(realConnect.status, 200)
+      assert.strictEqual(replyRes.status, 200)
+      assert.deepStrictEqual(settled, { kind: "answered", result: { title: "Clean JSON" } })
+    })
+  }, channel.shutdown())
+})
