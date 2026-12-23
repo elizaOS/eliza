@@ -253,7 +253,7 @@ async function runVerifySubcommand(
   out: (line: string) => void,
   fetchImpl?: typeof fetch,
 ): Promise<number> {
-  const service = getFlag(parsed, "service");
+  const service = getFlag(parsed, "service")?.trim();
   const captureFlag = getFlag(parsed, "capture");
   const emulatorUrl = getFlag(parsed, "emulator-url");
   if (!service) throw new Error("verify requires --service <name>");
@@ -544,7 +544,7 @@ export async function runEmulateCommand(
     }
 
     if (subcommand === "capture") {
-      const service = getFlag(parsed, "service");
+      const service = getFlag(parsed, "service")?.trim();
       const url = getFlag(parsed, "url");
       if (!service) throw new Error("capture requires --service <name>");
       if (!url) throw new Error("capture requires --url <url>");
