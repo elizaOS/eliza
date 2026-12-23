@@ -1150,4 +1150,41 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.tryPromise(() => service.stop())
     },
   )
+
+  it.effect('VoteLockTable breaks tied vote weights by name, not arrival order (spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest")', () =>
+    effect {
+      const bestOf = (votes: Array<[string, number]>): string | null => {
+        const table = new VoteLockTable()
+        for (const [name, weight] of votes) table.recordVote(0, name, weight)
+        return table.bestGuess(0)
+      }
+      try Effect.try(() => {
+        // Tied weights: the same winner whichever order the votes arrived in.
+        assert.strictEqual(bestOf([["Zeta", 1], ["Alpha", 1]]), "Alpha")
+        assert.strictEqual(bestOf([["Alpha", 1], ["Zeta", 1]]), "Alpha")
+        assert.strictEqual(bestOf([["Zeta", 0.5], ["Mid", 0.5], ["Alpha", 0.5]]), "Alpha")
+        assert.strictEqual(bestOf([["Mid", 0.5], ["Alpha", 0.5], ["Zeta", 0.5]]), "Alpha")
+        // A tied top still cannot lock (neither name reaches the 0.7 share).
+        const tied = new VoteLockTable()
+        assert.strictEqual(tied.recordVote(0, "Zeta", 1), null)
+        assert.strictEqual(tied.recordVote(0, "Alpha", 1), null)
+        assert.strictEqual(tied.isLocked(0), false)
+        // Positive controls: distinct weights rank exactly as before.
+        assert.strictEqual(bestOf([["Alpha", 0.5], ["Zeta", 1]]), "Zeta")
+        assert.strictEqual(bestOf([["Zeta", 1], ["Alpha", 0.5]]), "Zeta")
+        const locking = new VoteLockTable()
+        assert.strictEqual(locking.recordVote(0, "Bob", 0.5), null)
+        assert.strictEqual(locking.recordVote(0, "Alice", 1), null)
+        assert.strictEqual(locking.recordVote(0, "Alice", 1), "Alice")
+        // A tied name locked by another track is still skipped for the next name.
+        for (const order of [["Zeta", "Alpha"], ["Alpha", "Zeta"]]) {
+          const table = new VoteLockTable()
+          for (const name of order) table.recordVote(0, name, 1)
+          table.recordVote(1, "Alpha", 1)
+          assert.strictEqual(table.recordVote(1, "Alpha", 1), "Alpha")
+          assert.strictEqual(table.bestGuess(0), "Zeta")
+        }
+      })
+    },
+  )
 })

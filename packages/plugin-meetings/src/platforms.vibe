@@ -750,6 +750,13 @@ export const googleLeaveSelectors: readonly string[] = [
   'button:has-text("Leave")',
 ]
 
+// One ordering for every vote ranking in VoteLockTable: heavier votes first,
+// tied weights by name (unique Map keys), so the name a ranking picks first
+// never depends on the order votes happened to arrive in.
+function voteOrder(a: [string, number], b: [string, number]): number {
+  return b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
+}
+
 export class VoteLockTable {
   private readonly votes = new Map<number, Map<string, number>>()
   private readonly locked = new Map<number, string>()
@@ -778,7 +785,7 @@ export class VoteLockTable {
     }
     byName.set(name, (byName.get(name) ?? 0) + weight)
     const total = [...byName.values()].reduce((a, b) => a + b, 0)
-    const sorted = [...byName.entries()].sort((a, b) => b[1] - a[1])
+    const sorted = [...byName.entries()].sort(voteOrder)
     const top = sorted[0]
     if (top && top[1] >= 2 && top[1] / total >= 0.7 && !this.isNameTaken(top[0], track)) {
       this.locked.set(track, top[0])
@@ -792,7 +799,7 @@ export class VoteLockTable {
     if (locked) return locked
     const byName = this.votes.get(track)
     if (!byName) return null
-    for (const [name] of [...byName.entries()].sort((a, b) => b[1] - a[1])) {
+    for (const [name] of [...byName.entries()].sort(voteOrder)) {
       if (!this.isNameTaken(name, track)) return name
     }
     return null
