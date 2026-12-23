@@ -950,6 +950,49 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(report).toMatchObject({ ok: true, verified: catalog.sites.map((site) => site.id) });
   });
 
+  it("keeps a __proto__ extracted-facts entry as its own entry through deep redaction", async () => {
+    const engine = createWalkthroughEngine({
+      goal: { instruction: "Extract confirmation" },
+      transport: {
+        snapshot: () => Promise.resolve({
+          url: "https://acct.test/done",
+          title: "Done",
+          domRevision: 1,
+          text: "Confirmation CHS-1",
+          blockers: [],
+          elements: [],
+        }),
+        execute: () => Promise.resolve({ dispatched: true }),
+      },
+      planner: {
+        plan: () => Promise.resolve({
+          action: {
+            kind: "complete" as const,
+            summary: "Done",
+            quotes: ["Confirmation CHS-1"],
+            extractedFacts: JSON.parse(
+              '{"confirmation":"CHS-1","__proto__":{"polluted":"yes","ssn":"123-45-6789"},"nested":{"__proto__":"kept-string","constructor":"c","note":"call 123-45-6789"}}',
+            ) as Record<string, unknown>,
+          },
+        }),
+      },
+    });
+    const result = await engine.run();
+    const facts = result.extractedFacts as Record<string, unknown>;
+    expect(facts.confirmation).toBe("CHS-1");
+    expect(Object.hasOwn(facts, "__proto__")).toBe(true);
+    expect(Object.getPrototypeOf(facts)).toBe(Object.prototype);
+    expect(facts.polluted).toBeUndefined();
+    expect(facts["__proto__"]).toEqual({ polluted: "yes", ssn: "[redacted-ssn]" });
+    expect(JSON.stringify(facts)).toContain('"__proto__"');
+    const nested = facts.nested as Record<string, unknown>;
+    expect(Object.hasOwn(nested, "__proto__")).toBe(true);
+    expect(nested["__proto__"]).toBe("kept-string");
+    expect(Object.getPrototypeOf(nested)).toBe(Object.prototype);
+    expect(nested.constructor).toBe("c");
+    expect(nested.note).toBe("call [redacted-ssn]");
+  });
+
   it("redacts secrets/SSNs/Luhn cards without wiping order IDs, validates planner JSON, and detects dark patterns", () => {
     const redacted = redactSensitiveText(
       "Order #123456 Ref CHS-20261003-831633 ZIP 02148 SSN 123-45-6789 Card 4111-1111-1111-1111 Bearer eyJhbGciOiJIUzI1NiJ9.secret https://a.test/?token=abc123&page=2",
