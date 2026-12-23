@@ -545,8 +545,12 @@ export async function runEmulateCommand(
 
     if (subcommand === "capture") {
       const service = getFlag(parsed, "service");
-      const url = getFlag(parsed, "url");
+      const rawUrl = getFlag(parsed, "url");
+      const url = rawUrl?.trim();
       if (!service) throw new Error("capture requires --service <name>");
+      if (rawUrl !== undefined && !url) {
+        throw new CliUsageError("--url must be a non-empty string");
+      }
       if (!url) throw new Error("capture requires --url <url>");
       const method = (getFlag(parsed, "method") ?? "GET").toUpperCase();
       const headers = parseHeaderFlags(getAllFlags(parsed, "header"));
