@@ -72,7 +72,7 @@ const itemFields = {
   size: Size,
   revision: MediaRevision,
   duration: Schema.optionalKey(Size),
-  name: Schema.optionalKey(Schema.String),
+  name: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))),
   mutationRevision: Schema.optionalKey(MediaRevision),
   contentRevision: Schema.optionalKey(Schema.String),
   identity: Schema.optionalKey(Schema.String),
