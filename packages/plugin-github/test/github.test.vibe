@@ -210,6 +210,40 @@ describe(`List pull requests and triage notifications under the selected account
   })
 })
 
+describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
+  it.effect(`Notification triage and pull request listing say when the page cap cut the list (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => effect {
+    const notice = (id: number) => ({ id: String(id), reason: "mention", subject: { title: `Notice ${id}`, type: "Issue" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" })
+    const pull = (number: number) => ({ number, title: `Pull ${number}`, html_url: `https://github.com/octo/projects/pull/${number}`, state: "open" })
+    const api = try Effect.try(() => githubApi({
+      "GET /notifications": () => Array.from({ length: 50 }, (_, index) => notice(index + 1)),
+      "GET /user": { login: "octo" },
+      "GET /repos/octo/projects/pulls": () => Array.from({ length: 100 }, (_, index) => pull(index + 1)),
+    }))
+    const runtime = try ownerRuntime()
+    const notices = try run(runtime, turn("00000000-0000-4000-8000-000000000028", "triage my notifications"), { parameters: { action: "notification_triage" } }, api.layer)
+    const pulls = try run(runtime, turn("00000000-0000-4000-8000-000000000029", "list pull requests"), { parameters: { action: "pr_list", repo: "octo/projects" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({
+      noticesSuccess: notices.success,
+      noticeLines: notices.text?.split("\n").length,
+      noticeLast: notices.text?.split("\n").at(-1),
+      noticesTruncated: notices.data?.truncated,
+      pullsSuccess: pulls.success,
+      pullLast: pulls.text?.split("\n").at(-1),
+      pullsTruncated: pulls.data?.truncated,
+      sentCount: api.sent.length,
+    }, {
+      noticesSuccess: true,
+      noticeLines: 501,
+      noticeLast: "Showing the first 500 notifications; more may exist.",
+      noticesTruncated: true,
+      pullsSuccess: true,
+      pullLast: "Showing the first 1000 pull requests; more may exist.",
+      pullsTruncated: true,
+      sentCount: 21,
+    }))
+  })
+})
+
 describe(`Review the exact GitHub operation before it changes a repository (spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository")`, () => {
   it.effect(`A request_changes review is previewed, confirmed and sent as a change request (spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation")`, () => effect {
     const api = try Effect.try(() => githubApi({ "POST /repos/octo/projects/pulls/42/reviews": { id: 9001, html_url: "https://github.com/octo/projects/pull/42#pullrequestreview-9001" } }))
