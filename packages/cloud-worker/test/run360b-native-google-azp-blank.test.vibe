@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest"
-import { authorizedPresenterOf } from "../src/native-google.vibe"
+import { authorizedPresenterOf, verifyNativeGoogle } from "../src/native-google.vibe"
+import { nativeIdTokens } from "./support/fakes/google.ts"
 
 it("No native Google presenter presents that renders as nothing", () => {
   assert.strictEqual(authorizedPresenterOf("   "), undefined)
@@ -11,4 +12,23 @@ it("No native Google presenter presents that renders as nothing", () => {
   assert.strictEqual(authorizedPresenterOf("\ufe0f"), undefined)
   assert.strictEqual(authorizedPresenterOf("client 1"), undefined)
   assert.strictEqual(authorizedPresenterOf(undefined), undefined)
+})
+
+it.effect("verifyNativeGoogle rejects a padded or blank presenter instead of dropping it", effect () => {
+  const tokens = try tryPromise(() => nativeIdTokens("aud"))
+  const nonce = "a".repeat(64)
+  const padded = try tryPromise(() => tokens.issue("subject-1", nonce, undefined, " client-1 "))
+  const blank = try tryPromise(() => tokens.issue("subject-1", nonce, undefined, "   "))
+  const exact = try tryPromise(() => tokens.issue("subject-1", nonce, undefined, "client-1"))
+  const absent = try tryPromise(() => tokens.issue("subject-1", nonce))
+  const rejectedPadded = try verifyNativeGoogle(padded, "aud", tokens.keys) catch () => undefined
+  const rejectedBlank = try verifyNativeGoogle(blank, "aud", tokens.keys) catch () => undefined
+  const acceptedExact = try verifyNativeGoogle(exact, "aud", tokens.keys)
+  const acceptedAbsent = try verifyNativeGoogle(absent, "aud", tokens.keys)
+  try Effect.try(() => {
+    assert.strictEqual(rejectedPadded, undefined)
+    assert.strictEqual(rejectedBlank, undefined)
+    assert.strictEqual(acceptedExact.authorizedPresenter, "client-1")
+    assert.strictEqual(acceptedAbsent.authorizedPresenter, undefined)
+  })
 })
