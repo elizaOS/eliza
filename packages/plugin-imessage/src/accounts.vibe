@@ -73,9 +73,9 @@ export interface IMessageAutoEnableContext {
   readonly config: Readonly<Record<string, unknown>>
 }
 
-function isFalseFlag(value: string | undefined): boolean {
+export function isFalseFlag(value: string | undefined): boolean {
   const normalized = value?.trim().toLowerCase()
-  return normalized === "0" || normalized === "false" || normalized === "no"
+  return normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off" || normalized === "disabled"
 }
 
 export function shouldEnableIMessage(ctx: IMessageAutoEnableContext): boolean {
