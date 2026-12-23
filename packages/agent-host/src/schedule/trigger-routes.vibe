@@ -92,6 +92,7 @@ const Zone = Schema.String.check(Schema.makeFilter(knownZone))
 const Instant = Schema.String.check(Schema.makeFilter((iso) => Number.isFinite(Date.parse(iso))))
 const Cron = Schema.String.check(Schema.makeFilter((expression) => parseCronExpression(expression) !== null))
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))
+const canonicalRevision = /^[1-9][0-9]*$/
 const shared = {
   kind: Schema.Literal("prompt"),
   displayName: Text,
@@ -127,7 +128,7 @@ function draftOf(sent: SentDraft): TriggerDraft {
     : { kind: "event", eventKind: sent.eventKind.trim() }
   return {
     displayName: sent.displayName.trim(), instructions: sent.instructions.trim(), timezone: sent.timezone, timing,
-    deliveryConversationId: sent.deliveryConversationId,
+    deliveryConversationId: sent.deliveryConversationId?.trim(),
   }
 }
 
@@ -210,7 +211,7 @@ function triggerRoutes(port: TriggerPort): LocalRoute[] {
     {
       method: "POST", path: "/api/triggers",
       handler: ({ body }) => {
-        const sent = Option.getOrUndefined(createBody(body ?? {}))
+        const sent = Option.getOrUndefined(createBody(body === undefined ? {} : body))
         return sent === undefined ? malformed : runPromise(effect { return writeAnswer(try port.create(draftOf(sent)), true) })
       },
     },
@@ -223,14 +224,14 @@ function triggerRoutes(port: TriggerPort): LocalRoute[] {
     },
     {
       method: "PUT", path: "/api/triggers/{id}",
-      handler: ({ parameters, body }) => runPromise(updateAnswer(port, id(parameters), body ?? {})),
+      handler: ({ parameters, body }) => runPromise(updateAnswer(port, id(parameters), body === undefined ? {} : body)),
     },
     {
       method: "DELETE", path: "/api/triggers/{id}",
       query: [{ key: "expectedRevision", accepts: { kind: "any" } }],
       handler: ({ parameters, query }) => {
         const sent = query.get("expectedRevision")
-        const revision = sent === undefined ? Option.some(undefined) : removeRevision(Number(sent))
+        const revision = sent === undefined ? Option.some(undefined) : canonicalRevision.test(sent) ? removeRevision(Number(sent)) : Option.none()
         return Option.isNone(revision) ? malformed
           : runPromise(effect { return removeAnswer(try port.remove(id(parameters), expectedOf(revision.value))) })
       },
@@ -244,7 +245,7 @@ function triggerRoutes(port: TriggerPort): LocalRoute[] {
     },
     {
       method: "POST", path: "/api/triggers/{id}/execute",
-      handler: ({ parameters, body }) => Option.isNone(executeBody(body ?? {})) ? malformed
+      handler: ({ parameters, body }) => Option.isNone(executeBody(body === undefined ? {} : body)) ? malformed
         : runPromise(runNowAnswer(port, id(parameters))),
     },
   ]
