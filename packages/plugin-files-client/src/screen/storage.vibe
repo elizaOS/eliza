@@ -346,19 +346,34 @@ effect function asShown(volume: string, paths: ReadonlyMap<string, number>, item
   return { kept, reviewed: [...reply.reviewed], changed }
 }
 
+export function onePerDestinationName(paths: Iterable<string>, folder: string): { wanted: Map<string, string>; extras: string[] } {
+  const wanted = new Map<string, string>()
+  const extras: string[] = []
+  for (const path of paths) {
+    const name = path.slice(path.lastIndexOf("/") + 1)
+    const kept = wanted.get(name)
+    if (kept === undefined) wanted.set(name, path)
+    else if (parentOf(path) === folder && parentOf(kept) !== folder) {
+      wanted.set(name, path)
+      extras.push(kept)
+    } else extras.push(path)
+  }
+  return { wanted, extras }
+}
+
 // spec/files/screen/change.md, "A file of the same name is replaced only when the owner chose to replace it, never for the agent"
 effect function cleared(volume: string, folder: string, paths: ReadonlyMap<string, number>): string[]!!FilesScreenHost {
-  const wanted = new Map([...paths.keys()].map((path) => [path.slice(path.lastIndexOf("/") + 1), path]))
+  const { wanted, extras } = onePerDestinationName(paths.keys(), folder)
   const there = storageCall("storageList", (plugin) => plugin.storageList({ volume, path: folder })) catch () => undefined
   if (there?.status !== "ready") return [...paths.keys()]
   const clashing = (there.entries ?? []).filter((entry) => wanted.has(entry.name) && wanted.get(entry.name) !== entry.path)
-  if (clashing.length === 0) return []
+  if (clashing.length === 0) return extras
   const reviewed = storageCall("storageReviewedIdentities", (plugin) => plugin.storageReviewedIdentities({ volume, paths: clashing.map((entry) => entry.path) })) catch () => undefined
-  if (reviewed?.status !== "ready" || reviewed.reviewed?.length !== clashing.length) return clashing.map((entry) => wanted.get(entry.name) ?? "")
+  if (reviewed?.status !== "ready" || reviewed.reviewed?.length !== clashing.length) return [...extras, ...clashing.map((entry) => wanted.get(entry.name) ?? "")]
   const identity = new Map(clashing.map((entry, at) => [entry.path, reviewed.reviewed?.[at] ?? ""]))
   const batch = try batched("storageTrash", clashing.map((entry) => entry.path), (plugin, part) => plugin.storageTrash({ volume, paths: part, reviewed: part.map((path) => identity.get(path) ?? "") }))
   const freed = new Set(batch.rows.filter((row) => row.status === "trashed").map((row) => row.path))
-  return clashing.filter((entry) => !freed.has(entry.path)).map((entry) => wanted.get(entry.name) ?? "")
+  return [...extras, ...clashing.filter((entry) => !freed.has(entry.path)).map((entry) => wanted.get(entry.name) ?? "")]
 }
 
 type Needs = FilesScreenHost | FileHandles | FilesAnswers | Browser.Machine

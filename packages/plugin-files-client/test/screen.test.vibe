@@ -11,6 +11,7 @@ import {
   filesCategoryGroups, filesJob, filesOffer, filesShownAt, filesTrashing, reviewFileAction, storageCall, trashJob,
 } from "../src/screen/index.vibe"
 import * as From from "../src/screen/senders.auth.vibe"
+import { onePerDestinationName } from "../src/screen/storage.vibe"
 
 module node {
   import { createHash } from "node:crypto"
@@ -744,4 +745,13 @@ it.effect('Refuse an image before it can exhaust the device (spec/files/images.m
     fittedSize(4096, 2048),
     fittedSize(640, 480),
   ], [true, false, false, false, true, false, false, false, { width: 2048, height: 1024 }, { width: 640, height: 480 }])
+})
+
+it.effect('One selected file per destination name when replacing (spec/files/screen/change.md, "A file of the same name is replaced only when the owner chose to replace it, never for the agent")', effect () => {
+  const two = onePerDestinationName(["Pictures/x.txt", "Download/x.txt", "Download/y.txt"], "Archive")
+  assert.deepEqual([...two.wanted.entries()], [["x.txt", "Pictures/x.txt"], ["y.txt", "Download/y.txt"]])
+  assert.deepEqual(two.extras, ["Download/x.txt"])
+  const resident = onePerDestinationName(["Pictures/x.txt", "Archive/x.txt"], "Archive")
+  assert.deepEqual([...resident.wanted.entries()], [["x.txt", "Archive/x.txt"]])
+  assert.deepEqual(resident.extras, ["Pictures/x.txt"])
 })
