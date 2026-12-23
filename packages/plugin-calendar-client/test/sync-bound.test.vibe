@@ -1,9 +1,14 @@
 import { assert, it } from "@effect/vitest"
-import { boundedSyncBound } from "../src/linked-sync/sync-host.vibe"
+import { boundedSyncAttempts, boundedSyncDelayMs } from "../src/linked-sync/sync-host.vibe"
 
 it("NaN sync bounds fall back to the defaults", () => {
-  assert.strictEqual(boundedSyncBound(Number.NaN, 8), 8)
-  assert.strictEqual(boundedSyncBound(Number.NaN, 400), 400)
-  assert.strictEqual(boundedSyncBound(undefined, 400), 400)
-  assert.strictEqual(boundedSyncBound(3, 8), 3)
+  assert.strictEqual(boundedSyncAttempts(Number.NaN), 8)
+  assert.strictEqual(boundedSyncDelayMs(Number.NaN), 400)
+  assert.strictEqual(boundedSyncDelayMs(undefined), 400)
+  assert.strictEqual(boundedSyncAttempts(3), 3)
+  assert.strictEqual(boundedSyncAttempts(-1), 8)
+  assert.strictEqual(boundedSyncAttempts(0), 8)
+  assert.strictEqual(boundedSyncAttempts(0.5), 8)
+  assert.strictEqual(boundedSyncDelayMs(-1), 400)
+  assert.strictEqual(boundedSyncDelayMs(0), 0)
 })
