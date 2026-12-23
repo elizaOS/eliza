@@ -87,8 +87,9 @@ const endpoints: readonly { readonly path: string; readonly command: TaskCommand
 const refused = (error: TaskError): Reply => ({ status: httpStatus(error), body: { code: taskCodes[error] } })
 
 function codeOf(value: unknown): string {
-  if (typeof value !== "object" || value === null || !("code" in value)) return ""
+  if (typeof value !== "object" || value === null) return ""
   try {
+    if (!("code" in value)) return ""
     const code = (value as { readonly code?: unknown }).code
     return typeof code === "string" ? code : ""
   } catch {

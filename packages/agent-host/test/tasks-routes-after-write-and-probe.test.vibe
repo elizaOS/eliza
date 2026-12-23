@@ -102,9 +102,54 @@ module node {
       probeBody,
     }
   }
+
+  export async function runHostileProxyErrors() {
+    const stateRef: { current: TaskHostModel } = {
+      current: { ...emptyTaskHost, owner, started: true, poisoned: false },
+    }
+    const throwingHasProxy = new Proxy({}, {
+      has() {
+        throw new Error("hostile has trap")
+      },
+    })
+    const revocable = Proxy.revocable({}, {})
+    revocable.revoke()
+
+    const host = makeMockHost({
+      view: (taskId) => Effect.fail(taskId === "revoked" ? revocable.proxy : throwingHasProxy),
+    }, stateRef)
+    const router = createRouter({ token, epoch: 1, instanceId: "inst-1", routes: taskRoutes(host, owner) })
+
+    const hasResponse = await router({
+      method: "GET",
+      target: "/api/tasks/has-trap",
+      streamed: false,
+      authorization: authHeader,
+      headers: new Map(),
+      body: undefined,
+    }, new AbortController().signal)
+    const hasBody: unknown = await hasResponse.json()
+
+    const revokedResponse = await router({
+      method: "GET",
+      target: "/api/tasks/revoked",
+      streamed: false,
+      authorization: authHeader,
+      headers: new Map(),
+      body: undefined,
+    }, new AbortController().signal)
+    const revokedBody: unknown = await revokedResponse.json()
+
+    return {
+      hasStatus: hasResponse.status,
+      hasBody,
+      revokedStatus: revokedResponse.status,
+      revokedBody,
+    }
+  }
 }
 
-import { runAcknowledgeUnreadableAfterStop, runProbeAndThrowingCodeError } from node
+import { runAcknowledgeUnreadableAfterStop, runHostileProxyErrors, runProbeAndThrowingCodeError } from node
 
 it.effect('AcknowledgeUnreadable reports 409 TASK_ACCOUNT_CHANGED when host stops serving after saving (spec/agent/tasks/wire.md, "A reply after the host stopped serving says whether a change was saved")', effect () => {
   const res = try Effect.promise(() => runAcknowledgeUnreadableAfterStop())
@@ -121,5 +166,15 @@ it.effect('Storage probe rechecks poisoned host state after probing and codeOf i
     assert.deepStrictEqual(res.viewBody, { code: "TASK_UNAVAILABLE" })
     assert.strictEqual(res.probeStatus, 200)
     assert.deepStrictEqual(res.probeBody, { schemaVersion: 1, taskStorage: "unavailable" })
+  })
+})
+
+it.effect('codeOf isolates hostile Proxy has traps and revoked proxies (spec/agent/tasks/wire.md, "Every refusal is one documented code with a fixed status")', effect () => {
+  const res = try Effect.promise(() => runHostileProxyErrors())
+  try Effect.try(() => {
+    assert.strictEqual(res.hasStatus, 503)
+    assert.deepStrictEqual(res.hasBody, { code: "TASK_UNAVAILABLE" })
+    assert.strictEqual(res.revokedStatus, 503)
+    assert.deepStrictEqual(res.revokedBody, { code: "TASK_UNAVAILABLE" })
   })
 })
