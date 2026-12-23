@@ -169,6 +169,18 @@ function parseHeaderFlags(rawHeaders: readonly string[]): Record<string, string>
   return out;
 }
 
+// An explicit --method must be an HTTP token (RFC 9110); otherwise it only
+// fails deep in fetch with a context-free TypeError (and a padded spelling
+// like " get " fails there too, so trim before validating).
+function parseMethodFlag(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const method = raw.trim().toUpperCase();
+  if (!/^[!#$%&'*+\-.^_`|~0-9A-Z]+$/.test(method)) {
+    throw new CliUsageError(`--method must be a valid HTTP method token (got ${JSON.stringify(raw)})`);
+  }
+  return method;
+}
+
 function parseBodyFlag(raw: string | undefined): unknown {
   if (raw === undefined || raw.trim() === "") return undefined;
   return tryParseJsonHeuristic(raw, { primitives: true });
@@ -259,6 +271,7 @@ async function runVerifySubcommand(
   if (!service) throw new Error("verify requires --service <name>");
   if (!captureFlag) throw new Error("verify requires --capture <file|dir>");
   if (!emulatorUrl) throw new Error("verify requires --emulator-url <url>");
+  const explicitMethod = parseMethodFlag(getFlag(parsed, "method"));
 
   const captureAbs = path.resolve(resolvedRoot, captureFlag);
   const captureStat = fs.statSync(captureAbs, { throwIfNoEntry: false });
@@ -272,7 +285,6 @@ async function runVerifySubcommand(
   }
 
   const explicitPath = getFlag(parsed, "path");
-  const explicitMethod = getFlag(parsed, "method");
   const headers = parseHeaderFlags(getAllFlags(parsed, "header"));
   const body = parseBodyFlag(getFlag(parsed, "body"));
   const ignoreKeys = getAllFlags(parsed, "ignore-key");
@@ -548,7 +560,7 @@ export async function runEmulateCommand(
       const url = getFlag(parsed, "url");
       if (!service) throw new Error("capture requires --service <name>");
       if (!url) throw new Error("capture requires --url <url>");
-      const method = (getFlag(parsed, "method") ?? "GET").toUpperCase();
+      const method = parseMethodFlag(getFlag(parsed, "method")) ?? "GET";
       const headers = parseHeaderFlags(getAllFlags(parsed, "header"));
       const body = parseBodyFlag(getFlag(parsed, "body"));
       const outRel = getFlag(parsed, "out") ?? defaultCaptureFile(service, method, url);
