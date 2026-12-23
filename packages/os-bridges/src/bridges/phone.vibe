@@ -125,7 +125,7 @@ const CallLog = Schema.Struct({
 const Handoff = Schema.Struct({
   status: Schema.Literals(["handed-off", "unavailable", "cancelled", "failed"]),
   target: Schema.Literal("dialer"),
-  handler: Schema.NullOr(text(256)),
+  handler: Schema.NullOr(text(256).check(Schema.makeFilter((handler: string) => handler.trim() !== ""))),
   message: text(1024),
 })
 const Placed = Schema.Struct({
