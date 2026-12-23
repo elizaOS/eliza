@@ -1,0 +1,13 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { ChatWire } from "../src/wire.schema.vibe"
+
+it("no Telegram chat is listed carrying a present username of blanks", () => {
+  const chat = { chat: "user:42", title: "Ada", kind: "DirectMessage", unread: 0, mentions: 0, pinned: false, archived: false, muteUntil: 0, canPost: true, readInboxMaxId: 0 }
+  const decode = Schema.decodeUnknownOption(ChatWire)
+  assert.isTrue(Option.isNone(decode({ ...chat, username: "" })))
+  assert.isTrue(Option.isNone(decode({ ...chat, username: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...chat, username: "\t" })))
+  assert.isTrue(Option.isSome(decode(chat)))
+  assert.isTrue(Option.isSome(decode({ ...chat, username: "ada_l" })))
+})
