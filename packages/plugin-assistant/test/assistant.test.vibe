@@ -1661,9 +1661,11 @@ const turn = { id: "m-1" as UUID, entityId: "owner-1" as UUID, roomId: "room-1" 
 
 it.effect('Evaluators run in priority order, a failing processor leaves its peers running, and local output survives a failed model call (spec/assistant/evaluatorRunner.md, "Story: Apply output in priority order under the original custody"; spec/assistant/evaluatorRunner.md, "Story: Prepare the evaluator batch without blocking peer callbacks")', effect () => {
   const ran: string[] = []
+  const prepared: string[] = []
   const evaluators: RegisteredEvaluator[] = [
     {
       name: "facts", description: "facts", schema: { type: "object" }, shouldRun: async () => true, prompt: () => "Extract facts.",
+      prepare: async () => { prepared.push("facts") },
       processors: [
         { name: "first", process: async () => { ran.push("facts:first"); throw new Error("store refused") } },
         { name: "second", process: async ({ output }) => { ran.push(`facts:second:${JSON.stringify(output)}`); return { success: true } } },
@@ -1671,20 +1673,21 @@ it.effect('Evaluators run in priority order, a failing processor leaves its peer
     },
     {
       name: "links", description: "links", priority: 50, schema: { type: "object" }, shouldRun: async () => true, prompt: () => "",
+      prepare: async () => { prepared.push("links") },
       resolveOutputWhen: () => true, resolveOutput: () => ({ link: "lisbon" }),
       processors: [{ name: "keep", process: async () => { ran.push("links:keep"); return { success: true } } }],
     },
-    { name: "quiet", description: "quiet", schema: { type: "object" }, shouldRun: async () => false, prompt: () => "" },
+    { name: "quiet", description: "quiet", schema: { type: "object" }, shouldRun: async () => false, prompt: () => "", prepare: async () => { prepared.push("quiet") } },
   ]
   const seen = ports()
   provide portsLayer(seen) {
     const answered = try runEvaluators({ runtime: evaluatorRuntime(async () => JSON.stringify({ facts: { city: "Lisbon" } })), message: turn, state: { values: {}, data: {}, text: "" }, options: {}, evaluators, postTurn: false })
     const unanswered = try runEvaluators({ runtime: evaluatorRuntime(async () => { throw new Error("no model") }), message: turn, state: { values: {}, data: {}, text: "" }, options: {}, evaluators, postTurn: false })
     try equal({
-      ran, active: answered.activeEvaluators, processed: answered.processedEvaluators, failedProcessor: answered.errors.map((error) => error.processorName ?? ""),
+      ran, prepared, active: answered.activeEvaluators, processed: answered.processedEvaluators, failedProcessor: answered.errors.map((error) => error.processorName ?? ""),
       afterModelFailure: unanswered.processedEvaluators,
     }, {
-      ran: ["links:keep", "facts:first", 'facts:second:{"city":"Lisbon"}', "links:keep"], active: ["links", "facts"], processed: ["links"], failedProcessor: ["first"],
+      ran: ["links:keep", "facts:first", 'facts:second:{"city":"Lisbon"}', "links:keep"], prepared: ["links", "facts", "links", "facts"], active: ["links", "facts"], processed: ["links"], failedProcessor: ["first"],
       afterModelFailure: ["links"],
     })
   }
