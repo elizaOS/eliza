@@ -1,0 +1,87 @@
+// spec/agent/models/binding.md, "Plugins reach the cloud only through the cloud service of a cloud backend, and a managed Google change needs the owner's consent"
+import { assert, it } from "@effect/vitest"
+import { Redacted } from "effect"
+import { decodeLaunchDocument } from "@elizaos/agent"
+import type { IAgentRuntime } from "@elizaos/core"
+import type { CloudLinkService } from "../src/models/cloud-link.vibe"
+import { cloudLinkServices } from "../src/models/cloud-link.vibe"
+import { answerJson } from "./support/cloud-fake.ts"
+import { cloudFake, deviceKey } from "./support/kernel.vibe"
+import { launchDocument } from "./support/scratch.ts"
+
+const google = "/api/v1/eliza/google"
+
+it.live("refuses obfuscated private inbox-arrival paths and enforces Google change consent on canonicalized paths", effect () => {
+  const cloudServer = try cloudFake(deviceKey)
+  try Effect.sync(() => {
+    cloudServer.route("GET", `${google}/gmail/triage`, answerJson({ ok: true }))
+    cloudServer.route("POST", `${google}/drive/files/file%201/download`, answerJson({ ok: true }))
+    cloudServer.route("GET", `${google}/gmail/inbox-v1/arrival`, answerJson({ leaked: true }))
+    cloudServer.route("GET", `${google}/gmail/inbox-v1/arrival/`, answerJson({ leaked: true }))
+    cloudServer.route("GET", `${google}/gmail/inbox-v1/%61rrival`, answerJson({ leaked: true }))
+    cloudServer.route("GET", `${google}/gmail/inbox-v1/ARRIVAL`, answerJson({ leaked: true }))
+    cloudServer.route("GET", `${google}//gmail/inbox-v1/arrival`, answerJson({ leaked: true }))
+    cloudServer.route("POST", `${google}//gmail/inbox-v1/operations`, answerJson({ leaked: true }))
+    cloudServer.route("POST", `${google}/%67mail/inbox-v1/operations`, answerJson({ leaked: true }))
+    cloudServer.route("POST", `${google}/GMAIL/inbox-v1/operations`, answerJson({ leaked: true }))
+    cloudServer.route("POST", `${google}/%63alendar/events`, answerJson({ leaked: true }))
+    cloudServer.route("POST", `${google}/CALENDAR/events`, answerJson({ leaked: true }))
+    cloudServer.route("POST", `${google}/%64rive/files`, answerJson({ leaked: true }))
+    cloudServer.route("POST", `${google}/DRIVE/files`, answerJson({ leaked: true }))
+  })
+  const launch = try decodeLaunchDocument(JSON.stringify(launchDocument({
+    backend: { kind: "cloud", origin: cloudServer.origin, imageModel: "vision" },
+    google: { gmailChanges: false, calendarEdits: false, driveChanges: false },
+  })))
+  const [CloudLink] = cloudLinkServices(launch, () => Redacted.make(deviceKey))
+  const cloud = (try promise(() => CloudLink.start({} as IAgentRuntime))) as unknown as CloudLinkService
+
+  // 1. Obfuscated private inbox-arrival paths must be refused before reaching the cloud
+  for (const path of [
+    `${google}/gmail/inbox-v1/arrival`,
+    `${google}/gmail/inbox-v1/arrival/`,
+    `${google}/gmail/inbox-v1/%61rrival`,
+    `${google}/gmail/inbox-v1/ARRIVAL`,
+    `${google}//gmail/inbox-v1/arrival`,
+    `${google}/gmail/inbox-v1/%2e/arrival`,
+  ]) {
+    const outcome = try exit(tryPromise(() => cloud.request({ method: "GET", path })))
+    assert.isTrue(Exit.isFailure(outcome), `expected refusal for ${path}`)
+  }
+
+  // 2. Obfuscated mutating Google paths must never bypass owner consent as "read"
+  const doubleSlashGmail = try exit(tryPromise(() => cloud.request({
+    method: "POST",
+    path: `${google}//gmail/inbox-v1/operations`,
+    body: { kind: "archive" },
+  })))
+  assert.isTrue(Exit.isFailure(doubleSlashGmail), "expected refusal for double-slash gmail path")
+
+  const encodedTraversalDrive = try exit(tryPromise(() => cloud.request({
+    method: "POST",
+    path: `${google}/drive/files/file_1%2f..%2f..%2ffiles/download`,
+  })))
+  assert.isTrue(Exit.isFailure(encodedTraversalDrive), "expected refusal for %2f traversal in drive download")
+
+  for (const [path, expectedOp] of [
+    [`${google}/%67mail/inbox-v1/operations`, "gmail_change"],
+    [`${google}/GMAIL/inbox-v1/operations`, "gmail_change"],
+    [`${google}/%63alendar/events`, "calendar_edit"],
+    [`${google}/CALENDAR/events`, "calendar_edit"],
+    [`${google}/%64rive/files`, "drive_change"],
+    [`${google}/DRIVE/files`, "drive_change"],
+  ] as const) {
+    const reply = try promise(() => cloud.request({ method: "POST", path, body: {} }))
+    assert.deepStrictEqual(reply, { kind: "changes-off", operation: expectedOp }, `expected changes-off for ${path}`)
+  }
+
+  // None of the refused or consent-blocked requests may ever reach the cloud server
+  assert.strictEqual(cloudServer.calls.length, 0)
+
+  // 3. Legitimate read & drive download paths still reach the cloud
+  const readReply = try promise(() => cloud.request({ method: "GET", path: `${google}/gmail/triage?q=a\\b` }))
+  assert.deepStrictEqual(readReply, { kind: "answered", status: 200, body: { ok: true } })
+  const downloadReply = try promise(() => cloud.request({ method: "POST", path: `${google}/drive/files/file%201/download` }))
+  assert.deepStrictEqual(downloadReply, { kind: "answered", status: 200, body: { ok: true } })
+  assert.strictEqual(cloudServer.calls.length, 2)
+})

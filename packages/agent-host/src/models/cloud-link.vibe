@@ -35,10 +35,11 @@ const operationOf = { gmail_change: "GmailChange", calendar_edit: "CalendarEdit"
 const managedGoogle = "/api/v1/eliza/google/"
 const driveDownloadPath = /^drive\/files\/[^/]+\/download$/
 
-function googleChangeOf(method: CloudLinkRequest["method"], pathname: string): GoogleChange | undefined {
-  if (!pathname.startsWith(managedGoogle)) return undefined
+function googleChangeOf(method: CloudLinkRequest["method"], canonicalPathname: string): GoogleChange | undefined {
+  const lowered = canonicalPathname.toLowerCase()
+  if (!lowered.startsWith(managedGoogle)) return undefined
   if (method === "GET") return "read"
-  const rest = pathname.slice(managedGoogle.length)
+  const rest = lowered.slice(managedGoogle.length)
   const area = rest.split("/")[0]
   if (area === "gmail") return "gmail_change"
   if (area === "calendar") return "calendar_edit"
@@ -75,11 +76,38 @@ effect function send(link: Link, request: CloudLinkRequest, target: URL) {
 }
 
 module edge {
+  const controlCharPattern = /[\u0000-\u001f\u007f]/
+  const encodedSeparatorPattern = /%(?:2f|5c|00)/i
+
   /** @throws {never} */
-  export function targetOf(origin: string, path: string): URL | undefined {
+  export function targetOf(origin: string, path: string): { readonly url: URL; readonly canonicalPath: string } | undefined {
     if (!path.startsWith("/") || path.startsWith("//")) return undefined
-    const target = URL.parse(path, origin)
-    return target !== null && target.origin === origin ? target : undefined
+    const pathOnly = path.split(/[?#]/, 1)[0]
+    if (pathOnly.includes("\\") || controlCharPattern.test(pathOnly)) return undefined
+    const url = URL.parse(path, origin)
+    if (url === null || url.origin !== origin) return undefined
+    const pathname = url.pathname
+    if (!pathname.startsWith("/") || pathname.includes("//") || encodedSeparatorPattern.test(pathname)) return undefined
+    const rawSegments = pathname.slice(1).split("/")
+    const segments: string[] = []
+    for (let i = 0; i < rawSegments.length; i += 1) {
+      const segment = rawSegments[i]
+      if (segment === "") {
+        if (i === rawSegments.length - 1) continue
+        return undefined
+      }
+      let decoded: string
+      try {
+        decoded = decodeURIComponent(segment)
+      } catch {
+        return undefined
+      }
+      if (decoded === "." || decoded === ".." || decoded.includes("/") || decoded.includes("\\") || controlCharPattern.test(decoded)) {
+        return undefined
+      }
+      segments.push(decoded)
+    }
+    return { url, canonicalPath: "/" + segments.join("/") }
   }
 }
 import { targetOf } from edge
@@ -107,11 +135,13 @@ export function cloudLinkServices(launch: LaunchDocument, credential: () => Reda
     }
 
     request(request: CloudLinkRequest): Promise<CloudLinkReply> {
-      const target = targetOf(link.origin, request.path)
-      if (target === undefined || !pluginCloudPathAllowed(target.pathname)) return Promise.reject(new CloudLinkRequestRefused({ path: request.path, reason: "path" }))
-      const change = googleChangeOf(request.method, target.pathname)
+      const resolved = targetOf(link.origin, request.path)
+      if (resolved === undefined || !pluginCloudPathAllowed(resolved.canonicalPath) || !pluginCloudPathAllowed(resolved.canonicalPath.toLowerCase())) {
+        return Promise.reject(new CloudLinkRequestRefused({ path: request.path, reason: "path" }))
+      }
+      const change = googleChangeOf(request.method, resolved.canonicalPath)
       if (change !== undefined && admitGoogle(change).kind === "refused") return Promise.resolve({ kind: "changes-off", operation: change })
-      return runSquashed(Effect.provide(send(link, request, target), FetchHttpClient.layer), { signal: request.signal, message: "The cloud call was aborted" })
+      return runSquashed(Effect.provide(send(link, request, resolved.url), FetchHttpClient.layer), { signal: request.signal, message: "The cloud call was aborted" })
     }
 
     override stop(): Promise<void> {
