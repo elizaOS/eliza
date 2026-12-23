@@ -8,8 +8,38 @@ const INVALID_CHARS_RE = /[^a-z0-9_-]+/g
 const LEADING_INVALID_START_RE = /^[-_]+/
 const TRAILING_DASH_RE = /-+$/
 
-function trimOptionalString(value: string | undefined | null): string {
-  return value ? value.trim() : ""
+// One shared reader for the whole session-key family: text counts only as a
+// genuine string, a params field only as an own data value (an accessor is
+// never invoked and an inherited field is never heard), and a kind/scope
+// word only as one of its known words read past padding and letter case,
+// the same normalisation every key segment in this file already gets.
+function readText(value: unknown): string {
+  return typeof value === "string" ? value : ""
+}
+
+function trimOptionalString(value: unknown): string {
+  return readText(value).trim()
+}
+
+function readOwnValue(params: unknown, key: string): unknown {
+  if (!params || typeof params !== "object" || Array.isArray(params)) {
+    return undefined
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(params, key)
+  return descriptor && "value" in descriptor ? descriptor.value : undefined
+}
+
+function readOwnText(params: unknown, key: string): string {
+  return readText(readOwnValue(params, key))
+}
+
+function readWord<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  const word = trimOptionalString(value).toLowerCase()
+  return (allowed as readonly string[]).includes(word) ? (word as T) : fallback
 }
 
 export type ParsedAgentSessionKey = {
@@ -106,7 +136,7 @@ export function resolveThreadParentSessionKey(
   return parsed.raw
 }
 
-function normalizeToken(value: string | undefined | null): string {
+function normalizeToken(value: unknown): string {
   return trimOptionalString(value).toLowerCase()
 }
 
@@ -115,7 +145,7 @@ export function normalizeMainKey(value: string | undefined | null): string {
 }
 
 function normalizeIdToken(
-  value: string | undefined | null,
+  value: unknown,
   fallback: string,
 ): string {
   const rawTrimmed = trimOptionalString(value)
@@ -145,7 +175,7 @@ export function normalizeAccountId(value: string | undefined | null): string {
 }
 
 export function buildAgentSessionKey(agentId: string, rest: string): string {
-  const normalizedRest = rest.trim().toLowerCase()
+  const normalizedRest = trimOptionalString(rest).toLowerCase()
   return `agent:${normalizeAgentId(agentId)}:${normalizedRest}`
 }
 
@@ -153,13 +183,13 @@ export function buildAgentMainSessionKey(params: {
   agentId: string
   mainKey?: string | undefined
 }): string {
-  const agentId = normalizeAgentId(params.agentId)
-  const mainKey = normalizeMainKey(params.mainKey)
+  const agentId = normalizeAgentId(readOwnText(params, "agentId"))
+  const mainKey = normalizeMainKey(readOwnText(params, "mainKey"))
   return `agent:${agentId}:${mainKey}`
 }
 
 export function buildAcpSessionKey(agentId: string, acpKey: string): string {
-  return buildAgentSessionKey(agentId, `acp:${acpKey}`)
+  return buildAgentSessionKey(agentId, `acp:${readText(acpKey)}`)
 }
 
 export function buildSubagentSessionKey(
@@ -167,8 +197,10 @@ export function buildSubagentSessionKey(
   subagentId: string,
   rest?: string,
 ): string {
-  const normalizedSubagent = subagentId.trim().toLowerCase()
-  const suffix = rest ? `:${rest.trim().toLowerCase()}` : ""
+  const normalizedSubagent = trimOptionalString(subagentId).toLowerCase()
+  const suffix = typeof rest === "string" && rest
+    ? `:${rest.trim().toLowerCase()}`
+    : ""
   return buildAgentSessionKey(
     agentId,
     `subagent:${normalizedSubagent}${suffix}`,
@@ -190,17 +222,28 @@ export function buildAgentPeerSessionKey(params: {
     | "per-channel-peer"
     | "per-account-channel-peer"
 }): string {
-  const peerKind = params.peerKind ?? "dm"
-  const agent = `agent:${normalizeAgentId(params.agentId)}`
-  const channel = () => params.channel.trim().toLowerCase() || "unknown"
+  const peerKind = readWord(
+    readOwnValue(params, "peerKind"),
+    ["dm", "group", "channel"] as const,
+    "dm",
+  )
+  const agentId = readOwnText(params, "agentId")
+  const mainKey = readOwnText(params, "mainKey")
+  const channelText = readOwnText(params, "channel")
+  const agent = `agent:${normalizeAgentId(agentId)}`
+  const channel = () => channelText.trim().toLowerCase() || "unknown"
   if (peerKind === "dm") {
-    const dmScope = params.dmScope ?? "main"
-    let peerId = trimOptionalString(params.peerId)
+    const dmScope = readWord(
+      readOwnValue(params, "dmScope"),
+      ["main", "per-peer", "per-channel-peer", "per-account-channel-peer"] as const,
+      "main",
+    )
+    let peerId = trimOptionalString(readOwnText(params, "peerId"))
     const linkedPeerId = dmScope === "main"
       ? null
       : resolveLinkedPeerId({
-        identityLinks: params.identityLinks,
-        channel: params.channel,
+        identityLinks: readOwnValue(params, "identityLinks"),
+        channel: channelText,
         peerId,
       })
     if (linkedPeerId) {
@@ -208,26 +251,31 @@ export function buildAgentPeerSessionKey(params: {
     }
     peerId = peerId.toLowerCase()
     if (dmScope === "per-account-channel-peer" && peerId) {
-      return `${agent}:${channel()}:${normalizeAccountId(params.accountId)}:dm:${peerId}`
+      return `${agent}:${channel()}:${normalizeAccountId(readOwnText(params, "accountId"))}:dm:${peerId}`
     }
     if (dmScope === "per-channel-peer" && peerId) return `${agent}:${channel()}:dm:${peerId}`
     if (dmScope === "per-peer" && peerId) return `${agent}:dm:${peerId}`
     return buildAgentMainSessionKey({
-      agentId: params.agentId,
-      mainKey: params.mainKey,
+      agentId,
+      mainKey,
     })
   }
-  const peerId = (trimOptionalString(params.peerId) || "unknown").toLowerCase()
+  const peerId = (trimOptionalString(readOwnText(params, "peerId")) || "unknown")
+    .toLowerCase()
   return `${agent}:${channel()}:${peerKind}:${peerId}`
 }
 
 function resolveLinkedPeerId(params: {
-  identityLinks?: Record<string, string[]>
+  identityLinks?: unknown
   channel: string
   peerId: string
 }): string | null {
   const identityLinks = params.identityLinks
-  if (!identityLinks) {
+  if (
+    !identityLinks
+    || typeof identityLinks !== "object"
+    || Array.isArray(identityLinks)
+  ) {
     return null
   }
   const peerId = params.peerId.trim()
@@ -249,16 +297,21 @@ function resolveLinkedPeerId(params: {
   if (candidates.size === 0) {
     return null
   }
-  for (const [canonical, ids] of Object.entries(identityLinks)) {
+  for (const canonical of Object.keys(identityLinks)) {
     const canonicalName = canonical.trim()
     if (!canonicalName) {
       continue
     }
+    const ids = readOwnValue(identityLinks, canonical)
     if (!Array.isArray(ids)) {
       continue
     }
-    for (const id of ids) {
-      const normalized = normalizeToken(id)
+    for (let index = 0; index < ids.length; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(ids, index)
+      if (!descriptor || !("value" in descriptor)) {
+        continue
+      }
+      const normalized = normalizeToken(descriptor.value)
       if (normalized && candidates.has(normalized)) {
         return canonicalName
       }
@@ -282,18 +335,18 @@ export function toAgentStoreSessionKey(params: {
   requestKey: string | undefined | null
   mainKey?: string | undefined
 }): string {
-  const raw = trimOptionalString(params.requestKey)
+  const raw = trimOptionalString(readOwnText(params, "requestKey"))
   const lowered = raw.toLowerCase()
   if (!lowered || lowered === DEFAULT_MAIN_KEY) {
     return buildAgentMainSessionKey({
-      agentId: params.agentId,
-      mainKey: params.mainKey,
+      agentId: readOwnText(params, "agentId"),
+      mainKey: readOwnText(params, "mainKey"),
     })
   }
   if (lowered.startsWith("agent:")) {
     return lowered
   }
-  return `agent:${normalizeAgentId(params.agentId)}:${lowered}`
+  return `agent:${normalizeAgentId(readOwnText(params, "agentId"))}:${lowered}`
 }
 
 export function resolveAgentIdFromSessionKey(
@@ -309,10 +362,16 @@ export function buildGroupHistoryKey(params: {
   peerKind: "group" | "channel"
   peerId: string
 }): string {
-  const channel = normalizeToken(params.channel) || "unknown"
-  const accountId = normalizeAccountId(params.accountId)
-  const peerId = params.peerId.trim().toLowerCase() || "unknown"
-  return `${channel}:${accountId}:${params.peerKind}:${peerId}`
+  const channel = normalizeToken(readOwnText(params, "channel")) || "unknown"
+  const accountId = normalizeAccountId(readOwnText(params, "accountId"))
+  const peerKind = readWord(
+    readOwnValue(params, "peerKind"),
+    ["group", "channel"] as const,
+    "group",
+  )
+  const peerId = trimOptionalString(readOwnText(params, "peerId"))
+    .toLowerCase() || "unknown"
+  return `${channel}:${accountId}:${peerKind}:${peerId}`
 }
 
 export function resolveThreadSessionKeys(params: {
@@ -321,14 +380,22 @@ export function resolveThreadSessionKeys(params: {
   parentSessionKey?: string
   useSuffix?: boolean
 }): { sessionKey: string; parentSessionKey?: string } {
-  const threadId = trimOptionalString(params.threadId)
+  const baseSessionKey = readOwnText(params, "baseSessionKey")
+  const threadId = trimOptionalString(readOwnText(params, "threadId"))
   if (!threadId) {
-    return { sessionKey: params.baseSessionKey, parentSessionKey: undefined }
+    return { sessionKey: baseSessionKey, parentSessionKey: undefined }
   }
   const normalizedThreadId = threadId.toLowerCase()
-  const useSuffix = params.useSuffix ?? true
+  const ownUseSuffix = readOwnValue(params, "useSuffix")
+  const useSuffix = typeof ownUseSuffix === "boolean" ? ownUseSuffix : true
   const sessionKey = useSuffix
-    ? `${params.baseSessionKey}:thread:${normalizedThreadId}`
-    : params.baseSessionKey
-  return { sessionKey, parentSessionKey: params.parentSessionKey }
+    ? `${baseSessionKey}:thread:${normalizedThreadId}`
+    : baseSessionKey
+  const parentSessionKey = readOwnValue(params, "parentSessionKey")
+  return {
+    sessionKey,
+    parentSessionKey: typeof parentSessionKey === "string"
+      ? parentSessionKey
+      : undefined,
+  }
 }

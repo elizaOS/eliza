@@ -1,0 +1,265 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  buildAcpSessionKey,
+  buildAgentMainSessionKey,
+  buildAgentPeerSessionKey,
+  buildAgentSessionKey,
+  buildGroupHistoryKey,
+  buildSubagentSessionKey,
+  isAcpSessionKey,
+  isSubagentSessionKey,
+  normalizeAccountId,
+  normalizeAgentId,
+  normalizeMainKey,
+  parseAgentSessionKey,
+  resolveAgentIdFromSessionKey,
+  resolveThreadParentSessionKey,
+  resolveThreadSessionKeys,
+  toAgentRequestSessionKey,
+  toAgentStoreSessionKey,
+} from "../src/utils/session-key.vibe"
+
+const posing = (value: unknown): never => value as never
+
+describe("session-key shared reader", () => {
+  it("keeps genuine keys and ids exactly as a positive control", () => {
+    assert.strictEqual(parseAgentSessionKey(" Agent:Alpha:Main ")?.rest, "main")
+    assert.isTrue(isAcpSessionKey("agent:alpha:acp:worker"))
+    assert.isTrue(isSubagentSessionKey("agent:alpha:subagent:worker"))
+    assert.strictEqual(
+      resolveThreadParentSessionKey("agent:alpha:discord:channel:42:thread:99"),
+      "agent:alpha:discord:channel:42",
+    )
+    assert.strictEqual(normalizeMainKey(" Custom "), "custom")
+    assert.strictEqual(normalizeAgentId("My Agent"), "my-agent")
+    assert.strictEqual(normalizeAccountId(""), "default")
+    assert.strictEqual(buildAgentSessionKey("Alpha", " Main "), "agent:alpha:main")
+    assert.strictEqual(
+      buildAgentMainSessionKey({ agentId: "Alpha", mainKey: "Custom" }),
+      "agent:alpha:custom",
+    )
+    assert.strictEqual(buildAcpSessionKey("alpha", "Worker"), "agent:alpha:acp:worker")
+    assert.strictEqual(
+      buildSubagentSessionKey("alpha", "Sub", "Rest"),
+      "agent:alpha:subagent:sub:rest",
+    )
+    assert.strictEqual(
+      buildAgentPeerSessionKey({
+        agentId: "alpha",
+        channel: "Discord",
+        peerKind: "group",
+        peerId: "42",
+      }),
+      "agent:alpha:discord:group:42",
+    )
+    assert.strictEqual(
+      buildAgentPeerSessionKey({
+        agentId: "alpha",
+        channel: "discord",
+        peerKind: "dm",
+        peerId: "42",
+        dmScope: "per-peer",
+        identityLinks: { Canonical: ["42"] },
+      }),
+      "agent:alpha:dm:canonical",
+    )
+    assert.strictEqual(toAgentRequestSessionKey("agent:alpha:main"), "main")
+    assert.strictEqual(
+      toAgentStoreSessionKey({ agentId: "alpha", requestKey: "custom" }),
+      "agent:alpha:custom",
+    )
+    assert.strictEqual(resolveAgentIdFromSessionKey("agent:alpha:main"), "alpha")
+    assert.strictEqual(
+      buildGroupHistoryKey({ channel: "Discord", peerKind: "channel", peerId: "42" }),
+      "discord:default:channel:42",
+    )
+    assert.deepStrictEqual(
+      resolveThreadSessionKeys({
+        baseSessionKey: "agent:alpha:main",
+        threadId: "99",
+        parentSessionKey: "agent:alpha:main",
+      }),
+      {
+        sessionKey: "agent:alpha:main:thread:99",
+        parentSessionKey: "agent:alpha:main",
+      },
+    )
+    assert.strictEqual(
+      resolveThreadSessionKeys({
+        baseSessionKey: "agent:alpha:main",
+        threadId: "99",
+        useSuffix: false,
+      }).sessionKey,
+      "agent:alpha:main",
+    )
+  })
+
+  it("hears no posing text in any entry point", () => {
+    assert.isNull(parseAgentSessionKey(posing(42)))
+    assert.isNull(parseAgentSessionKey(posing(new String("agent:alpha:main"))))
+    assert.isFalse(isAcpSessionKey(posing(new String("agent:alpha:acp:x"))))
+    assert.isFalse(isSubagentSessionKey(posing({})))
+    assert.isNull(resolveThreadParentSessionKey(posing(42)))
+    assert.strictEqual(normalizeMainKey(posing(new String("custom"))), "main")
+    assert.strictEqual(normalizeAgentId(posing({})), "main")
+    assert.strictEqual(normalizeAccountId(posing(42)), "default")
+    assert.strictEqual(buildAgentSessionKey("alpha", posing(null)), "agent:alpha:")
+    assert.strictEqual(
+      buildAgentSessionKey("alpha", posing(new String("main"))),
+      "agent:alpha:",
+    )
+    assert.strictEqual(buildAcpSessionKey("alpha", posing(null)), "agent:alpha:acp:")
+    assert.strictEqual(
+      buildSubagentSessionKey("alpha", posing(null), posing(42)),
+      "agent:alpha:subagent:",
+    )
+    assert.isUndefined(toAgentRequestSessionKey(posing(42)))
+    assert.strictEqual(resolveAgentIdFromSessionKey(posing(42)), "main")
+  })
+
+  it("reads params fields only as own data values", () => {
+    assert.strictEqual(buildAgentMainSessionKey(posing(null)), "agent:main:main")
+    assert.strictEqual(buildAgentPeerSessionKey(posing(null)), "agent:main:main")
+    assert.strictEqual(
+      toAgentStoreSessionKey(posing(null)),
+      "agent:main:main",
+    )
+    assert.strictEqual(buildGroupHistoryKey(posing(null)), "unknown:default:group:unknown")
+    assert.deepStrictEqual(resolveThreadSessionKeys(posing(null)), {
+      sessionKey: "",
+      parentSessionKey: undefined,
+    })
+
+    let invoked = 0
+    const accessor: Record<string, unknown> = {}
+    Object.defineProperty(accessor, "agentId", {
+      enumerable: true,
+      get() {
+        invoked += 1
+        return "alpha"
+      },
+    })
+    assert.strictEqual(buildAgentMainSessionKey(posing(accessor)), "agent:main:main")
+    assert.strictEqual(invoked, 0)
+    assert.strictEqual(
+      buildAgentMainSessionKey(posing(Object.create({ agentId: "alpha" }))),
+      "agent:main:main",
+    )
+    assert.strictEqual(
+      buildAgentMainSessionKey(posing([{ agentId: "alpha" }])),
+      "agent:main:main",
+    )
+  })
+
+  it("reads kind and scope words past padding and letter case, else the default", () => {
+    assert.strictEqual(
+      buildAgentPeerSessionKey({
+        agentId: "alpha",
+        channel: "discord",
+        peerKind: posing(" Group "),
+        peerId: "42",
+      }),
+      "agent:alpha:discord:group:42",
+    )
+    assert.strictEqual(
+      buildAgentPeerSessionKey({
+        agentId: "alpha",
+        channel: "discord",
+        peerKind: posing({}),
+        peerId: "42",
+      }),
+      "agent:alpha:main",
+    )
+    assert.strictEqual(
+      buildAgentPeerSessionKey({
+        agentId: "alpha",
+        channel: "discord",
+        peerKind: "dm",
+        peerId: "42",
+        dmScope: posing(" Per-Peer "),
+      }),
+      "agent:alpha:dm:42",
+    )
+    assert.strictEqual(
+      buildGroupHistoryKey({
+        channel: "discord",
+        peerKind: posing(" Channel "),
+        peerId: "42",
+      }),
+      "discord:default:channel:42",
+    )
+    assert.strictEqual(
+      buildGroupHistoryKey({
+        channel: "discord",
+        peerKind: posing("dm"),
+        peerId: "42",
+      }),
+      "discord:default:group:42",
+    )
+  })
+
+  it("reads identity links only as own data entries of genuine text", () => {
+    let invoked = 0
+    const accessorLinks: Record<string, unknown> = {}
+    Object.defineProperty(accessorLinks, "Canonical", {
+      enumerable: true,
+      get() {
+        invoked += 1
+        return ["42"]
+      },
+    })
+    const peer = {
+      agentId: "alpha",
+      channel: "discord",
+      peerKind: "dm" as const,
+      peerId: "42",
+      dmScope: "per-peer" as const,
+    }
+    assert.strictEqual(
+      buildAgentPeerSessionKey({ ...peer, identityLinks: posing(accessorLinks) }),
+      "agent:alpha:dm:42",
+    )
+    assert.strictEqual(invoked, 0)
+    assert.strictEqual(
+      buildAgentPeerSessionKey({
+        ...peer,
+        identityLinks: posing({ Canonical: [42, new String("42")] }),
+      }),
+      "agent:alpha:dm:42",
+    )
+    assert.strictEqual(
+      buildAgentPeerSessionKey({
+        ...peer,
+        identityLinks: posing({ Canonical: ["discord:42"] }),
+      }),
+      "agent:alpha:dm:canonical",
+    )
+  })
+
+  it("reads the thread suffix flag only as a genuine boolean", () => {
+    assert.strictEqual(
+      resolveThreadSessionKeys({
+        baseSessionKey: "agent:alpha:main",
+        threadId: "99",
+        useSuffix: posing(0),
+      }).sessionKey,
+      "agent:alpha:main:thread:99",
+    )
+    assert.strictEqual(
+      resolveThreadSessionKeys({
+        baseSessionKey: posing(42),
+        threadId: "99",
+        parentSessionKey: posing(42),
+      }).sessionKey,
+      ":thread:99",
+    )
+    assert.isUndefined(
+      resolveThreadSessionKeys({
+        baseSessionKey: "agent:alpha:main",
+        threadId: "99",
+        parentSessionKey: posing(42),
+      }).parentSessionKey,
+    )
+  })
+})
