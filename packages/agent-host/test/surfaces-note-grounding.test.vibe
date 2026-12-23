@@ -1,0 +1,75 @@
+// spec/agent/deviceActions/surfaces.md, "A new note runs without its card only when its title and body are the owner's own words"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import type { CheckedOperation, DeviceOperation } from "@elizaos/agent"
+import { surfacesFamily } from "../src/device-actions/proposal/families/surfaces.vibe"
+import type { DeviceTurn } from "../src/device-actions/proposal/family.vibe"
+
+const emptyNegotiation = { tag: "Negotiated" as const, capabilities: [], maxProtocol: 1 }
+
+function noteTurn(ownerText: string): DeviceTurn {
+  const message = {
+    id: "00000000-0000-4000-8000-000000000001" as UUID,
+    entityId: "00000000-0000-4000-8000-000000000002" as UUID,
+    roomId: "00000000-0000-4000-8000-000000000003" as UUID,
+    content: {
+      text: ownerText,
+      channelType: "DM",
+      metadata: {
+        voiceUi: { viewDelivery: "completed-action", uiClientId: "renderer-1", agentActionMode: "direct-request-v1" },
+      },
+    },
+  } as unknown as Memory & { readonly id: UUID }
+
+  return {
+    negotiation: emptyNegotiation,
+    capabilities: ["CreateNoteV1"],
+    admit: () => undefined,
+    runtime: {} as IAgentRuntime,
+    by: { actorId: "owner-1", agentId: "agent-1", connector: "phone-1" } as unknown as DeviceTurn["by"],
+    message,
+    ownerText,
+    observation: {
+      view: "notes",
+      sensitive: false,
+      selectedObject: { kind: "note-source", id: "local", revision: "rev-1" },
+    } as unknown as DeviceTurn["observation"],
+    completedActionNavigation: false,
+    completesReads: false,
+    conversationId: "conv-1",
+    requestId: "req-1",
+    assistantName: "Eliza",
+    swapped: [],
+    startedAt: 1_700_000_000_000,
+    timeZone: "UTC",
+    signal: new AbortController().signal,
+    earlier: () => succeed([]),
+  }
+}
+
+function checkedNote(title: string, body: string): CheckedOperation {
+  const operation: DeviceOperation = { type: "create_note", title, body }
+  return { operation, need: { required: [], oneOf: [] } } as unknown as CheckedOperation
+}
+
+it.live('surfacesFamily.ground keeps confirmation card for empty/punctuation-only or mid-word substring note text', effect () => {
+  const exact = try surfacesFamily.ground(checkedNote("Milk", "Buy milk"), noteTurn("Make a note to buy milk"))
+  assert.strictEqual(exact.kind, "Grounded")
+  if (exact.kind === "Grounded") assert.strictEqual(exact.grounding, "GroundedAsAsked")
+
+  const punctuationBody = try surfacesFamily.ground(checkedNote("Milk", "..."), noteTurn("Make a note to buy milk"))
+  assert.strictEqual(punctuationBody.kind, "Grounded")
+  if (punctuationBody.kind === "Grounded") assert.strictEqual(punctuationBody.grounding, "GroundedForReview")
+
+  const emptyBody = try surfacesFamily.ground(checkedNote("Milk", ""), noteTurn("Make a note to buy milk"))
+  assert.strictEqual(emptyBody.kind, "Grounded")
+  if (emptyBody.kind === "Grounded") assert.strictEqual(emptyBody.grounding, "GroundedForReview")
+
+  const punctuationTitle = try surfacesFamily.ground(checkedNote("!!!", "Buy milk"), noteTurn("Make a note to buy milk"))
+  assert.strictEqual(punctuationTitle.kind, "Grounded")
+  if (punctuationTitle.kind === "Grounded") assert.strictEqual(punctuationTitle.grounding, "GroundedForReview")
+
+  const midWord = try surfacesFamily.ground(checkedNote("Cat", "Go"), noteTurn("Make a note about categories"))
+  assert.strictEqual(midWord.kind, "Grounded")
+  if (midWord.kind === "Grounded") assert.strictEqual(midWord.grounding, "GroundedForReview")
+})
