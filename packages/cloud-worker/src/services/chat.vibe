@@ -32,7 +32,7 @@ effect function priceUsage(model: Model, usage: unknown): (number | undefined)!!
   return billed.tag === "Reported" ? try callCostFor(model, billed.counts) : undefined
 }
 
-effect function chat(context: RouteContext): HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!CloudContext {
+effect function chat(context: RouteContext): HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!(CloudContext | Scope.Scope) {
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
   const id = context.request.headers["idempotency-key"]
@@ -51,47 +51,67 @@ effect function chat(context: RouteContext): HttpServerResponse.HttpServerRespon
   const payload = { ...providerBody(body, model.upstreamModel, priced.wireLimit.tag === "AskFor" ? priced.wireLimit.tokens : undefined), ...route }
   const ticket = try dispatchInference(context, caller, { service: "MeteredInference", caller: caller.organizationId, requestId: id ?? context.requestId, part: { tag: "WholeRequest" } }, priced.micros, "chat", operation)
   const reportUsage = (usage: unknown) => (ticket.supplier ?? context.inference?.readOnly?.permit)?.reportTokens(usage)
-  let started = false
+  let phase: "prepared" | "started" | "settled" = "prepared"
+  let pendingOutcome: Settlement | undefined
+  const finish = (outcome: Settlement) => Effect.uninterruptible(effect {
+    if (phase === "settled") return
+    try ticket.finish(outcome)
+    phase = "settled"
+  })
   const beforeStart = effect {
-    try ticket.beforeProviderStart
-    try takeProviderCapacity(context.inference, operation)
-    started = true
+    ticket.beforeProviderStart catch effect (failure) => {
+      phase = "settled"
+      throw failure
+    }
+    takeProviderCapacity(context.inference, operation) catch effect (failure) => {
+      phase = "settled"
+      throw failure
+    }
+    phase = "started"
   }
+  const settleAbandoned = effect {
+    if (phase === "settled") return
+    const outcome: Settlement = pendingOutcome ?? {
+      kind: "known",
+      actual: try callCostFor(model, phase === "started" ? hangUpCounts(priced.counts, 0, 0) : noTokens)
+    }
+    finish(outcome) catch effect (failure) => {
+      try annotateLogs(logError("a chat hold could not settle when the connection closed"), { holdKey: ticket.key, failure: failure._tag })
+    }
+  }
+  try Scope.addFinalizer(try Scope.Scope, settleAbandoned)
   const work = effect {
     if (body.stream === true) {
       const upstream = stream(provider, payload, beforeStart) catch effect (failure) => {
         if (failure instanceof Refused) throw failure
-        try ticket.finish(failureSettlement(failure))
+        pendingOutcome = failureSettlement(failure)
+        try finish(pendingOutcome)
         throw providerRefusal(failure, try Clock.currentTimeMillis)
       }
       const bodyStream = meteredChatStream({
         verifiedUsage: reportUsage,
         upstream, publicModelId: model.id, quoted: priced.counts, holdKey: ticket.key,
         price: (counts) => callCostFor(model, counts),
-        finishHold: ticket.finish,
+        finishHold: finish,
         includeUsage: body.stream_options?.include_usage === true
       })
       return HttpServerResponse.stream(bodyStream, { contentType: "text/event-stream", headers })
     }
     const answer = complete(provider, payload, beforeStart) catch effect (failure) => {
       if (failure instanceof Refused) throw failure
-      try ticket.finish(failureSettlement(failure))
+      pendingOutcome = failureSettlement(failure)
+      try finish(pendingOutcome)
       throw providerRefusal(failure, try Clock.currentTimeMillis)
     }
     reportUsage(answer.usage)
-    try ticket.finish(completionSettlement(try priceUsage(model, answer.usage)))
+    pendingOutcome = completionSettlement(try priceUsage(model, answer.usage))
+    try finish(pendingOutcome)
     return json({ ...answer.json, model: model.id }, { headers })
   }
-  return try Effect.onInterrupt(work, () => effect {
-    const counts = started ? hangUpCounts(priced.counts, 0, 0) : noTokens
-    const actual = try callCostFor(model, counts)
-    ticket.finish({ kind: "known", actual }) catch effect (failure) => {
-      try annotateLogs(logError("a chat hold could not settle when the connection closed"), { holdKey: ticket.key, failure: failure._tag })
-    }
-  })
+  return try Effect.onInterrupt(work, () => settleAbandoned)
 }
 
-effect function namingFaults(reply: HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!CloudContext) {
+effect function namingFaults(reply: HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!(CloudContext | Scope.Scope)) {
   return reply catch effect (failure) => {
     if (failure instanceof ProviderFaulted) return json(faultBody(failure), { status: statusOf(failure.refusal.code), headers })
     throw failure

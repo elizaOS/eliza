@@ -1,0 +1,171 @@
+// Regression tests for chat hold settlement safety in services/chat.vibe:
+// 1. Non-streaming completion settlement is uninterruptible so client disconnect mid-commit cannot downgrade reported usage to zero-output hang-up cost.
+// 2. Provider 4xx failure settlement is uninterruptible so client disconnect mid-commit cannot charge input tokens for a rejected call.
+// 3. Streaming chat registers a Scope finalizer so closing the request scope before the response body stream is pulled settles the hold instead of leaking it in dispatched state.
+import { assert, describe, it } from "@effect/vitest"
+import { HttpServerRequest } from "effect/http"
+import { parseProfile } from "@elizaos/cloud"
+import { addCredits } from "../../src/billing/funds.vibe"
+import type { RouteContext } from "../../src/http/routes.vibe"
+import { chatRoute } from "../../src/services/chat.vibe"
+import { setModelPrice } from "../../src/services/models.vibe"
+import { newId } from "../../src/shared/sealing.vibe"
+import { Store } from "../../src/store/connection.vibe"
+import { WorkerRequest } from "../../src/worker-platform.vibe"
+import { signedCaller } from "../support/caller.vibe"
+import { check, sql, testCloud, type TestCloud } from "../support/cloud.vibe"
+import { llmFake, upstreamModel, type LlmFake } from "../support/llm-fake.ts"
+import { testProfile } from "../support/profile.ts"
+
+const prompt = "Please say hello to me now, thank you ok"
+
+interface ChatOwner {
+  readonly bearer: string
+  readonly organizationId: string
+  readonly userId: string
+  readonly credentialId: string
+  readonly headers: Readonly<Record<string, string>>
+}
+
+effect function chatFixture() {
+  const llm: LlmFake = try sync(() => llmFake([upstreamModel]))
+  const cloud = try testCloud({ mount: (fakes) => fakes.mount("/llm/", llm.handler) })
+  const profile = try parseProfile(try sync(() => testProfile(cloud.fakes.url)))
+  const settings = profile.environments.staging.inference
+  if (settings === undefined) return try Effect.die("the test profile offers no inference")
+  for (const offer of settings.models) {
+    try cloud.store.transaction((tx) => setModelPrice(tx, settings, { modelId: offer.id, inputPer1K: 1000, outputPer1K: 2000 }))
+  }
+  const owner: ChatOwner = try signedCaller(cloud, "owner")
+  provide Store = cloud.store {
+    try addCredits({ organizationId: owner.organizationId, amount: 1_000_000, requestKey: "chat-safety-1" })
+  }
+  return { cloud, llm, owner }
+}
+
+function chatContext(owner: ChatOwner, body: unknown, now: number): RouteContext {
+  const webRequest = new WorkerRequest("http://127.0.0.1/api/v1/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${owner.bearer}` },
+    body: JSON.stringify(body)
+  })
+  return {
+    request: HttpServerRequest.fromWeb(webRequest),
+    params: {},
+    query: new URLSearchParams(),
+    caller: { kind: "deviceKey", userId: owner.userId, organizationId: owner.organizationId, credentialScope: owner.credentialId, grantKey: "grant-owner", expiresAt: now + 86_400_000 },
+    requestId: newId(),
+    now
+  }
+}
+
+effect function runWithInterruptDuringSettle(cloud: TestCloud, llm: LlmFake, owner: ChatOwner, body: unknown) {
+  const now = try Clock.currentTimeMillis
+  const settleEntered = try Deferred.make<void>()
+  const releaseSettle = try Deferred.make<void>()
+  let tripped = false
+  const wrapped: Store.Shape = {
+    ...cloud.store,
+    transaction: (work) => effect {
+      if (!tripped && llm.bodies.length > 0) {
+        tripped = true
+        try Deferred.succeed(settleEntered, undefined)
+        try Deferred.await(releaseSettle)
+      }
+      return try cloud.store.transaction(work)
+    }
+  }
+  const ctx = chatContext(owner, body, now)
+  const fiber = try Effect.forkChild(cloud.inside(scoped(Effect.provideService(chatRoute.handler(ctx), Store, wrapped))))
+  try Deferred.await(settleEntered)
+  const interrupting = try Effect.forkChild(Fiber.interrupt(fiber))
+  try sleep(Duration.millis(50))
+  try Deferred.succeed(releaseSettle, undefined)
+  try Fiber.join(interrupting)
+  const holds = try sql(cloud, "SELECT phase FROM holds WHERE organization_id = $1 ORDER BY key", [owner.organizationId])
+  const records = try sql(cloud, "SELECT outcome, quote, charged FROM usage_records WHERE organization_id = $1 ORDER BY settled_at, hold_key", [owner.organizationId])
+  return {
+    holds: holds.map((row) => row.phase),
+    records: records.map((row) => [row.outcome, Number(row.quote), Number(row.charged)])
+  }
+}
+
+describe("Chat hold settlement interrupt and stream abandonment safety", () => {
+  it.live("keeps non-streaming reported usage settlement atomic when the request fiber is interrupted mid-settle", () => scoped(effect {
+    const { cloud, llm, owner } = try chatFixture()
+    try sync(() => llm.script({ kind: "whole" }))
+    // wholeAnswer reports prompt_tokens=12 (4 cached), completion_tokens=7 -> billed 31 micros.
+    // Hang-up cost with 0 output tokens would only charge the quoted input tokens (12 micros).
+    const observed = try runWithInterruptDuringSettle(cloud, llm, owner, {
+      model: "test-chat",
+      messages: [{ role: "user", content: prompt }],
+      max_tokens: 16
+    })
+    try check(() => assert.deepStrictEqual(observed, {
+      holds: ["settled"],
+      records: [["known", 50, 31]]
+    }))
+  }), 120_000)
+
+  it.live("keeps provider 4xx zero-charge settlement atomic when the request fiber is interrupted mid-settle", () => scoped(effect {
+    const { cloud, llm, owner } = try chatFixture()
+    try sync(() => llm.script({ kind: "reject", status: 400 }))
+    const observed = try runWithInterruptDuringSettle(cloud, llm, owner, {
+      model: "test-chat",
+      messages: [{ role: "user", content: prompt }],
+      max_tokens: 16
+    })
+    try check(() => assert.deepStrictEqual(observed, {
+      holds: ["settled"],
+      records: [["known", 50, 0]]
+    }))
+  }), 120_000)
+
+  it.live("settles a streaming chat hold when the request scope closes before the response body stream is consumed, and settles once on normal streaming", () => scoped(effect {
+    const { cloud, owner } = try chatFixture()
+    const now = try Clock.currentTimeMillis
+    const ctx = chatContext(owner, {
+      model: "test-chat",
+      messages: [{ role: "user", content: prompt }],
+      max_tokens: 16,
+      stream: true
+    }, now)
+
+    // Exit the request scope immediately after headers are returned without pulling response.body
+    const status = try cloud.inside(scoped(effect {
+      const response = try chatRoute.handler(ctx)
+      return response.status
+    }))
+    const holdsAfterAbandon = try sql(cloud, "SELECT phase FROM holds WHERE organization_id = $1 ORDER BY key", [owner.organizationId])
+    const recordsAfterAbandon = try sql(cloud, "SELECT outcome, quote, charged FROM usage_records WHERE organization_id = $1 ORDER BY settled_at, hold_key", [owner.organizationId])
+
+    // Positive control: normal consumed streaming request settles once at reported usage
+    const streamed = try cloud.call("/api/v1/chat/completions", {
+      headers: owner.headers,
+      json: { model: "test-chat", messages: [{ role: "user", content: prompt }], max_tokens: 16, stream: true }
+    })
+    const holdsAfterStream = try sql(cloud, "SELECT phase FROM holds WHERE organization_id = $1 ORDER BY key", [owner.organizationId])
+    const recordsAfterStream = try sql(cloud, "SELECT outcome, quote, charged FROM usage_records WHERE organization_id = $1 ORDER BY settled_at, hold_key", [owner.organizationId])
+
+    try check(() => assert.deepStrictEqual(
+      {
+        abandonedStatus: status,
+        holdsAfterAbandon: holdsAfterAbandon.map((row) => row.phase),
+        recordsAfterAbandon: recordsAfterAbandon.map((row) => [row.outcome, Number(row.quote), Number(row.charged)]),
+        streamedStatus: streamed.status,
+        streamedHasDone: String(streamed.body).includes("data: [DONE]"),
+        holdsAfterStream: holdsAfterStream.map((row) => row.phase),
+        recordsAfterStreamCount: recordsAfterStream.length
+      },
+      {
+        abandonedStatus: 200,
+        holdsAfterAbandon: ["settled"],
+        recordsAfterAbandon: [["known", 50, 12]],
+        streamedStatus: 200,
+        streamedHasDone: true,
+        holdsAfterStream: ["settled", "settled"],
+        recordsAfterStreamCount: 2
+      }
+    ))
+  }), 120_000)
+})
