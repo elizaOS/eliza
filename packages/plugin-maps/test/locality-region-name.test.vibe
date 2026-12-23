@@ -1,0 +1,27 @@
+// spec/maps/routing.md, "A place named with its locality is taken only from that locality, and otherwise Maps asks which one"
+import { assert, it } from "@effect/vitest"
+import type { Place } from "@elizaos/plugin-maps-client"
+import { inNamedLocality } from "../src/plugin.vibe"
+
+const place = (id: string, name: string, address: string): Place => ({
+  providerId: "google", id, name, coordinate: { latitude: 0, longitude: 0 }, attribution: "Google", fetchedAt: 0, address,
+})
+const squares = [
+  place("union-nyc", "Union Square", "New York, NY 10003, USA"),
+  place("union-sf", "Union Square", "San Francisco, CA 94108, USA"),
+]
+const ids = (query: string) => (inNamedLocality(query, squares) ?? []).map((item) => item.id)
+
+it('a locality named in full matches the abbreviated region in the address (spec/maps/routing.md, "A place named with its locality is taken only from that locality, and otherwise Maps asks which one")', () => {
+  assert.deepStrictEqual(ids("Union Square, California"), ["union-sf"])
+  assert.deepStrictEqual(ids("Union Square in California"), ["union-sf"])
+  assert.deepStrictEqual(ids("Union Square, CA"), ["union-sf"])
+  assert.deepStrictEqual(ids("Union Square, San Francisco"), ["union-sf"])
+  assert.deepStrictEqual(ids("Union Square, New York"), ["union-nyc"])
+  assert.deepStrictEqual(ids("Union Square, Texas"), [])
+  const springfields = [
+    place("springfield-mo", "Springfield", "Springfield, MO, USA"),
+    place("springfield-il", "Springfield", "Springfield, IL, USA"),
+  ]
+  assert.deepStrictEqual((inNamedLocality("Springfield, Illinois", springfields) ?? []).map((item) => item.id), ["springfield-il"])
+})

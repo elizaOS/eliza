@@ -261,7 +261,26 @@ type Resolved = { readonly kind: "place"; readonly place: Place; readonly attrib
 
 const holds = (text: string, key: string) => ` ${text} `.includes(` ${key} `)
 
-function inNamedLocality(query: string, places: readonly Place[]): readonly Place[] | undefined {
+const regionPairs: ReadonlyArray<readonly [string, string]> =
+  "alabama al|alaska ak|arizona az|arkansas ar|california ca|colorado co|connecticut ct|delaware de|district of columbia dc|florida fl|hawaii hi|idaho id|illinois il|indiana in|iowa ia|kansas ks|kentucky ky|louisiana la|maine me|maryland md|massachusetts ma|michigan mi|minnesota mn|mississippi ms|missouri mo|montana mt|nebraska ne|nevada nv|new hampshire nh|new jersey nj|new mexico nm|new york ny|north carolina nc|north dakota nd|ohio oh|oklahoma ok|oregon or|pennsylvania pa|puerto rico pr|rhode island ri|south carolina sc|south dakota sd|tennessee tn|texas tx|utah ut|vermont vt|virginia va|west virginia wv|wisconsin wi|wyoming wy|alberta ab|british columbia bc|manitoba mb|new brunswick nb|newfoundland and labrador nl|nova scotia ns|northwest territories nt|nunavut nu|ontario on|prince edward island pe|quebec qc|saskatchewan sk|yukon yt|united kingdom uk|united states usa"
+    .split("|")
+    .map((pair) => {
+      const cut = pair.lastIndexOf(" ")
+      return [pair.slice(0, cut), pair.slice(cut + 1)] as const
+    })
+
+function localityVariants(locality: string): readonly string[] {
+  const variants = new Set([locality])
+  for (const [full, abbreviated] of regionPairs) {
+    for (const [from, to] of [[full, abbreviated], [abbreviated, full]] as const) {
+      const padded = ` ${locality} `
+      if (padded.includes(` ${from} `)) variants.add(padded.split(` ${from} `).join(` ${to} `).trim())
+    }
+  }
+  return [...variants]
+}
+
+export function inNamedLocality(query: string, places: readonly Place[]): readonly Place[] | undefined {
   const qualifiers = [/^([^,]+),\s*(.+)$/u.exec(query), /^(.+)\s+in\s+(.+)$/iu.exec(query)].flatMap((match) => {
     const name = placeKey(match?.[1] ?? "")
     const locality = placeKey(match?.[2] ?? "")
@@ -273,7 +292,7 @@ function inNamedLocality(query: string, places: readonly Place[]): readonly Plac
     const name = placeKey(place.name)
     const address = place.address ?? ""
     const locality = placeKey(address.replace(/^\s*\d[^,]*,\s*/u, ""))
-    return holds(name, whole) || holds(placeKey(address), whole) || qualifiers.some((qualifier) => holds(name, qualifier.name) && holds(locality, qualifier.locality))
+    return holds(name, whole) || holds(placeKey(address), whole) || qualifiers.some((qualifier) => holds(name, qualifier.name) && localityVariants(qualifier.locality).some((variant) => holds(locality, variant)))
   })
 }
 
