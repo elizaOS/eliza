@@ -42,7 +42,17 @@ function mockSearchPayload(query: string): Record<string, unknown> {
   const params = new URLSearchParams(query)
   const q = params.get("q") ?? ""
   const reqLimit = Math.max(1, Number(params.get("limit") ?? "25"))
-  const results = q === "scoped"
+  const results = q === "paged"
+    ? Array.from({ length: 35 }, (_, index) => ({
+      chatId: PEER_UUID,
+      chatTitle: "Alice",
+      messageId: `sig-paged-${index + 1}`,
+      senderId: PEER_UUID,
+      senderName: "Alice",
+      text: `paged match ${index + 1}`,
+      timestamp: 1700000004000 + index,
+    }))
+    : q === "scoped"
     ? [
       {
         chatId: OTHER_PEER_UUID,
@@ -184,6 +194,7 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
           else sendJson(200, { ok: true })
           return
         }
+        const chatLimit = Math.max(1, Number(new URLSearchParams(query).get("limit") ?? "200"))
         sendJson(200, {
           ok: true,
           chats: [...bridgeFillerChats(chatCount - 1), {
@@ -197,7 +208,7 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
             unreadCount: state.chatUnread,
             safetyState: state.safetyState,
             requestState: state.requestState,
-          }],
+          }].slice(0, chatLimit),
         })
         return
       }
@@ -423,6 +434,40 @@ it('keeps a locally created loopback chat visible when the bridge list is full (
     assert.strictEqual(fullChatsBody.chats.length, 25)
     assert.ok(fullChatsBody.chats.some((chat) => chat.chat === newestLocalChat.chat))
     assert.ok(!fullChatsBody.chats.some((chat) => chat.chat === localChat.chat))
+  } finally {
+    await bridge.close()
+    rmSync(tempDir, { recursive: true, force: true })
+  }
+})
+
+it('pages loopback chats and search hits past the first bridge fetch (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', async () => {
+  const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"), 80)
+  const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-paging-"))
+  try {
+    bridge.state.connected = true
+    bridge.state.aci = OWNER_UUID
+    bridge.state.deviceId = 2
+    bridge.state.deviceName = "Alpha Pixel"
+    const { api } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "paging-session.json"))
+    const signal = new AbortController().signal
+    const seenChats: string[] = []
+    let chatCursor = ""
+    do {
+      const page = await api.chats({ filter: "all", query: "", cursor: chatCursor, limit: 25 }, signal)
+      seenChats.push(...page.chats.map((chat) => chat.chat))
+      chatCursor = page.cursor
+    } while (chatCursor !== "")
+    assert.strictEqual(seenChats.length, 80)
+    assert.strictEqual(new Set(seenChats).size, 80)
+    const seenHits: string[] = []
+    let searchCursor = ""
+    do {
+      const page = await api.search("paged", "", searchCursor, 10, signal)
+      seenHits.push(...page.messages.map((message) => message.text))
+      searchCursor = page.cursor
+    } while (searchCursor !== "")
+    assert.strictEqual(seenHits.length, 35)
+    assert.strictEqual(new Set(seenHits).size, 35)
   } finally {
     await bridge.close()
     rmSync(tempDir, { recursive: true, force: true })
