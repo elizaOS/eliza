@@ -23,9 +23,13 @@ export function foldName(name: string): string {
 }
 
 function normalizePath(path: string): string {
-  const trimmed = path.trim()
-  if (trimmed === "") return ""
-  return trimmed.length > 1 ? trimmed.replace(/\/+$/u, "") : trimmed
+  let current = path.trim()
+  while (current.length > 1) {
+    const next = current.replace(/\/+$/u, "").trim()
+    if (next === current) break
+    current = next
+  }
+  return current
 }
 
 function folded(view: DeclaredView): DeclaredView {
