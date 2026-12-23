@@ -1,0 +1,116 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  isSyntheticConversationArtifactMemory,
+  isSyntheticConversationArtifactText,
+} from "../src/utils/synthetic-conversation-artifact.vibe"
+
+const memory = (value: unknown) =>
+  isSyntheticConversationArtifactMemory(value as never)
+const text = (value: unknown) =>
+  isSyntheticConversationArtifactText(value as never)
+
+describe("synthetic artifact memory and text through one shared reader", () => {
+  it.effect("keeps genuine synthetic and ordinary memories exactly as a positive control", () => effect {
+    assert.strictEqual(memory({ metadata: { source: "summary" }, content: { text: "hi" } }), true)
+    assert.strictEqual(memory({ metadata: { source: "Compaction" }, content: { text: "hi" } }), true)
+    assert.strictEqual(memory({ metadata: { tags: ["x", "synthetic"] }, content: { text: "hi" } }), true)
+    assert.strictEqual(memory({ metadata: {}, content: { text: "[conversation summary] earlier" } }), true)
+    assert.strictEqual(memory({ metadata: {}, content: { text: "[system state] x" } }), true)
+    assert.strictEqual(memory({ content: { text: "summary mode on" } }), true)
+    assert.strictEqual(memory({ metadata: { source: "chat", tags: ["food"] }, content: { text: "the summary is ready" } }), false)
+    assert.strictEqual(memory({ metadata: { source: "mysummary" }, content: { text: "hi" } }), false)
+    assert.strictEqual(memory({ metadata: {}, content: {} }), false)
+    assert.strictEqual(text("[conversation hybrid-ledger [abc]] y"), true)
+    assert.strictEqual(text("hello there"), false)
+    const nullPrototype = Object.assign(Object.create(null), { source: "summary" })
+    assert.strictEqual(memory({ metadata: nullPrototype, content: { text: "hi" } }), true)
+  })
+
+  it.effect("reads a missing or malformed memory as no artifact instead of crashing", () => effect {
+    assert.strictEqual(memory(null), false)
+    assert.strictEqual(memory(undefined), false)
+    assert.strictEqual(memory("summary"), false)
+    assert.strictEqual(memory(42), false)
+    assert.strictEqual(memory({ metadata: {} }), false)
+    assert.strictEqual(memory({ metadata: {}, content: null }), false)
+    assert.strictEqual(memory({ metadata: null, content: { text: "hi" } }), false)
+    assert.strictEqual(memory([]), false)
+    const { proxy, revoke } = Proxy.revocable({}, {})
+    revoke()
+    assert.strictEqual(memory(proxy), false)
+    assert.strictEqual(memory({ metadata: proxy, content: { text: "hi" } }), false)
+    assert.strictEqual(memory({ metadata: {}, content: proxy }), false)
+  })
+
+  it.effect("ends posing through array records, inheritance and accessors", () => effect {
+    const arrayMetadata = Object.assign([], { source: "summary" })
+    assert.strictEqual(memory({ metadata: arrayMetadata, content: { text: "hi" } }), false)
+    const arrayContent = Object.assign([], { text: "[conversation summary] x" })
+    assert.strictEqual(memory({ metadata: {}, content: arrayContent }), false)
+    const inheritedMemory = Object.create({
+      metadata: { source: "summary" },
+      content: { text: "hi" },
+    })
+    assert.strictEqual(memory(inheritedMemory), false)
+    assert.strictEqual(memory({ metadata: Object.create({ source: "summary" }), content: { text: "hi" } }), false)
+    assert.strictEqual(memory({ metadata: Object.create({ tags: ["summary"] }), content: { text: "hi" } }), false)
+    assert.strictEqual(memory({ metadata: {}, content: Object.create({ text: "[conversation summary] x" }) }), false)
+    const accessorSource = Object.defineProperty({}, "source", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.strictEqual(memory({ metadata: accessorSource, content: { text: "hi" } }), false)
+    const accessorMetadata = Object.defineProperty({}, "metadata", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.strictEqual(memory(accessorMetadata), false)
+    const accessorText = Object.defineProperty({}, "text", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.strictEqual(memory({ metadata: {}, content: accessorText }), false)
+  })
+
+  it.effect("reads the tag list only as a genuine array of own-data strings", () => effect {
+    assert.strictEqual(memory({ metadata: { tags: "summary" }, content: { text: "hi" } }), false)
+    assert.strictEqual(memory({ metadata: { tags: [42, null, {}] }, content: { text: "hi" } }), false)
+    assert.strictEqual(memory({ metadata: { tags: [new String("summary")] }, content: { text: "hi" } }), false)
+    const accessorTag: unknown[] = ["x"]
+    Object.defineProperty(accessorTag, "1", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    accessorTag.length = 2
+    assert.strictEqual(memory({ metadata: { tags: accessorTag }, content: { text: "hi" } }), false)
+    const inheritedTag: unknown[] = []
+    inheritedTag.length = 1
+    Object.setPrototypeOf(
+      inheritedTag,
+      Object.assign(Object.create(Array.prototype), { 0: "summary" }),
+    )
+    assert.strictEqual(memory({ metadata: { tags: inheritedTag }, content: { text: "hi" } }), false)
+    const { proxy, revoke } = Proxy.revocable(["summary"], {})
+    revoke()
+    assert.strictEqual(memory({ metadata: { tags: proxy }, content: { text: "hi" } }), false)
+  })
+
+  it.effect("reads source and text only as genuine strings", () => effect {
+    assert.strictEqual(memory({ metadata: { source: new String("summary") }, content: { text: "hi" } }), false)
+    assert.strictEqual(memory({ metadata: { source: 42 }, content: { text: "hi" } }), false)
+    assert.strictEqual(memory({ metadata: {}, content: { text: new String("[conversation summary] x") } }), false)
+    assert.strictEqual(text(null), false)
+    assert.strictEqual(text(undefined), false)
+    assert.strictEqual(text(42), false)
+    assert.strictEqual(text(new String("[conversation summary] x")), false)
+  })
+})
