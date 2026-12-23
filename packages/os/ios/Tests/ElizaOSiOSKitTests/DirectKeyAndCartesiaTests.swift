@@ -339,7 +339,7 @@ final class DirectKeyAndCartesiaTests: XCTestCase {
             baseURL: XCTUnwrap(URL(string: "https://first.example.test/agent/")),
             session: session
         )
-        for escaping in ["../status", "/../status", "turns/../../status", "%2e%2e/status"] {
+        for escaping in ["../status", "/../status", "turns/../../status", "%2e%2e/status", "%2e%2e%2fstatus", "..%2fstatus", "%2e%2e%5cstatus"] {
             do {
                 _ = try await prefixed.forward(.init(path: escaping))
                 XCTFail("A route escaping the base path was accepted: \(escaping)")
