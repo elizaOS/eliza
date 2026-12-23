@@ -1,0 +1,23 @@
+// spec/os/android/wifi.md, "A scan offers one row per disclosed network name, the strongest usable one"
+import { assert, it } from "@effect/vitest"
+import { wifiClient } from "../../src/bridges/wifi.vibe"
+import type { WiFiPlugin } from "../../src/bridges/definitions/wifi.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no wifi network is read named only with spaces", () => effect {
+  let connected: unknown
+  let scan: unknown
+  const wifi = wifiClient({ getConnectedNetwork: async () => connected, listAvailableNetworks: async () => scan } as unknown as WiFiPlugin)
+  const network = { ssid: "Home", bssid: "aa:bb:cc:dd:ee:ff", rssi: -50, frequency: 5180, capabilities: "[WPA2-PSK-CCMP][ESS]", secured: true }
+  connected = { network: { ...network, ssid: "   " } }
+  assert.strictEqual(try promise(() => failureOf(wifi.getConnectedNetwork())), "MalformedReply")
+  scan = { networks: [{ ...network, ssid: "  ", security: "wpa2" }] }
+  assert.strictEqual(try promise(() => failureOf(wifi.listAvailableNetworks())), "MalformedReply")
+  connected = { network }
+  assert.strictEqual((try promise(() => wifi.getConnectedNetwork())).network?.ssid, "Home")
+  connected = { network: { ...network, ssid: "" } }
+  assert.strictEqual((try promise(() => wifi.getConnectedNetwork())).network?.ssid, "")
+  scan = { networks: [{ ...network, security: "wpa2" }] }
+  assert.strictEqual((try promise(() => wifi.listAvailableNetworks())).networks[0]?.ssid, "Home")
+})
