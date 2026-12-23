@@ -1,0 +1,28 @@
+// spec/os/signIn/readiness.md, "Story: Show only the methods the cloud is ready for"
+import { assert, it } from "@effect/vitest"
+import { signInClient } from "../../src/bridges/sign-in.vibe"
+import type { ElizaSignInPlugin } from "../../src/bridges/definitions/sign-in.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no sign-in account or environment is named only with spaces", () => effect {
+  let reply: unknown
+  const signIn = signInClient({ status: async () => reply } as unknown as ElizaSignInPlugin)
+  const ready = { environment: "prod", methodsKnown: true, email: true, sms: false, google: true, googleMode: "picker" }
+  const account = { signedIn: true, userId: "user-1", organizationId: "org-1", credentialId: "cred-1", keyExpiresAt: 1893456000 }
+  for (const bad of [
+    { ...ready, environment: "   ", account },
+    { ...ready, account: { ...account, userId: "   " } },
+    { ...ready, account: { ...account, organizationId: " " } },
+    { ...ready, account: { ...account, credentialId: "   " } },
+  ]) {
+    reply = bad
+    assert.strictEqual(try promise(() => failureOf(signIn.status({ environment: "prod" } as never))), "MalformedReply")
+  }
+  reply = { ...ready, account }
+  const named = try promise(() => signIn.status({ environment: "prod" } as never))
+  assert.strictEqual(named.readiness.environment, "prod")
+  assert.strictEqual(named.account.kind === "signedIn" ? named.account.userId : undefined, "user-1")
+  reply = { ...ready, account: { signedIn: false } }
+  assert.strictEqual((try promise(() => signIn.status({ environment: "prod" } as never))).account.kind, "signedOut")
+})
