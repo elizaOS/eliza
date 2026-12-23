@@ -66,7 +66,7 @@ effect function readImport(file: string | undefined, at: Moment) {
 effect function readKept<S>(file: string, decode: (input: unknown) => S!unknown) {
   const text = (try FileSystem.FileSystem).readFileString(file) catch () => undefined
   if (text === undefined) return undefined
-  const parsed = Effect.try((): unknown => JSON.parse(text)) catch () => undefined
+  const parsed = Effect.try((): unknown => JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text)) catch () => undefined
   if (parsed === undefined) return undefined
   return decode(parsed) catch () => undefined
 }

@@ -84,7 +84,7 @@ function importTimer(row: ImportedTimer, id: number, at: Moment): Timer {
 }
 
 export effect function importClockSnapshot(text: string, at: Moment) {
-  const parsed = Effect.try((): unknown => JSON.parse(text)) catch () => undefined
+  const parsed = Effect.try((): unknown => JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text)) catch () => undefined
   const snapshot = Option.getOrUndefined(readClock(parsed))
   if (snapshot === undefined) throw new ClockImportUnreadable({ reason: "The Clock snapshot is not a valid Clock records snapshot." })
   const alarms = present(snapshot.alarms, readAlarm).slice(0, maxAlarms).map((row, index) => importAlarm(row, index + 1, at))
