@@ -88,11 +88,10 @@ module node {
     const authority = parseAuthority(env)
     if (authority === null) return null
     if (env === process.env) {
-        frozenSnapshot = {
-          authority,
-          apiKey: readSecretSetting(Schemas.SecretPtySessionCredential, env.ELIZAOS_CLOUD_API_KEY),
-          baseUrl: toElizaCodeInferenceBaseUrl(env.ELIZAOS_CLOUD_BASE_URL),
-        }
+      frozenSnapshot = {
+        authority,
+        apiKey: readSecretSetting(Schemas.SecretPtySessionCredential, env.ELIZAOS_CLOUD_API_KEY),
+        baseUrl: toElizaCodeInferenceBaseUrl(env.ELIZAOS_CLOUD_BASE_URL),
       }
       return frozenSnapshot
     }
