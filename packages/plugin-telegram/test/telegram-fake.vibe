@@ -755,6 +755,7 @@ module fake {
         case "messages.editMessage": {
           const found = messages.find((m) => m.chat === keyOfInput(request.peer) && m.id === request.id && m.out)
           if (found === undefined) return rpcError(400, "MESSAGE_AUTHOR_REQUIRED")
+          if (request.message !== undefined && request.message === found.text) return rpcError(400, "MESSAGE_NOT_MODIFIED")
           found.text = request.message ?? found.text
           found.editDate = now()
           const updates = wrap([updateOf(found, true)])
