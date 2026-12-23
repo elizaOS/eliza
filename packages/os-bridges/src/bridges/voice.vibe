@@ -396,7 +396,7 @@ export function createCloudStreamingSpeech(input: CloudStreamingSpeechOptions, p
         case "level":
           return capture?.onLevel?.(Math.max(0, Math.min(1, event.peak)))
         case "transcript":
-          if (capture && speechActive && speechGeneration === captureGeneration) input.onInterim?.(event.text)
+          if (capture && speechActive && speechGeneration === captureGeneration && event.text.trim() !== "") input.onInterim?.(event.text)
           return
       }
     } catch (error) {
