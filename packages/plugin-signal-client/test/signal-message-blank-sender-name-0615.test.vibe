@@ -1,0 +1,13 @@
+// spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+import { assert, it } from "@effect/vitest"
+import { SignalMessageWire } from "../src/wire.schema.vibe"
+
+it("no Signal message is shown under a present sender name of blanks", () => {
+  const message = { id: 1, chat: "aci:alice", senderId: "aci-alice", timestamp: 1700000000000, text: "hello", out: false, reactions: [] }
+  const decode = Schema.decodeUnknownOption(SignalMessageWire)
+  assert.isTrue(Option.isNone(decode({ ...message, senderName: "" })))
+  assert.isTrue(Option.isNone(decode({ ...message, senderName: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...message, senderName: "\t" })))
+  assert.isTrue(Option.isSome(decode(message)))
+  assert.isTrue(Option.isSome(decode({ ...message, senderName: "Alice" })))
+})
