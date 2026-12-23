@@ -187,7 +187,8 @@ export const SlackActivityWire = Schema.Struct({
 export const SlackActivityPageWire = Schema.Struct({ events: Schema.Array(SlackActivityWire), sequence: Count })
 
 export const SlackCommandName = Schema.Literals(["me", "shrug", "topic", "leave", "mute", "unmute"])
-export const SlackCommandCatalogEntryWire = Schema.Struct({ name: SlackCommandName, usage: Text, description: Text })
+const CatalogText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+export const SlackCommandCatalogEntryWire = Schema.Struct({ name: SlackCommandName, usage: CatalogText, description: CatalogText })
 export const SlackCommandsWire = Schema.Struct({ commands: Schema.Array(SlackCommandCatalogEntryWire) })
 export const SlackRunCommandWire = Schema.Struct({
   channel: Text,
