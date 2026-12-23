@@ -84,52 +84,57 @@ export interface SurfaceListeners {
 const PLUGIN = "ElizaSurfaceManager"
 
 schema Sharing = "isolated" | "shared"
-schema State {
-  exists: boolean
-  foregrounded: boolean
-  paused?: boolean
-  currentUrl: string | null
-  process: Sharing | null
-  storage: Sharing | null
-  owner: string | null
-  session: string | null
-  epoch: number | null
-  title?: string | null
-  canGoBack?: boolean
-  canGoForward?: boolean
-  progress?: number
-  pageError?: string | null
-  securityBlocked?: boolean
-  textZoom?: number | null
-  pageScale?: number | null
-}
-const StateList = Schema.Struct({
-  surfaces: Schema.mutable(Schema.Array(Schema.Struct({ ...State.fields, id: Schema.String }))),
+const Epoch = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const Progress = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 }))
+const Scale = Schema.Finite.check(Schema.isGreaterThan(0))
+const Coordinate = Schema.Finite
+const Extent = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
+const State = Schema.Struct({
+  exists: Schema.Boolean,
+  foregrounded: Schema.Boolean,
+  paused: Schema.optionalKey(Schema.Boolean),
+  currentUrl: Schema.NullOr(Schema.String),
+  process: Schema.NullOr(Sharing),
+  storage: Schema.NullOr(Sharing),
+  owner: Schema.NullOr(Schema.NonEmptyString),
+  session: Schema.NullOr(Schema.NonEmptyString),
+  epoch: Schema.NullOr(Epoch),
+  title: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  canGoBack: Schema.optionalKey(Schema.Boolean),
+  canGoForward: Schema.optionalKey(Schema.Boolean),
+  progress: Schema.optionalKey(Progress),
+  pageError: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  securityBlocked: Schema.optionalKey(Schema.Boolean),
+  textZoom: Schema.optionalKey(Schema.NullOr(Scale)),
+  pageScale: Schema.optionalKey(Schema.NullOr(Scale)),
 })
-schema Navigation {
-  id: string
-  owner: string
-  session: string
-  epoch: number
-  exists?: boolean
-  foregrounded?: boolean
-  paused?: boolean
-  currentUrl?: string | null
-  process?: Sharing | null
-  storage?: Sharing | null
-  title?: string | null
-  canGoBack?: boolean
-  canGoForward?: boolean
-  progress?: number
-  pageError?: string | null
-  securityBlocked?: boolean
-  textZoom?: number | null
-  pageScale?: number | null
-}
-schema Crashed { id: string; owner: string; session: string; epoch: number; didCrash: boolean; url: string | null }
-schema Closed { id: string; owner: string; session: string; epoch: number; reason: "profile-purged" }
-schema Keyboard { visible: boolean; height: number }
-schema Bounds { x: number; y: number; width: number; height: number }
+const StateList = Schema.Struct({
+  surfaces: Schema.mutable(Schema.Array(Schema.Struct({ ...State.fields, id: Schema.NonEmptyString }))),
+})
+const Navigation = Schema.Struct({
+  id: Schema.NonEmptyString,
+  owner: Schema.NonEmptyString,
+  session: Schema.NonEmptyString,
+  epoch: Epoch,
+  exists: Schema.optionalKey(Schema.Boolean),
+  foregrounded: Schema.optionalKey(Schema.Boolean),
+  paused: Schema.optionalKey(Schema.Boolean),
+  currentUrl: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  process: Schema.optionalKey(Schema.NullOr(Sharing)),
+  storage: Schema.optionalKey(Schema.NullOr(Sharing)),
+  title: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  canGoBack: Schema.optionalKey(Schema.Boolean),
+  canGoForward: Schema.optionalKey(Schema.Boolean),
+  progress: Schema.optionalKey(Progress),
+  pageError: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  securityBlocked: Schema.optionalKey(Schema.Boolean),
+  textZoom: Schema.optionalKey(Schema.NullOr(Scale)),
+  pageScale: Schema.optionalKey(Schema.NullOr(Scale)),
+})
+const Crashed = Schema.Struct({ id: Schema.NonEmptyString, owner: Schema.NonEmptyString, session: Schema.NonEmptyString, epoch: Epoch, didCrash: Schema.Boolean, url: Schema.NullOr(Schema.String) })
+const Closed = Schema.Struct({ id: Schema.NonEmptyString, owner: Schema.NonEmptyString, session: Schema.NonEmptyString, epoch: Epoch, reason: Schema.Literal("profile-purged") })
+const Keyboard = Schema.Struct({ visible: Schema.Boolean, height: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) })
+const Bounds = Schema.Struct({ x: Coordinate, y: Coordinate, width: Extent, height: Extent })
 schema Dock { supported: boolean; embedded: boolean; bounds: Bounds }
 schema HelperEntry { permissionGranted: boolean; visible: boolean; fullScreen: boolean }
 schema HelperReturned { presentation: "full-screen" }

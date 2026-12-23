@@ -337,3 +337,23 @@ it.live("The dock reports its state and each helper event once, and a web host r
     },
   ))
 })
+
+it.live("A surface reply or notice with impossible numbers or blank ids is not reported (spec/os/browser/surface/lifecycle.md, \"Each time the keyboard opens or closes it is reported once, with its height in host pixels\")", () => effect {
+  const device = surfaceDevice({ "browser-tab:a": { ...shown, progress: 140 }, "browser-tab:b": { ...shown, epoch: -1 } }, realm)
+  const badProgress = try refusal(() => surfaceState(realm, "browser-tab:a", device.plugin))
+  const badEpoch = try refusal(() => surfaceState(realm, "browser-tab:b", device.plugin))
+  const heard: SurfaceNotice[] = []
+  const listening = try tryPromise(() => onSurfaceNotice(realm, (notice) => heard.push(notice), device.plugin))
+  const identity = { ...realm, id: "browser-tab:a" }
+  emit(device, "navigationChanged", { ...identity, progress: 140 })
+  emit(device, "navigationChanged", { ...identity, epoch: 2.5 })
+  emit(device, "navigationChanged", { ...identity, id: "" })
+  emit(device, "keyboardChanged", { visible: true, height: Number.POSITIVE_INFINITY })
+  emit(device, "keyboardChanged", { visible: true, height: 12.5 })
+  emit(device, "keyboardChanged", { visible: true, height: 300 })
+  try tryPromise(() => listening.remove())
+  try Effect.try(() => assert.deepStrictEqual(
+    { badProgress: badProgress.startsWith("MalformedReply"), badEpoch: badEpoch.startsWith("MalformedReply"), heard },
+    { badProgress: true, badEpoch: true, heard: [{ kind: "keyboard-changed", event: { visible: true, height: 300 } }] },
+  ))
+})
