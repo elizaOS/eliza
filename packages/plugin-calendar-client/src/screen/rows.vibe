@@ -76,7 +76,9 @@ export function rowOnDay(row: Pick<ShownRow, "begin" | "end">, day: number): boo
 }
 
 export function searchWords(query: string): ReadonlyArray<string> {
-  return query.toLocaleLowerCase().split(/\s+/).filter((word) => word !== "")
+  return query.toLocaleLowerCase().split(/\s+/)
+    .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
+    .filter((word) => word !== "")
 }
 
 export function matchesSearch(row: Pick<ShownRow, "title" | "place" | "notes">, words: ReadonlyArray<string>): boolean {

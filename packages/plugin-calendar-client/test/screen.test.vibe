@@ -455,7 +455,7 @@ describe("Calendar screen navigation, presentation, isolation and refresh", () =
 
       const phoneRows = store.keep("Phone", today, [event(today, "dentist", "Dentist", 9, { calendarId: "3", place: "Oak St" })])
       const googleRows = store.keep("Google", today, [event(today, "standup", "Standup", 11, { version: "\"v1\"" })])
-      const words = searchWords("dentist oak")
+      const words = searchWords("(dentist), oak!")
       expect(store.visible([], true, true).filter((row) => matchesSearch(row, words)).map((row) => row.title)).toEqual(["Dentist"])
       try screen.send({ type: "openSearch" })
       try screen.send({ type: "closeOverlay" })
