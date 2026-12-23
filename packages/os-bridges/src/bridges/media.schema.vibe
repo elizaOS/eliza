@@ -164,7 +164,7 @@ export const VideoEditSession = Schema.Struct({ sessionId: EditSessionId, operat
 export const SelectedDocument = Schema.Struct({
   status: Schema.Literals(["selected", "renamed-reselect", "unavailable", "unsupported", "failed"]),
   action: Schema.optionalKey(Schema.Literal("files")),
-  message: Schema.optionalKey(Schema.String),
+  message: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))),
   selectionId: Schema.optionalKey(SelectionId),
   uri: Schema.optionalKey(Schema.String),
   name: Schema.optionalKey(Schema.String),
