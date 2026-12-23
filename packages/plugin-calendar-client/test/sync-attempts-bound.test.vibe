@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSyncAttempts } from "../src/linked-sync/sync-host.vibe"
+
+it("NaN attempt maximum falls back to the default", () => {
+  assert.strictEqual(boundedSyncAttempts(Number.NaN, 8), 8)
+  assert.strictEqual(boundedSyncAttempts(Number.POSITIVE_INFINITY, 8), 8)
+  assert.strictEqual(boundedSyncAttempts(undefined, 8), 8)
+  assert.strictEqual(boundedSyncAttempts(3, 8), 3)
+})
