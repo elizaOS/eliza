@@ -115,17 +115,37 @@ function matchAccount(grants: readonly ReadableGmailAccount[], requested: string
   return grants.find((grant) => grant.connectionId === needle || grant.label.trim().toLowerCase() === lower)
 }
 
-function newestFirst(left: { readonly receivedAt: string }, right: { readonly receivedAt: string }): number {
-  const leftTime = Date.parse(left.receivedAt)
-  const rightTime = Date.parse(right.receivedAt)
-  return (Number.isFinite(rightTime) ? rightTime : 0) - (Number.isFinite(leftTime) ? leftTime : 0)
+export interface NewestFirstKey {
+  readonly receivedAt: string
+  readonly accountKey: string
+  readonly id: string
 }
 
-function recapAnswer(pages: readonly { readonly account: string; readonly page: GmailSearchPage }[], window: RecapWindow, limit: number, attribute: boolean): ManagedReadAnswer {
-  const candidates: RecapLetter[] = []
+// Total order for the multi-account merges below. receivedAt is
+// millisecond-granular (Gmail internalDate through isoMailDate), so mail
+// landing in two connected accounts in the same millisecond ties on time
+// alone, and a Gmail message id is unique only within its own mailbox --
+// the sender-match check below already keys messages by
+// [connectionId, id] for that reason. The account label cannot break the
+// tie either: it is omitted when empty and need not differ between
+// accounts. So ties break by connection id, then message id, and which
+// tied messages a bounded slice keeps no longer depends on the order the
+// accounts happened to be searched in.
+export function newestFirst(left: NewestFirstKey, right: NewestFirstKey): number {
+  const leftTime = Date.parse(left.receivedAt)
+  const rightTime = Date.parse(right.receivedAt)
+  const byTime = (Number.isFinite(rightTime) ? rightTime : 0) - (Number.isFinite(leftTime) ? leftTime : 0)
+  if (byTime !== 0) return byTime
+  if (left.accountKey !== right.accountKey) return left.accountKey < right.accountKey ? -1 : 1
+  if (left.id !== right.id) return left.id < right.id ? -1 : 1
+  return 0
+}
+
+function recapAnswer(pages: readonly { readonly account: string; readonly accountKey: string; readonly page: GmailSearchPage }[], window: RecapWindow, limit: number, attribute: boolean): ManagedReadAnswer {
+  const candidates: { readonly accountKey: string; readonly letter: RecapLetter }[] = []
   let omitted = false
   let hasNextPage = false
-  for (const { account, page } of pages) {
+  for (const { account, accountKey, page } of pages) {
     if (page.nextPageToken !== null) hasNextPage = true
     const sent = new Set(page.sentIds)
     const drafts = new Set(page.draftIds)
@@ -141,16 +161,18 @@ function recapAnswer(pages: readonly { readonly account: string; readonly page: 
       const snippet = message.snippet.slice(0, recapSnippetLimit)
       omitted ||= subject.length !== message.subject.length || snippet.length !== message.snippet.length
       const outgoing = sent.has(message.id)
-      candidates.push({
+      candidates.push({ accountKey, letter: {
         id: message.id, from: message.from, direction: outgoing ? "sent" : "received", ...(outgoing ? { to: message.to } : {}),
         subject, snippet, receivedAt: message.receivedAt, ...(attribute && account !== "" ? { account } : {}),
-      })
+      } })
     }
   }
-  if (pages.length > 1) candidates.sort(newestFirst)
+  if (pages.length > 1) candidates.sort((left, right) => newestFirst(
+    { receivedAt: left.letter.receivedAt, accountKey: left.accountKey, id: left.letter.id },
+    { receivedAt: right.letter.receivedAt, accountKey: right.accountKey, id: right.letter.id }))
   const messages: RecapLetter[] = []
   let chars = 2
-  for (const letter of candidates) {
+  for (const { letter } of candidates) {
     chars += JSON.stringify(letter).length + 1
     if (chars > recapEvidenceLimit || messages.length === limit) {
       omitted = true
@@ -246,7 +268,7 @@ export effect function managedInboxRead(client: ManagedGmailClient, request: Man
 
   const multiAccount = before.grants.length > 1 || requested !== ""
   if (window !== undefined) {
-    return recapAnswer(searched.map(({ grant, page }) => ({ account: grant.label, page })), window, request.limit ?? 50, multiAccount)
+    return recapAnswer(searched.map(({ grant, page }) => ({ account: grant.label, accountKey: grant.connectionId, page })), window, request.limit ?? 50, multiAccount)
   }
   const sender = request.openingFrom
   if (sender !== undefined && today === undefined) {
@@ -262,11 +284,13 @@ export effect function managedInboxRead(client: ManagedGmailClient, request: Man
       }
     }
   }
-  const merged: AttributedGmailMessage[] = searched.flatMap(({ grant, page }) =>
+  const merged: { readonly accountKey: string; readonly message: AttributedGmailMessage }[] = searched.flatMap(({ grant, page }) =>
     page.messages.filter((message) => today === undefined || inRecapWindow(Date.parse(message.receivedAt), today.first, today.until))
-      .map((message) => (multiAccount && grant.label !== "" ? { ...message, account: grant.label } : message)))
-  if (searched.length > 1) merged.sort(newestFirst)
-  return { kind: "mail", messages: merged.slice(0, request.limit ?? merged.length), ...(searched.length > 1 ? { multiAccount: true } : {}) }
+      .map((message) => ({ accountKey: grant.connectionId, message: multiAccount && grant.label !== "" ? { ...message, account: grant.label } : message })))
+  if (searched.length > 1) merged.sort((left, right) => newestFirst(
+    { receivedAt: left.message.receivedAt, accountKey: left.accountKey, id: left.message.id },
+    { receivedAt: right.message.receivedAt, accountKey: right.accountKey, id: right.message.id }))
+  return { kind: "mail", messages: merged.slice(0, request.limit ?? merged.length).map(({ message }) => message), ...(searched.length > 1 ? { multiAccount: true } : {}) }
 }
 
 function turnZone(message: Memory): string {
