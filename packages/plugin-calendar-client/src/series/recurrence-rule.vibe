@@ -1,6 +1,6 @@
 // spec/calendar/actions.md, "A repeating create carries its reviewed recurrence and reads back with it"; spec/calendar/seriesScope.md, "An occurrence becomes a standalone override or an exclusion under its series"
 import type { CalendarRow } from "./document.vibe"
-import { getZonedDateParts } from "../clock.vibe"
+import { buildUtcDateFromLocalParts, getZonedDateParts } from "../clock.vibe"
 
 export interface CalendarRecurrence {
   readonly rule: "daily" | "weekdays" | "weekly"
@@ -53,8 +53,58 @@ export function reviewedGoogleRecurrenceLines(recurrence: CalendarRecurrence | n
   return [rules[recurrence.rule] + (bound === undefined ? "" : `;UNTIL=${bound}`), ...[...new Set(excluded)].sort()]
 }
 
+const weekdayOrder = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+
+function canonicalExdate(params: ReadonlyMap<string, string>, value: string): string {
+  if (params.get("VALUE") === "DATE" || /^\d{8}$/u.test(value)) return `EXDATE;VALUE=DATE:${value}`
+  if (/^\d{8}T\d{6}Z$/u.test(value)) return `EXDATE:${value}`
+  const local = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})$/u.exec(value)
+  const zone = params.get("TZID")
+  if (local === null || zone === undefined) return `EXDATE:${value}`
+  const at = buildUtcDateFromLocalParts(zone, {
+    year: Number(local[1]), month: Number(local[2]), day: Number(local[3]),
+    hour: Number(local[4]), minute: Number(local[5]), second: Number(local[6]),
+  })
+  return at === undefined ? `EXDATE:${value}` : `EXDATE:${stamp(at.getTime())}`
+}
+
+function canonicalRecurrenceLines(lines: readonly string[]): string[] {
+  const canonical: string[] = []
+  for (const line of lines) {
+    const colon = line.indexOf(":")
+    if (colon < 0) {
+      canonical.push(line)
+      continue
+    }
+    const [name = "", ...rawParams] = line.slice(0, colon).split(";")
+    const params = new Map(rawParams.map((param) => {
+      const equals = param.indexOf("=")
+      return equals < 0 ? [param.toUpperCase(), ""] as const : [param.slice(0, equals).toUpperCase(), param.slice(equals + 1)] as const
+    }))
+    const value = line.slice(colon + 1)
+    if (name.toUpperCase() === "EXDATE") {
+      for (const entry of value.split(",")) canonical.push(canonicalExdate(params, entry.trim()))
+    } else if (name.toUpperCase() === "RRULE") {
+      const parts = value.split(";").map((part) => {
+        const equals = part.indexOf("=")
+        if (equals < 0) return part.toUpperCase()
+        const key = part.slice(0, equals).toUpperCase()
+        const held = part.slice(equals + 1)
+        return key === "BYDAY"
+          ? `${key}=${held.split(",").map((day) => day.trim().toUpperCase()).sort((left, right) => weekdayOrder.indexOf(left) - weekdayOrder.indexOf(right)).join(",")}`
+          : `${key}=${key === "FREQ" ? held.toUpperCase() : held}`
+      })
+      canonical.push(`RRULE:${parts.sort().join(";")}`)
+    } else {
+      canonical.push(line)
+    }
+  }
+  return [...new Set(canonical)].sort()
+}
+
 export function holdsRecurrence(lines: readonly string[] | null | undefined, recurrence: CalendarRecurrence | null, allDayZone?: string): boolean {
-  const read = [...new Set(lines ?? [])].sort()
-  const reviewed = reviewedGoogleRecurrenceLines(recurrence, allDayZone)?.sort()
-  return reviewed !== undefined && read.length === reviewed.length && read.every((line, index) => line === reviewed[index])
+  const read = canonicalRecurrenceLines(lines ?? [])
+  const reviewed = reviewedGoogleRecurrenceLines(recurrence, allDayZone)
+  const wanted = reviewed === undefined ? undefined : canonicalRecurrenceLines(reviewed)
+  return wanted !== undefined && read.length === wanted.length && read.every((line, index) => line === wanted[index])
 }

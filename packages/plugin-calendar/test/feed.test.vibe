@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import type { CloudLinkReply, CloudLinkRequest } from "@elizaos/agent-host"
 import { readSecretSetting } from "@elizaos/core"
-import { type CalendarEvent, type CalendarSummary, cloudCalendar, managedEventId, managedFeed, mergeFeedEvents, parseManagedGoogleCalendarFeed, type PurgeRefused, type AggregatePorts, type CalendarLinkRecord, type FeedComponent, type ImportedSourceScope, type ManagedCacheStore } from "@elizaos/plugin-calendar-client"
+import { type CalendarEvent, type CalendarSummary, cloudCalendar, holdsRecurrence, managedEventId, managedFeed, mergeFeedEvents, parseManagedGoogleCalendarFeed, type PurgeRefused, type AggregatePorts, type CalendarLinkRecord, type FeedComponent, type ImportedSourceScope, type ManagedCacheStore } from "@elizaos/plugin-calendar-client"
 import { calendarBrokerLink, calendarHost, calendarLinkOf, runCalendarAction, type CalendarApprovalRow } from "../src/index.vibe"
 import { Schemas as ManagedFeedSchemas } from "../gen/calendar__managedFeed.effect.vibe"
 import { memoryCache } from "./support/memory-cache.ts"
@@ -266,6 +266,11 @@ it.effect(`Read and change the managed Google calendar beside the resident one t
     const current = try runCalendarAction(host, { ...ask, id: "message-6" }, series)
     assert.deepEqual([current.success, (try approve()).result, writes.length, at(writes.at(-1)?.body, "recurrence")],
       [true, "ChangeSucceeded", beforeSeries + 1, ["RRULE:FREQ=WEEKLY;UNTIL=20300325T170000Z", "EXDATE:20300311T170000Z"]])
+    const reviewedSeries = { rule: "weekly", until: "2030-03-25T17:00:00Z", excluded: ["2030-03-11T17:00:00Z", "2030-03-18T17:00:00Z"] } as const
+    assert.deepEqual([
+      holdsRecurrence(["RRULE:UNTIL=20300325T170000Z;FREQ=WEEKLY", "EXDATE;TZID=America/New_York:20300311T130000,20300318T130000"], reviewedSeries),
+      holdsRecurrence(["RRULE:FREQ=WEEKLY;UNTIL=20300325T170000Z", "EXDATE:20300312T170000Z", "EXDATE:20300318T170000Z"], reviewedSeries),
+    ], [true, false])
     const readBack = cloud.calls.filter((call) => call.method === "GET" && call.path.startsWith(`${api}/calendar/events/made`)).at(-1)
     assert.equal(readBack === undefined ? undefined : param(readBack, "expectedAccountId"), "subject-1")
     const parent = managedEventId(grant, "work", `made${writes.length}`)
