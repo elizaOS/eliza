@@ -53,6 +53,7 @@ import {
   splitXDirectMessageContent,
   xAction,
   xContextProvider,
+  xDmMessageOrder,
   xDmRefusal,
   xIdentityProvider,
   xRoutes,
@@ -1133,5 +1134,45 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
         },
       },
     )
+  })
+
+  it("Orders simultaneous DM refs by world and id, not arrival order", () => {
+    const ref = (worldId: string, id: string, receivedAtMs: number) => ({
+      id,
+      source: "twitter" as const,
+      worldId,
+      senderId: "888",
+      text: "",
+      receivedAtMs,
+    })
+    // Same millisecond: one event id repeats across two accounts, so the
+    // (worldId, id) pair — not the bare id — is what makes rows distinct.
+    const simultaneous = [ref("acct-b", "301", 1000), ref("acct-a", "302", 1000), ref("acct-a", "301", 1000)]
+    const expected = ["acct-a/302", "acct-a/301", "acct-b/301"]
+    const permutations = [
+      [0, 1, 2],
+      [0, 2, 1],
+      [1, 0, 2],
+      [1, 2, 0],
+      [2, 0, 1],
+      [2, 1, 0],
+    ]
+    for (const order of permutations) {
+      const rows = order.map((i) => simultaneous[i]!)
+      assert.deepStrictEqual(
+        [...rows].sort(xDmMessageOrder).map((r) => `${r.worldId}/${r.id}`),
+        expected,
+      )
+      // The limit slice keeps the same simultaneous rows in every order.
+      assert.deepStrictEqual(
+        [...rows].sort(xDmMessageOrder).slice(0, 2).map((r) => `${r.worldId}/${r.id}`),
+        expected.slice(0, 2),
+      )
+    }
+    // Positive controls: distinct timestamps stay newest-first and beat
+    // the tie-break; identical rows compare equal.
+    assert.ok(xDmMessageOrder(ref("acct-b", "301", 2000), ref("acct-a", "999", 1000)) < 0)
+    assert.ok(xDmMessageOrder(ref("acct-a", "999", 1000), ref("acct-b", "301", 2000)) > 0)
+    assert.strictEqual(xDmMessageOrder(ref("acct-a", "301", 1000), ref("acct-a", "301", 1000)), 0)
   })
 })
