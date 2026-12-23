@@ -1,0 +1,21 @@
+// spec/os/android/files/storage.md, "Story: Get back exactly what I trashed"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../../src/bridges/files.vibe"
+import type { ElizaFilesPlugin } from "../../src/bridges/definitions/files.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no storage or trashed entry is listed typed only with spaces", () => effect {
+  let listing: unknown
+  let trash: unknown
+  const files = filesClient({ storageList: async () => listing, storageTrashList: async () => trash } as unknown as ElizaFilesPlugin)
+  const entry = { path: "/DCIM/a.jpg", name: "a.jpg", directory: false, mimeType: "image/jpeg", size: 10, modified: 1 }
+  listing = { status: "ready", entries: [{ ...entry, mimeType: "   " }] }
+  assert.strictEqual(try promise(() => failureOf(files.storageList({} as never))), "MalformedReply")
+  trash = { status: "ready", items: [{ id: "trash-1", name: "a.jpg", origin: "/DCIM/a.jpg", directory: false, mimeType: "  ", size: 10, deletedAt: 1 }] }
+  assert.strictEqual(try promise(() => failureOf(files.storageTrashList({} as never))), "MalformedReply")
+  listing = { status: "ready", entries: [{ ...entry, mimeType: "" }, entry] }
+  assert.strictEqual((try promise(() => files.storageList({} as never))).entries?.length, 2)
+  trash = { status: "ready", items: [] }
+  assert.strictEqual((try promise(() => files.storageTrashList({} as never))).status, "ready")
+})
