@@ -76,7 +76,7 @@ const Entry = Schema.Union([
     applyingAt: Schema.optionalKey(Schema.Number),
     finishedAt: Schema.optionalKey(Schema.Number),
     result: Schema.optionalKey(Fields),
-  }).check(Schema.makeFilter((entry) => entry.status !== "succeeded" || entry.attemptId !== undefined)),
+  }).check(Schema.makeFilter((entry) => (entry.attemptId === undefined || entry.attemptId.trim().length > 0) && (entry.status !== "succeeded" || entry.attemptId !== undefined))),
 ])
 schema Reserved { created: boolean; entry: Entry }
 schema Stored { entry: Entry }
