@@ -1246,6 +1246,10 @@ it.effect(`Import saved flat resident calendar events (spec/calendar/residentSto
   assert.deepStrictEqual((try rerun.search(window))?.events.map((event) => event.title), ["Dentist moved"])
   assert.strictEqual(rows.get(flatKey), flat)
 
+  const marked = new Map<string, unknown>([[flatKey, `\uFEFF${flat}`]])
+  const bom = try calendarHost({ cache: memoryCache(marked), agentId: "agent", approvals: () => undefined })
+  assert.deepStrictEqual((try bom.search(window))?.events.map((event) => event.title), ["Dentist"])
+
   const broken = new Map<string, unknown>([[flatKey, JSON.stringify({ revision: 3, events: [{ id: "resident-1" }], replays: {} })]])
   const review = try calendarHost({ cache: memoryCache(broken), agentId: "agent", approvals: () => undefined })
   const held = try review.search(window)
