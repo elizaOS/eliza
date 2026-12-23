@@ -266,6 +266,7 @@ function inferBundleHint(notice: NotificationSummaryPayload): BundleKind {
   if (category === "promo") return "BundlePromotions"
   if (category === "social") return "BundleSocial"
   if (category === "recommendation") return "BundleRecommendations"
+  if (category === "news") return "BundleNews"
   const combined = [notice.appName, notice.title, notice.text, notice.bigText, notice.subText]
     .filter((value): value is string => typeof value === "string" && value.trim() !== "")
     .join(" ")
