@@ -113,6 +113,15 @@ effect function probeRevokePeer(
   }
 }
 
+effect function callPeerBind(
+  port: BrowserPeerPort | undefined,
+  bindingKey: string,
+  epoch: number,
+): PeerCallResult!! {
+  if (port === undefined) return { accepted: false }
+  return (try port.bind(bindingKey, epoch)) catch () => ({ accepted: false })
+}
+
 function toRevokeDispatchOutcome(
   ownedEval: ArbitrationRevokePeer,
   embeddedEval: ArbitrationRevokePeer,
@@ -256,7 +265,7 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
     if (!isNumberedArbitrationEpoch(epoch)) {
       const targetPeer = currentActivePeer()
       const targetPort = targetPeer === "EmbeddedPeer" ? embeddedPort : targetPeer === "OwnedPeer" ? ownedPort : undefined
-      const peerResult = targetPort === undefined ? { accepted: false } : try targetPort.bind(bindingKey, epoch)
+      const peerResult = try callPeerBind(targetPort, bindingKey, epoch)
       if (malformedArbitrationRemovesBinding(false, true, false, peerResult.accepted)) {
         for (const existingKey of [...entry.bindings.keys()]) {
           if (existingKey !== bindingKey) {
@@ -278,7 +287,7 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
       return { kind: "refused", reason: chosen?.phase ?? "WRONG_PEER", state: try entry.machine.get() }
     }
     const targetPort = chosen.chosenPeer === "EmbeddedPeer" ? embeddedPort : ownedPort
-    const peerResult = targetPort === undefined ? { accepted: false } : try targetPort.bind(bindingKey, epoch)
+    const peerResult = try callPeerBind(targetPort, bindingKey, epoch)
     const finished = try step(taskKey, { type: "finishBind", peerAccepted: peerResult.accepted })
     if (finished === undefined || finished.phase !== "Bound") {
       return { kind: "refused", reason: finished?.phase ?? "BIND_REFUSED", state: try entry.machine.get() }
@@ -360,3 +369,4 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
     fenceKeys: () => Effect.sync(() => [...fenceOrder]),
   }
 }
+

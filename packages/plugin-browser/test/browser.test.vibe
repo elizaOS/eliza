@@ -628,10 +628,11 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
   let ownedRevoke = { accepted: false, kindPresent: true, kind: "UNCERTAIN_OUTCOME", code: "STALE_REF" }
   const ops: string[] = []
   let stopped = 0
+  let embeddedBindFails = false
   const embedded: BrowserPeerPort = {
     hasProfile: () => true,
     readCurrentPage: () => Effect.sync(() => embeddedPage),
-    bind: () => Effect.succeed({ accepted: true }),
+    bind: () => embeddedBindFails ? Effect.fail(new Error("bind transport down")) : Effect.succeed({ accepted: true }),
     runOperation: (key) => Effect.sync(() => { ops.push(`embedded:${key}`); return { accepted: true } }),
     revoke: () => Effect.sync(() => embeddedRevoke),
     stop: () => Effect.sync(() => { stopped += 1 }),
@@ -666,6 +667,11 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
   const chosen = try arbitrator.step("task-race", { type: "choosePeer", active: "EmbeddedPeer" })
   const overtakenBy = try arbitrator.recordCompetingBind("task-race", { epoch: 4, capturedPeer: "NoPeer", settledPeer: "OwnedPeer" })
   const finishedLate = try arbitrator.step("task-race", { type: "finishBind", peerAccepted: true })
+  embeddedPage = { ok: true, page: "https://shop.example/cart" }
+  embeddedBindFails = true
+  const failedBind = try arbitrator.bindTask("task-bind-fail", "bind-fail", 1)
+  embeddedBindFails = false
+  const retriedBind = try arbitrator.bindTask("task-bind-fail", "bind-fail", 2)
   for (let i = 0; i < 18; i += 1) {
     embeddedPage = { ok: true, page: `https://shop.example/${i}` }
     try arbitrator.bindTask(`overflow-task-${i}`, `overflow-bind-${i}`, 0)
@@ -699,6 +705,9 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
     assert.strictEqual(chosen?.phase, "PeerCall")
     assert.strictEqual(overtakenBy?.boundPeer, "OwnedPeer")
     assert.strictEqual(finishedLate?.phase, "Overtaken")
+    assert.strictEqual(failedBind.kind, "refused")
+    assert.notStrictEqual(failedBind.state.phase, "PeerCall")
+    assert.strictEqual(retriedBind.kind, "bound")
     assert.strictEqual(bindingCount, 16)
     assert.strictEqual(afterStopBindings, 0)
     assert.strictEqual(afterStopFence, 2)
@@ -1167,3 +1176,4 @@ it.effect(`Verify website goal contracts, completion reviews, observed answers, 
     assert.strictEqual(boardAfterExpiry.length, 0)
   })
 })
+
