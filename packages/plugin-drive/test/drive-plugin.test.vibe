@@ -48,6 +48,7 @@ import { type CloudLinkReply, type CloudLinkRequest, type CloudLinkService } fro
 import { AgentRuntime, Service, stringToUuid, type Action, type IAgentRuntime, type Memory, type State, type UUID } from "@elizaos/core"
 import { Schemas } from "../gen/drive.effect.vibe"
 import { runWriteStep } from "../src/agent/write-actions.vibe"
+import { buildDriveApprovalCard } from "../src/agent/safety.vibe"
 import {
   DRIVE_MIME_TYPES,
   DRIVE_READ_CAPABILITY,
@@ -336,6 +337,28 @@ function createFakeDriveServer() {
 
   return { state, handler }
 }
+
+it('the Drive approval card shows a bounded preview of the content being approved (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")', () => {
+  const comment = buildDriveApprovalCard(
+    { operation: "add_comment", highRisk: false, fileId: "file_1", fileName: "Budget", summary: "Add comment on file file_1", preview: "pay invoice 42" },
+    "digest",
+    "owner@example.com",
+  )
+  assert.include(comment.asked, "Content: pay invoice 42")
+  const long = buildDriveApprovalCard(
+    { operation: "create_doc", highRisk: false, summary: 'Create Google Doc "Plan"', preview: "first line\nsecond line " + "x".repeat(400) },
+    "digest",
+    "owner@example.com",
+  )
+  assert.include(long.asked, "Content: first line second line")
+  assert.isBelow(long.asked.length, 500)
+  const bare = buildDriveApprovalCard(
+    { operation: "create_slide", highRisk: false, summary: 'Create Google Slides deck "Plan"' },
+    "digest",
+    "owner@example.com",
+  )
+  assert.notInclude(bare.asked, "Content:")
+})
 
 it.effect(`Drive plugin registers drive context, excludes confirmed from every LLM schema, frames DRIVE_RECENT_CONTEXT, and allows OpShow unlinked (spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts")`, effect () => {
   const server = createFakeDriveServer()
