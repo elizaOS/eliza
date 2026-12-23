@@ -326,6 +326,11 @@ function placeOurHook(items: unknown[], fresh: Record<string, unknown> | undefin
   const kept = items.flatMap((item) => {
     if (isOurHook(item)) return once(fresh);
     if (!isObject(item) || !Array.isArray(item.hooks) || !item.hooks.some(isOurHook)) return [item];
+    const others = item.hooks.filter((hook) => !isOurHook(hook));
+    if (others.length && fresh && "matcher" in fresh) {
+      const group = { ...item, hooks: others };
+      return placed ? [group] : (placed = true, [group, fresh]);
+    }
     const hooks = item.hooks.flatMap((hook) => isOurHook(hook) ? once(inner) : [hook]);
     return hooks.length ? [{ ...item, ...(fresh && "matcher" in fresh ? { matcher: fresh.matcher } : {}), hooks }] : [];
   });
