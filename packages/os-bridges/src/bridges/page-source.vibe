@@ -130,7 +130,7 @@ async function publicSource(url: string, request: AbortSignal, ports: PageSource
     await response.body?.cancel()
     return BLOCKED
   }
-  const body = await boundedBody(response, request)
+  const body = await boundedBody(response, request, charset)
   if (body.kind === "too-large") return BLOCKED
   if (body.kind === "unreadable") return undefined
   if (type === "text/html") {
