@@ -479,9 +479,13 @@ effect function removeIfUnchanged(leasePath: string, expected: Snapshot) {
   })
 }
 
+export function boundedDeviceLeaseBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 effect function claim(deviceKey: string, leasePath: string, options: LeaseOptions) {
   const files = try FileSystem.FileSystem
-  const waitMs = options.waitMs ?? LEASE_WAIT_MS
+  const waitMs = boundedDeviceLeaseBound(options.waitMs, LEASE_WAIT_MS)
   const started = try Clock.currentTimeMillis
   while (true) {
     const now = try Clock.currentTimeMillis
@@ -490,7 +494,7 @@ effect function claim(deviceKey: string, leasePath: string, options: LeaseOption
       pid: processId(),
       sessionId: options.sessionId ?? `${hostName()}:${processId()}`,
       acquiredAt: new Date(now).toISOString(),
-      ttlMs: options.ttlMs ?? LEASE_TTL_MS,
+      ttlMs: boundedDeviceLeaseBound(options.ttlMs, LEASE_TTL_MS),
       hostname: hostName(),
     }
     const temporary = `${leasePath}.${processId()}.${uniqueToken()}.tmp`
@@ -523,7 +527,7 @@ effect function claim(deviceKey: string, leasePath: string, options: LeaseOption
       const holder = current.kind === "parsed" ? `pid ${current.lease.pid} session ${current.lease.sessionId}${current.lease.writeMarked === true ? ` with an interrupted write; inspect the device and journal before removing ${leasePath}` : ""}` : `an unparsable lease file ${leasePath}`
       throw new DeviceLeased({ deviceKey, holder, waitedMs: now - started })
     }
-    try sleep(options.pollMs ?? LEASE_POLL_MS)
+    try sleep(boundedDeviceLeaseBound(options.pollMs, LEASE_POLL_MS))
   }
 }
 
