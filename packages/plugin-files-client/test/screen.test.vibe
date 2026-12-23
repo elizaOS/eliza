@@ -311,6 +311,8 @@ it.effect('Let the agent read my files (spec/files/screen/index.md, "Story: Let 
     const call = (operationId: string) => ({ attemptId: 1, operationId })
     const targeted = try fileAction(try decodeFilesOperation({ type: "files_filter", folder: "Documents", text: "notes" }), call("targeted-filter"))
     assert.deepEqual([targeted, (try now()).search.hits.map((item) => item.name), (try now()).trail.at(-1)], [{ kind: "applied" }, ["notes.txt"], try numbered.of({ volume: "primary", path: "Documents" })])
+    const rootFilter = try fileAction(try decodeFilesOperation({ type: "files_filter", folder: "", text: "Download", kind: "folder" }), call("root-filter"))
+    assert.deepEqual([rootFilter, (try now()).search.hits.map((item) => item.name), (try now()).trail.length, (try now()).trail.at(-1)], [{ kind: "applied" }, ["Download"], 1, try numbered.of({ volume: "primary", path: "" })])
 
     storage.files.set("Download/during.pdf", file("application/pdf"))
     storage.files.set("Download/earlier.pdf", file("application/pdf", 10, day - 86_400_000))

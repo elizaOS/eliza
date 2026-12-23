@@ -295,7 +295,7 @@ effect function filterFiles(operation: Extract<FilesAgentOperation, { type: "fil
     if (available?.status !== "ready" || !(try filesShownNow()) || Shown.showing(try (try Shown.Machine).get())) return notShown
   }
   if (alreadyInFiles && !(try promise(current))) return notShown
-  const openedTrail = folder === undefined || folder === "" ? [] : [...(try trailOf(folder))]
+  const openedTrail = folder === undefined ? [] : [...(try trailOf(folder))]
   return filterResult(try asked(request, { type: "agentFilterAt", request, wanted, openedTrail, guarded: false }, From.agent), report)
 }
 
