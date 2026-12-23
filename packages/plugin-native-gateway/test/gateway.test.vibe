@@ -36,6 +36,7 @@ function makeFakeGatewayPort() {
   let activeSession: string | null = null
   let disconnects = 0
   let listener: ((event: GatewayEvent) => void) | undefined
+  let stateListener: ((event: GatewayStateEvent) => void) | undefined
   let listenerRemoved = 0
   const endpoint: GatewayEndpoint = {
     stableId: "gw-1",
@@ -49,10 +50,19 @@ function makeFakeGatewayPort() {
     if (args[0] === "gatewayEvent") {
       listener = args[1]
     }
+    if (args[0] === "stateChange") {
+      stateListener = args[1]
+    }
+    const name = args[0]
     return {
       remove: async () => {
-        listenerRemoved += 1
-        listener = undefined
+        if (name === "gatewayEvent") {
+          listenerRemoved += 1
+          listener = undefined
+        }
+        if (name === "stateChange") {
+          stateListener = undefined
+        }
       },
     }
   }
@@ -93,6 +103,11 @@ function makeFakeGatewayPort() {
   return {
     port,
     emitGatewayEvent: (event: GatewayEvent) => listener?.(event),
+    reconnectSession: (sessionId: string) => {
+      stateListener?.({ state: "reconnecting" })
+      activeSession = sessionId
+      stateListener?.({ state: "connected" })
+    },
     hijackSession: (url: string, sessionId: string) => {
       activeUrl = url
       activeSession = sessionId
@@ -103,7 +118,7 @@ function makeFakeGatewayPort() {
 }
 
 it.effect('Discovery stays separate from connection, RPCs isolate per-generation replies, and disconnect cleans up (spec/nativeGateway/index.md, "Discovery does not create a connected gateway"; spec/nativeGateway/index.md, "Connection generation never decreases across gateway transitions")', effect () => {
-  const { port, emitGatewayEvent, hijackSession, getDisconnects, getListenerRemoved } = makeFakeGatewayPort()
+  const { port, emitGatewayEvent, reconnectSession, hijackSession, getDisconnects, getListenerRemoved } = makeFakeGatewayPort()
   const received: string[] = []
 
   provide gatewayMachine() {
@@ -116,6 +131,8 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
 
     let firstGeneration = 0
     let rpcOk = false
+    let reconnectedOk = false
+    let successorRefused = ""
     let hijackedRefused = ""
     try Effect.scoped(effect {
       const session = try openManagedGatewaySession({ url: "wss://gw-a.local" }, port)
@@ -126,6 +143,12 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       emitGatewayEvent({ event: "tick", seq: 1 })
       const reply = try session.send({ method: "status" })
       rpcOk = reply.ok
+      reconnectSession("sess-reconnected")
+      const afterReconnect = try session.send({ method: "status" })
+      reconnectedOk = afterReconnect.ok
+      hijackSession("wss://gw-a.local", "sess-successor")
+      const successor = session.send({ method: "status" }) catch (error) => error instanceof GatewaySessionRefused ? "isolated" : "other"
+      successorRefused = typeof successor === "string" ? successor : "unexpected"
       hijackSession("wss://gw-b.local", "sess-other")
       const hijacked = session.send({ method: "status" }) catch (error) => error instanceof GatewaySessionRefused ? "isolated" : "other"
       hijackedRefused = typeof hijacked === "string" ? hijacked : "unexpected"
@@ -137,6 +160,7 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
     try Effect.scoped(effect {
       const second = try openManagedGatewaySession({ url: "wss://gw-b.local" }, port)
       secondGeneration = second.generation
+      reconnectSession("sess-b-reconnected")
     })
     const afterSecond = try currentGatewayConnection()
 
@@ -146,6 +170,8 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       beforePhase: beforeConnect.phase,
       blankRefused,
       rpcOk,
+      reconnectedOk,
+      successorRefused,
       hijackedRefused,
       received,
       firstGeneration,
@@ -162,6 +188,8 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       beforePhase: "NoGateway",
       blankRefused: "blank-refused",
       rpcOk: true,
+      reconnectedOk: true,
+      successorRefused: "isolated",
       hijackedRefused: "isolated",
       received: ["tick"],
       firstGeneration: 1,

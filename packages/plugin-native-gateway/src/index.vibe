@@ -76,6 +76,10 @@ schema GatewayEventSchema {
   readonly seq?: number
 }
 
+schema GatewayStateChangeSchema {
+  readonly state: string
+}
+
 const sessions = new WeakMap<GatewayPlugin, Semaphore.Semaphore>()
 
 function sessionPermit(port: GatewayPlugin): Semaphore.Semaphore {
@@ -169,6 +173,26 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
   if (endpointId === "") throw new GatewaySessionRefused()
   const permit = sessionPermit(port)
   try acquireRelease(permit.take(1), () => permit.release(1))
+  // Native auto-reconnect re-handshakes on the same endpoint and mints a new
+  // sessionId in handleHelloOk on both platforms, while this session captured
+  // the original id: without adoption every later send is refused and the
+  // scope release never native-disconnects. Only a transport drop emits
+  // "reconnecting" (an explicit connect/disconnect does not), so that event
+  // is what lets this session adopt the reconnected id without also adopting
+  // a successor that replaced it at the same url.
+  let connection = ""
+  let reconnected = false
+  try acquireRelease(
+    tryPromise(() => port.addListener("stateChange", (raw) => {
+      const decoded = Schema.decodeUnknownOption(GatewayStateChangeSchema)(raw)
+      if (Option.isNone(decoded)) return
+      if (decoded.value.state === "reconnecting") reconnected = true
+      if (decoded.value.state === "disconnected") reconnected = false
+    })),
+    (listener) => effect {
+      tryPromise(() => listener.remove()) catch () => undefined
+    },
+  )
   const pending = try connectGatewayEndpoint(endpointId)
   const gateway = try Machine
   const connected = try acquireRelease(
@@ -177,15 +201,18 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
       const sessionId = opened.sessionId
       if (opened.connected && sessionId !== undefined && sessionId !== "") {
         const current = nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo()) catch () => undefined
-        if (current?.sessionId === sessionId && current.url === options.url) {
+        if (current !== undefined && current.url === options.url && current.sessionId !== null && current.sessionId !== "" &&
+            (current.sessionId === connection || reconnected)) {
           nativeCall("Gateway", "disconnect", () => port.disconnect()) catch () => undefined
         }
       }
       gateway.send({ type: "disconnectGateway" }) catch () => undefined
     },
   )
-  const connection = connected.sessionId
-  if (!connected.connected || connection === undefined || connection === "") throw new GatewaySessionRefused()
+  const openedSessionId = connected.sessionId
+  if (!connected.connected || openedSessionId === undefined || openedSessionId === "") throw new GatewaySessionRefused()
+  connection = openedSessionId
+  reconnected = false
   const active: GatewayConnection = try confirmGatewayHandshake(endpointId, pending.connectionGeneration, true)
   return {
     sessionId: connection,
@@ -193,6 +220,11 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
     effect send(request: GatewaySendOptions) {
       const state = try gateway.get()
       const current = try nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo())
+      if (reconnected && current.url === options.url && current.sessionId !== null &&
+          current.sessionId !== "" && current.sessionId !== connection) {
+        connection = current.sessionId
+        reconnected = false
+      }
       if (current.sessionId !== connection || current.url === null ||
           !mayRouteGatewayRpc(state, current.url.trim(), active.connectionGeneration)) throw new GatewaySessionRefused()
       const reply = try nativeReply("Gateway", "send", ReplySchema, () => port.send(request))
