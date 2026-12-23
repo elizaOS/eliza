@@ -1,0 +1,26 @@
+// spec/os/android/phone.md, "Story: Hand an approved number to my phone"
+import { assert, it } from "@effect/vitest"
+import { phoneClient } from "../../src/bridges/phone.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no number is handed to a dialer handler named only with spaces", () => effect {
+  let reply: unknown
+  const status = {
+    version: 2, voiceCapable: true, smsCapable: true,
+    permissions: { contacts: "granted", phoneState: "granted", sms: "denied", sendSms: "denied", callLog: "granted" },
+    sendMode: "handoff", mmsSend: false,
+    roles: { dialer: { available: true, held: true, eligible: true }, sms: { available: true, held: false, eligible: true } },
+    defaultDialer: "ai.eliza.app", defaultSms: null, subscriptions: null, defaultSmsSubscriptionId: null,
+  }
+  const phone = phoneClient({ status: async () => status, dial: async () => reply } as never, {} as never)
+  const handoff = (handler: unknown) => ({ status: "handed-off", target: "dialer", handler, message: "Your dialer is open with the number." })
+  for (const handler of ["   ", "\t", ""]) {
+    reply = handoff(handler)
+    assert.strictEqual(try promise(() => failureOf(phone.dial("+15550100105"))), "MalformedReply")
+  }
+  for (const handler of [null, "com.android.dialer"]) {
+    reply = handoff(handler)
+    assert.strictEqual(try promise(() => failureOf(phone.dial("+15550100105"))), "none")
+  }
+})
