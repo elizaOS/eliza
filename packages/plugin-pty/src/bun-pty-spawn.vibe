@@ -4,6 +4,10 @@ module node {
   import { ElizaError } from "@elizaos/core"
   import type { PtyHandle, PtySpawn } from "./types.vibe"
 
+  export function boundedPtyTerminalSize(value: number | undefined, fallback: number): number {
+    return value !== undefined && Number.isFinite(value) ? value : fallback
+  }
+
   interface BunLike {
     spawn(
       cmd: string[],
@@ -64,8 +68,8 @@ module node {
       cwd: opts.cwd,
       env: opts.env,
       terminal: {
-        cols: opts.cols ?? 120,
-        rows: opts.rows ?? 30,
+        cols: boundedPtyTerminalSize(opts.cols, 120),
+        rows: boundedPtyTerminalSize(opts.rows, 30),
         ...(opts.name ? { name: opts.name } : {}),
         data: (_terminal, bytes) => emitData(decoder.decode(bytes, { stream: true })),
         exit: () => {},
@@ -105,5 +109,5 @@ module node {
   }
 }
 
-import { bunTruePtySpawn, isBunRuntime } from node
-export { bunTruePtySpawn, isBunRuntime }
+import { boundedPtyTerminalSize, bunTruePtySpawn, isBunRuntime } from node
+export { boundedPtyTerminalSize, bunTruePtySpawn, isBunRuntime }
