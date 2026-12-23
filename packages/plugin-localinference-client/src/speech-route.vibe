@@ -81,11 +81,16 @@ export effect function nextSpeechRoute() {
   return routeFor(state.key, state.limit, state.hold, Math.max(state.clock, try Clock.currentTimeMillis))
 }
 
+let speechTurnGeneration = 0
+
 export effect function speakOnRoute<A, R>(attempt: SpeechAttempt<A, R>) {
   const routing = try SpeechRoutingMachine
   const began = (routing.send({ type: "beginTurn", nowMs: try Clock.currentTimeMillis }) catch effect () => { throw new SpeechBusy() })
+  speechTurnGeneration += 1
+  const generation = speechTurnGeneration
 
   effect function heardOn(route: SpeechRoute) {
+    if (generation !== speechTurnGeneration) throw new MisroutedSpeech({ route })
     const state = try routing.get()
     if (speaking(state.turn) && audibleOf(state.turn) && routeOf(state.turn) === route) return
     routing.send({ type: "audioStarted", route }) catch effect () => { throw new MisroutedSpeech({ route }) }
