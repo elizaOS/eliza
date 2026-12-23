@@ -110,11 +110,16 @@ const OPTION_TYPE_TO_DISCORD: Readonly<Record<SlashCommandOption["type"], number
 }
 
 export function transformCommandToDiscordApi(command: SlashCommand): Record<string, unknown> {
+  const declaredOptions = command.options ?? []
+  const orderedOptions = [
+    ...declaredOptions.filter((opt) => opt.required === true),
+    ...declaredOptions.filter((opt) => opt.required !== true),
+  ]
   return {
     name: command.name.toLowerCase(),
     description: truncateWellFormed(command.description, 100),
     dm_permission: command.guildOnly !== true,
-    options: (command.options ?? []).map((opt) => ({
+    options: orderedOptions.map((opt) => ({
       name: opt.name.toLowerCase(),
       description: truncateWellFormed(opt.description, 100),
       type: OPTION_TYPE_TO_DISCORD[opt.type],
