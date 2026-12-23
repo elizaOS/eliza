@@ -1,0 +1,26 @@
+// spec/os/browser/surface/lifecycle.md, "A command applies only with the owner's current session and epoch, and reconciling an owner destroys every surface it does not list"
+import { assert, it } from "@effect/vitest"
+import { surfaceState, surfaceStates } from "../../src/bridges/surface.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no web surface is read owned, held or listed under a blank identity", () => effect {
+  let reply: unknown
+  let listing: unknown
+  const plugin = { getSurfaceState: async () => reply, listSurfaceStates: async () => listing }
+  const realm = { owner: "owner-1", session: "session-1", epoch: 1 }
+  const state = {
+    exists: true, foregrounded: true, currentUrl: "https://example.com/", process: "isolated", storage: "isolated",
+    owner: "owner-1", session: "session-1", epoch: 1, title: "Example", pageError: null,
+  }
+  for (const bad of [{ ...state, owner: "   " }, { ...state, session: "" }]) {
+    reply = bad
+    assert.strictEqual(try promise(() => failureOf(surfaceState(realm, "surface-1", plugin as never))), "MalformedReply")
+  }
+  listing = { surfaces: [{ ...state, id: "\t" }] }
+  assert.strictEqual(try promise(() => failureOf(surfaceStates(realm, plugin as never))), "MalformedReply")
+  reply = { ...state, owner: null, session: null }
+  assert.strictEqual((try promise(() => surfaceState(realm, "surface-1", plugin as never))).owner, null)
+  listing = { surfaces: [{ ...state, id: "surface-1" }] }
+  assert.deepStrictEqual((try promise(() => surfaceStates(realm, plugin as never))).surfaces.map((surface) => surface.id), ["surface-1"])
+})
