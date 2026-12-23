@@ -739,7 +739,7 @@ interface R2Transport {
     readonly key: string;
     readonly body?: string;
     readonly headers?: Readonly<Record<string, string>>;
-    readonly retryNetworkErrors?: boolean;
+    readonly retryAmbiguous?: boolean;
   }) => Promise<Response>;
   readonly deleteBatch?: (keys: readonly string[]) => Promise<boolean>;
 }
@@ -791,7 +791,7 @@ function buildR2BucketClient(transport: R2Transport): R2BucketClient {
       const isCreateOnly = Boolean(condition && "ifAbsent" in condition);
       if (isCreateOnly) headers["if-none-match"] = "*";
       else if (condition && "ifVersion" in condition) headers["if-match"] = condition.ifVersion;
-      const response = await transport.sendObject({ method: "PUT", key, body, headers, retryNetworkErrors: !isCreateOnly });
+      const response = await transport.sendObject({ method: "PUT", key, body, headers, retryAmbiguous: condition === undefined });
       if (condition && (response.status === 412 || response.status === 409)) {
         await cancelBody(response);
         return undefined;
@@ -805,7 +805,7 @@ function buildR2BucketClient(transport: R2Transport): R2BucketClient {
     },
     async delete(key, ifVersion) {
       const headers = ifVersion ? { "if-match": ifVersion } : undefined;
-      const response = await transport.sendObject({ method: "DELETE", key, headers });
+      const response = await transport.sendObject({ method: "DELETE", key, headers, retryAmbiguous: ifVersion === undefined });
       if (response.status === 404 || (ifVersion && (response.status === 412 || response.status === 409))) {
         await cancelBody(response);
         return;
@@ -842,16 +842,17 @@ function buildR2BucketClient(transport: R2Transport): R2BucketClient {
 async function fetchWithR2Retry(
   send: () => Promise<Response>,
   maxRetries: number,
-  retryNetworkErrors = true,
+  retryAmbiguous = true,
 ): Promise<Response> {
   const attempts = Math.max(1, maxRetries + 1);
   for (let attempt = 1; ; attempt += 1) {
     try {
       const response = await send();
-      if (attempt >= attempts || !R2_RETRYABLE_STATUSES.has(response.status)) return response;
+      const ambiguous = response.status === 500 || response.status === 502 || response.status === 504;
+      if (attempt >= attempts || !R2_RETRYABLE_STATUSES.has(response.status) || (ambiguous && !retryAmbiguous)) return response;
       await cancelBody(response);
     } catch (error) {
-      if (!retryNetworkErrors || attempt >= attempts) throw error;
+      if (!retryAmbiguous || attempt >= attempts) throw error;
     }
     const baseDelay = Math.min(2_000, 150 * 2 ** (attempt - 1));
     await defaultSleep(Math.round(baseDelay * (0.75 + Math.random() * 0.5)));
@@ -871,7 +872,7 @@ function createS3R2Client(config: Extract<R2BucketConfig, { readonly kind: "s3" 
     readonly query?: readonly [string, string][];
     readonly body?: string;
     readonly headers?: Readonly<Record<string, string>>;
-    readonly retryNetworkErrors?: boolean;
+    readonly retryAmbiguous?: boolean;
   }): Promise<Response> {
     const canonicalUri = `${endpointPrefix}${encodeS3Path(config.bucket, options.key)}`;
     const queryString = options.query ? canonicalQueryString(options.query) : "";
@@ -894,7 +895,7 @@ function createS3R2Client(config: Extract<R2BucketConfig, { readonly kind: "s3" 
         signal: AbortSignal.timeout(timeoutMs),
         ...(options.body !== undefined ? { body: options.body } : {}),
       });
-    }, maxRetries, options.retryNetworkErrors ?? true);
+    }, maxRetries, options.retryAmbiguous ?? true);
   }
 
   return buildR2BucketClient({
@@ -997,7 +998,7 @@ function createApiR2Client(config: Extract<R2BucketConfig, { readonly kind: "api
       }
       return { keys, children };
     },
-    sendObject: ({ method, key, body, headers, retryNetworkErrors }) =>
+    sendObject: ({ method, key, body, headers, retryAmbiguous }) =>
       fetchWithR2Retry(
         () =>
           fetchFn(`${objectsBase}/${encodeKeyPath(key)}`, {
@@ -1007,7 +1008,7 @@ function createApiR2Client(config: Extract<R2BucketConfig, { readonly kind: "api
             ...(body !== undefined ? { body } : {}),
           }),
         maxRetries,
-        retryNetworkErrors ?? true,
+        retryAmbiguous ?? true,
       ),
   });
 }
