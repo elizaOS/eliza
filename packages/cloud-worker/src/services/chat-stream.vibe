@@ -85,9 +85,9 @@ export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, pr
   const replies = Stream.flatMap(Stream.takeUntil(frames, isDone), (frame) => Stream.fromEffect(effect {
     if (frame.length > frameBytes) throw new ProviderInvalidResponse()
     if (isDone(frame)) {
-      doneSeen = true
       try Effect.uninterruptible(effect {
         if (providerUsage !== undefined) verifiedUsage?.(providerUsage)
+        doneSeen = true
         const actual = reported === undefined ? undefined : try price(reported)
         try finishHold(completionSettlement(actual))
         settled = true

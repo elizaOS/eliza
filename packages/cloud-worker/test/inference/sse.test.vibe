@@ -1,6 +1,6 @@
 // spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"; spec/cloud/services/inference.md, "Reading the provider's stream yields the same events however its bytes were split"
 import { assert, describe, it } from "@effect/vitest"
-import { stream } from "../../src/providers/llm.vibe"
+import { ProviderInvalidResponse, stream } from "../../src/providers/llm.vibe"
 import { billedFromUsage } from "../../src/services/models.vibe"
 import { meteredChatStream } from "../../src/services/chat-stream.vibe"
 import { abort, chunkFrame, doneFrame, feed, finish } from "@elizaos/cloud"
@@ -85,6 +85,31 @@ describe("WP5 Inference: streamed settlement", () => {
     try check(() => assert.deepStrictEqual(
       { attempts, settlements, hasUsage: text.includes('"prompt_tokens":10'), hasError: text.includes('"error"'), endsDone: text.endsWith(doneFrame) },
       { attempts: 2, settlements: [{ kind: "known", actual: 42 }], hasUsage: true, hasError: false, endsDone: true },
+    ))
+  }))
+  it.live("Invalid reported usage at [DONE] still fails the stream instead of sending a successful usage frame (spec/cloud/index.md, \"A streamed answer sends complete OpenAI frames and settles the same hold\")", () => scoped(effect {
+    const settlements: Array<unknown> = []
+    const chunk = JSON.stringify({
+      id: "c1", object: "chat.completion.chunk", created: 1, model: "upstream",
+      choices: [{ index: 0, delta: { content: "Hello" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+    })
+    const upstream = Stream.make(new TextEncoder().encode(chunkFrame(chunk) + doneFrame))
+    const stream = meteredChatStream({
+      upstream,
+      publicModelId: "public",
+      quoted: { inputTokens: 10, cachedTokens: 0, outputTokens: 16 },
+      holdKey: "hold-done-invalid-usage",
+      price: effect () => 42,
+      finishHold: effect (settlement) => { settlements.push(settlement) },
+      includeUsage: true,
+      verifiedUsage: () => { throw new ProviderInvalidResponse() },
+    })
+    const bytes = Array.from(try Stream.runCollect(stream), (part) => [...part]).flat()
+    const text = new TextDecoder().decode(Uint8Array.from(bytes))
+    try check(() => assert.deepStrictEqual(
+      { settlements, hasUsage: text.includes('"prompt_tokens":10'), hasError: text.includes('"error"'), endsDone: text.endsWith(doneFrame) },
+      { settlements: [{ kind: "known", actual: 42 }], hasUsage: false, hasError: true, endsDone: true },
     ))
   }))
 })
