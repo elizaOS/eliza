@@ -15,6 +15,10 @@ import type { ContextProviderEvent } from "./context-object.vibe"
 import { TurnAbortedError } from "./turn-aborted-error.vibe"
 import { scopeProtectedKeys } from "../../gen/core__responseEvaluation.effect.vibe"
 
+export function boundedResponseEvaluatorPriority(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export interface ResponseHandlerPatch {
   processMessage?: MessageHandlerAction
   requiresTool?: boolean
@@ -406,7 +410,7 @@ effect function runResponseHandlerEvaluators(args: ResponseHandlerEvaluatorsArgs
     ...(args.evaluators ?? []),
     ...(args.runtime.responseHandlerEvaluators ?? []),
   ].sort(
-    (a, b) => (a.priority ?? 100) - (b.priority ?? 100) || a.name.localeCompare(b.name),
+    (a, b) => boundedResponseEvaluatorPriority(a.priority, 100) - boundedResponseEvaluatorPriority(b.priority, 100) || a.name.localeCompare(b.name),
   )
   const result: ResponseHandlerEvaluationRunResult = {
     activeEvaluators: [],
