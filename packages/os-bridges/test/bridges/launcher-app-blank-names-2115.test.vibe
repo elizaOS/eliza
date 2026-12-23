@@ -1,0 +1,16 @@
+// spec/os/android/home.md, "An inventory read publishes only after its list and dial-role replies settle"
+import { assert, it } from "@effect/vitest"
+import { systemClient } from "../../src/bridges/system.vibe"
+
+it.live("no launcher app is listed under a package, label or activity of only spaces", () => effect {
+  const app = { packageName: "com.example.notes", label: "Notes", activityName: "com.example.notes.MainActivity" }
+  const system = systemClient({ listLauncherApps: async () => ({ apps: [
+    app,
+    { ...app, packageName: "   " },
+    { ...app, packageName: "com.example.blank", label: "   " },
+    { ...app, packageName: "com.example.empty", label: "" },
+    { ...app, packageName: "com.example.tab", activityName: "\t" },
+  ] }) } as never)
+  const listed = try promise(() => system.listLauncherApps())
+  assert.deepStrictEqual(listed.apps.map((row) => row.packageName), ["com.example.notes"])
+})
