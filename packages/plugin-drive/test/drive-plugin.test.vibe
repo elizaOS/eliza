@@ -69,6 +69,7 @@ import {
   driveRecentContextProvider,
   driveShareAction,
   driveTransportOf,
+  formatStorageBytes,
   managedDriveClient,
   observeDriveGrants,
   runApprovedDriveAction,
@@ -1044,4 +1045,16 @@ it.effect(`Drive read_file falls back to Drive export when Docs/Sheets/Slides AP
   assert.equal(missing?.data?.failure, "rejected")
   assert.equal(missing?.data?.reason, "not-found")
   assert.isTrue(missing?.verifiedUserFacing)
+})
+
+it.effect('Drive storage sizes read in the unit that fits them (spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval")', effect () => {
+  assert.equal(formatStorageBytes(0), "0 B")
+  assert.equal(formatStorageBytes(512), "512 B")
+  assert.equal(formatStorageBytes(1536), "1.5 KB")
+  assert.equal(formatStorageBytes(4 * 1024 ** 3), "4.00 GB")
+  assert.equal(formatStorageBytes(2 * 1024 ** 4), "2.00 TB")
+  assert.equal(formatStorageBytes(5 * 1024 ** 4), "5.00 TB")
+  assert.equal(formatStorageBytes(3 * 1024 ** 5), "3.00 PB")
+  assert.equal(formatStorageBytes(-2048), "0 B")
+  assert.equal(formatStorageBytes(Number.NaN), "0 B")
 })
