@@ -1,4 +1,5 @@
 // spec/agent/plugins/profile.md, "A product route never claims a route prefix an agent module owns"; spec/agent/plugins/profile.md, "The product plugin must be in the bundle"
+import type { LocalRoute } from "@elizaos/agent"
 import type { AgentPlugin } from "../host/module.vibe"
 
 export const reservedHostPrefixes: readonly string[] = Object.freeze([
@@ -9,11 +10,12 @@ export const reservedHostPrefixes: readonly string[] = Object.freeze([
 
 const Name = Schema.String.check(Schema.makeFilter((name) => name.trim() !== "" && name.trim() === name))
 const Fn = Schema.Unknown.check(Schema.makeFilter((value) => typeof value === "function"))
+const Method = Schema.Literals(["GET", "POST", "PUT", "PATCH", "DELETE"] satisfies LocalRoute["method"][])
 const PluginShape = Schema.Struct({
   name: Name,
   description: Schema.String,
-  actions: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Name, handler: Fn }))),
-  routes: Schema.optionalKey(Schema.Array(Schema.Struct({ method: Schema.String, path: Schema.String, handler: Fn }))),
+  actions: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Name, description: Schema.String, validate: Fn, handler: Fn }))),
+  routes: Schema.optionalKey(Schema.Array(Schema.Struct({ method: Method, path: Schema.String, handler: Fn }))),
 })
 const pluginShaped = Schema.is(PluginShape)
 

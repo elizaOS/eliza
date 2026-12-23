@@ -2,37 +2,39 @@
 import { assert, it } from "@effect/vitest"
 import { isAgentPlugin, reservedHostPrefixes } from "../src/plugins/product.vibe"
 
-it.effect("isAgentPlugin rejects plugins whose routes or actions lack callable handler functions", effect () => {
-  const valid = {
-    name: "valid-plugin",
-    description: "Valid plugin",
-    actions: [{ name: "DO_WORK", handler: async () => ({ success: true }) }],
-    routes: [{ method: "GET", path: "/api/valid/ping", handler: async () => ({ status: 200, body: {} }) }],
+const action = { name: "DO_WORK", description: "Do the work.", validate: () => Promise.resolve(true), handler: () => Promise.resolve({ success: true }) }
+const route = { method: "GET", path: "/api/valid/ping", handler: () => ({ status: 200, body: {} }) }
+const without = (part: object, field: string) => Object.fromEntries(Object.entries(part).filter(([key]) => key !== field))
+const withAction = (candidate: object) => isAgentPlugin({ name: "candidate", description: "Candidate", actions: [candidate] })
+const withRoute = (candidate: object) => isAgentPlugin({ name: "candidate", description: "Candidate", routes: [candidate] })
+
+it.effect('isAgentPlugin refuses an action or route that lacks a required field or carries it with the wrong type (spec/agent/plugins/profile.md, "The product plugin must be in the bundle")', effect () => {
+  const refusedActions = {
+    noName: without(action, "name"),
+    noDescription: without(action, "description"),
+    descriptionNotText: { ...action, description: 7 },
+    noValidate: without(action, "validate"),
+    validateNotCallable: { ...action, validate: true },
+    noHandler: without(action, "handler"),
+    handlerNotCallable: { ...action, handler: "not-a-function" },
   }
-  const routeMissingHandler = {
-    name: "bad-route-plugin",
-    description: "Route without handler",
-    routes: [{ method: "GET", path: "/api/bad/ping" }],
+  const refusedRoutes = {
+    noMethod: without(route, "method"),
+    unknownMethod: { ...route, method: "FETCH" },
+    noPath: without(route, "path"),
+    pathNotText: { ...route, path: 7 },
+    noHandler: without(route, "handler"),
+    handlerNotCallable: { ...route, handler: "not-a-function" },
   }
-  const routeNonFnHandler = {
-    name: "bad-route-fn-plugin",
-    description: "Route with non-function handler",
-    routes: [{ method: "GET", path: "/api/bad/ping", handler: "not-a-function" }],
-  }
-  const actionMissingHandler = {
-    name: "bad-action-plugin",
-    description: "Action without handler",
-    actions: [{ name: "NO_HANDLER" }],
-  }
-  try Effect.try(() => {
-    assert.isTrue(isAgentPlugin(valid))
-    assert.isFalse(isAgentPlugin(routeMissingHandler))
-    assert.isFalse(isAgentPlugin(routeNonFnHandler))
-    assert.isFalse(isAgentPlugin(actionMissingHandler))
-  })
+  const admitted = (check: (candidate: object) => boolean, candidates: Record<string, object>) =>
+    Object.entries(candidates).filter(([, candidate]) => check(candidate)).map(([name]) => name)
+  try Effect.try(() => assert.deepStrictEqual(
+    { action: withAction(action), route: withRoute(route), refusedActions: admitted(withAction, refusedActions), refusedRoutes: admitted(withRoute, refusedRoutes) },
+    { action: true, route: true, refusedActions: [], refusedRoutes: [] },
+  ))
 })
 
-it.effect("reservedHostPrefixes includes /api/asr and is frozen against runtime mutation", effect () => {
+it.effect('reservedHostPrefixes includes /api/asr and is frozen against runtime mutation (spec/agent/plugins/profile.md, "A product route never claims a route prefix an agent module owns")', effect () => {
   try Effect.try(() => {
     assert.include([...reservedHostPrefixes], "/api/asr")
     assert.isTrue(Object.isFrozen(reservedHostPrefixes))
