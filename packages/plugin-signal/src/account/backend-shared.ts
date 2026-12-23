@@ -69,6 +69,22 @@ export function asRecord(raw: unknown): Record<string, unknown> {
   return typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
 }
 
+// One shared writer for every persisted-state record rebuilt from a Map
+// (messages, peer identity keys, safety numbers, chat overlays). The key
+// lands exactly as written -- no trim, no case folding -- as an own
+// enumerable entry, so a key named "__proto__" (which hydrate accepts from
+// the stored state file) survives the next persist instead of replacing
+// the record prototype and vanishing from the saved JSON.
+export function setOwnSignalPersistedEntry<T>(record: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(record, key, { value, writable: true, enumerable: true, configurable: true })
+}
+
+export function serializeSignalPersistedEntries<T>(entries: Iterable<readonly [string, T]>): Record<string, T> {
+  const record: Record<string, T> = {}
+  for (const [key, value] of entries) setOwnSignalPersistedEntry(record, key, value)
+  return record
+}
+
 export function readStr(obj: Record<string, unknown>, key: string): string | undefined {
   const val = obj[key]
   return typeof val === "string" ? val : undefined

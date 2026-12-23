@@ -39,6 +39,7 @@ import {
   readNum,
   readStr,
   savePersistedState,
+  serializeSignalPersistedEntries,
   troubleFromCause,
   wipePersistedState,
   type SignalBackendStorage,
@@ -289,17 +290,16 @@ function makeHttpContext(origin: string, timeoutMs: number, storage: SignalBacke
   }
 
   const persist = async () => {
-    const serializedMessages: Record<string, SignalMessage[]> = {}
-    for (const [chatId, rows] of state.messages.entries()) {
-      serializedMessages[chatId] = rows.slice(0, MAX_PERSISTED_MESSAGES_PER_CHAT)
-    }
+    const serializedMessages = serializeSignalPersistedEntries(
+      [...state.messages.entries()].map(([chatId, rows]) => [chatId, rows.slice(0, MAX_PERSISTED_MESSAGES_PER_CHAT)] as const),
+    )
     await savePersistedState(storage, {
       chats: [...state.chats.values()],
       messages: serializedMessages,
       privacy: state.privacy,
       identityPublicKey: state.identityPublicKey ?? "",
-      peerIdentityKeys: Object.fromEntries(state.peerIdentityKeys.entries()),
-      safetyNumbers: Object.fromEntries(state.safetyNumbers.entries()),
+      peerIdentityKeys: serializeSignalPersistedEntries(state.peerIdentityKeys.entries()),
+      safetyNumbers: serializeSignalPersistedEntries(state.safetyNumbers.entries()),
       nextMsgId: state.nextMsgId,
     }).catch(() => undefined)
   }
