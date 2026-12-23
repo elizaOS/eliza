@@ -218,6 +218,16 @@ it.effect('MMS without the SMS role and unconfirmed or ungranted sends are refus
   const unconfirmedSms = sendNativeSms({ review: smsReview, operationId: operationIdOf("op-sms-3")!, confirmedExactContent: false }, noSmsRole.client) catch (error) =>
     error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
 
+  const fullAuthority = createFakeMessagesBridge({ status: makeTelephonyStatus({ ownsSmsRole: true }) })
+  const emptyRecipientSms = sendNativeSms({ review: { recipients: [], body: "Hello", subscriptionId: 1 }, operationId: operationIdOf("op-sms-empty-recipients")!, confirmedExactContent: true }, fullAuthority.client) catch (error) =>
+    error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+  const blankBodySms = sendNativeSms({ review: { recipients: [recipient], body: "   ", subscriptionId: 1 }, operationId: operationIdOf("op-sms-blank-body")!, confirmedExactContent: true }, fullAuthority.client) catch (error) =>
+    error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+  const emptyRecipientMms = sendNativeMms({ review: { ...mmsReview, recipients: [] }, operationId: operationIdOf("op-mms-empty-recipients")!, confirmedExactContent: true }, fullAuthority.client) catch (error) =>
+    error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+  const emptyMms = sendNativeMms({ review: { recipients: [recipient], body: "", attachments: [], subscriptionId: 1 }, operationId: operationIdOf("op-mms-empty")!, confirmedExactContent: true }, fullAuthority.client) catch (error) =>
+    error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+
   const noGrant = createFakeMessagesBridge({ status: makeTelephonyStatus({ ownsSmsRole: true, sendSms: "denied" }) })
   const deniedSms = sendNativeSms({ review: smsReview, operationId: operationIdOf("op-sms-4")!, confirmedExactContent: true }, noGrant.client) catch (error) =>
     error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
@@ -226,13 +236,23 @@ it.effect('MMS without the SMS role and unconfirmed or ungranted sends are refus
     mmsWithoutRole,
     unconfirmedSms,
     deniedSms,
+    emptyRecipientSms,
+    blankBodySms,
+    emptyRecipientMms,
+    emptyMms,
     noRoleCalls: noSmsRole.calls,
     noGrantCalls: noGrant.calls,
+    fullAuthorityCalls: fullAuthority.calls,
   }, {
     mmsWithoutRole: "NativeMms",
     unconfirmedSms: "NativeSms",
     deniedSms: "NativeSms",
+    emptyRecipientSms: "NativeSms",
+    blankBodySms: "NativeSms",
+    emptyRecipientMms: "NativeMms",
+    emptyMms: "NativeMms",
     noRoleCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
     noGrantCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
+    fullAuthorityCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
   })
 })
