@@ -5,6 +5,10 @@ import { DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES, fetchRemoteMedia } from "./fetc
 
 export { DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES }
 
+export function boundedAttachmentMaxBytes(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export function contentTypeForMime(mime?: string | null): ContentType {
   const m = (mime ?? "").split(";")[0].trim().toLowerCase()
   if (m.startsWith("image/")) return "image"
@@ -78,7 +82,7 @@ effect function resolveAttachmentBytes(
 ) {
   const { buffer, contentType, fileName } = try fetchRemoteMedia({
     url,
-    maxBytes: opts?.maxBytes ?? DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES,
+    maxBytes: boundedAttachmentMaxBytes(opts?.maxBytes, DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES),
   })
   return {
     buffer,
