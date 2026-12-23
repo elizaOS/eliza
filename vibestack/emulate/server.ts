@@ -256,7 +256,8 @@ export function asNumberArray(value: unknown): number[] | undefined {
 
 /** Generate a URL-safe random token with a caller-specified prefix. */
 export function randomToken(prefix: string, bytes = 18): string {
-  return `${prefix}${randomBytes(bytes).toString("base64url")}`;
+  const size = Number.isInteger(bytes) && bytes > 0 ? bytes : 18;
+  return `${prefix}${randomBytes(size).toString("base64url")}`;
 }
 
 /** Extract a Bearer token from normalized request headers. */
