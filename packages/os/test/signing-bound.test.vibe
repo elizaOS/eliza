@@ -6,4 +6,6 @@ it("NaN signing maximum falls back to the default", () => {
   assert.strictEqual(boundedSigningMaxBytes(Number.POSITIVE_INFINITY), 2097152)
   assert.strictEqual(boundedSigningMaxBytes(undefined), 2097152)
   assert.strictEqual(boundedSigningMaxBytes(1024), 1024)
+  assert.strictEqual(boundedSigningMaxBytes(1.5), 2097152)
+  assert.strictEqual(boundedSigningMaxBytes(-1), 2097152)
 })

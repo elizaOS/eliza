@@ -75,7 +75,7 @@ function keyKind(key: KeyManifestRow): KeyKind {
 }
 
 export function boundedSigningMaxBytes(value: number | undefined): number {
-  return value !== undefined && Number.isFinite(value) ? value : 2 * 1024 * 1024
+  return value !== undefined && Number.isInteger(value) && value >= 0 ? value : 2 * 1024 * 1024
 }
 
 export effect function readSigningJson(file: string, maxBytes?: number) {
