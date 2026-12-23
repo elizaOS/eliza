@@ -1,0 +1,20 @@
+// spec/agent/schedule/scheduledTasks.md, "A verb's reply says whether it was applied, refused, or reached no task"
+import { assert, it } from "@effect/vitest"
+import { isWrittenInstant } from "../src/schedule/scheduled-tasks.vibe"
+
+it("admits a written ISO instant on a real calendar day", () => {
+  assert.strictEqual(isWrittenInstant("2028-02-29T00:00:00.000Z"), true)
+  assert.strictEqual(isWrittenInstant("2027-03-01T00:00:00+07:00"), true)
+  assert.strictEqual(isWrittenInstant("2027-03-01T00:00:00Z"), true)
+})
+
+it("refuses an instant naming a day that does not exist instead of rolling it over", () => {
+  assert.strictEqual(isWrittenInstant("2027-02-29T00:00:00Z"), false)
+  assert.strictEqual(isWrittenInstant("2027-02-30T12:00:00+07:00"), false)
+  assert.strictEqual(isWrittenInstant("2027-03-01T24:00:00Z"), false)
+})
+
+it("refuses a free-form date string", () => {
+  assert.strictEqual(isWrittenInstant("Dec 25 2027"), false)
+  assert.strictEqual(isWrittenInstant("2027"), false)
+})
