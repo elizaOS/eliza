@@ -727,7 +727,7 @@ function messagingMethods(core: AccountCore): Omit<
     effect remove(chat, message, forEveryone) { try requireSignedIn((api, signal) => api.remove(chat, message, forEveryone, signal)); return { outcome: "delivered" } },
     effect markRead(chat, upTo) {
       const res = try requireSignedIn((api, signal) => api.markRead(chat, upTo, signal))
-      try notices.chatRead(chat)
+      if (res.unread === 0) try notices.chatRead(chat)
       return { chat, unread: res.unread, readUpTo: res.readUpTo }
     },
     sendTyping: (chat, typing) => requireSignedIn((api, signal) => api.sendTyping(chat, typing, signal)),
