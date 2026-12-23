@@ -1,0 +1,23 @@
+// spec/os/android/noticeRoutes.md, "Story: Keep my notices to the account I am signed in to"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+import type { NotificationsNativePlugin } from "../../src/bridges/definitions/notices.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no notices are read under a blank account scope", () => effect {
+  let delivery: unknown
+  let rows: unknown
+  const notices = noticesClient({ plugin: { status: async () => delivery, list: async () => rows } as unknown as NotificationsNativePlugin })
+  const state = { appEnabled: true, permissionGranted: true, interruption: "all", channels: [] }
+  for (const scope of ["", "   ", "\t"]) {
+    delivery = { ...state, scope }
+    assert.strictEqual(try promise(() => failureOf(notices.delivery())), "MalformedReply")
+    rows = { items: [], scope }
+    assert.strictEqual(try promise(() => failureOf(notices.list())), "MalformedReply")
+  }
+  delivery = { ...state, scope: "account-1" }
+  assert.strictEqual((try promise(() => notices.delivery())).scope, "account-1")
+  rows = { items: [], scope: "account-1" }
+  assert.strictEqual((try promise(() => notices.list())).scope, "account-1")
+})
