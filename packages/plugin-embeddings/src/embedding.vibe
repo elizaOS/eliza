@@ -69,11 +69,13 @@ type EmbedRequest =
   | { readonly kind: "EmbedBatch"; readonly texts: readonly string[] }
 
 module node {
+  import { putRecordEntry } from "./record-entries.vibe"
+
   /** @throws {never} */
   export function readResponseHeaders(response: Response): Record<string, string> {
     const out: Record<string, string> = {}
     response.headers.forEach((value, key) => {
-      out[key.toLowerCase()] = value
+      putRecordEntry(out, key.toLowerCase(), value)
     })
     return out
   }
