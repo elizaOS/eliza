@@ -58,6 +58,7 @@ class GatewayPlugin : Plugin() {
     // Discovery
     private var nsdManager: NsdManager? = null
     private var isDiscovering = false
+    private var discoveryRequested = false
     private val discoveredGateways = ConcurrentHashMap<String, JSObject>()
     private val serviceType = "_eliza-gw._tcp."
 
@@ -65,6 +66,7 @@ class GatewayPlugin : Plugin() {
         override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
             Log.e(TAG, "Discovery start failed: $errorCode")
             isDiscovering = false
+            discoveryRequested = false
         }
 
         override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
@@ -73,15 +75,26 @@ class GatewayPlugin : Plugin() {
 
         override fun onDiscoveryStarted(serviceType: String) {
             Log.d(TAG, "Discovery started for $serviceType")
+            if (!discoveryRequested) {
+                isDiscovering = false
+                try {
+                    nsdManager?.stopServiceDiscovery(this)
+                } catch (_: Throwable) {
+                    // Ignore - best effort
+                }
+                return
+            }
             isDiscovering = true
         }
 
         override fun onDiscoveryStopped(serviceType: String) {
             Log.d(TAG, "Discovery stopped for $serviceType")
             isDiscovering = false
+            discoveryRequested = false
         }
 
         override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+            if (!discoveryRequested) return
             if (serviceInfo.serviceType != this@GatewayPlugin.serviceType) return
             resolveService(serviceInfo)
         }
@@ -177,28 +190,42 @@ class GatewayPlugin : Plugin() {
 
     @PluginMethod
     fun startDiscovery(call: PluginCall) {
-        if (isDiscovering) {
-            call.resolve(GatewayDiscovery.buildDiscoveryResult(discoveredGateways.values, isDiscovering))
+        if (isDiscovering || discoveryRequested) {
+            call.resolve(
+                GatewayDiscovery.buildDiscoveryResult(
+                    discoveredGateways.values,
+                    isDiscovering || discoveryRequested,
+                ),
+            )
             return
         }
 
         try {
+            discoveryRequested = true
             nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
             nsdManager?.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
 
             // Return initial result after a brief delay for discovery
             scope.launch {
                 delay(500)
-                call.resolve(GatewayDiscovery.buildDiscoveryResult(discoveredGateways.values, isDiscovering))
+                call.resolve(
+                    GatewayDiscovery.buildDiscoveryResult(
+                        discoveredGateways.values,
+                        isDiscovering || discoveryRequested,
+                    ),
+                )
             }
         } catch (e: Exception) {
+            discoveryRequested = false
             call.reject("Failed to start discovery: ${e.message}")
         }
     }
 
     @PluginMethod
     fun stopDiscovery(call: PluginCall) {
-        if (isDiscovering) {
+        val wasRequested = isDiscovering || discoveryRequested
+        discoveryRequested = false
+        if (wasRequested) {
             try {
                 nsdManager?.stopServiceDiscovery(discoveryListener)
             } catch (_: Throwable) {
@@ -211,7 +238,12 @@ class GatewayPlugin : Plugin() {
 
     @PluginMethod
     fun getDiscoveredGateways(call: PluginCall) {
-        call.resolve(GatewayDiscovery.buildDiscoveryResult(discoveredGateways.values, isDiscovering))
+        call.resolve(
+            GatewayDiscovery.buildDiscoveryResult(
+                discoveredGateways.values,
+                isDiscovering || discoveryRequested,
+            ),
+        )
     }
 
     @PluginMethod
