@@ -67,18 +67,24 @@ export function pageSourceText(root: PageSourceFragment): string | undefined {
   for (const node of root.querySelectorAll("[style]"))
     if (node.style?.display === "none" || node.style?.visibility === "hidden") node.remove()
   const parts: string[] = []
-  const walk = (node: ReadableNode): void => {
+  const pending: Array<ReadableNode | string> = [root.querySelector('article,main,[role="main"]') ?? root]
+  while (pending.length > 0) {
+    const node = pending.pop()
+    if (node === undefined) break
+    if (typeof node === "string") {
+      parts.push(node)
+      continue
+    }
     if (node.nodeType === TEXT_NODE) {
       parts.push(node.textContent ?? "")
-      return
+      continue
     }
     const tag = node.nodeType === ELEMENT_NODE ? (node.tagName ?? "").toUpperCase() : ""
     const block = BLOCK.test(tag)
-    if (block) parts.push("\n")
-    for (const child of node.childNodes) walk(child)
-    if (block && tag !== "BR") parts.push("\n")
+    if (block && tag !== "BR") pending.push("\n")
+    for (let at = node.childNodes.length - 1; at >= 0; at -= 1) pending.push(node.childNodes[at])
+    if (block) pending.push("\n")
   }
-  walk(root.querySelector('article,main,[role="main"]') ?? root)
   return parts.join("")
 }
 
