@@ -3,7 +3,7 @@ import { boundedSyncAttempts, boundedSyncDelayMs, calendarSyncSettingsSlot } fro
 
 it("NaN sync attempts and delay fall back to the defaults", async () => {
   assert.strictEqual(boundedSyncAttempts(Number.NaN), 8)
-  assert.strictEqual(boundedSyncAttempts(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedSyncAttempts(Number.POSITIVE_INFINITY), 8)
   assert.strictEqual(boundedSyncAttempts(0), 8)
   assert.strictEqual(boundedSyncAttempts(-3), 8)
   assert.strictEqual(boundedSyncAttempts(3), 3)

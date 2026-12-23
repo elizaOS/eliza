@@ -110,7 +110,7 @@ export function calendarSyncTargetMatches(binding: CalendarSyncBinding | undefin
 }
 
 export function boundedSyncAttempts(attempts: number): number {
-  return Number.isNaN(attempts) || attempts <= 0 ? 8 : attempts
+  return !Number.isFinite(attempts) || attempts <= 0 ? 8 : attempts
 }
 
 export function boundedSyncDelayMs(delayMs: number | undefined): number {
