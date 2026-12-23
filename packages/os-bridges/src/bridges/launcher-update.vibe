@@ -234,7 +234,7 @@ export function phoneLauncherUpdates(port: LauncherUpdatePort) {
   return Layer.succeed(LauncherUpdates, {
     installed: () => effect {
       const snapshot = try nativeReply(name, "snapshot", Snapshot, () => plugin.snapshot())
-      if (snapshot.appVersionCode === undefined) throw new BridgeUnavailable({ plugin: name, method: "snapshot" })
+      if (snapshot.appVersionCode === undefined || !Number.isSafeInteger(snapshot.appVersionCode) || snapshot.appVersionCode <= 0) throw new BridgeUnavailable({ plugin: name, method: "snapshot" })
       return { version: snapshot.appVersionCode, signer: snapshot.appSigner ?? "", permission: snapshot.appAutomaticUpdates === undefined ? "Unsupported" : permissions[snapshot.appAutomaticUpdates] }
     },
     check: () => Effect.map(nativeReply(name, "checkForUpdate", Channel, () => plugin.checkForUpdate()),
