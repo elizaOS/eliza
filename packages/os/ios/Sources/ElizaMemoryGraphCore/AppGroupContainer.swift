@@ -7,11 +7,22 @@ public enum AppGroupContainer {
     private static let settingsFileName = "ai_provider_settings.json"
 
     public static var appGroupIdentifier: String {
-        if let configured = Bundle.main.object(forInfoDictionaryKey: infoPlistAppGroupKey) as? String,
-           !configured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return configured
+        resolveAppGroupIdentifier(
+            configured: Bundle.main.object(forInfoDictionaryKey: infoPlistAppGroupKey) as? String,
+            bundleIdentifier: Bundle.main.bundleIdentifier
+        )
+    }
+
+    static func resolveAppGroupIdentifier(configured: String?, bundleIdentifier: String?) -> String {
+        // The trimmed value is the identifier: returning the raw plist string
+        // would name a group (and keychain service / defaults suite) with
+        // surrounding whitespace that no entitlement grants, silently
+        // splitting the app and its extensions into different containers.
+        if let trimmed = configured?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !trimmed.isEmpty {
+            return trimmed
         }
-        if let bundleID = Bundle.main.bundleIdentifier {
+        if let bundleID = bundleIdentifier {
             if let dotRange = bundleID.range(of: ".Extension", options: [.backwards, .anchored]) {
                 return "group.\(bundleID[..<dotRange.lowerBound])"
             }
