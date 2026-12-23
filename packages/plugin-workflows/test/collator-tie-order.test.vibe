@@ -1,0 +1,131 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { assert, it } from "@effect/vitest"
+import { compareWorkflowName } from "../src/name-order.vibe"
+import { searchWorkflows, type WorkflowView } from "../src/request.vibe"
+
+// Distinct strings the default collator compares equal: composed vs
+// decomposed accents and a Hangul syllable vs its jamo spelling.
+const TIED_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["caf\u00e9", "cafe\u0301"],
+  ["\u00f1", "n\u0303"],
+  ["\u00fc", "u\u0308"],
+  ["\u00e5", "a\u030a"],
+  ["\u00e7", "c\u0327"],
+  ["\uac00", "\u1100\u1161"],
+]
+
+function permutations<T>(items: readonly T[]): T[][] {
+  if (items.length <= 1) return [[...items]]
+  const out: T[][] = []
+  for (let i = 0; i < items.length; i++) {
+    const rest = [...items.slice(0, i), ...items.slice(i + 1)]
+    for (const tail of permutations(rest)) out.push([items[i], ...tail])
+  }
+  return out
+}
+
+function workflow(id: string, name: string, description = "cafe run"): WorkflowView {
+  return {
+    id,
+    name,
+    description,
+    active: true,
+    versionId: "v1",
+    createdAt: "2026-12-24T00:00:00.000Z",
+    updatedAt: "2026-12-24T00:00:00.000Z",
+    removed: false,
+    origin: "test",
+    steps: [],
+  }
+}
+
+// The listing composition used by sortedWorkflows (agent.vibe) and the
+// automation rows sort (automations.vibe).
+function listingOrder<T extends { readonly id: string; readonly name: string }>(rows: readonly T[]): T[] {
+  return [...rows].sort((a, b) => compareWorkflowName(a.name, b.name) || compareWorkflowName(a.id, b.id))
+}
+
+it("orders collator-equal names by exact name, antisymmetrically", () => {
+  for (const [a, b] of TIED_PAIRS) {
+    assert.notStrictEqual(a, b)
+    assert.strictEqual(a.localeCompare(b), 0)
+    assert.notStrictEqual(compareWorkflowName(a, b), 0)
+    assert.strictEqual(compareWorkflowName(a, b), -compareWorkflowName(b, a))
+    const sorted = [b, a].sort(compareWorkflowName)
+    assert.deepStrictEqual(sorted, [a, b].sort())
+    assert.deepStrictEqual([a, b].sort(compareWorkflowName), sorted)
+  }
+})
+
+it("gives one order for all 720 permutations of six tied names", () => {
+  const tied: string[] = []
+  for (const a of ["\u00e1", "a\u0301"])
+    for (const b of ["\u0107", "c\u0301"])
+      for (const c of ["\u00e9", "e\u0301"]) tied.push(a + b + c)
+  const six = tied.slice(0, 6)
+  assert.strictEqual(new Set(six).size, 6)
+  for (const x of six)
+    for (const y of six) assert.strictEqual(x.localeCompare(y), 0)
+  const orders = new Set(
+    permutations(six).map((p) => [...p].sort(compareWorkflowName).join("|")),
+  )
+  assert.strictEqual(orders.size, 1)
+  assert.deepStrictEqual([...orders][0].split("|"), [...six].sort())
+})
+
+it("gives one listing order for all 720 permutations of six tied ids under one name", () => {
+  const tied: string[] = []
+  for (const a of ["\u00e1", "a\u0301"])
+    for (const b of ["\u0107", "c\u0301"])
+      for (const c of ["\u00e9", "e\u0301"]) tied.push(a + b + c)
+  const six = tied.slice(0, 6)
+  const orders = new Set(
+    permutations(six).map((p) => listingOrder(p.map((id) => ({ id, name: "demo" }))).map((row) => row.id).join("|")),
+  )
+  assert.strictEqual(orders.size, 1)
+  assert.deepStrictEqual([...orders][0].split("|"), [...six].sort())
+})
+
+it("keeps ordinary locale order and identical names at zero", () => {
+  assert.isTrue(compareWorkflowName("apple", "banana") < 0)
+  assert.isTrue(compareWorkflowName("a", "B") < 0)
+  assert.isTrue(compareWorkflowName("wf-abc", "wf-abd") < 0)
+  assert.strictEqual(compareWorkflowName("demo", "demo"), 0)
+})
+
+it("lists collator-equal workflow names by exact name, not by id, either input order", () => {
+  for (const [a, b] of TIED_PAIRS) {
+    const exact = [a, b].sort()
+    // Ids assigned so id order is the opposite of exact-name order.
+    const rows = [workflow("zzz", exact[0]), workflow("aaa", exact[1])]
+    for (const input of [rows, [...rows].reverse()]) {
+      assert.deepStrictEqual(listingOrder(input).map((row) => row.name), exact)
+    }
+  }
+})
+
+it("searches equal-score collator-equal names by exact name, not by id, either input order", () => {
+  for (const [a, b] of TIED_PAIRS) {
+    const exact = [a, b].sort()
+    const rows = [workflow("zzz", exact[0]), workflow("aaa", exact[1])]
+    for (const input of [rows, [...rows].reverse()]) {
+      assert.deepStrictEqual(searchWorkflows(input, "cafe").map((row) => row.name), exact)
+    }
+  }
+})
+
+it("searches same-name workflows by exact id, either input order", () => {
+  for (const [a, b] of TIED_PAIRS) {
+    const exact = [a, b].sort()
+    const rows = [workflow(a, "cafe demo"), workflow(b, "cafe demo")]
+    for (const input of [rows, [...rows].reverse()]) {
+      assert.deepStrictEqual(searchWorkflows(input, "cafe").map((row) => row.id), exact)
+    }
+  }
+})
+
+it("keeps ordinary search name order over id order", () => {
+  const rows = [workflow("aaa", "banana cafe", ""), workflow("zzz", "apple cafe", "")]
+  assert.deepStrictEqual(searchWorkflows(rows, "cafe").map((row) => row.name), ["apple cafe", "banana cafe"])
+  assert.deepStrictEqual(searchWorkflows([...rows].reverse(), "cafe").map((row) => row.name), ["apple cafe", "banana cafe"])
+})
