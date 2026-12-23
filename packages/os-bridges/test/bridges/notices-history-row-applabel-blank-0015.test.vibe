@@ -1,0 +1,20 @@
+// spec/os/android/notificationMirror.md, "Story: Mirror only the notifications I allowed"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+import type { NotificationsNativePlugin } from "../../src/bridges/definitions/notices.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no mirrored notice history row is listed from a blank app", () => effect {
+  let reply: unknown
+  const notices = noticesClient({ plugin: { notificationHistory: async () => reply } as unknown as NotificationsNativePlugin })
+  const row = { id: "h1", appLabel: "Mail", at: 1700000000000, state: "posted" }
+  for (const appLabel of ["", "   ", "\t"]) {
+    reply = { items: [{ ...row, appLabel }] }
+    assert.strictEqual(try promise(() => failureOf(notices.mirrorHistory())), "MalformedReply")
+  }
+  reply = { items: [row] }
+  assert.strictEqual((try promise(() => notices.mirrorHistory()))[0]?.appLabel, "Mail")
+  reply = { items: [] }
+  assert.strictEqual((try promise(() => notices.mirrorHistory())).length, 0)
+})
