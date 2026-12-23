@@ -8,6 +8,7 @@ module node {
   import path from "node:path"
   import { inflateSync } from "node:zlib"
   import type { FileEntry, PlatformOS } from "./types.vibe"
+  import { compareComputerUseName } from "./name-order.vibe"
 
   export interface CommandRunResult {
     readonly stdout: string
@@ -368,7 +369,7 @@ module node {
         size,
       })
     }
-    out.sort((a, b) => a.name.localeCompare(b.name))
+    out.sort((a, b) => compareComputerUseName(a.name, b.name))
     return out
   }
 
