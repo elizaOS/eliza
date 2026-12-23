@@ -20,6 +20,11 @@ test("isolates hosts and source revisions, preserves source, and rejects tampere
       path.join(testDirectory, "consumer_test.go"),
       "package fixture\n",
     );
+    fs.mkdirSync(path.join(testDirectory, "nested"));
+    fs.writeFileSync(
+      path.join(testDirectory, "nested/nested_test.go"),
+      "package fixture // nested\n",
+    );
     const hostPolicy = {
       schema: 2,
       product: "host-one",
@@ -34,6 +39,10 @@ test("isolates hosts and source revisions, preserves source, and rejects tampere
     assert.equal(
       fs.readFileSync(path.join(one.source, "consumer_test.go"), "utf8"),
       "package fixture\n",
+    );
+    assert.equal(
+      fs.readFileSync(path.join(one.source, "nested_test.go"), "utf8"),
+      "package fixture // nested\n",
     );
     assert.equal(
       JSON.parse(Buffer.from(one.ldflags.split("=").at(-1), "base64url"))

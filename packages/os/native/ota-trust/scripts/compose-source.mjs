@@ -50,18 +50,27 @@ export function composeTrustSource({
   )) throw new Error("Invalid OTA host build policy");
   const encoded = Buffer.from(JSON.stringify(hostPolicy)).toString("base64url");
   const expected = inventory(sharedSource);
-  if (testDirectory)
-    for (const item of fs
-      .readdirSync(testDirectory, { withFileTypes: true })
-      .sort((a, b) => a.name.localeCompare(b.name))) {
-      if (!item.name.endsWith("_test.go")) continue;
-      if (!item.isFile() || expected.has(item.name))
-        throw new Error("Invalid or colliding OTA compatibility test");
-      expected.set(
-        item.name,
-        fs.readFileSync(path.join(testDirectory, item.name)),
-      );
+  if (testDirectory) {
+    const pending = [testDirectory];
+    while (pending.length > 0) {
+      const directory = pending.pop();
+      for (const item of fs
+        .readdirSync(directory, { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name))) {
+        if (item.isDirectory()) {
+          pending.push(path.join(directory, item.name));
+          continue;
+        }
+        if (!item.name.endsWith("_test.go")) continue;
+        if (!item.isFile() || expected.has(item.name))
+          throw new Error("Invalid or colliding OTA compatibility test");
+        expected.set(
+          item.name,
+          fs.readFileSync(path.join(directory, item.name)),
+        );
+      }
     }
+  }
   const digest = createHash("sha256");
   for (const bytes of [
     Buffer.from(encoded),
