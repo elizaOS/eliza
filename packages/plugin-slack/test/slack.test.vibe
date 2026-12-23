@@ -20,7 +20,7 @@ import {
   type SlackChannelRecord,
   type SlackConnection,
 } from "../src/index.vibe"
-import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
+import { isAllowedSlackUploadUrl, slackForm } from "../src/user/web.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
 import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
@@ -68,6 +68,21 @@ module node {
     const address = server.address()
     const port = typeof address === "object" && address !== null ? address.port : 0
     return { apiUrl: `http://127.0.0.1:${port}/api/`, kept, close: () => { server.close() } }
+  }
+
+  export async function slackStatusApi(status: number): Promise<SlackApi> {
+    const server = createServer((request, response) => {
+      request.resume()
+      request.on("end", () => {
+        response.writeHead(status, { "content-type": "application/json" })
+        response.end(JSON.stringify({ ok: true, channel: "C1", ts: "1.000001" }))
+      })
+    })
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
+    const address = server.address()
+    const port = typeof address === "object" && address !== null ? address.port : 0
+    return { apiUrl: `http://127.0.0.1:${port}/api/`, kept: [], close: () => { server.close() } }
   }
 
   export const noteBytes = Buffer.from("local note")
@@ -136,7 +151,7 @@ module node {
     return runtime
   }
 }
-import { makeMockFileFetch, noteBytes, outcome, slackApi, slackRuntime, slackToken, type FirstAnswer } from node
+import { makeMockFileFetch, noteBytes, outcome, slackApi, slackRuntime, slackStatusApi, slackToken, type FirstAnswer } from node
 
 const typed = "R&D: is a < b && c > d? (&lt; stays)"
 const wire = "R&amp;D: is a &lt; b &amp;&amp; c &gt; d? (&amp;lt; stays)"
@@ -230,6 +245,15 @@ describe("Know how much of a Slack send reached the provider (spec/slack/index.m
       assert.deepStrictEqual({ post, kept: api.kept, file, completed: upload.kept }, { post: "failed", kept: ["agent reply"], file: "failed", completed: ["completed upload"] })
     }, 20_000)
   }
+
+  it("An ok body under a non-success HTTP status is not a kept post (spec/slack/index.md, \"A Slack post is sent again only after a rate limit, never after a lost answer\")", async () => {
+    for (const status of [302, 403]) {
+      const api = await slackStatusApi(status)
+      const result = await outcome(() => runPromise(slackForm({ api: api.apiUrl, authorize: "", http: FetchHttpClient.layer }, `${api.apiUrl}chat.postMessage`, { channel: "C1", text: "agent reply" })))
+      api.close()
+      assert.equal(result, "failed")
+    }
+  }, 20_000)
 
   it("A rate-limited post is sent again (spec/slack/index.md, \"A Slack post is sent again only after a rate limit, never after a lost answer\")", async () => {
     const api = await slackApi("429")
