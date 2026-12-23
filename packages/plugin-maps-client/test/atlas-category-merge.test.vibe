@@ -1,0 +1,17 @@
+// spec/maps/screen/index.md, "Story: Search for a place"
+import { assert, it } from "@effect/vitest"
+import { mergeSpot, type Spot } from "../src/screen/atlas.vibe"
+
+const spot = (category: string, address?: string): Spot => ({
+  name: "Blue Bottle", category, at: { lat: 37774900, lng: -122419400 },
+  providerId: "cloud", id: "place-1", google: false,
+  ...(address !== undefined ? { address } : {}),
+})
+
+it('a refresh that omits the category keeps the known category (spec/maps/screen/index.md, "Story: Search for a place")', () => {
+  const merged = mergeSpot(spot("cafe", "1 Ferry Building"), spot(""))
+  assert.strictEqual(merged.category, "cafe")
+  assert.strictEqual(merged.address, "1 Ferry Building")
+  assert.strictEqual(mergeSpot(spot("cafe"), spot("bakery")).category, "bakery")
+  assert.strictEqual(mergeSpot(undefined, spot("")).category, "")
+})

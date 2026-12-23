@@ -79,11 +79,12 @@ function keyOf(spot: Spot): string {
   return spot.id !== "" && spot.providerId !== "" ? `${spot.providerId}/${spot.id}` : `@${spot.at.lat},${spot.at.lng}`
 }
 
-function mergeSpot(prior: Spot | undefined, next: Spot): Spot {
+export function mergeSpot(prior: Spot | undefined, next: Spot): Spot {
   if (prior === undefined) return next
   return {
     ...prior,
     ...next,
+    category: next.category !== "" ? next.category : prior.category,
     ...(next.address !== undefined ? { address: next.address } : prior.address !== undefined ? { address: prior.address } : {}),
     ...(next.phone !== undefined ? { phone: next.phone } : prior.phone !== undefined ? { phone: prior.phone } : {}),
     ...(next.website !== undefined ? { website: next.website } : prior.website !== undefined ? { website: prior.website } : {}),
