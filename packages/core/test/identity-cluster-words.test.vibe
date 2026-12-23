@@ -1,0 +1,246 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  getRelatedEntityIdsPromise,
+  getVerifiedRelatedEntityIdsPromise,
+  resolvePrimaryEntityIdPromise,
+} from "../src/identity-clusters.vibe"
+import {
+  readClusterIdList,
+  readClusterIdWord,
+  readStrictClusterIdList,
+} from "../src/identity-cluster-words.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+const runtimeWith = (
+  services: Record<string, unknown>,
+  agentId: unknown = "agent-id",
+) =>
+  ({
+    agentId,
+    getService: (serviceType: string) => services[serviceType] ?? null,
+  }) as unknown as IAgentRuntime
+
+const cluster = (overrides: Record<string, unknown> = {}) => ({
+  agentId: "agent-id",
+  canonicalPrincipalId: "e1",
+  principalIds: ["e1", "e2"],
+  generation: 1,
+  ...overrides,
+})
+
+const authorityRuntime = (value: unknown, agentId: unknown = "agent-id") =>
+  runtimeWith(
+    { principal: { getCluster: async () => value } },
+    agentId,
+  )
+
+const invalidCode = async (promise: Promise<unknown>) => {
+  try {
+    await promise
+    return undefined
+  } catch (error) {
+    return (error as { code?: string }).code
+  }
+}
+
+describe("identity cluster id words", () => {
+  it("reads id words trimmed, keeping case, refusing respellings", () => {
+    assert.strictEqual(readClusterIdWord(" e1 "), "e1")
+    assert.strictEqual(readClusterIdWord("E1"), "E1")
+    for (
+      const value of [
+        "",
+        "   ",
+        "e 1",
+        "e\u200b1",
+        "e\u202e1",
+        "e\u00071",
+        "\u200b",
+        "x".repeat(257),
+        42,
+        null,
+        Symbol("e1"),
+      ]
+    ) {
+      assert.strictEqual(readClusterIdWord(value), undefined)
+    }
+    assert.deepStrictEqual(
+      readClusterIdList([" e2 ", "", null, "\u200b", "e3"]),
+      ["e2", "e3"],
+    )
+    assert.strictEqual(readClusterIdList("e2"), undefined)
+    assert.strictEqual(readClusterIdList(null), undefined)
+    assert.deepStrictEqual(readStrictClusterIdList([" e1 ", "e2"]), [
+      "e1",
+      "e2",
+    ])
+    assert.strictEqual(readStrictClusterIdList(["e1", "\u200b"]), undefined)
+    assert.strictEqual(readStrictClusterIdList("e1 e2"), undefined)
+  })
+
+  it("reads a clean related, verified and primary cluster", async () => {
+    const runtime = runtimeWith({
+      relationships: {
+        getMemberEntityIds: async () => ["e2", "e2"],
+        getVerifiedMemberEntityIds: async () => ["e2"],
+        resolvePrimaryEntityId: async () => "e9",
+      },
+    })
+    assert.deepStrictEqual(
+      await getRelatedEntityIdsPromise(runtime, "e1" as never),
+      ["e1", "e2"],
+    )
+    assert.deepStrictEqual(
+      await getVerifiedRelatedEntityIdsPromise(
+        authorityRuntime(cluster()),
+        "e1" as never,
+      ),
+      ["e1", "e2"],
+    )
+    assert.strictEqual(
+      await resolvePrimaryEntityIdPromise(runtime, "e1" as never),
+      "e9",
+    )
+    assert.deepStrictEqual(
+      await getRelatedEntityIdsPromise(runtimeWith({}), "e1" as never),
+      ["e1"],
+    )
+  })
+
+  it("reads a cluster however its id words are padded", async () => {
+    const runtime = runtimeWith(
+      {
+        relationships: {
+          getMemberEntityIds: async () => [" e1 ", " e2 "],
+          resolvePrimaryEntityId: async () => " e9 ",
+        },
+        principal: {
+          getCluster: async () =>
+            cluster({
+              agentId: " agent-id ",
+              canonicalPrincipalId: " e1 ",
+              principalIds: [" e1 ", " e2 "],
+            }),
+        },
+      },
+      " agent-id ",
+    )
+    assert.deepStrictEqual(
+      await getRelatedEntityIdsPromise(runtime, " e1 " as never),
+      ["e1", "e2"],
+    )
+    assert.deepStrictEqual(
+      await getVerifiedRelatedEntityIdsPromise(runtime, " e1 " as never),
+      ["e1", "e2"],
+    )
+    assert.strictEqual(
+      await resolvePrimaryEntityIdPromise(runtime, " e1 " as never),
+      "e9",
+    )
+  })
+
+  it("grants no identity to a blank, invisible or respelled word", async () => {
+    const runtime = runtimeWith({
+      relationships: {
+        getMemberEntityIds: async () => ["", null, 42, "\u200b", "e2"],
+        getVerifiedMemberEntityIds: async () => ["", null, "\u200b", "e2"],
+        resolvePrimaryEntityId: async () => "",
+      },
+    })
+    assert.deepStrictEqual(
+      await getRelatedEntityIdsPromise(runtime, "" as never),
+      [],
+    )
+    assert.deepStrictEqual(
+      await getRelatedEntityIdsPromise(runtime, "e1" as never),
+      ["e1", "e2"],
+    )
+    assert.deepStrictEqual(
+      await getVerifiedRelatedEntityIdsPromise(runtime, "e1" as never),
+      ["e1", "e2"],
+    )
+    assert.strictEqual(
+      await invalidCode(
+        getVerifiedRelatedEntityIdsPromise(runtime, "\u200b" as never),
+      ),
+      "IDENTITY_CLUSTER_INVALID",
+    )
+    assert.strictEqual(
+      await resolvePrimaryEntityIdPromise(runtime, "e1" as never),
+      "e1",
+    )
+    assert.strictEqual(
+      await invalidCode(resolvePrimaryEntityIdPromise(runtime, "" as never)),
+      "IDENTITY_CLUSTER_INVALID",
+    )
+  })
+
+  it("refuses a malformed verified cluster with the coded error", async () => {
+    for (
+      const value of [
+        cluster({ principalIds: "e1 e2" }),
+        cluster({ principalIds: null }),
+        cluster({ canonicalPrincipalId: "\u200b", principalIds: ["e1", "\u200b"] }),
+        cluster({ agentId: "other-agent" }),
+        cluster({ principalIds: ["e2"] }),
+        cluster({ generation: -1 }),
+        cluster({ generation: "1" }),
+        "junk",
+        Object.create(cluster()),
+        {
+          agentId: "agent-id",
+          canonicalPrincipalId: "e1",
+          generation: 1,
+          get principalIds() {
+            throw new Error("boom")
+          },
+        },
+      ]
+    ) {
+      assert.strictEqual(
+        await invalidCode(
+          getVerifiedRelatedEntityIdsPromise(
+            authorityRuntime(value),
+            "e1" as never,
+          ),
+        ),
+        "IDENTITY_CLUSTER_INVALID",
+      )
+    }
+    assert.deepStrictEqual(
+      await getVerifiedRelatedEntityIdsPromise(
+        authorityRuntime(null),
+        "e1" as never,
+      ),
+      ["e1"],
+    )
+  })
+
+  it("survives a resolver answering junk or non-callable methods", async () => {
+    for (const answer of ["e2", null, 42]) {
+      const runtime = runtimeWith({
+        relationships: { getMemberEntityIds: async () => answer },
+      })
+      assert.deepStrictEqual(
+        await getRelatedEntityIdsPromise(runtime, "e1" as never),
+        ["e1"],
+      )
+    }
+    const runtime = runtimeWith({
+      relationships: {
+        getMemberEntityIds: async () => ["e2"],
+        getVerifiedMemberEntityIds: "yes",
+        resolvePrimaryEntityId: null,
+      },
+    })
+    assert.deepStrictEqual(
+      await getVerifiedRelatedEntityIdsPromise(runtime, "e1" as never),
+      ["e1"],
+    )
+    assert.strictEqual(
+      await resolvePrimaryEntityIdPromise(runtime, "e1" as never),
+      "e1",
+    )
+  })
+})
