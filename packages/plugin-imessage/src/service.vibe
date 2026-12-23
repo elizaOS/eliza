@@ -138,6 +138,21 @@ export const MAX_HEARTBEAT_INTERVAL_MS = 2_147_483_647
 export const IMESSAGE_INBOUND_PERSIST_MAX_ATTEMPTS = 5
 export const IMESSAGE_ATTACHMENT_READ_MAX_ATTEMPTS = 5
 
+export function resolveNativeCursorStart(
+  savedTip: unknown,
+  currentTip: number,
+): { readonly committedRow: number; readonly seeded: boolean } {
+  if (
+    typeof savedTip !== "number" ||
+    !Number.isSafeInteger(savedTip) ||
+    savedTip < 0 ||
+    savedTip > currentTip
+  ) {
+    return { committedRow: currentTip, seeded: true }
+  }
+  return { committedRow: savedTip, seeded: false }
+}
+
 export class NativeCursorTracker {
   private readonly cursors = new Map<string, IMessageCursor>()
 
@@ -784,7 +799,7 @@ export effect function connectIMessageAccount(runtime: IAgentRuntime, config: IM
   }
   const cacheKey = `imessage:native:cursor:${config.accountId}:${native?.database ?? "default"}`
   const savedTip = native === undefined ? undefined : tryPromise(() => runtime.getCache<number>(cacheKey)) catch () => undefined
-  const currentTip = try Ref.make(typeof savedTip === "number" && Number.isSafeInteger(savedTip) && savedTip >= 0)
+  const tipChecked = try Ref.make(false)
   const nativeCursor = try Ref.make(
     typeof savedTip === "number" && Number.isSafeInteger(savedTip) && savedTip >= 0
       ? { ...initialNativeCursor, committedRow: savedTip }
@@ -813,14 +828,18 @@ export effect function connectIMessageAccount(runtime: IAgentRuntime, config: IM
       if (!reader) return
       try Ref.set(readerRef, reader)
     }
-    if (!(try Ref.get(currentTip))) {
+    if (!(try Ref.get(tipChecked))) {
       const tip = try Effect.try(() => reader.getLatestRowId())
-      if (!(try tryPromise(() => runtime.setCache(cacheKey, tip)))) {
-        throw new IMessageUnavailable({ stage: "cursor-store" })
+      const start = resolveNativeCursorStart(savedTip, tip)
+      if (start.seeded) {
+        if (!(try tryPromise(() => runtime.setCache(cacheKey, start.committedRow)))) {
+          throw new IMessageUnavailable({ stage: "cursor-store" })
+        }
+        try Ref.set(nativeCursor, { ...initialNativeCursor, committedRow: start.committedRow })
+        try Ref.set(tipChecked, true)
+        return
       }
-      try Ref.set(nativeCursor, { ...initialNativeCursor, committedRow: tip })
-      try Ref.set(currentTip, true)
-      return
+      try Ref.set(tipChecked, true)
     }
     const current = try cursor.get()
     const rows = try Effect.try(() => reader.fetchNewMessages(current.committedRow, 50))
