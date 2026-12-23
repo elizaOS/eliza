@@ -2,12 +2,22 @@
 import { assert, it } from "@effect/vitest"
 
 module node {
+  import { execFileSync } from "node:child_process"
   import { randomBytes } from "node:crypto"
   import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
   import { ElizaError } from "@elizaos/core"
   import { createTaskSealer, deriveTaskKeys, readPrivateFileSync, sealedFilePorts } from "../src/tasks/sealing.vibe"
+
+  function captureCode(fn: () => unknown): string {
+    try {
+      fn()
+      return "ok"
+    } catch (e) {
+      return e instanceof ElizaError ? e.code ?? "" : "other"
+    }
+  }
 
   export function runSealingReadChecks() {
     const dir = mkdtempSync(join(tmpdir(), "eliza-sealing-read-"))
@@ -21,37 +31,61 @@ module node {
       ports.writeFile(validFile, '{"ok":true}')
 
       const roundtrip = ports.readFile(validFile)
-      const fallbackRead = readPrivateFileSync(validFile, undefined).trimEnd()
+      // Explicit null exercises the no-O_NOFOLLOW lstat + dev/ino fallback branch.
+      const fallbackRead = readPrivateFileSync(validFile, null).trimEnd()
       const fallbackDecoded = sealer.open(fallbackRead, "TaskRecord")
 
-      // Symlink must be refused via O_NOFOLLOW (and also when noFollowFlag is undefined).
+      // Missing file must map ENOENT to TASK_STORAGE_UNAVAILABLE on both paths.
+      const missingFile = join(dir, "does-not-exist.sealed")
+      const missingCode = captureCode(() => ports.readFile(missingFile))
+      const missingFallbackCode = captureCode(() => readPrivateFileSync(missingFile, null))
+
+      // Symlink must be refused via O_NOFOLLOW and via the null fallback branch.
       const symFile = join(dir, "sym.sealed")
       symlinkSync(validFile, symFile)
-      let symCode = ""
-      try { ports.readFile(symFile) } catch (e) { symCode = e instanceof ElizaError ? e.code ?? "" : "other" }
-      let symFallbackCode = ""
-      try { readPrivateFileSync(symFile, undefined) } catch (e) { symFallbackCode = e instanceof ElizaError ? e.code ?? "" : "other" }
+      const symCode = captureCode(() => ports.readFile(symFile))
+      const symFallbackCode = captureCode(() => readPrivateFileSync(symFile, null))
+
+      // FIFO must fail immediately without blocking openSync (O_NONBLOCK + fstat/lstat).
+      const fifoFile = join(dir, "pipe.sealed")
+      let fifoCode = "TASK_STORAGE_UNAVAILABLE"
+      let fifoFallbackCode = "TASK_STORAGE_UNAVAILABLE"
+      if (process.platform !== "win32") {
+        execFileSync("mkfifo", [fifoFile])
+        chmodSync(fifoFile, 0o600)
+        fifoCode = captureCode(() => ports.readFile(fifoFile))
+        fifoFallbackCode = captureCode(() => readPrivateFileSync(fifoFile, null))
+      }
 
       // Hardlink (nlink > 1) must be refused by fstatSync(fd).
       const hardFile = join(dir, "hard.sealed")
       linkSync(validFile, hardFile)
-      let hardCode = ""
-      try { ports.readFile(hardFile) } catch (e) { hardCode = e instanceof ElizaError ? e.code ?? "" : "other" }
+      const hardCode = captureCode(() => ports.readFile(hardFile))
       rmSync(hardFile, { force: true })
 
       // Group/world-readable permissions must be refused by fstatSync(fd).
       chmodSync(validFile, 0o640)
-      let modeCode = ""
-      try { ports.readFile(validFile) } catch (e) { modeCode = e instanceof ElizaError ? e.code ?? "" : "other" }
+      const modeCode = captureCode(() => ports.readFile(validFile))
 
       // Directory must be refused as non-regular file.
       const subDir = join(dir, "subdir")
       mkdirSync(subDir, { mode: 0o700 })
-      let dirCode = ""
-      try { readPrivateFileSync(subDir) } catch (e) { dirCode = e instanceof ElizaError ? e.code ?? "" : "other" }
+      const dirCode = captureCode(() => readPrivateFileSync(subDir))
 
       sealer.wipe()
-      return { roundtrip, fallbackDecoded, symCode, symFallbackCode, hardCode, modeCode, dirCode }
+      return {
+        roundtrip,
+        fallbackDecoded,
+        missingCode,
+        missingFallbackCode,
+        symCode,
+        symFallbackCode,
+        fifoCode,
+        fifoFallbackCode,
+        hardCode,
+        modeCode,
+        dirCode,
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -59,13 +93,17 @@ module node {
 }
 import { runSealingReadChecks } from node
 
-it("reads sealed private files via an O_NOFOLLOW + fstat-verified descriptor", () => {
+it("reads sealed private files via an O_NOFOLLOW + O_NONBLOCK + fstat-verified descriptor", () => {
   const result = runSealingReadChecks()
   assert.deepStrictEqual(result, {
     roundtrip: '{"ok":true}',
     fallbackDecoded: '{"ok":true}',
+    missingCode: "TASK_STORAGE_UNAVAILABLE",
+    missingFallbackCode: "TASK_STORAGE_UNAVAILABLE",
     symCode: "TASK_STORAGE_UNAVAILABLE",
     symFallbackCode: "TASK_STORAGE_UNAVAILABLE",
+    fifoCode: "TASK_STORAGE_UNAVAILABLE",
+    fifoFallbackCode: "TASK_STORAGE_UNAVAILABLE",
     hardCode: "TASK_STORAGE_UNAVAILABLE",
     modeCode: "TASK_STORAGE_UNAVAILABLE",
     dirCode: "TASK_STORAGE_UNAVAILABLE",

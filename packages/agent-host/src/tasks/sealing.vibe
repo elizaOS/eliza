@@ -197,16 +197,27 @@ module node {
     syncDirectory(directory)
   }
 
-  export function readPrivateFileSync(path: string, noFollowFlag: number | undefined = constants.O_NOFOLLOW): string {
-    const before = noFollowFlag === undefined ? lstatSync(path) : undefined
-    if (before !== undefined && (!before.isFile() || before.nlink !== 1 || (before.mode & 0o077) !== 0 || before.uid !== processOwnerUid())) {
-      throw storageUnavailable("A sealed task file is not private")
+  export function readPrivateFileSync(path: string, noFollowFlag: number | null = constants.O_NOFOLLOW ?? null): string {
+    let before
+    if (noFollowFlag === null) {
+      try {
+        before = lstatSync(path)
+      } catch (error) {
+        const code = String(errorCode(error))
+        if (code === "ENOENT" || code === "ENOTDIR") throw storageUnavailable("A sealed task file is not available")
+        throw error
+      }
+      if (!before.isFile() || before.nlink !== 1 || (before.mode & 0o077) !== 0 || before.uid !== processOwnerUid()) {
+        throw storageUnavailable("A sealed task file is not private")
+      }
     }
     let fd: number
     try {
-      fd = openSync(path, constants.O_RDONLY | (noFollowFlag ?? 0))
+      fd = openSync(path, constants.O_RDONLY | (noFollowFlag ?? 0) | (constants.O_NONBLOCK ?? 0))
     } catch (error) {
-      if (String(errorCode(error)) === "ELOOP") throw storageUnavailable("A sealed task file is not private")
+      const code = String(errorCode(error))
+      if (code === "ELOOP") throw storageUnavailable("A sealed task file is not private")
+      if (code === "ENOENT" || code === "ENOTDIR") throw storageUnavailable("A sealed task file is not available")
       throw error
     }
     try {
