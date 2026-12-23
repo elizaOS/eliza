@@ -1,4 +1,21 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import {
+  CAPABILITY_LABEL_MAX_CHARS,
+  CAPABILITY_REASON_MAX_CHARS,
+  readCapabilityConfirmation,
+  readCapabilityDisplayText,
+  readCapabilityIdWord,
+  readCapabilityIdentifier,
+  readCapabilityOriginalIntent,
+  readExactCapabilityAvailabilityWord,
+  readExactCapabilityIdWord,
+  readExactCapabilityNextActionWord,
+  readExactCapabilityTierWord,
+  snapshotCapabilityCatalog,
+  snapshotCapabilityDescriptor,
+  snapshotCapabilityRecord,
+} from "./capability-catalog-words.vibe"
+
 export type AgentExecutionTier = "shared" | "personal"
 
 export type AgentCapabilityAvailability =
@@ -114,24 +131,14 @@ const PERSONAL_WORKSPACE_CAPABILITY_IDS: ReadonlySet<string> = new Set<AgentCapa
   "profile-memory",
 ])
 
-function handoffRecord(value: unknown): Record<string, unknown> | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    return null
-  }
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
-    ? (value as Record<string, unknown>)
-    : null
-}
-
-function boundedHandoffText(value: unknown, maximum: number): string | null {
-  if (typeof value !== "string") return null
-  const trimmed = value.trim()
-  return trimmed && trimmed.length <= maximum ? trimmed : null
-}
-
+// The handoff target reads exactly: a string holding the exact
+// agent path shape, with one optional trailing slash the canonical
+// href is rebuilt without. A non-string href names no target
+// instead of being coerced through its toString, and a padded or
+// control-carrying href is refused rather than trimmed into shape.
 export function capabilityHandoffTargetAgentId(href: string): string | null {
-  const match = /^\/cloud\/agents\/([^/?#]+)$/.exec(href)
+  if (typeof href !== "string") return null
+  const match = /^\/cloud\/agents\/([^/?#]+)\/?$/.exec(href)
   if (!match) return null
   try {
     const decoded = decodeURIComponent(match[1])
@@ -155,97 +162,163 @@ export function capabilityHandoffTargetAgentId(href: string): string | null {
   }
 }
 
+// A personal-workspace handoff reads exactly or not at all: every
+// granting word holds its exact spelling, the confirmation flag is
+// the exact boolean, and a named expected agent binds exactly (an
+// empty or non-string expected agent refuses the handoff instead of
+// skipping the binding). Only the display text (label, reason, call
+// to action label) and the user's own original intent are repaired,
+// under their bounds, and the request is rebuilt from the words
+// that read.
+function isPlainHandoffRecord(value: unknown): boolean {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false
+  }
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
 export function parsePersonalWorkspaceCapabilityHandoff(
   value: unknown,
   expectedAgentId?: string | null,
 ): CapabilityHandoffRequest | null {
-  try {
-    const handoff = handoffRecord(value)
-    if (!handoff) return null
-    if (
-      handoff.version !== 1
-      || handoff.kind !== "capability_handoff"
-      || handoff.currentTier !== "shared"
-      || handoff.requiredTier !== "personal"
-      || handoff.availability !== "needs_workspace"
-      || handoff.nextAction !== "upgrade_workspace"
-      || handoff.requiresConfirmation !== true
-      || typeof handoff.capabilityId !== "string"
-      || !PERSONAL_WORKSPACE_CAPABILITY_IDS.has(handoff.capabilityId)
-    ) {
-      return null
-    }
-    const label = boundedHandoffText(handoff.label, 120)
-    const reason = boundedHandoffText(handoff.reason, 500)
-    const cta = handoffRecord(handoff.cta)
-    const ctaLabel = boundedHandoffText(cta?.label, 120)
-    const href = boundedHandoffText(cta?.href, 512)
-    if (!label || !reason || !cta || !ctaLabel || !href) return null
-    const agentId = capabilityHandoffTargetAgentId(href)
-    if (!agentId || (expectedAgentId && agentId !== expectedAgentId)) return null
-    let originalIntent: string | null = null
-    let clientMessageId: string | null = null
-    if (Object.hasOwn(handoff, "continuation")) {
-      const continuation = handoffRecord(handoff.continuation)
-      if (!continuation) return null
-      if (Object.hasOwn(continuation, "originalIntent")) {
-        originalIntent = boundedHandoffText(continuation.originalIntent, Infinity)
-        if (!originalIntent) return null
-      }
-      if (Object.hasOwn(continuation, "clientMessageId")) {
-        clientMessageId = boundedHandoffText(continuation.clientMessageId, 128)
-        if (!clientMessageId) return null
-      }
-    }
-    return {
-      version: 1,
-      kind: "capability_handoff",
-      capabilityId: handoff.capabilityId as AgentCapabilityId,
-      label,
-      availability: "needs_workspace",
-      reason,
-      currentTier: "shared",
-      requiredTier: "personal",
-      nextAction: "upgrade_workspace",
-      requiresConfirmation: true,
-      cta: {
-        label: ctaLabel,
-        href: `/cloud/agents/${encodeURIComponent(agentId)}`,
-      },
-      ...(originalIntent || clientMessageId
-        ? {
-          continuation: {
-            ...(originalIntent ? { originalIntent } : {}),
-            ...(clientMessageId ? { clientMessageId } : {}),
-          },
-        }
-        : {}),
-    }
-  } catch {
+  if (!isPlainHandoffRecord(value)) return null
+  const handoff = snapshotCapabilityRecord(value)
+  if (
+    handoff.version !== 1
+    || handoff.kind !== "capability_handoff"
+    || readExactCapabilityTierWord(handoff.currentTier) !== "shared"
+    || readExactCapabilityTierWord(handoff.requiredTier) !== "personal"
+    || readExactCapabilityAvailabilityWord(handoff.availability)
+      !== "needs_workspace"
+    || readExactCapabilityNextActionWord(handoff.nextAction)
+      !== "upgrade_workspace"
+    || readCapabilityConfirmation(handoff.requiresConfirmation) !== true
+  ) {
     return null
+  }
+  const capabilityId = readExactCapabilityIdWord(handoff.capabilityId)
+  if (
+    capabilityId === undefined
+    || !PERSONAL_WORKSPACE_CAPABILITY_IDS.has(capabilityId)
+  ) {
+    return null
+  }
+  const label = readCapabilityDisplayText(
+    handoff.label,
+    CAPABILITY_LABEL_MAX_CHARS,
+  )
+  const reason = readCapabilityDisplayText(
+    handoff.reason,
+    CAPABILITY_REASON_MAX_CHARS,
+  )
+  if (!isPlainHandoffRecord(handoff.cta)) return null
+  const cta = snapshotCapabilityRecord(handoff.cta)
+  const ctaLabel = readCapabilityDisplayText(
+    cta.label,
+    CAPABILITY_LABEL_MAX_CHARS,
+  )
+  if (!label || !reason || !ctaLabel || typeof cta.href !== "string") {
+    return null
+  }
+  if (cta.href.length > 512) return null
+  const agentId = capabilityHandoffTargetAgentId(cta.href)
+  if (!agentId) return null
+  if (
+    expectedAgentId !== undefined
+    && expectedAgentId !== null
+    && expectedAgentId !== agentId
+  ) {
+    return null
+  }
+  let originalIntent: string | undefined
+  let clientMessageId: string | undefined
+  if (Object.hasOwn(handoff, "continuation")) {
+    if (!isPlainHandoffRecord(handoff.continuation)) return null
+    const continuation = snapshotCapabilityRecord(handoff.continuation)
+    if (Object.hasOwn(continuation, "originalIntent")) {
+      originalIntent = readCapabilityOriginalIntent(
+        continuation.originalIntent,
+      )
+      if (!originalIntent) return null
+    }
+    if (Object.hasOwn(continuation, "clientMessageId")) {
+      clientMessageId = readCapabilityIdentifier(
+        continuation.clientMessageId,
+        128,
+      )
+      if (!clientMessageId) return null
+    }
+  }
+  return {
+    version: 1,
+    kind: "capability_handoff",
+    capabilityId,
+    label,
+    availability: "needs_workspace",
+    reason,
+    currentTier: "shared",
+    requiredTier: "personal",
+    nextAction: "upgrade_workspace",
+    requiresConfirmation: true,
+    cta: {
+      label: ctaLabel,
+      href: `/cloud/agents/${encodeURIComponent(agentId)}`,
+    },
+    ...(originalIntent || clientMessageId
+      ? {
+        continuation: {
+          ...(originalIntent ? { originalIntent } : {}),
+          ...(clientMessageId ? { clientMessageId } : {}),
+        },
+      }
+      : {}),
   }
 }
 
+// Lookup reads the requested id and each descriptor id as the
+// descriptive words they are, so a padded, cased or
+// invisible-spelled id names its capability, and returns the
+// catalog's own descriptor only when that descriptor itself reads
+// (a readable id under a label that renders).
 export function findAgentCapability(
   catalog: AgentCapabilityCatalog,
   id: AgentCapabilityId,
 ): AgentCapabilityDescriptor | undefined {
-  return catalog.capabilities.find((capability) => capability.id === id)
+  const wanted = readCapabilityIdWord(id)
+  if (wanted === undefined) return undefined
+  const record = snapshotCapabilityRecord(catalog)
+  if (record.version !== 1 || !Array.isArray(record.capabilities)) {
+    return undefined
+  }
+  for (const entry of record.capabilities.slice(0, 512)) {
+    const descriptor = snapshotCapabilityDescriptor(entry)
+    if (descriptor !== undefined && descriptor.id === wanted) {
+      return entry as AgentCapabilityDescriptor
+    }
+  }
+  return undefined
 }
 
+// The formatted catalog presents only words that read: an unknown
+// tier or transport renders as unknown rather than raw, an
+// availability that names nothing renders as unavailable in the
+// gated line rather than available or raw, and each capability
+// lists once under a single-line label.
 export function formatAgentCapabilityCatalog(
   catalog: AgentCapabilityCatalog,
 ): string {
-  const available = catalog.capabilities
+  const words = snapshotCapabilityCatalog(catalog)
+  const available = words.capabilities
     .filter((capability) => capability.availability === "available")
     .map((capability) => capability.label)
-  const gated = catalog.capabilities
+  const gated = words.capabilities
     .filter((capability) => capability.availability !== "available")
     .map(
       (capability) => `${capability.label} (${capability.availability.replaceAll("_", " ")})`,
     )
   return [
-    `Capability tier: ${catalog.tier}. Transport: ${catalog.transport}.`,
+    `Capability tier: ${words.tier ?? "unknown"}. Transport: ${words.transport ?? "unknown"}.`,
     `Available now: ${available.join(", ") || "none"}.`,
     `Needs setup: ${gated.join(", ") || "none"}.`,
     "Offer the smallest valid setup step only when it unlocks the user's request.",

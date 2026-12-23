@@ -1,0 +1,575 @@
+// spec/core/capabilityRouting.md, "A pinned account is honored exactly or the request fails"
+//
+// One shared reader for the core capability catalog words: the
+// descriptor id, label and examples, its availability, tiers,
+// transports, prerequisites, consequence, confirmation flag and next
+// action, the catalog tier and transport, and the personal-workspace
+// handoff words, as catalog lookup, catalog formatting and handoff
+// parsing read them.
+//
+// The decoding follows what each word can do. The handoff is a
+// request to move work into the personal workspace, so its words
+// read exactly: the version, kind, tiers, availability, next action
+// and capability id must hold their exact spelling, the confirmation
+// flag must be the exact boolean, the target href must hold its
+// exact shape, and a named expected agent must match exactly. A
+// respelled handoff word ("Capability-Handoff", a cased tier, an
+// underscored capability id) is not folded into the request it
+// resembles, because no shipped producer writes it that way and
+// folding would widen what the parser grants. Descriptive catalog
+// words read trimmed, repaired and lowercased instead: a tier,
+// transport, availability, consequence, next action, prerequisite
+// kind or capability id written with padding, different case or
+// invisible characters names the same word in the formatted catalog
+// and in lookup. Separator spellings are not folded into one
+// another ("needs-account" and "needs_account" stay different, and
+// only the second names an availability), for the same
+// no-shipped-producer reason. An unreadable descriptive word fails
+// protectively, never permissively: an availability that names
+// nothing reads as unavailable, a consequence that names nothing
+// reads as consequential, and a confirmation flag that is not the
+// exact boolean reads as confirmation required, so a malformed
+// descriptor can never present itself as available, harmless or
+// pre-confirmed. Labels, examples, reasons and prerequisite labels
+// are single-line display text: whitespace collapses to single
+// spaces and control, bidi and invisible characters repair away, so
+// no label can forge an extra catalog line. Lists read array-only,
+// except that a bare string plainly naming one example or one
+// transport, or a bare record plainly naming one prerequisite,
+// reads as that one entry instead of crashing or being iterated
+// character by character.
+//
+// Each site used to read these words bare. Formatting a null
+// catalog, a non-array capability list, a null descriptor, a
+// non-string availability or a throwing getter crashed; a tier or
+// availability carrying a newline forged catalog lines and an
+// invalid tier, transport or availability rendered raw; an
+// availability written " Available " read as gated; a blank or
+// invisible label rendered as an unnamed entry and a huge label
+// rendered whole; a duplicated descriptor listed twice; lookup
+// crashed on a null catalog, missed a padded or cased id and an
+// invisible-spelled descriptor id, and returned a descriptor whose
+// label renders as nothing. The handoff target coerced a non-string
+// href through its toString, refused one trailing slash, accepted a
+// padded or CRLF-carrying href by trimming it, skipped agent binding
+// for an empty expected agent id, accepted an invisible-only label
+// and a label or reason carrying newlines and bidi controls, carried
+// an unbounded original intent with its controls raw, and accepted
+// a client message id carrying invisible characters.
+//
+// Every word now reads once, from a snapshot of its own record, so
+// an unreadable field reads as absent instead of throwing, no
+// snapshot aliases the caller's arrays or records, and the handoff
+// is rebuilt only from words that read.
+import { isObjectRecord } from "./utils/type-guards.vibe"
+import { toWellFormedUnicode } from "./utils/unicode.vibe"
+
+const CAPABILITY_WORD_MAX_CHARS = 256
+const CAPABILITY_LABEL_MAX_CHARS = 120
+const CAPABILITY_REASON_MAX_CHARS = 500
+const CAPABILITY_INTENT_MAX_CHARS = 2000
+const CAPABILITY_LIST_MAX_ENTRIES = 512
+const CAPABILITY_RECORD_MAX_KEYS = 512
+const CAPABILITY_CATALOG_MAX_DESCRIPTORS = 128
+const CAPABILITY_EXAMPLE_MAX_ENTRIES = 16
+
+const CAPABILITY_INVISIBLE_ALL = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu
+const CAPABILITY_CONTROL = /\p{Cc}/u
+const CAPABILITY_CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u
+const CAPABILITY_WHITESPACE = /\s/u
+
+export type CapabilityTierWord = "shared" | "personal"
+
+export type CapabilityAvailabilityWord =
+  | "available"
+  | "needs_account"
+  | "needs_workspace"
+  | "needs_connection"
+  | "needs_permission"
+  | "provisioning"
+  | "unavailable"
+
+export type CapabilityConsequenceWord =
+  | "read_only"
+  | "reversible_write"
+  | "consequential"
+
+export type CapabilityNextActionWord =
+  | "none"
+  | "sign_up"
+  | "upgrade_workspace"
+  | "connect_account"
+  | "request_permission"
+  | "wait_for_provisioning"
+  | "retry"
+
+export type CapabilityIdWord =
+  | "conversation"
+  | "drafting"
+  | "web-search"
+  | "reminders"
+  | "todos"
+  | "image-generation"
+  | "calendar"
+  | "bookings"
+  | "communications"
+  | "purchases"
+  | "notes"
+  | "cloud-apps"
+  | "coding-runtime"
+  | "shell"
+  | "filesystem"
+  | "browser-control"
+  | "profile-memory"
+
+export type CapabilityTransportWord =
+  | "app"
+  | "web"
+  | "sms"
+  | "voice"
+  | "discord"
+  | "telegram"
+  | "api"
+
+export type CapabilityPrerequisiteKindWord =
+  | "account"
+  | "workspace"
+  | "connection"
+  | "permission"
+
+export interface CapabilityPrerequisiteWords {
+  kind: CapabilityPrerequisiteKindWord
+  id: string
+  label: string
+}
+
+export interface CapabilityDescriptorWords {
+  id: CapabilityIdWord
+  label: string
+  examples: string[]
+  availability: CapabilityAvailabilityWord
+  currentTier?: CapabilityTierWord
+  requiredTier?: CapabilityTierWord
+  transports: CapabilityTransportWord[]
+  prerequisites: CapabilityPrerequisiteWords[]
+  consequence: CapabilityConsequenceWord
+  requiresConfirmation: boolean
+  nextAction?: CapabilityNextActionWord
+}
+
+export interface CapabilityCatalogWords {
+  tier?: CapabilityTierWord
+  transport?: CapabilityTransportWord
+  capabilities: CapabilityDescriptorWords[]
+}
+
+const CAPABILITY_TIER_WORDS: ReadonlySet<string> = new Set([
+  "shared",
+  "personal",
+])
+
+const CAPABILITY_AVAILABILITY_WORDS: ReadonlySet<string> = new Set([
+  "available",
+  "needs_account",
+  "needs_workspace",
+  "needs_connection",
+  "needs_permission",
+  "provisioning",
+  "unavailable",
+])
+
+const CAPABILITY_CONSEQUENCE_WORDS: ReadonlySet<string> = new Set([
+  "read_only",
+  "reversible_write",
+  "consequential",
+])
+
+const CAPABILITY_NEXT_ACTION_WORDS: ReadonlySet<string> = new Set([
+  "none",
+  "sign_up",
+  "upgrade_workspace",
+  "connect_account",
+  "request_permission",
+  "wait_for_provisioning",
+  "retry",
+])
+
+const CAPABILITY_ID_WORDS: ReadonlySet<string> = new Set([
+  "conversation",
+  "drafting",
+  "web-search",
+  "reminders",
+  "todos",
+  "image-generation",
+  "calendar",
+  "bookings",
+  "communications",
+  "purchases",
+  "notes",
+  "cloud-apps",
+  "coding-runtime",
+  "shell",
+  "filesystem",
+  "browser-control",
+  "profile-memory",
+])
+
+const CAPABILITY_TRANSPORT_WORDS: ReadonlySet<string> = new Set([
+  "app",
+  "web",
+  "sms",
+  "voice",
+  "discord",
+  "telegram",
+  "api",
+])
+
+const CAPABILITY_PREREQUISITE_KIND_WORDS: ReadonlySet<string> = new Set([
+  "account",
+  "workspace",
+  "connection",
+  "permission",
+])
+
+function defineOwn(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    configurable: true,
+    enumerable: true,
+    value,
+    writable: true,
+  })
+}
+
+// Reads each own enumerable field of a record exactly once. A field
+// whose getter throws reads as absent, a "__proto__" field is kept
+// as an own key rather than setting the snapshot's prototype, and a
+// value that is not a record at all reads as an empty record, so a
+// string or array in a record's place cannot spread index keys.
+export function snapshotCapabilityRecord(
+  value: unknown,
+): Record<string, unknown> {
+  const snapshot: Record<string, unknown> = {}
+  if (!isObjectRecord(value)) return snapshot
+  let keys: string[]
+  try {
+    keys = Object.keys(value)
+  } catch {
+    return snapshot
+  }
+  for (const key of keys.slice(0, CAPABILITY_RECORD_MAX_KEYS)) {
+    try {
+      const field: unknown = value[key]
+      if (field !== undefined || Object.prototype.hasOwnProperty.call(value, key)) {
+        defineOwn(snapshot, key, field)
+      }
+    } catch {
+      // An unreadable field reads as absent.
+    }
+  }
+  return snapshot
+}
+
+function repairWord(value: string): string {
+  return toWellFormedUnicode(value.replace(CAPABILITY_INVISIBLE_ALL, "")).trim()
+}
+
+// Descriptive catalog word: padding, case and invisible characters
+// name the same word. A control character inside the word refuses
+// it ("avail\nable" is not "available"), and a separator respelling
+// names no word at all.
+function readDescriptiveWord<T extends string>(
+  value: unknown,
+  words: ReadonlySet<string>,
+): T | undefined {
+  if (typeof value !== "string") return undefined
+  if (CAPABILITY_CONTROL.test(value.trim())) return undefined
+  const word = repairWord(value).toLowerCase()
+  if (
+    word.length === 0
+    || word.length > CAPABILITY_WORD_MAX_CHARS
+    || CAPABILITY_WHITESPACE.test(word)
+    || CAPABILITY_CONTROL_OR_FORMAT.test(word)
+  ) {
+    return undefined
+  }
+  return words.has(word) ? (word as T) : undefined
+}
+
+// Exact handoff word: only the exact spelling reads. Nothing is
+// trimmed, repaired, lowercased or separator-folded into it.
+function readExactWord<T extends string>(
+  value: unknown,
+  words: ReadonlySet<string>,
+): T | undefined {
+  return typeof value === "string" && words.has(value)
+    ? (value as T)
+    : undefined
+}
+
+export function readCapabilityTierWord(
+  value: unknown,
+): CapabilityTierWord | undefined {
+  return readDescriptiveWord(value, CAPABILITY_TIER_WORDS)
+}
+
+export function readExactCapabilityTierWord(
+  value: unknown,
+): CapabilityTierWord | undefined {
+  return readExactWord(value, CAPABILITY_TIER_WORDS)
+}
+
+export function readCapabilityAvailabilityWord(
+  value: unknown,
+): CapabilityAvailabilityWord | undefined {
+  return readDescriptiveWord(value, CAPABILITY_AVAILABILITY_WORDS)
+}
+
+export function readExactCapabilityAvailabilityWord(
+  value: unknown,
+): CapabilityAvailabilityWord | undefined {
+  return readExactWord(value, CAPABILITY_AVAILABILITY_WORDS)
+}
+
+export function readCapabilityConsequenceWord(
+  value: unknown,
+): CapabilityConsequenceWord | undefined {
+  return readDescriptiveWord(value, CAPABILITY_CONSEQUENCE_WORDS)
+}
+
+export function readCapabilityNextActionWord(
+  value: unknown,
+): CapabilityNextActionWord | undefined {
+  return readDescriptiveWord(value, CAPABILITY_NEXT_ACTION_WORDS)
+}
+
+export function readExactCapabilityNextActionWord(
+  value: unknown,
+): CapabilityNextActionWord | undefined {
+  return readExactWord(value, CAPABILITY_NEXT_ACTION_WORDS)
+}
+
+export function readCapabilityIdWord(
+  value: unknown,
+): CapabilityIdWord | undefined {
+  return readDescriptiveWord(value, CAPABILITY_ID_WORDS)
+}
+
+export function readExactCapabilityIdWord(
+  value: unknown,
+): CapabilityIdWord | undefined {
+  return readExactWord(value, CAPABILITY_ID_WORDS)
+}
+
+export function readCapabilityTransportWord(
+  value: unknown,
+): CapabilityTransportWord | undefined {
+  return readDescriptiveWord(value, CAPABILITY_TRANSPORT_WORDS)
+}
+
+export function readCapabilityPrerequisiteKindWord(
+  value: unknown,
+): CapabilityPrerequisiteKindWord | undefined {
+  return readDescriptiveWord(value, CAPABILITY_PREREQUISITE_KIND_WORDS)
+}
+
+// Confirmation word: only the exact boolean confirms.
+export function readCapabilityConfirmation(
+  value: unknown,
+): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined
+}
+
+// Single-line display text: whitespace collapses to single spaces
+// and control, bidi and invisible characters repair away, so the
+// text stays on the one line it names. Text that renders as
+// nothing, or past its bound, names nothing.
+export function readCapabilityDisplayText(
+  value: unknown,
+  maximum: number = CAPABILITY_LABEL_MAX_CHARS,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const text = toWellFormedUnicode(
+    value.replace(CAPABILITY_INVISIBLE_ALL, " "),
+  )
+    .replace(/\s+/gu, " ")
+    .trim()
+  if (
+    text.length === 0
+    || text.length > maximum
+    || CAPABILITY_CONTROL_OR_FORMAT.test(text)
+  ) {
+    return undefined
+  }
+  return text
+}
+
+// The user's original intent is their own words, so its line breaks
+// stay; control, bidi and invisible characters repair away and the
+// intent is bounded like every other handoff field.
+export function readCapabilityOriginalIntent(
+  value: unknown,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const text = toWellFormedUnicode(
+    value.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu, ""),
+  ).trim()
+  if (text.length === 0 || text.length > CAPABILITY_INTENT_MAX_CHARS) {
+    return undefined
+  }
+  return text
+}
+
+// An identifier word (a prerequisite id, a client message id) keeps
+// its case under trimming, and a control or invisible character
+// inside it refuses it rather than rewriting it into a different id.
+export function readCapabilityIdentifier(
+  value: unknown,
+  maximum: number = CAPABILITY_WORD_MAX_CHARS,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || trimmed.length > maximum
+    || CAPABILITY_WHITESPACE.test(trimmed)
+    || CAPABILITY_CONTROL_OR_FORMAT.test(trimmed)
+  ) {
+    return undefined
+  }
+  return toWellFormedUnicode(trimmed)
+}
+
+function readWordList<T extends string>(
+  value: unknown,
+  read: (entry: unknown) => T | undefined,
+  maximum: number = CAPABILITY_LIST_MAX_ENTRIES,
+): T[] {
+  const entries: unknown[] = Array.isArray(value)
+    ? value.slice(0, CAPABILITY_LIST_MAX_ENTRIES)
+    : typeof value === "string"
+      ? [value]
+      : []
+  const words: T[] = []
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    if (words.length >= maximum) break
+    const word = read(entry)
+    if (word !== undefined && !seen.has(word)) {
+      seen.add(word)
+      words.push(word)
+    }
+  }
+  return words
+}
+
+export function readCapabilityTransports(
+  value: unknown,
+): CapabilityTransportWord[] {
+  return readWordList(value, readCapabilityTransportWord)
+}
+
+export function readCapabilityExamples(value: unknown): string[] {
+  return readWordList(
+    value,
+    (entry) => readCapabilityDisplayText(entry),
+    CAPABILITY_EXAMPLE_MAX_ENTRIES,
+  )
+}
+
+export function readCapabilityPrerequisites(
+  value: unknown,
+): CapabilityPrerequisiteWords[] {
+  const entries: unknown[] = Array.isArray(value)
+    ? value.slice(0, CAPABILITY_LIST_MAX_ENTRIES)
+    : isObjectRecord(value)
+      ? [value]
+      : []
+  const prerequisites: CapabilityPrerequisiteWords[] = []
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    const record = snapshotCapabilityRecord(entry)
+    const kind = readCapabilityPrerequisiteKindWord(record.kind)
+    const id = readCapabilityIdentifier(record.id)
+    const label = readCapabilityDisplayText(record.label)
+    if (kind === undefined || id === undefined || label === undefined) {
+      continue
+    }
+    const key = `${kind}\u0000${id}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    prerequisites.push(Object.freeze({ kind, id, label }))
+  }
+  return prerequisites
+}
+
+// One descriptor, read once. A descriptor whose id names no
+// capability or whose label renders as nothing is no descriptor.
+// Every other unreadable word fails protectively: availability
+// reads as unavailable, consequence as consequential and the
+// confirmation flag as confirmation required.
+export function snapshotCapabilityDescriptor(
+  value: unknown,
+): CapabilityDescriptorWords | undefined {
+  const record = snapshotCapabilityRecord(value)
+  const id = readCapabilityIdWord(record.id)
+  const label = readCapabilityDisplayText(record.label)
+  if (id === undefined || label === undefined) return undefined
+  const currentTier = readCapabilityTierWord(record.currentTier)
+  const requiredTier = readCapabilityTierWord(record.requiredTier)
+  const nextAction = readCapabilityNextActionWord(record.nextAction)
+  return Object.freeze({
+    id,
+    label,
+    examples: Object.freeze(readCapabilityExamples(record.examples)),
+    availability:
+      readCapabilityAvailabilityWord(record.availability) ?? "unavailable",
+    ...(currentTier ? { currentTier } : {}),
+    ...(requiredTier ? { requiredTier } : {}),
+    transports: Object.freeze(readCapabilityTransports(record.transports)),
+    prerequisites: Object.freeze(
+      readCapabilityPrerequisites(record.prerequisites),
+    ),
+    consequence:
+      readCapabilityConsequenceWord(record.consequence) ?? "consequential",
+    requiresConfirmation:
+      readCapabilityConfirmation(record.requiresConfirmation) ?? true,
+    ...(nextAction ? { nextAction } : {}),
+  }) as CapabilityDescriptorWords
+}
+
+// The catalog, read once. Only the exact version 1 catalog reads;
+// any other version names no catalog this reader can present, so it
+// reads as an empty catalog rather than presenting its entries
+// under words it does not hold. Each capability lists once, under
+// its first readable descriptor.
+export function snapshotCapabilityCatalog(
+  value: unknown,
+): CapabilityCatalogWords {
+  const record = snapshotCapabilityRecord(value)
+  if (record.version !== 1) return { capabilities: [] }
+  const tier = readCapabilityTierWord(record.tier)
+  const transport = readCapabilityTransportWord(record.transport)
+  const entries: unknown[] = Array.isArray(record.capabilities)
+    ? record.capabilities.slice(0, CAPABILITY_LIST_MAX_ENTRIES)
+    : []
+  const capabilities: CapabilityDescriptorWords[] = []
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    if (capabilities.length >= CAPABILITY_CATALOG_MAX_DESCRIPTORS) break
+    const descriptor = snapshotCapabilityDescriptor(entry)
+    if (descriptor === undefined || seen.has(descriptor.id)) continue
+    seen.add(descriptor.id)
+    capabilities.push(descriptor)
+  }
+  return {
+    ...(tier ? { tier } : {}),
+    ...(transport ? { transport } : {}),
+    capabilities,
+  }
+}
+
+export { CAPABILITY_LABEL_MAX_CHARS, CAPABILITY_REASON_MAX_CHARS }

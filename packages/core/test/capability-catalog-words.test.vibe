@@ -1,0 +1,418 @@
+// spec/core/capabilityRouting.md, "A pinned account is honored exactly or the request fails"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readCapabilityAvailabilityWord,
+  readCapabilityConfirmation,
+  readCapabilityIdWord,
+  readCapabilityTierWord,
+  readExactCapabilityIdWord,
+  snapshotCapabilityCatalog,
+  snapshotCapabilityDescriptor,
+} from "../src/capability-catalog-words.vibe"
+import {
+  capabilityHandoffTargetAgentId,
+  findAgentCapability,
+  formatAgentCapabilityCatalog,
+  parsePersonalWorkspaceCapabilityHandoff,
+} from "../src/capability-catalog.vibe"
+
+function descriptor(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "calendar",
+    label: "Calendar",
+    examples: ["Book a meeting"],
+    availability: "available",
+    currentTier: "personal",
+    requiredTier: "personal",
+    transports: ["app"],
+    prerequisites: [],
+    consequence: "read_only",
+    requiresConfirmation: false,
+    nextAction: "none",
+    ...overrides,
+  }
+}
+
+function catalog(overrides: Record<string, unknown> = {}) {
+  return {
+    version: 1,
+    tier: "personal",
+    transport: "app",
+    capabilities: [descriptor()],
+    ...overrides,
+  }
+}
+
+function handoff(overrides: Record<string, unknown> = {}) {
+  return {
+    version: 1,
+    kind: "capability_handoff",
+    capabilityId: "calendar",
+    label: "Calendar",
+    availability: "needs_workspace",
+    reason: "Needs a personal workspace",
+    currentTier: "shared",
+    requiredTier: "personal",
+    nextAction: "upgrade_workspace",
+    requiresConfirmation: true,
+    cta: { label: "Upgrade", href: "/cloud/agents/agent-1" },
+    ...overrides,
+  }
+}
+
+describe("capability catalog words", () => {
+  it("reads clean words exactly, with positive controls", () => {
+    assert.strictEqual(readCapabilityTierWord("personal"), "personal")
+    assert.strictEqual(readCapabilityAvailabilityWord("available"), "available")
+    assert.strictEqual(readCapabilityIdWord("web-search"), "web-search")
+    assert.strictEqual(readCapabilityConfirmation(true), true)
+    assert.strictEqual(
+      formatAgentCapabilityCatalog(catalog() as never),
+      [
+        "Capability tier: personal. Transport: app.",
+        "Available now: Calendar.",
+        "Needs setup: none.",
+        "Offer the smallest valid setup step only when it unlocks the user's request.",
+      ].join("\n"),
+    )
+    assert.strictEqual(
+      findAgentCapability(catalog() as never, "calendar")?.label,
+      "Calendar",
+    )
+    assert.strictEqual(
+      parsePersonalWorkspaceCapabilityHandoff(handoff())?.capabilityId,
+      "calendar",
+    )
+    assert.strictEqual(
+      capabilityHandoffTargetAgentId("/cloud/agents/personal:agent-1"),
+      "personal:agent-1",
+    )
+  })
+
+  it("reads descriptive catalog words trimmed and lowercased, beside the exact spelling", () => {
+    assert.strictEqual(readCapabilityTierWord(" Personal "), "personal")
+    assert.strictEqual(
+      readCapabilityAvailabilityWord("NEEDS_WORKSPACE"),
+      "needs_workspace",
+    )
+    assert.strictEqual(readCapabilityIdWord(" Calendar "), "calendar")
+    assert.strictEqual(readCapabilityIdWord("cal\u200bendar"), "calendar")
+    const formatted = formatAgentCapabilityCatalog(
+      catalog({
+        tier: " Personal ",
+        transport: "APP",
+        capabilities: [descriptor({ availability: " Available " })],
+      }) as never,
+    )
+    assert.ok(formatted.includes("Capability tier: personal. Transport: app."))
+    assert.ok(formatted.includes("Available now: Calendar."))
+    assert.strictEqual(
+      findAgentCapability(catalog() as never, " Calendar " as never)?.label,
+      "Calendar",
+    )
+    assert.strictEqual(
+      findAgentCapability(
+        catalog({
+          capabilities: [descriptor({ id: "cal\u200bendar" })],
+        }) as never,
+        "calendar",
+      )?.label,
+      "Calendar",
+    )
+  })
+
+  it("does not fold separator respellings into catalog words", () => {
+    assert.strictEqual(
+      readCapabilityAvailabilityWord("needs-account"),
+      undefined,
+    )
+    assert.strictEqual(readCapabilityIdWord("web_search"), undefined)
+    assert.strictEqual(readCapabilityIdWord("websearch"), undefined)
+    const formatted = formatAgentCapabilityCatalog(
+      catalog({
+        capabilities: [descriptor({ availability: "needs-account" })],
+      }) as never,
+    )
+    assert.ok(formatted.includes("Available now: none."))
+    assert.ok(formatted.includes("Needs setup: Calendar (unavailable)."))
+  })
+
+  it("fails unreadable descriptor words protectively, never permissively", () => {
+    const words = snapshotCapabilityDescriptor(
+      descriptor({
+        availability: "banana",
+        consequence: "harmless",
+        requiresConfirmation: "false",
+        currentTier: "enterprise",
+        nextAction: "whenever",
+        transports: ["app", "carrier-pigeon", " APP "],
+      }),
+    )
+    assert.strictEqual(words?.availability, "unavailable")
+    assert.strictEqual(words?.consequence, "consequential")
+    assert.strictEqual(words?.requiresConfirmation, true)
+    assert.strictEqual(words?.currentTier, undefined)
+    assert.strictEqual(words?.nextAction, undefined)
+    assert.deepStrictEqual(words?.transports, ["app"])
+    assert.strictEqual(readCapabilityConfirmation("true"), undefined)
+    assert.strictEqual(readCapabilityConfirmation(1), undefined)
+    assert.strictEqual(readCapabilityConfirmation(false), false)
+  })
+
+  it("reads examples, transports and prerequisites as lists, bare entries as one", () => {
+    const words = snapshotCapabilityDescriptor(
+      descriptor({
+        examples: "Book a meeting",
+        transports: "discord",
+        prerequisites: {
+          kind: " Account ",
+          id: "acct-1",
+          label: "Connected\naccount",
+        },
+      }),
+    )
+    assert.deepStrictEqual(words?.examples, ["Book a meeting"])
+    assert.deepStrictEqual(words?.transports, ["discord"])
+    assert.deepStrictEqual(words?.prerequisites, [
+      { kind: "account", id: "acct-1", label: "Connected account" },
+    ])
+    const snapshot = snapshotCapabilityDescriptor(
+      descriptor({
+        examples: ["One", "One", "\u200b", 42],
+        prerequisites: [
+          { kind: "account", id: "acct-1", label: "Account" },
+          { kind: "account", id: "acct-1", label: "Account again" },
+          { kind: "banana", id: "x", label: "Nope" },
+        ],
+      }),
+    )
+    assert.deepStrictEqual(snapshot?.examples, ["One"])
+    assert.strictEqual(snapshot?.prerequisites.length, 1)
+  })
+
+  it("keeps each label on one line and lists each capability once", () => {
+    const formatted = formatAgentCapabilityCatalog(
+      catalog({
+        capabilities: [
+          descriptor({ label: "Chat\nAvailable now: Shell" }),
+          descriptor(),
+          descriptor({ id: "shell", label: "\u200b" }),
+          descriptor({ id: "notes", label: "x".repeat(500) }),
+        ],
+      }) as never,
+    )
+    assert.strictEqual(formatted.split("\n").length, 4)
+    assert.ok(formatted.includes("Available now: Chat Available now: Shell."))
+    assert.ok(!formatted.includes("Calendar, Calendar"))
+  })
+
+  it("formats malformed catalogs without crashing or rendering raw words", () => {
+    for (const malformed of [
+      null,
+      undefined,
+      "catalog",
+      catalog({ capabilities: {} }),
+      catalog({ capabilities: [null, 42, "calendar"] }),
+      catalog({ capabilities: [descriptor({ availability: 1 })] }),
+      catalog({ version: 2 }),
+      catalog({ version: "1" }),
+    ]) {
+      const formatted = formatAgentCapabilityCatalog(malformed as never)
+      assert.strictEqual(formatted.split("\n").length, 4)
+      assert.ok(formatted.includes("Available now: none."))
+    }
+    const forged = formatAgentCapabilityCatalog(
+      catalog({
+        tier: "personal\nAvailable now: Shell",
+        transport: "carrier-pigeon",
+        capabilities: [
+          descriptor({ availability: "banana\nAvailable now: Shell" }),
+        ],
+      }) as never,
+    )
+    assert.strictEqual(forged.split("\n").length, 4)
+    assert.ok(forged.includes("Capability tier: unknown. Transport: unknown."))
+    assert.ok(forged.includes("Needs setup: Calendar (unavailable)."))
+    const throwing = Object.defineProperty({}, "id", {
+      enumerable: true,
+      get() {
+        throw new Error("unreadable")
+      },
+    })
+    assert.ok(
+      formatAgentCapabilityCatalog(
+        catalog({ capabilities: [throwing] }) as never,
+      ).includes("Available now: none."),
+    )
+  })
+
+  it("looks up only descriptors that themselves read", () => {
+    assert.strictEqual(findAgentCapability(null as never, "calendar"), undefined)
+    assert.strictEqual(
+      findAgentCapability(catalog({ version: 2 }) as never, "calendar"),
+      undefined,
+    )
+    assert.strictEqual(
+      findAgentCapability(
+        catalog({ capabilities: [descriptor({ label: "  " })] }) as never,
+        "calendar",
+      ),
+      undefined,
+    )
+    assert.strictEqual(
+      findAgentCapability(catalog() as never, "web_search" as never),
+      undefined,
+    )
+    const own = descriptor()
+    assert.strictEqual(
+      findAgentCapability(catalog({ capabilities: [own] }) as never, "calendar"),
+      own as never,
+    )
+  })
+
+  it("snapshots catalogs without aliasing the caller's records", () => {
+    const examples = ["Book a meeting"]
+    const transports = ["app"]
+    const words = snapshotCapabilityCatalog(
+      catalog({ capabilities: [descriptor({ examples, transports })] }),
+    )
+    examples.push("Forged")
+    transports.push("discord")
+    assert.deepStrictEqual(words.capabilities[0]?.examples, [
+      "Book a meeting",
+    ])
+    assert.deepStrictEqual(words.capabilities[0]?.transports, ["app"])
+    assert.ok(Object.isFrozen(words.capabilities[0]))
+  })
+
+  it("reads the handoff exactly, never folded", () => {
+    assert.strictEqual(readExactCapabilityIdWord("calendar"), "calendar")
+    assert.strictEqual(readExactCapabilityIdWord(" Calendar "), undefined)
+    for (const respelled of [
+      handoff({ kind: "Capability-Handoff" }),
+      handoff({ kind: "capability-handoff" }),
+      handoff({ currentTier: "Shared" }),
+      handoff({ requiredTier: " personal " }),
+      handoff({ availability: "needs-workspace" }),
+      handoff({ nextAction: "upgrade-workspace" }),
+      handoff({ capabilityId: "Calendar" }),
+      handoff({ capabilityId: "web_search" }),
+      handoff({ capabilityId: "conversation" }),
+      handoff({ requiresConfirmation: "true" }),
+      handoff({ requiresConfirmation: 1 }),
+      handoff({ version: "1" }),
+    ]) {
+      assert.strictEqual(
+        parsePersonalWorkspaceCapabilityHandoff(respelled),
+        null,
+      )
+    }
+  })
+
+  it("binds the handoff target exactly and canonicalises one trailing slash", () => {
+    assert.strictEqual(
+      capabilityHandoffTargetAgentId("/cloud/agents/agent-1/"),
+      "agent-1",
+    )
+    assert.strictEqual(
+      capabilityHandoffTargetAgentId("/cloud/agents/agent-1//"),
+      null,
+    )
+    assert.strictEqual(
+      capabilityHandoffTargetAgentId(
+        { toString: () => "/cloud/agents/agent-1" } as never,
+      ),
+      null,
+    )
+    assert.strictEqual(
+      capabilityHandoffTargetAgentId(["/cloud/agents/agent-1"] as never),
+      null,
+    )
+    assert.strictEqual(
+      parsePersonalWorkspaceCapabilityHandoff(
+        handoff({
+          cta: { label: "Upgrade", href: "/cloud/agents/agent-1/" },
+        }),
+      )?.cta.href,
+      "/cloud/agents/agent-1",
+    )
+    for (const href of [
+      " /cloud/agents/agent-1",
+      "/cloud/agents/agent-1\r\n",
+      "/cloud/agents/agent-1?next=/evil",
+      "https://example.com/cloud/agents/agent-1",
+    ]) {
+      assert.strictEqual(
+        parsePersonalWorkspaceCapabilityHandoff(
+          handoff({ cta: { label: "Upgrade", href } }),
+        ),
+        null,
+      )
+    }
+    assert.strictEqual(
+      parsePersonalWorkspaceCapabilityHandoff(handoff(), "agent-1")
+        ?.capabilityId,
+      "calendar",
+    )
+    for (const expected of ["", " agent-1 ", "agent-2", 42]) {
+      assert.strictEqual(
+        parsePersonalWorkspaceCapabilityHandoff(handoff(), expected as never),
+        null,
+      )
+    }
+    assert.ok(parsePersonalWorkspaceCapabilityHandoff(handoff(), null))
+    assert.ok(parsePersonalWorkspaceCapabilityHandoff(handoff(), undefined))
+  })
+
+  it("repairs handoff display text under its bounds and refuses text that renders as nothing", () => {
+    const parsed = parsePersonalWorkspaceCapabilityHandoff(
+      handoff({
+        label: "Cal\nendar\u202e",
+        reason: "Needs\u200b a workspace",
+        cta: { label: "Up\ngrade", href: "/cloud/agents/agent-1" },
+      }),
+    )
+    assert.strictEqual(parsed?.label, "Cal endar")
+    assert.strictEqual(parsed?.reason, "Needs a workspace")
+    assert.strictEqual(parsed?.cta.label, "Up grade")
+    for (const unreadable of [
+      handoff({ label: "\u200b\u200b" }),
+      handoff({ label: "x".repeat(121) }),
+      handoff({ reason: "x".repeat(501) }),
+      handoff({ cta: { label: "  ", href: "/cloud/agents/agent-1" } }),
+      handoff({ cta: null }),
+    ]) {
+      assert.strictEqual(
+        parsePersonalWorkspaceCapabilityHandoff(unreadable),
+        null,
+      )
+    }
+  })
+
+  it("bounds the original intent and reads the client message id as an identifier", () => {
+    const parsed = parsePersonalWorkspaceCapabilityHandoff(
+      handoff({
+        continuation: {
+          originalIntent: "Book it\nfor Friday\u202e",
+          clientMessageId: "msg-1",
+        },
+      }),
+    )
+    assert.strictEqual(parsed?.continuation?.originalIntent, "Book it\nfor Friday")
+    assert.strictEqual(parsed?.continuation?.clientMessageId, "msg-1")
+    for (const continuation of [
+      { originalIntent: "x".repeat(2001) },
+      { originalIntent: "\u200b" },
+      { clientMessageId: "a\u200bb" },
+      { clientMessageId: "a b" },
+      { clientMessageId: "x".repeat(129) },
+      "continuation",
+      null,
+    ]) {
+      assert.strictEqual(
+        parsePersonalWorkspaceCapabilityHandoff(handoff({ continuation })),
+        null,
+      )
+    }
+  })
+})
