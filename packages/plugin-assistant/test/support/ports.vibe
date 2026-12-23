@@ -15,6 +15,7 @@ export interface Ports {
   readonly prompts: string[]
   schedulerFailures: number
   refusals: number
+  readonly refusalKeys: string[]
   listingFails: boolean
   now: number
   approvals: ApprovalView[] | undefined
@@ -26,7 +27,7 @@ const statusAfter: Readonly<Record<TaskVerb["tag"], string>> = {
 }
 
 export function ports(now = Date.UTC(2026, 10, 22, 15, 0)): Ports {
-  return { tasks: new Map(), verbs: [], presented: [], presentFailures: [], presentGates: [], writeFailures: [], answers: [], prompts: [], schedulerFailures: 0, refusals: 0, listingFails: false, now, approvals: [], events: [] }
+  return { tasks: new Map(), verbs: [], presented: [], presentFailures: [], presentGates: [], writeFailures: [], answers: [], prompts: [], schedulerFailures: 0, refusals: 0, refusalKeys: [], listingFails: false, now, approvals: [], events: [] }
 }
 
 export function portsLayer(seen: Ports) {
@@ -34,6 +35,11 @@ export function portsLayer(seen: Ports) {
   function keyedChange(taskId: string, key: string, apply: (row: TaskRow & { readonly key: string }) => void) {
     const row = seen.tasks.get(taskId)
     if (row === undefined) return { kind: "notFound" } as const
+    const refusalKey = seen.refusalKeys.indexOf(key)
+    if (refusalKey >= 0) {
+      seen.refusalKeys.splice(refusalKey, 1)
+      return { kind: "refused", reason: "scripted refusal" } as const
+    }
     if (seen.refusals > 0) {
       seen.refusals -= 1
       return { kind: "refused", reason: "scripted refusal" } as const

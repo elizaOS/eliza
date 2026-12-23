@@ -185,7 +185,7 @@ export effect function checkinSchedules() {
 
 error CheckinRefused { reason: string }
 
-export effect function reconcileCheckins(key: string, chosen: readonly SlotName[] = []) {
+export effect function reconcileCheckins(key: string, chosen: readonly SlotName[] = [], dismissed: SlotName[] = []) {
   const stored = try checkinTimes()
   const settings: Record<SlotName, CheckinSetting> = { morning: stored.morning, night: stored.night }
   const scheduler = try Scheduler
@@ -205,6 +205,10 @@ export effect function reconcileCheckins(key: string, chosen: readonly SlotName[
       if (kept !== undefined) {
         const answer = try scheduler.answer(kept.taskId, { tag: "Dismiss" }, `${key}:${name}:off`)
         if (answer.kind === "refused") throw new CheckinRefused({ reason: answer.reason })
+        // Record dismissals this call actually made: if a later slot is
+        // refused, rollback must recreate these, unlike a row the owner
+        // dismissed independently, which stays off.
+        dismissed.push(name)
       }
       delete tasks[name]
       continue
@@ -259,7 +263,8 @@ export effect function setCheckinTimes(given: { readonly morning?: unknown; read
   const times = try checkinTimes()
   try writeRecord(timesKey, { ...times, morning: morning ?? times.morning, night: night ?? times.night })
   const chosen = slotNames.filter((name) => (name === "morning" ? morning : night) !== undefined)
-  const reconciled = reconcileCheckins(key, chosen) catch (failed) => ({ failed })
+  const dismissed: SlotName[] = []
+  const reconciled = reconcileCheckins(key, chosen, dismissed) catch (failed) => ({ failed })
   const zone = typeof reconciled === "string" ? reconciled : reconciled.failed
   const facts = { operation: "checkin.schedule", kind: "checkin-schedule", id: "owner", key, at }
   if (typeof zone !== "string" && !(zone instanceof SchedulerUnavailable)) {
@@ -268,7 +273,7 @@ export effect function setCheckinTimes(given: { readonly morning?: unknown; read
     // created for a slot that is off again is dismissed, not orphaned.
     const current = try checkinTimes()
     try writeRecord(timesKey, { ...times, tasks: current.tasks, generations: current.generations })
-    reconcileCheckins(`${key}:rollback`) catch () => undefined
+    reconcileCheckins(`${key}:rollback`, dismissed) catch () => undefined
   }
   const receipt = typeof zone === "string" ? appliedReceipt(facts)
     : zone instanceof SchedulerUnavailable ? failedReceipt(facts, "SCHEDULER_UNAVAILABLE", "unknown")

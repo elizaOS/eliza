@@ -1353,6 +1353,21 @@ it.effect('A check-in created before a later slot refuses its change is dismisse
   }
 })
 
+it.effect('A check-in dismissed before a later slot refuses its change is recreated by the rollback, not left off while it shows unchanged (spec/assistant/checkin.md, "Story: Check in on me at the times I chose")', effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    try reconcileCheckins("d1")
+    try setCheckinTimes({ night: "22:00" }, "d2")
+    seen.refusalKeys.push("d3:night")
+    const refused = try setCheckinTimes({ morning: "off", night: "23:00" }, "d3")
+    try reconcileCheckins("d4")
+    try equal(
+      [refused.success, try checkinSchedules(), rowsOf(seen, checkinKind).filter((row) => row.status === "Scheduled").map((row) => [row.metadata.checkin, row.trigger])],
+      [false, { morning: "08:00", night: "22:00" }, [["night", { kind: "cron", expression: "0 22 * * *", tz: "America/New_York" }], ["morning", { kind: "cron", expression: "0 8 * * *", tz: "America/New_York" }]]],
+    )
+  }
+})
+
 it.effect(`Brief me on my morning, evening or week: the kind and days are the planner's reading of my words, a choice outside the lists counts as none, an unnamed brief follows my clock, a weekly one covers seven days, every source is told or said unchecked, and only the evening one recaps what I finished today (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"; spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then"; spec/assistant/todos.md, "An item's completion time is set exactly while it is completed"; spec/assistant/ownerBrief.md, "Story: See a private brief assembled from my connected data"; spec/calendar/actions.md, "The calendar reaches the agent only in a turn whose audience is the owner alone")`, effect () => {
   const { runtime, prompts } = ownerTurnRuntime()
   const owner = "00000000-0000-4000-8000-000000000001" as UUID
