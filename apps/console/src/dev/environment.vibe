@@ -109,7 +109,7 @@ module node {
     })
   }
 
-  function agentDev(options: { readonly launch: string; readonly runner: string }): { readonly plugin: Plugin; readonly directory: string } {
+  function agentDev(options: { readonly launch: string; readonly runner: string }): { readonly plugin: Plugin; readonly directory: string; readonly close: () => Promise<void> } {
     const plugins = launchPlugins(options.launch)
     if (!devLoadAdmitted(plugins)) throw new Error("The console's launch loads a plugin that writes files")
     const directory = realpathSync(mkdtempSync(join(tmpdir(), "eliza-console-")))
@@ -247,6 +247,22 @@ module node {
       response.end(answer.body)
     }
 
+    async function closeAgent() {
+      closing = true
+      const timers = [...pending.values()].map(({ fiber }) => fiber)
+      if (respawn !== undefined) timers.push(respawn)
+      pending.clear()
+      await Promise.all(timers.map((fiber) => Effect.runPromise(Fiber.interrupt(fiber))))
+      const running = child
+      if (running !== undefined && running.exitCode === null && running.signalCode === null) {
+        const exited = new Promise((done) => running.once("exit", done))
+        stopAgent(running)
+        await exited
+      }
+      await consoleState.dispose()
+      rmSync(directory, { recursive: true, force: true })
+    }
+
     const plugin: Plugin = {
       name: "eliza-agent-dev",
       config: () => ({
@@ -289,19 +305,7 @@ module node {
         })
       },
       async closeServer() {
-        closing = true
-        const timers = [...pending.values()].map(({ fiber }) => fiber)
-        if (respawn !== undefined) timers.push(respawn)
-        pending.clear()
-        await Promise.all(timers.map((fiber) => Effect.runPromise(Fiber.interrupt(fiber))))
-        const running = child
-        if (running !== undefined && running.exitCode === null && running.signalCode === null) {
-          const exited = new Promise((done) => running.once("exit", done))
-          stopAgent(running)
-          await exited
-        }
-        await consoleState.dispose()
-        rmSync(directory, { recursive: true, force: true })
+        await closeAgent()
       },
       hotUpdate(update) {
         if (closing || this.environment.name !== "agent") return
@@ -329,13 +333,14 @@ module node {
         return []
       },
     }
-    return { plugin, directory }
+    return { plugin, directory, close: closeAgent }
   }
 
   export async function serveConsole(options: ConsoleOptions): Promise<ConsoleServer> {
     const root = fileURLToPath(options.root)
     const dev = agentDev({ launch: fileURLToPath(options.launch), runner: fileURLToPath(new URL("src/dev/runner.vibe", options.root)) })
-    const server = await createServer({ root, configFile: join(root, "vite.config.ts"), plugins: [dev.plugin], ...(options.port === undefined ? {} : { server: { port: options.port, strictPort: true } }) }).catch((error: unknown) => {
+    const server = await createServer({ root, configFile: join(root, "vite.config.ts"), plugins: [dev.plugin], ...(options.port === undefined ? {} : { server: { port: options.port, strictPort: true } }) }).catch(async (error: unknown) => {
+      await dev.close().catch(() => undefined)
       rmSync(dev.directory, { recursive: true, force: true })
       throw error
     })

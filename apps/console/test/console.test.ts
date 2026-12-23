@@ -347,3 +347,17 @@ it("A console that cannot listen leaves no agent directory behind (spec/console/
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 180_000);
+
+it("A console whose server cannot be created leaves no agent behind (spec/console/index.md, \"Story: See each saved change reach my running agent\")", async () => {
+  const scratch = scratchConsole();
+  writeFileSync(join(scratch, "vite.config.ts"), `export default { plugins: [{ name: "console-create-failure", configureServer() { throw new Error("createServer failure") } }] }\n`);
+  const directories = () => readdirSync(tmpdir()).filter((name) => name.startsWith("eliza-console-")).sort();
+  const before = directories();
+  try {
+    await expect(serveConsole({ root: pathToFileURL(`${scratch}/`), launch: pathToFileURL(join(scratch, "launch.json")) })).rejects.toThrow("createServer failure");
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    expect(directories()).toEqual(before);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 180_000);
