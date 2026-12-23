@@ -1,0 +1,128 @@
+// spec/agent/conversation/events.md, "Story: Hear about my conversations while my screen is open"; spec/agent/conversation/events.md, "Story: Stop hearing when I leave"; spec/agent/conversation/events.md, "Story: Learn when something keeps going wrong"
+import { assert, it } from "@effect/vitest"
+import { host } from "./support/kernel.vibe"
+
+module node {
+  import type { AgentEventService } from "@elizaos/core"
+  import { createEventHub } from "../src/conversation/events.vibe"
+
+  interface MockEvent {
+    readonly runId: string
+    readonly seq: number
+    readonly stream: string
+    readonly data: { readonly payload?: unknown }
+  }
+
+  function mockEventService() {
+    const listeners = new Set<(event: MockEvent) => void>()
+    let seq = 0
+    let unsubs = 0
+    const service = {
+      subscribe: (listener: (event: MockEvent) => void) => {
+        listeners.add(listener)
+        return () => {
+          unsubs += 1
+          listeners.delete(listener)
+        }
+      },
+      emit: ({ runId, stream, data }: { readonly runId: string; readonly stream: string; readonly data: { readonly payload?: unknown } }) => {
+        seq += 1
+        for (const listener of [...listeners]) listener({ runId, seq, stream, data })
+      },
+    } as unknown as AgentEventService
+    return { service, activeListeners: () => listeners.size, unsubCount: () => unsubs }
+  }
+
+  export async function runHubCheck() {
+    const hub = createEventHub()
+    const mock = mockEventService()
+    hub.attach(mock.service, "run-1")
+    hub.attach(mock.service, "run-2")
+    const afterReattach = { active: mock.activeListeners(), unsubs: mock.unsubCount() }
+
+    const deliveredA: unknown[] = []
+    const deliveredB: unknown[] = []
+    const order: string[] = []
+    let endedB = false
+
+    const subA = hub.hub.subscribe({ streams: ["view-interact"], clientId: "client-1" }, {
+      deliver: (event) => {
+        deliveredA.push(event)
+        throw new Error("broken sink A")
+      },
+      end: () => {
+        order.push("end-A")
+        throw new Error("end A failed")
+      },
+    })
+    const subB = hub.hub.subscribe({ streams: ["view-interact"], clientId: "client-1" }, {
+      deliver: (event) => {
+        deliveredB.push(event)
+      },
+      end: () => {
+        endedB = true
+        order.push("end-B")
+      },
+    })
+
+    let secondObserverRan = false
+    hub.viewFeeds.onRendererClosed("client-1", () => {
+      order.push("closed-1")
+      throw new Error("observer 1 failed")
+    })
+    hub.viewFeeds.onRendererClosed("client-1", () => {
+      secondObserverRan = true
+      order.push("closed-2")
+    })
+
+    let emitThrew = false
+    try {
+      hub.publishFromModule("view-interact", { hello: 1 }, "client-1")
+    } catch {
+      emitThrew = true
+    }
+
+    let stopThrew = false
+    try {
+      await hub.stop()
+    } catch {
+      stopThrew = true
+    }
+    const afterFirstStop = { active: mock.activeListeners(), unsubs: mock.unsubCount() }
+    await hub.stop()
+    const afterSecondStop = { active: mock.activeListeners(), unsubs: mock.unsubCount() }
+
+    return {
+      afterReattach,
+      subAKind: subA.kind,
+      subBKind: subB.kind,
+      emitThrew,
+      deliveredA: deliveredA.length,
+      deliveredB: deliveredB.length,
+      stopThrew,
+      endedB,
+      secondObserverRan,
+      order,
+      afterFirstStop,
+      afterSecondStop,
+    }
+  }
+}
+import { runHubCheck } from node
+
+it.effect('re-attach unsubscribes prior listener, delivery/close throws stay isolated, and stop cleans up completely (spec/agent/conversation/events.md, "Story: Stop hearing when I leave")', effect () => {
+  const outcome = try host("event hub lifecycle check", () => runHubCheck())
+  assert.strictEqual(outcome.afterReattach.active, 1)
+  assert.strictEqual(outcome.afterReattach.unsubs, 1)
+  assert.strictEqual(outcome.subAKind, "live")
+  assert.strictEqual(outcome.subBKind, "live")
+  assert.strictEqual(outcome.emitThrew, false)
+  assert.strictEqual(outcome.deliveredA, 1)
+  assert.strictEqual(outcome.deliveredB, 1)
+  assert.strictEqual(outcome.stopThrew, false)
+  assert.strictEqual(outcome.endedB, true)
+  assert.strictEqual(outcome.secondObserverRan, true)
+  assert.strictEqual(outcome.afterFirstStop.active, 0)
+  assert.isBelow(outcome.order.indexOf("end-B"), outcome.order.indexOf("closed-1"))
+  assert.strictEqual(outcome.afterSecondStop.unsubs, 2)
+})
