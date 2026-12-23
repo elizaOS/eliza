@@ -1,0 +1,16 @@
+// spec/form/index.md, "Story: Complete a form across several turns"
+import { assert, it } from "@effect/vitest"
+import { FormService } from "../src/service.vibe"
+
+it.effect('a registered form is found under the identifier it was registered with (spec/form/index.md, "Story: Complete a form across several turns")', effect () => {
+  const service = new FormService()
+  try service.registerDefinitionEffect({
+    formId: " survey ",
+    controls: [{ name: "name", required: true }],
+  })
+  assert.strictEqual(service.getDefinition(" survey ")?.formId, "survey")
+  const started = try service.startSessionEffect({ ownerId: "owner-1", sessionId: "s-1" }, { formId: " survey " })
+  assert.strictEqual(started.session.formId, "survey")
+  assert.deepStrictEqual(started.session.visibleFields, ["name"])
+  assert.deepStrictEqual(started.session.requiredFields, ["name"])
+})
