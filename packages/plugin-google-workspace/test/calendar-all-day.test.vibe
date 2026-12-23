@@ -1,0 +1,10 @@
+// spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"
+import { assert, it } from "@effect/vitest"
+import { calendarEventTime } from "../src/api.vibe"
+
+it('a date-only calendar start is sent as an all-day date, a timestamp as dateTime (spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes")', () => {
+  assert.deepStrictEqual(calendarEventTime("2026-12-25"), { date: "2026-12-25" })
+  assert.deepStrictEqual(calendarEventTime(" 2026-12-26 "), { date: "2026-12-26" })
+  assert.deepStrictEqual(calendarEventTime("2026-12-06T10:00:00Z"), { dateTime: "2026-12-06T10:00:00Z" })
+  assert.deepStrictEqual(calendarEventTime("2026-12-06T10:00:00+07:00"), { dateTime: "2026-12-06T10:00:00+07:00" })
+})
