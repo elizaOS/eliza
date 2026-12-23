@@ -1,0 +1,18 @@
+// spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../../src/bridges/files.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no files answer explains itself with a blank message", () => effect {
+  let reply: unknown
+  const files = filesClient({ storageRequestAccess: async () => reply } as never)
+  for (const message of ["", "   "]) {
+    reply = { status: "denied", message }
+    assert.strictEqual(try promise(() => failureOf(files.storageRequestAccess({} as never))), "MalformedReply")
+  }
+  reply = { status: "denied", message: "Storage access was denied" }
+  assert.strictEqual((try promise(() => files.storageRequestAccess({} as never))).message, "Storage access was denied")
+  reply = { status: "ready" }
+  assert.strictEqual((try promise(() => files.storageRequestAccess({} as never))).status, "ready")
+})
