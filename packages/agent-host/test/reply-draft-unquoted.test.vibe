@@ -1,0 +1,64 @@
+// spec/agent/deviceActions/replyDraft.md, "The answer is one draft of at most 320 units, or none, and nothing is sent"
+import { assert, it } from "@effect/vitest"
+import type { AgentRuntime } from "@elizaos/core"
+import { initial, type ModelBinding } from "../gen/agent__models__binding.ts"
+import type { ModuleContext } from "../src/host/module.vibe"
+import { replyDraftModule } from "../src/device-actions/reply-draft.vibe"
+
+const boundState: ModelBinding = {
+  ...initial,
+  phase: "Bound",
+  backend: {
+    tag: "CloudBackend",
+    baseUrl: "https://api.example.test",
+    baseUrlShape: "HttpsOrigin",
+    smallModel: "small",
+    largeModel: "large",
+    imageModel: "image",
+  },
+  account: { tag: "SignedIn", userId: "user-1", organizationId: "org-1" },
+  credentialVersion: 1,
+  clock: 1_700_000_000_000,
+}
+
+const thread = {
+  participant: "Robin",
+  messages: [{ direction: "in", date: 1_700_000_060_000, body: "Yes or no?" }],
+  truncated: false,
+}
+
+const routeInput = (body: unknown) => ({
+  parameters: new Map<string, string>(),
+  query: new Map<string, string>(),
+  headers: new Map<string, string>(),
+  body,
+  rawBodyBytes: 0,
+  signal: new AbortController().signal,
+})
+
+it.live('reply-draft preserves multiple quoted phrases and handles deeply nested quotes without stack overflow', effect () => {
+  const outputs = [
+    '"Yes" or "No"',
+    "“".repeat(6_000) + "”".repeat(6_000),
+    '  "Sure, see you at 6"  ',
+  ]
+  const runtime = {
+    useModel: async () => outputs.shift() ?? "",
+  } as unknown as AgentRuntime
+
+  const mod = try replyDraftModule({ runtime, binding: () => boundState } as unknown as ModuleContext)
+  const route = mod.plugin.routes?.[0]
+  assert.isDefined(route)
+
+  // Multiple separate quoted phrases must NOT have their outer quotes stripped into unbalanced 'Yes" or "No'
+  const multiQuoted = try Effect.promise(() => Promise.resolve(route!.handler(routeInput(thread))))
+  assert.deepStrictEqual(multiQuoted, { status: 200, body: { draft: '"Yes" or "No"' } })
+
+  // Deeply nested quotes must NOT throw RangeError: Maximum call stack size exceeded (503 drafting_unavailable)
+  const deepQuotes = try Effect.promise(() => Promise.resolve(route!.handler(routeInput(thread))))
+  assert.deepStrictEqual(deepQuotes, { status: 200, body: { draft: null } })
+
+  // Single surrounding quote pair is still unwrapped cleanly
+  const singleQuoted = try Effect.promise(() => Promise.resolve(route!.handler(routeInput(thread))))
+  assert.deepStrictEqual(singleQuoted, { status: 200, body: { draft: "Sure, see you at 6" } })
+})

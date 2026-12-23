@@ -83,9 +83,25 @@ function userText(thread: ReadThread): string {
   ].join("\n\n")
 }
 
+function wrapsWhole(text: string, open: string, close: string): boolean {
+  if (text.length < 2 || !text.startsWith(open) || !text.endsWith(close)) return false
+  if (open === close) return !text.slice(1, -1).includes(close)
+  let depth = 0
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === open) depth += 1
+    else if (text[i] === close) depth -= 1
+    if (depth === 0 && i < text.length - 1) return false
+  }
+  return depth === 0
+}
+
 function unquoted(text: string): string {
-  const pair = quotePairs.find(([open, close]) => text.length >= 2 && text.startsWith(open) && text.endsWith(close))
-  return pair === undefined ? text : unquoted(text.slice(1, -1).trim())
+  let current = text
+  for (;;) {
+    const pair = quotePairs.find(([open, close]) => wrapsWhole(current, open, close))
+    if (pair === undefined) return current
+    current = current.slice(1, -1).trim()
+  }
 }
 
 function cut(text: string, units: number): string {
