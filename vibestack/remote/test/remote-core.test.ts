@@ -369,5 +369,14 @@ describe("wire", () => {
     expect(() => feed("first\nboom\n")).toThrow("handler failed");
     feed("third\n");
     expect(seen).toEqual(["first", "boom", "third"]);
+    // A line after the throwing one in the same chunk is delivered in that
+    // chunk, not held until another chunk arrives.
+    const suffix: string[] = [];
+    const feedSuffix = lineReader((line) => {
+      suffix.push(line);
+      if (line === "boom") throw new Error("handler failed");
+    });
+    expect(() => feedSuffix("boom\nsecond\n")).toThrow("handler failed");
+    expect(suffix).toEqual(["boom", "second"]);
   });
 });
