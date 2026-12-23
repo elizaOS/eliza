@@ -35,7 +35,8 @@ import { deletePlan, indexedLibrary, LibraryFailed, LibraryStore, type LibraryRo
 import { importLibraryFile, libraryVolume, librarySelections } from "../src/storage/library-volume.vibe"
 import { importLibraryFolder, saveWorkflowAttachment, workflowFiles } from "../src/storage/library-workflow.vibe"
 import { recognizeLocalText, type OcrProgress } from "../src/documents/local-ocr.vibe"
-import { decodedImage, encoded, fittedSize, imageAdmitted, pageSetAdmitted, rasterOf } from "../src/documents/images.vibe"
+import { decodedImage, encoded, fittedSize, imageAdmitted, pageSetAdmitted, rasterOf, readBytes } from "../src/documents/images.vibe"
+import { mediaArchive } from "../src/documents/archive.vibe"
 import { emptyPng, engineUrl, unsupportedImage } from browser
 
 const bytes = (text: string) => new TextEncoder().encode(text) as Uint8Array<ArrayBuffer>
@@ -281,4 +282,13 @@ it.effect('Refuse an image before it can exhaust the device (spec/files/images.m
   assert.isFalse(pageSetAdmitted(Array.from({ length: 21 }, () => ({ type: "image/png", size: 10 }))))
   assert.deepEqual(fittedSize(4096, 2048), { width: 2048, height: 1024 })
   assert.deepEqual(fittedSize(40, 20), { width: 40, height: 20 })
+  const archive = try mediaArchive([
+    { source: "photo", name: "photo.png", mimeType: "image/jpeg", bytes: bytes("jpeg-bytes") },
+    { source: "clip", name: "clip.mov", mimeType: "video/mp4", bytes: bytes("mp4-bytes") },
+  ])
+  const archiveText = new TextDecoder().decode(try readBytes(archive))
+  assert.isTrue(archiveText.includes("1.jpg"))
+  assert.isTrue(archiveText.includes("2.mp4"))
+  assert.isFalse(archiveText.includes("1.png"))
+  assert.isFalse(archiveText.includes("2.mov"))
 })
