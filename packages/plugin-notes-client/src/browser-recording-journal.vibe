@@ -20,6 +20,16 @@ module browser {
   export type BrowserRecording = typeof Metadata.Type
   type Start = Omit<BrowserRecording, "durationMs" | "count">
 
+  // Distinct recording ids can be equal to the locale collator (composed vs
+  // decomposed accents, the Kelvin sign vs K, the Ohm sign vs Omega), so
+  // ordering by locale alone leaves a same-startedAt tie to whichever row
+  // the store returned first, and latest() picks that row. Locale stays
+  // primary, keeping every existing order, and exact text breaks collator
+  // ties so the same set always orders the same way.
+  export function compareRecordingText(left: string, right: string): number {
+    return left.localeCompare(right) || (left < right ? -1 : left > right ? 1 : 0)
+  }
+
   export function createBrowserRecordingJournal(databaseName: string) {
     let opening: Promise<IDBDatabase> | undefined
 
@@ -110,7 +120,7 @@ module browser {
           read(tx.objectStore("recording").index("ownerDigest").getAll(IDBKeyRange.only(ownerDigest)), (raw) =>
             decoded(Schema.Array(Metadata), raw)
               .filter((row) => row.count > 0 && row.durationMs > 0)
-              .sort((first, next) => next.startedAt - first.startedAt || first.recordingId.localeCompare(next.recordingId))[0], done, fail)
+              .sort((first, next) => next.startedAt - first.startedAt || compareRecordingText(first.recordingId, next.recordingId))[0], done, fail)
         })
       },
       clip(recordingId: string, ownerDigest: string): Promise<{ readonly blob: Blob; readonly durationMs: number }> {
@@ -140,5 +150,5 @@ module browser {
     }
   }
 }
-import { createBrowserRecordingJournal, type BrowserRecording, type RecordingJournalRefusal, RecordingJournalRefused } from browser
-export { createBrowserRecordingJournal, type BrowserRecording, type RecordingJournalRefusal, RecordingJournalRefused }
+import { compareRecordingText, createBrowserRecordingJournal, type BrowserRecording, type RecordingJournalRefusal, RecordingJournalRefused } from browser
+export { compareRecordingText, createBrowserRecordingJournal, type BrowserRecording, type RecordingJournalRefusal, RecordingJournalRefused }
