@@ -199,14 +199,23 @@ function formatGroupStamp(at: number, zone: string): string {
   }
 }
 
+function truncateCodeUnits(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value
+  let cut = maxLength
+  const tail = value.charCodeAt(cut - 1)
+  if (tail >= 0xD800 && tail <= 0xDBFF) cut -= 1
+  return value.slice(0, cut).trim()
+}
+
 function sanitizeEnvelopeField(value: string, fallback: string, maxLength = 128): string {
-  const cleaned = value
-    .replace(/[\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/gu, " ")
-    .replace(/[\[\]|]/gu, " ")
-    .replace(/\s+/gu, " ")
-    .trim()
-    .slice(0, maxLength)
-    .trim()
+  const cleaned = truncateCodeUnits(
+    value
+      .replace(/[\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/gu, " ")
+      .replace(/[\[\]|=\uFF1D\uFF3B\uFF3D\uFF5C]/gu, " ")
+      .replace(/\s+/gu, " ")
+      .trim(),
+    maxLength,
+  )
   return cleaned === "" ? fallback : cleaned
 }
 
