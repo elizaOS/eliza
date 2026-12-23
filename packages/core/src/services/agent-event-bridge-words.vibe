@@ -1,0 +1,387 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+//
+// One shared reader for the core agent-event bridge words: the connector
+// event type and source, the runtime host identity, the message source,
+// channel, channel type, session key, sender, message, room, account and
+// run identifiers, the descriptive channel, sender-name and action-name
+// words, the message content, the bot, backfill and self protective
+// flags, the mention and evaluator confirmation flags, the action and
+// run success words, the delivered-at instant, the run duration, the
+// attachment presence word and the notification deep link.
+//
+// The decoding follows what each word can do. Words that confirm an
+// outcome read exactly: an action or run is a success only for the exact
+// "completed" its producers issue, and a mention or a validated
+// evaluation only for the exact boolean true, so a respelled, padded or
+// unknown confirmation stays unconfirmed instead of being folded into
+// one. Words that only protect read folded: the bot, backfill and self
+// flags, the non-user-facing channel words and the self-identity
+// comparison fold case, padding, separators and invisible characters,
+// because a respelling there must not talk the bridge out of a
+// suppression. Descriptive words (channel, sender name, action name,
+// content) read trimmed and repaired, with control, bidi and invisible
+// characters removed and a length cap, and identifiers read as clean
+// tokens so a malformed first candidate falls through to the next one
+// instead of shadowing it.
+//
+// Each site used to read these words bare, and read most of them more
+// than once. A changing source getter answered one source to the
+// notification gate and another to the notification, and a throwing
+// message getter crashed the bridge instead of reading as absent. An
+// identifier carrying a newline, a zero-width character or five
+// thousand characters passed and blocked every fallback behind it, a
+// present but malformed metadata record shadowed the valid record
+// behind it, a descriptive display name was recorded as the sender
+// identifier and an identifier as the sender name, and a blank runtime
+// agent identifier passed the host check. A channel type respelled with
+// a zero-width or bidi character slipped past the non-user-facing gate,
+// a sender identifier respelled the same way slipped past the self
+// check, and bot and backfill flags written as "true" or 1 were read as
+// absent, so bot, backfill and self messages notified. Every action
+// status except the exact "failed" counted as success, including
+// "FAILED", "executing" and no status at all. Content kept its bidi
+// controls and any length, a sender name could carry a newline into the
+// notification title, a negative or far-future delivered-at instant was
+// recorded as-is while an ISO string instant was dropped, a Date
+// subclass could override its own instant into a string, a sparse or
+// null-only attachment list counted as attachments, a bigint run
+// duration was dropped, and any string at all, including a javascript:
+// URL, was carried into the notification deep link.
+//
+// Every word now reads once, from a snapshot of its own record, before
+// any event or notification is built, so the gate and the emission read
+// the same words and an unreadable field reads as absent instead of
+// throwing.
+import { ChannelType } from "../types/primitives.vibe"
+import { isObjectRecord } from "../utils/type-guards.vibe"
+import { toWellFormedUnicode, truncateWellFormed } from "../utils/unicode.vibe"
+
+const BRIDGE_IDENTIFIER_MAX_CHARS = 512
+const BRIDGE_DESCRIPTIVE_MAX_CHARS = 128
+const BRIDGE_CONTENT_MAX_CHARS = 4000
+const BRIDGE_DEEP_LINK_MAX_CHARS = 2048
+const BRIDGE_MAX_INSTANT_MS = 253402300799999
+
+// Control, bidi and invisible characters: never part of a bridge word.
+// Zero-width joiner and non-joiner are kept out of identifiers and
+// descriptive words alike; emoji sequences in content keep them, since
+// content strips only the bidi and tag ranges below.
+const BRIDGE_INVISIBLE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/u
+const BRIDGE_INVISIBLE_ALL = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu
+const BRIDGE_CONTENT_UNSAFE_ALL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu
+const BRIDGE_WHITESPACE = /\s/u
+const BRIDGE_ALPHANUMERIC = /[\p{L}\p{N}]/u
+
+const CONNECTOR_EVENT_SOURCES: ReadonlyMap<string, string> = new Map([
+  ["line:message_received", "line"],
+  ["GOOGLE_CHAT_MESSAGE_RECEIVED", "google-chat"],
+  ["TWITCH_MESSAGE_RECEIVED", "twitch"],
+  ["NOSTR_MESSAGE_RECEIVED", "nostr"],
+])
+
+export const BRIDGE_CONNECTOR_EVENT_TYPES = [
+  "line:message_received",
+  "GOOGLE_CHAT_MESSAGE_RECEIVED",
+  "TWITCH_MESSAGE_RECEIVED",
+  "NOSTR_MESSAGE_RECEIVED",
+] as const
+
+function foldProtectiveWord(value: string): string {
+  return value
+    .replace(BRIDGE_INVISIBLE_ALL, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/gu, "")
+}
+
+const NON_USER_FACING_WORDS: ReadonlySet<string> = new Set(
+  [ChannelType.API, ChannelType.AUTONOMOUS, ChannelType.SELF].map(
+    foldProtectiveWord,
+  ),
+)
+
+export function readBridgeEventSource(
+  eventType: unknown,
+): string | undefined {
+  return typeof eventType === "string"
+    ? CONNECTOR_EVENT_SOURCES.get(eventType)
+    : undefined
+}
+
+export function isBridgeRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  return isObjectRecord(value)
+}
+
+// Reads each named field of a record exactly once. A field whose getter
+// throws, and a value that is not a record at all, read as absent, so a
+// changing or throwing getter cannot answer one word to a gate and
+// another to the emission built from the same payload.
+export function snapshotBridgeRecord(
+  value: unknown,
+  keys: readonly string[],
+): Record<string, unknown> {
+  const snapshot: Record<string, unknown> = {}
+  if (!isObjectRecord(value)) return snapshot
+  for (const key of keys) {
+    try {
+      const field: unknown = value[key]
+      if (field !== undefined) snapshot[key] = field
+    } catch {
+      // An unreadable field reads as absent.
+    }
+  }
+  return snapshot
+}
+
+export function firstBridgeRecord(
+  ...values: unknown[]
+): Record<string, unknown> {
+  for (const value of values) {
+    if (isObjectRecord(value)) return value
+  }
+  return {}
+}
+
+export function readBridgeIdentifier(
+  value: unknown,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || trimmed.length > BRIDGE_IDENTIFIER_MAX_CHARS
+    || BRIDGE_WHITESPACE.test(trimmed)
+    || BRIDGE_INVISIBLE.test(trimmed)
+    || toWellFormedUnicode(trimmed) !== trimmed
+    || !BRIDGE_ALPHANUMERIC.test(trimmed)
+  ) {
+    return undefined
+  }
+  return trimmed
+}
+
+export function firstBridgeIdentifier(
+  ...values: unknown[]
+): string | undefined {
+  for (const value of values) {
+    const identifier = readBridgeIdentifier(value)
+    if (identifier) return identifier
+  }
+  return undefined
+}
+
+export function readBridgeDescriptive(
+  value: unknown,
+  maxChars: number = BRIDGE_DESCRIPTIVE_MAX_CHARS,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const repaired = toWellFormedUnicode(
+    value.replace(BRIDGE_INVISIBLE_ALL, " "),
+  )
+    .replace(/\s+/gu, " ")
+    .trim()
+  if (repaired.length === 0) return undefined
+  return truncateWellFormed(repaired, maxChars).trim() || undefined
+}
+
+export function firstBridgeDescriptive(
+  values: readonly unknown[],
+  maxChars: number = BRIDGE_DESCRIPTIVE_MAX_CHARS,
+): string | undefined {
+  for (const value of values) {
+    const descriptive = readBridgeDescriptive(value, maxChars)
+    if (descriptive) return descriptive
+  }
+  return undefined
+}
+
+export function readBridgeContent(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const repaired = toWellFormedUnicode(
+    value.replace(BRIDGE_CONTENT_UNSAFE_ALL, ""),
+  ).trim()
+  if (repaired.length === 0) return undefined
+  return truncateWellFormed(repaired, BRIDGE_CONTENT_MAX_CHARS).trim()
+    || undefined
+}
+
+export function firstBridgeContent(
+  ...values: unknown[]
+): string | undefined {
+  for (const value of values) {
+    const content = readBridgeContent(value)
+    if (content) return content
+  }
+  return undefined
+}
+
+// Protective flags fold: a bot, backfill or self word written by a
+// connector as "true", "TRUE" or 1 still suppresses the notification.
+export function readBridgeProtectiveFlag(value: unknown): boolean {
+  if (value === true || value === 1) return true
+  if (typeof value !== "string") return false
+  const folded = foldProtectiveWord(value)
+  return folded === "true" || folded === "yes" || folded === "1"
+}
+
+export function anyBridgeProtectiveFlag(
+  ...values: unknown[]
+): boolean {
+  return values.some((value) => readBridgeProtectiveFlag(value))
+}
+
+// Confirmation flags read exactly: only the boolean true confirms a
+// mention or a validated evaluation.
+export function readBridgeConfirmationFlag(value: unknown): boolean {
+  return value === true
+}
+
+// Success words read exactly: only the "completed" the action and run
+// producers issue is a success; a respelled, padded or unknown status
+// stays unconfirmed.
+export function readBridgeSuccessWord(value: unknown): boolean {
+  return value === "completed"
+}
+
+export function isBridgeNonUserFacingWord(value: unknown): boolean {
+  return typeof value === "string"
+    && NON_USER_FACING_WORDS.has(foldProtectiveWord(value))
+}
+
+// The self comparison folds, so a sender identifier respelled with
+// padding, case or invisible characters still reads as the agent.
+export function isSameBridgeIdentifier(
+  candidate: unknown,
+  agentId: unknown,
+): boolean {
+  if (typeof candidate !== "string" || typeof agentId !== "string") {
+    return false
+  }
+  const foldedCandidate = foldProtectiveWord(candidate)
+  return foldedCandidate.length > 0
+    && foldedCandidate === foldProtectiveWord(agentId)
+}
+
+export function readBridgeTimestamp(value: unknown): number | undefined {
+  let instant: number | undefined
+  if (typeof value === "number") {
+    instant = value
+  } else if (typeof value === "bigint") {
+    instant = value >= 0n && value <= BigInt(BRIDGE_MAX_INSTANT_MS)
+      ? Number(value)
+      : undefined
+  } else if (value instanceof Date) {
+    try {
+      instant = Date.prototype.getTime.call(value)
+    } catch {
+      instant = undefined
+    }
+  } else if (typeof value === "string") {
+    const trimmed = value.trim()
+    if (/^\d{1,15}$/u.test(trimmed)) {
+      instant = Number(trimmed)
+    } else if (/^\d{4}-\d{2}-\d{2}/u.test(trimmed)) {
+      const parsed = Date.parse(trimmed)
+      instant = Number.isNaN(parsed) ? undefined : parsed
+    }
+  }
+  if (
+    instant === undefined
+    || !Number.isFinite(instant)
+    || instant < 0
+    || instant > BRIDGE_MAX_INSTANT_MS
+  ) {
+    return undefined
+  }
+  return Math.floor(instant)
+}
+
+export function firstBridgeTimestamp(
+  ...values: unknown[]
+): number | undefined {
+  for (const value of values) {
+    const timestamp = readBridgeTimestamp(value)
+    if (timestamp !== undefined) return timestamp
+  }
+  return undefined
+}
+
+export function readBridgeDuration(value: unknown): number | undefined {
+  let duration: number | undefined
+  if (typeof value === "number") {
+    duration = value
+  } else if (typeof value === "bigint") {
+    duration = value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER)
+      ? Number(value)
+      : undefined
+  }
+  if (
+    duration === undefined
+    || !Number.isFinite(duration)
+    || duration < 0
+  ) {
+    return undefined
+  }
+  return duration
+}
+
+export function hasBridgeAttachments(value: unknown): boolean {
+  if (!Array.isArray(value)) return false
+  try {
+    const length = Math.min(value.length, 10_000)
+    for (let index = 0; index < length; index += 1) {
+      if (
+        Object.hasOwn(value, index)
+        && value[index] !== null
+        && value[index] !== undefined
+      ) {
+        return true
+      }
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+export function readBridgeDeepLink(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || trimmed.length > BRIDGE_DEEP_LINK_MAX_CHARS
+    || BRIDGE_WHITESPACE.test(trimmed)
+    || BRIDGE_INVISIBLE.test(trimmed)
+  ) {
+    return undefined
+  }
+  try {
+    const url = new URL(trimmed)
+    return url.protocol === "http:" || url.protocol === "https:"
+      ? url.href
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function readBridgeActionName(value: unknown): string {
+  if (Array.isArray(value)) {
+    try {
+      return readBridgeDescriptive(value[0]) ?? "unknown"
+    } catch {
+      return "unknown"
+    }
+  }
+  return "unknown"
+}
+
+export function readBridgeFunction(
+  value: unknown,
+): ((...args: never[]) => unknown) | undefined {
+  return typeof value === "function"
+    ? (value as (...args: never[]) => unknown)
+    : undefined
+}

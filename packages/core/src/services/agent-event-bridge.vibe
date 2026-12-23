@@ -7,12 +7,34 @@ import { logger } from "../logger.vibe"
 import type { MessageEventData } from "../types/agent-event.vibe"
 import type { ActionEventPayload, EvaluatorEventPayload, MessagePayload, RunEventPayload } from "../types/events.vibe"
 import type { NotificationInput } from "../types/notification.vibe"
-import type { JsonValue } from "../types/primitives.vibe"
-import { ChannelType } from "../types/primitives.vibe"
+import type { JsonValue, UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { ServiceType } from "../types/service.vibe"
-import { isObjectRecord, asNonEmptyString, readFiniteNumber, readBoolean } from "../utils/type-guards.vibe"
 import type { AgentEventService } from "./agent-event.vibe"
+import {
+  anyBridgeProtectiveFlag,
+  BRIDGE_CONNECTOR_EVENT_TYPES,
+  firstBridgeContent,
+  firstBridgeDescriptive,
+  firstBridgeIdentifier,
+  firstBridgeRecord,
+  firstBridgeTimestamp,
+  hasBridgeAttachments,
+  isBridgeNonUserFacingWord,
+  isBridgeRecord,
+  isSameBridgeIdentifier,
+  readBridgeActionName,
+  readBridgeConfirmationFlag,
+  readBridgeContent,
+  readBridgeDeepLink,
+  readBridgeDescriptive,
+  readBridgeDuration,
+  readBridgeEventSource,
+  readBridgeFunction,
+  readBridgeIdentifier,
+  readBridgeSuccessWord,
+  snapshotBridgeRecord,
+} from "./agent-event-bridge-words.vibe"
 
 interface NotificationServiceLike {
   notify: (input: NotificationInput) => Promise<unknown> | unknown
@@ -25,18 +47,45 @@ interface RuntimeServiceHost {
   reportError?: IAgentRuntime["reportError"]
 }
 
-export const CONNECTOR_MESSAGE_RECEIVED_EVENT_TYPES = [
-  "line:message_received",
-  "GOOGLE_CHAT_MESSAGE_RECEIVED",
-  "TWITCH_MESSAGE_RECEIVED",
-  "NOSTR_MESSAGE_RECEIVED",
-] as const
+export const CONNECTOR_MESSAGE_RECEIVED_EVENT_TYPES =
+  BRIDGE_CONNECTOR_EVENT_TYPES
 
-const CONNECTOR_EVENT_SOURCES: Readonly<Record<string, string>> = {
-  "line:message_received": "line",
-  GOOGLE_CHAT_MESSAGE_RECEIVED: "google-chat",
-  TWITCH_MESSAGE_RECEIVED: "twitch",
-  NOSTR_MESSAGE_RECEIVED: "nostr",
+// The runtime host reads once, from a snapshot: a clean agent identifier
+// and the service, run-id and error-reporting functions actually read,
+// bound to the host they were read from. A blank or respelled agent
+// identifier, or a host whose fields cannot be read, is no host.
+function readRuntimeServiceHost(
+  value: unknown,
+): RuntimeServiceHost | null {
+  const snapshot = snapshotBridgeRecord(value, [
+    "agentId",
+    "getService",
+    "getCurrentRunId",
+    "reportError",
+  ])
+  const agentId = readBridgeIdentifier(snapshot.agentId)
+  const getService = readBridgeFunction(snapshot.getService)
+  if (!agentId || !getService || !isBridgeRecord(value)) return null
+  const getCurrentRunId = readBridgeFunction(snapshot.getCurrentRunId)
+  const reportError = readBridgeFunction(snapshot.reportError)
+  return {
+    agentId: agentId as UUID,
+    getService: getService.bind(value) as IAgentRuntime["getService"],
+    ...(getCurrentRunId
+      ? {
+        getCurrentRunId: getCurrentRunId.bind(
+          value,
+        ) as IAgentRuntime["getCurrentRunId"],
+      }
+      : {}),
+    ...(reportError
+      ? {
+        reportError: reportError.bind(
+          value,
+        ) as IAgentRuntime["reportError"],
+      }
+      : {}),
+  }
 }
 
 function reportBridgeFailure(
@@ -55,19 +104,11 @@ function reportBridgeFailure(
     },
     message,
   )
-  runtime.reportError?.(`AgentEventBridge.${scope}`, error, context)
-}
-
-function readRecord(value: unknown): Record<string, unknown> {
-  return isObjectRecord(value) ? value : {}
-}
-
-function isRuntimeServiceHost(value: unknown): value is RuntimeServiceHost {
-  return (
-    isObjectRecord(value)
-    && typeof value.agentId === "string"
-    && typeof value.getService === "function"
-  )
+  try {
+    runtime.reportError?.(`AgentEventBridge.${scope}`, error, context)
+  } catch {
+    // Reporting a bridge failure must not become one.
+  }
 }
 
 function reportBridgeError(
@@ -76,39 +117,32 @@ function reportBridgeError(
   error: unknown,
 ): void {
   if (runtime.reportError) {
-    runtime.reportError(scope, error)
+    try {
+      runtime.reportError(scope, error)
+    } catch {
+      // Reporting a bridge error must not become one.
+    }
     return
   }
   logger.warn({ src: "agent-event-bridge", scope, error }, "Bridge error")
 }
 
-function firstString(...values: unknown[]): string | undefined {
-  for (const value of values) {
-    const string = asNonEmptyString(value)
-    if (string) return string
-  }
-  return undefined
-}
-
-function readAttachments(value: unknown): boolean {
-  const record = readRecord(value)
-  return (
-    (Array.isArray(record.attachments) && record.attachments.length > 0)
-    || (Array.isArray(record.attachment) && record.attachment.length > 0)
-    || (Array.isArray(record.files) && record.files.length > 0)
-  )
-}
-
 const bridgeAgentEventServiceKey = serviceContractKey(
   ServiceType.AGENT_EVENT,
   (found): found is AgentEventService =>
-    typeof found === "object" && found !== null && typeof (found as AgentEventService).emitActionStart === "function",
+    isBridgeRecord(found)
+    && readBridgeFunction(
+      snapshotBridgeRecord(found, ["emitActionStart"]).emitActionStart,
+    ) !== undefined,
 )
 
 const bridgeNotificationServiceKey = serviceContractKey(
   ServiceType.NOTIFICATION,
   (found): found is NotificationServiceLike =>
-    typeof found === "object" && found !== null && typeof (found as Partial<NotificationServiceLike>).notify === "function",
+    isBridgeRecord(found)
+    && readBridgeFunction(
+      snapshotBridgeRecord(found, ["notify"]).notify,
+    ) !== undefined,
 )
 
 function resolveAgentEventService(
@@ -143,144 +177,187 @@ function resolveNotificationService(
 
 function resolveRunId(
   runtime: RuntimeServiceHost,
-  payloadRunId?: string,
+  payloadRunId?: unknown,
 ): string | null {
-  if (payloadRunId) {
-    return payloadRunId
+  const explicitRunId = readBridgeIdentifier(payloadRunId)
+  if (explicitRunId) {
+    return explicitRunId
   }
   try {
-    return runtime.getCurrentRunId?.() ?? null
+    return readBridgeIdentifier(runtime.getCurrentRunId?.()) ?? null
   } catch (error) {
     reportBridgeError(runtime, "AgentEventBridge.resolveRunId", error)
     return null
   }
 }
 
-function resolveActionName(payload: ActionEventPayload): string {
-  const actions = payload.content?.actions
-  if (Array.isArray(actions) && typeof actions[0] === "string") {
-    return actions[0]
+interface InboundMessageWords {
+  runtime: RuntimeServiceHost
+  source: string
+  channel: string
+  channelType?: string
+  sessionKey?: string
+  senderName?: string
+  messageId?: string
+  roomId?: string
+  entityId?: string
+  content?: string
+  deepLink?: string
+  hasAttachments: boolean
+  wasMentioned: boolean
+  isBot: boolean
+  isBackfill: boolean
+  isSelf: boolean
+  trajectoryId?: string
+}
+
+// Every inbound message word reads once, from snapshots of the payload,
+// message, content, metadata and nested metadata records, so the
+// notification gate and the emission built from them read the same
+// words and an unreadable field reads as absent.
+function readInboundMessageWords(
+  payload: MessagePayload,
+): InboundMessageWords | null {
+  const payloadWords = snapshotBridgeRecord(payload, [
+    "runtime",
+    "message",
+    "source",
+  ])
+  const runtime = readRuntimeServiceHost(payloadWords.runtime)
+  if (!runtime) return null
+  const message = snapshotBridgeRecord(payloadWords.message, [
+    "id",
+    "roomId",
+    "entityId",
+    "sessionKey",
+    "metadata",
+    "content",
+  ])
+  const content = snapshotBridgeRecord(message.content, [
+    "text",
+    "source",
+    "channelType",
+    "attachments",
+    "url",
+    "mentionContext",
+  ])
+  const metadata = snapshotBridgeRecord(message.metadata, [
+    "source",
+    "provider",
+    "base",
+    "chatType",
+    "channel",
+    "origin",
+    "session",
+    "delivery",
+    "sessionKey",
+    "sender",
+    "entityName",
+    "entityUserName",
+    "historical",
+    "backfill",
+    "isBackfill",
+    "replay",
+    "imported",
+    "fromBot",
+    "fromSelf",
+    "isSelf",
+    "discord",
+    "trajectoryId",
+    "wasMentioned",
+  ])
+  const base = snapshotBridgeRecord(metadata.base, ["source"])
+  const origin = snapshotBridgeRecord(metadata.origin, [
+    "channel",
+    "provider",
+  ])
+  const session = snapshotBridgeRecord(metadata.session, [
+    "channel",
+    "sessionKey",
+  ])
+  const delivery = snapshotBridgeRecord(metadata.delivery, ["channel"])
+  const sender = snapshotBridgeRecord(metadata.sender, [
+    "name",
+    "username",
+  ])
+  const discord = snapshotBridgeRecord(metadata.discord, [
+    "discordAuthor",
+  ])
+  const discordAuthor = snapshotBridgeRecord(discord.discordAuthor, [
+    "bot",
+  ])
+  const mentionContext = snapshotBridgeRecord(content.mentionContext, [
+    "isMention",
+  ])
+
+  const source = firstBridgeDescriptive([
+    payloadWords.source,
+    content.source,
+    metadata.source,
+    base.source,
+    metadata.provider,
+  ]) ?? "message"
+  const channelType = readBridgeDescriptive(content.channelType)
+  const channel = firstBridgeDescriptive([
+    content.channelType,
+    metadata.chatType,
+    metadata.channel,
+    session.channel,
+    origin.channel,
+    origin.provider,
+    delivery.channel,
+  ]) ?? source
+  const entityId = readBridgeIdentifier(message.entityId)
+
+  return {
+    runtime,
+    source,
+    channel,
+    ...(channelType ? { channelType } : {}),
+    sessionKey: firstBridgeIdentifier(
+      message.sessionKey,
+      metadata.sessionKey,
+      session.sessionKey,
+    ),
+    senderName: firstBridgeDescriptive([
+      sender.name,
+      sender.username,
+      metadata.entityName,
+      metadata.entityUserName,
+    ]),
+    messageId: readBridgeIdentifier(message.id),
+    roomId: readBridgeIdentifier(message.roomId),
+    entityId,
+    content: readBridgeContent(content.text),
+    deepLink: readBridgeDeepLink(content.url),
+    hasAttachments: hasBridgeAttachments(content.attachments),
+    wasMentioned: readBridgeConfirmationFlag(metadata.wasMentioned)
+      || readBridgeConfirmationFlag(mentionContext.isMention),
+    isBot: anyBridgeProtectiveFlag(metadata.fromBot, discordAuthor.bot),
+    isBackfill: anyBridgeProtectiveFlag(
+      metadata.historical,
+      metadata.backfill,
+      metadata.isBackfill,
+      metadata.replay,
+      metadata.imported,
+    ),
+    isSelf: anyBridgeProtectiveFlag(metadata.fromSelf, metadata.isSelf)
+      || isSameBridgeIdentifier(message.entityId, runtime.agentId),
+    trajectoryId: readBridgeIdentifier(metadata.trajectoryId),
   }
-  return "unknown"
-}
-
-function readContentRunId(payload: ActionEventPayload): string | undefined {
-  const runId = (payload.content as Record<string, unknown> | undefined)?.runId
-  return typeof runId === "string" && runId.length > 0 ? runId : undefined
-}
-
-function messageMetadata(payload: MessagePayload): Record<string, unknown> {
-  return readRecord(payload.message.metadata)
-}
-
-function resolveMessageSource(payload: MessagePayload): string {
-  const metadata = messageMetadata(payload)
-  const base = readRecord(metadata.base)
-  return (
-    asNonEmptyString(payload.source)
-      ?? asNonEmptyString(payload.message.content.source)
-      ?? asNonEmptyString(metadata.source)
-      ?? asNonEmptyString(base.source)
-      ?? asNonEmptyString(metadata.provider)
-      ?? "message"
-  )
-}
-
-function resolveMessageChannel(
-  payload: MessagePayload,
-  source: string,
-): string {
-  const metadata = messageMetadata(payload)
-  const origin = isObjectRecord(metadata.origin) ? metadata.origin : {}
-  const session = isObjectRecord(metadata.session) ? metadata.session : {}
-  const delivery = isObjectRecord(metadata.delivery) ? metadata.delivery : {}
-  return (
-    asNonEmptyString(payload.message.content.channelType)
-      ?? asNonEmptyString(metadata.chatType)
-      ?? asNonEmptyString(metadata.channel)
-      ?? asNonEmptyString(session.channel)
-      ?? asNonEmptyString(origin.channel)
-      ?? asNonEmptyString(origin.provider)
-      ?? asNonEmptyString(delivery.channel)
-      ?? source
-  )
-}
-
-function resolveMessageSessionKey(payload: MessagePayload): string | undefined {
-  const metadata = messageMetadata(payload)
-  const session = isObjectRecord(metadata.session) ? metadata.session : {}
-  return (
-    asNonEmptyString(payload.message.sessionKey)
-      ?? asNonEmptyString(metadata.sessionKey)
-      ?? asNonEmptyString(session.sessionKey)
-  )
-}
-
-function resolveMessageSenderName(payload: MessagePayload): string | undefined {
-  const metadata = messageMetadata(payload)
-  const sender = isObjectRecord(metadata.sender) ? metadata.sender : {}
-  return (
-    asNonEmptyString(sender.name)
-      ?? asNonEmptyString(sender.username)
-      ?? asNonEmptyString(metadata.entityName)
-      ?? asNonEmptyString(metadata.entityUserName)
-  )
-}
-
-function isBackfillMessage(metadata: Record<string, unknown>): boolean {
-  return (
-    readBoolean(metadata.historical) === true
-    || readBoolean(metadata.backfill) === true
-    || readBoolean(metadata.isBackfill) === true
-    || readBoolean(metadata.replay) === true
-    || readBoolean(metadata.imported) === true
-  )
-}
-
-function isBotMessage(metadata: Record<string, unknown>): boolean {
-  const discord = isObjectRecord(metadata.discord) ? metadata.discord : {}
-  const discordAuthor = isObjectRecord(discord.discordAuthor)
-    ? discord.discordAuthor
-    : {}
-  return (
-    readBoolean(metadata.fromBot) === true
-    || readBoolean(discordAuthor.bot) === true
-  )
-}
-
-const NON_USER_FACING_CHANNEL_TYPES: ReadonlySet<string> = new Set(
-  [ChannelType.API, ChannelType.AUTONOMOUS, ChannelType.SELF].map((value) => value.toLowerCase()),
-)
-
-function hasTrustedNotificationProvenance(
-  payload: MessagePayload,
-  source: string,
-): boolean {
-  if (!isPassiveConnectorSource(source)) return false
-  const channelType = resolveMessageChannel(payload, source)
-  return !NON_USER_FACING_CHANNEL_TYPES.has(channelType.toLowerCase())
 }
 
 function shouldNotifyForInboundMessage(
-  payload: MessagePayload,
-  source: string,
+  words: InboundMessageWords,
 ): boolean {
-  const metadata = messageMetadata(payload)
-  if (!hasTrustedNotificationProvenance(payload, source)) {
+  if (!isPassiveConnectorSource(words.source)) return false
+  if (
+    isBridgeNonUserFacingWord(words.channelType)
+    || isBridgeNonUserFacingWord(words.channel)
+  ) {
     return false
   }
-  if (payload.message.entityId === payload.runtime.agentId) {
-    return false
-  }
-  if (isBotMessage(metadata) || isBackfillMessage(metadata)) {
-    return false
-  }
-  return true
-}
-
-function hasAttachments(payload: MessagePayload): boolean {
-  const attachments = payload.message.content.attachments
-  return Array.isArray(attachments) && attachments.length > 0
+  return !words.isSelf && !words.isBot && !words.isBackfill
 }
 
 interface MessageRunId {
@@ -289,35 +366,30 @@ interface MessageRunId {
 }
 
 function resolveMessageRunId(
-  payload: MessagePayload,
-  source: string,
+  words: InboundMessageWords,
 ): MessageRunId | null {
-  const metadata = messageMetadata(payload)
-  const explicitRunId = asNonEmptyString(metadata.trajectoryId)
-  if (explicitRunId) {
-    return { runId: explicitRunId, oneShot: false }
+  if (words.trajectoryId) {
+    return { runId: words.trajectoryId, oneShot: false }
   }
-  const messageId = asNonEmptyString(payload.message.id)
-  if (messageId && shouldNotifyForInboundMessage(payload, source)) {
-    return { runId: messageId, oneShot: true }
+  if (words.messageId && shouldNotifyForInboundMessage(words)) {
+    return { runId: words.messageId, oneShot: true }
   }
-  const currentRunId = resolveRunId(payload.runtime)
+  const currentRunId = resolveRunId(words.runtime)
   if (currentRunId) {
     return { runId: currentRunId, oneShot: false }
   }
-  const fallbackId = messageId ?? asNonEmptyString(payload.message.roomId)
+  const fallbackId = words.messageId ?? words.roomId
   return fallbackId ? { runId: fallbackId, oneShot: true } : null
 }
 
 function notificationData(
-  payload: MessagePayload,
-  source: string,
+  words: InboundMessageWords,
 ): Record<string, JsonValue> {
   return {
-    source,
-    messageId: payload.message.id ?? null,
-    roomId: payload.message.roomId,
-    entityId: payload.message.entityId,
+    source: words.source,
+    messageId: words.messageId ?? null,
+    roomId: words.roomId ?? null,
+    entityId: words.entityId ?? null,
   }
 }
 
@@ -339,48 +411,153 @@ interface RawConnectorMessageSummary {
   accountId?: string
 }
 
-function hasTrueFlag(...values: unknown[]): boolean {
-  return values.some((value) => readBoolean(value) === true)
-}
-
 function normalizeRawConnectorMessage(
   eventType: string,
   payload: unknown,
 ): RawConnectorMessageSummary | null {
-  const source = CONNECTOR_EVENT_SOURCES[eventType]
+  const source = readBridgeEventSource(eventType)
   if (!source) return null
-  const root = readRecord(payload)
-  const runtime = isRuntimeServiceHost(root.runtime) ? root.runtime : null
+  const root = snapshotBridgeRecord(payload, [
+    "runtime",
+    "message",
+    "event",
+    "lineSource",
+    "space",
+    "user",
+    "metadata",
+    "author",
+    "channelType",
+    "text",
+    "eventId",
+    "messageId",
+    "from",
+    "accountId",
+    "createdAt",
+    "historical",
+    "backfill",
+    "isBackfill",
+    "replay",
+    "imported",
+    "fromSelf",
+    "isSelf",
+    "attachments",
+    "attachment",
+    "files",
+  ])
+  const runtime = readRuntimeServiceHost(root.runtime)
   if (!runtime) return null
 
-  const message = readRecord(root.message)
-  const event = readRecord(root.event)
-  const eventMessage = readRecord(event.message)
-  const lineSource = readRecord(root.lineSource)
-  const space = readRecord(root.space ?? message.space ?? event.space)
-  const user = readRecord(root.user ?? message.user ?? message.sender)
-  const twitchUser = readRecord(message.user)
-  const metadata = readRecord(
-    message.metadata ?? root.metadata ?? event.metadata,
+  const messageRecord = firstBridgeRecord(root.message)
+  const eventRecord = firstBridgeRecord(root.event)
+  const message = snapshotBridgeRecord(messageRecord, [
+    "space",
+    "user",
+    "sender",
+    "metadata",
+    "author",
+    "channel",
+    "channelType",
+    "content",
+    "text",
+    "argumentText",
+    "altText",
+    "id",
+    "messageId",
+    "name",
+    "roomId",
+    "groupId",
+    "entityId",
+    "senderId",
+    "userId",
+    "displayName",
+    "senderName",
+    "timestamp",
+    "createTime",
+    "createdAt",
+    "fromBot",
+    "isBot",
+    "historical",
+    "backfill",
+    "isBackfill",
+    "replay",
+    "imported",
+    "fromSelf",
+    "isSelf",
+    "attachments",
+    "attachment",
+    "files",
+  ])
+  const event = snapshotBridgeRecord(eventRecord, [
+    "message",
+    "space",
+    "metadata",
+    "channelType",
+  ])
+  const eventMessage = snapshotBridgeRecord(
+    firstBridgeRecord(event.message),
+    [
+      "author",
+      "text",
+      "argumentText",
+      "name",
+      "createTime",
+      "attachments",
+      "attachment",
+      "files",
+    ],
   )
-  const author = readRecord(
-    message.author ?? eventMessage.author ?? root.author,
+  const lineSource = snapshotBridgeRecord(
+    firstBridgeRecord(root.lineSource),
+    ["type", "groupId", "roomId", "userId"],
+  )
+  // A present but malformed nested record no longer shadows the valid
+  // record behind it: the first actual record wins.
+  const space = snapshotBridgeRecord(
+    firstBridgeRecord(root.space, message.space, event.space),
+    ["type", "displayName", "name"],
+  )
+  const user = snapshotBridgeRecord(
+    firstBridgeRecord(root.user, message.user, message.sender),
+    ["id", "name", "displayName", "bot"],
+  )
+  const twitchUser = snapshotBridgeRecord(
+    firstBridgeRecord(message.user),
+    ["userId", "displayName", "username", "bot"],
+  )
+  const metadata = snapshotBridgeRecord(
+    firstBridgeRecord(message.metadata, root.metadata, event.metadata),
+    [
+      "channelType",
+      "senderId",
+      "senderName",
+      "fromBot",
+      "historical",
+      "backfill",
+      "isBackfill",
+      "replay",
+      "imported",
+      "fromSelf",
+      "isSelf",
+    ],
+  )
+  const author = snapshotBridgeRecord(
+    firstBridgeRecord(message.author, eventMessage.author, root.author),
+    ["userId", "id", "name", "displayName", "bot"],
   )
 
-  const channel = firstString(
+  const channel = firstBridgeDescriptive([
     message.channel,
     lineSource.type,
     space.type,
     space.displayName,
-    source,
-  )
-  const channelType = firstString(
+  ]) ?? source
+  const channelType = firstBridgeDescriptive([
     message.channelType,
     root.channelType,
     event.channelType,
     metadata.channelType,
-  )
-  const content = firstString(
+  ])
+  const content = firstBridgeContent(
     message.content,
     message.text,
     message.argumentText,
@@ -389,7 +566,7 @@ function normalizeRawConnectorMessage(
     eventMessage.argumentText,
     root.text,
   )
-  const messageId = firstString(
+  const messageId = firstBridgeIdentifier(
     message.id,
     message.messageId,
     message.name,
@@ -397,7 +574,7 @@ function normalizeRawConnectorMessage(
     root.eventId,
     root.messageId,
   )
-  const roomId = firstString(
+  const roomId = firstBridgeIdentifier(
     message.roomId,
     message.groupId,
     message.channel,
@@ -406,7 +583,7 @@ function normalizeRawConnectorMessage(
     lineSource.userId,
     space.name,
   )
-  const senderId = firstString(
+  const senderIdCandidates = [
     message.entityId,
     message.senderId,
     message.userId,
@@ -417,37 +594,48 @@ function normalizeRawConnectorMessage(
     author.id,
     metadata.senderId,
     root.from,
-    user.name,
-  )
-  const senderName = firstString(
-    message.name,
+  ]
+  const senderId = firstBridgeIdentifier(...senderIdCandidates)
+  const senderName = firstBridgeDescriptive([
+    message.senderName,
     message.displayName,
     user.displayName,
     twitchUser.displayName,
     twitchUser.username,
-    root.from,
+    author.displayName,
+    author.name,
+    user.name,
+    metadata.senderName,
+  ])
+  const accountId = readBridgeIdentifier(root.accountId)
+  const deliveredAt = firstBridgeTimestamp(
+    message.timestamp,
+    message.createTime,
+    message.createdAt,
+    eventMessage.createTime,
+    root.createdAt,
   )
-  const accountId = asNonEmptyString(root.accountId)
-  const deliveredAt = readFiniteNumber(message.timestamp)
-    ?? readFiniteNumber(root.createdAt)
-    ?? (message.timestamp instanceof Date
-      ? message.timestamp.getTime()
-      : undefined)
 
   return {
     runtime,
     source,
-    channel: channel ?? source,
+    channel,
     ...(channelType ? { channelType } : {}),
     ...(messageId ? { messageId } : {}),
     ...(roomId ? { roomId } : {}),
     ...(senderId ? { senderId } : {}),
     ...(senderName ? { senderName } : {}),
     ...(content ? { content } : {}),
-    hasAttachments: readAttachments(message)
-      || readAttachments(eventMessage)
-      || readAttachments(root),
-    isBot: hasTrueFlag(
+    hasAttachments: hasBridgeAttachments(message.attachments)
+      || hasBridgeAttachments(message.attachment)
+      || hasBridgeAttachments(message.files)
+      || hasBridgeAttachments(eventMessage.attachments)
+      || hasBridgeAttachments(eventMessage.attachment)
+      || hasBridgeAttachments(eventMessage.files)
+      || hasBridgeAttachments(root.attachments)
+      || hasBridgeAttachments(root.attachment)
+      || hasBridgeAttachments(root.files),
+    isBot: anyBridgeProtectiveFlag(
       message.fromBot,
       message.isBot,
       user.bot,
@@ -455,7 +643,7 @@ function normalizeRawConnectorMessage(
       author.bot,
       metadata.fromBot,
     ),
-    isBackfill: hasTrueFlag(
+    isBackfill: anyBridgeProtectiveFlag(
       message.historical,
       message.backfill,
       message.isBackfill,
@@ -472,13 +660,15 @@ function normalizeRawConnectorMessage(
       metadata.replay,
       metadata.imported,
     ),
-    isSelf: hasTrueFlag(
+    isSelf: anyBridgeProtectiveFlag(
       message.fromSelf,
       message.isSelf,
       root.fromSelf,
       root.isSelf,
       metadata.fromSelf,
       metadata.isSelf,
+    ) || senderIdCandidates.some((candidate) =>
+      isSameBridgeIdentifier(candidate, runtime.agentId)
     ),
     ...(deliveredAt !== undefined ? { deliveredAt } : {}),
     ...(accountId ? { accountId } : {}),
@@ -490,12 +680,11 @@ function shouldNotifyForRawConnectorMessage(
 ): boolean {
   if (!isPassiveConnectorSource(message.source)) return false
   if (
-    message.channelType
-    && NON_USER_FACING_CHANNEL_TYPES.has(message.channelType.toLowerCase())
+    isBridgeNonUserFacingWord(message.channelType)
+    || isBridgeNonUserFacingWord(message.channel)
   ) {
     return false
   }
-  if (message.senderId === message.runtime.agentId) return false
   return !message.isBot && !message.isBackfill && !message.isSelf
 }
 
@@ -593,34 +782,31 @@ effect function bridgeConnectorMessageReceivedToStreams(
 export const bridgeConnectorMessageReceivedToStreamsPromise = promised(bridgeConnectorMessageReceivedToStreams)
 
 effect function bridgeMessageReceivedToStreams(payload: MessagePayload) {
-  const source = resolveMessageSource(payload)
-  const channel = resolveMessageChannel(payload, source)
-  const sessionKey = resolveMessageSessionKey(payload)
-  const messageRunId = resolveMessageRunId(payload, source)
-  const content = asNonEmptyString(payload.message.content.text)
-  const attachments = hasAttachments(payload)
+  const words = readInboundMessageWords(payload)
+  if (!words) return
+  const messageRunId = resolveMessageRunId(words)
 
   if (messageRunId) {
     const { runId, oneShot } = messageRunId
-    const service = resolveAgentEventService(payload.runtime)
+    const service = resolveAgentEventService(words.runtime)
     if (service) {
       foreignSync(() => {
         service.emitMessageReceived(
           runId,
           {
-            messageId: payload.message.id,
-            channel,
-            userId: payload.message.entityId,
-            roomId: payload.message.roomId,
-            content,
-            hasAttachments: attachments,
+            messageId: words.messageId as UUID | undefined,
+            channel: words.channel,
+            userId: words.entityId as UUID | undefined,
+            roomId: words.roomId as UUID | undefined,
+            content: words.content,
+            hasAttachments: words.hasAttachments,
           },
-          sessionKey,
+          words.sessionKey,
         )
         if (oneShot) service.clearRunContext(runId)
       }) catch ({ cause }) =>
         reportBridgeFailure(
-          payload.runtime,
+          words.runtime,
           "messageReceived",
           cause,
           "Failed to bridge MESSAGE_RECEIVED to AgentEventService",
@@ -628,34 +814,31 @@ effect function bridgeMessageReceivedToStreams(payload: MessagePayload) {
     }
   }
 
-  if (!shouldNotifyForInboundMessage(payload, source)) return
+  if (!shouldNotifyForInboundMessage(words)) return
 
-  const notifications = resolveNotificationService(payload.runtime)
+  const notifications = resolveNotificationService(words.runtime)
   if (!notifications) return
 
-  const senderName = resolveMessageSenderName(payload)
-  const title = senderName
-    ? `New ${channel} message from ${senderName}`
-    : `New ${channel} message`
-  const wasMentioned = readBoolean(messageMetadata(payload).wasMentioned) === true
-    || (isObjectRecord(payload.message.content.mentionContext)
-      && readBoolean(payload.message.content.mentionContext.isMention) === true)
+  const title = words.senderName
+    ? `New ${words.channel} message from ${words.senderName}`
+    : `New ${words.channel} message`
 
   foreign(() =>
     notifications.notify({
       title,
-      body: content || (attachments ? "Message includes attachments" : undefined),
+      body: words.content
+        || (words.hasAttachments ? "Message includes attachments" : undefined),
       category: "message",
-      priority: wasMentioned ? "high" : "normal",
-      source,
-      deepLink: payload.message.content.url,
-      groupKey: `message:${source}:${payload.message.roomId}`,
-      data: notificationData(payload, source),
-      agentId: payload.runtime.agentId,
+      priority: words.wasMentioned ? "high" : "normal",
+      source: words.source,
+      deepLink: words.deepLink,
+      groupKey: `message:${words.source}:${words.roomId ?? words.entityId ?? words.channel}`,
+      data: notificationData(words),
+      agentId: words.runtime.agentId,
     })
   ) catch ({ cause }) =>
     reportBridgeFailure(
-      payload.runtime,
+      words.runtime,
       "inboundNotification",
       cause,
       "Failed to create inbound-message notification",
@@ -665,12 +848,13 @@ effect function bridgeMessageReceivedToStreams(payload: MessagePayload) {
 export const bridgeMessageReceivedToStreamsPromise = promised(bridgeMessageReceivedToStreams)
 
 function bridgeToAgentEvents(
-  runtime: RuntimeServiceHost,
-  payloadRunId: string | undefined,
+  runtime: RuntimeServiceHost | null,
+  payloadRunId: unknown,
   scope: string,
   message: string,
   emit: (service: AgentEventService, runId: string) => void,
 ): void {
+  if (!runtime) return
   const service = resolveAgentEventService(runtime)
   if (!service) return
   const runId = resolveRunId(runtime, payloadRunId)
@@ -685,15 +869,27 @@ function bridgeToAgentEvents(
 export function bridgeActionStartedToStreams(
   payload: ActionEventPayload,
 ): void {
+  const payloadWords = snapshotBridgeRecord(payload, [
+    "runtime",
+    "content",
+  ])
+  const content = snapshotBridgeRecord(payloadWords.content, [
+    "actions",
+    "runId",
+  ])
   bridgeToAgentEvents(
-    payload.runtime,
-    readContentRunId(payload),
+    readRuntimeServiceHost(payloadWords.runtime),
+    content.runId,
     "actionStarted",
     "Failed to bridge ACTION_STARTED to AgentEventService",
     (service, runId) => {
-      const actionName = resolveActionName(payload)
-      service.emitActionStart(runId, { actionName })
-      service.emitLifecycle(runId, { type: "action_start", actionName })
+      service.emitActionStart(runId, {
+        actionName: readBridgeActionName(content.actions),
+      })
+      service.emitLifecycle(runId, {
+        type: "action_start",
+        actionName: readBridgeActionName(content.actions),
+      })
     },
   )
 }
@@ -701,14 +897,23 @@ export function bridgeActionStartedToStreams(
 export function bridgeActionCompletedToStreams(
   payload: ActionEventPayload,
 ): void {
+  const payloadWords = snapshotBridgeRecord(payload, [
+    "runtime",
+    "content",
+  ])
+  const content = snapshotBridgeRecord(payloadWords.content, [
+    "actions",
+    "runId",
+    "actionStatus",
+  ])
   bridgeToAgentEvents(
-    payload.runtime,
-    readContentRunId(payload),
+    readRuntimeServiceHost(payloadWords.runtime),
+    content.runId,
     "actionCompleted",
     "Failed to bridge ACTION_COMPLETED to AgentEventService",
     (service, runId) => {
-      const actionName = resolveActionName(payload)
-      const success = (payload.content as Record<string, unknown> | undefined)?.actionStatus !== "failed"
+      const actionName = readBridgeActionName(content.actions)
+      const success = readBridgeSuccessWord(content.actionStatus)
       service.emitActionComplete(runId, { actionName, success })
       service.emitLifecycle(runId, { type: "action_end", actionName, success })
     },
@@ -716,9 +921,10 @@ export function bridgeActionCompletedToStreams(
 }
 
 export function bridgeRunStartedToStreams(payload: RunEventPayload): void {
+  const payloadWords = snapshotBridgeRecord(payload, ["runtime", "runId"])
   bridgeToAgentEvents(
-    payload.runtime,
-    payload.runId,
+    readRuntimeServiceHost(payloadWords.runtime),
+    payloadWords.runId,
     "runStarted",
     "Failed to bridge RUN_STARTED to AgentEventService",
     (service, runId) => service.emitLifecycle(runId, { type: "run_start" }),
@@ -726,16 +932,22 @@ export function bridgeRunStartedToStreams(payload: RunEventPayload): void {
 }
 
 export function bridgeRunEndedToStreams(payload: RunEventPayload): void {
+  const payloadWords = snapshotBridgeRecord(payload, [
+    "runtime",
+    "runId",
+    "status",
+    "duration",
+  ])
   bridgeToAgentEvents(
-    payload.runtime,
-    payload.runId,
+    readRuntimeServiceHost(payloadWords.runtime),
+    payloadWords.runId,
     "runEnded",
     "Failed to bridge RUN_ENDED to AgentEventService",
     (service, runId) => {
-      const duration = typeof payload.duration === "number" ? payload.duration : undefined
+      const duration = readBridgeDuration(payloadWords.duration)
       service.emitLifecycle(runId, {
         type: "run_end",
-        success: payload.status === "completed",
+        success: readBridgeSuccessWord(payloadWords.status),
         ...(duration !== undefined ? { duration } : {}),
       })
       service.clearRunContext(runId)
@@ -746,27 +958,40 @@ export function bridgeRunEndedToStreams(payload: RunEventPayload): void {
 export function bridgeEvaluatorStartedToStreams(
   payload: EvaluatorEventPayload,
 ): void {
+  const payloadWords = snapshotBridgeRecord(payload, [
+    "runtime",
+    "evaluatorName",
+  ])
   bridgeToAgentEvents(
-    payload.runtime,
+    readRuntimeServiceHost(payloadWords.runtime),
     undefined,
     "evaluatorStarted",
     "Failed to bridge EVALUATOR_STARTED to AgentEventService",
-    (service, runId) => service.emitEvaluatorStart(runId, { evaluatorName: payload.evaluatorName }),
+    (service, runId) => service.emitEvaluatorStart(runId, {
+      evaluatorName: readBridgeDescriptive(payloadWords.evaluatorName)
+        ?? "unknown",
+    }),
   )
 }
 
 export function bridgeEvaluatorCompletedToStreams(
   payload: EvaluatorEventPayload,
 ): void {
+  const payloadWords = snapshotBridgeRecord(payload, [
+    "runtime",
+    "evaluatorName",
+    "completed",
+  ])
   bridgeToAgentEvents(
-    payload.runtime,
+    readRuntimeServiceHost(payloadWords.runtime),
     undefined,
     "evaluatorCompleted",
     "Failed to bridge EVALUATOR_COMPLETED to AgentEventService",
     (service, runId) =>
       service.emitEvaluatorComplete(runId, {
-        evaluatorName: payload.evaluatorName,
-        validated: payload.completed === true,
+        evaluatorName: readBridgeDescriptive(payloadWords.evaluatorName)
+          ?? "unknown",
+        validated: readBridgeConfirmationFlag(payloadWords.completed),
       }),
   )
 }
