@@ -128,7 +128,7 @@ export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "el
       catch: () => new TodoStoreUnavailable({ reason: "Failed to read todos from database cache" }),
     })
     const raw = map.get(key)
-    if (raw === undefined) return initial
+    if (raw === undefined) return copyTodos(initial)
     const decoded = decodeTodos(raw)
     if (Option.isNone(decoded)) throw new TodoStoreUnavailable({ reason: "Stored todos state failed schema validation" })
     return copyTodos(decoded.value)

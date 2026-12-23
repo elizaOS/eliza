@@ -225,3 +225,22 @@ it.effect(`Hand out copies of to-do state so a caller cannot rewrite the stored 
     assert.deepStrictEqual(replayed.todos.map((todo) => todo.content), ["Buy milk"])
   })
 })
+
+it.effect(`Hand a fresh database owner a copy of the empty state, not the shared initial (spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status")`, effect () => {
+  const adapter: TodoCacheAdapter = {
+    async getCaches<T>(_keys: string[]) { return new Map<string, T>() },
+    async setCaches<T>(_entries: Array<{ key: string; value: T }>) { return true },
+  }
+  const store = makeDatabaseTodoStore(adapter, "todos:db:")
+  const fresh = try store.loadState("owner-new")
+  try Effect.try(() => {
+    fresh.todos.push({ todoId: 99, content: "Injected", todoStatus: "TodoPending", completedAt: 0 })
+    fresh.previewIds.push("injected")
+  })
+  const other = try store.loadState("owner-other")
+  try Effect.try(() => {
+    assert.deepStrictEqual(other.todos, [])
+    assert.deepStrictEqual(other.mutations, [])
+    assert.deepStrictEqual(other.previewIds, [])
+  })
+})
