@@ -536,7 +536,7 @@ function mergeParticipants(participants: readonly ZoomParticipantResponse[]): Me
     const id =
       nonBlank(participant.id) ??
       nonBlank(participant.user_id) ??
-      nonBlank(participant.user_email) ??
+      nonBlank(participant.user_email)?.trim().toLowerCase() ??
       `zoom-participant-${index + 1}`
     const row: MeetingArtifactPlatformParticipant = {
       id,
