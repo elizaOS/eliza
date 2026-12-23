@@ -28,8 +28,11 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0
 }
 
+const reservedArchiveName = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
+
 function safePath(path: string): boolean {
-  return path !== "" && !/[\\\0]/.test(path) && !/^[a-z]:/i.test(path) && path.split("/").every((part) => part.trim() !== "" && ![".", ".."].includes(part.trim()))
+  return path !== "" && !/[\\\0]/.test(path) && !/^[a-z]:/i.test(path) && path.split("/").every((part) =>
+    part.trim() !== "" && ![".", ".."].includes(part.trim()) && !/[. ]$/.test(part) && !reservedArchiveName.test(part))
 }
 
 export effect function fileArchive(files: readonly ArchiveFile[]): Blob!ArchiveRefused {
