@@ -1,0 +1,16 @@
+// spec/os/android/deletionWindow.md, "Story: Undo a reviewed deletion before it is sent"
+import { assert, it } from "@effect/vitest"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { parseDeletionsPending } from "../../src/bridges/deletion-window.vibe"
+
+it.live("no pending deletion is read expiring at two different moments", () => effect {
+  const entry = { id: "op-1", kind: "thread", phase: "queued", window: "open" }
+  const refused = try flip(parseDeletionsPending({ pending: [{ ...entry, expiresAt: 1_700_000_010_000, deadline: { expiresAt: 1_700_000_020_000 } }] }))
+  assert.instanceOf(refused, MalformedReply)
+  const agreed = try parseDeletionsPending({ pending: [{ ...entry, expiresAt: 1_700_000_010_000, deadline: { expiresAt: 1_700_000_010_000 } }] })
+  assert.strictEqual(agreed.deletions[0]?.expiresAt, 1_700_000_010_000)
+  const deadlineOnly = try parseDeletionsPending({ pending: [{ ...entry, deadline: { expiresAt: 1_700_000_020_000 } }] })
+  assert.strictEqual(deadlineOnly.deletions[0]?.expiresAt, 1_700_000_020_000)
+  const topOnly = try parseDeletionsPending({ pending: [{ ...entry, expiresAt: 1_700_000_030_000 }] })
+  assert.strictEqual(topOnly.deletions[0]?.expiresAt, 1_700_000_030_000)
+})
