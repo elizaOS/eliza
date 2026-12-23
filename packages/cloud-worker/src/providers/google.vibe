@@ -106,12 +106,16 @@ effect function exchange(request: HttpClientRequest.HttpClientRequest, maxBytes:
   return try timeoutOrElse(answered, { duration: providerTimeout, orElse: () => fail(new Unavailable()) })
 }
 
+export function boundedGoogleMaxBytes(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export effect function googleJson(access: string, method: GoogleMethod, path: string, options: JsonOptions = {}): unknown!GoogleFailure!GoogleContext {
   const google = try googleProfile()
   let request = HttpClientRequest.make(method)(`${google.apiUrl}${path}`).pipe(HttpClientRequest.bearerToken(access), HttpClientRequest.acceptJson)
   if (options.body !== undefined) request = HttpClientRequest.bodyText(request, JSON.stringify(options.body), "application/json")
   if (options.ifMatch !== undefined) request = HttpClientRequest.setHeader(request, "if-match", options.ifMatch)
-  const answer = try exchange(request, options.maxBytes ?? defaultMaxBytes)
+  const answer = try exchange(request, boundedGoogleMaxBytes(options.maxBytes, defaultMaxBytes))
   if (answer.status >= 200 && answer.status < 300) return answer.body
   throw failureOf(answer.status)
 }
