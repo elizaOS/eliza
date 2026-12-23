@@ -447,7 +447,7 @@ function hookPlace(project: string) {
   const [gitDir, common, hooks] = git(project, ["rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir", "--git-path", "hooks"])?.split("\n") ?? [];
   if (!hooks) return undefined;
   const relative = path.relative(common, hooks);
-  return { inMain: gitDir === common, common, hooks, inside: !relative.startsWith("..") && !path.isAbsolute(relative), launcher: path.join(common, LAUNCHER) };
+  return { inMain: gitDir === common, common, hooks, inside: relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative), launcher: path.join(common, LAUNCHER) };
 }
 type HookPlace = NonNullable<ReturnType<typeof hookPlace>>;
 
