@@ -554,9 +554,9 @@ export async function rehostInboundAttachments(
     try {
       const attachmentPath = resolveMessagesAttachmentPath(attachment.path)
       const bytes = await readBoundedRegularFile(attachmentPath, remainingBytes, root)
-      remainingBytes -= bytes.byteLength
       const mimeType = attachmentMimeType(attachment)
       const stored = await storage.store(bytes, mimeType)
+      remainingBytes -= bytes.byteLength
       media.push({
         id: attachment.guid,
         url: stored.url,
