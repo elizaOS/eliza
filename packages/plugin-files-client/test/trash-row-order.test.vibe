@@ -1,0 +1,71 @@
+// spec/files/screen/trash.md, "Story: See what is in the Trash"
+import { assert, it } from "@effect/vitest"
+import type { TrashEntry } from "@elizaos/os-bridges"
+import { trashRowsInOrder } from "../src/screen/storage.vibe"
+
+type Row = { volume: string; item: TrashEntry }
+
+const item = (id: string, name: string, deletedAt: number): TrashEntry =>
+  ({ id, name, origin: "Download", directory: false, mimeType: "text/plain", size: 10, deletedAt })
+
+const row = (volume: string, entry: TrashEntry): Row => ({ volume, item: entry })
+
+function permutations(rows: Row[]): Row[][] {
+  if (rows.length <= 1) return [rows]
+  return rows.flatMap((one, at) =>
+    permutations([...rows.slice(0, at), ...rows.slice(at + 1)]).map((rest) => [one, ...rest]))
+}
+
+const keys = (rows: ReadonlyArray<Row>): string[] => rows.map((one) => `${one.volume}/${one.item.id}`)
+
+it("trash rows keep one order however the host lists volumes and rows", () => {
+  const rows = [
+    row("usb-2", item("u1", "usb.txt", 1000)),
+    row("primary", item("p2", "b.txt", 1000)),
+    row("sd-1", item("s1", "sd.txt", 1000)),
+    row("primary", item("p1", "a.txt", 1000)),
+    row("sd-1", item("new", "new.txt", 2000)),
+    row("usb-2", { id: "bad", name: "bad", unreadable: true }),
+  ]
+  // Newest first; equal instants by primary volume, volume, then id;
+  // unreadable last. Handle numbers are handed out in this order, so
+  // they are stable too — for every host listing.
+  for (const listing of permutations(rows)) {
+    assert.deepStrictEqual(keys(trashRowsInOrder(listing)),
+      ["sd-1/new", "primary/p1", "primary/p2", "sd-1/s1", "usb-2/u1", "usb-2/bad"])
+  }
+  // The collected rows are left alone.
+  const listing = [row("usb-2", item("u1", "usb.txt", 1000)), row("primary", item("p1", "a.txt", 1000))]
+  trashRowsInOrder(listing)
+  assert.deepStrictEqual(keys(listing), ["usb-2/u1", "primary/p1"])
+})
+
+it("newest still leads, and the row itself breaks every remaining tie", () => {
+  // A newer row leads even from a later volume with a later id.
+  assert.deepStrictEqual(keys(trashRowsInOrder([
+    row("primary", item("a", "a", 5)),
+    row("usb", item("z", "z", 9)),
+  ])), ["usb/z", "primary/a"])
+  // The primary volume leads an equal-time tie.
+  assert.deepStrictEqual(keys(trashRowsInOrder([
+    row("aaa", item("a", "a", 5)),
+    row("primary", item("z", "z", 5)),
+  ])), ["primary/z", "aaa/a"])
+  // An id is only unique within its volume, so volume breaks that tie.
+  assert.deepStrictEqual(keys(trashRowsInOrder([
+    row("usb", item("x", "a", 5)),
+    row("sd", item("x", "a", 5)),
+  ])), ["sd/x", "usb/x"])
+  // Code-unit order, not locale order, so it cannot drift by device.
+  assert.deepStrictEqual(trashRowsInOrder([
+    row("primary", item("x", "apple", 5)),
+    row("primary", item("x", "Zebra", 5)),
+  ]).map((one) => one.item.name), ["Zebra", "apple"])
+  // Unreadable rows stay after dated rows and tie-break the same way.
+  assert.deepStrictEqual(keys(trashRowsInOrder([
+    row("usb", { id: "b", name: "b", unreadable: true }),
+    row("primary", item("dated", "d", 0)),
+    row("primary", { id: "a", name: "a", unreadable: true }),
+  ])), ["primary/dated", "primary/a", "usb/b"])
+  assert.deepStrictEqual(trashRowsInOrder([]), [])
+})
