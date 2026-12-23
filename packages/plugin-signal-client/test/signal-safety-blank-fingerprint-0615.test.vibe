@@ -1,0 +1,12 @@
+// spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+import { assert, it } from "@effect/vitest"
+import { SignalSafetyNumberWire } from "../src/wire.schema.vibe"
+
+it("no Signal safety number is verified under a blank fingerprint", () => {
+  const safety = { chat: "aci:alice", digits60: "0".repeat(60), state: "Verified" }
+  const decode = Schema.decodeUnknownOption(SignalSafetyNumberWire)
+  assert.isTrue(Option.isNone(decode({ ...safety, fingerprint: "" })))
+  assert.isTrue(Option.isNone(decode({ ...safety, fingerprint: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...safety, fingerprint: "\t" })))
+  assert.isTrue(Option.isSome(decode({ ...safety, fingerprint: "fp-alice" })))
+})
