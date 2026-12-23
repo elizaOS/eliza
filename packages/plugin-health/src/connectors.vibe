@@ -291,7 +291,7 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
       const valueText = sample.value === undefined ? "asleep" : String(sample.value).trim().toLowerCase()
       if (appleExcludedSleepValues.has(valueText) && !appleSleepValues.has(valueText)) continue
       observations.push({ subjectId, sourceId, kind: "SleepInterval", span })
-    } else if (lowerType.includes("screen")) {
+    } else if (lowerType.includes("screen") && !lowerType.includes("screenshot")) {
       const event: RecordedScreenEvent = {
         subjectId,
         sourceId,
@@ -308,7 +308,7 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
       screenEvents.push(event)
       const active = screenEventToObservation(event)
       if (active !== undefined) observations.push(active)
-    } else if (lowerType.includes("step") || lowerType.includes("active") || lowerType.includes("workout") || lowerType.includes("exercise") || lowerType.includes("distance")) {
+    } else if ((lowerType.includes("step") || lowerType.includes("active") || lowerType.includes("workout") || lowerType.includes("exercise") || lowerType.includes("distance")) && !lowerType.includes("inactive") && !lowerType.includes("nonactive") && !lowerType.includes("non-active")) {
       observations.push({ subjectId, sourceId, kind: "ActivityInterval", span })
     }
   }
