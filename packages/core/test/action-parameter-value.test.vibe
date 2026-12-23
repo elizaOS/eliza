@@ -1,0 +1,20 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseActionParamsOrThrow } from "../src/action-parameter-value.vibe"
+
+it("non-finite numbers canonicalize to null like undefined", () => {
+  const params = parseActionParamsOrThrow({
+    ACT: { nan: Number.NaN, pos: Number.POSITIVE_INFINITY, neg: Number.NEGATIVE_INFINITY, missing: undefined, finite: 1.5 },
+  }).get("ACT")
+  assert.deepEqual(params, { nan: null, pos: null, neg: null, missing: null, finite: 1.5 })
+  assert.equal(JSON.stringify(params), JSON.stringify({ nan: null, pos: null, neg: null, missing: null, finite: 1.5 }))
+})
+
+it("sparse array holes canonicalize to null entries", () => {
+  const sparse: unknown[] = [1, , 3]
+  const params = parseActionParamsOrThrow({ ACT: { list: sparse } }).get("ACT")
+  assert.deepEqual(params, { list: [1, null, 3] })
+  const list = (params as { list: unknown[] }).list
+  assert.isTrue(1 in list)
+  assert.isNull(list[1])
+})
