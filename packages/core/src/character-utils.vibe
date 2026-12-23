@@ -1,25 +1,54 @@
 // spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import {
+  readCharacterOwnField,
+  readCharacterPluginName,
+  readCharacterPlugins,
+  readCharacterSecretKey,
+  readCharacterSecrets,
+  readCharacterSecretValue,
+  snapshotCharacterFields,
+} from "./character-utils-words.vibe"
 import { MODEL_PROVIDER_SECRETS } from "./security/secrets.vibe"
 import type { Character } from "./types/agent.vibe"
 
-type CharacterSecrets = NonNullable<Character["secrets"]>
 
-function characterSecrets(character: Character): CharacterSecrets {
-  return { ...character.settings?.secrets, ...character.secrets }
+function characterSecrets(character: Character): Record<string, string> {
+  const settings = readCharacterOwnField(character, "settings")
+  return readCharacterSecrets(
+    readCharacterOwnField(settings, "secrets"),
+    readCharacterOwnField(character, "secrets"),
+  )
 }
 
-function withSecrets(character: Character, secrets: CharacterSecrets): Character {
-  if (!character.settings) return { ...character, secrets }
-  const { secrets: _nested, ...settings } = character.settings
-  return { ...character, secrets, settings }
+function withSecrets(
+  character: Character,
+  secrets: Record<string, string>,
+): Character {
+  const settings = readCharacterOwnField(character, "settings")
+  const next = snapshotCharacterFields(character, ["secrets", "settings"])
+  if (
+    typeof settings === "object"
+    && settings !== null
+    && !Array.isArray(settings)
+  ) {
+    next.settings = snapshotCharacterFields(settings, ["secrets"])
+  } else if (settings !== undefined) {
+    next.settings = settings
+  }
+  next.secrets = secrets
+  return next as Character
 }
 
 export function getCharacterSecret(
   character: Character,
   key: string,
 ): string | null {
-  const value = characterSecrets(character)[key]
-  return typeof value === "string" && value.length > 0 ? value : null
+  const readKey = readCharacterSecretKey(key)
+  if (readKey === undefined) return null
+  const secrets = characterSecrets(character)
+  return Object.prototype.hasOwnProperty.call(secrets, readKey)
+    ? secrets[readKey]
+    : null
 }
 
 export function setCharacterSecret(
@@ -27,7 +56,13 @@ export function setCharacterSecret(
   key: string,
   value: string,
 ): Character {
-  return withSecrets(character, { ...characterSecrets(character), [key]: value })
+  const readKey = readCharacterSecretKey(key)
+  const readValue = readCharacterSecretValue(value)
+  if (readKey === undefined || readValue === undefined) return character
+  return withSecrets(character, {
+    ...characterSecrets(character),
+    [readKey]: readValue,
+  })
 }
 
 export function hasCharacterSecret(character: Character, key: string): boolean {
@@ -38,7 +73,9 @@ export function deleteCharacterSecret(
   character: Character,
   key: string,
 ): Character {
-  const { [key]: _removed, ...remaining } = characterSecrets(character)
+  const readKey = readCharacterSecretKey(key)
+  if (readKey === undefined) return character
+  const { [readKey]: _removed, ...remaining } = characterSecrets(character)
   return withSecrets(character, remaining)
 }
 
@@ -50,47 +87,52 @@ export function mergeCharacterSecrets(
   character: Character,
   secrets: Record<string, string>,
 ): Character {
-  const merged: CharacterSecrets = { ...secrets }
-  for (const [key, value] of Object.entries(characterSecrets(character))) {
-    if (value && typeof value === "string") {
-      merged[key] = value
-    }
-  }
-  return withSecrets(character, merged)
+  // Incoming secrets are the base and the character's own configured
+  // secrets win, as before; neither side can win with a blank.
+  return withSecrets(
+    character,
+    readCharacterSecrets(secrets, characterSecrets(character)),
+  )
 }
 
 export function addCharacterPlugin(
   character: Character,
   pluginName: string,
 ): Character {
-  const plugins = character.plugins ?? []
-  if (plugins.includes(pluginName)) {
-    return character
-  }
-
-  return {
-    ...character,
-    plugins: [...plugins, pluginName],
-  }
+  const name = readCharacterPluginName(pluginName)
+  if (name === undefined) return character
+  const plugins = readCharacterPlugins(
+    readCharacterOwnField(character, "plugins"),
+  )
+  if (plugins.includes(name)) return character
+  const next = snapshotCharacterFields(character, ["plugins"])
+  next.plugins = [...plugins, name]
+  return next as Character
 }
 
 export function removeCharacterPlugin(
   character: Character,
   pluginName: string,
 ): Character {
-  const plugins = character.plugins ?? []
-
-  return {
-    ...character,
-    plugins: plugins.filter((p) => p !== pluginName),
-  }
+  const name = readCharacterPluginName(pluginName)
+  if (name === undefined) return character
+  const plugins = readCharacterPlugins(
+    readCharacterOwnField(character, "plugins"),
+  )
+  const next = snapshotCharacterFields(character, ["plugins"])
+  next.plugins = plugins.filter((plugin) => plugin !== name)
+  return next as Character
 }
 
 export function hasCharacterPlugin(
   character: Character,
   pluginName: string,
 ): boolean {
-  return character.plugins?.includes(pluginName) ?? false
+  const name = readCharacterPluginName(pluginName)
+  if (name === undefined) return false
+  return readCharacterPlugins(
+    readCharacterOwnField(character, "plugins"),
+  ).includes(name)
 }
 
 export function getModelProvider(character: Character): string | null {

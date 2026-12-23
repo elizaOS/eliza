@@ -1,0 +1,183 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+//
+// One shared reader for the character secret and plugin words: the
+// key a secret is stored under, the value that counts as configured,
+// the plugin name a character carries, and the settings a secret
+// write leaves behind.
+//
+// The decoding follows what each word can do. A secret key and a
+// plugin name are identifiers, so they read trimmed, keeping case,
+// while a name that renders as nothing or carries whitespace,
+// control, bidi or invisible characters inside it is refused, not
+// rewritten into a different key or plugin. A secret value is a
+// credential, so it reads trimmed and only a real string with
+// something visible in it counts as configured: a blank or
+// invisible-only value never claims a provider is ready, and a
+// blank entry never shadows a good one stored elsewhere. Secrets,
+// plugins and settings read from the character's own fields only,
+// so an inherited or unreadable field is not believed and cannot
+// crash the read, and a secret named "__proto__" is defined as the
+// character's own entry instead of being lost to the prototype.
+//
+// Each site used to read these words bare. A blank or invisible
+// secret counted as configured and claimed its model provider, a
+// padded secret was handed back padded while a padded key missed
+// the clean secret, a blank top-level secret shadowed a good one
+// in settings, blank keys and values were stored as written, a
+// merge let a blank existing secret override a good incoming one
+// and lost a "__proto__" secret, a string secrets field spread
+// into index keys, blank, padded-duplicate and invisible plugin
+// names were added, a padded plugin name neither matched nor
+// removed the clean one, a string plugins field matched by
+// substring and spread into characters, inherited plugins were
+// believed, and a throwing getter crashed the read.
+import { defineOwnValue } from "./utils/type-guards.vibe"
+
+const CHARACTER_WORD_MAX_CHARS = 256
+
+// A word must show something: a name made only of marks, format
+// characters or invisible fillers renders as nothing.
+const CHARACTER_WORD_INVISIBLE_ONLY =
+  /^[\p{M}\p{C}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]*$/u
+const CHARACTER_IDENTIFIER_FORBIDDEN =
+  /[\s\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]/u
+const CHARACTER_SECRET_VALUE_FORBIDDEN =
+  /[\p{Cc}\p{Cf}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]/u
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/** A character's own field, or undefined when absent, inherited or unreadable. */
+export function readCharacterOwnField(
+  record: unknown,
+  key: string,
+): unknown {
+  if (!isRecord(record)) return undefined
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key)
+    if (!descriptor || !("value" in descriptor)) return undefined
+    return descriptor.value
+  } catch {
+    return undefined
+  }
+}
+
+function readCharacterIdentifier(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || trimmed.length > CHARACTER_WORD_MAX_CHARS
+    || CHARACTER_WORD_INVISIBLE_ONLY.test(trimmed)
+    || CHARACTER_IDENTIFIER_FORBIDDEN.test(trimmed)
+  ) {
+    return undefined
+  }
+  return trimmed
+}
+
+/** The key a secret is stored under, trimmed and keeping case. */
+export function readCharacterSecretKey(value: unknown): string | undefined {
+  return readCharacterIdentifier(value)
+}
+
+/** The plugin a character carries, trimmed and keeping case. */
+export function readCharacterPluginName(value: unknown): string | undefined {
+  return readCharacterIdentifier(value)
+}
+
+/**
+ * A configured secret value reads trimmed; a blank, invisible-only
+ * or control-carrying value is not a credential at all.
+ */
+export function readCharacterSecretValue(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || CHARACTER_WORD_INVISIBLE_ONLY.test(trimmed)
+    || CHARACTER_SECRET_VALUE_FORBIDDEN.test(trimmed)
+  ) {
+    return undefined
+  }
+  return trimmed
+}
+
+/**
+ * The character's configured secrets as a snapshot it owns: only
+ * own entries whose key and value both read, later sources
+ * overriding earlier ones only with a value that reads, so a blank
+ * entry never shadows a good one. A "__proto__" secret is defined
+ * as an own entry, never assigned through the prototype.
+ */
+export function readCharacterSecrets(
+  ...sources: unknown[]
+): Record<string, string> {
+  const secrets: Record<string, string> = {}
+  for (const source of sources) {
+    if (!isRecord(source)) continue
+    let keys: string[]
+    try {
+      keys = Object.keys(source)
+    } catch {
+      continue
+    }
+    for (const rawKey of keys) {
+      const key = readCharacterSecretKey(rawKey)
+      if (key === undefined) continue
+      const value = readCharacterSecretValue(
+        readCharacterOwnField(source, rawKey),
+      )
+      if (value === undefined) continue
+      defineOwnValue(secrets, key, value)
+    }
+  }
+  return secrets
+}
+
+/**
+ * The plugins a character carries: only a real list reads, each
+ * name trimmed, blanks and respellings dropped, each plugin once.
+ */
+export function readCharacterPlugins(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const plugins: string[] = []
+  for (const entry of value) {
+    const name = readCharacterPluginName(entry)
+    if (name !== undefined && !plugins.includes(name)) plugins.push(name)
+  }
+  return plugins
+}
+
+/**
+ * A character's own readable fields as a snapshot a write owns:
+ * inherited and unreadable fields are not carried over, and the
+ * named fields are left for the caller to set.
+ */
+export function snapshotCharacterFields(
+  character: unknown,
+  omit: readonly string[] = [],
+): Record<string, unknown> {
+  const snapshot: Record<string, unknown> = {}
+  if (!isRecord(character)) return snapshot
+  let keys: string[]
+  try {
+    keys = Object.keys(character)
+  } catch {
+    return snapshot
+  }
+  for (const key of keys) {
+    if (omit.includes(key)) continue
+    const descriptor = (() => {
+      try {
+        return Object.getOwnPropertyDescriptor(character, key)
+      } catch {
+        return undefined
+      }
+    })()
+    if (!descriptor || !("value" in descriptor)) continue
+    defineOwnValue(snapshot, key, descriptor.value)
+  }
+  return snapshot
+}
