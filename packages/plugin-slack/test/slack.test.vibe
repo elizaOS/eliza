@@ -1044,6 +1044,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
             }
           }
           slack.postRaw("CGENERAL", { user: "USLACKBOT", text: "from:@slackbot verified search" })
+          for (let index = 0; index < 60; index++) slack.post("UBOB", "CGENERAL", `busy filler ${index}`)
           const beforePrivate = bodyReads()
           for (const prompt of [
             "Read my latest Slackbot DM", "Summarize direct messages from <@USLACKBOT>", "Check my private chat with @Slackbot",
