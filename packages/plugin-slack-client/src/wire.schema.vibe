@@ -47,13 +47,14 @@ export const SlackBlockContextElementWire = Schema.Union([
   SlackBlockImageElementWire,
 ])
 export const SlackBlockAccessoryWire = Schema.Union([SlackBlockButtonWire, SlackBlockImageElementWire])
+const BlockSectionText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackBlockWire = Schema.Union([
   Schema.Struct({ type: Schema.Literal("header"), blockId: Schema.optionalKey(Text), text: Text }),
   Schema.Struct({
     type: Schema.Literal("section"),
     blockId: Schema.optionalKey(Text),
-    text: Schema.optionalKey(Text),
-    fields: Schema.optionalKey(Schema.Array(Text)),
+    text: Schema.optionalKey(BlockSectionText),
+    fields: Schema.optionalKey(Schema.Array(BlockSectionText)),
     accessory: Schema.optionalKey(SlackBlockAccessoryWire),
   }),
   Schema.Struct({ type: Schema.Literal("divider"), blockId: Schema.optionalKey(Text) }),
@@ -67,7 +68,7 @@ export const SlackBlockWire = Schema.Union([
     blockId: Schema.optionalKey(Text),
     imageUrl: Text,
     altText: Text,
-    title: Schema.optionalKey(Text),
+    title: Schema.optionalKey(BlockSectionText),
   }),
   Schema.Struct({
     type: Schema.Literal("actions"),
