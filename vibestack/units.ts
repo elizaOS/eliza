@@ -583,9 +583,11 @@ export function keepLast(output: string, name: string) {
  * scheme quantifies renamed in the order they appear, and no ids, which shift with any edit above them. Undefined when
  * Quint's output lacks the effects, or when the module declares a `const`, which an instance overrides with its own value.
  */
-function signatureOf(output: any, name: string): string | undefined {
+export function signatureOf(output: any, name: string): string | undefined {
   const module = output?.modules?.find((m: any) => m?.name === name);
   if (!Array.isArray(module?.declarations) || !output.types || !output.effects || module.declarations.some((d: any) => d?.kind === "const")) return undefined;
+  if (module.declarations.length && (!Object.keys(output.types).length || !Object.keys(output.effects).length)) return undefined;
+  if (module.declarations.some((d: any) => Object.hasOwn(output.types, d?.id) !== Object.hasOwn(output.effects, d?.id))) return undefined;
   const canonical = (value: unknown, bound: string[] = []) => {
     const renamed = new Map<string, string>();
     const walk = (v: unknown): unknown => {
