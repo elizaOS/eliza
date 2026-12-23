@@ -1073,6 +1073,10 @@ module mtproto {
               cache.folders = undefined
               receive({ kind: "changed", chat: "" })
               return
+            case "updateUserName":
+            case "updateUserPhoto":
+              receive({ kind: "changed", chat: `user:${update.userId}` })
+              return
             default: return
           }
         }
