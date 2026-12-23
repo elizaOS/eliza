@@ -98,6 +98,7 @@ function shownNoteOf(answer: ViewAnswer, reply: Reply): string {
 interface Waiting {
   readonly savedNoteId: string
   readonly done: Deferred.Deferred<WaitResult>
+  readonly claimed: Deferred.Deferred<void>
   answered?: { readonly reply: Reply; readonly answer: ViewAnswer }
 }
 
@@ -157,20 +158,24 @@ export effect function makeViewHost(port: ViewFeedPort, newId: () => string = ne
     }
   }
 
-  effect function expire(requestId: string, done: Deferred.Deferred<WaitResult>, waitMs: number) {
-    const ended = try raceFirst(as(sleep(Duration.millis(waitMs)), true), as(Deferred.await(done), false))
+  effect function expire(requestId: string, done: Deferred.Deferred<WaitResult>, waitMs: number, cancel?: Deferred.Deferred<void>) {
+    const settled = cancel === undefined
+      ? as(Deferred.await(done), false)
+      : raceFirst(as(Deferred.await(done), false), as(Deferred.await(cancel), false))
+    const ended = try raceFirst(as(sleep(Duration.millis(waitMs)), true), settled)
     if (ended) try abandonOne(requestId)
   }
 
   effect function wait(state: ViewHostState, requestId: string, waitMs: number, savedNoteId = "") {
     const done = Deferred.makeUnsafe<WaitResult>()
-    waiting.set(requestId, { done, savedNoteId })
+    const claimed = Deferred.makeUnsafe<void>()
+    waiting.set(requestId, { done, claimed, savedNoteId })
     const clientId = waiterAt(state, requestId).req.clientId
     if (!watched.has(clientId)) {
       watched.add(clientId)
       port.onRendererClosed(clientId, () => { runFork(abandonClient(clientId)) })
     }
-    fork.detached expire(requestId, done, waitMs)
+    fork.detached expire(requestId, done, waitMs, claimed)
     return { binding: bindingOf(state, requestId), wait: Deferred.await(done) }
   }
 
@@ -209,15 +214,19 @@ export effect function makeViewHost(port: ViewFeedPort, newId: () => string = ne
       const claimId = newId()
       const state = try send({ type: "claimRequest", binding, claimId })
       if (state === undefined) return undefined
-      if (entry !== undefined && waiterAt(state, binding.requestId).kind === "Navigation") fork.detached expire(binding.requestId, entry.done, navigationClaimLeaseMs)
+      if (entry !== undefined && waiterAt(state, binding.requestId).kind === "Navigation") {
+        try Deferred.succeed(entry.claimed, undefined)
+        fork.detached expire(binding.requestId, entry.done, navigationClaimLeaseMs)
+      }
       return noteId === "" ? { claimId } : { claimId, target: { kind: "saved-note" as const, noteId } }
     },
     answer: effect (binding: RequestBinding, claimId: string, reply: Reply, answer: ViewAnswer) => {
       const entry = waiting.get(binding.requestId)
       if (!savedNoteResultAllowed(entry?.savedNoteId ?? "", reply === "NotSwitched", shownNoteOf(answer, reply))) return false
+      const previous = entry?.answered
       if (entry !== undefined) entry.answered = { reply, answer }
       const state = try send({ type: "answerRequest", binding, claimId, reply })
-      if (state === undefined && entry !== undefined) entry.answered = undefined
+      if (state === undefined && entry !== undefined) entry.answered = previous
       return state !== undefined
     },
     ask: effect (request: ViewAsk) => {

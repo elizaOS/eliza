@@ -1,0 +1,62 @@
+import { assert, it } from "@effect/vitest"
+import { navigationClaimLeaseMs, navigationWaitMs } from "../gen/agent__views.effect.vibe"
+import { makeViewHost, type ViewFeedPort } from "../src/views/host.vibe"
+
+const feedPort: ViewFeedPort = {
+  publish: () => Effect.void,
+  receivers: () => 1,
+  onRendererClosed: () => {},
+}
+
+it.effect("claiming a navigation cancels the initial wait timer so the full claim lease applies", effect () => {
+  const host = try makeViewHost(feedPort)
+  try host.boot([{ viewId: "notes", label: "Notes", path: "/notes", aliases: [], installationId: "inst-1" }])
+
+  const pending = try host.prepare("req-lease-1", "client-1", "notes")
+  const binding = try Effect.try(() => {
+    assert.isDefined(pending)
+    return pending!.binding
+  })
+
+  // Advance close to the end of navigationWaitMs, then claim.
+  try TestClock.adjust(Duration.millis(navigationWaitMs - 1000))
+  const claimed = try host.claim(binding)
+  const claimId = try Effect.try(() => {
+    assert.isDefined(claimed)
+    return claimed!.claimId
+  })
+
+  // Advance past the original navigationWaitMs deadline while still inside navigationClaimLeaseMs.
+  try TestClock.adjust(Duration.millis(2000))
+  const accepted = try host.answer(binding, claimId, "Switched", { success: true, result: { switched: true } })
+  const outcome = try pending!.wait
+
+  try Effect.try(() => {
+    assert.isTrue(accepted)
+    assert.deepStrictEqual(outcome, {
+      kind: "Replied",
+      reply: "Switched",
+      answer: { success: true, result: { switched: true } },
+    })
+  })
+})
+
+it.effect("a claimed navigation still expires once navigationClaimLeaseMs elapses without an answer", effect () => {
+  const host = try makeViewHost(feedPort)
+  try host.boot([{ viewId: "notes", label: "Notes", path: "/notes", aliases: [], installationId: "inst-1" }])
+
+  const pending = try host.prepare("req-lease-2", "client-1", "notes")
+  const binding = try Effect.try(() => {
+    assert.isDefined(pending)
+    return pending!.binding
+  })
+
+  try TestClock.adjust(Duration.millis(navigationWaitMs - 1000))
+  const claimed = try host.claim(binding)
+  try Effect.try(() => assert.isDefined(claimed))
+
+  // Still alive past original wait deadline, then expires once claim lease completes.
+  try TestClock.adjust(Duration.millis(navigationClaimLeaseMs))
+  const outcome = try pending!.wait
+  try Effect.try(() => assert.deepStrictEqual(outcome, { kind: "Unknown" }))
+})
