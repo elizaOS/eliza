@@ -101,6 +101,11 @@ function query(values: Readonly<Record<string, string | undefined>>): string {
   return text === "" ? "" : `?${text}`
 }
 
+function pathSegment(value: string, sentence: string): string {
+  if (value.trim() === "" || value === "." || value === "..") throw new Error(sentence)
+  return encodeURIComponent(value)
+}
+
 async function required(value: string | undefined, sentence: string): Promise<string> {
   if (value === undefined || value.trim() === "") throw new Error(sentence)
   return value
@@ -118,18 +123,18 @@ export function createCalendarApi(fetch: CalendarFetch): CalendarApi {
     updateCalendarEvent: async (eventId, patch) => {
       await required(patch.expectedProviderVersion, "Calendar event update requires expectedProviderVersion.")
       await required(patch.idempotencyKey, "Calendar event update requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}`, { method: "PATCH", body: JSON.stringify(patch) })
+      return fetch<CalendarChangeReply>(`${base}/events/${pathSegment(eventId, "Calendar event update requires an event id.")}`, { method: "PATCH", body: JSON.stringify(patch) })
     },
     deleteCalendarEvent: async (eventId, options) => {
       await required(options.expectedProviderVersion, "Calendar event deletion requires expectedProviderVersion.")
       await required(options.idempotencyKey, "Calendar event deletion requires a stable idempotencyKey.")
       const { notifyAttendees, ...rest } = options
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}${query({ ...rest, ...(notifyAttendees === undefined ? {} : { notifyAttendees: String(notifyAttendees) }) })}`, { method: "DELETE" })
+      return fetch<CalendarChangeReply>(`${base}/events/${pathSegment(eventId, "Calendar event deletion requires an event id.")}${query({ ...rest, ...(notifyAttendees === undefined ? {} : { notifyAttendees: String(notifyAttendees) }) })}`, { method: "DELETE" })
     },
     respondToCalendarEvent: async (eventId, answer) => {
       await required(answer.expectedProviderVersion, "An invitation answer requires expectedProviderVersion.")
       await required(answer.idempotencyKey, "An invitation answer requires a stable idempotencyKey.")
-      return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}/response`, { method: "POST", body: JSON.stringify(answer) })
+      return fetch<CalendarChangeReply>(`${base}/events/${pathSegment(eventId, "An invitation answer requires an event id.")}/response`, { method: "POST", body: JSON.stringify(answer) })
     },
   }
 }
