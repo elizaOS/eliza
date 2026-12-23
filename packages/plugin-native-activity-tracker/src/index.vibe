@@ -45,6 +45,7 @@ export const activityCollectorMachine = machine
 
 function collectorLine(observation: ActivityObservation): CollectorLine {
   if (!Number.isFinite(observation.ts)) return { tag: "MalformedLine" }
+  if (observation.event !== "hid_idle" && (observation.bundleId.trim() === "" || observation.appName.trim() === "")) return { tag: "MalformedLine" }
   const rounded = Math.floor(observation.ts)
   if (observation.event === "hid_idle") {
     if (!Number.isFinite(observation.idleSeconds)) return { tag: "MalformedLine" }
