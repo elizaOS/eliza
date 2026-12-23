@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedChatListLimit } from "../src/chat-list.vibe"
+
+it("NaN chat list limit falls back to the default", () => {
+  assert.strictEqual(boundedChatListLimit(Number.NaN, 25), 25)
+  assert.strictEqual(boundedChatListLimit(Number.POSITIVE_INFINITY, 25), 25)
+  assert.strictEqual(boundedChatListLimit(undefined, 25), 25)
+  assert.strictEqual(boundedChatListLimit(10, 25), 10)
+})
