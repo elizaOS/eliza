@@ -124,7 +124,8 @@ function classifyConfirmationReply(message: Memory): ConfirmationReply {
   let i = 0
   while (i < words.length) {
     if (FILLER_PHRASES.has(`${words[i]} ${words[i + 1]}`)) i += 2
-    else if (FILLER_WORDS.has(words[i])) i++
+    else if (words[i] === "thank" && words[i + 1] === "you") i += 2
+    else if (FILLER_WORDS.has(words[i]) || THANKS_WORDS.has(words[i])) i++
     else break
   }
   const opensWithYes = AFFIRMATIVE_PHRASES.has(`${words[i]} ${words[i + 1]}`)

@@ -1,0 +1,26 @@
+// spec/core/confirmation.md, "Story: Settle an explicit confirmation from the user's reply"; spec/core/confirmation.md, "A refusal overrides an initial affirmative and an unclear reply stays pending"
+import { assert, describe, it } from "@effect/vitest"
+import type { Memory } from "../src/types/memory.vibe"
+import { isAffirmativeConfirmationReply } from "../src/utils/confirmation.vibe"
+
+const reply = (text: string): Memory =>
+  ({ content: { text } }) as unknown as Memory
+
+describe("confirmation reply opening with thanks", () => {
+  it("settles a firm yes that follows thanks", () => {
+    assert.isTrue(isAffirmativeConfirmationReply(reply("thanks, yes")))
+    assert.isTrue(isAffirmativeConfirmationReply(reply("thank you, yes please")))
+    assert.isTrue(isAffirmativeConfirmationReply(reply("cheers, go ahead")))
+  })
+
+  it("keeps thanks without a firm yes pending", () => {
+    assert.isFalse(isAffirmativeConfirmationReply(reply("thanks")))
+    assert.isFalse(isAffirmativeConfirmationReply(reply("ok thanks")))
+    assert.isFalse(isAffirmativeConfirmationReply(reply("thanks, ok")))
+    assert.isFalse(isAffirmativeConfirmationReply(reply("thanks, maybe?")))
+  })
+
+  it("keeps a refusal overriding thanks and yes", () => {
+    assert.isFalse(isAffirmativeConfirmationReply(reply("thanks, yes actually no")))
+  })
+})
