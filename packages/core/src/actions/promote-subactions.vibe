@@ -246,7 +246,21 @@ function mergeOptionsWithSubaction(
     ...incomingParams,
     [discriminatorKey]: subaction,
   }
-  if (discriminatorKey !== "subaction") {
+  const declaredSubaction = parent.parameters?.find(
+    (parameter) => parameter.name === "subaction",
+  )
+  const declaredSubactionEnum = (
+    declaredSubaction?.schema as { enum?: unknown } | undefined
+  )?.enum
+  const declaredSubactionCarriesPin = Array.isArray(declaredSubactionEnum)
+    && declaredSubactionEnum.some(
+      (value) => typeof value === "string"
+        && normalizeSubaction(value) === normalizeSubaction(subaction),
+    )
+  if (
+    discriminatorKey !== "subaction"
+    && (declaredSubaction === undefined || declaredSubactionCarriesPin)
+  ) {
     mergedParams.subaction = subaction
   }
   if (
