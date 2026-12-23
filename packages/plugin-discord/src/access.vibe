@@ -459,17 +459,26 @@ export function extractDiscordOwnerUserIds(runtime: IAgentRuntime): string[] {
 
 export function extractDiscordTeamAdminUserIds(application: unknown): string[] {
   const appRec = asRecord(application)
-  const ownerRec = asRecord(appRec?.owner)
-  if (!ownerRec) return []
+  if (!appRec) return []
   const result = new Set<string>()
-  if (isValidSnowflake(ownerRec.id)) result.add(ownerRec.id)
-  const members = ownerRec.members
-  if (members instanceof Map) {
-    for (const member of members.values()) {
-      const mRec = asRecord(member)
-      const userRec = asRecord(mRec?.user)
+  const addMembers = (members: unknown): boolean => {
+    const list = members instanceof Map ? Array.from(members.values()) : Array.isArray(members) ? members : undefined
+    if (list === undefined) return false
+    for (const member of list) {
+      const userRec = asRecord(asRecord(member)?.user)
       if (isValidSnowflake(userRec?.id)) result.add(userRec.id)
     }
+    return true
+  }
+  const teamRec = asRecord(appRec.team)
+  if (teamRec) {
+    if (isValidSnowflake(teamRec.owner_user_id)) result.add(teamRec.owner_user_id)
+    if (isValidSnowflake(teamRec.ownerId)) result.add(teamRec.ownerId)
+    addMembers(teamRec.members)
+  }
+  const ownerRec = asRecord(appRec.owner)
+  if (ownerRec && !addMembers(ownerRec.members) && isValidSnowflake(ownerRec.id)) {
+    result.add(ownerRec.id)
   }
   return Array.from(result)
 }
