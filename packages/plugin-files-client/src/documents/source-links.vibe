@@ -116,7 +116,10 @@ export function webSourceOf(value: unknown, isSensitiveUrl: (url: string) => boo
 }
 
 export function summarySourceOf(value: unknown, isSensitiveUrl?: (url: string) => boolean): SummarySourceLink | undefined {
-  return recordingSourceOf(value) ?? webSourceOf(value, isSensitiveUrl) ?? documentSourceOf(value)
+  const kind = field(value, "kind")
+  if (kind === "recording") return recordingSourceOf(value)
+  if (kind === "web-page") return webSourceOf(value, isSensitiveUrl)
+  return kind === undefined ? documentSourceOf(value) : undefined
 }
 
 export function sourceProvesPast(link: SummarySourceLink): boolean {
