@@ -1,0 +1,246 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Memory and artifact scopes enforce their distinct access rules"
+import { assert, it } from "@effect/vitest"
+import type { AccessContext } from "../src/types/access-context.vibe"
+import type { DisclosureSubject } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { TrustedDeliveryAudience } from "../src/security/trusted-delivery-audience.vibe"
+import {
+  type ArtifactDisclosure,
+  type ArtifactDisclosureRecord,
+  artifactDisclosureRecordFromMemory,
+  parseArtifactShareMetadata,
+  readDisclosureLevel,
+  resolveArtifactDisclosure,
+  selectDisclosedArtifactUrl,
+} from "../src/access-control/artifact-disclosure.vibe"
+import {
+  audienceAdmissionGateFailure,
+  disclosureSubjectRecord,
+  minDisclosureLevel,
+  resolveAudienceAdmission,
+} from "../src/access-control/audience-disclosure.vibe"
+
+const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
+const OWNER_ID = "00000000-0000-4000-8000-000000000002" as UUID
+const VIEWER_ID = "00000000-0000-4000-8000-000000000003" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-000000000009" as UUID
+const viewer = { requesterEntityId: VIEWER_ID, role: "USER" } as AccessContext
+const urls = { fullUrl: "https://example.test/full", redactedUrl: "https://example.test/redacted" }
+
+it("genuine grants, owner and scope disclosure read exactly as before (spec/core/authorization.md, \"Memory and artifact scopes enforce their distinct access rules\")", () => {
+  const record: ArtifactDisclosureRecord = {
+    scope: "owner-private",
+    scopedEntityId: OWNER_ID,
+    grants: [{ entityId: VIEWER_ID, mode: "full" }],
+  }
+  assert.strictEqual(resolveArtifactDisclosure(record, viewer, AGENT_ID), "full")
+  assert.strictEqual(
+    resolveArtifactDisclosure(
+      { ...record, grants: [{ entityId: VIEWER_ID, mode: "full" }, { entityId: VIEWER_ID, mode: "redacted" }] },
+      viewer,
+      AGENT_ID,
+    ),
+    "redacted",
+  )
+  assert.strictEqual(
+    resolveArtifactDisclosure(
+      { scope: "owner-private", grants: [{ entityId: OWNER_ID, mode: "redacted" }] },
+      { requesterEntityId: OWNER_ID, role: "OWNER" },
+      AGENT_ID,
+    ),
+    "full",
+  )
+  assert.strictEqual(resolveArtifactDisclosure({ scope: "room" }, viewer, AGENT_ID), "full")
+  assert.strictEqual(resolveArtifactDisclosure(record, undefined, AGENT_ID), "full")
+  assert.deepStrictEqual(selectDisclosedArtifactUrl("full", urls), {
+    disclosure: "full",
+    url: urls.fullUrl,
+    redacted: false,
+  })
+  assert.deepStrictEqual(selectDisclosedArtifactUrl("redacted", urls), {
+    disclosure: "redacted",
+    url: urls.redactedUrl,
+    redacted: true,
+  })
+  assert.strictEqual(selectDisclosedArtifactUrl("none", urls), null)
+  assert.strictEqual(minDisclosureLevel("full", "redacted"), "redacted")
+})
+
+it("a disclosure word that is not exact discloses nothing instead of the full variant", () => {
+  for (const word of ["none ", "NONE", "Full", " full", "", "bogus", null, undefined, 42]) {
+    assert.strictEqual(readDisclosureLevel(word), "none")
+    assert.strictEqual(selectDisclosedArtifactUrl(word as ArtifactDisclosure, urls), null)
+  }
+  assert.strictEqual(minDisclosureLevel("full", "bogus" as ArtifactDisclosure), "none")
+  assert.strictEqual(minDisclosureLevel("bogus" as ArtifactDisclosure, "full"), "none")
+  assert.strictEqual(selectDisclosedArtifactUrl("full", { fullUrl: " \u200b " }), null)
+  assert.strictEqual(selectDisclosedArtifactUrl("redacted", { redactedUrl: "\ufeff" }), null)
+  assert.strictEqual(selectDisclosedArtifactUrl("full", {}), null)
+})
+
+it("the owner flag grants only on an exact true and role words read exactly", () => {
+  const record: ArtifactDisclosureRecord = { scope: "owner-private", scopedEntityId: OWNER_ID }
+  for (const isOwner of ["false", "true", 1, [], {}]) {
+    assert.strictEqual(
+      resolveArtifactDisclosure(record, { requesterEntityId: VIEWER_ID, isOwner } as unknown as AccessContext, AGENT_ID),
+      "none",
+    )
+  }
+  assert.strictEqual(
+    resolveArtifactDisclosure(record, { requesterEntityId: VIEWER_ID, isOwner: true }, AGENT_ID),
+    "full",
+  )
+  for (const role of ["owner", " OWNER", "ADMIN ", "admin"]) {
+    assert.strictEqual(
+      resolveArtifactDisclosure(record, { requesterEntityId: VIEWER_ID, role } as unknown as AccessContext, AGENT_ID),
+      "none",
+    )
+  }
+})
+
+it("junk and unreadable grant lists fail closed instead of crashing or missing a cap", () => {
+  const room: ArtifactDisclosureRecord = { scope: "room" }
+  assert.strictEqual(
+    resolveArtifactDisclosure({ ...room, grants: [null, 42, "x"] as unknown as ArtifactDisclosureRecord["grants"] }, viewer, AGENT_ID),
+    "full",
+  )
+  for (const grants of [42, "redacted", { entityId: VIEWER_ID, mode: "redacted" }]) {
+    assert.strictEqual(
+      resolveArtifactDisclosure({ ...room, grants } as unknown as ArtifactDisclosureRecord, viewer, AGENT_ID),
+      "none",
+    )
+  }
+  assert.strictEqual(
+    resolveArtifactDisclosure(
+      { ...room, grants: [{ entityId: VIEWER_ID, mode: "FULL" }] } as unknown as ArtifactDisclosureRecord,
+      viewer,
+      AGENT_ID,
+    ),
+    "redacted",
+  )
+  const sparse = [{ entityId: VIEWER_ID, mode: "full" }, , { entityId: VIEWER_ID, mode: "redacted" }]
+  assert.strictEqual(
+    resolveArtifactDisclosure({ ...room, grants: sparse } as unknown as ArtifactDisclosureRecord, viewer, AGENT_ID),
+    "redacted",
+  )
+})
+
+it("an explicit empty grant list still takes precedence over the share fallback", () => {
+  const record: ArtifactDisclosureRecord = {
+    scope: "owner-private",
+    scopedEntityId: OWNER_ID,
+    share: { grants: [{ entityId: VIEWER_ID, mode: "full" }] },
+  }
+  assert.strictEqual(resolveArtifactDisclosure(record, viewer, AGENT_ID), "full")
+  assert.strictEqual(resolveArtifactDisclosure({ ...record, grants: [] }, viewer, AGENT_ID), "none")
+})
+
+it("the record and context are read once, so accessors cannot flip requester or grant mode between seams", () => {
+  let requesterReads = 0
+  const flipping = {
+    get requesterEntityId() {
+      requesterReads += 1
+      return requesterReads === 1 ? VIEWER_ID : OWNER_ID
+    },
+    role: "USER",
+  } as unknown as AccessContext
+  assert.strictEqual(
+    resolveArtifactDisclosure(
+      { scope: "user-private", scopedEntityId: OWNER_ID, grants: [{ entityId: VIEWER_ID, mode: "redacted" }] },
+      flipping,
+      AGENT_ID,
+    ),
+    "redacted",
+  )
+  assert.strictEqual(requesterReads, 1)
+  const throwing = {
+    scope: "room",
+    grants: [{ entityId: VIEWER_ID, get mode() { throw new Error("boom") } }],
+  } as unknown as ArtifactDisclosureRecord
+  assert.strictEqual(resolveArtifactDisclosure(throwing, viewer, AGENT_ID), "redacted")
+})
+
+it("share metadata and room snapshots materialise once and reject unreadable snapshots", () => {
+  const parsed = parseArtifactShareMetadata({
+    share: {
+      grants: [{ entityId: VIEWER_ID, mode: "redacted" }],
+      roomSnapshot: { roomId: ROOM_ID, entityIds: [VIEWER_ID, VIEWER_ID, OWNER_ID], atMs: 123 },
+    },
+  })
+  assert.deepStrictEqual(parsed.grants, [{ entityId: VIEWER_ID, mode: "redacted" }])
+  assert.deepStrictEqual(parsed.roomSnapshot, {
+    roomId: ROOM_ID,
+    entityIds: [VIEWER_ID, OWNER_ID],
+    atMs: 123,
+  })
+  for (const roomSnapshot of [
+    { roomId: ROOM_ID, entityIds: [VIEWER_ID], atMs: Number.NaN },
+    { roomId: ROOM_ID, entityIds: [VIEWER_ID], atMs: Number.POSITIVE_INFINITY },
+    { roomId: ROOM_ID, entityIds: [VIEWER_ID, , OWNER_ID], atMs: 1 },
+    { roomId: ROOM_ID, entityIds: [VIEWER_ID, "not-a-uuid"], atMs: 1 },
+    { roomId: "not-a-uuid", entityIds: [VIEWER_ID], atMs: 1 },
+  ]) {
+    assert.strictEqual(parseArtifactShareMetadata({ share: { grants: [], roomSnapshot } }).roomSnapshot, undefined)
+  }
+  assert.deepStrictEqual(parseArtifactShareMetadata(null), { grants: [] })
+  assert.deepStrictEqual(
+    parseArtifactShareMetadata({ get share() { throw new Error("boom") } }),
+    { grants: [] },
+  )
+})
+
+it("a memory record keeps its genuine scope, scoped entity and grants, junk scope stays owner-private", () => {
+  const record = artifactDisclosureRecordFromMemory({
+    entityId: OWNER_ID,
+    metadata: {
+      scope: "room",
+      scopedToEntityId: VIEWER_ID,
+      share: { grants: [{ entityId: VIEWER_ID, mode: "redacted" }] },
+    },
+  } as never)
+  assert.strictEqual(record.scope, "room")
+  assert.strictEqual(record.scopedEntityId, VIEWER_ID)
+  assert.deepStrictEqual(record.grants, [{ entityId: VIEWER_ID, mode: "redacted" }])
+  const junk = artifactDisclosureRecordFromMemory({
+    entityId: "not-a-uuid",
+    metadata: { scope: "Room", scopedToEntityId: "also-not" },
+  } as never)
+  assert.strictEqual(junk.scope, "owner-private")
+  assert.strictEqual(junk.scopedEntityId, undefined)
+})
+
+it("audience admission caps at the least-disclosed member and unreadable members or levels disclose nothing", () => {
+  const subject: DisclosureSubject = { scope: "room" }
+  const audience = {
+    agentEntityId: AGENT_ID,
+    canonicalOwnerEntityId: OWNER_ID,
+    participantEntityIds: [AGENT_ID, VIEWER_ID, OWNER_ID, VIEWER_ID],
+  } as unknown as TrustedDeliveryAudience
+  const admitted = resolveAudienceAdmission(subject, audience, () => "full")
+  assert.strictEqual(admitted.level, "full")
+  assert.deepStrictEqual([...admitted.perEntity.keys()], [VIEWER_ID, OWNER_ID])
+  const capped = resolveAudienceAdmission(subject, audience, (id) => id === VIEWER_ID ? "redacted" : "full")
+  assert.strictEqual(capped.level, "redacted")
+  assert.deepStrictEqual(capped.blockingEntityIds, [VIEWER_ID])
+  const bogus = resolveAudienceAdmission(subject, audience, () => "FULL" as ArtifactDisclosure)
+  assert.strictEqual(bogus.level, "none")
+  const failed = resolveAudienceAdmission(subject, audience, () => { throw new Error("boom") })
+  assert.strictEqual(failed.level, "none")
+  assert.deepStrictEqual(failed.resolverFailureEntityIds, [VIEWER_ID, OWNER_ID])
+  for (const participantEntityIds of [["  ", VIEWER_ID], ["\u200b"], [VIEWER_ID, , OWNER_ID], "not-a-list"]) {
+    const unreadable = resolveAudienceAdmission(
+      subject,
+      { ...audience, participantEntityIds } as unknown as TrustedDeliveryAudience,
+      () => "full",
+    )
+    assert.strictEqual(unreadable.level, "none")
+  }
+  assert.strictEqual(audienceAdmissionGateFailure(subject, undefined)?.includes("missing_attestation"), true)
+  const subjectRecord = disclosureSubjectRecord({
+    scope: "owner-private",
+    scopedEntityId: OWNER_ID,
+    grants: "redacted",
+  } as unknown as DisclosureSubject)
+  assert.strictEqual(subjectRecord.grantsUnreadable, true)
+  assert.strictEqual(resolveArtifactDisclosure(subjectRecord, viewer, AGENT_ID), "none")
+})

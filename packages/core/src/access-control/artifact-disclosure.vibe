@@ -8,11 +8,33 @@ import type {
   MemoryScope,
 } from "../types/memory.vibe"
 import type { UUID } from "../types/primitives.vibe"
-import { validateUuid } from "../utils/uuid.vibe"
-import { actorFromAccessContext, canReadScope } from "./filter.vibe"
+import {
+  type DisclosureLevelWord,
+  minDisclosureLevelWord,
+  readAccessContextWords,
+  readArtifactRecordWords,
+  readDisclosureLevel,
+  readDisclosedUrlWords,
+  readMemoryArtifactWords,
+  readRoomSnapshotWords,
+  readShareMetadataWords,
+} from "./artifact-disclosure-words.vibe"
+import { canReadScope, type ScopeActor } from "./filter.vibe"
 import { isMemoryScope, parseShareGrantList } from "./memory-scope.vibe"
 
-export type ArtifactDisclosure = "full" | "redacted" | "none"
+export {
+  minDisclosureLevelWord,
+  readAccessContextWords,
+  readArtifactRecordWords,
+  readDisclosureLevel,
+  readDisclosedUrlWords,
+  readMemoryArtifactWords,
+  readRoomSnapshotWords,
+  readShareMetadataWords,
+}
+export type { DisclosureLevelWord } from "./artifact-disclosure-words.vibe"
+
+export type ArtifactDisclosure = DisclosureLevelWord
 
 export interface ParsedArtifactShareMetadata {
   grants: ArtifactShareGrant[]
@@ -23,13 +45,9 @@ export interface ParsedArtifactShareMetadata {
 export function parseArtifactShareMetadata(
   metadata: unknown,
 ): ParsedArtifactShareMetadata {
-  if (!metadata || typeof metadata !== "object") return { grants: [] }
-  const share = (metadata as { share?: unknown }).share
-  if (!share || typeof share !== "object") return { grants: [] }
-  const grants = parseShareGrantList((share as { grants?: unknown }).grants)
-  const roomSnapshot = parseArtifactShareRoomSnapshot(
-    (share as { roomSnapshot?: unknown }).roomSnapshot,
-  )
+  const words = readShareMetadataWords(metadata)
+  const grants = parseShareGrantList(words.grants)
+  const roomSnapshot = readRoomSnapshotWords(words.roomSnapshot)
   return {
     grants,
     ...(roomSnapshot ? { roomSnapshot } : {}),
@@ -42,27 +60,6 @@ export function parseArtifactShareGrants(
   return parseArtifactShareMetadata(metadata).grants
 }
 
-function parseArtifactShareRoomSnapshot(
-  value: unknown,
-): ArtifactRoomSnapshot | undefined {
-  if (!value || typeof value !== "object") return undefined
-  const snapshot = value as Record<string, unknown>
-  const roomId = validateUuid(snapshot.roomId)
-  if (!roomId) return undefined
-  const atMs = snapshot.atMs
-  if (typeof atMs !== "number") return undefined
-  const entityIds = snapshot.entityIds
-  if (!Array.isArray(entityIds)) return undefined
-  if (!entityIds.every((entityId) => validateUuid(entityId) !== null)) {
-    return undefined
-  }
-  return {
-    roomId,
-    entityIds: entityIds as UUID[],
-    atMs,
-  }
-}
-
 export interface ArtifactDisclosureRecord {
   scope: MemoryScope
 
@@ -71,22 +68,18 @@ export interface ArtifactDisclosureRecord {
   grants?: readonly ArtifactShareGrant[]
 
   share?: ParsedArtifactShareMetadata | ArtifactShareMetadata
+
+  grantsUnreadable?: boolean
 }
 
 export function artifactDisclosureRecordFromMemory(
   memory: Pick<Memory, "entityId" | "metadata">,
 ): ArtifactDisclosureRecord {
-  const metadata = memory.metadata && typeof memory.metadata === "object"
-    ? (memory.metadata as Record<string, unknown>)
-    : undefined
-  const scopedEntityId = validateUuid(metadata?.scopedToEntityId)
-    ?? validateUuid(metadata?.addedBy)
-    ?? memory.entityId
-  const scope = metadata?.scope
+  const words = readMemoryArtifactWords(memory)
   return {
-    scope: isMemoryScope(scope) ? scope : "owner-private",
-    ...(scopedEntityId ? { scopedEntityId } : {}),
-    grants: parseArtifactShareGrants(metadata),
+    scope: words.scope,
+    ...(words.scopedEntityId ? { scopedEntityId: words.scopedEntityId } : {}),
+    grants: parseArtifactShareGrants(words.metadata),
   }
 }
 
@@ -95,30 +88,46 @@ export function resolveArtifactDisclosure(
   ctx: AccessContext | undefined,
   agentId: UUID,
 ): ArtifactDisclosure {
-  if (!ctx) return "full"
-  if (ctx.requesterEntityId === agentId) return "full"
-  const actor = actorFromAccessContext(ctx, agentId)
+  const context = readAccessContextWords(ctx)
+  if (!context.present) return "full"
+  const requester = context.requesterEntityId
+  if (typeof requester === "string" && requester.length > 0 && requester === agentId) {
+    return "full"
+  }
+  const words = readArtifactRecordWords(record)
+  const role = context.isOwner || context.role === "OWNER"
+    ? "OWNER"
+    : context.role === "ADMIN" || context.role === "USER" || context.role === "GUEST"
+      ? context.role
+      : "UNRESOLVED"
+  if (role === "OWNER" || role === "ADMIN") return "full"
 
-  if (actor.role === "OWNER" || actor.role === "ADMIN") return "full"
-  const grants = record.grants ?? record.share?.grants
+  if (words.grantList.unreadable || words.grantsUnreadable) {
+    return "none"
+  }
   let hasFullGrant = false
-  for (const grant of grants ?? []) {
-    if (grant.entityId !== ctx.requesterEntityId) continue
+  for (const grant of words.grantList.grants) {
+    if (typeof requester !== "string" || requester.length === 0) break
+    if (grant.entityId !== requester) continue
     if (grant.mode !== "full") return "redacted"
     hasFullGrant = true
   }
   if (hasFullGrant) return "full"
 
+  if (!isMemoryScope(words.scope)) return "none"
   if (
-    actor.role === "UNRESOLVED"
-    && record.scope !== "global"
-    && record.scope !== "shared"
-    && record.scope !== "room"
+    role === "UNRESOLVED"
+    && words.scope !== "global"
+    && words.scope !== "shared"
+    && words.scope !== "room"
   ) {
     return "none"
   }
-  const ladderActor = actor.role === "UNRESOLVED" ? { ...actor, role: "USER" as const } : actor
-  return canReadScope(record.scope, record.scopedEntityId, ladderActor)
+  const actor: ScopeActor = {
+    entityId: (typeof requester === "string" ? requester : "") as UUID,
+    role: (role === "UNRESOLVED" ? "USER" : role) as ScopeActor["role"],
+  }
+  return canReadScope(words.scope, words.scopedEntityId as UUID | undefined, actor)
     ? "full"
     : "none"
 }
@@ -138,13 +147,5 @@ export function selectDisclosedArtifactUrl(
   disclosure: ArtifactDisclosure,
   urls: ArtifactVariantUrls,
 ): DisclosedArtifactUrl | null {
-  if (disclosure === "none") return null
-  if (disclosure === "redacted") {
-    return typeof urls.redactedUrl === "string" && urls.redactedUrl.length > 0
-      ? { disclosure, url: urls.redactedUrl, redacted: true }
-      : null
-  }
-  return typeof urls.fullUrl === "string" && urls.fullUrl.length > 0
-    ? { disclosure, url: urls.fullUrl, redacted: false }
-    : null
+  return readDisclosedUrlWords(disclosure, urls)
 }
