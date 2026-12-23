@@ -1,0 +1,29 @@
+// spec/os/android/camera.md, "Story: See the live view I opened"
+import { assert, it } from "@effect/vitest"
+import { cameraClient } from "../../src/bridges/camera.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no camera frame is read with a side it cannot have", () => effect {
+  let devices: unknown
+  let photo: unknown
+  let video: unknown
+  const camera = cameraClient({ getDevices: async () => devices, capturePhoto: async () => photo, stopRecording: async () => video } as unknown as Parameters<typeof cameraClient>[0])
+  const device = { deviceId: "back", label: "Back", direction: "back", hasFlash: true, hasZoom: true, maxZoom: 8, supportedResolutions: [{ width: 1280, height: 720 }], supportedFrameRates: [30] }
+  for (const bad of [{ width: 0, height: 720 }, { width: 1280, height: -720 }, { width: 1280.5, height: 720 }]) {
+    devices = { devices: [{ ...device, supportedResolutions: [bad] }] }
+    assert.strictEqual(try promise(() => failureOf(camera.getDevices())), "MalformedReply")
+  }
+  photo = { format: "jpeg", width: 0, height: 720 }
+  assert.strictEqual(try promise(() => failureOf(camera.capturePhoto())), "MalformedReply")
+  for (const height of [-720, 720.5]) {
+    video = { path: "/tmp/clip.mp4", duration: 5, width: 1280, height, fileSize: 1024, mimeType: "video/mp4" }
+    assert.strictEqual(try promise(() => failureOf(camera.stopRecording())), "MalformedReply")
+  }
+  devices = { devices: [device] }
+  assert.strictEqual((try promise(() => camera.getDevices())).devices[0]?.deviceId, "back")
+  photo = { format: "jpeg", width: 1280, height: 720 }
+  assert.strictEqual((try promise(() => camera.capturePhoto())).width, 1280)
+  video = { path: "/tmp/clip.mp4", duration: 5, width: 1280, height: 720, fileSize: 1024, mimeType: "video/mp4" }
+  assert.strictEqual((try promise(() => camera.stopRecording())).height, 720)
+})
