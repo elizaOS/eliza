@@ -560,6 +560,10 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(clipRead.text, "copied-secret-free")
         assert.strictEqual(looksLikeExplicitComputerUseRequest("use computer use to click Save"), true)
         assert.strictEqual(looksLikeExplicitComputerUseRequest("use computer use to click Save, actually don't do that"), false)
+        assert.strictEqual(looksLikeExplicitComputerUseRequest("don't ever use computer use to click Save"), false)
+        assert.strictEqual(looksLikeExplicitComputerUseRequest("do not under any circumstances use computer use to click Save"), false)
+        assert.strictEqual(looksLikeExplicitComputerUseRequest("don’t use computer use to click Save"), false)
+        assert.strictEqual(looksLikeExplicitComputerUseRequest("I don't mind, use computer use to click Save"), true)
         assert.strictEqual(createComputerUseDirectRoutingRule().id, "computer-use.explicit-host-control")
       })
     },
