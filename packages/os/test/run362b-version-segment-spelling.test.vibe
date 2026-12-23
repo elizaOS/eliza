@@ -9,4 +9,16 @@ it("A version orders by the segments it writes", () => {
   assert.isBelow(compareVersion("1.10", "1.1a"), 0)
   assert.isAbove(compareVersion("1.1a", "1.2"), 0)
   assert.isAbove(compareVersion("1.9007199254740993", "1.9007199254740992"), 0)
+  // Ordering semantics for non-numeric segments, pinned as intended:
+  // any suffixed segment sorts after every purely numeric one, a
+  // digit-less segment reads as 0 plus its suffix, an empty segment
+  // sits between 0 and 0a, suffixes compare lexicographically, and a
+  // signed segment is a suffixed one.
+  assert.isAbove(compareVersion("1.0a", "1.999"), 0)
+  assert.strictEqual(compareVersion("1.a", "1.0a"), 0)
+  assert.isAbove(compareVersion("1.", "1.0"), 0)
+  assert.isBelow(compareVersion("1.", "1.0a"), 0)
+  assert.isAbove(compareVersion("1.2.", "1.2"), 0)
+  assert.isBelow(compareVersion("1.1a10", "1.1a2"), 0)
+  assert.isAbove(compareVersion("1.-1", "1.0"), 0)
 })
