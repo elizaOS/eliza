@@ -381,10 +381,21 @@ function makeMockContactsBridge(): NativeContactsBridge {
     },
     updateContact: (personId: string, payloadJson: string) => {
       const existing = store.get(personId)
-      const patch = parseJsonSafe<{ firstName?: string; lastName?: string }>(payloadJson)
+      const patch = parseJsonSafe<{
+        firstName?: string
+        lastName?: string
+        removePhones?: string[]
+        removeEmails?: string[]
+      }>(payloadJson)
       if (!existing || !patch) return JSON.stringify({ ok: false, error: "not_found" })
       if (patch.firstName !== undefined) existing.firstName = patch.firstName
       if (patch.lastName !== undefined) existing.lastName = patch.lastName
+      if (patch.removePhones) {
+        existing.phones = existing.phones.filter((phone) => !patch.removePhones!.includes(phone.value))
+      }
+      if (patch.removeEmails) {
+        existing.emails = existing.emails.filter((email) => !patch.removeEmails!.includes(email.value))
+      }
       return JSON.stringify({ ok: true, id: personId })
     },
     deleteContact: (personId: string) => {
@@ -759,6 +770,23 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
     assert.strictEqual(contactsUpdateRemoveRes.success, true)
     assert.strictEqual(contactsSlashRes.success, false)
     assert.strictEqual(await deleteContact(createdId!), true)
+    const carolId = await addContact({
+      firstName: "Carol",
+      phones: [{ value: "+1 (555) 999-0000" }],
+      emails: [{ value: "Carol@Example.com" }],
+    })
+    assert.isNotNull(carolId)
+    assert.strictEqual(
+      await updateContact(carolId!, {
+        removePhones: ["+15559990000"],
+        removeEmails: ["carol@example.com"],
+      }),
+      true,
+    )
+    const carol = (await listAllContacts()).find((contact) => contact.id === carolId)
+    assert.deepStrictEqual(carol?.phones, [])
+    assert.deepStrictEqual(carol?.emails, [])
+    assert.strictEqual(await deleteContact(carolId!), true)
 
     const capProv = await imessageCapabilitiesProvider.get(harness.runtime, dummyMsg, dummyState)
     const ctxProv = await imessageContextProvider.get(harness.runtime, dummyMsg, dummyState)

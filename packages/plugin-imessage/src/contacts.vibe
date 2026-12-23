@@ -315,6 +315,29 @@ export async function addContact(input: NewContactInput): Promise<string | null>
   return response?.id ?? null
 }
 
+async function resolveStoredRemoveValues(personId: string, patch: ContactPatch): Promise<ContactPatch> {
+  if ((patch.removePhones?.length ?? 0) === 0 && (patch.removeEmails?.length ?? 0) === 0) return patch
+  const person = (await listAllContacts()).find((contact) => contact.id === personId)
+  if (!person) return patch
+  const exactStoredValues = (
+    requested: readonly string[],
+    stored: ReadonlyArray<{ readonly value: string }>,
+  ): string[] =>
+    requested.flatMap((value) => {
+      const normalized = normalizeContactHandle(value)
+      if (!normalized) return [value]
+      const matches = stored
+        .filter((entry) => normalizeContactHandle(entry.value) === normalized)
+        .map((entry) => entry.value)
+      return matches.length > 0 ? matches : [value]
+    })
+  return {
+    ...patch,
+    removePhones: patch.removePhones ? exactStoredValues(patch.removePhones, person.phones) : patch.removePhones,
+    removeEmails: patch.removeEmails ? exactStoredValues(patch.removeEmails, person.emails) : patch.removeEmails,
+  }
+}
+
 export async function updateContact(personId: string, patch: ContactPatch): Promise<boolean> {
   if (!isValidIMessageContactId(personId)) return false
   if (
@@ -327,7 +350,10 @@ export async function updateContact(personId: string, patch: ContactPatch): Prom
   ) {
     return true
   }
-  const response = await callContactsBridge("updateContact", (b) => b.updateContact(personId, JSON.stringify(patch)))
+  const resolvedPatch = await resolveStoredRemoveValues(personId, patch)
+  const response = await callContactsBridge("updateContact", (b) =>
+    b.updateContact(personId, JSON.stringify(resolvedPatch)),
+  )
   return response !== null
 }
 
