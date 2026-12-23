@@ -153,6 +153,24 @@ it.effect(`Drive all 9 TODO umbrella action branches and currentTodosProvider th
     const afterClearCtx = await currentTodosProvider.get(runtime, msg(24, "show"), { values: {}, data: {}, text: "" })
     assert.strictEqual(afterClearCtx.text, "")
     assert.strictEqual(todosPlugin.name, "@elizaos/plugin-todos")
+
+    const ownedRuntime = makeRuntime(ENTITY_ID)
+    const ownedService = new TodosService(ownedRuntime)
+    void ownedService
+    const guestMsg = (n: number, text: string): Memory => ({ ...msg(n, text), entityId: "00000000-0000-0000-0000-000000000604" as UUID })
+    const guestCreate = await todosAction.handler(ownedRuntime, guestMsg(30, "add secret"), undefined, {
+      parameters: { action: "create", content: "Guest task" },
+    })
+    assert.isFalse(guestCreate?.success)
+    const guestClear = await todosAction.handler(ownedRuntime, guestMsg(31, "clear"), undefined, {
+      parameters: { action: "clear", confirmed: true },
+    })
+    assert.isFalse(guestClear?.success)
+    const ownerList = await todosAction.handler(ownedRuntime, msg(32, "list"), undefined, {
+      parameters: { action: "list_todos" },
+    })
+    assert.isTrue(ownerList?.success)
+    assert.include(ownerList?.text ?? "", "empty")
   })
 })
 
