@@ -46,6 +46,7 @@ import { checkAlchemy, installQuintEvaluator } from "./doctor.ts";
 import { buildTokenProject } from "./design/project.ts";
 import { GITIGNORE_ENTRIES } from "./upgrade.ts";
 import { designTokens, vibelangHmrGuard } from "./vite.ts";
+import { extractConjunctSpans, findDefBodySpan } from "./mutate.ts";
 
 process.env.PATH = [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter);
 
@@ -567,6 +568,12 @@ import(${JSON.stringify(fixtureModule)}).then(({ explored }) => {
     assert.ok(!fs.existsSync(path.join(compact, "gen/traces")), "the ordinary check reused the compact seed");
     assert.deepEqual(fallbackRes.results, warm.results);
     assert.ok(fs.existsSync(path.join(fallback, "gen/traces")), "the ordinary check recomputed a damaged result");
+  });
+
+  test("mutation splits a guard's conjuncts past a block comment, not inside it", () => {
+    const qnt = "module m {\npure def canGo(x: int): bool = x > 0 /* and (x < 100 */ and x < 10\n}\n";
+    const spans = extractConjunctSpans(qnt, findDefBodySpan(qnt, "canGo")!);
+    assert.deepEqual(spans.map((span) => span.text), ["x > 0 /* and (x < 100 */", "x < 10"]);
   });
 
   test("collection operations preserve structural equality, total lookups and exact integer results", async () => {
