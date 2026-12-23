@@ -1,0 +1,45 @@
+// spec/agent/deviceActions/telephony.md, "A keypad, a Messages draft or a who-texted-me read runs without its card only as the owner asked"
+import { assert, it } from "@effect/vitest"
+import { opensNamedThread, telephonyFamily } from "../src/device-actions/proposal/families/telephony.vibe"
+
+it.effect("telephonyFamily.prepare leaves arrays intact instead of converting them into plain objects and uses own property checks", effect () => {
+  const arr = ["a", "b"]
+  const preparedArr = telephonyFamily.prepare!(arr)
+
+  const proto = { type: "sms_compose", draft: false, body: "   " }
+  const objWithInherited = Object.assign(Object.create(proto) as Record<string, unknown>, {
+    draft: true,
+    body: "hello",
+  })
+  const preparedObj = telephonyFamily.prepare!(objWithInherited) as Record<string, unknown>
+
+  try Effect.try(() => {
+    assert.isTrue(Array.isArray(preparedArr))
+    assert.deepStrictEqual(preparedArr, ["a", "b"])
+    assert.strictEqual(preparedObj.draft, true)
+    assert.strictEqual(preparedObj.body, "hello")
+  })
+})
+
+it.effect("opensNamedThread ignores inherited recipientKind and rejects array inputs", effect () => {
+  const validWithInherited = Object.assign(
+    Object.create({ recipientKind: "number" }) as Record<string, unknown>,
+    {
+      type: "sms_compose",
+      draft: true,
+      target: { kind: "contact", query: "Sam" },
+    },
+  )
+  const ownWrongKind = {
+    type: "sms_compose",
+    draft: true,
+    target: { kind: "contact", query: "Sam" },
+    recipientKind: "number",
+  }
+
+  try Effect.try(() => {
+    assert.isTrue(opensNamedThread(validWithInherited, "Sam"))
+    assert.isFalse(opensNamedThread(ownWrongKind, "Sam"))
+    assert.isFalse(opensNamedThread(["sms_compose"], "Sam"))
+  })
+})

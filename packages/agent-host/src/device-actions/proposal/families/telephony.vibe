@@ -399,8 +399,8 @@ export function namedThreadRequest(turn: DeviceTurn): string | undefined {
   if (turn.negotiation.tag !== "Negotiated" || !turn.completedActionNavigation || message.content.source !== "device" ||
       (channelType !== undefined && channelType !== "DM") || message.content.task !== undefined || message.content.inReplyTo !== undefined ||
       message.content.attachments?.length || observation?.view !== "home" || observation.sensitive !== false ||
-      ownerText.length > 180 || /[\r\n]/u.test(ownerText) || phoneReadOutOfScope(ownerText)) return undefined
-  if (typeof metadata === "object" && metadata !== null && ("pendingReviews" in metadata || "replyToMessageId" in metadata)) return undefined
+      ownerText.length > 180 || /[\r\n\u2028\u2029]/u.test(ownerText) || phoneReadOutOfScope(ownerText)) return undefined
+  if (typeof metadata === "object" && metadata !== null && (Object.hasOwn(metadata, "pendingReviews") || Object.hasOwn(metadata, "replyToMessageId"))) return undefined
   const query = /^(?:(?:can|could|would|will) you )?(?:please )?open (?:my |the )?(?:messages|texts|text messages|sms) with (\p{L}[\p{L}\p{M}'’-]*(?: \p{L}[\p{L}\p{M}'’-]*){0,2})[.!?]?$/iu.exec(ownerText.trim())?.[1]
   if (!query || !query.split(" ").every(word => writesContactName(ownerText, word)) ||
       /\b(?:then|also|via|not|except|instead|only|last|latest|previous|sender|today|yesterday|again|read|reply|delete)\b/iu.test(query)) return undefined
@@ -418,7 +418,7 @@ export function namedThreadRequest(turn: DeviceTurn): string | undefined {
 }
 
 export function opensNamedThread(input: unknown, query: string): boolean {
-  if (typeof input !== "object" || input === null || ("recipientKind" in input && input.recipientKind !== "named")) return false
+  if (typeof input !== "object" || input === null || Array.isArray(input) || (Object.hasOwn(input, "recipientKind") && (input as { recipientKind?: unknown }).recipientKind !== "named")) return false
   const operation = readOperation(prepared(input))?.operation
   if (operation?.type !== "sms_compose" || !opensConversation(operation)) return false
   const target = smsComposeTarget(operation)
@@ -558,12 +558,13 @@ effect function targetGrounding(operation: DeviceOperation, turn: DeviceTurn, as
 
 function prepared(operation: unknown): unknown {
   const dialed = withDialNumber(operation)
-  if (typeof dialed !== "object" || dialed === null) return dialed
-  const compose = "type" in dialed && dialed.type === "sms_compose"
-  const unsent = compose && "draft" in dialed && dialed.draft === false
-  const blank = compose && "body" in dialed && typeof dialed.body === "string" && dialed.body.trim() === ""
-  const everyone = "type" in dialed && dialed.type === "messages_read_recent" && "person" in dialed && typeof dialed.person === "string" && dialed.person.trim() === ""
-  return Object.fromEntries(Object.entries(dialed).filter(([key]) =>
+  if (typeof dialed !== "object" || dialed === null || Array.isArray(dialed)) return dialed
+  const record = dialed as Record<string, unknown>
+  const compose = Object.hasOwn(record, "type") && record.type === "sms_compose"
+  const unsent = compose && Object.hasOwn(record, "draft") && record.draft === false
+  const blank = compose && Object.hasOwn(record, "body") && typeof record.body === "string" && record.body.trim() === ""
+  const everyone = Object.hasOwn(record, "type") && record.type === "messages_read_recent" && Object.hasOwn(record, "person") && typeof record.person === "string" && record.person.trim() === ""
+  return Object.fromEntries(Object.entries(record).filter(([key]) =>
     !askedKeys.has(key) && !(unsent && key === "draft") && !(blank && key === "body") && !(everyone && key === "person")))
 }
 
