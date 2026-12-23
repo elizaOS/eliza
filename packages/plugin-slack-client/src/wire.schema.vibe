@@ -15,8 +15,9 @@ export const SlackSignInStartWire = Schema.Struct({ authorizeUrl: Text, state: T
 export const SlackSignInReturnWire = Schema.Struct({ code: Text, state: Text })
 export const SlackSignedOutWire = Schema.Struct({ ok: Schema.Literal(true), revoked: Schema.Boolean })
 
+const ConversationText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackConversationWire = Schema.Struct({
-  id: Text, kind: SlackConversationKind, name: Text, title: Text, latestTs: Text, lastRead: Text,
+  id: ConversationText, kind: SlackConversationKind, name: Text, title: Text, latestTs: Text, lastRead: Text,
   counted: Schema.Boolean, unread: Count, unreadAtLeast: Schema.Boolean, mentions: Count, threadReplies: Count, muted: Schema.Boolean,
   peer: Schema.optionalKey(Text),
   peerImage: Schema.optionalKey(Text),
