@@ -31,7 +31,7 @@ function namesOtherInbox(request: string): boolean {
 }
 
 function requestedBothInboxes(request: string): boolean {
-  const words = request.trim().replace(politeLead, "").replace(/[.!?]+$/, "")
+  const words = request.normalize("NFKC").trim().replace(/\s+/gu, " ").replace(politeLead, "").replace(/[.!?]+$/u, "").replace(/,? please$/iu, "")
   if (!readCommand.test(words)) return false
   const sources = words.split(sourceJoin).map((clause) => clause
     .replace(readCommand, "")
@@ -51,7 +51,7 @@ export function phoneReadOutOfScope(request: string): boolean {
 }
 
 const reviewWords = "(?:ask(?: me)? first|let me (?:approve|review|see)(?: it)? first|show (?:it to )?me first|show me the approval|(?:ask|wait) for my approval(?: first)?)"
-const askFirst = new RegExp(`^${reviewWords}[:;,?.! ]+|[:;,?.! ]+(?:and |but )?${reviewWords}$`, "iu")
+const askFirst = new RegExp(`^${reviewWords}[:;,?.! ]+(?:(?:and|but) )?|[:;,?.! ]+(?:and |but )?${reviewWords}$`, "iu")
 const latestText = /^(?:(?:texted|messaged) me (?:last|most recently|just now)|(?:last|just) (?:texted|messaged) me)$/iu
 
 function senderWords(request: string): string {

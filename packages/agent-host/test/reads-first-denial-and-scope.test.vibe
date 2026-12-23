@@ -1,0 +1,29 @@
+// spec/agent/conversation/planning.md, "A question about the phone's texts or calls answered without reading them in this turn is asked to read them, and a sentence that they were not read is the last resort"; spec/agent/deviceActions/telephony.md, "A latest-sender read names the whole address only when the owner asked for the whole number, on a phone that names it"
+import { assert, it } from "@effect/vitest"
+import { excludesPhoneRead, phoneReadOutOfScope, senderAddressRequest } from "../src/device-actions/proposal/reads-first.vibe"
+
+it.effect("reads-first honors text-message/call-history denials, trailing politeness in dual-inbox scope, and leading review clauses", effect () => {
+  // Explicit owner denial mentioning compound phrases ("text messages", "SMS messages", "call history", "call logs")
+  assert.strictEqual(excludesPhoneRead("Show me my schedule and don't read my text messages"), true)
+  assert.strictEqual(excludesPhoneRead("Please do not check my SMS messages"), true)
+  assert.strictEqual(excludesPhoneRead("Never access my call history"), true)
+  assert.strictEqual(excludesPhoneRead("Don't read my call logs"), true)
+  // Ordinary phone read requests remain unexcluded
+  assert.strictEqual(excludesPhoneRead("Show me my recent text messages"), false)
+
+  // Dual-inbox requests with trailing politeness stay in scope for phone texts
+  assert.strictEqual(phoneReadOutOfScope("Check my texts and Slack, please"), false)
+  assert.strictEqual(phoneReadOutOfScope("Read my text messages and Gmail, please."), false)
+  // Single non-phone inbox still out of scope
+  assert.strictEqual(phoneReadOutOfScope("Check my Slack messages, please"), true)
+
+  // Leading review clause followed by a conjunction still recognizes full-number request as "review"
+  assert.strictEqual(
+    senderAddressRequest("Ask me first, and show me the full phone number of my latest text sender"),
+    "review",
+  )
+  assert.strictEqual(
+    senderAddressRequest("Let me approve it first, and tell me the complete number that texted me last"),
+    "review",
+  )
+})
