@@ -1084,7 +1084,15 @@ function workflowRuns(
 
   effect function executions(id: string) {
     try definitionOf(id)
-    return { executions: (try db(store.runs({ owner, workflowId: id }))).toReversed().slice(0, 100).map(runView) }
+    const rows = (try db(store.runs({ owner, workflowId: id }))).toReversed()
+    const unfinished = rows.filter((row) => !row.finished).length
+    let finishedKept = 0
+    const kept = rows.filter((row) => {
+      if (!row.finished) return true
+      finishedKept += 1
+      return finishedKept <= Math.max(0, 100 - unfinished)
+    })
+    return { executions: kept.map(runView) }
   }
 
   effect function execution(runId: string) {

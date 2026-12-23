@@ -2303,3 +2303,24 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     unfiltered: [true, ["Taco Night Prep"]],
   }))
 })
+
+it.live(`Keep an unfinished run in the executions list past a hundred newer finished runs (spec/workflow/execution.md, "Story: Recover a parked workflow without creating a second execution")`, effect () => {
+  const rig = try harness()
+  const { receipt } = try saved(rig, greeting)
+  const first = try rig.client.run(receipt.workflowId, receipt.versionId, () => succeed(undefined))
+  try settled(rig.client, first)
+  try promise(() => plant(rig.host.sql, [
+    `INSERT INTO workflow_runs (id, workflow_id, owner, finished, created_at, data)
+     SELECT 'planted-waiting', workflow_id, owner, false, created_at - 100000,
+       jsonb_set(jsonb_set(jsonb_set(jsonb_set(data, '{id}', '"planted-waiting"'), '{finished}', 'false'), '{status}', '"waiting-approval"'), '{events}', '[]')
+     FROM workflow_runs WHERE workflow_id = '${receipt.workflowId}' LIMIT 1`,
+    `INSERT INTO workflow_runs (id, workflow_id, owner, finished, created_at, data)
+     SELECT 'planted-finished-' || n, workflow_id, owner, true, created_at + n * 1000,
+       jsonb_set(jsonb_set(data, '{id}', to_jsonb('planted-finished-' || n)), '{events}', '[]')
+     FROM workflow_runs, generate_series(1, 100) AS n WHERE workflow_id = '${receipt.workflowId}' AND id = '${first.id}'`,
+  ]))
+  const listed = try rig.client.executions(receipt.workflowId)
+  try check(() => assert.deepStrictEqual(
+    [listed.length, listed[0]?.id, listed.some((run) => run.id === "planted-waiting" && !run.finished), listed.some((run) => run.id === first.id)],
+    [100, "planted-finished-100", true, false]))
+})
