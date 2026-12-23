@@ -193,8 +193,32 @@ effect function write(host: ApprovalsHost, next: Queue, adding: Details | undefi
   if (!kept) throw new ApprovalsUnavailable({ reason: "the store did not keep the approval queue" })
 }
 
-effect function machineFor(host: ApprovalsHost, adding?: Details) {
-  return try machineOver(effect () => (try read(host)).queue, (next) => orDie(write(host, next, adding)))
+effect function runWithMachine<A, E>(
+  host: ApprovalsHost,
+  adding: Details | undefined,
+  work: (machine: Effect.Success<ReturnType<typeof machineOver<ApprovalsUnavailable>>>) => A!E,
+): A!(E | ApprovalsUnavailable) {
+  let storageError: ApprovalsUnavailable | undefined
+  const load = effect () => {
+    const stored = read(host) catch effect (error) => {
+      storageError = error
+      throw error
+    }
+    return stored.queue
+  }
+  const keep = effect (next: Queue) => {
+    try orDie(effect {
+      write(host, next, adding) catch effect (error) => {
+        storageError = error
+        throw error
+      }
+    })
+  }
+  const machine = try machineOver(load, keep)
+  const ran = try exit(work(machine))
+  if (Exit.isSuccess(ran)) return ran.value
+  if (storageError !== undefined) throw storageError
+  return try Effect.failCause(ran.cause)
 }
 
 effect function execute(host: ApprovalsHost, executor: CalendarApprovalExecutor, record: ApprovalRecord): LedgerOutcome!! {
@@ -231,13 +255,14 @@ export function approvalQueue(host: ApprovalsHost): ApprovalQueue {
   }
 
   effect function lapseDue(id: string): boolean!ApprovalsUnavailable {
-    const machine = try machineFor(host)
-    const before = try read(host)
-    const held = before.details.get(id)
-    const due = held !== undefined && Date.parse(held.expiresAt) <= (try host.now)
-    if (!due || !canLapse(before.queue, id)) return false
-    try orDie(machine.send({ type: "lapse", id }))
-    return true
+    return try runWithMachine(host, undefined, effect (machine) => {
+      const before = try read(host)
+      const held = before.details.get(id)
+      const due = held !== undefined && Date.parse(held.expiresAt) <= (try host.now)
+      if (!due || !canLapse(before.queue, id)) return false
+      try orDie(machine.send({ type: "lapse", id }))
+      return true
+    })
   }
 
   effect function request(row: NewApproval): ApprovalRecord!(ApprovalsUnavailable | RequestRefused) {
@@ -246,16 +271,18 @@ export function approvalQueue(host: ApprovalsHost): ApprovalQueue {
     if (Option.isNone(parsed) || expiresAt === undefined) throw new RequestRefused({ id: row.id, reason: "invalid" })
     const at = try stamp(try host.now)
     const details: Details = { ...parsed.value, expiresAt, createdAt: at, updatedAt: at }
-    const machine = try machineFor(host, details)
-    machine.send({ type: "request", id: details.id, kind: kindOfAction(details.action) }) catch effect () => {
-      throw new RequestRefused({ id: details.id, reason: "duplicate" })
-    }
+    try runWithMachine(host, details, effect (machine) => {
+      machine.send({ type: "request", id: details.id, kind: kindOfAction(details.action) }) catch effect () => {
+        throw new RequestRefused({ id: details.id, reason: "duplicate" })
+      }
+    })
     return recordOf(details, "Pending")
   }
 
   effect function list(query: PageQuery): ApprovalRecord[]!(ApprovalsUnavailable | PageRefused) {
-    const machine = try machineFor(host)
-    const step = machine.send({ type: "list", query }) catch effect () => { throw new PageRefused({ limit: query.limit }) }
+    const step = try runWithMachine(host, undefined, effect (machine) => {
+      return machine.send({ type: "list", query }) catch effect () => { throw new PageRefused({ limit: query.limit }) }
+    })
     const { queue, details } = try read(host)
     return step.out.flatMap((reply) => {
       if (reply.tag !== "Listed") return []
@@ -283,20 +310,21 @@ export function approvalQueue(host: ApprovalsHost): ApprovalQueue {
 
   effect function resolve(id: string, decision: ApprovalDecision, revision: string): ApprovalResolution!ApprovalsUnavailable {
     try lapseDue(id)
-    const machine = try machineFor(host)
-    const { queue, details } = try read(host)
-    const row = rowAt(queue, id)
-    const held = details.get(id)
-    const reviewed = held !== undefined && recordOf(held, row.phase).revision === revision ? row.revision : -1
-    const executor = host.executor()
-    const ready = executor !== undefined
-    const ledgerDecides = verdict(id, row, decisions[decision], reviewed, ready, "ChangeSucceeded").phase
-      !== verdict(id, row, decisions[decision], reviewed, ready, "ChangeRetryable").phase
-    const outcome = ledgerDecides && held !== undefined && executor !== undefined ? try execute(host, executor, recordOf(held, row.phase)) : undefined
-    const step = try orDie(machine.send({
-      type: "resolve", id, decision: decisions[decision], reviewed, executorReady: ready, result: outcome?.result ?? "ChangeSucceeded",
-    }))
-    return try answer(id, decision, step, outcome)
+    return try runWithMachine(host, undefined, effect (machine) => {
+      const { queue, details } = try read(host)
+      const row = rowAt(queue, id)
+      const held = details.get(id)
+      const reviewed = held !== undefined && recordOf(held, row.phase).revision === revision ? row.revision : -1
+      const executor = host.executor()
+      const ready = executor !== undefined
+      const ledgerDecides = verdict(id, row, decisions[decision], reviewed, ready, "ChangeSucceeded").phase
+        !== verdict(id, row, decisions[decision], reviewed, ready, "ChangeRetryable").phase
+      const outcome = ledgerDecides && held !== undefined && executor !== undefined ? try execute(host, executor, recordOf(held, row.phase)) : undefined
+      const step = try orDie(machine.send({
+        type: "resolve", id, decision: decisions[decision], reviewed, executorReady: ready, result: outcome?.result ?? "ChangeSucceeded",
+      }))
+      return try answer(id, decision, step, outcome)
+    })
   }
 
   return {
