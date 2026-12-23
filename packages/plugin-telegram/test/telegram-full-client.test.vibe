@@ -795,6 +795,13 @@ it.live(`POST /bot-callback, GET /bot-commands, and POST /web-app enforce auth, 
     simple: false, chat: "user:2001", bot: "user:2001", url: unicodeReqUrl, platform: "android",
   })
 
+  fake.setWebViewUrl("https://mini.example.test/launch#tgWebAppData=ok")
+  const longBase = "https://mini.example.test/app?x="
+  const longUrl = longBase + "a".repeat(2048 - longBase.length)
+  const longWebApp = await run(phone.requestWebApp({ chat: "user:2001", url: longUrl }))
+  assert.deepStrictEqual(longWebApp, { url: "https://mini.example.test/launch#tgWebAppData=ok" })
+  assert.strictEqual(fake.webAppRequests.at(-1)?.url, longUrl)
+
   const webAppCallsBeforeBad = (fake.asked.get("messages.requestWebView") ?? 0) + (fake.asked.get("messages.requestSimpleWebView") ?? 0)
   for (const badWebApp of [
     { chat: "user:2001", url: "http://mini.example.test/app" },
