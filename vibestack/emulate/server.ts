@@ -985,7 +985,11 @@ function globToRegExp(pattern: string): RegExp {
     const ch = pattern[i]!;
     if (ch === "*") {
       if (pattern[i + 1] === "*") {
-        if (pattern[i + 2] === "/") {
+        if (i > 1 && pattern[i - 1] === "/" && i + 2 === pattern.length) {
+          // A trailing "/**" also matches the bare prefix itself ("/api/**" ~ "/api").
+          out = `${out.slice(0, -1)}(?:/.*)?`;
+          i += 1;
+        } else if (pattern[i + 2] === "/") {
           out += "(?:.*/)?";
           i += 2;
         } else {
