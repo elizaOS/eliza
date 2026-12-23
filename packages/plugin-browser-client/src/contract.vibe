@@ -166,14 +166,20 @@ export function browserCommandReloadRuns(action: BrowserHistoryAction, page: Bro
   return commandReloadRuns({ move: HISTORY_MOVES[action], page: carriedPage(page), ...surface })
 }
 
+function canonicalAddress(url: URL): string {
+  url.hash = ""
+  return url.href.replace(/%([0-9A-Fa-f]{2})/g, (found, hex: string) => {
+    const char = String.fromCharCode(Number.parseInt(hex, 16))
+    return /[A-Za-z0-9\-._~]/.test(char) ? char : `%${hex.toUpperCase()}`
+  })
+}
+
 export function browserReopenRefused(page: BrowserPage | undefined, destination: string, exactOpen: boolean): boolean {
   if (page === undefined || !("withheld" in page)) return false
   const current = URL.parse(page.url)
   const proposed = URL.parse(destination)
   if (current === null || proposed === null) return false
-  current.hash = ""
-  proposed.hash = ""
-  return pageReopenRefused(carriedPage(page), current.href === proposed.href, exactOpen)
+  return pageReopenRefused(carriedPage(page), canonicalAddress(current) === canonicalAddress(proposed), exactOpen)
 }
 
 export function browserControlReviewNotice(context: { readonly sensitive: boolean }): string | undefined {

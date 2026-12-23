@@ -1,0 +1,15 @@
+// spec/browser/control.md, "A reload of a page my phone withheld runs only after my review on the phone, or as the BROWSER command only when the model says I asked for it"
+import { describe, expect, it } from "@effect/vitest"
+import { browserReopenRefused } from "../src/index.vibe"
+
+describe("browserReopenRefused", () => {
+  const withheld = { url: "https://example.com/~user", withheld: "sensitive-page" } as never
+
+  it("refuses the withheld page however its unreserved characters are percent-encoded", () => {
+    expect(browserReopenRefused(withheld, "https://example.com/~user", false)).toBe(true)
+    expect(browserReopenRefused(withheld, "https://example.com/%7Euser", false)).toBe(true)
+    expect(browserReopenRefused(withheld, "https://example.com/%7e%75ser", false)).toBe(true)
+    expect(browserReopenRefused(withheld, "https://example.com/other", false)).toBe(false)
+    expect(browserReopenRefused(withheld, "https://example.com/%7Euser", true)).toBe(false)
+  })
+})
