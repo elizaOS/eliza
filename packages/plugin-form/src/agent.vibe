@@ -46,7 +46,8 @@ async function resolveTargetSession(
     return expectedPhases.includes(session.formPhase) ? { sessionId: requestedId, session } : undefined
   }
   const sessions = await service.listSessions(ownerId)
-  return sessions.find((record) => expectedPhases.includes(record.session.formPhase))
+  const matches = sessions.filter((record) => expectedPhases.includes(record.session.formPhase))
+  return matches.length === 1 ? matches[0] : undefined
 }
 
 export const formContextProvider: Provider = defineProvider(formContextInstance, {
@@ -56,12 +57,16 @@ export const formContextProvider: Provider = defineProvider(formContextInstance,
     if (service === null) return { text: "", values: {}, data: {} }
     const ownerId = String(message.entityId)
     const sessions = await service.listSessions(ownerId)
-    const active = sessions.find((record) => record.session.formPhase === "WorkingForm")
+    const working = sessions.filter((record) => record.session.formPhase === "WorkingForm")
+    const active = working.length === 1 ? working[0] : undefined
     const stashed = sessions.filter((record) => record.session.formPhase === "StashedForm")
-    if (active === undefined && stashed.length === 0) {
+    if (working.length === 0 && stashed.length === 0) {
       return { text: "", values: { hasActiveForm: false, stashedFormCount: 0 }, data: { active: null, stashed: [] } }
     }
     const lines: string[] = []
+    if (working.length > 1) {
+      lines.push(`Multiple active forms: ${working.map((record) => `${record.session.formId} (session ${record.sessionId})`).join(", ")}. Name a session to act on one.`)
+    }
     if (active !== undefined) {
       const { session } = active
       const confirmed = new Set(session.answers.filter((a) => a.certainty === "ConfirmedAnswer").map((a) => a.question))
@@ -84,12 +89,12 @@ export const formContextProvider: Provider = defineProvider(formContextInstance,
     return {
       text: lines.join("\n"),
       values: {
-        hasActiveForm: active !== undefined,
+        hasActiveForm: working.length > 0,
         activeFormId: active?.session.formId ?? "",
         activeSessionId: active?.sessionId ?? "",
         stashedFormCount: stashed.length,
       },
-      data: { active: active ?? null, stashed },
+      data: { active: active ?? null, activeForms: working, stashed },
     }
   },
 })
