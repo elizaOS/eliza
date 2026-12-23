@@ -277,10 +277,15 @@ export function buildInferenceFlowBreakdown(
   }
 }
 
+export function boundedInferenceSpans(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 module edge {
   import { ElizaError } from "./errors.vibe"
   import { runDetached } from "./edge.vibe"
   import {
+    boundedInferenceSpans,
     INFERENCE_MARKS,
     timeInferenceSpan,
     type InferenceMark,
@@ -338,7 +343,7 @@ module edge {
       this.label = args.label
       this.roomId = args.roomId ?? null
       this.t0EpochMs = args.t0EpochMs ?? Date.now()
-      this.maxSpans = Math.max(1, args.maxSpans ?? DEFAULT_MAX_SPANS)
+      this.maxSpans = Math.max(1, boundedInferenceSpans(args.maxSpans, DEFAULT_MAX_SPANS))
     }
 
     /** @throws {never} */
