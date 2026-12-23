@@ -77,8 +77,11 @@ export function rowOnDay(row: Pick<ShownRow, "begin" | "end">, day: number): boo
 
 export function searchWords(query: string): ReadonlyArray<string> {
   return query.toLocaleLowerCase().split(/\s+/)
-    .map((word) => word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
     .filter((word) => word !== "")
+    .map((word) => {
+      const stripped = word.replace(/^[^\p{L}\p{N}+#@$%&*=~^]+|[^\p{L}\p{N}+#@$%&*=~^]+$/gu, "")
+      return stripped.length >= 2 ? stripped : word
+    })
 }
 
 export function matchesSearch(row: Pick<ShownRow, "title" | "place" | "notes">, words: ReadonlyArray<string>): boolean {
