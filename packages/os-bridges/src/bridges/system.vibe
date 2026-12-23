@@ -280,8 +280,8 @@ function installedApp(value: unknown): InstalledApp | undefined {
   if (typeof value !== "object" || value === null) return undefined
   const app: Readonly<Record<string, unknown>> = { ...value }
   const { packageName, activityName, label, user, profile, locked, icon } = app
-  if (typeof packageName !== "string" || packageName === "" || typeof label !== "string") return undefined
-  if (activityName !== undefined && (typeof activityName !== "string" || activityName === "")) return undefined
+  if (typeof packageName !== "string" || packageName.trim() === "" || typeof label !== "string" || label.trim() === "") return undefined
+  if (activityName !== undefined && (typeof activityName !== "string" || activityName.trim() === "")) return undefined
   if (user !== undefined && (typeof user !== "string" || !USER_SERIAL.test(user))) return undefined
   if (profile !== undefined && (typeof profile !== "string" || !PROFILES.includes(profile))) return undefined
   if (locked !== undefined && typeof locked !== "boolean") return undefined
