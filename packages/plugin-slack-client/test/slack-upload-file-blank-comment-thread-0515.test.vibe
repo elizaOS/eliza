@@ -1,0 +1,13 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackUploadFileWire } from "../src/wire.schema.vibe"
+
+it("no Slack file is uploaded under a present comment or thread of blanks", () => {
+  const upload = { base64: "dGVzdA==", fileName: "note.txt", mimeType: "text/plain" }
+  const decode = Schema.decodeUnknownOption(SlackUploadFileWire)
+  assert.isTrue(Option.isNone(decode({ ...upload, comment: "" })))
+  assert.isTrue(Option.isNone(decode({ ...upload, initialComment: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...upload, threadTs: "\t" })))
+  assert.isTrue(Option.isSome(decode(upload)))
+  assert.isTrue(Option.isSome(decode({ ...upload, comment: "the notes", threadTs: "1700000000.000100" })))
+})
