@@ -1,0 +1,161 @@
+// spec/cloud/identity/sessions.md, "Story: Stay signed in"; spec/cloud/identity/sessions.md, "Story: Keep a tablet signed in to mail and calendar"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"
+import { assert, describe, it } from "@effect/vitest"
+import { activateLease, admitLeaseRefresh, offerLease, recordStepUp, revokeOthers } from "../../src/identity/sessions.vibe"
+import { check, sql, testCloud, type TestCloud } from "../support/cloud.vibe"
+import { seeded } from "../support/seeding.vibe"
+import { s256, signedIn } from "../support/identity-fixture.ts"
+
+const binding = {
+  clientId: "com.example.fixture",
+  environment: "staging",
+  redirectUri: "https://www.staging.example.com/apps/fixture/sign-in"
+}
+
+function bearer(token: string) {
+  return { authorization: `Bearer ${token}` }
+}
+
+function failure(body: unknown): unknown {
+  const refusal = body as { readonly error?: string; readonly reason?: string }
+  return [refusal.error, refusal.reason]
+}
+
+effect function signedInTablet(cloud: TestCloud, accessToken: string) {
+  const state = "s".repeat(43)
+  const verifier = "v".repeat(43)
+  const connected = try cloud.call("/api/v1/app-auth/connect", {
+    headers: bearer(accessToken),
+    json: { ...binding, state, codeChallenge: s256(verifier), codeChallengeMethod: "S256", deviceName: "Standing tablet" }
+  })
+  const minted = try cloud.call("/api/v1/app-auth/mobile/token", {
+    json: { ...binding, grantType: "authorization_code", code: (connected.body as { readonly code: string }).code, state, codeVerifier: verifier }
+  })
+  const key = minted.body as { readonly credentialId: string; readonly secret: string; readonly lease: { readonly refresh: string } }
+  try cloud.call("/api/v1/app-auth/mobile/ack", { json: { credentialId: key.credentialId, secret: key.secret } })
+  return { credentialId: key.credentialId, secret: key.secret, refresh: key.lease.refresh }
+}
+
+describe("Session and device lease standing enforcement", () => {
+  it.live("refuses browser session refresh when the account is inactive even if person epoch matches", () => scoped(effect {
+    const cloud = try testCloud()
+    const session = try signedIn(cloud, "inactive-refresh@example.com")
+    const before = try sql(cloud, "SELECT revision, access_digest, refresh_digest FROM sessions WHERE user_id = $1", [session.user.id])
+
+    // Account becomes inactive without an epoch move (e.g., partial/suspended/deleting state)
+    try sql(cloud, "UPDATE accounts SET status = 'deleting' WHERE key = $1", [session.user.id])
+
+    const refreshed = try cloud.call("/api/v1/auth/refresh", { json: { refreshToken: session.refreshToken } })
+    const after = try sql(cloud, "SELECT revision, access_digest, refresh_digest FROM sessions WHERE user_id = $1", [session.user.id])
+
+    try check(() => assert.deepStrictEqual(
+      { status: refreshed.status, error: failure(refreshed.body), unchanged: after },
+      { status: 401, error: ["authentication_required", "credential_revoked"], unchanged: before }
+    ))
+  }))
+
+  it.live("refuses device lease rotation when the bound grant is ended, epoch-mismatched, or the account is inactive", () => scoped(effect {
+    const cloud = try testCloud()
+    try seeded(cloud)
+
+    // Case 1: Bound grant is ended directly (phase = 'ended') while lease session row is still live
+    const endedOwner = try signedIn(cloud, "lease-ended-grant@example.com")
+    const endedTablet = try signedInTablet(cloud, endedOwner.accessToken)
+    const endedBefore = try sql(cloud, "SELECT revision, refresh_expires_at FROM sessions WHERE user_id = $1 AND kind = 'device_lease'", [endedOwner.user.id])
+    try sql(cloud, "UPDATE device_grants SET phase = 'ended' WHERE credential_id = $1", [endedTablet.credentialId])
+    const endedRotate = try cloud.call("/api/v1/app-auth/mobile/lease", { method: "POST", headers: bearer(endedTablet.refresh) })
+    const endedAfter = try sql(cloud, "SELECT revision, refresh_expires_at FROM sessions WHERE user_id = $1 AND kind = 'device_lease'", [endedOwner.user.id])
+
+    // Case 2: Account device_epoch moved past the bound grant's device_epoch
+    const epochOwner = try signedIn(cloud, "lease-epoch-moved@example.com")
+    const epochTablet = try signedInTablet(cloud, epochOwner.accessToken)
+    const epochBefore = try sql(cloud, "SELECT revision, refresh_expires_at FROM sessions WHERE user_id = $1 AND kind = 'device_lease'", [epochOwner.user.id])
+    try sql(cloud, "UPDATE accounts SET device_epoch = device_epoch + 1 WHERE key = $1", [epochOwner.user.id])
+    const epochRotate = try cloud.call("/api/v1/app-auth/mobile/lease", { method: "POST", headers: bearer(epochTablet.refresh) })
+    const epochAfter = try sql(cloud, "SELECT revision, refresh_expires_at FROM sessions WHERE user_id = $1 AND kind = 'device_lease'", [epochOwner.user.id])
+
+    // Case 3: Account status is inactive
+    const inactiveOwner = try signedIn(cloud, "lease-inactive-account@example.com")
+    const inactiveTablet = try signedInTablet(cloud, inactiveOwner.accessToken)
+    const inactiveBefore = try sql(cloud, "SELECT revision, refresh_expires_at FROM sessions WHERE user_id = $1 AND kind = 'device_lease'", [inactiveOwner.user.id])
+    try sql(cloud, "UPDATE accounts SET status = 'deleting' WHERE key = $1", [inactiveOwner.user.id])
+    const inactiveRotate = try cloud.call("/api/v1/app-auth/mobile/lease", { method: "POST", headers: bearer(inactiveTablet.refresh) })
+    const inactiveAfter = try sql(cloud, "SELECT revision, refresh_expires_at FROM sessions WHERE user_id = $1 AND kind = 'device_lease'", [inactiveOwner.user.id])
+
+    try check(() => assert.deepStrictEqual(
+      {
+        ended: [endedRotate.status, failure(endedRotate.body), endedAfter],
+        epoch: [epochRotate.status, failure(epochRotate.body), epochAfter],
+        inactive: [inactiveRotate.status, failure(inactiveRotate.body), inactiveAfter]
+      },
+      {
+        ended: [401, ["authentication_required", "credential_revoked"], endedBefore],
+        epoch: [401, ["authentication_required", "credential_revoked"], epochBefore],
+        inactive: [401, ["authentication_required", "credential_revoked"], inactiveBefore]
+      }
+    ))
+  }))
+
+  it.live("refuses recordStepUp, revokeOthers, and activateLease on an inactive account", () => scoped(effect {
+    const cloud = try testCloud()
+    try seeded(cloud)
+    const signed = try signedIn(cloud, "inactive-mutations@example.com")
+    const now = try Clock.currentTimeMillis
+    const sessionRow = (try sql(cloud, "SELECT key FROM sessions WHERE user_id = $1 AND kind = 'browser' LIMIT 1", [signed.user.id]))[0]
+    const sessionKey = String(sessionRow?.key ?? "")
+
+    // Prepare an offered lease on a fresh dummy grant while the account is still active
+    const offered = try cloud.store.transaction((tx) => offerLease(tx, { userId: signed.user.id, grantKey: "grant_inactive_test", now }))
+    try sql(cloud, "UPDATE accounts SET status = 'deleting' WHERE key = $1", [signed.user.id])
+
+    const stepUpError = try cloud.store.transaction((tx) => recordStepUp(tx, sessionKey, now + 1000)).pipe(
+      Effect.flip,
+      Effect.map((err) => err._tag === "Refused" ? [err.refusal.code, err.refusal.reason] : [err._tag])
+    )
+    const revokeOthersError = try cloud.store.transaction((tx) => revokeOthers(tx, sessionKey, signed.user.id, now + 1000)).pipe(
+      Effect.flip,
+      Effect.map((err) => err._tag === "Refused" ? [err.refusal.code, err.refusal.reason] : [err._tag])
+    )
+    const activateError = try cloud.store.transaction((tx) => activateLease(tx, "grant_inactive_test", now + 1000)).pipe(
+      Effect.flip,
+      Effect.map((err) => err._tag === "Refused" ? [err.refusal.code, err.refusal.reason] : [err._tag])
+    )
+    const leasePhase = (try sql(cloud, "SELECT state->>'phase' AS phase FROM sessions WHERE key = $1", [offered.sessionKey]))[0]?.phase
+
+    try check(() => assert.deepStrictEqual(
+      { stepUpError, revokeOthersError, activateError, leasePhase },
+      {
+        stepUpError: ["AuthenticationRequired", "CredentialRevoked"],
+        revokeOthersError: ["AuthenticationRequired", "CredentialRevoked"],
+        activateError: ["AuthenticationRequired", "CredentialRevoked"],
+        leasePhase: "Offered"
+      }
+    ))
+  }))
+
+  it.live("refuses admitLeaseRefresh on an ended grant before committing an offered pair while still allowing rotation of an expired-but-not-ended grant", () => scoped(effect {
+    const cloud = try testCloud()
+    try seeded(cloud)
+    const now = try Clock.currentTimeMillis
+
+    // Positive control: expired (not ended) grant with active account and matching epoch still rotates
+    const expiredOwner = try signedIn(cloud, "lease-expired-ok@example.com")
+    const expiredTablet = try signedInTablet(cloud, expiredOwner.accessToken)
+    try sql(cloud, "UPDATE device_grants SET phase = 'expired' WHERE credential_id = $1", [expiredTablet.credentialId])
+    const expiredRotate = try cloud.call("/api/v1/app-auth/mobile/lease", { method: "POST", headers: bearer(expiredTablet.refresh) })
+
+    // Offered pair must NOT commit in admitLeaseRefresh once bound grant is ended
+    const offeredOwner = try signedIn(cloud, "lease-offered-ended@example.com")
+    const offeredTablet = try signedInTablet(cloud, offeredOwner.accessToken)
+    const rotated = try cloud.call("/api/v1/app-auth/mobile/lease", { method: "POST", headers: bearer(offeredTablet.refresh) })
+    const offeredRefresh = (rotated.body as { readonly refresh: string }).refresh
+    const beforeCommit = try sql(cloud, "SELECT state->>'generation' AS gen, offered_refresh_digest IS NOT NULL AS has_offered FROM sessions WHERE user_id = $1 AND kind = 'device_lease'", [offeredOwner.user.id])
+    try sql(cloud, "UPDATE device_grants SET phase = 'ended' WHERE credential_id = $1", [offeredTablet.credentialId])
+    const admitted = try cloud.store.transaction((tx) => admitLeaseRefresh(tx, offeredRefresh, now + 1000))
+    const afterCommit = try sql(cloud, "SELECT state->>'generation' AS gen, offered_refresh_digest IS NOT NULL AS has_offered FROM sessions WHERE user_id = $1 AND kind = 'device_lease'", [offeredOwner.user.id])
+
+    try check(() => assert.deepStrictEqual(
+      { expiredStatus: expiredRotate.status, admitted, unchanged: afterCommit },
+      { expiredStatus: 200, admitted: { kind: "refused", reason: "CredentialRevoked" }, unchanged: beforeCommit }
+    ))
+  }))
+})
