@@ -76,7 +76,7 @@ export function quoteTweetText(text: string, quotedTweetId: string): string {
 export function boundedTweetMaxLength(maxLength: number): number {
   if (maxLength === Number.POSITIVE_INFINITY) return maxLength
   if (maxLength === Number.NEGATIVE_INFINITY) return 1
-  return Number.isNaN(maxLength) || Math.trunc(maxLength) <= 0 ? X_TWEET_MAX_LENGTH : Math.trunc(maxLength)
+  return Number.isNaN(maxLength) ? X_TWEET_MAX_LENGTH : Math.trunc(maxLength)
 }
 
 export function quoteThreadFirstChunkMaxLength(
