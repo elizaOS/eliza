@@ -1,0 +1,33 @@
+// spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"
+import { assert, it } from "@effect/vitest"
+import { agentClient } from "../../src/bridges/agent.vibe"
+import type { ElizaAgentPlugin } from "../../src/bridges/definitions/agent.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no recovery review is read holding a negative count or blank token", () => effect {
+  let review: unknown
+  let archive: unknown
+  const agent = agentClient({
+    reviewRecovery: async () => review,
+    archiveRecovery: async () => archive,
+  } as unknown as ElizaAgentPlugin)
+
+  for (const reply of [
+    { kind: "reviewable", reviewToken: "tok-1", retainedCount: -1 },
+    { kind: "reviewable", reviewToken: "", retainedCount: 2 },
+    { kind: "reviewable", reviewToken: "   ", retainedCount: 2 },
+  ]) {
+    review = reply
+    assert.strictEqual(try promise(() => failureOf(agent.reviewRecovery())), "MalformedReply")
+  }
+  archive = { kind: "archived", archivedCount: -1 }
+  assert.strictEqual(try promise(() => failureOf(agent.archiveRecovery({ reviewToken: "tok-1" }))), "MalformedReply")
+
+  review = { kind: "reviewable", reviewToken: "tok-1", retainedCount: 0 }
+  assert.strictEqual((try promise(() => agent.reviewRecovery())).kind, "reviewable")
+  archive = { kind: "archived", archivedCount: 0 }
+  assert.strictEqual((try promise(() => agent.archiveRecovery({ reviewToken: "tok-1" }))).kind, "archived")
+  review = { kind: "unavailable" }
+  assert.strictEqual((try promise(() => agent.reviewRecovery())).kind, "unavailable")
+})
