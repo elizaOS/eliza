@@ -168,7 +168,7 @@ export function browserCommandReloadRuns(action: BrowserHistoryAction, page: Bro
 
 function canonicalAddress(url: URL): string {
   url.hash = ""
-  return url.href.replace(/%([0-9A-Fa-f]{2})/g, (found, hex: string) => {
+  return url.href.replace(/%([0-9A-Fa-f]{2})/g, (_found, hex: string) => {
     const char = String.fromCharCode(Number.parseInt(hex, 16))
     return /[A-Za-z0-9\-._~]/.test(char) ? char : `%${hex.toUpperCase()}`
   })
