@@ -114,6 +114,7 @@ import {
   safeFetch,
   workspaceRoots,
 } from "./security.vibe"
+import { compareOrchestratorName } from "./name-order.vibe"
 import { reviewDiff } from "./verification.vibe"
 
 export const CODING_WORKSPACE_SERVICE_TYPE = "CODING_WORKSPACE_SERVICE"
@@ -161,7 +162,7 @@ export class WorkspaceRegistry {
   }
 
   list(): readonly WorkspaceRecord[] {
-    return [...this.records.values()].sort((a, b) => a.id.localeCompare(b.id))
+    return [...this.records.values()].sort((a, b) => compareOrchestratorName(a.id, b.id))
   }
 
   effect checkDiskBudget(rootDir?: string): { readonly allowed: boolean; readonly usedBytes: number; readonly freeBytes: number }!! {
@@ -330,7 +331,7 @@ export class CodingWorkspaceService extends Service {
   }
 
   listWorkspaces(): readonly WorkspaceResult[] {
-    return [...this.workspaces.values()].sort((a, b) => a.id.localeCompare(b.id))
+    return [...this.workspaces.values()].sort((a, b) => compareOrchestratorName(a.id, b.id))
   }
 
   getWorkspace(workspaceId: string): WorkspaceResult | undefined {

@@ -286,6 +286,7 @@ import {
   forwardableSubAgentEnv,
   resolveModelGatewayConfig,
 } from "./security.vibe"
+import { compareOrchestratorName } from "./name-order.vibe"
 import { cleanForChat, truncateTail } from "./optimization.vibe"
 import { captureGitBaseline, captureWorkspaceChangeSet, type GitBaselineSnapshot } from "./workspace.vibe"
 import { buildGoalPrompt, CompletionEnvelope, parseCompletionEnvelope, redactCodingMemoryText, reviewDiff } from "./verification.vibe"
@@ -447,7 +448,7 @@ export class InMemorySessionStore implements SessionStore {
   }
 
   list(): SessionInfo[] {
-    return [...this.sessions.values()].sort((a, b) => a.id.localeCompare(b.id))
+    return [...this.sessions.values()].sort((a, b) => compareOrchestratorName(a.id, b.id))
   }
 
   update(sessionId: string, patch: Partial<SessionInfo>): SessionInfo | undefined {

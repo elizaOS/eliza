@@ -74,6 +74,7 @@ import {
   sanitizeCompletionRelay,
 } from "./optimization.vibe"
 import { runFastCodeEval, type FastEvalFailure, type FastEvalResponse } from "./adapters.vibe"
+import { compareOrchestratorName } from "./name-order.vibe"
 import {
   type BuiltAppRecord,
   type WorkspaceChangeSet,
@@ -478,7 +479,7 @@ export function registerBuiltApp(record: BuiltAppRecord): BuiltAppRecord {
 }
 
 export function listBuiltApps(): readonly BuiltAppRecord[] {
-  return [...builtAppsRegistry.values()].sort((a, b) => a.slug.localeCompare(b.slug))
+  return [...builtAppsRegistry.values()].sort((a, b) => compareOrchestratorName(a.slug, b.slug) || compareOrchestratorName(a.target, b.target))
 }
 
 export function deleteBuiltApp(target: "custom" | "eliza-cloud", slug: string): boolean {

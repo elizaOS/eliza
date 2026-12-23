@@ -1,0 +1,141 @@
+// spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"; spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps"
+import { assert, it } from "@effect/vitest"
+import { InMemorySessionStore } from "../src/acp.vibe"
+import { compareOrchestratorName } from "../src/name-order.vibe"
+import { WaveSupervisor } from "../src/routing.vibe"
+import type { SessionInfo } from "../src/types.vibe"
+import { deleteBuiltApp, listBuiltApps, registerBuiltApp } from "../src/verification.vibe"
+import { WorkspaceRegistry } from "../src/workspace.vibe"
+
+// Distinct strings the default collator compares equal: composed vs
+// decomposed accents and a Hangul syllable vs its jamo spelling.
+const TIED_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["caf\u00e9", "cafe\u0301"],
+  ["\u00f1", "n\u0303"],
+  ["\u00fc", "u\u0308"],
+  ["\u00e5", "a\u030a"],
+  ["\u00e7", "c\u0327"],
+  ["\uac00", "\u1100\u1161"],
+]
+
+function permutations<T>(items: readonly T[]): T[][] {
+  if (items.length <= 1) return [[...items]]
+  const out: T[][] = []
+  for (let i = 0; i < items.length; i++) {
+    const rest = [...items.slice(0, i), ...items.slice(i + 1)]
+    for (const tail of permutations(rest)) out.push([items[i], ...tail])
+  }
+  return out
+}
+
+function session(id: string): SessionInfo {
+  return {
+    id,
+    name: id,
+    label: id,
+    agentType: "codex",
+    workdir: "/tmp",
+    status: "ready",
+    createdAt: "2026-12-24T00:00:00.000Z",
+    lastActivityAt: 0,
+    approvalPreset: "standard",
+    slotClass: "worker",
+    metadata: {},
+  }
+}
+
+it("orders collator-equal names by exact name, antisymmetrically", () => {
+  for (const [a, b] of TIED_PAIRS) {
+    assert.notStrictEqual(a, b)
+    assert.strictEqual(a.localeCompare(b), 0)
+    assert.notStrictEqual(compareOrchestratorName(a, b), 0)
+    assert.strictEqual(compareOrchestratorName(a, b), -compareOrchestratorName(b, a))
+    const sorted = [b, a].sort(compareOrchestratorName)
+    assert.deepStrictEqual(sorted, [a, b].sort())
+    assert.deepStrictEqual([a, b].sort(compareOrchestratorName), sorted)
+  }
+})
+
+it("gives one order for all 720 permutations of six tied names", () => {
+  const tied: string[] = []
+  for (const a of ["\u00e1", "a\u0301"])
+    for (const b of ["\u0107", "c\u0301"])
+      for (const c of ["\u00e9", "e\u0301"]) tied.push(a + b + c)
+  const six = tied.slice(0, 6)
+  assert.strictEqual(new Set(six).size, 6)
+  for (const x of six)
+    for (const y of six) assert.strictEqual(x.localeCompare(y), 0)
+  const orders = new Set(
+    permutations(six).map((p) => [...p].sort(compareOrchestratorName).join("|")),
+  )
+  assert.strictEqual(orders.size, 1)
+})
+
+it("keeps ordinary locale order and identical names at zero", () => {
+  assert.isTrue(compareOrchestratorName("apple", "banana") < 0)
+  assert.isTrue(compareOrchestratorName("a", "B") < 0)
+  assert.isTrue(compareOrchestratorName("sess-abc", "sess-abd") < 0)
+  assert.strictEqual(compareOrchestratorName("demo", "demo"), 0)
+})
+
+it("lists collator-equal built-app slugs in exact order, either registration order", () => {
+  for (const [a, b] of TIED_PAIRS) {
+    const expected = [a, b].sort()
+    for (const registration of [[a, b], [b, a]]) {
+      for (const slug of registration) {
+        registerBuiltApp({ target: "custom", slug, title: slug, url: "https://example.com", createdAt: "2026-12-24T00:00:00.000Z" })
+      }
+      try {
+        const listed = listBuiltApps().map((app) => app.slug).filter((slug) => slug === a || slug === b)
+        assert.deepStrictEqual(listed, expected)
+      } finally {
+        deleteBuiltApp("custom", a)
+        deleteBuiltApp("custom", b)
+      }
+    }
+  }
+})
+
+it("orders the same built-app slug by target, either registration order", () => {
+  for (const registration of [["custom", "eliza-cloud"], ["eliza-cloud", "custom"]] as const) {
+    for (const target of registration) {
+      registerBuiltApp({ target, slug: "tie-order-demo", title: "Demo", url: "https://example.com", createdAt: "2026-12-24T00:00:00.000Z" })
+    }
+    try {
+      const listed = listBuiltApps().filter((app) => app.slug === "tie-order-demo").map((app) => app.target)
+      assert.deepStrictEqual(listed, ["custom", "eliza-cloud"])
+    } finally {
+      deleteBuiltApp("custom", "tie-order-demo")
+      deleteBuiltApp("eliza-cloud", "tie-order-demo")
+    }
+  }
+})
+
+it("lists collator-equal session and workspace ids in exact order, either insertion order", () => {
+  for (const [a, b] of TIED_PAIRS) {
+    const expected = [a, b].sort()
+    for (const insertion of [[a, b], [b, a]]) {
+      const store = new InMemorySessionStore()
+      for (const id of insertion) store.create(session(id))
+      assert.deepStrictEqual(store.list().map((s) => s.id), expected)
+      const registry = new WorkspaceRegistry()
+      for (const id of insertion) {
+        registry.register({ id, path: "/tmp", kind: "scratch", createdAt: "2026-12-24T00:00:00.000Z", terminal: false })
+      }
+      assert.deepStrictEqual(registry.list().map((r) => r.id), expected)
+    }
+  }
+})
+
+it.effect("lists collator-equal wave ids in exact order, either opening order", () => effect {
+  for (const [a, b] of TIED_PAIRS) {
+    const ids = [`${a}:wave-1`, `${b}:wave-1`]
+    assert.strictEqual(ids[0].localeCompare(ids[1]), 0)
+    const expected = [...ids].sort()
+    for (const opening of [ids, [...ids].reverse()]) {
+      const waves = new WaveSupervisor()
+      for (const waveId of opening) try waves.stepWave(waveId, { type: "launchLane", laneCost: 1 })
+      assert.deepStrictEqual(waves.getWaveStatuses().map((w) => w.waveId), expected)
+    }
+  }
+})
