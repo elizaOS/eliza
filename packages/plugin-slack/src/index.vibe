@@ -151,6 +151,14 @@ export effect function createSlackInbound(runtime: IAgentRuntime, config: SlackI
   }
 }
 
+export function slackAttachmentFilename(...candidates: readonly (string | undefined)[]): string {
+  for (const candidate of candidates) {
+    const name = candidate?.trim()
+    if (name !== undefined && name !== "") return name
+  }
+  return "attachment"
+}
+
 export effect function connectSlackAccount(runtime: IAgentRuntime, config: SlackConnection) {
   const app = try Effect.try({ try: () => slackApp(config.botToken, config.appToken), catch: () => new SlackRequestFailed({ stage: "client" }) })
   const writer = try Effect.try({ try: () => slackWriter(config.botToken, { retryConfig: slackWriteRetries }), catch: () => new SlackRequestFailed({ stage: "client" }) })
@@ -185,7 +193,7 @@ export effect function connectSlackAccount(runtime: IAgentRuntime, config: Slack
       if (!(try Ref.get(active))) break
       const media = tryPromise(signal => fetchRemoteMedia({ url: attachment.url, maxBytes: 20 * 1024 * 1024, signal })) catch () => undefined
       if (media === undefined) { observed.push({ tag: "SlackPartRefused" }); continue }
-      const upload = { channel_id: channelId, file: media.buffer, filename: media.fileName ?? attachment.filename ?? "attachment" }
+      const upload = { channel_id: channelId, file: media.buffer, filename: slackAttachmentFilename(media.fileName, attachment.filename) }
       const threadId = target.threadId
       const uploaded = tryPromise(() => threadId
         ? writer.files.uploadV2({ ...upload, thread_ts: threadId })
