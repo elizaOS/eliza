@@ -1,0 +1,21 @@
+// spec/os/android/noticeRoutes.md, "An approval notice has one identity per approval, bound to its exact run route"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+import type { NotificationsNativePlugin } from "../../src/bridges/definitions/notices.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no suspended approval is fenced on a route named only by blanks", () => effect {
+  let reply: unknown
+  const notices = noticesClient({ plugin: { noticeOwner: async () => reply } as unknown as NotificationsNativePlugin })
+  const route = { scope: "s", origin: "o", ownerId: "owner-1", agentId: "a1", workflowId: "w1", runId: "r1", versionId: "v1" }
+  const suspended = { id: "ap1", bindingHash: "h1", expiresAt: 1, route }
+  for (const badRoute of [{ ...route, scope: "" }, { ...route, origin: "  " }, { ...route, ownerId: "" }, { ...route, agentId: "\t" }, { ...route, workflowId: "" }, { ...route, runId: "   " }, { ...route, versionId: "" }]) {
+    reply = { withdrawn: 0, suspended: [{ ...suspended, route: badRoute }] }
+    assert.strictEqual(try promise(() => failureOf(notices.publishOwner({} as never))), "MalformedReply")
+  }
+  reply = { withdrawn: 0, suspended: [suspended] }
+  assert.strictEqual((try promise(() => notices.publishOwner({} as never))).suspended[0]?.route.runId, "r1")
+  reply = { withdrawn: 0, suspended: [] }
+  assert.strictEqual((try promise(() => notices.publishOwner({} as never))).suspended.length, 0)
+})
