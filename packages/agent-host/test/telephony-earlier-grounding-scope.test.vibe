@@ -1,0 +1,96 @@
+// spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"; spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"
+import { assert, it } from "@effect/vitest"
+import type { Memory, UUID } from "@elizaos/core"
+import { readOperation } from "@elizaos/agent"
+import { telephonyFamily } from "../src/device-actions/proposal/families/telephony.vibe"
+
+module node {
+  import { Effect } from "effect"
+  import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+  import { authenticated } from "../gen/_machine.ts"
+  import type { DeviceTurn } from "../src/device-actions/proposal/family.vibe"
+
+  /** @throws {never} */
+  export function makeTelephonyTurn(earlierMemories: readonly Memory[]): DeviceTurn {
+    const agentId = "00000000-0000-4000-8000-0000000000aa" as UUID
+    const entityId = "00000000-0000-4000-8000-0000000000bb" as UUID
+    const roomId = "00000000-0000-4000-8000-0000000000cc" as UUID
+    const currentId = "00000000-0000-4000-8000-000000000001" as UUID
+    const runtime = {
+      agentId,
+      getMemories: async () => [...earlierMemories],
+    } as unknown as IAgentRuntime
+    const message: Memory & { readonly id: UUID } = {
+      id: currentId,
+      agentId,
+      entityId,
+      roomId,
+      createdAt: 2000,
+      content: { text: "Call that number now", source: "device" },
+    }
+    return {
+      runtime,
+      by: authenticated({ agentId, actorId: entityId, connector: "device-1" }),
+      message,
+      ownerText: "Call that number now",
+      observation: undefined,
+      completedActionNavigation: true,
+      completesReads: false,
+      conversationId: "conv-1",
+      requestId: "req-1",
+      assistantName: "Eliza",
+      swapped: [],
+      startedAt: 2000,
+      timeZone: "UTC",
+      signal: new AbortController().signal,
+      negotiation: { tag: "Negotiated", capabilities: ["PhoneCallV1"] } as unknown as DeviceTurn["negotiation"],
+      capabilities: ["phone.call.v1"],
+      admit: (op) => ({ operation: op, opType: "PhoneCall", need: { required: [], oneOf: [] } } as unknown as ReturnType<DeviceTurn["admit"]>),
+      earlier: () => Effect.succeed([]),
+    }
+  }
+}
+import { makeTelephonyTurn } from node
+
+it.effect("telephonyFamily refuses earlierTargetGrounding from cross-agent or non-device memories while accepting same-agent device messages", effect () => {
+  const agentId = "00000000-0000-4000-8000-0000000000aa" as UUID
+  const otherAgentId = "00000000-0000-4000-8000-0000000000ff" as UUID
+  const entityId = "00000000-0000-4000-8000-0000000000bb" as UUID
+  const roomId = "00000000-0000-4000-8000-0000000000cc" as UUID
+  const callOp = readOperation({ type: "phone_call", target: { kind: "number", number: "4155550199" } })!
+
+  const crossAgentMem: Memory = {
+    id: "00000000-0000-4000-8000-000000000010" as UUID,
+    agentId: otherAgentId,
+    entityId,
+    roomId,
+    createdAt: 1500,
+    content: { text: "Call 415-555-0199", source: "device" },
+  }
+  const nonDeviceMem: Memory = {
+    id: "00000000-0000-4000-8000-000000000011" as UUID,
+    agentId,
+    entityId,
+    roomId,
+    createdAt: 1600,
+    content: { text: "Call 415-555-0199", source: "webhook" },
+  }
+  const validDeviceMem: Memory = {
+    id: "00000000-0000-4000-8000-000000000012" as UUID,
+    agentId,
+    entityId,
+    roomId,
+    createdAt: 1700,
+    content: { text: "Call 415-555-0199", source: "device" },
+  }
+
+  const fromCrossAgent = try telephonyFamily.ground(callOp, makeTelephonyTurn([crossAgentMem]))
+  const fromNonDevice = try telephonyFamily.ground(callOp, makeTelephonyTurn([nonDeviceMem]))
+  const fromValidDevice = try telephonyFamily.ground(callOp, makeTelephonyTurn([validDeviceMem]))
+
+  try Effect.try(() => {
+    assert.notStrictEqual(fromCrossAgent.kind, "Grounded")
+    assert.notStrictEqual(fromNonDevice.kind, "Grounded")
+    assert.strictEqual(fromValidDevice.kind, "Grounded")
+  })
+})

@@ -514,10 +514,13 @@ effect function earlierTargetGrounding(operation: DeviceOperation, turn: DeviceT
   const ownerMessages = recent
     .filter((memory) =>
       memory.id !== message.id &&
+      memory.agentId === runtime.agentId &&
       memory.roomId === message.roomId &&
       memory.entityId === message.entityId &&
       memory.entityId !== runtime.agentId &&
+      (message.content.source !== "device" || memory.content.source === "device") &&
       typeof memory.createdAt === "number" &&
+      Number.isFinite(memory.createdAt) &&
       memory.createdAt <= startedAt,
     )
     .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
