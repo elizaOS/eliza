@@ -326,6 +326,27 @@ type Applied = Record<string, string>;
 const APPLIED_PATHS = 20_000;
 
 /**
+ * A record as an ordered map, oldest delivery first. Stored as entry pairs, not an object:
+ * object key order puts integer-like paths ("42") first however recently they were delivered,
+ * so the trim would drop a just-delivered numeric path as the oldest. A legacy object record
+ * loads in its stored order and is rewritten as pairs.
+ */
+export function appliedRecord(stored: Applied | readonly (readonly [string, string])[] | undefined): Map<string, string> {
+  return new Map(Array.isArray(stored) ? stored : Object.entries(stored ?? {}));
+}
+
+/** Records a delivery as the newest entry, re-aging a path delivered before. */
+export function deliverApplied(record: Map<string, string>, file: string, blob: string): void {
+  record.delete(file);
+  record.set(file, blob);
+}
+
+/** Drops the oldest deliveries beyond the cap. */
+export function trimAppliedRecord(record: Map<string, string>, cap = APPLIED_PATHS): void {
+  for (const name of [...record.keys()].slice(0, Math.max(0, record.size - cap))) record.delete(name);
+}
+
+/**
  * Whether a result's `base` stands for the files this client sent (`tree`): the same files, plus only
  * outputs of earlier runs that came back here, which the laptop holds though it never sends them. The box
  * builds that base with the same predicates (isOutput, returnsToLaptop). A result on any other base would
@@ -368,22 +389,24 @@ async function fetchAndApply(boxOf: () => Box, worktree: Worktree, frame: Offer,
   try {
     if (sent && !(await basedOn(worktree, frame.base, sent.tree, sent.needs))) return false;
     // What runs brought and what pulls brought are kept apart, so thousands of pulled traces never push out a record of a run's.
-    const records = { applied: readState<Applied>("applied", worktree.key) ?? {}, pulled: readState<Applied>("pulled", worktree.key) ?? {} };
+    const records = {
+      applied: appliedRecord(readState<Applied | [string, string][]>("applied", worktree.key)),
+      pulled: appliedRecord(readState<Applied | [string, string][]>("pulled", worktree.key)),
+    };
     const [mine, other] = sent ? [records.applied, records.pulled] : [records.pulled, records.applied];
     const { steps, keptContent } = await applyDelta(worktree.path, frame.base, frame.result, "keep-if-edited",
-      (file, entry) => entry !== null && (mine[file] ?? other[file]) === entry.blob);
+      (file, entry) => entry !== null && (mine.get(file) ?? other.get(file)) === entry.blob);
     for (const step of steps) {
       if (step.kind !== "write" && step.kind !== "delete") continue;
-      delete other[step.path];
-      // Re-applying a path makes it the newest record: without the delete, its key keeps its
-      // first insertion place and the APPLIED_PATHS trim drops it as the oldest.
-      delete mine[step.path];
-      if (step.kind === "write") mine[step.path] = step.entry.blob;
+      other.delete(step.path);
+      // Re-applying a path makes it the newest record, so the APPLIED_PATHS trim ages it
+      // from this delivery instead of dropping it as the oldest.
+      if (step.kind === "write") deliverApplied(mine, step.path, step.entry.blob);
+      else mine.delete(step.path);
     }
     for (const [kind, record] of Object.entries(records)) {
-      const names = Object.keys(record);
-      for (const name of names.slice(0, Math.max(0, names.length - APPLIED_PATHS))) delete record[name];
-      writeState(kind, worktree.key, record);
+      trimAppliedRecord(record);
+      writeState(kind, worktree.key, [...record]);
     }
     if (sent) writeState("delivered", worktree.key, frame.result);
     const changed = steps.filter((step) => step.kind === "write" || step.kind === "delete");
