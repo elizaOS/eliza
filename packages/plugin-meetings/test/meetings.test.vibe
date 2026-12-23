@@ -49,7 +49,9 @@ import {
   MeetingTransport,
   MocapEngine,
   parseWebVtt,
+  PlaywrightInputDriver,
   PulsePcmCapture,
+  X11Input,
   readTranscriptRow,
   redactMeetingUrl,
   resolveMeetingRuntimeSupport,
@@ -1148,6 +1150,28 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         assert.strictEqual(lastStatus?.session.participants.find((p) => p.id === "p-1")?.leftAtMs, undefined)
       })
       try Effect.tryPromise(() => service.stop())
+    },
+  )
+
+  it.effect('Input drivers replace a prefilled join name instead of appending to it (spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest")', () => {
+    effect {
+      const calls: string[] = []
+      const handle = {
+        click: async () => { calls.push("handle.click") },
+        fill: async (value: string) => { calls.push(`fill:${value}`) },
+        type: async (value: string) => { calls.push(`type:${value}`) },
+      }
+      const page = {
+        evaluate: async () => ({ left: 0, top: 0, width: 100, height: 20 }),
+        mouse: { move: async () => undefined, down: async () => undefined, up: async () => undefined },
+      }
+      try Effect.tryPromise(() => new PlaywrightInputDriver().fill(page as never, handle as never, "Eliza Notetaker"))
+      const x11 = new X11Input({ dryRun: true })
+      try Effect.tryPromise(() => x11.key("ctrl+a"))
+      try Effect.try(() => {
+        assert.deepStrictEqual(calls, ["fill:", "type:Eliza Notetaker"])
+        assert.deepStrictEqual(x11.log, [["xdotool", "key", "--clearmodifiers", "ctrl+a"]])
+      })
     },
   )
 })

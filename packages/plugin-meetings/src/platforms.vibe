@@ -290,6 +290,10 @@ export class X11Input {
   async typeText(text: string, delayVal = 60): Promise<void> {
     await this.run(["xdotool", "type", "--clearmodifiers", "--delay", String(delayVal), "--", text])
   }
+
+  async key(keys: string): Promise<void> {
+    await this.run(["xdotool", "key", "--clearmodifiers", keys])
+  }
 }
 
 interface ElementMetrics {
@@ -356,6 +360,7 @@ export class PlaywrightInputDriver implements InputDriver {
   async fill(page: PlaywrightPage, handle: PlaywrightElementHandle, text: string): Promise<void> {
     await this.click(page, handle)
     await delayMs(120 + Math.floor(Math.random() * 180))
+    await handle.fill("")
     await handle.type(text, { delay: 55 + Math.floor(Math.random() * 50) })
   }
 }
@@ -403,6 +408,7 @@ export class XtestInputDriver implements InputDriver {
   async fill(page: PlaywrightPage, handle: PlaywrightElementHandle, text: string): Promise<void> {
     await this.click(page, handle)
     await delayMs(120)
+    await this.x11.key("ctrl+a")
     await this.x11.typeText(text, 60)
   }
 }
