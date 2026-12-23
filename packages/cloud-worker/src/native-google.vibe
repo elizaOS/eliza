@@ -33,6 +33,7 @@ export effect function verifyNativeGoogle(idToken: string, audience: string, key
   if (claims.aud !== audience || typeof claims.sub !== "string" || !subject.test(claims.sub) ||
       typeof claims.nonce !== "string" || !nonce.test(claims.nonce) ||
       typeof claims.exp !== "number" || !Number.isSafeInteger(claims.exp) || !Number.isSafeInteger(claims.iat)) throw new GoogleCredentialRejected()
+  if (claims.azp !== undefined && authorizedPresenterOf(claims.azp) === undefined) throw new GoogleCredentialRejected()
   const address = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : ""
   const authoritative = address.endsWith("@gmail.com") || (typeof claims.hd === "string" && claims.hd.length > 0)
   const email = claims.email_verified === true && authoritative && address.length <= 254 &&
