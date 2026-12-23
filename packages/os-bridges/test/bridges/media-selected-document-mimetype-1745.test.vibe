@@ -1,0 +1,20 @@
+// spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected"
+import { assert, it } from "@effect/vitest"
+import { selectedDocumentsClient } from "../../src/bridges/media.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no selected document answers at a blank mime type", () => effect {
+  let reply: unknown
+  const documents = selectedDocumentsClient({ restoreSelected: async () => reply } as never)
+  for (const mimeType of ["", "   "]) {
+    reply = { status: "selected", selectionId: "sel-1", mimeType }
+    assert.strictEqual(try promise(() => failureOf(documents.restore())), "MalformedReply")
+  }
+  reply = { status: "selected", selectionId: "sel-1", mimeType: "application/pdf" }
+  assert.strictEqual((try promise(() => documents.restore())).mimeType, "application/pdf")
+  reply = { status: "selected", selectionId: "sel-1", mimeType: null }
+  assert.strictEqual((try promise(() => documents.restore())).mimeType, null)
+  reply = { status: "selected", selectionId: "sel-1" }
+  assert.strictEqual((try promise(() => documents.restore())).status, "selected")
+})
