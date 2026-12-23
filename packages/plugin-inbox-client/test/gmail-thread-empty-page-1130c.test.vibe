@@ -1,0 +1,21 @@
+// spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts"
+import { assert, it } from "@effect/vitest"
+import { managedGmailClient, type ManagedGmailTransport } from "../src/client/index.vibe"
+import { reviewOpaqueAttachment } from "../src/mailbox/attachments.vibe"
+
+it.effect("an empty thread page that claims more messages is refused instead of repeating its cursor (spec/inbox/reads.md, \"Pages keep their first read's identity and expose mailbox shifts\")", effect () => {
+  const transport: ManagedGmailTransport = {
+    effect request(path) {
+      const threadId = new URL(path, "https://cloud.test").searchParams.get("threadId") ?? ""
+      return threadId === "thread-empty"
+        ? { version: 1, threadId, historyId: "41", total: 0, offset: 0, nextOffset: null, messages: [] }
+        : { version: 1, threadId, historyId: "41", total: 3, offset: 0, nextOffset: 0, messages: [] }
+    },
+    reviewAttachment: reviewOpaqueAttachment,
+  }
+  const client = managedGmailClient(transport)
+  const empty = try client.gmailThread("grant-1", "thread-empty")
+  assert.deepStrictEqual([empty.messages.length, empty.total, empty.nextOffset], [0, 0, null])
+  const failure = try Effect.flip(client.gmailThread("grant-1", "thread-stuck"))
+  assert.strictEqual(failure.code, "invalid-response")
+})
