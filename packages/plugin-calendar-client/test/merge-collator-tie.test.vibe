@@ -1,0 +1,114 @@
+// spec/calendar/aggregateMerge.md, "Story: See one occurrence with its precise source evidence"
+import { assert, it } from "@effect/vitest"
+import { mergeFeedEvents, type FeedComponent } from "../src/feed/merge.vibe"
+import { compareCalendarText, type CalendarEvent, type CalendarSummary } from "../src/model.vibe"
+
+function summary(overrides: Partial<CalendarSummary>): CalendarSummary {
+  return {
+    provider: "google", side: "owner", grantId: "grant", connectorAccountId: "owner@example.com", calendarId: "primary",
+    accountEmail: "owner@example.com", summary: "Calendar", description: null, primary: true, accessRole: "owner",
+    timeZone: "UTC", selected: true, includeInFeed: true, ...overrides,
+  }
+}
+
+function event(overrides: Partial<CalendarEvent>): CalendarEvent {
+  return {
+    id: "x", externalId: "x", agentId: "agent", provider: "google", side: "owner", calendarId: "primary",
+    title: "Dentist", description: "", location: "", status: "confirmed",
+    startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z",
+    isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null, organizer: { self: true }, attendees: [],
+    metadata: { iCalUID: "uid-tie" }, syncedAt: "2030-03-01T00:00:00.000Z", updatedAt: "2030-03-01T00:00:00.000Z",
+    ...overrides,
+  }
+}
+
+function component(calendar: CalendarSummary, events: readonly CalendarEvent[]): FeedComponent {
+  return {
+    calendar,
+    feed: {
+      calendarId: calendar.calendarId, events, source: "synced", state: "complete", sources: [],
+      timeMin: "2030-03-01T00:00:00.000Z", timeMax: "2030-03-31T00:00:00.000Z", syncedAt: "2030-03-01T00:00:00.000Z",
+    },
+  }
+}
+
+function permutations<T>(rows: T[]): T[][] {
+  if (rows.length <= 1) return [rows]
+  return rows.flatMap((one, at) =>
+    permutations([...rows.slice(0, at), ...rows.slice(at + 1)]).map((rest) => [one, ...rest]))
+}
+
+// Ids the locale collator calls equal in pairs: composed vs decomposed
+// accents, Kelvin sign vs K, Ohm sign vs Omega, Angstrom sign vs A-ring.
+// Two copies of one occurrence can carry such ids at once, and a locale-only
+// comparison keeps whichever copy was fed first as the visible winner, so
+// the shown row (and its recorded sources) depended on feed order alone.
+const tied = ["K", "\u212a", "\u03a9", "\u2126", "\u00e9", "e\u0301"]
+const tiedPairs = [
+  ["e\u0301", "\u00e9"],
+  ["K", "\u212a"],
+  ["\u03a9", "\u2126"],
+  ["\u00c5", "\u212b"],
+  ["cafe\u0301", "caf\u00e9"],
+] as const
+
+const sourceIds = (row: CalendarEvent): string[] => {
+  const deduplication = row.metadata.deduplication as { sources: readonly { eventId: string }[] } | undefined
+  return deduplication?.sources.map((source) => source.eventId) ?? []
+}
+
+it("shows the same copy of a tied occurrence however the copies were fed", () => {
+  for (const [first, second] of tiedPairs) {
+    assert.strictEqual(first.localeCompare(second), 0)
+    for (const ids of [[first, second], [second, first]]) {
+      const merged = mergeFeedEvents([
+        component(summary({}), ids.map((id) => event({ id, externalId: id }))),
+      ], [])
+      assert.strictEqual(merged.length, 1)
+      assert.strictEqual(merged[0]?.id, first)
+      assert.deepStrictEqual(sourceIds(merged[0]!), [first, second])
+    }
+  }
+})
+
+it("orders collator-equal ids one way under every permutation", () => {
+  const orders = new Set(permutations(tied).map((ids) => [...ids].sort(compareCalendarText).join("|")))
+  assert.strictEqual(orders.size, 1)
+  assert.deepStrictEqual([...tied].sort(compareCalendarText), ["e\u0301", "\u00e9", "K", "\u212a", "\u03a9", "\u2126"])
+  for (const first of tied) {
+    for (const second of tied) {
+      if (first === second) continue
+      assert.notStrictEqual(compareCalendarText(first, second), 0)
+      assert.strictEqual(Math.sign(compareCalendarText(first, second)), -Math.sign(compareCalendarText(second, first)))
+    }
+    assert.strictEqual(compareCalendarText(first, first), 0)
+  }
+})
+
+it("orders simultaneous events with collator-equal ids the same however they were fed", () => {
+  for (const [first, second] of tiedPairs) {
+    const google = component(summary({}), [event({ id: first, externalId: first, metadata: {} })])
+    const ics = component(summary({ provider: "ics", calendarId: "feed" }),
+      [event({ id: second, externalId: second, provider: "ics", calendarId: "feed", metadata: {} })])
+    assert.deepStrictEqual(mergeFeedEvents([google, ics], []).map((row) => row.id), [first, second])
+    assert.deepStrictEqual(mergeFeedEvents([ics, google], []).map((row) => row.id), [first, second])
+  }
+})
+
+it("keeps rank first and locale order where the collator decides", () => {
+  const tie = mergeFeedEvents([
+    component(summary({}), [event({ id: "b-tie", externalId: "b-tie" }), event({ id: "a-tie", externalId: "a-tie" })]),
+  ], [])
+  assert.strictEqual(tie[0]?.id, "a-tie")
+  assert.deepStrictEqual(sourceIds(tie[0]!), ["a-tie", "b-tie"])
+  const newer = mergeFeedEvents([
+    component(summary({}), [
+      event({ id: "a-old", externalId: "a-old", updatedAt: "2030-03-01T00:00:00.000Z" }),
+      event({ id: "z-new", externalId: "z-new", updatedAt: "2030-03-02T00:00:00.000Z" }),
+    ]),
+  ], [])
+  assert.strictEqual(newer[0]?.id, "z-new")
+  assert.deepStrictEqual(["banana", "apple"].sort(compareCalendarText), ["apple", "banana"])
+  assert.deepStrictEqual(["B", "a"].sort(compareCalendarText), ["a", "B"])
+  assert.deepStrictEqual(mergeFeedEvents([], []), [])
+})
