@@ -341,6 +341,18 @@ it.effect(`Embed with the assigned model in its vector space and serve speech on
     const reopened = try openLocalModels(state, testCatalog)
     assert.isUndefined(try reopened.embeddingModel())
     try reopened.close()
+
+    const latePlugin = try localInferencePlugin(engine, { launch, stateDirectory: state }, testCatalog)
+    const lateRuntime = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
+    try promise(() => Promise.resolve(latePlugin.init?.({}, lateRuntime)))
+    const lateHandler = lateRuntime.getModel(ModelType.TEXT_EMBEDDING)
+    assert.isDefined(lateHandler)
+    const refusedWhileUnassigned = try promise(() => Promise.resolve(lateHandler!(lateRuntime, { text: "where are my keys" })).then(() => "served", () => "refused"))
+    assert.strictEqual(refusedWhileUnassigned, "refused")
+    assert.strictEqual((try call(latePlugin.routes ?? [], "POST", "/api/local-inference/assignments", { body: { slot: "TEXT_EMBEDDING", modelId: "bge-small-en-v1.5" } }))?.status, 200)
+    const lateEmbedded = try promise(() => lateHandler!(lateRuntime, { text: "where are my keys" }))
+    assert.strictEqual(getEmbeddingVectorSpace(lateEmbedded), BGE_SMALL_VECTOR_SPACE)
+    try promise(() => Promise.resolve(latePlugin.dispose?.()))
   }
 })
 
