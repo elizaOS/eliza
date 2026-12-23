@@ -20,24 +20,76 @@ module node {
   const failure = (status: number, error: string) => ({ status, body: { error } })
   const noticeOnly = ({ messageTextSource: _source, toolRecord: _record, wireText: _wire, ...content }: Content): Content => ({ ...content, text: privateNotice })
 
-  function scrubbed(value: unknown, text: string): unknown {
-    if (typeof value === "string") return value.replaceAll(text, privateNotice)
-    if (Array.isArray(value)) return value.map((item) => scrubbed(item, text))
-    if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubbed(item, text)]))
-    return value
+  interface SecretForm {
+    readonly needle: string
+    readonly replacement: string
   }
 
-  const holds = (value: unknown, text: string): boolean =>
-    typeof value === "string" ? value.includes(text)
-      : Array.isArray(value) ? value.some((item) => holds(item, text))
-      : value !== null && typeof value === "object" ? Object.values(value).some((item) => holds(item, text))
-      : false
+  function secretForms(text: string): readonly SecretForm[] {
+    const forms: SecretForm[] = []
+    let needle = text
+    let replacement = privateNotice
+    for (let depth = 0; depth < 3; depth += 1) {
+      if (needle !== "" && !forms.some((form) => form.needle === needle)) {
+        forms.push({ needle, replacement })
+      }
+      const nextNeedle = JSON.stringify(needle).slice(1, -1)
+      const nextReplacement = JSON.stringify(replacement).slice(1, -1)
+      if (nextNeedle === needle) break
+      needle = nextNeedle
+      replacement = nextReplacement
+    }
+    return forms.reverse()
+  }
+
+  function stringHolds(value: string, forms: readonly SecretForm[]): boolean {
+    return forms.some(({ needle }) => value.includes(needle))
+  }
+
+  function scrubString(value: string, forms: readonly SecretForm[]): string {
+    let result = value
+    for (const { needle, replacement } of forms) {
+      if (result.includes(needle)) result = result.replaceAll(needle, replacement)
+    }
+    return result
+  }
+
+  function scrubbed(value: unknown, text: string, forms = secretForms(text), clones = new WeakMap<object, unknown>()): unknown {
+    if (typeof value === "string") return scrubString(value, forms)
+    if (value === null || typeof value !== "object" || value instanceof Date || ArrayBuffer.isView(value)) return value
+    const existing = clones.get(value)
+    if (existing !== undefined) return existing
+    if (Array.isArray(value)) {
+      const copy: unknown[] = new Array(value.length)
+      clones.set(value, copy)
+      for (let i = 0; i < value.length; i += 1) copy[i] = scrubbed(value[i], text, forms, clones)
+      return copy
+    }
+    const copy: Record<string, unknown> = Object.getPrototypeOf(value) === null ? Object.create(null) : {}
+    clones.set(value, copy)
+    for (const [key, item] of Object.entries(value)) {
+      const next = scrubbed(item, text, forms, clones)
+      if (key === "__proto__") Object.defineProperty(copy, key, { value: next, enumerable: true, configurable: true, writable: true })
+      else copy[key] = next
+    }
+    return copy
+  }
+
+  function holds(value: unknown, text: string, forms = secretForms(text), seen = new WeakSet<object>()): boolean {
+    if (typeof value === "string") return stringHolds(value, forms)
+    if (value === null || typeof value !== "object") return false
+    if (seen.has(value)) return false
+    seen.add(value)
+    if (Array.isArray(value)) return value.some((item) => holds(item, text, forms, seen))
+    return Object.values(value).some((item) => holds(item, text, forms, seen))
+  }
 
   async function scrubLogs(adapter: IDatabaseAdapter, record: ConversationRecord, text: string): Promise<number> {
+    const forms = secretForms(text)
     const held = (await adapter.getLogs({ roomId: record.roomId })).filter((row): row is Log & { id: UUID } =>
-      row.id !== undefined && row.type.startsWith("useModel:") && holds(row.body, text))
+      row.id !== undefined && row.type.startsWith("useModel:") && holds(row.body, text, forms))
     if (held.length === 0) return 0
-    await adapter.createLogs(held.map(({ type, entityId, createdAt, body }) => ({ type, entityId, roomId: record.roomId, createdAt, body: scrubbed(body, text) as LogBody })))
+    await adapter.createLogs(held.map(({ type, entityId, createdAt, body }) => ({ type, entityId, roomId: record.roomId, createdAt, body: scrubbed(body, text, forms) as LogBody })))
     await adapter.deleteLogs(held.map(({ id }) => id))
     return held.length
   }
@@ -53,15 +105,16 @@ module node {
         case "RedactTextChanged": return { kind: "textChanged" }
         case "RedactUnchanged": return { kind: "unchanged" }
         case "RedactNow": {
+          const forms = secretForms(expectedText)
           const after = redact(model, 1, asked, expectedText).messages
           const changed = placed.filter(({ message }, index) => message.body.tag !== after[index].body.tag)
           const recorded = placed.filter(({ memory }) => !changed.some((entry) => entry.memory.id === memory.id)
             && (toolRecordHolds(memory.content.toolRecord, expectedText)
-              || (typeof memory.content.wireText === "string" && memory.content.wireText.includes(expectedText))))
+              || (typeof memory.content.wireText === "string" && stringHolds(memory.content.wireText, forms))))
           const logs = await scrubLogs(adapter, record, expectedText)
           const checkpointKey = compactionCheckpointCacheKey(String(record.roomId))
           const cachedCheckpoints = await adapter.getCaches([checkpointKey]).catch(() => new Map<string, unknown>())
-          if (holds(cachedCheckpoints.get(checkpointKey), expectedText)) {
+          if (holds(cachedCheckpoints.get(checkpointKey), expectedText, forms)) {
             await adapter.deleteCaches([checkpointKey]).catch(() => undefined)
           }
           await adapter.updateMemories([
@@ -73,8 +126,8 @@ module node {
                 ...(toolRecordHolds(memory.content.toolRecord, expectedText)
                   ? { toolRecord: scrubToolRecord(memory.content.toolRecord, expectedText, privateNotice) }
                   : {}),
-                ...(typeof memory.content.wireText === "string" && memory.content.wireText.includes(expectedText)
-                  ? { wireText: memory.content.wireText.replaceAll(expectedText, privateNotice) }
+                ...(typeof memory.content.wireText === "string" && stringHolds(memory.content.wireText, forms)
+                  ? { wireText: scrubString(memory.content.wireText, forms) }
                   : {}),
               },
             })),

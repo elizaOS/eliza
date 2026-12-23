@@ -1,0 +1,137 @@
+// spec/agent/conversation/conversations.md, "Story: Remove private text I sent by mistake"; spec/agent/conversation/conversations.md, "Redacting replaces the message and every exact copy of its text in its conversation with a fixed notice"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { compactionCheckpointCacheKey, type AgentRuntime, type IDatabaseAdapter, type Log, type Memory, type UUID } from "@elizaos/core"
+  import { privateNotice } from "../gen/agent__conversation__conversations.ts"
+  import { redactRoutes } from "../src/conversation/redact.vibe"
+  import type { ConversationRecord, ConversationStore } from "../src/conversation/conversations.vibe"
+
+  export async function runRedactHardeningTest() {
+    const ownerId = "00000000-0000-4000-8000-000000000001" as UUID
+    const roomId = "00000000-0000-4000-8000-000000000002" as UUID
+    const msgId = "00000000-0000-4000-8000-000000000003" as UUID
+    const replyId = "00000000-0000-4000-8000-000000000004" as UUID
+    const logId1 = "00000000-0000-4000-8000-000000000011" as UUID
+    const logId2 = "00000000-0000-4000-8000-000000000012" as UUID
+    const secret = 'token="s3cr3t"\nline2\\end'
+    const escapedSecret = JSON.stringify(secret).slice(1, -1)
+    const doubleEscapedSecret = JSON.stringify(escapedSecret).slice(1, -1)
+
+    const cyclicBody: Record<string, unknown> = { prompt: `user said: ${secret}` }
+    cyclicBody.self = cyclicBody
+
+    const escapedJsonLogBody = {
+      prompt: JSON.stringify({ messages: [{ content: secret }] }),
+      nested: JSON.stringify({ inner: JSON.stringify({ secret }) }),
+    }
+
+    const cyclicCheckpoint: Record<string, unknown> = { summary: `wrapped: ${escapedSecret}` }
+    cyclicCheckpoint.self = cyclicCheckpoint
+
+    const memories: Memory[] = [
+      { id: msgId, entityId: ownerId, roomId, createdAt: 1000, content: { text: secret } },
+      {
+        id: replyId,
+        entityId: "00000000-0000-4000-8000-000000000099" as UUID,
+        roomId,
+        createdAt: 2000,
+        content: { text: "ok", wireText: `{"echo":"${escapedSecret}"}` },
+      },
+    ]
+
+    let logs: Log[] = [
+      { id: logId1, type: "useModel:TEXT_SMALL", entityId: ownerId, roomId, createdAt: new Date(1500), body: cyclicBody },
+      { id: logId2, type: "useModel:TEXT_LARGE", entityId: ownerId, roomId, createdAt: new Date(1600), body: escapedJsonLogBody },
+    ]
+    const caches = new Map<string, unknown>([[compactionCheckpointCacheKey(String(roomId)), cyclicCheckpoint]])
+    const deletedCaches: string[] = []
+
+    const adapter = {
+      transaction: async <T>(fn: (tx: IDatabaseAdapter) => Promise<T>) => fn(adapter as unknown as IDatabaseAdapter),
+      getMemories: async () => memories,
+      getMemoriesByIds: async (ids: UUID[]) => memories.filter((m) => m.id !== undefined && ids.includes(m.id)),
+      updateMemories: async (updates: { id: UUID; content: Memory["content"] }[]) => {
+        for (const u of updates) {
+          const found = memories.find((m) => m.id === u.id)
+          if (found) found.content = u.content
+        }
+      },
+      deleteMemories: async () => undefined,
+      getLogs: async () => logs,
+      createLogs: async (created: Omit<Log, "id">[]) => {
+        logs = [...logs, ...created.map((c, idx) => ({ ...c, id: `00000000-0000-4000-8000-00000000002${idx}` as UUID }))]
+      },
+      deleteLogs: async (ids: UUID[]) => {
+        logs = logs.filter((l) => l.id === undefined || !ids.includes(l.id))
+      },
+      getCaches: async () => new Map(caches),
+      deleteCaches: async (keys: string[]) => {
+        for (const k of keys) {
+          caches.delete(k)
+          deletedCaches.push(k)
+        }
+      },
+    }
+
+    const runtime = {
+      adapter,
+      roomHandlerQueue: { withLease: async <T>(_roomId: UUID, fn: () => Promise<T>) => fn() },
+    } as unknown as AgentRuntime
+
+    const record: ConversationRecord = {
+      id: "conv-1",
+      roomId,
+      title: "Test",
+      createdAt: 1000,
+      updatedAt: 2000,
+      seq: 1,
+      publication: "Published",
+    }
+    const store = { find: async (id: string) => (id === "conv-1" ? record : undefined) } as unknown as ConversationStore
+    const [route] = redactRoutes(runtime, store, ownerId)
+    const response = await route.handler({
+      parameters: new Map([["id", "conv-1"], ["messageId", msgId]]),
+      query: new Map(),
+      headers: new Map(),
+      body: { expectedText: secret },
+      rawBodyBytes: 0,
+      signal: new AbortController().signal,
+    })
+
+    const escapedLog = logs.find((l) => l.type === "useModel:TEXT_LARGE")
+    const cyclicLog = logs.find((l) => l.type === "useModel:TEXT_SMALL")
+    const parsedPrompt = escapedLog ? JSON.parse(String((escapedLog.body as Record<string, unknown>).prompt)) : null
+    const parsedWire = JSON.parse(String(memories[1].content.wireText ?? "{}"))
+
+    return {
+      status: response instanceof Response ? response.status : response.status,
+      body: response instanceof Response ? null : response.body,
+      redactedMsgText: memories[0].content.text,
+      wireText: memories[1].content.wireText,
+      parsedWireEcho: parsedWire.echo,
+      cyclicPrompt: cyclicLog ? String((cyclicLog.body as Record<string, unknown>).prompt) : "",
+      escapedPromptParsed: parsedPrompt?.messages?.[0]?.content,
+      escapedNestedStr: escapedLog ? String((escapedLog.body as Record<string, unknown>).nested) : "",
+      checkpointDeleted: deletedCaches.includes(compactionCheckpointCacheKey(String(roomId))),
+      privateNotice,
+      escapedSecret,
+      doubleEscapedSecret,
+    }
+  }
+}
+import { runRedactHardeningTest } from node
+
+it.effect("redactRoutes handles cyclic log/checkpoint objects and scrubs JSON-escaped copies in logs, checkpoints, and wireText", effect () => {
+  const res = try Effect.promise(() => runRedactHardeningTest())
+  try Effect.try(() => {
+    assert.strictEqual(res.status, 200)
+    assert.strictEqual(res.redactedMsgText, res.privateNotice)
+    assert.strictEqual(res.cyclicPrompt, `user said: ${res.privateNotice}`)
+    assert.strictEqual(res.escapedPromptParsed, res.privateNotice)
+    assert.isFalse(res.escapedNestedStr.includes(res.doubleEscapedSecret))
+    assert.isFalse(res.escapedNestedStr.includes("s3cr3t"))
+    assert.strictEqual(res.parsedWireEcho, res.privateNotice)
+    assert.isTrue(res.checkpointDeleted)
+  })
+})
