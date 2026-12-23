@@ -1,17 +1,30 @@
 // spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
 import { highSurrogate, lowSurrogate } from "../../gen/core__unicode.effect.vibe"
 
+// One shared reader for every word this module takes: the value being
+// trimmed, the boundary characters naming what may be trimmed, and the
+// literal being escaped are each read as one whole genuine string. A
+// non-string (null, a number, an array/Set posing as the character list,
+// a boxed String, or an object posing with the right methods) reads as
+// the empty string instead of crashing, posing, or being returned as-is,
+// so a poser value trims/escapes to "" and a poser character list trims
+// nothing. Genuine strings are read exactly as written.
+function readBoundaryString(value: string): string {
+  return typeof value === "string" ? value : ""
+}
+
 export function trimStartCharacters(value: string, characters: string): string {
-  const accepted = new Set(characters)
+  const text = readBoundaryString(value)
+  const accepted = new Set(readBoundaryString(characters))
   let start = 0
-  while (start < value.length) {
-    const codePoint = value.codePointAt(start)
+  while (start < text.length) {
+    const codePoint = text.codePointAt(start)
     if (codePoint === undefined) break
     const character = String.fromCodePoint(codePoint)
     if (!accepted.has(character)) break
     start += character.length
   }
-  return start === 0 ? value : value.slice(start)
+  return start === 0 ? text : text.slice(start)
 }
 
 export function trimBoundaryCharacters(
@@ -22,22 +35,24 @@ export function trimBoundaryCharacters(
 }
 
 export function trimEndCharacters(value: string, characters: string): string {
-  const accepted = new Set(characters)
-  let end = value.length
+  const text = readBoundaryString(value)
+  const accepted = new Set(readBoundaryString(characters))
+  let end = text.length
   while (end > 0) {
-    const start = end > 1 && lowSurrogate(value.charCodeAt(end - 1)) && highSurrogate(value.charCodeAt(end - 2)) ? end - 2 : end - 1
-    if (!accepted.has(value.slice(start, end))) break
+    const start = end > 1 && lowSurrogate(text.charCodeAt(end - 1)) && highSurrogate(text.charCodeAt(end - 2)) ? end - 2 : end - 1
+    if (!accepted.has(text.slice(start, end))) break
     end = start
   }
-  return end === value.length ? value : value.slice(0, end)
+  return end === text.length ? text : text.slice(0, end)
 }
 
 export function trimEndWhitespace(value: string): string {
-  let end = value.length
-  while (end > 0 && /\s/u.test(value[end - 1])) end -= 1
-  return end === value.length ? value : value.slice(0, end)
+  const text = readBoundaryString(value)
+  let end = text.length
+  while (end > 0 && /\s/u.test(text[end - 1])) end -= 1
+  return end === text.length ? text : text.slice(0, end)
 }
 
 export function escapeRegExp(input: string): string {
-  return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  return readBoundaryString(input).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }

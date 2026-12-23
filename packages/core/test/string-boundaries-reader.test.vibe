@@ -1,0 +1,79 @@
+// spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  escapeRegExp,
+  trimBoundaryCharacters,
+  trimEndCharacters,
+  trimEndWhitespace,
+  trimStartCharacters,
+} from "../src/utils/string-boundaries.vibe"
+
+const start = (value: unknown, characters: unknown) =>
+  trimStartCharacters(value as never, characters as never)
+const end = (value: unknown, characters: unknown) =>
+  trimEndCharacters(value as never, characters as never)
+const boundary = (value: unknown, characters: unknown) =>
+  trimBoundaryCharacters(value as never, characters as never)
+const whitespace = (value: unknown) => trimEndWhitespace(value as never)
+const escape = (input: unknown) => escapeRegExp(input as never)
+
+describe("string boundary value, characters and literal through one shared reader", () => {
+  it("keeps genuine strings exactly as a positive control", () => {
+    assert.strictEqual(start("xxabc", "x"), "abc")
+    assert.strictEqual(end("abcxx", "x"), "abc")
+    assert.strictEqual(boundary("xxabcxx", "x"), "abc")
+    assert.strictEqual(boundary("xyabcxy", "xy"), "abc")
+    assert.strictEqual(boundary("abc", ""), "abc")
+    assert.strictEqual(boundary("", "x"), "")
+    assert.strictEqual(boundary("😀abc😀", "😀"), "abc")
+    assert.strictEqual(whitespace("abc  \t\n"), "abc")
+    assert.strictEqual(whitespace("  abc"), "  abc")
+    assert.strictEqual(whitespace(""), "")
+    assert.strictEqual(escape("a.b*c"), "a\\.b\\*c")
+    assert.strictEqual(escape("plain"), "plain")
+    assert.strictEqual(escape(""), "")
+  })
+
+  it("reads a non-string value as empty instead of crashing or returning it", () => {
+    for (const poser of [null, undefined, 123, true, Symbol("x")]) {
+      assert.strictEqual(start(poser, "x"), "")
+      assert.strictEqual(end(poser, "x"), "")
+      assert.strictEqual(boundary(poser, "x"), "")
+      assert.strictEqual(whitespace(poser), "")
+      assert.strictEqual(escape(poser), "")
+    }
+  })
+
+  it("lets no boxed String, array or method object pose as the value", () => {
+    assert.strictEqual(start(new String("xxabc"), "x"), "")
+    assert.strictEqual(end(new String("abcxx"), "x"), "")
+    assert.strictEqual(boundary(new String("xxabcxx"), "x"), "")
+    assert.strictEqual(whitespace(new String("abc  ")), "")
+    assert.strictEqual(whitespace(["a", " "]), "")
+    assert.strictEqual(start(["x", "a"], "x"), "")
+    assert.strictEqual(escape(new String("a.b")), "")
+    assert.strictEqual(escape({ replace: () => "PWNED" }), "")
+  })
+
+  it("reads a non-string character list as trimming nothing", () => {
+    for (const poser of [null, undefined, 123, true]) {
+      assert.strictEqual(start("xxabc", poser), "xxabc")
+      assert.strictEqual(end("abcxx", poser), "abcxx")
+      assert.strictEqual(boundary("xxabcxx", poser), "xxabcxx")
+    }
+  })
+
+  it("lets no array, Set or boxed String pose as the character list", () => {
+    assert.strictEqual(start("xxabc", ["x"]), "xxabc")
+    assert.strictEqual(end("abcxx", ["x"]), "abcxx")
+    assert.strictEqual(boundary("xxabcxx", new Set(["x"])), "xxabcxx")
+    assert.strictEqual(start("xxabc", new String("x")), "xxabc")
+    assert.strictEqual(boundary("xxabcxx", { [Symbol.iterator]: function* () { yield "x" } }), "xxabcxx")
+  })
+
+  it("still trims and escapes genuine strings beside the reader", () => {
+    assert.strictEqual(boundary("xxabcxx", "x"), "abc")
+    assert.strictEqual(whitespace("abc "), "abc")
+    assert.strictEqual(escape("a|b"), "a\\|b")
+  })
+})
