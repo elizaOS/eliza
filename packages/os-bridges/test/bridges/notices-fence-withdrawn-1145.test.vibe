@@ -1,0 +1,27 @@
+// spec/os/android/noticeRoutes.md, "The owner fence is published once for each change of the signed-in account"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+import type { NotificationsNativePlugin } from "../../src/bridges/definitions/notices.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no owner fence is read withdrawing a negative or fractional count", () => effect {
+  let reply: unknown
+  const notices = noticesClient({ plugin: { noticeOwner: async () => reply } as unknown as NotificationsNativePlugin })
+  const route = { scope: "s", origin: "o", ownerId: "own-1", agentId: "agent-1", workflowId: "wf-1", runId: "run-1", versionId: "v1" }
+  const suspended = { id: "n-1", bindingHash: "hash-1", expiresAt: 1_700_000_010_000, route }
+
+  for (const bad of [
+    { withdrawn: -1, suspended: [] },
+    { withdrawn: 1.5, suspended: [] },
+    { withdrawn: 1, suspended: [{ ...suspended, expiresAt: -1 }] },
+    { withdrawn: 1, suspended: [{ ...suspended, expiresAt: 1_700_000_010_000.5 }] },
+  ]) {
+    reply = bad
+    assert.strictEqual(try promise(() => failureOf(notices.publishOwner(null))), "MalformedReply")
+  }
+  reply = { withdrawn: 0, suspended: [] }
+  assert.strictEqual((try promise(() => notices.publishOwner(null))).withdrawn, 0)
+  reply = { withdrawn: 2, suspended: [suspended] }
+  assert.strictEqual((try promise(() => notices.publishOwner(null))).suspended.length, 1)
+})
