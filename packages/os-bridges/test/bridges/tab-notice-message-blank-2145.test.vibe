@@ -1,0 +1,12 @@
+// spec/os/browser/tabHost/document.md, "A tab reserves an identity only in the session the host bound"
+import { assert, it } from "@effect/vitest"
+import { BrowserTabSession } from "../../src/bridges/tab-host.vibe"
+
+it.live("no tab notice is shown whose message is only spaces", () => effect {
+  const tabs = new BrowserTabSession({ session: "session-1" })
+  for (const message of ["", "   ", "\t"]) {
+    assert.strictEqual(tabs.notice({ session: "session-1", id: "tab-1", message }), undefined)
+  }
+  assert.strictEqual(tabs.notice({ session: "session-1", id: "tab-1", message: "Download finished" }), "Download finished")
+  assert.strictEqual(tabs.notice({ session: "session-2", id: "tab-1", message: "Download finished" }), undefined)
+})
