@@ -11,7 +11,8 @@ export const SlackConversationKind = Schema.Literals(["channel", "private", "dir
 export const SlackAccountWire = Schema.Struct({ accountId: Text, teamId: Text, teamName: Text, userId: Text, userName: Text })
 export const SlackAccountsWire = Schema.Struct({ accounts: Schema.Array(SlackAccountWire), signIn: Schema.Literals(["available", "unconfigured"]) })
 export const SlackSignInRequestWire = Schema.Struct({ redirect: Schema.optionalKey(Schema.NonEmptyString) })
-export const SlackSignInStartWire = Schema.Struct({ authorizeUrl: Text, state: Text, expiresAt: Count })
+const SignInText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+export const SlackSignInStartWire = Schema.Struct({ authorizeUrl: SignInText, state: SignInText, expiresAt: Schema.Int.check(Schema.isGreaterThan(0)) })
 export const SlackSignInReturnWire = Schema.Struct({ code: Text, state: Text })
 export const SlackSignedOutWire = Schema.Struct({ ok: Schema.Literal(true), revoked: Schema.Boolean })
 
