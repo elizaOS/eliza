@@ -1,0 +1,551 @@
+// spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits"; spec/agent/schedule/triggers.md, "An occurrence fires once, and one missed while the agent was not running is recorded and never run"
+import { assert, it } from "@effect/vitest"
+import { host, scratch } from "./support/kernel.vibe"
+
+module node {
+  import { Clock, Effect, Fiber } from "effect"
+  import type { IDatabaseAdapter, Task, UUID } from "@elizaos/core"
+  import { getTrigger, listTriggerRuns } from "../src/schedule/store.vibe"
+  import type { Delivery, ResolvedRoom } from "../src/schedule/trigger-delivery.vibe"
+  import { promptTriggers, type PromptTriggers, type ScheduleFacts, type TriggerHost } from "../src/schedule/triggers.vibe"
+  import { openDeviceStorage } from "../src/storage/index.vibe"
+  import { fixedClock } from "./support/driver-harness.ts"
+
+  interface Deferred<A = void> {
+    readonly promise: Promise<A>
+    readonly resolve: (value: A) => void
+  }
+
+  function deferred<A = void>(): Deferred<A> {
+    let resolve!: (value: A) => void
+    const promise = new Promise<A>((res) => { resolve = res })
+    return { promise, resolve }
+  }
+
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
+  interface Harness {
+    readonly adapter: IDatabaseAdapter
+    readonly agentId: UUID
+    readonly triggers: PromptTriggers
+    readonly run: <A, E>(work: Effect.Effect<A, E>) => Promise<A>
+    readonly fork: <A, E>(work: Effect.Effect<A, E>) => Fiber.Fiber<A, E>
+    readonly close: () => Promise<void>
+    now: number
+    processStartedAt: number
+    workerRegistered: boolean
+    activeListeners: number
+    onResolveRoom?: (requested: string | undefined) => Promise<ResolvedRoom>
+    onDeliver?: (triggerId: string, signal: AbortSignal) => Promise<Delivery>
+    onGetTasks?: () => Promise<void>
+    onUpdateTasks?: (updates: Array<{ id: UUID; task: Partial<Task> }>) => Promise<void>
+    onBeforeTransaction?: () => void
+    customNow?: () => number
+  }
+
+  async function openHarness(dir: string): Promise<Harness> {
+    const { adapter: rawAdapter, agentId } = await openDeviceStorage({
+      stateDirectory: `${dir}/memory`,
+      persistMemory: false,
+      account: null,
+      embeddingDimensions: 0,
+    })
+
+    const state: {
+      now: number
+      processStartedAt: number
+      workerRegistered: boolean
+      activeListeners: number
+      onResolveRoom?: (requested: string | undefined) => Promise<ResolvedRoom>
+      onDeliver?: (triggerId: string, signal: AbortSignal) => Promise<Delivery>
+      onGetTasks?: () => Promise<void>
+      onUpdateTasks?: (updates: Array<{ id: UUID; task: Partial<Task> }>) => Promise<void>
+      onBeforeTransaction?: () => void
+      customNow?: () => number
+    } = {
+      now: 1_000,
+      processStartedAt: 0,
+      workerRegistered: false,
+      activeListeners: 0,
+    }
+
+    const adapter = new Proxy(rawAdapter, {
+      get(target, prop, receiver) {
+        if (prop === "transaction") {
+          return (...args: Parameters<IDatabaseAdapter["transaction"]>) => {
+            try {
+              state.onBeforeTransaction?.()
+            } catch (error) {
+              return Promise.reject(error)
+            }
+            return target.transaction(...args)
+          }
+        }
+        const value = Reflect.get(target, prop, receiver)
+        return typeof value === "function" ? value.bind(target) : value
+      },
+    })
+
+    const clock: Clock.Clock = fixedClock(() => state.customNow ? state.customNow() : state.now)
+    const run = <A, E>(work: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(Effect.provideService(work, Clock.Clock, clock))
+    const fork = <A, E>(work: Effect.Effect<A, E>): Fiber.Fiber<A, E> => Effect.runFork(Effect.provideService(work, Clock.Clock, clock))
+
+    const facts: ScheduleFacts = {
+      get processStartedAt() { return state.processStartedAt },
+      nextInstant: (expression, _timezone, after) => {
+        if (expression === "0 0 * * *") return after + 86_400_000
+        if (expression === "*/5 * * * *") return after + 300_000
+        return after + 60_000
+      },
+    }
+
+    const hostApi: TriggerHost = {
+      adapter,
+      getTasks: async (params) => {
+        await state.onGetTasks?.()
+        return rawAdapter.getTasks({ ...params, agentIds: [agentId] })
+      },
+      createTasks: (tasks) => rawAdapter.createTasks(tasks),
+      updateTasks: async (updates) => {
+        await state.onUpdateTasks?.(updates)
+        return rawAdapter.updateTasks(updates)
+      },
+      deleteTasks: (ids) => rawAdapter.deleteTasks(ids),
+      registerTaskWorker: () => { state.workerRegistered = true },
+      unregisterTaskWorker: () => { state.workerRegistered = false; return true },
+    }
+
+    const triggers = promptTriggers({
+      host: hostApi,
+      facts,
+      listen: () => {
+        state.activeListeners += 1
+        return {
+          idle: () => Promise.resolve(undefined),
+          stop: async () => { state.activeListeners -= 1 },
+        }
+      },
+      delivery: {
+        resolveRoom: (requested) => state.onResolveRoom
+          ? state.onResolveRoom(requested)
+          : Promise.resolve({ kind: "Resolved", conversationId: requested ?? "room-1" }),
+        deliver: (_conversationId, _prompt, triggerId, signal) => state.onDeliver
+          ? state.onDeliver(triggerId, signal)
+          : Promise.resolve({ kind: "Turn", turn: "Completed" }),
+      },
+    })
+
+    return {
+      adapter,
+      agentId,
+      triggers,
+      run,
+      fork,
+      close: async () => {
+        await run(triggers.stop())
+        await rawAdapter.close()
+      },
+      get now() { return state.now },
+      set now(v) { state.now = v },
+      get processStartedAt() { return state.processStartedAt },
+      set processStartedAt(v) { state.processStartedAt = v },
+      get workerRegistered() { return state.workerRegistered },
+      get activeListeners() { return state.activeListeners },
+      get onResolveRoom() { return state.onResolveRoom },
+      set onResolveRoom(fn) { state.onResolveRoom = fn },
+      get onDeliver() { return state.onDeliver },
+      set onDeliver(fn) { state.onDeliver = fn },
+      get onGetTasks() { return state.onGetTasks },
+      set onGetTasks(fn) { state.onGetTasks = fn },
+      get onUpdateTasks() { return state.onUpdateTasks },
+      set onUpdateTasks(fn) { state.onUpdateTasks = fn },
+      get onBeforeTransaction() { return state.onBeforeTransaction },
+      set onBeforeTransaction(fn) { state.onBeforeTransaction = fn },
+      get customNow() { return state.customNow },
+      set customNow(fn) { state.customNow = fn },
+    }
+  }
+
+  export async function runFireEditRace(dir: string) {
+    const h = await openHarness(dir)
+    try {
+      // Scenario A: cron trigger edited from daily ("0 0 * * *") to 5-min ("*/5 * * * *") while fire() awaits serial
+      const created = await h.run(h.triggers.port.create({
+        displayName: "Daily", instructions: "Check in", timezone: "UTC",
+        timing: { kind: "cron", expression: "0 0 * * *" }, deliveryConversationId: "room-1",
+      }))
+      if (created.kind !== "saved") throw new Error("create failed")
+      const id = created.trigger.id
+      const enabled = await h.run(h.triggers.port.setEnabled(id, true, { tag: "AnyRevision" }))
+      if (enabled.kind !== "saved") throw new Error("enable failed")
+
+      h.now = 86_401_000
+      const editInResolve = deferred()
+      const releaseEdit = deferred()
+      h.onResolveRoom = async (requested) => {
+        editInResolve.resolve()
+        await releaseEdit.promise
+        return { kind: "Resolved", conversationId: requested ?? "room-1" }
+      }
+      let armedDueAt: number | undefined
+      h.onUpdateTasks = async (updates) => {
+        const dueAt = updates[0]?.task.dueAt
+        armedDueAt = dueAt === undefined || dueAt === null ? undefined : Number(dueAt)
+        // Advance clock to edited cron's nextAt right before edit releases serial
+        if (h.now === 86_401_000) h.now = 86_701_000
+      }
+
+      const editPromise = h.run(h.triggers.port.edit(id, {
+        displayName: "Every 5m", instructions: "Check in", timezone: "UTC",
+        timing: { kind: "cron", expression: "*/5 * * * *" }, deliveryConversationId: "room-1",
+      }, { tag: "AnyRevision" }))
+      await editInResolve.promise
+
+      const firePromise = h.run(h.triggers.fire(id))
+      await sleep(30)
+      releaseEdit.resolve()
+
+      const [edited, fired] = await Promise.all([editPromise, firePromise])
+      await h.run(h.triggers.idle())
+      const stored = await h.run(getTrigger(h.adapter, id))
+
+      // Scenario B: OnceAt trigger edited to CronSchedule while fire() awaits serial
+      h.onResolveRoom = undefined
+      h.onUpdateTasks = undefined
+      h.now = 100_000_000
+      const createdOnce = await h.run(h.triggers.port.create({
+        displayName: "Once", instructions: "Run once", timezone: "UTC",
+        timing: { kind: "once", at: 100_001_000 }, deliveryConversationId: "room-1",
+      }))
+      if (createdOnce.kind !== "saved") throw new Error("create once failed")
+      const id2 = createdOnce.trigger.id
+      await h.run(h.triggers.port.setEnabled(id2, true, { tag: "AnyRevision" }))
+
+      h.now = 100_001_000
+      const edit2InResolve = deferred()
+      const releaseEdit2 = deferred()
+      h.onResolveRoom = async (requested) => {
+        edit2InResolve.resolve()
+        await releaseEdit2.promise
+        return { kind: "Resolved", conversationId: requested ?? "room-1" }
+      }
+      h.onUpdateTasks = async () => {
+        if (h.now === 100_001_000) h.now = 100_301_000
+      }
+
+      const edit2Promise = h.run(h.triggers.port.edit(id2, {
+        displayName: "Now cron", instructions: "Run cron", timezone: "UTC",
+        timing: { kind: "cron", expression: "*/5 * * * *" }, deliveryConversationId: "room-1",
+      }, { tag: "AnyRevision" }))
+      await edit2InResolve.promise
+
+      const fire2Promise = h.run(h.triggers.fire(id2))
+      await sleep(30)
+      releaseEdit2.resolve()
+
+      const [edited2, fired2] = await Promise.all([edit2Promise, fire2Promise])
+      await h.run(h.triggers.idle())
+      const stored2 = await h.run(getTrigger(h.adapter, id2))
+
+      return {
+        editedKind: edited.kind,
+        fired,
+        nextAt: stored?.state.nextAt,
+        armedDueAt,
+        edited2Kind: edited2.kind,
+        fired2,
+        nextAt2: stored2?.state.nextAt,
+      }
+    } finally {
+      await h.close()
+    }
+  }
+
+  export async function runStopBeginRace(dir: string) {
+    const h = await openHarness(dir)
+    try {
+      const created = await h.run(h.triggers.port.create({
+        displayName: "Stop race", instructions: "Check", timezone: "UTC",
+        timing: { kind: "event", eventKind: "MESSAGE_RECEIVED" }, deliveryConversationId: "room-1",
+      }))
+      if (created.kind !== "saved") throw new Error("create failed")
+      const id = created.trigger.id
+
+      const beginPaused = deferred()
+      const releaseBegin = deferred()
+      let armedOnce = false
+      h.onGetTasks = async () => {
+        if (!armedOnce) {
+          armedOnce = true
+          beginPaused.resolve()
+          await releaseBegin.promise
+        }
+      }
+
+      let stopDone = false
+      let deliverCalledAfterStop = false
+      let inFlightDeliveries = 0
+      h.onDeliver = (_triggerId, signal) => new Promise<Delivery>((resolve) => {
+        if (stopDone) deliverCalledAfterStop = true
+        inFlightDeliveries += 1
+        const done = (d: Delivery) => { inFlightDeliveries -= 1; resolve(d) }
+        if (signal.aborted) return done({ kind: "Turn", turn: "Cancelled", reason: "aborted" })
+        signal.addEventListener("abort", () => done({ kind: "Turn", turn: "Cancelled", reason: "aborted" }), { once: true })
+      })
+
+      const startPromise = h.run(h.triggers.startRun(id, { type: "runNow" }))
+      await beginPaused.promise
+
+      const stopPromise = h.run(h.triggers.stop()).then(() => { stopDone = true })
+      await sleep(30)
+      const stoppedWhileBeginPaused = stopDone
+
+      releaseBegin.resolve()
+      const fired = await startPromise
+      await stopPromise
+      await sleep(30)
+
+      const stored = await h.run(getTrigger(h.adapter, id))
+      return {
+        fired,
+        stoppedWhileBeginPaused,
+        deliverCalledAfterStop,
+        inFlightDeliveries,
+        activityTag: stored?.state.activity.tag,
+      }
+    } finally {
+      await h.close()
+    }
+  }
+
+  export async function runStartStopRace(dir: string) {
+    const h = await openHarness(dir)
+    try {
+      const reconcilePaused = deferred()
+      const releaseReconcile = deferred()
+      let pausedOnce = false
+      h.onGetTasks = async () => {
+        if (!pausedOnce) {
+          pausedOnce = true
+          reconcilePaused.resolve()
+          await releaseReconcile.promise
+        }
+      }
+
+      const startPromise = h.run(h.triggers.start())
+      await reconcilePaused.promise
+
+      let stopDone = false
+      const stopPromise = h.run(h.triggers.stop()).then(() => { stopDone = true })
+      await sleep(30)
+      const stoppedBeforeStartFinished = stopDone
+
+      releaseReconcile.resolve()
+      await Promise.all([startPromise, stopPromise])
+
+      return {
+        stoppedBeforeStartFinished,
+        workerRegistered: h.workerRegistered,
+        activeListeners: h.activeListeners,
+      }
+    } finally {
+      await h.close()
+    }
+  }
+
+  export async function runFinishDefectCleanup(dir: string) {
+    const h = await openHarness(dir)
+    try {
+      const created = await h.run(h.triggers.port.create({
+        displayName: "Cleanup", instructions: "Check", timezone: "UTC",
+        timing: { kind: "event", eventKind: "MESSAGE_RECEIVED" }, deliveryConversationId: "room-1",
+      }))
+      if (created.kind !== "saved") throw new Error("create failed")
+      const id = created.trigger.id
+
+      const inDeliver = deferred()
+      const releaseDeliver = deferred<Delivery>()
+      h.onDeliver = async () => {
+        inDeliver.resolve()
+        return await releaseDeliver.promise
+      }
+
+      const fired = await h.run(h.triggers.startRun(id, { type: "runNow" }))
+      await inDeliver.promise
+
+      // Fail the next DB transaction (inside finish() -> transition()) so finish dies before running.delete(id)
+      let failOnce = true
+      h.onBeforeTransaction = () => {
+        if (failOnce) {
+          failOnce = false
+          throw new Error("simulated transient db failure during finish")
+        }
+      }
+      releaseDeliver.resolve({ kind: "Turn", turn: "Completed" })
+      await sleep(80)
+
+      // Calling port.runNow() uses whenIdle(): if running still holds the dead fiber, it infinite-loops!
+      const runNowFiber = h.fork(h.triggers.port.runNow(id))
+      const runNowResult = await Promise.race([
+        Effect.runPromise(Fiber.join(runNowFiber)).then((res) => res.kind, () => "HUNG"),
+        sleep(300).then(async () => {
+          await Effect.runPromise(Fiber.interrupt(runNowFiber))
+          return "HUNG"
+        }),
+      ])
+
+      // Recovery via start() should also clean up the abandoned Running row because running.has(id) is false
+      h.onBeforeTransaction = undefined
+      h.onDeliver = undefined
+      await h.run(h.triggers.start())
+      const recovered = await h.run(getTrigger(h.adapter, id))
+
+      return {
+        fired,
+        runNowResult,
+        recoveredActivity: recovered?.state.activity.tag,
+      }
+    } finally {
+      await h.close()
+    }
+  }
+
+  export async function runSplitClockAndIdleCheck(dir: string) {
+    const h = await openHarness(dir)
+    try {
+      // Part A: split clock between machine.get() and machine.send() during missed-window fire()
+      h.now = 500
+      const created = await h.run(h.triggers.port.create({
+        displayName: "Missed clock", instructions: "Check", timezone: "UTC",
+        timing: { kind: "cron", expression: "0 0 * * *" }, deliveryConversationId: "room-1",
+      }))
+      if (created.kind !== "saved") throw new Error("create failed")
+      const id = created.trigger.id
+      await h.run(h.triggers.port.setEnabled(id, true, { tag: "AnyRevision" }))
+
+      h.processStartedAt = 86_401_500
+      let reads = 0
+      h.customNow = () => {
+        reads += 1
+        // First 4 reads return 86_401_500 (not past 1_800_000ms missed window); later reads jump past missed window
+        return reads <= 4 ? 86_401_500 : 88_300_000
+      }
+
+      const fired = await h.run(h.triggers.fire(id))
+      await h.run(h.triggers.idle())
+      h.customNow = undefined
+      const runs = await h.run(listTriggerRuns(h.adapter, id))
+
+      // Part B: idle() must wait for an in-flight begin() inside serial
+      const created2 = await h.run(h.triggers.port.create({
+        displayName: "Idle wait", instructions: "Check", timezone: "UTC",
+        timing: { kind: "event", eventKind: "MESSAGE_RECEIVED" }, deliveryConversationId: "room-1",
+      }))
+      if (created2.kind !== "saved") throw new Error("create2 failed")
+      const id2 = created2.trigger.id
+
+      const beginPaused = deferred()
+      const releaseBegin = deferred()
+      let paused = false
+      h.onGetTasks = async () => {
+        if (!paused) {
+          paused = true
+          beginPaused.resolve()
+          await releaseBegin.promise
+        }
+      }
+      let deliverFinished = false
+      const releaseDeliver2 = deferred()
+      h.onDeliver = async () => {
+        await releaseDeliver2.promise
+        deliverFinished = true
+        return { kind: "Turn", turn: "Completed" }
+      }
+
+      const startRun2 = h.run(h.triggers.startRun(id2, { type: "runNow" }))
+      await beginPaused.promise
+
+      let idleResolved = false
+      const idlePromise = h.run(h.triggers.idle()).then(() => { idleResolved = true })
+      await sleep(30)
+      const idleResolvedWhileBeginPaused = idleResolved
+
+      releaseBegin.resolve()
+      await startRun2
+      await sleep(30)
+      const idleResolvedBeforeDeliverFinished = idleResolved
+      releaseDeliver2.resolve()
+      await idlePromise
+
+      return {
+        fired,
+        recordedRunCount: runs.length,
+        idleResolvedWhileBeginPaused,
+        idleResolvedBeforeDeliverFinished,
+        deliverFinished,
+      }
+    } finally {
+      await h.close()
+    }
+  }
+}
+
+import { runFinishDefectCleanup, runFireEditRace, runSplitClockAndIdleCheck, runStartStopRace, runStopBeginRace } from node
+
+it.effect("fire() computes nextInstant inside the serial semaphore so concurrent edit() cannot leave stale nextAt or refuse schedule changes", effect () => {
+  const dir = try scratch("trig-fire-edit")
+  const observed = try host("fire/edit race", () => runFireEditRace(dir.path))
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    editedKind: "saved",
+    fired: "started",
+    nextAt: 87_001_000,
+    armedDueAt: 87_001_000,
+    edited2Kind: "saved",
+    fired2: "started",
+    nextAt2: 100_601_000,
+  }))
+}, 60_000)
+
+it.effect("stop() serializes with in-flight begin(), aborts newly-started runs, and never leaves orphan deliveries running after stop() returns", effect () => {
+  const dir = try scratch("trig-stop-begin")
+  const observed = try host("stop/begin race", () => runStopBeginRace(dir.path))
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    fired: "started",
+    stoppedWhileBeginPaused: false,
+    deliverCalledAfterStop: false,
+    inFlightDeliveries: 0,
+    activityTag: "Idle",
+  }))
+}, 60_000)
+
+it.effect("stop() serializes with in-flight start() so stopped triggers never leak registered workers or event listeners", effect () => {
+  const dir = try scratch("trig-start-stop")
+  const observed = try host("start/stop race", () => runStartStopRace(dir.path))
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    stoppedBeforeStartFinished: false,
+    workerRegistered: false,
+    activeListeners: 0,
+  }))
+}, 60_000)
+
+it.effect("perform() cleans up running map on finish() defect so whenIdle() never spins forever and start() can recover abandoned runs", effect () => {
+  const dir = try scratch("trig-finish-defect")
+  const observed = try host("finish defect cleanup", () => runFinishDefectCleanup(dir.path))
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    fired: "started",
+    runNowResult: "notFound",
+    recoveredActivity: "Idle",
+  }))
+}, 60_000)
+
+it.effect("transition() uses one clock snapshot across prediction and commit, and idle() drains in-flight begin() calls", effect () => {
+  const dir = try scratch("trig-clock-idle")
+  const observed = try host("split clock and idle check", () => runSplitClockAndIdleCheck(dir.path))
+  try Effect.try(() => assert.deepStrictEqual(observed, {
+    fired: "started",
+    recordedRunCount: 1,
+    idleResolvedWhileBeginPaused: false,
+    idleResolvedBeforeDeliverFinished: false,
+    deliverFinished: true,
+  }))
+}, 60_000)
