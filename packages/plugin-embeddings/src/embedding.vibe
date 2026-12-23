@@ -196,7 +196,7 @@ effect function requestEndpoint(
       statusCode: response.status,
       responseHeaders: readResponseHeaders(response),
       responseBody: errorText,
-      url,
+      url: displayUrl,
     })
   }
   const body: unknown = try tryPromise({
@@ -211,14 +211,14 @@ effect function requestEndpoint(
   const decoded = decodeReply(body) catch effect (cause) => {
     throw providerFailure({
       reason: `${endpoint.role} embedding reply had an invalid response shape.`,
-      url,
+      url: displayUrl,
       cause,
     })
   }
   if (decoded.data.length !== expectedCount) {
     throw providerFailure({
       reason: `${endpoint.role} embedding API returned ${decoded.data.length} vectors, expected ${expectedCount}`,
-      url,
+      url: displayUrl,
     })
   }
   const ordered: Array<number[] | undefined> = new Array<number[] | undefined>(expectedCount)
