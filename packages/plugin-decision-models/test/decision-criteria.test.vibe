@@ -1,0 +1,16 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { validateDecisionParams } from "../src/validation.vibe"
+
+it.effect('a decision question is admitted only with described criteria (spec/core/models.md, "Admission checks the complete request without changing its source bytes")', effect () => {
+  const blankChoice = try Effect.exit(validateDecisionParams({ state: {}, questions: { q1: { type: "choice", instructions: "pick", criteria: { a: "", b: "bee" } } } }, "test"))
+  assert.isTrue(Exit.isFailure(blankChoice))
+  const blankScore = try Effect.exit(validateDecisionParams({ state: {}, questions: { q1: { type: "score", instructions: "rate", criteria: ["low", "  "] } } }, "test"))
+  assert.isTrue(Exit.isFailure(blankScore))
+  const blankNoul = try Effect.exit(validateDecisionParams({ state: {}, questions: { q1: { type: "noul", instructions: "ok?", criteria: { true: "yes", false: "" } } } }, "test"))
+  assert.isTrue(Exit.isFailure(blankNoul))
+  const blankInstructions = try Effect.exit(validateDecisionParams({ state: {}, questions: { q1: { type: "noul", instructions: [""] as unknown as string } } }, "test"))
+  assert.isTrue(Exit.isFailure(blankInstructions))
+  const admitted = try Effect.exit(validateDecisionParams({ state: {}, questions: { q1: { type: "choice", instructions: "pick", criteria: { a: "ay", b: "bee" } } } }, "test"))
+  assert.isTrue(Exit.isSuccess(admitted))
+})
