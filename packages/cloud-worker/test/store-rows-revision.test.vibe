@@ -1,0 +1,79 @@
+// spec/cloud/shared/metering.md, "Story: Settle every call once"; spec/cloud/billing/funds.md, "Story: Spend only money the account has"
+import { assert, describe, it } from "@effect/vitest"
+import type { Row, Tx } from "../src/store/connection.vibe"
+import { loadRow, machineRows, RowConflict, RowCorrupt, stepLoadedRow, stepRow } from "../src/store/rows.vibe"
+
+interface CounterState {
+  readonly count: number
+}
+
+const rows = machineRows<CounterState, "inc", never, Error>("counters", {
+  initial: { count: 0 },
+  decodeState: (input) => {
+    if (typeof input === "object" && input !== null && "count" in input && typeof input.count === "number") {
+      return Effect.succeed({ count: input.count })
+    }
+    return Effect.fail(new Error("invalid counter state"))
+  },
+  apply: (state) => Effect.succeed({ count: state.count + 1 }),
+})
+
+function txOf(selectRows: ReadonlyArray<Row>, writeRows: ReadonlyArray<Row> = []): Tx {
+  return {
+    query: (sql) => {
+      if (sql.startsWith("SELECT")) return Effect.succeed(selectRows)
+      return Effect.succeed(writeRows)
+    },
+    script: () => Effect.void,
+  }
+}
+
+describe("store/rows rejects unreadable or non-positive revisions with RowCorrupt", () => {
+  it.effect("throws RowCorrupt from loadRow() when stored revision is corrupt, non-integer, or non-positive", effect () => {
+    for (const badRevision of ["not-a-rev", null, undefined, 0, -2, 1.5, Number.NaN]) {
+      const res = try exit(loadRow(txOf([{ state: { count: 1 }, revision: badRevision }]), rows, "k1"))
+      assert.isTrue(Exit.isFailure(res) && Cause.squash(res.cause) instanceof RowCorrupt)
+    }
+  })
+
+  it.effect("throws RowCorrupt rather than RowConflict from stepRow() when stored revision is corrupt", effect () => {
+    const res = try exit(stepRow(txOf([{ state: { count: 1 }, revision: "corrupt" }], []), rows, "k1", "inc", () => ({})))
+    assert.isTrue(Exit.isFailure(res))
+    const err = Exit.isFailure(res) ? Cause.squash(res.cause) : undefined
+    assert.isTrue(err instanceof RowCorrupt)
+    assert.isFalse(err instanceof RowConflict)
+  })
+
+  it.effect("throws RowCorrupt from stepLoadedRow() when loaded.revision is invalid or RETURNING revision is unreadable", effect () => {
+    const badLoaded = try exit(stepLoadedRow(
+      txOf([], [{ revision: 2 }]),
+      rows,
+      "k1",
+      { state: { count: 1 }, revision: Number.NaN, found: true },
+      "inc",
+      () => ({}),
+    ))
+    assert.isTrue(Exit.isFailure(badLoaded) && Cause.squash(badLoaded.cause) instanceof RowCorrupt)
+
+    const badReturning = try exit(stepLoadedRow(
+      txOf([], [{ revision: "corrupt" }]),
+      rows,
+      "k1",
+      { state: { count: 1 }, revision: 3, found: true },
+      "inc",
+      () => ({}),
+    ))
+    assert.isTrue(Exit.isFailure(badReturning) && Cause.squash(badReturning.cause) instanceof RowCorrupt)
+  })
+
+  it.effect("loads and steps valid positive integer revisions and missing rows cleanly", effect () => {
+    const missing = try loadRow(txOf([]), rows, "k-new")
+    assert.deepStrictEqual(missing, { state: { count: 0 }, revision: 0, found: false })
+
+    const loaded = try loadRow(txOf([{ state: { count: 4 }, revision: "7" }]), rows, "k-ok")
+    assert.deepStrictEqual(loaded, { state: { count: 4 }, revision: 7, found: true })
+
+    const stepped = try stepLoadedRow(txOf([], [{ revision: "8" }]), rows, "k-ok", loaded, "inc", () => ({}))
+    assert.deepStrictEqual(stepped, { state: { count: 5 }, out: { count: 5 }, revision: 8 })
+  })
+})
