@@ -12,7 +12,8 @@ export const SlackAccountWire = Schema.Struct({ accountId: Text, teamId: Text, t
 export const SlackAccountsWire = Schema.Struct({ accounts: Schema.Array(SlackAccountWire), signIn: Schema.Literals(["available", "unconfigured"]) })
 export const SlackSignInRequestWire = Schema.Struct({ redirect: Schema.optionalKey(Schema.NonEmptyString) })
 export const SlackSignInStartWire = Schema.Struct({ authorizeUrl: Text, state: Text, expiresAt: Count })
-export const SlackSignInReturnWire = Schema.Struct({ code: Text, state: Text })
+const SignInReturnText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+export const SlackSignInReturnWire = Schema.Struct({ code: SignInReturnText, state: SignInReturnText })
 export const SlackSignedOutWire = Schema.Struct({ ok: Schema.Literal(true), revoked: Schema.Boolean })
 
 export const SlackConversationWire = Schema.Struct({
