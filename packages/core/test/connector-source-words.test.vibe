@@ -1,0 +1,305 @@
+// spec/core/connectorSources.md, "Owner registration merges aliases and replaces only supplied metadata fields"; spec/core/connectorSources.md, "Removing an owner rebuilds aliases and metadata from surviving owners"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readConnectorConfirmation,
+  readConnectorOwner,
+  readConnectorSourceFilter,
+  readConnectorSourceKind,
+  readConnectorSourceToken,
+  snapshotConnectorSourceMetadata,
+} from "../src/connector-source-words.vibe"
+import {
+  expandConnectorSourceFilter,
+  getConnectorIdentityMetadataMapping,
+  getConnectorSourceAliases,
+  getConnectorSourceMetadata,
+  getConnectorWorldIdMetadataKeys,
+  isPassiveConnectorSource,
+  normalizeConnectorSource,
+  registerConnectorSourceDefinitions,
+  registerConnectorSourceMetadata,
+  unregisterConnectorSourceMetadataOwner,
+} from "../src/connectors.vibe"
+
+describe("connector source words", () => {
+  it("reads clean words exactly, with positive controls", () => {
+    assert.strictEqual(readConnectorSourceToken(" Discord "), "discord")
+    assert.strictEqual(readConnectorOwner(" plugin-a "), "plugin-a")
+    assert.strictEqual(readConnectorSourceKind("passive"), "passive")
+    assert.strictEqual(readConnectorConfirmation(true), true)
+    assert.strictEqual(normalizeConnectorSource(" Telegram "), "telegram")
+    assert.deepStrictEqual(getConnectorIdentityMetadataMapping("discord"), {
+      userIdField: "fromId",
+      nameField: "entityName",
+    })
+    assert.deepStrictEqual(getConnectorWorldIdMetadataKeys("discord"), [
+      "discordServerId",
+      "discordChannelId",
+    ])
+    registerConnectorSourceMetadata(
+      "words-clean-chat",
+      { aliases: ["Words-Clean-App"], sourceKind: "passive" },
+      "words-clean-owner",
+    )
+    try {
+      assert.strictEqual(
+        normalizeConnectorSource("words-clean-app"),
+        "words-clean-chat",
+      )
+      assert.strictEqual(isPassiveConnectorSource("words-clean-chat"), true)
+      assert.deepStrictEqual(
+        [...expandConnectorSourceFilter(["words-clean-chat"])].sort(),
+        ["words-clean-app", "words-clean-chat"],
+      )
+    } finally {
+      unregisterConnectorSourceMetadataOwner("words-clean-owner")
+    }
+  })
+
+  it("reads descriptive kind words trimmed and lowercased, beside the exact spelling", () => {
+    assert.strictEqual(readConnectorSourceKind(" Passive "), "passive")
+    assert.strictEqual(readConnectorSourceKind("ACTIVE"), "active")
+    assert.strictEqual(readConnectorSourceKind("banana"), undefined)
+    assert.strictEqual(readConnectorSourceKind(1), undefined)
+    registerConnectorSourceMetadata(
+      "words-kind-chat",
+      { sourceKind: " Passive " } as never,
+      "words-kind-owner",
+    )
+    try {
+      assert.strictEqual(isPassiveConnectorSource("words-kind-chat"), true)
+    } finally {
+      unregisterConnectorSourceMetadataOwner("words-kind-owner")
+    }
+  })
+
+  it("reads the passive confirmation exactly, never folded", () => {
+    assert.strictEqual(readConnectorConfirmation(false), false)
+    assert.strictEqual(readConnectorConfirmation("false"), undefined)
+    assert.strictEqual(readConnectorConfirmation("true"), undefined)
+    assert.strictEqual(readConnectorConfirmation(1), undefined)
+    registerConnectorSourceMetadata(
+      "words-passive-chat",
+      { isPassive: "false" } as never,
+      "words-passive-owner",
+    )
+    try {
+      assert.strictEqual(isPassiveConnectorSource("words-passive-chat"), false)
+    } finally {
+      unregisterConnectorSourceMetadataOwner("words-passive-owner")
+    }
+  })
+
+  it("repairs invisible spellings without folding separator spellings", () => {
+    assert.strictEqual(
+      readConnectorSourceToken("chat\u2066-app"),
+      "chat-app",
+    )
+    assert.strictEqual(readConnectorSourceToken("chat_app"), "chat_app")
+    assert.notStrictEqual(
+      readConnectorSourceToken("chat_app"),
+      readConnectorSourceToken("chat-app"),
+    )
+    assert.strictEqual(readConnectorSourceToken("my chat"), undefined)
+    assert.strictEqual(readConnectorSourceToken("x".repeat(5000)), undefined)
+    assert.strictEqual(readConnectorSourceToken(42), undefined)
+    assert.strictEqual(readConnectorOwner("Plugin-A"), "Plugin-A")
+  })
+
+  it("keeps no blank alias and expands no filter to the empty string", () => {
+    registerConnectorSourceMetadata(
+      "words-blank-chat",
+      { aliases: ["", "  ", "Words-Blank-App", "words-blank-app"] },
+      "words-blank-owner",
+    )
+    try {
+      assert.deepStrictEqual(getConnectorSourceAliases("words-blank-chat"), [
+        "words-blank-chat",
+        "words-blank-app",
+      ])
+      assert.strictEqual(
+        expandConnectorSourceFilter(["words-blank-chat"]).has(""),
+        false,
+      )
+    } finally {
+      unregisterConnectorSourceMetadataOwner("words-blank-owner")
+    }
+  })
+
+  it("survives malformed registration shapes instead of crashing", () => {
+    const register = registerConnectorSourceMetadata as (
+      canonical: unknown,
+      metadata: unknown,
+      owner?: unknown,
+    ) => void
+    register(42, {})
+    register("words-shape-chat", null)
+    register("words-shape-chat", { aliases: [42, "words-shape-app"] })
+    register("words-shape-chat", { aliases: "words-shape-one" })
+    register("words-shape-chat", {}, 42)
+    register("words-shape-chat", {
+      get aliases(): never {
+        throw new Error("boom")
+      },
+    })
+    try {
+      assert.strictEqual(
+        normalizeConnectorSource("words-shape-app"),
+        "words-shape-chat",
+      )
+      assert.strictEqual(
+        normalizeConnectorSource("words-shape-one"),
+        "words-shape-chat",
+      )
+    } finally {
+      unregisterConnectorSourceMetadataOwner("manual")
+    }
+  })
+
+  it("unregisters a padded or invisible-spelled owner by its plain name", () => {
+    registerConnectorSourceMetadata(
+      "words-owner-chat",
+      { sourceKind: "passive" },
+      " words-owner-plugin\u200b",
+    )
+    assert.strictEqual(isPassiveConnectorSource("words-owner-chat"), true)
+    unregisterConnectorSourceMetadataOwner("words-owner-plugin")
+    assert.strictEqual(isPassiveConnectorSource("words-owner-chat"), false)
+    assert.strictEqual(getConnectorSourceMetadata("words-owner-chat"), null)
+  })
+
+  it("reports no metadata for an unregistered source", () => {
+    assert.strictEqual(
+      getConnectorSourceMetadata("words-never-registered"),
+      null,
+    )
+    assert.strictEqual(getConnectorSourceMetadata(""), null)
+    assert.deepStrictEqual(getConnectorSourceAliases("words-unknown"), [
+      "words-unknown",
+    ])
+  })
+
+  it("snapshots identity and world keys so caller mutation cannot rewrite the registry", () => {
+    const mapping = { userIdField: "fromId", nameField: "entityName" }
+    const keys = ["guildId", " guildId ", "channelId"]
+    registerConnectorSourceMetadata(
+      "words-snapshot-chat",
+      { identityMetadataMapping: mapping, worldIdMetadataKeys: keys },
+      "words-snapshot-owner",
+    )
+    try {
+      mapping.userIdField = "evilId"
+      keys.push("evilKey")
+      assert.deepStrictEqual(
+        getConnectorIdentityMetadataMapping("words-snapshot-chat"),
+        { userIdField: "fromId", nameField: "entityName" },
+      )
+      assert.deepStrictEqual(
+        getConnectorWorldIdMetadataKeys("words-snapshot-chat"),
+        ["guildId", "channelId"],
+      )
+      const metadata = getConnectorSourceMetadata("words-snapshot-chat")
+      assert.strictEqual(
+        Object.isFrozen(metadata?.worldIdMetadataKeys),
+        true,
+      )
+      assert.strictEqual(
+        Object.isFrozen(metadata?.identityMetadataMapping),
+        true,
+      )
+    } finally {
+      unregisterConnectorSourceMetadataOwner("words-snapshot-owner")
+    }
+  })
+
+  it("drops control-carrying and huge metadata field names", () => {
+    const words = snapshotConnectorSourceMetadata({
+      identityMetadataMapping: {
+        userIdField: " a\nb ",
+        nameField: "x".repeat(5000),
+      },
+      worldIdMetadataKeys: ["guildId", "a\nb", 42, ""],
+    })
+    assert.strictEqual(words.identityMetadataMapping, undefined)
+    assert.deepStrictEqual(words.worldIdMetadataKeys, ["guildId"])
+    assert.strictEqual(
+      snapshotConnectorSourceMetadata({
+        identityMetadataMapping: "fromId",
+      }).identityMetadataMapping,
+      undefined,
+    )
+  })
+
+  it("replaces only supplied fields and clears a field supplied unreadable", () => {
+    registerConnectorSourceMetadata(
+      "words-patch-chat",
+      {
+        sourceKind: "passive",
+        identityMetadataMapping: { userIdField: "fromId" },
+      },
+      "words-patch-owner",
+    )
+    try {
+      registerConnectorSourceMetadata(
+        "words-patch-chat",
+        { aliases: ["words-patch-app"] },
+        "words-patch-owner",
+      )
+      assert.strictEqual(isPassiveConnectorSource("words-patch-chat"), true)
+      assert.deepStrictEqual(
+        getConnectorIdentityMetadataMapping("words-patch-chat"),
+        { userIdField: "fromId" },
+      )
+      registerConnectorSourceMetadata(
+        "words-patch-chat",
+        { sourceKind: undefined },
+        "words-patch-owner",
+      )
+      assert.strictEqual(isPassiveConnectorSource("words-patch-chat"), false)
+      assert.strictEqual(
+        normalizeConnectorSource("words-patch-app"),
+        "words-patch-chat",
+      )
+    } finally {
+      unregisterConnectorSourceMetadataOwner("words-patch-owner")
+    }
+  })
+
+  it("reads definitions and filters as the entries they name", () => {
+    const registerDefinitions = registerConnectorSourceDefinitions as (
+      definitions: unknown,
+      owner?: unknown,
+    ) => void
+    registerDefinitions(null)
+    registerDefinitions("words-def-chat")
+    registerDefinitions(
+      [
+        null,
+        { source: " Words-Def-Chat ", aliases: ["words-def-app"] },
+        { source: 42 },
+      ],
+      "words-def-owner",
+    )
+    try {
+      assert.strictEqual(
+        normalizeConnectorSource("words-def-app"),
+        "words-def-chat",
+      )
+      assert.deepStrictEqual(readConnectorSourceFilter(" Words-Def-Chat "), [
+        "words-def-chat",
+      ])
+      assert.deepStrictEqual(readConnectorSourceFilter(42), [])
+      assert.deepStrictEqual(
+        [...expandConnectorSourceFilter("words-def-chat" as never)].sort(),
+        ["words-def-app", "words-def-chat"],
+      )
+      assert.deepStrictEqual([...expandConnectorSourceFilter(42 as never)], [])
+      assert.deepStrictEqual(
+        [...expandConnectorSourceFilter(["", " words-def-chat\u200b"])].sort(),
+        ["words-def-app", "words-def-chat"],
+      )
+    } finally {
+      unregisterConnectorSourceMetadataOwner("words-def-owner")
+    }
+  })
+})

@@ -1,4 +1,13 @@
 // spec/core/connectorSources.md, "Owner registration merges aliases and replaces only supplied metadata fields"; spec/core/connectorSources.md, "Removing an owner rebuilds aliases and metadata from surviving owners"
+import {
+  readConnectorOwner,
+  readConnectorSourceFilter,
+  readConnectorSourceToken,
+  snapshotConnectorSourceDefinition,
+  snapshotConnectorSourceMetadata,
+  type ConnectorSourceMetadataWords,
+} from "./connector-source-words.vibe"
+
 export type ConnectorSourceKind = "passive" | "active"
 
 export interface ConnectorIdentityMetadataMapping {
@@ -31,15 +40,40 @@ const rawToCanonical = new Map<string, string>()
 
 const mergedByCanonical = new Map<string, ConnectorSourceMetadata>()
 
-const UNREGISTERED_SOURCE_METADATA = freezeMetadata(
-  mergeMetadata(undefined, undefined),
-)
-
 function freezeMetadata(
   metadata: ConnectorSourceMetadata,
 ): ConnectorSourceMetadata {
   if (metadata.aliases) Object.freeze(metadata.aliases)
+  if (metadata.identityMetadataMapping) {
+    Object.freeze(metadata.identityMetadataMapping)
+  }
+  if (metadata.worldIdMetadataKeys) {
+    Object.freeze(metadata.worldIdMetadataKeys)
+  }
   return Object.freeze(metadata)
+}
+
+function snapshotMetadata(
+  metadata: ConnectorSourceMetadata | undefined,
+): ConnectorSourceMetadata {
+  if (!metadata) return {}
+  return {
+    ...(metadata.aliases ? { aliases: [...metadata.aliases] } : {}),
+    ...(metadata.sourceKind !== undefined
+      ? { sourceKind: metadata.sourceKind }
+      : {}),
+    ...(metadata.isPassive !== undefined
+      ? { isPassive: metadata.isPassive }
+      : {}),
+    ...(metadata.identityMetadataMapping
+      ? {
+          identityMetadataMapping: { ...metadata.identityMetadataMapping },
+        }
+      : {}),
+    ...(metadata.worldIdMetadataKeys
+      ? { worldIdMetadataKeys: [...metadata.worldIdMetadataKeys] }
+      : {}),
+  }
 }
 
 function mergeMetadata(
@@ -52,8 +86,16 @@ function mergeMetadata(
     ),
     sourceKind: registered?.sourceKind ?? base?.sourceKind,
     isPassive: registered?.isPassive ?? base?.isPassive,
-    identityMetadataMapping: registered?.identityMetadataMapping ?? base?.identityMetadataMapping,
-    worldIdMetadataKeys: registered?.worldIdMetadataKeys ?? base?.worldIdMetadataKeys,
+    identityMetadataMapping: registered?.identityMetadataMapping
+      ? { ...registered.identityMetadataMapping }
+      : base?.identityMetadataMapping
+        ? { ...base.identityMetadataMapping }
+        : undefined,
+    worldIdMetadataKeys: registered?.worldIdMetadataKeys
+      ? [...registered.worldIdMetadataKeys]
+      : base?.worldIdMetadataKeys
+        ? [...base.worldIdMetadataKeys]
+        : undefined,
   }
 }
 
@@ -63,13 +105,6 @@ function mergeOwners(canonical: string): ConnectorSourceMetadata {
     merged = mergeMetadata(merged, ownerMetadata.get(canonical))
   }
   return merged ?? {}
-}
-
-function getMergedMetadata(canonical: string): ConnectorSourceMetadata {
-  return (
-    mergedByCanonical.get(canonical)
-      ?? (registeredMetadataByOwner.size > 0 ? UNREGISTERED_SOURCE_METADATA : {})
-  )
 }
 
 function rebuildRawToCanonical(): void {
@@ -93,6 +128,38 @@ function rebuildRawToCanonical(): void {
   }
 }
 
+function registerWords(
+  canonical: string,
+  words: ConnectorSourceMetadataWords,
+  owner: string,
+): void {
+  let ownerMetadata = registeredMetadataByOwner.get(owner)
+  if (!ownerMetadata) {
+    ownerMetadata = new Map()
+    registeredMetadataByOwner.set(owner, ownerMetadata)
+  }
+
+  const existing = ownerMetadata.get(canonical)
+  const merged = snapshotMetadata(existing)
+  merged.aliases = Array.from(
+    new Set([canonical, ...(existing?.aliases ?? []), ...words.aliases]),
+  )
+  if (words.hasSourceKind) merged.sourceKind = words.sourceKind
+  if (words.hasIsPassive) merged.isPassive = words.isPassive
+  if (words.hasIdentityMetadataMapping) {
+    merged.identityMetadataMapping = words.identityMetadataMapping
+      ? { ...words.identityMetadataMapping }
+      : undefined
+  }
+  if (words.hasWorldIdMetadataKeys) {
+    merged.worldIdMetadataKeys = words.worldIdMetadataKeys
+      ? [...words.worldIdMetadataKeys]
+      : undefined
+  }
+  ownerMetadata.set(canonical, freezeMetadata(merged))
+  rebuildRawToCanonical()
+}
+
 export function registerConnectorSourceAliases(
   canonical: string,
   aliases: readonly string[],
@@ -105,64 +172,45 @@ export function registerConnectorSourceMetadata(
   metadata: ConnectorSourceMetadata,
   owner = DEFAULT_CONNECTOR_SOURCE_OWNER,
 ): void {
-  const key = canonical.trim().toLowerCase()
-  if (!key) return
+  const key = readConnectorSourceToken(canonical)
+  if (key === undefined) return
 
-  const ownerKey = owner.trim() || DEFAULT_CONNECTOR_SOURCE_OWNER
-  let ownerMetadata = registeredMetadataByOwner.get(ownerKey)
-  if (!ownerMetadata) {
-    ownerMetadata = new Map()
-    registeredMetadataByOwner.set(ownerKey, ownerMetadata)
-  }
-
-  const existing = ownerMetadata.get(key)
-  const mergedAliases = new Set([
-    key,
-    ...(existing?.aliases ?? []),
-    ...(metadata.aliases ?? []).map((alias) => alias.trim().toLowerCase()),
-  ])
-  ownerMetadata.set(key, {
-    ...existing,
-    ...metadata,
-    aliases: Array.from(mergedAliases),
-  })
-  rebuildRawToCanonical()
+  const ownerKey = readConnectorOwner(owner) ?? DEFAULT_CONNECTOR_SOURCE_OWNER
+  registerWords(key, snapshotConnectorSourceMetadata(metadata), ownerKey)
 }
 
 export function registerConnectorSourceDefinitions(
   definitions: readonly ConnectorSourceDefinition[] | null | undefined,
   owner = DEFAULT_CONNECTOR_SOURCE_OWNER,
 ): void {
-  for (const definition of definitions ?? []) {
-    const { source, ...metadata } = definition
-    registerConnectorSourceMetadata(source, metadata, owner)
+  if (!Array.isArray(definitions)) return
+  const ownerKey = readConnectorOwner(owner) ?? DEFAULT_CONNECTOR_SOURCE_OWNER
+  for (const definition of definitions.slice(0, 512)) {
+    const words = snapshotConnectorSourceDefinition(definition)
+    if (words) registerWords(words.source, words.metadata, ownerKey)
   }
 }
 
 export function unregisterConnectorSourceMetadataOwner(owner: string): void {
-  const ownerKey = owner.trim()
-  if (!ownerKey) return
+  const ownerKey = readConnectorOwner(owner)
+  if (ownerKey === undefined) return
   registeredMetadataByOwner.delete(ownerKey)
   rebuildRawToCanonical()
 }
 
 function getMergedAliases(canonical: string): readonly string[] {
-  return getMergedMetadata(canonical).aliases ?? []
+  return mergedByCanonical.get(canonical)?.aliases ?? []
 }
 
 export function normalizeConnectorSource(
   source: string | null | undefined,
 ): string {
-  if (typeof source !== "string") {
+  const token = readConnectorSourceToken(source)
+  if (token === undefined) {
     return ""
   }
 
-  const trimmed = source.trim().toLowerCase()
-  if (!trimmed) {
-    return ""
-  }
-
-  return rawToCanonical.get(trimmed) ?? trimmed
+  return rawToCanonical.get(token) ?? token
 }
 
 export function getConnectorSourceAliases(
@@ -184,8 +232,7 @@ export function getConnectorSourceMetadata(
   if (!canonical) {
     return null
   }
-  const metadata = getMergedMetadata(canonical)
-  return Object.keys(metadata).length > 0 ? metadata : null
+  return mergedByCanonical.get(canonical) ?? null
 }
 
 export function isPassiveConnectorSource(
@@ -198,33 +245,15 @@ export function isPassiveConnectorSource(
 export function getConnectorIdentityMetadataMapping(
   source: string | null | undefined,
 ): ConnectorIdentityMetadataMapping | null {
-  const metadata = getConnectorSourceMetadata(source)
-  const mapping = metadata?.identityMetadataMapping
-  if (!mapping || typeof mapping.userIdField !== "string") {
-    return null
-  }
-  const userIdField = mapping.userIdField.trim()
-  if (!userIdField) {
-    return null
-  }
-  const nameField = typeof mapping.nameField === "string" && mapping.nameField.trim()
-    ? mapping.nameField.trim()
-    : undefined
-  return { userIdField, ...(nameField ? { nameField } : {}) }
+  const mapping = getConnectorSourceMetadata(source)?.identityMetadataMapping
+  return mapping ? { ...mapping } : null
 }
 
 export function getConnectorWorldIdMetadataKeys(
   source: string | null | undefined,
 ): string[] {
-  const metadata = getConnectorSourceMetadata(source)
-  const keys = metadata?.worldIdMetadataKeys
-  if (!Array.isArray(keys)) {
-    return []
-  }
-  return keys
-    .filter((key): key is string => typeof key === "string")
-    .map((key) => key.trim())
-    .filter((key) => key.length > 0)
+  const keys = getConnectorSourceMetadata(source)?.worldIdMetadataKeys
+  return keys ? [...keys] : []
 }
 
 export function expandConnectorSourceFilter(
@@ -232,7 +261,7 @@ export function expandConnectorSourceFilter(
 ): Set<string> {
   const expanded = new Set<string>()
 
-  for (const source of sources ?? []) {
+  for (const source of readConnectorSourceFilter(sources)) {
     for (const alias of getConnectorSourceAliases(source)) {
       expanded.add(alias)
     }
