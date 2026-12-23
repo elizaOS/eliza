@@ -88,6 +88,33 @@ const BLOCKED_PACKAGE_RUNNER_FLAGS = new Set([
   "--config-file",
 ])
 const BLOCKED_CONTAINER_FLAGS = new Set([
+  // Daemon/connection selection: DOCKER_*/PODMAN_* env keys are already
+  // blocked as spawn env, so the equivalent global CLI flags must not let a
+  // container MCP config point the client at another (e.g. TCP or SSH)
+  // daemon, context, config dir, or storage root than the local default.
+  "--host",
+  "-H",
+  "--context",
+  "--config",
+  "--tls",
+  "--tlsverify",
+  "--tlscacert",
+  "--tlscert",
+  "--tlskey",
+  "--remote",
+  "--url",
+  "--connection",
+  "--identity",
+  "--ssh",
+  "--root",
+  "--runroot",
+  "--storage-driver",
+  "--storage-opt",
+  "--tmpdir",
+  "--volumepath",
+  "--network-cmd-path",
+  "--cgroup-manager",
+  "--events-backend",
   "--privileged",
   "-v",
   "--volume",
@@ -347,6 +374,21 @@ effect function validateMcpServerConfig(
         `Command "${command}" is not allowed. `
         + `Allowed commands: ${[...ALLOWED_MCP_COMMANDS].join(", ")}`
       )
+    }
+
+    if (
+      CONTAINER_MCP_COMMANDS.has(normalizedCommand)
+      && config.env !== undefined
+      && typeof config.env === "object"
+      && config.env !== null
+      && !Array.isArray(config.env)
+    ) {
+      for (const key of Object.keys(config.env)) {
+        const upper = key.toUpperCase()
+        if (upper === "CONTAINER_HOST" || upper === "CONTAINER_CONNECTION" || upper === "CONTAINER_SSHKEY") {
+          return `env variable "${key}" is not allowed for ${normalizedCommand} MCP servers`
+        }
+      }
     }
 
     if (config.args !== undefined) {
