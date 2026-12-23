@@ -1327,6 +1327,9 @@ function armFaultsFromParams(
     faults.clear(sanitizeNamespace(asString(params.namespace)) ?? explicitNamespace);
     return;
   }
+  if (Array.isArray(params.rules) && (params.rules.length === 0 || params.rules.some((item) => !asRecord(item)))) {
+    throw new InvalidFaultError("Invalid fault rules: expected a non-empty array of rule objects");
+  }
   const rulesRaw = Array.isArray(params.rules) ? params.rules : [params];
   for (const item of rulesRaw) {
     const rec = asRecord(item);
