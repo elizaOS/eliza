@@ -105,6 +105,10 @@ function matchingImage(entries: readonly string[], prefix: string, suffix: strin
   return found.length === 1 ? found[0] : undefined
 }
 
+export function factoryImageMatches(image: string, root: string, device: string, buildId: string): boolean {
+  return image.toLowerCase() === `${root}/image-${device}-${buildId}.zip`.toLowerCase()
+}
+
 export effect function stockRecoveryPlan(channelFile: string, sourceLockFile: string, archiveFile: string) {
   const { channel: wire, model: channel } = try releaseChannel((try readSigningJson(channelFile)).value)
   const lock = try loadFactoryLock(sourceLockFile)
@@ -121,7 +125,7 @@ export effect function stockRecoveryPlan(channelFile: string, sourceLockFile: st
     sha256: parseDigest(archive.sha256),
     lockedFactory: parseDigest(factory.sha256),
     sizeMatches: archive.sizeBytes === factory.sizeBytes,
-    layoutMatches: bootloader !== undefined && radio !== undefined && image !== undefined && image.toLowerCase().includes(factory.buildId.toLowerCase()),
+    layoutMatches: bootloader !== undefined && radio !== undefined && image !== undefined && factoryImageMatches(image, root ?? "", device, factory.buildId),
   }
   if (channel.device !== device || wire.recovery.stockFactoryImage.filename !== factory.filename || archive.file !== factory.filename ||
       bootloader === undefined || radio === undefined || image === undefined || !stockPlanAdmitted(channel, observed)) {
