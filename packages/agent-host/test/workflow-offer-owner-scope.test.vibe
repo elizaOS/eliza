@@ -1,0 +1,105 @@
+// spec/workflow/approvals.md, "Device steps require the exact reviewed scope and enrolled device"; spec/agent/deviceActions/index.md, "A revoked enrollment retires every open offer, and nothing offered under it is served again"
+import { assert, it } from "@effect/vitest"
+import { closeTestStore, host, openTestStore, scratch } from "./support/kernel.vibe"
+
+module node {
+  import { Effect } from "effect"
+  import { hashStableJson, stringToUuid, type IAgentRuntime, type IDatabaseAdapter } from "@elizaos/core"
+  import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
+  import { enrollmentId } from "../src/device-actions/enrollment.vibe"
+  import { devicePayload } from "../src/device-actions/proposal-review.vibe"
+  import { changeEnrollment, enrollment, offerRequest, recordRequestClaim, recordRequestDecision, recordRequestReceipt } from "../src/device-actions/store.vibe"
+  import { workflowDeviceOffer } from "../src/device-actions/workflow-offer.vibe"
+
+  const capability = "notes.local-record.v1"
+  const ownerA = deviceOwner("agent-1", "owner-a")
+  const ownerB = deviceOwner("agent-1", "owner-b")
+  const op = { type: "create_note" as const, title: "Daily", body: "Summary" }
+  const step = {
+    workflowId: "wf-1",
+    versionId: "ver-1",
+    runId: "run-1",
+    stepId: "step-1",
+    specDigest: "b".repeat(64),
+  }
+
+  export async function runWorkflowIsolation(adapter: IDatabaseAdapter) {
+    const runtime = { adapter } as Pick<IAgentRuntime, "adapter">
+    await Effect.runPromise(changeEnrollment(adapter, { type: "registerDevice", keyHash: "key-a", capabilities: [capability], workflowProtocol: 1 }, ownerA))
+    const stateA = await Effect.runPromise(enrollment(adapter))
+    const enrollmentA = enrollmentId(stateA)
+    const payload = devicePayload({ operation: op, workflow: step }, ownerA, enrollmentA, "")
+    const collidingId = stringToUuid(`workflow-device:${hashStableJson(payload)}`)
+    const digest = "c".repeat(64)
+
+    await Effect.runPromise(offerRequest(adapter, {
+      type: "offer", proposalId: collidingId, digest, capability, expiresAt: Date.now() + 60_000, readBack: false,
+      origin: { requestId: "chat-req", conversationId: "chat-conv", inReplyTo: "11111111-1111-4111-8111-111111111111" },
+    }, ownerA, {
+      operation: op, binding: "NoBinding", boundProfile: { tag: "NoRevisionRead" },
+      need: { required: ["NotesLocalRecordV1"], oneOf: [] },
+    }))
+    await Effect.runPromise(recordRequestDecision(adapter, { proposalId: collidingId, digest, by: ownerA, approved: true }))
+    const claimed = await Effect.runPromise(recordRequestClaim(adapter, { proposalId: collidingId, digest, by: ownerA }))
+    if (claimed.kind !== "claimed") throw new Error("Expected claimed")
+    await Effect.runPromise(recordRequestReceipt(adapter, {
+      proposalId: collidingId, by: ownerA,
+      providerReceipt: { outcome: "applied", operationId: "op-1", result: { leaked: "non-workflow-secret" } },
+      event: { type: "receipt", attemptId: claimed.binding.modelAttemptId, digest, reportedOutcome: "ReportedApplied" },
+    }))
+
+    const bridge = workflowDeviceOffer(runtime, { deadlineMs: 5_000, pollMs: 10 })
+    const target = { installationId: ownerA.connector, enrollmentId: enrollmentA }
+    const nonWorkflowOutcome = await bridge.perform(step, target, op).then(
+      (res) => ({ ok: true as const, text: JSON.stringify(res) }),
+      (err: unknown) => ({ ok: false as const, text: String(err) }),
+    )
+
+    await Effect.runPromise(changeEnrollment(adapter, { type: "revokeEnrollment" }, ownerA))
+    await Effect.runPromise(changeEnrollment(adapter, { type: "registerDevice", keyHash: "key-b", capabilities: [capability], workflowProtocol: 1 }, ownerB))
+    const stateB = await Effect.runPromise(enrollment(adapter))
+    const enrollmentB = enrollmentId(stateB)
+    const step2 = { ...step, stepId: "step-2" }
+    const payloadB = devicePayload({ operation: op, workflow: step2 }, ownerB, enrollmentB, "")
+    const id2 = stringToUuid(`workflow-device:${hashStableJson(payloadB)}`)
+    const digest2 = "d".repeat(64)
+
+    await Effect.runPromise(changeEnrollment(adapter, { type: "revokeEnrollment" }, ownerB))
+    await Effect.runPromise(changeEnrollment(adapter, { type: "registerDevice", keyHash: "key-a2", capabilities: [capability], workflowProtocol: 1 }, ownerA))
+    await Effect.runPromise(offerRequest(adapter, {
+      type: "offer", proposalId: id2, digest: digest2, capability, expiresAt: Date.now() + 60_000, readBack: false,
+      origin: { requestId: step2.runId, conversationId: "", inReplyTo: "" },
+    }, ownerA, {
+      operation: op, binding: { kind: "WorkflowBinding", ...step2 }, boundProfile: { tag: "NoRevisionRead" },
+      need: { required: ["NotesLocalRecordV1"], oneOf: [] },
+    }))
+    await Effect.runPromise(recordRequestDecision(adapter, { proposalId: id2, digest: digest2, by: ownerA, approved: true }))
+    const claimed2 = await Effect.runPromise(recordRequestClaim(adapter, { proposalId: id2, digest: digest2, by: ownerA }))
+    if (claimed2.kind !== "claimed") throw new Error("Expected claimed2")
+    await Effect.runPromise(recordRequestReceipt(adapter, {
+      proposalId: id2, by: ownerA,
+      providerReceipt: { outcome: "applied", operationId: "op-2", result: { leaked: "owner-a-workflow-secret" } },
+      event: { type: "receipt", attemptId: claimed2.binding.modelAttemptId, digest: digest2, reportedOutcome: "ReportedApplied" },
+    }))
+
+    await Effect.runPromise(changeEnrollment(adapter, { type: "revokeEnrollment" }, ownerA))
+    await Effect.runPromise(changeEnrollment(adapter, { type: "registerDevice", keyHash: "key-b", capabilities: [capability], workflowProtocol: 1 }, ownerB))
+    const foreignOutcome = await bridge.perform(step2, { installationId: ownerB.connector, enrollmentId: enrollmentB }, op).then(
+      (res) => ({ ok: true as const, text: JSON.stringify(res) }),
+      (err: unknown) => ({ ok: false as const, text: String(err) }),
+    )
+
+    return { nonWorkflowOutcome, foreignOutcome }
+  }
+}
+import { runWorkflowIsolation } from node
+
+it.effect('workflowDeviceOffer refuses pre-existing non-workflow or foreign-owner rows on ProposalIdTaken (spec/workflow/approvals.md, "Device steps require the exact reviewed scope and enrolled device")', effect () => {
+  const dir = try scratch("workflow-offer-iso")
+  const opened = try openTestStore(dir.path, false)
+  const outcome = try ensuring(host("run workflow isolation", () => runWorkflowIsolation(opened.adapter)), orDie(closeTestStore(opened.adapter)))
+  assert.strictEqual(outcome.nonWorkflowOutcome.ok, false)
+  assert.notInclude(outcome.nonWorkflowOutcome.text, "non-workflow-secret")
+  assert.strictEqual(outcome.foreignOutcome.ok, false)
+  assert.notInclude(outcome.foreignOutcome.text, "owner-a-workflow-secret")
+}, 30_000)
