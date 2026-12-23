@@ -505,6 +505,9 @@ it('Android loopback Signal bridge adapter honors safety events before chat load
     const awaitingOwner = await send("awaiting owner")
     await api.respondRequest(chat, "accept", signal)
     const accepted = await send("approved")
+    bridge.state.requestState = "PendingRequest"
+    await refresh()
+    const stillAccepted = await send("still approved")
     bridge.state.requestState = "Blocked"
     await refresh()
     const blocked = await send("blocked")
