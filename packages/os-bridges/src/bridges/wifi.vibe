@@ -51,7 +51,7 @@ schema Capabilities { sdk: number; approvedJoin: boolean; internetPanel: boolean
 schema Radio { enabled: boolean; connected: boolean; rssi: number | null }
 schema Connected { network: Network | null }
 schema Scan { networks: Offer[] }
-schema Change { success: boolean; message?: string }
+const Change = Schema.Struct({ success: Schema.Boolean, message: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))) })
 schema Connectivity { online: boolean; validated: boolean; captivePortal: boolean; ssid: string | null }
 schema Join { status: "connected" | "captivePortal" | "declined" | "unverified" | "notConnected" | "wrongPassword" | "savedNetwork" }
 
