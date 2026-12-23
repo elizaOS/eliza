@@ -11,7 +11,7 @@ type ByteSizeFormatterOptions = {
 }
 
 export function boundedBytePrecision(value: number | undefined, fallback: number): number {
-  return value !== undefined && Number.isFinite(value) ? value : fallback
+  return value !== undefined && Number.isInteger(value) && value >= 0 && value <= 100 ? value : fallback
 }
 
 export function formatByteSize(
