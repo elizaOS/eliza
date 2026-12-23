@@ -36,16 +36,23 @@ module node {
 
   const packageNames = new Map<string, string | undefined>()
 
-  function packageOf(file: string): string | undefined {
+  export function packageOf(file: string): string | undefined {
     let directory = dirname(file)
     const visited: string[] = []
     while (!packageNames.has(directory)) {
       visited.push(directory)
       const manifest = join(directory, "package.json")
       if (existsSync(manifest)) {
-        const name: unknown = JSON.parse(readFileSync(manifest, "utf8")).name
-        packageNames.set(directory, typeof name === "string" ? name : undefined)
-        break
+        let name: unknown
+        try {
+          name = JSON.parse(readFileSync(manifest, "utf8")).name
+        } catch {
+          return undefined
+        }
+        if (typeof name === "string" && name !== "") {
+          packageNames.set(directory, name)
+          break
+        }
       }
       const parent = dirname(directory)
       if (parent === directory) {
@@ -341,4 +348,4 @@ module node {
   }
 }
 
-export { serveConsole, type ConsoleOptions, type ConsoleServer } from node
+export { packageOf, serveConsole, type ConsoleOptions, type ConsoleServer } from node
