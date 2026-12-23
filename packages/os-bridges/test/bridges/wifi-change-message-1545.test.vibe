@@ -1,0 +1,18 @@
+// spec/os/android/wifi.md, "Only a report of the requested network itself confirms the join or a sign-in portal"
+import { assert, it } from "@effect/vitest"
+import { wifiClient } from "../../src/bridges/wifi.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no wifi change is reported with a blank message", () => effect {
+  let reply: unknown
+  const wifi = wifiClient({ connectToNetwork: async () => reply } as never)
+  for (const message of ["", "   "]) {
+    reply = { success: false, message }
+    assert.strictEqual(try promise(() => failureOf(wifi.connectToNetwork({} as never))), "MalformedReply")
+  }
+  reply = { success: false, message: "The network refused the join" }
+  assert.strictEqual((try promise(() => wifi.connectToNetwork({} as never))).message, "The network refused the join")
+  reply = { success: true }
+  assert.strictEqual((try promise(() => wifi.connectToNetwork({} as never))).success, true)
+})
