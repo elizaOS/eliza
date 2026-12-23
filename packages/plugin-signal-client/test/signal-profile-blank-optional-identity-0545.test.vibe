@@ -1,0 +1,14 @@
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"
+import { assert, it } from "@effect/vitest"
+import { SignalAccountProfileWire } from "../src/wire.schema.vibe"
+
+it("no Signal profile is shown carrying a present phone, username, or avatar of blanks", () => {
+  const profile = { aci: "aci-123", displayName: "Ada", deviceId: 1, deviceName: "Alpha Phone", mode: "PrimaryDevice", regLock: false }
+  const decode = Schema.decodeUnknownOption(SignalAccountProfileWire)
+  assert.isTrue(Option.isNone(decode({ ...profile, pni: "" })))
+  assert.isTrue(Option.isNone(decode({ ...profile, phone: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...profile, avatar: "\t" })))
+  assert.isTrue(Option.isNone(decode({ ...profile, username: "" })))
+  assert.isTrue(Option.isSome(decode(profile)))
+  assert.isTrue(Option.isSome(decode({ ...profile, pni: "pni-123", phone: "+15551234567", avatar: "https://example.com/a.png", username: "ada.01", about: "" })))
+})
