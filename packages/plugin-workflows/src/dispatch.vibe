@@ -36,6 +36,7 @@ interface WorkflowDispatchServiceEntry extends WorkflowDispatchService {
 
 interface RuntimeServiceRegistry {
   set(serviceType: string, services: WorkflowDispatchServiceEntry[]): void
+  get?(serviceType: string): unknown
   delete?(serviceType: string): boolean
 }
 
@@ -45,10 +46,16 @@ function serviceRegistry(runtime: IAgentRuntime): RuntimeServiceRegistry | undef
   const set: unknown = Reflect.get(services, "set")
   if (typeof set !== "function") return undefined
   const del: unknown = Reflect.get(services, "delete")
+  const get: unknown = Reflect.get(services, "get")
   return {
     set(serviceType, entries) {
       Reflect.apply(set, services, [serviceType, entries])
     },
+    ...(typeof get === "function" ? {
+      get(serviceType: string) {
+        return Reflect.apply(get, services, [serviceType])
+      },
+    } : {}),
     ...(typeof del === "function" ? {
       delete(serviceType: string) {
         return Boolean(Reflect.apply(del, services, [serviceType]))
@@ -134,6 +141,8 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
   }
 }
 
+const registeredDispatchServices = new WeakMap<IAgentRuntime, WorkflowDispatchServiceEntry>()
+
 export function registerWorkflowDispatchService(runtime: IAgentRuntime, resolveService: () => WorkflowService | undefined): void {
   const dispatch = createWorkflowDispatchService(resolveService)
   const entry: WorkflowDispatchServiceEntry = {
@@ -141,9 +150,18 @@ export function registerWorkflowDispatchService(runtime: IAgentRuntime, resolveS
     stop: async () => undefined,
     capabilityDescription: "Executes reviewed workflows by id with durable idempotency deduplication.",
   }
-  serviceRegistry(runtime)?.set(WORKFLOW_DISPATCH_SERVICE_TYPE, [entry])
+  const registry = serviceRegistry(runtime)
+  if (registry === undefined) return
+  registry.set(WORKFLOW_DISPATCH_SERVICE_TYPE, [entry])
+  registeredDispatchServices.set(runtime, entry)
 }
 
 export function unregisterWorkflowDispatchService(runtime: IAgentRuntime): void {
-  serviceRegistry(runtime)?.delete?.(WORKFLOW_DISPATCH_SERVICE_TYPE)
+  const entry = registeredDispatchServices.get(runtime)
+  if (entry === undefined) return
+  registeredDispatchServices.delete(runtime)
+  const registry = serviceRegistry(runtime)
+  const current: unknown = registry?.get?.(WORKFLOW_DISPATCH_SERVICE_TYPE)
+  if (registry?.get !== undefined && !(Array.isArray(current) && current.includes(entry))) return
+  registry?.delete?.(WORKFLOW_DISPATCH_SERVICE_TYPE)
 }

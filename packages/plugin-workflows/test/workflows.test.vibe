@@ -2303,3 +2303,16 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     unfiltered: [true, ["Taco Night Prep"]],
   }))
 })
+
+it.live('Unregistering workflow dispatch leaves a replacement service registered', effect () => {
+  const services = new Map<string, unknown>()
+  const runtime = { services } as unknown as IAgentRuntime
+  registerWorkflowDispatchService(runtime, () => undefined)
+  const replacement = [{ execute: async () => ({ ok: true }), stop: async () => undefined, capabilityDescription: "replacement" }]
+  services.set(WORKFLOW_DISPATCH_SERVICE_TYPE, replacement)
+  unregisterWorkflowDispatchService(runtime)
+  try check(() => assert.strictEqual(services.get(WORKFLOW_DISPATCH_SERVICE_TYPE), replacement))
+  registerWorkflowDispatchService(runtime, () => undefined)
+  unregisterWorkflowDispatchService(runtime)
+  try check(() => assert.isFalse(services.has(WORKFLOW_DISPATCH_SERVICE_TYPE)))
+})
