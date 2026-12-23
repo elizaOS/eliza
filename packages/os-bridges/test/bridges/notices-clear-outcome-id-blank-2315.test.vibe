@@ -1,0 +1,19 @@
+// spec/os/android/notificationMirror.md, "Story: Act on exactly the notice I see"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+import type { NotificationsNativePlugin } from "../../src/bridges/definitions/notices.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no notice is cleared under a blank outcome id", () => effect {
+  let reply: unknown
+  const notices = noticesClient({ plugin: { clear: async () => reply } as unknown as NotificationsNativePlugin })
+  for (const id of ["", "   ", "\t"]) {
+    reply = { outcomes: [{ id, status: "requested" }] }
+    assert.strictEqual(try promise(() => failureOf(notices.clear([]))), "MalformedReply")
+  }
+  reply = { outcomes: [{ id: "n1", status: "unavailable" }] }
+  assert.strictEqual((try promise(() => notices.clear([])))[0]?.id, "n1")
+  reply = { outcomes: [] }
+  assert.strictEqual((try promise(() => notices.clear([]))).length, 0)
+})
