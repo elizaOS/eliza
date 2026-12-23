@@ -1,0 +1,23 @@
+// spec/discord/debouncer.md, "Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown"
+import { assert, it } from "@effect/vitest"
+import { createTurnDrainRegistry } from "../src/messaging.vibe"
+
+it('drain waits for every turn tracked under one message id (spec/discord/debouncer.md, "Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown")', async () => {
+  const registry = createTurnDrainRegistry()
+  let slowDone = false
+  registry.trackTurn("m1", new Promise<void>((resolve) => setTimeout(() => { slowDone = true; resolve() }, 80)))
+  registry.trackTurn("m1", Promise.resolve())
+  const drained = await registry.drain(2000)
+  assert.strictEqual(slowDone, true)
+  assert.strictEqual(drained.timedOut, false)
+  assert.deepStrictEqual(drained.unfinishedMessageIds, [])
+  assert.strictEqual(registry.isPending("m1"), false)
+  let release = (): void => {}
+  registry.trackTurn("m2", new Promise<void>((resolve) => { release = resolve }))
+  registry.trackTurn("m2", Promise.resolve())
+  const timed = await registry.drain(20)
+  assert.strictEqual(timed.timedOut, true)
+  assert.deepStrictEqual(timed.unfinishedMessageIds, ["m2"])
+  assert.strictEqual(registry.isPending("m2"), true)
+  release()
+})
