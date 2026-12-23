@@ -1,0 +1,73 @@
+// spec/agent/schedule/triggers.md, "A run delivers only to the room it started with and succeeds only when its turn completed"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { stringToUuid, type AgentRuntime, type Room, type UUID } from "@elizaos/core"
+  import { conversationStore } from "../src/conversation/conversations.vibe"
+  import { triggerDelivery } from "../src/schedule/trigger-delivery.vibe"
+
+  export async function runDeliveryChecks() {
+    const rooms = new Map<UUID, Room>()
+    let handleMessageCalls = 0
+    let reportErrors = 0
+    const runtime = {
+      agentId: stringToUuid("agent-trigger-test"),
+      getRooms: async (worldId: UUID) => [...rooms.values()].filter((room) => room.worldId === worldId),
+      adapter: {
+        getRoomsByIds: async (ids: UUID[]) => ids.flatMap((id) => {
+          const room = rooms.get(id)
+          return room === undefined ? [] : [room]
+        }),
+      },
+      ensureConnection: async (input: { roomId: UUID; roomName: string; worldId: UUID; source: string; type: Room["type"]; channelId: string }) => {
+        rooms.set(input.roomId, {
+          id: input.roomId, name: input.roomName, worldId: input.worldId, source: input.source, type: input.type, channelId: input.channelId, metadata: {},
+        })
+      },
+      updateRooms: async (updates: Room[]) => {
+        for (const room of updates) rooms.set(room.id, room)
+      },
+      messageService: {
+        handleMessage: async () => {
+          handleMessageCalls += 1
+          throw new Error("should not run turn")
+        },
+      },
+      reportError: () => { reportErrors += 1 },
+    } as unknown as AgentRuntime
+
+    const owner = { user: stringToUuid("owner-trig"), world: stringToUuid("world-trig") }
+    const conversation = await conversationStore(runtime, owner).create("Recaps")
+    const delivery = triggerDelivery(runtime, owner, { updated: () => undefined, proactive: () => undefined })
+
+    const cutoffTurns: string[] = []
+    for (const cutoff of [Number.NaN, Number.POSITIVE_INFINITY, -Number.POSITIVE_INFINITY, 9_000_000_000_000_000]) {
+      const res = await delivery.deliver(
+        conversation.id,
+        { displayName: "Daily Recap", instructions: "Recap today", program: "communications-recap-v1", calendar: { timezone: "UTC", cutoff } },
+        "trigger-bad-cutoff",
+        new AbortController().signal,
+      )
+      cutoffTurns.push(res.kind === "Turn" ? res.turn : res.kind)
+    }
+
+    const aborted = new AbortController()
+    aborted.abort(new Error("already cancelled"))
+    const cancelled = await delivery.deliver(
+      conversation.id,
+      { displayName: "Ping", instructions: "Say hello" },
+      "trigger-aborted",
+      aborted.signal,
+    )
+    return { cutoffTurns, cancelled, handleMessageCalls, reportErrors }
+  }
+}
+import { runDeliveryChecks } from node
+
+it.effect("triggerDelivery rejects non-finite or out-of-range calendar cutoffs cleanly and short-circuits pre-aborted signals", effect () => {
+  const res = try Effect.promise(() => runDeliveryChecks())
+  assert.deepStrictEqual(res.cutoffTurns, ["Denied", "Denied", "Denied", "Denied"])
+  assert.deepStrictEqual(res.cancelled, { kind: "Turn", turn: "Cancelled", reason: "aborted" })
+  assert.strictEqual(res.reportErrors, 0)
+  assert.strictEqual(res.handleMessageCalls, 0)
+})
