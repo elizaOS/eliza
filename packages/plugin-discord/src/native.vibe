@@ -100,8 +100,13 @@ module node {
     return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : 10_000
   }
 
+  export function boundedProbeMaxBytes(maxBytes: number | undefined): number {
+    return maxBytes !== undefined && Number.isFinite(maxBytes) ? maxBytes : 64 * 1024
+  }
+
   export async function boundedJsonProbe(opts: BoundedJsonProbeOptions): Promise<BoundedJsonProbeResult> {
     const signal = AbortSignal.timeout(Math.max(100, boundedProbeTimeoutMs(opts.timeoutMs)))
+    const maxBytes = boundedProbeMaxBytes(opts.maxBytes)
     let response: Response
     try {
       response = await globalThis.fetch(opts.url, {
@@ -117,7 +122,7 @@ module node {
 
     const contentLength = response.headers.get("content-length")
     if (contentLength !== null) {
-      if (!/^\d+$/.test(contentLength) || Number(contentLength) > opts.maxBytes) {
+      if (!/^\d+$/.test(contentLength) || Number(contentLength) > maxBytes) {
         await response.body?.cancel().catch(() => undefined)
         return { ok: false, kind: "response", status: response.status }
       }
@@ -141,7 +146,7 @@ module node {
         if (step.done) break
         if (step.value) {
           total += step.value.byteLength
-          if (total > opts.maxBytes) {
+          if (total > maxBytes) {
             await reader.cancel().catch(() => undefined)
             return { ok: false, kind: "response", status: response.status }
           }
@@ -236,6 +241,7 @@ export function discordPcmToPipelineFrame(
 
 export {
   boundedJsonProbe,
+  boundedProbeMaxBytes,
   boundedProbeTimeoutMs,
   defaultDiscordStateDir,
   fileExistsSyncSafe,

@@ -1,9 +1,12 @@
 import { assert, it } from "@effect/vitest"
-import { boundedProbeTimeoutMs } from "../src/native.vibe"
+import { boundedProbeMaxBytes, boundedProbeTimeoutMs } from "../src/native.vibe"
 
 it("NaN probe timeout falls back to the default", () => {
   assert.strictEqual(boundedProbeTimeoutMs(Number.NaN), 10000)
   assert.strictEqual(boundedProbeTimeoutMs(Number.POSITIVE_INFINITY), 10000)
   assert.strictEqual(boundedProbeTimeoutMs(undefined), 10000)
   assert.strictEqual(boundedProbeTimeoutMs(5000), 5000)
+  assert.strictEqual(boundedProbeMaxBytes(Number.NaN), 64 * 1024)
+  assert.strictEqual(boundedProbeMaxBytes(undefined), 64 * 1024)
+  assert.strictEqual(boundedProbeMaxBytes(4096), 4096)
 })
