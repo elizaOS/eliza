@@ -1,0 +1,23 @@
+// spec/os/browser/surface/lifecycle.md, "A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model"
+import { assert, it } from "@effect/vitest"
+import { surfaceState } from "../../src/bridges/surface.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no web surface is read titled or failed only with spaces", () => effect {
+  let reply: unknown
+  const plugin = { getSurfaceState: async () => reply }
+  const realm = { owner: "owner-1", session: "session-1", epoch: 1 }
+  const state = {
+    exists: true, foregrounded: true, currentUrl: "https://example.com/", process: "isolated", storage: "isolated",
+    owner: "owner-1", session: "session-1", epoch: 1, title: "Example", pageError: null,
+  }
+  for (const bad of [{ ...state, title: "   " }, { ...state, pageError: "\t" }]) {
+    reply = bad
+    assert.strictEqual(try promise(() => failureOf(surfaceState(realm, "surface-1", plugin as never))), "MalformedReply")
+  }
+  reply = { ...state, title: null, pageError: "" }
+  assert.strictEqual((try promise(() => surfaceState(realm, "surface-1", plugin as never))).title, null)
+  reply = state
+  assert.strictEqual((try promise(() => surfaceState(realm, "surface-1", plugin as never))).title, "Example")
+})
