@@ -1,0 +1,26 @@
+// spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device's zone or in one explicit zone it converts from"
+import { assert, it } from "@effect/vitest"
+import { suggestScanEventDetails } from "../src/documents/scan-event.vibe"
+
+it('a printed WIB, WITA or WIT zone converts like its fixed offset (spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device\'s zone or in one explicit zone it converts from")', () => {
+  const now = new Date(Date.UTC(2026, 11, 23, 12, 0, 0))
+  const converted = suggestScanEventDetails("Concert\nJanuary 15, 2027\n19:30 WIB", { now, timeZone: "Asia/Makassar" })
+  assert.strictEqual(converted.fields.date, "2027-01-15")
+  assert.strictEqual(converted.fields.time, "20:30")
+  assert.strictEqual(converted.sourceZone, "WIB")
+  const same = suggestScanEventDetails("Concert\nJanuary 15, 2027\n19:30 WIB", { now, timeZone: "Asia/Jakarta" })
+  assert.strictEqual(same.fields.time, "19:30")
+  const central = suggestScanEventDetails("Concert\nJanuary 15, 2027\n19:30 WITA", { now, timeZone: "Asia/Jakarta" })
+  assert.strictEqual(central.fields.time, "18:30")
+  assert.strictEqual(central.sourceZone, "WITA")
+  const east = suggestScanEventDetails("Concert\nJanuary 15, 2027\n21:30 WIT", { now, timeZone: "Asia/Jakarta" })
+  assert.strictEqual(east.fields.time, "19:30")
+  assert.strictEqual(east.sourceZone, "WIT")
+})
+
+it('a printed clock with zero seconds suggests its minute (spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device\'s zone or in one explicit zone it converts from")', () => {
+  const context = { now: new Date(Date.UTC(2026, 11, 23, 12, 0, 0)), timeZone: "UTC" }
+  assert.strictEqual(suggestScanEventDetails("Concert\nJanuary 15, 2027\n19:30:00", context).fields.time, "19:30")
+  assert.strictEqual(suggestScanEventDetails("Concert\nJanuary 15, 2027\n7:30:00 PM", context).fields.time, "19:30")
+  assert.strictEqual(suggestScanEventDetails("Concert\nJanuary 15, 2027\n19:30:45", context).fields.time, "")
+})
