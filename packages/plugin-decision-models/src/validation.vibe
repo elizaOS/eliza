@@ -221,7 +221,17 @@ export effect function encodeDecisionImages(
   maxImages: number,
   maxTotalBytes: number,
 ) {
-  if (images === undefined || images.length === 0) return [] as readonly EncodedDecisionImage[]
+  if (images === undefined) return [] as readonly EncodedDecisionImage[]
+  if (!Array.isArray(images)) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "validation",
+      status: 400,
+      detail: "Decision images must be an array of image records.",
+      retryable: false,
+    })
+  }
+  if (images.length === 0) return [] as readonly EncodedDecisionImage[]
   if (images.length > maxImages) {
     throw new DecisionModelFailed({
       provider,
@@ -235,6 +245,15 @@ export effect function encodeDecisionImages(
   let totalBytes = 0
   for (let idx = 0; idx < images.length; idx++) {
     const img = images[idx]!
+    if (!isPlainRecord(img)) {
+      throw new DecisionModelFailed({
+        provider,
+        stage: "validation",
+        status: 400,
+        detail: `Image at index ${idx} must be an image record.`,
+        retryable: false,
+      })
+    }
     if (!ALLOWED_MEDIA_TYPES.has(img.mediaType)) {
       throw new DecisionModelFailed({
         provider,
