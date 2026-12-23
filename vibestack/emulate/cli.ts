@@ -169,6 +169,14 @@ function parseHeaderFlags(rawHeaders: readonly string[]): Record<string, string>
   return out;
 }
 
+function parseIgnoreKeyFlags(rawKeys: readonly string[]): string[] {
+  return rawKeys.map((raw) => {
+    const trimmed = raw.trim();
+    if (trimmed === "") throw new CliUsageError("--ignore-key must not be blank");
+    return trimmed;
+  });
+}
+
 function parseBodyFlag(raw: string | undefined): unknown {
   if (raw === undefined || raw.trim() === "") return undefined;
   return tryParseJsonHeuristic(raw, { primitives: true });
@@ -275,7 +283,7 @@ async function runVerifySubcommand(
   const explicitMethod = getFlag(parsed, "method");
   const headers = parseHeaderFlags(getAllFlags(parsed, "header"));
   const body = parseBodyFlag(getFlag(parsed, "body"));
-  const ignoreKeys = getAllFlags(parsed, "ignore-key");
+  const ignoreKeys = parseIgnoreKeyFlags(getAllFlags(parsed, "ignore-key"));
   const allowExtraKeys = parsed.booleans.has("allow-extra-keys");
 
   const runs: Array<{
