@@ -1,0 +1,93 @@
+// spec/core/unicode.md, "Byte counting combines surrogate pairs and replaces unpaired surrogates"; spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  assertSchemaAnnotationsSerializableOrThrow,
+  tailWellFormed,
+  toWellFormedUnicode,
+  truncateWellFormed,
+  utf8ByteLength,
+  wellFormedUnicodeSchemaStructureOrThrow,
+} from "../src/utils/unicode.vibe"
+
+const asNever = (value: unknown) => value as never
+
+describe("unicode text, limits and depth through one shared reader", () => {
+  it("keeps genuine text and whole limits exactly as a positive control", () => {
+    assert.strictEqual(utf8ByteLength("abc"), 3)
+    assert.strictEqual(utf8ByteLength("a😀"), 5)
+    assert.strictEqual(utf8ByteLength(""), 0)
+    assert.strictEqual(toWellFormedUnicode("a\uD800b"), "a\uFFFDb")
+    assert.strictEqual(truncateWellFormed("a😀b", 2), "a")
+    assert.strictEqual(truncateWellFormed("abc", 9), "abc")
+    assert.strictEqual(tailWellFormed("a😀b", 2), "b")
+    assert.strictEqual(tailWellFormed("abcd", 2), "cd")
+    assert.strictEqual(truncateWellFormed("abc", 0), "")
+    assert.strictEqual(tailWellFormed("abc", NaN), "")
+  })
+
+  it("hears no posing text in any entry point", () => {
+    assert.strictEqual(utf8ByteLength(asNever(null)), 0)
+    assert.strictEqual(utf8ByteLength(asNever(new String("abc"))), 0)
+    assert.strictEqual(toWellFormedUnicode(asNever(null)), "")
+    assert.strictEqual(toWellFormedUnicode(asNever(new String("x"))), "")
+    assert.strictEqual(truncateWellFormed(asNever(null), 2), "")
+    assert.strictEqual(tailWellFormed(asNever({}), 2), "")
+    assert.strictEqual(truncateWellFormed(asNever(["abcd"]), 2), "")
+  })
+
+  it("reads a limit as a whole count, unbounded only at positive infinity", () => {
+    assert.strictEqual(tailWellFormed("abcd", 2.5), "cd")
+    assert.strictEqual(truncateWellFormed("abcd", 2.5), "ab")
+    assert.strictEqual(truncateWellFormed("abc", Infinity), "abc")
+    assert.strictEqual(tailWellFormed("abc", Infinity), "abc")
+    assert.strictEqual(truncateWellFormed("abcd", asNever("2")), "")
+    assert.strictEqual(tailWellFormed("abcd", asNever("2")), "")
+    assert.strictEqual(truncateWellFormed("abc", -Infinity), "")
+  })
+
+  it("reads schema depth only from an own data value, else the default cap", () => {
+    const schema = { type: "string" }
+    assert.strictEqual(
+      wellFormedUnicodeSchemaStructureOrThrow(schema, asNever(null)),
+      schema,
+    )
+    assert.strictEqual(
+      wellFormedUnicodeSchemaStructureOrThrow(schema, { maxDepth: NaN }),
+      schema,
+    )
+    let invoked = 0
+    const accessorOptions = {}
+    Object.defineProperty(accessorOptions, "maxDepth", {
+      enumerable: true,
+      get() {
+        invoked += 1
+        return 0
+      },
+    })
+    assert.strictEqual(
+      wellFormedUnicodeSchemaStructureOrThrow(schema, asNever(accessorOptions)),
+      schema,
+    )
+    assert.strictEqual(invoked, 0)
+    assert.strictEqual(
+      wellFormedUnicodeSchemaStructureOrThrow(
+        schema,
+        asNever(Object.create({ maxDepth: 0 })),
+      ),
+      schema,
+    )
+    assertSchemaAnnotationsSerializableOrThrow(schema, asNever(null))
+  })
+
+  it("keeps the default depth cap when the depth bound poses as NaN", () => {
+    let deep: Record<string, unknown> = { type: "string" }
+    for (let index = 0; index < 80; index += 1) deep = { nested: deep }
+    let threw = false
+    try {
+      wellFormedUnicodeSchemaStructureOrThrow(deep, { maxDepth: NaN })
+    } catch {
+      threw = true
+    }
+    assert.strictEqual(threw, true)
+  })
+})
