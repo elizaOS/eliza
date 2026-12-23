@@ -80,7 +80,7 @@ const itemFields = {
   owned: Schema.optionalKey(Schema.Boolean),
   trashed: Schema.optionalKey(Schema.Boolean),
   expiresAt: Schema.optionalKey(Size),
-  image: Schema.optionalKey(Schema.String),
+  image: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))),
   path: Schema.optionalKey(Schema.String),
   takenAt: Schema.optionalKey(Size),
   dateTaken: Schema.optionalKey(Size),
