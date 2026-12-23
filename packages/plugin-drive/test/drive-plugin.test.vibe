@@ -689,7 +689,12 @@ it.effect(`A failed Drive step after creation requires checking before retry (sp
     assert.isFalse(result?.continueChain, step)
     assert.isTrue(result?.verifiedUserFacing, step)
     assert.include(result?.userFacingText ?? "", "Check Drive", step)
-    assert.isUndefined(result?.data?.file, step)
+    if (step === "post-check") {
+      assert.isUndefined(result?.data?.file, step)
+    } else {
+      assert.equal((result?.data?.file as { id?: string } | undefined)?.id, "created_1", step)
+      assert.include(result?.userFacingText ?? "", "created_1", step)
+    }
   }
 })
 
