@@ -269,22 +269,23 @@ export function lineReader(onLine: (line: string) => void, options: { maxLength?
   return (chunk) => {
     if (overflowed) return;
     pending += typeof chunk === "string" ? chunk : decoder.write(chunk);
-    let offset = 0;
-    let newline = pending.indexOf("\n", offset);
+    let newline = pending.indexOf("\n");
     while (newline >= 0) {
-      if (newline - offset > maxLength) {
+      if (newline > maxLength) {
         overflowed = true;
         pending = "";
         const error = new Error(`wire line exceeds ${maxLength} character limit`);
         if (options.onOverflow) { options.onOverflow(error); return; }
         throw error;
       }
-      const line = pending.slice(offset, newline);
-      offset = newline + 1;
+      const line = pending.slice(0, newline);
+      // Consume the line before handing it over: a handler that throws must
+      // not leave it, and every line before it in this chunk, to be replayed
+      // when the next chunk arrives.
+      pending = pending.slice(newline + 1);
       if (line.trim()) onLine(line);
-      newline = pending.indexOf("\n", offset);
+      newline = pending.indexOf("\n");
     }
-    if (offset > 0) pending = pending.slice(offset);
     if (pending.length > maxLength) {
       overflowed = true;
       pending = "";

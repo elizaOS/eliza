@@ -359,4 +359,15 @@ describe("wire", () => {
     const strict = lineReader(() => undefined, { maxLength: 16 });
     expect(() => strict("x".repeat(32) + "\n")).toThrow(/16/);
   });
+
+  it("replays no line when a line handler throws", () => {
+    const seen: string[] = [];
+    const feed = lineReader((line) => {
+      seen.push(line);
+      if (line === "boom") throw new Error("handler failed");
+    });
+    expect(() => feed("first\nboom\n")).toThrow("handler failed");
+    feed("third\n");
+    expect(seen).toEqual(["first", "boom", "third"]);
+  });
 });
