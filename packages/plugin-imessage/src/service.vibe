@@ -2269,6 +2269,28 @@ export class IMessageService extends Service implements IIMessageService {
             return undefined
           }
           if (state.kind === "processed") {
+            const taskId = await runtime.createTask({
+              name: BLOOIO_RECEIPT_CLEANUP_TASK_NAME,
+              description: "Delete one expired durable Blooio inbound-dispatch receipt.",
+              agentId: runtime.agentId,
+              tags: ["queue", "repeat", "imessage", "blooio", "receipt-cleanup"],
+              metadata: {
+                receiptKey,
+                acceptedAt,
+                updateInterval: 60 * 60 * 1000,
+                maxFailures: 0,
+                blocking: true,
+              },
+              dueAt: acceptedAt + BLOOIO_RECEIPT_RETENTION_MS,
+            })
+            const recorded = await runtime.setCache<BlooioDispatchReceipt>(receiptKey, {
+              version: 1,
+              acceptedAt,
+              cleanupTaskId: taskId,
+            })
+            if (!recorded) {
+              return runSync(Effect.fail(new Error("runtime rejected receipt cleanup reschedule")))
+            }
             await complete()
             return undefined
           }
