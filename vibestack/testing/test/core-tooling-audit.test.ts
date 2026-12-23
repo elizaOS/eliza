@@ -464,6 +464,28 @@ describe("alchemy.ts hardening and shared Worker helpers", () => {
     expect(await constantTimeTokenEqual("secret-token", "secret-tokeN")).toBe(false);
     expect(await constantTimeTokenEqual("", "")).toBe(false);
   });
+
+  it("keeps sticky deployment header probes anchored and does not carry global regex state between probes", async () => {
+    const probe = (expected: RegExp, actual: string) =>
+      verifyDeploymentEndpoints(
+        "https://preview.example.com",
+        [{ path: "/health", expectedHeaders: { "x-mode": expected } }],
+        {
+          maxAttempts: 1,
+          throwOnFailure: false,
+          fetch: () => Promise.resolve(new Response("ok", { status: 200, headers: { "x-mode": actual } })),
+        },
+      );
+    expect((await probe(/abc/y, "xabc")).probes[0]?.ok).toBe(false);
+    expect((await probe(/abc/y, "abc")).probes[0]?.ok).toBe(true);
+    const global = /ok/g;
+    expect((await probe(global, "ok")).probes[0]?.ok).toBe(true);
+    expect((await probe(global, "ok")).probes[0]?.ok).toBe(true);
+    expect(global.lastIndex).toBe(0);
+    const stickyGlobal = /ok/gy;
+    expect((await probe(stickyGlobal, "ok")).probes[0]?.ok).toBe(true);
+    expect((await probe(stickyGlobal, "ok")).probes[0]?.ok).toBe(true);
+  });
 });
 
 describe("vite.ts, conformance.ts, conform.ts, machine.ts, util.ts, remote-cache.ts, device.ts, and explore.ts fixes", () => {
