@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMaxIterations } from "../src/types.vibe"
+
+it("NaN iteration maximum falls back to the default", () => {
+  assert.strictEqual(boundedMaxIterations(Number.NaN, 10), 10)
+  assert.strictEqual(boundedMaxIterations(Number.POSITIVE_INFINITY, 10), 10)
+  assert.strictEqual(boundedMaxIterations(undefined, 10), 10)
+  assert.strictEqual(boundedMaxIterations(3, 10), 3)
+})
