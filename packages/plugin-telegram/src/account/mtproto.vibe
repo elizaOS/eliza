@@ -434,7 +434,7 @@ module mtproto {
     selfPhoto?: { readonly chat: string; readonly photo: ChatPhoto }
     folders?: Promise<readonly tl.TypeDialogFilter[]>
     defaults?: Promise<MuteDefaults>
-    stopSendReceipt?: () => void
+    readonly stopSendReceipts: Set<() => void>
   }
 
   function photoVersion(photo: ChatPhoto): string { return photo.raw.photoId.toString() }
@@ -467,7 +467,6 @@ module mtproto {
   }
 
   function watchSendReceipt(client: TelegramClient, kept: ClientCache, randomId: Long, signal: AbortSignal, observe: ObserveSendReceipt): () => void {
-    kept.stopSendReceipt?.()
     let reported = false
     const inspect = (update: tl.TypeUpdate) => {
       if (reported || update._ !== "updateMessageID" || !update.randomId.eq(randomId) || !Number.isSafeInteger(update.id) || update.id <= 0) return
@@ -483,13 +482,13 @@ module mtproto {
       client.onRawUpdate.remove(raw)
       client.onServerUpdate.remove(pushed)
       signal.removeEventListener("abort", stop)
-      if (kept.stopSendReceipt === stop) kept.stopSendReceipt = undefined
+      kept.stopSendReceipts.delete(stop)
     }
     if (!signal.aborted) {
       client.onRawUpdate.add(raw)
       client.onServerUpdate.add(pushed)
       signal.addEventListener("abort", stop, { once: true })
-      kept.stopSendReceipt = stop
+      kept.stopSendReceipts.add(stop)
     }
     return stop
   }
@@ -1107,7 +1106,7 @@ module mtproto {
     const cacheOf = (client: TelegramClient) => {
       const found = caches.get(client)
       if (found !== undefined) return found
-      const made: ClientCache = { photos: new Map(), media: new Map() }
+      const made: ClientCache = { photos: new Map(), media: new Map(), stopSendReceipts: new Set() }
       caches.set(client, made)
       return made
     }
@@ -1146,7 +1145,7 @@ module mtproto {
 
     async function retire(client: TelegramClient | undefined, keep: boolean) {
       if (client === undefined) return
-      caches.get(client)?.stopSendReceipt?.()
+      for (const stop of [...(caches.get(client)?.stopSendReceipts ?? [])]) stop()
       const kept = keeping.get(client)
       if (kept !== undefined) kept.on = keep
       try {

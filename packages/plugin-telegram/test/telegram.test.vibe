@@ -422,6 +422,18 @@ it.live('Sign in with a code and the two-factor password, browse and read, send 
       attempts: losses.length, historyReads: 0, texts: ["Bringing pie", "Bringing bread", "Bringing pears"],
     })
 
+    const heldReceipt = fake.holdNextSendAnswer()
+    await agent.act("TELEGRAM_SEND_MESSAGE", { chat: "Family", text: "Bringing soup" })
+    const firstSend = (await run(phone.proposals())).pending!
+    const firstAnswer = run(phone.approve(firstSend.id, firstSend.revision))
+    await heldReceipt.started
+    await agent.act("TELEGRAM_SEND_MESSAGE", { chat: "Family", text: "Bringing salad" })
+    const secondSend = (await run(phone.proposals())).pending!
+    assert.notStrictEqual(secondSend.id, firstSend.id)
+    assert.strictEqual((await run(phone.approve(secondSend.id, secondSend.revision))).told, "Delivered")
+    heldReceipt.finish()
+    assert.strictEqual((await firstAnswer).told, "Delivered")
+
     const list = await runPromise(chatListScreen(phone, 2))
     assert.isFalse(await runPromise(list.can({ type: "loadMore" })))
     await runPromise(list.send({ type: "sessionChanged", credentialRev: signed.auth.credentialRev, signedIn: true }))
