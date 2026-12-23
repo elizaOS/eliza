@@ -1,0 +1,121 @@
+// spec/agent/plugins/bundle.md, "A build pins the workflow worker's digest exactly when it carries the workflow plugin"
+module node {
+  import { createHash } from "node:crypto"
+  import { mkdir, symlink, writeFile } from "node:fs/promises"
+  import { join } from "node:path"
+  import { workflowWorker } from "../src/bundle/build.vibe"
+  import { scratchDirectory } from "./support/scratch.ts"
+
+  const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
+
+  export async function runWorkflowWorkerContainmentChecks() {
+    const dir = await scratchDirectory("bundle-workflow-worker")
+    try {
+      const outside = dir.file("outside")
+      await mkdir(outside, { recursive: true })
+      const secret = "outside-secret-payload"
+      const secretFile = join(outside, "secret.bin")
+      const secretDigest = sha256(secret)
+      await writeFile(secretFile, secret)
+
+      // 1. Valid worker inside dist/
+      const validPkg = dir.file("valid-pkg")
+      await mkdir(join(validPkg, "dist/bin"), { recursive: true })
+      const workerBytes = "#!/usr/bin/env node\nconsole.log('ok')\n"
+      const workerDigest = sha256(workerBytes)
+      await writeFile(join(validPkg, "dist/bin/worker.mjs"), workerBytes)
+      await writeFile(join(validPkg, "dist/workflow-worker.json"), JSON.stringify({ executable: "bin/worker.mjs", sha256: workerDigest }))
+      const valid = await workflowWorker(validPkg)
+
+      // 2. Valid internal symlink staying strictly inside dist/
+      const internalLinkPkg = dir.file("internal-link-pkg")
+      await mkdir(join(internalLinkPkg, "dist/bin"), { recursive: true })
+      await writeFile(join(internalLinkPkg, "dist/bin/real-worker.mjs"), workerBytes)
+      await symlink(join(internalLinkPkg, "dist/bin/real-worker.mjs"), join(internalLinkPkg, "dist/worker.mjs"))
+      await writeFile(join(internalLinkPkg, "dist/workflow-worker.json"), JSON.stringify({ executable: "worker.mjs", sha256: workerDigest }))
+      const internalLink = await workflowWorker(internalLinkPkg)
+
+      // 3. Symlink escape on executable pointing outside dist/
+      const execEscapePkg = dir.file("exec-escape-pkg")
+      await mkdir(join(execEscapePkg, "dist"), { recursive: true })
+      await symlink(secretFile, join(execEscapePkg, "dist/worker"))
+      await writeFile(join(execEscapePkg, "dist/workflow-worker.json"), JSON.stringify({ executable: "worker", sha256: secretDigest }))
+      const execEscape = await workflowWorker(execEscapePkg)
+
+      // 4. Symlink escape on dist/ pointing outside package directory
+      const outsideDist = join(outside, "escaped-dist")
+      await mkdir(outsideDist, { recursive: true })
+      await writeFile(join(outsideDist, "worker"), secret)
+      await writeFile(join(outsideDist, "workflow-worker.json"), JSON.stringify({ executable: "worker", sha256: secretDigest }))
+      const distEscapePkg = dir.file("dist-escape-pkg")
+      await mkdir(distEscapePkg, { recursive: true })
+      await symlink(outsideDist, join(distEscapePkg, "dist"))
+      const distEscape = await workflowWorker(distEscapePkg)
+
+      // 5. Symlink escape on workflow-worker.json pointing outside dist/
+      const outsideManifest = join(outside, "workflow-worker.json")
+      await writeFile(outsideManifest, JSON.stringify({ executable: "worker", sha256: workerDigest }))
+      const manifestEscapePkg = dir.file("manifest-escape-pkg")
+      await mkdir(join(manifestEscapePkg, "dist"), { recursive: true })
+      await writeFile(join(manifestEscapePkg, "dist/worker"), workerBytes)
+      await symlink(outsideManifest, join(manifestEscapePkg, "dist/workflow-worker.json"))
+      const manifestEscape = await workflowWorker(manifestEscapePkg)
+
+      // 6. Directory executable (".") and subdirectory ("subdir") must return NoWorker, not crash with EISDIR
+      const dirDotPkg = dir.file("dir-dot-pkg")
+      await mkdir(join(dirDotPkg, "dist/subdir"), { recursive: true })
+      await writeFile(join(dirDotPkg, "dist/workflow-worker.json"), JSON.stringify({ executable: ".", sha256: workerDigest }))
+      const dirDot = await workflowWorker(dirDotPkg)
+      await writeFile(join(dirDotPkg, "dist/workflow-worker.json"), JSON.stringify({ executable: "subdir", sha256: workerDigest }))
+      const dirSub = await workflowWorker(dirDotPkg)
+
+      // 7. Cyclic symlink (ELOOP) must return NoWorker, not crash
+      const loopPkg = dir.file("loop-pkg")
+      await mkdir(join(loopPkg, "dist"), { recursive: true })
+      await symlink("b", join(loopPkg, "dist/a"))
+      await symlink("a", join(loopPkg, "dist/b"))
+      await writeFile(join(loopPkg, "dist/workflow-worker.json"), JSON.stringify({ executable: "a", sha256: workerDigest }))
+      const loop = await workflowWorker(loopPkg)
+
+      // 8. Non-directory path component (ENOTDIR) must return NoWorker, not crash
+      const notDirPkg = dir.file("notdir-pkg")
+      await mkdir(join(notDirPkg, "dist"), { recursive: true })
+      await writeFile(join(notDirPkg, "dist/workflow-worker.json"), JSON.stringify({ executable: "workflow-worker.json/worker", sha256: workerDigest }))
+      const notDir = await workflowWorker(notDirPkg)
+
+      return {
+        valid,
+        internalLink,
+        execEscape,
+        distEscape,
+        manifestEscape,
+        dirDot,
+        dirSub,
+        loop,
+        notDir,
+        expectedDigest: workerDigest,
+      }
+    } finally {
+      await dir.remove()
+    }
+  }
+}
+
+import { runWorkflowWorkerContainmentChecks } from node
+import { assert, it } from "@effect/vitest"
+import { host } from "./support/kernel.vibe"
+
+it.effect('workflowWorker enforces realpath containment and refuses symlink escapes, directories, ELOOP, and ENOTDIR without crashing (spec/agent/plugins/bundle.md, "A build pins the workflow worker\'s digest exactly when it carries the workflow plugin")', effect () => {
+  const result = try host("workflow worker containment", () => runWorkflowWorkerContainmentChecks())
+  try Effect.try(() => {
+    assert.deepStrictEqual(result.valid, { tag: "WorkerSha256", sha256: result.expectedDigest })
+    assert.deepStrictEqual(result.internalLink, { tag: "WorkerSha256", sha256: result.expectedDigest })
+    assert.deepStrictEqual(result.execEscape, { tag: "NoWorker" })
+    assert.deepStrictEqual(result.distEscape, { tag: "NoWorker" })
+    assert.deepStrictEqual(result.manifestEscape, { tag: "NoWorker" })
+    assert.deepStrictEqual(result.dirDot, { tag: "NoWorker" })
+    assert.deepStrictEqual(result.dirSub, { tag: "NoWorker" })
+    assert.deepStrictEqual(result.loop, { tag: "NoWorker" })
+    assert.deepStrictEqual(result.notDir, { tag: "NoWorker" })
+  })
+}, 30_000)
