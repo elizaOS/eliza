@@ -658,21 +658,22 @@ it.live('Auto-assign staged local PII detector, redact personal details and cred
     assert.isUndefined(scanRequests[scanRequests.length - 1]!.router)
     assert.strictEqual(cjkReply, `ECHO: ${cjkPrompt}`)
 
-    const scrubText = "Check Nadia (SSN 123-45-6789) and harmless token FooBar."
+    const scrubText = "Check Nadia and nadia (SSN 123-45-6789) and harmless token FooBar."
     const scrubResult = (try promise(() =>
       runtime.useModel(ModelType.PII_SCRUB, {
         text: scrubText,
-        candidateSpans: ["Nadia", "123-45-6789", "FooBar"],
+        candidateSpans: ["Nadia", "nadia", "123-45-6789", "FooBar"],
         rulesetVersion: "v1",
       }),
     )) as PiiScrubResult
     try Effect.try(() => assertValidScrubResult(scrubResult, {
       text: scrubText,
       rulesetVersion: "v1",
-      requiredSpans: ["Nadia", "123-45-6789", "FooBar"],
+      requiredSpans: ["Nadia", "nadia", "123-45-6789", "FooBar"],
     }))
     assert.strictEqual(scrubResult.modelId, "nym-pii-multilingual-small")
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "Nadia")?.kind, "pii")
+    assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "nadia")?.kind, "pii")
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "123-45-6789")?.kind, "pii")
     assert.strictEqual(scrubResult.verdicts.find((v) => v.span === "FooBar")?.kind, "safe")
     const scrubLogs = loggedCalls.filter((entry) => entry.type === `useModel:${ModelType.PII_SCRUB}`)

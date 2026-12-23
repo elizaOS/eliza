@@ -93,6 +93,10 @@ interface TextRange {
   readonly end: number
 }
 
+function spanKey(value: string): string {
+  return value.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase()
+}
+
 function occurrencesOf(text: string, needle: string): TextRange[] {
   const out: TextRange[] = []
   if (needle.length === 0) return out
@@ -484,6 +488,7 @@ export effect function scrubPiiLocally(
   const { detector, result } = try scanPiiLocally(models, params.text, options)
   const verdicts: PiiScrubVerdict[] = []
   const emitted = new Set<string>()
+  const detectedKinds = new Map<string, string>()
   const piiRawRanges: TextRange[] = []
 
   const sortedSpans = [...result.spans].sort((a, b) => b.value.length - a.value.length || a.start - b.start)
@@ -494,6 +499,7 @@ export effect function scrubPiiLocally(
     if (piiRawRanges.length > 0 && isFullyCovered(ranges, mergeRanges(piiRawRanges))) continue
     emitted.add(trimmed)
     const kind = canonicalKind(span.kind)
+    if (!detectedKinds.has(spanKey(span.value))) detectedKinds.set(spanKey(span.value), kind)
     verdicts.push({
       span: span.value,
       kind: "pii",
@@ -509,11 +515,12 @@ export effect function scrubPiiLocally(
     const ranges = occurrencesOf(params.text, candidate)
     if (isFullyCovered(ranges, mergedPii)) continue
     emitted.add(trimmed)
-    if (hasAnyOverlap(ranges, mergedPii)) {
+    const detectedKind = detectedKinds.get(spanKey(candidate))
+    if (detectedKind !== undefined || hasAnyOverlap(ranges, mergedPii)) {
       verdicts.push({
         span: candidate,
         kind: "pii",
-        replacement: nonEchoingSurrogate(params.rulesetVersion, "other", candidate),
+        replacement: nonEchoingSurrogate(params.rulesetVersion, detectedKind ?? "other", candidate),
       })
     } else {
       verdicts.push({ span: candidate, kind: "safe" })
