@@ -1,0 +1,10 @@
+// spec/maps/screen/index.md, "A place's details are read from its provider once it is on the card, and shown only while it still is"
+import { assert, it } from "@effect/vitest"
+import { detailsForAnotherPlace } from "../src/screen/jobs.vibe"
+
+it('details answered for another place or provider are not the card place details (spec/maps/screen/index.md, "A place\'s details are read from its provider once it is on the card, and shown only while it still is")', () => {
+  const spot = { id: "place-a", providerId: "eliza-cloud" }
+  assert.strictEqual(detailsForAnotherPlace(spot, { id: "place-a", providerId: "eliza-cloud" }), false)
+  assert.strictEqual(detailsForAnotherPlace(spot, { id: "place-b", providerId: "eliza-cloud" }), true)
+  assert.strictEqual(detailsForAnotherPlace(spot, { id: "place-a", providerId: "google" }), true)
+})

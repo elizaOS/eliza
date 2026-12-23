@@ -196,6 +196,13 @@ effect function foundForAgent(query: string): void!!(MapsScreenHost | Screen.Mac
     |> Effect.map(%, (found) => store.numberAll(found.places.map(spotOf))))
 }
 
+export function detailsForAnotherPlace(
+  spot: { readonly id: string; readonly providerId: string },
+  place: { readonly id: string; readonly providerId: string },
+): boolean {
+  return place.id !== spot.id || place.providerId !== spot.providerId
+}
+
 // spec/maps/screen/index.md, "A place's details are read from its provider once it is on the card, and shown only while it still is"
 effect function detailed(ticket: number, place: number): Ev!!(MapsScreenHost | Screen.Machine | Atlas) {
   const store = try Atlas
@@ -206,6 +213,7 @@ effect function detailed(ticket: number, place: number): Ev!!(MapsScreenHost | S
     if (serving?.available !== true || serving.providerId !== spot.providerId) throw new MapsUnanswered({ cause: "another provider named the place" })
     const found = try asked((cloud, signal) => cloud.mapsPlaceDetails({ id: spot.id }, { signal }))
     if (found.place === null) throw new MapsUnanswered({ cause: "the provider no longer knows the place" })
+    if (detailsForAnotherPlace(spot, found.place)) throw new MapsUnanswered({ cause: "the provider answered for another place" })
     store.numberOf(spotOf(found.place))
     return { type: "answerDetails", ticket, ok: true }
   } catch () => ({ type: "answerDetails", ticket, ok: false })
