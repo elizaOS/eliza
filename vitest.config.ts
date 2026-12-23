@@ -5,6 +5,7 @@ import { project } from "./vibestack/testing/vitest.ts";
 const hasTool = (cmd: string) => spawnSync(cmd, ["--version"], { stdio: "ignore" }).status === 0;
 const hasRust = hasTool("cargo") && hasTool("rustc");
 const hasPythonTools = hasTool("ruff") && hasTool("pytest");
+const hasSwift = hasTool("swiftc");
 const targetTests = [
   "vibestack/targets/test/config.test.ts",
   "vibestack/targets/test/conform-oracle.test.ts",
@@ -19,6 +20,7 @@ const targetTests = [
   "vibestack/targets/test/ts-faces.test.ts",
   ...(hasRust ? ["vibestack/targets/test/rust-target.test.ts"] : []),
   ...(hasPythonTools ? ["vibestack/targets/test/python-target.test.ts"] : []),
+  ...(hasSwift ? ["vibestack/targets/test/swift-kotlin.test.ts"] : []),
   ...(hasRust && hasPythonTools ? ["vibestack/targets/test/differential.test.ts", "vibestack/targets/test/wire-roundtrip.test.ts"] : []),
 ];
 
