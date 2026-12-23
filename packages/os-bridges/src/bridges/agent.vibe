@@ -33,7 +33,7 @@ schema Abort { aborted: boolean }
 const delivered = { id: Schema.String, index: Schema.Int }
 const failed = { id: Schema.String, kind: Schema.Literal("failed"), code: Schemas.FailCode }
 const StreamData = Schema.Union([
-  Schema.Struct({ ...delivered, kind: Schema.Literal("head"), status: Schema.Int, headers: Schema.Record(Schema.String, Schema.String) }),
+  Schema.Struct({ ...delivered, kind: Schema.Literal("head"), status: Schema.Int, headers: Schema.Record(Schema.String, Schema.String).check(Schema.makeFilter((headers: Readonly<Record<string, string>>) => Object.keys(headers).every((name) => name.length > 0 && !/\s/.test(name)))) }),
   Schema.Struct({ ...delivered, kind: Schema.Literal("chunk"), dataBase64: Schema.String }),
 ])
 const StreamEnd = Schema.Union([
