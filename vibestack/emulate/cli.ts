@@ -473,9 +473,13 @@ export async function runEmulateCommand(
   }
 
   const json = parsed.booleans.has("json");
-  const manifestPath = getFlag(parsed, "manifest") ?? DEFAULT_MANIFEST_PATH;
+  const rawManifestPath = getFlag(parsed, "manifest");
+  const manifestPath = rawManifestPath?.trim() ?? DEFAULT_MANIFEST_PATH;
 
   try {
+    if (rawManifestPath !== undefined && !manifestPath) {
+      throw new CliUsageError("--manifest must be a non-empty string");
+    }
     if (subcommand === "audit") {
       const audit = auditExternalServices(resolvedRoot, { manifestPath });
       if (json) {
