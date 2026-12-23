@@ -333,7 +333,7 @@ export function handleImageDescription(
   }, { signal })
 }
 
-const isResearchFileResult = Schema.is(Schema.Struct({ file_id: Schema.String, file_name: Schema.String, score: Schema.Number }))
+const isResearchFileResult = Schema.is(Schema.Struct({ file_id: Schema.String, file_name: Schema.optionalKey(Schema.String), filename: Schema.optionalKey(Schema.String), score: Schema.Number }))
 const isResearchJson = Schema.is(Schema.Json)
 
 function researchString(value: unknown): string | undefined {
@@ -345,6 +345,33 @@ function researchUrl(value: unknown): string | undefined {
   if (raw === undefined || !/^https?:\/\//i.test(raw)) return undefined
   const url = URL.parse(raw)
   return url !== null && url.hostname !== "" && url.username === "" && url.password === "" ? raw : undefined
+}
+
+function researchQuery(raw: Record<string, unknown>): string {
+  const query = researchString(raw.query)
+  if (query !== undefined) return query
+  return Array.isArray(raw.queries)
+    ? raw.queries.flatMap((entry) => typeof entry === "string" ? [entry] : []).join("\n")
+    : ""
+}
+
+function researchCodeOutput(raw: Record<string, unknown>): string | undefined {
+  const output = researchString(raw.output)
+  if (output !== undefined || !Array.isArray(raw.outputs)) return output
+  const logs = raw.outputs.flatMap((entry) =>
+    isPlainObject(entry) && entry.type === "logs" && typeof entry.logs === "string" ? [entry.logs] : [])
+  return logs.length > 0 ? logs.join("") : undefined
+}
+
+function researchMcpArguments(value: unknown): ResearchMcpToolCall["arguments"] {
+  if (isPlainObject(value) && isResearchJson(value)) return value as ResearchMcpToolCall["arguments"]
+  if (typeof value !== "string") return {}
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return isPlainObject(parsed) && isResearchJson(parsed) ? parsed as ResearchMcpToolCall["arguments"] : {}
+  } catch {
+    return {}
+  }
 }
 
 function researchOffset(value: unknown): number | undefined {
@@ -409,10 +436,10 @@ function convertResearchOutputItem(raw: unknown): ResearchOutputItem | null {
       return {
         ...common,
         type: "file_search_call",
-        query: researchString(raw.query) ?? "",
+        query: researchQuery(raw),
         results: Array.isArray(raw.results) ? raw.results.flatMap((entry) =>
-          isResearchFileResult(entry) && Number.isFinite(entry.score)
-            ? [{ fileId: entry.file_id, fileName: entry.file_name, score: entry.score }]
+          isResearchFileResult(entry) && Number.isFinite(entry.score) && (entry.filename !== undefined || entry.file_name !== undefined)
+            ? [{ fileId: entry.file_id, fileName: entry.filename ?? entry.file_name ?? "", score: entry.score }]
             : []) : undefined,
       } satisfies ResearchFileSearchCall
     case "code_interpreter_call":
@@ -420,17 +447,19 @@ function convertResearchOutputItem(raw: unknown): ResearchOutputItem | null {
         ...common,
         type: "code_interpreter_call",
         code: researchString(raw.code) ?? "",
-        output: researchString(raw.output),
+        output: researchCodeOutput(raw),
       } satisfies ResearchCodeInterpreterCall
+    case "mcp_call":
     case "mcp_tool_call":
       return {
         ...common,
         type: "mcp_tool_call",
         serverLabel: researchString(raw.server_label) ?? "",
-        toolName: researchString(raw.tool_name) ?? "",
-        arguments: isPlainObject(raw.arguments) && isResearchJson(raw.arguments)
-          ? raw.arguments as ResearchMcpToolCall["arguments"] : {},
-        result: isResearchJson(raw.result) ? raw.result as ResearchMcpToolCall["result"] : undefined,
+        toolName: researchString(raw.name) ?? researchString(raw.tool_name) ?? "",
+        arguments: researchMcpArguments(raw.arguments),
+        result: isResearchJson(raw.result) ? raw.result as ResearchMcpToolCall["result"]
+          : isResearchJson(raw.output) ? raw.output as ResearchMcpToolCall["result"]
+          : isResearchJson(raw.error) ? raw.error as ResearchMcpToolCall["result"] : undefined,
       } satisfies ResearchMcpToolCall
     case "message":
       return { type: "message", content: extractMessageTextParts(raw.content) } satisfies ResearchMessageOutput
@@ -460,10 +489,14 @@ export function handleResearch(runtime: IAgentRuntime, params: ResearchParams): 
     const resolvedTools: ResearchTool[] = hasDataSource
       ? [...inputTools]
       : [{ type: "web_search_preview" }, ...inputTools]
+    const include = [...new Set(resolvedTools.flatMap((tool) =>
+      tool.type === "file_search" ? ["file_search_call.results"]
+        : tool.type === "code_interpreter" ? ["code_interpreter_call.outputs"] : []))]
     const requestBody: Record<string, unknown> = {
       model,
       input: params.input,
       tools: resolvedTools.map(convertResearchTool),
+      ...(include.length > 0 ? { include } : {}),
       ...(params.instructions ? { instructions: params.instructions } : {}),
       ...(params.background !== undefined ? { background: params.background } : {}),
       ...(params.maxToolCalls !== undefined ? { max_tool_calls: params.maxToolCalls } : {}),
