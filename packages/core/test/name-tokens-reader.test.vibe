@@ -1,0 +1,120 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  replaceIndexedNameTokens,
+  replaceNameTokens,
+  tokenizeNameOccurrences,
+} from "../src/name-tokens.vibe"
+
+const replace = (text: unknown, name: unknown) =>
+  replaceNameTokens(text as never, name as never)
+const replaceIndexed = (text: unknown, names: unknown) =>
+  replaceIndexedNameTokens(text as never, names as never)
+const tokenize = (text: unknown, name: unknown) =>
+  tokenizeNameOccurrences(text as never, name as never)
+
+describe("name token text, name and names list through one shared reader", () => {
+  it("keeps genuine text and names as a positive control", () => {
+    assert.strictEqual(
+      replace("Hi {{name}} / {{ agentName }}", "Ada"),
+      "Hi Ada / Ada",
+    )
+    assert.strictEqual(replace("{{name}}", "$&Ada"), "$&Ada")
+    assert.strictEqual(replace("{{name}}", ""), "")
+    assert.strictEqual(replace("", "Ada"), "")
+    assert.strictEqual(replace("no tokens", "Ada"), "no tokens")
+    assert.strictEqual(
+      replaceIndexed("{{name1}} vs {{user2}} vs {{name3}}", ["Ada", "Bo"]),
+      "Ada vs Bo vs {{name3}}",
+    )
+    assert.strictEqual(replaceIndexed("{{name1}}", [""]), "")
+    assert.strictEqual(replaceIndexed("", ["Ada"]), "")
+    assert.strictEqual(
+      tokenize("Ada met Adaline and Ada.", "Ada"),
+      "{{name}} met Adaline and {{name}}.",
+    )
+    assert.strictEqual(tokenize("Ada met Ada", " Ada "), "{{name}} met {{name}}")
+    assert.strictEqual(tokenize("A met A", "A"), "A met A")
+    assert.strictEqual(tokenize("", "Ada"), "")
+  })
+
+  it("reads a non-string text as empty instead of crashing or coercing it", () => {
+    for (const bad of [
+      null,
+      undefined,
+      42,
+      true,
+      ["{{name}}"],
+      new String("Hi {{name}}"),
+      { toString: () => "{{name}}" },
+    ]) {
+      assert.strictEqual(replace(bad, "Ada"), "")
+      assert.strictEqual(replaceIndexed(bad, ["Ada"]), "")
+      assert.strictEqual(tokenize(bad, "Ada"), "")
+    }
+  })
+
+  it("lets no non-string pose as the name", () => {
+    for (const bad of [
+      null,
+      undefined,
+      42,
+      Symbol("Ada"),
+      new String("Ada"),
+      { toString: () => "Ada" },
+    ]) {
+      assert.strictEqual(replace("Hi {{name}}", bad), "Hi {{name}}")
+      assert.strictEqual(tokenize("Ada met Ada", bad), "Ada met Ada")
+    }
+  })
+
+  it("lets no string, record or function pose as the names list", () => {
+    const functionNames = Object.assign(() => {}, { 0: "Ada" })
+    for (const bad of [null, undefined, "Ada", 42, { 0: "Ada" }, functionNames]) {
+      assert.strictEqual(replaceIndexed("{{name1}}{{name2}}", bad), "{{name1}}{{name2}}")
+    }
+  })
+
+  it("leaves a token whose entry is not a string exactly as written", () => {
+    for (const bad of [null, 42, Symbol("Ada"), new String("Ada"), { toString: () => "Ada" }]) {
+      assert.strictEqual(
+        replaceIndexed("{{name1}} and {{name2}}", [bad, "Bo"]),
+        "{{name1}} and Bo",
+      )
+    }
+    const sparse: string[] = []
+    sparse[1] = "Bo"
+    assert.strictEqual(
+      replaceIndexed("{{name1}} and {{name2}}", sparse),
+      "{{name1}} and Bo",
+    )
+  })
+
+  it("reads the names list once, past throwing accessors and revoked proxies", () => {
+    let reads = 0
+    const flipping = ["Ada", "Bo"]
+    Object.defineProperty(flipping, "0", {
+      get() {
+        reads += 1
+        return reads === 1 ? "Ada" : "Eve"
+      },
+    })
+    assert.strictEqual(
+      replaceIndexed("{{name1}} {{name1}}", flipping),
+      "Ada Ada",
+    )
+    assert.strictEqual(reads, 1)
+
+    const throwing = ["Ada"]
+    Object.defineProperty(throwing, "0", {
+      get() {
+        throw new Error("no read")
+      },
+    })
+    assert.strictEqual(replaceIndexed("{{name1}}", throwing), "{{name1}}")
+
+    const revoked = Proxy.revocable(["Ada"], {})
+    revoked.revoke()
+    assert.strictEqual(replaceIndexed("{{name1}}", revoked.proxy), "{{name1}}")
+  })
+})

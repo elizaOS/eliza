@@ -1,33 +1,73 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { escapeRegExp } from "./utils/string-boundaries.vibe"
+
+// One shared reader for the whole name-token seam: the text, the single
+// name and the indexed names list are each read once, as the value they
+// claim to be. Nothing is coerced into text or a name, and no string,
+// record or function poses as the names list.
+function readNameTokenText(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined
+}
+
+function readNameTokenName(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined
+}
+
+function readNameTokenNames(
+  value: unknown,
+): readonly (string | undefined)[] | undefined {
+  try {
+    if (!Array.isArray(value)) return undefined
+    const length = value.length
+    const names: (string | undefined)[] = []
+    for (let index = 0; index < length; index += 1) {
+      names.push(readNameTokenName(value[index]))
+    }
+    return names
+  } catch {
+    return undefined
+  }
+}
+
 export function replaceNameTokens(text: string, name: string): string {
-  if (!text) return text
-  return text.replace(/\{\{\s*(?:name|agentName)\s*\}\}/g, () => name)
+  const readText = readNameTokenText(text)
+  if (readText === undefined) return ""
+  if (!readText) return readText
+  const readName = readNameTokenName(name)
+  if (readName === undefined) return readText
+  return readText.replace(/\{\{\s*(?:name|agentName)\s*\}\}/g, () => readName)
 }
 
 export function replaceIndexedNameTokens(
   text: string,
   names: readonly string[],
 ): string {
-  if (!text) return text
-  return text.replace(
+  const readText = readNameTokenText(text)
+  if (readText === undefined) return ""
+  if (!readText) return readText
+  const readNames = readNameTokenNames(names)
+  if (readNames === undefined) return readText
+  return readText.replace(
     /\{\{\s*(?:name|user)(\d+)\s*\}\}/g,
     (match, slot: string) => {
-      const name = names[Number(slot) - 1]
+      const name = readNames[Number(slot) - 1]
       return name === undefined ? match : name
     },
   )
 }
 
 export function tokenizeNameOccurrences(text: string, name: string): string {
-  if (!text || !name) return text
-  const trimmed = name.trim()
-  if (trimmed.length < 2) return text
+  const readText = readNameTokenText(text)
+  if (readText === undefined) return ""
+  const readName = readNameTokenName(name)
+  if (!readText || readName === undefined || !readName) return readText
+  const trimmed = readName.trim()
+  if (trimmed.length < 2) return readText
   const escaped = escapeRegExp(trimmed)
 
   const pattern = new RegExp(
     `(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`,
     "gu",
   )
-  return text.replace(pattern, "{{name}}")
+  return readText.replace(pattern, "{{name}}")
 }
