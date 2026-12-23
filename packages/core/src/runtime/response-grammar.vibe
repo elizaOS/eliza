@@ -125,6 +125,10 @@ interface SimpleRegexParserState {
 }
 
 export const MAX_SIMPLE_REGEX_REPEAT = 32
+
+export function boundedResponseGrammarFieldPriority(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
 const MAX_SIMPLE_REGEX_PATTERN_LENGTH = 4_096
 const MAX_SIMPLE_REGEX_GBNF_LENGTH = 4_096
 
@@ -742,8 +746,8 @@ function sortFields(
   fields: ReadonlyArray<ResponseHandlerFieldShape>,
 ): ResponseHandlerFieldShape[] {
   return [...fields].sort((a, b) => {
-    const pa = a.priority ?? 100
-    const pb = b.priority ?? 100
+    const pa = boundedResponseGrammarFieldPriority(a.priority, 100)
+    const pb = boundedResponseGrammarFieldPriority(b.priority, 100)
     if (pa !== pb) return pa - pb
     return a.name.localeCompare(b.name)
   })
