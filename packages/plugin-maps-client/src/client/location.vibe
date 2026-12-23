@@ -124,7 +124,8 @@ export effect function nativeMapsLocation(bridge: LocationBridge, platform: Loca
           current.release = undefined
         }
         prompting = false
-        if (!active() || next === "RefuseWatch") return
+        if (!active()) return
+        if (next === "RefuseWatch") throw new MapsFailure({ code: "unavailable", message: "Native location is unavailable in this build." })
         if (next === "DenyWatch") throw new MapsFailure({ code: "permission-denied", message: "Location permission was not granted. You can choose an origin manually." })
         const precision = permission.accuracy === "precise" || permission.accuracy === "approximate" ? permission.accuracy : "unknown"
         const removeFixes = try bridge.onFix((fix) => {

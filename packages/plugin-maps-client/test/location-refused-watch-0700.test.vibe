@@ -1,0 +1,31 @@
+// spec/maps/navigationService.md, "Location events require the live watch attempt and cleanup preserves failures"
+import { assert, it } from "@effect/vitest"
+import { nativeMapsLocation } from "../src/client/location.vibe"
+
+it.effect("a watch refused because the bridge went away during admission reports unavailable instead of staying silent", effect () => {
+  const errors: string[] = []
+  let watches = 0
+  let availabilityChecks = 0
+  const location = try nativeMapsLocation({
+    checkPermissions: () => sync(() => ({ location: "granted" as const, accuracy: "precise" as const })),
+    requestPermissions: () => sync(() => ({ location: "granted" as const, accuracy: "precise" as const })),
+    cancelPermissionRequest: () => sync(() => undefined),
+    watchPosition: () => sync(() => {
+      watches += 1
+      return { watchId: "watch-1" }
+    }),
+    clearWatch: () => sync(() => undefined),
+    onFix: () => sync(() => sync(() => undefined)),
+    onError: () => sync(() => sync(() => undefined)),
+  }, {
+    isNative: () => true,
+    available: () => {
+      availabilityChecks += 1
+      return availabilityChecks === 1
+    },
+    hidden: () => false,
+    visible: () => Effect.void,
+  })
+  try location.start(false, () => undefined, (error) => { errors.push(error.code) })
+  try Effect.try(() => assert.deepStrictEqual({ watches, errors }, { watches: 0, errors: ["unavailable"] }))
+})
