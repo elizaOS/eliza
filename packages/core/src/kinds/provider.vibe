@@ -18,13 +18,13 @@ export type ProviderShell = Omit<Provider, "name" | "contexts" | "contextGate" |
 
 export function defineProvider(bound: { readonly instance: ProviderInstance }, shell: ProviderShell): Provider {
   const { instance } = bound
-  const contexts: AgentContext[] = [...instance.contexts.map((context) => snake(context) as AgentContext), ...new Set(instance.ownContexts.map((context) => context.replace(/[\p{Cf}\u034f\ufe00-\ufe0f]/gu, "").trim()).filter((context) => context !== "")) as AgentContext[]]
+  const contexts: AgentContext[] = [...instance.contexts.map((context) => snake(context) as AgentContext), ...new Set(instance.ownContexts.filter((context) => context !== "" && context.trim() === context && !/[\p{Cf}\u034f\ufe00-\ufe0f]/u.test(context))) as AgentContext[]]
   return {
     ...shell,
     name: instance.name,
     contexts,
     contextGate: { anyOf: [...contexts] },
-    roleGate: { minRole: instance.role.replace(/[\p{Cf}\u034f\ufe00-\ufe0f]/gu, "").trim().toUpperCase() as RoleGateRole },
+    roleGate: { minRole: (instance.role.trim() === instance.role && /^[A-Za-z_]+$/.test(instance.role) ? instance.role.toUpperCase() : "OWNER") as RoleGateRole },
     ...(instance.ownerOnly ? { disclosureGate: { require: "owner_exclusive" as const } } : {}),
   }
 }
