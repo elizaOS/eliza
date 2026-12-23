@@ -627,7 +627,9 @@ export function createVoiceTranscriptMap(initialTranscripts?: readonly string[])
     register,
     synthesize(transcript: string, options?: Omit<WavFixtureOptions, "transcriptTag">): Buffer {
       const existing = byTranscript.get(transcript);
-      if (existing && !options) return Buffer.from(existing.wav);
+      const hasOverrides =
+        options !== undefined && Object.values(options).some((value) => value !== undefined);
+      if (existing && !hasOverrides) return Buffer.from(existing.wav);
       return Buffer.from(register(transcript, options).wav);
     },
     transcribe(audio: Uint8Array): string | undefined {
