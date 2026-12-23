@@ -43,3 +43,25 @@ it.effect("groundTelephonyTarget still grounds a legitimate recipient written ou
     assert.strictEqual(result.kind, "grounded")
   })
 })
+
+it.effect("groundTelephonyTarget refuses a body-only phone number preceded by a Greek word-final sigma (ΟΣ / ος)", effect () => {
+  const ownerMessage = "text Mom saying ΟΣ call 415-555-0100"
+  const upperBody = groundTelephonyTarget(
+    { type: "sms_send", recipients: ["4155550100"], body: "ΟΣ call 415-555-0100", subscriptionId: 1 },
+    ownerMessage,
+    [],
+    false,
+  )
+  const lowerBody = groundTelephonyTarget(
+    { type: "sms_send", recipients: ["4155550100"], body: "ος call 415-555-0100", subscriptionId: 1 },
+    ownerMessage,
+    [],
+    false,
+  )
+  try Effect.try(() => {
+    assert.strictEqual(upperBody.kind, "refused")
+    if (upperBody.kind === "refused") assert.strictEqual(upperBody.verdict, "NumberNotWritten")
+    assert.strictEqual(lowerBody.kind, "refused")
+    if (lowerBody.kind === "refused") assert.strictEqual(lowerBody.verdict, "NumberNotWritten")
+  })
+})

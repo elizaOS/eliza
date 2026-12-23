@@ -85,7 +85,7 @@ function lowerWithOriginalSpans(text: string): { readonly lowered: string; reado
   for (let i = 0; i < text.length; ) {
     const codePoint = text.codePointAt(i) ?? 0
     const step = codePoint > 0xFFFF ? 2 : 1
-    const folded = text.slice(i, i + step).toLowerCase()
+    const folded = text.slice(i, i + step).toLowerCase().replaceAll("\u03C2", "\u03C3")
     lowered += folded
     for (let j = 0; j < folded.length; j += 1) {
       starts.push(i)
@@ -98,7 +98,7 @@ function lowerWithOriginalSpans(text: string): { readonly lowered: string; reado
 
 function bodyOccurrences(text: string, body: string): readonly (readonly [start: number, end: number])[] {
   const { lowered: haystack, starts, ends } = lowerWithOriginalSpans(text)
-  const needle = body.toLowerCase()
+  const needle = lowerWithOriginalSpans(body).lowered
   if (needle === "") return []
   const bounded = (at: number) =>
     !(at > 0 && wordCharacter.test(needle.slice(0, 1)) && wordCharacter.test(haystack.slice(at - 1, at))) &&
