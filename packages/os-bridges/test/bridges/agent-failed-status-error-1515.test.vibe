@@ -1,0 +1,23 @@
+// spec/os/agentService/channel.md, "Story: Ask the agent only on the routes my app allows"
+import { assert, it } from "@effect/vitest"
+import { agentClient } from "../../src/bridges/agent.vibe"
+import type { ElizaAgentPlugin } from "../../src/bridges/definitions/agent.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no failed agent status explains itself with a blank error", () => effect {
+  let reply: unknown
+  const agent = agentClient({ getStatus: async () => reply } as unknown as ElizaAgentPlugin)
+  const failed = { available: false, epoch: 3, requestBodyLimit: 1048576, state: "failed", failure: "storage" }
+
+  for (const error of ["", "   "]) {
+    reply = { ...failed, error }
+    assert.strictEqual(try promise(() => failureOf(agent.getStatus())), "MalformedReply")
+  }
+  reply = { ...failed, error: "the store could not be opened" }
+  const named = try promise(() => agent.getStatus())
+  assert.strictEqual(named.state, "failed")
+  assert.strictEqual(named.state === "failed" ? named.error : undefined, "the store could not be opened")
+  reply = failed
+  assert.strictEqual((try promise(() => agent.getStatus())).state, "failed")
+})
