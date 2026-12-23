@@ -110,7 +110,7 @@ export const BatchReport = Schema.Struct({
   outcomes: Schema.Array(Schema.Struct({ id: MediaId, status: RowStatus, item: Schema.optionalKey(Schema.Union([MediaItem, DeletedRow])) })),
 })
 
-export const ShareOpened = Schema.Struct({ status: Handoff, message: Schema.optionalKey(Schema.String) })
+export const ShareOpened = Schema.Struct({ status: Handoff, message: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))) })
 export const SharedMany = Schema.Struct({ status: Schema.Literal("opened"), count: Count.check(Schema.isGreaterThan(0)) })
 export const KeepOutcome = Schema.Struct({ status: Schema.Literals(["saved", "failed"]), id: Schema.optionalKey(MediaId), message: Schema.optionalKey(Schema.String) })
 export const Thumbnails = Schema.Struct({ items: Schema.Array(Schema.Struct({ id: MediaId, image: Schema.String })).check(Schema.isMaxLength(maxCatalogPage)) })
