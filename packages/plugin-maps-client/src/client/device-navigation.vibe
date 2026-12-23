@@ -144,7 +144,7 @@ export effect function deviceMapsNavigation(surface: MapsNavigationSurface, owne
   const directions = try directionsOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
   const sessionKept = try Ref.make<GuidedSession>(noSession)
   const sessions = try sessionOver(() => Ref.get(sessionKept), (next) => Ref.set(sessionKept, next))
-  const running = try Ref.make<{ readonly stop: void!! } | undefined>(undefined)
+  const running = try Ref.make<{ cancelled: boolean; stop: void!! } | undefined>(undefined)
   const routeNumbers = new Map<string, number>()
 
   effect function current(): void!DeviceNavigationFailure {
@@ -152,12 +152,23 @@ export effect function deviceMapsNavigation(surface: MapsNavigationSurface, owne
   }
 
   effect function exclusive<A>(work: A!DeviceNavigationFailure): A!DeviceNavigationFailure {
-    const previous = try Ref.getAndSet(running, undefined)
+    const held: { cancelled: boolean; stop: void!! } = { cancelled: false, stop: effect { held.cancelled = true } }
+    const previous = try Ref.getAndSet(running, held)
     if (previous !== undefined) try previous.stop
-    try current()
+    if (held.cancelled) throw cancelledOnPhone()
+    const owned = try exit(current())
+    if (owned._tag === "Failure") {
+      try Ref.update(running, (now) => now === held ? undefined : now)
+      const failure = Exit.findErrorOption(owned)
+      throw failure._tag === "Some" ? failure.value : cancelledOnPhone()
+    }
+    if (held.cancelled) throw cancelledOnPhone()
     const fiber = fork work
-    const held = { stop: Fiber.interrupt(fiber) }
-    try Ref.set(running, held)
+    held.stop = effect {
+      held.cancelled = true
+      try Fiber.interrupt(fiber)
+    }
+    if (held.cancelled) try Fiber.interrupt(fiber)
     const done = try Fiber.await(fiber)
     try Ref.update(running, (now) => now === held ? undefined : now)
     if (done._tag === "Success") return done.value

@@ -1,0 +1,60 @@
+// spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
+import { assert, it } from "@effect/vitest"
+import { MapsFailure, type Place, type ProviderConfig } from "../src/client/contracts.vibe"
+import { deviceMapsNavigation, type MapsNavigationSurface, type NavigationSnapshot } from "../src/client/device-navigation.vibe"
+
+it.live('A newer Maps command supersedes one still cancelling the command before it, so only the newest reaches the phone (spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself")', effect () => {
+  const entered = try Deferred.make<void>()
+  const gate = try Deferred.make<void>()
+  const destination: { place?: Place } = {}
+  const state = { stopped: 0 }
+  const config: ProviderConfig = { status: "configured", providerId: "google", connectionId: "conn", revision: "2026-11", capabilities: {
+    map: true, search: true, placeDetails: true, modes: ["drive", "walk"], traffic: "live", transit: "none", offline: { map: false, search: false, routing: false }, alternatives: true,
+  } }
+  const snapshot = (): NavigationSnapshot => ({
+    provider: config,
+    selection: destination.place === undefined ? { phase: "idle", value: null, error: null } : { phase: "ready", value: destination.place, error: null },
+    route: { phase: "idle", value: null, error: null },
+    revision: 1,
+    mode: "walk",
+  })
+  const surface: MapsNavigationSurface = {
+    present: () => succeed(true),
+    snapshot,
+    showPlace: effect (shown) => { destination.place = shown },
+    showDirections: effect (shown) => { destination.place = shown },
+    locationGranted: () => succeed(true),
+    locate: effect () => {
+      try Deferred.succeed(entered, undefined)
+      uninterruptible { try Deferred.await(gate) }
+      throw new MapsFailure({ code: "timeout", message: "No location fix arrived." })
+    },
+    planFrom: effect () => {},
+    guidance: () => null,
+    reroute: effect () => undefined,
+    stop: effect () => { state.stopped++ },
+  }
+  const phone = try deviceMapsNavigation(surface, { providerId: "google", attribution: "Google", current: () => true }, "30 seconds")
+  const tower = { provider: "eliza-cloud", providerPlaceId: "tower", name: "Coit Tower", coordinates: { latitude: 37.8024, longitude: -122.4058 } }
+  const starting = fork phone.start({ destination: tower, travelMode: "walk" })
+  try Deferred.await(entered)
+  const stopping = fork phone.stop()
+  try sleep("20 millis")
+  const selecting = fork phone.select(tower)
+  try sleep("20 millis")
+  try Deferred.succeed(gate, undefined)
+  const started = try Fiber.await(starting)
+  const stopped = try Fiber.await(stopping)
+  const selected = try Fiber.await(selecting)
+  try Effect.try(() => assert.deepStrictEqual({
+    started: started._tag,
+    stopped: stopped._tag,
+    selected: selected._tag === "Success" ? selected.value.state : selected._tag,
+    surfaceStops: state.stopped,
+  }, {
+    started: "Failure",
+    stopped: "Failure",
+    selected: "selected",
+    surfaceStops: 0,
+  }))
+})
