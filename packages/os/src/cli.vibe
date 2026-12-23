@@ -137,6 +137,10 @@ effect function stage(argv: readonly string[]) {
   const [descriptor = "", apk = "", output = ""] = try required(found, "descriptor", "apk", "output")
   const abi = try nativeAbi(found)
   const install = try nativeInstall(found)
+  if (install !== undefined && abi === undefined) throw new UsageError({ message: "--native-install needs --native-abi" })
+  if (found.switches.has("defer-soong") && (abi === undefined || install === "make")) {
+    throw new UsageError({ message: "--defer-soong needs --native-abi and Soong installation" })
+  }
   return try stageLauncher({
     descriptor,
     apk,
