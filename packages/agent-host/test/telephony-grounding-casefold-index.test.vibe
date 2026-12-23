@@ -1,0 +1,45 @@
+// spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"; spec/agent/deviceActions/telephony.md, "A proposed contact name is one the owner wrote as whole words, outside the text to send"
+import { assert, it } from "@effect/vitest"
+import { groundTelephonyTarget } from "../src/device-actions/proposal/telephony/grounding.vibe"
+
+it.effect("groundTelephonyTarget refuses a body-only phone number even when length-expanding Unicode uppercase precedes the body", effect () => {
+  // Each U+0130 ('İ') expands from 1 UTF-16 code unit to 2 ('i\u0307') under toLowerCase().
+  const ownerMessage = `${"İ".repeat(20)} text Mom saying call 415-555-0100`
+  const result = groundTelephonyTarget(
+    { type: "sms_send", recipients: ["4155550100"], body: "call 415-555-0100", subscriptionId: 1 },
+    ownerMessage,
+    [],
+    false,
+  )
+  try Effect.try(() => {
+    assert.strictEqual(result.kind, "refused")
+    if (result.kind === "refused") assert.strictEqual(result.verdict, "NumberNotWritten")
+  })
+})
+
+it.effect("groundTelephonyTarget refuses a body-only contact name when length-expanding Unicode uppercase precedes the body", effect () => {
+  const ownerMessage = `${"İ".repeat(8)} text Alice saying hi Bob`
+  const result = groundTelephonyTarget(
+    { type: "sms_compose", target: { kind: "contact", query: "Bob" }, body: "hi Bob" },
+    ownerMessage,
+    [],
+    false,
+  )
+  try Effect.try(() => {
+    assert.strictEqual(result.kind, "refused")
+    if (result.kind === "refused") assert.strictEqual(result.verdict, "ContactNotWritten")
+  })
+})
+
+it.effect("groundTelephonyTarget still grounds a legitimate recipient written outside the body after Unicode uppercase characters", effect () => {
+  const ownerMessage = `${"İ".repeat(6)} text 415-555-0100 saying see you at 5`
+  const result = groundTelephonyTarget(
+    { type: "sms_send", recipients: ["4155550100"], body: "see you at 5", subscriptionId: 1 },
+    ownerMessage,
+    [],
+    false,
+  )
+  try Effect.try(() => {
+    assert.strictEqual(result.kind, "grounded")
+  })
+})

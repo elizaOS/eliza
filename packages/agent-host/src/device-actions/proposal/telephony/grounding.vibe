@@ -78,14 +78,38 @@ function ownerNumber(proposed: string, [written, spoken]: Tiers): { readonly own
   }
 }
 
-function bodyOccurrences(text: string, body: string): number[] {
-  const haystack = text.toLowerCase(), needle = body.toLowerCase()
+function lowerWithOriginalSpans(text: string): { readonly lowered: string; readonly starts: readonly number[]; readonly ends: readonly number[] } {
+  let lowered = ""
+  const starts: number[] = []
+  const ends: number[] = []
+  for (let i = 0; i < text.length; ) {
+    const codePoint = text.codePointAt(i) ?? 0
+    const step = codePoint > 0xFFFF ? 2 : 1
+    const folded = text.slice(i, i + step).toLowerCase()
+    lowered += folded
+    for (let j = 0; j < folded.length; j += 1) {
+      starts.push(i)
+      ends.push(i + step)
+    }
+    i += step
+  }
+  return { lowered, starts, ends }
+}
+
+function bodyOccurrences(text: string, body: string): readonly (readonly [start: number, end: number])[] {
+  const { lowered: haystack, starts, ends } = lowerWithOriginalSpans(text)
+  const needle = body.toLowerCase()
+  if (needle === "") return []
   const bounded = (at: number) =>
-    !(wordCharacter.test(needle.slice(0, 1)) && wordCharacter.test(haystack.slice(at - 1, at))) &&
+    !(at > 0 && wordCharacter.test(needle.slice(0, 1)) && wordCharacter.test(haystack.slice(at - 1, at))) &&
     !(wordCharacter.test(needle.slice(-1)) && wordCharacter.test(haystack.slice(at + needle.length, at + needle.length + 1)))
-  const found: number[] = []
+  const found: (readonly [number, number])[] = []
   for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + 1)) {
-    if (bounded(at)) found.push(at)
+    if (bounded(at)) {
+      const start = starts[at]
+      const end = ends[at + needle.length - 1]
+      if (start !== undefined && end !== undefined) found.push([start, end])
+    }
   }
   return found
 }
@@ -93,7 +117,7 @@ function bodyOccurrences(text: string, body: string): number[] {
 function textWithoutBody(text: string, body: string | undefined, keeps: (rest: string) => boolean = () => true): { readonly text: string; readonly bodyNumbers: readonly string[] } {
   const trimmed = body?.trim() ?? ""
   if (trimmed === "") return { text, bodyNumbers: [] }
-  const cuts = bodyOccurrences(text, trimmed).map((at) => `${text.slice(0, at)} ${text.slice(at + trimmed.length)}`).reverse()
+  const cuts = bodyOccurrences(text, trimmed).map(([start, end]) => `${text.slice(0, start)} ${text.slice(end)}`).reverse()
   const [last] = cuts
   if (last !== undefined) return { text: cuts.find(keeps) ?? last, bodyNumbers: [] }
   const [written, spoken] = ownerTiers(trimmed)
