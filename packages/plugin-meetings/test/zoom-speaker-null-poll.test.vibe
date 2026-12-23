@@ -1,0 +1,23 @@
+// spec/meetings/streams.md, "Story: Buffer per-speaker audio with LocalAgreement confirmation, hard-cap flushes, and generation isolation"
+import { assert, it } from "@effect/vitest"
+import { ZoomSpeakerAttributor } from "../src/index.vibe"
+
+it('a Zoom speaker switch still lands when empty polls interleave the votes (spec/meetings/streams.md, "Story: Buffer per-speaker audio with LocalAgreement confirmation, hard-cap flushes, and generation isolation")', () => {
+  const flushed: string[] = []
+  const named: string[] = []
+  const attributor = new ZoomSpeakerAttributor({
+    sink: {
+      pushSpeakerAudio: () => undefined,
+      setSpeakerName: (_key, name) => named.push(name),
+      flushSpeaker: (key) => flushed.push(key),
+      participantJoined: () => undefined,
+      participantLeft: () => undefined,
+    },
+  })
+  attributor.onActiveSpeakerPoll("Alice")
+  assert.strictEqual(attributor.currentSpeaker, "Alice")
+  for (const poll of ["Bob", null, "Bob", null, "Bob"]) attributor.onActiveSpeakerPoll(poll)
+  assert.strictEqual(attributor.currentSpeaker, "Bob")
+  assert.deepStrictEqual(flushed, ["zoom-speaker-0"])
+  assert.deepStrictEqual(named, ["Alice", "Bob"])
+})
