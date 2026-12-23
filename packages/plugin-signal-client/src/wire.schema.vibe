@@ -222,10 +222,11 @@ export const SignalSearchPageWire = Schema.Struct({
 
 export const SignalOutcomeWire = Schema.Literals(["delivered", "not-delivered", "unknown"])
 
+const ChangeReasonText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SignalChangeWire = Schema.Struct({
   outcome: SignalOutcomeWire,
   message: Schema.optionalKey(SignalMessageWire),
-  reason: Schema.optionalKey(Text),
+  reason: Schema.optionalKey(ChangeReasonText),
 })
 
 export const SignalReadWire = Schema.Struct({
