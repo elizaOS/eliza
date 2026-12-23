@@ -22,25 +22,58 @@ module node {
     return calendarAgendaCuePattern.test(text)
   }
 
+  function parseCalendarDate(date: string): number | undefined {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
+    if (match === null) return undefined
+    const year = Number(match[1])
+    const month = Number(match[2])
+    const dayOfMonth = Number(match[3])
+    const ms = Date.UTC(year, month - 1, dayOfMonth)
+    const check = new Date(ms)
+    if (check.getUTCFullYear() !== year || check.getUTCMonth() + 1 !== month || check.getUTCDate() !== dayOfMonth) return undefined
+    return ms
+  }
+
+  function validTimeZone(timeZone: string): boolean {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone })
+      return true
+    } catch {
+      return false
+    }
+  }
+
   export function agendaOffer(runtime: AgentRuntime): TurnOffer {
     return async (turn: DeviceTurn) => {
       const { message, signal } = turn
+      signal.throwIfAborted()
       const sent = agendaSource(message.content.metadata)
-      if (sent._tag !== "Some" || !message.content.text) return undefined
+      const ownerText = typeof turn.ownerText === "string" ? turn.ownerText : message.content.text
+      if (sent._tag !== "Some" || !ownerText) return undefined
       const source = sourceOf(sent.value.clientDevice.calendarAgendaSource)
       if (source._tag !== "Some") return undefined
       const calendarAgendaSource = source.value
       const { observation } = readTurnContext(message)
       if (observation?.view !== "calendar" || observation.sensitive || observation.calendarDay === undefined) return undefined
-      if (!mayAskForCalendarAgenda(message.content.text)) return undefined
+      if (!mayAskForCalendarAgenda(ownerText)) return undefined
+      const { date, timeZone } = observation.calendarDay
+      const wallDay = parseCalendarDate(date)
+      if (wallDay === undefined || !validTimeZone(timeZone)) return undefined
       const enrolled = await Effect.runPromise(enrollment(runtime.adapter))
       if (!enrolled.bridge.devices.some(({ id, capabilities }) => id === turn.by.connector && capabilities.includes(capability))) return undefined
-      const { date, timeZone } = observation.calendarDay
-      const wallDay = Date.parse(`${date}T00:00:00.000Z`)
+      let startMs: number
+      let endMs: number
+      try {
+        startMs = firstOfLocalDay(wallDay, timeZone)
+        endMs = firstOfLocalDay(wallDay + day, timeZone)
+      } catch {
+        return undefined
+      }
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return undefined
       const operation: AgendaOperation = {
         type: "read_calendar_range", calendarIds: [calendarAgendaSource.sourceId],
-        start: new Date(firstOfLocalDay(wallDay, timeZone)).toISOString(),
-        end: new Date(firstOfLocalDay(wallDay + day, timeZone)).toISOString(),
+        start: new Date(startMs).toISOString(),
+        end: new Date(endMs).toISOString(),
         timeZone, maximumEvents: 200,
       }
       const checked = validate(operation, turn.negotiation, "AgendaBinding")
@@ -50,7 +83,7 @@ module node {
       try {
         classification = await runtime.useModel(ModelType.TEXT_SMALL, {
           system: `The owner is viewing their Calendar on ${date} in ${timeZone}. Classify only whether the message explicitly asks to read their agenda for this displayed day. Reply with exactly {"kind":"read_agenda"} in that case or {"kind":"reply"} otherwise. Do not choose an operation, calendar, date or identity.`,
-          messages: [{ role: "user", content: message.content.text }], signal,
+          messages: [{ role: "user", content: ownerText }], signal,
         })
       } catch {
         signal.throwIfAborted()

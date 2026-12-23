@@ -1,0 +1,106 @@
+// spec/agent/deviceActions/index.md, "A proposal is offered only on an owner turn of the enrolled device, as its family grounded it, and re-admitted under the turn's negotiation"
+import { assert, it } from "@effect/vitest"
+import type { AgentRuntime, Memory, UUID } from "@elizaos/core"
+import { initial, registerDevice } from "../gen/agent__deviceActions.ts"
+import { authenticated } from "../gen/_machine.ts"
+import { agendaOffer } from "../src/device-actions/agenda.vibe"
+import type { DeviceTurn } from "../src/device-actions/proposal/family.vibe"
+
+const owner = { agentId: "a", actorId: "u", connector: "a" }
+
+function makeAgendaTurn(opts: {
+  readonly date: string
+  readonly timeZone: string
+  readonly text?: string
+  readonly ownerText?: string
+  readonly aborted?: boolean
+}) {
+  const controller = new AbortController()
+  if (opts.aborted) controller.abort(new Error("cancelled"))
+  const message = {
+    id: "00000000-0000-4000-8000-000000000001" as UUID,
+    entityId: "00000000-0000-4000-8000-000000000002" as UUID,
+    roomId: "00000000-0000-4000-8000-000000000003" as UUID,
+    createdAt: 1000,
+    content: {
+      text: opts.text ?? "What's on my schedule today?",
+      source: "device",
+      metadata: {
+        clientDevice: { calendarAgendaSource: { sourceId: "cal-1", sourceRevision: "a".repeat(64) } },
+        observation: {
+          view: "calendar",
+          revision: 1,
+          sensitive: false,
+          timeZone: opts.timeZone,
+          calendarDay: { date: opts.date, timeZone: opts.timeZone },
+        },
+      },
+    },
+  } as unknown as Memory & { readonly id: UUID }
+  return {
+    message,
+    ownerText: opts.ownerText ?? "What's on my schedule today?",
+    by: authenticated(owner),
+    negotiation: { tag: "Negotiated", capabilities: ["CalendarAgendaReadV1"] },
+    signal: controller.signal,
+  } as unknown as DeviceTurn
+}
+
+function makeAgendaRuntime(onEnroll?: () => void) {
+  let modelCalls = 0
+  const enrolledState = registerDevice(initial, owner, "key-hash", ["calendar.agenda-read.v1"], 1)
+  const adapter = {
+    transaction: async <T>(work: (tx: { getConnection: () => Promise<{ query: () => Promise<{ rows: unknown[] }> }> }) => Promise<T>) =>
+      work({
+        getConnection: async () => ({
+          query: async () => {
+            onEnroll?.()
+            return {
+              rows: [{
+                revision: 1,
+                state: enrolledState,
+                incarnation: "00000000-0000-4000-8000-000000000099",
+                owner_controls: [],
+              }],
+            }
+          },
+        }),
+      }),
+  }
+  const runtime = {
+    adapter,
+    useModel: async () => {
+      modelCalls += 1
+      return JSON.stringify({ kind: "reply" })
+    },
+  } as unknown as AgentRuntime
+  return { runtime, getModelCalls: () => modelCalls }
+}
+
+it.effect("agendaOffer returns undefined cleanly instead of throwing or rolling over on non-existent calendar date or invalid timeZone", effect () => {
+  const { runtime, getModelCalls } = makeAgendaRuntime()
+  const offer = try Effect.try(() => agendaOffer(runtime))
+
+  const invalidDateRes = try Effect.promise(() => offer(makeAgendaTurn({ date: "2026-02-30", timeZone: "UTC" })))
+  const garbageDateRes = try Effect.promise(() => offer(makeAgendaTurn({ date: "not-a-date", timeZone: "UTC" })))
+  const invalidTzRes = try Effect.promise(() => offer(makeAgendaTurn({ date: "2026-11-18", timeZone: "Mars/Olympus" })))
+
+  try Effect.try(() => {
+    assert.isUndefined(invalidDateRes)
+    assert.isUndefined(garbageDateRes)
+    assert.isUndefined(invalidTzRes)
+    assert.strictEqual(getModelCalls(), 0)
+  })
+})
+
+it.effect("agendaOffer checks signal abort before querying enrollment storage", effect () => {
+  let enrollmentReads = 0
+  const { runtime } = makeAgendaRuntime(() => { enrollmentReads += 1 })
+  const offer = try Effect.try(() => agendaOffer(runtime))
+
+  const failed = try Effect.flip(Effect.tryPromise(() => offer(makeAgendaTurn({ date: "2026-11-18", timeZone: "UTC", aborted: true }))))
+  try Effect.try(() => {
+    assert.isDefined(failed)
+    assert.strictEqual(enrollmentReads, 0)
+  })
+})
