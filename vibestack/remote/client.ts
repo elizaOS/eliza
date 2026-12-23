@@ -375,8 +375,10 @@ async function fetchAndApply(boxOf: () => Box, worktree: Worktree, frame: Offer,
     for (const step of steps) {
       if (step.kind !== "write" && step.kind !== "delete") continue;
       delete other[step.path];
+      // Re-applying a path makes it the newest record: without the delete, its key keeps its
+      // first insertion place and the APPLIED_PATHS trim drops it as the oldest.
+      delete mine[step.path];
       if (step.kind === "write") mine[step.path] = step.entry.blob;
-      else delete mine[step.path];
     }
     for (const [kind, record] of Object.entries(records)) {
       const names = Object.keys(record);
