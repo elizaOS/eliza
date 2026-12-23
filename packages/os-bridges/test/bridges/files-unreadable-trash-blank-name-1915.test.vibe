@@ -1,0 +1,19 @@
+// spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../../src/bridges/files.vibe"
+import type { ElizaFilesPlugin } from "../../src/bridges/definitions/files.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no unreadable trashed file is listed under a blank name", () => effect {
+  let reply: unknown
+  const files = filesClient({ storageTrashList: async () => reply } as unknown as ElizaFilesPlugin)
+  for (const name of ["", "   "]) {
+    reply = { status: "ready", items: [{ id: "t-2", name, unreadable: true }] }
+    assert.strictEqual(try promise(() => failureOf(files.storageTrashList({}))), "MalformedReply")
+  }
+  reply = { status: "ready", items: [{ id: "t-2", name: "gone.txt", unreadable: true }] }
+  assert.strictEqual((try promise(() => files.storageTrashList({}))).items?.[0]?.name, "gone.txt")
+  reply = { status: "ready", items: [] }
+  assert.strictEqual((try promise(() => files.storageTrashList({}))).status, "ready")
+})
