@@ -96,8 +96,8 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
   if (typeof rec.provider !== "string" || !VALID_PROVIDERS.has(rec.provider)) {
     throw new Error(`${source}: entries[${index}].provider must be one of ${[...VALID_PROVIDERS].join(", ")}`);
   }
-  if (typeof rec.baseUrlEnv !== "string") {
-    throw new Error(`${source}: entries[${index}].baseUrlEnv must be a string`);
+  if (typeof rec.baseUrlEnv !== "string" || !rec.baseUrlEnv.trim()) {
+    throw new Error(`${source}: entries[${index}].baseUrlEnv must be a non-empty string`);
   }
   if (!Array.isArray(rec.files) || rec.files.some((f) => typeof f !== "string")) {
     throw new Error(`${source}: entries[${index}].files must be a string array`);
@@ -108,9 +108,18 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
   if (typeof rec.contractHash !== "string") {
     throw new Error(`${source}: entries[${index}].contractHash must be a string`);
   }
-  const verifiedEndpoints = Array.isArray(rec.verifiedEndpoints)
-    ? rec.verifiedEndpoints.filter((ep): ep is string => typeof ep === "string")
-    : undefined;
+  let verifiedEndpoints: string[] | undefined;
+  if (rec.verifiedEndpoints !== undefined) {
+    if (
+      !Array.isArray(rec.verifiedEndpoints) ||
+      rec.verifiedEndpoints.some((ep) => typeof ep !== "string" || !ep.trim())
+    ) {
+      throw new Error(
+        `${source}: entries[${index}].verifiedEndpoints must be an array of non-empty strings`,
+      );
+    }
+    verifiedEndpoints = rec.verifiedEndpoints.map((ep) => ep.trim());
+  }
   let startCommand: string | undefined;
   if (rec.startCommand !== undefined) {
     if (typeof rec.startCommand !== "string" || !rec.startCommand.trim()) {
@@ -138,7 +147,7 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
     service: rec.service.trim(),
     kind: rec.kind as EmulatorKind,
     provider: rec.provider as EmulatorProvider,
-    baseUrlEnv: rec.baseUrlEnv,
+    baseUrlEnv: rec.baseUrlEnv.trim(),
     ...(typeof rec.docsUrl === "string" ? { docsUrl: rec.docsUrl } : {}),
     files: rec.files.map(normalizeRelPosix),
     status: rec.status as EmulatorVerificationStatus,
