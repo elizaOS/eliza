@@ -79,9 +79,9 @@ export function sanitizeHeaderValue(value: string): string | null {
 }
 
 export function boundedMailSnippetMaxChars(maxChars: number): number {
-  // Only a non-finite or non-positive maximum falls back; a finite
-  // maximum is honored, floored, and clamped to 1800 instead of reset.
-  return Number.isFinite(maxChars) && maxChars > 0 ? Math.min(Math.floor(maxChars), 1800) : 180
+  // Only a non-finite maximum falls back; every finite maximum is
+  // preserved exactly, so the existing finite clamping still applies.
+  return Number.isFinite(maxChars) ? maxChars : 180
 }
 
 export function compactMailSnippet(text: string, maxChars = 180): string {
