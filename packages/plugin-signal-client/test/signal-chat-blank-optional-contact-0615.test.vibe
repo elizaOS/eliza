@@ -1,0 +1,13 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"
+import { assert, it } from "@effect/vitest"
+import { SignalChatWire } from "../src/wire.schema.vibe"
+
+it("no Signal chat is listed carrying a present phone, account, or description of blanks", () => {
+  const chat = { chat: "aci:alice", title: "Alice", kind: "DirectChat", unread: 0, pinned: false, muted: false, archived: false, blocked: false, requestState: "Accepted", safetyState: "Verified", disappearingSeconds: 0, isMember: true, isAdmin: false, adminOnly: false }
+  const decode = Schema.decodeUnknownOption(SignalChatWire)
+  assert.isTrue(Option.isNone(decode({ ...chat, phone: "" })))
+  assert.isTrue(Option.isNone(decode({ ...chat, aci: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...chat, description: "\t" })))
+  assert.isTrue(Option.isSome(decode(chat)))
+  assert.isTrue(Option.isSome(decode({ ...chat, phone: "+15551234567", aci: "aci-alice", description: "Weekend plans" })))
+})
