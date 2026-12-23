@@ -1383,6 +1383,22 @@ it.live('Acknowledge a page of digests only after it is stored (spec/workflow/ho
   }
 })
 
+it.live('List digest sources within the client bound after a thousand revoked snapshots accumulate (spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored")', effect () => {
+  const rig = try harness({ draft: () => "Your morning brief" })
+  const protocol = hostedDigestProtocol(rig.request)
+  const observedAt = new Date(Date.now() - 2 * 86_400_000).toISOString()
+  const expiresAt = new Date(Date.now() - 86_400_000).toISOString()
+  try promise(() => rig.host.sql.transaction(async (db) => {
+    for (let index = 0; index < 1000; index++) {
+      const row = { id: `old-${String(index).padStart(4, "0")}`, kind: "tasks", label: "Old tasks", text: "Old snapshot", observedAt, expiresAt, revision: "a".repeat(64), revoked: true }
+      await db.query("INSERT INTO workflow_digest_sources (owner, id, data) VALUES ($1, $2, $3::jsonb)", [owner, row.id, JSON.stringify(row)])
+    }
+  }))
+  try protocol.mutate("sources", { id: "current-1", kind: "tasks", label: "Tasks", text: "Ship the release", observedAt: new Date(Date.now() - 60_000).toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString(), confirmed: true })
+  const sources = try protocol.sources()
+  try check(() => assert.deepStrictEqual([sources.length, sources.some((source) => source.id === "current-1"), sources.filter((source) => source.revoked).length], [1000, true, 999]))
+})
+
 it.live(`Run a digest over a live Google source read through managed Google (spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored"; spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"; spec/workflow/hostedDigest.md, "Story: Read my evening brief over the evening's window")`, effect () => {
   provide KeyValueStore.layerMemory {
     const prompts: string[] = []
