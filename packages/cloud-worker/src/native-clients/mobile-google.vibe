@@ -82,10 +82,10 @@ effect function signIn(opening: MobileOpening) {
   })
 }
 
-effect function linkGoogle(landed: Landed, subject: string, code: string) {
-  const linked = linkNativeSignInGoogle(landed, code, subject) catch effect (failure) => {
+effect function linkGoogle(landed: Landed, subject: string, code: string, grantKey: string) {
+  const linked = linkNativeSignInGoogle(landed, code, subject, grantKey) catch effect (failure) => {
     try annotateLogs(logWarning("native google connection not linked"), { cause: failure._tag })
-    return unlinked("google_unavailable")
+    return unlinked(failure._tag === "Refused" && failure.refusal.code !== "ServiceUnavailable" ? "google_reconnect_required" : "google_unavailable")
   }
   if (!linked.connected) return linked
   const { connectionId, email, scopes, refreshTokenIssued } = linked
@@ -97,7 +97,7 @@ export effect function signInDevice(opening: MobileOpening) {
   const signed = try signIn(opening)
   if (signed.kind === "mfa") return { kind: "mfa", answer: signed.answer, out: [] } as const
   const { landed, verified, credential } = signed
-  const google = signed.step.out.includes("LinkGoogle") && body.serverAuthCode !== undefined ? try linkGoogle(landed, verified.identity.subject, body.serverAuthCode) : undefined
+  const google = signed.step.out.includes("LinkGoogle") && body.serverAuthCode !== undefined ? try linkGoogle(landed, verified.identity.subject, body.serverAuthCode, opening.grantKey) : undefined
   if (google?.connected === true) fileCarried(signed.step, ["LinkGoogle"])
   return { kind: "minted", out: signed.step.out, answer: {
     status: "signed_in",

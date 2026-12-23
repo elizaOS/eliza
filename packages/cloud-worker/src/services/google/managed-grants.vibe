@@ -2,14 +2,14 @@
 // spec/cloud/identity/federatedSignIn.md, "A native connect stores tokens only for the signed-in account's own Google identity and only the selected scopes Google granted"
 import { everyNativeGoogleScope, nativeConnectAttempts, nativeConnectStores, nativeConnectStoresAny, nativeConnectWindowSeconds } from "../../../gen/cloud__identity__federatedSignIn.effect.vibe"
 import { millisPerSecond } from "../../../gen/cloud__shared__types.effect.vibe"
-import type { Signed } from "../../http/request-auth.vibe"
+import { recheckAccess, recheckAccessIn, type Signed } from "../../http/request-auth.vibe"
 import { refused } from "../../http/refusal.vibe"
 import { rateLimitRetryAt } from "../../identity-store.vibe"
 import { decodeGrant, inspectKey, isDirectTokenGrant } from "../../native-clients/grants.vibe"
 import { capabilityEnabled, Deployment } from "@elizaos/cloud"
 import { googleSubjectPattern, readIdToken } from "../../providers/google-identity.vibe"
 import { googleJson, tokenForm, type GoogleProfile } from "../../providers/google.vibe"
-import { Store, toText, type Tx } from "../../store/connection.vibe"
+import { Store, toInt, toText, type Tx } from "../../store/connection.vibe"
 import { capabilitiesOf, holds, issueManagedGrant, type GoogleCapability, type ManagedLanding, type Owner } from "./grant-access.vibe"
 
 export const ServerAuthCode = Schema.String.check(Schema.isMinLength(10), Schema.isMaxLength(2048), Schema.isPattern(/^[A-Za-z0-9/_.~-]+$/))
@@ -79,9 +79,24 @@ export effect function redeemManagedCode(google: GoogleProfile, request: Managed
   return { connected: true, landing } as const
 }
 
+interface CallerAccess {
+  readonly authorization: string | undefined
+  readonly caller: Signed
+}
+
 type LinkAuthority =
-  | { readonly kind: "standalone"; readonly subject: string | undefined }
-  | { readonly kind: "enrolled"; readonly subject: string; readonly grantKey?: string }
+  | { readonly kind: "standalone"; readonly subject: string | undefined; readonly access: CallerAccess }
+  | { readonly kind: "enrolled"; readonly subject: string; readonly grantKey: string; readonly allowPendingSignIn: boolean; readonly access?: CallerAccess }
+
+effect function recheckCallerIn(tx: Tx, access: CallerAccess) {
+  try tx.query("SELECT key FROM accounts WHERE key = $1 AND organization_id = $2 FOR UPDATE", [access.caller.userId, access.caller.organizationId])
+  if (access.caller.kind === "session") {
+    try tx.query("SELECT key FROM sessions WHERE key = $1 AND user_id = $2 FOR SHARE", [access.caller.sessionKey, access.caller.userId])
+  } else if (access.caller.kind === "deviceKey") {
+    try tx.query("SELECT key FROM device_grants WHERE key = $1 AND user_id = $2 FOR UPDATE", [access.caller.grantKey, access.caller.userId])
+  }
+  try recheckAccessIn(tx, access.authorization, access.caller, "ServiceAccess")
+}
 
 effect function enrolledSubject(tx: Tx, owner: Owner) {
   const row = (try tx.query(
@@ -92,7 +107,7 @@ effect function enrolledSubject(tx: Tx, owner: Owner) {
   return toText(row?.provider_subject)
 }
 
-effect function nativeRegistration(tx: Tx, owner: Owner, grantKey: string, environment: string, now: number) {
+effect function nativeRegistration(tx: Tx, owner: Owner, grantKey: string, environment: string, now: number, allowPendingSignIn = false) {
   const row = (try tx.query(
     "SELECT g.state, g.phase, g.key_expires_at, g.device_epoch AS grant_epoch, a.device_epoch AS account_epoch, " +
       "n.client_id AS registered_client, n.enabled, n.native_google FROM device_grants g JOIN accounts a ON a.key=g.user_id " +
@@ -103,11 +118,31 @@ effect function nativeRegistration(tx: Tx, owner: Owner, grantKey: string, envir
   ))[0]
   if (row === undefined) throw refused("AuthenticationRequired", "CredentialRevoked")
   const live = inspectKey(row, now) catch effect () => { throw refused("ServiceUnavailable") }
-  if (live.reason !== "NoReason") throw refused("AuthenticationRequired", live.reason)
   const directNative = isDirectTokenGrant(row.state)
   const grant = live.authority.tag === "GrantAuthority" ? live.authority.grant
     : directNative ? undefined : (decodeGrant(row.state) catch effect () => { throw refused("ServiceUnavailable") })
+  if (live.reason !== "NoReason") {
+    const accountEpoch = toInt(row.account_epoch)
+    const grantEpoch = toInt(row.grant_epoch)
+    const pendingSignIn = allowPendingSignIn
+      && row.phase === "exchanged"
+      && grant !== undefined
+      && grant.phase.tag === "Exchanged"
+      && grant.origin.tag === "NativeGoogle"
+      && grant.origin.serverCode === "WithServerCode"
+      && grant.epoch === accountEpoch
+      && grantEpoch === accountEpoch
+      && now < grant.codeExpiresAt
+    if (!pendingSignIn) {
+      const reason = allowPendingSignIn && grant !== undefined && grant.phase.tag === "Exchanged"
+        ? (grant.epoch !== accountEpoch || grantEpoch !== accountEpoch ? "CredentialRevoked"
+          : now >= grant.codeExpiresAt ? "CredentialExpired" : live.reason)
+        : live.reason
+      throw refused("AuthenticationRequired", reason)
+    }
+  }
   const bound = grant?.client.tag === "BoundClient" ? grant.client : undefined
+  if (allowPendingSignIn && bound === undefined) throw refused("InvalidClient")
   if (!directNative && bound === undefined && row.registered_client === null) return false
   if (bound !== undefined && (bound.clientId !== row.registered_client || bound.environment !== (environment === "production" ? "Production" : "Staging"))) {
     throw refused("InvalidClient")
@@ -123,12 +158,18 @@ effect function linkNativeGoogle(owner: Owner, code: string, authority: LinkAuth
     try annotateLogs(logWarning("Google could not exchange the managed authorization code"), { failure: failure._tag })
     return unlinked("google_unavailable")
   }
-  if (!redeemed.connected) return authority.kind === "enrolled" && redeemed.code !== "google_unavailable"
-    ? unlinked("google_reconnect_required") : redeemed
+  if (!redeemed.connected) {
+    if (authority.access !== undefined) try recheckAccess(authority.access.authorization, authority.access.caller, "ServiceAccess")
+    return authority.kind === "enrolled" && redeemed.code !== "google_unavailable"
+      ? unlinked("google_reconnect_required") : redeemed
+  }
   const { landing } = redeemed
   const store = try Store
   if (authority.kind === "standalone") {
-    const stored = try store.transaction((tx) => issueManagedGrant(tx, { ...landing, owner }))
+    const stored = try store.transaction(effect (tx: Tx) => {
+      try recheckCallerIn(tx, authority.access)
+      return try issueManagedGrant(tx, { ...landing, owner })
+    })
     return { connected: true, ...stored, displayName: landing.displayName ?? null, scopes: landing.grantedScopes } as const
   }
   const granted = landing.grantedScopes
@@ -139,7 +180,10 @@ effect function linkNativeGoogle(owner: Owner, code: string, authority: LinkAuth
     readCalendar: holds(granted, "google.calendar.read"),
     writeCalendar: holds(granted, "google.calendar.write"),
   })
-  if (!nativeConnectStoresAny(consent)) return unlinked("google_reconnect_required")
+  if (!nativeConnectStoresAny(consent)) {
+    if (authority.access !== undefined) try recheckAccess(authority.access.authorization, authority.access.caller, "ServiceAccess")
+    return unlinked("google_reconnect_required")
+  }
   const allowed: Partial<Record<GoogleCapability, boolean>> = {
     "google.gmail.triage": consent.readMail,
     "google.gmail.send": consent.sendMail,
@@ -151,7 +195,8 @@ effect function linkNativeGoogle(owner: Owner, code: string, authority: LinkAuth
   const scopes = granted.filter((scope) => capabilitiesOf([scope]).every((capability) => allowed[capability] !== false))
   const { environment } = try Deployment
   return try store.transaction(effect (tx: Tx) => {
-    if (authority.grantKey !== undefined && !(try nativeRegistration(tx, owner, authority.grantKey, environment, try Clock.currentTimeMillis))) {
+    if (authority.access !== undefined) try recheckCallerIn(tx, authority.access)
+    if (!(try nativeRegistration(tx, owner, authority.grantKey, environment, try Clock.currentTimeMillis, authority.allowPendingSignIn))) {
       return unlinked("google_reconnect_required")
     }
     if ((try enrolledSubject(tx, owner)) !== authority.subject) return unlinked("google_reconnect_required")
@@ -160,22 +205,23 @@ effect function linkNativeGoogle(owner: Owner, code: string, authority: LinkAuth
   })
 }
 
-export effect function linkNativeSignInGoogle(owner: Owner, code: string, subject: string) {
-  return try linkNativeGoogle(owner, code, { kind: "enrolled", subject })
+export effect function linkNativeSignInGoogle(owner: Owner, code: string, subject: string, grantKey: string) {
+  return try linkNativeGoogle(owner, code, { kind: "enrolled", subject, grantKey, allowPendingSignIn: true })
 }
 
-export effect function linkAuthorizedGoogle(caller: Signed, code: string, expectedSubject?: string) {
-  if (caller.kind === "session") return try linkNativeGoogle(caller, code, { kind: "standalone", subject: expectedSubject })
+export effect function linkAuthorizedGoogle(caller: Signed, authorization: string | undefined, code: string, expectedSubject?: string) {
+  const access: CallerAccess = { authorization, caller }
+  if (caller.kind === "session") return try linkNativeGoogle(caller, code, { kind: "standalone", subject: expectedSubject, access })
   const store = try Store
   const { environment } = try Deployment
   const now = try Clock.currentTimeMillis
   const native = try store.transaction((tx) => nativeRegistration(tx, caller, caller.grantKey, environment, now))
-  if (!native) return try linkNativeGoogle(caller, code, { kind: "standalone", subject: expectedSubject })
+  if (!native) return try linkNativeGoogle(caller, code, { kind: "standalone", subject: expectedSubject, access })
   const retryAt = try store.transaction((tx) => rateLimitRetryAt(tx, {
     scope: "google:native:connect", subject: caller.userId, maximum: nativeConnectAttempts, seconds: nativeConnectWindowSeconds,
   }, now))
   if (retryAt !== undefined) throw refused("RateLimited", "NoReason", retryAt)
   const subject = try store.transaction((tx) => enrolledSubject(tx, caller))
   if (subject === undefined || (expectedSubject !== undefined && expectedSubject !== subject)) return unlinked("google_reconnect_required")
-  return try linkNativeGoogle(caller, code, { kind: "enrolled", subject, grantKey: caller.grantKey })
+  return try linkNativeGoogle(caller, code, { kind: "enrolled", subject, grantKey: caller.grantKey, allowPendingSignIn: false, access })
 }

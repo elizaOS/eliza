@@ -1,0 +1,286 @@
+// spec/cloud/services/google/connection.md, "Story: Connect my Google account with the access I chose"; spec/cloud/identity/federatedSignIn.md, "Story: Connect mail and calendar from the same Google sheet"; spec/cloud/nativeClients/deviceKeys.md, "Ending every key of a person moves the person's device epoch, which revokes every key issued before it"
+import { assert, describe, it } from "@effect/vitest"
+import { deploymentLayer, parseProfile } from "@elizaos/cloud"
+import { issueSession, revokeAllSessions } from "../src/identity/sessions.vibe"
+import { revokeAll } from "../src/native-clients/device-keys.vibe"
+import { decodeRegistration, registerClient } from "../src/native-clients/registry.vibe"
+import { s256 } from "../src/shared/credential-crypto.vibe"
+import { Store, type Tx } from "../src/store/connection.vibe"
+import { signedCaller } from "./support/caller.vibe"
+import { check, formatRefusal, sql, testCloud, type TestCloud } from "./support/cloud.vibe"
+import { googleIdentityFake, type GooglePerson } from "./support/google-identity-fake.ts"
+import { secrets, testProfile } from "./support/profile.ts"
+
+const web = "https://www.staging.example.com"
+const signInReturn = `${web}/apps/native/sign-in`
+const nativeClient = {
+  clientId: "com.example.native.recheck",
+  environment: "staging",
+  displayName: "Native Recheck",
+  androidPackage: "com.example.native.recheck",
+  certFingerprints: ["E3:DC:37:EF:3F:94:F0:CB:F5:06:F2:6E:CD:F7:99:99:29:C2:B2:D0:53:D1:63:83:56:91:F7:C9:67:F6:7E:A5"],
+  signInReturn,
+  billingReturn: `${web}/apps/native/billing`,
+  credentialTtlMs: 30 * 86_400_000,
+  nativeGoogle: true,
+  enabled: true
+} as const
+
+const challengeVerifier = "c".repeat(43)
+const deviceVerifier = "d".repeat(43)
+const person: GooglePerson = { subject: "google-recheck-1", email: "recheck@example.com", emailVerified: true, givenName: "Recheck" }
+const scopes = ["openid", "email", "https://www.googleapis.com/auth/gmail.readonly"]
+
+effect function setup() {
+  const google = try Effect.try(() => googleIdentityFake(secrets.GOOGLE_CLIENT_SECRET ?? ""))
+  let beforeToken: (() => Promise<void>) | undefined
+  const cloud = try testCloud({
+    mount: (fakes) => {
+      fakes.mount("/google/", async (request) => {
+        if (request.method === "POST" && request.path === "/token" && beforeToken !== undefined) {
+          const hook = beforeToken
+          beforeToken = undefined
+          await hook()
+        }
+        return google.handler(request)
+      })
+    }
+  })
+  const profile = try parseProfile(try sync(() => testProfile(cloud.fakes.url)))
+  const now = try Clock.currentTimeMillis
+  provide Store = cloud.store, deploymentLayer(profile, "staging") {
+    try cloud.store.transaction(effect (tx: Tx) => { try registerClient(tx, try decodeRegistration(nativeClient), now) })
+  }
+  return {
+    cloud,
+    google,
+    onToken: (hook: () => Promise<void>) => { beforeToken = hook }
+  }
+}
+
+effect function openChallenge(cloud: TestCloud) {
+  const opened = try cloud.call("/api/v1/auth/google/native/challenge", {
+    json: {
+      clientId: nativeClient.clientId,
+      environment: "staging",
+      redirectUri: signInReturn,
+      codeChallenge: s256(challengeVerifier),
+      codeChallengeMethod: "S256"
+    }
+  })
+  return opened.body as { readonly challengeId: string; readonly nonce: string }
+}
+
+function signInBody(challengeId: string, idToken: string, extra: Readonly<Record<string, unknown>> = {}) {
+  return {
+    clientId: nativeClient.clientId,
+    environment: "staging",
+    redirectUri: signInReturn,
+    state: "s".repeat(43),
+    codeVerifier: deviceVerifier,
+    deviceName: "Recheck phone",
+    identity: { challengeId, idToken, codeVerifier: challengeVerifier },
+    ...extra
+  }
+}
+
+describe("Managed Google grant post-redemption rechecks and native sign-in grant binding", () => {
+  it.live("Standalone /connect/native refuses committing a grant when session, device key, or account is revoked mid-redemption", () => scoped(effect {
+    const { cloud, google, onToken } = try setup()
+    const now = try Clock.currentTimeMillis
+
+    const owner1 = try signedCaller(cloud, "standalone-session-logout")
+    const session1 = try cloud.store.transaction((tx) => issueSession(tx, { ...owner1, assurance: "SingleFactor", accountCreated: false, now }))
+    onToken(async () => {
+      const out = await Effect.runPromise(cloud.call("/api/v1/auth/logout", { method: "POST", headers: { authorization: `Bearer ${session1.accessToken}` } }))
+      if (out.status !== 204) throw new Error(`logout failed with ${out.status}`)
+    })
+    const loggedOut = try cloud.call("/api/v1/eliza/google/connect/native", {
+      headers: { authorization: `Bearer ${session1.accessToken}` },
+      json: { serverAuthCode: try sync(() => google.serverAuthCode(person, scopes)) }
+    })
+
+    const owner2 = try signedCaller(cloud, "standalone-session-revoked-all")
+    const session2 = try cloud.store.transaction((tx) => issueSession(tx, { ...owner2, assurance: "SingleFactor", accountCreated: false, now }))
+    onToken(async () => {
+      await Effect.runPromise(cloud.store.transaction((tx) => revokeAllSessions(tx, owner2.userId, now + 1)))
+    })
+    const sessionsRevoked = try cloud.call("/api/v1/eliza/google/connect/native", {
+      headers: { authorization: `Bearer ${session2.accessToken}` },
+      json: { serverAuthCode: try sync(() => google.serverAuthCode({ ...person, subject: "google-recheck-2" }, scopes)) }
+    })
+
+    const owner3 = try signedCaller(cloud, "standalone-account-deleting")
+    const session3 = try cloud.store.transaction((tx) => issueSession(tx, { ...owner3, assurance: "SingleFactor", accountCreated: false, now }))
+    onToken(async () => {
+      await Effect.runPromise(sql(cloud, "UPDATE accounts SET status = 'deleting' WHERE key = $1", [owner3.userId]))
+    })
+    const accountDeleting = try cloud.call("/api/v1/eliza/google/connect/native", {
+      headers: { authorization: `Bearer ${session3.accessToken}` },
+      json: { serverAuthCode: try sync(() => google.serverAuthCode({ ...person, subject: "google-recheck-3" }, scopes)) }
+    })
+
+    const deviceOwner = try signedCaller(cloud, "standalone-device-revoked")
+    onToken(async () => {
+      await Effect.runPromise(cloud.store.transaction((tx) => revokeAll(tx, deviceOwner.userId, now + 1)))
+    })
+    const deviceRevoked = try cloud.call("/api/v1/eliza/google/connect/native", {
+      headers: deviceOwner.headers,
+      json: { serverAuthCode: try sync(() => google.serverAuthCode({ ...person, subject: "google-recheck-4" }, scopes)) }
+    })
+
+    const owner4 = try signedCaller(cloud, "standalone-revoked-bad-code")
+    const session4 = try cloud.store.transaction((tx) => issueSession(tx, { ...owner4, assurance: "SingleFactor", accountCreated: false, now }))
+    onToken(async () => {
+      await Effect.runPromise(cloud.call("/api/v1/auth/logout", { method: "POST", headers: { authorization: `Bearer ${session4.accessToken}` } }))
+    })
+    const revokedBadCode = try cloud.call("/api/v1/eliza/google/connect/native", {
+      headers: { authorization: `Bearer ${session4.accessToken}` },
+      json: { serverAuthCode: "4/invalid-server-auth-code" }
+    })
+
+    const rowsBeforeOk = try sql(cloud, "SELECT key FROM google_connections", [])
+
+    const okOwner = try signedCaller(cloud, "standalone-ok")
+    const okSession = try cloud.store.transaction((tx) => issueSession(tx, { ...okOwner, assurance: "SingleFactor", accountCreated: false, now }))
+    const okLinked = try cloud.call("/api/v1/eliza/google/connect/native", {
+      headers: { authorization: `Bearer ${okSession.accessToken}` },
+      json: { serverAuthCode: try sync(() => google.serverAuthCode({ ...person, subject: "google-recheck-ok" }, scopes)) }
+    })
+    const rowsAfterOk = try sql(cloud, "SELECT subject FROM google_connections", [])
+
+    try check(() => assert.deepStrictEqual(
+      {
+        loggedOut: formatRefusal(loggedOut),
+        sessionsRevoked: formatRefusal(sessionsRevoked),
+        accountDeleting: formatRefusal(accountDeleting),
+        deviceRevoked: formatRefusal(deviceRevoked),
+        revokedBadCode: formatRefusal(revokedBadCode),
+        rowsBeforeOk: rowsBeforeOk.length,
+        okStatus: okLinked.status,
+        okConnected: (okLinked.body as { readonly connected?: boolean }).connected,
+        rowsAfterOk: rowsAfterOk.map((r) => r.subject)
+      },
+      {
+        loggedOut: "401 authentication_required credential_revoked",
+        sessionsRevoked: "401 authentication_required credential_revoked",
+        accountDeleting: "401 authentication_required credential_revoked",
+        deviceRevoked: "401 authentication_required credential_revoked",
+        revokedBadCode: "401 authentication_required credential_revoked",
+        rowsBeforeOk: 0,
+        okStatus: 200,
+        okConnected: true,
+        rowsAfterOk: ["google-recheck-ok"]
+      }
+    ))
+  }), 60_000)
+
+  it.live("Enrolled /connect/native refuses committing a grant when device key is self-revoked or client disabled mid-redemption", () => scoped(effect {
+    const { cloud, google, onToken } = try setup()
+    const opened = try openChallenge(cloud)
+    const idToken = try promise(() => google.idToken(person, { audience: "google-server-client", nonce: opened.nonce }))
+    const signed = try cloud.call("/api/v1/app-auth/mobile/google", { json: signInBody(opened.challengeId, idToken) })
+    const body = signed.body as { readonly credentialId: string; readonly secret: string }
+    const acked = try cloud.call("/api/v1/app-auth/mobile/ack", { json: { credentialId: body.credentialId, secret: body.secret } })
+
+    onToken(async () => {
+      await Effect.runPromise(sql(cloud, "UPDATE native_clients SET native_google = false WHERE client_id = $1", [nativeClient.clientId]))
+    })
+    const clientDisabled = try cloud.call("/api/v1/eliza/google/connect/native", {
+      headers: { authorization: `Bearer ${body.secret}` },
+      json: { serverAuthCode: try sync(() => google.serverAuthCode(person, scopes)) }
+    })
+
+    try sql(cloud, "UPDATE native_clients SET native_google = true WHERE client_id = $1", [nativeClient.clientId])
+    onToken(async () => {
+      const revoked = await Effect.runPromise(cloud.call("/api/v1/api-keys/current", { method: "DELETE", headers: { authorization: `Bearer ${body.secret}` } }))
+      if (revoked.status !== 204) throw new Error(`selfRevoke failed with ${revoked.status}`)
+    })
+    const selfRevoked = try cloud.call("/api/v1/eliza/google/connect/native", {
+      headers: { authorization: `Bearer ${body.secret}` },
+      json: { serverAuthCode: try sync(() => google.serverAuthCode(person, scopes)) }
+    })
+    const rows = try sql(cloud, "SELECT key FROM google_connections", [])
+    try check(() => assert.deepStrictEqual(
+      { acked: acked.status, clientDisabled: formatRefusal(clientDisabled), selfRevoked: formatRefusal(selfRevoked), rows: rows.length },
+      { acked: 200, clientDisabled: "403 client_disabled", selfRevoked: "401 authentication_required credential_revoked", rows: 0 }
+    ))
+  }), 60_000)
+
+  it.live("Native sign-in binds opening.grantKey and refuses linking when the grant is revoked or client disabled mid-redemption", () => scoped(effect {
+    const { cloud, google, onToken } = try setup()
+    const now = try Clock.currentTimeMillis
+
+    const revokedPerson: GooglePerson = { subject: "google-signin-revoked", email: "signin-revoked@example.com", emailVerified: true, givenName: "Revoked" }
+    const c1 = try openChallenge(cloud)
+    const t1 = try promise(() => google.idToken(revokedPerson, { audience: "google-server-client", nonce: c1.nonce }))
+    const code1 = try sync(() => google.serverAuthCode(revokedPerson, scopes))
+    onToken(async () => {
+      const account = (await Effect.runPromise(sql(cloud, "SELECT key FROM accounts WHERE email = $1", [revokedPerson.email])))[0]
+      if (typeof account?.key === "string") {
+        await Effect.runPromise(cloud.store.transaction((tx) => revokeAll(tx, account.key as string, now + 1)))
+      }
+    })
+    const revokedSignIn = try cloud.call("/api/v1/app-auth/mobile/google", { json: signInBody(c1.challengeId, t1, { serverAuthCode: code1 }) })
+    const revokedGoogle = (revokedSignIn.body as { readonly google?: { readonly connected: boolean; readonly code?: string } }).google
+
+    const disabledPerson: GooglePerson = { subject: "google-signin-disabled", email: "signin-disabled@example.com", emailVerified: true, givenName: "Disabled" }
+    const c2 = try openChallenge(cloud)
+    const t2 = try promise(() => google.idToken(disabledPerson, { audience: "google-server-client", nonce: c2.nonce }))
+    const code2 = try sync(() => google.serverAuthCode(disabledPerson, scopes))
+    onToken(async () => {
+      await Effect.runPromise(sql(cloud, "UPDATE native_clients SET native_google = false WHERE client_id = $1", [nativeClient.clientId]))
+    })
+    const disabledSignIn = try cloud.call("/api/v1/app-auth/mobile/google", { json: signInBody(c2.challengeId, t2, { serverAuthCode: code2 }) })
+    const disabledGoogle = (disabledSignIn.body as { readonly google?: { readonly connected: boolean; readonly code?: string } }).google
+
+    try sql(cloud, "UPDATE native_clients SET native_google = true WHERE client_id = $1", [nativeClient.clientId])
+    const clientOffPerson: GooglePerson = { subject: "google-signin-client-off", email: "signin-client-off@example.com", emailVerified: true, givenName: "Off" }
+    const c3 = try openChallenge(cloud)
+    const t3 = try promise(() => google.idToken(clientOffPerson, { audience: "google-server-client", nonce: c3.nonce }))
+    const code3 = try sync(() => google.serverAuthCode(clientOffPerson, scopes))
+    onToken(async () => {
+      await Effect.runPromise(sql(cloud, "UPDATE native_clients SET enabled = false WHERE client_id = $1", [nativeClient.clientId]))
+    })
+    const clientOffSignIn = try cloud.call("/api/v1/app-auth/mobile/google", { json: signInBody(c3.challengeId, t3, { serverAuthCode: code3 }) })
+    const clientOffGoogle = (clientOffSignIn.body as { readonly google?: { readonly connected: boolean; readonly code?: string } }).google
+
+    const rowsAfterFailures = try sql(cloud, "SELECT key FROM google_connections", [])
+
+    try sql(cloud, "UPDATE native_clients SET enabled = true WHERE client_id = $1", [nativeClient.clientId])
+    const okPerson: GooglePerson = { subject: "google-signin-ok", email: "signin-ok@example.com", emailVerified: true, givenName: "Ok" }
+    const c4 = try openChallenge(cloud)
+    const t4 = try promise(() => google.idToken(okPerson, { audience: "google-server-client", nonce: c4.nonce }))
+    const code4 = try sync(() => google.serverAuthCode(okPerson, scopes))
+    const okSignIn = try cloud.call("/api/v1/app-auth/mobile/google", { json: signInBody(c4.challengeId, t4, { serverAuthCode: code4 }) })
+    const okGoogle = (okSignIn.body as { readonly google?: { readonly connected: boolean; readonly connectionId?: string } }).google
+    const rowsAfterOk = try sql(cloud, "SELECT subject FROM google_connections", [])
+
+    try check(() => assert.deepStrictEqual(
+      {
+        revokedStatus: revokedSignIn.status,
+        revokedGoogle,
+        disabledStatus: disabledSignIn.status,
+        disabledGoogle,
+        clientOffStatus: clientOffSignIn.status,
+        clientOffGoogle,
+        rowsAfterFailures: rowsAfterFailures.length,
+        okStatus: okSignIn.status,
+        okConnected: okGoogle?.connected,
+        rowsAfterOk: rowsAfterOk.map((r) => r.subject)
+      },
+      {
+        revokedStatus: 200,
+        revokedGoogle: { connected: false, code: "google_reconnect_required" },
+        disabledStatus: 200,
+        disabledGoogle: { connected: false, code: "google_reconnect_required" },
+        clientOffStatus: 200,
+        clientOffGoogle: { connected: false, code: "google_reconnect_required" },
+        rowsAfterFailures: 0,
+        okStatus: 200,
+        okConnected: true,
+        rowsAfterOk: [okPerson.subject]
+      }
+    ))
+  }), 60_000)
+})

@@ -58,7 +58,7 @@ effect function connectNative(context: RouteContext) {
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
   const body = try jsonBody(context, nativeBody)
-  const linked = try linkAuthorizedGoogle(caller, body.serverAuthCode, body.expectedGoogleSubject)
+  const linked = try linkAuthorizedGoogle(caller, context.request.headers.authorization, body.serverAuthCode, body.expectedGoogleSubject)
   if (linked.connected) return json(linked)
   const refusal = nativeFaults[linked.code]
   return json({ ...refusalBody(refusal), code: linked.code }, { status: statusOf(refusal.code) })
