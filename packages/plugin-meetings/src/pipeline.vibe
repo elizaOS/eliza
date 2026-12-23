@@ -896,6 +896,17 @@ function wordsToAsrSegments(
   return segments.filter((s) => s.text.length > 0)
 }
 
+// One ordering for every transcript segment list the pipeline emits.
+// Confirmed segments are pushed in async ASR completion order and pending
+// segments in speaker-join order, so sorting by startMs/endMs alone leaves
+// simultaneous segments (same clamped window) ordered by arrival. Segment
+// ids are unique per session ("<session>:<speakerKey>:<seq>" for confirmed,
+// "<session>:<speakerKey>:pending" for pending), so the id tie-break makes
+// this a total order: the same segments always list in the same order.
+export function segmentOrder(a: TranscriptSegment, b: TranscriptSegment): number {
+  return a.startMs - b.startMs || a.endMs - b.endMs || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+}
+
 class MeetingPipeline implements MeetingPipelineInstance {
   private readonly options: MeetingPipelineOptions
   private readonly manager: SpeakerStreamManager
@@ -1009,7 +1020,7 @@ class MeetingPipeline implements MeetingPipelineInstance {
         await Promise.allSettled(Array.from(this.outstanding))
       }
       this.manager.removeAll()
-      this.confirmed.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs)
+      this.confirmed.sort(segmentOrder)
       this.notify([])
       logger.info(`[MeetingPipeline] Finalized session ${this.idPrefix}: ${this.confirmed.length} segments, ${this.speakerNames().length} speakers`)
     }
@@ -1193,7 +1204,7 @@ class MeetingPipeline implements MeetingPipelineInstance {
         words: [],
       })
     }
-    return pending
+    return pending.sort(segmentOrder)
   }
 
   private notify(newlyConfirmed: TranscriptSegment[]): void {
