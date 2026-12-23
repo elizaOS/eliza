@@ -24,6 +24,7 @@ import {
   getEmbeddingFallbackModel,
   getEmbeddingModel,
   hasExplicitDimensions,
+  redactEmbeddingEndpointUrl,
   resolveEmbeddingDimension,
   type EmbeddingApiKey,
   type VectorDimension,
@@ -161,11 +162,12 @@ effect function requestEndpoint(
   callerSignal: AbortSignal | undefined,
 ): EndpointReply!EmbeddingProviderFailed {
   const url = `${endpoint.baseUrl}/embeddings`
-  logger.debug(`[Embeddings] POST ${url} model=${endpoint.model} role=${endpoint.role}`)
+  const displayUrl = redactEmbeddingEndpointUrl(url)
+  logger.debug(`[Embeddings] POST ${displayUrl} model=${endpoint.model} role=${endpoint.role}`)
   const response = try tryPromise({
     try: (signal) =>
       requestEmbedding(
-        url,
+        url: displayUrl,
         endpoint.model,
         endpoint.apiKey,
         wireInput,
@@ -181,7 +183,7 @@ effect function requestEndpoint(
         reason: info.message || "The embedding endpoint could not be reached.",
         ...(info.status === undefined ? {} : { status: info.status, statusCode: info.status }),
         ...(info.code === undefined ? {} : { code: info.code }),
-        url,
+        url: displayUrl,
         cause,
       })
     },
@@ -202,7 +204,7 @@ effect function requestEndpoint(
     catch: (cause) =>
       providerFailure({
         reason: `${endpoint.role} embedding reply was not valid JSON.`,
-        url,
+        url: displayUrl,
         cause,
       }),
   })
@@ -226,26 +228,26 @@ effect function requestEndpoint(
     if (!Number.isSafeInteger(idx) || idx < 0 || idx >= expectedCount) {
       throw providerFailure({
         reason: `${endpoint.role} embedding API returned out-of-range index ${String(idx)} (expected 0..${expectedCount - 1})`,
-        url,
+        url: displayUrl,
       })
     }
     if (ordered[idx] !== undefined) {
       throw providerFailure({
         reason: `${endpoint.role} embedding API returned duplicate index ${idx}; a vector slot would be left unfilled`,
-        url,
+        url: displayUrl,
       })
     }
     if (item.embedding.length !== width) {
       throw providerFailure({
         reason: `${endpoint.role} embedding dimension mismatch: got ${item.embedding.length}, expected ${width}. Check EMBEDDING_DIMENSIONS / EMBEDDING_MODEL.`,
-        url,
+        url: displayUrl,
       })
     }
     const invalidComponent = item.embedding.findIndex((value) => !Number.isFinite(value))
     if (invalidComponent !== -1) {
       throw providerFailure({
         reason: `${endpoint.role} embedding API returned a non-numeric or non-finite vector component at vector ${idx}, component ${invalidComponent}`,
-        url,
+        url: displayUrl,
       })
     }
     ordered[idx] = [...item.embedding]
@@ -261,7 +263,7 @@ effect function requestEndpoint(
     if (vector === undefined) {
       throw providerFailure({
         reason: `${endpoint.role} embedding API omitted vector slot ${index}`,
-        url,
+        url: displayUrl,
       })
     }
     vectors.push(vector)
@@ -419,7 +421,7 @@ effect function embed(
         }) catch effect () => {
           throw providerFailure({
             reason: `${endpoint.role} embedding response did not match expected vector layout.`,
-            url: `${endpoint.baseUrl}/embeddings`,
+            url: redactEmbeddingEndpointUrl(`${endpoint.baseUrl}/embeddings`),
           })
         }
         return reply
@@ -446,10 +448,10 @@ effect function embed(
         ? squashed
         : providerFailure({
             reason: squashed instanceof Error ? squashed.message : String(squashed),
-            url: `${endpoint.baseUrl}/embeddings`,
+            url: redactEmbeddingEndpointUrl(`${endpoint.baseUrl}/embeddings`),
             cause: squashed,
           })
-      failures.push(`${endpoint.role} ${endpoint.baseUrl}: ${failure.reason}`)
+      failures.push(`${endpoint.role} ${redactEmbeddingEndpointUrl(endpoint.baseUrl)}: ${failure.reason}`)
       const allowFallback = !isConfidentialDenial(failure.code)
       snapshot = stepEmbeddingRun(run, {
         type: "failEmbedding",
