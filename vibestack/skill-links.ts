@@ -326,6 +326,10 @@ function placeOurHook(items: unknown[], fresh: Record<string, unknown> | undefin
   const kept = items.flatMap((item) => {
     if (isOurHook(item)) return once(fresh);
     if (!isObject(item) || !Array.isArray(item.hooks) || !item.hooks.some(isOurHook)) return [item];
+    const others = item.hooks.filter((hook) => !isOurHook(hook));
+    // A group shared with the project's own hooks keeps its matcher: ours goes in a group of its own rather than
+    // widening (or narrowing) when the project's hooks run.
+    if (fresh && "matcher" in fresh && item.matcher !== fresh.matcher && others.length) return [{ ...item, hooks: others }, ...once(fresh)];
     const hooks = item.hooks.flatMap((hook) => isOurHook(hook) ? once(inner) : [hook]);
     return hooks.length ? [{ ...item, ...(fresh && "matcher" in fresh ? { matcher: fresh.matcher } : {}), hooks }] : [];
   });
