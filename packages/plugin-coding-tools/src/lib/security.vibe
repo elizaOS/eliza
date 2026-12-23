@@ -600,10 +600,64 @@ function setTargetShell(current: string, value: string): string {
   return NESTED_SHELLS.has(nextShell) && nextShell !== "su" ? nextShell : current
 }
 
-function nestedShellScripts(tokens: readonly string[]): string[] {
+interface NestedScript {
+  readonly script: string
+  readonly dialect: ShellDialect
+  readonly opaque?: string
+}
+
+const posixScript = (script: string): NestedScript => ({ script, dialect: "posix" })
+
+function decodeEncodedCommand(value: string): string | undefined {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value) || value.length % 4 !== 0) return undefined
+  let binary: string
+  try {
+    binary = atob(value)
+  } catch {
+    return undefined
+  }
+  if (binary.length % 2 !== 0) return undefined
+  let script = ""
+  for (let i = 0; i < binary.length; i += 2) {
+    script += String.fromCharCode(binary.charCodeAt(i) | (binary.charCodeAt(i + 1) << 8))
+  }
+  return script
+}
+
+const POWERSHELL_VALUE_FLAGS = new Set([
+  "-configurationname", "-executionpolicy", "-file", "-inputformat", "-outputformat",
+  "-version", "-windowstyle", "-workingdirectory",
+])
+
+function nestedPowerShellScripts(args: readonly string[]): NestedScript[] {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]
+    const lower = arg.toLowerCase()
+    const separator = lower.search(/[:=]/)
+    const flag = separator === -1 ? lower : lower.slice(0, separator)
+    const inline = separator === -1 ? undefined : arg.slice(separator + 1)
+    if (flag === "-command" || flag === "-c") {
+      const script = [inline, ...args.slice(i + 1)].filter((part) => part !== undefined).join(" ")
+      return script === "" || script === "-" ? [] : [{ script, dialect: "powershell" }]
+    }
+    if (flag === "-encodedcommand" || flag === "-enc" || flag === "-e") {
+      const encoded = inline ?? args[i + 1]
+      if (encoded === undefined) return []
+      const script = decodeEncodedCommand(encoded)
+      return script === undefined
+        ? [{ script: encoded, dialect: "powershell", opaque: "encoded PowerShell command could not be decoded and requires confirmation" }]
+        : [{ script, dialect: "powershell" }]
+    }
+    if (inline === undefined && POWERSHELL_VALUE_FLAGS.has(flag)) i += 1
+  }
+  return []
+}
+
+function nestedShellScripts(tokens: readonly string[]): NestedScript[] {
   const head = commandBaseName(tokens[0] ?? "")
-  if (!NESTED_SHELLS.has(head)) return []
   const args = tokens.slice(1)
+  if (head === "powershell" || head === "pwsh") return nestedPowerShellScripts(args)
+  if (!NESTED_SHELLS.has(head)) return []
   if (head === "su") {
     let targetShell = "sh"
     let sawUser = false
@@ -618,10 +672,10 @@ function nestedShellScripts(tokens: readonly string[]): string[] {
         return rest.length > 0 ? nestedShellScripts([targetShell, ...rest]) : []
       }
       if (!arg.includes("=") && (longFlagMatches(arg, "--command") || longFlagMatches(arg, "--session-command"))) {
-        return args[i + 1] !== undefined ? [args[i + 1]] : []
+        return args[i + 1] !== undefined ? [posixScript(args[i + 1])] : []
       }
       if (arg.includes("=") && (longFlagNameMatches(arg, "--command") || longFlagNameMatches(arg, "--session-command"))) {
-        return [arg.slice(arg.indexOf("=") + 1)]
+        return [posixScript(arg.slice(arg.indexOf("=") + 1))]
       }
       if (!arg.includes("=") && longFlagMatches(arg, "--shell")) {
         targetShell = setTargetShell(targetShell, args[i + 1] ?? "")
@@ -640,8 +694,8 @@ function nestedShellScripts(tokens: readonly string[]): string[] {
         for (let j = 1; j < arg.length; j += 1) {
           const ch = arg[j]
           if (ch === "c") {
-            if (j + 1 < arg.length) return [arg.slice(j + 1)]
-            return args[i + 1] !== undefined ? [args[i + 1]] : []
+            if (j + 1 < arg.length) return [posixScript(arg.slice(j + 1))]
+            return args[i + 1] !== undefined ? [posixScript(args[i + 1])] : []
           }
           if (ch === "s") {
             if (j + 1 < arg.length) {
@@ -664,14 +718,14 @@ function nestedShellScripts(tokens: readonly string[]): string[] {
     return []
   }
   if (head === "fish") {
-    const scripts: string[] = []
+    const scripts: NestedScript[] = []
     for (let i = 0; i < args.length; i += 1) {
       const arg = args[i]
       if (arg === "--" || arg === "-" || !arg.startsWith("-")) break
       if (arg.includes("=") && (longFlagNameMatches(arg, "--command") || longFlagNameMatches(arg, "--init-command"))) {
-        scripts.push(arg.slice(arg.indexOf("=") + 1))
+        scripts.push(posixScript(arg.slice(arg.indexOf("=") + 1)))
       } else if ((!arg.includes("=") && (longFlagMatches(arg, "--command") || longFlagMatches(arg, "--init-command"))) || /^-[a-zA-Z]*[cC][a-zA-Z]*$/.test(arg)) {
-        if (args[i + 1] !== undefined) scripts.push(args[i + 1])
+        if (args[i + 1] !== undefined) scripts.push(posixScript(args[i + 1]))
         i += 1
       } else if ((!arg.includes("=") && [...FISH_VALUE_FLAGS].some((f) => f.startsWith("--") ? longFlagMatches(arg, f) : arg === f)) || /^-[a-zA-Z]*[dopfD]$/.test(arg)) {
         i += 1
@@ -713,7 +767,7 @@ function nestedShellScripts(tokens: readonly string[]): string[] {
     }
     i += 1 + extraArgs
   }
-  return sawC && args[i] !== undefined ? [args[i]] : []
+  return sawC && args[i] !== undefined ? [posixScript(args[i])] : []
 }
 
 function commandTokenLists(command: string, dialect: ShellDialect, depth = 0): string[][] {
@@ -734,7 +788,7 @@ function commandArgvLists(raw: readonly string[], dialect: ShellDialect, depth: 
   const head = commandBaseName(tokens[0])
   const args = tokens.slice(1)
   for (const nested of nestedShellScripts(tokens)) {
-    lists.push(...commandTokenLists(nested, "posix", depth + 1))
+    if (nested.opaque === undefined) lists.push(...commandTokenLists(nested.script, nested.dialect, depth + 1))
   }
   if (head === "eval" && args.length > 0) lists.push(...commandTokenLists(args.join(" "), dialect, depth + 1))
   if (head === "find") {
@@ -958,7 +1012,7 @@ const WRAPPER_VALUE_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
 const WRAPPER_POSITIONALS: Readonly<Record<string, number>> = { timeout: 1 }
 
 function commandBaseName(token: string): string {
-  return (token.split("/").pop() ?? "").toLowerCase()
+  return (token.split(/[\\/]/).pop() ?? "").toLowerCase().replace(/\.exe$/, "")
 }
 
 function envSplitStringIndex(tokens: readonly string[], envIndex: number): number {
@@ -1137,7 +1191,8 @@ function classifyTokens(raw: readonly string[], segment: string, dialect: ShellD
     if (reason) return { destructive: true, reason, targets: args }
   }
   for (const nested of nestedShellScripts(tokens)) {
-    const inner = classifyDestructiveCommand(nested, "posix")
+    if (nested.opaque !== undefined) return { destructive: true, reason: nested.opaque, targets: args }
+    const inner = classifyDestructiveCommand(nested.script, nested.dialect)
     if (inner.destructive) return inner
   }
   if (head === "eval") return { destructive: true, reason: "high-risk command 'eval'", targets: args }
