@@ -1,0 +1,18 @@
+// spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../../src/bridges/files.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no file is placed at a blank path", () => effect {
+  let reply: unknown
+  const files = filesClient({ storageRename: async () => reply } as never)
+  for (const path of ["", "   "]) {
+    reply = { status: "ready", path }
+    assert.strictEqual(try promise(() => failureOf(files.storageRename({} as never))), "MalformedReply")
+  }
+  reply = { status: "ready", path: "/storage/emulated/0/renamed.txt" }
+  assert.strictEqual((try promise(() => files.storageRename({} as never))).path, "/storage/emulated/0/renamed.txt")
+  reply = { status: "failed" }
+  assert.strictEqual((try promise(() => files.storageRename({} as never))).status, "failed")
+})
