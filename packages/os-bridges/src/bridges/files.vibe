@@ -41,8 +41,9 @@ const Placed = Schema.Struct({ ...answered, path: Schema.optionalKey(Schema.Stri
 const Trash = Schema.Struct({ ...answered, items: Schema.optionalKey(Schema.Array(Schema.Union([UnreadableTrashItem, TrashItem]))) })
 const Erased = Schema.Struct({ ...answered, count: Schema.optionalKey(Schema.Int) })
 const Handoff = Schema.Union([Schema.Struct({ status: Schema.Literal("opened"), count: Schema.Int }), Answer])
+const Named = Schema.String.check(Schema.makeFilter((value: string) => value.trim().length > 0))
 const Selection = Schema.Union([
-  Schema.Struct({ status: Schema.Literal("selected"), action: Schema.Literal("files"), selectionId: Schema.String, name: Schema.String, mimeType: Schema.String, canRename: Schema.Boolean, uri: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ status: Schema.Literal("selected"), action: Schema.Literal("files"), selectionId: Named, name: Named, mimeType: Named, canRename: Schema.Boolean, uri: Schema.optionalKey(Named) }),
   Answer,
 ])
 
