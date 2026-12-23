@@ -203,7 +203,8 @@ pure def sometimesHistoryObserved(s: SurfaceCommands): bool = s.controls.some(c 
 A surface is created with its text size as a percentage, the device's own
 font size unless the app says otherwise, so the first page is drawn at the
 person's size and never redrawn. `setTextZoom` changes it, from 50 to 300, and `setMuted` its
-sound; both last until the app changes them, whatever page loads, and a
+sound. Creating a surface that is still open with a text size is the same
+change as `setTextZoom`, and without one keeps its size; both last until the app changes them, whatever page loads, and a
 WebView that cannot mute refuses (`UNSUPPORTED`). A shown, running page may
 fill the screen, one at a time. `exitFullscreen` ends it for the person as
 Back does: the page is told and `fullscreenChanged` is reported once with
@@ -256,7 +257,9 @@ server redirect included, proceeds only within the page's origin or to the
 origin of the load the app just approved (`goBack`, `goForward`). Any other
 is cancelled before a request and reported as `navigationRequested`, with
 the address, whether it is a redirect, the person's gesture and its method;
-the app loads it with `navigate` once its own check allows it. A held POST
+the app loads it with `navigate` once its own check allows it. An `http`
+address is checked before its secure version is tried or refused, so no
+number of redirects lets a page name another site without asking. A held POST
 is never replayed. Non-web schemes and addresses with credentials never
 load here (`pageRequests.md` offers other-app links). Any other surface
 navigates by itself.

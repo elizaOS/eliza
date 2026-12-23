@@ -465,6 +465,11 @@ class SurfaceBridgeInstrumentedTest {
             refused(method) { put("id", "no-such-surface").put("percent", 200).put("muted", true) }
         }
         refused("setTextZoom") { put("id", SURFACE).put("percent", 301) }
+        create("above-host", textZoom = 120)
+        assertEquals(120, call("getSurfaceState") { put("id", SURFACE) }.getInt("textZoom"))
+        create("above-host")
+        assertEquals(120, call("getSurfaceState") { put("id", SURFACE) }.getInt("textZoom"))
+        call("setTextZoom") { put("id", SURFACE).put("percent", 100) }
         val state = call("getSurfaceState") { put("id", SURFACE) }
         assertEquals(100, state.getInt("textZoom"))
         assertFalse(state.getBoolean("muted"))
@@ -555,8 +560,8 @@ class SurfaceBridgeInstrumentedTest {
                 instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             }
         }
-        assertEquals(SURFACE, reply(closed).getString("id"))
-        assertTrue("one closing is reported once", quiet(closed))
+        if (opened.getBoolean("reportsClosing")) assertEquals(SURFACE, reply(closed).getString("id"))
+        assertTrue("one closing is reported once, and never one Android cannot see", quiet(closed))
     }
 
     // spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"
@@ -610,8 +615,11 @@ class SurfaceBridgeInstrumentedTest {
 
     private fun openPage(url: String) = call("navigate") { put("id", SURFACE).put("url", url) }
 
-    private fun openInBrowser(method: String, requestId: String? = null, id: String = SURFACE) =
-        assertEquals("dispatched", call(method) { put("id", id); requestId?.let { put("requestId", it) } }.getString("status"))
+    private fun openInBrowser(method: String, requestId: String? = null, id: String = SURFACE): Boolean {
+        val opened = call(method) { put("id", id); requestId?.let { put("requestId", it) } }
+        assertEquals("dispatched", opened.getString("status"))
+        return opened.getBoolean("reportsClosing")
+    }
 
     // spec/os/browser/surface/pageRequests.md, "Another app opens only for the held link I tapped, and for a refused sign-in page the website that asked opens in a full browser only when I choose"
     @Test
@@ -625,12 +633,15 @@ class SurfaceBridgeInstrumentedTest {
         assertEquals("https://shop.site.test/leave", fresh.getString("openUrl"))
         assumeTrue("this device has another browser", fresh.getBoolean("browserAvailable"))
         browserLaunches { opened ->
-            openInBrowser("openIdentityProvider", fresh.getString("requestId"))
-            closeSheet()
-            assertEquals(SURFACE, reply(closed).getString("id"))
+            val reports = openInBrowser("openIdentityProvider", fresh.getString("requestId"))
+            fun close() {
+                closeSheet()
+                if (reports) assertEquals(SURFACE, reply(closed).getString("id"))
+                else assertTrue("a closing Android cannot see is not reported", quiet(closed))
+            }
+            close()
             openInBrowser("openPageInBrowser")
-            closeSheet()
-            reply(closed)
+            close()
             place()
             call("presentSurface") { put("id", SURFACE) }
             openPage("https://shop.site.test/page")
@@ -638,8 +649,7 @@ class SurfaceBridgeInstrumentedTest {
             openPage("http://store.site.test/leave")
             assertEquals("https://store.site.test/leave", reply(asked).getString("openUrl"))
             openInBrowser("openPageInBrowser")
-            closeSheet()
-            reply(closed)
+            close()
             instrumentation.waitForIdleSync()
             tap(site(), 0.5f)
             val tapped = reply(asked)
@@ -731,14 +741,14 @@ class SurfaceBridgeInstrumentedTest {
                 arrived(loaded) { it.getString("id") == id && it.optString("currentUrl").endsWith("/$page") && it.optInt("progress") == 100 }
             }
             browserLaunches { opened ->
-                openInBrowser("openPageInBrowser")
-                openInBrowser("openPageInBrowser", id = other)
+                val reports = openInBrowser("openPageInBrowser")
+                assertEquals(reports, openInBrowser("openPageInBrowser", id = other))
                 assertEquals(listOf("https://shop.site.test/one", "https://shop.site.test/two"), opened)
                 closeSheet(1)
                 quiet(closed)
                 assertFalse("the first browser is still open", replies.results.any { it.first == closed && it.second.getString("id") == SURFACE })
                 closeSheet()
-                assertEquals(setOf(SURFACE, other), setOf(reply(closed).getString("id"), reply(closed).getString("id")))
+                if (reports) assertEquals(setOf(SURFACE, other), setOf(reply(closed).getString("id"), reply(closed).getString("id")))
                 assertTrue("each closing is reported once", quiet(closed))
             }
         } finally {
@@ -748,10 +758,10 @@ class SurfaceBridgeInstrumentedTest {
 
     // spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"
     @Test
-    fun aSiteWhoseSecureServerDropsTheConnectionOrIsNotItsOwnStopsAsInsecureOnly() = SecureSites(instrumentation.context).use {
+    fun aSiteWhoseSecureServerDropsTheConnectionStopsAsInsecureOnlyAndOneWithARefusedCertificateIsBlocked() = SecureSites(instrumentation.context).use {
         val loaded = listen("navigationChanged")
-        create("above-host", url = "http://hosting.test/shop")
-        val sites = listOf("http://hosting.test/shop", "http://reset.test/shop", "http://closed.test", "http://shop.site.test/empty",
+        create("above-host", url = "http://reset.test/shop")
+        val sites = listOf("http://reset.test/shop", "http://closed.test", "http://shop.site.test/empty",
             "http://shop.site.test/insecure", "http://my_shop.test/{id}?q=a|b")
         for ((index, address) in sites.withIndex()) {
             if (index > 0) openPage(address)
@@ -759,10 +769,53 @@ class SurfaceBridgeInstrumentedTest {
             assertEquals(BrowserSurfaceRequests.INSECURE_ONLY, stopped.getString("pageError"))
             assertFalse(stopped.getBoolean("securityBlocked"))
         }
-        openPage("https://hosting.test/shop")
-        val blocked = arrived(loaded) { it.optString("currentUrl") == "https://hosting.test/shop" }
-        assertTrue(blocked.toString(), blocked.getBoolean("securityBlocked"))
-        assertFalse(blocked.getBoolean("insecureOnly"))
+        for (address in listOf("http://hosting.test/shop", "https://hosting.test/shop")) {
+            openPage(address)
+            val blocked = arrived(loaded) { it.optString("currentUrl") == "https://hosting.test/shop" }
+            assertTrue(blocked.toString(), blocked.getBoolean("securityBlocked"))
+            assertFalse(blocked.getBoolean("insecureOnly"))
+            assertEquals(BrowserSurfaceRequests.CERTIFICATE_REFUSED, blocked.getString("pageError"))
+            assertTrue(refused("openPageInBrowser") { put("id", SURFACE) }.contains("PAGE_NOT_OPENABLE"))
+            openPage("$origin/page")
+            navigationChanged(loaded, "/page")
+        }
+    }
+
+    // spec/os/browser/surface/commands.md, "A page on an intercepting surface reaches another origin only through a load the app asked for, and a held navigation is reported and changes nothing"
+    @Test
+    fun aGuardedPageThatMovesOnManyTimesStillAsksBeforeAnotherSite() = SecureSites(instrumentation.context).use { sites ->
+        val loaded = listen("navigationChanged")
+        val requested = listen("navigationRequested")
+        create("above-host", intercept = true, url = "http://shop.site.test/away/${SecureUpgrades.MOST}")
+        val held = reply(requested)
+        assertEquals("http://store.site.test/page", held.getString("url"))
+        assertTrue(held.getBoolean("redirect"))
+        assertFalse(state().getBoolean("insecureOnly"))
+        assertEquals(SecureUpgrades.MOST, sites.requests.count { it.startsWith("shop.site.test/away/") })
+        call("reloadSurface") { put("id", SURFACE) }
+        quiet(loaded)
+        assertTrue(sites.requests.toString(), sites.requests.none { it.startsWith("store.site.test") })
+        openPage("http://store.site.test/page")
+        assertEquals("https://store.site.test/page", navigationChanged(loaded, "/page").getString("currentUrl"))
+    }
+
+    // spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"
+    @Test
+    fun aSiteThatMovesThePageOnTooManyTimesIsAFailedPageAndOneThatLoadsStartsTheCountAgain() = SecureSites(instrumentation.context).use { sites ->
+        val loaded = listen("navigationChanged")
+        create("above-host", url = "http://shop.site.test/hop/${SecureUpgrades.MOST}")
+        val failed = arrived(loaded) { !it.isNull("pageError") }
+        assertEquals(BrowserSurfaceRequests.MOVED_TOO_OFTEN, failed.getString("pageError"))
+        assertEquals("https://shop.site.test/hop/0", failed.getString("currentUrl"))
+        assertFalse(failed.getBoolean("insecureOnly"))
+        assertFalse(failed.getBoolean("securityBlocked"))
+        call("reloadSurface") { put("id", SURFACE) }
+        arrived(loaded) { it.optString("currentUrl").endsWith("/hop/0") && it.optInt("progress") == 100 && it.isNull("pageError") }
+        for (step in 1..SecureUpgrades.MOST + 1) {
+            js(site(), "location.href='http://shop.site.test/step/$step'")
+            assertTrue(navigationChanged(loaded, "/step/$step").isNull("pageError"))
+        }
+        assertEquals(SecureUpgrades.MOST + 1, sites.requests.count { it.startsWith("shop.site.test/step/") })
     }
 
     // spec/os/browser/surface/lifecycle.md, "A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model"

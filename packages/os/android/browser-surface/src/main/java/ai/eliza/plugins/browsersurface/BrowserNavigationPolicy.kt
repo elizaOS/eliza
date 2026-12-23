@@ -80,6 +80,8 @@ sealed interface HttpLoad {
     data class Securely(val address: String) : HttpLoad
 
     data object StopInsecure : HttpLoad
+
+    data class StopMoving(val address: String) : HttpLoad
 }
 
 class SecureUpgrades {
@@ -88,9 +90,13 @@ class SecureUpgrades {
     fun restart() = tried.clear()
 
     fun next(url: String, cleartextPermitted: (String) -> Boolean): HttpLoad {
-        val host = BrowserNavigationPolicy.httpHost(url) ?: return HttpLoad.AsWritten
-        val secure = BrowserNavigationPolicy.httpsUpgrade(url, cleartextPermitted(host)) ?: return HttpLoad.AsWritten
-        return if (secure in tried || tried.size >= MOST) HttpLoad.StopInsecure else HttpLoad.Securely(secure)
+        val secure = secureVersion(url, cleartextPermitted)
+        return when {
+            secure == null -> HttpLoad.AsWritten
+            secure in tried -> HttpLoad.StopInsecure
+            tried.size >= MOST -> HttpLoad.StopMoving(secure)
+            else -> HttpLoad.Securely(secure)
+        }
     }
 
     fun started(load: HttpLoad.Securely) {
@@ -104,13 +110,15 @@ class SecureUpgrades {
             "net::ERR_EMPTY_RESPONSE", "net::ERR_SSL_PROTOCOL_ERROR", "net::ERR_SSL_VERSION_OR_CIPHER_MISMATCH",
         )
 
+        fun secureVersion(url: String, cleartextPermitted: (String) -> Boolean): String? =
+            BrowserNavigationPolicy.httpHost(url)?.let { BrowserNavigationPolicy.httpsUpgrade(url, cleartextPermitted(it)) }
+
         fun insecureOnly(failed: String, error: String, upgraded: Pair<String, String>?): String? = when {
             BrowserNavigationPolicy.httpHost(failed) != null && error == "net::ERR_CLEARTEXT_NOT_PERMITTED" -> failed
-            error in NO_SECURE_SERVER -> certificateRefused(failed, upgraded)
+            error in NO_SECURE_SERVER -> upgraded?.first?.takeIf {
+                BrowserNavigationPolicy.httpsHost(failed).let { it != null && it == BrowserNavigationPolicy.httpsHost(upgraded.second) }
+            }
             else -> null
         }
-
-        fun certificateRefused(refused: String, upgraded: Pair<String, String>?): String? =
-            upgraded?.first?.takeIf { BrowserNavigationPolicy.httpsHost(refused).let { it != null && it == BrowserNavigationPolicy.httpsHost(upgraded.second) } }
     }
 }

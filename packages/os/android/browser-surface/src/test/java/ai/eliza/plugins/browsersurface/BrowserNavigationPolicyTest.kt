@@ -95,7 +95,8 @@ class BrowserNavigationPolicyTest {
         upgrades.restart()
         assertEquals(first, next("http://a.test/"))
         repeat(SecureUpgrades.MOST) { upgrades.started(next("http://a.test/$it") as HttpLoad.Securely) }
-        assertEquals(HttpLoad.StopInsecure, next("http://b.test/"))
+        assertEquals(HttpLoad.StopMoving("https://b.test/"), next("http://b.test/"))
+        assertEquals(HttpLoad.StopInsecure, next("http://a.test/0"))
         assertEquals(HttpLoad.AsWritten, next("https://b.test/"))
     }
 
@@ -120,10 +121,20 @@ class BrowserNavigationPolicyTest {
     }
 
     @Test
-    fun aCertificateRefusedOnAnUpgradeMeansNoSecureVersionAndAnywhereElseBlocks() {
+    fun aCertificateRefusedOnAnUpgradeIsNeverAMissingSecureVersion() {
         val upgraded = "http://a.test/shop" to "https://a.test/shop"
-        assertEquals("http://a.test/shop", SecureUpgrades.certificateRefused("https://a.test/shop", upgraded))
-        assertNull(SecureUpgrades.certificateRefused("https://a.test/shop", null))
-        assertNull(SecureUpgrades.certificateRefused("https://login.a.test/", upgraded))
+        for (refused in listOf("net::ERR_CERT_AUTHORITY_INVALID", "net::ERR_CERT_COMMON_NAME_INVALID", "net::ERR_CERT_DATE_INVALID"))
+            assertNull(refused, SecureUpgrades.insecureOnly("https://a.test/shop", refused, upgraded))
+        assertNull(SecureUpgrades.insecureOnly("https://login.a.test/", "net::ERR_CONNECTION_REFUSED", upgraded))
+    }
+
+    // spec/os/browser/surface/commands.md, "A page on an intercepting surface reaches another origin only through a load the app asked for, and a held navigation is reported and changes nothing"
+    @Test
+    fun aGuardedPageIsCheckedAtTheSecureVersionOfTheAddressItMovesTo() {
+        fun moves(target: String) = decide("https://a.test/", SecureUpgrades.secureVersion(target) { false } ?: target)
+        assertEquals(Decision.ALLOW, moves("http://a.test/next"))
+        assertEquals(Decision.REQUEST, moves("http://b.test/"))
+        assertEquals(Decision.REQUEST, moves("http://a.test:8080/"))
+        assertNull(SecureUpgrades.secureVersion("http://a.test/") { true })
     }
 }

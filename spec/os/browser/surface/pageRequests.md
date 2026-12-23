@@ -344,9 +344,13 @@ address with a user name are refused (`PAGE_NOT_OPENABLE`). The browser is
 named outright, never this app, a WebView test shell or a chooser: the
 person's default, before one that can show the page beside the app, before
 any other. It opens beside the app where there is room and over it where
-there is not. Several may be open at once. When the person closes one,
-`browserClosed` is reported once to the surface that opened it, if that is
-still open, so the app can load the page again.
+there is not. Several may be open at once. When the person closes one that
+opened beside or over the app, `browserClosed` is reported once to the
+surface that opened it, if that is still open, so the app can load the page
+again. Android tells the shell nothing about a browser that can only open as
+an app of its own, so the shell reports no closing for it and never takes a
+return to the app for one. Each open answers with `reportsClosing`, so the
+app offers its own way to load the page again when that is false.
 
 ```quint
 pure def genOf(host: L::SurfaceHost, id: str): int = host.surfaces.foldl(0, (g, x) => if (x.id == id) x.gen else g)

@@ -91,7 +91,10 @@ internal class SecureSites(private val context: Context) : Closeable {
     private fun answer(host: String, socket: Socket) {
         val path = head(socket).firstOrNull()?.split(" ")?.getOrNull(1) ?: return
         requests += host + path
-        val (status, body) = when (path) {
+        val left = path.substringAfterLast('/').toIntOrNull() ?: 0
+        val (status, body) = if (left > 0 && path.startsWith("/hop/")) "302 Found\r\nLocation: http://$host/hop/${left - 1}" to ""
+        else if (path.startsWith("/away/")) "302 Found\r\nLocation: " + (if (left > 1) "http://$host/away/${left - 1}" else "http://store.site.test/page") to ""
+        else when (path) {
             "/empty" -> return
             "/nothing" -> "204 No Content" to ""
             "/leave" -> "302 Found\r\nLocation: $SIGN_IN" to ""

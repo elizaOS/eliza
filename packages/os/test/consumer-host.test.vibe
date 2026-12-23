@@ -441,7 +441,9 @@ it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Open a page in an
     "SurfaceBridgeInstrumentedTest#aFlaggedPageOrOneWithAFlaggedFrameIsBlockedAndOpensNowhere",
     "SurfaceBridgeInstrumentedTest#aBlockedPageStaysBlockedUntilItLoadsCleanlyOrAnotherPageStarts",
     "SurfaceBridgeInstrumentedTest#aSiteWithoutASecureVersionStopsAtItsHttpAddress",
-    "SurfaceBridgeInstrumentedTest#aSiteWhoseSecureServerDropsTheConnectionOrIsNotItsOwnStopsAsInsecureOnly",
+    "SurfaceBridgeInstrumentedTest#aSiteWhoseSecureServerDropsTheConnectionStopsAsInsecureOnlyAndOneWithARefusedCertificateIsBlocked",
+    "SurfaceBridgeInstrumentedTest#aSiteThatMovesThePageOnTooManyTimesIsAFailedPageAndOneThatLoadsStartsTheCountAgain",
+    "SurfaceBridgeInstrumentedTest#aGuardedPageThatMovesOnManyTimesStillAsksBeforeAnotherSite",
     "SurfaceBridgeInstrumentedTest#aPageStartsAtTheAppsTextSizeAndOnlyItsOwnRealmChangesIt",
     "SurfaceBridgeInstrumentedTest#theAppEndsAPagesFullScreenOnceAndThePageIsTold",
   ])

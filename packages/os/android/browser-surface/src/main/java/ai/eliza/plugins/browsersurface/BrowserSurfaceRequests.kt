@@ -96,6 +96,7 @@ object BrowserSurfaceRequests {
     const val CERTIFICATE_REFUSED = "The website's security certificate was not accepted."
     const val FLAGGED_UNSAFE = "The website was reported as unsafe."
     const val INSECURE_ONLY = "The website has no secure version."
+    const val MOVED_TOO_OFTEN = "The website sent the page on too many times."
 
     val TEXT_ZOOM = 50..300
     const val WEBVIEW_SHELL = "org.chromium.webview_shell"

@@ -270,6 +270,11 @@ export interface BrowserDockState {
   bounds: { x: number; y: number; width: number; height: number };
 }
 
+export type OpenedBrowser = {
+  readonly status: "dispatched";
+  readonly reportsClosing: boolean;
+};
+
 export interface ElizaSurfaceManagerPlugin {
   getBrowserHelperEntryState(): Promise<{
     permissionGranted: boolean;
@@ -327,10 +332,8 @@ export interface ElizaSurfaceManagerPlugin {
   ): Promise<void>;
   openIdentityProvider(
     options: SurfaceIdOptions & { requestId: string },
-  ): Promise<{ status: "dispatched" }>;
-  openPageInBrowser(
-    options: SurfaceIdOptions,
-  ): Promise<{ status: "dispatched" }>;
+  ): Promise<OpenedBrowser>;
+  openPageInBrowser(options: SurfaceIdOptions): Promise<OpenedBrowser>;
   openExternalLink(
     options: SurfaceIdOptions & { url: string },
   ): Promise<{ status: "dispatched" }>;
