@@ -148,7 +148,7 @@ export const EditPreview = Schema.Struct({
   height: Count,
   reduced: Schema.Boolean,
   maxEdge: Count,
-  filter: Schema.String,
+  filter: Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== "")),
   canReplace: Schema.optionalKey(Schema.Boolean),
 })
 export const EditReceipt = Schema.Struct({
