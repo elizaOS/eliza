@@ -107,7 +107,7 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
         }
         const row: GoalViewRow = {
           ownerId,
-          goalId: decoded.value.goalId.replace(/[\u00ad\u200b-\u200f\u2060-\u206f\uufeff]/gu, "").trim(),
+          goalId: decoded.value.goalId.replace(/[\u00ad\u200b-\u200f\u2060-\u206f\ufeff]/gu, "").trim(),
           title: decoded.value.title.trim(),
           goalStatus: decoded.value.goalStatus ?? "GoalActive",
           goalReview: decoded.value.goalReview ?? "ReviewIdle",
