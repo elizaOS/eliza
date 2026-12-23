@@ -1589,7 +1589,7 @@ module node {
     }
 
     async getTasks(params: Parameters<IDatabaseAdapter["getTasks"]>[0]): Promise<Task[]> {
-      if (params.agentIds.length > 0 && !params.agentIds.includes(this.actor.agentId as UUID)) return []
+      if (!params.agentIds.includes(this.actor.agentId as UUID)) return []
       const res = await this.requireOpen().query<ScopedDataRow<Task>>(
         `SELECT tenant_id, agent_id, data FROM eliza_tasks
          WHERE tenant_id = $1 AND agent_id = $2
