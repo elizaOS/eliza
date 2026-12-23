@@ -631,9 +631,12 @@ function isReservedRfc2606Host(lowerHost: string): boolean {
 
 function isIgnoredHost(lowerHost: string, ignoreHosts: readonly string[]): boolean {
   for (const pattern of ignoreHosts) {
-    const clean = pattern.startsWith("*.") ? pattern.slice(2) : pattern;
+    const wildcard = pattern.startsWith("*.");
+    const clean = wildcard ? pattern.slice(2) : pattern;
     if (!clean) continue;
-    if (lowerHost === clean || lowerHost.endsWith(`.${clean}`)) return true;
+    // A `*.domain` pattern covers subdomains only; the bare domain needs
+    // its own exact entry, as the manifest docs distinguish the two forms.
+    if (lowerHost.endsWith(`.${clean}`) || (!wildcard && lowerHost === clean)) return true;
   }
   return false;
 }
