@@ -62,12 +62,12 @@ export function registerSignalAccountConnector(runtime: IAgentRuntime, account: 
     },
     fetchMessages: async (_context, params) => {
       const chat = params.target.channelId
-      if (chat === undefined) return []
+      if (chat === undefined || (params.target.accountId !== undefined && params.target.accountId !== accountId)) return []
       const page = await runPromise(account.history(chat, params.cursor ?? "", bounded(params.limit)))
       return page.messages.map(memoryOf)
     },
     searchMessages: async (_context, params) => {
-      if (params.query.trim() === "") return []
+      if (params.query.trim() === "" || (params.target?.accountId !== undefined && params.target.accountId !== accountId)) return []
       const page = await runPromise(account.search(params.query.trim(), params.target?.channelId ?? "", params.cursor ?? "", bounded(params.limit)))
       return page.messages.map(memoryOf)
     },
