@@ -233,13 +233,18 @@ module edge {
     }
     const named = (year: string | undefined, month: number, day: number, source: string) => {
       if (year === undefined) return yearless(month, day, source)
+      if (year.length === 2) {
+        dates.push({})
+        if (context !== undefined) disclosures.push(`A two-digit year such as “${source.trim()}” does not name a century. Enter the date yourself.`)
+        return
+      }
       const value = civilDate(Number(year), month, day)
       dates.push(value === undefined ? {} : { value })
     }
-    for (const match of text.matchAll(new RegExp(`\\b${monthPattern}[ \\t]+(\\d{1,2})(?:st|nd|rd|th)?(?:,?[ \\t]+(\\d{4}))?\\b`, "gi"))) {
+    for (const match of text.matchAll(new RegExp(`\\b${monthPattern}[ \\t]+(\\d{1,2})(?:st|nd|rd|th)?(?:,?[ \\t]+(\\d{4}|\\d{2})(?!\\d|:))?\\b`, "gi"))) {
       named(match[3], monthIndex(match[1] ?? ""), Number(match[2]), match[0])
     }
-    for (const match of text.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[ \\t]+${monthPattern}(?:,?[ \\t]+(\\d{4}))?\\b`, "gi"))) {
+    for (const match of text.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[ \\t]+${monthPattern}(?:,?[ \\t]+(\\d{4}|\\d{2})(?!\\d|:))?\\b`, "gi"))) {
       named(match[3], monthIndex(match[2] ?? ""), Number(match[1]), match[0])
     }
     if (/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/.test(text)) {
