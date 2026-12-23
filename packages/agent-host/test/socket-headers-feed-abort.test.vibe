@@ -1,0 +1,121 @@
+// spec/agent/access/transport.md, "Story: Answer each local request exactly once"; spec/agent/access/transport.md, "Story: Stream a response and end it once"; spec/agent/conversation/events.md, "Story: Hear about my conversations while my screen is open"
+import { assert, it } from "@effect/vitest"
+import { host } from "./support/kernel.vibe"
+
+module node {
+  import { EventEmitter } from "node:events"
+  import { Redacted } from "effect"
+  import { Exchanges, parseFrame, receive, type Connection, type Peer } from "../src/access/socket.vibe"
+  import type { EventSubscriptions } from "../src/access/events-port.vibe"
+
+  class StubPeer extends EventEmitter implements Peer {
+    writableNeedDrain = false
+    destroyed = false
+    destroy(): void {
+      this.destroyed = true
+    }
+  }
+
+  export async function runSocketCheck() {
+    const dupReq = parseFrame(new TextEncoder().encode(JSON.stringify({
+      id: "req-1",
+      method: "http_request",
+      payload: {
+        path: "/api/views",
+        method: "POST",
+        headers: {
+          authorization: "Bearer tok",
+          "x-elizaos-client-id": "victim",
+          "X-ElizaOS-Client-Id": "attacker",
+        },
+      },
+    })))
+
+    const dupSub = parseFrame(new TextEncoder().encode(JSON.stringify({
+      id: "sub-1",
+      method: "events_subscribe",
+      payload: {
+        streams: ["conversation"],
+        headers: {
+          authorization: "Bearer tok",
+          "x-custom": "a",
+          "X-Custom": "b",
+        },
+      },
+    })))
+
+    const exchanges = new Exchanges()
+    exchanges.listen("PrivateSocket")
+    exchanges.close()
+    let subscribeCalls = 0
+    const events: EventSubscriptions = {
+      subscribe: () => {
+        subscribeCalls += 1
+        return {
+          async *[Symbol.asyncIterator]() {},
+        }
+      },
+    }
+    const connection: Connection = { conn: 99, socket: new StubPeer(), handler: new AbortController() }
+    const subFrame = parseFrame(new TextEncoder().encode(JSON.stringify({
+      id: "sub-closed",
+      method: "events_subscribe",
+      payload: { streams: ["conversation"], headers: { authorization: "Bearer tok" } },
+    })))
+    receive(exchanges, connection, subFrame, async () => new Response("ok"), { token: Redacted.make("tok"), events })
+
+    const streamExchanges = new Exchanges()
+    streamExchanges.listen("PrivateSocket")
+    const streamHandler = new AbortController()
+    const streamConn: Connection = { conn: 1, socket: new StubPeer(), handler: streamHandler }
+    streamExchanges.accept(1, {
+      write: () => undefined,
+      abort: () => streamHandler.abort(),
+      finish: () => undefined,
+      cut: () => streamHandler.abort(),
+    })
+    const streamReq = parseFrame(new TextEncoder().encode(JSON.stringify({
+      id: "stream-1",
+      method: "http_request_stream",
+      payload: { path: "/api/echo", method: "GET", headers: { authorization: "Bearer tok" } },
+    })))
+    const done = Promise.withResolvers<void>()
+    let cancelled = false
+    receive(streamExchanges, streamConn, streamReq, async () => {
+      const body = new ReadableStream<Uint8Array>({
+        pull: () => new Promise<void>(() => undefined),
+        cancel: () => {
+          cancelled = true
+          done.resolve()
+        },
+      })
+      const resp = new Response(body, { status: 200 })
+      streamHandler.abort(new Error("pre-aborted-after-route"))
+      return resp
+    }, { token: Redacted.make("tok"), events })
+    const streamOutcome = await Promise.race([
+      done.promise.then(() => "cancelled"),
+      new Promise<string>((resolve) => setTimeout(() => resolve("hung"), 500)),
+    ])
+
+    return {
+      dupReqKind: dupReq.kind,
+      dupSubKind: dupSub.kind,
+      subFrameKind: subFrame.kind,
+      subscribeCalls,
+      streamOutcome,
+      cancelled,
+    }
+  }
+}
+import { runSocketCheck } from node
+
+it.effect('rejects case-colliding duplicate non-Authorization headers, skips subscribe on closed connections, and cancels aborted response streams (spec/agent/access/transport.md, "Story: Answer each local request exactly once")', effect () => {
+  const outcome = try host("socket security check", () => runSocketCheck())
+  assert.strictEqual(outcome.dupReqKind, "unreadable")
+  assert.strictEqual(outcome.dupSubKind, "unreadable")
+  assert.strictEqual(outcome.subFrameKind, "subscribe")
+  assert.strictEqual(outcome.subscribeCalls, 0)
+  assert.strictEqual(outcome.streamOutcome, "cancelled")
+  assert.strictEqual(outcome.cancelled, true)
+})

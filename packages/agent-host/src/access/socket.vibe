@@ -47,9 +47,14 @@ module node {
     | { readonly kind: "subscribe"; readonly id: string; readonly streams: readonly string[]; readonly clientId: string | undefined; readonly authorization: string | undefined }
     | { readonly kind: "unreadable"; readonly id: string | undefined }
 
-  function authorizationOf(headers: Readonly<Record<string, string>>): { readonly value: string | undefined } | undefined {
-    const found = Object.entries(headers).filter(([key]) => key.toLowerCase() === "authorization")
-    return found.length > 1 ? undefined : { value: found[0]?.[1] }
+  function normalizedHeaders(headers: Readonly<Record<string, string>>): Map<string, string> | undefined {
+    const normalized = new Map<string, string>()
+    for (const [key, value] of Object.entries(headers)) {
+      const lower = key.toLowerCase()
+      if (normalized.has(lower)) return undefined
+      normalized.set(lower, value)
+    }
+    return normalized
   }
 
   export function parseFrame(frame: Uint8Array): Parsed {
@@ -62,20 +67,20 @@ module node {
     if (decoded._tag !== "Some") return unreadable
     const { value } = decoded
     if (value.method === "events_subscribe") {
-      const authorization = authorizationOf(value.payload.headers ?? {})
-      if (authorization === undefined) return unreadable
-      return { kind: "subscribe", id: value.id, streams: value.payload.streams, clientId: value.payload.clientId, authorization: authorization.value }
+      const headers = normalizedHeaders(value.payload.headers ?? {})
+      if (headers === undefined) return unreadable
+      return { kind: "subscribe", id: value.id, streams: value.payload.streams, clientId: value.payload.clientId, authorization: headers.get("authorization") }
     }
     const { payload } = value
-    const authorization = authorizationOf(payload.headers)
-    if (authorization === undefined) return unreadable
+    const headers = normalizedHeaders(payload.headers)
+    if (headers === undefined) return unreadable
     const body = payload.body !== undefined ? Buffer.from(payload.body)
       : payload.bodyBase64 !== undefined ? Buffer.from(payload.bodyBase64, "base64") : undefined
     if (payload.bodyBase64 !== undefined && body?.toString("base64") !== payload.bodyBase64) return unreadable
     return {
       kind: "request", id: value.id,
-      call: { target: payload.path, method: payload.method, streamed: value.method === "http_request_stream", authorization: authorization.value, body,
-        headers: new Map(Object.entries(payload.headers).map(([key, header]) => [key.toLowerCase(), header])) },
+      call: { target: payload.path, method: payload.method, streamed: value.method === "http_request_stream", authorization: headers.get("authorization"), body,
+        headers },
     }
   }
 
@@ -206,7 +211,9 @@ module node {
     }
 
     opensFeed(conn: number): boolean {
-      return admit(conn, { tag: "EventsSubscribe" }, feedCount(this.#state)).stage.tag === "Feeding"
+      return this.#open.has(conn) &&
+        enabled(this.#state, { type: "receive", conn, inbound: { tag: "EventsSubscribe" } }) &&
+        admit(conn, { tag: "EventsSubscribe" }, feedCount(this.#state)).stage.tag === "Feeding"
     }
 
     receive(conn: number, id: string | undefined, inbound: Inbound, detail: Detail = {}): boolean {
@@ -261,17 +268,31 @@ module node {
       const response = await runUntilAbort(signal, () => route(call, signal))
       const head = { status: response.status, statusText: response.statusText, headers: Object.fromEntries(response.headers) }
       if (!call.streamed) {
-        const body = await runUntilAbort(signal, () => response.text())
+        let body: string
+        try {
+          body = await runUntilAbort(signal, () => response.text())
+        } catch (failure) {
+          void response.body?.cancel().catch(() => undefined)
+          throw failure
+        }
         exchanges.respond(conn, { ...head, body })
         return
       }
-      if (!exchanges.head(conn, head)) return
+      if (!exchanges.head(conn, head)) {
+        void response.body?.cancel().catch(() => undefined)
+        return
+      }
       if (response.body !== null) {
+        if (signal.aborted) {
+          await response.body.cancel().catch(() => undefined)
+          throw signal.reason
+        }
         const reader = response.body.getReader()
         const cancel = () => { void reader.cancel().catch(() => undefined) }
         signal.addEventListener("abort", cancel, { once: true })
         try {
           for (;;) {
+            if (signal.aborted) throw signal.reason
             const { done, value } = await reader.read()
             if (done) break
             if (!exchanges.chunk(conn, value)) return
