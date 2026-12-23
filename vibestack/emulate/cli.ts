@@ -164,6 +164,12 @@ function parseHeaderFlags(rawHeaders: readonly string[]): Record<string, string>
     const key = raw.slice(0, colon).trim();
     const val = raw.slice(colon + 1).trim();
     if (!key) throw new Error("Invalid --header flag: header name cannot be empty");
+    if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(key)) {
+      throw new Error(`Invalid --header flag: invalid header name "${key}"`);
+    }
+    if (/[\r\n\0]/.test(val)) {
+      throw new Error(`Invalid --header flag: header value for "${key}" cannot contain line breaks`);
+    }
     out[key] = val;
   }
   return out;
