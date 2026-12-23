@@ -1,0 +1,18 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"
+import { assert, it } from "@effect/vitest"
+import { RoutesRequest } from "../src/index.vibe"
+
+it('a routes departure names an instant that exists (spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once")', () => {
+  const decode = Schema.decodeUnknownOption(RoutesRequest)
+  const request = (departAt: string) => ({
+    from: { latitude: 0, longitude: 0 },
+    to: { latitude: 1, longitude: 1 },
+    mode: "drive",
+    departAt,
+  })
+  for (const bad of ["2026-02-30T10:00:00Z", "2026-01-01T24:00:00Z", "2026-04-31T10:00+07:00"]) {
+    assert.isTrue(Option.isNone(decode(request(bad))))
+  }
+  assert.isTrue(Option.isSome(decode(request("2024-02-29T10:00:00Z"))))
+  assert.isTrue(Option.isSome(decode(request("2026-03-02T10:00+07:00"))))
+})
