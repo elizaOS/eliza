@@ -164,3 +164,24 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
     })
   }
 })
+
+it.effect(`Page same-millisecond memories past an uppercase UUID cursor without losing the next row (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("cursor.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(tryPromise(async () => {
+        const upper = "BBBBBBBB-0000-0000-0000-0000000000B1" as UUID
+        const lower = "aaaaaaaa-0000-0000-0000-0000000000a2" as UUID
+        await adapter.createMemories([
+          { tableName: "messages", memory: { id: upper, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "upper" }, createdAt: 100 } },
+          { tableName: "messages", memory: { id: lower, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "lower" }, createdAt: 100 } },
+        ])
+        const first = await adapter.getMemories({ tableName: "messages", orderDirection: "desc", limit: 1 })
+        assert.deepStrictEqual(first.map((m) => m.id), [upper])
+        const second = await adapter.getMemories({ tableName: "messages", orderDirection: "desc", limit: 1, cursor: { createdAt: 100, id: upper } })
+        assert.deepStrictEqual(second.map((m) => m.id), [lower])
+      }), orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})

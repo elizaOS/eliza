@@ -767,7 +767,7 @@ module node {
       )
       const asc = params.orderDirection === "asc"
       const sort = asc ? "ASC" : "DESC"
-      const rows = this.openDb().prepare(`SELECT data FROM eliza_memories ${where} ORDER BY created_at ${sort}, id ${sort}`).all(...args)
+      const rows = this.openDb().prepare(`SELECT data FROM eliza_memories ${where} ORDER BY created_at ${sort}, lower(id) ${sort}`).all(...args)
       const allowedRooms = params.entityId !== undefined ? new Set(await this.getRoomsForParticipants([params.entityId])) : undefined
       const queryLower = params.textContains?.trim().toLowerCase()
       const cursor = params.cursor
@@ -776,7 +776,9 @@ module node {
         .filter((mem) => {
           if (cursor) {
             const ts = mem.createdAt ?? 0
-            const cmp = (mem.id ?? "").localeCompare(cursor.id)
+            const tieId = (mem.id ?? "").toLowerCase()
+            const cursorId = cursor.id.toLowerCase()
+            const cmp = tieId < cursorId ? -1 : tieId > cursorId ? 1 : 0
             const passes = asc ? (ts > cursor.createdAt || (ts === cursor.createdAt && cmp > 0)) : (ts < cursor.createdAt || (ts === cursor.createdAt && cmp < 0))
             if (!passes) return false
           }
