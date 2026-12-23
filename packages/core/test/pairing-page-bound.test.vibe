@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPairingPageBound } from "../src/types/pairing.vibe"
+
+it("NaN pairing page bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedPairingPageBound(Number.NaN, 50), 50)
+  assert.strictEqual(boundedPairingPageBound(Number.POSITIVE_INFINITY, 50), 50)
+  assert.strictEqual(boundedPairingPageBound(undefined, 0), 0)
+  assert.strictEqual(boundedPairingPageBound(10, 50), 10)
+})

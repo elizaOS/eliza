@@ -46,6 +46,10 @@ export interface PairingAllowlistEntry {
 
 export const DEFAULT_PAIRING_PAGE_LIMIT = 50
 
+export function boundedPairingPageBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export const MAX_PAIRING_PAGE_LIMIT = 100
 
 export interface PairingPageOptions {
@@ -88,8 +92,8 @@ export error InvalidPairingPageOptions { message: string }
 export effect function normalizePairingPageOptions(
   options: PairingPageOptions = {},
 ): Required<PairingPageOptions>!InvalidPairingPageOptions {
-  const limit = options.limit ?? DEFAULT_PAIRING_PAGE_LIMIT
-  const offset = options.offset ?? 0
+  const limit = boundedPairingPageBound(options.limit, DEFAULT_PAIRING_PAGE_LIMIT)
+  const offset = boundedPairingPageBound(options.offset, 0)
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_PAIRING_PAGE_LIMIT) {
     throw new InvalidPairingPageOptions({ message: `Pairing page limit must be an integer between 1 and ${MAX_PAIRING_PAGE_LIMIT}` })
   }
