@@ -129,10 +129,14 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
     if (keyword === "description" || keyword === "title") continue
     if (keyword === "required") {
       all.add("RequiredConstraint")
-      if (Array.isArray(value) && value.some((name) => typeof name !== "string" || !isSchemaNode(node.properties) || !Object.hasOwn(node.properties, name))) {
+      if (Array.isArray(value) && value.length > 0 && (union !== undefined || value.some((name) => typeof name !== "string" || !isSchemaNode(node.properties) || !Object.hasOwn(node.properties, name)))) {
         omitted.add("RequiredConstraint")
       }
       continue
+    }
+    if (union !== undefined && (keyword === "properties" || keyword === "additionalProperties" || keyword === "items")) {
+      all.add("BoundsConstraint")
+      if (keyword !== "properties" || (isSchemaNode(value) && Object.keys(value).length > 0)) omitted.add("BoundsConstraint")
     }
     if (keyword === "anyOf" && union !== undefined && node.oneOf === undefined) {
       all.add("UnionConstraint")
