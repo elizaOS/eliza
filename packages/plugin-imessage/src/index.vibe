@@ -159,6 +159,7 @@ export {
 export {
   connectIMessageAccount,
   ContextWindowTracker,
+  dedupeResolvedTargets,
   DEFAULT_HEARTBEAT_INTERVAL_MS,
   IMESSAGE_ATTACHMENT_READ_MAX_ATTEMPTS,
   IMESSAGE_INBOUND_PERSIST_MAX_ATTEMPTS,

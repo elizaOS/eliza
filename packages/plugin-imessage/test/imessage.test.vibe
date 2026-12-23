@@ -23,6 +23,7 @@ import {
   classifyBlooioDispatchReceipt,
   createIMessageConnectorAccountProvider,
   decodeAttributedBody,
+  dedupeResolvedTargets,
   deleteContact,
   formatPhoneNumber,
   handleBlooioRequest,
@@ -881,3 +882,15 @@ it.live(
   'Optimized actions, providers, setup/data/local routes, contacts CRUD, accounts, and adapters (spec/imessage/context.md, "Story: Keep iMessage provider context windows bounded and deduplicated"; spec/imessage/context.md, "Story: Enforce fail-closed setup status, pagination bounds, and contact identifier safety")',
   () => tryPromise(() => runActionsProvidersRoutesJourney()),
 )
+
+it.effect("Resolved-target dedupe keeps distinct id-less candidates of the same kind", effect () => {
+  const deduped = dedupeResolvedTargets([
+    { target: { source: "imessage" }, label: "First", kind: "contact", score: 0.9 },
+    { target: { source: "imessage" }, label: "Second", kind: "contact", score: 0.8 },
+    { target: { source: "imessage", channelId: "+15551234567" }, label: "Alice", kind: "phone", score: 0.7 },
+    { target: { source: "imessage", channelId: "+15551234567" }, label: "Alice again", kind: "phone", score: 0.95 },
+  ])
+  try Effect.try(() => {
+    assert.deepStrictEqual(deduped.map((t) => t.label), ["First", "Second", "Alice again"])
+  })
+})

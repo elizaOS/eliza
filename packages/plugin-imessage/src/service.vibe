@@ -478,6 +478,30 @@ function contactTarget(handle: string, label: string | undefined, score: number)
   }
 }
 
+export function dedupeResolvedTargets(
+  candidates: readonly MessageConnectorTarget[],
+): MessageConnectorTarget[] {
+  const deduped: MessageConnectorTarget[] = []
+  const indexByKey = new Map<string, number>()
+  for (const candidate of candidates) {
+    const channelId = candidate.target.channelId?.trim() ? candidate.target.channelId : undefined
+    const entityId = candidate.target.entityId?.trim() ? candidate.target.entityId : undefined
+    if (channelId === undefined && entityId === undefined) {
+      deduped.push(candidate)
+      continue
+    }
+    const key = `${channelId ?? ""}|${entityId ?? ""}|${candidate.kind}`
+    const existingIndex = indexByKey.get(key)
+    if (existingIndex === undefined) {
+      indexByKey.set(key, deduped.length)
+      deduped.push(candidate)
+    } else if ((candidate.score ?? 0) > (deduped[existingIndex].score ?? 0)) {
+      deduped[existingIndex] = candidate
+    }
+  }
+  return deduped
+}
+
 function chatTarget(chat: IMessageChat, contacts: ContactsMap): MessageConnectorTarget {
   const participants = chat.participants.map((p) => normalizeIMessageConnectorHandle(p.handle))
   const primaryHandle = participants[0]
@@ -922,13 +946,7 @@ function buildConnectorReadHooks(imsg: IMessageService) {
           candidates.push({ ...candidate, score: Math.max(candidate.score ?? 0, 0.78) })
         }
       }
-      const byKey = new Map<string, MessageConnectorTarget>()
-      for (const candidate of candidates) {
-        const key = `${candidate.target.channelId ?? ""}|${candidate.target.entityId ?? ""}|${candidate.kind}`
-        const existing = byKey.get(key)
-        if (existing === undefined || (candidate.score ?? 0) > (existing.score ?? 0)) byKey.set(key, candidate)
-      }
-      return Array.from(byKey.values())
+      return dedupeResolvedTargets(candidates)
     },
     listRecentTargets: async () => {
       const contacts = imsg.getContacts()
