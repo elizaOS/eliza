@@ -204,9 +204,13 @@ function approvalStatus(state: P.ApprovalState): "pending" | "approved" | "denie
 }
 
 function approvalsView(row: RunRow) {
+  const pending = row.approvals.filter((approval) => approvalStatus(approval.machine.canonical) === "pending")
+  const decided = row.approvals.filter((approval) => approvalStatus(approval.machine.canonical) !== "pending")
+  const kept = new Set([...pending, ...decided.slice(-Math.max(0, 100 - pending.length))])
+  const shown = row.approvals.length <= 100 ? row.approvals : row.approvals.filter((approval) => kept.has(approval))
   return {
     runId: row.id, workflowId: row.workflowId, workflowVersionId: versionId(row.version), finished: row.finished, cancellationRequested: row.cancellationRequestedAt !== undefined,
-    approvals: row.approvals.map((approval) => ({
+    approvals: shown.map((approval) => ({
       runId: row.id, workflowId: row.workflowId, workflowVersionId: versionId(row.version), nodeId: approval.nodeId, iteration: approval.iteration,
       requestDigest: approval.requestDigest, status: approvalStatus(approval.machine.canonical), title: approval.title, summary: approval.summary,
       operation: approval.operation, target: approval.target, account: approval.account, supported: approval.machine.supported, expiresAt: approval.expiresAt,
