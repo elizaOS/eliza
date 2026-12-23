@@ -16,6 +16,7 @@ import {
   type SessionTargetKind as SpecSessionTargetKind,
 } from "../gen/computerUse__sessions.effect.vibe"
 import { nextUniqueId, sha256Hex } from "./platform-native.vibe"
+import { compareComputerUseName } from "./name-order.vibe"
 
 export const COMPUTER_USE_INTERACTION_CONTRACT_VERSION = "2.0.0"
 
@@ -405,7 +406,7 @@ export class ComputerUseSessionManager {
 
   list(): ComputerUseSessionSnapshot[] {
     return [...this.sessions.values()]
-      .sort((a, b) => a.id.localeCompare(b.id))
+      .sort((a, b) => compareComputerUseName(a.id, b.id))
       .map((rec) => {
         this.syncLeaseExpiry(rec)
         return this.toSnapshot(rec)
