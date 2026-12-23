@@ -391,11 +391,16 @@ export function sendBytes(
 ): void {
   if (res.writableEnded || res.destroyed) return;
   const buf = Buffer.isBuffer(data) ? data : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  const extra = Object.fromEntries(
+    Object.entries(extraHeaders ?? {}).filter(
+      ([key]) => key.toLowerCase() !== "content-type" && key.toLowerCase() !== "content-length",
+    ),
+  );
   res.writeHead(status, {
     ...CORS_HEADERS,
+    ...extra,
     "content-type": contentType,
     "content-length": String(buf.byteLength),
-    ...extraHeaders,
   });
   res.end(buf);
 }
