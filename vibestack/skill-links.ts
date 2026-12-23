@@ -403,9 +403,9 @@ function editAgentHooks(project: string, warn: (message: string) => void, remove
     const { group, event, entry } = AGENT_HOOKS[host];
     const where = path.join(project, file);
     const text = readText(where);
-    if (text === undefined && take) continue;
+    if (take && (text === undefined || text.trim() === "")) continue;
     let json: unknown;
-    try { json = text === undefined ? (host === "cursor" ? { version: 1 } : {}) : JSON.parse(text); } catch { json = undefined; }
+    try { json = text === undefined || text.trim() === "" ? (host === "cursor" ? { version: 1 } : {}) : JSON.parse(text); } catch { json = undefined; }
     const holder = !isObject(json) ? undefined : group === undefined ? json : json[group] ?? {};
     if (!isObject(json) || !isObject(holder) || !(holder[event] === undefined || Array.isArray(holder[event]))) {
       warn(`Preserved ${file}. Expected a JSON object with a list at ${group === undefined ? "" : `${group}.`}${event}, so its worktree hook is not set.`);
