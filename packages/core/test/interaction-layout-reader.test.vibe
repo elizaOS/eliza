@@ -1,0 +1,386 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  renderContentInteractionsAsPlainText,
+  renderInteractionsAsPlainText,
+  toNeutralLayoutOrThrow,
+  toPlainTextFallback,
+} from "../src/messaging/interaction-layout.vibe"
+
+const posing = (value: unknown): never => value as never
+
+describe("interaction layout shared reader", () => {
+  it("keeps genuine blocks exactly as a positive control", () => {
+    assert.deepStrictEqual(
+      toNeutralLayoutOrThrow({
+        kind: "choice",
+        id: "c1",
+        scope: "s",
+        prompt: "Pick one",
+        options: [
+          { value: "a", label: "A" },
+          { value: "b", label: "B" },
+        ],
+      }),
+      {
+        text: "Pick one",
+        rows: [
+          {
+            buttons: [
+              { label: "A", callbackData: "ia1:a", style: "secondary" },
+              { label: "B", callbackData: "ia1:b", style: "secondary" },
+            ],
+          },
+        ],
+        needsFallback: false,
+      },
+    )
+    assert.strictEqual(
+      toPlainTextFallback({
+        kind: "choice",
+        id: "c1",
+        scope: "s",
+        prompt: "Pick one",
+        options: [{ value: "a", label: "A" }],
+        allowCustom: true,
+      }),
+      "Pick one\n1. A\nReply with a number or your own answer.",
+    )
+    assert.deepStrictEqual(
+      toNeutralLayoutOrThrow(
+        {
+          kind: "followups",
+          id: "f1",
+          options: [{ kind: "navigate", payload: "/dash", label: "Dash" }],
+        },
+        { resolveNavigateUrl: (payload) => `https://example.com${payload}` },
+      ),
+      {
+        rows: [
+          {
+            buttons: [
+              { label: "Dash", url: "https://example.com/dash", style: "secondary" },
+            ],
+          },
+        ],
+      },
+    )
+    assert.deepStrictEqual(
+      toNeutralLayoutOrThrow({
+        kind: "secret",
+        id: "s1",
+        secretKind: "oauth",
+        provider: "github",
+        reason: "Connect please",
+        url: "https://example.com/auth",
+      }),
+      {
+        text: "Connect please",
+        rows: [
+          {
+            buttons: [
+              {
+                label: "Connect github",
+                url: "https://example.com/auth",
+                style: "primary",
+              },
+            ],
+          },
+        ],
+        needsFallback: false,
+      },
+    )
+    assert.deepStrictEqual(
+      renderContentInteractionsAsPlainText(
+        {
+          text: "hi",
+          interactions: [{ kind: "task", threadId: "t1", title: "Ship it" }],
+        },
+        { resolveUrl: () => "https://example.com/task" },
+      ),
+      { text: "hi\n\nShip it\nhttps://example.com/task", hadBlocks: true },
+    )
+  })
+
+  it("reads no block from an unknown, padded or posing kind", () => {
+    assert.deepStrictEqual(
+      toNeutralLayoutOrThrow(posing({ kind: "bogus", options: [] })),
+      { rows: [], needsFallback: true },
+    )
+    assert.isUndefined(
+      toPlainTextFallback(
+        posing({
+          kind: " choice ",
+          prompt: "Pick",
+          options: [{ value: "a", label: "A" }],
+        }),
+      ),
+    )
+    assert.deepStrictEqual(toNeutralLayoutOrThrow(posing(null)), {
+      rows: [],
+      needsFallback: true,
+    })
+    assert.deepStrictEqual(
+      toNeutralLayoutOrThrow(
+        posing(
+          Object.create({
+            kind: "choice",
+            prompt: "Pick",
+            options: [{ value: "a", label: "A" }],
+          }),
+        ),
+      ),
+      { rows: [], needsFallback: true },
+    )
+    const arrayHeld: unknown[] & Record<string, unknown> = []
+    arrayHeld.kind = "choice"
+    arrayHeld.options = [{ value: "a", label: "A" }]
+    assert.deepStrictEqual(toNeutralLayoutOrThrow(posing(arrayHeld)), {
+      rows: [],
+      needsFallback: true,
+    })
+  })
+
+  it("never invokes an accessor field", () => {
+    let hits = 0
+    const block: Record<string, unknown> = {
+      kind: "choice",
+      options: [{ value: "a", label: "A" }],
+    }
+    Object.defineProperty(block, "prompt", {
+      enumerable: true,
+      get: () => {
+        hits += 1
+        return "posed prompt"
+      },
+    })
+    assert.isUndefined(toNeutralLayoutOrThrow(posing(block)).text)
+    assert.strictEqual(hits, 0)
+    const content: Record<string, unknown> = { text: "hi" }
+    Object.defineProperty(content, "interactions", {
+      enumerable: true,
+      get: () => {
+        hits += 1
+        return [{ kind: "task", threadId: "t1", title: "Ship it" }]
+      },
+    })
+    assert.deepStrictEqual(
+      renderContentInteractionsAsPlainText(posing(content)),
+      { text: "hi", hadBlocks: false },
+    )
+    assert.strictEqual(hits, 0)
+  })
+
+  it("drops posing options instead of splitting or blanking them", () => {
+    assert.deepStrictEqual(
+      toNeutralLayoutOrThrow(
+        posing({ kind: "choice", prompt: "Pick", options: "ab" }),
+      ),
+      { text: "Pick", rows: [], needsFallback: true },
+    )
+    assert.deepStrictEqual(
+      toNeutralLayoutOrThrow({
+        kind: "choice",
+        id: "c1",
+        scope: "s",
+        prompt: "  ",
+        options: [
+          { value: "", label: "" },
+          { value: " b ", label: " B " },
+        ],
+      }),
+      {
+        text: undefined,
+        rows: [
+          {
+            buttons: [
+              { label: "B", callbackData: "ia1:b", style: "secondary" },
+            ],
+          },
+        ],
+        needsFallback: true,
+      },
+    )
+    assert.strictEqual(
+      toPlainTextFallback({
+        kind: "choice",
+        id: "c1",
+        scope: "s",
+        prompt: "Pick",
+        options: [
+          { value: "a", label: "" },
+          { value: "b", label: " B " },
+        ],
+      }),
+      "Pick\n1. B\nReply with a number.",
+    )
+  })
+
+  it("reads the custom-answer flag only as a genuine boolean", () => {
+    assert.strictEqual(
+      toPlainTextFallback(
+        posing({
+          kind: "choice",
+          prompt: "Pick",
+          options: [{ value: "a", label: "A" }],
+          allowCustom: "false",
+        }),
+      ),
+      "Pick\n1. A\nReply with a number.",
+    )
+  })
+
+  it("reads followup kinds past padding and case, and no unknown kind", () => {
+    assert.deepStrictEqual(
+      toNeutralLayoutOrThrow(
+        posing({
+          kind: "followups",
+          options: [
+            { kind: " Navigate ", payload: " /dash ", label: " Dash " },
+            { kind: "bogus", payload: "p", label: "Nope" },
+            { kind: "reply", payload: "", label: "" },
+          ],
+        }),
+        { resolveNavigateUrl: (payload) => `https://example.com${payload}` },
+      ),
+      {
+        rows: [
+          {
+            buttons: [
+              { label: "Dash", url: "https://example.com/dash", style: "secondary" },
+            ],
+          },
+        ],
+      },
+    )
+  })
+
+  it("treats blank urls and labels as absent", () => {
+    assert.deepStrictEqual(
+      toNeutralLayoutOrThrow({
+        kind: "secret",
+        id: "s1",
+        secretKind: "secret",
+        reason: "why",
+        url: "  ",
+      }),
+      { text: "why", rows: [], needsFallback: true },
+    )
+    assert.strictEqual(
+      toPlainTextFallback({
+        kind: "secret",
+        id: "s1",
+        secretKind: "secret",
+        reason: "why",
+        url: " ",
+      }),
+      "why\nA secure link for this is not available here yet.",
+    )
+    assert.deepStrictEqual(
+      toNeutralLayoutOrThrow(
+        { kind: "form", id: "f1", title: "Details", submitLabel: " ", fields: [] },
+        { resolveUrl: () => "https://example.com/form" },
+      ).rows,
+      [
+        {
+          buttons: [
+            { label: "Open form", url: "https://example.com/form", style: "primary" },
+          ],
+        },
+      ],
+    )
+    assert.isUndefined(
+      toPlainTextFallback(
+        { kind: "task", threadId: "t1", title: " " },
+        { resolveUrl: () => "https://example.com/task" },
+      ),
+    )
+  })
+
+  it("reads resolver answers only as genuine non-blank text", () => {
+    assert.deepStrictEqual(
+      toNeutralLayoutOrThrow(
+        { kind: "form", id: "f1", title: "Details", fields: [] },
+        { resolveUrl: () => "  " },
+      ),
+      {
+        text: "Details\n\nReply with your answer.",
+        rows: [],
+        needsFallback: true,
+      },
+    )
+    assert.isUndefined(
+      toPlainTextFallback(
+        { kind: "task", threadId: "t1", title: "Ship it" },
+        posing({ resolveUrl: () => 42 }),
+      ),
+    )
+    assert.isUndefined(
+      toPlainTextFallback(
+        { kind: "task", threadId: "t1", title: "Ship it" },
+        {
+          resolveUrl: () => {
+            throw new Error("boom")
+          },
+        },
+      ),
+    )
+  })
+
+  it("reads layout options only as own genuine values", () => {
+    let hits = 0
+    const opts: Record<string, unknown> = {}
+    Object.defineProperty(opts, "maxButtonsPerRow", {
+      enumerable: true,
+      get: () => {
+        hits += 1
+        return 1
+      },
+    })
+    const layout = toNeutralLayoutOrThrow(
+      {
+        kind: "choice",
+        id: "c1",
+        scope: "s",
+        options: [
+          { value: "a", label: "A" },
+          { value: "b", label: "B" },
+        ],
+      },
+      posing(opts),
+    )
+    assert.strictEqual(layout.rows.length, 1)
+    assert.strictEqual(hits, 0)
+    assert.strictEqual(
+      toNeutralLayoutOrThrow(
+        {
+          kind: "choice",
+          id: "c1",
+          scope: "s",
+          options: [{ value: "a", label: "A" }],
+        },
+        posing({ maxCallbackBytes: Number.NaN }),
+      ).needsFallback,
+      false,
+    )
+  })
+
+  it("renders no posing content interactions or non-text", () => {
+    assert.deepStrictEqual(
+      renderContentInteractionsAsPlainText(
+        posing(
+          Object.create({
+            text: "hi",
+            interactions: [{ kind: "task", threadId: "t1", title: "Ship it" }],
+          }),
+        ),
+        { resolveUrl: () => "https://example.com/task" },
+      ),
+      { text: "", hadBlocks: false },
+    )
+    assert.deepStrictEqual(renderInteractionsAsPlainText(posing(42)), {
+      text: "",
+      hadBlocks: false,
+    })
+  })
+})

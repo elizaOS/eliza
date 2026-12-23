@@ -1,6 +1,6 @@
 // spec/core/messaging.md, "Story: Dispatch through a selected connector account"
 import { failingAs, foreignSync, thrown, type Foreign } from "../edge.vibe"
-import type { InteractionBlock, InteractionOption } from "../types/interactions.vibe"
+import type { FollowupKind, InteractionBlock, InteractionKind, InteractionOption } from "../types/interactions.vibe"
 import type { Content } from "../types/primitives.vibe"
 import { trimEndCharacters } from "../utils/string-boundaries.vibe"
 import { stripDashboardOnlyMarkers } from "./interaction-dashboard-markers.vibe"
@@ -45,14 +45,106 @@ export interface LayoutOptions {
 
 export const FORM_FREE_TEXT_INVITE = "Reply with your answer."
 
+// One shared reader for the whole interaction-layout family: a block, option,
+// content or options field counts only as an own data value (an accessor is
+// never invoked and an inherited or array-held field is never heard), the
+// block kind only as its exact known literal (anything else is no block at
+// all), a followup kind as a known word read past padding and letter case
+// (the marker parser already lowercases it), text only as a genuine
+// non-blank string read trimmed, the custom-answer flag only as a genuine
+// boolean, and a list only as a genuine array of own data entries.
+function readOwnValue(value: unknown, key: string): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined
+  }
+  return Object.getOwnPropertyDescriptor(value, key)?.value
+}
+
+function readText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function readFieldText(record: unknown, key: string): string | undefined {
+  return readText(readOwnValue(record, key))
+}
+
 function firstNonBlankText(
   ...values: Array<string | undefined>
 ): string | undefined {
   for (const value of values) {
-    const trimmed = value?.trim()
+    const trimmed = readText(value)
     if (trimmed) return trimmed
   }
   return undefined
+}
+
+const BLOCK_KINDS: ReadonlySet<string> = new Set<InteractionKind>([
+  "choice",
+  "followups",
+  "task",
+  "form",
+  "secret",
+])
+
+function readBlockKind(block: unknown): InteractionKind | undefined {
+  const kind = readOwnValue(block, "kind")
+  return typeof kind === "string" && BLOCK_KINDS.has(kind)
+    ? (kind as InteractionKind)
+    : undefined
+}
+
+const FOLLOWUP_KINDS: ReadonlySet<string> = new Set<FollowupKind>([
+  "reply",
+  "navigate",
+  "prompt",
+])
+
+function readFollowupKind(option: unknown): FollowupKind | undefined {
+  const kind = readFieldText(option, "kind")?.toLowerCase()
+  return kind !== undefined && FOLLOWUP_KINDS.has(kind)
+    ? (kind as FollowupKind)
+    : undefined
+}
+
+function readEntries(value: unknown): unknown[] {
+  if (!Array.isArray(value)) return []
+  const entries: unknown[] = []
+  for (let index = 0; index < value.length; index++) {
+    entries.push(Object.getOwnPropertyDescriptor(value, index)?.value)
+  }
+  return entries
+}
+
+function readOption(option: unknown): InteractionOption | undefined {
+  const value = readFieldText(option, "value")
+  const label = readFieldText(option, "label")
+  return value !== undefined && label !== undefined
+    ? { value, label }
+    : undefined
+}
+
+function readResolver(
+  opts: unknown,
+  key: "resolveUrl" | "resolveNavigateUrl",
+): ((arg: never) => unknown) | undefined {
+  const resolver = readOwnValue(opts, key)
+  return typeof resolver === "function"
+    ? (resolver as (arg: never) => unknown)
+    : undefined
+}
+
+function snapshotBlock(block: unknown, kind: InteractionKind): InteractionBlock {
+  const snapshot: Record<string, unknown> = {}
+  if (typeof block === "object" && block !== null && !Array.isArray(block)) {
+    for (const key of Object.keys(block)) {
+      const value = Object.getOwnPropertyDescriptor(block, key)?.value
+      if (value !== undefined) snapshot[key] = value
+    }
+  }
+  snapshot.kind = kind
+  return snapshot as InteractionBlock
 }
 
 error InvalidButtonsPerRow { message: string }
@@ -76,21 +168,24 @@ function buttonRows(buttons: NeutralButton[], size: number): NeutralRow[] {
 }
 
 function optionButtons(
-  options: InteractionOption[],
+  options: unknown,
   perRow: number,
   maxCallbackBytes?: number,
 ): { rows: NeutralRow[]; anyDropped: boolean } {
-  let anyDropped = false
+  let anyDropped = !Array.isArray(options)
   const buttons: NeutralButton[] = []
-  for (const o of options) {
-    const callbackData = encodeReplyCallback(o.value, {
-      maxBytes: maxCallbackBytes,
-    })
-    if (!callbackData) {
+  for (const entry of readEntries(options)) {
+    const option = readOption(entry)
+    const callbackData = option === undefined
+      ? null
+      : encodeReplyCallback(option.value, {
+        maxBytes: maxCallbackBytes,
+      })
+    if (option === undefined || !callbackData) {
       anyDropped = true
       continue
     }
-    buttons.push({ label: o.label, callbackData, style: "secondary" })
+    buttons.push({ label: option.label, callbackData, style: "secondary" })
   }
   return {
     rows: buttonRows(buttons, perRow),
@@ -102,46 +197,71 @@ effect function toNeutralLayout(
   block: InteractionBlock,
   opts: LayoutOptions = {},
 ): NeutralLayout!(InvalidButtonsPerRow | Foreign) {
-  const perRow = try resolveButtonsPerRow(opts.maxButtonsPerRow)
-  const resolveUrl = opts.resolveUrl
-  const maxCallbackBytes = opts.maxCallbackBytes
+  const perRow = try resolveButtonsPerRow(
+    readOwnValue(opts, "maxButtonsPerRow") as number | undefined,
+  )
+  const resolveUrl = readResolver(opts, "resolveUrl")
+  const resolveNavigateUrl = readResolver(opts, "resolveNavigateUrl")
+  const rawMaxCallbackBytes = readOwnValue(opts, "maxCallbackBytes")
+  const maxCallbackBytes = typeof rawMaxCallbackBytes === "number"
+      && Number.isFinite(rawMaxCallbackBytes)
+      && rawMaxCallbackBytes >= 0
+    ? rawMaxCallbackBytes
+    : undefined
+  const kind = readBlockKind(block)
+  const snapshot = kind === undefined ? undefined : snapshotBlock(block, kind)
+  const resolvedUrl = (): string | undefined =>
+    snapshot === undefined || resolveUrl === undefined
+      ? undefined
+      : readText(resolveUrl(snapshot as never))
 
-  switch (block.kind) {
+  switch (kind) {
     case "choice": {
       const { rows, anyDropped } = optionButtons(
-        block.options,
+        readOwnValue(block, "options"),
         perRow,
         maxCallbackBytes,
       )
       return {
-        text: block.prompt,
+        text: readFieldText(block, "prompt"),
         rows,
-        needsFallback: anyDropped || block.allowCustom === true,
+        needsFallback: anyDropped
+          || readOwnValue(block, "allowCustom") === true,
       }
     }
     case "followups": {
       const buttons: NeutralButton[] = []
-      for (const o of block.options) {
-        if (o.kind === "navigate") {
-          const url = try foreignSync(() => opts.resolveNavigateUrl?.(o.payload))
+      for (const entry of readEntries(readOwnValue(block, "options"))) {
+        const optionKind = readFollowupKind(entry)
+        const payload = readFieldText(entry, "payload")
+        const label = readFieldText(entry, "label")
+        if (optionKind === undefined || payload === undefined || label === undefined) {
+          continue
+        }
+        if (optionKind === "navigate") {
+          const url = resolveNavigateUrl === undefined
+            ? undefined
+            : readText(
+              try foreignSync(() => resolveNavigateUrl(payload as never)),
+            )
           if (url) {
-            buttons.push({ label: o.label, url, style: "secondary" })
+            buttons.push({ label, url, style: "secondary" })
             continue
           }
         }
-        const callbackData = encodeReplyCallback(o.payload, {
+        const callbackData = encodeReplyCallback(payload, {
           maxBytes: maxCallbackBytes,
         })
         if (callbackData) {
-          buttons.push({ label: o.label, callbackData, style: "secondary" })
+          buttons.push({ label, callbackData, style: "secondary" })
         }
       }
       return { rows: buttonRows(buttons, perRow) }
     }
     case "task": {
-      const url = try foreignSync(() => resolveUrl?.(block))
+      const url = try foreignSync(resolvedUrl)
       return {
-        text: url ? block.title : "",
+        text: url ? readFieldText(block, "title") : "",
         rows: url
           ? [{ buttons: [{ label: "Open task", url, style: "primary" }] }]
           : [],
@@ -149,15 +269,18 @@ effect function toNeutralLayout(
       }
     }
     case "form": {
-      const url = try foreignSync(() => resolveUrl?.(block))
+      const url = try foreignSync(resolvedUrl)
       if (url) {
         return {
-          text: firstNonBlankText(block.title, block.description),
+          text: firstNonBlankText(
+            readFieldText(block, "title"),
+            readFieldText(block, "description"),
+          ),
           rows: [
             {
               buttons: [
                 {
-                  label: block.submitLabel ?? "Open form",
+                  label: readFieldText(block, "submitLabel") ?? "Open form",
                   url,
                   style: "primary",
                 },
@@ -167,7 +290,10 @@ effect function toNeutralLayout(
         }
       }
 
-      const prose = firstNonBlankText(block.title, block.description)
+      const prose = firstNonBlankText(
+        readFieldText(block, "title"),
+        readFieldText(block, "description"),
+      )
       return {
         text: prose
           ? `${prose}\n\n${FORM_FREE_TEXT_INVITE}`
@@ -177,36 +303,52 @@ effect function toNeutralLayout(
       }
     }
     case "secret": {
-      const url = (try foreignSync(() => resolveUrl?.(block))) ?? block.url
-      const label = block.secretKind === "oauth"
-        ? `Connect ${block.provider ?? "account"}`
-        : (block.submitLabel ?? "Provide securely")
+      const url = (try foreignSync(resolvedUrl))
+        ?? readFieldText(block, "url")
+      const label = readOwnValue(block, "secretKind") === "oauth"
+        ? `Connect ${readFieldText(block, "provider") ?? "account"}`
+        : (readFieldText(block, "submitLabel") ?? "Provide securely")
       return {
-        text: block.reason,
+        text: readFieldText(block, "reason"),
         rows: url ? [{ buttons: [{ label, url, style: "primary" }] }] : [],
         needsFallback: !url,
       }
     }
     default: {
-      const _exhaustive: never = block
-      return _exhaustive
+      return { rows: [], needsFallback: true }
     }
   }
 }
 
 export const toNeutralLayoutOrThrow = thrown(failingAs(RangeError, toNeutralLayout))
 
+function fallbackUrl(
+  block: unknown,
+  kind: InteractionKind,
+  opts: unknown,
+): string | undefined {
+  const resolveUrl = readResolver(opts, "resolveUrl")
+  if (resolveUrl === undefined) return undefined
+  try {
+    return readText(resolveUrl(snapshotBlock(block, kind) as never))
+  } catch {
+    return undefined
+  }
+}
+
 export function toPlainTextFallback(
   block: InteractionBlock,
   opts: PlainTextFallbackOptions = {},
 ): string | undefined {
-  switch (block.kind) {
+  const kind = readBlockKind(block)
+  switch (kind) {
     case "choice": {
-      const prompt = firstNonBlankText(block.prompt)
-      const options = block.options.map(
-        (option, index) => `${index + 1}. ${option.label}`,
-      )
-      const invite = block.allowCustom
+      const prompt = readFieldText(block, "prompt")
+      const options = readEntries(readOwnValue(block, "options"))
+        .map((entry) => readOption(entry))
+        .filter((option): option is InteractionOption => option !== undefined)
+        .map((option, index) => `${index + 1}. ${option.label}`)
+      const invite = readOwnValue(block, "allowCustom") === true
         ? "Reply with a number or your own answer."
         : "Reply with a number."
       return [prompt, options.join("\n"), invite]
@@ -214,32 +356,47 @@ export function toPlainTextFallback(
         .join("\n")
     }
     case "followups": {
-      const suggestions = block.options
-        .map((option) => {
-          const label = option.label.trim()
-          if (!label) return ""
-          if (option.kind !== "navigate") return label
-          const url = opts.resolveNavigateUrl?.(option.payload)
-          return url ? `${label} (${url})` : label
-        })
-        .filter((label) => label.length > 0)
+      const resolveNavigateUrl = readResolver(opts, "resolveNavigateUrl")
+      const suggestions: string[] = []
+      for (const entry of readEntries(readOwnValue(block, "options"))) {
+        const optionKind = readFollowupKind(entry)
+        const payload = readFieldText(entry, "payload")
+        const label = readFieldText(entry, "label")
+        if (optionKind === undefined || payload === undefined || label === undefined) {
+          continue
+        }
+        if (optionKind !== "navigate" || resolveNavigateUrl === undefined) {
+          suggestions.push(label)
+          continue
+        }
+        let url: string | undefined
+        try {
+          url = readText(resolveNavigateUrl(payload as never))
+        } catch {
+          url = undefined
+        }
+        suggestions.push(url ? `${label} (${url})` : label)
+      }
       return suggestions.length > 0
         ? `Suggestions: ${suggestions.join(" / ")}`
         : undefined
     }
     case "task": {
-      const url = opts.resolveUrl?.(block)
-      return url ? [block.title, url].join("\n") : undefined
+      const url = fallbackUrl(block, kind, opts)
+      const title = readFieldText(block, "title")
+      return url && title ? [title, url].join("\n") : undefined
     }
     case "form": {
-      const prose = [block.title, block.description]
-        .map((part) => part?.trim())
-        .filter((part): part is string => Boolean(part))
+      const prose = [
+        readFieldText(block, "title"),
+        readFieldText(block, "description"),
+      ].filter((part): part is string => Boolean(part))
       return [...prose, FORM_FREE_TEXT_INVITE].join("\n\n")
     }
     case "secret": {
-      const url = opts.resolveUrl?.(block) ?? block.url
-      const reason = firstNonBlankText(block.reason)
+      const url = fallbackUrl(block, kind, opts)
+        ?? readFieldText(block, "url")
+      const reason = readFieldText(block, "reason")
       return url
         ? [reason, url].filter(Boolean).join("\n")
         : [reason, "A secure link for this is not available here yet."]
@@ -247,8 +404,7 @@ export function toPlainTextFallback(
           .join("\n")
     }
     default: {
-      const _exhaustive: never = block
-      return _exhaustive
+      return undefined
     }
   }
 }
@@ -257,7 +413,7 @@ export function renderInteractionsAsPlainText(
   text: string | undefined | null,
   opts: PlainTextFallbackOptions = {},
 ): { text: string; hadBlocks: boolean } {
-  const source = text ?? ""
+  const source = typeof text === "string" ? text : ""
   const { blocks, cleanedText } = parseInteractionBlocks(source)
   if (blocks.length === 0) {
     return { text: cleanedText, hadBlocks: false }
@@ -271,8 +427,8 @@ function withPlainTextFallbacks(
   opts: PlainTextFallbackOptions,
 ): { text: string; hadBlocks: true } {
   const parts = cleanedText.trim().length > 0 ? [cleanedText] : []
-  for (const block of blocks) {
-    const fallback = toPlainTextFallback(block, opts)
+  for (const block of readEntries(blocks)) {
+    const fallback = toPlainTextFallback(block as InteractionBlock, opts)
     if (fallback?.trim()) parts.push(fallback)
   }
   return {
@@ -285,16 +441,15 @@ export function renderContentInteractionsAsPlainText(
   content: Pick<Content, "text" | "interactions"> | undefined | null,
   opts: PlainTextFallbackOptions = {},
 ): { text: string; hadBlocks: boolean } {
-  const source = typeof content?.text === "string" ? content.text : ""
-  const interactions = Array.isArray(content?.interactions)
-    ? content.interactions
-    : []
+  const rawText = readOwnValue(content, "text")
+  const source = typeof rawText === "string" ? rawText : ""
+  const interactions = readEntries(readOwnValue(content, "interactions"))
   if (interactions.length === 0) {
     return renderInteractionsAsPlainText(source, opts)
   }
   return withPlainTextFallbacks(
     parseInteractionBlocks(source).cleanedText,
-    interactions,
+    interactions as InteractionBlock[],
     opts,
   )
 }
