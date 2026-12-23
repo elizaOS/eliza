@@ -1,0 +1,20 @@
+// spec/slack/activity.md, "Each section lists the conversations it names"
+import { assert, describe, it } from "@effect/vitest"
+import { slackUncountedConversations } from "../src/user/agent.vibe"
+
+describe("Slack uncounted conversation warning (spec/slack/activity.md, \"Each section lists the conversations it names\")", () => {
+  it.effect("counts uncounted conversations past the first page", () => effect {
+    const cursors: Array<string | undefined> = []
+    const workspaces = {
+      effect conversations(_accountId: string, _section: string, _query: string, cursor?: string) {
+        cursors.push(cursor)
+        return cursor === undefined
+          ? { conversations: [{ counted: true }, { counted: true }], nextCursor: "50" }
+          : { conversations: [{ counted: false }, { counted: false }, { counted: true }] }
+      },
+    }
+    const uncounted = try slackUncountedConversations(workspaces as never, "T1")
+    assert.strictEqual(uncounted, 2)
+    assert.deepStrictEqual(cursors, [undefined, "50"])
+  })
+})

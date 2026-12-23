@@ -41,6 +41,17 @@ effect function boundedLimit(limit: number): number!SlackAsked {
   return limit
 }
 
+export effect function slackUncountedConversations(workspaces: SlackWorkspaces, accountId: string): number!(SlackFailure | SlackNoAccount) {
+  let uncounted = 0
+  let cursor: string | undefined
+  while (true) {
+    const page = try workspaces.conversations(accountId, "all", "", cursor)
+    uncounted += page.conversations.filter((conversation) => !conversation.counted).length
+    if (page.nextCursor === undefined) return uncounted
+    cursor = page.nextCursor
+  }
+}
+
 effect function workspaceOf(accounts: SlackUserAccounts, workspace: Optional): SlackAccount!SlackAsked {
   const all = try accounts.list()
   const named = textOf(workspace).toLowerCase()
@@ -370,7 +381,7 @@ export function slackActions(ports: SlackAgentPorts): Action[] {
         const chosen: Section = given.section.tag === "SomeSlackSection" ? sections[given.section.given] : "unread"
         Effect.timeoutOption(workspaces.countSome(account.accountId, 20), "5 seconds") catch () => undefined
         const page = try workspaces.conversations(account.accountId, chosen, "")
-        const uncounted = chosen === "all" || chosen === "channels" || chosen === "direct" ? 0 : (try workspaces.conversations(account.accountId, "all", "")).conversations.filter((conversation) => !conversation.counted).length
+        const uncounted = chosen === "all" || chosen === "channels" || chosen === "direct" ? 0 : try slackUncountedConversations(workspaces, account.accountId)
         return { account, conversations: page.conversations.slice(0, limit), uncounted }
       }, ({ account, conversations, uncounted }) => ({
         text: [
