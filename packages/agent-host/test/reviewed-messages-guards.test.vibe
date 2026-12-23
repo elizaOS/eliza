@@ -1,0 +1,138 @@
+// spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner's current review of the exact occurrence"
+import { assert, it } from "@effect/vitest"
+import { closeTestStore, host, openTestStore, scratch } from "./support/kernel.vibe"
+
+module node {
+  import { Effect, Redacted } from "effect"
+  import type { IDatabaseAdapter } from "@elizaos/core"
+  import { initial, step } from "../gen/agent__schedule__triggers.ts"
+  import { nativeMessagesReviewAuthorizations, type NativeMessagesReviewTerms } from "../src/access/auth.vibe"
+  import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
+  import { changeEnrollment, enrollmentIncarnationIn } from "../src/device-actions/store.vibe"
+  import { commitScheduledMessagesReview, nativeMessagesReviewRoute, readScheduledMessagesOccurrence, scheduledMessagesReviewDigest, type ReviewedPhoneMessages } from "../src/schedule/reviewed-messages.vibe"
+  import { getTrigger, triggerKeeping } from "../src/schedule/store.vibe"
+  import { withinTransaction } from "../src/storage/transaction.vibe"
+  import { signMessagesReview } from "./support/scratch.ts"
+
+  export async function runReviewedMessagesCheck(adapter: IDatabaseAdapter) {
+    const owner = deviceOwner("device-1", "owner-1")
+    await Effect.runPromise(changeEnrollment(adapter, { type: "registerDevice", keyHash: "key-1", capabilities: [], workflowProtocol: 1 }, owner))
+    const inc = await withinTransaction(adapter, "incarnation", enrollmentIncarnationIn)
+    if (inc === undefined) throw new Error("Expected enrollment incarnation")
+
+    const now = Date.now()
+    const createdState = step(
+      step(initial, { type: "tick", dt: now }),
+      { type: "create", schedule: "CronSchedule", requested: "conv-1", defaultRoom: "conv-1", eventKind: "", at: now + 60_000, roomExists: true },
+    )
+    const enabledState = step(createdState, { type: "setEnabled", on: true, at: now + 60_000, activeOthers: 0, expected: { tag: "AnyRevision" } })
+    const keeping = triggerKeeping(adapter, "trigger-recap-1", {
+      details: {
+        displayName: "Morning recap",
+        instructions: "Summarize texts",
+        timezone: "UTC",
+        triggerType: "cron",
+        cronExpression: "0 8 * * *",
+        program: "communications-recap-v1",
+      },
+    })
+    await Effect.runPromise(Effect.flatMap(keeping.load(), () => keeping.keep(enabledState)))
+    const stored = await Effect.runPromise(getTrigger(adapter, "trigger-recap-1"))
+    if (stored === undefined) throw new Error("Expected stored trigger")
+
+    const scope = {
+      ownerId: "owner-1",
+      organizationId: "org-1",
+      deviceId: "device-1",
+      enrollmentId: inc.id,
+      ownerGeneration: 1,
+    }
+    const terms: NativeMessagesReviewTerms = {
+      ...scope,
+      id: "b9faa1ab-338f-49f4-a9b4-3615880a290f",
+      triggerId: stored.id,
+      revision: stored.state.revision,
+      conversationId: "conv-1",
+      digest: scheduledMessagesReviewDigest(stored, undefined),
+      decision: "authorize",
+      grantExpiresAt: now + 3_600_000,
+      expiresAt: now + 25_000,
+    }
+    const { key, proof } = signMessagesReview(terms, 1)
+    const auth = nativeMessagesReviewAuthorizations(Redacted.make(key), 1, scope.ownerId, scope.organizationId, scope.ownerGeneration)
+    if (auth === undefined) throw new Error("Expected nativeMessagesReviewAuthorizations")
+
+    let verifyCalls = 0
+    const revokingVerify: typeof auth.commit = (t, p, ts) => {
+      verifyCalls += 1
+      return verifyCalls === 1 ? auth.commit(t, p, ts) : undefined
+    }
+    const route = nativeMessagesReviewRoute(adapter, "device-1", revokingVerify, () => true)
+    const staleResp = await route.handler({
+      parameters: new Map(),
+      query: new Map(),
+      headers: new Map(),
+      body: { terms, proof },
+      rawBodyBytes: 256,
+      signal: new AbortController().signal,
+    })
+    const staleStatus = staleResp instanceof Response ? staleResp.status : staleResp.status
+
+    const terms2: NativeMessagesReviewTerms = {
+      ...terms,
+      id: "c9faa1ab-338f-49f4-a9b4-3615880a290f",
+      digest: scheduledMessagesReviewDigest(stored, staleStatus === 200 ? terms.id : undefined),
+    }
+    const signed2 = signMessagesReview(terms2, 1)
+    const auth2 = nativeMessagesReviewAuthorizations(Redacted.make(signed2.key), 1, scope.ownerId, scope.organizationId, scope.ownerGeneration)
+    if (auth2 === undefined) throw new Error("Expected auth2")
+    const verified = auth2.commit(terms2, signed2.proof, Date.now())
+    if (verified === undefined) throw new Error("Expected verified review")
+    const committed = await Effect.runPromise(commitScheduledMessagesReview(adapter, verified, () => scope))
+    if (committed?.kind !== "granted") throw new Error("Expected granted review")
+
+    const authority = {
+      tag: "CurrentMessagesAuthority" as const,
+      grantId: committed.grant.grantId,
+      ownerId: scope.ownerId,
+      deviceId: scope.deviceId,
+      enrollmentId: scope.enrollmentId,
+      ownerGeneration: scope.ownerGeneration,
+      conversationId: "conv-1",
+    }
+    const due = now + 10_000
+
+    const runRead = async (scheduledAt: number, readerResult: ReviewedPhoneMessages) => {
+      try {
+        return {
+          threw: false,
+          value: await Effect.runPromise(readScheduledMessagesOccurrence(
+            adapter,
+            { triggerId: stored.id, revision: stored.state.revision, conversationId: "conv-1", scheduledAt },
+            () => authority,
+            async () => readerResult,
+            new AbortController().signal,
+          )),
+        }
+      } catch (err) {
+        return { threw: true, error: String(err) }
+      }
+    }
+
+    const nonFinite = await runRead(Number.NaN, { kind: "Read", texts: [], partial: false })
+    const outOfRange = await runRead(9_000_000_000_000_000, { kind: "Read", texts: [], partial: false })
+    const malformed = await runRead(due, { kind: "Read", texts: null } as unknown as ReviewedPhoneMessages)
+    return { staleStatus, nonFinite, outOfRange, malformed }
+  }
+}
+import { runReviewedMessagesCheck } from node
+
+it.effect('reviewed-messages fails closed on non-finite scheduledAt, malformed reader results, and stale verifier in nativeMessagesReviewRoute (spec/agent/schedule/triggers.md, "A scheduled Messages source needs the owner\'s current review of the exact occurrence")', effect () => {
+  const dir = try scratch("reviewed-messages-guards")
+  const opened = try openTestStore(dir.path, false)
+  const outcome = try ensuring(host("reviewed messages guards", () => runReviewedMessagesCheck(opened.adapter)), orDie(closeTestStore(opened.adapter)))
+  assert.strictEqual(outcome.staleStatus, 409)
+  assert.deepStrictEqual(outcome.nonFinite, { threw: false, value: { kind: "Unavailable" } })
+  assert.deepStrictEqual(outcome.outOfRange, { threw: false, value: { kind: "Unavailable" } })
+  assert.deepStrictEqual(outcome.malformed, { threw: false, value: { kind: "Unavailable" } })
+}, 30_000)

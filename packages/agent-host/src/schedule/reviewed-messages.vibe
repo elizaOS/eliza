@@ -64,7 +64,7 @@ module node {
     return withinTransaction(adapter, "scheduled Messages occurrence", async (sql) => {
       if (!serving()) return undefined
       const trigger = await triggerIn(sql, occurrence.triggerId, true)
-      if (trigger?.details.program !== "communications-recap-v1") return undefined
+      if (trigger?.details.program !== "communications-recap-v1" || trigger.details.cronExpression === undefined) return undefined
       const enrollmentId = await deviceEnrollmentId(sql, owner.deviceId, owner.ownerId)
       if (enrollmentId === undefined) return undefined
       const grant = await grantIn(sql, occurrence.triggerId)
@@ -102,7 +102,7 @@ module node {
       const currentTrigger = await triggerIn(sql, review.triggerId, true)
       if (currentTrigger === undefined || !scheduledMessagesReviewFor(currentTrigger.state, review.revision, review.conversationId)) return undefined
       if (nativeDevice !== undefined) {
-        if (currentTrigger.details.program !== "communications-recap-v1") return undefined
+        if (currentTrigger.details.program !== "communications-recap-v1" || currentTrigger.details.cronExpression === undefined) return undefined
         if (await deviceEnrollmentId(sql, nativeDevice, review.ownerId) !== review.enrollmentId) return undefined
       }
       const previous = await grantIn(sql, review.triggerId)
@@ -201,8 +201,8 @@ export function nativeMessagesReviewRoute(
   adapter: IDatabaseAdapter, deviceId: string,
   verify: NativeMessagesReviews["commit"], serving: () => boolean,
 ): LocalRoute {
-  return verifiedReviewRoute("/api/host/scheduled-messages-review", decodeNativeReview, deviceId, verify, serving, async (_claim, verified, active) => {
-    const written = await commitMessagesReview(adapter, verified, () => active() ? verified : undefined, Date.now, deviceId)
+  return verifiedReviewRoute("/api/host/scheduled-messages-review", decodeNativeReview, deviceId, verify, serving, async (claim, verified, active) => {
+    const written = await commitMessagesReview(adapter, verified, () => active() && verify(claim.terms, claim.proof, Date.now()) !== undefined ? verified : undefined, Date.now, deviceId)
     return written === undefined ? { status: 409, body: { error: "native_review_stale" } }
       : { status: 200, body: { status: written.kind } }
   })
@@ -278,8 +278,11 @@ effect function readAdmittedMessages(
   const admitted = try admit()
   if (admitted === undefined || !knownZone(admitted.timeZone)) return unavailable
   const endAt = admitted.scheduledAt
-  const civil = new Date(endAt).toLocaleDateString("en-CA", { timeZone: admitted.timeZone })
-  const startAt = firstOfLocalDay(Date.parse(civil), admitted.timeZone)
+  if (!Number.isSafeInteger(endAt) || endAt < 0 || endAt > 8_640_000_000_000_000) return unavailable
+  const startAt = Effect.try(() => {
+    const civil = new Date(endAt).toLocaleDateString("en-CA", { timeZone: admitted.timeZone })
+    return firstOfLocalDay(Date.parse(civil), admitted.timeZone)
+  }) catch () => Number.NaN
   if (!Number.isSafeInteger(startAt) || startAt < 0 || endAt < startAt || endAt - startAt > 26 * 3_600_000) return unavailable
   const isCurrent = effect () => {
     if (signal.aborted) return false
@@ -291,6 +294,7 @@ effect function readAdmittedMessages(
     try: () => reader({ startAt, endAt }, () => Effect.runPromise(isCurrent()), signal),
     catch: (cause) => new MessagesReviewCallFailed({ cause }),
   }) catch () => unavailable
-  if (result.kind !== "Read" || !result.texts.every(({ date }) => Number.isSafeInteger(date) && date >= startAt && date < endAt)) return unavailable
+  if (typeof result !== "object" || result === null || result.kind !== "Read" || !Array.isArray(result.texts) ||
+      !result.texts.every((entry) => typeof entry === "object" && entry !== null && Number.isSafeInteger(entry.date) && entry.date >= startAt && entry.date < endAt)) return unavailable
   return (try isCurrent()) ? result : unavailable
 }
