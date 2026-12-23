@@ -46,6 +46,7 @@ import { checkAlchemy, installQuintEvaluator } from "./doctor.ts";
 import { buildTokenProject } from "./design/project.ts";
 import { GITIGNORE_ENTRIES } from "./upgrade.ts";
 import { designTokens, vibelangHmrGuard } from "./vite.ts";
+import { runPackage } from "./package.ts";
 
 process.env.PATH = [path.dirname(process.execPath), process.env.PATH].filter(Boolean).join(path.delimiter);
 
@@ -567,6 +568,17 @@ import(${JSON.stringify(fixtureModule)}).then(({ explored }) => {
     assert.ok(!fs.existsSync(path.join(compact, "gen/traces")), "the ordinary check reused the compact seed");
     assert.deepEqual(fallbackRes.results, warm.results);
     assert.ok(fs.existsSync(path.join(fallback, "gen/traces")), "the ordinary check recomputed a damaged result");
+  });
+
+  test("packaging fails when only some of a step's expected artifacts are built", async () => {
+    const root = scratch({ "pyproject.toml": "[project]\nname = \"x\"\nversion = \"0.1.0\"\n" });
+    const report = await runPackage(root, { runCommand: async (step) => {
+      fs.mkdirSync(path.join(step.cwd, "dist"), { recursive: true });
+      fs.writeFileSync(path.join(step.cwd, "dist/x-0.1.0-py3-none-any.whl"), "");
+      return { ok: true, exitCode: 0, output: "" };
+    } });
+    assert.equal(report.ok, false, JSON.stringify(report.steps));
+    assert.match(report.steps[0]?.output ?? "", /dist\/\*\.tar\.gz/);
   });
 
   test("collection operations preserve structural equality, total lookups and exact integer results", async () => {
