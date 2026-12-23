@@ -49,6 +49,7 @@ import {
   MeetingTransport,
   MocapEngine,
   parseWebVtt,
+  parseZoomInstantMs,
   PulsePcmCapture,
   readTranscriptRow,
   redactMeetingUrl,
@@ -612,6 +613,17 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         try Effect.try(() => assert.strictEqual(cues.length, 2))
         try Effect.try(() => assert.strictEqual(cues[0]?.speakerLabel, "Alice"))
         try Effect.try(() => assert.strictEqual(cues[1]?.speakerLabel, "Bob"))
+        try Effect.try(() => assert.strictEqual(parseZoomInstantMs("2026-02-30T09:00:00Z"), undefined))
+        try Effect.try(() => assert.strictEqual(parseZoomInstantMs("2026-02-29T09:00:00Z"), undefined))
+        try Effect.try(() => assert.strictEqual(parseZoomInstantMs("2026-04-31T09:00:00Z"), undefined))
+        try Effect.try(() => assert.strictEqual(parseZoomInstantMs("2026-12-25T24:30:00Z"), undefined))
+        try Effect.try(() => assert.strictEqual(parseZoomInstantMs("2026-12-25T09:60:00Z"), undefined))
+        try Effect.try(() => assert.strictEqual(parseZoomInstantMs("Dec 25 2026 09:00"), undefined))
+        try Effect.try(() => assert.strictEqual(parseZoomInstantMs("2026/12/25 09:00"), undefined))
+        try Effect.try(() => assert.strictEqual(parseZoomInstantMs("2024-02-29T09:00:00Z"), Date.parse("2024-02-29T09:00:00Z")))
+        try Effect.try(() => assert.strictEqual(parseZoomInstantMs("2026-12-25T09:00:00+07:00"), Date.parse("2026-12-25T09:00:00+07:00")))
+        try Effect.try(() => assert.strictEqual(parseZoomInstantMs("2026-12-25"), Date.parse("2026-12-25")))
+        try Effect.try(() => assert.strictEqual(parseZoomInstantMs("2026-12-25T24:00:00Z"), Date.parse("2026-12-26T00:00:00Z")))
         const voiceTagged = parseWebVtt(
           [
             "WEBVTT",
