@@ -1,0 +1,70 @@
+// spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+import { assert, it } from "@effect/vitest"
+import { importZoomCloudMeeting } from "../src/index.vibe"
+import { createTempStateDir, loopbackFetch, removeTempDir, startLoopbackZoomServer } from "./support/zoom-server.ts"
+
+it.effect("a generated span id never collides with a literal cue id (spec/meetings/import.md, \"Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows\")", effect () => {
+  const stateDir = createTempStateDir()
+  const vttBody = [
+    "WEBVTT",
+    "",
+    "1",
+    "00:00:01.000 --> 00:00:02.000",
+    "Alice: First.",
+    "",
+    "1#3",
+    "00:00:03.000 --> 00:00:04.000",
+    "Bob: Second.",
+    "",
+    "1",
+    "00:00:05.000 --> 00:00:06.000",
+    "Alice: Third.",
+  ].join("\n")
+  const server = try Effect.tryPromise(() =>
+    startLoopbackZoomServer((req, res, baseUrl) => {
+      const url = req.url ?? ""
+      res.setHeader("x-zm-trackingid", "req-zoom-span")
+      if (url.startsWith("/past_meetings/123456789/participants")) {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ participants: [{ id: "u1", name: "Alice" }, { id: "u2", name: "Bob" }] }))
+        return
+      }
+      if (url === "/past_meetings/123456789") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ id: "123456789", uuid: "uuid-span", topic: "Span Ids" }))
+        return
+      }
+      if (url === "/meetings/123456789/recordings") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({
+          id: "123456789",
+          recording_files: [
+            { id: "f-vtt", file_type: "TRANSCRIPT", file_extension: "VTT", recording_type: "audio_transcript", download_url: `${baseUrl}/files/transcript.vtt` },
+          ],
+        }))
+        return
+      }
+      if (url === "/files/transcript.vtt") {
+        res.writeHead(200, { "content-type": "text/vtt" })
+        res.end(vttBody)
+        return
+      }
+      res.writeHead(404)
+      res.end("not found")
+    }),
+  )
+  const imported = try Effect.tryPromise(() =>
+    importZoomCloudMeeting({
+      meetingId: "123456789",
+      accessToken: "tok-secret-span",
+      apiBaseUrl: server.baseUrl,
+      fetchImpl: loopbackFetch,
+      stateDir,
+    }),
+  )
+  const spanIds = imported.artifact.transcriptSpans.map((span) => span.id)
+  assert.equal(spanIds.length, 3)
+  assert.equal(new Set(spanIds).size, 3)
+  try Effect.tryPromise(() => server.close())
+  removeTempDir(stateDir)
+})
