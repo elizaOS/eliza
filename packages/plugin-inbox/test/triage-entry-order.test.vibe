@@ -1,0 +1,47 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { triageEntryOrder } from "../src/inbox/repository.vibe"
+
+const permutations = [
+  [0, 1, 2],
+  [0, 2, 1],
+  [1, 0, 2],
+  [1, 2, 0],
+  [2, 0, 1],
+  [2, 1, 0],
+] as const
+
+it.effect("triage entries sharing a created millisecond order by counter, not arrival in the map", () => effect {
+  const entry = (id: string, urgency: "low" | "medium" | "high", createdAt: string) => ({ id, urgency, createdAt })
+  // createdAt is millisecond-granular (new Date().toISOString() in
+  // storeTriage), so a triage batch lands several same-urgency entries in
+  // one millisecond. Their triage-<counter> ids are unique in the entries
+  // map and increase with arrival, so the later counter is the newer
+  // entry and lists first, matching the newest-first createdAt order.
+  const tied = [
+    entry("triage-2", "high", "2026-12-23T10:00:00.000Z"),
+    entry("triage-10", "high", "2026-12-23T10:00:00.000Z"),
+    entry("triage-3", "high", "2026-12-23T10:00:00.000Z"),
+  ]
+  const expected = ["triage-10", "triage-3", "triage-2"]
+  for (const order of permutations) {
+    const listed = order.map((index) => tied[index])
+    assert.deepStrictEqual([...listed].sort(triageEntryOrder).map((row) => row.id), expected)
+    // Which tied entries a bounded slice keeps (queryEntries,
+    // getRecentForDigest and getRecentAutoReplies all slice this order)
+    // is the same in every listing order.
+    assert.deepStrictEqual([...listed].sort(triageEntryOrder).slice(0, 2).map((row) => row.id), expected.slice(0, 2))
+  }
+  // The counter comparison is numeric, not lexicographic: triage-10
+  // arrived after triage-2 even though it sorts before it as text.
+  assert.isBelow(triageEntryOrder(entry("triage-10", "high", "2026-12-23T10:00:00.000Z"), entry("triage-2", "high", "2026-12-23T10:00:00.000Z")), 0)
+  // Positive controls: higher urgency still lists first and beats the
+  // tie-break, a newer millisecond still lists first within an urgency,
+  // an entry compared with itself is equal, and the order is
+  // antisymmetric across the tie.
+  assert.isBelow(triageEntryOrder(entry("triage-2", "high", "2026-12-23T10:00:00.000Z"), entry("triage-10", "low", "2026-12-23T10:00:00.000Z")), 0)
+  assert.isBelow(triageEntryOrder(entry("triage-2", "high", "2026-12-23T10:00:00.001Z"), entry("triage-10", "high", "2026-12-23T10:00:00.000Z")), 0)
+  assert.isAbove(triageEntryOrder(entry("triage-10", "high", "2026-12-23T10:00:00.000Z"), entry("triage-2", "high", "2026-12-23T10:00:00.001Z")), 0)
+  assert.strictEqual(triageEntryOrder(entry("triage-2", "high", "2026-12-23T10:00:00.000Z"), entry("triage-2", "high", "2026-12-23T10:00:00.000Z")), 0)
+  assert.isAbove(triageEntryOrder(entry("triage-2", "high", "2026-12-23T10:00:00.000Z"), entry("triage-10", "high", "2026-12-23T10:00:00.000Z")), 0)
+})
