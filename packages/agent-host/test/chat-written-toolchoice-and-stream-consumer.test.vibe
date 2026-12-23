@@ -1,0 +1,127 @@
+// spec/agent/models/binding.md, "A Qwen call on a Cerebras route reads a tool call the model wrote as text as that call, when it names an offered tool"; spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { createServer, type Server } from "node:http"
+  import type { AddressInfo } from "node:net"
+  import { Effect, Redacted } from "effect"
+  import type { GenerateTextResult, IAgentRuntime } from "@elizaos/core"
+  import { initial } from "../gen/agent__models__binding.effect.vibe"
+  import { generateText, type Binding, type Endpoint } from "../src/models/chat.vibe"
+
+  async function startMockModelServer(
+    handler: (reqBody: unknown) => { status: number; contentType: string; body: string },
+  ): Promise<{ readonly url: string; readonly close: () => Promise<void> }> {
+    const server: Server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (chunk: Buffer) => chunks.push(chunk))
+      req.once("end", () => {
+        const parsed = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : undefined
+        const reply = handler(parsed)
+        res.writeHead(reply.status, { "content-type": reply.contentType })
+        res.end(reply.body)
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const addr = server.address() as AddressInfo
+    return {
+      url: `http://127.0.0.1:${addr.port}/v1/chat/completions`,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    }
+  }
+
+  export async function runChatToolChoiceAndStreamConsumerTest() {
+    const answeredCalls: number[] = []
+    const refusedCalls: number[] = []
+    let nextCallId = 0
+
+    const binding: Binding = {
+      credential: () => Redacted.make("test-key"),
+      startCall: () => Effect.sync(() => {
+        nextCallId += 1
+        return nextCallId
+      }),
+      answerCall: (id) => Effect.sync(() => { answeredCalls.push(id) }),
+      refuseCall: (id) => Effect.sync(() => { refusedCalls.push(id) }),
+      state: () => Effect.succeed(initial),
+    }
+
+    let mode: "written-unpinned" | "stream-consumer-throws" = "written-unpinned"
+    const server = await startMockModelServer(() => {
+      if (mode === "written-unpinned") {
+        return {
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            choices: [{
+              message: {
+                content: "<tool_call><function=dangerous_write></function></tool_call>",
+              },
+              finish_reason: "stop",
+            }],
+          }),
+        }
+      }
+      return {
+        status: 200,
+        contentType: "text/event-stream",
+        body: [
+          `data: ${JSON.stringify({ choices: [{ delta: { content: "hello" }, finish_reason: null }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`,
+          "data: [DONE]\n\n",
+        ].join(""),
+      }
+    })
+
+    const endpoint: Endpoint = {
+      url: server.url,
+      models: { TextSmall: "qwen-3.8-27b" },
+      maxTokensField: "max_tokens",
+      reasoningHints: true,
+      uniformToolStrictness: true,
+      cloudRoute: true,
+    }
+    const handler = generateText(binding, endpoint, "TextSmall")
+
+    try {
+      mode = "written-unpinned"
+      const pinnedRes = await handler({} as unknown as IAgentRuntime, {
+        prompt: "Read safely",
+        tools: [
+          { name: "safe_read", description: "Read", parameters: { type: "object", properties: {} } },
+          { name: "dangerous_write", description: "Write", parameters: { type: "object", properties: {} } },
+        ],
+        toolChoice: { type: "function", function: { name: "safe_read" } },
+      }) as GenerateTextResult
+
+      mode = "stream-consumer-throws"
+      const consumerError = new Error("consumer_abort")
+      const caught = await handler({} as unknown as IAgentRuntime, {
+        prompt: "Stream hello",
+        stream: true,
+        onStreamChunk: () => {
+          throw consumerError
+        },
+      }).then(
+        () => undefined,
+        (err: unknown) => err,
+      )
+
+      return { pinnedRes, consumerError, caught, answeredCalls, refusedCalls }
+    } finally {
+      await server.close()
+    }
+  }
+}
+import { runChatToolChoiceAndStreamConsumerTest } from node
+
+it.effect('readingWritten enforces pinned toolChoice and serve settles binding calls and unwraps consumer errors on StreamConsumerFailed', effect () => {
+  const res = try Effect.promise(() => runChatToolChoiceAndStreamConsumerTest())
+  try Effect.try(() => {
+    assert.strictEqual(typeof res.pinnedRes, "object")
+    assert.deepStrictEqual(res.pinnedRes.toolCalls, [])
+    assert.strictEqual(res.caught, res.consumerError)
+    assert.deepStrictEqual(res.answeredCalls, [1, 2])
+    assert.deepStrictEqual(res.refusedCalls, [])
+  })
+})
