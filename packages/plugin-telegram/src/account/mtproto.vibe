@@ -1067,6 +1067,12 @@ module mtproto {
             case "updateFolderPeers":
               for (const moved of update.folderPeers) receive({ kind: "changed", chat: keyOf(moved.peer) })
               return
+            case "updateChat": receive({ kind: "changed", chat: `chat:${update.chatId}` }); return
+            case "updateChannel": receive({ kind: "changed", chat: `channel:${update.channelId}` }); return
+            case "updateDialogPinned":
+            case "updatePinnedDialogs":
+              receive({ kind: "changed", chat: "" })
+              return
             case "updateDialogFilter":
             case "updateDialogFilters":
             case "updateDialogFilterOrder":

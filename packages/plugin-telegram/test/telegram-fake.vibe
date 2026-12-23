@@ -6,7 +6,7 @@ module fake {
 
   interface Chat {
     readonly key: string
-    readonly title: string
+    title: string
     readonly kind: ChatKind
     readonly username?: string
     archived: boolean
@@ -148,6 +148,8 @@ module fake {
     readonly webAppRequests: readonly WebAppRecord[]
     readonly loggedOut: number
     readonly asked: Map<string, number>
+    pinElsewhere(chat: string, pinned: boolean): void
+    renameElsewhere(chat: string, title: string): void
     deliver(chat: string, text: string, options?: {
       readonly mentioned?: boolean
       readonly from?: string
@@ -1140,6 +1142,22 @@ module fake {
       rpc: (ctx) => answer(ctx.request, ctx.manager),
       sent, sendRandomIds, forwarded, pins, sentMedia, botCallbacks, webAppRequests, asked,
       get loggedOut() { return loggedOut },
+      pinElsewhere(key, pinned) {
+        const chat = chatOf(key)
+        if (chat === undefined) throw new Error(`No fake chat ${key}`)
+        chat.pinned = pinned
+        push(wrap([
+          { _: "updateDialogPinned", ...(pinned ? { pinned: true as const } : {}), peer: { _: "dialogPeer", peer: peerOfKey(key) } },
+          { _: "updatePinnedDialogs", order: chats.filter((entry) => entry.pinned && !entry.archived).map((entry) => ({ _: "dialogPeer" as const, peer: peerOfKey(entry.key) })) },
+        ]))
+      },
+      renameElsewhere(key, title) {
+        const chat = chatOf(key)
+        if (chat === undefined) throw new Error(`No fake chat ${key}`)
+        chat.title = title
+        const id = Number(key.split(":")[1])
+        push(wrap([key.startsWith("channel:") ? { _: "updateChannel", channelId: id } : { _: "updateChat", chatId: id }]))
+      },
       deliver(key, text, options = {}) {
         const chat = chatOf(key)
         if (chat === undefined) throw new Error(`No fake chat ${key}`)
