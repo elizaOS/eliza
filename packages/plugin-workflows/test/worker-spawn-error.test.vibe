@@ -1,0 +1,29 @@
+// spec/workflow/execution.md, "A worker that overruns its run, its check or its line is stopped"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, UUID } from "@elizaos/core"
+import { runtimeWorkflowHost } from "../src/runtime.vibe"
+
+module node {
+  import { spawn } from "node:child_process"
+
+  export function missingWorker() {
+    return { spawnWorker: async () => spawn("eliza-workflow-worker-missing-binary", ["run"]) }
+  }
+}
+import { missingWorker } from node
+
+it.effect("a workflow worker that cannot spawn ends its connection instead of crashing the host", effect () => {
+  const runtime = {
+    agentId: "agent" as UUID,
+    getService: ((name: string) => name === "workflow-worker" ? missingWorker() : null) as IAgentRuntime["getService"],
+  } as IAgentRuntime
+  const worker = runtimeWorkflowHost(runtime).worker
+  if (worker === undefined) return try die(new Error("The workflow worker was not installed"))
+  const connection = try worker.open("missing")
+  const line = try connection.next
+  const alive = try connection.alive
+  try connection.close
+  try Effect.try(() => {
+    assert.deepStrictEqual([line, alive], [undefined, false])
+  })
+})

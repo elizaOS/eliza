@@ -46,6 +46,8 @@ module node {
     let partial = 0
     let overlong = false
     child.once("exit", () => { exited = true })
+    child.once("error", () => { exited = true; reader.close() })
+    child.stdin.on("error", () => { exited = true })
     const close = () => {
       reader.close()
       if (!exited) child.kill("SIGKILL")
@@ -63,8 +65,8 @@ module node {
       send: (line) => { if (!exited) child.stdin.write(line + "\n") },
       next: async () => {
         if (overlong) return undefined
-        const read = await lines.next()
-        if (read.done === true || overlong) return undefined
+        const read = await lines.next().catch(() => ({ done: true as const, value: undefined }))
+        if (read.done === true || overlong) { exited = true; return undefined }
         if (Buffer.byteLength(read.value) > maximumLineBytes) {
           refuse()
           return undefined
