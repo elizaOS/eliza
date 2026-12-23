@@ -1,0 +1,146 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  advanceFenceScan,
+  findFenceSpanAt,
+  isSafeFenceBreak,
+  parseClosedFenceSpans,
+  parseFenceSpans,
+  startFenceScan,
+  unwrapWholeCodeFence,
+} from "../src/markdown/code.vibe"
+
+const parse = (buffer: unknown) => parseFenceSpans(buffer as never)
+const parseClosed = (buffer: unknown) => parseClosedFenceSpans(buffer as never)
+const find = (spans: unknown, index: unknown) =>
+  findFenceSpanAt(spans as never, index as never)
+const safe = (spans: unknown, index: unknown) =>
+  isSafeFenceBreak(spans as never, index as never)
+const unwrap = (value: unknown, languages: unknown) =>
+  unwrapWholeCodeFence(value as never, languages as never)
+const advance = (buffer: unknown, scan: unknown, bound: unknown, onClosed?: unknown) =>
+  advanceFenceScan(buffer as never, scan as never, bound as never, onClosed as never)
+
+const BUFFER = "```json\n{\"a\":1}\n```\ntail"
+
+describe("markdown fence buffer, scan, spans, index, value and languages through one shared reader", () => {
+  it("keeps genuine fences exactly as a positive control", () => {
+    assert.deepStrictEqual(parse(BUFFER), [
+      { start: 0, end: 19, openLine: "```json", marker: "```", indent: "" },
+    ])
+    assert.deepStrictEqual(parseClosed(BUFFER), [
+      { start: 0, end: 19, openLine: "```json", marker: "```", indent: "", closeStart: 16 },
+    ])
+    assert.deepStrictEqual(parse(""), [])
+    assert.deepStrictEqual(parse("plain text"), [])
+    const spans = parse(BUFFER)
+    assert.strictEqual(find(spans, 10), spans[0])
+    assert.strictEqual(find(spans, 19), undefined)
+    assert.strictEqual(safe(spans, 10), false)
+    assert.strictEqual(safe(spans, BUFFER.length), true)
+    assert.deepStrictEqual(unwrap("```json\n{\"a\":1}\n```", ["json"]), {
+      formalBody: "{\"a\":1}",
+      compactBody: undefined,
+    })
+    assert.deepStrictEqual(unwrap("```json {\"a\":1}```", ["json"]), {
+      formalBody: undefined,
+      compactBody: { body: "{\"a\":1}", openingPayload: "{\"a\":1}" },
+    })
+    assert.deepStrictEqual(unwrap("```\nhello\n```", []), {
+      formalBody: "hello",
+      compactBody: undefined,
+    })
+    assert.deepStrictEqual(unwrap("", ["json"]), {
+      formalBody: undefined,
+      compactBody: undefined,
+    })
+  })
+
+  it("advances a genuine scan incrementally exactly as before", () => {
+    const scan = startFenceScan()
+    advance(BUFFER, scan, 0)
+    assert.strictEqual(scan.offset, 8)
+    assert.deepStrictEqual(scan.spans, [])
+    const closed: number[] = []
+    advance(BUFFER, scan, BUFFER.length, (span: { start: number }) => closed.push(span.start))
+    assert.deepStrictEqual(closed, [0])
+    assert.strictEqual(scan.spans.length, 1)
+    assert.strictEqual(scan.done, true)
+  })
+
+  it("reads a non-string buffer or value as no fence instead of crashing or posing", () => {
+    for (const poser of [null, undefined, 123, true, Symbol("x")]) {
+      assert.deepStrictEqual(parse(poser), [])
+      assert.deepStrictEqual(parseClosed(poser), [])
+      assert.deepStrictEqual(unwrap(poser, ["json"]), {
+        formalBody: undefined,
+        compactBody: undefined,
+      })
+    }
+    assert.deepStrictEqual(parse(new String(BUFFER)), [])
+    assert.deepStrictEqual(parse([BUFFER]), [])
+    assert.deepStrictEqual(unwrap(new String("```json\nx\n```"), ["json"]), {
+      formalBody: undefined,
+      compactBody: undefined,
+    })
+  })
+
+  it("lets no poser scan, bound or callback advance or crash the scan", () => {
+    for (const poser of [null, undefined, 123, "scan", [], { spans: "x", open: undefined, offset: 0, done: false }]) {
+      advance(BUFFER, poser, BUFFER.length)
+    }
+    const scan = startFenceScan()
+    advance(null, scan, BUFFER.length)
+    assert.deepStrictEqual(scan, { spans: [], open: undefined, offset: 0, done: false })
+    advance(BUFFER, scan, "24")
+    advance(BUFFER, scan, Number.NaN)
+    assert.deepStrictEqual(scan, { spans: [], open: undefined, offset: 0, done: false })
+    advance(BUFFER, scan, BUFFER.length, "yes")
+    assert.strictEqual(scan.spans.length, 1)
+    const offsetPoser = { ...startFenceScan(), offset: "0" }
+    advance(BUFFER, offsetPoser, BUFFER.length)
+    assert.deepStrictEqual(offsetPoser.spans, [])
+    let reads = 0
+    const flipping = {
+      spans: [],
+      open: undefined,
+      get offset() { reads += 1; return reads === 1 ? 0 : 999 },
+      done: false,
+    }
+    advance(BUFFER, flipping, BUFFER.length)
+    assert.deepStrictEqual(flipping.spans, [])
+  })
+
+  it("reads the span list and index as genuine values only", () => {
+    const spans = parse(BUFFER)
+    for (const poser of [null, undefined, 123, "abcdefghij", { 0: spans[0], length: 1 }]) {
+      assert.strictEqual(find(poser, 10), undefined)
+      assert.strictEqual(safe(poser, 10), true)
+    }
+    for (const poser of [null, undefined, "10", new Number(10), Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.strictEqual(find(spans, poser), undefined)
+      assert.strictEqual(safe(spans, poser), true)
+    }
+    assert.strictEqual(find([{ start: "0", end: "99" }], 10), undefined)
+    assert.strictEqual(find([null, spans[0]], 10), spans[0])
+    assert.strictEqual(find([{ get start() { throw new Error("boom") }, end: 99 }, spans[0]], 10), spans[0])
+    let flip = 0
+    const evil = { get start() { return flip++ === 0 ? 0 : 1000 }, end: 99 }
+    assert.strictEqual(find([evil], 10), evil)
+  })
+
+  it("reads the language list as a genuine list of genuine words", () => {
+    for (const poser of [null, undefined, "json", { 0: "json", length: 1 }]) {
+      assert.deepStrictEqual(unwrap("```json\nx\n```", poser), {})
+    }
+    assert.deepStrictEqual(unwrap("```json\nx\n```", [123, new String("json")]), {})
+    assert.deepStrictEqual(unwrap("```json\nx\n```", [123, "JSON"]), {
+      formalBody: "x",
+      compactBody: undefined,
+    })
+    assert.deepStrictEqual(unwrap("```\nhello\n```", [null]), {
+      formalBody: "hello",
+      compactBody: undefined,
+    })
+  })
+})

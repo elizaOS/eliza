@@ -25,6 +25,102 @@ export type FenceScan = {
   done: boolean
 }
 
+// One shared reader for every word this module takes: the buffer/value
+// text, the scan state, the span list and index, and the language list
+// are each read as one whole genuine value. A non-string text, a poser
+// scan or span/language list (array-like, string, boxed), a non-number
+// index or bound, and a non-function callback read as the empty outcome
+// for that export instead of crashing, posing, or being coerced; list
+// entries are snapshotted once, and an entry that is not genuine (or
+// whose access throws) is dropped while genuine entries beside it still
+// count. Genuine values are read exactly as written.
+function readFenceText(value: string): string | undefined {
+  return typeof value === "string" ? value : undefined
+}
+
+function readFenceNumber(value: number): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+function readOpenFence(value: OpenFence): OpenFence | undefined {
+  try {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
+    const start = readFenceNumber(value.start)
+    const markerChar = value.markerChar
+    const markerLen = readFenceNumber(value.markerLen)
+    const openLine = readFenceText(value.openLine)
+    const marker = readFenceText(value.marker)
+    const indent = readFenceText(value.indent)
+    if (
+      start === undefined || start < 0
+      || (markerChar !== "`" && markerChar !== "~")
+      || markerLen === undefined || markerLen < 3
+      || openLine === undefined || marker === undefined || indent === undefined
+    ) return undefined
+    return { start, markerChar, markerLen, openLine, marker, indent }
+  } catch {
+    return undefined
+  }
+}
+
+function readFenceScan(scan: FenceScan): FenceScan | undefined {
+  try {
+    if (!scan || typeof scan !== "object" || Array.isArray(scan)) return undefined
+    for (const field of ["spans", "open", "offset", "done"] as const) {
+      const descriptor = Object.getOwnPropertyDescriptor(scan, field)
+      if (!descriptor || !("value" in descriptor)) return undefined
+    }
+    const spans = scan.spans
+    const offset = readFenceNumber(scan.offset)
+    const done = scan.done
+    const open = scan.open
+    if (!Array.isArray(spans) || offset === undefined || offset < 0 || typeof done !== "boolean") {
+      return undefined
+    }
+    if (open === undefined) return scan
+    const readOpen = readOpenFence(open)
+    if (readOpen === undefined) return undefined
+    scan.open = readOpen
+    return scan
+  } catch {
+    return undefined
+  }
+}
+
+type ReadSpan = { span: FenceSpan; start: number; end: number }
+
+function readFenceSpans(spans: readonly FenceSpan[]): ReadSpan[] {
+  if (!Array.isArray(spans)) return []
+  const read: ReadSpan[] = []
+  for (let index = 0; index < spans.length; index += 1) {
+    try {
+      const span = spans[index]
+      if (!span || typeof span !== "object" || Array.isArray(span)) continue
+      const start = readFenceNumber(span.start)
+      const end = readFenceNumber(span.end)
+      if (start === undefined || end === undefined) continue
+      read.push({ span, start, end })
+    } catch {
+      continue
+    }
+  }
+  return read
+}
+
+function readFenceLanguages(languages: readonly string[]): string[] {
+  if (!Array.isArray(languages)) return []
+  const read: string[] = []
+  for (let index = 0; index < languages.length; index += 1) {
+    try {
+      const language = readFenceText(languages[index])
+      if (language !== undefined) read.push(language)
+    } catch {
+      continue
+    }
+  }
+  return read
+}
+
 const FENCE_LINE_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/
 
 function closedSpan(open: OpenFence, end: number): FenceSpan {
@@ -41,6 +137,14 @@ export function advanceFenceScan(
   lastLineStart: number,
   onClosed?: (span: FenceSpan, closeStart: number) => void,
 ): void {
+  const text = readFenceText(buffer)
+  const state = readFenceScan(scan)
+  const bound = readFenceNumber(lastLineStart)
+  if (text === undefined || state === undefined || bound === undefined) return
+  scan = state
+  buffer = text
+  lastLineStart = bound
+  onClosed = typeof onClosed === "function" ? onClosed : undefined
   while (!scan.done && scan.offset <= lastLineStart) {
     const offset = scan.offset
     const nextNewline = buffer.indexOf("\n", offset)
@@ -91,15 +195,17 @@ export function advanceFenceScan(
 }
 
 export function parseFenceSpans(buffer: string): FenceSpan[] {
+  const text = readFenceText(buffer) ?? ""
   const scan = startFenceScan()
-  advanceFenceScan(buffer, scan, buffer.length)
+  advanceFenceScan(text, scan, text.length)
   return scan.spans
 }
 
 export function parseClosedFenceSpans(buffer: string): ClosedFenceSpan[] {
+  const text = readFenceText(buffer) ?? ""
   const scan = startFenceScan()
   const closed: ClosedFenceSpan[] = []
-  advanceFenceScan(buffer, scan, buffer.length, (span, closeStart) => {
+  advanceFenceScan(text, scan, text.length, (span, closeStart) => {
     closed.push({ ...span, closeStart })
   })
   return closed
@@ -109,12 +215,15 @@ export function findFenceSpanAt(
   spans: readonly FenceSpan[],
   index: number,
 ): FenceSpan | undefined {
-  const span = spans[lastSpanStartingBefore(spans, index)]
-  return span && index < span.end ? span : undefined
+  const at = readFenceNumber(index)
+  if (at === undefined) return undefined
+  const read = readFenceSpans(spans)
+  const found = read[lastSpanStartingBefore(read, at)]
+  return found && at < found.end ? found.span : undefined
 }
 
 function lastSpanStartingBefore(
-  spans: readonly FenceSpan[],
+  spans: readonly ReadSpan[],
   index: number,
 ): number {
   let lo = 0
@@ -187,7 +296,8 @@ export function unwrapWholeCodeFence(
   value: string,
   languages: readonly string[],
 ): WholeCodeFenceBodies {
-  const allowed = languages.map((language) => language.toLowerCase()).sort((left, right) => right.length - left.length)
+  value = readFenceText(value) ?? ""
+  const allowed = readFenceLanguages(languages).map((language) => language.toLowerCase()).sort((left, right) => right.length - left.length)
   const spans = value.includes("\n") ? parseClosedFenceSpans(value) : []
   if (spans.length > 1) return {}
   const span = spans[0]
