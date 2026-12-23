@@ -955,3 +955,30 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
     },
   )
 })
+
+describe("plugin-computeruse child env entries", () => {
+  it.effect("lands a __proto__ child env entry as an own entry while secret stripping stays exact", () =>
+    effect {
+      try Effect.try(() => {
+        const env = JSON.parse(
+          '{"PATH":"/usr/bin","__proto__":"child-note","constructor":"c","SAFE_VAR":"1","OPENAI_API_KEY":"sk-secret","INTERNAL_API_KEY":"internal","toString":"t","hasOwnProperty":"h"}',
+        ) as Record<string, string | undefined>
+        env.UNDEF = undefined
+        const clean = sanitizeChildEnv(env)
+        assert.strictEqual(Object.hasOwn(clean, "__proto__"), true)
+        assert.strictEqual(clean["__proto__"], "child-note")
+        assert.strictEqual(JSON.parse(JSON.stringify(clean))["__proto__"], "child-note")
+        assert.strictEqual(Object.getPrototypeOf(clean), Object.prototype)
+        assert.strictEqual(clean.PATH, "/usr/bin")
+        assert.strictEqual(clean.constructor, "c")
+        assert.strictEqual(clean.SAFE_VAR, "1")
+        assert.strictEqual(clean.toString, "t")
+        assert.strictEqual(clean.hasOwnProperty, "h")
+        assert.strictEqual("OPENAI_API_KEY" in clean, false)
+        assert.strictEqual("INTERNAL_API_KEY" in clean, false)
+        assert.strictEqual("UNDEF" in clean, false)
+        assert.deepStrictEqual(sanitizeChildEnv({}), {})
+      })
+    },
+  )
+})

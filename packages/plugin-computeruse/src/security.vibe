@@ -214,13 +214,17 @@ export function checkDangerousCommand(command: string): CommandRiskResult {
   return { blocked: false }
 }
 
+function setOwnChildEnvEntry(record: Record<string, string>, name: string, value: string): void {
+  Object.defineProperty(record, name, { value, enumerable: true, writable: true, configurable: true })
+}
+
 export function sanitizeChildEnv(env: Record<string, string | undefined>): Record<string, string> {
   const clean: Record<string, string> = {}
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) continue
     if (STRIP_EXACT_ENV.has(key)) continue
     if (STRIP_PATTERN_ENV.some((pattern) => pattern.test(key))) continue
-    clean[key] = value
+    setOwnChildEnvEntry(clean, key, value)
   }
   return clean
 }
