@@ -59,9 +59,13 @@ export function transcriptScopeFromRow(row: Memory): { readonly scope: Transcrip
   }
 }
 
+export function boundedDisclosureMaxEntries(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export class DisclosureAuditTracker extends SpecMachineTracker<DisclosureAudit, Event> {
   constructor(maxEntries = 500) {
-    super(initial, enabled, step, maxEntries)
+    super(initial, enabled, step, boundedDisclosureMaxEntries(maxEntries, 500))
   }
 }
 
