@@ -303,6 +303,32 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     try Effect.try(() => assert.strictEqual(Exit.isFailure(frozenEdit), true))
   })
 
+  it.effect("Lets a submission callback read the submitted session back through the service", () => effect {
+    const { formService } = formRuntime(() => 2_000)
+    try formService.registerDefinitionEffect({
+      formId: "intake",
+      ttlMs: 10_000,
+      controls: [{ name: "name", required: true }],
+    })
+    const ownerId = "00000000-0000-4000-8000-0000000000ac"
+    const seen: string[] = []
+    try formService.registerSubmissionCallbackEffect("cb-reads-back", "intake", async ({ sessionId }) => {
+      const session = await formService.readSession({ ownerId, sessionId })
+      seen.push(session.formPhase)
+    })
+    try formService.startSessionEffect({ ownerId, sessionId: "s-read-back" }, { formId: "intake" })
+    try formService.recordAnswerEffect(
+      { ownerId, sessionId: "s-read-back" },
+      { question: "name", answerText: "Ada", confirmed: true },
+    )
+    const submitted = try formService.submitSessionEffect({ ownerId, sessionId: "s-read-back" })
+    try Effect.try(() => {
+      assert.strictEqual(submitted.session.formPhase, "SubmittedForm")
+      assert.deepStrictEqual(submitted.callbacks.map((cb) => cb.ok), [true])
+      assert.deepStrictEqual(seen, ["SubmittedForm"])
+    })
+  })
+
   it.effect("Supports cancelling and expiring sessions as well as KeyValueStore session helpers (spec/form/index.md, \"The participant can shelve and resume an unexpired form, cancel it, or let it expire\")", () => effect {
     let clock = 500
     const { runtime, formService } = formRuntime(() => clock)
