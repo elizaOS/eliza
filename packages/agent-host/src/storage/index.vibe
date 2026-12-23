@@ -16,6 +16,10 @@ module node {
   import { claimDeviceState } from "./identity.vibe"
   import { migrate, seedDurableStore, startStore, storeBundle } from "./migrate.vibe"
 
+    export function boundedStorageOffset(value: number | undefined, fallback: number): number {
+    return value !== undefined && Number.isFinite(value) ? value : fallback
+  }
+
   export interface DeviceStorageOptions {
     stateDirectory: string
     persistMemory: boolean
@@ -427,7 +431,7 @@ module node {
         selected, input.accessContext, this.agentId,
         input.tableName === "messages" && input.accessContext.authorizedRoomIds !== undefined ? "room" : "private",
       ) : selected
-      const offset = input.offset ?? 0
+      const offset = boundedStorageOffset(input.offset, 0)
       const limit = input.limit ?? input.count
       return readable.slice(offset, limit === undefined ? undefined : offset + limit)
         .map((memory) => input.includeEmbedding === false ? { ...memory, embedding: undefined } : memory)
@@ -439,7 +443,7 @@ module node {
         includeEmbedding: input.includeEmbedding, accessContext: input.accessContext,
       })
       const rooms = new Set(input.roomIds)
-      const offset = input.offset ?? 0
+      const offset = boundedStorageOffset(input.offset, 0)
       return all.filter((row) => rooms.has(row.roomId)).slice(offset, input.limit === undefined ? undefined : offset + input.limit)
     }
 
@@ -495,7 +499,7 @@ module node {
         input.tableName === "messages" && input.accessContext.authorizedRoomIds !== undefined ? "room" : "private",
       ) : memories
       const floor = input.match_threshold ?? Number.NEGATIVE_INFINITY
-      const offset = input.offset ?? 0
+      const offset = boundedStorageOffset(input.offset, 0)
       const limit = input.count ?? input.limit
       return rerankMemories(input.query, readable.filter((memory) => memory.similarity >= floor)
         .slice(offset, limit === undefined ? undefined : offset + limit))
@@ -525,7 +529,7 @@ module node {
       const rows = await this.values<Omit<Log, "createdAt"> & { createdAt: string }>("logs", {
         rooms: input.roomId === undefined ? undefined : [input.roomId],
       })
-      const offset = input.offset ?? 0
+      const offset = boundedStorageOffset(input.offset, 0)
       return rows.filter((row) => (input.entityId === undefined || row.entityId === input.entityId)
         && (input.type === undefined || row.type === input.type)).reverse()
         .slice(offset, input.limit === undefined ? undefined : offset + input.limit)
@@ -658,7 +662,7 @@ module node {
         rooms: input.roomId === undefined ? undefined : [input.roomId],
         worlds: input.worldId === undefined ? undefined : [input.worldId],
       })
-      const offset = input.offset ?? 0
+      const offset = boundedStorageOffset(input.offset, 0)
       return rows.filter((task) => (input.entityId === undefined || task.entityId === input.entityId)
         && (input.tags ?? []).every((tag) => task.tags?.includes(tag)))
         .slice(offset, input.limit === undefined ? undefined : offset + input.limit)
@@ -682,7 +686,7 @@ module node {
       const matching = rows.filter((row) => row.agentId === this.agentId
         && (entities.size === 0 || entities.has(row.sourceEntityId) || entities.has(row.targetEntityId))
         && (input.tags?.every((tag) => row.tags.includes(tag)) ?? true))
-      const offset = input.offset ?? 0
+      const offset = boundedStorageOffset(input.offset, 0)
       return matching.slice(offset, input.limit === undefined ? undefined : offset + input.limit)
     }
 
@@ -772,5 +776,5 @@ module node {
     }
   }
 }
-export { createDeviceStorageSnapshot, openDeviceStorage, type DeviceStorageOptions } from node
+export { boundedStorageOffset, createDeviceStorageSnapshot, openDeviceStorage, type DeviceStorageOptions } from node
 export type { DeviceStorageSnapshot } from "./schema.vibe"
