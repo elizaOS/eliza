@@ -1,0 +1,39 @@
+// spec/os/android/deferredDeletion.md, "Story: Keep one winner between Undo and the provider"
+import { assert, it } from "@effect/vitest"
+import { createActionJournalClient, createDeferredDeletions } from "../../src/bridges/action-journal.vibe"
+import type { ActionJournalPlugin } from "../../src/bridges/definitions/action-journal.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+const scope = "a".repeat(64)
+const base = { scope, proposalId: "p-1", operationId: "op-1", operationHash: "b".repeat(64), record: {}, createdAt: 1_700_000_000_000 }
+const reserved = { ...base, phase: "reserved" }
+const applying = { ...base, phase: "applying", attemptId: "att-1", applyingAt: 1_700_000_001_000 }
+const terminal = { ...base, phase: "terminal", status: "succeeded", summary: "done", attemptId: "att-1", applyingAt: 1_700_000_001_000, finishedAt: 1_700_000_002_000 }
+const pluginOf = (reply: () => unknown): ActionJournalPlugin => ({
+  reserve: async () => reply(),
+  markApplying: async () => reply(),
+  finish: async () => reply(),
+  get: async () => reply(),
+  list: async () => reply(),
+  pending: async () => reply(),
+  undo: async () => reply(),
+  dismiss: async () => reply(),
+}) as unknown as ActionJournalPlugin
+
+it.live("no deleted origin is read named blank or listed twice", () => effect {
+  let reply: unknown
+  const deletions = createDeferredDeletions(pluginOf(() => reply))
+
+  for (const deletedNoteOrigins of [
+    [{ kind: "event", id: "" }],
+    [{ kind: "reminder", id: "   " }],
+    [{ kind: "event", id: "e-1" }, { kind: "event", id: "e-1" }],
+  ]) {
+    reply = { pending: [], deletedNoteOrigins }
+    assert.strictEqual(try promise(() => failureOf(deletions.pending())), "MalformedReply")
+  }
+  reply = { pending: [], deletedNoteOrigins: [{ kind: "event", id: "x-1" }, { kind: "reminder", id: "x-1" }] }
+  assert.strictEqual((try promise(() => deletions.pending())).deletedOrigins.length, 2)
+  reply = { pending: [] }
+  assert.strictEqual((try promise(() => deletions.pending())).deletedOrigins.length, 0)
+})
