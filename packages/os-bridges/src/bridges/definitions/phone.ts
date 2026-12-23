@@ -301,8 +301,13 @@ function subscriptions(value: unknown, phoneState: TelephonyPermissionState): Te
   if (value === null || value === undefined) return null;
   if (!Array.isArray(value) || value.length > TELEPHONY_MAX_SUBSCRIPTIONS || phoneState !== "granted") return undefined;
   const parsed = value.map(subscription);
-  const ids = new Set(parsed.map((sim) => sim?.id));
-  return parsed.every((sim) => sim !== undefined) && ids.size === parsed.length ? parsed : undefined;
+  if (!parsed.every((sim) => sim !== undefined)) return undefined;
+  const sims = parsed as TelephonySubscription[];
+  const ids = new Set(sims.map((sim) => sim.id));
+  const slots = new Set(sims.map((sim) => sim.slot));
+  const defaults = sims.filter((sim) => sim.defaultSms).length;
+  const voiceDefaults = sims.filter((sim) => sim.defaultVoice).length;
+  return ids.size === sims.length && slots.size === sims.length && defaults <= 1 && voiceDefaults <= 1 ? sims : undefined;
 }
 
 /** @throws {never} */

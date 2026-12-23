@@ -12,7 +12,7 @@ import {
   type VoicemailId,
   type VoicemailListing,
 } from "../../src/bridges/phone.vibe"
-import { detectTelephonyProfile } from "../../src/bridges/definitions/phone.ts"
+import { detectTelephonyProfile, parseTelephonyStatus } from "../../src/bridges/definitions/phone.ts"
 
 module android {
   import { Buffer } from "node:buffer"
@@ -582,5 +582,39 @@ it.effect("carries an exact listed voicemail witness and preserves a definitive 
   const manual = try promise(() => client.deleteVoicemail(row.id))
   try Effect.try(() => assert.deepStrictEqual({ offered, stale: stale.status, visible: stale.listing.voicemails.length, refused: refused.status, manual: manual.status }, {
     offered: [{ id: "11", witness }, { id: "11" }], stale: "stale", visible: 1, refused: "stale", manual: "queued",
+  }))
+})
+
+// spec/os/android/phone.md, "Story: See my SIM lines without guesses"
+it.effect("a telephony status naming two default SIMs or one slot twice is refused whole", () => effect {
+  const sim = (id: number, slot: number, defaultSms: boolean, defaultVoice: boolean) => ({
+    id, slot, displayName: `Line ${id}`, carrierName: "Carrier", defaultSms, defaultVoice,
+  })
+  const status = (subscriptions: unknown) => ({
+    version: 2,
+    voiceCapable: true,
+    smsCapable: true,
+    permissions: { contacts: "granted", phoneState: "granted", sms: "granted", sendSms: "granted" },
+    sendMode: "handoff",
+    mmsSend: false,
+    roles: {
+      dialer: { available: true, held: true, eligible: true },
+      sms: { available: true, held: false, eligible: true },
+    },
+    defaultDialer: "ai.eliza.app",
+    defaultSms: null,
+    subscriptions,
+    defaultSmsSubscriptionId: null,
+  })
+  try Effect.try(() => assert.deepStrictEqual({
+    twoSmsDefaults: parseTelephonyStatus(status([sim(1, 0, true, false), sim(2, 1, true, false)])),
+    twoVoiceDefaults: parseTelephonyStatus(status([sim(1, 0, false, true), sim(2, 1, false, true)])),
+    sameSlot: parseTelephonyStatus(status([sim(1, 0, true, true), sim(2, 0, false, false)])),
+    oneDefaultEach: parseTelephonyStatus(status([sim(1, 0, true, false), sim(2, 1, false, true)]))?.subscriptions?.length,
+  }, {
+    twoSmsDefaults: undefined,
+    twoVoiceDefaults: undefined,
+    sameSlot: undefined,
+    oneDefaultEach: 2,
   }))
 })
