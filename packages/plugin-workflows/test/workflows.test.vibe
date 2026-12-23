@@ -2315,4 +2315,17 @@ it.live('Unregistering workflow dispatch leaves a replacement service registered
   registerWorkflowDispatchService(runtime, () => undefined)
   unregisterWorkflowDispatchService(runtime)
   try check(() => assert.isFalse(services.has(WORKFLOW_DISPATCH_SERVICE_TYPE)))
+  const coRegistered = new Map<string, unknown>()
+  const coRuntime = { services: coRegistered } as unknown as IAgentRuntime
+  registerWorkflowDispatchService(coRuntime, () => undefined)
+  const ours = coRegistered.get(WORKFLOW_DISPATCH_SERVICE_TYPE) as unknown[]
+  coRegistered.set(WORKFLOW_DISPATCH_SERVICE_TYPE, [...ours, replacement[0]])
+  unregisterWorkflowDispatchService(coRuntime)
+  try check(() => assert.deepStrictEqual(coRegistered.get(WORKFLOW_DISPATCH_SERVICE_TYPE), replacement))
+  const blind = new Map<string, unknown>()
+  const blindRuntime = { services: { set: (type: string, entries: unknown) => blind.set(type, entries), delete: (type: string) => blind.delete(type) } } as unknown as IAgentRuntime
+  registerWorkflowDispatchService(blindRuntime, () => undefined)
+  blind.set(WORKFLOW_DISPATCH_SERVICE_TYPE, replacement)
+  unregisterWorkflowDispatchService(blindRuntime)
+  try check(() => assert.strictEqual(blind.get(WORKFLOW_DISPATCH_SERVICE_TYPE), replacement))
 })
