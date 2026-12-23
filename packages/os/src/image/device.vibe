@@ -318,6 +318,10 @@ const LOCK_UNPARSABLE_GRACE_MS = 1000
 const OUTPUT_BOUND = 4 * 1024 * 1024
 export const HELD_FOR_THE_RUN = Number.MAX_SAFE_INTEGER
 
+export function boundedRebootFixtureDeadline(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 effect function refuse(holds: boolean, reason: string) {
   if (!holds) throw new InvalidDeviceInput({ reason })
 }
@@ -778,8 +782,8 @@ export effect function rebootAndroidFixture(
   try fixtureCheck(/^emulator-\d+$/.test(fixture.serial), "A fixture emulator serial is required")
   try fixtureCheck(/^[A-Za-z0-9_.-]+$/.test(options.expectedAvdName), "Expected AVD name required")
   try fixtureCheck(Number.isSafeInteger(fixture.androidUser) && fixture.androidUser > 0, "Explicit fixture user required")
-  const timeoutMs = options.timeoutMs ?? 120000
-  const pollMs = options.pollMs ?? 500
+  const timeoutMs = boundedRebootFixtureDeadline(options.timeoutMs, 120000)
+  const pollMs = boundedRebootFixtureDeadline(options.pollMs, 500)
   try fixtureCheck(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && Number.isSafeInteger(pollMs) && pollMs > 0, "Positive deadlines required")
   try requireCallerLease(fixture.deviceLease, `android:${fixture.serial}`, fixture.stateDir)
   const call = effect (...args: readonly string[]) => (try fixture.run(...args)).trim()
