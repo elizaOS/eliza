@@ -1,0 +1,23 @@
+// spec/core/entities.md, "Each mutation invalidates exactly the affected cache families"
+import { assert, it } from "@effect/vitest"
+import { invalidateRelatedEntityIds } from "../src/identity-clusters.vibe"
+import { runWithTrajectoryContext } from "../src/trajectory-context.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+it("invalidating one cluster member clears other members' cached clusters for the agent", async () => {
+  const turnMemo = new Map<string, Promise<unknown>>([
+    ["identity-cluster:agent-1:member-b", Promise.resolve(["member-b", "member-a"])],
+    ["verified-identity-cluster:agent-1:member-b", Promise.resolve(["member-b", "member-a"])],
+    ["verified-identity-cluster:agent-2:member-b", Promise.resolve(["member-b", "member-a"])],
+  ])
+  await runWithTrajectoryContext({ turnMemo }, async () => {
+    invalidateRelatedEntityIds(
+      { agentId: "agent-1" } as IAgentRuntime,
+      "member-a" as UUID,
+    )
+  })
+  assert.isFalse(turnMemo.has("identity-cluster:agent-1:member-b"))
+  assert.isFalse(turnMemo.has("verified-identity-cluster:agent-1:member-b"))
+  assert.isTrue(turnMemo.has("verified-identity-cluster:agent-2:member-b"))
+})
