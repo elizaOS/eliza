@@ -39,9 +39,13 @@ const reason = (cause: unknown) => cause instanceof Error ? cause.message : Stri
 const bytesOf = (text: string) => new TextEncoder().encode(text).length
 const priorityOf = (evaluator: { readonly priority?: number }) => typeof evaluator.priority === "number" && Number.isFinite(evaluator.priority) ? evaluator.priority : 100
 
-function incrementalFor(runtime: IAgentRuntime, evaluator: RegisteredEvaluator): boolean {
-  const incremental = evaluator.incremental
-  return typeof incremental === "function" ? incremental(runtime) : incremental === true
+function incrementalFor(runtime: IAgentRuntime, evaluator: RegisteredEvaluator): boolean | undefined {
+  try {
+    const incremental = evaluator.incremental
+    return typeof incremental === "function" ? incremental(runtime) : incremental === true
+  } catch {
+    return undefined
+  }
 }
 
 function scopeOf(run: EvaluatorRun, evaluator: RegisteredEvaluator): ProgressScope {
@@ -100,14 +104,17 @@ effect function runBatch(run: EvaluatorRun, route: EvaluatorInput, evaluators: r
       if (preparation !== undefined && Exit.isSuccess(preparation)) {
         prepared[position] = preparation.value
         const promptContext = { ...context, state: composed, prepared: preparation.value }
-        const local = entry.staged === undefined && (entry.evaluator.resolveOutputWhen?.(promptContext) ?? false)
+        const localDecision = entry.staged !== undefined || entry.evaluator.resolveOutputWhen === undefined
+          ? false
+          : (Effect.try({ try: () => entry.evaluator.resolveOutputWhen?.(promptContext) ?? false, catch: reason }) catch () => undefined)
+        const local = localDecision === true
         const resolved = local ? (Effect.try({ try: () => entry.evaluator.resolveOutput?.(promptContext), catch: reason }) catch () => undefined) : undefined
-        const prompt = entry.staged !== undefined || local ? "" : (Effect.try({ try: () => entry.evaluator.prompt(promptContext), catch: reason }) catch () => undefined)
+        const prompt = entry.staged !== undefined || local || localDecision === undefined ? "" : (Effect.try({ try: () => entry.evaluator.prompt(promptContext), catch: reason }) catch () => undefined)
         if (local) {
           resolvedOutput[position] = resolved === undefined ? undefined : JSON.stringify(resolved)
           outcome = "PrepareResolved"
           payload = resolvedOutput[position] === undefined ? 0 : bytesOf(resolvedOutput[position] ?? "")
-        } else if (prompt !== undefined) {
+        } else if (prompt !== undefined && localDecision !== undefined) {
           prompts[position] = prompt
           outcome = "PrepareModel"
         }
@@ -184,11 +191,16 @@ effect function runBatch(run: EvaluatorRun, route: EvaluatorInput, evaluators: r
 
 export effect function runEvaluators(run: EvaluatorRun) {
   const routes = new Map<EvaluatorInput, RegisteredEvaluator[]>()
+  const errors: Errors = []
   for (const evaluator of run.evaluators) {
-    const route = evaluatorInput(run.postTurn, incrementalFor(run.runtime, evaluator), evaluator.inputScope === "current_message")
+    const incremental = incrementalFor(run.runtime, evaluator)
+    if (incremental === undefined) {
+      errors.push({ evaluatorName: evaluator.name, error: "incremental failed", retryable: true })
+      continue
+    }
+    const route = evaluatorInput(run.postTurn, incremental, evaluator.inputScope === "current_message")
     routes.set(route, [...(routes.get(route) ?? []), evaluator])
   }
-  const errors: Errors = []
   const results: ActionResult[] = []
   const active: string[] = []
   const processed: string[] = []
