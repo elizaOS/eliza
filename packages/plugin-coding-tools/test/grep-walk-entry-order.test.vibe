@@ -1,0 +1,90 @@
+import { assert, it } from "@effect/vitest"
+import { compareGrepWalkEntryNames, fallbackGrepWalkNode } from "../src/services/services.vibe"
+
+module node {
+  import * as fs from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import * as path from "node:path"
+
+  export async function makeGrepRoot(names: readonly string[]): Promise<string> {
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(tmpdir(), "coding-tools-grep-order-")))
+    for (const name of names) await fs.writeFile(path.join(dir, name), "needle\n", "utf8")
+    return dir
+  }
+
+  export async function removeGrepRoot(dir: string): Promise<void> {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+}
+import { makeGrepRoot, removeGrepRoot } from node
+
+function permutations<T>(rows: T[]): T[][] {
+  if (rows.length <= 1) return [rows]
+  return rows.flatMap((one, at) =>
+    permutations([...rows.slice(0, at), ...rows.slice(at + 1)]).map((rest) => [one, ...rest]))
+}
+
+// Names the locale collator calls equal in pairs: composed vs decomposed
+// accents, Kelvin sign vs K, Ohm sign vs Omega. All six can coexist in one
+// directory, and readdir order for them varies by filesystem.
+const tied = ["K.txt", "\u212a.txt", "\u03a9.txt", "\u2126.txt", "\u00e9.txt", "e\u0301.txt"]
+
+it("orders collator-equal grep walk entries the same however readdir visits them", () => {
+  const orders = new Set(permutations(tied).map((walk) => [...walk].sort(compareGrepWalkEntryNames).join("|")))
+  assert.strictEqual(orders.size, 1)
+})
+
+it("puts exactly one of two collator-equal names first, by exact name", () => {
+  for (const [first, second] of [["K.txt", "\u212a.txt"], ["\u03a9.txt", "\u2126.txt"], ["e\u0301.txt", "\u00e9.txt"]] as const) {
+    assert.strictEqual(Math.sign(compareGrepWalkEntryNames(first, second)), -1)
+    assert.strictEqual(Math.sign(compareGrepWalkEntryNames(second, first)), 1)
+  }
+  for (const first of tied) {
+    for (const second of tied) {
+      if (first === second) continue
+      assert.notStrictEqual(compareGrepWalkEntryNames(first, second), 0)
+      assert.strictEqual(
+        Math.sign(compareGrepWalkEntryNames(first, second)),
+        -Math.sign(compareGrepWalkEntryNames(second, first)),
+      )
+    }
+  }
+  assert.strictEqual(compareGrepWalkEntryNames("same.txt", "same.txt"), 0)
+})
+
+it("keeps locale order wherever the collator itself decides", () => {
+  assert.strictEqual(Math.sign(compareGrepWalkEntryNames("a.txt", "B.txt")), -1)
+  assert.strictEqual(Math.sign(compareGrepWalkEntryNames("B.txt", "a.txt")), 1)
+  assert.strictEqual(
+    Math.sign(compareGrepWalkEntryNames("file10.txt", "file2.txt")),
+    Math.sign("file10.txt".localeCompare("file2.txt")),
+  )
+  assert.deepEqual([].sort(compareGrepWalkEntryNames), [])
+  assert.deepEqual(["only.txt"].sort(compareGrepWalkEntryNames), ["only.txt"])
+})
+
+it.effect("walks collator-equal files in exact-name order, so a head limit keeps the same file", effect () => {
+  const root = try tryPromise(() => makeGrepRoot(tied))
+  const search = (headLimit: number) => tryPromise(() => fallbackGrepWalkNode({
+    root,
+    admit: async (_filePath: string) => true,
+    regex: /needle/,
+    mode: "files_with_matches",
+    showLineNumbers: false,
+    contextBefore: 0,
+    contextAfter: 0,
+    headLimit,
+    maxOutputBytes: 65536,
+    deadline: Date.now() + 30_000,
+  }))
+  const all = try search(500)
+  const firstOnly = try search(1)
+  try check(() => {
+    const lines = all.stdout.split("\n").filter((line) => line !== "")
+    assert.strictEqual(lines.length, tied.length)
+    const names = lines.map((line) => line.slice(root.length + 1))
+    assert.deepEqual(names, [...tied].sort(compareGrepWalkEntryNames))
+    assert.strictEqual(firstOnly.stdout, lines[0])
+  })
+  try tryPromise(() => removeGrepRoot(root))
+})
