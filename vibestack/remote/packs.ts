@@ -363,9 +363,27 @@ async function publish(round: Round, pool: string, fresh: readonly string[]): Pr
     const where = poolPath(item);
     if (!where) continue;
     let bytes: Buffer;
-    try { bytes = fs.readFileSync(path.join(pool, where.slug, where.name)); } catch { continue; }
+    try {
+      // Size first, then a bounded read of exactly that size: a fresh entry larger than a pack
+      // (or one that grows while it is read) is dropped without loading it whole.
+      const fd = fs.openSync(path.join(pool, where.slug, where.name), "r");
+      try {
+        const stat = fs.fstatSync(fd);
+        if (!stat.isFile() || MAGIC.length + framed(item, stat.size) > PACK_BYTES) continue;
+        bytes = Buffer.alloc(stat.size + 1);
+        let read = 0;
+        while (read < bytes.length) {
+          const got = fs.readSync(fd, bytes, read, bytes.length - read, read);
+          if (got === 0) break;
+          read += got;
+        }
+        if (read !== stat.size) continue;
+        bytes = bytes.subarray(0, read);
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch { continue; }
     const size = framed(item, bytes.length);
-    if (MAGIC.length + size > PACK_BYTES) continue;
     const format = entryFormat(where.name, bytes);
     await breathe();
     if (!format) { refused++; continue; }

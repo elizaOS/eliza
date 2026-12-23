@@ -538,4 +538,11 @@ describe("packs", () => {
     expect(await refused({ apiUrl: cache.url, token: TOKENS.box })).toBe(false);
     expect(await refused({ apiUrl: "http://127.0.0.1:9", token: TOKENS.box })).toBe(false);
   });
+  it("drops a fresh entry larger than a pack without publishing it", async () => {
+    const a = box(idFor(5));
+    const items = computed(a.pool, ".spec-cache", 1);
+    fs.truncateSync(path.join(a.pool, items[0]!), 64 * 1024 * 1024);
+    expect(await a.exchange(items)).toMatchObject({ pushed: 0, rejected: 0, ledger: { fresh: [] } });
+  });
+
 });
