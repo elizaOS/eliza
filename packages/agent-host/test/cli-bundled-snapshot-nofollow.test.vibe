@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 
 module node {
+  import { execFileSync } from "node:child_process"
   import { createHash } from "node:crypto"
   import { linkSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
@@ -63,12 +64,51 @@ module node {
       const dir4 = mkdtempSync(join(root, "case4-"))
       const missing = await bundledSnapshot(pathToFileURL(join(dir4, "agent.mjs")).href)
 
+      // Case 5: FIFO snapshot or manifest must reject promptly via O_NONBLOCK without hanging
+      let fifoSnapshotRejected = true
+      let fifoManifestRejected = true
+      if (process.platform !== "win32") {
+        const dir5 = mkdtempSync(join(root, "case5-"))
+        execFileSync("mkfifo", [join(dir5, "pglite-migrated.bin")])
+        writeFileSync(join(dir5, "manifest.json"), validManifestJson(9))
+        fifoSnapshotRejected = false
+        try {
+          await bundledSnapshot(pathToFileURL(join(dir5, "agent.mjs")).href)
+        } catch (error) {
+          fifoSnapshotRejected = error instanceof Error && error.message.includes("Invalid agent bundle snapshot")
+        }
+
+        const dir6 = mkdtempSync(join(root, "case6-"))
+        writeFileSync(join(dir6, "pglite-migrated.bin"), Buffer.from("good-snapshot"))
+        execFileSync("mkfifo", [join(dir6, "manifest.json")])
+        fifoManifestRejected = false
+        try {
+          await bundledSnapshot(pathToFileURL(join(dir6, "agent.mjs")).href)
+        } catch (error) {
+          fifoManifestRejected = error instanceof Error && error.message.includes("Invalid agent bundle snapshot")
+        }
+      }
+
+      // Case 6: oversized manifest (> 4 MiB) must be rejected
+      const dir7 = mkdtempSync(join(root, "case7-"))
+      writeFileSync(join(dir7, "pglite-migrated.bin"), Buffer.from("good-snapshot"))
+      writeFileSync(join(dir7, "manifest.json"), Buffer.alloc(4 * 1024 * 1024 + 16, 0x20))
+      let oversizedManifestRejected = false
+      try {
+        await bundledSnapshot(pathToFileURL(join(dir7, "agent.mjs")).href)
+      } catch (error) {
+        oversizedManifestRejected = error instanceof Error && error.message.includes("Invalid agent bundle snapshot")
+      }
+
       return {
         symlinkManifestRejected,
         hardlinkSnapshotRejected,
         loadedVersion: loaded?.schemaVersion,
         loadedText: loaded ? Buffer.from(loaded.bytes).toString("utf8") : undefined,
         missingIsUndefined: missing === undefined,
+        fifoSnapshotRejected,
+        fifoManifestRejected,
+        oversizedManifestRejected,
       }
     } finally {
       rmSync(root, { recursive: true, force: true })
@@ -77,7 +117,7 @@ module node {
 }
 import { runBundledSnapshotSecurityTests } from node
 
-it.effect("bundledSnapshot refuses symlinked manifest.json and hardlinked pglite-migrated.bin while loading valid snapshots", effect () => {
+it.effect("bundledSnapshot refuses symlinked, hardlinked, FIFO, and oversized bundle files while loading valid snapshots", effect () => {
   const res = try Effect.promise(() => runBundledSnapshotSecurityTests())
   try Effect.try(() => {
     assert.isTrue(res.symlinkManifestRejected)
@@ -85,5 +125,8 @@ it.effect("bundledSnapshot refuses symlinked manifest.json and hardlinked pglite
     assert.strictEqual(res.loadedVersion, 9)
     assert.strictEqual(res.loadedText, "good-snapshot")
     assert.isTrue(res.missingIsUndefined)
+    assert.isTrue(res.fifoSnapshotRejected)
+    assert.isTrue(res.fifoManifestRejected)
+    assert.isTrue(res.oversizedManifestRejected)
   })
 })

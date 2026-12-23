@@ -20,16 +20,29 @@ const crashed = 2
 
 module node {
   import { constants as fsConstants } from "node:fs"
-  import { open } from "node:fs/promises"
+  import { lstat, open } from "node:fs/promises"
   import { logger } from "@elizaos/core"
   import { readManifest } from "./bundle/manifest.schema.vibe"
   import type { DeviceStorageSnapshot } from "./storage/index.vibe"
 
   const maxSnapshotBytes = 64 * 1024 * 1024
   const maxManifestBytes = 4 * 1024 * 1024
+  const readChunkBytes = 64 * 1024
 
   async function readRegularBundledFile(file: URL, maxBytes: number, optional: boolean): Promise<Buffer | undefined> {
-    const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)
+    if (fsConstants.O_NOFOLLOW === undefined) {
+      let pre
+      try {
+        pre = await lstat(file)
+      } catch (error) {
+        if (optional && typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined
+        throw error
+      }
+      if (pre.isSymbolicLink() || !pre.isFile() || pre.nlink !== 1 || pre.size > maxBytes) {
+        throw new Error("Invalid agent bundle snapshot")
+      }
+    }
+    const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0)
     let handle
     try {
       handle = await open(file, flags)
@@ -40,9 +53,18 @@ module node {
     try {
       const entry = await handle.stat()
       if (!entry.isFile() || entry.nlink !== 1 || entry.size > maxBytes) throw new Error("Invalid agent bundle snapshot")
-      const bytes = await handle.readFile()
-      if (bytes.byteLength > maxBytes) throw new Error("Invalid agent bundle snapshot")
-      return bytes
+      const chunks: Buffer[] = []
+      let total = 0
+      while (true) {
+        const remaining = maxBytes - total + 1
+        const buffer = Buffer.allocUnsafe(Math.min(readChunkBytes, remaining))
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, null)
+        if (bytesRead === 0) break
+        total += bytesRead
+        if (total > maxBytes) throw new Error("Invalid agent bundle snapshot")
+        chunks.push(bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead))
+      }
+      return Buffer.concat(chunks, total)
     } finally {
       await handle.close()
     }
