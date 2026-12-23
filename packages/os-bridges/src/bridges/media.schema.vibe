@@ -182,7 +182,7 @@ export const PdfPage = Schema.Struct({
 })
 export const DocumentText = Schema.Struct({
   status: Schema.Literals(["read", "unavailable", "unsupported", "too-large", "failed"]),
-  message: Schema.String,
+  message: Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== "")),
   text: Schema.optionalKey(Schema.String),
   mimeType: Schema.optionalKey(Schema.NullOr(Schema.String)),
   bytes: Schema.optionalKey(Count),
