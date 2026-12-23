@@ -105,6 +105,7 @@ export class DockerBackend implements SandboxBackend {
   private started = false
   private ownsContainer = false
   private starting: Promise<void> | undefined
+  private stopping: Promise<void> | undefined
 
   constructor(options: DockerBackendOptions = {}) {
     this.image = options.image ?? "elizaos/computeruse-sandbox:latest"
@@ -119,6 +120,13 @@ export class DockerBackend implements SandboxBackend {
 
   async start(): Promise<void> {
     if (this.started) return
+    // A start issued while stop is still removing the container must wait
+    // for that removal: running now would conflict with the container being
+    // removed, adopt it, and then report started with nothing running.
+    if (this.stopping) {
+      await this.stopping.catch(() => undefined)
+      return this.start()
+    }
     // Concurrent callers share one start attempt, so a second `docker run`
     // cannot conflict with the first and overwrite its ownership. Clearing
     // the memo when the attempt settles lets a failed start retry and a
@@ -142,6 +150,17 @@ export class DockerBackend implements SandboxBackend {
   }
 
   async stop(): Promise<void> {
+    if (this.stopping) return this.stopping
+    if (!this.started && !this.starting) return
+    this.stopping = this.stopOnce().finally(() => { this.stopping = undefined })
+    return this.stopping
+  }
+
+  private async stopOnce(): Promise<void> {
+    // A stop issued during an in-flight start waits for that attempt, so a
+    // container the start goes on to create is still removed here instead
+    // of being left owned by a backend nobody stopped.
+    if (this.starting) await this.starting.catch(() => undefined)
     if (!this.started) return
     const ownsContainer = this.ownsContainer
     this.started = false

@@ -255,6 +255,50 @@ describe('plugin-computeruse docker sandbox concurrent start', () => {
   })
 })
 
+describe('plugin-computeruse docker sandbox start/stop interleavings', () => {
+  it.effect('A start during stop waits for the removal, and a stop during start removes what the start created', () => effect {
+    const calls: string[] = []
+    let releaseRm: (() => void) | undefined
+    let runs = 0
+    const backend = new DockerBackend({
+      containerName: "interleaved",
+      runDocker: async (args) => {
+        calls.push(args[0] ?? "")
+        if (args[0] === "run") runs += 1
+        if (args[0] === "rm" && runs === 1) await new Promise<void>((resolve) => { releaseRm = resolve })
+        return { exitCode: 0, stderr: "" }
+      },
+    })
+    try promise(() => backend.start())
+    const stopping = backend.stop()
+    const restarting = backend.start()
+    try promise(() => Promise.resolve())
+    const duringStop = [...calls]
+    releaseRm?.()
+    try promise(() => Promise.all([stopping, restarting]))
+    try promise(() => backend.stop())
+    const slowCalls: string[] = []
+    let releaseRun: (() => void) | undefined
+    const slow = new DockerBackend({
+      containerName: "slow-start",
+      runDocker: async (args) => {
+        slowCalls.push(args[0] ?? "")
+        if (args[0] === "run") await new Promise<void>((resolve) => { releaseRun = resolve })
+        return { exitCode: 0, stderr: "" }
+      },
+    })
+    const starting = slow.start()
+    const stopped = slow.stop()
+    releaseRun?.()
+    try promise(() => Promise.all([starting, stopped]))
+    try Effect.try(() => {
+      assert.deepStrictEqual(duringStop, ["run", "rm"])
+      assert.deepStrictEqual(calls, ["run", "rm", "run", "rm"])
+      assert.deepStrictEqual(slowCalls, ["run", "rm"])
+    })
+  })
+})
+
 describe('plugin-computeruse journeys (spec/computerUse/index.md, "Story: Control an authorized computer session")', () => {
   it.effect('Control an authorized computer session and leased session lifecycle (spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations")', () =>
     effect {
