@@ -161,8 +161,9 @@ export const SlackDeleteWire = Schema.Struct({ channel: Text, ts: Text })
 export const SlackReactWire = Schema.Struct({ channel: Text, ts: Text, name: Text, add: Schema.Boolean })
 export const SlackMarkWire = Schema.Struct({ ts: Text })
 export const SlackMuteWire = Schema.Struct({ muted: Schema.Boolean })
-export const SlackOpenDirectWire = Schema.Struct({ user: Text })
-export const SlackOpenedWire = Schema.Struct({ channel: Text })
+const OpenText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+export const SlackOpenDirectWire = Schema.Struct({ user: OpenText })
+export const SlackOpenedWire = Schema.Struct({ channel: OpenText })
 export const SlackFrontWire = Schema.Struct({ accountId: Schema.optionalKey(Text), channel: Schema.optionalKey(Text) })
 
 export const SlackSendOutcomeWire = Schema.Union([
