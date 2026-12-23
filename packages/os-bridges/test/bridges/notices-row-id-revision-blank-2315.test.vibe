@@ -1,0 +1,20 @@
+// spec/os/android/notificationMirror.md, "Story: Act on exactly the notice I see"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+import type { NotificationsNativePlugin } from "../../src/bridges/definitions/notices.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no notice row is listed under a blank id or revision", () => effect {
+  let reply: unknown
+  const notices = noticesClient({ plugin: { list: async () => reply } as unknown as NotificationsNativePlugin })
+  const row = { id: "n1", revision: "r1", source: "own", appLabel: "Mail", title: "Hi", text: "Body", at: 1, clearable: true, canOpen: true }
+  for (const bad of [{ ...row, id: "" }, { ...row, id: "   " }, { ...row, revision: "" }, { ...row, revision: "\t" }]) {
+    reply = { items: [bad], scope: "s" }
+    assert.strictEqual(try promise(() => failureOf(notices.list())), "MalformedReply")
+  }
+  reply = { items: [row], scope: "s" }
+  assert.strictEqual((try promise(() => notices.list())).items[0]?.id, "n1")
+  reply = { items: [], scope: "s" }
+  assert.strictEqual((try promise(() => notices.list())).items.length, 0)
+})
