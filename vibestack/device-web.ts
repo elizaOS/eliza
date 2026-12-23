@@ -464,6 +464,7 @@ async function defaultStartServer(
     onChunk(chunk);
   });
   child.once("exit", (code, signal) => { exited = { code, signal }; });
+  child.once("error", (error) => { exited = { code: null, signal: null }; stderrBuf += error.message; });
 
   const deadline = Date.now() + READY_TIMEOUT_MS;
   while (Date.now() < deadline) {
