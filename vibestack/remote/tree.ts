@@ -542,10 +542,11 @@ export async function applyDelta(worktree: string, base: Sha, target: Sha, prior
   // A write at, above or below a spared deletion cannot land without removing the spared path:
   // commitWriteTarget replaces a directory recursively, and a parent that is a spared file blocks
   // every child. Refuse before deleting or writing anything, so the spared output survives.
-  const conflict = steps.find((step) => step.kind === "write" && spared.some((d) =>
-    step.path.startsWith(`${d.path}/`) || d.path.startsWith(`${step.path}/`)));
+  const conflicts = (write: string, sparedPath: string) =>
+    write === sparedPath || write.startsWith(`${sparedPath}/`) || sparedPath.startsWith(`${write}/`);
+  const conflict = steps.find((step) => step.kind === "write" && spared.some((d) => conflicts(step.path, d.path)));
   if (conflict?.kind === "write") {
-    const sparedPath = spared.find((d) => conflict.path.startsWith(`${d.path}/`) || d.path.startsWith(`${conflict.path}/`))!.path;
+    const sparedPath = spared.find((d) => conflicts(conflict.path, d.path))!.path;
     throw new Error(`refusing to write ${JSON.stringify(conflict.path)} over spared ${JSON.stringify(sparedPath)}`);
   }
   const root = path.resolve(worktree);
