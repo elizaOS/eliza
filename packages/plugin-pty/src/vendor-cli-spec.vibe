@@ -24,6 +24,13 @@ module node {
   import type { PtySpawnSpec } from "./types.vibe"
   import type { ClaudeCliSpecOptions, CodexCliSpecOptions } from "./vendor-cli-spec.vibe"
 
+  function vendorCliSpawn(binPath: string): { command: string; args: string[] } {
+    if (/\.(cmd|bat)$/i.test(binPath)) {
+      return { command: process.env.ComSpec ?? "cmd.exe", args: ["/c", binPath] }
+    }
+    return { command: binPath, args: [] }
+  }
+
   /** @throws {Error} */
   export function buildClaudeCliSpec(opts: ClaudeCliSpecOptions): PtySpawnSpec {
     if (!opts.cwd?.trim()) {
@@ -32,9 +39,10 @@ module node {
     if (!opts.binPath?.trim()) {
       throw new Error("claude interactive session requires a resolved binPath (the claude launcher).")
     }
+    const spawn = vendorCliSpawn(opts.binPath)
     return {
-      command: opts.binPath,
-      args: [],
+      command: spawn.command,
+      args: spawn.args,
       cwd: path.resolve(opts.cwd),
       env: { ...(opts.extraEnv ?? {}) },
       credentials: opts.oauthToken === undefined ? {} : { CLAUDE_CODE_OAUTH_TOKEN: opts.oauthToken },
@@ -53,9 +61,10 @@ module node {
     }
     const cwd = path.resolve(opts.cwd)
     const codexHome = opts.codexHome?.trim()
+    const spawn = vendorCliSpawn(opts.binPath)
     return {
-      command: opts.binPath,
-      args: [],
+      command: spawn.command,
+      args: spawn.args,
       cwd,
       env: {
         ...(codexHome ? { CODEX_HOME: codexHome } : {}),

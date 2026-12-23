@@ -3,6 +3,8 @@ import { assert, afterEach, beforeEach, describe, expect, it, vi } from "@effect
 import { readSecretSetting, type ElizaError, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
 import {
   ELIZA_CLOUD_SMART_MODEL,
+  buildClaudeCliSpec,
+  buildCodexCliSpec,
   buildElizaCodeCerebrasSpec,
   PtyConsoleBridge,
   PtyService,
@@ -375,6 +377,28 @@ describe("Vendor CLI binary resolution", () => {
         platform: "linux",
       }),
     ).toBe("/usr/local/bin/claude")
+  })
+
+  it('launches a Windows .CMD/.BAT vendor shim through cmd.exe and a native .EXE/.COM directly (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', () => {
+    const claudeCmd = buildClaudeCliSpec({ cwd: ".", binPath: "C:\\Users\\a\\AppData\\Roaming\\npm\\claude.CMD" })
+    expect(claudeCmd.command.toLowerCase()).toContain("cmd.exe")
+    expect(claudeCmd.args).toEqual(["/c", "C:\\Users\\a\\AppData\\Roaming\\npm\\claude.CMD"])
+
+    const codexBat = buildCodexCliSpec({ cwd: ".", binPath: "C:\\tools\\codex.bat" })
+    expect(codexBat.command.toLowerCase()).toContain("cmd.exe")
+    expect(codexBat.args).toEqual(["/c", "C:\\tools\\codex.bat"])
+
+    const claudeExe = buildClaudeCliSpec({ cwd: ".", binPath: "C:\\Users\\a\\.local\\bin\\claude.EXE" })
+    expect(claudeExe.command).toBe("C:\\Users\\a\\.local\\bin\\claude.EXE")
+    expect(claudeExe.args).toEqual([])
+
+    const codexCom = buildCodexCliSpec({ cwd: ".", binPath: "C:\\tools\\codex.COM" })
+    expect(codexCom.command).toBe("C:\\tools\\codex.COM")
+    expect(codexCom.args).toEqual([])
+
+    const linux = buildClaudeCliSpec({ cwd: ".", binPath: "/usr/local/bin/claude" })
+    expect(linux.command).toBe("/usr/local/bin/claude")
+    expect(linux.args).toEqual([])
   })
 })
 
