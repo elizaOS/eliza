@@ -1,0 +1,222 @@
+// spec/core/entities.md, "Component visibility uses current source identity and trusted roles"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  createUniqueUuidOrThrow,
+  resolveTrustedComponentSourceIdsPromise,
+  withVisibleComponentsPromise,
+} from "../src/entities.vibe"
+import {
+  readComponentSourceIdWord,
+  readEntityIdWord,
+  readEntityIdWordSet,
+} from "../src/entity-words.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+const runtime = { agentId: "agent-id" } as IAgentRuntime
+const world = {
+  id: "world-id",
+  name: "world",
+  agentId: "agent-id",
+  metadata: { roles: { "admin-id": "ADMIN", "\u200b": "ADMIN" } },
+} as Parameters<typeof withVisibleComponentsPromise>[1]
+const component = (sourceEntityId: unknown) => ({
+  id: "component-id",
+  entityId: "entity-id",
+  agentId: "agent-id",
+  roomId: "room-id",
+  worldId: "world-id",
+  sourceEntityId,
+  type: "note",
+  createdAt: 1,
+})
+const entityWith = (sourceEntityId: unknown, id: unknown = "entity-id") =>
+  ({
+    id,
+    names: [],
+    agentId: "agent-id",
+    components: [component(sourceEntityId)],
+  }) as Parameters<typeof withVisibleComponentsPromise>[2]
+const visibleCount = async (
+  entity: Parameters<typeof withVisibleComponentsPromise>[2],
+  messageEntityId: unknown = "msg-id",
+  forWorld: Parameters<typeof withVisibleComponentsPromise>[1] = null,
+) =>
+  (
+    await withVisibleComponentsPromise(
+      runtime,
+      forWorld,
+      entity,
+      messageEntityId as never,
+    )
+  ).components?.length
+
+describe("entity id words", () => {
+  it("reads id words trimmed, keeping case, refusing respellings", () => {
+    assert.strictEqual(readEntityIdWord(" msg-id "), "msg-id")
+    assert.strictEqual(readEntityIdWord("MSG-ID"), "MSG-ID")
+    for (
+      const value of [
+        "",
+        "   ",
+        "msg id",
+        "msg\u200bid",
+        "msg\u202eid",
+        "msg\u0007id",
+        "\u200b",
+        "x".repeat(257),
+        42,
+        null,
+        Symbol("msg-id"),
+      ]
+    ) {
+      assert.strictEqual(readEntityIdWord(value), undefined)
+    }
+    assert.deepStrictEqual(
+      readEntityIdWordSet(new Set([" admin-id ", "\u200b", 42])),
+      new Set(["admin-id"]),
+    )
+    assert.strictEqual(
+      readComponentSourceIdWord({ sourceEntityId: " msg-id " }),
+      "msg-id",
+    )
+    assert.strictEqual(
+      readComponentSourceIdWord(
+        Object.create({ sourceEntityId: "msg-id" }),
+      ),
+      undefined,
+    )
+  })
+
+  it("shows clean own, entity, agent and trusted components", async () => {
+    assert.strictEqual(await visibleCount(entityWith("msg-id")), 1)
+    assert.strictEqual(await visibleCount(entityWith("entity-id")), 1)
+    assert.strictEqual(await visibleCount(entityWith("agent-id")), 1)
+    assert.strictEqual(
+      await visibleCount(entityWith("admin-id"), "msg-id", world),
+      1,
+    )
+    assert.strictEqual(await visibleCount(entityWith("other-id")), 0)
+    assert.strictEqual(await visibleCount(entityWith("MSG-ID")), 0)
+  })
+
+  it("shows a component however its id words are padded", async () => {
+    assert.strictEqual(await visibleCount(entityWith(" msg-id ")), 1)
+    assert.strictEqual(
+      await visibleCount(entityWith("msg-id"), " msg-id "),
+      1,
+    )
+    assert.strictEqual(
+      await visibleCount(entityWith("entity-id", " entity-id ")),
+      1,
+    )
+    assert.strictEqual(
+      await visibleCount(entityWith(" admin-id "), "msg-id", world),
+      1,
+    )
+  })
+
+  it("grants nothing to a blank, invisible or respelled source", async () => {
+    assert.strictEqual(await visibleCount(entityWith(""), ""), 0)
+    assert.strictEqual(
+      await visibleCount(entityWith("   ", "   "), "msg-id"),
+      0,
+    )
+    assert.strictEqual(
+      await visibleCount(entityWith("\u200b"), "msg-id", world),
+      0,
+    )
+    assert.strictEqual(
+      await visibleCount(entityWith("msg\u200bid"), "msg\u200bid"),
+      0,
+    )
+    assert.strictEqual(await visibleCount(entityWith(42), 42), 0)
+    assert.strictEqual(
+      await visibleCount(entityWith("msg\u200bid"), "msg-id"),
+      0,
+    )
+  })
+
+  it("believes no inherited, unreadable or malformed component", async () => {
+    const inherited = {
+      id: "entity-id",
+      names: [],
+      agentId: "agent-id",
+      components: [Object.create({ sourceEntityId: "agent-id" })],
+    } as Parameters<typeof withVisibleComponentsPromise>[2]
+    assert.strictEqual(await visibleCount(inherited), 0)
+    const unreadable = {
+      id: "entity-id",
+      names: [],
+      agentId: "agent-id",
+      components: [
+        {
+          get sourceEntityId() {
+            throw new Error("boom")
+          },
+        },
+        null,
+        component("msg-id"),
+      ],
+    } as unknown as Parameters<typeof withVisibleComponentsPromise>[2]
+    assert.strictEqual(await visibleCount(unreadable), 1)
+    const malformed = {
+      id: "entity-id",
+      names: [],
+      agentId: "agent-id",
+      components: "msg-id",
+    } as unknown as Parameters<typeof withVisibleComponentsPromise>[2]
+    assert.strictEqual(await visibleCount(malformed), 0)
+  })
+
+  it("trusts only a readable admin source, read once", async () => {
+    const trusted = await resolveTrustedComponentSourceIdsPromise(
+      runtime,
+      world,
+      [
+        component(" admin-id "),
+        component("\u200b"),
+        component("msg-id"),
+      ] as never,
+    )
+    assert.deepStrictEqual(trusted, new Set(["admin-id"]))
+  })
+
+  it("derives a unique uuid from the read base and agent ids", () => {
+    assert.strictEqual(
+      createUniqueUuidOrThrow(runtime, "agent-id"),
+      "agent-id",
+    )
+    assert.strictEqual(
+      createUniqueUuidOrThrow(runtime, " agent-id "),
+      "agent-id",
+    )
+    assert.strictEqual(
+      createUniqueUuidOrThrow(runtime, " user-id "),
+      createUniqueUuidOrThrow(runtime, "user-id"),
+    )
+    for (
+      const value of [
+        "",
+        "   ",
+        "\u200b",
+        "user\u200bid",
+        null,
+        {},
+        Symbol("user-id"),
+      ]
+    ) {
+      assert.throws(
+        () => createUniqueUuidOrThrow(runtime, value as never),
+        /readable identifiers/,
+      )
+    }
+    assert.throws(
+      () =>
+        createUniqueUuidOrThrow(
+          { agentId: "" } as IAgentRuntime,
+          "",
+        ),
+      /readable identifiers/,
+    )
+  })
+})
