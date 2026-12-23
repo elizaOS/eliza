@@ -551,7 +551,12 @@ export async function runEmulateCommand(
       const method = (getFlag(parsed, "method") ?? "GET").toUpperCase();
       const headers = parseHeaderFlags(getAllFlags(parsed, "header"));
       const body = parseBodyFlag(getFlag(parsed, "body"));
-      const outRel = getFlag(parsed, "out") ?? defaultCaptureFile(service, method, url);
+      const rawOut = getFlag(parsed, "out");
+      const trimmedOut = rawOut?.trim();
+      if (rawOut !== undefined && !trimmedOut) {
+        throw new CliUsageError("--out must be a non-empty string");
+      }
+      const outRel = trimmedOut ?? defaultCaptureFile(service, method, url);
       const outAbs = path.resolve(resolvedRoot, outRel);
 
       const exchange = await captureExchange({
