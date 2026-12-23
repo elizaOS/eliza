@@ -169,6 +169,13 @@ function parseHeaderFlags(rawHeaders: readonly string[]): Record<string, string>
   return out;
 }
 
+function parseMethodFlag(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === "") throw new CliUsageError("--method must not be blank");
+  return trimmed.toUpperCase();
+}
+
 function parseBodyFlag(raw: string | undefined): unknown {
   if (raw === undefined || raw.trim() === "") return undefined;
   return tryParseJsonHeuristic(raw, { primitives: true });
@@ -272,7 +279,7 @@ async function runVerifySubcommand(
   }
 
   const explicitPath = getFlag(parsed, "path");
-  const explicitMethod = getFlag(parsed, "method");
+  const explicitMethod = parseMethodFlag(getFlag(parsed, "method"));
   const headers = parseHeaderFlags(getAllFlags(parsed, "header"));
   const body = parseBodyFlag(getFlag(parsed, "body"));
   const ignoreKeys = getAllFlags(parsed, "ignore-key");
@@ -293,7 +300,7 @@ async function runVerifySubcommand(
       explicitPath,
       realCapture.request.url,
     );
-    const method = (explicitMethod ?? realCapture.request.method ?? "GET").toUpperCase();
+    const method = explicitMethod ?? (realCapture.request.method ?? "GET").toUpperCase();
     const parity = await verifyEmulatorParity({
       realCapture,
       emulatorOrigin: origin,
@@ -548,7 +555,7 @@ export async function runEmulateCommand(
       const url = getFlag(parsed, "url");
       if (!service) throw new Error("capture requires --service <name>");
       if (!url) throw new Error("capture requires --url <url>");
-      const method = (getFlag(parsed, "method") ?? "GET").toUpperCase();
+      const method = parseMethodFlag(getFlag(parsed, "method")) ?? "GET";
       const headers = parseHeaderFlags(getAllFlags(parsed, "header"));
       const body = parseBodyFlag(getFlag(parsed, "body"));
       const outRel = getFlag(parsed, "out") ?? defaultCaptureFile(service, method, url);
