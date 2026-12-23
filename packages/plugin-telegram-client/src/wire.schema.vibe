@@ -235,7 +235,11 @@ export const FilterWire = Schema.Literals(["all", "unread", "personal", "groups"
 
 export const ChatPageWire = Schema.Struct({
   chats: Schema.Array(ChatWire), folders: Schema.Array(FolderWire), cursor: Text, found: Count, unread: Count, mentions: Count, now: Count,
-})
+}).check(Schema.makeFilter((page) =>
+  page.mentions <= page.unread
+  && page.unread >= page.chats.reduce((sum, chat) => sum + chat.unread, 0)
+  && page.mentions >= page.chats.reduce((sum, chat) => sum + chat.mentions, 0),
+))
 
 export const MessagePageWire = Schema.Struct({ messages: Schema.Array(MessageWire), cursor: Text, unread: Count, readUpTo: Count })
 

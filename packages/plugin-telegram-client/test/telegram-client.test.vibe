@@ -351,3 +351,25 @@ it.effect(`conversationScreen marks read only when visible, gates deletes behind
     assert.strictEqual(fronts.at(-1), "")
   })
 })
+
+it.effect(`telegramAccountClient refuses a chat page whose unread or mention totals are smaller than the chats it carries (spec/telegram/chats.md, "Story: Browse and search my Telegram chats")`, () => effect {
+  let reply: unknown = {}
+  const client = telegramAccountClient({
+    effect request() {
+      return { status: 200, body: reply }
+    },
+  })
+  const page = { chats: [chatBo, chatFamily], folders: [{ id: 2, title: "Work" }], cursor: "c1", found: 2, unread: 3, mentions: 1, now: 100 }
+  reply = page
+  assert.strictEqual((try client.chats({})).unread, 3)
+  reply = { ...page, unread: 5, mentions: 2 }
+  assert.strictEqual((try client.chats({})).mentions, 2)
+  for (const bad of [
+    { ...page, unread: 2 },
+    { ...page, mentions: 0 },
+    { ...page, unread: 1, mentions: 2 },
+  ]) {
+    reply = bad
+    assert.instanceOf(try Effect.flip(client.chats({})), TelegramAccountInvalid)
+  }
+})
