@@ -4,7 +4,8 @@ import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { issueDomainPro } from "../billing/grant-codes.vibe"
 import { fundsRows } from "../billing/funds.vibe"
 import { refused, Refused } from "../http/refusal.vibe"
-import { json, jsonBody, owner, type Route, type RouteContext } from "../http/routes.vibe"
+import { recheckAccessIn, signed, type Signed } from "../http/request-auth.vibe"
+import { json, jsonBody, type Route, type RouteContext } from "../http/routes.vibe"
 import { newId, secretText } from "../shared/sealing.vibe"
 import { loadRow, outputRows, stepRow, type RowConflict, type RowCorrupt, type Columns } from "../store/rows.vibe"
 import { Store, type StoreFailure, toText, type Row, type Tx } from "../store/connection.vibe"
@@ -182,13 +183,17 @@ export effect function unlinkIdentity(tx: Tx, userId: string, given: Identity, n
   }
 }
 
-effect function applyReferralCode(tx: Tx, userId: string, given: string, now: number): void!AccountFailure {
+effect function applyReferralCode(tx: Tx, authorization: string | undefined, current: Signed, given: string, now: number): void!AccountFailure {
+  const userId = current.userId
   const code = given.trim().toUpperCase()
-  if (code === "") throw refused("InvalidRequest")
-  const holder = toText((try tx.query("SELECT user_id FROM referral_codes WHERE code = $1", [code]))[0]?.user_id)
+  const holder = code === "" ? undefined : toText((try tx.query("SELECT user_id FROM referral_codes WHERE code = $1", [code]))[0]?.user_id)
   const codeOwner: CodeOwner = holder === undefined ? { tag: "UnknownCode" } : { tag: "CodeOf", ownerUserId: holder }
   try tx.query("SELECT key FROM accounts WHERE key = ANY($1) ORDER BY key FOR UPDATE", [holder === undefined ? [userId] : [userId, holder]])
-  const decision = referralDecision(try readAccount(tx, userId), code, codeOwner)
+  try recheckAccessIn(tx, authorization, current, "ServiceAccess")
+  if (code === "") throw refused("InvalidRequest")
+  const account = try readAccount(tx, userId)
+  if (account.status !== "Active") throw refused("AuthenticationRequired", "CredentialRevoked")
+  const decision = referralDecision(account, code, codeOwner)
   if (decision.tag === "RefuseReferral") throw refused(decision.refusal)
   if (decision.tag === "SameCodeAgain") return
   const applied = try stepAccount(tx, userId, { type: "applyReferral", code, codeOwner }, now)
@@ -199,10 +204,10 @@ effect function applyReferralCode(tx: Tx, userId: string, given: string, now: nu
   }
 }
 
-effect function caller(context: RouteContext): { readonly userId: string; readonly organizationId: string }!Refused {
-  const signed = owner(context.caller)
-  if (signed === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
-  return signed
+effect function caller(context: RouteContext): Signed!Refused {
+  const current = signed(context.caller)
+  if (current === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
+  return current
 }
 
 schema ReferralRequest { code: string }
@@ -213,12 +218,15 @@ export const routes: ReadonlyArray<Route> = [
     path: "/api/v1/user",
     auth: "ServiceAccess",
     handler: (context) => effect {
-      const { userId } = try caller(context)
+      const current = try caller(context)
       const store = try Store
-      const row = (try store.transaction((tx) => tx.query(
-        "SELECT a.key, a.email, a.phone, a.name, o.id AS organization_id, o.name AS organization_name FROM accounts a JOIN organizations o ON o.id = a.organization_id WHERE a.key = $1",
-        [userId]
-      )))[0]
+      const row = try store.transaction(effect (tx) => {
+        try recheckAccessIn(tx, context.request.headers.authorization, current, "ServiceAccess")
+        return (try tx.query(
+          "SELECT a.key, a.email, a.phone, a.name, o.id AS organization_id, o.name AS organization_name FROM accounts a JOIN organizations o ON o.id = a.organization_id WHERE a.key = $1 AND a.status = 'active'",
+          [current.userId]
+        ))[0]
+      })
       if (row === undefined) throw refused("NotFound")
       const organizationId = toText(row.organization_id) ?? ""
       const email = toText(row.email)
@@ -227,7 +235,7 @@ export const routes: ReadonlyArray<Route> = [
       return json({
         success: true,
         data: {
-          id: userId,
+          id: current.userId,
           ...(email === undefined ? {} : { email }),
           ...(phone === undefined ? {} : { phone }),
           ...(name === undefined ? {} : { name }),
@@ -242,9 +250,14 @@ export const routes: ReadonlyArray<Route> = [
     path: "/api/v1/referrals",
     auth: "ServiceAccess",
     handler: (context) => effect {
-      const { userId } = try caller(context)
+      const current = try caller(context)
       const store = try Store
-      const view = accountView(try store.transaction((tx) => readAccount(tx, userId)))
+      const view = accountView(try store.transaction(effect (tx) => {
+        try recheckAccessIn(tx, context.request.headers.authorization, current, "ServiceAccess")
+        const account = try readAccount(tx, current.userId)
+        if (account.status !== "Active") throw refused("AuthenticationRequired", "CredentialRevoked")
+        return account
+      }))
       return json({ code: view.referralCode, total_referrals: view.totalReferrals, is_active: true })
     }
   },
@@ -253,10 +266,10 @@ export const routes: ReadonlyArray<Route> = [
     path: "/api/v1/referrals/apply",
     auth: "ServiceAccess",
     handler: (context) => effect {
-      const { userId } = try caller(context)
+      const current = try caller(context)
       const { code } = try jsonBody(context, ReferralRequest)
       const store = try Store
-      try store.transaction((tx) => applyReferralCode(tx, userId, code, context.now))
+      try store.transaction((tx) => applyReferralCode(tx, context.request.headers.authorization, current, code, context.now))
       return json({ success: true })
     }
   }
