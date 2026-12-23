@@ -45,13 +45,13 @@ module node {
     let exited = false
     let partial = 0
     let overlong = false
-    child.once("exit", () => { exited = true })
-    child.once("error", () => { exited = true; reader.close() })
-    child.stdin.on("error", () => { exited = true })
     const close = () => {
       reader.close()
       if (!exited) child.kill("SIGKILL")
     }
+    child.once("exit", () => { exited = true })
+    child.once("error", () => { exited = true; reader.close() })
+    child.stdin.on("error", () => { close(); exited = true })
     const refuse = () => {
       overlong = true
       close()

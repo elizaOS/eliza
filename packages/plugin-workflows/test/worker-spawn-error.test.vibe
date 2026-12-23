@@ -9,8 +9,13 @@ module node {
   export function missingWorker() {
     return { spawnWorker: async () => spawn("eliza-workflow-worker-missing-binary", ["run"]) }
   }
+
+  export function stdinClosingWorker() {
+    const script = "process.stdin.destroy(); process.stdout.write(JSON.stringify({ type: 'done', text: 'ready' }) + '\\n'); setInterval(() => {}, 1000)"
+    return { spawnWorker: async () => spawn(process.execPath, ["-e", script]) }
+  }
 }
-import { missingWorker } from node
+import { missingWorker, stdinClosingWorker } from node
 
 it.effect("a workflow worker that cannot spawn ends its connection instead of crashing the host", effect () => {
   const runtime = {
@@ -24,6 +29,25 @@ it.effect("a workflow worker that cannot spawn ends its connection instead of cr
   const alive = try connection.alive
   try connection.close
   try Effect.try(() => {
+    assert.deepStrictEqual([line, alive], [undefined, false])
+  })
+})
+
+it.effect("a workflow worker that closes stdin but holds stdout open ends its connection", effect () => {
+  const runtime = {
+    agentId: "agent" as UUID,
+    getService: ((name: string) => name === "workflow-worker" ? stdinClosingWorker() : null) as IAgentRuntime["getService"],
+  } as IAgentRuntime
+  const worker = runtimeWorkflowHost(runtime).worker
+  if (worker === undefined) return try die(new Error("The workflow worker was not installed"))
+  const connection = try worker.open("stdin-closed")
+  const ready = try connection.next
+  try connection.send({ type: "check", source: "x".repeat(1_000_000) })
+  const line = try connection.next
+  const alive = try connection.alive
+  try connection.close
+  try Effect.try(() => {
+    assert.deepStrictEqual(ready, { type: "done", text: "ready" })
     assert.deepStrictEqual([line, alive], [undefined, false])
   })
 })
