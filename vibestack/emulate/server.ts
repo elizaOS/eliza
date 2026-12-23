@@ -587,8 +587,14 @@ export function acceptWebSocket(
   }
   socket.write(`${lines.join("\r\n")}\r\n\r\n`);
 
-  const maxFrameBytes = Math.max(1, options?.maxFrameBytes ?? DEFAULT_WS_MAX_FRAME_BYTES);
-  const maxBufferBytes = Math.max(maxFrameBytes, options?.maxBufferBytes ?? DEFAULT_WS_MAX_BUFFER_BYTES);
+  const maxFrameBytes =
+    options?.maxFrameBytes !== undefined && Number.isFinite(options.maxFrameBytes)
+      ? Math.max(1, Math.floor(options.maxFrameBytes))
+      : DEFAULT_WS_MAX_FRAME_BYTES;
+  const maxBufferBytes =
+    options?.maxBufferBytes !== undefined && Number.isFinite(options.maxBufferBytes)
+      ? Math.max(maxFrameBytes, Math.floor(options.maxBufferBytes))
+      : Math.max(maxFrameBytes, DEFAULT_WS_MAX_BUFFER_BYTES);
   let open = !socket.destroyed;
   let closedNotified = false;
   let pending: Buffer = Buffer.alloc(0);
