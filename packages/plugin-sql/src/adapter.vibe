@@ -1254,7 +1254,7 @@ module node {
            AND (NOT $6::boolean OR is_unique = true)
            AND ($7::bigint IS NULL OR created_at >= $7)
            AND ($8::bigint IS NULL OR created_at <= $8)
-         ORDER BY created_at ${dir}, lower(id) ${dir}`,
+         ORDER BY created_at ${dir}, lower(id) ${dir}, id COLLATE "C" ${dir}`,
         [
           this.actor.tenantId,
           this.actor.agentId,
@@ -1271,9 +1271,11 @@ module node {
       const ascending = params.orderDirection === "asc"
       let memories = this.filterVisible(res.rows).filter((memory) => {
         const recorded = memory.createdAt ?? 0
-        const tieId = (memory.id ?? "").toLowerCase()
-        const cursorId = (params.cursor?.id ?? "").toLowerCase()
-        const tie = tieId < cursorId ? -1 : tieId > cursorId ? 1 : 0
+        const rawId = memory.id ?? ""
+        const rawCursorId = params.cursor?.id ?? ""
+        const tieId = rawId.toLowerCase()
+        const cursorId = rawCursorId.toLowerCase()
+        const tie = tieId < cursorId ? -1 : tieId > cursorId ? 1 : rawId < rawCursorId ? -1 : rawId > rawCursorId ? 1 : 0
         const afterCursor = params.cursor === undefined
           || (ascending
             ? recorded > params.cursor.createdAt || (recorded === params.cursor.createdAt && tie > 0)

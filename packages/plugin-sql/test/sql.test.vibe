@@ -261,3 +261,23 @@ it.effect(`Page same-millisecond memories past an uppercase UUID cursor without 
     assert.deepStrictEqual(second.map((m) => m.id), [lower])
   }), orDie(tryPromise(() => adapter.close())))
 })
+
+it.effect(`Page same-millisecond case-variant memory ids without losing either row (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-cursor-case", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    const upper = "AAAAAAAA-0000-0000-0000-0000000000A1" as UUID
+    const lower = "aaaaaaaa-0000-0000-0000-0000000000a1" as UUID
+    await adapter.createMemories([
+      { tableName: "messages", memory: { id: upper, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "upper" }, createdAt: 100 } },
+      { tableName: "messages", memory: { id: lower, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "lower" }, createdAt: 100 } },
+    ])
+    const descFirst = await adapter.getMemories({ tableName: "messages", orderDirection: "desc", limit: 1 })
+    assert.deepStrictEqual(descFirst.map((m) => m.id), [lower])
+    const descSecond = await adapter.getMemories({ tableName: "messages", orderDirection: "desc", limit: 1, cursor: { createdAt: 100, id: lower } })
+    assert.deepStrictEqual(descSecond.map((m) => m.id), [upper])
+    const ascFirst = await adapter.getMemories({ tableName: "messages", orderDirection: "asc", limit: 1 })
+    assert.deepStrictEqual(ascFirst.map((m) => m.id), [upper])
+    const ascSecond = await adapter.getMemories({ tableName: "messages", orderDirection: "asc", limit: 1, cursor: { createdAt: 100, id: upper } })
+    assert.deepStrictEqual(ascSecond.map((m) => m.id), [lower])
+  }), orDie(tryPromise(() => adapter.close())))
+})
