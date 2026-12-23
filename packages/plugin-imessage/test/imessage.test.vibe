@@ -838,6 +838,13 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
     const accountProvider = createIMessageConnectorAccountProvider(harness.runtime)
     const accounts = await accountProvider.listAccounts!({} as never)
     assert.strictEqual(accounts[0]?.status, "connected")
+    const characterSettings = harness.runtime.character.settings as Record<string, unknown>
+    characterSettings.imessage = { accounts: { work: { enabled: false } } }
+    const disabledAccounts = await accountProvider.listAccounts!({} as never)
+    assert.strictEqual(disabledAccounts.length, 1)
+    assert.strictEqual(disabledAccounts[0]?.id, "work")
+    assert.strictEqual(disabledAccounts[0]?.status, "disabled")
+    delete characterSettings.imessage
     const sensitiveRes = await imessageDmSensitiveRequestAdapter.deliver({
       request: {
         id: "req-1",
