@@ -328,7 +328,8 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
     case "add_subtask": {
       const title = givenText(change.subtaskTitle)
       if (title === undefined) return refused("Please specify a subtask title.")
-      if (item.subtasks.length >= maxSubtasks) return refused(`"${item.title}" already has ${maxSubtasks} subtasks, the most a reminder can hold.`)
+      if (item.subtasks.length > maxSubtasks) return refused(`"${item.title}" holds ${item.subtasks.length} subtasks, more than the ${maxSubtasks} a reminder can hold, so nothing was changed.`)
+      if (item.subtasks.length === maxSubtasks) return refused(`"${item.title}" already has ${maxSubtasks} subtasks, the most a reminder can hold.`)
       return done(`Added subtask "${title}" to "${item.title}".`, try patchItem(book, item.id, { subtasks: [...item.subtasks, { id: newId("sub"), title, done: false }] }))
     }
     case "toggle_subtask": {
