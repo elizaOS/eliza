@@ -192,3 +192,17 @@ describe("shared spec results", () => {
     }
   });
 });
+
+describe("applied record recency", () => {
+  it("ages a re-delivered numeric path from its last delivery, so the trim keeps it", () => {
+    const record = appliedRecord([["42", "a"], ["old.txt", "b"], ["100", "c"]]);
+    deliverApplied(record, "42", "a2");
+    trimAppliedRecord(record, 2);
+    expect([...record]).toEqual([["100", "c"], ["42", "a2"]]);
+  });
+
+  it("loads a legacy object record in its stored order", () => {
+    expect([...appliedRecord({ "a.txt": "a", "b.txt": "b" })]).toEqual([["a.txt", "a"], ["b.txt", "b"]]);
+    expect([...appliedRecord(undefined)]).toEqual([]);
+  });
+});
