@@ -24,6 +24,44 @@ interface HistoryPage {
   readonly seen: Set<string>
 }
 
+/**
+ * Total order for the chats a day recap reads history from: newest
+ * last-message date first, ties broken by the chat key. Dates are whole
+ * seconds, so chats whose last messages share a second are common; sorting
+ * by date alone kept dialog-page arrival order (the "all" pass before the
+ * "archived" pass), and the bounded history-page budget then read whichever
+ * tied chats arrived first. The chat key is unique here — chats are gathered
+ * into a Map keyed by it — so it makes the order total.
+ */
+export function dayHistoryChatOrder(
+  left: { readonly chat: string; readonly lastMessage?: { readonly date: number } },
+  right: { readonly chat: string; readonly lastMessage?: { readonly date: number } },
+): number {
+  const byDate = (right.lastMessage?.date ?? 0) - (left.lastMessage?.date ?? 0)
+  if (byDate !== 0) return byDate
+  return left.chat < right.chat ? -1 : left.chat > right.chat ? 1 : 0
+}
+
+/**
+ * Total order for a day recap's messages: newest date first, ties broken by
+ * (chat, id). Dates are whole seconds, so same-second messages across chats
+ * are common; sorting by date alone kept chat/page arrival order, and the
+ * `maxReadLimit` slice then kept whichever tied messages arrived first. The
+ * (chat, id) pair is the stable identity of a row — messages are gathered
+ * into a Map keyed by `${chat}/${id}` — whereas the bare id repeats across
+ * chats, so id alone would not make the order total. Within one chat and
+ * second the higher id is the later message, so it lists first.
+ */
+export function dayHistoryMessageOrder(
+  left: { readonly message: { readonly chat: string; readonly id: number; readonly date: number } },
+  right: { readonly message: { readonly chat: string; readonly id: number; readonly date: number } },
+): number {
+  const byDate = right.message.date - left.message.date
+  if (byDate !== 0) return byDate
+  if (left.message.chat !== right.message.chat) return left.message.chat < right.message.chat ? -1 : 1
+  return right.message.id - left.message.id
+}
+
 export effect function telegramDayHistory(pages: DayPages, window: DayWindow): (DayHistory | undefined)!! {
   const deadline = (try Clock.currentTimeMillis) + dayReadBudgetMs
   const chats = new Map<string, TelegramChat>()
@@ -66,7 +104,7 @@ export effect function telegramDayHistory(pages: DayPages, window: DayWindow): (
   if (!sawDialogs) return undefined
 
   const historyPages: HistoryPage[] = [...chats.values()]
-    .sort((left, right) => (right.lastMessage?.date ?? 0) - (left.lastMessage?.date ?? 0))
+    .sort(dayHistoryChatOrder)
     .map((chat) => ({ chat, cursor: "", seen: new Set() }))
   const messages = new Map<string, DayHistory["messages"][number]>()
   let next = 0
@@ -99,7 +137,7 @@ export effect function telegramDayHistory(pages: DayPages, window: DayWindow): (
   }
 
   return {
-    messages: [...messages.values()].sort((left, right) => right.message.date - left.message.date).slice(0, maxReadLimit),
+    messages: [...messages.values()].sort(dayHistoryMessageOrder).slice(0, maxReadLimit),
     complete: dayReadComplete(covered && next === historyPages.length, messages.size),
   }
 }

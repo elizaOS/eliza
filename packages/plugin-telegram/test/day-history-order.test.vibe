@@ -1,0 +1,56 @@
+// spec/telegram/agent.md, "A day recap reads bounded Telegram history both ways for the same signed-in owner and reports partial coverage"
+import { assert, it } from "@effect/vitest"
+import { dayHistoryChatOrder, dayHistoryMessageOrder } from "../src/account/day-history.vibe"
+
+const permutations = [
+  [0, 1, 2],
+  [0, 2, 1],
+  [1, 0, 2],
+  [1, 2, 0],
+  [2, 0, 1],
+  [2, 1, 0],
+] as const
+
+it.effect("day recap chats sharing a last-message second order by chat key, not dialog arrival", () => effect {
+  const chat = (key: string, date: number | undefined) => ({
+    chat: key,
+    ...(date === undefined ? {} : { lastMessage: { date } }),
+  })
+  // Same second: dialog-page arrival ("all" pass before "archived") must not
+  // decide which tied chats the bounded history-page budget reads first.
+  const tied = [chat("user:30", 1000), chat("chat:10", 1000), chat("channel:20", 1000)]
+  const expected = ["channel:20", "chat:10", "user:30"]
+  for (const order of permutations) {
+    const arrival = order.map((index) => tied[index])
+    assert.deepStrictEqual([...arrival].sort(dayHistoryChatOrder).map((row) => row.chat), expected)
+    // The first two under a page budget are the same in every arrival order.
+    assert.deepStrictEqual([...arrival].sort(dayHistoryChatOrder).slice(0, 2).map((row) => row.chat), expected.slice(0, 2))
+  }
+  // Positive controls: a newer last message still lists first and beats the
+  // tie-break, a chat with no last message still sorts as date 0, and a chat
+  // compared with itself is equal.
+  assert.isBelow(dayHistoryChatOrder(chat("user:99", 2000), chat("chat:10", 1000)), 0)
+  assert.isAbove(dayHistoryChatOrder(chat("chat:10", 1000), chat("user:99", 2000)), 0)
+  assert.isBelow(dayHistoryChatOrder(chat("user:99", 1), chat("chat:10", undefined)), 0)
+  assert.strictEqual(dayHistoryChatOrder(chat("chat:10", 1000), chat("chat:10", 1000)), 0)
+})
+
+it.effect("day recap messages sharing a second order by chat and id, not page arrival", () => effect {
+  const row = (chat: string, id: number, date: number) => ({ message: { chat, id, date } })
+  // Same second, and one bare id repeats across chats: the (chat, id) pair —
+  // the key messages are gathered under — is what makes rows distinct.
+  const tied = [row("user:30", 7, 1000), row("chat:10", 9, 1000), row("chat:10", 7, 1000)]
+  const expected = ["chat:10/9", "chat:10/7", "user:30/7"]
+  for (const order of permutations) {
+    const arrival = order.map((index) => tied[index])
+    const listed = [...arrival].sort(dayHistoryMessageOrder).map((entry) => `${entry.message.chat}/${entry.message.id}`)
+    assert.deepStrictEqual(listed, expected)
+    // Which tied messages survive the read-limit slice is arrival-independent.
+    assert.deepStrictEqual(listed.slice(0, 2), expected.slice(0, 2))
+  }
+  // Positive controls: a newer message still lists first and beats the
+  // tie-break, and a row compared with itself is equal.
+  assert.isBelow(dayHistoryMessageOrder(row("user:99", 1, 2000), row("chat:10", 9, 1000)), 0)
+  assert.isAbove(dayHistoryMessageOrder(row("chat:10", 9, 1000), row("user:99", 1, 2000)), 0)
+  assert.strictEqual(dayHistoryMessageOrder(row("chat:10", 7, 1000), row("chat:10", 7, 1000)), 0)
+})
