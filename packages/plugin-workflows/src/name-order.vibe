@@ -1,0 +1,13 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+
+// One ordering rule for every workflow/automation listing. Distinct strings
+// can compare equal under the default collator (composed vs decomposed
+// accents, a Hangul syllable vs its jamo spelling), and a bare localeCompare
+// sort then leaves their order to the generated id or to arrival order.
+// Locale order stays primary; collator-equal strings fall back to exact
+// code-unit order, so a listing depends only on its contents.
+export function compareWorkflowName(a: string, b: string): number {
+  const locale = a.localeCompare(b)
+  if (locale !== 0) return locale
+  return a < b ? -1 : a > b ? 1 : 0
+}
