@@ -1,0 +1,48 @@
+// spec/core/pairing/replies.md, "Story: Suppress repeated pairing replies within the retained TTL"
+import { assert, it } from "@effect/vitest"
+import { checkPairingAllowedPromise } from "../src/services/pairing-integration.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+it('records a pairing request when its reply is suppressed and replies on a later unsuppressed message (spec/core/pairing/replies.md, "Story: Suppress repeated pairing replies within the retained TTL")', async () => {
+  let upserts = 0
+  let claims = 0
+  const pairingService = {
+    isAllowed: async () => false,
+    upsertRequest: async () => {
+      upserts += 1
+      return { code: "ABC123", created: upserts === 1 }
+    },
+    claimPairingReply: () => {
+      claims += 1
+      return claims === 1
+    },
+  }
+  const runtime = {
+    getService: () => pairingService,
+    reportError: () => undefined,
+    logger: { warn: () => undefined },
+  } as unknown as IAgentRuntime
+
+  const suppressed = await checkPairingAllowedPromise(runtime, {
+    channel: "discord",
+    senderId: "user-1",
+    suppressReply: true,
+  })
+  assert.strictEqual(suppressed.allowed, false)
+  assert.strictEqual(suppressed.pairingCode, "ABC123")
+  assert.strictEqual(suppressed.newRequest, true)
+  assert.strictEqual(suppressed.replyMessage, undefined)
+  assert.strictEqual(upserts, 1)
+  assert.strictEqual(claims, 0)
+
+  const later = await checkPairingAllowedPromise(runtime, {
+    channel: "discord",
+    senderId: "user-1",
+  })
+  assert.strictEqual(later.allowed, false)
+  assert.strictEqual(later.pairingCode, "ABC123")
+  assert.strictEqual(later.newRequest, false)
+  assert.include(later.replyMessage ?? "", "Pairing code: ABC123")
+  assert.strictEqual(upserts, 2)
+  assert.strictEqual(claims, 1)
+})
