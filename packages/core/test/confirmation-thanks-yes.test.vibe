@@ -13,14 +13,26 @@ describe("confirmation reply opening with thanks", () => {
     assert.isTrue(isAffirmativeConfirmationReply(reply("cheers, go ahead")))
   })
 
+  it("settles a firm yes after an intensified thanks", () => {
+    assert.isTrue(isAffirmativeConfirmationReply(reply("thank you so much, yes")))
+    assert.isTrue(isAffirmativeConfirmationReply(reply("thank you very much, yes")))
+    assert.isTrue(isAffirmativeConfirmationReply(reply("thanks a lot, yes")))
+    assert.isTrue(isAffirmativeConfirmationReply(reply("many thanks, yes")))
+  })
+
   it("keeps thanks without a firm yes pending", () => {
     assert.isFalse(isAffirmativeConfirmationReply(reply("thanks")))
     assert.isFalse(isAffirmativeConfirmationReply(reply("ok thanks")))
     assert.isFalse(isAffirmativeConfirmationReply(reply("thanks, ok")))
     assert.isFalse(isAffirmativeConfirmationReply(reply("thanks, maybe?")))
+    assert.isFalse(isAffirmativeConfirmationReply(reply("thank you so much")))
+    assert.isFalse(isAffirmativeConfirmationReply(reply("thanks a lot, ok")))
+    assert.isFalse(isAffirmativeConfirmationReply(reply("many thanks")))
+    assert.isFalse(isAffirmativeConfirmationReply(reply("thank you very much, ok")))
   })
 
   it("keeps a refusal overriding thanks and yes", () => {
     assert.isFalse(isAffirmativeConfirmationReply(reply("thanks, yes actually no")))
+    assert.isFalse(isAffirmativeConfirmationReply(reply("many thanks, yes actually no")))
   })
 })

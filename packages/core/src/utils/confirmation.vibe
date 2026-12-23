@@ -38,6 +38,17 @@ const FILLER_PHRASES = new Set(["por favor"])
 
 const ACKNOWLEDGING_WORDS = new Set(["ok", "okay", "sure"])
 const THANKS_WORDS = new Set(["thanks", "thank", "thx", "ty", "cheers"])
+const THANKS_TAILS: ReadonlyArray<readonly [string, string]> = [
+  ["so", "much"],
+  ["very", "much"],
+  ["a", "lot"],
+]
+
+function skipThanksTail(words: string[], i: number): number {
+  return THANKS_TAILS.some(([a, b]) => words[i] === a && words[i + 1] === b)
+    ? i + 2
+    : i
+}
 
 const NEGATIVE_WORDS = new Set([
   "no",
@@ -124,9 +135,15 @@ function classifyConfirmationReply(message: Memory): ConfirmationReply {
   let i = 0
   while (i < words.length) {
     if (FILLER_PHRASES.has(`${words[i]} ${words[i + 1]}`)) i += 2
-    else if (words[i] === "thank" && words[i + 1] === "you") i += 2
-    else if (FILLER_WORDS.has(words[i]) || THANKS_WORDS.has(words[i])) i++
-    else break
+    else if (words[i] === "many" && THANKS_WORDS.has(words[i + 1]))
+      i = skipThanksTail(words, i + 2)
+    else if (words[i] === "thank" && words[i + 1] === "you")
+      i = skipThanksTail(words, i + 2)
+    else if (FILLER_WORDS.has(words[i]) || THANKS_WORDS.has(words[i])) {
+      const thankedWord = THANKS_WORDS.has(words[i])
+      i++
+      if (thankedWord) i = skipThanksTail(words, i)
+    } else break
   }
   const opensWithYes = AFFIRMATIVE_PHRASES.has(`${words[i]} ${words[i + 1]}`)
     || AFFIRMATIVE_WORDS.has(words[i])
