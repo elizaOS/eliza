@@ -230,7 +230,7 @@ function globFragmentToRegExp(pattern: string, depth = 0): string {
       if (close > i) {
         const alternatives = splitBraceAlternatives(pattern.slice(i + 1, close))
         const separator = pattern[close + 1] === "/" ? "/" : ""
-        regex += `(?:${alternatives.map((alternative) => globFragmentToRegExp(alternative + separator, depth + 1)).join("|")})`
+        regex += `(?:${alternatives.map((alternative) => globFragmentToRegExp(alternative === "" || alternative.endsWith("/") ? alternative : alternative + separator, depth + 1)).join("|")})`
         i = close + 1 + separator.length
       } else {
         regex += "\\{"
