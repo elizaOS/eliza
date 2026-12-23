@@ -147,6 +147,18 @@ function parseFlags(args: readonly string[]): ParsedFlags {
   return { positionals, booleans, values };
 }
 
+function wantsJsonFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === "--") return false;
+    if (arg === "--json") return true;
+    if (arg.startsWith("--") && !arg.includes("=") && VALUE_FLAGS.has(arg.slice(2))) {
+      i += 1;
+    }
+  }
+  return false;
+}
+
 function getFlag(parsed: ParsedFlags, name: string): string | undefined {
   const list = parsed.values.get(name);
   return list && list.length > 0 ? list[list.length - 1] : undefined;
@@ -458,7 +470,7 @@ export async function runEmulateCommand(
     else err(message);
     return exitCode;
   };
-  const wantsJson = rest.includes("--json");
+  const wantsJson = wantsJsonFlag(rest);
 
   let parsed: ParsedFlags;
   try {
