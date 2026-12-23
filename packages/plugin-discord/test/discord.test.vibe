@@ -546,6 +546,81 @@ describe("Route Discord messages and commands through the account that received 
     })
   })
 
+  it.effect("Defers a slash-command interaction before executing it so slow commands keep their reply (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => effect {
+    const order: string[] = []
+    addCommand({
+      name: "slowdefer",
+      description: "Test slow defer",
+      minRole: "GUEST",
+      execute: async () => {
+        order.push("execute")
+        return "slow answer"
+      },
+    })
+    const deferBase = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const deferRuntime = try makeRuntime(
+      {
+        ELIZA_DISCORD_OWNER_USER_IDS_JSON: '["123456789012345678"]',
+        ELIZA_APP_URL: "https://app.eliza.local",
+      },
+      {
+        discord: new DiscordService(deferBase),
+        [ServiceType.PAIRING]: {
+          isAllowed: async (_channel: string, senderId: string) => senderId === "222222222222222222",
+          upsertRequest: async () => ({ code: "PAIR-9999", created: true }),
+          claimPairingReply: () => true,
+        },
+      },
+    )
+    const deferToken = Redacted.make(try Effect.try(() => Schema.decodeUnknownSync(Schemas.SecretDiscordToken)("test-token")))
+    const deferConfig = {
+      accountId: "default",
+      token: deferToken,
+      channelIds: new Set<string>(),
+      guildIds: new Set(["900000000000000001"]),
+      directSenderIds: new Set<string>(),
+      dmMode: "DiscordDmPairing" as const,
+      groupMode: "DiscordGroupAllowlist" as const,
+      requireMention: false,
+      replyMode: "DiscordIgnoreStale" as const,
+      replyThreshold: 3,
+      allowAutoThreads: false,
+    }
+    const edited: string[] = []
+    const deferAdmission = try createDiscordAdmissionMachine()
+    const deferStep = try deferAdmission.send({ type: "connectDiscord", accountId: "default" }, From.gateway)
+    const interaction = {
+      id: "int-slow-defer",
+      commandName: "slowdefer",
+      guildId: "900000000000000001",
+      channelId: "222222222222222222",
+      user: { id: "123456789012345678", username: "tester", displayName: "Tester" },
+      options: { data: [] },
+      replied: false,
+      deferred: false,
+      isChatInputCommand: () => true,
+      deferReply: async () => {
+        order.push("defer")
+        interaction.deferred = true
+      },
+      editReply: async (arg: { readonly content: string }) => {
+        edited.push(arg.content)
+      },
+      reply: async () => {
+        order.push("reply")
+      },
+      followUp: async () => {
+        order.push("followUp")
+      },
+    }
+    try dispatchDiscordInteraction(deferRuntime, deferConfig, deferAdmission, deferStep.state.epoch, interaction as never)
+    removeCommand("slowdefer")
+    try Effect.try(() => {
+      assert.deepStrictEqual(order, ["defer", "execute"])
+      assert.deepStrictEqual(edited, ["slow answer"])
+    })
+  })
+
   it.effect('Refuses a Discord edit longer than 2000 characters instead of silently truncating it (spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds")', () =>
     effect {
       const service = new DiscordService()
