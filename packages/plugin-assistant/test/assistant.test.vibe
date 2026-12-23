@@ -1705,12 +1705,13 @@ it.effect('A staged evaluator output is kept with its binding until every reduce
     const store = try KeyValueStore.KeyValueStore
     try store.remove("evaluator-progress:agent-1:room-1:owner-1:facts:v1:output:binding-1")
     const lost = try stagedOutput(scope)
+    const wrongRestage = try stageEvaluatorOutput(scope, observed, evidence, '{"city":"Madrid"}', "binding-1")
     const restaged = try stageEvaluatorOutput(scope, observed, evidence, '{"city":"Lisbon"}', "binding-1")
     const restored = try stagedOutput(scope)
     const failed = try commitEvaluatorProgress(scope, false, 0)
     const committed = try commitEvaluatorProgress(scope, true, 0)
-    try equal([staged.kind, conflicting.kind === "refused" ? conflicting.failure : "kept", equalSize.kind === "refused" ? equalSize.failure : "kept", replay.kind, resumed?.output, lost, restaged.kind, restored?.output, failed.kind, committed.kind, try stagedOutput(scope)],
-      ["kept", "ProgressConflict", "ProgressConflict", "kept", '{"city":"Lisbon"}', undefined, "kept", '{"city":"Lisbon"}', "refused", "kept", undefined])
+    try equal([staged.kind, conflicting.kind === "refused" ? conflicting.failure : "kept", equalSize.kind === "refused" ? equalSize.failure : "kept", replay.kind, resumed?.output, lost, wrongRestage.kind === "refused" ? wrongRestage.failure : "kept", restaged.kind, restored?.output, failed.kind, committed.kind, try stagedOutput(scope)],
+      ["kept", "ProgressConflict", "ProgressConflict", "kept", '{"city":"Lisbon"}', undefined, "ProgressConflict", "kept", '{"city":"Lisbon"}', "refused", "kept", undefined])
   }
 })
 

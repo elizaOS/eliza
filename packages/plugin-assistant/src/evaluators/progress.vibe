@@ -17,6 +17,7 @@ export interface ProgressScope {
 const progressKey = ({ agentId, roomId, entityId, evaluator, schemaVersion }: ProgressScope) =>
   `evaluator-progress:${agentId}:${roomId}:${entityId}:${encodeURIComponent(evaluator)}:v${schemaVersion}`
 const outputKey = (scope: ProgressScope, binding: string) => `${progressKey(scope)}:output:${binding}`
+const outputHashKey = (scope: ProgressScope, binding: string) => `${progressKey(scope)}:output-hash:${binding}`
 
 export function sourceOf(message: Memory): SourceRevision {
   return { sourceId: message.id ?? "", revision: hashStableJson({ id: message.id, entityId: message.entityId, roomId: message.roomId, createdAt: message.createdAt, content: message.content }) }
@@ -64,11 +65,12 @@ export effect function stageEvaluatorOutput(scope: ProgressScope, observed: read
       const previous = try orDie(store.get(outputKey(scope, binding)))
       if (previous !== undefined && previous !== output) return { kind: "refused", failure: "ProgressConflict", state: captured } satisfies ProgressAnswer
       if (previous === undefined) {
-        if (payload !== pending.payload) return { kind: "refused", failure: "ProgressConflict", state: captured } satisfies ProgressAnswer
+        const pinned = try orDie(store.get(outputHashKey(scope, binding)))
+        if (payload !== pending.payload || pinned !== hashStableJson(output)) return { kind: "refused", failure: "ProgressConflict", state: captured } satisfies ProgressAnswer
         durable = try writes(outputKey(scope, binding), output)
       }
     } else if (pending.payload === 0) {
-      durable = try writes(outputKey(scope, binding), output)
+      durable = (try writes(outputHashKey(scope, binding), hashStableJson(output))) && (try writes(outputKey(scope, binding), output))
     }
     return answer(try orDie(progress.send({ type: "stageOutput", handle: captured.snapshot.handle, payload, binding, durable })))
   }
@@ -81,7 +83,10 @@ export effect function commitEvaluatorProgress(scope: ProgressScope, effectsSucc
     if (!canCommitProgress(state, state.snapshot.handle, checkpoint)) return { kind: "refused", failure: "InvalidSnapshot", state } satisfies ProgressAnswer
     const binding = state.record.pending.binding
     const committed = answer(try orDie(progress.send({ type: "commitProgress", handle: state.snapshot.handle, effectsSucceeded, checkpoint, durable: true })))
-    if (committed.kind === "kept" && binding !== "") (try KeyValueStore.KeyValueStore).remove(outputKey(scope, binding)) catch () => undefined
+    if (committed.kind === "kept" && binding !== "") {
+      (try KeyValueStore.KeyValueStore).remove(outputKey(scope, binding)) catch () => undefined
+      (try KeyValueStore.KeyValueStore).remove(outputHashKey(scope, binding)) catch () => undefined
+    }
     return committed
   }
 }
