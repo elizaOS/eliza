@@ -29,6 +29,7 @@ interface MockBridgeServer {
     failDisconnect: boolean
     failNextSendMediaIncomplete: boolean
     chatUnread: number
+    groupChat?: boolean
     chatListFailure?: "unavailable" | "incomplete" | "missingId" | "unknownState"
     incompleteSafetyNumber?: boolean
     incompleteVerification?: boolean
@@ -186,7 +187,7 @@ async function startMockAlphaSignalBridge(largePayloadB64: string, chatCount = 1
         }
         sendJson(200, {
           ok: true,
-          chats: [...bridgeFillerChats(chatCount - 1), {
+          chats: [...bridgeFillerChats(chatCount - 1), ...(state.groupChat ? [{ id: "group:team", type: "group", title: "Team", unreadCount: 0 }] : []), {
             id: PEER_UUID,
             type: "direct",
             title: "Alice",
@@ -423,6 +424,29 @@ it('keeps a locally created loopback chat visible when the bridge list is full (
     assert.strictEqual(fullChatsBody.chats.length, 25)
     assert.ok(fullChatsBody.chats.some((chat) => chat.chat === newestLocalChat.chat))
     assert.ok(!fullChatsBody.chats.some((chat) => chat.chat === localChat.chat))
+  } finally {
+    await bridge.close()
+    rmSync(tempDir, { recursive: true, force: true })
+  }
+})
+
+it('does not claim group admin when the bridge omits isAdmin (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', async () => {
+  const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
+  const tempDir = mkdtempSync(join(tmpdir(), "eliza-signal-group-admin-"))
+  try {
+    bridge.state.connected = true
+    bridge.state.aci = OWNER_UUID
+    bridge.state.deviceId = 2
+    bridge.state.deviceName = "Alpha Pixel"
+    bridge.state.groupChat = true
+    const { api } = await openLoopbackHarness(bridge.baseUrl, join(tempDir, "group-admin-session.json"))
+    const page = await api.chats({ filter: "all", query: "", cursor: "", limit: 10 }, new AbortController().signal)
+    const group = page.chats.find((chat) => chat.chat === "group:team")
+    assert.strictEqual(group?.kind, "GroupV2")
+    assert.strictEqual(group?.isAdmin, false)
+    const created = await api.createChat("group:unknown", "Unknown Group", new AbortController().signal)
+    assert.strictEqual(created.kind, "GroupV2")
+    assert.strictEqual(created.isAdmin, false)
   } finally {
     await bridge.close()
     rmSync(tempDir, { recursive: true, force: true })
