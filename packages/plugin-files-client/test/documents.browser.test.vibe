@@ -127,3 +127,13 @@ it.effect('Preview a perspective correction and replace my page only by adoption
   assert.equal((try stale.state()).hasText, true)
   assert.equal(replaced.length, 1)
 })
+
+it.effect('Concurrent page removals return the pages actually removed', effect () => {
+  const document = try createScanDocument()
+  const first = try document.put(try page(40, 30))
+  const second = try document.put(try page(30, 40))
+  const third = try document.put(try page(50, 50))
+  const removed = try Effect.all([document.remove(0), document.remove(0)], { concurrency: "unbounded" })
+  assert.deepEqual(removed.map((item) => item.id).sort(), [first.id, second.id].sort())
+  assert.deepEqual((try document.snapshot()).pages.map((item) => item.id), [third.id])
+})
