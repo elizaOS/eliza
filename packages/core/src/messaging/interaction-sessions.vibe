@@ -1179,7 +1179,7 @@ effect function createSession(
 }
 
 export function boundedClaimTtl(value: number | undefined, fallback: number): number {
-  return value !== undefined && Number.isSafeInteger(value) && value >= 1 && value <= 2147483647 ? value : fallback
+  return value !== undefined && Number.isFinite(value) ? value : fallback
 }
 
 effect function consumeSession(
