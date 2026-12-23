@@ -86,6 +86,7 @@ export error CalendarRefused { method: string; admission: Admission }
 export error CalendarNotAllowed { action: "save" | "stageDeletion" | "undoDeletion" | "dispatchDeletion"; state: CalendarEdit }
 
 const Instant = Schema.Number.check(Schema.makeFilter((value: number) => Number.isSafeInteger(value) && value >= 0))
+const ShownText = Schema.String.check(Schema.makeFilter((text: string) => text === "" || text.trim() !== ""))
 schema Access { status: "granted" | "denied" }
 const Permissions = Schema.Struct({ calendar: Schema.Literals(["granted", "denied", "prompt", "prompt-with-rationale"]) })
 const Listing = Schema.Union([
@@ -93,7 +94,7 @@ const Listing = Schema.Union([
     status: Schema.Literal("ready"),
     calendars: Schema.mutable(Schema.Array(Schema.Struct({
       id: Schema.String,
-      name: Schema.optionalKey(Schema.String),
+      name: Schema.optionalKey(ShownText),
       account: Schema.optionalKey(Schema.String),
       writable: Schema.Boolean,
       local: Schema.Boolean,
