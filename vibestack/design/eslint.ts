@@ -23,7 +23,7 @@ export interface DesignContext {
 export function disableReasonWritten(comment: string): boolean {
   const rule = comment.indexOf("design-system/no-literal-colors")
   const after = rule < 0 ? "" : comment.slice(rule + "design-system/no-literal-colors".length)
-  const match = after.match(/^\s+--\s+([\s\S]*)$/)
+  const match = after.match(/^(?:\s*,\s*[\w@/-]+)*\s+--\s+([\s\S]*)$/)
   const reason = match ? match[1] : ""
   return reason.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
 }
