@@ -1,0 +1,40 @@
+// spec/agent/plugins/profile.md, "A product route never claims a route prefix an agent module owns"; spec/agent/plugins/profile.md, "The product plugin must be in the bundle"
+import { assert, it } from "@effect/vitest"
+import { isAgentPlugin, reservedHostPrefixes } from "../src/plugins/product.vibe"
+
+it.effect("isAgentPlugin rejects plugins whose routes or actions lack callable handler functions", effect () => {
+  const valid = {
+    name: "valid-plugin",
+    description: "Valid plugin",
+    actions: [{ name: "DO_WORK", handler: async () => ({ success: true }) }],
+    routes: [{ method: "GET", path: "/api/valid/ping", handler: async () => ({ status: 200, body: {} }) }],
+  }
+  const routeMissingHandler = {
+    name: "bad-route-plugin",
+    description: "Route without handler",
+    routes: [{ method: "GET", path: "/api/bad/ping" }],
+  }
+  const routeNonFnHandler = {
+    name: "bad-route-fn-plugin",
+    description: "Route with non-function handler",
+    routes: [{ method: "GET", path: "/api/bad/ping", handler: "not-a-function" }],
+  }
+  const actionMissingHandler = {
+    name: "bad-action-plugin",
+    description: "Action without handler",
+    actions: [{ name: "NO_HANDLER" }],
+  }
+  try Effect.try(() => {
+    assert.isTrue(isAgentPlugin(valid))
+    assert.isFalse(isAgentPlugin(routeMissingHandler))
+    assert.isFalse(isAgentPlugin(routeNonFnHandler))
+    assert.isFalse(isAgentPlugin(actionMissingHandler))
+  })
+})
+
+it.effect("reservedHostPrefixes includes /api/asr and is frozen against runtime mutation", effect () => {
+  try Effect.try(() => {
+    assert.include([...reservedHostPrefixes], "/api/asr")
+    assert.isTrue(Object.isFrozen(reservedHostPrefixes))
+  })
+})
