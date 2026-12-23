@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedHistoryCompactionBound } from "../src/runtime/history-window.vibe"
+
+it("NaN history compaction bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedHistoryCompactionBound(Number.NaN, 24000), 24000)
+  assert.strictEqual(boundedHistoryCompactionBound(Number.POSITIVE_INFINITY, 8000), 8000)
+  assert.strictEqual(boundedHistoryCompactionBound(undefined, 0), 0)
+  assert.strictEqual(boundedHistoryCompactionBound(1000, 24000), 1000)
+})
