@@ -501,12 +501,13 @@ module node {
     stop(sessionId: string, by: StoreDriver): Promise<PoolProof<"stopPoolSession">> {
       const inFlight = this.stopping.get(sessionId)
       if (inFlight) {
+        // A concurrent caller shares the in-flight stop's result, whichever
+        // driver started it: once that stop succeeds the session is gone, so
+        // recursing would throw sessionNotFound for a session that did stop.
+        // Only a failed stop is retried, by this caller under its own driver.
         return inFlight.by === by
           ? inFlight.promise
-          : inFlight.promise.then(
-              () => this.stop(sessionId, by),
-              () => this.stop(sessionId, by),
-            )
+          : inFlight.promise.catch(() => this.stop(sessionId, by))
       }
       const promise = this.stopOnce(sessionId, by).finally(() => {
         if (this.stopping.get(sessionId)?.promise === promise) this.stopping.delete(sessionId)
