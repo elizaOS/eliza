@@ -63,7 +63,7 @@ const Usage = Schema.Struct({
 type WireUsage = typeof Usage.Type
 schema WireToolCallFunction {
   readonly name: string
-  readonly arguments: string
+  readonly arguments?: string | null
 }
 schema WireToolCall {
   readonly id: string
@@ -309,12 +309,14 @@ module wireFormat {
   }
 
   /** @throws {never} */
-  export function parsedArguments(raw: string): ToolCall["arguments"] {
+  export function parsedArguments(raw: string | null | undefined, cutByLimit = false): ToolCall["arguments"] {
+    const text = raw ?? ""
+    if (text.trim() === "") return cutByLimit ? text : {}
     try {
-      const parsed: unknown = JSON.parse(raw)
-      return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed as Exclude<ToolCall["arguments"], string> : raw
+      const parsed: unknown = JSON.parse(text)
+      return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed as Exclude<ToolCall["arguments"], string> : text
     } catch {
-      return raw
+      return text
     }
   }
 
@@ -587,9 +589,10 @@ effect function collectStream(result: HttpClientResponse.HttpClientResponse, sin
     throw new Refused({ cloud: { tag: "CloudNetwork" } })
   }
   if (!terminal) throw providerIssue()
-  const toolCalls = calls.map((call): ToolCall => ({ id: call.id, name: call.name, arguments: parsedArguments(call.arguments) }))
+  const cutByLimit = isModelOutputLimitFinishReason(finishReason)
+  const toolCalls = calls.map((call): ToolCall => ({ id: call.id, name: call.name, arguments: parsedArguments(call.arguments, cutByLimit) }))
   const answer = try answered({ text, toolCalls, finishReason, usage, reasoning }, ask)
-  const whole = toolCalls.length > 0 && toolCalls.every(({ arguments: given }) => typeof given === "object") && !isModelOutputLimitFinishReason(finishReason)
+  const whole = toolCalls.length > 0 && toolCalls.every(({ arguments: given }) => typeof given === "object") && !cutByLimit
   if (whole && sink.onToolCalls !== undefined) try tryPromise({ try: async () => sink.onToolCalls?.(text, toolCalls), catch: (cause) => new StreamConsumerFailed({ cause }) })
   return answer
 }
@@ -618,11 +621,16 @@ effect function send(endpoint: Endpoint, credential: Redacted.Redacted<string>, 
   const choice = decoded.choices[0]
   if (choice === undefined) throw providerIssue()
   const message = choice.message
-  const toolCalls = (message.tool_calls ?? []).map((call): ToolCall => ({ id: call.id, name: call.function.name, arguments: parsedArguments(call.function.arguments) }))
+  const finishReason = choice.finish_reason ?? undefined
+  const toolCalls = (message.tool_calls ?? []).map((call): ToolCall => ({
+    id: call.id,
+    name: call.function.name,
+    arguments: parsedArguments(call.function.arguments, isModelOutputLimitFinishReason(finishReason)),
+  }))
   return try answered({
     text: message.content ?? message.refusal ?? "",
     toolCalls,
-    finishReason: choice.finish_reason ?? undefined,
+    finishReason,
     usage: usageOf(decoded.usage),
     reasoning: message.reasoning ?? message.reasoning_content ?? "",
   }, ask)
