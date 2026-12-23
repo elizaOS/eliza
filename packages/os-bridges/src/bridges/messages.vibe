@@ -319,7 +319,7 @@ function parseHandoff(raw: unknown): TelephonyHandoffResult | undefined {
   if (data === undefined || Object.keys(data).length !== 4 || data.target !== "sms" || typeof data.message !== "string" || data.message.length > 1024) return undefined
   if (status !== "handed-off" && status !== "unavailable" && status !== "cancelled" && status !== "failed") return undefined
   const handler = data.handler
-  if (handler !== null && (typeof handler !== "string" || handler.length > 256)) return undefined
+  if (handler !== null && (typeof handler !== "string" || handler.length > 256 || handler.trim() === "")) return undefined
   return { status, target: "sms", handler, message: data.message }
 }
 
