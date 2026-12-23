@@ -93,3 +93,33 @@ it.effect('Google identity reads that finish after stop emit nothing to the sink
     })
   },
 )
+
+it.effect('Google identity reads started before a stop/start cycle do not apply to the restarted session (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', () =>
+  effect {
+    const joined: string[] = []
+    const left: string[] = []
+    const named: string[] = []
+    const reader = deferredReader()
+    const identity = new GoogleSpeakerIdentity({} as never, recordingSink(joined, left, named), "Eliza Bot", {
+      readState: reader.readState,
+      now: () => 1_000,
+    })
+
+    const stalePoll = identity.pollRoster()
+    identity.stop()
+    identity.start()
+    reader.pending[0]?.({ names: ["Grace"], speaking: ["Grace"] })
+    try Effect.tryPromise(() => stalePoll)
+    try Effect.try(() => {
+      assert.deepStrictEqual(joined, [])
+      assert.deepStrictEqual(left, [])
+      assert.deepStrictEqual(named, [])
+    })
+
+    const freshPoll = identity.pollRoster()
+    reader.pending[1]?.({ names: ["Priya"], speaking: ["Priya"] })
+    try Effect.tryPromise(() => freshPoll)
+    try Effect.try(() => assert.deepStrictEqual(joined, ["Priya"]))
+    identity.stop()
+  },
+)
