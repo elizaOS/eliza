@@ -3,6 +3,12 @@ import { toError, foreign, runDetached } from "./edge.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import type { ServiceTypeName } from "./types/service.vibe"
 import { Service } from "./types/service.vibe"
+import {
+  readServiceCallback,
+  readServiceDefinitionWords,
+  readServiceDescriptionWord,
+  readServiceTypeWord,
+} from "./service-words.vibe"
 
 export interface TypedServiceBuilder<TService extends Service = Service> {
   new(runtime?: IAgentRuntime): TService
@@ -17,16 +23,20 @@ effect function startBuiltService<TService>(
   startFn: ((runtime: IAgentRuntime) => Promise<TService>) | undefined,
   runtime: IAgentRuntime,
 ) {
-  if (!startFn) throw new StartFunctionMissing({ message: `Start function not defined for service ${serviceType}` })
+  if (typeof startFn !== "function") {
+    throw new StartFunctionMissing({
+      message: `Start function not defined for service ${readServiceTypeWord(serviceType) ?? "unknown"}`,
+    })
+  }
   return try foreign(() => startFn(runtime))
 }
 
 effect function stopBuiltService(stopFn: (() => Promise<void>) | undefined) {
-  if (stopFn) try foreign(() => stopFn())
+  if (typeof stopFn === "function") try foreign(() => stopFn())
 }
 
 export class ServiceBuilder<TService extends Service = Service> {
-  protected serviceType: ServiceTypeName | string
+  protected serviceType: unknown
   protected startFn?: (runtime: IAgentRuntime) => Promise<TService>
   protected stopFn?: () => Promise<void>
   protected description: string
@@ -37,25 +47,35 @@ export class ServiceBuilder<TService extends Service = Service> {
   }
 
   withDescription(description: string): this {
-    this.description = description
+    const read = readServiceDescriptionWord(description)
+    if (read !== undefined) this.description = read
     return this
   }
 
   withStart(startFn: (runtime: IAgentRuntime) => Promise<TService>): this {
-    this.startFn = startFn
+    const read = readServiceCallback<
+      (runtime: IAgentRuntime) => Promise<TService>
+    >(startFn)
+    if (read) this.startFn = read
     return this
   }
 
   withStop(stopFn: () => Promise<void>): this {
-    this.stopFn = stopFn
+    const read = readServiceCallback<() => Promise<void>>(stopFn)
+    if (read) this.stopFn = read
     return this
   }
 
   build(): TypedServiceBuilder<TService> {
-    const serviceType = this.serviceType
-    const description = this.description
-    const startFn = this.startFn
-    const stopFn = this.stopFn
+    const serviceType = readServiceTypeWord(this.serviceType)
+    if (serviceType === undefined) {
+      throw new TypeError("Service type must be a readable identifier")
+    }
+    const description = readServiceDescriptionWord(this.description) ?? ""
+    const startFn = readServiceCallback<
+      (runtime: IAgentRuntime) => Promise<TService>
+    >(this.startFn)
+    const stopFn = readServiceCallback<() => Promise<void>>(this.stopFn)
 
     const ServiceClassImpl = class extends Service {
       capabilityDescription = description
@@ -102,9 +122,15 @@ export interface ServiceDefinition<T extends Service = Service> {
 export function defineService<T extends Service = Service>(
   definition: ServiceDefinition<T>,
 ): TypedServiceBuilder<T> {
-  const builder = createService<T>(definition.serviceType)
-    .withDescription(definition.description)
-    .withStart(definition.start)
-  if (definition.stop) builder.withStop(definition.stop)
+  const words = readServiceDefinitionWords<
+    (runtime: IAgentRuntime) => Promise<T>,
+    () => Promise<void>
+  >(definition)
+  const builder = createService<T>(words.serviceType ?? "")
+  if (words.description !== undefined) {
+    builder.withDescription(words.description)
+  }
+  if (words.start) builder.withStart(words.start)
+  if (words.stop) builder.withStop(words.stop)
   return builder.build()
 }

@@ -1,0 +1,194 @@
+// spec/core/serviceBuilder.md, "Story: Build independent service classes from a mutable builder"
+import { assert, describe, it } from "@effect/vitest"
+import { createService, defineService } from "../src/services.vibe"
+import {
+  readServiceCallback,
+  readServiceDefinitionWords,
+  readServiceDescriptionWord,
+  readServiceTypeWord,
+} from "../src/service-words.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+const runtime = {} as IAgentRuntime
+const started = async () => "started" as never
+const asType = (value: unknown) => value as string
+const asDescription = (value: unknown) => value as string
+const asStart = (value: unknown) =>
+  value as (runtime: IAgentRuntime) => Promise<never>
+const asStop = (value: unknown) => value as () => Promise<void>
+const asDefinition = (value: unknown) =>
+  value as Parameters<typeof defineService>[0]
+
+describe("service type, description and callback words", () => {
+  it("reads service types trimmed, keeping case, refusing respellings", () => {
+    assert.strictEqual(readServiceTypeWord(" tunnel "), "tunnel")
+    assert.strictEqual(
+      readServiceTypeWord("SWARM_COORDINATOR"),
+      "SWARM_COORDINATOR",
+    )
+    assert.strictEqual(readServiceTypeWord("aws_s3"), "aws_s3")
+    for (
+      const value of [
+        "",
+        "   ",
+        "tun nel",
+        "tun\u200bnel",
+        "tun\u202enel",
+        "tun\u0007nel",
+        "\u200b",
+        "x".repeat(257),
+        42,
+        null,
+        Symbol("tunnel"),
+      ]
+    ) {
+      assert.strictEqual(readServiceTypeWord(value), undefined)
+    }
+  })
+
+  it("reads descriptions as visible prose and callbacks as functions", () => {
+    assert.strictEqual(
+      readServiceDescriptionWord("  does  things "),
+      "does  things",
+    )
+    assert.strictEqual(
+      readServiceDescriptionWord("line one\nline two"),
+      "line one\nline two",
+    )
+    for (
+      const value of ["", "   ", "\u200b", "does\u200bthings", 42, null]
+    ) {
+      assert.strictEqual(readServiceDescriptionWord(value), undefined)
+    }
+    assert.strictEqual(readServiceCallback(started), started)
+    for (const value of ["go", 42, null, undefined, {}]) {
+      assert.strictEqual(readServiceCallback(value), undefined)
+    }
+  })
+
+  it("builds a clean service exactly as before", async () => {
+    let stops = 0
+    const Built = createService("tunnel")
+      .withDescription("does things")
+      .withStart(started)
+      .withStop(async () => {
+        stops += 1
+      })
+      .build()
+    assert.strictEqual(Built.serviceType, "tunnel")
+    assert.strictEqual(new Built().capabilityDescription, "does things")
+    assert.strictEqual(await Built.start(runtime), "started")
+    await new Built().stop()
+    assert.strictEqual(stops, 1)
+    const Defined = defineService({
+      serviceType: "pairing" as never,
+      description: "pairs devices",
+      start: started,
+    })
+    assert.strictEqual(Defined.serviceType, "pairing")
+    assert.strictEqual(
+      new Defined().capabilityDescription,
+      "pairs devices",
+    )
+    assert.strictEqual(await Defined.start(runtime), "started")
+  })
+
+  it("registers the read type and refuses an unreadable one", () => {
+    assert.strictEqual(
+      createService(" tunnel ").withStart(started).build().serviceType,
+      "tunnel",
+    )
+    assert.strictEqual(
+      createService("SWARM_COORDINATOR").build().serviceType,
+      "SWARM_COORDINATOR",
+    )
+    for (
+      const value of ["", "   ", "\u200b", "tun nel", "tun\u202enel", 42, null]
+    ) {
+      assert.throws(
+        () => createService(asType(value)).build(),
+        /Service type must be a readable identifier/,
+      )
+    }
+  })
+
+  it("keeps a good description, start and stop past junk overwrites", async () => {
+    let stops = 0
+    const Built = createService("tunnel")
+      .withDescription("  does things ")
+      .withDescription(asDescription(undefined))
+      .withDescription("\u200b")
+      .withStart(started)
+      .withStart(asStart("go"))
+      .withStop(async () => {
+        stops += 1
+      })
+      .withStop(asStop("halt"))
+      .build()
+    assert.strictEqual(new Built().capabilityDescription, "does things")
+    assert.strictEqual(await Built.start(runtime), "started")
+    await new Built().stop()
+    assert.strictEqual(stops, 1)
+    const Bare = createService("tunnel")
+      .withDescription(asDescription(null))
+      .build()
+    assert.strictEqual(new Bare().capabilityDescription, "")
+  })
+
+  it("reads a non-function start as missing and ignores a junk stop", async () => {
+    const Built = createService("tunnel")
+      .withStart(asStart("go"))
+      .withStop(asStop("halt"))
+      .build()
+    let message = ""
+    try {
+      await Built.start(runtime)
+    } catch (error) {
+      message = String(error)
+    }
+    assert.strictEqual(
+      /Start function not defined for service tunnel/.test(message),
+      true,
+    )
+    await new Built().stop()
+  })
+
+  it("reads a definition from its own fields only", async () => {
+    const words = readServiceDefinitionWords(
+      Object.create({
+        serviceType: "tunnel",
+        description: "inherited",
+        start: started,
+      }),
+    )
+    assert.deepStrictEqual(words, {
+      serviceType: undefined,
+      description: undefined,
+      start: undefined,
+      stop: undefined,
+    })
+    assert.throws(
+      () => defineService(asDefinition(null)),
+      /Service type must be a readable identifier/,
+    )
+    assert.throws(
+      () =>
+        defineService(asDefinition({
+          get serviceType() {
+            throw new Error("boom")
+          },
+        })),
+      /Service type must be a readable identifier/,
+    )
+    const Defined = defineService(asDefinition({
+      serviceType: " tunnel ",
+      description: "  does things ",
+      start: started,
+      stop: "halt",
+    }))
+    assert.strictEqual(Defined.serviceType, "tunnel")
+    assert.strictEqual(new Defined().capabilityDescription, "does things")
+    assert.strictEqual(await Defined.start(runtime), "started")
+    await new Defined().stop()
+  })
+})
