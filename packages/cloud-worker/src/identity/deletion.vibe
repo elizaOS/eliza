@@ -97,7 +97,33 @@ effect function erasePersonalData(tx: Tx, userId: string, organizationId: string
   if (row === undefined || (try googleTargetOf(tx, organizationId, userId)) !== undefined)
     throw new RowCorrupt({ table, key: userId, cause: "erasure needs the fenced account and completed Google custody" })
   try eraseSponsoredRecipient(tx, toText(row.email), now, userId)
-  const destinations = [toText(row?.email), toText(row?.phone)].filter((each): each is string => each !== undefined)
+  const identityRows = try tx.query(
+    "SELECT provider, provider_subject FROM cloud_sign_in_identities WHERE account_id = $1 AND provider IN ('email', 'sms')",
+    [userId]
+  )
+  const rawDestinations = new Set<string>()
+  const normalizedEmails = new Set<string>()
+  const addDestination = (value: string | undefined, isEmail: boolean) => {
+    if (value === undefined || value === "") return
+    rawDestinations.add(value)
+    const trimmed = value.trim()
+    if (trimmed !== "") rawDestinations.add(trimmed)
+    if (isEmail) {
+      const lowered = trimmed.toLowerCase()
+      if (lowered !== "") {
+        rawDestinations.add(lowered)
+        normalizedEmails.add(lowered)
+      }
+    }
+  }
+  addDestination(toText(row?.email), true)
+  addDestination(toText(row?.phone), false)
+  for (const identityRow of identityRows) {
+    addDestination(toText(identityRow.provider_subject), toText(identityRow.provider) === "email")
+  }
+  const destinations = [...rawDestinations]
+  const lowerDestinations = [...new Set(destinations.map((each) => each.toLowerCase()))]
+  const emails = [...normalizedEmails]
   const digests: string[] = []
   for (const destination of destinations) digests.push(try keyedDigest(destination))
   const owned: ReadonlyArray<readonly [string, ReadonlyArray<unknown>]> = [
@@ -107,7 +133,7 @@ effect function erasePersonalData(tx: Tx, userId: string, organizationId: string
     ["DELETE FROM cloud_spent_refresh WHERE session_key IN (SELECT key FROM sessions WHERE user_id = $1)", [userId]],
     ["DELETE FROM sessions WHERE user_id = $1", [userId]],
     ["DELETE FROM device_grants WHERE user_id = $1", [userId]],
-    ["DELETE FROM oauth_attempts WHERE link_user_id = $1 OR google_subject IN (SELECT provider_subject FROM cloud_sign_in_identities WHERE account_id = $1 AND provider = 'google')", [userId]],
+    ["DELETE FROM oauth_attempts WHERE link_user_id = $1 OR google_subject IN (SELECT provider_subject FROM cloud_sign_in_identities WHERE account_id = $1 AND provider = 'google') OR lower(verified_email) = ANY($2::text[])", [userId, emails]],
     ["DELETE FROM cloud_sign_in_identities WHERE account_id = $1", [userId]],
     ["DELETE FROM second_factors WHERE key = $1", [userId]],
     ["DELETE FROM method_reviews WHERE key = $1", [userId]],
@@ -125,8 +151,8 @@ effect function erasePersonalData(tx: Tx, userId: string, organizationId: string
     ["DELETE FROM cloud_speech_sessions WHERE account_id = $1", [userId]],
     ["DELETE FROM cloud_speech_consents WHERE account_id = $1", [userId]],
     ["DELETE FROM code_challenges WHERE user_id = $1 OR destination_digest = ANY($2::text[])", [userId, digests]],
-    ["DELETE FROM cloud_code_challenges WHERE destination = ANY($1::text[])", [destinations]],
-    ["DELETE FROM loopback_messages WHERE destination = ANY($1::text[])", [destinations]],
+    ["DELETE FROM cloud_code_challenges WHERE destination = ANY($1::text[]) OR lower(destination) = ANY($2::text[])", [destinations, lowerDestinations]],
+    ["DELETE FROM loopback_messages WHERE destination = ANY($1::text[]) OR lower(destination) = ANY($2::text[])", [destinations, lowerDestinations]],
     ["UPDATE organizations SET name = 'Deleted account' WHERE id = $1", [organizationId]]
   ]
   for (const [statement, params] of owned) try tx.query(statement, params)
@@ -262,7 +288,13 @@ effect function nextWork(tx: Tx, userId: string, now: number, firstRound: boolea
   if (deletion.phase.tag !== "Running") return done
   const { organizationId, receipt } = deletion
   const step = deletion.phase.at
-  if (step === "EraseData") return { kind: "erase" } satisfies Work
+  if (step === "EraseData") {
+    if (canRequireAction(deletion)) {
+      try stepDeletion(tx, userId, { type: "requireAction" }, now)
+      return done
+    }
+    return { kind: "erase" } satisfies Work
+  }
   const scope = try billingScope(tx, deletion, now)
   if (scope.kind === "pending") return done
   const boundary = settledBoundary(scope)
@@ -286,15 +318,15 @@ effect function nextWork(tx: Tx, userId: string, now: number, firstRound: boolea
     if (boundary === "BillingCheckoutSettled") return done
     return try finishStep(tx, deletion, target, boundary, checkedAt)
   }
-  if (target === undefined) return done
   if (callFailed(step, receipt)) {
     if (canRequireAction(deletion)) {
-      try stepDeletion(tx, userId, { type: "requireAction" }, now)
+      try stepDeletion(tx, userId, { type: "requireAction" }, checkedAt)
       return done
     }
-    if (!firstRound) return done
+    if (target === undefined || !firstRound) return done
     return try openCall(tx, deletion, step, target, boundary, checkedAt)
   }
+  if (target === undefined) return done
   if (isUnknown(receipt)) return { kind: "lookUp", organizationId, target, call: { providerKey: renderProviderKey(receipt.providerKey), deadline: checkedAt + receipt.staleAfter } } satisfies Work
   return done
 }
@@ -353,10 +385,11 @@ effect function erase(userId: string) {
     try perform(tx, userId, try stepDeletion(tx, userId, { type: "eraseData", billingBoundary }, checkedAt), checkedAt)
   }) catch effect (failure) => {
     try annotateLogs(logWarning("an account erasure failed and is tried again on the next sweep"), { userId, failure: failure._tag })
+    const failedAt = try Clock.currentTimeMillis
     try store.transaction(effect (tx: Tx) => {
       const deletion = (try loadRow(tx, deletionRows, userId)).state
-      if (canEraseFailed(deletion)) try stepDeletion(tx, userId, { type: "eraseFailed" }, now)
-      else if (canRequireAction(deletion)) try stepDeletion(tx, userId, { type: "requireAction" }, now)
+      if (canEraseFailed(deletion)) try stepDeletion(tx, userId, { type: "eraseFailed" }, failedAt)
+      else if (canRequireAction(deletion)) try stepDeletion(tx, userId, { type: "requireAction" }, failedAt)
     })
   }
 }
