@@ -1,0 +1,20 @@
+// spec/os/android/phone.md, "Story: See my SIM lines without guesses"
+import { assert, it } from "@effect/vitest"
+import { phoneClient } from "../../src/bridges/phone.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no SIM line is read named or carried only by spaces", () => effect {
+  let reply: unknown
+  const phone = phoneClient({ phoneInfo: async () => reply } as never, {} as never)
+  const line = { subscriptionId: 1, slot: 0, displayName: "Line 1", carrierName: "Carrier", number: null, countryIso: "us", networkType: "5g", roaming: false, signalLevel: 3, embedded: false, iccid: null, imei: null }
+  const info = (row: unknown) => ({ access: { phoneState: true, phoneNumbers: false, deviceIdentifiers: false }, lines: [row] })
+  for (const bad of [{ ...line, displayName: "   " }, { ...line, carrierName: "\t" }]) {
+    reply = info(bad)
+    assert.strictEqual(try promise(() => failureOf(phone.phoneInfo())), "MalformedReply")
+  }
+  reply = info({ ...line, displayName: "", carrierName: "" })
+  assert.strictEqual((try promise(() => phone.phoneInfo())).lines.length, 1)
+  reply = info(line)
+  assert.strictEqual((try promise(() => phone.phoneInfo())).lines.length, 1)
+})
