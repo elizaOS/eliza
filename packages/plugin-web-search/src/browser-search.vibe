@@ -60,6 +60,10 @@ module node {
   }
 
   /** @throws {never} */
+  export function isUnavailable(cause: unknown): cause is ElizaError {
+    return cause instanceof ElizaError && cause.code === "WEB_SEARCH_BROWSER_UNAVAILABLE"
+  }
+
   /** @throws {never} */
   export function withDeadline<T>(work: Promise<T>, ms: number, error: unknown): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -83,7 +87,7 @@ module node {
   }
 }
 
-import { buildGoogleSearchUrl, countKeylessHits, makeUnavailable, parseUrlSafe, withDeadline } from node
+import { buildGoogleSearchUrl, countKeylessHits, isUnavailable, makeUnavailable, parseUrlSafe, withDeadline } from node
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -335,7 +339,7 @@ effect function searchAuthorizedBrowserOnMachine(
         15_000,
         makeUnavailable("Unable to resolve browser search target."),
       ),
-      catch: (cause) => makeUnavailable("Unable to resolve browser search target.", { cause }),
+      catch: (cause) => isUnavailable(cause) ? cause : makeUnavailable("Unable to resolve browser search target.", { cause }),
     })
   }
   const targetReady =
@@ -383,7 +387,7 @@ effect function searchAuthorizedBrowserOnMachine(
         openRemaining,
         makeUnavailable("The browser search page did not finish loading. No fallback search was sent.", { targetId }),
       ),
-      catch: (cause) => makeUnavailable("The browser failed to open the search tab.", { targetId, cause }),
+      catch: (cause) => isUnavailable(cause) ? cause : makeUnavailable("The browser failed to open the search tab.", { targetId, cause }),
     })
     const opened = unwrapReceipt(rawOpened, targetId, profileId)
     if (!opened) {
@@ -421,7 +425,7 @@ effect function searchAuthorizedBrowserOnMachine(
           snapshotRemaining,
           makeUnavailable("The browser search page did not finish loading. No fallback search was sent.", { targetId, tabId }),
         ),
-        catch: (cause) => makeUnavailable("The browser failed to snapshot the search tab.", { targetId, tabId, cause }),
+        catch: (cause) => isUnavailable(cause) ? cause : makeUnavailable("The browser failed to snapshot the search tab.", { targetId, tabId, cause }),
       })
       const snapshot = unwrapReceipt(rawSnapshot, targetId, profileId)
       if (!snapshot) {
