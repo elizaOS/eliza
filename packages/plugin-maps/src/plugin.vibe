@@ -217,9 +217,14 @@ effect function placeAt(service: MapsService, point: Coordinate): ActionResult!R
   return place === null ? answered("No named place is known at those coordinates.", "", { status: "empty", place: null }) : placeThere(place, attribution)
 }
 
-function orderAround(places: readonly Place[], near: Coordinate | undefined): readonly Place[] {
+export function orderAround(places: readonly Place[], near: Coordinate | undefined): readonly Place[] {
   if (near === undefined || placeOrder(near !== undefined) === "CloudOrder") return places
-  return [...places].sort((a, b) => metersBetween(near, a.coordinate) - metersBetween(near, b.coordinate))
+  const words = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+  return [...places].sort((a, b) =>
+    metersBetween(near, a.coordinate) - metersBetween(near, b.coordinate)
+    || words(a.providerId, b.providerId) || words(a.id, b.id) || words(a.name, b.name)
+    || words(a.address ?? "", b.address ?? "")
+    || a.coordinate.latitude - b.coordinate.latitude || a.coordinate.longitude - b.coordinate.longitude)
 }
 
 effect function findPlaces(service: MapsService, saves: AgentSavedPlaceStore | undefined, message: Memory, params: Params, ask: Ask): ActionResult!Refusal {
