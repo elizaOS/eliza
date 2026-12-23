@@ -38,6 +38,10 @@ import type { TurnAbortedError } from "./turn-aborted-error.vibe"
 import type { UnstableJson } from "./context-hash.vibe"
 import { formatError } from "../utils/errors.vibe"
 
+export function boundedDispatchModePriority(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export error EmptyGenerateTextInput { message: string }
 export error StructuredPromptExecutorMissing { message: string }
 
@@ -253,7 +257,7 @@ interface ModeOutcome {
 }
 
 function compareModeActions(a: Action, b: Action): number {
-  return (a.modePriority ?? 100) - (b.modePriority ?? 100) || a.name.localeCompare(b.name)
+  return boundedDispatchModePriority(a.modePriority, 100) - boundedDispatchModePriority(b.modePriority, 100) || a.name.localeCompare(b.name)
 }
 
 function modeGate(run: ModeRun, action: Action) {
