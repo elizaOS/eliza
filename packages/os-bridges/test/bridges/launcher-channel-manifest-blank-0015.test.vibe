@@ -1,0 +1,19 @@
+// spec/os/launcherUpdate/index.md, "Story: Read the update channel"
+import { assert, it } from "@effect/vitest"
+import { LauncherUpdates, phoneLauncherUpdates } from "../../src/bridges/launcher-update.vibe"
+
+it.live("no launcher update channel is read carrying a blank manifest or digest", () => effect {
+  let reply: unknown
+  const port = { plugin: { checkForUpdate: async () => reply }, name: "ElizaLauncherUpdate", ready: "ready", settled: "settled" } as unknown as Parameters<typeof phoneLauncherUpdates>[0]
+  const read = () => Effect.provide(effect { return try (try LauncherUpdates).check() }, phoneLauncherUpdates(port))
+  for (const bad of [{ manifest: "" }, { manifest: "   " }, { manifestSha256: "\t" }, { manifest: "{}", manifestSha256: "" }]) {
+    reply = bad
+    assert.strictEqual(Exit.isFailure(try Effect.exit(read())), true)
+  }
+  reply = { manifest: "{}", manifestSha256: "abc" }
+  assert.strictEqual(Option.isSome((try read()).manifest), true)
+  assert.strictEqual(Option.isSome((try read()).digest), true)
+  reply = {}
+  assert.strictEqual(Option.isNone((try read()).manifest), true)
+  assert.strictEqual(Option.isNone((try read()).digest), true)
+})
