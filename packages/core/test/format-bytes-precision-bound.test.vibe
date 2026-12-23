@@ -5,5 +5,7 @@ it("Non-finite precision falls back to the default", () => {
   assert.strictEqual(boundedBytePrecision(Number.NaN, 1), 1)
   assert.strictEqual(boundedBytePrecision(Number.POSITIVE_INFINITY, 1), 1)
   assert.strictEqual(boundedBytePrecision(undefined, 1), 1)
+  assert.strictEqual(boundedBytePrecision(101, 1), 1)
+  assert.strictEqual(boundedBytePrecision(-1, 1), 1)
   assert.strictEqual(boundedBytePrecision(2, 1), 2)
 })
