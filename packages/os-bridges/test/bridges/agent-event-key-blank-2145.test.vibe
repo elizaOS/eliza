@@ -1,0 +1,25 @@
+// spec/os/agentService/channel.md, "Story: Receive the agent's live events for my screen"
+import { assert, it } from "@effect/vitest"
+import { agentClient } from "../../src/bridges/agent.vibe"
+
+it.live("no agent event is heard under a blank key", () => effect {
+  const listeners = new Map<string, (raw: unknown) => void>()
+  const plugin = {
+    addListener: async (name: string, listener: (raw: unknown) => void) => {
+      listeners.set(name, listener)
+      return { remove: async () => { listeners.delete(name) } }
+    },
+  }
+  const heard: string[] = []
+  const agent = agentClient(plugin as never)
+  try promise(() => agent.addListener("agentEvent", (frame) => heard.push(frame.kind === "event" ? Object.keys(frame.event).join(",") : frame.kind)))
+  const emit = listeners.get("agentEvent")
+  const event = (record: Record<string, unknown>) => ({ id: "event-1", kind: "event", index: 0, event: record })
+  emit?.(event({ "   ": true }))
+  emit?.(event({ "": true }))
+  emit?.(event({ "\t": true, ready: true }))
+  emit?.(event({}))
+  emit?.(event({ ready: true }))
+  try promise(async () => { for (let step = 0; step < 20; step++) await Promise.resolve() })
+  assert.deepStrictEqual(heard, ["", "ready"])
+})
