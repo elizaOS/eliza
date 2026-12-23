@@ -375,10 +375,14 @@ export effect function executeWithRetry<T, E>(
       `[Anthropic] ${operationName} failed with retryable error (attempt ${attempt + 1} of ${config.maxRetries + 1} total): ${rawErrorMessage(failure)}`,
     )
     const shape = asShape(failure)
-    const retryWaitMs =
+    const providerWaitMs =
       typeof shape?.retryAfterMs === "number" && shape.retryAfterMs > 0
-        ? Math.min(shape.retryAfterMs, config.maxDelayMs)
-        : delayMs
+        ? shape.retryAfterMs
+        : undefined
+    if (providerWaitMs !== undefined && providerWaitMs > config.maxDelayMs) {
+      return try Effect.failCause(outcome.cause)
+    }
+    const retryWaitMs = providerWaitMs ?? delayMs
     try sleep(`${retryWaitMs} millis`)
     delayMs = Math.min(Math.round(delayMs * config.backoffFactor), config.maxDelayMs)
   }

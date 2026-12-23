@@ -1,6 +1,6 @@
 // spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
 import { assert, it } from "@effect/vitest"
-import { parseAnthropicHttpError } from "../src/errors.vibe"
+import { AnthropicFailed, executeWithRetry, parseAnthropicHttpError } from "../src/errors.vibe"
 import { rateLimitedResponse } from node
 
 module node {
@@ -91,4 +91,26 @@ it.effect("parseAnthropicHttpError reads RFC 850 two-digit years under the RFC 9
 
   const midMonthLeap = try failureOf({ "retry-after": "Mon, 15 Jun 2099 23:59:60 GMT" })
   assert.strictEqual(midMonthLeap.retryAfterMs, undefined, `expected no retryAfterMs for a leap second outside month end`)
+})
+
+it.effect("executeWithRetry does not resend before a provider Retry-After longer than the local delay cap", effect () => {
+  let attempts = 0
+  const outcome = try Effect.exit(
+    executeWithRetry(
+      "test",
+      () =>
+        effect {
+          attempts += 1
+          throw new AnthropicFailed({
+            reason: "rate limited",
+            status: 429,
+            statusCode: 429,
+            retryAfterMs: 60_000,
+          })
+        },
+      { maxRetries: 3, initialDelayMs: 1, maxDelayMs: 10, backoffFactor: 2 },
+    ),
+  )
+  assert.isTrue(Exit.isFailure(outcome))
+  assert.strictEqual(attempts, 1)
 })
