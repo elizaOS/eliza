@@ -68,7 +68,7 @@ export function workflowRoutes(target: WorkflowRouteTarget): LocalRoute[] {
   return [
     route("GET", "/api/workflow/status", (_input, { service }) => succeed(service.status())),
     route("GET", "/api/workflow/phone/catalog", (_input, { service }) => succeed(service.catalog())),
-    route("POST", "/api/workflow/phone/generate", (input, { service }) => service.generate(input.body), { maxBodyBytes: 75_000 }),
+    route("POST", "/api/workflow/phone/generate", (input, { service }) => service.generate(input.body), { maxBodyBytes: 96_000 }),
     route("POST", "/api/workflow/phone/validate", (input, { service }) => service.validate(input.body), { maxBodyBytes: 70_000 }),
     route("POST", "/api/workflow/phone/workflows", (input, { service }) => service.save(input.body), { maxBodyBytes: 70_000 }),
     route("GET", "/api/workflow/phone/mutations/{mutationId}", (input, { service }) => service.saveReceipt(param(input, "mutationId"))),
