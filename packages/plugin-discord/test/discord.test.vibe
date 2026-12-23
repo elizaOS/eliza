@@ -441,6 +441,14 @@ describe("Route Discord messages and commands through the account that received 
     const envSummary = formatInboundEnvelope({ text: "hello", senderName: "Ada", chatType: "channel", guildName: "HQ", channelName: "ops" })
     const attachMgr = new AttachmentManager(runtime)
     const rejectedLocalAtt = try promise(() => attachMgr.processAttachment({ id: "att-bad", url: "http://127.0.0.1/a.png", size: 100, contentType: "image/png", name: "a.png" } as never))
+    const cacheMgr = new AttachmentManager(runtime)
+    for (let i = 0; i < 64; i += 1) {
+      try promise(() => cacheMgr.processAttachment({ id: `att-cache-${i}`, url: `https://cdn.discordapp.com/files/${i}.bin`, size: 10, contentType: "application/octet-stream", name: `file-${i}.bin` } as never))
+    }
+    const rereadFirst = try promise(() => cacheMgr.processAttachment({ id: "att-cache-0", url: "https://cdn.discordapp.com/files/0.bin", size: 10, contentType: "application/octet-stream", name: "renamed-0.bin" } as never))
+    try promise(() => cacheMgr.processAttachment({ id: "att-cache-64", url: "https://cdn.discordapp.com/files/64.bin", size: 10, contentType: "application/octet-stream", name: "file-64.bin" } as never))
+    const afterEvictFirst = try promise(() => cacheMgr.processAttachment({ id: "att-cache-0", url: "https://cdn.discordapp.com/files/0.bin", size: 10, contentType: "application/octet-stream", name: "renamed-0.bin" } as never))
+    const afterEvictSecond = try promise(() => cacheMgr.processAttachment({ id: "att-cache-1", url: "https://cdn.discordapp.com/files/1.bin", size: 10, contentType: "application/octet-stream", name: "renamed-1.bin" } as never))
 
     try Effect.try(() => {
       assert.isTrue(matchById.allowed && matchById.matchSource === "id")
@@ -468,6 +476,9 @@ describe("Route Discord messages and commands through the account that received 
       assert.isFalse(avatarFile.includes(".."))
       assert.include(envSummary.text, "[HQ #ops | Ada]")
       assert.isNull(rejectedLocalAtt)
+      assert.strictEqual(rereadFirst?.title, "file-0.bin")
+      assert.strictEqual(afterEvictFirst?.title, "file-0.bin")
+      assert.strictEqual(afterEvictSecond?.title, "renamed-1.bin")
       assert.isTrue(shouldEnable({ DISCORD_API_TOKEN: "tok" }, {}))
       assert.deepStrictEqual(listDiscordAccountIds(runtime), ["default"])
       assert.strictEqual(getDiscordSettings(runtime).textChunkLimit, 2000)
