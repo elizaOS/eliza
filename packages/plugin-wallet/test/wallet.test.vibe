@@ -1184,6 +1184,10 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     const allowedDecision = try wallet.decideOperation(remoteReviewAllowed.run.intent.intentId, {
       decision: "approve", intentId: remoteReviewAllowed.run.intent.intentId, commitment: remoteReviewAllowed.run.intent.commitment,
     })
+    const localUnsupportedReview = try Effect.flip(wallet.openOperationReview({
+      family: "EvmWallet", chainId: "31337", backend: "LocalSigner", operation: "TokenSwap", intentMode: "WalletExecution",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", slippageBps: 50,
+    }))
 
     try Effect.try(() => assert.deepStrictEqual({
       userCreate: userCreate.status,
@@ -1201,6 +1205,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       remoteDisallowedReview: remoteDisallowedReview._tag,
       remoteRevokedDecision: [revokedDecision._tag, signCallsBeforeAllowed],
       remoteAllowed: [allowedDecision, remoteSignCalls],
+      localUnsupportedReview: localUnsupportedReview._tag,
     }, {
       userCreate: 409,
       ownerCreate: [200, "ready"],
@@ -1217,6 +1222,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       remoteDisallowedReview: "WalletRefused",
       remoteRevokedDecision: ["WalletRefused", 0],
       remoteAllowed: [{ status: "submitted", operationRef: remoteHash }, 1],
+      localUnsupportedReview: "WalletRefused",
     }))
   }
 }, 60_000)

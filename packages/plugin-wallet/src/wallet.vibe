@@ -709,6 +709,9 @@ function walletOperations(
       if (terms.backend === "RemoteSigner" && host.remoteSigner === undefined) {
         throw new WalletRefused({ reason: "No remote signer backend is configured for this wallet." })
       }
+      if (terms.backend === "LocalSigner" && terms.operation !== "AssetTransfer" && terms.operation !== "PayForService") {
+        throw new WalletRefused({ reason: `Local signing supports AssetTransfer and PayForService; configure a remoteSigner for ${terms.operation}.` })
+      }
       const now = try Clock.currentTimeMillis
       const service = terms.service ?? defaultService
       try ensureSpendFits(state, net, terms.asset, terms.atomicUnits, service, now)
