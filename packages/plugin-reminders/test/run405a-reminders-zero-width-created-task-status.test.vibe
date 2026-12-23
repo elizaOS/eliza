@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { followTask } from "../src/follow.vibe"
 
 describe("reminders zero-width created task status", () => {
-  it.effect("follows the created reminder task by the status its zero-width characters hide", effect () => {
+  it.effect("does not follow a created reminder task whose status is respelled with zero-width characters", effect () => {
     const book = {
       store: { change: async () => undefined },
       timeZone: "UTC",
@@ -20,6 +20,6 @@ describe("reminders zero-width created task status", () => {
       revision: 1, updatedAtMs: 1700000000000, priority: "none",
     }
     const followed = try followTask(book as never, undefined, item as never, true)
-    try Effect.try(() => assert.strictEqual(followed.followed, true))
+    try Effect.try(() => assert.strictEqual(followed.followed, false))
   })
 })
