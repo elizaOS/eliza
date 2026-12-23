@@ -41,10 +41,10 @@ module edge {
   const repeats: readonly ScanEventRepeat[] = ["none", "daily", "weekdays", "weekly"]
   const zoneAreas = "Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc|US|Canada"
   const abbreviation = /\b(?:[ECMP](?:[DS])?T|AK[DS]T|HST|CET|CEST|BST|IST|JST|KST|MSK)\b/i
-  const ianaPattern = new RegExp(`\\b(?:${zoneAreas})\\/[A-Za-z_]+(?:\\/[A-Za-z_]+)?`, "g")
-  const untaggedZoned = new RegExp(`\\b(?:UTC|GMT|[ECMP](?:[DS])?T|AK[DS]T|HST|CET|CEST|BST|IST|JST|KST|MSK|(?:${zoneAreas})\\/[A-Za-z_/-]+)\\b|\\btime\\s*zone\\s*:`, "i")
+  const ianaPattern = new RegExp(`\\b(?:${zoneAreas})\\/[A-Za-z_][A-Za-z0-9_+-]*(?:\\/[A-Za-z_][A-Za-z0-9_+-]*)?`, "g")
+  const untaggedZoned = new RegExp(`\\b(?:UTC|GMT|[ECMP](?:[DS])?T|AK[DS]T|HST|CET|CEST|BST|IST|JST|KST|MSK|(?:${zoneAreas})\\/[A-Za-z_][A-Za-z0-9_+\\/-]*)\\b|\\btime\\s*zone\\s*:`, "i")
   const isoZoned = /\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})\b/i
-  const trailingZone = new RegExp(`\\s*(\\(?\\s*(?:Z|(?:UTC|GMT)(?:\\s*[+-]\\s*\\d{1,2}(?::?\\d{2})?)?|[+-]\\d{2}:?\\d{2}|(?:${zoneAreas})\\/[A-Za-z_]+(?:\\/[A-Za-z_]+)?)\\s*\\)?)$`, "i")
+  const trailingZone = new RegExp(`\\s*(\\(?\\s*(?:Z|(?:UTC|GMT)(?:\\s*[+-]\\s*\\d{1,2}(?::?\\d{2})?)?|[+-]\\d{2}:?\\d{2}|(?:${zoneAreas})\\/[A-Za-z_][A-Za-z0-9_+-]*(?:\\/[A-Za-z_][A-Za-z0-9_+-]*)?)\\s*\\)?)$`, "i")
   const monthPattern = "(" + months.map((month) => month === "september" ? "sep(?:t(?:ember)?)?" : `${month.slice(0, 3)}(?:${month.slice(3)})?`).join("|") + ")\\.?"
   const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
   const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/
@@ -134,7 +134,7 @@ module edge {
     const trimmed = text.trim().replace(/^\(|\)$/g, "").trim()
     const offset = fixedOffset(trimmed)
     if (offset !== undefined) return { label: /^z$/i.test(trimmed) ? "UTC" : trimmed.replace(/\s+/g, "").toUpperCase(), offset }
-    return /^[A-Za-z]+\/[A-Za-z_]+(?:\/[A-Za-z_]+)?$/.test(trimmed) && validZone(trimmed) ? { label: trimmed, iana: trimmed } : undefined
+    return /^[A-Za-z]+\/[A-Za-z_][A-Za-z0-9_+-]*(?:\/[A-Za-z_][A-Za-z0-9_+-]*)?$/.test(trimmed) && validZone(trimmed) ? { label: trimmed, iana: trimmed } : undefined
   }
 
   function sourceInstant(date: string, time: string, zone: SourceZone): number | undefined {
@@ -178,7 +178,7 @@ module edge {
         continue
       }
       for (const match of line.matchAll(ianaPattern)) note(match[0])
-      for (const match of line.matchAll(/\b(?:UTC|GMT)(?:\s*[+-]\s*\d{1,2}(?::?\d{2})?)?(?![\w/])/gi)) note(match[0])
+      for (const match of line.matchAll(/(?<![\w/])(?:UTC|GMT)(?:\s*[+-]\s*\d{1,2}(?::?\d{2})?)?(?![\w/])/gi)) note(match[0])
       for (const match of line.matchAll(/\d{2}:\d{2}(?::\d{2})?(Z|[+-]\d{2}:?\d{2})\b/gi)) note(match[1] ?? "")
       for (const match of line.matchAll(/(?:\d|[ap]\.?m\.?)\s+([+-]\d{2}:?\d{2})\b/gi)) note(match[1] ?? "")
       const abbreviations = line.replace(/\b(?:UTC|GMT)\b/gi, "").match(new RegExp(abbreviation.source, "gi"))
