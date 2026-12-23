@@ -9,6 +9,10 @@ import { parseJsonObject } from "./json-output.vibe"
 
 export const DEFAULT_REMOTE_REROLL_BUDGET = 2
 
+export function boundedRerollBudget(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export interface ParseAndValidateResult {
   valid: boolean
   parsed: Record<string, unknown> | null
@@ -147,7 +151,7 @@ effect function callModelWithValidation(
       },
     }
     : options.params
-  const rerolls = options.maxRerolls ?? DEFAULT_REMOTE_REROLL_BUDGET
+  const rerolls = boundedRerollBudget(options.maxRerolls, DEFAULT_REMOTE_REROLL_BUDGET)
   const requestedBudget = Number.isSafeInteger(rerolls) && rerolls >= 0 ? rerolls : 0
   const ceiling = rerollBudgetCeilingFromSetting(runtime)
   const effectiveBudget = ceiling !== undefined
