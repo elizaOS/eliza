@@ -185,18 +185,18 @@ module node {
 
     async function deliver(record: DeviceRequestRecord, { hint, version }: CompletionRequest, by: Sender<SessionOwner>, header: string | undefined) {
       const kept = await runtime.getCache<Kept>(cacheKey(hint))
-      if (kept === undefined) return failure(409, "completion_reply_missing")
       const original = await originalMessage(hint)
       const messageId = replyId(hint)
-      const published = await runtime.roomHandlerQueue.withLease(original.roomId, async () => {
+      const outcome = await runtime.roomHandlerQueue.withLease(original.roomId, async () => {
         const state = await Effect.runPromise(record.machine.get())
         if (!canClaimCompletion(state, by, hint)) throw new CompletionClosed()
         const prior = await runtime.getMemoryById(messageId)
         if (state.completion === "CompletionDelivered") {
-          if (prior === null) throw new CompletionClosed()
-          return false
+          if (prior === null || typeof prior.content.text !== "string") throw new CompletionClosed()
+          return { missing: false as const, published: false, text: kept?.text ?? prior.content.text, next: kept?.next }
         }
         if (state.completion !== "CompletionPrepared" || prior !== null) throw new CompletionClosed()
+        if (kept === undefined) return { missing: true as const }
         try {
           await withReadCompletionPublication({ adapter: runtime.adapter, messageId, hint, by }, () =>
             runtime.createMessageMemory({
@@ -207,12 +207,13 @@ module node {
           if (cause instanceof ElizaError && cause.code === "MESSAGE_CONTENT_PUBLICATION_CONFLICT") throw new CompletionClosed()
           throw cause
         }
-        return true
+        return { missing: false as const, published: true, text: kept.text, next: kept.next }
       })
-      await offerFollowUp(record, kept.next, original, hint, by, header, published)
+      if (outcome.missing) return failure(409, "completion_reply_missing")
+      await offerFollowUp(record, outcome.next, original, hint, by, header, outcome.published)
       return { status: 200, body: { reply: {
         ...(version === undefined ? {} : { version }),
-        messageId, requestId: hint.requestId, conversationId: hint.conversationId, inReplyTo: hint.inReplyTo, text: kept.text,
+        messageId, requestId: hint.requestId, conversationId: hint.conversationId, inReplyTo: hint.inReplyTo, text: outcome.text,
       } satisfies Reply } }
     }
 
@@ -224,7 +225,10 @@ module node {
       const cancelled = new AbortController()
       running.set(hint.proposalId, cancelled)
       const turn = AbortSignal.any([signal, cancelled.signal])
+      let prepared: DeviceRequest | undefined
       try {
+        const current = await Effect.runPromise(record.machine.get())
+        if (current.completion !== "CompletionClaimed") return failure(409, "completion_cancelled")
         const original = await originalMessage(hint)
         const { next, text } = await withOwnerReplyScope(original.roomId, async (shown) => {
           const followed = await followUp(record, original, hint, header)
@@ -233,8 +237,7 @@ module node {
         })
         const kept: Kept = { text: runtime.redactSecrets(text), ...(next?.checked === undefined ? {} : { next: next.checked.operation }) }
         if (!await runtime.setCache(cacheKey(hint), kept)) throw new CompletionFailed("The reply was not kept")
-        const prepared = await send(record.machine, { type: "prepareCompletion" }, by)
-        return prepared === undefined ? failure(409, "completion_closed") : deliver(record, request, by, header)
+        prepared = await send(record.machine, { type: "prepareCompletion" }, by)
       } catch (cause) {
         if (cause instanceof StaleDeviceRow) return failure(409, "completion_closed")
         runtime.logger.warn({ src: "device-actions", proposalId: hint.proposalId, aborted: turn.aborted, cause: cause instanceof Error ? cause.message : String(cause) }, "Read completion failed after its claim")
@@ -243,6 +246,7 @@ module node {
       } finally {
         if (running.get(hint.proposalId) === cancelled) running.delete(hint.proposalId)
       }
+      return prepared === undefined ? failure(409, "completion_closed") : deliver(record, request, by, header)
     }
 
     async function guarded(input: RouteInput, work: (record: DeviceRequestRecord, by: Sender<SessionOwner>) => Promise<{ readonly status: number; readonly body: object }>) {
@@ -279,7 +283,7 @@ module node {
           return guarded(input, async (record, by) => {
             const next = await send(record.machine, { type: "cancelCompletion", digest: cancel.value.digest }, by)
             if (next === undefined) return failure(409, "cancel_refused")
-            if (next.completion === "CompletionCancelled") running.get(input.parameters.get("id") ?? "")?.abort()
+            if (next.completion === "CompletionCancelled") running.get(record.proposalId)?.abort()
             return { status: 200, body: { completion: next.completion } }
           })
         },
