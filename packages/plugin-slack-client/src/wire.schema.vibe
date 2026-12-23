@@ -110,8 +110,9 @@ export const SlackFileWire = Schema.Struct({
   width: Schema.optionalKey(Count),
   height: Schema.optionalKey(Count),
 })
+const MessageText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackMessageWire = Schema.Struct({
-  ts: Text, user: Text, userName: Text, userImage: Schema.optionalKey(Text), text: Text, threadTs: Schema.optionalKey(Text), replyCount: Count, latestReply: Schema.optionalKey(Text),
+  ts: MessageText, user: MessageText, userName: Text, userImage: Schema.optionalKey(Text), text: Text, threadTs: Schema.optionalKey(Text), replyCount: Count, latestReply: Schema.optionalKey(Text),
   reactions: Schema.Array(SlackReactionWire), edited: Schema.Boolean, own: Schema.Boolean,
   permalink: Schema.optionalKey(Text),
   blocks: Schema.optionalKey(Schema.Array(SlackBlockWire)),
