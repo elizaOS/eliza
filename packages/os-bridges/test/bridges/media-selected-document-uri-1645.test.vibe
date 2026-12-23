@@ -1,0 +1,18 @@
+// spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected"
+import { assert, it } from "@effect/vitest"
+import { selectedDocumentsClient } from "../../src/bridges/media.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no selected document answers at a blank uri", () => effect {
+  let reply: unknown
+  const documents = selectedDocumentsClient({ restoreSelected: async () => reply } as never)
+  for (const uri of ["", "   "]) {
+    reply = { status: "selected", selectionId: "sel-1", uri }
+    assert.strictEqual(try promise(() => failureOf(documents.restore())), "MalformedReply")
+  }
+  reply = { status: "selected", selectionId: "sel-1", uri: "content://documents/1" }
+  assert.strictEqual((try promise(() => documents.restore())).uri, "content://documents/1")
+  reply = { status: "selected", selectionId: "sel-1" }
+  assert.strictEqual((try promise(() => documents.restore())).status, "selected")
+})
