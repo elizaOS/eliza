@@ -877,7 +877,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       replyThreshold: 3,
       allowAutoThreads: false,
     }
-    const interactionReplies: { readonly id: string; readonly content: string; readonly ephemeral?: boolean }[] = []
+    const interactionReplies: { readonly id: string; readonly content: string; readonly ephemeral?: boolean; readonly allowedMentions?: { readonly parse: readonly string[] } }[] = []
     const makeChatInteraction = (params: {
       readonly id: string
       readonly commandName: string
@@ -893,11 +893,11 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       replied: false,
       deferred: false,
       isChatInputCommand: () => true,
-      reply: async (arg: { readonly content: string; readonly ephemeral?: boolean }) => {
-        interactionReplies.push({ id: params.id, content: arg.content, ephemeral: arg.ephemeral })
+      reply: async (arg: { readonly content: string; readonly ephemeral?: boolean; readonly allowedMentions?: { readonly parse: readonly string[] } }) => {
+        interactionReplies.push({ id: params.id, content: arg.content, ephemeral: arg.ephemeral, allowedMentions: arg.allowedMentions })
       },
-      followUp: async (arg: { readonly content: string; readonly ephemeral?: boolean }) => {
-        interactionReplies.push({ id: params.id, content: arg.content, ephemeral: arg.ephemeral })
+      followUp: async (arg: { readonly content: string; readonly ephemeral?: boolean; readonly allowedMentions?: { readonly parse: readonly string[] } }) => {
+        interactionReplies.push({ id: params.id, content: arg.content, ephemeral: arg.ephemeral, allowedMentions: arg.allowedMentions })
       },
     })
     try dispatchDiscordInteraction(
@@ -961,6 +961,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(userSetupReply?.content, "Not authorized to run commands here.")
       assert.include(pairedDmReply?.content ?? "", "ElizaDiscordTest")
       assert.include(unpairedDmReply?.content ?? "", "PAIR-9999")
+      assert.isTrue(interactionReplies.length > 0 && interactionReplies.every((r) => r.allowedMentions?.parse.length === 0))
     })
   })
 
