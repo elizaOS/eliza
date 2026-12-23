@@ -285,6 +285,27 @@ it.effect("A reminder keeps one task when its due time moves from a skipped hour
   }))
 })
 
+it.effect("The reminders summary shows the earliest due reminders first when a bucket is truncated (spec/reminders/lists.md, \"The owner's reminders are offered to the owner in the general and Reminders contexts\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const provider = remindersProvider(phone.book)
+  const seen = try tryPromise(async () => {
+    for (let index = 1; index <= 8; index++) {
+      await phone.call("POST", "/api/reminders/items", { title: `Recent overdue ${index}`, dueDate: "2026-11-29", dueMinute: 9 * 60, alertMinutes: 0 })
+    }
+    const oldest = itemOf(await phone.call("POST", "/api/reminders/items", { title: "Oldest overdue", dueDate: "2026-11-01", dueMinute: 9 * 60, alertMinutes: 0 }))
+    const summary = await provider.get(runtime, message(), { values: {}, data: {}, text: "" })
+    const overdueIds = (summary.data as { readonly overdueIds: readonly string[] }).overdueIds
+    return {
+      oldestFirst: (summary.text ?? "").indexOf("Oldest overdue") < (summary.text ?? "").indexOf("Recent overdue 1"),
+      truncated: !(summary.text ?? "").includes("Recent overdue 8"),
+      ids: overdueIds.length === 8 && overdueIds[0] === oldest.id,
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(seen, { oldestFirst: true, truncated: true, ids: true }))
+})
+
 it.effect("Ask in chat: REMINDERS_MANAGE writes with a receipt, reads without one, and the summary names what is due (spec/reminders/lists.md, \"A change the agent makes carries an applied receipt for the reminder or list it changed, and a list or a search carries none\"; spec/reminders/lists.md, \"REMINDERS_MANAGE lists, finds, makes, changes and deletes my reminders and lists for me\"; spec/reminders/lists.md, \"A smart view holds the open reminders it names, and Completed holds only the completed ones\"; spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
   const dir = scratch()
   const scheduled = scheduler()
