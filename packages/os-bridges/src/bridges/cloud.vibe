@@ -84,7 +84,7 @@ const Head = {
   etag: Schema.optionalKey(Schema.String),
   contentType: Schema.optionalKey(Schema.String),
   retryAfter: Schema.optionalKey(Schema.String),
-  cacheControl: Schema.optionalKey(Schema.String),
+  cacheControl: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))),
 }
 
 const Answered = Schema.Union([
