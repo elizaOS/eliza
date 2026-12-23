@@ -67,9 +67,11 @@ export const SignalReactionWire = Schema.Struct({
   chosen: Schema.Boolean,
 })
 
+const QuoteAuthorText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+
 export const SignalQuoteWire = Schema.Struct({
   id: Positive,
-  author: Text,
+  author: QuoteAuthorText,
   text: Text,
 })
 
