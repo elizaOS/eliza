@@ -183,6 +183,9 @@ it.effect('Wake transcripts with impossible segment timing are not forwarded und
     emitTranscript({ transcript: "negative", isFinal: true, segments: [
       { text: "negative", start: -1, duration: 0.5, isFinal: true },
     ] })
+    emitTranscript({ transcript: "before zero", isFinal: true, segments: [
+      { text: "before", start: -0.0005, duration: 0.5, isFinal: true },
+    ] })
     emitTranscript({ transcript: "overlap", isFinal: true, segments: [
       { text: "over", start: 0, duration: 0.8, isFinal: true },
       { text: "lap", start: 0.4, duration: 0.4, isFinal: true },

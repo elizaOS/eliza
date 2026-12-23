@@ -182,7 +182,7 @@ export effect function observeWakeTranscript(lease: () => WakeLease, forward: Ev
       let segmentEnd = 0
       for (const segment of report.segments) {
         if (!Number.isFinite(segment.start) || !Number.isFinite(segment.duration) ||
-            segment.duration < 0 || segment.start + 0.001 < segmentEnd) return
+            segment.duration < 0 || segment.start < 0 || segment.start + 0.001 < segmentEnd) return
         segmentEnd = segment.start + segment.duration
       }
       const observation: WakeObservation = report.isFinal ? "FinalWakeTranscript" : "InterimWakeTranscript"
