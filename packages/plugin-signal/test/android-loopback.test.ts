@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { assert, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { createAndroidLoopbackSignalApi, createSignalServiceHttpApi } from "../src/account/backends.ts"
+import { loopbackMessageOrder } from "../src/account/backend-loopback.ts"
 import { openSignalAccount } from "../src/account/service.vibe"
 import { openSignalAgent } from "../src/account/agent.vibe"
 import { signalAccountRoutes } from "../src/account/routes.vibe"
@@ -1083,4 +1084,62 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.ok(linkErr instanceof SignalWireError)
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
+})
+
+it('orders simultaneous loopback messages by id, not bridge page order (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+  const simultaneous = [11, 22, 33].map((id) => ({ id, timestamp: 1700000005000 }))
+  const permutations = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+  ]
+  for (const permutation of permutations) {
+    const ordered = permutation.map((index) => simultaneous[index]!).sort(loopbackMessageOrder)
+    assert.deepStrictEqual(ordered.map((message) => message.id), [33, 22, 11])
+  }
+  // Positive controls: distinct timestamps stay newest-first and beat the id tie-break.
+  assert.deepStrictEqual(
+    [
+      { id: 99, timestamp: 1700000001000 },
+      { id: 1, timestamp: 1700000003000 },
+      { id: 2, timestamp: 1700000002000 },
+    ].sort(loopbackMessageOrder).map((message) => message.id),
+    [1, 2, 99],
+  )
+  assert.strictEqual(loopbackMessageOrder({ id: 5, timestamp: 7 }, { id: 5, timestamp: 7 }), 0)
+
+  // The same simultaneous page in opposite bridge orders reads back identically.
+  let page: Array<Record<string, unknown>> = []
+  const server = http.createServer((req, res) => {
+    req.on("data", () => undefined)
+    req.on("end", () => {
+      const body = Buffer.from(JSON.stringify({ ok: true, messages: page }), "utf8")
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": body.length })
+      res.end(body)
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  try {
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    const rows = [11, 22, 33].map((id) => ({
+      id,
+      chatId: PEER_UUID,
+      senderId: PEER_UUID,
+      senderName: "Alice",
+      text: `simultaneous ${id}`,
+      timestamp: 1700000005000,
+    }))
+    for (const orderedRows of [rows, [...rows].reverse()]) {
+      page = orderedRows
+      const api = createAndroidLoopbackSignalApi(`http://127.0.0.1:${port}`, TEST_TOKEN, 10_000)
+      const history = await api.history(`aci:${PEER_UUID}`, "", 10, new AbortController().signal)
+      assert.deepStrictEqual(history.messages.map((message) => message.id), [33, 22, 11])
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
 })
