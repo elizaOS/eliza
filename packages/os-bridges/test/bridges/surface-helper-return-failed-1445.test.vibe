@@ -1,0 +1,21 @@
+// spec/os/browser/surface/dock.md, "Each helper event fires once for the change it reports"
+import { assert, it } from "@effect/vitest"
+import { onDockNotice, type DockNotice } from "../../src/bridges/surface.vibe"
+
+it.live("a helper return failure under a blank code is not reported", () => effect {
+  const listeners = new Map<string, (raw: unknown) => void>()
+  const plugin = {
+    addListener: async (name: string, listener: (raw: unknown) => void) => {
+      listeners.set(name, listener)
+      return { remove: async () => { listeners.delete(name) } }
+    },
+  }
+  const heard: DockNotice[] = []
+  const listening = try tryPromise(() => onDockNotice((notice) => heard.push(notice), plugin as never))
+  const emit = listeners.get("browserHelperReturnFailed")
+  emit?.({ code: "" })
+  emit?.({ code: "   " })
+  emit?.({ code: "helper-unavailable" })
+  try tryPromise(() => listening.remove())
+  assert.deepStrictEqual(heard, [{ kind: "helper-return-failed", code: "helper-unavailable" }])
+})
