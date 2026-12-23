@@ -33,6 +33,7 @@ import {
 import {
   assertPublicXEndpoint,
   resolveCloudApiKeyForXEndpoint,
+  xEndpointMayCarryCredentials,
 } from "./security.vibe"
 import {
   X_BROKER_FETCH_TIMEOUT_MS,
@@ -428,6 +429,11 @@ export function buildXAuthorizeUrl(opts: {
   readonly authorizeUrl?: string
 }): string {
   const url = new URL(opts.authorizeUrl ?? X_AUTHORIZE_URL)
+  if (url.username || url.password || !xEndpointMayCarryCredentials(url)) {
+    throw new ElizaError("X authorize URL must use https without embedded credentials", {
+      code: "X_OAUTH_AUTHORIZE_URL_UNSAFE",
+    })
+  }
   url.searchParams.set("response_type", "code")
   url.searchParams.set("client_id", opts.clientId)
   url.searchParams.set("redirect_uri", opts.redirectUri)

@@ -67,6 +67,11 @@ const ALLOWED_MEDIA_MIME = new Set([
   "video/mp4",
 ])
 
+export function xEndpointMayCarryCredentials(url: URL): boolean {
+  const host = url.hostname.toLowerCase()
+  return host !== "" && (url.protocol === "https:" || (url.protocol === "http:" && (host === "localhost" || host === "127.0.0.1" || host === "[::1]")))
+}
+
 function normalizedPathname(url: URL): string {
   const pathname = url.pathname.replace(/\/+$/u, "")
   return pathname || "/"
@@ -86,6 +91,8 @@ export function isEndpointOwnedByCloudBase(endpoint: string, cloudBase: string):
     endpointUrl.password ||
     cloudBaseUrl.username ||
     cloudBaseUrl.password ||
+    !xEndpointMayCarryCredentials(endpointUrl) ||
+    !xEndpointMayCarryCredentials(cloudBaseUrl) ||
     endpointUrl.origin !== cloudBaseUrl.origin
   ) {
     return false
