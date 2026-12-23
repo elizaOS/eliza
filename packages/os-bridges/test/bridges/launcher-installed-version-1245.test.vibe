@@ -1,0 +1,16 @@
+// spec/os/launcherUpdate/index.md, "The installed version never goes down, the signing root never changes, and a phone past its first 30 seconds is never starting again"
+import { assert, it } from "@effect/vitest"
+import { LauncherUpdates, phoneLauncherUpdates } from "../../src/bridges/launcher-update.vibe"
+
+it.live("no installed launcher is read at a version that cannot exist", () => effect {
+  let reply: unknown
+  const port = { plugin: { snapshot: async () => reply }, name: "ElizaLauncherUpdate", ready: "ready", settled: "settled" } as unknown as Parameters<typeof phoneLauncherUpdates>[0]
+  const read = () => Effect.provide(effect { return try (try LauncherUpdates).installed() }, phoneLauncherUpdates(port))
+
+  for (const bad of [{ appVersionCode: 0 }, { appVersionCode: -3 }, { appVersionCode: 1.5 }]) {
+    reply = bad
+    assert.strictEqual(Exit.isFailure(try Effect.exit(read())), true)
+  }
+  reply = { appVersionCode: 42, appSigner: "abc" }
+  assert.strictEqual((try read()).version, 42)
+})
