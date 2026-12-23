@@ -19,22 +19,41 @@ import { socketScheduledMessagesReader } from "./schedule/scheduled-messages-tra
 const crashed = 2
 
 module node {
-  import { lstat, readFile } from "node:fs/promises"
+  import { constants as fsConstants } from "node:fs"
+  import { open } from "node:fs/promises"
   import { logger } from "@elizaos/core"
   import { readManifest } from "./bundle/manifest.schema.vibe"
   import type { DeviceStorageSnapshot } from "./storage/index.vibe"
 
-  export async function bundledSnapshot(runtimeUrl: string): Promise<DeviceStorageSnapshot | undefined> {
-    const file = new URL("./pglite-migrated.bin", runtimeUrl)
+  const maxSnapshotBytes = 64 * 1024 * 1024
+  const maxManifestBytes = 4 * 1024 * 1024
+
+  async function readRegularBundledFile(file: URL, maxBytes: number, optional: boolean): Promise<Buffer | undefined> {
+    const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0)
+    let handle
     try {
-      const entry = await lstat(file)
-      if (!entry.isFile() || entry.size > 64 * 1024 * 1024) throw new Error("Invalid agent bundle snapshot")
+      handle = await open(file, flags)
     } catch (error) {
-      if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined
+      if (optional && typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined
       throw error
     }
-    const manifest = readManifest(await readFile(new URL("./manifest.json", runtimeUrl), "utf8"))
-    const bytes = await readFile(file)
+    try {
+      const entry = await handle.stat()
+      if (!entry.isFile() || entry.nlink !== 1 || entry.size > maxBytes) throw new Error("Invalid agent bundle snapshot")
+      const bytes = await handle.readFile()
+      if (bytes.byteLength > maxBytes) throw new Error("Invalid agent bundle snapshot")
+      return bytes
+    } finally {
+      await handle.close()
+    }
+  }
+
+  export async function bundledSnapshot(runtimeUrl: string): Promise<DeviceStorageSnapshot | undefined> {
+    const bytes = await readRegularBundledFile(new URL("./pglite-migrated.bin", runtimeUrl), maxSnapshotBytes, true)
+    if (bytes === undefined) return undefined
+    const manifestBytes = await readRegularBundledFile(new URL("./manifest.json", runtimeUrl), maxManifestBytes, false)
+    if (manifestBytes === undefined) throw new Error("Invalid agent bundle snapshot")
+    const manifest = readManifest(manifestBytes.toString("utf8"))
     return { schemaVersion: manifest.schemaVersion, bytes }
   }
 
@@ -58,6 +77,7 @@ module node {
   }
 }
 import { bundledSnapshot, exitOnUncaught, publishBundleActions, reserveStdout } from node
+export { bundledSnapshot }
 
 type PlatformServices = Layer.Success<typeof NodeServices.layer>
 

@@ -1,0 +1,89 @@
+// spec/agent/plugins/bundle.md, "A readable manifest matches its bundle bytes and schema, and every built bundle has a readable manifest"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { createHash } from "node:crypto"
+  import { linkSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  import { pathToFileURL } from "node:url"
+  import { bundledSnapshot } from "../src/cli.vibe"
+
+  function validManifestJson(schemaVersion = 9): string {
+    const hash = createHash("sha256").update("bundle").digest("hex")
+    return JSON.stringify({
+      schema: 1,
+      bundleSha256: hash,
+      sourceCommit: "a".repeat(40),
+      node: "26",
+      schemaVersion,
+      packages: [{ name: "@elizaos/agent-host", version: "3.0.0", sha256: hash }],
+      plugins: [],
+      localInference: false,
+      actions: [],
+    })
+  }
+
+  export async function runBundledSnapshotSecurityTests() {
+    const root = mkdtempSync(join(tmpdir(), "eliza-snap-"))
+    try {
+      // Case 1: symlinked manifest.json must be rejected (O_NOFOLLOW)
+      const dir1 = mkdtempSync(join(root, "case1-"))
+      const externalManifest = join(root, "external-manifest.json")
+      writeFileSync(externalManifest, validManifestJson(7))
+      writeFileSync(join(dir1, "pglite-migrated.bin"), Buffer.from("snapshot-bytes"))
+      symlinkSync(externalManifest, join(dir1, "manifest.json"))
+      let symlinkManifestRejected = false
+      try {
+        await bundledSnapshot(pathToFileURL(join(dir1, "agent.mjs")).href)
+      } catch {
+        symlinkManifestRejected = true
+      }
+
+      // Case 2: hardlinked pglite-migrated.bin (nlink > 1) must be rejected
+      const dir2 = mkdtempSync(join(root, "case2-"))
+      const sharedSnap = join(root, "shared-snap.bin")
+      writeFileSync(sharedSnap, Buffer.from("shared-snapshot"))
+      linkSync(sharedSnap, join(dir2, "pglite-migrated.bin"))
+      writeFileSync(join(dir2, "manifest.json"), validManifestJson(7))
+      let hardlinkSnapshotRejected = false
+      try {
+        await bundledSnapshot(pathToFileURL(join(dir2, "agent.mjs")).href)
+      } catch {
+        hardlinkSnapshotRejected = true
+      }
+
+      // Case 3: legitimate regular single-link files succeed
+      const dir3 = mkdtempSync(join(root, "case3-"))
+      writeFileSync(join(dir3, "pglite-migrated.bin"), Buffer.from("good-snapshot"))
+      writeFileSync(join(dir3, "manifest.json"), validManifestJson(9))
+      const loaded = await bundledSnapshot(pathToFileURL(join(dir3, "agent.mjs")).href)
+
+      // Case 4: missing pglite-migrated.bin returns undefined
+      const dir4 = mkdtempSync(join(root, "case4-"))
+      const missing = await bundledSnapshot(pathToFileURL(join(dir4, "agent.mjs")).href)
+
+      return {
+        symlinkManifestRejected,
+        hardlinkSnapshotRejected,
+        loadedVersion: loaded?.schemaVersion,
+        loadedText: loaded ? Buffer.from(loaded.bytes).toString("utf8") : undefined,
+        missingIsUndefined: missing === undefined,
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+}
+import { runBundledSnapshotSecurityTests } from node
+
+it.effect("bundledSnapshot refuses symlinked manifest.json and hardlinked pglite-migrated.bin while loading valid snapshots", effect () => {
+  const res = try Effect.promise(() => runBundledSnapshotSecurityTests())
+  try Effect.try(() => {
+    assert.isTrue(res.symlinkManifestRejected)
+    assert.isTrue(res.hardlinkSnapshotRejected)
+    assert.strictEqual(res.loadedVersion, 9)
+    assert.strictEqual(res.loadedText, "good-snapshot")
+    assert.isTrue(res.missingIsUndefined)
+  })
+})
