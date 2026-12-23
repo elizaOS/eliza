@@ -2,7 +2,8 @@
 module node {
   import { isError, processAlive, processOwnerUid, processStart } from "../host/process-owner.vibe"
   import { randomUUID } from "node:crypto"
-  import { lstat, mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises"
+  import { constants as fsConstants } from "node:fs"
+  import { lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises"
   import { join, resolve } from "node:path"
   import { logger, validateUuid, type UUID } from "@elizaos/core"
   import { StoreFailed } from "./fault.vibe"
@@ -25,10 +26,11 @@ module node {
     try {
       for (const name of await readdir(directory)) {
         if (name === ownName) continue
-        const claimed = /^(\d+)(?:\.(\d+))?-[a-f0-9-]{36}$/.exec(name)
+        const claimed = /^(\d+)(?:\.(\d+))?-([a-f0-9-]{36})$/.exec(name)
         const pid = Number(claimed?.[1])
         const start = claimed?.[2]
-        if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("Invalid storage owner claim")
+        const claimId = claimed?.[3]
+        if (!Number.isSafeInteger(pid) || pid < 1 || claimId === undefined || validateUuid(claimId) === null) throw new Error("Invalid storage owner claim")
         if (processAlive(pid, start)) {
           throw new StoreFailed({ fault: "DirectoryInUse" })
         }
@@ -42,15 +44,21 @@ module node {
   }
 
   async function publishedIdentity(file: string): Promise<UUID | undefined> {
+    let handle: Awaited<ReturnType<typeof open>> | undefined
     try {
-      const status = await lstat(file)
+      handle = await open(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW)
+      const status = await handle.stat()
       if (status.isFile() && status.nlink === 1 && (status.mode & 0o077) === 0 && status.uid === processOwnerUid() && status.size <= 38) {
-        const id = validateUuid((await readFile(file, "utf8")).trim())
+        const id = validateUuid((await handle.readFile("utf8")).trim())
         if (id !== null) return id
       }
     } catch (error) {
       if (isError(error, "ENOENT")) return undefined
-      logger.error({ src: "agent:storage", error: String(error) }, "The agent identity file could not be read")
+      if (!isError(error, "ELOOP")) {
+        logger.error({ src: "agent:storage", error: String(error) }, "The agent identity file could not be read")
+      }
+    } finally {
+      await handle?.close().catch(() => undefined)
     }
     throw new StoreFailed({ fault: "IdentityUnusable" })
   }
@@ -70,7 +78,7 @@ module node {
         await handle.close()
       }
       await rename(temporary, file)
-      const parent = await open(directory, "r")
+      const parent = await open(directory, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW)
       try {
         await parent.sync()
       } finally {

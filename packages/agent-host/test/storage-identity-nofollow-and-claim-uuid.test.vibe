@@ -1,0 +1,91 @@
+// spec/agent/storage/database.md, "A damaged or linked identity file fails the open and is left in place"; spec/agent/storage/database.md, "Only one live process holds a data directory"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { randomUUID } from "node:crypto"
+  import { link, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  import { claimDeviceState } from "../src/storage/identity.vibe"
+
+  export async function runIdentityHardeningTest() {
+    const root = await mkdtemp(join(tmpdir(), "eliza-identity-hardening-"))
+    try {
+      // 1. Symlinked agent-id fails with IdentityUnusable and stays in place
+      const symDir = join(root, "sym-state")
+      await mkdir(symDir, { mode: 0o700 })
+      const target = join(root, "target-id")
+      await writeFile(target, `${randomUUID()}\n`, { mode: 0o600 })
+      const symId = join(symDir, "agent-id")
+      await symlink(target, symId)
+      let symFault: string | undefined
+      try {
+        await claimDeviceState(symDir, false)
+      } catch (err) {
+        symFault = typeof err === "object" && err !== null && "fault" in err ? String((err as { fault: unknown }).fault) : String(err)
+      }
+      const symStillLink = (await lstat(symId)).isSymbolicLink()
+
+      // 2. Hardlinked agent-id fails with IdentityUnusable
+      const hardDir = join(root, "hard-state")
+      await mkdir(hardDir, { mode: 0o700 })
+      const hardId = join(hardDir, "agent-id")
+      await link(target, hardId)
+      let hardFault: string | undefined
+      try {
+        await claimDeviceState(hardDir, false)
+      } catch (err) {
+        hardFault = typeof err === "object" && err !== null && "fault" in err ? String((err as { fault: unknown }).fault) : String(err)
+      }
+
+      // 3. Malformed non-UUID claim directory name (36 hyphens) must be rejected and NOT silently deleted
+      const badClaimDir = join(root, "bad-claim-state")
+      const ownersDir = join(badClaimDir, ".identity-owners")
+      await mkdir(ownersDir, { mode: 0o700, recursive: true })
+      const malformedName = `999999-${"-".repeat(36)}`
+      const malformedPath = join(ownersDir, malformedName)
+      await mkdir(malformedPath, { mode: 0o700 })
+      let badClaimError: string | undefined
+      try {
+        await claimDeviceState(badClaimDir, false)
+      } catch (err) {
+        badClaimError = err instanceof Error ? err.message : String(err)
+      }
+      let malformedStillPresent = false
+      try {
+        malformedStillPresent = (await lstat(malformedPath)).isDirectory()
+      } catch {
+        malformedStillPresent = false
+      }
+
+      // 4. Clean state directory succeeds and creates valid agent-id
+      const cleanDir = join(root, "clean-state")
+      const claimed = await claimDeviceState(cleanDir, false)
+      const stored = (await readFile(join(cleanDir, "agent-id"), "utf8")).trim()
+
+      return {
+        symFault,
+        symStillLink,
+        hardFault,
+        badClaimError,
+        malformedStillPresent,
+        cleanMatched: claimed.agentId === stored,
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+}
+import { runIdentityHardeningTest } from node
+
+it.effect('claimDeviceState rejects symlinked/hardlinked identity files via O_NOFOLLOW and refuses non-UUID owner claims (spec/agent/storage/database.md, "A damaged or linked identity file fails the open and is left in place")', effect () => {
+  const res = try Effect.promise(() => runIdentityHardeningTest())
+  try Effect.try(() => {
+    assert.strictEqual(res.symFault, "IdentityUnusable")
+    assert.isTrue(res.symStillLink)
+    assert.strictEqual(res.hardFault, "IdentityUnusable")
+    assert.strictEqual(res.badClaimError, "Invalid storage owner claim")
+    assert.isTrue(res.malformedStillPresent)
+    assert.isTrue(res.cleanMatched)
+  })
+})
