@@ -116,12 +116,22 @@ export function getMultiAccountConfig(runtime: IAgentRuntime): IMessageMultiAcco
   }
 }
 
+// Locale order first, but ids the collator calls equal (composed vs
+// decomposed accents, Kelvin sign vs K, Ohm sign vs Omega, Angstrom sign
+// vs A-ring) fall back to the exact id. Without the fallback they keep
+// config key order, and resolveDefaultIMessageAccountId picks the first
+// listed id, so the default account would depend on how the config
+// happened to list its keys.
+export function compareIMessageAccountIds(a: string, b: string): number {
+  return a.localeCompare(b) || (a < b ? -1 : a > b ? 1 : 0)
+}
+
 export function listIMessageAccountIds(runtime: IAgentRuntime): string[] {
   const accounts = getMultiAccountConfig(runtime).accounts
   if (!accounts || typeof accounts !== "object") return [DEFAULT_ACCOUNT_ID]
   const ids = Object.keys(accounts).filter(Boolean)
   if (ids.length === 0) return [DEFAULT_ACCOUNT_ID]
-  return ids.slice().sort((a, b) => a.localeCompare(b))
+  return ids.slice().sort(compareIMessageAccountIds)
 }
 
 export function resolveDefaultIMessageAccountId(runtime: IAgentRuntime): string {
