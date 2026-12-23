@@ -2,8 +2,10 @@
 module node {
   import { processOwnerUid } from "../host/process-owner.vibe"
   import { Effect, Schema, type Redacted } from "effect"
+  import { createHash, randomBytes } from "node:crypto"
   import { once, type EventEmitter } from "node:events"
-  import { chmod, link, lstat, rename, unlink } from "node:fs/promises"
+  import { constants as fsConstants } from "node:fs"
+  import { chmod, link, lstat, open, rename, unlink } from "node:fs/promises"
   import { connect, createServer, type Socket } from "node:net"
   import { dirname, join } from "node:path"
   import {
@@ -396,20 +398,73 @@ module node {
     })
   }
 
-  async function pickStaleClaimPath(path: string): Promise<string | undefined> {
-    const preferred = `${path}.stale-${process.pid}`
-    if (Buffer.byteLength(preferred) <= maxSunPathBytes) return preferred
+  export interface RestoreSocketOps {
+    readonly link: (existingPath: string, newPath: string) => Promise<void>
+    readonly unlink: (target: string) => Promise<void>
+    readonly lstat: (target: string) => Promise<unknown>
+    readonly rename: (oldPath: string, newPath: string) => Promise<void>
+  }
+
+  export async function restoreClaimedSocket(
+    claim: string,
+    path: string,
+    ops: RestoreSocketOps = { link, unlink, lstat, rename },
+  ): Promise<void> {
+    try {
+      await ops.link(claim, path)
+      await ops.unlink(claim).catch(() => undefined)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return
+      const pathAbsent = await ops.lstat(path).then(
+        () => false,
+        (statError: unknown) => (statError as NodeJS.ErrnoException).code === "ENOENT",
+      )
+      if (pathAbsent) {
+        await ops.rename(claim, path).catch(() => undefined)
+      }
+    }
+  }
+
+  async function reserveStaleClaimPath(path: string): Promise<string | undefined> {
     const dir = dirname(path)
-    const pidTag = process.pid.toString(36).slice(-3)
-    const candidates = [
-      join(dir, `.s${pidTag}`),
-      ...Array.from({ length: 16 }, (_, index) => join(dir, `.s${index.toString(36)}`)),
-      ...Array.from({ length: 16 }, (_, index) => join(dir, `s${index.toString(36)}`)),
-    ]
+    const pathTag = createHash("sha256").update(path).digest("hex").slice(0, 4)
+    const dirBytes = Buffer.byteLength(dir)
+    const avail = maxSunPathBytes - dirBytes - 1
+    const candidates: string[] = []
+    const preferred = `${path}.stale-${process.pid}-${randomBytes(4).toString("hex")}`
+    if (Buffer.byteLength(preferred) <= maxSunPathBytes) candidates.push(preferred)
+    if (avail >= 8) {
+      for (let attempt = 0; attempt < 16; attempt += 1) {
+        candidates.push(join(dir, `.s${pathTag.slice(0, 2)}${randomBytes(2).toString("hex")}`))
+      }
+    } else if (avail >= 4) {
+      const hexLen = avail - 2
+      for (let attempt = 0; attempt < 16; attempt += 1) {
+        candidates.push(join(dir, `.s${randomBytes(Math.ceil(hexLen / 2)).toString("hex").slice(0, hexLen)}`))
+      }
+    } else if (avail >= 2) {
+      const chars = "0123456789abcdefghijklmnopqrstuvwxyz"
+      for (let attempt = 0; attempt < 32; attempt += 1) {
+        const prefix = avail >= 3 ? ".s" : "s"
+        const suffixLen = avail - prefix.length
+        const bytes = randomBytes(suffixLen)
+        let suffix = ""
+        for (let i = 0; i < suffixLen; i += 1) suffix += chars[bytes[i]! % chars.length]
+        candidates.push(join(dir, `${prefix}${suffix}`))
+      }
+    }
+    const tried = new Set<string>()
     for (const candidate of candidates) {
-      if (candidate === path || Buffer.byteLength(candidate) > maxSunPathBytes) continue
-      const exists = await lstat(candidate).then(() => true, () => false)
-      if (!exists) return candidate
+      if (candidate === path || tried.has(candidate) || Buffer.byteLength(candidate) > maxSunPathBytes) continue
+      tried.add(candidate)
+      try {
+        const handle = await open(candidate, fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY, 0o600)
+        await handle.close()
+        return candidate
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") continue
+        return undefined
+      }
     }
     return undefined
   }
@@ -418,7 +473,7 @@ module node {
     const existing = await lstat(path).catch(() => undefined)
     if (existing === undefined || !existing.isSocket()) return
     if (await probeSocket(path) !== "refused") return
-    const claim = await pickStaleClaimPath(path)
+    const claim = await reserveStaleClaimPath(path)
     if (claim === undefined) {
       const current = await lstat(path).catch(() => undefined)
       if (current !== undefined && current.isSocket() && current.dev === existing.dev && current.ino === existing.ino && await probeSocket(path) === "refused") {
@@ -427,11 +482,14 @@ module node {
       return
     }
     const claimed = await rename(path, claim).then(() => true, () => false)
-    if (!claimed) return
+    if (!claimed) {
+      await unlink(claim).catch(() => undefined)
+      return
+    }
     if (await probeSocket(claim) === "refused") {
       await unlink(claim).catch(() => undefined)
     } else {
-      await link(claim, path).then(() => unlink(claim), () => unlink(claim)).catch(() => undefined)
+      await restoreClaimedSocket(claim, path)
     }
   }
 
@@ -473,4 +531,4 @@ module node {
   }
 }
 
-export { Exchanges, inboundOf, listenOnSocket, localRouteClass, parseFrame, receive, type Answer, type Connection, type Peer, type Detail, type FeedAccess, type Head, type Parsed, type Wiring } from node
+export { Exchanges, inboundOf, listenOnSocket, localRouteClass, parseFrame, receive, restoreClaimedSocket, type Answer, type Connection, type Peer, type Detail, type FeedAccess, type Head, type Parsed, type RestoreSocketOps, type Wiring } from node

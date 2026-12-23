@@ -3,12 +3,13 @@ import { assert, it } from "@effect/vitest"
 
 module node {
   import { spawn } from "node:child_process"
-  import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+  import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+  import { link, lstat, rename, unlink } from "node:fs/promises"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
   import { Redacted } from "effect"
   import { createRouter } from "../src/access/router.vibe"
-  import { listenOnSocket } from "../src/access/socket.vibe"
+  import { listenOnSocket, restoreClaimedSocket } from "../src/access/socket.vibe"
 
   async function leaveDeadSocket(path: string): Promise<void> {
     await new Promise<void>((resolve, reject) => {
@@ -28,10 +29,9 @@ module node {
     })
   }
 
-  export async function runLongStaleSocketTest() {
+  function makeLongSocketDir(targetName: string): { root: string; dir: string } {
     const root = mkdtempSync(join(tmpdir(), "eliza-sock-"))
     let dir = root
-    const targetName = "agent.sock"
     while (Buffer.byteLength(join(dir, targetName)) < 96) {
       const needed = Math.min(20, 96 - Buffer.byteLength(join(dir, targetName)) - 1)
       dir = join(dir, "d".repeat(Math.max(1, needed)))
@@ -39,13 +39,16 @@ module node {
       chmodSync(dir, 0o700)
     }
     chmodSync(root, 0o700)
-    const socketPath = join(dir, targetName)
-    const byteLen = Buffer.byteLength(socketPath)
+    return { root, dir }
+  }
 
+  export async function runLongStaleSocketTest() {
+    const { root, dir } = makeLongSocketDir("agent.sock")
+    const socketPath = join(dir, "agent.sock")
+    const byteLen = Buffer.byteLength(socketPath)
     const token = Redacted.make("socket-sunpath-test-token")
     const router = createRouter({ token, epoch: 1, instanceId: "inst-sock", routes: [] })
     const feeds = { token, events: { subscribe: () => ({ kind: "refused" as const, reason: "busy" as const }) } }
-
     try {
       await leaveDeadSocket(socketPath)
       const close = await listenOnSocket(socketPath, router, feeds)
@@ -55,8 +58,97 @@ module node {
       rmSync(root, { recursive: true, force: true })
     }
   }
+
+  export async function runConcurrentLongStaleSocketsTest() {
+    const { root, dir } = makeLongSocketDir("agent-a.sock")
+    const pathA = join(dir, "agent-a.sock")
+    const pathB = join(dir, "agent-b.sock")
+    const token = Redacted.make("socket-sunpath-concurrent-token")
+    const router = createRouter({ token, epoch: 1, instanceId: "inst-conc", routes: [] })
+    const feeds = { token, events: { subscribe: () => ({ kind: "refused" as const, reason: "busy" as const }) } }
+    try {
+      await Promise.all([leaveDeadSocket(pathA), leaveDeadSocket(pathB)])
+      const [closeA, closeB] = await Promise.all([
+        listenOnSocket(pathA, router, feeds),
+        listenOnSocket(pathB, router, feeds),
+      ])
+      await Promise.all([closeA(), closeB()])
+      return {
+        lenA: Buffer.byteLength(pathA),
+        lenB: Buffer.byteLength(pathB),
+        bothBound: true,
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  export async function runRestoreFailureTests() {
+    const root = mkdtempSync(join(tmpdir(), "eliza-restore-"))
+    try {
+      // Case 1: path already recreated (EEXIST) -> keep both path and claim intact
+      const claim1 = join(root, "claim1")
+      const path1 = join(root, "path1")
+      writeFileSync(claim1, "live-claimed-socket")
+      writeFileSync(path1, "new-live-socket")
+      await restoreClaimedSocket(claim1, path1)
+      const eexistResult = {
+        pathStillExists: existsSync(path1),
+        pathContent: readFileSync(path1, "utf8"),
+        claimStillExists: existsSync(claim1),
+        claimContent: existsSync(claim1) ? readFileSync(claim1, "utf8") : "",
+      }
+
+      // Case 2: link fails with EPERM while path is absent -> rename restores claim back to path
+      const claim2 = join(root, "claim2")
+      const path2 = join(root, "path2")
+      writeFileSync(claim2, "protected-live-socket")
+      const eperm = Object.assign(new Error("EPERM"), { code: "EPERM" })
+      await restoreClaimedSocket(claim2, path2, {
+        link: () => Promise.reject(eperm),
+        unlink,
+        lstat,
+        rename,
+      })
+      const epermAbsentResult = {
+        pathRestored: existsSync(path2),
+        pathContent: existsSync(path2) ? readFileSync(path2, "utf8") : "",
+        claimRemoved: !existsSync(claim2),
+      }
+
+      // Case 3: link fails with EPERM while path already exists -> keep both intact
+      const claim3 = join(root, "claim3")
+      const path3 = join(root, "path3")
+      writeFileSync(claim3, "claimed-socket-3")
+      writeFileSync(path3, "recreated-socket-3")
+      await restoreClaimedSocket(claim3, path3, {
+        link: () => Promise.reject(eperm),
+        unlink,
+        lstat,
+        rename,
+      })
+      const epermPresentResult = {
+        pathContent: readFileSync(path3, "utf8"),
+        claimStillExists: existsSync(claim3),
+      }
+
+      // Case 4: normal restore when path is absent -> link succeeds and claim is unlinked
+      const claim4 = join(root, "claim4")
+      const path4 = join(root, "path4")
+      writeFileSync(claim4, "normal-restore")
+      await restoreClaimedSocket(claim4, path4, { link, unlink, lstat, rename })
+      const normalResult = {
+        pathContent: readFileSync(path4, "utf8"),
+        claimRemoved: !existsSync(claim4),
+      }
+
+      return { eexistResult, epermAbsentResult, epermPresentResult, normalResult }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
 }
-import { runLongStaleSocketTest } from node
+import { runConcurrentLongStaleSocketsTest, runLongStaleSocketTest, runRestoreFailureTests } from node
 
 it.effect('listenOnSocket reclaims a stale Unix socket whose valid sun_path would overflow when appending .stale-pid', effect () => {
   const res = try Effect.promise(() => runLongStaleSocketTest())
@@ -64,5 +156,41 @@ it.effect('listenOnSocket reclaims a stale Unix socket whose valid sun_path woul
     assert.isAtLeast(res.byteLen, 95)
     assert.isAtMost(res.byteLen, 103)
     assert.isTrue(res.bound)
+  })
+})
+
+it.effect('listenOnSocket handles concurrent stale reclaims of two long socket paths in the same directory independently', effect () => {
+  const res = try Effect.promise(() => runConcurrentLongStaleSocketsTest())
+  try Effect.try(() => {
+    assert.isAtLeast(res.lenA, 95)
+    assert.isAtMost(res.lenA, 103)
+    assert.isAtLeast(res.lenB, 95)
+    assert.isAtMost(res.lenB, 103)
+    assert.isTrue(res.bothBound)
+  })
+})
+
+it.effect('restoreClaimedSocket preserves claimed socket on EEXIST and falls back to rename on EPERM only when path is absent', effect () => {
+  const res = try Effect.promise(() => runRestoreFailureTests())
+  try Effect.try(() => {
+    assert.deepStrictEqual(res.eexistResult, {
+      pathStillExists: true,
+      pathContent: "new-live-socket",
+      claimStillExists: true,
+      claimContent: "live-claimed-socket",
+    })
+    assert.deepStrictEqual(res.epermAbsentResult, {
+      pathRestored: true,
+      pathContent: "protected-live-socket",
+      claimRemoved: true,
+    })
+    assert.deepStrictEqual(res.epermPresentResult, {
+      pathContent: "recreated-socket-3",
+      claimStillExists: true,
+    })
+    assert.deepStrictEqual(res.normalResult, {
+      pathContent: "normal-restore",
+      claimRemoved: true,
+    })
   })
 })
