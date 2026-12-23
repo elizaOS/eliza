@@ -109,6 +109,7 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       description: `The owner's own Slack account in ${account.teamName}. Sends wait for the owner's review.`,
       sendHandler: (_runtime, target, content): Promise<SendHandlerOutcome> => runPromise(effect {
         const text = content.text?.trim() ?? ""
+        if (target.accountId !== undefined && target.accountId !== account.accountId) return { kind: "not_delivered", code: "SLACK_ACCOUNT_MISMATCH", message: "That Slack target belongs to a different workspace account." }
         if (target.channelId === undefined || text === "") return { kind: "not_delivered", code: "SLACK_INVALID_CONTENT", message: "Slack needs a conversation and text." }
         if (slackMessageTooLong(text)) return { kind: "not_delivered", code: "SLACK_MESSAGE_TOO_LONG", message: "Slack messages over 40,000 characters cannot be posted." }
         const shown = workspaces.info(account.accountId, target.channelId) catch () => undefined
@@ -133,7 +134,7 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       }.pipe(Effect.orElseSucceed(() => []))),
       fetchMessages: (_context, params) => runPromise(effect {
         const channel = params.target.channelId
-        if (channel === undefined) return []
+        if (channel === undefined || (params.target.accountId !== undefined && params.target.accountId !== account.accountId)) return []
         const limit = Math.min(Math.max(params.limit ?? 20, 1), 50)
         const page = params.target.threadId === undefined
           ? try workspaces.history(account.accountId, channel, params.cursor, limit)
