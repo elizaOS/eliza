@@ -133,13 +133,15 @@ export const SignalChatWire = Schema.Struct({
   lastMessage: Schema.optionalKey(SignalMessageWire),
 })
 
+const DeviceText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+
 export const SignalDeviceWire = Schema.Struct({
   deviceId: Positive,
-  name: Text,
+  name: DeviceText,
   isPrimary: Schema.Boolean,
   createdAt: Count,
   lastSeenAt: Count,
-})
+}).check(Schema.makeFilter((device) => device.lastSeenAt >= device.createdAt))
 
 export const SignalSafetyNumberWire = Schema.Struct({
   chat: SignalChatIdWire,
