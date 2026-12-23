@@ -123,6 +123,17 @@ function serializeFollowups(block: FollowupsInteraction): string {
   return `[FOLLOWUPS id=${id}]\n${lines.join("\n")}\n[/FOLLOWUPS]`
 }
 
+function stripTaskMarkers(title: string): string {
+  let current = title
+  for (;;) {
+    const next = current
+      .replace(/\[\/TASK\]/gi, "")
+      .replace(/\[TASK:[^\]]*\]/gi, "")
+    if (next === current) return current
+    current = next
+  }
+}
+
 function serializeTask(block: TaskInteraction): string {
   const rawThreadId = ownData(block, "threadId")
   const threadId = typeof rawThreadId === "string" ? rawThreadId.toLowerCase() : ""
@@ -130,9 +141,7 @@ function serializeTask(block: TaskInteraction): string {
     return ""
   }
   const rawTitle = ownData(block, "title")
-  const safeTitle = typeof rawTitle === "string"
-    ? rawTitle.replace(/\[\/TASK\]/gi, "").replace(/\[TASK:[^\]]*\]/gi, "")
-    : ""
+  const safeTitle = typeof rawTitle === "string" ? stripTaskMarkers(rawTitle) : ""
   return `[TASK:${threadId}]${safeTitle}[/TASK]`
 }
 

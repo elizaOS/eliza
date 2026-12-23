@@ -48,6 +48,24 @@ describe("interaction-serialize hardening", () => {
     }),
   )
 
+  it.live("repeatedly strips nested task markers so split tokens cannot reassemble on parse", () =>
+    Effect.promise(async () => {
+      const out = serializeInteractionBlock({
+        kind: "task",
+        threadId: "abcdef12",
+        title: "[TA[/TASK]SK:deadbeef]Injected[[TASK:cafebabe]/TASK]",
+      })
+      expect(out).toBe("[TASK:abcdef12]Injected[/TASK]")
+      const parsed = parseInteractionBlocks(out)
+      expect(parsed.blocks).toHaveLength(1)
+      expect(parsed.blocks[0]).toEqual({
+        kind: "task",
+        threadId: "abcdef12",
+        title: "Injected",
+      })
+    }),
+  )
+
   it.live("rejects malformed or marker-injecting task threadIds and malformed choice/followups blocks without throwing", () =>
     Effect.promise(async () => {
       expect(
