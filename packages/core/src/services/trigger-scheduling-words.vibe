@@ -1,0 +1,292 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+//
+// One shared reader for the core trigger-scheduling words that decide
+// whether and when a trigger fires: the enabled flag and trigger type
+// with the interval, scheduled-at, cron-expression and event-kind words
+// each type carries, the clock the timing is resolved against, the
+// scheduled-at ISO instant, the cron next-run expression, origin,
+// bound and time-zone presence, the missed-occurrence setting handle,
+// and the missed-occurrence and process-start instants. Cron spelling
+// itself, time-zone spelling itself and the setting value itself are
+// read by their own shared readers; this reader owns the words around
+// them. These are internal producer words with no shipped respelling,
+// so the enabled flag reads as the exact boolean, the trigger type and
+// event kind as exact tokens, and the scheduled-at instant as an exact
+// ISO spelling of a real calendar moment: a respelled type, a padded
+// or invisible-character event kind and a respelled or impossible date
+// stay unreadable instead of being trimmed, folded or rolled into a
+// schedule nobody issued.
+//
+// Each site used to read these words bare. Any truthy enabled word,
+// including the string "false", scheduled the trigger, while a falsy
+// one masked a garbage trigger type as disabled. A string, missing or
+// non-finite interval silently became the one-minute minimum, so an
+// hourly trigger fired every minute. A respelled or coerced once date
+// ("Dec 24, 2026", an object whose text is a date) fired, an
+// impossible date rolled into the next month, and a blank, missing or
+// unreadable once or cron word silently never fired. An event trigger
+// with no event kind still received timing. A non-string cron
+// expression and a null trigger threw bare, a NaN or string clock
+// produced NaN or concatenated timing, a padded offsetless
+// scheduled-at converted while a padded zoned one passed through
+// untrimmed, and a null or string missed-occurrence instant read as
+// missed by coercion.
+//
+// Every word now reads once, from its own field, before any timing is
+// resolved. A disabled trigger still resolves to no timing without its
+// other words being read. An enabled trigger whose words are
+// unreadable refuses through the unsupported-trigger error instead of
+// scheduling or silently never firing, and a respelled trigger type
+// keeps its unsupported-type refusal. The query-shaped sites keep
+// their refusal shapes: an unreadable scheduled-at or cron next-run
+// query matches nothing, an unreadable missed-occurrence query is not
+// missed, an unreadable process-start clock is unknown, and an
+// unreadable missed-occurrence setting handle does not record.
+
+export type TriggerTypeWord = "interval" | "once" | "cron" | "event"
+
+export type TriggerTimingWords =
+  | { readonly kind: "disabled" }
+  | { readonly kind: "interval"; readonly nowMs: number; readonly intervalMs: number }
+  | { readonly kind: "once"; readonly nowMs: number; readonly scheduledAtMs: number }
+  | {
+      readonly kind: "cron"
+      readonly nowMs: number
+      readonly cronExpression: string
+      readonly timezone: string | undefined
+    }
+  | { readonly kind: "event"; readonly nowMs: number; readonly eventKind: string }
+
+export interface TriggerTimingRefusal {
+  readonly readable: false
+  readonly unsupportedType: string | undefined
+}
+
+export interface TriggerTimingReading {
+  readonly readable: true
+  readonly words: TriggerTimingWords
+}
+
+export interface CronNextRunWords {
+  readonly expression: string
+  readonly fromMs: number
+  readonly timezone: string | undefined
+  readonly beforeMs: number
+}
+
+// eslint-disable-next-line no-control-regex -- Tokens refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean token.
+const refusedTokenCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readTriggerToken(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined
+  if (value.trim() !== value || /\s/.test(value)) return undefined
+  return refusedTokenCharacter.test(value) ? undefined : value
+}
+
+export function readTriggerInstantMs(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+const unreadableField = Symbol("unreadableField")
+type UnreadableField = typeof unreadableField
+
+function readField(handle: object, key: string): unknown | UnreadableField {
+  try {
+    return (handle as Record<string, unknown>)[key]
+  } catch {
+    return unreadableField
+  }
+}
+
+function isTriggerHandle(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
+const ISO_DATE_TIME =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})?$/
+
+export interface ScheduledAtWords {
+  readonly text: string
+  readonly offsetless: boolean
+  readonly timestampMs: number
+}
+
+function isRealCalendarMoment(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number,
+): boolean {
+  const probe = new Date(0)
+  probe.setUTCFullYear(year, month - 1, day)
+  probe.setUTCHours(hour, minute, second, 0)
+  return (
+    probe.getUTCFullYear() === year
+    && probe.getUTCMonth() === month - 1
+    && probe.getUTCDate() === day
+    && probe.getUTCHours() === hour
+    && probe.getUTCMinutes() === minute
+    && probe.getUTCSeconds() === second
+  )
+}
+
+export function readScheduledAtWords(value: unknown): ScheduledAtWords | undefined {
+  if (typeof value !== "string" || value === "") return undefined
+  if (refusedTokenCharacter.test(value) || /\s/.test(value)) return undefined
+  const date = ISO_DATE.exec(value)
+  if (date) {
+    if (!isRealCalendarMoment(Number(date[1]), Number(date[2]), Number(date[3]), 0, 0, 0)) {
+      return undefined
+    }
+    return { text: value, offsetless: false, timestampMs: Date.parse(value) }
+  }
+  const dateTime = ISO_DATE_TIME.exec(value)
+  if (!dateTime) return undefined
+  const second = dateTime[6] === undefined ? 0 : Number(dateTime[6])
+  if (
+    !isRealCalendarMoment(
+      Number(dateTime[1]),
+      Number(dateTime[2]),
+      Number(dateTime[3]),
+      Number(dateTime[4]),
+      Number(dateTime[5]),
+      second,
+    )
+  ) {
+    return undefined
+  }
+  const zone = dateTime[8]
+  if (zone !== undefined && zone !== "Z") {
+    const offsetHour = Number(zone.slice(1, 3))
+    const offsetMinute = Number(zone.slice(4, 6))
+    if (offsetHour > 23 || offsetMinute > 59) return undefined
+  }
+  const timestampMs = Date.parse(value)
+  if (!Number.isFinite(timestampMs)) return undefined
+  return { text: value, offsetless: zone === undefined, timestampMs }
+}
+
+export function readTriggerTimingWords(
+  trigger: unknown,
+  nowMs: unknown,
+): TriggerTimingReading | TriggerTimingRefusal {
+  const refuse = (unsupportedType: string | undefined): TriggerTimingRefusal => ({
+    readable: false,
+    unsupportedType,
+  })
+  if (!isTriggerHandle(trigger)) return refuse(undefined)
+  const enabled = readField(trigger, "enabled")
+  if (enabled === false) return { readable: true, words: { kind: "disabled" } }
+  if (enabled !== true) return refuse(undefined)
+  const now = readTriggerInstantMs(nowMs)
+  if (now === undefined) return refuse(undefined)
+  const triggerType = readField(trigger, "triggerType")
+  switch (triggerType) {
+    case "interval": {
+      const intervalMs = readTriggerInstantMs(readField(trigger, "intervalMs"))
+      if (intervalMs === undefined) return refuse(undefined)
+      return { readable: true, words: { kind: "interval", nowMs: now, intervalMs } }
+    }
+    case "once": {
+      const scheduledAt = readScheduledAtWords(readField(trigger, "scheduledAtIso"))
+      if (!scheduledAt) return refuse(undefined)
+      return {
+        readable: true,
+        words: { kind: "once", nowMs: now, scheduledAtMs: scheduledAt.timestampMs },
+      }
+    }
+    case "cron": {
+      const cronExpression = readField(trigger, "cronExpression")
+      if (typeof cronExpression !== "string" || cronExpression.trim() === "") {
+        return refuse(undefined)
+      }
+      const timezone = readField(trigger, "timezone")
+      if (timezone !== undefined && typeof timezone !== "string") return refuse(undefined)
+      return {
+        readable: true,
+        words: { kind: "cron", nowMs: now, cronExpression, timezone },
+      }
+    }
+    case "event": {
+      const eventKind = readTriggerToken(readField(trigger, "eventKind"))
+      if (eventKind === undefined) return refuse(undefined)
+      return { readable: true, words: { kind: "event", nowMs: now, eventKind } }
+    }
+    default:
+      return refuse(typeof triggerType === "string" ? triggerType : undefined)
+  }
+}
+
+export function readCronNextRunWords(
+  expression: unknown,
+  fromMs: unknown,
+  timezone: unknown,
+  beforeMs: unknown,
+): CronNextRunWords | undefined {
+  if (typeof expression !== "string" || expression.trim() === "") return undefined
+  const from = readTriggerInstantMs(fromMs)
+  if (from === undefined) return undefined
+  if (timezone !== undefined && typeof timezone !== "string") return undefined
+  if (typeof beforeMs !== "number" || Number.isNaN(beforeMs)) return undefined
+  return { expression, fromMs: from, timezone, beforeMs }
+}
+
+export function readCronExpressionWord(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value : undefined
+}
+
+export type MissedOccurrenceSettingWords =
+  | { readonly kind: "absent" }
+  | { readonly kind: "configured"; readonly value: string }
+  | { readonly kind: "unreadable" }
+
+export function readMissedOccurrenceSettingWords(
+  runtime: unknown,
+  settingKey: string,
+): MissedOccurrenceSettingWords {
+  if (runtime === undefined || runtime === null) return { kind: "absent" }
+  if (!isTriggerHandle(runtime) && typeof runtime !== "function") {
+    return { kind: "unreadable" }
+  }
+  const getSetting = readField(runtime as object, "getSetting")
+  if (getSetting === undefined) return { kind: "absent" }
+  if (typeof getSetting !== "function") return { kind: "unreadable" }
+  let configured: unknown
+  try {
+    configured = (getSetting as (key: string) => unknown).call(runtime, settingKey)
+  } catch {
+    return { kind: "unreadable" }
+  }
+  if (configured === undefined) return { kind: "absent" }
+  if (typeof configured !== "string") return { kind: "unreadable" }
+  return { kind: "configured", value: configured }
+}
+
+export function readMissedOccurrenceWords(
+  scheduledAtMs: unknown,
+  nowMs: unknown,
+  agentStartedAtMs: unknown,
+): { scheduledAtMs: number; nowMs: number; agentStartedAtMs: number } | undefined {
+  const scheduled = readTriggerInstantMs(scheduledAtMs)
+  const now = readTriggerInstantMs(nowMs)
+  const started = readTriggerInstantMs(agentStartedAtMs)
+  if (scheduled === undefined || now === undefined || started === undefined) {
+    return undefined
+  }
+  return { scheduledAtMs: scheduled, nowMs: now, agentStartedAtMs: started }
+}
+
+export function readUtcDateWords(
+  values: readonly unknown[],
+): readonly number[] | undefined {
+  const words: number[] = []
+  for (const value of values) {
+    const word = readTriggerInstantMs(value)
+    if (word === undefined) return undefined
+    words.push(word)
+  }
+  return words
+}

@@ -1,0 +1,402 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  agentProcessStartedAtMs,
+  computeNextCronRunAtMs,
+  isMissedScheduledOccurrence,
+  normalizeTriggerIntervalMs,
+  parseCronExpression,
+  parseScheduledAtIso,
+  recordsMissedScheduledOccurrences,
+  resolveScheduledAtIsoInTimeZoneOrThrow,
+  resolveTriggerTimingOrThrow,
+  utcDateMs,
+} from "../src/services/trigger-scheduling.vibe"
+import {
+  readCronNextRunWords,
+  readMissedOccurrenceSettingWords,
+  readScheduledAtWords,
+  readTriggerTimingWords,
+  readTriggerToken,
+} from "../src/services/trigger-scheduling-words.vibe"
+
+const nowMs = Date.parse("2026-12-23T00:00:00.000Z")
+
+function refusal(trigger: unknown, now: unknown = nowMs) {
+  const reading = readTriggerTimingWords(trigger, now)
+  assert.strictEqual(reading.readable, false)
+  return reading.readable ? undefined : reading.unsupportedType
+}
+
+function throws(run: () => unknown): string {
+  try {
+    run()
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+  assert.fail("expected a refusal")
+  return ""
+}
+
+describe("trigger scheduling words", () => {
+  it("reads event kinds as clean exact tokens without folding", () => {
+    assert.strictEqual(readTriggerToken("MESSAGE_RECEIVED"), "MESSAGE_RECEIVED")
+    assert.strictEqual(readTriggerToken("message_received"), "message_received")
+    for (const value of ["", " ", " MESSAGE_RECEIVED", "MESSAGE_RECEIVED ", "MESSAGE RECEIVED", "MESSAGE\u200b_RECEIVED", "\ufeffMESSAGE_RECEIVED", 42, null, undefined, {}, ["MESSAGE_RECEIVED"]]) {
+      assert.strictEqual(readTriggerToken(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads a disabled trigger without reading its other words", () => {
+    assert.deepStrictEqual(
+      readTriggerTimingWords({ enabled: false, triggerType: "bogus" }, Number.NaN),
+      { readable: true, words: { kind: "disabled" } },
+    )
+    assert.strictEqual(
+      resolveTriggerTimingOrThrow(
+        { enabled: false, triggerType: "bogus" } as never,
+        nowMs,
+      ),
+      null,
+    )
+  })
+
+  it("refuses an enabled word that is not the exact boolean", () => {
+    for (const enabled of ["false", "true", "no", 1, 0, "", null, undefined, {}, []]) {
+      assert.strictEqual(
+        refusal({ enabled, triggerType: "interval", intervalMs: 3_600_000 }),
+        undefined,
+        JSON.stringify(enabled),
+      )
+    }
+    assert.match(
+      throws(() =>
+        resolveTriggerTimingOrThrow(
+          { enabled: "false", triggerType: "interval", intervalMs: 3_600_000 } as never,
+          nowMs,
+        )),
+      /Unreadable trigger timing words/,
+    )
+    assert.strictEqual(refusal(null), undefined)
+    assert.strictEqual(refusal("trigger"), undefined)
+    assert.strictEqual(refusal([]), undefined)
+  })
+
+  it("reads interval words and refuses a string, missing or non-finite interval", () => {
+    assert.deepStrictEqual(
+      readTriggerTimingWords(
+        { enabled: true, triggerType: "interval", intervalMs: 3_600_000 },
+        nowMs,
+      ),
+      { readable: true, words: { kind: "interval", nowMs, intervalMs: 3_600_000 } },
+    )
+    assert.deepStrictEqual(
+      resolveTriggerTimingOrThrow(
+        { enabled: true, triggerType: "interval", intervalMs: 3_600_000 } as never,
+        nowMs,
+      ),
+      { updatedAt: nowMs, updateIntervalMs: 3_600_000, nextRunAtMs: nowMs + 3_600_000 },
+    )
+    for (const intervalMs of ["3600000", null, undefined, Number.NaN, Number.POSITIVE_INFINITY, {}, true]) {
+      assert.strictEqual(
+        refusal({ enabled: true, triggerType: "interval", intervalMs }),
+        undefined,
+        String(intervalMs),
+      )
+    }
+    // The clamp helper itself keeps its minimum contract for direct callers.
+    assert.strictEqual(normalizeTriggerIntervalMs(3_600_000), 3_600_000)
+    assert.strictEqual(normalizeTriggerIntervalMs(1), 60_000)
+    assert.strictEqual(normalizeTriggerIntervalMs("3600000" as never), 60_000)
+    assert.strictEqual(normalizeTriggerIntervalMs(Number.NaN), 60_000)
+  })
+
+  it("reads once words only as an exact ISO instant of a real moment", () => {
+    const scheduledAtMs = Date.parse("2026-12-24T00:00:00.000Z")
+    assert.deepStrictEqual(
+      readTriggerTimingWords(
+        { enabled: true, triggerType: "once", scheduledAtIso: "2026-12-24T00:00:00.000Z" },
+        nowMs,
+      ),
+      { readable: true, words: { kind: "once", nowMs, scheduledAtMs } },
+    )
+    assert.deepStrictEqual(
+      resolveTriggerTimingOrThrow(
+        { enabled: true, triggerType: "once", scheduledAtIso: "2026-12-24T09:00:00+07:00" } as never,
+        nowMs,
+      ),
+      {
+        updatedAt: nowMs,
+        updateIntervalMs: Date.parse("2026-12-24T02:00:00.000Z") - nowMs,
+        nextRunAtMs: Date.parse("2026-12-24T02:00:00.000Z"),
+      },
+    )
+    for (const scheduledAtIso of [
+      "Dec 24, 2026",
+      "2026/12/24",
+      " 2026-12-24T00:00:00.000Z ",
+      "2026-12-24 00:00:00Z",
+      "2026-12-24t00:00:00z",
+      "2026-02-31T00:00:00.000Z",
+      "2026-12-24T24:00:00.000Z",
+      "2026-12-24T00:00:60.000Z",
+      "",
+      null,
+      undefined,
+      20261224,
+      { toString: () => "2026-12-24T00:00:00.000Z" },
+      ["2026-12-24T00:00:00.000Z"],
+    ]) {
+      assert.strictEqual(
+        refusal({ enabled: true, triggerType: "once", scheduledAtIso }),
+        undefined,
+        JSON.stringify(scheduledAtIso),
+      )
+      assert.strictEqual(parseScheduledAtIso(scheduledAtIso as never), null)
+    }
+    assert.strictEqual(parseScheduledAtIso("2026-12-24"), scheduledAtMs)
+    assert.strictEqual(parseScheduledAtIso("2026-12-24T09:00:00.123456Z"), scheduledAtMs + 9 * 3_600_000 + 123)
+    assert.strictEqual(readScheduledAtWords("2026-12-24T09:00")?.offsetless, true)
+    assert.strictEqual(readScheduledAtWords("2026-12-24T09:00:00.000Z")?.offsetless, false)
+  })
+
+  it("reads cron words by presence and refuses a blank or non-string expression or time zone", () => {
+    assert.deepStrictEqual(
+      readTriggerTimingWords(
+        { enabled: true, triggerType: "cron", cronExpression: "0 9 * * *", timezone: "Asia/Jakarta" },
+        nowMs,
+      ),
+      {
+        readable: true,
+        words: { kind: "cron", nowMs, cronExpression: "0 9 * * *", timezone: "Asia/Jakarta" },
+      },
+    )
+    assert.deepStrictEqual(
+      resolveTriggerTimingOrThrow(
+        { enabled: true, triggerType: "cron", cronExpression: "0 9 * * *", timezone: "Asia/Jakarta" } as never,
+        nowMs,
+      ),
+      {
+        updatedAt: nowMs,
+        updateIntervalMs: Date.parse("2026-12-23T02:00:00.000Z") - nowMs,
+        nextRunAtMs: Date.parse("2026-12-23T02:00:00.000Z"),
+      },
+    )
+    for (const trigger of [
+      { enabled: true, triggerType: "cron", cronExpression: "", timezone: "UTC" },
+      { enabled: true, triggerType: "cron", cronExpression: "   ", timezone: "UTC" },
+      { enabled: true, triggerType: "cron", timezone: "UTC" },
+      { enabled: true, triggerType: "cron", cronExpression: 42, timezone: "UTC" },
+      { enabled: true, triggerType: "cron", cronExpression: "0 9 * * *", timezone: null },
+      { enabled: true, triggerType: "cron", cronExpression: "0 9 * * *", timezone: false },
+      { enabled: true, triggerType: "cron", cronExpression: "0 9 * * *", timezone: 7 },
+    ]) {
+      assert.strictEqual(refusal(trigger), undefined, JSON.stringify(trigger))
+    }
+    // An invalid cron or zone still resolves to no timing, as before.
+    assert.strictEqual(
+      resolveTriggerTimingOrThrow(
+        { enabled: true, triggerType: "cron", cronExpression: "0 9 * * *", timezone: "Bogus/Zone" } as never,
+        nowMs,
+      ),
+      null,
+    )
+  })
+
+  it("reads event words and refuses a missing or respelled event kind", () => {
+    assert.deepStrictEqual(
+      readTriggerTimingWords(
+        { enabled: true, triggerType: "event", eventKind: "MESSAGE_RECEIVED" },
+        nowMs,
+      ),
+      { readable: true, words: { kind: "event", nowMs, eventKind: "MESSAGE_RECEIVED" } },
+    )
+    for (const eventKind of ["", " ", undefined, null, 42, " MESSAGE_RECEIVED ", "MESSAGE RECEIVED"]) {
+      assert.strictEqual(
+        refusal({ enabled: true, triggerType: "event", eventKind }),
+        undefined,
+        JSON.stringify(eventKind),
+      )
+    }
+  })
+
+  it("keeps the unsupported refusal for a respelled trigger type, read once", () => {
+    for (const triggerType of ["Interval", " interval ", "INTERVAL", "bogus"]) {
+      assert.strictEqual(refusal({ enabled: true, triggerType }), triggerType)
+    }
+    assert.match(
+      throws(() =>
+        resolveTriggerTimingOrThrow({ enabled: true, triggerType: "Interval" } as never, nowMs)),
+      /Unsupported trigger type: Interval/,
+    )
+    for (const triggerType of [42, null, undefined, {}]) {
+      assert.strictEqual(refusal({ enabled: true, triggerType }), undefined)
+    }
+    let reads = 0
+    const flip = {
+      enabled: true,
+      get triggerType() {
+        reads += 1
+        return reads === 1 ? "interval" : "bogus"
+      },
+      intervalMs: 3_600_000,
+    }
+    assert.deepStrictEqual(
+      readTriggerTimingWords(flip, nowMs),
+      { readable: true, words: { kind: "interval", nowMs, intervalMs: 3_600_000 } },
+    )
+    assert.strictEqual(reads, 1)
+    const throwing = {
+      enabled: true,
+      get triggerType(): string {
+        throw new Error("boom")
+      },
+    }
+    assert.strictEqual(refusal(throwing), undefined)
+  })
+
+  it("refuses an unreadable clock for an enabled trigger", () => {
+    for (const now of [Number.NaN, Number.POSITIVE_INFINITY, String(nowMs), null, undefined, {}]) {
+      assert.strictEqual(
+        readTriggerTimingWords(
+          { enabled: true, triggerType: "interval", intervalMs: 3_600_000 },
+          now,
+        ).readable,
+        false,
+        String(now),
+      )
+    }
+  })
+
+  it("reads cron next-run words and matches nothing on unreadable words", () => {
+    assert.deepStrictEqual(readCronNextRunWords("0 9 * * *", nowMs, "UTC", Number.POSITIVE_INFINITY), {
+      expression: "0 9 * * *",
+      fromMs: nowMs,
+      timezone: "UTC",
+      beforeMs: Number.POSITIVE_INFINITY,
+    })
+    assert.strictEqual(
+      computeNextCronRunAtMs("0 9 * * *", nowMs, "Asia/Jakarta"),
+      Date.parse("2026-12-23T02:00:00.000Z"),
+    )
+    assert.strictEqual(computeNextCronRunAtMs("0 9 * * *", nowMs, "Bogus/Zone"), null)
+    assert.strictEqual(computeNextCronRunAtMs(42 as never, nowMs), null)
+    assert.strictEqual(computeNextCronRunAtMs("", nowMs), null)
+    assert.strictEqual(computeNextCronRunAtMs("0 9 * * *", String(nowMs) as never), null)
+    assert.strictEqual(computeNextCronRunAtMs("0 9 * * *", nowMs, null as never), null)
+    assert.strictEqual(computeNextCronRunAtMs("0 9 * * *", nowMs, false as never), null)
+    assert.strictEqual(
+      computeNextCronRunAtMs("0 9 * * *", nowMs, "UTC", String(nowMs + 3_600_000) as never),
+      null,
+    )
+    assert.strictEqual(computeNextCronRunAtMs("0 9 * * *", nowMs, "UTC", Number.NaN), null)
+    assert.strictEqual(
+      computeNextCronRunAtMs("0 9 * * *", nowMs, "UTC", nowMs + 3_600_000),
+      null,
+    )
+    assert.ok(parseCronExpression("0 9 * * *") !== null)
+    assert.strictEqual(parseCronExpression(42 as never), null)
+    assert.strictEqual(parseCronExpression(""), null)
+  })
+
+  it("converts an exact offsetless scheduled-at and refuses respelled or impossible words", () => {
+    assert.strictEqual(
+      resolveScheduledAtIsoInTimeZoneOrThrow("2026-12-24T09:00", "Asia/Jakarta"),
+      "2026-12-24T02:00:00.000Z",
+    )
+    assert.strictEqual(
+      resolveScheduledAtIsoInTimeZoneOrThrow("2026-12-24T09:00:00.000Z", "Asia/Jakarta"),
+      "2026-12-24T09:00:00.000Z",
+    )
+    for (const scheduledAtIso of [
+      " 2026-12-24T09:00 ",
+      " 2026-12-24T09:00:00.000Z ",
+      "Dec 24, 2026",
+      "",
+      "2026-02-31T09:00",
+      "2026-12-24T25:00",
+    ]) {
+      assert.match(
+        throws(() => resolveScheduledAtIsoInTimeZoneOrThrow(scheduledAtIso, "Asia/Jakarta")),
+        /Invalid scheduled-at ISO/,
+        scheduledAtIso,
+      )
+    }
+    assert.match(
+      throws(() => resolveScheduledAtIsoInTimeZoneOrThrow(42 as never, "Asia/Jakarta")),
+      /Invalid scheduled-at ISO/,
+    )
+    assert.match(
+      throws(() => resolveScheduledAtIsoInTimeZoneOrThrow("2026-12-24T09:00", "Bogus/Zone")),
+      /Invalid time zone/,
+    )
+  })
+
+  it("reads the missed-occurrence setting handle without an environment override", () => {
+    assert.deepStrictEqual(readMissedOccurrenceSettingWords(undefined, "KEY"), { kind: "absent" })
+    assert.deepStrictEqual(readMissedOccurrenceSettingWords(null, "KEY"), { kind: "absent" })
+    assert.deepStrictEqual(readMissedOccurrenceSettingWords({}, "KEY"), { kind: "absent" })
+    assert.deepStrictEqual(
+      readMissedOccurrenceSettingWords({ getSetting: () => undefined }, "KEY"),
+      { kind: "absent" },
+    )
+    assert.deepStrictEqual(
+      readMissedOccurrenceSettingWords({ getSetting: () => "record" }, "KEY"),
+      { kind: "configured", value: "record" },
+    )
+    for (const runtime of [
+      "runtime",
+      42,
+      [],
+      { getSetting: "record" },
+      { getSetting: () => true },
+      { getSetting: () => 1 },
+      {
+        getSetting: () => {
+          throw new Error("boom")
+        },
+      },
+    ]) {
+      assert.deepStrictEqual(
+        readMissedOccurrenceSettingWords(runtime, "KEY"),
+        { kind: "unreadable" },
+        JSON.stringify(runtime),
+      )
+      assert.strictEqual(recordsMissedScheduledOccurrences(runtime as never), false)
+    }
+    assert.strictEqual(
+      recordsMissedScheduledOccurrences({ getSetting: () => "record" }),
+      true,
+    )
+    assert.strictEqual(
+      recordsMissedScheduledOccurrences({ getSetting: () => "ignore" }),
+      false,
+    )
+  })
+
+  it("reads missed-occurrence and process-start instants without coercion", () => {
+    assert.strictEqual(isMissedScheduledOccurrence(nowMs - 3_600_000, nowMs, nowMs - 1_000), true)
+    assert.strictEqual(isMissedScheduledOccurrence(nowMs - 1_800_000, nowMs, nowMs - 1_000), false)
+    assert.strictEqual(isMissedScheduledOccurrence(nowMs - 3_600_000, nowMs, nowMs - 7_200_000), false)
+    for (const words of [
+      [null, nowMs, nowMs - 1_000],
+      [String(nowMs - 3_600_000), nowMs, nowMs - 1_000],
+      [true, nowMs, nowMs - 1_000],
+      [nowMs - 3_600_000, Number.NaN, nowMs - 1_000],
+      [nowMs - 3_600_000, nowMs, String(nowMs - 1_000)],
+    ]) {
+      assert.strictEqual(
+        isMissedScheduledOccurrence(words[0] as never, words[1] as never, words[2] as never),
+        false,
+        JSON.stringify(words),
+      )
+    }
+    assert.ok(Number.isFinite(agentProcessStartedAtMs(nowMs)))
+    assert.ok(Number.isNaN(agentProcessStartedAtMs(Number.NaN)))
+    assert.ok(Number.isNaN(agentProcessStartedAtMs(String(nowMs) as never)))
+    assert.strictEqual(utcDateMs(2026, 11, 24, 9), Date.parse("2026-12-24T09:00:00.000Z"))
+    assert.strictEqual(utcDateMs(2026, 11, 24, 24), Date.parse("2026-12-25T00:00:00.000Z"))
+    assert.ok(Number.isNaN(utcDateMs("2026" as never, 11, 24)))
+    assert.ok(Number.isNaN(utcDateMs(2026, Number.NaN, 24)))
+  })
+})
