@@ -16,9 +16,9 @@ const base64Bytes = (data: string) => data.length / 4 * 3 - (data.endsWith("==")
 
 const PhotoBase64 = Schema.String.check(
   Schema.isMaxLength(Math.ceil(telegramPhotoMaxBytes / 3) * 4),
-  Schema.isPattern(/^\/9j\/[A-Za-z0-9+/]*={0,2}$/),
+  Schema.isPattern(/^\/9j\/(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
   Schema.isTrimmed(),
-  Schema.makeFilter((image) => image.length % 4 === 0 && base64Bytes(image) <= telegramPhotoMaxBytes),
+  Schema.makeFilter((image) => base64Bytes(image) >= 5 && base64Bytes(image) <= telegramPhotoMaxBytes && /(?:[Pfv/]\/Z|\/9k=|[DTjz]\/2Q==)$/.test(image)),
 )
 export const ChatPhotoWire = Schema.Struct({ mime: Schema.Literal("image/jpeg"), base64: PhotoBase64 })
 export const ChatPhotoReplyWire = Schema.Struct({ photo: Schema.optionalKey(ChatPhotoWire) })
