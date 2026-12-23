@@ -1,0 +1,17 @@
+// spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off"
+import { assert, it } from "@effect/vitest"
+import { systemClient } from "../../src/bridges/system.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no clock request is answered with a blank message", () => effect {
+  let reply: unknown
+  const system = systemClient({ openClock: async () => reply } as unknown as Parameters<typeof systemClient>[0])
+
+  for (const message of ["", "   "]) {
+    reply = { action: "show", status: "opened", message }
+    assert.strictEqual(try promise(() => failureOf(system.openClock({ action: "show" } as never))), "MalformedReply")
+  }
+  reply = { action: "show", status: "opened", message: "Clock opened." }
+  assert.strictEqual((try promise(() => system.openClock({ action: "show" } as never))).message, "Clock opened.")
+})
