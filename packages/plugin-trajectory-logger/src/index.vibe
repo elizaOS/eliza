@@ -374,12 +374,14 @@ export class TrajectoryLoggerService extends Service {
   }
 
   annotateStep(params: { readonly trajectoryId?: string; readonly stepId: string; readonly evaluatorName?: string; readonly actionName?: string }): void {
-    if (!params.evaluatorName?.trim() && !params.actionName?.trim()) return
+    const evaluatorName = params.evaluatorName?.trim() || undefined
+    const actionName = params.actionName?.trim() || undefined
+    if (evaluatorName === undefined && actionName === undefined) return
     const trajectoryId = params.trajectoryId ?? this.stepToTrajectory.get(params.stepId)
-    const kind: TraceKind = params.evaluatorName ? { tag: "EvaluationRecord" } : { tag: "ToolInvocation" }
+    const kind: TraceKind = evaluatorName !== undefined ? { tag: "EvaluationRecord" } : { tag: "ToolInvocation" }
     this.recordActiveTrace(trajectoryId, kind, (last) => ({
       ...last,
-      label: params.evaluatorName ?? params.actionName ?? last.label,
+      label: evaluatorName ?? actionName ?? last.label,
       stepId: params.stepId,
     }))
   }

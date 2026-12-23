@@ -180,4 +180,15 @@ it.effect(`Record no action phase for an annotation naming neither evaluator nor
     assert.strictEqual(service.inspectTrajectory(runId)?.status.acting, "PhaseIdle")
     assert.strictEqual(service.inspectTrajectory(runId)?.status.evaluating, "PhaseIdle")
   })
+  service.annotateStep({ trajectoryId: runId, stepId, evaluatorName: "  ", actionName: "send" })
+  service.annotateStep({ trajectoryId: runId, stepId, evaluatorName: "", actionName: "search" })
+  service.annotateStep({ trajectoryId: runId, stepId, evaluatorName: "reflection", actionName: "  " })
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      service.getTrajectory(runId)?.records.map((record) => [record.kind.tag, record.label]),
+      [["ToolInvocation", "send"], ["ToolInvocation", "search"], ["EvaluationRecord", "reflection"]],
+    )
+    assert.strictEqual(service.inspectTrajectory(runId)?.groups.ActionPhase.length, 2)
+    assert.strictEqual(service.inspectTrajectory(runId)?.groups.EvaluatePhase.length, 1)
+  })
 })
