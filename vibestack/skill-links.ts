@@ -313,7 +313,8 @@ function git(cwd: string, args: string[]): string | undefined {
 
 const optedOut = (project: string) => git(project, ["config", "--local", "--type=bool", "--get", OPT_OUT]) === "false";
 
-const isOurHook = (hook: unknown) => isObject(hook) && typeof hook.command === "string" && hook.command.includes(LAUNCHER);
+const isOurHook = (hook: unknown) => isObject(hook) && typeof hook.command === "string"
+  && (hook.command.includes(`/${LAUNCHER}"`) || hook.command.includes(`/${LAUNCHER}'`) || hook.command.includes(`/${LAUNCHER} `));
 
 /**
  * Vibestack's command in a host's hook list made current in place, or with `fresh` undefined taken out, touching no other
