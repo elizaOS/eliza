@@ -1,0 +1,12 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackAttachmentFieldWire } from "../src/wire.schema.vibe"
+
+it("no Slack attachment field is shown titled or valued by blanks", () => {
+  const decode = Schema.decodeUnknownOption(SlackAttachmentFieldWire)
+  assert.isTrue(Option.isNone(decode({ title: "" })))
+  assert.isTrue(Option.isNone(decode({ value: "   " })))
+  assert.isTrue(Option.isNone(decode({ title: "Priority", value: "\t" })))
+  assert.isTrue(Option.isSome(decode({})))
+  assert.isTrue(Option.isSome(decode({ title: "Priority", value: "High", short: true })))
+})
