@@ -76,6 +76,7 @@ export {
   hasEmbeddingConfig,
   hasExplicitDimensions,
   logResolvedConfig,
+  redactEmbeddingEndpointUrl,
   shouldEnable,
   validateEmbeddingDimension,
   type VectorDimension,
