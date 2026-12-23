@@ -224,6 +224,10 @@ export effect function reconcileCheckins(key: string, chosen: readonly SlotName[
     })
     tasks[name] = made.task.taskId
     generations[name] = generation
+    // Persist each created task before reconciling the next slot: if a later
+    // slot is refused, this task id must survive so rollback can dismiss it
+    // instead of leaving an unrecorded check-in firing on its own.
+    try writeRecord(timesKey, { ...settings, tasks, generations })
   }
   try writeRecord(timesKey, { ...settings, tasks, generations })
   return zone
@@ -258,7 +262,14 @@ export effect function setCheckinTimes(given: { readonly morning?: unknown; read
   const reconciled = reconcileCheckins(key, chosen) catch (failed) => ({ failed })
   const zone = typeof reconciled === "string" ? reconciled : reconciled.failed
   const facts = { operation: "checkin.schedule", kind: "checkin-schedule", id: "owner", key, at }
-  if (typeof zone !== "string" && !(zone instanceof SchedulerUnavailable)) try writeRecord(timesKey, times)
+  if (typeof zone !== "string" && !(zone instanceof SchedulerUnavailable)) {
+    // Roll back the settings but keep the task ids/generations reconcile
+    // recorded before it failed, then reconcile once more so a check-in
+    // created for a slot that is off again is dismissed, not orphaned.
+    const current = try checkinTimes()
+    try writeRecord(timesKey, { ...times, tasks: current.tasks, generations: current.generations })
+    reconcileCheckins(`${key}:rollback`) catch () => undefined
+  }
   const receipt = typeof zone === "string" ? appliedReceipt(facts)
     : zone instanceof SchedulerUnavailable ? failedReceipt(facts, "SCHEDULER_UNAVAILABLE", "unknown")
     : failedReceipt(facts, zone instanceof CheckinRefused ? zone.reason : zone._tag, "rejected")
