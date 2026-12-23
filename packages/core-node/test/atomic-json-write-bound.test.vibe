@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedAtomicJsonWriteBound } from "../src/utils/atomic-json.vibe"
+
+it("NaN atomic JSON write bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedAtomicJsonWriteBound(Number.NaN, 0o600), 0o600)
+  assert.strictEqual(boundedAtomicJsonWriteBound(Number.POSITIVE_INFINITY, 0o700), 0o700)
+  assert.strictEqual(boundedAtomicJsonWriteBound(undefined, 2), 2)
+  assert.strictEqual(boundedAtomicJsonWriteBound(0o644, 0o600), 0o644)
+})
