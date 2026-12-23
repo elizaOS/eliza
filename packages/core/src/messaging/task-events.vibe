@@ -380,7 +380,7 @@ export interface ReaderRuntime {
 }
 
 export function boundedPollInterval(value: number | undefined, fallback: number): number {
-  return value !== undefined && Number.isFinite(value) ? value : fallback
+  return value !== undefined && Number.isSafeInteger(value) && value >= 1 && value <= 2147483647 ? value : fallback
 }
 
 export effect function createReader(options: TaskEventReaderOptions, poll: () => void): ReaderRuntime!InvalidPollingInterval {
