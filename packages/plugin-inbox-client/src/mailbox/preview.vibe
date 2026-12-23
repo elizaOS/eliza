@@ -63,12 +63,15 @@ export function decodeMailPreview(
   return replaceAsciiControlChars(decoded.replace(COMBINING_PADDING, " ")).replace(PADDING_RUN, " ").trim()
 }
 
+const TAG_ATTRIBUTES = String.raw`(?:[^>"']|"[^"]*"|'[^']*')*`
+
 export function stripHtmlToPlainText(input: string): string {
   const withoutBlocks = input
     .replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1>/gi, " ")
     .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(new RegExp(`<br\\b${TAG_ATTRIBUTES}/?>`, "gi"), "\n")
     .replace(/<\/(?:p|div|li|tr|h[1-6]|blockquote)>/gi, "\n")
+    .replace(new RegExp(`<${TAG_ATTRIBUTES}>`, "g"), " ")
     .replace(/<[^>]+>/g, " ")
   return decodeMailPreview(withoutBlocks)
 }
