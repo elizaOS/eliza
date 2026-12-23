@@ -120,6 +120,7 @@ function newestSamples(chunks: readonly Uint8Array[], samples: number): Uint8Arr
 }
 
 function receive(segment: Segment, bytes: Uint8Array) {
+  if (bytes.length === 0) return
   segment.received += bytes.length / 2
   segment.newest.push(bytes)
   segment.newestSamples += bytes.length / 2
@@ -178,6 +179,9 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
   }
 
   async function apply(sessionId: string, session: LiveSession, edges: readonly Edge[], pcm: readonly Uint8Array[], closing: boolean, soFar: boolean, signal: AbortSignal): Promise<Answer> {
+    if (signal.aborted) {
+      return refused(499, "Live recognition request aborted", "LIVE_ASR_ABORTED")
+    }
     if (edges.includes("speech-start") && session.segment === undefined) {
       turns += 1
       session.segment = { turnId: `turn-${turns}-${now()}`, chunks: [], kept: 0, newest: [], newestSamples: 0, received: 0 }
@@ -230,6 +234,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
     {
       method: "POST", path: liveAsrPath, maxBodyBytes: maxRequestBytes,
       handler: ({ body, signal }) => {
+        if (signal.aborted) return refused(499, "Live recognition request aborted", "LIVE_ASR_ABORTED")
         sweep()
         if (localTranscriber(runtime) === undefined) return refused(503, "Live recognition needs a local transcription model", "LIVE_ASR_UNAVAILABLE")
         const input = Option.getOrUndefined(decodeBody(body))
@@ -260,7 +265,7 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
         const answer = previous.then(() => apply(sessionId, current, edges, pcm, closing, input.soFar === true, signal)).finally(() => {
           const latest = current.schedule
           if (latest.phase === "idle" || latest.answer !== answer || sessions.get(sessionId) !== current) return
-          if (closing) sessions.delete(sessionId)
+          if (closing && !signal.aborted) sessions.delete(sessionId)
           else current.schedule = { phase: "idle", since: now() }
         })
         current.schedule = { phase: closing ? "closing" : "busy", answer }
