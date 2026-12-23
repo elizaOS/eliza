@@ -2,7 +2,7 @@
 module node {
   import { processOwnerUid } from "../host/process-owner.vibe"
   import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto"
-  import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
+  import { closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
   import { mkdir, open, rename, rm } from "node:fs/promises"
   import { dirname } from "node:path"
   import { ElizaError } from "@elizaos/core"
@@ -197,13 +197,36 @@ module node {
     syncDirectory(directory)
   }
 
+  export function readPrivateFileSync(path: string, noFollowFlag: number | undefined = constants.O_NOFOLLOW): string {
+    const before = noFollowFlag === undefined ? lstatSync(path) : undefined
+    if (before !== undefined && (!before.isFile() || before.nlink !== 1 || (before.mode & 0o077) !== 0 || before.uid !== processOwnerUid())) {
+      throw storageUnavailable("A sealed task file is not private")
+    }
+    let fd: number
+    try {
+      fd = openSync(path, constants.O_RDONLY | (noFollowFlag ?? 0))
+    } catch (error) {
+      if (String(errorCode(error)) === "ELOOP") throw storageUnavailable("A sealed task file is not private")
+      throw error
+    }
+    try {
+      const status = fstatSync(fd)
+      if (!status.isFile() || status.nlink !== 1 || (status.mode & 0o077) !== 0 || status.uid !== processOwnerUid()) {
+        throw storageUnavailable("A sealed task file is not private")
+      }
+      if (before !== undefined && (status.dev !== before.dev || status.ino !== before.ino)) {
+        throw storageUnavailable("A sealed task file is not private")
+      }
+      return readFileSync(fd, "utf8")
+    } finally {
+      closeSync(fd)
+    }
+  }
+
   export function sealedFilePorts(sealer: TaskSealer, purpose: TaskPurpose) {
     return Object.freeze({
       writeFile: (path: string, text: string) => writePrivateFileSync(path, `${sealer.seal(text, purpose)}\n`),
-      readFile: (path: string) => {
-        if (!isPrivateFile(path)) throw storageUnavailable("A sealed task file is not private")
-        return sealer.open(readFileSync(path, "utf8").trimEnd(), purpose)
-      },
+      readFile: (path: string) => sealer.open(readPrivateFileSync(path).trimEnd(), purpose),
       removeFile: (path: string) => {
         rmSync(path, { force: true })
         if (existsSync(dirname(path))) syncDirectory(dirname(path))
@@ -212,6 +235,6 @@ module node {
   }
 }
 export {
-  createTaskSealer, deriveTaskKeys, isPrivateFile, privateDirectory, storageCorrupt,
+  createTaskSealer, deriveTaskKeys, isPrivateFile, privateDirectory, readPrivateFileSync, sealedFilePorts, storageCorrupt,
   type TaskKeys, type TaskPurpose, type TaskSealer,
 } from node
