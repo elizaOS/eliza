@@ -132,7 +132,10 @@ schema Settings {
 }
 schema CameraAccess { camera: "granted" | "denied" | "prompt" }
 schema Permissions { camera: "granted" | "denied" | "prompt"; microphone: "granted" | "denied" | "prompt"; photos: "granted" | "denied" | "prompt" | "limited" }
-schema KeepAnswer = { status: "saved"; id?: string; message?: string } | { status: "failed" | "unknown"; message?: string }
+const KeepAnswer = Schema.Union([
+  Schema.Struct({ status: Schema.Literal("saved"), id: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))), message: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ status: Schema.Literals(["failed", "unknown"]), message: Schema.optionalKey(Schema.String) }),
+])
 
 function done(method: keyof CameraClient, call: () => Promise<unknown>): Promise<void> {
   return settled(asVoid(nativeCall(PLUGIN, method, call)))
