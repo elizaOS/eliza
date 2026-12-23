@@ -21,16 +21,17 @@ export const LOCATION_TIMEOUT_MS = 10000
 
 const LOCATION_ERRORS = new Set(["PERMISSION_DENIED", "POSITION_UNAVAILABLE", "TIMEOUT"])
 
-schema Coords {
-  latitude: number
-  longitude: number
-  altitude?: number
-  accuracy: number
-  altitudeAccuracy?: number
-  speed?: number
-  heading?: number
-  timestamp: number
-}
+const NonNegative = Schema.Number.check(Schema.makeFilter((value: number) => Number.isFinite(value) && value >= 0))
+const Coords = Schema.Struct({
+  latitude: Schema.Number,
+  longitude: Schema.Number,
+  altitude: Schema.optionalKey(Schema.Number),
+  accuracy: Schema.Number,
+  altitudeAccuracy: Schema.optionalKey(NonNegative),
+  speed: Schema.optionalKey(NonNegative),
+  heading: Schema.optionalKey(Schema.Number.check(Schema.makeFilter((value: number) => value >= 0 && value < 360))),
+  timestamp: Schema.Number.check(Schema.makeFilter((value: number) => Number.isSafeInteger(value) && value >= 0)),
+})
 schema Position { coords: Coords; cached: boolean }
 schema Grant { location: "granted" | "denied" | "prompt"; accuracy?: "precise" | "approximate" | "none"; background?: "granted" | "denied" | "prompt" }
 schema Failure { code: "PERMISSION_DENIED" | "POSITION_UNAVAILABLE" | "TIMEOUT" | "UNKNOWN"; message: string }
