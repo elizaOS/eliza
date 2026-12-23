@@ -85,7 +85,7 @@ public final class BrowserLoginFields {
 
       const tokens = el => String(el.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/).filter(Boolean);
       const named = el => tokens(el).some(t => t === 'username' || t === 'email');
-      const cardBox = el => tokens(el).some(t => t.startsWith('cc-'));
+      const cardBox = el => tokens(el).some(t => /^(cc-|creditcard|credit-card-)/.test(t));
       const isPassword = el => el instanceof HTMLInputElement && (el.type === 'password' || passwordFields.has(el));
       const textual = el => el instanceof HTMLInputElement && !passwordFields.has(el) && (el.type === 'text' || el.type === 'email' || el.type === 'tel');
       const takesTypedText = el => isPassword(el) || el instanceof HTMLTextAreaElement

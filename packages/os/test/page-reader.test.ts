@@ -1511,7 +1511,8 @@ describe('The login field reporter leaves a card form alone (spec/os/android/pas
     const typed = { "#name": "person", "#secret": "synthetic" };
     expect((await reported(`<input id="name" autocomplete="username"><input id="secret" type="password">`, typed)).submitted).toEqual([["person", "synthetic"]]);
     expect(await reported(`<input id="name"><input id="secret" type="password" autocomplete="billing cc-csc">`, typed)).toEqual({ kinds: [], submitted: [] });
-    expect(await reported(`<input id="name" autocomplete="cc-number"><input id="secret" type="password">`, typed)).toEqual({ kinds: [], submitted: [] });
+    for (const mark of ["cc-number", "credit-card-number", "creditCardNumber"])
+      expect(await reported(`<input id="name" autocomplete="${mark}"><input id="secret" type="password">`, typed)).toEqual({ kinds: [], submitted: [] });
     expect(await reported(`<input id="name"><select autocomplete="cc-exp-month"><option>12</option></select><input id="secret" type="password">`, typed)).toEqual({ kinds: [], submitted: [] });
   });
 
