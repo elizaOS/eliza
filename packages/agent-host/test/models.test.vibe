@@ -6,7 +6,7 @@ import { call, cloudFake, deviceKey, host, startInProcess, type InProcess } from
 import { googleProductPlugin, productGoogleActionName } from "./support/product-plugin/index.ts"
 import { account, type LaunchOptions } from "./support/scratch.ts"
 import type { LocalAnswer, Refusal } from "./support/socket-client.ts"
-import type { CloudLinkReply } from "../src/models/cloud-link.vibe"
+import type { CloudLinkReply, CloudLinkService } from "../src/models/cloud-link.vibe"
 
 const google = "/api/v1/eliza/google"
 
