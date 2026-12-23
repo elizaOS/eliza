@@ -288,13 +288,48 @@ describe('Extract a complete document while active (spec/pdf/index.md, "Story: E
           renderScale: 1,
           ocrPage: async () => {
             controller.abort()
-            throw new Error("ocr aborted")
+            throw Object.assign(new Error("ocr aborted"), { name: "AbortError" })
           },
         })
         .catch((err: unknown) => err)
       assert.ok(cancelled instanceof PdfExtractionFailed)
       assert.strictEqual(cancelled.cancelled, true)
       assert.strictEqual((await session.state()).phase, "PdfCancelled")
+    } finally {
+      await session.dispose()
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
+  it('keeps a genuine OCR failure when the signal is aborted by catch time (spec/pdf/index.md, "Story: Extract a complete document while my request is active")', async () => {
+    const pdf = buildMinimalPdf({ pages: [["First"]] })
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async () => ({ title: "Page", description: "First" }),
+      "pdf-genuine-failure-test",
+    )
+    const service = await PdfService.start(runtime)
+    const session = new PdfReadSession()
+    const controller = new AbortController()
+    try {
+      const failed = await service
+        .extractCompleteDocument(pdf, {
+          session,
+          signal: controller.signal,
+          renderScale: 1,
+          ocrPage: async () => {
+            controller.abort()
+            throw new Error("corrupt page image")
+          },
+        })
+        .catch((err: unknown) => err)
+      assert.ok(failed instanceof PdfExtractionFailed)
+      assert.strictEqual(failed.reason, "PDF page OCR failed.")
+      assert.strictEqual(failed.cancelled, undefined)
+      assert.strictEqual((await session.state()).phase, "PdfRefused")
     } finally {
       await session.dispose()
       await service.stop()

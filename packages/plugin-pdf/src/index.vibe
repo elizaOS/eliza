@@ -62,6 +62,16 @@ export interface PdfDocumentExtraction {
   readonly metadata: PdfDocumentMetadata
 }
 
+function isAbortCause(cause: unknown): boolean {
+  let current: unknown = cause
+  for (let depth = 0; depth < 8 && typeof current === "object" && current !== null; depth += 1) {
+    const record = current as { readonly name?: unknown; readonly code?: unknown; readonly cause?: unknown }
+    if (record.name === "AbortError" || record.code === "ABORT_ERR") return true
+    current = record.cause
+  }
+  return false
+}
+
 function readInfoText(info: Record<string, unknown>, key: string): string | undefined {
   const value = info[key]
   if (typeof value !== "string") return undefined
@@ -220,9 +230,10 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
       const current = try read.get()
       if (current.phase !== "ReadingPdf") return
       const squashed = Cause.squash(outcome.cause)
-      const cancelled = options.signal?.aborted === true ||
-        Cause.hasInterrupts(outcome.cause) ||
-        (squashed instanceof PdfExtractionFailed && squashed.cancelled === true)
+      const cancelled = Cause.hasInterrupts(outcome.cause) ||
+        isAbortCause(squashed) ||
+        (squashed instanceof PdfExtractionFailed && squashed.cancelled === true) ||
+        (options.signal?.aborted === true && !(squashed instanceof PdfExtractionFailed))
       if (cancelled) {
         (read.send({ type: "cancelPdfRead" })) catch () => undefined
       } else {
@@ -302,7 +313,8 @@ export class PdfReadSession {
     try {
       return await this.#runtime.runPromise(extractPdfOnMachine(runtime, bytes, { ...options }, mode), { signal: options.signal })
     } catch (cause) {
-      if (options.signal?.aborted === true && !(cause instanceof PdfExtractionFailed && cause.cancelled === true)) {
+      if (!(cause instanceof PdfExtractionFailed && cause.cancelled === true) &&
+        (isAbortCause(cause) || (options.signal?.aborted === true && !(cause instanceof PdfExtractionFailed)))) {
         throw new PdfExtractionFailed({ reason: "PDF extraction was cancelled.", cancelled: true, cause })
       }
       throw cause
