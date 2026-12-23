@@ -188,6 +188,7 @@ class Session {
   onPushed: (state: Sha, ref: string) => void = () => undefined;
   /** The client's token for this job's fetches from origin, once it has sent one; kept in this process only. */
   originToken: string | null = null;
+  private tokenAsked = false;
   private onToken: (token: string | null) => void = () => undefined;
   /** Resolves when the run is cancelled, for racing against waits. */
   readonly whenCancelled: Promise<void>;
@@ -297,9 +298,16 @@ class Session {
 
   /** Asks the client for a token to fetch origin with; null when it has none, or says nothing for TOKEN_WAIT_MS. */
   askToken(): Promise<string | null> {
+    this.tokenAsked = true;
     const answered = new Promise<string | null>((resolve) => { this.onToken = resolve; });
     this.send({ t: "ask-token" });
     return Promise.race([answered, this.whenCancelled.then(() => null), sleep(TOKEN_WAIT_MS).then(() => null)]);
+  }
+
+  /** The token for a fetch from origin, asking the linked client once when nobody has yet. */
+  async tokenForOrigin(): Promise<string | null> {
+    if (!this.tokenAsked && this.linked) await this.askToken();
+    return this.originToken;
   }
 
   firstRun(): Promise<RunRequest | null> {
@@ -758,7 +766,9 @@ async function materialize(run: RunRequest, bare: string, wt: string, state: Sha
     await git(wt, ["reset", "-q", run.head]);
     if (fs.existsSync(path.join(wt, ".gitmodules"))) {
       send({ t: "phase", phase: "worktree", detail: "updating submodules" });
-      const auth = githubCredConfig(active?.originToken ?? null);
+      // The state may already be on the box, so fetchOrigin never asked: a private submodule
+      // still needs the client's token, or every run retries the same unauthenticated update.
+      const auth = githubCredConfig(active ? await active.tokenForOrigin() : null);
       const update = (depth: string[]) => git(wt, [...auth.args, "submodule", "update", "--init", "--recursive", ...depth], { env: { GIT_TERMINAL_PROMPT: "0", ...auth.env } });
       const failure = await update(["--depth", "1"]).then(() => null, () => update([]).then(() => null, (error: unknown) => error as Error));
       if (failure) {
