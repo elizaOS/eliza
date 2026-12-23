@@ -317,6 +317,10 @@ export class MeetingService extends Service {
       },
     })
     const writer = new MeetingTranscriptWriter(this.runtime)
+    let finishDone: () => void = () => undefined
+    const done = new Promise<void>((resolve) => {
+      finishDone = resolve
+    })
     const session: InternalSession = {
       id: sessionId,
       slotKey,
@@ -337,7 +341,7 @@ export class MeetingService extends Service {
       ...(billing ? { billing } : {}),
       ...(request.ghostAttendance ? { ghostAttendance: request.ghostAttendance } : {}),
       confirmedSegments: [],
-      done: Promise.resolve(),
+      done,
     }
     this.sessions.set(sessionId, session)
     try {
@@ -372,6 +376,7 @@ export class MeetingService extends Service {
       }
       this.sessions.delete(sessionId)
       this.slotTracker.stepMachine(slotKey, { type: "rollbackSetup" })
+      finishDone()
       if (billingReleaseFailure !== undefined) {
         throw new AggregateError([err, billingReleaseFailure], "Meeting join setup and billing release both failed", { cause: err })
       }
@@ -408,7 +413,7 @@ export class MeetingService extends Service {
       reportStatus: (status) => this.applyStatus(session, status),
     }
     this.emitter.emitStatus(this.toDto(session))
-    session.done = this.runSession(session, adapter, botSession)
+    void this.runSession(session, adapter, botSession).then(finishDone, finishDone)
     return this.toDto(session)
   }
 
