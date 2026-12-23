@@ -4,8 +4,20 @@ import { ElizaError } from "../errors.vibe"
 import { resolveCanonicalOwnerIdForMessage } from "../roles.vibe"
 import type { DisclosureGate } from "../types/components.vibe"
 import type { Memory } from "../types/memory.vibe"
-import { ChannelType, type UUID } from "../types/primitives.vibe"
+import type { UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
+import {
+  canonicalTrustedParticipantIds,
+  disclosureGateRequiresOwnerExclusive,
+  readOwnerExclusiveDenialWord,
+  readOwnDataField,
+  readTrustedAudienceFreshness,
+  readTrustedClockMs,
+  readTrustedIdWord,
+  readTrustedPrincipalKindWord,
+  readTrustedRoomKindWord,
+  trustedClockMsOrNow,
+} from "./trusted-audience-words.vibe"
 import { stringToUuid } from "../utils/string-to-uuid.vibe"
 import { InvalidUuidSource } from "../utils/uuid.vibe"
 
@@ -139,6 +151,13 @@ export function registerRuntimeManagedInternalActor(
   runtime: IAgentRuntime,
   actorEntityId: UUID,
 ): () => void {
+  if (
+    (typeof runtime !== "object" && typeof runtime !== "function")
+    || runtime === null
+    || readTrustedIdWord(actorEntityId) === undefined
+  ) {
+    return () => {}
+  }
   const registrations = internalActorRegistrations.get(runtime) ?? new Map<UUID, number>()
   internalActorRegistrations.set(runtime, registrations)
   registrations.set(actorEntityId, (registrations.get(actorEntityId) ?? 0) + 1)
@@ -162,6 +181,7 @@ function isRuntimeManagedInternalActor(
 ): boolean {
   return (
     runtime !== undefined
+    && readTrustedIdWord(actorEntityId) !== undefined
     && internalActorRegistrations.get(runtime)?.has(actorEntityId) === true
   )
 }
@@ -231,9 +251,7 @@ effect function filterRuntimeInternalParticipants(
 }
 
 function canonicalParticipants(participants: readonly UUID[]): UUID[] {
-  return [
-    ...new Set(participants.filter((id) => typeof id === "string" && id)),
-  ].sort((a, b) => a.localeCompare(b))
+  return canonicalTrustedParticipantIds(participants) as UUID[]
 }
 
 function membershipVersion(participants: readonly UUID[]): string {
@@ -250,30 +268,9 @@ function sameParticipants(
 }
 
 function classifyCanonicalRoom(
-  type: string | undefined,
+  room: unknown,
 ): TrustedDeliveryAudienceKind {
-  switch (type) {
-    case ChannelType.DM:
-      return "direct"
-    case ChannelType.GROUP:
-      return "group"
-    case ChannelType.VOICE_DM:
-      return "voice_private"
-    case ChannelType.VOICE_GROUP:
-      return "voice_shared"
-    case ChannelType.SELF:
-    case ChannelType.AUTONOMOUS:
-      return "internal_agent"
-    case ChannelType.FEED:
-    case ChannelType.FORUM:
-    case ChannelType.THREAD:
-    case ChannelType.WORLD:
-      return "channel"
-    case ChannelType.API:
-      return "public"
-    default:
-      return "unknown"
-  }
+  return readTrustedRoomKindWord(room)
 }
 
 function createAudience(args: {
@@ -287,13 +284,14 @@ function createAudience(args: {
   nowMs: number
   ttlMs?: number
 }): TrustedDeliveryAudience {
+  const nowMs = trustedClockMsOrNow(args.nowMs)
   const participants = Object.freeze(
     canonicalParticipants(args.participantEntityIds),
   )
   nextAttestationSequence += 1
   return Object.freeze({
     [trustedDeliveryAudienceBrand]: true as const,
-    attestationId: `${args.nowMs}:${nextAttestationSequence}`,
+    attestationId: `${nowMs}:${nextAttestationSequence}`,
     kind: args.kind,
     provenance: args.provenance,
     actorEntityId: args.actorEntityId,
@@ -302,17 +300,16 @@ function createAudience(args: {
     roomId: args.roomId,
     participantEntityIds: participants,
     membershipVersion: membershipVersion(participants),
-    issuedAtMs: args.nowMs,
-    expiresAtMs: args.nowMs + normalizeTtlMs(args.ttlMs),
+    issuedAtMs: nowMs,
+    expiresAtMs: nowMs + normalizeTtlMs(args.ttlMs),
   })
 }
 
 function getAudienceRecord(message: Memory): AudienceRecord | undefined {
-  const binding = (
-    message as Memory & {
-      [trustedDeliveryAudienceBinding]?: AudienceBinding
-    }
-  )[trustedDeliveryAudienceBinding]
+  const binding = readOwnDataField(
+    message,
+    trustedDeliveryAudienceBinding,
+  ) as AudienceBinding | undefined
   return binding ? audienceByBinding.get(binding) : undefined
 }
 
@@ -322,11 +319,10 @@ function bindAudience(
   runtime?: IAgentRuntime,
   revalidateApiPrincipal?: TrustedApiPrincipalRevalidator,
 ): void {
-  const existingBinding = (
-    message as Memory & {
-      [trustedDeliveryAudienceBinding]?: AudienceBinding
-    }
-  )[trustedDeliveryAudienceBinding]
+  const existingBinding = readOwnDataField(
+    message,
+    trustedDeliveryAudienceBinding,
+  ) as AudienceBinding | undefined
   if (existingBinding) {
     const existingRecord = audienceByBinding.get(existingBinding)
 
@@ -376,13 +372,13 @@ effect function deriveCanonicalRoomAudience(
   message: Memory,
   options: { nowMs?: number; ttlMs?: number },
 ) {
-  const nowMs = options.nowMs ?? Date.now()
+  const nowMs = trustedClockMsOrNow(readOwnDataField(options, "nowMs"))
   const [room, rawParticipants, canonicalOwnerEntityId] = try.all [
     foreign(() => runtime.getRoom(message.roomId)),
     foreign(() => runtime.getParticipantsForRoom(message.roomId)),
     resolveCanonicalOwnerIdForMessage(runtime, message),
   ]
-  const kind = classifyCanonicalRoom(room?.type)
+  const kind = classifyCanonicalRoom(room)
   const ownerPrivateCandidate = canonicalOwnerEntityId !== null
     && message.entityId === canonicalOwnerEntityId
     && (kind === "direct" || kind === "voice_private")
@@ -400,7 +396,7 @@ effect function deriveCanonicalRoomAudience(
     roomId: message.roomId,
     participantEntityIds: participants,
     nowMs,
-    ttlMs: options.ttlMs,
+    ttlMs: readOwnDataField(options, "ttlMs") as number | undefined,
   })
 }
 
@@ -421,7 +417,14 @@ effect function attestAuthenticatedApiDeliveryAudience(
     principal,
     options,
   )
-  bindAudience(message, audience, runtime, options.revalidatePrincipal)
+  bindAudience(
+    message,
+    audience,
+    runtime,
+    readOwnDataField(options, "revalidatePrincipal") as
+      | TrustedApiPrincipalRevalidator
+      | undefined,
+  )
   return audience
 }
 export const attestAuthenticatedApiDeliveryAudiencePromise = promised(
@@ -434,12 +437,14 @@ effect function deriveApiAudience(
   principal: TrustedApiPrincipal,
   options: { nowMs?: number; ttlMs?: number },
 ) {
-  const nowMs = options.nowMs ?? Date.now()
+  const nowMs = trustedClockMsOrNow(readOwnDataField(options, "nowMs"))
   const [canonicalOwnerEntityId, rawParticipants] = try.all [
     resolveCanonicalOwnerIdForMessage(runtime, message),
     foreign(() => runtime.getParticipantsForRoom(message.roomId)),
   ]
-  const ownerPrincipal = principal.kind === "owner_session" || principal.kind === "owner_api_token"
+  const principalKind = readTrustedPrincipalKindWord(principal)
+  const ownerPrincipal = principalKind === "owner_session"
+    || principalKind === "owner_api_token"
   const ownerPrivateCandidate = ownerPrincipal
     && canonicalOwnerEntityId !== null
     && message.entityId === canonicalOwnerEntityId
@@ -457,7 +462,7 @@ effect function deriveApiAudience(
     roomId: message.roomId,
     participantEntityIds: participants,
     nowMs,
-    ttlMs: options.ttlMs,
+    ttlMs: readOwnDataField(options, "ttlMs") as number | undefined,
   })
 }
 
@@ -467,16 +472,24 @@ export function beginTrustedDeliveryAudienceTurn(
   options: { signal?: AbortSignal; nowMs?: number } = {},
 ): () => void {
   const record = getAudienceRecord(message)
-  const nowMs = options.nowMs ?? Date.now()
+  const nowMs = readOwnDataField(options, "nowMs") ?? Date.now()
   if (
     !record
     || record.runtime !== runtime
-    || record.audience.expiresAtMs <= nowMs
-    || record.audience.issuedAtMs > nowMs + MAX_CLOCK_SKEW_MS
+    || readTrustedAudienceFreshness(
+        record.audience.issuedAtMs,
+        record.audience.expiresAtMs,
+        nowMs,
+        MAX_CLOCK_SKEW_MS,
+      )
+      !== "fresh"
   ) {
     return () => {}
   }
-  const lease: AudienceTurnLease = { active: true, signal: options.signal }
+  const lease: AudienceTurnLease = {
+    active: true,
+    signal: readOwnDataField(options, "signal") as AbortSignal | undefined,
+  }
   record.turnLease = lease
   return () => {
     lease.active = false
@@ -532,7 +545,7 @@ effect function renewTrustedDeliveryAudience(
     return { renewed: false, reason: "turn_cancelled" }
   }
   const current = record.audience
-  if (current.expiresAtMs > nowMs) {
+  if (readTrustedClockMs(nowMs) === undefined || current.expiresAtMs > nowMs) {
     return { renewed: false, reason: "not_expired" }
   }
   if (
@@ -596,7 +609,13 @@ export effect function renewExpiredTrustedDeliveryAudience(
 ) {
   if (!message) return
   const record = getAudienceRecord(message)
-  if (!record?.turnLease || record.audience.expiresAtMs > nowMs) return
+  if (
+    !record?.turnLease
+    || readTrustedClockMs(nowMs) === undefined
+    || record.audience.expiresAtMs > nowMs
+  ) {
+    return
+  }
   try renewTrustedDeliveryAudience(runtime, message, nowMs)
 }
 export const renewExpiredTrustedDeliveryAudiencePromise = promised(renewExpiredTrustedDeliveryAudience)
@@ -623,11 +642,14 @@ function decisionFromAudience(
   if (!audience) {
     return { allowed: false, reason: "missing_attestation" }
   }
-  if (audience.issuedAtMs > nowMs + MAX_CLOCK_SKEW_MS) {
-    return { allowed: false, reason: "future_attestation", audience }
-  }
-  if (audience.expiresAtMs <= nowMs) {
-    return { allowed: false, reason: "expired_attestation", audience }
+  const freshness = readTrustedAudienceFreshness(
+    audience.issuedAtMs,
+    audience.expiresAtMs,
+    nowMs,
+    MAX_CLOCK_SKEW_MS,
+  )
+  if (freshness !== "fresh") {
+    return { allowed: false, reason: freshness, audience }
   }
   if (audience.actorEntityId !== message.entityId) {
     return { allowed: false, reason: "actor_mismatch", audience }
@@ -704,7 +726,10 @@ function ownerExclusiveSuppressions(
   const holder = message as Memory & {
     [ownerExclusiveSuppressionCarrier]?: Set<OwnerExclusiveDisclosureDenial>
   }
-  let reasons = holder[ownerExclusiveSuppressionCarrier]
+  let reasons = readOwnDataField(
+    holder,
+    ownerExclusiveSuppressionCarrier,
+  ) as Set<OwnerExclusiveDisclosureDenial> | undefined
   if (!reasons && create) {
     reasons = new Set()
     Object.defineProperty(message, ownerExclusiveSuppressionCarrier, {
@@ -721,7 +746,9 @@ export function recordOwnerExclusiveSuppression(
   message: Memory,
   reason: OwnerExclusiveDisclosureDenial,
 ): void {
-  ownerExclusiveSuppressions(message, true)?.add(reason)
+  const word = readOwnerExclusiveDenialWord(reason)
+  if (word === undefined) return
+  ownerExclusiveSuppressions(message, true)?.add(word)
 }
 
 export function ownerExclusiveSuppressionNote(
@@ -819,7 +846,7 @@ export effect function revalidateOwnerExclusiveDisclosure(
       : undefined
     if (
       (allowed.audience.provenance === "canonical_room"
-        && classifyCanonicalRoom(room?.type) !== allowed.audience.kind)
+        && classifyCanonicalRoom(room) !== allowed.audience.kind)
       || canonicalOwnerEntityId !== allowed.audience.canonicalOwnerEntityId
       || !sameParticipants(participants, allowed.audience.participantEntityIds)
     ) {
@@ -889,7 +916,7 @@ export function disclosureGateFailure(
   gate: DisclosureGate | undefined,
   message: Memory | undefined,
 ): string | undefined {
-  if (gate?.require !== "owner_exclusive") return undefined
+  if (!disclosureGateRequiresOwnerExclusive(gate)) return undefined
   const decision = evaluateOwnerExclusiveDisclosure(message)
   if (decision.allowed) return undefined
 
