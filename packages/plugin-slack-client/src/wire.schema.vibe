@@ -177,7 +177,8 @@ export const SlackDraftWire = Schema.Struct({
   text: Text, revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)), phase: SlackDraftPhase, ts: Schema.optionalKey(Text),
 })
 export const SlackDraftsWire = Schema.Struct({ drafts: Schema.Array(SlackDraftWire) })
-export const SlackReviseWire = Schema.Struct({ text: Text })
+const ReviseText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+export const SlackReviseWire = Schema.Struct({ text: ReviseText })
 export const SlackApproveWire = Schema.Struct({ revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) })
 
 export const SlackActivityWire = Schema.Struct({
