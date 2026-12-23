@@ -1,0 +1,109 @@
+// spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
+import { assert, it } from "@effect/vitest"
+import { compareComputerUseName } from "../src/name-order.vibe"
+import {
+  _resetOcrProvidersForTests,
+  listOcrProviders,
+  registerOcrProvider,
+  selectOcrProvider,
+  type OcrProvider,
+} from "../src/mobile.vibe"
+import { ComputerUseSessionManager } from "../src/sessions.vibe"
+
+// Distinct strings the default collator compares equal: composed vs
+// decomposed accents and a Hangul syllable vs its jamo spelling.
+const TIED_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["caf\u00e9", "cafe\u0301"],
+  ["\u00f1", "n\u0303"],
+  ["\u00fc", "u\u0308"],
+  ["\u00e5", "a\u030a"],
+  ["\u00e7", "c\u0327"],
+  ["\uac00", "\u1100\u1161"],
+]
+
+function permutations<T>(items: readonly T[]): T[][] {
+  if (items.length <= 1) return [[...items]]
+  const out: T[][] = []
+  for (let i = 0; i < items.length; i++) {
+    const rest = [...items.slice(0, i), ...items.slice(i + 1)]
+    for (const tail of permutations(rest)) out.push([items[i], ...tail])
+  }
+  return out
+}
+
+function provider(name: string, priority: number): OcrProvider {
+  return {
+    name,
+    priority,
+    isAvailable: () => true,
+    recognize: async () => ({ provider: name, lines: [], text: "" }),
+  }
+}
+
+it("orders collator-equal names by exact name, antisymmetrically", () => {
+  for (const [a, b] of TIED_PAIRS) {
+    assert.notStrictEqual(a, b)
+    assert.strictEqual(a.localeCompare(b), 0)
+    assert.notStrictEqual(compareComputerUseName(a, b), 0)
+    assert.strictEqual(compareComputerUseName(a, b), -compareComputerUseName(b, a))
+    const sorted = [b, a].sort(compareComputerUseName)
+    assert.deepStrictEqual(sorted, [a, b].sort())
+    assert.deepStrictEqual([a, b].sort(compareComputerUseName), sorted)
+  }
+})
+
+it("gives one order for all 720 permutations of three tied pairs", () => {
+  const six = TIED_PAIRS.slice(0, 3).flatMap(([a, b]) => [a, b])
+  const orders = new Set(permutations(six).map((p) => JSON.stringify([...p].sort(compareComputerUseName))))
+  assert.strictEqual(orders.size, 1)
+})
+
+it("keeps ordinary locale order as the primary key", () => {
+  assert.strictEqual(Math.sign(compareComputerUseName("apple", "banana")), -1)
+  assert.strictEqual(Math.sign(compareComputerUseName("a", "B")), -1)
+  assert.strictEqual(Math.sign(compareComputerUseName("cus-abc", "cus-abd")), -1)
+  assert.strictEqual(compareComputerUseName("same", "same"), 0)
+})
+
+it("lists equal-priority OCR providers by exact name, not registration order", () => {
+  for (const [a, b] of TIED_PAIRS) {
+    const exactFirst = [a, b].sort()[0]
+    for (const order of [[a, b], [b, a]]) {
+      const scope = {}
+      for (const name of order) registerOcrProvider(provider(name, 10), scope)
+      assert.deepStrictEqual(listOcrProviders(scope).map((p) => p.name), [a, b].sort())
+      assert.strictEqual(selectOcrProvider(scope)?.name, exactFirst)
+      _resetOcrProvidersForTests(scope)
+    }
+  }
+})
+
+it("keeps OCR priority primary over the name tiebreak", () => {
+  const scope = {}
+  registerOcrProvider(provider("aaa", 10), scope)
+  registerOcrProvider(provider("zzz", 20), scope)
+  assert.deepStrictEqual(listOcrProviders(scope).map((p) => p.name), ["zzz", "aaa"])
+  assert.strictEqual(selectOcrProvider(scope)?.name, "zzz")
+  _resetOcrProvidersForTests(scope)
+})
+
+it("lists sessions with collator-equal ids by exact id, not insertion order", () => {
+  for (const [a, b] of TIED_PAIRS) {
+    for (const order of [[a, b], [b, a]]) {
+      const manager = new ComputerUseSessionManager()
+      for (const id of order) manager.stepMachine(id, { type: "renewLease" })
+      assert.deepStrictEqual(manager.list().map((s) => s.id), [a, b].sort())
+    }
+  }
+})
+
+it("gives one session order for all 720 insertion permutations of three tied pairs", () => {
+  const six = TIED_PAIRS.slice(0, 3).flatMap(([a, b]) => [a, b])
+  const orders = new Set<string>()
+  for (const order of permutations(six)) {
+    const manager = new ComputerUseSessionManager()
+    for (const id of order) manager.stepMachine(id, { type: "renewLease" })
+    orders.add(JSON.stringify(manager.list().map((s) => s.id)))
+  }
+  assert.strictEqual(orders.size, 1)
+})
