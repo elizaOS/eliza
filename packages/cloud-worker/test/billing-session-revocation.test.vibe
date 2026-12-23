@@ -1,11 +1,14 @@
 // spec/cloud/billing/subscriptions.md, "Story: Read my invoices and open the billing portal"; spec/cloud/billing/subscriptionCommands.md, "Story: Change or cancel my plan without paying twice"; spec/cloud/identity/sessions.md, "Story: Admit a request only for a live credential of an active account"
 import { assert, describe, it } from "@effect/vitest"
 import { initial as noSubscription, type Subscription } from "../gen/cloud__billing__subscriptions.effect.vibe"
+import { initial as initialPlanCommand, quoteOf, type Command } from "../gen/cloud__billing__subscriptionCommands.effect.vibe"
+import { claim, initial as initialReceipt, prepare, receiveReply, send } from "../gen/cloud__shared__dispatchOnce.effect.vibe"
 import { routes as commandRoutes } from "../src/billing/commands.vibe"
 import { routes as downgradeRoutes } from "../src/billing/downgrade-commands.vibe"
 import { readStripeSubscription, stripeClient } from "../src/billing/stripe-observation.vibe"
 import { reconcileSubscription } from "../src/billing/subscriptions.vibe"
 import { routes as upgradeRoutes } from "../src/billing/upgrade-commands.vibe"
+import { requestDigest } from "../src/shared/dispatch-once.vibe"
 import { Store, type StoreFailure, type Tx } from "../src/store/connection.vibe"
 import { check, serveOnStore, sql, testCloud, type TestCloud } from "./support/cloud.vibe"
 import type { FakeRequest } from "./support/fakes.ts"
@@ -281,6 +284,102 @@ describe("Billing session revocation and atomic FreshSession recheck", () => {
     try check(() => assert.deepStrictEqual(
       { status: downAns.status, error: (downAns.body as { readonly error?: string }).error, quotesLeft: quotesLeft.length, commands: commands.length, scheduleCalls },
       { status: 401, error: "authentication_required", quotesLeft: 1, commands: 0, scheduleCalls: 0 }
+    ))
+  }))
+
+  it.live("Refuses retained command status reads when the session is revoked before returning the retained view", () => scoped(effect {
+    const now = try Clock.currentTimeMillis
+    const cloud = try testCloud()
+    const cancelUser = try signedIn(cloud, "retained-cancel-revoke@example.com")
+    const upgradeUser = try signedIn(cloud, "retained-upgrade-revoke@example.com")
+    const cancelSub = { ...(try seedPinned(cloud, cancelUser.organizationId, "cus_ret_cancel", now)), cancelAtPeriodEnd: true }
+    const upgradeSub = try seedPinned(cloud, upgradeUser.organizationId, "cus_ret_upgrade", now)
+
+    const undoQuoteId = "quo_" + "1".repeat(32)
+    const undoCommandId = "cmd_" + "2".repeat(32)
+    const undoQuote = quoteOf(cancelSub, "UndoCommand", "PlusMonthly", undoQuoteId, 0, now)
+    const undoActor = { agentId: cancelUser.organizationId, actorId: cancelUser.user.id, connector: "subscription_update" }
+    const undoDigest = requestDigest({ kind: "UndoCommand", subscriptionId: cancelSub.subscriptionId, expectedRevision: 4, quoteId: undoQuoteId })
+    const undoClaimed = claim(prepare({ ...initialReceipt, session: { ...initialReceipt.session, now } }, undoActor, undoDigest, { providerId: undoCommandId, providerKind: "SubscriptionUpdate" }, 300_000, now + 3_600_000), undoActor)
+    const undoFull: Command = {
+      ...initialPlanCommand, phase: "Applied", kind: "UndoCommand", commandId: undoCommandId, subscriptionId: cancelSub.subscriptionId,
+      expectedRevision: 4, resultRevision: 5, createdAt: now, quote: undoQuote,
+      receipt: receiveReply(send(undoClaimed, undoActor, undoClaimed.session.currentClaim), { tag: "ShowsEffect" })
+    }
+    const { schedule: _undoSchedule, ...retainedUndoState } = undoFull
+    try sql(cloud,
+      "INSERT INTO subscription_commands (key, state, revision, organization_id, kind, status, expected_revision, result_revision, created_at, updated_at) VALUES ($1, $2::jsonb, 1, $3, 'undo', 'succeeded', 4, 5, $4, $4)",
+      [undoCommandId, JSON.stringify(retainedUndoState), cancelUser.organizationId, now])
+
+    const upgradeQuoteId = "quo_" + "3".repeat(32)
+    const upgradeCommandId = "cmd_" + "4".repeat(32)
+    const upgradeQuote = quoteOf(upgradeSub, "UpgradeCommand", "ProMonthly", upgradeQuoteId, 6500, now)
+    const upgradeActor = { agentId: upgradeUser.organizationId, actorId: upgradeUser.user.id, connector: "subscription_update" }
+    const upgradeDigest = requestDigest({ kind: "UpgradeCommand", quoteId: upgradeQuoteId })
+    const upgradeClaimed = claim(prepare({ ...initialReceipt, session: { ...initialReceipt.session, now } }, upgradeActor, upgradeDigest, { providerId: upgradeCommandId, providerKind: "SubscriptionUpdate" }, 300_000, now + 3_600_000), upgradeActor)
+    const upgradeFull: Command = {
+      ...initialPlanCommand, phase: "Applied", kind: "UpgradeCommand", commandId: upgradeCommandId, subscriptionId: upgradeSub.subscriptionId,
+      expectedRevision: 4, resultRevision: 5, createdAt: now, quote: upgradeQuote,
+      receipt: receiveReply(send(upgradeClaimed, upgradeActor, upgradeClaimed.session.currentClaim), { tag: "ShowsEffect" })
+    }
+    const { schedule: _upgradeSchedule, ...retainedUpgradeState } = upgradeFull
+    try sql(cloud, "DROP VIEW retained_plan_command_history", [])
+    try sql(cloud, "ALTER TABLE quotes ADD COLUMN command_id text UNIQUE, ADD COLUMN state jsonb, ADD COLUMN created_at bigint", [])
+    try sql(cloud,
+      "CREATE VIEW retained_plan_command_history AS SELECT command_id, id AS quote_id, organization_id, command_kind AS kind, created_at, state FROM quotes WHERE command_id IS NOT NULL",
+      [])
+    try sql(cloud,
+      `INSERT INTO quotes (id, organization_id, command_kind, target_plan_key, proration_date, due_now_cents, recurring_cents, adjustment_micros, expires_at, command_id, state, created_at)
+       VALUES ($1, $2, 'upgrade', 'pro_monthly', $3, $4, $5, $6, $7, $8, $9::jsonb, $10)`,
+      [
+        upgradeQuoteId, upgradeUser.organizationId, upgradeQuote.effectiveAt, upgradeQuote.dueNowCents,
+        upgradeQuote.recurringCents, upgradeQuote.adjustment, upgradeQuote.expiresAt,
+        upgradeCommandId, JSON.stringify(retainedUpgradeState), now
+      ])
+
+    let revokeUserId: string | undefined = undefined
+    const wrapped: Store.Shape = {
+      ...cloud.store,
+      transaction: (body) => cloud.store.transaction((tx) => {
+        const intercepted: Tx = {
+          ...tx,
+          query: (text, params) => effect {
+            const rows = try tx.query(text, params)
+            if (/retained_plan_command_history/i.test(text) && revokeUserId !== undefined) {
+              const uid = revokeUserId
+              revokeUserId = undefined
+              try tx.query("UPDATE sessions SET live = false WHERE user_id = $1", [uid])
+            }
+            return rows
+          }
+        }
+        return body(intercepted)
+      })
+    }
+    const url = try serveOnStore({ ...cloud, store: wrapped }, planRoutes)
+
+    // Control: live session reads retained views cleanly
+    const okCancel = try promise(() => callCloud(url, `/api/v1/subscriptions/cancel/undo/${undoCommandId}`, { headers: { authorization: `Bearer ${cancelUser.accessToken}` } }))
+    const okUpgrade = try promise(() => callCloud(url, `/api/v1/subscriptions/upgrade/${upgradeCommandId}`, { headers: { authorization: `Bearer ${upgradeUser.accessToken}` } }))
+
+    // Revoke mid-read when fetching retained history
+    try sync(() => { revokeUserId = cancelUser.user.id })
+    const revokedCancel = try promise(() => callCloud(url, `/api/v1/subscriptions/cancel/undo/${undoCommandId}`, { headers: { authorization: `Bearer ${cancelUser.accessToken}` } }))
+
+    try sync(() => { revokeUserId = upgradeUser.user.id })
+    const revokedUpgrade = try promise(() => callCloud(url, `/api/v1/subscriptions/upgrade/${upgradeCommandId}`, { headers: { authorization: `Bearer ${upgradeUser.accessToken}` } }))
+
+    try check(() => assert.deepStrictEqual(
+      {
+        ok: [okCancel.status, okUpgrade.status],
+        revokedCancel: [revokedCancel.status, (revokedCancel.body as { readonly error?: string }).error],
+        revokedUpgrade: [revokedUpgrade.status, (revokedUpgrade.body as { readonly error?: string }).error],
+      },
+      {
+        ok: [200, 200],
+        revokedCancel: [401, "authentication_required"],
+        revokedUpgrade: [401, "authentication_required"],
+      }
     ))
   }))
 })

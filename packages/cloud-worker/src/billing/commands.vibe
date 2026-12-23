@@ -613,10 +613,14 @@ effect function commandStatus(spec: CommandSpec, context: RouteContext) {
   const commandId = context.params.commandId ?? ""
   const kind = wireKinds[spec.kind]
   const first = try readCommand(caller.organizationId, commandId, kind)
-  if (first.source === "retained") return json(first.view)
+  if (first.source === "retained") {
+    try recheckAccess(context.request.headers.authorization, caller, "FreshSession")
+    return json(first.view)
+  }
   try settle(spec, caller.organizationId, commandId)
+  const settled = (try readCommand(caller.organizationId, commandId, kind)).view
   try recheckAccess(context.request.headers.authorization, caller, "FreshSession")
-  return json((try readCommand(caller.organizationId, commandId, kind)).view)
+  return json(settled)
 }
 
 effect function undoReview(context: RouteContext) {
@@ -690,7 +694,10 @@ export function planCommandStatusRoute<E extends { readonly _tag: string }>(
       const commandId = context.params.commandId ?? ""
       if (!planCommandIdPattern.test(commandId)) throw refused("NotFound")
       const retained = try readRetainedCommand(own.organizationId, commandId, retainedKind)
-      if (retained !== undefined) return json(retained)
+      if (retained !== undefined) {
+        try recheckAccess(context.request.headers.authorization, own, "FreshSession")
+        return json(retained)
+      }
       const store = try Store
       const row = try store.transaction((tx) => readPlanCommandForKind(tx, own.organizationId, commandId, kind, false))
       const observed = try observe(row)
