@@ -86,10 +86,24 @@ function preparePlaces(operation: PlaceOperation, params: Params): PreparedPlace
   } }
 }
 
-function travelModeOf(value: unknown): TravelMode | "invalid" | undefined {
+const travelModeWords: Readonly<Record<string, TravelMode>> = {
+  driving: "drive",
+  car: "drive",
+  walking: "walk",
+  foot: "walk",
+  cycling: "bicycle",
+  bike: "bicycle",
+  biking: "bicycle",
+  "public transit": "transit",
+  bus: "transit",
+  train: "transit",
+}
+
+export function travelModeOf(value: unknown): TravelMode | "invalid" | undefined {
   if (value === undefined) return undefined
-  const normalized = typeof value === "string" ? value.trim().toLowerCase() : undefined
-  return Schema.is(TravelMode)(normalized) ? normalized : "invalid"
+  const normalized = typeof value === "string" ? value.trim().toLowerCase().replace(/\s+/g, " ") : undefined
+  if (normalized === undefined) return "invalid"
+  return Schema.is(TravelMode)(normalized) ? normalized : travelModeWords[normalized] ?? "invalid"
 }
 
 function refuseTravelMode(): ActionResult {

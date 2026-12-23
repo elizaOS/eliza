@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { travelModeOf } from "../src/plugin.vibe"
+
+describe("travelModeOf words", () => {
+  it("reads the travel-mode words the refusal itself offers", () => {
+    assert.strictEqual(travelModeOf("driving"), "drive")
+    assert.strictEqual(travelModeOf("Walking"), "walk")
+    assert.strictEqual(travelModeOf("cycling"), "bicycle")
+    assert.strictEqual(travelModeOf("public  transit"), "transit")
+    assert.strictEqual(travelModeOf("bike"), "bicycle")
+    assert.strictEqual(travelModeOf("bus"), "transit")
+  })
+
+  it("keeps the canonical modes and still refuses unknown words", () => {
+    assert.strictEqual(travelModeOf("drive"), "drive")
+    assert.strictEqual(travelModeOf(" walk "), "walk")
+    assert.strictEqual(travelModeOf(undefined), undefined)
+    assert.strictEqual(travelModeOf("teleport"), "invalid")
+    assert.strictEqual(travelModeOf(42), "invalid")
+  })
+})
