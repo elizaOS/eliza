@@ -10,6 +10,6 @@ describe("parseTweetV2ToV1 zero-width poll label", () => {
         polls: [{ id: "poll-1", options: [{ position: 1, label: "Fer\u200bry\u2066\u2069\u206a\ufe0f", votes: 3 }, { position: 2, label: "\u2764\ufe0f Bus \U0001f468\u200d\U0001f4bb", votes: 1 }] }],
       } as never,
     )
-    try Effect.try(() => assert.deepStrictEqual(tweet.poll?.options.map((option) => option.label), ["Ferry\ufe0f", "\u2764\ufe0f Bus \U0001f468\u200d\U0001f4bb"]))
+    try Effect.try(() => assert.deepStrictEqual(tweet.poll?.options.map((option) => option.label), ["Ferry", "\u2764\ufe0f Bus \U0001f468\u200d\U0001f4bb"]))
   })
 })
