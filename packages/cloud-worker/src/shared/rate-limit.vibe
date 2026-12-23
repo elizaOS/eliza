@@ -81,6 +81,22 @@ export effect function admitAllIn(tx: Tx, checks: ReadonlyArray<LimitCheck>, now
   return undefined
 }
 
+export effect function admitAllWithBudget(
+  checks: ReadonlyArray<LimitCheck>,
+  budget: LimitCheck,
+  budgetRefusal: (retryAt: number) => Refusal,
+): void!Refused!Store {
+  const now = try Clock.currentTimeMillis
+  const spent = readWindow(budget) catch effect (failure) => {
+    try annotateLogs(logWarning("rate limiter could not count"), { limits: budget.rule.name, cause: failure._tag })
+    throw new Refused({ refusal: unavailableRefusal(now) })
+  }
+  if (budget.rule.limit >= 1 && spent.count >= budget.rule.limit && now < spent.end) {
+    throw new Refused({ refusal: budgetRefusal(spent.end) })
+  }
+  try admitAll([...checks, budget])
+}
+
 export effect function admitAll(checks: ReadonlyArray<LimitCheck>): void!Refused!Store {
   const now = try Clock.currentTimeMillis
   if (groupByKey(checks) === undefined) throw new Refused({ refusal: unavailableRefusal(now) })

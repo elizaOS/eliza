@@ -114,10 +114,11 @@ describe("WP1 Identity: code challenges", () => {
     const first = try send(cloud, "sms", { phone: "+15555550124" }, proof.challenge)
     const spent = try send(cloud, "sms", { phone: "+15555550125" }, proof.challenge)
     const inbox = try cloud.call(`/api/test/inbox/${encodeURIComponent("+15555550125")}`)
+    const destinationWindows = try cloud.store.transaction((tx) => tx.query("SELECT key FROM rate_windows WHERE key LIKE 'codeSendPerDestination|%'"))
     const body = spent.body as { error: string; retryable: boolean; retryAt: number }
     try check(() => assert.deepStrictEqual(
-      { first: first.status, spent: [spent.status, body.error, body.retryable, body.retryAt > startedAt && body.retryAt <= Date.now() + 60 * 60_000], inbox: inbox.status },
-      { first: 200, spent: [503, "service_unavailable", true, true], inbox: 404 }
+      { first: first.status, spent: [spent.status, body.error, body.retryable, body.retryAt > startedAt && body.retryAt <= Date.now() + 60 * 60_000], inbox: inbox.status, destinationWindows: destinationWindows.length },
+      { first: 200, spent: [503, "service_unavailable", true, true], inbox: 404, destinationWindows: 1 }
     ))
   }))
 })
