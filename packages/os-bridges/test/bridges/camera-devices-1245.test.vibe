@@ -1,0 +1,25 @@
+// spec/os/android/camera.md, "A preview binds its photo stream only at an aspect ratio the device lists"
+import { assert, it } from "@effect/vitest"
+import { cameraClient } from "../../src/bridges/camera.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no camera is listed with no name, zoom or frame rate it cannot hold", () => effect {
+  let reply: unknown
+  const camera = cameraClient({ getDevices: async () => reply } as unknown as Parameters<typeof cameraClient>[0])
+  const device = { deviceId: "back", label: "Back", direction: "back", hasFlash: true, hasZoom: true, maxZoom: 8, supportedResolutions: [{ width: 1280, height: 720 }], supportedFrameRates: [30, 60] }
+
+  for (const bad of [
+    { ...device, deviceId: "" },
+    { ...device, deviceId: "  " },
+    { ...device, maxZoom: 0 },
+    { ...device, maxZoom: -2 },
+    { ...device, supportedFrameRates: [30, 0] },
+    { ...device, supportedFrameRates: [-30] },
+  ]) {
+    reply = { devices: [bad] }
+    assert.strictEqual(try promise(() => failureOf(camera.getDevices())), "MalformedReply")
+  }
+  reply = { devices: [device] }
+  assert.strictEqual((try promise(() => camera.getDevices())).devices[0]?.deviceId, "back")
+})
