@@ -91,6 +91,13 @@ const run = async () => {
   }
   const event = (payload) => write({ type: "stream_event", event: payload })
   const delta = (text) => event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } })
+  if (prompt === "spaced stream") {
+    const writeSpaced = (record) => new Promise((resolve) => process.stdout.write("  " + JSON.stringify(record) + "\n", resolve))
+    await writeSpaced({ type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "spaced reply" } } })
+    await writeSpaced({ type: "stream_event", event: { type: "message_stop" } })
+    await writeSpaced({ type: "result", subtype: "success", result: "spaced reply", stop_reason: "end_turn", modelUsage: { "claude-sonnet-5-5": { inputTokens: 3, outputTokens: 4 } } })
+    return
+  }
   if (prompt === "oversized event") {
     await delta("x".repeat(1_048_576))
     return
@@ -415,6 +422,10 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       const terminal = await handleTextSmall(runtime, { prompt: "oversized terminal", stream: true, maxTokens: 90_000 }) as TextStreamResult
       const refused = await Promise.allSettled([terminal.text, terminal.usage, terminal.finishReason])
       assert.deepEqual(refused.map((part) => part.status), ["rejected", "rejected", "rejected"])
+      const spaced = await handleTextSmall(runtime, { prompt: "spaced stream", stream: true, maxTokens: 90_000 }) as TextStreamResult
+      assert.strictEqual(await spaced.text, "spaced reply")
+      const spacedUsage = await spaced.usage
+      assert.deepStrictEqual([await spaced.finishReason, spacedUsage?.promptTokens, spacedUsage?.completionTokens], ["end_turn", 3, 4])
     })
   }, 30_000)
 
