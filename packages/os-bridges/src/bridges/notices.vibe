@@ -197,7 +197,8 @@ schema Choice { packageName: string; label: string }
 schema Choices { apps: Choice[] }
 schema HistoryRow { id: string; appLabel: string; at: number; state: string }
 schema History { items: HistoryRow[] }
-schema Row { id: string; revision: string; source: "own" | "external"; kind?: string; appLabel: string; title: string; text: string; at: number; clearable: boolean; canOpen: boolean; redacted?: boolean }
+const NoticeRowText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+schema Row { id: string; revision: string; source: "own" | "external"; kind?: NoticeRowText; appLabel: NoticeRowText; title: string; text: string; at: number; clearable: boolean; canOpen: boolean; redacted?: boolean }
 schema Rows { items: Row[]; scope: string }
 schema Outcome { id: string; status: "requested" | "unavailable" }
 schema Outcomes { outcomes: Outcome[] }
