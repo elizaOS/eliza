@@ -335,8 +335,17 @@ module node {
   export async function serveConsole(options: ConsoleOptions): Promise<ConsoleServer> {
     const root = fileURLToPath(options.root)
     const dev = agentDev({ launch: fileURLToPath(options.launch), runner: fileURLToPath(new URL("src/dev/runner.vibe", options.root)) })
-    const server = await createServer({ root, configFile: join(root, "vite.config.ts"), plugins: [dev.plugin], ...(options.port === undefined ? {} : { server: { port: options.port, strictPort: true } }) })
-    await server.listen()
+    const server = await createServer({ root, configFile: join(root, "vite.config.ts"), plugins: [dev.plugin], ...(options.port === undefined ? {} : { server: { port: options.port, strictPort: true } }) }).catch((error: unknown) => {
+      rmSync(dev.directory, { recursive: true, force: true })
+      throw error
+    })
+    try {
+      await server.listen()
+    } catch (error) {
+      await server.close().catch(() => undefined)
+      rmSync(dev.directory, { recursive: true, force: true })
+      throw error
+    }
     return { server, directory: dev.directory }
   }
 }

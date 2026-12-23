@@ -2,6 +2,7 @@
 import { cpSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Duration, Effect } from "effect";
@@ -330,3 +331,19 @@ else {
     rmSync(scratch, { recursive: true, force: true });
   }
 }, 300_000);
+
+it("A console that cannot listen leaves no agent directory behind (spec/console/index.md, \"Story: See each saved change reach my running agent\")", async () => {
+  const scratch = scratchConsole();
+  const blocker = createNetServer();
+  await new Promise<void>((ready) => blocker.listen(0, "127.0.0.1", ready));
+  const port = (blocker.address() as AddressInfo).port;
+  const directories = () => readdirSync(tmpdir()).filter((name) => name.startsWith("eliza-console-")).sort();
+  const before = directories();
+  try {
+    await expect(serveConsole({ root: pathToFileURL(`${scratch}/`), launch: pathToFileURL(join(scratch, "launch.json")), port })).rejects.toThrow();
+    expect(directories()).toEqual(before);
+  } finally {
+    blocker.close();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}, 180_000);
