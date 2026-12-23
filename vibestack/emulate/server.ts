@@ -952,17 +952,20 @@ export class RequestLog {
   list(filter?: string | RequestLogFilter): readonly RecordedRequest[] {
     if (!filter) return this.#chronological();
     const normalized: RequestLogFilter = typeof filter === "string" ? { path: filter } : filter;
-    const upperMethod = normalized.method?.toUpperCase();
+    const upperMethod = normalized.method?.trim().toUpperCase() || undefined;
+    const namespace = normalized.namespace?.trim() || undefined;
+    const filterPath = normalized.path?.trim() || undefined;
     return this.#chronological((item) => {
-      if (normalized.namespace && item.namespace !== normalized.namespace) return false;
+      if (namespace && item.namespace !== namespace) return false;
       if (upperMethod && item.method !== upperMethod) return false;
-      if (normalized.path && !matchesPathPrefix(item.path, normalized.path)) return false;
+      if (filterPath && !matchesPathPrefix(item.path, filterPath)) return false;
       return true;
     });
   }
 
   clear(namespace?: string): void {
-    this.#items = namespace ? this.#chronological((item) => item.namespace !== namespace) : [];
+    const trimmed = namespace?.trim();
+    this.#items = trimmed ? this.#chronological((item) => item.namespace !== trimmed) : [];
     this.#oldest = 0;
   }
 
