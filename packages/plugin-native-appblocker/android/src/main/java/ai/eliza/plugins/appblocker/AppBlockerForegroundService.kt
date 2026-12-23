@@ -34,6 +34,7 @@ class AppBlockerForegroundService : Service() {
     private var polling = false
     private var scheduledStop: Runnable? = null
     private var foregroundPackage: String? = null
+    private var foregroundClassName: String? = null
     private var lastUsageEventTime = 0L
     private var ownPackageName = ""
     private var overlayView: View? = null
@@ -149,6 +150,7 @@ class AppBlockerForegroundService : Service() {
 
         if (!Settings.canDrawOverlays(this) || !AppBlockerPermissions.hasUsageAccess(this)) {
             foregroundPackage = null
+            foregroundClassName = null
             lastUsageEventTime = 0L
             hideBlockingOverlay()
             return
@@ -181,6 +183,14 @@ class AppBlockerForegroundService : Service() {
             lastUsageEventTime = maxOf(lastUsageEventTime, event.timeStamp)
             if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
                 foregroundPackage = event.packageName
+                foregroundClassName = event.className
+            } else if (
+                event.eventType == UsageEvents.Event.MOVE_TO_BACKGROUND &&
+                event.packageName == foregroundPackage &&
+                event.className == foregroundClassName
+            ) {
+                foregroundPackage = null
+                foregroundClassName = null
             }
         }
         return foregroundPackage
