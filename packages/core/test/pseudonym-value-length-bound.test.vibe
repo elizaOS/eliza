@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPseudonymValueLength } from "../src/security/pii-pseudonymizer.vibe"
+
+it("NaN pseudonym value length bound falls back to the default", () => {
+  assert.strictEqual(boundedPseudonymValueLength(Number.NaN, 2), 2)
+  assert.strictEqual(boundedPseudonymValueLength(Number.POSITIVE_INFINITY, 2), 2)
+  assert.strictEqual(boundedPseudonymValueLength(undefined, 2), 2)
+  assert.strictEqual(boundedPseudonymValueLength(5, 2), 5)
+})
