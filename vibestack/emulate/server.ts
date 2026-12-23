@@ -1759,7 +1759,15 @@ export function createEmulatorControlClient(
   defaultNamespace?: string,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): EmulatorControlClient {
-  const baseOrigin = origin.replace(/\/+$/, "");
+  const baseOrigin = (() => {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.origin !== "null") return parsed.origin;
+    } catch {
+      // Fall through to the legacy spelling; fetch will surface the error.
+    }
+    return origin.replace(/\/+$/, "");
+  })();
 
   const callControl = async (
     method: "GET" | "POST" | "DELETE",
