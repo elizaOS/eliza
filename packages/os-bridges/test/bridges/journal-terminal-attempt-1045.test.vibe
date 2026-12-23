@@ -1,0 +1,41 @@
+// spec/os/android/deferredDeletion.md, "Story: Keep one winner between Undo and the provider"
+import { assert, it } from "@effect/vitest"
+import { createActionJournalClient, createDeferredDeletions } from "../../src/bridges/action-journal.vibe"
+import type { ActionJournalPlugin } from "../../src/bridges/definitions/action-journal.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+const scope = "a".repeat(64)
+const base = { scope, proposalId: "p-1", operationId: "op-1", operationHash: "b".repeat(64), record: {}, createdAt: 1_700_000_000_000 }
+const reserved = { ...base, phase: "reserved" }
+const applying = { ...base, phase: "applying", attemptId: "att-1", applyingAt: 1_700_000_001_000 }
+const terminal = { ...base, phase: "terminal", status: "succeeded", summary: "done", attemptId: "att-1", applyingAt: 1_700_000_001_000, finishedAt: 1_700_000_002_000 }
+const pluginOf = (reply: () => unknown): ActionJournalPlugin => ({
+  reserve: async () => reply(),
+  markApplying: async () => reply(),
+  finish: async () => reply(),
+  get: async () => reply(),
+  list: async () => reply(),
+  pending: async () => reply(),
+  undo: async () => reply(),
+  dismiss: async () => reply(),
+}) as unknown as ActionJournalPlugin
+
+it.live("no terminal journal entry is read settled under a blank attempt", () => effect {
+  let reply: unknown
+  const journal = createActionJournalClient(pluginOf(() => reply))
+  const target = { scope, proposalId: "p-1" }
+
+  for (const entry of [
+    { ...terminal, attemptId: "" },
+    { ...terminal, attemptId: "   " },
+    { ...terminal, status: "failed", attemptId: "   " },
+  ]) {
+    reply = { entry }
+    assert.strictEqual(try promise(() => failureOf(journal.get(target))), "MalformedReply")
+  }
+  const { attemptId: _attemptId, ...withoutAttempt } = terminal
+  for (const entry of [reserved, applying, terminal, { ...withoutAttempt, status: "failed" }]) {
+    reply = { entry }
+    assert.strictEqual((try promise(() => journal.get(target)))?.phase, entry.phase)
+  }
+})
