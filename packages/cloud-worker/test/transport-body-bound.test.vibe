@@ -5,5 +5,6 @@ it("NaN body maximum falls back to the default", () => {
   assert.strictEqual(boundedTransportBodyBytes(Number.NaN, 1_048_576), 1_048_576)
   assert.strictEqual(boundedTransportBodyBytes(Number.POSITIVE_INFINITY, 1_048_576), 1_048_576)
   assert.strictEqual(boundedTransportBodyBytes(undefined, 1_048_576), 1_048_576)
+  assert.strictEqual(boundedTransportBodyBytes(-1, 1_048_576), 1_048_576)
   assert.strictEqual(boundedTransportBodyBytes(2048, 1_048_576), 2048)
 })
