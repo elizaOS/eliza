@@ -13,6 +13,8 @@ import {
   openEmbeddedPostgresAdapter,
   openPostgresAdapter,
   prepareEmbeddedPostgres,
+  prepareSqlClient,
+  SqlAdapterSessionController,
   sqlPlugin,
   sqlRecordVisible,
 } from "../src/index.vibe"
@@ -244,4 +246,31 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     assert.strictEqual(fromUrl.kind, "postgres")
     await fromUrl.close()
   })
+})
+
+it.effect(`Roll back a scoped row written inside a SQL session transaction and keep a committed one (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  const db = try tryPromise(() => PGlite.create({ extensions: { vector } }))
+  const client = try Effect.try(() => createPgliteClient(db))
+  try ensuring(effect {
+    try prepareSqlClient(client, ["eliza_caches"], [CORE_SCHEMA_MIGRATION], true)
+    const controller = new SqlAdapterSessionController(client)
+    const actor = { tenantId: "tenant-tx", agentId: AGENT_A }
+    const applied = [{ revision: 1, checksum: "eliza-sql-core-v1" }]
+    try controller.step({ type: "attachAdapter", applied, desired: applied, vectorReady: true, tenantPolicyReady: true, actor })
+    try controller.step({ type: "beginSqlTx" })
+    try controller.step({ type: "writeScopedRow", row: { rowTenant: "tenant-tx", rowAgent: AGENT_A } })
+    try controller.step({ type: "rollbackSqlTx" })
+    const rolledBack = try tryPromise(() =>
+      client.query<{ key: string }>("SELECT key FROM eliza_caches WHERE tenant_id = $1 AND agent_id = $2", ["tenant-tx", AGENT_A]),
+    )
+    try Effect.try(() => assert.strictEqual(rolledBack.rows.length, 0))
+    try controller.step({ type: "beginSqlTx" })
+    try controller.step({ type: "writeScopedRow", row: { rowTenant: "tenant-tx", rowAgent: AGENT_A } })
+    try controller.step({ type: "commitSqlTx" })
+    const committed = try tryPromise(() =>
+      client.query<{ key: string }>("SELECT key FROM eliza_caches WHERE tenant_id = $1 AND agent_id = $2", ["tenant-tx", AGENT_A]),
+    )
+    try Effect.try(() => assert.deepStrictEqual(committed.rows.map((row) => row.key), ["scoped:1"]))
+    try controller.step({ type: "closeAdapter" })
+  }, orDie(tryPromise(() => client.close())))
 })

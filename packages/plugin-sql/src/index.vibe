@@ -260,6 +260,9 @@ export function createSqlAdapter(options: CreateSqlAdapterOptions): Promise<SqlD
 export class SqlAdapterSessionController {
   private state: SqlAdapterState = initial
   private adapter: SqlDatabaseAdapter | undefined
+  private txAdapter: IDatabaseAdapter<SqlQueryClient> | undefined
+  private txSettle: ((outcome: "commit" | "rollback") => void) | undefined
+  private txDone: Promise<void> | undefined
 
   constructor(private readonly sharedClient?: SqlQueryClient) {}
 
@@ -281,7 +284,7 @@ export class SqlAdapterSessionController {
       return this.state
     }
     if (event.type === "writeScopedRow") {
-      const adapter = this.adapter
+      const adapter = this.txAdapter ?? this.adapter
       if (!adapter) throw new SqlMigrationFailed({ reason: "adapter is not open" })
       if (!sqlRecordVisible(this.state.activeActor, event.row)) {
         throw new SqlMigrationFailed({ reason: "row scope mismatch" })
@@ -293,9 +296,54 @@ export class SqlAdapterSessionController {
       this.state = next
       return this.state
     }
-    if (event.type === "beginSqlTx" || event.type === "commitSqlTx" || event.type === "rollbackSqlTx") {
+    if (event.type === "beginSqlTx") {
       const adapter = this.adapter
       if (!adapter) throw new SqlMigrationFailed({ reason: "adapter is not open" })
+      let settle: (outcome: "commit" | "rollback") => void = () => undefined
+      const gate = new Promise<"commit" | "rollback">((resolve) => {
+        settle = resolve
+      })
+      let markReady: () => void = () => undefined
+      const ready = new Promise<void>((resolve) => {
+        markReady = resolve
+      })
+      const done = adapter.transaction(async (tx) => {
+        this.txAdapter = tx
+        markReady()
+        const outcome = await gate
+        if (outcome === "rollback") throw new Error("SQL session transaction rolled back")
+      })
+      done.catch(() => undefined)
+      this.txSettle = settle
+      this.txDone = done
+      try tryPromise({
+        try: async () => {
+          await Promise.race([ready, done])
+        },
+        catch: () => new SqlMigrationFailed({ reason: "begin transaction failed" }),
+      })
+      this.state = next
+      return this.state
+    }
+    if (event.type === "commitSqlTx" || event.type === "rollbackSqlTx") {
+      const settle = this.txSettle
+      const done = this.txDone
+      if (!this.adapter || !settle || !done) throw new SqlMigrationFailed({ reason: "adapter is not open" })
+      const rollingBack = event.type === "rollbackSqlTx"
+      settle(rollingBack ? "rollback" : "commit")
+      this.txSettle = undefined
+      this.txDone = undefined
+      this.txAdapter = undefined
+      try tryPromise({
+        try: async () => {
+          try {
+            await done
+          } catch (error) {
+            if (!(rollingBack && error instanceof Error && error.message === "SQL session transaction rolled back")) throw error
+          }
+        },
+        catch: () => new SqlMigrationFailed({ reason: rollingBack ? "rollback failed" : "commit failed" }),
+      })
       this.state = next
       return this.state
     }
@@ -316,6 +364,14 @@ export class SqlAdapterSessionController {
   }
 
   async closeIfOpen(): Promise<void> {
+    if (this.txSettle && this.txDone) {
+      const done = this.txDone
+      this.txSettle("rollback")
+      this.txSettle = undefined
+      this.txDone = undefined
+      this.txAdapter = undefined
+      await done.catch(() => undefined)
+    }
     if (this.adapter) {
       await this.adapter.close()
       this.adapter = undefined
