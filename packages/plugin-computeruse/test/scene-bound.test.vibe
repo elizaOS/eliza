@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSceneBound } from "../src/scene.vibe"
+
+it("NaN screen state bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedSceneBound(Number.NaN, 5), 5)
+  assert.strictEqual(boundedSceneBound(Number.NaN, 1500), 1500)
+  assert.strictEqual(boundedSceneBound(undefined, 5), 5)
+  assert.strictEqual(boundedSceneBound(9, 5), 9)
+})
