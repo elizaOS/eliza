@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { sanitizeTopic } from "../src/security.vibe"
+
+it.effect('Strip control characters from a topic and cut it only between whole characters (spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates")', () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(sanitizeTopic("a\u0000b\u001b[31mc\u007fd"), "a b [31mc d")
+    assert.strictEqual(sanitizeTopic("safe\u202eevil"), "safe evil")
+    assert.strictEqual(sanitizeTopic("x".repeat(63) + "\u{1F600}y"), "x".repeat(63))
+    assert.strictEqual(sanitizeTopic("x".repeat(63) + " y"), "x".repeat(63))
+    assert.strictEqual(sanitizeTopic("  hello   world  "), "hello world")
+  })
+})

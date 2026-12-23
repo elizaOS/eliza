@@ -423,10 +423,13 @@ export function isXAuthAbortError(error: unknown): boolean {
 
 export function sanitizeTopic(topic: string): string {
   const cleaned = topic
-    .replace(/[\r\n\t]+/gu, " ")
+    .replace(/[\p{Cc}\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, " ")
     .replace(/["`\\]/gu, "")
+    .replace(/\s+/gu, " ")
     .trim()
-  return cleaned.slice(0, 64)
+  const cut = cleaned.slice(0, 64)
+  const whole = cut.length === 64 && /[\uD800-\uDBFF]/.test(cut[63] ?? "") ? cut.slice(0, 63) : cut
+  return whole.trimEnd()
 }
 
 module node {
