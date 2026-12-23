@@ -58,7 +58,7 @@ function firstNonBlankText(
 ): string | undefined {
   for (const value of values) {
     const trimmed = value === undefined ? undefined : interactionTextClean(value)
-    if (trimmed) return trimmed
+    if (trimmed && value !== undefined && interactionTextWritten(value)) return trimmed
   }
   return undefined
 }
@@ -225,7 +225,7 @@ export function toPlainTextFallback(
       const suggestions = block.options
         .map((option) => {
           const label = interactionTextClean(option.label)
-          if (!label) return ""
+          if (!label || !interactionTextWritten(option.label)) return ""
           if (option.kind !== "navigate") return label
           const url = opts.resolveNavigateUrl?.(option.payload)
           return url ? `${label} (${url})` : label
@@ -242,7 +242,7 @@ export function toPlainTextFallback(
     case "form": {
       const prose = [block.title, block.description]
         .map((part) => part === undefined ? undefined : interactionTextClean(part))
-        .filter((part): part is string => part !== undefined && part.length > 0)
+        .filter((part): part is string => part !== undefined && interactionTextWritten(part))
       return [...prose, FORM_FREE_TEXT_INVITE].join("\n\n")
     }
     case "secret": {
