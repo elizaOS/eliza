@@ -162,10 +162,8 @@ module node {
       if (terms.operation.type !== "open_view") return true
       return openViewAllowed(await Effect.runPromise(viewProfile(adapter)), record.terms.boundProfile, terms.operation.view)
     }
-    async function handle(input: RouteInput, event: Request) {
+    async function handle(input: RouteInput, by: SessionOwner, event: Request) {
       try {
-        const by = await Effect.runPromise(sender(input))
-        if (by === undefined) return failure(401, "device_unauthorized")
         const proposalId = input.parameters.get("id") ?? ""
         const record = await Effect.runPromise(requestSnapshot(adapter, proposalId, scope))
         if (record === undefined) return failure(404, "unknown_proposal")
@@ -176,8 +174,9 @@ module node {
           if (!await viewStillAllowed(record, terms)) return failure(409, "proposal_scope_refused")
           const approved = event.value.decision === "approve"
           const kept = await Effect.runPromise(recordRequestDecision(adapter, { ...request, approved }))
-          return kept.kind === "decided"
-            ? answered(terms, kept.state, by, { state: approved ? "approved" : "rejected" })
+          const phase = kept.kind === "decided" ? observedPhase({ state: kept.state, claim: record.claim, providerReceipt: record.providerReceipt }) : undefined
+          return kept.kind === "decided" && phase !== undefined
+            ? answered(terms, kept.state, by, phase)
             : failure(409, "decision_refused")
         }
         if (event.kind === "receipt") {
@@ -232,9 +231,16 @@ module node {
 
     const posted = <A>(event: string, decode: (body: unknown) => Option.Option<A>, kind: (value: A) => Request): LocalRoute => ({
       method: "POST", path: `/api/client-devices/proposals/{id}/${event}`,
-      handler: (input) => {
+      handler: async (input) => {
+        let by: SessionOwner | undefined
+        try {
+          by = await Effect.runPromise(sender(input))
+        } catch {
+          return failure(503, "store_unavailable")
+        }
+        if (by === undefined) return failure(401, "device_unauthorized")
         const parsed = decode(input.body)
-        return Option.isSome(parsed) ? handle(input, kind(parsed.value)) : failure(400, `invalid_${event}`)
+        return Option.isSome(parsed) ? handle(input, by, kind(parsed.value)) : failure(400, `invalid_${event}`)
       },
     })
 
