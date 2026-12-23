@@ -166,12 +166,21 @@ function clampUnit(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0
 }
 
+function ownProbability(
+  probabilities: Readonly<Record<string, number>> | undefined,
+  key: string,
+): number | undefined {
+  if (probabilities === undefined || !Object.hasOwn(probabilities, key)) return undefined
+  const value = probabilities[key]
+  return typeof value === "number" && Number.isFinite(value) ? clampUnit(value) : undefined
+}
+
 function calibratedChoiceProbability(
   answer: Extract<DecisionAnswer, { readonly type: "choice" }>,
 ): number {
-  const chosenProb = answer.probabilities?.[answer.choice]
-  if (typeof chosenProb === "number" && Number.isFinite(chosenProb)) {
-    return clampUnit(chosenProb)
+  const chosenProb = ownProbability(answer.probabilities, answer.choice)
+  if (chosenProb !== undefined) {
+    return chosenProb
   }
   return clampUnit(answer.confidence)
 }
@@ -323,7 +332,12 @@ module node {
   ): Promise<{ readonly result?: DecisionResult; readonly timedOut: boolean; readonly latencyMs: number }> {
     const startedAt = Date.now()
     if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError")
-    const wire = JSON.stringify(params)
+    let wire: string
+    try {
+      wire = JSON.stringify(params)
+    } catch {
+      return { timedOut: false, latencyMs: Date.now() - startedAt }
+    }
     if (withoutCodingTokens(wire) !== wire) return { timedOut: false, latencyMs: Date.now() - startedAt }
     const timeoutSignal = AbortSignal.timeout(timeoutMs)
     const combinedSignal = signal === undefined ? timeoutSignal : AbortSignal.any([signal, timeoutSignal])
@@ -630,13 +644,19 @@ export async function classifyPreTurn(input: {
   const primaryDomain = choiceAnswer(answers.primary_domain, domainKeys, "none")
   const secondaryDomain = choiceAnswer(answers.secondary_domain, domainKeys, "none")
   for (const domain of domains) {
-    const p1 = primaryDomain.probabilities[domain] ?? (primaryDomain.choice === domain ? primaryDomain.confidence : 0)
-    const p2 = secondaryDomain.probabilities[domain] ?? (secondaryDomain.choice === domain ? secondaryDomain.confidence : 0)
-    domainScores[domain] = Math.max(p1, p2 * 0.85)
+    const p1 = ownProbability(primaryDomain.probabilities, domain) ?? (primaryDomain.choice === domain ? primaryDomain.confidence : 0)
+    const p2 = ownProbability(secondaryDomain.probabilities, domain) ?? (secondaryDomain.choice === domain ? secondaryDomain.confidence : 0)
+    Object.defineProperty(domainScores, domain, {
+      value: clampUnit(Math.max(p1, p2 * 0.85)),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
   }
+  const scoreOfDomain = (domain: string): number => (Object.hasOwn(domainScores, domain) ? domainScores[domain] : 0)
   const selectedDomains = domains
-    .filter((domain) => (domainScores[domain] ?? 0) >= domainThreshold)
-    .sort((left, right) => (domainScores[right] ?? 0) - (domainScores[left] ?? 0))
+    .filter((domain) => scoreOfDomain(domain) >= domainThreshold)
+    .sort((left, right) => scoreOfDomain(right) - scoreOfDomain(left))
     .slice(0, 3)
 
   let targetScreenControl: { readonly label: string; readonly confidence: number } | undefined
@@ -669,7 +689,7 @@ export async function classifyPreTurn(input: {
         tokenize(candidate.label).some((word) => word !== domain && requestedTerm(word)))
       const directScore = evalResult !== undefined && isScoreRelevant(evalResult) ? rankScoreOf(evalResult) : 0
       const domainBoost = !explicitlyIrrelevant && hasEvidence && selectedDomains.includes(domain)
-        ? (domainScores[domain] ?? 0) * 0.6
+        ? scoreOfDomain(domain) * 0.6
         : 0
       const lexicalBoost = !explicitlyIrrelevant && candidate.lexicalScore > 0 ? Math.min(0.25, candidate.lexicalScore / 20) : 0
       const combined = Math.max(directScore, domainBoost + lexicalBoost)
