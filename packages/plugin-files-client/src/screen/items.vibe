@@ -11,7 +11,16 @@ export function nameContains(name: string, text: string): boolean {
 }
 
 export function compareFileNames(first: string, second: string): number {
-  return collator.compare(first, second)
+  // The collator is the phone's order of names, but it cannot tell some
+  // distinct names apart: composed and decomposed accents ("Caf\u00e9.pdf"
+  // vs "Cafe\u0301.pdf"), the Ohm sign vs Omega, and names differing only
+  // by an ignorable character (soft hyphen, word joiner, variation
+  // selector) all compare equal, so nameBefore was false both ways and
+  // those rows kept whatever order the host listed them in. Keep the
+  // collator's order first, then break its ties by the exact name in
+  // code-unit order, so the result cannot drift with locale and the same
+  // listing always shows the same way.
+  return collator.compare(first, second) || (first < second ? -1 : first > second ? 1 : 0)
 }
 
 export function itemKindOf(entry: { readonly directory: boolean; readonly mimeType: string }): Kind {
