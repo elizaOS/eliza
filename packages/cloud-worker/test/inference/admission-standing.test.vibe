@@ -1,0 +1,174 @@
+// spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"
+import { assert, describe, it } from "@effect/vitest"
+import { issueSession } from "../../src/identity/sessions.vibe"
+import { endKey } from "../../src/native-clients/grants.vibe"
+import { cachedGrantRefusal, loadInferenceGrant, type InferenceDecision } from "../../src/services/inference-admission.vibe"
+import { offerComplimentaryCompute } from "../../src/billing/grant-codes.vibe"
+import { reconcileSubscription } from "../../src/billing/subscriptions.vibe"
+import { Store, type Tx } from "../../src/store/connection.vibe"
+import { signedCaller } from "../support/caller.vibe"
+import { check, sql, testCloud } from "../support/cloud.vibe"
+
+function decisionTag(decision: InferenceDecision): string {
+  return decision.kind === "allowed"
+    ? `allowed:${decision.grant.caller.userId}`
+    : `${decision.refusal.code}/${decision.refusal.reason}`
+}
+
+function interceptingStore(base: Store.Shape, onSponsoredSelect: (tx: Tx) => void!any) {
+  let transactions = 0
+  let intercepted = false
+  const store: Store.Shape = {
+    location: base.location,
+    transaction: (body) => {
+      transactions += 1
+      return base.transaction(effect (tx: Tx) => {
+        const wrapped: Tx = {
+          script: tx.script,
+          query: (text, params) => effect {
+            const rows = try tx.query(text, params)
+            if (!intercepted && text.includes("FROM accounts a WHERE a.key=$1 AND a.organization_id=$2 AND a.status='active'")) {
+              intercepted = true
+              try onSponsoredSelect(tx)
+            }
+            return rows
+          }
+        }
+        return try body(wrapped)
+      })
+    }
+  }
+  return { store, count: () => transactions }
+}
+
+describe("Inference admission atomic standing and durable plan-end expiry", () => {
+  it.live("Refuses grant loading and rolls back sponsored assignment claims when a session, device key, or account is revoked mid-load", () => scoped(effect {
+    const cloud = try testCloud()
+    const now = try Clock.currentTimeMillis
+
+    // 1. Browser session logged out mid-load while a complimentary compute offer is pending
+    const sessionOwner = try signedCaller(cloud, "admit-session-logout")
+    const sessionEmail = "admit-session-logout@example.com"
+    try cloud.inside(cloud.store.transaction((tx) => offerComplimentaryCompute(tx, sessionEmail, now)))
+    try sql(cloud, "INSERT INTO cloud_sign_in_identities (provider, provider_subject, account_id) VALUES ('email', $1, $2)", [sessionEmail, sessionOwner.userId])
+    const session = try cloud.store.transaction((tx) => issueSession(tx, { ...sessionOwner, assurance: "SingleFactor", accountCreated: false, now }))
+    const sessionLogoutProxy = interceptingStore(cloud.store, (tx) =>
+      tx.query("UPDATE sessions SET live = false WHERE user_id = $1", [sessionOwner.userId])
+    )
+    const loggedOut = try cloud.inside(provideService(loadInferenceGrant(`Bearer ${session.accessToken}`, false), Store, sessionLogoutProxy.store))
+    const claimedAfterLogout = try sql(cloud, "SELECT id FROM personal_compute_grants WHERE user_id = $1", [sessionOwner.userId])
+    const offerStillUnclaimed = try sql(cloud, "SELECT claimed_user FROM complimentary_compute_assignments WHERE claimed_user = $1", [sessionOwner.userId])
+
+    // 2. Browser session epoch bumped mid-load
+    const epochOwner = try signedCaller(cloud, "admit-session-epoch")
+    const epochSession = try cloud.store.transaction((tx) => issueSession(tx, { ...epochOwner, assurance: "SingleFactor", accountCreated: false, now }))
+    const sessionEpochProxy = interceptingStore(cloud.store, (tx) =>
+      tx.query("UPDATE accounts SET sessions_revoked_before = sessions_revoked_before + 1 WHERE key = $1", [epochOwner.userId])
+    )
+    const epochRevoked = try cloud.inside(provideService(loadInferenceGrant(`Bearer ${epochSession.accessToken}`, false), Store, sessionEpochProxy.store))
+
+    // 3. Device key revoked (phase ended) mid-load
+    const deviceOwner = try signedCaller(cloud, "admit-device-revoke")
+    const deviceRevokeProxy = interceptingStore(cloud.store, effect (tx: Tx) => {
+      const [row] = try tx.query(
+        "SELECT g.key, g.state, g.phase, g.key_expires_at, g.device_epoch AS grant_epoch, a.device_epoch AS account_epoch FROM device_grants g JOIN accounts a ON a.key = g.user_id WHERE g.key = $1",
+        ["grant-admit-device-revoke"]
+      )
+      if (row !== undefined) try endKey(tx, row, now)
+    })
+    const deviceRevoked = try cloud.inside(provideService(loadInferenceGrant(deviceOwner.headers.authorization, false), Store, deviceRevokeProxy.store))
+
+    // 4. Device epoch bumped mid-load
+    const deviceEpochOwner = try signedCaller(cloud, "admit-device-epoch")
+    const deviceEpochProxy = interceptingStore(cloud.store, (tx) =>
+      tx.query("UPDATE accounts SET device_epoch = device_epoch + 1 WHERE key = $1", [deviceEpochOwner.userId])
+    )
+    const deviceEpochRevoked = try cloud.inside(provideService(loadInferenceGrant(deviceEpochOwner.headers.authorization, false), Store, deviceEpochProxy.store))
+
+    // 5. Account transitions to deleting mid-load
+    const deletingOwner = try signedCaller(cloud, "admit-account-deleting")
+    const deletingProxy = interceptingStore(cloud.store, (tx) =>
+      tx.query("UPDATE accounts SET status = 'deleting' WHERE key = $1", [deletingOwner.userId])
+    )
+    const accountDeleting = try cloud.inside(provideService(loadInferenceGrant(deletingOwner.headers.authorization, false), Store, deletingProxy.store))
+
+    try check(() => {
+      assert.deepStrictEqual(
+        [loggedOut, epochRevoked, deviceRevoked, deviceEpochRevoked, accountDeleting].map(decisionTag),
+        [
+          "AuthenticationRequired/CredentialRevoked",
+          "AuthenticationRequired/CredentialRevoked",
+          "AuthenticationRequired/CredentialRevoked",
+          "AuthenticationRequired/CredentialRevoked",
+          "AuthenticationRequired/CredentialRevoked"
+        ]
+      )
+      assert.strictEqual(sessionLogoutProxy.count(), 1)
+      assert.strictEqual(sessionEpochProxy.count(), 1)
+      assert.strictEqual(deviceRevokeProxy.count(), 1)
+      assert.strictEqual(deviceEpochProxy.count(), 1)
+      assert.strictEqual(deletingProxy.count(), 1)
+      assert.strictEqual(claimedAfterLogout.length, 0)
+      assert.strictEqual(offerStillUnclaimed.length, 0)
+    })
+  }), 120_000)
+
+  it.live("Caps durable-mode inference grant expiresAt at policy.ends for time-limited grants and subscriptions even when planIncludesUsage is false", () => scoped(effect {
+    const cloud = try testCloud()
+    const now = try Clock.currentTimeMillis
+
+    // 1. Time-limited paid grant ending 10 seconds from now (device key valid for 24h)
+    const grantOwner = try signedCaller(cloud, "admit-grant-expiry")
+    const grantEndsAt = now + 10_000
+    try sql(
+      cloud,
+      "INSERT INTO grants (id, organization_id, family, plan_key, effective_from, effective_until, created_at) VALUES ($1, $2, 'promo', 'pro_monthly', $3, $4, $3)",
+      ["grant-expiring-1", grantOwner.organizationId, now - 1_000, grantEndsAt]
+    )
+    const grantDecision = try cloud.inside(loadInferenceGrant(grantOwner.headers.authorization, false))
+
+    // 2. Active paid subscription whose period ends 12 seconds from now
+    const subOwner = try signedCaller(cloud, "admit-sub-expiry")
+    const subEndsAt = now + 12_000
+    const subStartsAt = subEndsAt - 30 * 86_400_000
+    try cloud.inside(cloud.store.transaction((tx) => reconcileSubscription(tx, subOwner.organizationId, {
+      customerId: "cus_admit_sub",
+      subscriptionId: "sub_admit_sub",
+      plan: "pro_monthly",
+      status: "active",
+      startsAt: subStartsAt,
+      endsAt: subEndsAt,
+      cancelAtPeriodEnd: true,
+      latestInvoice: "PeriodInvoicePaid",
+      payment: { id: "in_admit_sub", startsAt: subStartsAt, endsAt: subEndsAt, condition: "paid" }
+    }, now, { kind: "Checkout", checkoutId: "cmd_admit_sub_1" })))
+    const subDecision = try cloud.inside(loadInferenceGrant(subOwner.headers.authorization, false))
+
+    // 3. Free account (NoPlanEnd) retains full credential expiry
+    const freeOwner = try signedCaller(cloud, "admit-free-expiry")
+    const freeDecision = try cloud.inside(loadInferenceGrant(freeOwner.headers.authorization, false))
+
+    try check(() => {
+      assert.strictEqual(grantDecision.kind, "allowed")
+      if (grantDecision.kind === "allowed") {
+        assert.strictEqual(grantDecision.grant.planKey, "ProMonthly")
+        assert.strictEqual(grantDecision.grant.expiresAt, grantEndsAt)
+        const refusedAfterEnd = cachedGrantRefusal({ ...grantDecision.grant, checkedAt: now }, grantEndsAt + 1_000)
+        assert.strictEqual(refusedAfterEnd?.refusal.code, "ServiceUnavailable")
+      }
+      assert.strictEqual(subDecision.kind, "allowed")
+      if (subDecision.kind === "allowed") {
+        assert.strictEqual(subDecision.grant.planKey, "ProMonthly")
+        assert.strictEqual(subDecision.grant.expiresAt, subEndsAt)
+        const refusedAfterEnd = cachedGrantRefusal({ ...subDecision.grant, checkedAt: now }, subEndsAt + 1_000)
+        assert.strictEqual(refusedAfterEnd?.refusal.code, "ServiceUnavailable")
+      }
+      assert.strictEqual(freeDecision.kind, "allowed")
+      if (freeDecision.kind === "allowed") {
+        assert.strictEqual(freeDecision.grant.planKey, "Free")
+        const credEnd = freeDecision.grant.caller.kind === "deviceKey" ? freeDecision.grant.caller.expiresAt : freeDecision.grant.caller.accessExpiresAt
+        assert.strictEqual(freeDecision.grant.expiresAt, credEnd)
+      }
+    })
+  }), 120_000)
+})
