@@ -241,7 +241,9 @@ export class TodosService extends Service {
   }
 
   override stop(): Promise<void> {
-    if (this.runtime) runtimeTodoServices.delete(this.runtime)
+    if (this.runtime && runtimeTodoServices.get(this.runtime) === this) {
+      runtimeTodoServices.delete(this.runtime)
+    }
     return Promise.resolve()
   }
 
