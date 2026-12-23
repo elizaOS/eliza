@@ -199,7 +199,8 @@ schema HistoryRow { id: string; appLabel: string; at: number; state: string }
 schema History { items: HistoryRow[] }
 schema Row { id: string; revision: string; source: "own" | "external"; kind?: string; appLabel: string; title: string; text: string; at: number; clearable: boolean; canOpen: boolean; redacted?: boolean }
 schema Rows { items: Row[]; scope: string }
-schema Outcome { id: string; status: "requested" | "unavailable" }
+const OutcomeText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+schema Outcome { id: OutcomeText; status: "requested" | "unavailable" }
 schema Outcomes { outcomes: Outcome[] }
 const Done = Schema.Unknown
 
