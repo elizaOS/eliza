@@ -269,6 +269,7 @@ export function bearerToken(headers: Readonly<Record<string, string>>): string |
 
 /** Verify an OAuth2 PKCE S256 verifier against its base64url challenge using timing-safe comparison. */
 export function verifyPkceS256(verifier: string, challenge: string): boolean {
+  if (!/^[A-Za-z0-9\-._~]{43,128}$/.test(verifier)) return false;
   const digest = Buffer.from(createHash("sha256").update(verifier, "ascii").digest("base64url"), "utf8");
   const expected = Buffer.from(challenge, "utf8");
   if (digest.byteLength !== expected.byteLength) return false;
