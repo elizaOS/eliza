@@ -1026,6 +1026,16 @@ class InvalidFaultError extends Error {
   }
 }
 
+function validateFaultRetryAfter(retryAfter: number | undefined): number | undefined {
+  if (retryAfter === undefined) return undefined;
+  if (!Number.isInteger(retryAfter) || retryAfter < 0) {
+    throw new InvalidFaultError(
+      `Invalid fault retryAfter ${String(retryAfter)}: expected non-negative integer seconds`,
+    );
+  }
+  return retryAfter;
+}
+
 function validateFaultStatus(status: number | undefined): number | undefined {
   if (status === undefined) return undefined;
   if (!Number.isInteger(status) || status < 100 || status > 599) {
@@ -1068,7 +1078,7 @@ export class FaultArmory {
       path: rule.path,
       namespace: rule.namespace ? sanitizeNamespace(rule.namespace) : undefined,
       status,
-      retryAfter: rule.retryAfter,
+      retryAfter: validateFaultRetryAfter(rule.retryAfter),
       ...(headers ? { headers } : {}),
       body: rule.body,
       remaining: Math.max(0, remaining),
@@ -1345,12 +1355,19 @@ function armFaultsFromParams(
     }
     const status = rawStatus ?? (delayMs === undefined && !stall && !dropConnection ? 503 : undefined);
     const headers = sanitizeHeadersRecord(rec.headers);
+    const rawRetryAfter = rec.retryAfter ?? rec.retry_after;
+    const retryAfter = asNumber(rawRetryAfter);
+    if (rawRetryAfter !== undefined && retryAfter === undefined) {
+      throw new InvalidFaultError(
+        `Invalid fault retryAfter ${String(rawRetryAfter)}: expected non-negative integer seconds`,
+      );
+    }
     faults.arm({
       method: asString(rec.method),
       path: faultPath,
       namespace: sanitizeNamespace(asString(rec.namespace)) ?? explicitNamespace,
       status,
-      retryAfter: asNumber(rec.retryAfter ?? rec.retry_after),
+      retryAfter,
       ...(headers ? { headers } : {}),
       body: rec.body,
       remaining: asNumber(rec.remaining ?? rec.count) ?? 1,
