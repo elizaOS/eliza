@@ -156,6 +156,33 @@ describe("Composite controls and dependency graph (spec/form/index.md, \"Composi
   }))
   try Effect.try(() => assert.strictEqual(Exit.isFailure(parentThenLeaf), true))
 
+    const groupDependency = try resolveFormDefinition({
+      formId: "group-dependency",
+      controls: [
+        {
+          name: "billing",
+          children: [
+            { name: "country", required: true },
+            { name: "zip", required: true },
+          ],
+        },
+        { name: "review", required: true, dependsOn: ["billing"] },
+      ],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(groupDependency.order, ["billing.country", "billing.zip", "review"])
+      assert.deepStrictEqual(groupDependency.fieldMap.get("review")?.dependsOn, ["billing.country", "billing.zip"])
+    })
+    const groupPartial = evaluateFormVisibility(groupDependency, [
+      { question: "billing.country", answerText: "US", certainty: "ConfirmedAnswer" },
+    ])
+    try Effect.try(() => assert.deepStrictEqual(groupPartial.visible, ["billing.country", "billing.zip"]))
+    const groupComplete = evaluateFormVisibility(groupDependency, [
+      { question: "billing.country", answerText: "US", certainty: "ConfirmedAnswer" },
+      { question: "billing.zip", answerText: "78701", certainty: "ConfirmedAnswer" },
+    ])
+    try Effect.try(() => assert.deepStrictEqual(groupComplete.visible, ["billing.country", "billing.zip", "review"]))
+
     const protoNamed = try resolveFormDefinition({
       formId: "proto-named",
       controls: [

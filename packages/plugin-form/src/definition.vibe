@@ -87,6 +87,7 @@ effect function collectControls(
   parentDeps: readonly string[],
   out: NormalizedFormField[],
   seen: Set<string>,
+  composites: Set<string>,
 ): void!InvalidFormDefinition {
   for (const control of controls) {
     const rawParts = splitPathParts(control.name)
@@ -102,7 +103,8 @@ effect function collectControls(
       if (!normalizedDeps.includes(depPath)) normalizedDeps.push(depPath)
     }
     if (control.children !== undefined && control.children.length > 0) {
-      try collectControls(control.children, segments, path, normalizedDeps, out, seen)
+      composites.add(path)
+      try collectControls(control.children, segments, path, normalizedDeps, out, seen, composites)
     } else {
       out.push({
         path,
@@ -155,12 +157,22 @@ export effect function resolveFormDefinition(input: FormDefinitionInput): Resolv
   if (!Number.isInteger(ttlMs) || ttlMs <= 0) {
     throw new InvalidFormDefinition({ reason: "Form ttlMs must be a positive integer." })
   }
-  const fields: NormalizedFormField[] = []
+  const collected: NormalizedFormField[] = []
   const seen = new Set<string>()
-  try collectControls(input.controls, [], undefined, [], fields, seen)
-  if (fields.length === 0) {
+  const composites = new Set<string>()
+  try collectControls(input.controls, [], undefined, [], collected, seen, composites)
+  if (collected.length === 0) {
     throw new InvalidFormDefinition({ reason: "Form definition must declare at least one leaf control." })
   }
+  // A dependency may name a composite control: it is satisfied by that
+  // group's leaf fields, so expand it to them (excluding the field itself
+  // when it belongs to the group it depends on).
+  const fields: NormalizedFormField[] = collected.map((field) => ({
+    ...field,
+    dependsOn: [...new Set(field.dependsOn.flatMap((dep) => composites.has(dep)
+      ? collected.filter((leaf) => leaf.path.startsWith(`${dep}.`) && leaf.path !== field.path).map((leaf) => leaf.path)
+      : [dep]))],
+  }))
   const fieldMap = new Map<string, NormalizedFormField>(fields.map((f) => [f.path, f] as const))
   const edges: DependencyEdge[] = []
   const dependents = new Map<string, string[]>()
