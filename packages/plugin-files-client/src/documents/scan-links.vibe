@@ -13,7 +13,7 @@ module browser {
 import { addScanLink, initial, machineOver, type LinkStatus, type ScanLinkReview } from "../../gen/files__scan__links.effect.vibe"
 import { parsedUrl } from browser
 
-const token = /(?:^|[\s([{"'])((?:https?:\/\/|www\.)[^\s<>"'`]+)/gi
+const token = /(?:^|[\s([{"'<])((?:https?:\/\/|www\.)[^\s<>"'`]+)/gi
 const closers: readonly (readonly [string, string])[] = [[")", "("], ["]", "["], ["}", "{"]]
 
 function trimmed(raw: string): string {
