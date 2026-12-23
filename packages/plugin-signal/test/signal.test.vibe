@@ -474,6 +474,12 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
   const pGroup = (try agent.pending()).pending
   const dGroup = pGroup !== undefined ? try agent.approve(pGroup.id, pGroup.revision) : undefined
   const groupsPage = try account.chats({ filter: "groups", query: "", cursor: "", limit: 10 })
+  const badDelete = try agent.propose({ opKind: "DeleteMsg", chat: "aci:alice", targetMsg: 0, text: "everyone" })
+  const dBadDelete = try agent.approve(badDelete.proposal.id, badDelete.proposal.revision)
+  const badTimer = try agent.propose({ opKind: "SetTimer", chat: "aci:alice", targetMsg: 0, text: "12345" })
+  const dBadTimer = try agent.approve(badTimer.proposal.id, badTimer.proposal.revision)
+  const badAdminOnly = try agent.propose({ opKind: "ManageGroup", chat: "aci:alice", targetMsg: 0, text: JSON.stringify({ op: "admin-only", target: "yes" }) })
+  const dBadAdminOnly = try agent.approve(badAdminOnly.proposal.id, badAdminOnly.proposal.revision)
 
   const wVerify = try tryPromise(() => invokeAction(actions, "SIGNAL_VERIFY_SAFETY_NUMBER", { chat: "aci:alice" }))
   const pVerify = (try agent.pending()).pending
@@ -544,6 +550,9 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
     assert.strictEqual(dDel?.told, "Delivered")
     assert.strictEqual(dChat?.told, "Delivered")
     assert.strictEqual(dGroup?.told, "Delivered")
+    assert.strictEqual(dBadDelete.told, "NotDelivered")
+    assert.strictEqual(dBadTimer.told, "NotDelivered")
+    assert.strictEqual(dBadAdminOnly.told, "NotDelivered")
     assert.strictEqual(groupsPage.chats[0]?.title, "Ops: 2026")
     assert.strictEqual(groupsPage.chats[0]?.members?.length, 2)
     assert.strictEqual(dVerify?.told, "Delivered")
