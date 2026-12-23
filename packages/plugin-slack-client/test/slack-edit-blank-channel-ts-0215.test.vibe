@@ -1,0 +1,14 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackEditWire } from "../src/wire.schema.vibe"
+
+it("no Slack message is edited in a blank channel at a blank time", () => {
+  const edit = { channel: "C1", ts: "1700000000.000100", text: "corrected" }
+  const decode = Schema.decodeUnknownOption(SlackEditWire)
+  assert.isTrue(Option.isNone(decode({ ...edit, channel: "" })))
+  assert.isTrue(Option.isNone(decode({ ...edit, channel: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...edit, ts: "" })))
+  assert.isTrue(Option.isNone(decode({ ...edit, ts: "\t" })))
+  assert.isTrue(Option.isSome(decode(edit)))
+  assert.isTrue(Option.isSome(decode({ ...edit, text: "" })))
+})
