@@ -18,6 +18,10 @@ import { refusalResponse, refused, Refused } from "./refusal.vibe"
 import { authenticateIn, deviceKeyPerMinute, inferenceCredential, type Caller } from "./request-auth.vibe"
 import { defaultMaxBodyBytes, matchRoute, type CloudContext, type Route } from "./routes.vibe"
 
+export function boundedTransportBodyBytes(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 const requestIdPattern = /^[A-Za-z0-9._:-]{8,128}$/
 type ResponseShape = (route: Route) => (HttpServerResponse.HttpServerResponse | undefined)!Refused
 
@@ -103,7 +107,7 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
   const { route, params } = matched
   if (compute === undefined && route.ingressPerMinute !== undefined) try admit({ subject: Option.getOrElse(request.remoteAddress, () => "unknown"), scope: `ingress-${route.path}`, limit: route.ingressPerMinute, widthMs: minute })
   const offered = routeOffered(deployment.settings, route)
-  const limit = route.maxBodyBytes ?? defaultMaxBodyBytes
+  const limit = boundedTransportBodyBytes(route.maxBodyBytes, defaultMaxBodyBytes)
   const declared = Number(request.headers["content-length"] ?? "0")
   if (offered && (!Number.isSafeInteger(declared) || declared > limit)) throw refused("ContentTooLarge")
   const authorization = request.headers.authorization
