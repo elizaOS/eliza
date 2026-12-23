@@ -28,7 +28,7 @@ const Status = Schema.Union([
   }),
 ])
 const Response = Schema.Struct({ status: Schema.Int, data: Schema.Unknown })
-schema CallId { id: string }
+const CallId = Schema.Struct({ id: Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== "")) })
 schema Abort { aborted: boolean }
 const delivered = { id: Schema.String, index: Schema.Int }
 const failed = { id: Schema.String, kind: Schema.Literal("failed"), code: Schemas.FailCode }
