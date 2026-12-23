@@ -820,6 +820,12 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
     assert.deepStrictEqual(batchOut[0], [])
     assert.isTrue(batchOut[1]!.some((s) => s.value === "Nadia"))
     assert.isTrue(batchOut[2]!.some((s) => s.value === "Nadia"))
+    const malformedSingle = try exit(Effect.tryPromise(() => recognizer.recognize("Patient Nadia checked in.\uD800")))
+    assert.isTrue(Exit.isFailure(malformedSingle))
+    const malformedBatch = try exit(Effect.tryPromise(() =>
+      recognizer.recognizeBatch(["Patient Nadia checked in.", "Follow up with Nadia tomorrow.\uD800"]),
+    ))
+    assert.isTrue(Exit.isFailure(malformedBatch))
     assert.deepStrictEqual(calls.filter((entry) => entry.startsWith("warmPii")), ["warmPii nym-pii-multilingual-small"])
     const replyEnabled = try promise(() =>
       withOwnerReplyScope("pii-toggle-room-1", (restore) =>

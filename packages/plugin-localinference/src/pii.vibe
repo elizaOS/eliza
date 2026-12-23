@@ -241,7 +241,7 @@ export function createLocalPiiController(
               loaded = true
               return toEntitySpans(result)
             }) catch effect (failure) => {
-              if (failure._tag === "PiiScrubRefused") return []
+              if (failure._tag === "PiiScrubRefused" && failure.reason !== "malformed-input") return []
               loaded = false
               throw failure
             }
@@ -281,7 +281,7 @@ export function createLocalPiiController(
               }
               return results
             }) catch effect (failure) => {
-              if (failure._tag === "PiiScrubRefused") return results
+              if (failure._tag === "PiiScrubRefused" && failure.reason !== "malformed-input") return results
               loaded = false
               throw failure
             }
