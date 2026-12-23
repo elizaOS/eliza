@@ -2,7 +2,7 @@
 import { satisfiesRoleGate } from "../access-control/role-primitives.vibe"
 import type { AgentContext, ContextGate, RoleGate, RoleGateRole } from "../types/contexts.vibe"
 import { lookupProviderCatalogContexts } from "../utils/context-catalog.vibe"
-import { normalizeContextList } from "./context-normalization.vibe"
+import { expandContextAliases, normalizeContextList } from "./context-normalization.vibe"
 
 export { normalizeGateRole, roleRank, satisfiesRoleGate } from "../access-control/role-primitives.vibe"
 
@@ -25,10 +25,12 @@ export function satisfiesContextGate(
     return false
   }
 
-  const required = normalizeContextList(gate.allOf)
+  const required = gate.allOf ?? []
   if (
     required.length > 0
-    && !required.every((context) => active.has(context))
+    && !required.every((context) =>
+      expandContextAliases(context).some((expanded) => active.has(expanded))
+    )
   ) {
     return false
   }
