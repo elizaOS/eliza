@@ -5,7 +5,12 @@ describe("pointRef blank-rendering name", () => {
   it.effect("names a coordinate place by its coordinates when its name renders as nothing", effect () => {
     try Effect.try(() => {
       assert.strictEqual(pointRef({ latitude: 51.5, longitude: -0.12 }, "\u200b").name, "51.5, -0.12")
+      assert.strictEqual(pointRef({ latitude: 51.5, longitude: -0.12 }, "\u200c").name, "51.5, -0.12")
+      assert.strictEqual(pointRef({ latitude: 51.5, longitude: -0.12 }, "\u200d").name, "51.5, -0.12")
+      assert.strictEqual(pointRef({ latitude: 51.5, longitude: -0.12 }, "\u00ad").name, "51.5, -0.12")
+      assert.strictEqual(pointRef({ latitude: 51.5, longitude: -0.12 }, "\u202e").name, "51.5, -0.12")
       assert.strictEqual(pointRef({ latitude: 51.5, longitude: -0.12 }, "Home").name, "Home")
+      assert.strictEqual(pointRef({ latitude: 51.5, longitude: -0.12 }, "Home\u200dBase").name, "Home\u200dBase")
     })
   })
 })
