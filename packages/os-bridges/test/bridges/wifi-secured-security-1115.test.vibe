@@ -1,0 +1,38 @@
+// spec/os/android/wifi.md, "A scan offers one row per disclosed network name, the strongest usable one"
+import { assert, it } from "@effect/vitest"
+import { wifiClient } from "../../src/bridges/wifi.vibe"
+import type { WiFiPlugin } from "../../src/bridges/definitions/wifi.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no Wi-Fi network is read whose secured flag contradicts its security", () => effect {
+  let reply: unknown
+  const wifi = wifiClient({
+    listAvailableNetworks: async () => reply,
+    getConnectedNetwork: async () => reply,
+  } as unknown as WiFiPlugin)
+  const row = { ssid: "Home", bssid: "aa:bb:cc:dd:ee:ff", rssi: -50, frequency: 2412, capabilities: "[ESS]" }
+
+  for (const network of [
+    { ...row, secured: true, security: "open" },
+    { ...row, secured: false, security: "wpa2" },
+    { ...row, secured: false, security: "wpa3" },
+    { ...row, secured: false, security: "eap" },
+    { ...row, secured: false, security: "wep" },
+  ]) {
+    reply = { networks: [network] }
+    assert.strictEqual(try promise(() => failureOf(wifi.listAvailableNetworks())), "MalformedReply")
+    reply = { network }
+    assert.strictEqual(try promise(() => failureOf(wifi.getConnectedNetwork())), "MalformedReply")
+  }
+  for (const network of [
+    { ...row, secured: false, security: "open" },
+    { ...row, secured: true, security: "wpa2" },
+    { ...row, secured: true, security: "owe" },
+    { ...row, secured: false, security: "owe" },
+    { ...row, secured: true },
+  ]) {
+    reply = { network }
+    assert.strictEqual((try promise(() => wifi.getConnectedNetwork())).network?.ssid, "Home")
+  }
+})
