@@ -125,7 +125,7 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
     forceNew: creationForcesNew(request.forceNew === true, format !== undefined, request.creationId !== undefined),
     plainMatch: plain !== undefined,
   }
-  const existing = kept ?? plain
+  const existing = keptActive ?? plain ?? keptTrashed
   if (keptTrashed !== undefined && plain === undefined && !replay.forceNew && creationReturnsExisting(replay)) {
     throw refused("NOTES_NOT_FOUND", "The note this creation made is in Recently deleted, so it was not saved again. Restore it or create a new note.")
   }
