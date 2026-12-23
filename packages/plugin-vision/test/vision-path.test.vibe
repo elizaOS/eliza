@@ -1,0 +1,40 @@
+// spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"
+import { assert, it } from "@effect/vitest"
+import { resolveCaptureCommand } from "../src/index.vibe"
+
+module node {
+  import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { delimiter, join } from "node:path"
+
+  export async function withRelativePathGrim(run: (expectedBin: string) => Promise<void>): Promise<void> {
+    const root = await mkdtemp(join(tmpdir(), "eliza-vision-relative-path-"))
+    const tools = join(root, "tools")
+    const previousPath = process.env.PATH
+    const previousCwd = process.cwd()
+    try {
+      await mkdir(tools)
+      await writeFile(join(root, "grim"), "#!/bin/sh\n")
+      await chmod(join(root, "grim"), 0o755)
+      const expectedBin = join(tools, "grim")
+      await writeFile(expectedBin, "#!/bin/sh\n")
+      await chmod(expectedBin, 0o755)
+      process.chdir(root)
+      process.env.PATH = [".", "tools", tools].join(delimiter)
+      await run(expectedBin)
+    } finally {
+      process.chdir(previousCwd)
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+      await rm(root, { recursive: true, force: true })
+    }
+  }
+}
+import { withRelativePathGrim } from node
+
+it('takes no capture tool from a relative PATH entry (spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene")', async () => {
+  await withRelativePathGrim(async (expectedBin) => {
+    const linuxScreen = resolveCaptureCommand("linux", "ScreenSource", "/dev/video0", "/tmp/a.png")
+    assert.strictEqual(linuxScreen.bin, expectedBin)
+  })
+})
