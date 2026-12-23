@@ -1,0 +1,106 @@
+// spec/core/views.md, "Completion requires matching request renderer installation and view identities"
+//
+// One shared reader for the view interaction words a request is
+// routed and authorised by: the client id word carried in message
+// metadata, and the standard / read-only / agent-surface
+// capability id words.
+//
+// Client ids use the shipped grammar `[A-Za-z0-9._-]{1,128}`
+// without trimming (spec/core/views.md), so a padded id names no
+// client, exactly as before. An id made only of separators
+// ("...", "---", "._-") also names no client: it carries no
+// identity character at all. Only a string is an id; a value that
+// merely stringifies to one names no client.
+//
+// The id is read from own data fields only -- message, content,
+// metadata and viewClientId each declared as own data on a plain
+// record, read once. An inherited or accessor field, a non-plain
+// carrier (array, Date, class instance), a throwing getter or a
+// missing message names no client instead of being believed or
+// crashing the read.
+//
+// Capability id sets are exact words, so the exported sets and
+// the standard capability map are frozen against widening: a
+// read-only set that any importer could add "click-element" to
+// is not read-only, and a standard map whose GET_STATE could be
+// rewritten to a mutating id misroutes every later check.
+
+const VIEW_CLIENT_ID_WORD = /^[A-Za-z0-9._-]{1,128}$/
+const VIEW_CLIENT_ID_IDENTITY = /[A-Za-z0-9]/
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false
+  }
+  try {
+    const proto = Object.getPrototypeOf(value)
+    return proto === null || proto === Object.prototype
+  } catch {
+    return false
+  }
+}
+
+function readOwnDataField(
+  record: Record<string, unknown>,
+  key: string,
+): unknown {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key)
+    if (!descriptor || !("value" in descriptor)) return undefined
+    return descriptor.value
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A view client id word in the shipped grammar, carrying at
+ * least one identity character, or undefined when the value
+ * names no client. No trimming, no case folding.
+ */
+export function readViewClientIdWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (!VIEW_CLIENT_ID_WORD.test(value)) return undefined
+  if (!VIEW_CLIENT_ID_IDENTITY.test(value)) return undefined
+  return value
+}
+
+/**
+ * The client id word a message names in its content metadata,
+ * read from own data fields on plain records only. Anything
+ * unreadable names no client.
+ */
+export function readViewClientIdWordFromMessage(
+  message: unknown,
+): string | undefined {
+  if (!isPlainRecord(message)) return undefined
+  const content = readOwnDataField(message, "content")
+  if (!isPlainRecord(content)) return undefined
+  const metadata = readOwnDataField(content, "metadata")
+  if (!isPlainRecord(metadata)) return undefined
+  return readViewClientIdWord(readOwnDataField(metadata, "viewClientId"))
+}
+
+class FrozenCapabilitySet extends Set<string> {
+  override add(_value: string): this {
+    return this
+  }
+
+  override delete(_value: string): boolean {
+    return false
+  }
+
+  override clear(): void {}
+}
+
+/**
+ * A capability id set no importer can widen, shrink or clear.
+ * Membership, size and iteration read exactly as a plain set.
+ */
+export function frozenViewCapabilityIds(
+  ids: readonly string[],
+): ReadonlySet<string> {
+  const set = new FrozenCapabilitySet()
+  for (const id of ids) Set.prototype.add.call(set, id)
+  return Object.freeze(set)
+}
