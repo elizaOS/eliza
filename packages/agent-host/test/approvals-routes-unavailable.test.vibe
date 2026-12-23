@@ -1,0 +1,59 @@
+// spec/agent/approvals.md, "Story: See the requests waiting for me"; spec/agent/approvals.md, "Story: Resolve what I reviewed, only on the screen"
+import { assert, it } from "@effect/vitest"
+import { approvalRoutes, type ApprovalsPort } from "../src/approvals/routes.vibe"
+
+module node {
+  import type { RouteInput } from "@elizaos/agent"
+
+  export function routeInput(
+    queryEntries: readonly (readonly [string, string])[] = [],
+    params: readonly (readonly [string, string])[] = [],
+    body?: unknown,
+  ): RouteInput {
+    return {
+      parameters: new Map(params),
+      query: new Map(queryEntries),
+      headers: new Map(),
+      body,
+      rawBodyBytes: 0,
+      signal: new AbortController().signal,
+    }
+  }
+}
+import { routeInput } from node
+
+it.effect("approvalRoutes maps port failures (ApprovalsFailed) to 503 approvals_unavailable instead of unhandled rejections", effect () => {
+  const failingPort: ApprovalsPort = {
+    list: () => Promise.reject(new Error("storage offline")),
+    resolve: () => Promise.reject(new Error("storage offline")),
+  }
+  const routes = approvalRoutes(failingPort, "owner-1")
+  const listRoute = routes.find((r) => r.method === "GET" && r.path === "/api/approvals")!
+  const resolveRoute = routes.find((r) => r.method === "POST" && r.path === "/api/approvals/{id}/resolve")!
+
+  const listed = try Effect.promise(() => Promise.resolve(listRoute.handler(routeInput())))
+  const resolved = try Effect.promise(() => Promise.resolve(resolveRoute.handler(routeInput([], [["id", "req-1"]], { decision: "approve", revision: "rev-1" }))))
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(listed, { status: 503, body: { error: "approvals_unavailable" } })
+    assert.deepStrictEqual(resolved, { status: 503, body: { error: "approvals_unavailable" } })
+  })
+})
+
+it.effect("approvalRoutes preserves normal 200 and refusal responses when port succeeds", effect () => {
+  const okPort: ApprovalsPort = {
+    list: async () => [],
+    resolve: async () => ({ kind: "refused", requestId: "req-1", refusal: "Stale" }),
+  }
+  const routes = approvalRoutes(okPort, "owner-1")
+  const listRoute = routes.find((r) => r.method === "GET" && r.path === "/api/approvals")!
+  const resolveRoute = routes.find((r) => r.method === "POST" && r.path === "/api/approvals/{id}/resolve")!
+
+  const listed = try Effect.promise(() => Promise.resolve(listRoute.handler(routeInput())))
+  const resolved = try Effect.promise(() => Promise.resolve(resolveRoute.handler(routeInput([], [["id", "req-1"]], { decision: "approve", revision: "rev-1" }))))
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(listed, { status: 200, body: { ownerEntityId: "owner-1", approvals: [] } })
+    assert.deepStrictEqual(resolved, { status: 409, body: { error: "stale_revision" } })
+  })
+})
