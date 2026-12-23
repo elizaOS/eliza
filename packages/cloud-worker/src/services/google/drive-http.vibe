@@ -51,6 +51,10 @@ const driveRequestTimeout = 15 * millisPerSecond
 const defaultJsonMaxBytes = 4 * 1024 * 1024
 const defaultErrorMaxBytes = 64 * 1024
 
+export function boundedDriveMaxBytes(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 interface GoogleErrorDetail {
   readonly status: string
   readonly reason: string
@@ -210,7 +214,7 @@ export effect function driveJson(accessToken: string, method: DriveMethod, path:
     return req
   }, idempotentOrRead)
   if (response.status === 204) return null
-  const limit = response.status >= 200 && response.status < 300 ? (options.maxBytes ?? defaultJsonMaxBytes) : defaultErrorMaxBytes
+  const limit = response.status >= 200 && response.status < 300 ? boundedDriveMaxBytes(options.maxBytes, defaultJsonMaxBytes) : defaultErrorMaxBytes
   const text = boundedText(response, limit) catch effect (failure) => {
     if (failure instanceof ProviderBodyTooLarge) throw refused("ContentTooLarge")
     throw refused("ProviderUnavailable")
