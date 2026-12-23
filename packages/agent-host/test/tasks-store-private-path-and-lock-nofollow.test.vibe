@@ -7,7 +7,7 @@ module node {
   import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
-  import { releaseLock, takeLock } from "../src/tasks/store.vibe"
+  import { privatePath, releaseLock, takeLock } from "../src/tasks/store.vibe"
 
   export function testTakeLockOwnPropsAndFifo() {
     const dir = mkdtempSync(join(tmpdir(), "eliza-task-lock-"))
@@ -49,11 +49,33 @@ module node {
       symlinkSync(target, symLock)
       const symClaimed = takeLock(symLock)
 
+      // 4. Simulate platforms without O_NOFOLLOW (e.g. Windows): both takeLock and privatePath must still reject symlinks
+      //    and verify dev/ino identity while admitting genuine regular private files.
+      const noFollowMissing = { O_NOFOLLOW: undefined }
+      const symClaimedWithoutNoFollow = takeLock(symLock, noFollowMissing)
+      const staleLock = join(dir, "stale-fallback.lock")
+      writeFileSync(staleLock, JSON.stringify({ pid: 999_999_999, owner: "dead" }), { mode: 0o600 })
+      const staleClaimedWithoutNoFollow = takeLock(staleLock, noFollowMissing)
+      if (staleClaimedWithoutNoFollow !== undefined) releaseLock(staleClaimedWithoutNoFollow)
+
+      const privTarget = join(dir, "real-target.sqlite")
+      writeFileSync(privTarget, "", { mode: 0o600 })
+      const symPrivFile = join(dir, "symlink.sqlite")
+      symlinkSync(privTarget, symPrivFile)
+      const symPrivateWithoutNoFollow = privatePath(dir, symPrivFile, noFollowMissing)
+      const newPrivateWithoutNoFollow = privatePath(dir, join(dir, "fresh.sqlite"), noFollowMissing)
+      const existingPrivateWithoutNoFollow = privatePath(dir, privTarget, noFollowMissing)
+
       return {
         claimedWithPollutedPid: claimedWithPollutedPid !== undefined,
         fifoTested,
         fifoClaimed: fifoClaimed !== undefined,
         symClaimed: symClaimed !== undefined,
+        symClaimedWithoutNoFollow: symClaimedWithoutNoFollow !== undefined,
+        staleClaimedWithoutNoFollow: staleClaimedWithoutNoFollow !== undefined,
+        symPrivateWithoutNoFollow,
+        newPrivateWithoutNoFollow,
+        existingPrivateWithoutNoFollow,
       }
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -68,5 +90,10 @@ it.effect("takeLock ignores inherited Object.prototype.pid, refuses symlinks, an
     assert.isFalse(res.claimedWithPollutedPid)
     assert.isFalse(res.symClaimed)
     if (res.fifoTested) assert.isFalse(res.fifoClaimed)
+    assert.isFalse(res.symClaimedWithoutNoFollow)
+    assert.isTrue(res.staleClaimedWithoutNoFollow)
+    assert.isFalse(res.symPrivateWithoutNoFollow)
+    assert.isTrue(res.newPrivateWithoutNoFollow)
+    assert.isTrue(res.existingPrivateWithoutNoFollow)
   })
 })

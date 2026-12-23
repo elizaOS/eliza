@@ -106,12 +106,15 @@ module node {
 
   const heldOwners = new Set<string>()
 
-  function holderGone(path: string): boolean {
-    if (fsConstants.O_NOFOLLOW === undefined) {
-      const pre = lstatSync(path)
-      if (!pre.isFile()) return false
-    }
-    const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0)
+  export interface OpenNoFollowConstants {
+    readonly O_NOFOLLOW?: number
+    readonly O_NONBLOCK?: number
+  }
+
+  function holderGone(path: string, openConstants: OpenNoFollowConstants = fsConstants): boolean {
+    const pre = openConstants.O_NOFOLLOW === undefined ? lstatSync(path) : undefined
+    if (pre !== undefined && (pre.isSymbolicLink() || !pre.isFile())) return false
+    const flags = fsConstants.O_RDONLY | (openConstants.O_NOFOLLOW ?? 0) | (openConstants.O_NONBLOCK ?? 0)
     let fd: number
     try {
       fd = openSync(path, flags)
@@ -124,6 +127,11 @@ module node {
     try {
       status = fstatSync(fd)
       if (!status.isFile()) return false
+      if (pre !== undefined) {
+        if (status.dev !== pre.dev || status.ino !== pre.ino) return false
+        const post = lstatSync(path, { throwIfNoEntry: false })
+        if (post === undefined || post.isSymbolicLink() || post.dev !== status.dev || post.ino !== status.ino) return false
+      }
       raw = readFileSync(fd, "utf8")
     } finally {
       closeSync(fd)
@@ -172,7 +180,7 @@ module node {
     }
   }
 
-  export function takeLock(path: string): LockIdentity | undefined {
+  export function takeLock(path: string, openConstants: OpenNoFollowConstants = fsConstants): LockIdentity | undefined {
     const owner = randomUUID()
     const payload = JSON.stringify({ pid: process.pid, start: processStart(process.pid), owner })
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -185,7 +193,7 @@ module node {
       }
       let stale: boolean
       try {
-        stale = holderGone(path)
+        stale = holderGone(path, openConstants)
       } catch (error) {
         if (isError(error, "ENOENT")) continue
         throw error
@@ -214,15 +222,38 @@ module node {
     if (lockIntact(lock)) unlinkSync(lock.path)
   }
 
-  export function privatePath(directory: string, file: string): boolean {
+  export function privatePath(directory: string, file: string, openConstants: OpenNoFollowConstants = fsConstants): boolean {
     try {
       privateDirectory(directory)
       if (!isPrivateFile(file)) return false
-      const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0)
-      const fd = openSync(file, flags, 0o600)
+      const nonblock = openConstants.O_NONBLOCK ?? 0
+      let fd: number
+      let pre: ReturnType<typeof lstatSync> | undefined
+      if (openConstants.O_NOFOLLOW !== undefined) {
+        const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | openConstants.O_NOFOLLOW | nonblock
+        fd = openSync(file, flags, 0o600)
+      } else {
+        try {
+          // O_CREAT | O_EXCL atomically refuses existing symlinks even when O_NOFOLLOW is unavailable.
+          fd = openSync(file, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | nonblock, 0o600)
+        } catch (error) {
+          if (!isError(error, "EEXIST")) return false
+          pre = lstatSync(file)
+          if (pre.isSymbolicLink() || !pre.isFile()) return false
+          fd = openSync(file, fsConstants.O_WRONLY | fsConstants.O_APPEND | nonblock)
+        }
+      }
       try {
         const status = fstatSync(fd)
-        return status.isFile() && status.nlink === 1 && (status.mode & 0o077) === 0 && status.uid === processOwnerUid()
+        if (!status.isFile() || status.nlink !== 1 || (status.mode & 0o077) !== 0 || status.uid !== processOwnerUid()) {
+          return false
+        }
+        if (openConstants.O_NOFOLLOW === undefined) {
+          if (pre !== undefined && (status.dev !== pre.dev || status.ino !== pre.ino)) return false
+          const post = lstatSync(file, { throwIfNoEntry: false })
+          if (post === undefined || post.isSymbolicLink() || post.dev !== status.dev || post.ino !== status.ino) return false
+        }
+        return true
       } finally {
         closeSync(fd)
       }
@@ -354,7 +385,7 @@ module node {
   }
 }
 export {
-  decodeTaskRecord, decodeTaskRecordResult, openNodeTaskDatabase, releaseLock, storageKeySource, takeLock, UNPARSEABLE_LOCK_GRACE_MS,
+  decodeTaskRecord, decodeTaskRecordResult, openNodeTaskDatabase, releaseLock, storageKeySource, privatePath, takeLock, UNPARSEABLE_LOCK_GRACE_MS,
   type KeyReading, type TaskRecord, type TaskDatabase, type TaskDatabaseOpener, type TaskKeySource, type TaskStatement,
 } from node
 import {
