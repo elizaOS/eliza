@@ -79,7 +79,7 @@ import {
   slashRoleAllowed,
   type SlashCommandRole,
 } from "./commands.vibe"
-import { DiscordGroupCoordinator } from "./coordination.vibe"
+import { compareDiscordSnowflake, DiscordGroupCoordinator } from "./coordination.vibe"
 import {
   executeGuildManagement,
   requiredDiscordPermissionForOperation,
@@ -515,6 +515,22 @@ export interface DiscordChannelMessageSnapshot {
   readonly attachments: readonly Media[]
 }
 
+// Chronological order for fetched connector messages. `createdTimestamp`
+// is millisecond-granular (discord.js derives it from the snowflake's
+// timestamp bits), so messages posted in the same millisecond — a bot
+// burst, a webhook pair — tie on it, and sorting by it alone keeps the
+// fetch Map's insertion order for the tied group. The snowflake id is
+// unique per message (the fetch result is keyed by it) and its low bits
+// order same-millisecond messages, so it breaks the tie into a total
+// order that does not depend on how the fetch happened to list them.
+export function connectorMessageOrder(
+  a: { readonly id: string; readonly createdTimestamp: number },
+  b: { readonly id: string; readonly createdTimestamp: number },
+): number {
+  const byCreated = a.createdTimestamp - b.createdTimestamp
+  return byCreated !== 0 ? byCreated : compareDiscordSnowflake(a.id, b.id)
+}
+
 export interface DiscordGuildSummary {
   readonly id: string
   readonly name: string
@@ -943,7 +959,7 @@ export class DiscordService extends Service {
     const boundedLimit = Math.max(1, Math.min(params.limit ?? 20, 50))
     const fetched = await (channel as { messages: { fetch: (opts: { limit: number }) => Promise<Map<string, Message>> } }).messages.fetch({ limit: boundedLimit }).catch(() => new Map<string, Message>())
     return Array.from(fetched.values())
-      .sort((a, b) => a.createdTimestamp - b.createdTimestamp)
+      .sort(connectorMessageOrder)
       .map((m) => ({
         id: m.id,
         channelId: m.channelId,
