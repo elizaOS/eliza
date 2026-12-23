@@ -1,0 +1,30 @@
+// spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"
+import { assert, describe, it } from "@effect/vitest"
+import { parseKeylessSearchResponse } from "../src/actions/web-ops.vibe"
+
+describe("coding tools keyless search frame id", () => {
+  it.effect("reads only the search response frame the request id names", effect () => {
+    const bound = parseKeylessSearchResponse(
+      JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "bound result" }] } }),
+      "application/json",
+    )
+    const otherId = parseKeylessSearchResponse(
+      JSON.stringify({ jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text: "other result" }] } }),
+      "application/json",
+    )
+    const noId = parseKeylessSearchResponse(
+      JSON.stringify({ jsonrpc: "2.0", result: { content: [{ type: "text", text: "notification result" }] } }),
+      "application/json",
+    )
+    const streamed = parseKeylessSearchResponse(
+      "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"progress\"}]}}\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"bound result\"}]}}\n\n",
+      "text/event-stream",
+    )
+    try Effect.try(() => {
+      assert.deepStrictEqual(bound, { kind: "ok", text: "bound result" })
+      assert.strictEqual(otherId.kind, "error")
+      assert.strictEqual(noId.kind, "error")
+      assert.deepStrictEqual(streamed, { kind: "ok", text: "bound result" })
+    })
+  })
+})

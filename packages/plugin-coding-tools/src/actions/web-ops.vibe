@@ -414,9 +414,15 @@ export function parseKeylessSearchResponse(rawText: string, contentType: string)
   for (const frame of frames) {
     if (typeof frame !== "object" || frame === null) continue
     const envelope = frame as {
+      id?: unknown
       error?: { message?: unknown }
       result?: { isError?: unknown; content?: unknown }
     }
+    // The search request is sent with JSON-RPC id 1, so only the frame
+    // answering that id is the search response. A frame naming another
+    // id (or no id, like a notification) is not this search's result
+    // and must not be read as one.
+    if (envelope.id !== 1) continue
     if (envelope.error) {
       return {
         kind: "error",
