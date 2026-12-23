@@ -265,4 +265,18 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(overview.data?.total, 0)
     })
   })
+  it.effect("Reads stored check-in history in chronological order however it was persisted (spec/goals/index.md, \"Story: Review my goals and check-in history\")", () => effect {
+    const cache = createMemoryGoalCache()
+    try tryPromise(() => cache.setCache("goals:directory:" + ownerId + ":checkins:goal-piano", [
+      { reviewOwner: ownerId, reviewGoal: "goal-piano", recordedAt: 2000, reviewText: "Later entry" },
+      { reviewOwner: ownerId, reviewGoal: "goal-piano", recordedAt: 1000, reviewText: "Earlier entry" },
+    ]))
+    provide runtimeGoalDirectoryLayer(cache) {
+      const history = try listGoalHistory(ownerId, "goal-piano")
+      try Effect.try(() => {
+        assert.deepStrictEqual(history.map((entry) => entry.recordedAt), [1000, 2000])
+      })
+    }
+  })
+
 })
