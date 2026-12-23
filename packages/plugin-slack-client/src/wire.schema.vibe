@@ -145,13 +145,14 @@ export const SlackUploadFileWire = Schema.Struct({
   initialComment: Schema.optionalKey(Text),
   threadTs: Schema.optionalKey(Text),
 })
+const UploadedFileText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackUploadedFileWire = Schema.Struct({
   ok: Schema.Literal(true),
-  fileId: Text,
-  fileName: Text,
-  mimeType: Text,
+  fileId: UploadedFileText,
+  fileName: UploadedFileText,
+  mimeType: UploadedFileText,
   size: Count,
-  channelId: Text,
+  channelId: UploadedFileText,
   threadTs: Schema.optionalKey(Text),
   permalink: Schema.optionalKey(Text),
   ts: Schema.optionalKey(Text),
