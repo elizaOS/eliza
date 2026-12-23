@@ -92,6 +92,8 @@ export interface DockerBackendOptions {
   readonly containerName?: string
   readonly rpcUrl?: string
   readonly transport?: RemoteGuestTransport
+  /** Runs the docker CLI with the given args; injectable for tests. */
+  readonly runDocker?: (args: readonly string[]) => Promise<{ readonly exitCode: number; readonly stderr: string }>
 }
 
 export class DockerBackend implements SandboxBackend {
@@ -99,31 +101,43 @@ export class DockerBackend implements SandboxBackend {
   private readonly image: string
   private readonly containerName: string
   private readonly transport: RemoteGuestTransport
+  private readonly runDocker?: DockerBackendOptions["runDocker"]
   private started = false
+  private ownsContainer = false
 
   constructor(options: DockerBackendOptions = {}) {
     this.image = options.image ?? "elizaos/computeruse-sandbox:latest"
     this.containerName = options.containerName ?? "eliza-computeruse-sandbox"
     this.transport = options.transport ?? new HttpGuestTransport(options.rpcUrl)
+    this.runDocker = options.runDocker
+  }
+
+  private async docker(args: readonly string[], timeoutMs: number): Promise<{ readonly exitCode: number; readonly stderr: string }> {
+    return this.runDocker ? this.runDocker(args) : runNativeCommand("docker", args, { timeoutMs })
   }
 
   async start(): Promise<void> {
     if (this.started) return
-    if (!commandExists("docker")) {
+    if (!this.runDocker && !commandExists("docker")) {
       throw new SandboxBackendUnavailableError({ backend: "docker", reason: "docker binary is not available on PATH" })
     }
-    const res = await runNativeCommand("docker", ["run", "-d", "--rm", "--name", this.containerName, this.image], { timeoutMs: 30_000 })
+    const res = await this.docker(["run", "-d", "--rm", "--name", this.containerName, this.image], 30_000)
     if (res.exitCode !== 0 && !res.stderr.includes("already in use")) {
       throw new SandboxBackendUnavailableError({ backend: "docker", reason: res.stderr || "failed to start docker sandbox" })
     }
+    // A name conflict means a container we did not create is already running
+    // under this name; adopt it for RPC but never remove it on stop.
+    this.ownsContainer = res.exitCode === 0
     this.started = true
   }
 
   async stop(): Promise<void> {
     if (!this.started) return
+    const ownsContainer = this.ownsContainer
     this.started = false
-    if (commandExists("docker")) {
-      await runNativeCommand("docker", ["rm", "-f", this.containerName], { timeoutMs: 10_000 })
+    this.ownsContainer = false
+    if (ownsContainer && (this.runDocker || commandExists("docker"))) {
+      await this.docker(["rm", "-f", this.containerName], 10_000)
     }
   }
 

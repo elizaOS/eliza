@@ -11,6 +11,7 @@ import {
   Brain,
   ComputerOperationRefused,
   ComputerUseService,
+  DockerBackend,
   OcrCoordinateGroundingActor,
   QEMUBackend,
   SandboxDriver,
@@ -206,6 +207,35 @@ function makeMessage(text: string, extraMeta: Record<string, unknown> = {}): Mem
     metadata: { type: "message", ...extraMeta },
   }
 }
+
+describe('plugin-computeruse docker sandbox ownership', () => {
+  it.effect('Stopping a docker sandbox that adopted an already-running container does not remove that container, while one it created is removed', () => effect {
+    const adoptedCalls: string[][] = []
+    const adopted = new DockerBackend({
+      containerName: "pre-existing",
+      runDocker: async (args) => {
+        adoptedCalls.push([...args])
+        return { exitCode: 125, stderr: 'Conflict. The container name "/pre-existing" is already in use by container "abc123".' }
+      },
+    })
+    try promise(() => adopted.start())
+    try promise(() => adopted.stop())
+    const createdCalls: string[][] = []
+    const created = new DockerBackend({
+      containerName: "ours",
+      runDocker: async (args) => {
+        createdCalls.push([...args])
+        return { exitCode: 0, stderr: "" }
+      },
+    })
+    try promise(() => created.start())
+    try promise(() => created.stop())
+    try Effect.try(() => {
+      assert.deepStrictEqual(adoptedCalls.map((args) => args[0]), ["run"])
+      assert.deepStrictEqual(createdCalls.map((args) => args[0]), ["run", "rm"])
+    })
+  })
+})
 
 describe('plugin-computeruse journeys (spec/computerUse/index.md, "Story: Control an authorized computer session")', () => {
   it.effect('Control an authorized computer session and leased session lifecycle (spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations")', () =>
