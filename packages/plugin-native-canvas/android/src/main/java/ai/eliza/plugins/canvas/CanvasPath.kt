@@ -15,6 +15,11 @@ object CanvasPath {
     /** Interprets the JS canvas path commands into an Android [Path]. */
     fun buildPath(commands: JSONArray): Path {
         val path = Path()
+        // Android Path does not expose its current point, but arcTo's
+        // tangent geometry depends on it, so track it (and the subpath
+        // start closePath returns to) alongside the commands.
+        var current: Pair<Float, Float>? = null
+        var subpathStart: Pair<Float, Float>? = null
         for (i in 0 until commands.length()) {
             val cmd = commands.getJSONObject(i)
             val type = cmd.optString("type", "")
@@ -24,25 +29,55 @@ object CanvasPath {
             when (type) {
                 "moveTo" -> if (args.length() >= 2) {
                     path.moveTo(a(0), a(1))
+                    current = a(0) to a(1)
+                    subpathStart = current
                 }
                 "lineTo" -> if (args.length() >= 2) {
                     path.lineTo(a(0), a(1))
+                    if (current == null) subpathStart = a(0) to a(1)
+                    current = a(0) to a(1)
                 }
                 "quadraticCurveTo" -> if (args.length() >= 4) {
                     path.quadTo(a(0), a(1), a(2), a(3))
+                    current = a(2) to a(3)
                 }
                 "bezierCurveTo" -> if (args.length() >= 6) {
                     path.cubicTo(a(0), a(1), a(2), a(3), a(4), a(5))
+                    current = a(4) to a(5)
                 }
                 "arcTo" -> if (args.length() >= 5) {
-                    // arcTo(x1, y1, x2, y2, radius) -- approximate with cubicTo.
-                    // Android Path doesn't have tangent arc; use addArc as approximation.
-                    val radius = a(4)
-                    val oval = RectF(
-                        a(0) - radius, a(1) - radius,
-                        a(0) + radius, a(1) + radius
-                    )
-                    path.arcTo(oval, 0f, 90f)
+                    // arcTo(x1, y1, x2, y2, radius): an arc of the given
+                    // radius tangent to the line from the current point to
+                    // (x1, y1) and to the line from (x1, y1) to (x2, y2),
+                    // as iOS draws it with CGPath.addArc(tangent1End:
+                    // tangent2End:radius:). Degenerate input lines to the
+                    // corner (x1, y1) instead.
+                    val from = current
+                    if (from == null) {
+                        if (a(0).isFinite() && a(1).isFinite()) {
+                            path.moveTo(a(0), a(1))
+                            current = a(0) to a(1)
+                            subpathStart = current
+                        }
+                    } else {
+                        val arc = CanvasArcTo.compute(
+                            from.first, from.second, a(0), a(1), a(2), a(3), a(4)
+                        )
+                        if (arc == null) {
+                            if (a(0).isFinite() && a(1).isFinite()) {
+                                path.lineTo(a(0), a(1))
+                                current = a(0) to a(1)
+                            }
+                        } else {
+                            path.lineTo(arc.tangent1X, arc.tangent1Y)
+                            path.arcTo(
+                                RectF(arc.left, arc.top, arc.right, arc.bottom),
+                                arc.startAngleDegrees,
+                                arc.sweepDegrees
+                            )
+                            current = arc.endX to arc.endY
+                        }
+                    }
                 }
                 "arc" -> if (args.length() >= 5) {
                     val cx = a(0)
@@ -61,6 +96,9 @@ object CanvasPath {
                         cx - radius, cy - radius, cx + radius, cy + radius
                     )
                     path.arcTo(oval, startAngle, sweep)
+                    val endRadians = Math.toRadians((startAngle + sweep).toDouble())
+                    current = (cx + radius * Math.cos(endRadians)).toFloat() to
+                        (cy + radius * Math.sin(endRadians)).toFloat()
                 }
                 "ellipse" -> if (args.length() >= 7) {
                     val cx = a(0)
@@ -86,14 +124,26 @@ object CanvasPath {
                     subPath.arcTo(oval, startAngle, sweep)
                     subPath.transform(m)
                     path.addPath(subPath)
+                    val endRadians = Math.toRadians((startAngle + sweep).toDouble())
+                    val unrotatedX = rx * Math.cos(endRadians)
+                    val unrotatedY = ry * Math.sin(endRadians)
+                    current = (cx + unrotatedX * Math.cos(rotation.toDouble()) -
+                        unrotatedY * Math.sin(rotation.toDouble())).toFloat() to
+                        (cy + unrotatedX * Math.sin(rotation.toDouble()) +
+                            unrotatedY * Math.cos(rotation.toDouble())).toFloat()
                 }
                 "rect" -> if (args.length() >= 4) {
                     path.addRect(
                         a(0), a(1), a(0) + a(2), a(1) + a(3),
                         Path.Direction.CW
                     )
+                    current = a(0) to a(1)
+                    subpathStart = current
                 }
-                "closePath" -> path.close()
+                "closePath" -> {
+                    path.close()
+                    current = subpathStart
+                }
             }
         }
         return path
