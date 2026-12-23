@@ -1,0 +1,21 @@
+// spec/os/android/notificationMirror.md, "Story: Act on exactly the notice I see"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+import type { NotificationsNativePlugin } from "../../src/bridges/definitions/notices.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no notice row is listed from a blank app or of a blank kind", () => effect {
+  let reply: unknown
+  const notices = noticesClient({ plugin: { list: async () => reply } as unknown as NotificationsNativePlugin })
+  const row = { id: "n1", revision: "r1", source: "own", kind: "message", appLabel: "Mail", title: "Hi", text: "Body", at: 1700000000000, clearable: true, canOpen: true }
+  for (const bad of [{ ...row, appLabel: "" }, { ...row, appLabel: "   " }, { ...row, kind: "" }, { ...row, kind: "\t" }]) {
+    reply = { items: [bad], scope: "s" }
+    assert.strictEqual(try promise(() => failureOf(notices.list())), "MalformedReply")
+  }
+  reply = { items: [row], scope: "s" }
+  assert.strictEqual((try promise(() => notices.list())).items[0]?.appLabel, "Mail")
+  const { kind: _kind, ...unkinded } = row
+  reply = { items: [{ ...unkinded, title: "" }], scope: "s" }
+  assert.strictEqual((try promise(() => notices.list())).items.length, 1)
+})
