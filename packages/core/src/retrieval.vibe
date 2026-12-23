@@ -1143,6 +1143,18 @@ module edge {
 import { BM25 } from edge
 export { BM25 }
 
+const SEARCH_FOLD_LETTERS: Readonly<Record<string, string>> = {
+  "ß": "ss",
+  "æ": "ae",
+  "œ": "oe",
+  "ø": "o",
+  "ł": "l",
+  "đ": "d",
+  "ð": "d",
+  "þ": "th",
+  "ı": "i",
+}
+
 export function foldForSearch(text: string): string {
   return text
     .normalize("NFKD")
@@ -1150,6 +1162,7 @@ export function foldForSearch(text: string): string {
     .replace(/['\u2019`]/g, "")
     .normalize("NFC")
     .toLowerCase()
+    .replace(/[ßæœøłđðþı]/g, (letter) => SEARCH_FOLD_LETTERS[letter] ?? letter)
 }
 
 export function messageSearchDocument(content: {

@@ -1,0 +1,21 @@
+// spec/core/retrieval.md, "Story: Ranked retrieval"
+import { assert, it } from "@effect/vitest"
+import { foldForSearch, rankMessageSearch } from "../src/retrieval.vibe"
+
+it('foldForSearch folds Latin letters that do not decompose under NFKD (spec/core/retrieval.md, "Story: Ranked retrieval")', () => {
+  assert.strictEqual(foldForSearch("Søren"), "soren")
+  assert.strictEqual(foldForSearch("Straße"), "strasse")
+  assert.strictEqual(foldForSearch("Łódź"), "lodz")
+  assert.strictEqual(foldForSearch("Æsop œuvre"), "aesop oeuvre")
+  assert.strictEqual(foldForSearch("Đà Nẵng"), "da nang")
+  assert.strictEqual(foldForSearch("Café"), "cafe")
+})
+
+it('rankMessageSearch finds a message by the unaccented spelling of a non-decomposing letter (spec/core/retrieval.md, "Story: Ranked retrieval")', () => {
+  const hits = rankMessageSearch(
+    [{ id: "1", content: { text: "Søren walked down the Straße" }, createdAt: 1 }],
+    "soren strasse",
+  )
+  assert.strictEqual(hits.length, 1)
+  assert.strictEqual(hits[0].item.id, "1")
+})
