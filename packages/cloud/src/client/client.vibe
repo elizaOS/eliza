@@ -60,8 +60,8 @@ const Plans = Schema.Struct({
     currency: Schema.Literal("usd"),
     interval: Schema.Literal("month"),
     includedPlanUsage: Schema.optionalKey(Schema.Literal(true)),
-    allowance: Schema.Struct({ amountUsd: Schema.String })
-  }))
+    allowance: Schema.Struct({ amountUsd: Schema.String.check(Schema.isPattern(/^\d+(?:\.\d+)?$/)) })
+  })).check(Schema.makeFilter((plans) => new Set(plans.map((plan) => plan.key)).size === plans.length))
 })
 export type PlanOffer = typeof Plans.Type["plans"][number]
 
