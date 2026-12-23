@@ -426,7 +426,7 @@ function editAgentHooks(project: string, warn: (message: string) => void, remove
     if (group !== undefined && Object.keys(holder).length) json[group] = holder;
     else if (group !== undefined) delete json[group];
     if (text !== undefined && JSON.stringify(json) === before) continue;
-    if (Object.keys(json).every((key) => key === "version")) fs.rmSync(where);
+    if (Object.keys(json).length === 0 || (host === "cursor" && Object.keys(json).length === 1 && json.version === 1)) fs.rmSync(where);
     else {
       fs.mkdirSync(path.dirname(where), { recursive: true });
       fs.writeFileSync(where, JSON.stringify(json, null, 2) + "\n");
