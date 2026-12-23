@@ -1,0 +1,13 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackUploadedFileWire } from "../src/wire.schema.vibe"
+
+it("no Slack upload is reported landed carrying a present link or time of blanks", () => {
+  const uploaded = { ok: true, fileId: "F1", fileName: "note.txt", mimeType: "text/plain", size: 4, channelId: "C1" }
+  const decode = Schema.decodeUnknownOption(SlackUploadedFileWire)
+  assert.isTrue(Option.isNone(decode({ ...uploaded, permalink: "" })))
+  assert.isTrue(Option.isNone(decode({ ...uploaded, ts: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...uploaded, threadTs: "\t" })))
+  assert.isTrue(Option.isSome(decode(uploaded)))
+  assert.isTrue(Option.isSome(decode({ ...uploaded, threadTs: "1700000000.000100", permalink: "https://acme.slack.com/files/F1", ts: "1700000000.000200" })))
+})
