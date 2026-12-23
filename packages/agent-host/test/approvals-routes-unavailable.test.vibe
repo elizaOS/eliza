@@ -57,3 +57,24 @@ it.effect("approvalRoutes preserves normal 200 and refusal responses when port s
     assert.deepStrictEqual(resolved, { status: 409, body: { error: "stale_revision" } })
   })
 })
+
+it.effect("approvalRoutes maps unknown resolution kind and unknown refusal to 503 approvals_unavailable", effect () => {
+  const unknownKindPort: ApprovalsPort = {
+    list: async () => [],
+    resolve: async () => ({ kind: "pending" }) as unknown as Awaited<ReturnType<ApprovalsPort["resolve"]>>,
+  }
+  const unknownRefusalPort: ApprovalsPort = {
+    list: async () => [],
+    resolve: async () => ({ kind: "refused", requestId: "req-1", refusal: "Unexpected" }) as unknown as Awaited<ReturnType<ApprovalsPort["resolve"]>>,
+  }
+  const resolveUnknownKind = approvalRoutes(unknownKindPort, "owner-1").find((r) => r.method === "POST")!
+  const resolveUnknownRefusal = approvalRoutes(unknownRefusalPort, "owner-1").find((r) => r.method === "POST")!
+
+  const kindRes = try Effect.promise(() => Promise.resolve(resolveUnknownKind.handler(routeInput([], [["id", "req-1"]], { decision: "approve", revision: "rev-1" }))))
+  const refusalRes = try Effect.promise(() => Promise.resolve(resolveUnknownRefusal.handler(routeInput([], [["id", "req-1"]], { decision: "approve", revision: "rev-1" }))))
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(kindRes, { status: 503, body: { error: "approvals_unavailable" } })
+    assert.deepStrictEqual(refusalRes, { status: 503, body: { error: "approvals_unavailable" } })
+  })
+})

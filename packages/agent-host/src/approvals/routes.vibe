@@ -78,7 +78,7 @@ export function approvalRoutes(port: ApprovalsPort, ownerEntityId: string): Loca
         const id = parameters.get("id") ?? ""
         return runPromise(effect {
           const resolution = called(() => port.resolve(id, sent.decision, sent.revision)) catch () => undefined
-          if (resolution === undefined) return failure(503, "approvals_unavailable")
+          if (typeof resolution !== "object" || resolution === null) return failure(503, "approvals_unavailable")
           switch (resolution.kind) {
             case "refused": {
               const answer = Object.hasOwn(refusalAnswer, resolution.refusal)
@@ -87,6 +87,7 @@ export function approvalRoutes(port: ApprovalsPort, ownerEntityId: string): Loca
               return failure(answer.status, answer.error)
             }
             case "resolved": return { status: 200, body: resolution.reply }
+            default: return failure(503, "approvals_unavailable")
           }
         })
       },
