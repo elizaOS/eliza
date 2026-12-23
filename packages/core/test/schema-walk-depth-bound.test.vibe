@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSchemaWalkDepth } from "../src/utils/unicode.vibe"
+
+it("NaN schema walk depth bound falls back to the default", () => {
+  assert.strictEqual(boundedSchemaWalkDepth(Number.NaN, 64), 64)
+  assert.strictEqual(boundedSchemaWalkDepth(Number.POSITIVE_INFINITY, 64), 64)
+  assert.strictEqual(boundedSchemaWalkDepth(undefined, 64), 64)
+  assert.strictEqual(boundedSchemaWalkDepth(8, 64), 8)
+})
