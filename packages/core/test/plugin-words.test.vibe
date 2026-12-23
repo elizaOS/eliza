@@ -1,0 +1,230 @@
+// spec/core/plugins.md, "Story: Load and roll back a plugin"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  isValidPluginShape,
+  normalizePluginName,
+  resolvePluginDependencies,
+  validatePlugin,
+} from "../src/plugin.vibe"
+import {
+  normalizePluginNameWord,
+  readPluginDependencyNames,
+  readPluginDescription,
+  readPluginName,
+  readPluginNameAliases,
+} from "../src/plugin-words.vibe"
+import type { Plugin } from "../src/types/plugin.vibe"
+
+const asPlugin = (value: unknown) => value as Plugin
+const plugin = (name: unknown, extra: Record<string, unknown> = {}) =>
+  asPlugin({ name, description: "does things", ...extra })
+
+describe("plugin name, dependency and capability words", () => {
+  it("reads plugin names trimmed, keeping case, refusing respellings", () => {
+    assert.strictEqual(readPluginName(" Foo-Bar "), "Foo-Bar")
+    assert.strictEqual(
+      readPluginName(" @elizaos/plugin-foo "),
+      "@elizaos/plugin-foo",
+    )
+    for (
+      const value of [
+        "",
+        "   ",
+        "plug in",
+        "plug\u200bin",
+        "plug\u202ein",
+        "\u200b",
+        42,
+        null,
+      ]
+    ) {
+      assert.strictEqual(readPluginName(value), undefined)
+    }
+  })
+
+  it("normalises scoped spellings and refuses a blank tail", () => {
+    assert.strictEqual(normalizePluginName("@elizaos/plugin-foo"), "foo")
+    assert.strictEqual(normalizePluginName(" @elizaos/plugin-foo "), "foo")
+    assert.strictEqual(normalizePluginName("foo"), "foo")
+    assert.strictEqual(normalizePluginName("@elizaos/plugin-"), "")
+    assert.strictEqual(normalizePluginName("@elizaos/plugin- "), "")
+    assert.strictEqual(normalizePluginName("   "), "")
+    assert.strictEqual(normalizePluginNameWord("@scope/plugin-Foo"), "Foo")
+    assert.deepStrictEqual(readPluginNameAliases("foo"), [
+      "foo",
+      "@elizaos/plugin-foo",
+    ])
+    assert.deepStrictEqual(readPluginNameAliases("@other/plugin-foo"), [
+      "@other/plugin-foo",
+      "foo",
+      "@elizaos/plugin-foo",
+    ])
+    assert.deepStrictEqual(readPluginNameAliases("  "), [])
+  })
+
+  it("reads descriptions as visible prose and dependencies as names", () => {
+    assert.strictEqual(
+      readPluginDescription("  does  things "),
+      "does  things",
+    )
+    for (const value of ["", "   ", "\u200b", "does\u200bthings", 42]) {
+      assert.strictEqual(readPluginDescription(value), undefined)
+    }
+    assert.deepStrictEqual(
+      readPluginDependencyNames([" b ", "@elizaos/plugin-c", "b", " ", 42]),
+      ["b", "@elizaos/plugin-c"],
+    )
+    assert.deepStrictEqual(readPluginDependencyNames("bee"), [])
+    assert.deepStrictEqual(readPluginDependencyNames(undefined), [])
+  })
+
+  it("validates the whole word family, clean plugins unchanged", () => {
+    const clean = plugin("foo", {
+      actions: [{}],
+      services: [class {}],
+      providers: [{}],
+      evaluators: [{}],
+      dependencies: ["bar", "@elizaos/plugin-baz"],
+    })
+    assert.deepStrictEqual(validatePlugin(clean), {
+      isValid: true,
+      errors: [],
+    })
+    assert.strictEqual(isValidPluginShape(clean), true)
+    for (const name of ["   ", "\u200b", 42]) {
+      assert.strictEqual(validatePlugin(plugin(name)).isValid, false)
+      assert.strictEqual(isValidPluginShape(plugin(name)), false)
+    }
+    assert.strictEqual(
+      validatePlugin(plugin("foo", { actions: [[]] })).isValid,
+      false,
+    )
+    assert.strictEqual(
+      validatePlugin(plugin("foo", { providers: [null, "x"] })).isValid,
+      false,
+    )
+    assert.strictEqual(
+      validatePlugin(plugin("foo", { evaluators: [42] })).isValid,
+      false,
+    )
+    assert.strictEqual(
+      validatePlugin(plugin("foo", { dependencies: [" ", 42] })).isValid,
+      false,
+    )
+    assert.strictEqual(
+      validatePlugin(plugin("foo", { dependencies: "bar" })).isValid,
+      false,
+    )
+    assert.strictEqual(
+      validatePlugin(plugin("foo", { description: "   " })).isValid,
+      false,
+    )
+    assert.deepStrictEqual(validatePlugin(null), {
+      isValid: false,
+      errors: ["Plugin is null or undefined"],
+    })
+    assert.strictEqual(validatePlugin("foo").isValid, false)
+  })
+
+  it("counts only a real capability, from own fields only", () => {
+    assert.strictEqual(
+      isValidPluginShape(plugin("foo", { description: "   " })),
+      false,
+    )
+    assert.strictEqual(
+      isValidPluginShape(asPlugin({ name: "foo", services: [] })),
+      false,
+    )
+    assert.strictEqual(
+      isValidPluginShape(asPlugin({ name: "foo", services: "x" })),
+      false,
+    )
+    assert.strictEqual(
+      isValidPluginShape(asPlugin({ name: "foo", init: () => {} })),
+      true,
+    )
+    assert.strictEqual(
+      isValidPluginShape(
+        asPlugin({ name: "foo", services: [class {}] }),
+      ),
+      true,
+    )
+    assert.strictEqual(
+      isValidPluginShape(
+        Object.create({ name: "foo", description: "does things" }),
+      ),
+      false,
+    )
+    const throwing = Object.defineProperty({}, "name", {
+      enumerable: true,
+      get() {
+        throw new Error("unreadable")
+      },
+    })
+    assert.strictEqual(isValidPluginShape(throwing), false)
+    assert.strictEqual(validatePlugin(throwing).isValid, false)
+  })
+
+  it("resolves dependencies by the read names, each plugin once", () => {
+    const order = (
+      entries: [string, Plugin][],
+      isTestMode = false,
+    ) =>
+      resolvePluginDependencies(new Map(entries), isTestMode).map(
+        (entry) => entry.name,
+      )
+    assert.deepStrictEqual(
+      order([
+        ["a", plugin("a", { dependencies: ["b"] })],
+        ["b", plugin("b")],
+      ]),
+      ["b", "a"],
+    )
+    assert.deepStrictEqual(
+      order([
+        ["a", plugin("a", { dependencies: [" b "] })],
+        ["b", plugin("b")],
+      ]),
+      ["b", "a"],
+    )
+    assert.deepStrictEqual(
+      order([
+        ["a", plugin("a", { dependencies: [" @elizaos/plugin-b "] })],
+        ["b", plugin("b")],
+      ]),
+      ["b", "a"],
+    )
+    assert.deepStrictEqual(
+      order([
+        ["b", plugin("b")],
+        [" b ", plugin(" b ")],
+      ]),
+      ["b"],
+    )
+    assert.deepStrictEqual(order([[" ", plugin(" ")]]), [])
+    assert.deepStrictEqual(
+      order([
+        ["a", plugin("a", { dependencies: "bee" })],
+        ["bee", plugin("bee")],
+      ]),
+      ["a", "bee"],
+    )
+    assert.deepStrictEqual(
+      order([
+        ["a", plugin("a", { dependencies: [42, "b"] })],
+        ["b", plugin("b")],
+      ]),
+      ["b", "a"],
+    )
+    assert.deepStrictEqual(
+      order(
+        [
+          ["a", plugin("a", { testDependencies: ["b"] })],
+          ["b", plugin("b")],
+        ],
+        true,
+      ),
+      ["b", "a"],
+    )
+  })
+})
