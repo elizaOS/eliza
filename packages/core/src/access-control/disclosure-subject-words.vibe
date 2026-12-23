@@ -1,0 +1,211 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Memory and artifact scopes enforce their distinct access rules"
+//
+// One shared reader for the disclosure subject words an egress
+// decision is made from: the memory scope, the scoped entity id
+// and the share grants (entity, mode, granted-by, granted-at) a
+// subject or an artifact share record declares.
+//
+// These words grant access, so they read exact-literal only: a
+// scope or grant mode spelled with padding, case changes or
+// characters that render as nothing is not the word it resembles
+// and reads as no grant at all, falling back to owner-private.
+// An entity id is a UUID, so it reads in the canonical lowercase
+// spelling downstream exact comparisons name, while a padded or
+// respelled id reads as no id. A granted-at word is a time, so
+// only a finite, non-negative instant reads; NaN, Infinity and
+// negative values are not times and read as no time.
+//
+// Records read from their own data fields only, once each: an
+// inherited, accessor or unreadable field is not a grant the
+// record declared, an array is not a subject or a grant, and a
+// junk record reads fail-closed instead of crashing the egress
+// decision. Each entity is granted once: duplicate grants for
+// one entity read as the most restrictive mode named for it, so
+// the outcome never depends on grant order or id casing. A grant
+// list too long to read whole reads as no grants rather than as
+// a partial, granting prefix.
+//
+// Each site used to read these words bare. Inherited scope and
+// grants were believed, an array carrying attached scope and
+// grants was believed, inherited and array grant entries were
+// believed, throwing getters crashed the parse, an uppercase
+// entity id was kept in a spelling exact comparisons miss,
+// duplicate full and redacted grants for one entity both landed
+// in list order, and NaN, Infinity and negative grant times
+// were kept as times.
+
+import type {
+  ArtifactShareGrant,
+  ArtifactShareGrantMode,
+  DisclosureSubject,
+  MemoryScope,
+} from "../types/memory.vibe"
+import type { UUID } from "../types/primitives.vibe"
+import { validateUuid } from "../utils/uuid.vibe"
+
+const DISCLOSURE_SCOPES: ReadonlySet<string> = new Set([
+  "shared",
+  "private",
+  "room",
+  "global",
+  "owner-private",
+  "user-private",
+  "agent-private",
+])
+
+const SHARE_GRANT_LIST_MAX_ENTRIES = 10_000
+const GRANTED_AT_MAX_MS = 8_640_000_000_000_000
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/** A record's own data field, or undefined when absent, inherited or unreadable. */
+function readOwnField(record: unknown, key: string): unknown {
+  if (!isRecord(record)) return undefined
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key)
+    if (!descriptor || !("value" in descriptor)) return undefined
+    return descriptor.value
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A memory scope word in its exact spelling, or undefined when
+ * the word names no scope. Granting words never fold.
+ */
+export function readDisclosureScopeWord(
+  value: unknown,
+): MemoryScope | undefined {
+  return typeof value === "string" && DISCLOSURE_SCOPES.has(value)
+    ? (value as MemoryScope)
+    : undefined
+}
+
+/**
+ * An entity id word as a canonical lowercase UUID, or undefined
+ * when it names no entity. A padded or respelled id is refused,
+ * not cleaned into a different entity.
+ */
+export function readDisclosureEntityIdWord(
+  value: unknown,
+): UUID | undefined {
+  const uuid = validateUuid(value)
+  return uuid ? (uuid.toLowerCase() as UUID) : undefined
+}
+
+function readShareGrantModeWord(
+  value: unknown,
+): ArtifactShareGrantMode | undefined {
+  return value === "full" || value === "redacted" ? value : undefined
+}
+
+function readGrantedAtWord(value: unknown): number | undefined {
+  return typeof value === "number"
+    && Number.isFinite(value)
+    && value >= 0
+    && value <= GRANTED_AT_MAX_MS
+    ? value
+    : undefined
+}
+
+function readShareGrantWord(value: unknown): ArtifactShareGrant | undefined {
+  if (!isRecord(value)) return undefined
+  const entityId = readDisclosureEntityIdWord(readOwnField(value, "entityId"))
+  const mode = readShareGrantModeWord(readOwnField(value, "mode"))
+  if (!entityId || !mode) return undefined
+  const grantedBy = readDisclosureEntityIdWord(
+    readOwnField(value, "grantedBy"),
+  )
+  const grantedAtMs = readGrantedAtWord(readOwnField(value, "grantedAtMs"))
+  return {
+    entityId,
+    mode,
+    ...(grantedBy ? { grantedBy } : {}),
+    ...(grantedAtMs !== undefined ? { grantedAtMs } : {}),
+  }
+}
+
+/**
+ * The share grants a list declares, one per entity at the most
+ * restrictive mode named for it. A list that is not an array, or
+ * is too long to read whole, reads as no grants.
+ */
+export function readShareGrantWords(value: unknown): ArtifactShareGrant[] {
+  if (!Array.isArray(value)) return []
+  let length: number
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(value, "length")
+    if (!descriptor || !("value" in descriptor)) return []
+    length = descriptor.value as number
+  } catch {
+    return []
+  }
+  if (
+    typeof length !== "number"
+    || !Number.isInteger(length)
+    || length < 0
+    || length > SHARE_GRANT_LIST_MAX_ENTRIES
+  ) {
+    return []
+  }
+  const byEntity = new Map<UUID, ArtifactShareGrant>()
+  for (let index = 0; index < length; index += 1) {
+    let entry: unknown
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(
+        value,
+        String(index),
+      )
+      if (!descriptor || !("value" in descriptor)) continue
+      entry = descriptor.value
+    } catch {
+      continue
+    }
+    const grant = readShareGrantWord(entry)
+    if (!grant) continue
+    const existing = byEntity.get(grant.entityId)
+    if (!existing) {
+      byEntity.set(grant.entityId, grant)
+      continue
+    }
+    byEntity.set(grant.entityId, {
+      entityId: grant.entityId,
+      mode: existing.mode === "redacted" || grant.mode === "redacted"
+        ? "redacted"
+        : "full",
+      ...(existing.grantedBy ?? grant.grantedBy
+        ? { grantedBy: existing.grantedBy ?? grant.grantedBy }
+        : {}),
+      ...((existing.grantedAtMs ?? grant.grantedAtMs) !== undefined
+        ? { grantedAtMs: existing.grantedAtMs ?? grant.grantedAtMs }
+        : {}),
+    })
+  }
+  return [...byEntity.values()]
+}
+
+/**
+ * The disclosure subject a record declares, fail-closed to
+ * owner-private. Null and undefined name no subject at all; any
+ * other non-record names an owner-private one, as before.
+ */
+export function readDisclosureSubjectWords(
+  value: unknown,
+): DisclosureSubject | undefined {
+  if (value === undefined || value === null) return undefined
+  if (!isRecord(value)) return { scope: "owner-private" }
+  const scope = readDisclosureScopeWord(readOwnField(value, "scope"))
+    ?? "owner-private"
+  const scopedEntityId = readDisclosureEntityIdWord(
+    readOwnField(value, "scopedEntityId"),
+  )
+  const grants = readShareGrantWords(readOwnField(value, "grants"))
+  return {
+    scope,
+    ...(scopedEntityId ? { scopedEntityId } : {}),
+    ...(grants.length > 0 ? { grants } : {}),
+  }
+}
