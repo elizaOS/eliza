@@ -2,31 +2,20 @@
 import { observeChunk, type EnvelopeLatch } from "../../gen/core__security.effect.vibe"
 import type { Media } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
-import { toWellFormedUnicode, truncateWellFormed } from "../utils/unicode.vibe"
-import { containsExternalEnvelopeMaterial } from "./external-content.vibe"
+import {
+  containsEnvelopeMaterial,
+  readAttachmentEnvelope,
+  reportEnvelopeBlock,
+} from "./envelope-material.vibe"
 
 export const ENVELOPE_LEAK_NOTICE = "i caught an internal formatting leak and stopped it — try again."
-
-const REPORT_PREVIEW_CHARS = 400
 
 export function reportOutboundEnvelopeBlock(
   runtime: Pick<IAgentRuntime, "reportError">,
   blockedText: string,
   seam: string,
 ): void {
-  runtime.reportError(
-    "outbound-envelope-guard",
-    new Error(
-      "blocked outbound message carrying external-content envelope material",
-    ),
-    {
-      seam,
-      blockedPreview: truncateWellFormed(
-        toWellFormedUnicode(blockedText),
-        REPORT_PREVIEW_CHARS,
-      ),
-    },
-  )
+  reportEnvelopeBlock(runtime, blockedText, seam)
 }
 
 export function guardOutboundEnvelopeText(
@@ -34,31 +23,18 @@ export function guardOutboundEnvelopeText(
   text: string,
   seam: string,
 ): string {
-  if (!text || !containsExternalEnvelopeMaterial(text)) {
+  if (!text) {
     return text
   }
-  reportOutboundEnvelopeBlock(runtime, text, seam)
-  return ENVELOPE_LEAK_NOTICE
-}
-
-const ATTACHMENT_ENVELOPE_FIELDS = [
-  "text",
-  "title",
-  "description",
-  "filename",
-  "source",
-  "notProcessed",
-] as const
-
-function findLeakedAttachmentField(attachment: Media | null | undefined): string | null {
-  if (!attachment || typeof attachment !== "object") return null
-  for (const field of ATTACHMENT_ENVELOPE_FIELDS) {
-    const value = attachment[field]
-    if (typeof value === "string" && value.length > 0 && containsExternalEnvelopeMaterial(value)) {
-      return value
-    }
+  if (typeof text !== "string") {
+    reportEnvelopeBlock(runtime, "[non-string outbound text]", seam)
+    return ENVELOPE_LEAK_NOTICE
   }
-  return null
+  if (!containsEnvelopeMaterial(text)) {
+    return text
+  }
+  reportEnvelopeBlock(runtime, text, seam)
+  return ENVELOPE_LEAK_NOTICE
 }
 
 export function guardOutboundEnvelopeAttachments(
@@ -66,15 +42,40 @@ export function guardOutboundEnvelopeAttachments(
   attachments: Media[],
   seam: string,
 ): Media[] {
-  const safe = attachments.filter((attachment) => {
-    const leaked = findLeakedAttachmentField(attachment)
-    if (!leaked) {
-      return true
+  if (!Array.isArray(attachments)) {
+    return []
+  }
+  const safe: Media[] = []
+  let changed = false
+  const count = attachments.length
+  for (let index = 0; index < count; index += 1) {
+    const descriptor = Object.getOwnPropertyDescriptor(attachments, index)
+    if (!descriptor) {
+      changed = true
+      continue
     }
-    reportOutboundEnvelopeBlock(runtime, leaked, seam)
-    return false
-  })
-  return safe.length === attachments.length ? attachments : safe
+    if (!("value" in descriptor)) {
+      changed = true
+    }
+    let attachment: Media
+    try {
+      attachment = attachments[index]
+    } catch {
+      changed = true
+      continue
+    }
+    const read = readAttachmentEnvelope(attachment)
+    if (read.leaked !== null) {
+      reportEnvelopeBlock(runtime, read.leaked, seam)
+      changed = true
+      continue
+    }
+    if (read.carried !== attachment) {
+      changed = true
+    }
+    safe.push(read.carried)
+  }
+  return changed ? safe : attachments
 }
 
 export function createOutboundEnvelopeStreamLatch(
@@ -86,10 +87,15 @@ export function createOutboundEnvelopeStreamLatch(
     if (latch.tripped) {
       return true
     }
-    const found = Boolean(accumulated) && containsExternalEnvelopeMaterial(accumulated)
+    const found = Boolean(accumulated)
+      && (typeof accumulated !== "string" || containsEnvelopeMaterial(accumulated))
     latch = observeChunk(latch, found)
     if (found) {
-      reportOutboundEnvelopeBlock(runtime, accumulated, seam)
+      reportEnvelopeBlock(
+        runtime,
+        typeof accumulated === "string" ? accumulated : "[non-string outbound text]",
+        seam,
+      )
     }
     return latch.tripped
   }
