@@ -1,0 +1,13 @@
+// spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+import { assert, it } from "@effect/vitest"
+import { SignalQuoteWire } from "../src/wire.schema.vibe"
+
+it("no Signal message is quoted under a blank author", () => {
+  const quote = { id: 1, author: "aci-123", text: "earlier words" }
+  const decode = Schema.decodeUnknownOption(SignalQuoteWire)
+  assert.isTrue(Option.isNone(decode({ ...quote, author: "" })))
+  assert.isTrue(Option.isNone(decode({ ...quote, author: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...quote, author: "\t" })))
+  assert.isTrue(Option.isSome(decode(quote)))
+  assert.isTrue(Option.isSome(decode({ ...quote, text: "" })))
+})
