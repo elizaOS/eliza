@@ -53,11 +53,12 @@ module node {
     if (buf.length < 20) return null
     const markers = [Buffer.from("NSString", "latin1"), Buffer.from("NSMutableString", "latin1")]
     let start = -1
+    let earliest = Number.POSITIVE_INFINITY
     for (const marker of markers) {
       const idx = buf.indexOf(marker)
-      if (idx !== -1) {
+      if (idx !== -1 && idx < earliest) {
+        earliest = idx
         start = idx + marker.length
-        break
       }
     }
     if (start === -1) return null

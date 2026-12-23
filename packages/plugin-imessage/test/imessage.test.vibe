@@ -105,10 +105,13 @@ module node {
     }
   }
 
-  export function makeAttributedBodyBlob(text: string): Uint8Array {
+  export function makeAttributedBodyBlob(text: string, className: string = "NSString"): Uint8Array {
     const utf8 = Buffer.from(text, "utf8")
     const prefix = Buffer.concat([
-      Buffer.from("streamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x12NSAttributedString\x00\x84\x84\x08NSObject\x00\x85\x92\x84\x84\x84\x08NSString\x01\x94\x84\x01\x2b", "latin1"),
+      Buffer.from("streamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x12NSAttributedString\x00\x84\x84\x08NSObject\x00\x85\x92\x84\x84\x84", "latin1"),
+      Buffer.from([className.length]),
+      Buffer.from(className, "latin1"),
+      Buffer.from("\x01\x94\x84\x01\x2b", "latin1"),
       utf8.length < 0x80
         ? Buffer.from([utf8.length])
         : Buffer.from([0x81, utf8.length & 0xff, (utf8.length >> 8) & 0xff]),
@@ -417,6 +420,8 @@ async function runNativeChatDbJourney(): Promise<void> {
     assert.isAbove(reader.getLatestOwnMessageTimestamp() ?? 0, Date.UTC(2020, 0, 1))
     assert.strictEqual(reader.listChats().length, 2)
     assert.strictEqual(decodeAttributedBody(makeAttributedBodyBlob("Hi 👋")), "Hi 👋")
+    assert.strictEqual(decodeAttributedBody(makeAttributedBodyBlob("hello world", "NSMutableString")), "hello world")
+    assert.strictEqual(decodeAttributedBody(makeAttributedBodyBlob("NSString is a class", "NSMutableString")), "NSString is a class")
     assert.isAbove(appleDateToJsMs("750000000000000000"), Date.UTC(2020, 0, 1))
     reader.close()
 
