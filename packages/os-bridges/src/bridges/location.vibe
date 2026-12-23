@@ -87,7 +87,7 @@ export function locationClient(plugin: LocationPlugin = locationPlugin(), name =
     checkPermissions: () => settled(nativeReply(name, "checkPermissions", Grant, () => plugin.checkPermissions())),
     requestPermissions: () => settled(nativeReply(name, "requestPermissions", Grant, () => plugin.requestPermissions())),
     getCurrentPosition: (options) => settled(currentPosition(name, plugin, options)),
-    watchPosition: (options) => settled(nativeReply(name, "watchPosition", Schema.Struct({ watchId: Schema.String }), () => plugin.watchPosition(options))),
+    watchPosition: (options) => settled(nativeReply(name, "watchPosition", Schema.Struct({ watchId: Schema.String.check(Schema.makeFilter((value: string) => value.trim().length > 0)) }), () => plugin.watchPosition(options))),
     clearWatch: ({ watchId }) => settled(nativeCall(name, "clearWatch", () => plugin.clearWatch({ watchId }))).then(() => undefined),
     onLocation: (listener: (location: LocationResult) => void) => plugin.addListener("locationChange", parsedListener(Position, listener)),
     onError: (listener: (error: LocationErrorEvent) => void) => plugin.addListener("error", parsedListener(Failure, listener)),
