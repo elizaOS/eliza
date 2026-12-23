@@ -1,0 +1,82 @@
+// spec/agent/views.md, "Story: Answer what the agent asks a view"; spec/agent/views.md, "A result is accepted once, with its claim id, and a navigation result says whether it switched"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { Effect, Redacted } from "effect"
+  import { createRouter } from "../src/access/router.vibe"
+  import { makeViewHost, type ViewFeedPort } from "../src/views/host.vibe"
+  import { viewRoutes } from "../src/views/routes.vibe"
+
+  const token = Redacted.make("views-interaction-test-token")
+  const authHeader = "Bearer views-interaction-test-token"
+
+  export async function runInteractionSwitchedReplyTest() {
+    const port: ViewFeedPort = {
+      publish: () => Effect.void,
+      receivers: () => 1,
+      onRendererClosed: () => undefined,
+    }
+    const views = await Effect.runPromise(makeViewHost(port))
+    try {
+      const booted = await Effect.runPromise(views.boot([{
+        viewId: "settings",
+        label: "Settings",
+        path: "/settings",
+        aliases: [],
+        installationId: "inst-views-1",
+      }]))
+      const asked = await Effect.runPromise(views.ask({
+        clientId: "client-1",
+        viewId: "settings",
+        capability: "toggleTheme",
+        params: { theme: "dark" },
+        grant: { roleAllowed: true, standard: true, declared: true, manifestAllows: true, agentAuthority: true },
+      }))
+      if (asked.kind !== "asked") return { booted, askedKind: asked.kind, claimStatus: 0, resultStatus: 0, resultJson: undefined, waited: undefined }
+
+      const router = createRouter({ token, epoch: 1, instanceId: "inst-1", routes: viewRoutes(views) })
+      const claimResp = await router({
+        method: "POST",
+        target: "/api/views/interact-claim",
+        streamed: false,
+        authorization: authHeader,
+        headers: new Map([["content-type", "application/json"]]),
+        body: new TextEncoder().encode(JSON.stringify(asked.binding)),
+      }, new AbortController().signal)
+      const claimJson = await claimResp.json() as { claimId: string }
+
+      const payload = { switched: true, mode: "dark" }
+      const resultResp = await router({
+        method: "POST",
+        target: "/api/views/interact-result",
+        streamed: false,
+        authorization: authHeader,
+        headers: new Map([["content-type", "application/json"]]),
+        body: new TextEncoder().encode(JSON.stringify({
+          ...asked.binding,
+          claimId: claimJson.claimId,
+          success: true,
+          result: payload,
+        })),
+      }, new AbortController().signal)
+      const resultJson = await resultResp.json() as { ok: boolean; accepted: boolean }
+      const waited = resultJson.accepted ? await Effect.runPromise(asked.wait) : undefined
+      return { booted, askedKind: asked.kind, claimStatus: claimResp.status, resultStatus: resultResp.status, resultJson, waited, payload }
+    } finally {
+      await Effect.runPromise(views.close())
+    }
+  }
+}
+import { runInteractionSwitchedReplyTest } from node
+
+it.effect('POST /api/views/interact-result accepts Interaction results whose payload contains a boolean switched property (spec/agent/views.md, "Story: Answer what the agent asks a view")', effect () => {
+  const res = try Effect.promise(() => runInteractionSwitchedReplyTest())
+  try Effect.try(() => {
+    assert.isTrue(res.booted)
+    assert.strictEqual(res.askedKind, "asked")
+    assert.strictEqual(res.claimStatus, 200)
+    assert.strictEqual(res.resultStatus, 200)
+    assert.deepStrictEqual(res.resultJson, { ok: true, accepted: true })
+    assert.deepStrictEqual(res.waited, { kind: "Replied", reply: "Answered", answer: { success: true, result: res.payload } })
+  })
+})
