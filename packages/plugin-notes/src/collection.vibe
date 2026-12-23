@@ -479,12 +479,21 @@ export effect function acknowledgeIn(document: NotesDocument, receipt: NotesTras
   }
 }
 
-const offsetInstant = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/
+const offsetInstant = /^(\d{4})-(\d{2})-(\d{2})T\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/
 
 effect function bound(value: string | undefined): (number | undefined)!NotesRefused {
   if (value === undefined) return undefined
   const ms = Date.parse(value)
-  if (!offsetInstant.test(value) || !Number.isFinite(ms)) throw refused("NOTES_VALIDATION_FAILED", `dateRange bound "${value}" must be an instant with an offset.`)
+  const matched = offsetInstant.exec(value)
+  if (matched === null || !Number.isFinite(ms)) throw refused("NOTES_VALIDATION_FAILED", `dateRange bound "${value}" must be an instant with an offset.`)
+  const year = Number.parseInt(matched[1], 10)
+  const month = Number.parseInt(matched[2], 10)
+  const day = Number.parseInt(matched[3], 10)
+  const check = new Date(0)
+  check.setUTCFullYear(year, month - 1, day)
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) {
+    throw refused("NOTES_VALIDATION_FAILED", `dateRange bound "${value}" must be an instant with an offset.`)
+  }
   return ms
 }
 

@@ -1,0 +1,12 @@
+// spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"
+import { assert, it } from "@effect/vitest"
+import { listIn } from "../src/collection.vibe"
+
+it.effect(`Refuse a dateRange bound naming a day that does not exist instead of shifting the range`, effect () => {
+  for (const start of ["2026-02-30T00:00:00Z", "2026-02-29T00:00:00Z", "2026-04-31T00:00:00+07:00"]) {
+    const refused = try Effect.flip(listIn([], { dateRange: { field: "createdAt", start } }))
+    assert.strictEqual(refused.code, "NOTES_VALIDATION_FAILED")
+  }
+  const leapDay = try listIn([], { dateRange: { field: "createdAt", start: "2024-02-29T00:00:00Z", end: "2024-03-01T00:00:00Z" } })
+  assert.deepStrictEqual(leapDay, [])
+})
