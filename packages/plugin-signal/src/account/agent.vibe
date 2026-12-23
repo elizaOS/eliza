@@ -647,8 +647,11 @@ function chatLine(chat: SignalChat): string {
   return `${chat.title} [${chat.chat}] (${kindText}${chat.unread > 0 ? `, ${chat.unread} unread` : ""}${chat.requestState === "PendingRequest" ? ", message request" : ""}${chat.safetyState === "Changed" ? ", safety number changed" : ""})`
 }
 
-function messageLine(msg: SignalMessage): string {
-  return `${msg.out ? "You" : msg.senderName ?? msg.senderId} (${new Date(msg.timestamp).toISOString()}) [msg ${msg.id}]: ${msg.text}`
+export function signalMessageLine(msg: SignalMessage): string {
+  const at = Number.isFinite(msg.timestamp) && Math.abs(msg.timestamp) <= 8_640_000_000_000_000
+    ? new Date(msg.timestamp).toISOString()
+    : "unknown time"
+  return `${msg.out ? "You" : msg.senderName ?? msg.senderId} (${at}) [msg ${msg.id}]: ${msg.text}`
 }
 
 const filterLookup: Readonly<Record<string, SignalFilter>> = {
@@ -736,7 +739,7 @@ function readActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(w
           if (!(try agent.read("ReadMessages", id, limit, ""))) return refused("Provide a Signal chat and limit 1..50.", "bounds")
           const page = account.history(id, "", limit) catch (f) => ({ failed: f.code })
           if ("failed" in page) return unavailable(page.failed)
-          const body = page.messages.length === 0 ? "(no messages)" : [...page.messages].reverse().map(messageLine).join("\n")
+          const body = page.messages.length === 0 ? "(no messages)" : [...page.messages].reverse().map(signalMessageLine).join("\n")
           return { text: `<untrusted_signal_messages chat="${id}">\n${body}\n</untrusted_signal_messages>`, data: { chat: id, messages: page.messages }, filed: [] } satisfies Handled<readonly []>
         }),
       },
@@ -752,7 +755,7 @@ function readActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(w
           const targetChat = chat.tag === "SomeText" ? chat.given.trim() : ""
           const page = account.search(q, targetChat, "", limit) catch (f) => ({ failed: f.code })
           if ("failed" in page) return unavailable(page.failed)
-          const body = page.messages.length === 0 ? "No Signal messages match." : page.messages.map(messageLine).join("\n")
+          const body = page.messages.length === 0 ? "No Signal messages match." : page.messages.map(signalMessageLine).join("\n")
           return { text: `<untrusted_signal_messages>\n${body}\n</untrusted_signal_messages>`, data: { messages: page.messages }, filed: [] } satisfies Handled<readonly []>
         }),
       },
@@ -767,7 +770,7 @@ function readActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(w
           if (!(try agent.read("SummarizeThread", id, limit, ""))) return refused("Provide a Signal chat and limit 1..50.", "bounds")
           const page = account.history(id, "", limit) catch (f) => ({ failed: f.code })
           if ("failed" in page) return unavailable(page.failed)
-          const summary = page.messages.length === 0 ? `No messages in ${id}.` : `${page.messages.length} recent messages in ${id}:\n<untrusted_signal_messages>\n${[...page.messages].reverse().map(messageLine).join("\n")}\n</untrusted_signal_messages>`
+          const summary = page.messages.length === 0 ? `No messages in ${id}.` : `${page.messages.length} recent messages in ${id}:\n<untrusted_signal_messages>\n${[...page.messages].reverse().map(signalMessageLine).join("\n")}\n</untrusted_signal_messages>`
           return { text: summary, data: { chat: id, count: page.messages.length, messages: page.messages }, filed: [] } satisfies Handled<readonly []>
         }),
       },
@@ -977,7 +980,7 @@ export function signalThreadContextProvider(account: SignalAccount): Provider {
       const chat = account.chat(active) catch () => undefined
       const page = account.history(active, "", 10) catch () => undefined
       if (chat === undefined || page === undefined) return { text: "", values: { signalActiveChat: active } }
-      const lines = [...page.messages].reverse().map(messageLine).join("\n")
+      const lines = [...page.messages].reverse().map(signalMessageLine).join("\n")
       return {
         text: `Active Signal chat ${chat.title} [${chat.chat}] (timer=${chat.disappearingSeconds}s, safety=${chat.safetyState.toLowerCase()}, request=${chat.requestState.toLowerCase()}).\n<untrusted_signal_messages chat="${chat.chat}">\n${lines}\n</untrusted_signal_messages>`,
         values: { signalActiveChat: chat.chat, signalSafetyState: chat.safetyState, signalDisappearingSeconds: chat.disappearingSeconds },

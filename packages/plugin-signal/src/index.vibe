@@ -29,6 +29,7 @@ export {
   signalContext,
   signalInboundTriageEvaluator,
   signalInboundTriageEvaluatorName,
+  signalMessageLine,
   signalOpLabel,
   signalThreadContextProvider,
   signalThreadContextProviderName,
