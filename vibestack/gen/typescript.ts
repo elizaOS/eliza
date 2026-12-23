@@ -331,7 +331,7 @@ function emitHelpers(print: Printer, helper: (which: string) => string, out: str
     `/** The element at index \`i\`, or \`otherwise\` if outside the list.${pureTag} */`,
     `//@ pure`,
     `export function ${helper(`nthOr${i}`)}(xs: ${elem}[], i: number, otherwise: ${elem}): ${elem} {`,
-    `  return 0 <= i && i < xs.length ? ${print.proof ? "xs[i]" : `(xs[i] as ${elem})`} : otherwise;`,
+    `  return ${print.proof ? "0 <= i && i < xs.length" : "Number.isInteger(i) && 0 <= i && i < xs.length"} ? ${print.proof ? "xs[i]" : `(xs[i] as ${elem})`} : otherwise;`,
     `}`,
   ));
   print.removeAts.forEach((elem, i) => out.push(
@@ -339,7 +339,7 @@ function emitHelpers(print: Printer, helper: (which: string) => string, out: str
     `/** The list without the element at index \`i\`, or unchanged if outside the list.${pureTag} */`,
     `//@ pure`,
     `export function ${helper(`removeAt${i}`)}(xs: ${elem}[], i: number): ${elem}[] {`,
-    `  return 0 <= i && i < xs.length ? xs.slice(0, i).concat(xs.slice(i + 1)) : xs;`,
+    `  return ${print.proof ? "0 <= i && i < xs.length" : "Number.isInteger(i) && 0 <= i && i < xs.length"} ? xs.slice(0, i).concat(xs.slice(i + 1)) : xs;`,
     `}`,
   ));
   print.unions.forEach((elem, i) => out.push(
@@ -429,7 +429,7 @@ function emitHelpers(print: Printer, helper: (which: string) => string, out: str
     ``,
     `/** An element of a list, which must hold it. */`,
     `export function ${helper("nth")}<T>(xs: T[], i: number): T {`,
-    `  if (!(0 <= i && i < xs.length)) throw new RangeError(\`a list of \${xs.length} has no element \${i}\`);`,
+    `  if (!(${print.proof ? "0 <= i && i < xs.length" : "Number.isInteger(i) && 0 <= i && i < xs.length"})) throw new RangeError(\`a list of \${xs.length} has no element \${i}\`);`,
     `  return xs[i] as T;`,
     `}`,
   );
