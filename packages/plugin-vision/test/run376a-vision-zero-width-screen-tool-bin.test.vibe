@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { resolveCaptureCommand } from "../src/index.vibe"
 
 describe("resolveCaptureCommand zero-width screen tool bin", () => {
-  it.effect("captures with the screen tool its binary name zero-width characters hide", effect () => {
+  it.effect("refuses a screen tool whose binary name zero-width characters disguise", effect () => {
     try Effect.try(() => {
       assert.strictEqual(
         resolveCaptureCommand("linux", "ScreenSource", "", "/tmp/a.png", {
@@ -27,6 +27,15 @@ describe("resolveCaptureCommand zero-width screen tool bin", () => {
         }
         assert.isTrue(refused)
       }
+      let windowsRefused = false
+      try {
+        resolveCaptureCommand("win32", "ScreenSource", "", "C:\\a.png", {
+          windowsScreenTool: { bin: "ff\u200bmpeg.exe", args: (file) => [file] },
+        })
+      } catch {
+        windowsRefused = true
+      }
+      assert.isTrue(windowsRefused)
       let threw = false
       try {
         resolveCaptureCommand("linux", "ScreenSource", "", "/tmp/a.png", {
