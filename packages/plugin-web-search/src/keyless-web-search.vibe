@@ -201,9 +201,14 @@ module node {
   function parseRetryAfterMs(value: string | null, now = Date.now()): number | undefined {
     if (!value) return undefined
     const trimmed = value.trim()
-    if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000
+    if (/^\d+$/.test(trimmed)) {
+      const ms = Number(trimmed) * 1000
+      return Number.isSafeInteger(ms) ? ms : undefined
+    }
     const at = Date.parse(trimmed)
-    return Number.isNaN(at) ? undefined : Math.max(0, at - now)
+    if (Number.isNaN(at)) return undefined
+    const ms = Math.max(0, at - now)
+    return Number.isSafeInteger(ms) ? ms : undefined
   }
 
   async function readTextCapped(

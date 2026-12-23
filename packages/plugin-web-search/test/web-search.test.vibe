@@ -285,6 +285,20 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     })
     expect(outageCb).toHaveBeenCalledWith({ text: "Web search is temporarily unavailable.", transcriptVisibility: "internal" })
 
+    setGlobalFetch(vi.fn(async () => httpResponse("unavailable", { status: 429, headers: { "Retry-After": "9".repeat(400) } })) as typeof fetch)
+    const overflowOutage = await webSearchEdgeAction.handler(
+      {} as IAgentRuntime,
+      {} as Memory,
+      undefined,
+      { parameters: { query: "Tessera" } },
+      vi.fn(),
+    )
+    expect(overflowOutage).toMatchObject({
+      success: false,
+      data: { actionName: "WEB_SEARCH", query: "Tessera", unavailable: true, reason: "rate_limited", status: 429 },
+    })
+    expect(overflowOutage.data).not.toHaveProperty("retryAfterMs")
+
     setGlobalFetch(vi.fn(async () => mcpResponse(JSON.stringify({ search_id: "s1", results: [] }))) as typeof fetch)
     expect(await runWebSearchEdge("empty")).toMatchObject({
       success: true,
