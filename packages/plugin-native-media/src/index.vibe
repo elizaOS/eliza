@@ -85,7 +85,7 @@ export effect function trashReviewedMedia(
   device: PhotosClient = photosClient(),
 ): ChangedItem!(MediaSelectionRefused | Cause.UnknownError) {
   const access = try tryPromise(() => device.libraryAccess())
-  const stillPermitted = input.item.id === input.reviewed.itemId && libraryPermits(access)
+  const stillPermitted = input.item.id === input.reviewed.itemId && libraryPermits(access, "image") && libraryPermits(access, "video")
   try requireMediaFence(input.reviewed, input.observed, "TrashMedia", stillPermitted, false)
   return try tryPromise(() => device.setTrashed(input.item, true))
 }
@@ -100,7 +100,7 @@ export effect function permanentlyDeleteReviewedMedia(
   device: PhotosClient = photosClient(),
 ): BatchReport!(MediaSelectionRefused | Cause.UnknownError) {
   const access = try tryPromise(() => device.libraryAccess())
-  const stillPermitted = input.item.id === input.reviewed.itemId && libraryPermits(access)
+  const stillPermitted = input.item.id === input.reviewed.itemId && libraryPermits(access, "image") && libraryPermits(access, "video")
   try requireMediaFence(input.reviewed, input.observed, "PermanentlyDeleteMedia", stillPermitted, input.ownerReviewed)
   return try tryPromise(() => device.deletePermittedTrash([input.item]))
 }
