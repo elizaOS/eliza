@@ -58,14 +58,15 @@ function queryBool(value: unknown): boolean {
 
 function queryInt(value: string | null, fallback: number): number {
   if (!value) return fallback
-  const parsed = Number(value)
-  return Number.isFinite(parsed) && parsed > 0 ? Math.min(200, Math.floor(parsed)) : fallback
+  const parsed = Math.floor(Number(value))
+  return Number.isFinite(parsed) && parsed >= 1 ? Math.min(200, parsed) : fallback
 }
 
 function parseExampleLimit(value: unknown): { readonly ok: true; readonly value?: number } | { readonly ok: false } {
   if (value === undefined) return { ok: true }
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return { ok: false }
-  return { ok: true, value: Math.floor(value) }
+  if (typeof value !== "number" || !Number.isFinite(value)) return { ok: false }
+  const floored = Math.floor(value)
+  return floored >= 1 ? { ok: true, value: floored } : { ok: false }
 }
 
 async function runQueueOp(runtime: IAgentRuntime, operation: InboxRouteOperation, input: RouteInput) {
