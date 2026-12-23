@@ -96,6 +96,11 @@ function refuseTravelMode(): ActionResult {
   return reply(false, "Maps can use driving, walking, cycling, or transit. Which travel mode do you want?", { code: "unsupported" })
 }
 
+function routeChoice(params: Params): number | undefined {
+  const choice = params.routeIndex === undefined ? 1 : params.routeIndex
+  return typeof choice === "number" && Number.isInteger(choice) && choice >= 1 ? choice : undefined
+}
+
 function cardPlace(found: Place | AgentPlaceRef): MapsCardPlace {
   const ref = "coordinates" in found ? found : agentPlace(found)
   return {
@@ -405,7 +410,7 @@ effect function routeFromHere(service: MapsService, query: string | undefined, p
   const destination = given === undefined ? try resolvePlace(service, query, placeId, "destination", () => undefined, "destinationPlaceId") : given
   if (destination.kind === "reply") return destination.asked && query !== undefined ? routeOnPhone(query, travelMode) : destination.result
   const mode = travelMode === undefined ? {} : { travelMode }
-  ask("originPlaceId", [], { ...keptDestination(params, destination.place, given !== undefined, query), ...mode })
+  ask("originPlaceId", [], { ...keptDestination(params, destination.place, given !== undefined, query), ...mode, ...(params.routeIndex === undefined ? {} : { routeIndex: params.routeIndex }) })
   return locate(`I need your precise location to start the route to ${destination.place.name}.`, { destination: cardPlace(destination.place), ...mode }, "route-origin")
 }
 
@@ -414,6 +419,8 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
   const destinationQuery = text(params.destination)
   const named = travelModeOf(params.travelMode)
   if (named === "invalid") return refuseTravelMode()
+  const choice = routeChoice(params)
+  if (choice === undefined) return reply(false, `Route ${typeof params.routeIndex === "number" ? params.routeIndex : JSON.stringify(params.routeIndex)} is not available; routeIndex must be a whole number starting at 1 (1 = recommended).`, { code: "unsupported" })
   const travelMode = named ?? "drive"
   const given = try givenDestination(saves, message, params, routeKeys, destinationQuery)
   if (given?.kind === "reply") return given.result
@@ -428,7 +435,7 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
   if (offer === undefined || course === "MapsNotServed") return reply(false, "Cloud Maps is not available yet.", { code: "unconfigured" })
   if (course === "RefuseMode") return reply(false, `Cloud Maps does not plan ${travelMode} routes.`, { code: "unsupported" })
   const mode = named === undefined ? {} : { travelMode: named }
-  if (here !== undefined) return try estimate(service, here, destinationQuery, given, travelMode, offer, { ...params, useCurrentLocation: true, ...mode }, ask)
+  if (here !== undefined) return try estimate(service, here, destinationQuery, given, travelMode, offer, { ...params, useCurrentLocation: true, ...mode }, ask, choice)
   const origin = try resolvePlace(service, originQuery, text(params.originPlaceId), "starting place", ask, "originPlaceId")
   if (origin.kind === "reply") return origin.result
   const settled = { origin: originQuery, originPlaceId: origin.place.id, ...mode }
@@ -440,8 +447,7 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
     return destination.result
   }
   const planned = try service.routes(origin.place.coordinate, destination.place.coordinate, travelMode, offer.alternatives)
-  const choice = params.routeIndex === undefined ? 1 : params.routeIndex
-  if (typeof choice !== "number" || !Number.isInteger(choice) || choice < 1 || choice > planned.routes.length) return reply(false, `Route ${typeof choice === "number" ? choice : JSON.stringify(choice)} is not available; this trip has only ${planned.routes.length} route${planned.routes.length === 1 ? "" : "s"}.`, { code: "unsupported" })
+  if (choice > planned.routes.length) return reply(false, `Route ${choice} is not available; this trip has only ${planned.routes.length} route${planned.routes.length === 1 ? "" : "s"}.`, { code: "unsupported" })
   const chosen = planned.routes[choice - 1] ?? planned.routes[0]
   if (chosen === undefined) return reply(false, "No route is available between these places.", { code: "unsupported" })
   const alternatives: MapsCardRouteOption[] = planned.routes.map((option, index) => ({ distanceMeters: option.distanceMeters, durationSeconds: option.durationSeconds, recommended: index === 0 }))
@@ -455,20 +461,22 @@ effect function planRoute(service: MapsService, saves: AgentSavedPlaceStore | un
       warnings: warnsNoLiveTraffic(routeTraffic[chosen.traffic]) ? [noLiveTrafficWarning] : [], alternatives, attribution: planned.attribution })
 }
 
-effect function estimate(service: MapsService, here: Coordinate, destinationQuery: string | undefined, given: GivenPlace | undefined, travelMode: TravelMode, offer: MapsOffer, kept: Params, ask: Ask): ActionResult!Refusal {
+effect function estimate(service: MapsService, here: Coordinate, destinationQuery: string | undefined, given: GivenPlace | undefined, travelMode: TravelMode, offer: MapsOffer, kept: Params, ask: Ask, choice: number): ActionResult!Refusal {
   const destination = given === undefined
     ? try resolvePlace(service, destinationQuery, text(kept.destinationPlaceId), "destination", (field, options) => ask(field, options, kept), "destinationPlaceId", undefined, here)
     : given
   if (destination.kind === "reply") return destination.result
   const planned = try service.routes(here, destination.place.coordinate, travelMode, offer.alternatives)
-  const [fastest] = planned.routes
-  if (fastest === undefined) return reply(false, `No ${travelMode} route is available from where you are to ${destination.place.name}.`, { code: "unsupported" })
+  const chosen = planned.routes[choice - 1]
+  if (chosen === undefined) return reply(false, planned.routes.length === 0
+    ? `No ${travelMode} route is available from where you are to ${destination.place.name}.`
+    : `Route ${choice} is not available; this trip has only ${planned.routes.length} route${planned.routes.length === 1 ? "" : "s"}.`, { code: "unsupported" })
   const target = agentPlace(destination.place)
   const said = [
-    `By ${travelMode}, from where you are to ${target.name}${target.formattedAddress === undefined ? "" : `, ${target.formattedAddress}`}: ${durationText(fastest.durationSeconds)}, ${distanceText(fastest.distanceMeters)}${fastest.traffic === "live" ? ", with live traffic" : ""}.`,
+    `By ${travelMode}, from where you are to ${target.name}${target.formattedAddress === undefined ? "" : `, ${target.formattedAddress}`}: ${durationText(chosen.durationSeconds)}, ${distanceText(chosen.distanceMeters)}${chosen.traffic === "live" ? ", with live traffic" : ""}.`,
     planned.attribution,
   ].join("\n").trim()
-  return reply(true, said, { origin: "where you are", destination: target, travelMode, distanceMeters: fastest.distanceMeters, durationSeconds: fastest.durationSeconds })
+  return reply(true, said, { origin: "where you are", destination: target, travelMode, routeIndex: choice, distanceMeters: chosen.distanceMeters, durationSeconds: chosen.durationSeconds })
 }
 
 const routeTraffic = { none: "NoTraffic", approximated: "ApproximatedTraffic", live: "LiveTraffic" } as const
