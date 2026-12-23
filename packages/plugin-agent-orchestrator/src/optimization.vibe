@@ -18,10 +18,10 @@ const DEFAULT_MAX_OUTPUT_BYTES = 16_384
 const PI_HARD_MAX_LINES = 2_000
 const PI_HARD_MAX_BYTES = 51_200
 
-export function boundedOptimizationBound(value: number, fallback: number, cap: number = fallback * 10): number {
-  // Only a non-finite or non-positive bound falls back; a finite bound
-  // is honored, floored, and clamped to the cap instead of reset.
-  return Number.isFinite(value) && value > 0 ? Math.min(Math.floor(value), cap) : fallback
+export function boundedOptimizationBound(value: number, fallback: number): number {
+  // Only a non-finite bound falls back; every finite bound is preserved
+  // exactly, so the existing finite clamps downstream still apply.
+  return Number.isFinite(value) ? value : fallback
 }
 export const TOOL_OUTPUT_END_MARKER = "[/tool output]"
 export const SPAWN_ACK_FALLBACK = "On it."
@@ -290,7 +290,7 @@ export function cleanForChat(text: string, maxChars = 4_000): string {
   const boundedMaxChars = boundedOptimizationBound(maxChars, 4_000)
   const cleaned = sanitizeCompletionRelay(text).replace(/\n{3,}/gu, "\n\n")
   if (cleaned.length <= boundedMaxChars) return cleaned
-  return boundedMaxChars <= 3 ? cleaned.slice(0, boundedMaxChars) : `${cleaned.slice(0, boundedMaxChars - 3).trimEnd()}...`
+  return `${cleaned.slice(0, boundedMaxChars - 3).trimEnd()}...`
 }
 
 export function extractCompletionSummary(text: string, maxChars = 400): string {
@@ -298,7 +298,7 @@ export function extractCompletionSummary(text: string, maxChars = 400): string {
   const cleaned = sanitizeCompletionRelay(text)
   if (!cleaned) return ""
   const firstParagraph = cleaned.split(/\n\s*\n/u)[0] ?? cleaned
-  return firstParagraph.length <= boundedMaxChars ? firstParagraph : boundedMaxChars <= 3 ? firstParagraph.slice(0, boundedMaxChars) : `${firstParagraph.slice(0, boundedMaxChars - 3).trimEnd()}...`
+  return firstParagraph.length <= boundedMaxChars ? firstParagraph : `${firstParagraph.slice(0, boundedMaxChars - 3).trimEnd()}...`
 }
 
 export function sanitizePlannerText(text: string): string {
@@ -312,7 +312,7 @@ export function compactProgressText(text: string, maxChars = 160): string {
   const boundedMaxChars = boundedOptimizationBound(maxChars, 160)
   const single = stripAnsi(text).replace(/\s+/gu, " ").trim()
   if (single.length <= boundedMaxChars) return single
-  return boundedMaxChars <= 3 ? single.slice(0, boundedMaxChars) : `${single.slice(0, boundedMaxChars - 3).trimEnd()}...`
+  return `${single.slice(0, boundedMaxChars - 3).trimEnd()}...`
 }
 
 export function stripProgressLabelPrefix(text: string, label: string): string {
