@@ -43,13 +43,28 @@ module node {
     }
   }
 
+  const maxIdentityBytes = 38
+
+  async function readBounded(handle: Awaited<ReturnType<typeof open>>, limit: number): Promise<string | undefined> {
+    const buffer = Buffer.allocUnsafe(limit + 1)
+    let offset = 0
+    while (offset < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset)
+      if (bytesRead === 0) break
+      offset += bytesRead
+    }
+    return offset <= limit ? buffer.subarray(0, offset).toString("utf8") : undefined
+  }
+
   async function publishedIdentity(file: string): Promise<UUID | undefined> {
     let handle: Awaited<ReturnType<typeof open>> | undefined
     try {
-      handle = await open(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW)
+      const flags = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | (fsConstants.O_NONBLOCK ?? 0)
+      handle = await open(file, flags)
       const status = await handle.stat()
-      if (status.isFile() && status.nlink === 1 && (status.mode & 0o077) === 0 && status.uid === processOwnerUid() && status.size <= 38) {
-        const id = validateUuid((await handle.readFile("utf8")).trim())
+      if (status.isFile() && status.nlink === 1 && (status.mode & 0o077) === 0 && status.uid === processOwnerUid() && status.size <= maxIdentityBytes) {
+        const text = await readBounded(handle, maxIdentityBytes)
+        const id = text === undefined ? null : validateUuid(text.trim())
         if (id !== null) return id
       }
     } catch (error) {

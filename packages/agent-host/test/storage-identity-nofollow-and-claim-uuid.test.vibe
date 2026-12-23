@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 
 module node {
+  import { execFileSync } from "node:child_process"
   import { randomUUID } from "node:crypto"
   import { link, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
   import { tmpdir } from "node:os"
@@ -38,7 +39,31 @@ module node {
         hardFault = typeof err === "object" && err !== null && "fault" in err ? String((err as { fault: unknown }).fault) : String(err)
       }
 
-      // 3. Malformed non-UUID claim directory name (36 hyphens) must be rejected and NOT silently deleted
+      // 3. FIFO at agent-id fails promptly with IdentityUnusable without blocking and stays in place
+      const fifoDir = join(root, "fifo-state")
+      await mkdir(fifoDir, { mode: 0o700 })
+      const fifoId = join(fifoDir, "agent-id")
+      execFileSync("mkfifo", ["-m", "0600", fifoId])
+      let fifoFault: string | undefined
+      try {
+        await claimDeviceState(fifoDir, false)
+      } catch (err) {
+        fifoFault = typeof err === "object" && err !== null && "fault" in err ? String((err as { fault: unknown }).fault) : String(err)
+      }
+      const fifoStillFifo = (await lstat(fifoId)).isFIFO()
+
+      // 4. Oversized regular agent-id fails with IdentityUnusable
+      const bigDir = join(root, "big-state")
+      await mkdir(bigDir, { mode: 0o700 })
+      await writeFile(join(bigDir, "agent-id"), `${randomUUID()}\n   `, { mode: 0o600 })
+      let bigFault: string | undefined
+      try {
+        await claimDeviceState(bigDir, false)
+      } catch (err) {
+        bigFault = typeof err === "object" && err !== null && "fault" in err ? String((err as { fault: unknown }).fault) : String(err)
+      }
+
+      // 5. Malformed non-UUID claim directory name (36 hyphens) must be rejected and NOT silently deleted
       const badClaimDir = join(root, "bad-claim-state")
       const ownersDir = join(badClaimDir, ".identity-owners")
       await mkdir(ownersDir, { mode: 0o700, recursive: true })
@@ -58,7 +83,7 @@ module node {
         malformedStillPresent = false
       }
 
-      // 4. Clean state directory succeeds and creates valid agent-id
+      // 6. Clean state directory succeeds and creates valid agent-id
       const cleanDir = join(root, "clean-state")
       const claimed = await claimDeviceState(cleanDir, false)
       const stored = (await readFile(join(cleanDir, "agent-id"), "utf8")).trim()
@@ -67,6 +92,9 @@ module node {
         symFault,
         symStillLink,
         hardFault,
+        fifoFault,
+        fifoStillFifo,
+        bigFault,
         badClaimError,
         malformedStillPresent,
         cleanMatched: claimed.agentId === stored,
@@ -78,12 +106,15 @@ module node {
 }
 import { runIdentityHardeningTest } from node
 
-it.effect('claimDeviceState rejects symlinked/hardlinked identity files via O_NOFOLLOW and refuses non-UUID owner claims (spec/agent/storage/database.md, "A damaged or linked identity file fails the open and is left in place")', effect () => {
+it.effect('claimDeviceState rejects symlinked, hardlinked, FIFO, and oversized identity files via O_NOFOLLOW|O_NONBLOCK and refuses non-UUID owner claims (spec/agent/storage/database.md, "A damaged or linked identity file fails the open and is left in place")', effect () => {
   const res = try Effect.promise(() => runIdentityHardeningTest())
   try Effect.try(() => {
     assert.strictEqual(res.symFault, "IdentityUnusable")
     assert.isTrue(res.symStillLink)
     assert.strictEqual(res.hardFault, "IdentityUnusable")
+    assert.strictEqual(res.fifoFault, "IdentityUnusable")
+    assert.isTrue(res.fifoStillFifo)
+    assert.strictEqual(res.bigFault, "IdentityUnusable")
     assert.strictEqual(res.badClaimError, "Invalid storage owner claim")
     assert.isTrue(res.malformedStillPresent)
     assert.isTrue(res.cleanMatched)
