@@ -105,6 +105,7 @@ effect function admission(event: A.Event, from: A.Workflow, owner: Sender<string
 interface Carried {
   readonly row: DefinitionRow
   readonly versions: ReadonlyMap<string, Revision>
+  readonly source?: DigestSourceRecord
 }
 
 effect function carryTyped(row: ImportedWorkflowRow, revisions: readonly { readonly versionId: string; readonly workflow: unknown; readonly updatedAt: string }[], owner: Sender<string>): (Carried | undefined)!unknown {
@@ -161,6 +162,7 @@ effect function carryDigest(row: ImportedWorkflowRow, sources: ReadonlyMap<strin
       createdAt: row.createdAt, updatedAt: row.updatedAt, armedVersion: 0,
     },
     versions: new Map(),
+    source,
   }
 }
 
@@ -205,13 +207,12 @@ function runOf(row: ImportedExecutionRow, carried: Carried, owner: string, impor
 effect function planImport(rows: ImportedRows, owner: Sender<string>, importedAt: string) {
   const takenSources = new Set(rows.takenSources)
   const sources = new Map<string, DigestSourceRecord>()
-  const sourceIds = new Set<string>()
   for (const row of rows.sources) {
     const source = sourceOf(row)
-    if (source === undefined || takenSources.has(source.id) || sourceIds.has(source.id)) continue
-    sourceIds.add(source.id)
+    if (source === undefined || takenSources.has(source.id)) continue
     sources.set(sourceKey(row.ownerId, row.id), source)
   }
+  const claimedSources = new Map<string, DigestSourceRecord>()
   const takenWorkflows = new Set(rows.takenWorkflows)
   const takenRuns = new Set(rows.takenRuns)
   const carried = new Map<string, Carried>()
@@ -226,7 +227,12 @@ effect function planImport(rows: ImportedRows, owner: Sender<string>, importedAt
     if (form === "SourceDigest") {
       const digest = try carryDigest(row, sources, owner)
       if ("refused" in digest) refuse(digest.refused)
-      else carried.set(row.id, digest)
+      else if (digest.source !== undefined && claimedSources.has(digest.source.id)
+        && claimedSources.get(digest.source.id)?.revision !== digest.source.revision) refuse(NOT_CARRIED.digestSource)
+      else {
+        if (digest.source !== undefined) claimedSources.set(digest.source.id, digest.source)
+        carried.set(row.id, digest)
+      }
       continue
     }
     const typed = try carryTyped(row, rows.revisions.filter((revision) => revision.workflowId === row.id), owner)
@@ -239,7 +245,9 @@ effect function planImport(rows: ImportedRows, owner: Sender<string>, importedAt
     return run === undefined ? [] : [run]
   })
   const definitions = [...carried.values()].map((entry) => entry.row)
-  const kept = [...sources.values()]
+  const keptById = new Map<string, DigestSourceRecord>(claimedSources)
+  for (const source of sources.values()) if (!keptById.has(source.id)) keptById.set(source.id, source)
+  const kept = [...keptById.values()]
   const receipt: ImportedStoreReceipt = { importedAt, workflows: definitions.length, runs: runs.length, sources: kept.length, notCarried }
   return { receipt, definitions, runs, sources: kept }
 }
