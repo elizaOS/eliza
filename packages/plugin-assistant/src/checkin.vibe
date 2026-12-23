@@ -38,8 +38,8 @@ function judgeSummary(text: string | undefined, reportDate: string): RenderResul
   if (summary === "") return "BlankSummary"
   if (/^(?:i\s+(?:can(?:no|')t|cannot|am unable to|won't)|sorry,\s+i)/iu.test(summary)) return "GenerationRefused"
   const [year, month, day] = reportDate.split("-").map(Number)
-  for (const iso of summary.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/gu)) {
-    if (`${iso[1]}-${iso[2]}-${iso[3]}` !== reportDate) return "WrongDaySummary"
+  for (const iso of summary.matchAll(/\b(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/gu)) {
+    if (Number(iso[1]) !== year || Number(iso[2]) !== month || Number(iso[3]) !== day) return "WrongDaySummary"
   }
   const lower = summary.toLowerCase()
   for (const named of lower.matchAll(new RegExp(`\\b(${monthNames})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, "gu"))) {
