@@ -1,0 +1,136 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  ACTION_MODEL_ROUTES,
+  isLocalHandler,
+  isLocalProvider,
+} from "../src/runtime/action-model-routing.vibe"
+import { LOCAL_MODEL_PROVIDERS } from "../src/security/secrets.vibe"
+
+const posing = (value: unknown): never => value as never
+
+describe("local handler grant reader", () => {
+  it("reads genuine providers, declarations and routes as a positive control", () => {
+    assert.isTrue(isLocalProvider("ollama"))
+    assert.isTrue(isLocalProvider("Ollama"))
+    assert.isTrue(isLocalProvider("lm-studio"))
+    assert.isTrue(isLocalProvider("local"))
+    assert.isFalse(isLocalProvider("openai"))
+    assert.isFalse(isLocalProvider("anthropic"))
+    assert.isTrue(isLocalHandler({ provider: "openai", metadata: { local: true } }))
+    assert.isFalse(isLocalHandler({ provider: "ollama", metadata: { local: false } }))
+    assert.isTrue(isLocalHandler({ provider: "ollama" }))
+    assert.isFalse(isLocalHandler({ provider: "openai", metadata: {} }))
+    assert.deepEqual(ACTION_MODEL_ROUTES.LOCAL, ["TEXT_SMALL"])
+    assert.deepEqual(ACTION_MODEL_ROUTES.TEXT_SMALL, ["TEXT_SMALL", "TEXT_LARGE"])
+    assert.deepEqual(ACTION_MODEL_ROUTES.TEXT_LARGE, ["TEXT_LARGE"])
+    assert.deepEqual([...LOCAL_MODEL_PROVIDERS], ["ollama"])
+  })
+
+  it("freezes the route and local-provider tables whole", () => {
+    assert.isTrue(Object.isFrozen(ACTION_MODEL_ROUTES))
+    assert.isTrue(Object.isFrozen(ACTION_MODEL_ROUTES.LOCAL))
+    assert.isTrue(Object.isFrozen(ACTION_MODEL_ROUTES.TEXT_SMALL))
+    assert.isTrue(Object.isFrozen(ACTION_MODEL_ROUTES.TEXT_LARGE))
+    assert.isTrue(Object.isFrozen(LOCAL_MODEL_PROVIDERS))
+    try {
+      ;(ACTION_MODEL_ROUTES.LOCAL as string[]).push("TEXT_LARGE")
+    } catch {}
+    try {
+      ;(ACTION_MODEL_ROUTES as Record<string, readonly string[]>).LOCAL = ["TEXT_MEGA"]
+    } catch {}
+    try {
+      ;(LOCAL_MODEL_PROVIDERS as unknown as string[]).push("openai")
+    } catch {}
+    assert.deepEqual(ACTION_MODEL_ROUTES.LOCAL, ["TEXT_SMALL"])
+    assert.isFalse(isLocalProvider("openai"))
+  })
+
+  it("reads a posing provider as not local, never coerced or invoked", () => {
+    for (const bad of [42, true, null, undefined, {}, [], Symbol("ollama")]) {
+      assert.isFalse(isLocalProvider(posing(bad)))
+      assert.isFalse(isLocalHandler(posing({ provider: bad })))
+    }
+    let hit = false
+    const coercible = {
+      toLowerCase() {
+        hit = true
+        return "ollama"
+      },
+    }
+    assert.isFalse(isLocalProvider(posing(coercible)))
+    assert.isFalse(isLocalHandler(posing({ provider: coercible })))
+    assert.isFalse(hit)
+    assert.isFalse(isLocalHandler(posing(null)))
+    assert.isFalse(isLocalHandler(posing(undefined)))
+    assert.isFalse(isLocalHandler(posing("ollama")))
+  })
+
+  it("hears no inherited or accessor grant, and invokes no accessor", () => {
+    assert.isFalse(
+      isLocalHandler(
+        posing(
+          Object.assign(Object.create({ metadata: { local: true } }), {
+            provider: "openai",
+          }),
+        ),
+      ),
+    )
+    assert.isFalse(isLocalHandler(posing(Object.create({ provider: "ollama" }))))
+    assert.isFalse(
+      isLocalHandler(
+        posing({
+          provider: "openai",
+          metadata: Object.create({ local: true }),
+        }),
+      ),
+    )
+    let hit = false
+    assert.isFalse(
+      isLocalHandler(
+        posing({
+          provider: "openai",
+          get metadata() {
+            hit = true
+            return { local: true }
+          },
+        }),
+      ),
+    )
+    assert.isFalse(
+      isLocalHandler(
+        posing({
+          provider: "openai",
+          metadata: {
+            get local() {
+              hit = true
+              return true
+            },
+          },
+        }),
+      ),
+    )
+    assert.isFalse(
+      isLocalHandler(
+        posing({
+          get provider() {
+            hit = true
+            return "ollama"
+          },
+        }),
+      ),
+    )
+    assert.isFalse(hit)
+  })
+
+  it("falls back to the genuine provider name past a non-boolean declaration", () => {
+    assert.isTrue(
+      isLocalHandler(posing({ provider: "ollama", metadata: { local: "true" } })),
+    )
+    assert.isFalse(
+      isLocalHandler(posing({ provider: "openai", metadata: { local: 1 } })),
+    )
+    assert.isTrue(isLocalHandler(posing({ provider: "ollama", metadata: null })))
+    assert.isFalse(isLocalHandler(posing({ provider: "openai", metadata: "local" })))
+  })
+})
