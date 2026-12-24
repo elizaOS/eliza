@@ -453,6 +453,8 @@ async function runNativeChatDbJourney(): Promise<void> {
       skipMacOsCheck: true,
     })
     harness.services.set(IMessageService.serviceType, service)
+    const preInboundTargets = await harness.connectors[0].resolveTargets!("Smith", { runtime: harness.runtime })
+    assert.isAbove(preInboundTargets.length, 0)
     await service.pollOnce()
     assert.strictEqual(service.isConnected(), true)
     assert.strictEqual(service.getCursorState().committedRow, 5)

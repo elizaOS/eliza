@@ -890,7 +890,7 @@ function buildConnectorReadHooks(imsg: IMessageService) {
   return {
     resolveTargets: async (query: string) => {
       const candidates: MessageConnectorTarget[] = []
-      const contacts = imsg.getContacts()
+      const contacts = await imsg.getContactsLoaded()
       for (const [handle, contact] of contacts) {
         if (matchesQuery(query, contact.name, handle)) {
           candidates.push(
@@ -925,7 +925,7 @@ function buildConnectorReadHooks(imsg: IMessageService) {
       return candidates
     },
     listRecentTargets: async () => {
-      const contacts = imsg.getContacts()
+      const contacts = await imsg.getContactsLoaded()
       const byKey = new Map<string, MessageConnectorTarget>()
       for (const message of await imsg.getRecentMessages(50)) {
         const handle = normalizeIMessageConnectorHandle(message.handle)
@@ -957,7 +957,7 @@ function buildConnectorReadHooks(imsg: IMessageService) {
       return Array.from(byKey.values())
     },
     listRooms: async () => {
-      const contacts = imsg.getContacts()
+      const contacts = await imsg.getContactsLoaded()
       return (await imsg.getChats()).map((chat) => chatTarget(chat, contacts))
     },
     fetchMessages: async (context: MessageConnectorQueryContext, params?: { readonly target?: TargetInfo; readonly limit?: number }) => {
@@ -1026,7 +1026,7 @@ function buildConnectorReadHooks(imsg: IMessageService) {
           ? "iMessage chat context from local Messages database."
           : "iMessage is available in send-only mode; chat database context is unavailable.",
         recentMessages: messages.map((m) => ({
-          name: imsg.getContacts().get(normalizeContactHandle(m.handle))?.name ?? m.handle,
+          name: (await imsg.getContactsLoaded()).get(normalizeContactHandle(m.handle))?.name ?? m.handle,
           text: m.text,
           timestamp: m.timestamp,
           metadata: {
@@ -1042,7 +1042,7 @@ function buildConnectorReadHooks(imsg: IMessageService) {
     getUserContext: async (entityId: string | UUID): Promise<MessageConnectorUserContext | null> => {
       const handle = normalizeIMessageConnectorHandle(String(entityId))
       if (!handle) return null
-      const contact = imsg.getContacts().get(normalizeContactHandle(handle))
+      const contact = (await imsg.getContactsLoaded()).get(normalizeContactHandle(handle))
       return {
         entityId,
         label: contact?.name ?? handle,
@@ -1062,7 +1062,7 @@ function buildConnectorReadHooks(imsg: IMessageService) {
         String(lookup.entityId ?? lookup.userId ?? lookup.username ?? lookup.handle ?? ""),
       )
       if (!handle) return null
-      const contact = imsg.getContacts().get(normalizeContactHandle(handle))
+      const contact = (await imsg.getContactsLoaded()).get(normalizeContactHandle(handle))
       return {
         id: createUniqueUuid(_handlerRuntime, `imessage:${handle}`) as UUID,
         names: contact?.name ? [contact.name, handle] : [handle],
@@ -1097,6 +1097,7 @@ export class IMessageService extends Service implements IIMessageService {
   private chatDbPath: string = DEFAULT_CHAT_DB_PATH
   private contacts: ContactsMap = new Map()
   private contactsLoadAttempted = false
+  private contactsLoadPromise: Promise<void> | null = null
   private readonly blooioMessagesInFlight = new Set<string>()
   private blooioCleanupWorkerRegistered = false
   private readonly deliveryTracker = new DeliveryJobTracker()
@@ -1284,6 +1285,7 @@ export class IMessageService extends Service implements IIMessageService {
     this.seenEntities.clear()
     this.contacts = new Map()
     this.contactsLoadAttempted = false
+    this.contactsLoadPromise = null
     this.blooioMessagesInFlight.clear()
     this.deliveryTracker.reset()
     this.contextWindow.reset()
@@ -1331,6 +1333,11 @@ export class IMessageService extends Service implements IIMessageService {
   }
 
   getContacts(): ContactsMap {
+    return this.contacts
+  }
+
+  async getContactsLoaded(): Promise<ContactsMap> {
+    await this.ensureContactsLoaded()
     return this.contacts
   }
 
@@ -1907,16 +1914,19 @@ export class IMessageService extends Service implements IIMessageService {
     return { decision, ...(pairingReplyMessage ? { pairingReplyMessage } : {}) }
   }
 
-  private async ensureContactsLoaded(): Promise<void> {
-    if (this.contactsLoadAttempted) return
+  private ensureContactsLoaded(): Promise<void> {
+    if (this.contactsLoadAttempted) return this.contactsLoadPromise ?? Promise.resolve()
     this.contactsLoadAttempted = true
-    if (this.settings?.transport === "blooio") return
-    try {
-      this.contacts = await loadContacts()
-      this.recordContactsPermissionBlock("contacts.resolve")
-    } catch (err) {
-      logger.warn(`[imessage] Lazy contact load failed: ${err instanceof Error ? err.message : String(err)}`)
-    }
+    if (this.settings?.transport === "blooio") return Promise.resolve()
+    this.contactsLoadPromise = (async () => {
+      try {
+        this.contacts = await loadContacts()
+        this.recordContactsPermissionBlock("contacts.resolve")
+      } catch (err) {
+        logger.warn(`[imessage] Lazy contact load failed: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    })()
+    return this.contactsLoadPromise
   }
 
   private recordContactsPermissionBlock(action: string): void {

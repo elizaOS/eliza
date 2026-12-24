@@ -170,7 +170,7 @@ export const imessageAction: Action = defineAction(imessageActionBound, {
       const service = serviceOf(runtime, imessageServiceKey)
       if (!service) return refused("list_chats", "SERVICE_UNAVAILABLE", "iMessage service is not running.")
       const limit = clampMessagesLimit(readInt(input.limit) ?? 20, 20, MAX_ACTION_PAGE_LIMIT)
-      const contacts = service.getContacts()
+      const contacts = await service.getContactsLoaded()
       const chats = await service.getChats()
       const seen = new Set<string>()
       const bounded = []
