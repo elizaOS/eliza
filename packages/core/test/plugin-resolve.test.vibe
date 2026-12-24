@@ -1,0 +1,37 @@
+// spec/core/plugins.md, "Story: Load and roll back a plugin"
+import { assert, it } from "@effect/vitest"
+import { Foreign } from "../src/edge.vibe"
+import { resolvePluginsPromise } from "../src/plugin.vibe"
+import type { Plugin } from "../src/types/plugin.vibe"
+
+const host = <A>(call: () => Promise<A>) =>
+  Effect.tryPromise({ try: call, catch: (cause) => new Foreign({ cause }) })
+
+it.live(
+  'resolvePlugins loads each named plugin once when a dependency is also listed (spec/core/plugins.md, "Story: Load and roll back a plugin")',
+  () =>
+    effect {
+      const catalog: Record<string, Plugin> = {
+        a: { name: "a", description: "a", dependencies: ["b"] },
+        b: { name: "b", description: "b", dependencies: ["a"] },
+      }
+      const loads: string[] = []
+      const resolver = {
+        resolve: async (name: string) => {
+          loads.push(name)
+          return catalog[name] ?? null
+        },
+      }
+      const listed = try host(() => resolvePluginsPromise(["a", "b"], false, resolver))
+      const duplicated = try host(() => resolvePluginsPromise(["a", "a"], false, resolver))
+      assert.deepStrictEqual({
+        loads,
+        listed: listed.map((plugin) => plugin.name).sort(),
+        duplicated: duplicated.map((plugin) => plugin.name).sort(),
+      }, {
+        loads: ["a", "b", "a", "b"],
+        listed: ["a", "b"],
+        duplicated: ["a", "b"],
+      })
+    },
+)
