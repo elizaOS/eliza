@@ -102,6 +102,7 @@ export class ElizaCloudService extends Service {
   private keyFingerprint: string | undefined = undefined
   private boundLink: CloudLinkService | undefined = undefined
   private customFetch: typeof globalThis.fetch | undefined = undefined
+  private transitionQueue: Promise<unknown> = Promise.resolve()
 
   static override start(runtime: IAgentRuntime): Promise<Service> {
     const svc = new ElizaCloudService(runtime)
@@ -109,16 +110,23 @@ export class ElizaCloudService extends Service {
     return Promise.resolve(svc)
   }
 
-  private runTransition(event: Event): Promise<CloudView> {
-    return runPromise(effect {
-      const machine = try machineOver(
-        () => succeed(this.view),
-        (next) => sync(() => { this.view = next }),
-      )
-      return machine.send(event) catch effect () => {
-        throw new CloudConnectionRejected({ reason: `Cloud transition ${event.type} was refused in the current connection state.` })
-      }
-    })
+  private runTransition(event: Event | (() => Event), stillCurrent?: () => boolean): Promise<CloudView | undefined> {
+    const run = () => {
+      if (stillCurrent !== undefined && !stillCurrent()) return Promise.resolve(undefined)
+      const resolved = typeof event === "function" ? event() : event
+      return runPromise(effect {
+        const machine = try machineOver(
+          () => succeed(this.view),
+          (next) => sync(() => { this.view = next }),
+        )
+        return machine.send(resolved) catch effect () => {
+          throw new CloudConnectionRejected({ reason: `Cloud transition ${resolved.type} was refused in the current connection state.` })
+        }
+      })
+    }
+    const queued = this.transitionQueue.then(run, run)
+    this.transitionQueue = queued.then(() => undefined, () => undefined)
+    return queued
   }
 
   currentView(): CloudView {
@@ -150,15 +158,18 @@ export class ElizaCloudService extends Service {
   }
 
   attach(accountId: string, originUrl: string): Promise<CloudView> {
+    return this.attachIfCurrent(accountId, originUrl, () => true).then((view) => view!)
+  }
+
+  attachIfCurrent(accountId: string, originUrl: string, stillCurrent: () => boolean): Promise<CloudView | undefined> {
     const validated = validateCloudOrigin(originUrl)
-    const nextEpoch = this.view.link.epoch + 1
-    return this.runTransition({
+    return this.runTransition(() => ({
       type: "attachCloud",
       accountId,
       originId: validated.origin,
-      epoch: nextEpoch,
+      epoch: this.view.link.epoch + 1,
       originAllowed: validated.allowed,
-    })
+    }), stillCurrent)
   }
 
   observe(accountId: string, originId: string, epoch: number, observation: CloudObservation): Promise<CloudView> {
@@ -168,12 +179,12 @@ export class ElizaCloudService extends Service {
       originId,
       epoch,
       observation,
-    })
+    }).then((view) => view!)
   }
 
   detach(): Promise<CloudView> {
     this.keyFingerprint = undefined
-    return this.runTransition({ type: "detachCloud" })
+    return this.runTransition({ type: "detachCloud" }).then((view) => view!)
   }
 
   resolveFundingUrl(request: FundingDestinationRequest): Promise<URL> {

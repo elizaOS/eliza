@@ -143,9 +143,12 @@ export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: Clou
       throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the account request." })
     }
     const attached = try tryPromise({
-      try: () => svc.attach(accountId, validated.origin),
+      try: () => svc.attachIfCurrent(accountId, validated.origin, () => !connectionChanged()),
       catch: () => new CloudAccountUnavailable({ reason: "Cloud connection could not be attached for this account." }),
     })
+    if (attached === undefined) {
+      throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the account request." })
+    }
     const epoch = attached.link.epoch
     if (connectionChanged()) {
       throw new CloudAccountUnavailable({ reason: "The Cloud connection changed during the account request." })
@@ -192,12 +195,19 @@ export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: Clou
   const needsAttach = currentView.link.accountId !== account.id
     || currentView.link.originId !== validated.origin
     || svc.currentFingerprint() !== fingerprint
-  const activeView = needsAttach
+  const attachedView = needsAttach
     ? try tryPromise({
-        try: () => svc.attach(account.id, validated.origin),
+        try: () => svc.attachIfCurrent(account.id, validated.origin, () => {
+          const currentKey = readCloudApiKey(runtime)
+          return currentKey !== undefined && elizaCloudKeyFingerprint(currentKey) === fingerprint
+        }),
         catch: () => new CloudAccountUnavailable({ reason: "Cloud connection could not be attached for this account." }),
       })
     : currentView
+  if (attachedView === undefined) {
+    throw new CloudAccountUnavailable({ reason: "The Cloud credential changed during the account request." })
+  }
+  const activeView = attachedView
   svc.setKeyFingerprint(fingerprint)
   const epoch = activeView.link.epoch
   try tryPromise({

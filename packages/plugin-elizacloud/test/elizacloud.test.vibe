@@ -504,5 +504,27 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       assert.strictEqual(explicitLogoutOutcome, "The Cloud connection changed during the account request.")
       assert.strictEqual(service!.currentView().link.accountId, "")
     })
+    service!.bindLink(linkAnswering((request) => Promise.resolve({
+      kind: "answered" as const,
+      body: request.path === "/api/v1/user"
+        ? { success: true, data: { id: "owner-a" } }
+        : request.path === "/api/v1/billing/limits"
+          ? { data: { schemaVersion: 3, observedAt: Date.now(), account: { status: "active" }, balance: { usdMicros: 25_500_000, revision: 1 }, plan: { key: "free", source: "free", effectiveUntil: null }, subscription: null, grant: null, allowance: null, funding: { inference: "creditsOnly", speech: "creditsOnly", maps: "creditsOnly" } } }
+          : { object: "list", data: [{ id: "openai/gpt-4.1-mini" }, { id: "anthropic/claude-sonnet-4-5" }] },
+    })))
+    try tryPromise(() => service!.attach("owner-a", origin))
+    const originalAttachIfCurrent = service!.attachIfCurrent.bind(service!)
+    service!.attachIfCurrent = (accountId, originUrl, stillCurrent) => {
+      service!.bindLink(undefined)
+      void service!.detach().catch(() => undefined)
+      return originalAttachIfCurrent(accountId, originUrl, stillCurrent)
+    }
+    const logoutDuringAttachFork = fork effect { return (accountStatus(runtime)) catch (err) => err.reason }
+    const logoutDuringAttach = try join logoutDuringAttachFork
+    service!.attachIfCurrent = originalAttachIfCurrent
+    try Effect.try(() => {
+      assert.strictEqual(logoutDuringAttach, "The Cloud connection changed during the account request.")
+      assert.strictEqual(service!.currentView().link.accountId, "")
+    })
   })
 })
