@@ -165,4 +165,20 @@ describe('PII scrub seam validation (spec/core/privacy.md, "Story: Publish scrub
       "received no verdict",
     );
   });
+
+  it("rejects a two-letter span echoed as a later word of its replacement", () => {
+    assertFabricationErrorWith(
+      thrownBy(() =>
+        assertValidScrubResultOrThrow(
+          {
+            modelId: "test-scrub-model",
+            rulesetVersion,
+            verdicts: [{ kind: "pii", span: "Al", replacement: "Mr Al" }],
+          },
+          { rulesetVersion, text: "Meet Al tomorrow", requiredSpans: ["Al"] },
+        ),
+      ),
+      "echoes the raw span",
+    );
+  });
 });
