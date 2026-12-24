@@ -1,0 +1,16 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { ChatWire } from "../src/wire.schema.vibe"
+
+it("no Telegram chat is shown counting more mentions than unread messages", () => {
+  const decode = Schema.decodeUnknownOption(ChatWire)
+  const chat = {
+    chat: "chat:42", title: "Crew", kind: "GroupChat", pinned: false, archived: false,
+    muteUntil: 0, canPost: true, readInboxMaxId: 10,
+  }
+  assert.isTrue(Option.isNone(decode({ ...chat, unread: 2, mentions: 3 })))
+  assert.isTrue(Option.isNone(decode({ ...chat, unread: 0, mentions: 1 })))
+  assert.isTrue(Option.isSome(decode({ ...chat, unread: 2, mentions: 2 })))
+  assert.isTrue(Option.isSome(decode({ ...chat, unread: 5, mentions: 1 })))
+  assert.isTrue(Option.isSome(decode({ ...chat, unread: 0, mentions: 0 })))
+})
