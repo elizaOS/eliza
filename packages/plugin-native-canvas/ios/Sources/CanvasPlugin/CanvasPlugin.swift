@@ -700,8 +700,9 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
         let rectObj = call.getObject("rect")
 
         DispatchQueue.main.async {
-            // Composite all layers into a single image.
-            let renderer = UIGraphicsImageRenderer(size: canvas.size)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let renderer = UIGraphicsImageRenderer(size: canvas.size, format: format)
             let composited = renderer.image { _ in
                 canvas.view.drawHierarchy(in: CGRect(origin: .zero, size: canvas.size), afterScreenUpdates: true)
             }
@@ -719,6 +720,14 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
                 region = CGRect(origin: .zero, size: canvas.size)
             }
 
+            guard region.origin.x.isFinite, region.origin.y.isFinite,
+                  region.width.isFinite, region.height.isFinite,
+                  region.width > 0, region.height > 0,
+                  region.width <= 16384, region.height <= 16384,
+                  region.width * region.height <= 67108864 else {
+                call.reject("Invalid dimensions")
+                return
+            }
             let pixelW = Int(region.width)
             let pixelH = Int(region.height)
             guard pixelW > 0, pixelH > 0 else {
@@ -772,7 +781,9 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
         let layerIds = call.getArray("layerIds") as? [String]
 
         DispatchQueue.main.async {
-            let renderer = UIGraphicsImageRenderer(size: canvas.size)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let renderer = UIGraphicsImageRenderer(size: canvas.size, format: format)
             let image = renderer.image { _ in
                 if let layerIds = layerIds {
                     // Only render specified layers.
