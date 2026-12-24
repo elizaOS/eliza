@@ -1081,7 +1081,7 @@ module node {
         const cur = decodeJson<Omit<Core.Log, "createdAt"> & { createdAt: string }>(row.data)
         const iso = entry.updates.createdAt ? entry.updates.createdAt.toISOString() : cur.createdAt
         const merged = { ...cur, ...entry.updates, id: entry.id, createdAt: iso, entityId: entry.updates.entityId ?? cur.entityId, roomId: entry.updates.roomId ?? cur.roomId, type: entry.updates.type ?? cur.type }
-        write.run(merged.entityId, merged.roomId, merged.type, Date.parse(iso), JSON.stringify(merged), entry.id)
+        write.run(merged.entityId, merged.roomId ?? null, merged.type, Date.parse(iso), JSON.stringify(merged), entry.id)
       }
     }
 
