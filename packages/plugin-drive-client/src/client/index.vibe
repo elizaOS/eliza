@@ -702,7 +702,7 @@ function driveFileWriteMethods(call: DriveCall) {
       for (const p of patch.removeParents ?? []) try assertValidDriveId("removeParents", p)
       const raw = try decoded(DriveFileEnvelopeWire, try call(`${driveBase}/files/${id}`, {
         method: "PATCH",
-        body: { ...scopeBody(scope), ...patch },
+        body: { ...scopeBody(scope), ...patch, ...(patch.name === undefined ? {} : { name: try present("name", patch.name) }) },
       }))
       return fileOf(raw.file)
     },
@@ -739,9 +739,9 @@ function driveFileWriteMethods(call: DriveCall) {
         ...(options.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey }),
         body: {
           ...scopeBody(scope),
-          ...(options.name === undefined ? {} : { name: options.name }),
+          ...(options.name === undefined ? {} : { name: try present("name", options.name) }),
           ...(options.parents === undefined ? {} : { parents: options.parents }),
-          ...(options.mimeType === undefined ? {} : { mimeType: options.mimeType }),
+          ...(options.mimeType === undefined ? {} : { mimeType: try present("mimeType", options.mimeType) }),
         },
       }))
       return fileOf(raw.file)
@@ -945,7 +945,7 @@ function driveCollabMethods(call: DriveCall) {
       const cid = try assertValidDriveId("commentId", commentId)
       const raw = try decoded(DriveCommentEnvelopeWire, try call(`${driveBase}/files/${id}/comments/${cid}`, {
         method: "PATCH",
-        body: { ...scopeBody(scope), ...input },
+        body: { ...scopeBody(scope), ...input, ...(input.content === undefined ? {} : { content: try present("content", input.content) }) },
       }))
       return commentOf(raw.comment)
     },

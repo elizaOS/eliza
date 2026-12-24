@@ -258,6 +258,9 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
           },
         }
       }
+      if (path === "/api/v1/eliza/google/drive/files/file_123" && method === "PATCH") {
+        return { file: sampleFile }
+      }
       if (path === "/api/v1/eliza/google/drive/files" && method === "POST") {
         return { file: { ...sampleFile, id: "shortcut_1", mimeType: DRIVE_MIME_TYPES.shortcut, shortcutDetails: { targetId: "file_123", targetMimeType: null } } }
       }
@@ -318,4 +321,15 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   assert.equal(badPage?._tag, "DriveValidationFailed")
   const unconfirmedDelete = Effect.flip(client.deleteFilePermanently("file_123", { ownerConfirmed: false })) catch () => null
   assert.equal(unconfirmedDelete?._tag, "DriveValidationFailed")
+  const callsBeforeBlank = calls.length
+  const blankRename = Effect.flip(client.updateFile("file_123", { name: "  " })) catch () => null
+  assert.equal(blankRename?._tag, "DriveValidationFailed")
+  const blankComment = Effect.flip(client.updateComment("file_123", "comment_1", { content: "" })) catch () => null
+  assert.equal(blankComment?._tag, "DriveValidationFailed")
+  const blankCopy = Effect.flip(client.copyFile("file_123", { name: " " })) catch () => null
+  assert.equal(blankCopy?._tag, "DriveValidationFailed")
+  assert.equal(calls.length, callsBeforeBlank)
+  const renamed = try client.updateFile("file_123", { name: "  Roadmap  " })
+  assert.equal(renamed.name, "Roadmap")
+  assert.deepEqual(calls[calls.length - 1]?.body, { name: "Roadmap" })
 })
