@@ -240,7 +240,9 @@ it.effect('Let a workflow save and read my browser files without repeating or ha
     assert.equal(try status(importLibraryFolder("Trip", trip)), "exists")
     assert.equal(try status(importLibraryFolder("Twice", [trip[0], trip[0]])), "invalid")
     assert.equal(try status(importLibraryFolder("Bad", [{ ...trip[0], path: "../plan.txt" }])), "invalid")
-    assert.equal((try volume.list("")).entries.some((entry) => entry.name === "Twice" || entry.name === "Bad"), false)
+    assert.equal(try status(importLibraryFolder("TRIP", trip)), "exists")
+    assert.equal(try status(importLibraryFolder("Twins", [{ path: "Plan.txt", mimeType: "text/plain", bytes: bytes("one") }, { path: "plan.txt", mimeType: "text/plain", bytes: bytes("two") }])), "invalid")
+    assert.equal((try volume.list("")).entries.some((entry) => entry.name === "Twice" || entry.name === "Bad" || entry.name === "Twins"), false)
 
     const source = try workflowFiles(true)
     assert.deepEqual(source.files.map((file) => [file.name, file.contentStatus, file.text]).sort(), [["beach.jpg", "binary", undefined], ["plan.txt", "text", "day one"]])
