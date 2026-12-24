@@ -45,7 +45,9 @@ export function resolvePackageAssets(basePkgDir = path.resolve(import.meta.dirna
   const assetsDir = path.join(pkgRoot, "assets");
   const hasAssets = fs.existsSync(assetsDir);
   const repoRoot = !hasAssets && path.basename(path.dirname(pkgRoot)) === "packages" ? path.resolve(pkgRoot, "../..") : undefined;
-  const pkgJson = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8")) as Record<string, unknown>;
+  let parsedManifest: unknown;
+  try { parsedManifest = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8")); } catch { parsedManifest = undefined; }
+  const pkgJson: Record<string, unknown> = isRecord(parsedManifest) ? parsedManifest : {};
 
   const pickFile = (inAssets: string, inRepo: string) => {
     const inAssetsPath = path.join(assetsDir, inAssets);
@@ -491,7 +493,9 @@ function launcherEntry(launcher: string): string | undefined {
 function ownEntry(): string | undefined {
   const entry = path.join(import.meta.dirname, `spec${path.extname(import.meta.filename)}`);
   const manifest = readText(path.join(import.meta.dirname, "../package.json"));
-  return fs.existsSync(entry) && manifest !== undefined && (JSON.parse(manifest) as { name?: unknown }).name === "vibestack" ? entry : undefined;
+  let name: unknown;
+  try { name = manifest === undefined ? undefined : (JSON.parse(manifest) as { name?: unknown }).name; } catch { return undefined; }
+  return fs.existsSync(entry) && name === "vibestack" ? entry : undefined;
 }
 
 /** What `runsHook` found of each entry, as it was when it ran, in this process. */
