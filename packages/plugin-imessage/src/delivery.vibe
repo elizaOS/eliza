@@ -184,7 +184,7 @@ end run`
     const canonical = await realpath(normalized)
     if (allowedRoot) {
       const canonicalRoot = await realpath(allowedRoot).catch(() => resolve(allowedRoot))
-      const boundary = canonicalRoot === sep || canonicalRoot.endsWith(sep) ? canonicalRoot : `${canonicalRoot}${sep}`
+      const boundary = canonicalRoot.endsWith(sep) ? canonicalRoot : `${canonicalRoot}${sep}`
       if (canonical !== canonicalRoot && !canonical.startsWith(boundary)) {
         throw new Error("attachment path escapes allowed root directory")
       }

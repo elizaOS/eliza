@@ -881,7 +881,7 @@ it.live(
   () => tryPromise(() => runActionsProvidersRoutesJourney()),
 )
 
-it.live("stages a local attachment when the allowed media root is the filesystem root", () =>
+it.live("regression: stages a local attachment when the allowed media root is the filesystem root", () =>
   tryPromise(async () => {
     const dir = createTempDir("eliza-imessage-root-")
     try {
