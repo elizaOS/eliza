@@ -469,7 +469,14 @@ export function videoNormalizeLine(line: unknown): string | undefined {
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, "\"")
     .replace(/&(?:apos|#39);/g, "'")
-    .replace(/&#(?:8203|8204|8205|65279);/g, "")
+    .replace(/&#(x[0-9a-fA-F]+|\d+);/gi, (entity: string, digits: string) => {
+      const codePoint = digits[0] === "x" || digits[0] === "X" ? Number.parseInt(digits.slice(1), 16) : Number.parseInt(digits, 10)
+      if (!Number.isSafeInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return entity
+      const decoded = String.fromCodePoint(codePoint)
+      if (/^\s$/u.test(decoded)) return " "
+      return videoNormalizeText(decoded) === undefined ? "" : entity
+    })
+    .replace(/&(?:zwnj|zwj|shy|lrm|rlm|ZeroWidthSpace|ZeroWidthNonJoiner|ZeroWidthJoiner|NoBreak|InvisibleTimes|InvisibleComma|InvisiblePlus|ApplyFunction);/g, "")
     .replace(/&amp;/g, "&")
     .trim()
   return videoNormalizeText(clean)?.trim()
