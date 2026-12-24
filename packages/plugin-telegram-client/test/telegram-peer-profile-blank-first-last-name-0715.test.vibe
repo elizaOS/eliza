@@ -1,0 +1,13 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { PeerProfileWire } from "../src/wire.schema.vibe"
+
+it("no Telegram profile is shown carrying a present first or last name of blanks", () => {
+  const profile = { chat: "user:42", kind: "DirectMessage", title: "Ada" }
+  const decode = Schema.decodeUnknownOption(PeerProfileWire)
+  assert.isTrue(Option.isNone(decode({ ...profile, firstName: "" })))
+  assert.isTrue(Option.isNone(decode({ ...profile, lastName: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...profile, firstName: "\t", lastName: "Lovelace" })))
+  assert.isTrue(Option.isSome(decode(profile)))
+  assert.isTrue(Option.isSome(decode({ ...profile, firstName: "Ada", lastName: "Lovelace" })))
+})
