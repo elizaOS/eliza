@@ -43,7 +43,8 @@ export interface PackageAssets {
 export function resolvePackageAssets(basePkgDir = path.resolve(import.meta.dirname, "..")): PackageAssets {
   const pkgRoot = fs.existsSync(path.join(basePkgDir, "package.json")) ? basePkgDir : path.resolve(import.meta.dirname, "..");
   const assetsDir = path.join(pkgRoot, "assets");
-  const hasAssets = fs.existsSync(assetsDir);
+  const isDirectory = (directory: string) => fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory() === true;
+  const hasAssets = isDirectory(assetsDir);
   const repoRoot = !hasAssets && path.basename(path.dirname(pkgRoot)) === "packages" ? path.resolve(pkgRoot, "../..") : undefined;
   const pkgJson = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8")) as Record<string, unknown>;
 
@@ -59,11 +60,11 @@ export function resolvePackageAssets(basePkgDir = path.resolve(import.meta.dirna
   const pkgSkills = path.join(pkgRoot, SKILL_ROOT);
   const repoSkills = repoRoot ? path.join(repoRoot, SKILL_ROOT) : undefined;
   const skillsDirs: string[] = [];
-  if (hasAssets) {
-    if (fs.existsSync(assetSkills)) skillsDirs.push(assetSkills);
+  if (hasAssets && isDirectory(assetSkills)) {
+    skillsDirs.push(assetSkills);
   } else {
-    if (repoSkills && fs.existsSync(repoSkills) && repoRoot !== pkgRoot) skillsDirs.push(repoSkills);
-    if (fs.existsSync(pkgSkills)) skillsDirs.push(pkgSkills);
+    if (repoSkills && isDirectory(repoSkills) && repoRoot !== pkgRoot) skillsDirs.push(repoSkills);
+    if (isDirectory(pkgSkills)) skillsDirs.push(pkgSkills);
   }
 
   return {
