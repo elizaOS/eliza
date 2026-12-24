@@ -310,8 +310,13 @@ export class RequestQueue {
           if (!xMayRetryRequest(specPolicy, transient, attempt, this.maxRetries)) {
             throw error
           }
+          const retryAfterSec = (error as { retryAfterSec?: unknown }).retryAfterSec
+          if (typeof retryAfterSec === "number" && Number.isFinite(retryAfterSec) && retryAfterSec > 60) {
+            throw error
+          }
           attempt += 1
-          const delayMs = this.baseBackoffMs * Math.pow(2, attempt - 1)
+          const advertisedMs = typeof retryAfterSec === "number" && Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 : 0
+          const delayMs = Math.max(this.baseBackoffMs * Math.pow(2, attempt - 1), advertisedMs)
           if (delayMs > 0) {
             await runPromise(sleep(Duration.millis(delayMs)))
           }
@@ -464,6 +469,9 @@ export class XApiClient {
             ? Math.max(1, error.rateLimit.reset - Math.floor(Date.now() / 1000))
             : 60
         this.onRateLimit?.(resetAt)
+        if (error !== null && typeof error === "object") {
+          ;(error as { retryAfterSec?: number }).retryAfterSec = resetAt
+        }
       }
       throw error
     }
@@ -509,6 +517,9 @@ export class XApiClient {
         context: { status: res.status, path: pathWithQuery },
       })
       ;(err as { status?: number }).status = res.status
+      if (res.status === 429) {
+        ;(err as { retryAfterSec?: number }).retryAfterSec = Math.max(1, res.retryAfterSec ?? 60)
+      }
       throw err
     }
     this.onRequestSuccess?.()
