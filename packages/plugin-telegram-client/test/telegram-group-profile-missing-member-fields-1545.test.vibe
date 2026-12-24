@@ -1,0 +1,23 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { PeerProfileWire } from "../src/wire.schema.vibe"
+
+it("no Telegram group or channel profile is shown missing its member fields", () => {
+  const decode = Schema.decodeUnknownOption(PeerProfileWire)
+  const group = {
+    chat: "chat:3001", kind: "GroupChat", title: "Family",
+    memberCount: 3, members: [], membersOffset: 0, canViewMembers: false,
+  }
+  const { memberCount, ...noCount } = group
+  const { members, ...noMembers } = group
+  const { membersOffset, ...noOffset } = group
+  const { canViewMembers, ...noView } = group
+  assert.isTrue(Option.isNone(decode(noCount)))
+  assert.isTrue(Option.isNone(decode(noMembers)))
+  assert.isTrue(Option.isNone(decode(noOffset)))
+  assert.isTrue(Option.isNone(decode(noView)))
+  assert.isTrue(Option.isNone(decode({ chat: "channel:4001", kind: "Supergroup", title: "Builders" })))
+  assert.isTrue(Option.isSome(decode(group)))
+  assert.isTrue(Option.isSome(decode({ ...group, canViewMembers: true, nextMembersOffset: 20 })))
+  assert.isTrue(Option.isSome(decode({ chat: "user:2001", kind: "DirectMessage", title: "Bo Chen", commonChatsCount: 3 })))
+})
