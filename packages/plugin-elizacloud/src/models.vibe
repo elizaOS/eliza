@@ -242,7 +242,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     },
     catch: (cause) => new CloudModelFailed({ stage: "stream", status: 0, detail: cause instanceof Error ? cause.message : "Cloud chat stream interrupted." }),
   })
-  if ((params.tools !== undefined && params.tools.length > 0) || toolChoice !== undefined) {
+  if (params.tools !== undefined || toolChoice !== undefined) {
     return { text: collected, toolCalls: streamedToolCalls(toolSlots) }
   }
   return collected

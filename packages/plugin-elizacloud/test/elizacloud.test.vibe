@@ -450,7 +450,7 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
           [{ id: "call_1", name: "NOTES_LIST", arguments: { limit: 5 } }],
         )
         assert.isTrue(typeof named === "object" && named !== null && "toolCalls" in named)
-        assert.isTrue(typeof emptyTools === "string")
+        assert.deepStrictEqual(emptyTools, { text: "[gpt-4.1] no tools offered", toolCalls: [] })
         assert.isTrue(typeof choiceOnly === "object" && choiceOnly !== null && "toolCalls" in choiceOnly)
         assert.isTrue(server.state.chatBodies.some((body) => body.includes('"tool_choice":"none"')))
       })
