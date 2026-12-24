@@ -141,6 +141,14 @@ function mapInlineButton(button: tl.RawKeyboardInlineButton): TelegramInlineButt
         query: button.type.query,
         ...(button.type.samePeer === true ? { samePeer: true } : {}),
       }
+    case "inlineButtonTypeCopy": {
+      const copyText = button.type.copyText
+      return copyText === "" || copyText.length > 256 ? undefined : { kind: "copy", text, copyText }
+    }
+    case "inlineButtonTypeUserProfile": {
+      const userId = Number(button.type.userId)
+      return Number.isSafeInteger(userId) && userId > 0 ? { kind: "userProfile", text, userId } : undefined
+    }
     default:
       return undefined
   }
