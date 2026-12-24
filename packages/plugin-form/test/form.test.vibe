@@ -356,4 +356,20 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       assert.strictEqual(formPlugin.evaluators?.length, 1)
     })
   })
+
+  it.effect("Targets the most recently touched working session by default", () => effect {
+    const { runtime, formService } = formRuntime(() => 1_000)
+    const ownerId = "00000000-0000-4000-8000-0000000000ac"
+    try formService.startSessionEffect({ ownerId, sessionId: "s-1" }, { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 5_000 })
+    try formService.startSessionEffect({ ownerId, sessionId: "s-2" }, { formId: "survey", visible: ["q2"], required: ["q2"], deadline: 5_000 })
+    const active = try formService.getActiveSessionEffect(ownerId)
+    const context = try promise(() => formContextProvider.get(runtime, participantMessage(ownerId, "hi"), emptyState))
+    try Effect.try(() => {
+      assert.strictEqual(active?.sessionId, "s-2")
+      assert.strictEqual(context.values?.activeSessionId, "s-2")
+    })
+    try formService.recordAnswerEffect({ ownerId, sessionId: "s-1" }, { question: "q1", answerText: "yes", confirmed: true })
+    const resumed = try formService.getActiveSessionEffect(ownerId)
+    try Effect.try(() => assert.strictEqual(resumed?.sessionId, "s-1"))
+  })
 })

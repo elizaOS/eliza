@@ -231,8 +231,8 @@ export class FormService extends Service {
 
   private effect trackSession(ref: FormReference): void!FormStorageUnavailable {
     const entries = try this.readIndex()
-    if (entries.some((e) => e.ownerId === ref.ownerId && e.sessionId === ref.sessionId)) return
-    const next = { entries: [...entries, { ownerId: ref.ownerId, sessionId: ref.sessionId }] }
+    const kept = entries.filter((e) => !(e.ownerId === ref.ownerId && e.sessionId === ref.sessionId))
+    const next = { entries: [...kept, { ownerId: ref.ownerId, sessionId: ref.sessionId }] }
     try tryPromise({
       try: () => this.host.setCache(indexCacheKey, next),
       catch: (cause) => new FormStorageUnavailable({ reason: "Could not update form session index.", cause }),
@@ -306,7 +306,7 @@ export class FormService extends Service {
   effect listSessionsEffect(ownerId: string): readonly FormSessionRecord[]!FormStorageUnavailable {
     return try this.serial(effect {
       const entries = try this.readIndex()
-      const owned = entries.filter((entry) => entry.ownerId === ownerId)
+      const owned = [...entries].reverse().filter((entry) => entry.ownerId === ownerId)
       const records: FormSessionRecord[] = []
       for (const entry of owned) {
         const session = this.readStoredSession(entry) catch () => undefined
