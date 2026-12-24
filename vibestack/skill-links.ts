@@ -58,12 +58,13 @@ export function resolvePackageAssets(basePkgDir = path.resolve(import.meta.dirna
   const assetSkills = path.join(assetsDir, "skills");
   const pkgSkills = path.join(pkgRoot, SKILL_ROOT);
   const repoSkills = repoRoot ? path.join(repoRoot, SKILL_ROOT) : undefined;
+  const isDirectory = (directory: string) => fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory() === true;
   const skillsDirs: string[] = [];
   if (hasAssets) {
-    if (fs.existsSync(assetSkills)) skillsDirs.push(assetSkills);
+    if (isDirectory(assetSkills)) skillsDirs.push(assetSkills);
   } else {
-    if (repoSkills && fs.existsSync(repoSkills) && repoRoot !== pkgRoot) skillsDirs.push(repoSkills);
-    if (fs.existsSync(pkgSkills)) skillsDirs.push(pkgSkills);
+    if (repoSkills && isDirectory(repoSkills) && repoRoot !== pkgRoot) skillsDirs.push(repoSkills);
+    if (isDirectory(pkgSkills)) skillsDirs.push(pkgSkills);
   }
 
   return {
