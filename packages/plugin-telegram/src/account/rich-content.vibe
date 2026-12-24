@@ -2,7 +2,7 @@
 import type { tl } from "@mtcute/core"
 import {
   isHttpsUrl, parseTelegramUrl, telegramMaxUrlLength,
-  type TelegramBotCommand, type TelegramInlineButton, type TelegramMessageEntity, type TelegramMessageMedia, type TelegramReplyMarkup, type TelegramWebPage,
+  type TelegramBotCommand, type TelegramInlineButton, type TelegramMediaContent, type TelegramMessageEntity, type TelegramMessageMedia, type TelegramReplyMarkup, type TelegramWebPage,
 } from "@elizaos/plugin-telegram-client"
 
 const safeLinkProtocols: ReadonlySet<string> = new Set(["https:", "http:", "tg:", "mailto:"])
@@ -183,6 +183,90 @@ export function extractReplyMarkup(markup: tl.TypeReplyMarkup | undefined): Tele
       return { kind: "hide", ...(markup.selective === true ? { selective: true } : {}) }
     case "replyKeyboardForceReply":
       return { kind: "forceReply", ...replyPromptFlags(markup) }
+    default:
+      return undefined
+  }
+}
+
+function sameOption(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index])
+}
+
+function geoPointOf(geo: tl.TypeGeoPoint): { readonly latitude: number; readonly longitude: number; readonly accuracyRadius?: number } | undefined {
+  if (geo._ !== "geoPoint") return undefined
+  if (!Number.isFinite(geo.lat) || geo.lat < -90 || geo.lat > 90) return undefined
+  if (!Number.isFinite(geo.long) || geo.long < -180 || geo.long > 180) return undefined
+  return {
+    latitude: geo.lat, longitude: geo.long,
+    ...(geo.accuracyRadius !== undefined && geo.accuracyRadius > 0 ? { accuracyRadius: geo.accuracyRadius } : {}),
+  }
+}
+
+export function extractMediaContent(media: tl.TypeMessageMedia | undefined): TelegramMediaContent | undefined {
+  if (media === undefined) return undefined
+  switch (media._) {
+    case "messageMediaPoll": {
+      const question = media.poll.question.text
+      if (question === "" || media.poll.answers.length === 0) return undefined
+      const results = media.results?.results ?? []
+      return {
+        kind: "poll",
+        question,
+        answers: media.poll.answers.map((answer) => {
+          const result = results.find((entry) => sameOption(entry.option, answer.option))
+          return {
+            text: answer.text.text,
+            option: Base64.encode(answer.option),
+            voters: result?.voters ?? 0,
+            chosen: result?.chosen === true,
+            ...(result?.correct === true ? { correct: true } : {}),
+          }
+        }),
+        totalVoters: media.results?.totalVoters ?? 0,
+        closed: media.poll.closed === true,
+        ...(media.poll.quiz === true ? { quiz: true } : {}),
+        ...(media.poll.multipleChoice === true ? { multipleChoice: true } : {}),
+        ...(media.poll.closeDate !== undefined && media.poll.closeDate > 0 ? { closeDate: media.poll.closeDate } : {}),
+      }
+    }
+    case "messageMediaDice":
+      return media.emoticon === "" || media.value <= 0 ? undefined : { kind: "dice", emoticon: media.emoticon, value: media.value }
+    case "messageMediaGeo": {
+      const point = geoPointOf(media.geo)
+      return point === undefined ? undefined : { kind: "location", ...point }
+    }
+    case "messageMediaGeoLive": {
+      const point = geoPointOf(media.geo)
+      if (point === undefined) return undefined
+      return {
+        kind: "location", ...point,
+        ...(media.period > 0 ? { livePeriod: media.period } : {}),
+        ...(media.heading !== undefined && media.heading > 0 ? { heading: media.heading } : {}),
+      }
+    }
+    case "messageMediaVenue": {
+      const point = geoPointOf(media.geo)
+      if (point === undefined || (media.title === "" && media.address === "")) return undefined
+      const provider = media.provider.trim()
+      const venueId = media.venueId.trim()
+      const venueType = media.venueType.trim()
+      return {
+        kind: "venue", title: media.title, address: media.address,
+        latitude: point.latitude, longitude: point.longitude,
+        ...(provider === "" ? {} : { provider }),
+        ...(venueId === "" ? {} : { venueId }),
+        ...(venueType === "" ? {} : { venueType }),
+      }
+    }
+    case "messageMediaContact": {
+      if (media.phoneNumber === "" && media.firstName === "") return undefined
+      const lastName = media.lastName.trim()
+      return {
+        kind: "contact", phoneNumber: media.phoneNumber, firstName: media.firstName,
+        ...(lastName === "" ? {} : { lastName }),
+        ...(media.userId > 0 ? { userId: media.userId } : {}),
+      }
+    }
     default:
       return undefined
   }
