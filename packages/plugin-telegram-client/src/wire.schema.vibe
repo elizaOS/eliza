@@ -315,9 +315,9 @@ export const ProfileMemberWire = Schema.Struct({
 export const PeerProfileWire = Schema.Struct({
   chat: PeerKeyWire,
   kind: ConversationSchemas.ChatKind,
-  title: Text,
-  firstName: Schema.optionalKey(Text),
-  lastName: Schema.optionalKey(Text),
+  title: Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed()),
+  firstName: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed())),
+  lastName: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed())),
   username: Schema.optionalKey(Text),
   phone: Schema.optionalKey(Text),
   about: Schema.optionalKey(Text),
