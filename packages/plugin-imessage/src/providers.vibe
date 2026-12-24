@@ -2,7 +2,6 @@
 import {
   defineProvider,
   serviceOf,
-  truncateWellFormed,
   type IAgentRuntime,
   type Memory,
   type Provider,
@@ -19,6 +18,7 @@ import {
   MAX_CONTEXT_MESSAGES,
   MAX_IMESSAGE_MESSAGE_LENGTH,
   MAX_MESSAGE_PREVIEW_CHARS,
+  messagePreview,
   normalizeContactHandle,
 } from "./types.vibe"
 import { imessageServiceKey } from "./service.vibe"
@@ -99,9 +99,7 @@ export const imessageContextProvider: Provider = defineProvider(imessageContext,
       const from = msg.isFromMe
         ? "me"
         : contacts.get(normalizeContactHandle(msg.handle))?.name ?? msg.handle
-      const snippet = msg.text.length > MAX_MESSAGE_PREVIEW_CHARS
-        ? `${truncateWellFormed(msg.text, MAX_MESSAGE_PREVIEW_CHARS - 1).trimEnd()}…`
-        : msg.text
+      const snippet = messagePreview(msg.text)
       boundedMessages.push({
         id: msg.id,
         chatId: msg.chatId,
