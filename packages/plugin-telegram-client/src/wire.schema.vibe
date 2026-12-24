@@ -319,7 +319,7 @@ export const PeerProfileWire = Schema.Struct({
   firstName: Schema.optionalKey(Text),
   lastName: Schema.optionalKey(Text),
   username: Schema.optionalKey(Text),
-  phone: Schema.optionalKey(Text),
+  phone: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed())),
   about: Schema.optionalKey(Text),
   photoVersion: Schema.optionalKey(PhotoVersionWire),
   commonChatsCount: Schema.optionalKey(Count),
