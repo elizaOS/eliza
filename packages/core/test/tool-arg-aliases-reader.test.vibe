@@ -1,0 +1,148 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, describe, it } from "@effect/vitest"
+import { resolveEntityAliasRefs } from "../src/runtime/tool-arg-aliases.vibe"
+
+const posing = (value: unknown): never => value as never
+
+const OWNER = "123e4567-e89b-42d3-a456-426614174000"
+const TOKEN = "[REDACTED:ELIZA_ADMIN_ENTITY_ID]"
+const ALIASES = Object.freeze({ ELIZA_ADMIN_ENTITY_ID: OWNER })
+
+describe("tool argument entity alias shared reader", () => {
+  it("resolves genuine nested references exactly as a positive control", () => {
+    assert.deepEqual(
+      resolveEntityAliasRefs(ALIASES, {
+        id: TOKEN,
+        list: [TOKEN, "plain", 42, null],
+        nested: { other: TOKEN },
+      }),
+      {
+        id: OWNER,
+        list: [OWNER, "plain", 42, null],
+        nested: { other: OWNER },
+      },
+    )
+    const untouched = { id: "plain", list: [1, 2] }
+    assert.strictEqual(resolveEntityAliasRefs(ALIASES, untouched), untouched)
+    assert.strictEqual(resolveEntityAliasRefs({}, untouched), untouched)
+    assert.deepEqual(
+      resolveEntityAliasRefs(ALIASES, {
+        unknown: "[REDACTED:OTHER_ENTITY_ID]",
+      }),
+      { unknown: "[REDACTED:OTHER_ENTITY_ID]" },
+    )
+  })
+
+  it("reads the alias map only as a plain record of own data entries", () => {
+    for (const bad of [null, undefined, 42, "ELIZA_ADMIN_ENTITY_ID", []]) {
+      assert.deepEqual(resolveEntityAliasRefs(posing(bad), { id: TOKEN }), {
+        id: TOKEN,
+      })
+    }
+    let hit = false
+    const accessor: Record<string, unknown> = {}
+    Object.defineProperty(accessor, "ELIZA_ADMIN_ENTITY_ID", {
+      enumerable: true,
+      get() {
+        hit = true
+        return OWNER
+      },
+    })
+    assert.deepEqual(resolveEntityAliasRefs(posing(accessor), { id: TOKEN }), {
+      id: TOKEN,
+    })
+    assert.isFalse(hit)
+    const inherited: Record<string, unknown> = Object.create({
+      ELIZA_ADMIN_ENTITY_ID: OWNER,
+    })
+    inherited.DUMMY_ENTITY_ID = OWNER
+    assert.deepEqual(
+      resolveEntityAliasRefs(posing(inherited), { id: TOKEN }),
+      { id: TOKEN },
+    )
+    assert.deepEqual(
+      resolveEntityAliasRefs(
+        posing({ ELIZA_ADMIN_ENTITY_ID: "not-a-uuid" }),
+        { id: TOKEN },
+      ),
+      { id: TOKEN },
+    )
+  })
+
+  it("resolves only inside a genuine plain argument record", () => {
+    assert.strictEqual(resolveEntityAliasRefs(ALIASES, posing(TOKEN)), posing(TOKEN))
+    assert.deepEqual(resolveEntityAliasRefs(ALIASES, posing([TOKEN])), posing([TOKEN]))
+    assert.strictEqual(resolveEntityAliasRefs(ALIASES, posing(null)), posing(null))
+    class Box {
+      id = TOKEN
+    }
+    const box = new Box()
+    const resolved = resolveEntityAliasRefs(ALIASES, { box, id: TOKEN })
+    assert.isTrue(resolved.box instanceof Box)
+    assert.strictEqual((resolved.box as Box).id, TOKEN)
+    assert.strictEqual(resolved.id, OWNER)
+    const date = new Date(0) as Date & { id?: string }
+    date.id = TOKEN
+    const withDate = resolveEntityAliasRefs(ALIASES, { date, id: TOKEN })
+    assert.isTrue(withDate.date instanceof Date)
+    assert.strictEqual((withDate.date as typeof date).id, TOKEN)
+  })
+
+  it("snapshots the argument tree without invoking or dropping entries", () => {
+    let hit = false
+    const args: Record<string, unknown> = { other: TOKEN }
+    Object.defineProperty(args, "id", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        hit = true
+        return TOKEN
+      },
+    })
+    const resolved = resolveEntityAliasRefs(ALIASES, args)
+    assert.strictEqual(resolved.other, OWNER)
+    assert.isFalse(hit)
+    assert.isTrue(
+      Object.getOwnPropertyDescriptor(resolved, "id")?.get !== undefined,
+    )
+    const symbol = Symbol("keep")
+    const withExtras: Record<PropertyKey, unknown> = {
+      [symbol]: "keep",
+      id: TOKEN,
+    }
+    Object.defineProperty(withExtras, "hidden", {
+      value: "keep-too",
+      enumerable: false,
+    })
+    const copied = resolveEntityAliasRefs(ALIASES, posing(withExtras))
+    assert.strictEqual(copied[symbol as never], "keep")
+    assert.strictEqual(copied.hidden, "keep-too")
+    assert.strictEqual(copied.id, OWNER)
+    const inheritedList: unknown[] = []
+    inheritedList.length = 1
+    Object.setPrototypeOf(
+      inheritedList,
+      Object.assign(Object.create(Array.prototype), { 0: TOKEN }),
+    )
+    const withList = resolveEntityAliasRefs(ALIASES, {
+      list: inheritedList,
+      id: TOKEN,
+    })
+    assert.isFalse((withList.list as unknown[])[0] === OWNER)
+    assert.strictEqual(withList.id, OWNER)
+  })
+
+  it("keeps the redacted reference an exact literal", () => {
+    for (const spelling of [
+      "[redacted:ELIZA_ADMIN_ENTITY_ID]",
+      ` ${TOKEN}`,
+      `${TOKEN} `,
+      `x${TOKEN}`,
+      "[REDACTED:eliza_admin_entity_id]",
+    ]) {
+      assert.deepEqual(resolveEntityAliasRefs(ALIASES, { id: spelling }), {
+        id: spelling,
+      })
+    }
+  })
+})

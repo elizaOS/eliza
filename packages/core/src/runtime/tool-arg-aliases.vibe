@@ -17,19 +17,92 @@ const MAX_ALIAS_SCAN_NODES = 2_048
 
 const EMPTY_ALIASES: EntityAliasCapabilityMap = Object.freeze({})
 
+// One shared reader for the whole entity-alias family: the alias map, the
+// state that presents a redacted token, the role list that authorises the
+// grant, and the tool-argument tree the grant is resolved into. A grant is
+// only ever read from genuine own data — exact literals, plain records and
+// genuine lists — so inherited, accessor-backed or otherwise posing values
+// fail closed instead of resolving to an entity id.
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false
+  }
+  try {
+    const prototype = Object.getPrototypeOf(value)
+    return prototype === Object.prototype || prototype === null
+  } catch {
+    return false
+  }
+}
+
+function ownDescriptor(
+  value: object,
+  key: PropertyKey,
+): PropertyDescriptor | undefined {
+  try {
+    return Object.getOwnPropertyDescriptor(value, key)
+  } catch {
+    return undefined
+  }
+}
+
+function ownDataValue(value: object, key: PropertyKey): unknown {
+  const descriptor = ownDescriptor(value, key)
+  return descriptor && "value" in descriptor ? descriptor.value : undefined
+}
+
+function ownKeys(value: object): PropertyKey[] {
+  try {
+    return Reflect.ownKeys(value)
+  } catch {
+    return []
+  }
+}
+
+function readAliasMap(aliases: unknown): ReadonlyMap<string, string> {
+  const snapshot = new Map<string, string>()
+  if (!isPlainRecord(aliases)) return snapshot
+  for (const key of ownKeys(aliases)) {
+    if (typeof key !== "string") continue
+    const descriptor = ownDescriptor(aliases, key)
+    if (!descriptor || !("value" in descriptor) || !descriptor.enumerable) {
+      continue
+    }
+    if (typeof descriptor.value === "string") {
+      snapshot.set(key, descriptor.value)
+    }
+  }
+  return snapshot
+}
+
+function hasOwnerRole(userRoles: unknown): boolean {
+  if (!Array.isArray(userRoles)) return false
+  let length = 0
+  try {
+    length = userRoles.length
+  } catch {
+    return false
+  }
+  for (let index = 0; index < length; index += 1) {
+    if (ownDataValue(userRoles, index) === "OWNER") return true
+  }
+  return false
+}
+
 function statePresentsEntityAlias(
   state: State | undefined,
   name: string,
 ): boolean {
-  if (!state) return false
+  if (!isPlainRecord(state)) return false
   const token = `[REDACTED:${name}]`
-  if (typeof state.text === "string" && state.text.includes(token)) {
+  const text = ownDataValue(state, "text")
+  if (typeof text === "string" && text.includes(token)) {
     return true
   }
   const budget = { nodes: MAX_ALIAS_SCAN_NODES }
   return (
-    containsToken(state.values, token, 0, budget)
-    || containsToken(state.data, token, 0, budget)
+    containsToken(ownDataValue(state, "values"), token, 0, budget)
+    || containsToken(ownDataValue(state, "data"), token, 0, budget)
   )
 }
 
@@ -43,12 +116,32 @@ function containsToken(
   budget.nodes -= 1
   if (typeof value === "string") return value.includes(token)
   if (Array.isArray(value)) {
-    return value.some((entry) => containsToken(entry, token, depth + 1, budget))
+    let length = 0
+    try {
+      length = value.length
+    } catch {
+      return false
+    }
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = ownDescriptor(value, index)
+      if (!descriptor || !("value" in descriptor)) continue
+      if (containsToken(descriptor.value, token, depth + 1, budget)) {
+        return true
+      }
+    }
+    return false
   }
-  if (value !== null && typeof value === "object") {
-    return Object.values(value as Record<string, unknown>).some((entry) =>
-      containsToken(entry, token, depth + 1, budget)
-    )
+  if (isPlainRecord(value)) {
+    for (const key of ownKeys(value)) {
+      if (typeof key !== "string") continue
+      const descriptor = ownDescriptor(value, key)
+      if (!descriptor || !("value" in descriptor) || !descriptor.enumerable) {
+        continue
+      }
+      if (containsToken(descriptor.value, token, depth + 1, budget)) {
+        return true
+      }
+    }
   }
   return false
 }
@@ -62,7 +155,7 @@ export effect function buildTurnEntityAliases(
   if (!statePresentsEntityAlias(state, CANONICAL_OWNER_ENTITY_ALIAS)) {
     return EMPTY_ALIASES
   }
-  if (!userRoles?.includes("OWNER")) {
+  if (!hasOwnerRole(userRoles)) {
     return EMPTY_ALIASES
   }
   const ownerId = validateUuid(try resolveCanonicalOwnerIdForMessage(runtime, message))
@@ -76,14 +169,15 @@ export function resolveEntityAliasRefs(
   aliases: EntityAliasCapabilityMap,
   args: Record<string, unknown>,
 ): Record<string, unknown> {
-  if (Object.keys(aliases).length === 0) return args
-  return resolveNode(aliases, args, 0, {
+  const snapshot = readAliasMap(aliases)
+  if (snapshot.size === 0 || !isPlainRecord(args)) return args
+  return resolveNode(snapshot, args, 0, {
     nodes: MAX_ALIAS_SCAN_NODES,
   }) as Record<string, unknown>
 }
 
 function resolveNode(
-  aliases: EntityAliasCapabilityMap,
+  aliases: ReadonlyMap<string, string>,
   value: unknown,
   depth: number,
   budget: { nodes: number },
@@ -93,33 +187,87 @@ function resolveNode(
   if (typeof value === "string") {
     const match = REDACTED_ENTITY_ALIAS_REF.exec(value)
     if (!match?.[1]) return value
-    return validateUuid(aliases[match[1]]) ?? value
+    return validateUuid(aliases.get(match[1])) ?? value
   }
   if (Array.isArray(value)) {
-    let changed = false
-    const next = value.map((entry) => {
-      const resolved = resolveNode(aliases, entry, depth + 1, budget)
-      if (resolved !== entry) changed = true
-      return resolved
-    })
-    return changed ? next : value
-  }
-  if (value !== null && typeof value === "object") {
-    const record = value as Record<string, unknown>
-    let changed = false
-    const next: Record<string, unknown> = {}
-    for (const [key, entry] of Object.entries(record)) {
-      const resolved = resolveNode(aliases, entry, depth + 1, budget)
-      if (resolved !== entry) changed = true
-
-      Object.defineProperty(next, key, {
-        value: resolved,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      })
+    let length = 0
+    try {
+      length = value.length
+    } catch {
+      return value
     }
-    return changed ? next : value
+    const resolved = new Map<number, unknown>()
+    let changed = false
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = ownDescriptor(value, index)
+      if (!descriptor || !("value" in descriptor)) continue
+      const next = resolveNode(aliases, descriptor.value, depth + 1, budget)
+      if (next !== descriptor.value) {
+        changed = true
+        resolved.set(index, next)
+      }
+    }
+    if (!changed) return value
+    const copy: unknown[] = []
+    copy.length = length
+    try {
+      for (const key of ownKeys(value)) {
+        if (key === "length") continue
+        const descriptor = ownDescriptor(value, key)
+        if (!descriptor) continue
+        const index = typeof key === "string" ? Number(key) : Number.NaN
+        Object.defineProperty(
+          copy,
+          key,
+          resolved.has(index) && String(index) === key
+            ? { ...descriptor, value: resolved.get(index) }
+            : descriptor,
+        )
+      }
+    } catch {
+      return value
+    }
+    return copy
+  }
+  if (isPlainRecord(value)) {
+    const resolved = new Map<string, unknown>()
+    let changed = false
+    for (const key of ownKeys(value)) {
+      if (typeof key !== "string") continue
+      const descriptor = ownDescriptor(value, key)
+      if (!descriptor || !("value" in descriptor) || !descriptor.enumerable) {
+        continue
+      }
+      const next = resolveNode(aliases, descriptor.value, depth + 1, budget)
+      if (next !== descriptor.value) {
+        changed = true
+        resolved.set(key, next)
+      }
+    }
+    if (!changed) return value
+    let prototype: object | null = Object.prototype
+    try {
+      prototype = Object.getPrototypeOf(value)
+    } catch {
+      return value
+    }
+    const copy: Record<string, unknown> = Object.create(prototype)
+    try {
+      for (const key of ownKeys(value)) {
+        const descriptor = ownDescriptor(value, key)
+        if (!descriptor) continue
+        Object.defineProperty(
+          copy,
+          key,
+          typeof key === "string" && resolved.has(key)
+            ? { ...descriptor, value: resolved.get(key) }
+            : descriptor,
+        )
+      }
+    } catch {
+      return value
+    }
+    return copy
   }
   return value
 }
