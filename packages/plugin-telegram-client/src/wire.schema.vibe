@@ -243,7 +243,7 @@ export const SearchPageWire = Schema.Struct({ messages: Schema.Array(MessageWire
 
 export const OutcomeWire = Schema.Literals(["delivered", "not-delivered", "unknown"])
 
-export const ChangeWire = Schema.Struct({ outcome: OutcomeWire, message: Schema.optionalKey(MessageWire), reason: Schema.optionalKey(Text) })
+export const ChangeWire = Schema.Struct({ outcome: OutcomeWire, message: Schema.optionalKey(MessageWire), reason: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed())) })
 
 export const MuteWire = Schema.Struct({ outcome: OutcomeWire, chat: PeerKeyWire, muteUntil: Count })
 
@@ -338,7 +338,7 @@ export const MeProfileWire = Schema.Struct({
 export const ForwardResultWire = Schema.Struct({
   outcome: OutcomeWire,
   messages: Schema.Array(MessageWire),
-  reason: Schema.optionalKey(Text),
+  reason: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed())),
 })
 
 export const PinResultWire = Schema.Struct({
@@ -346,7 +346,7 @@ export const PinResultWire = Schema.Struct({
   chat: PeerKeyWire,
   message: Id,
   pinned: Schema.Boolean,
-  reason: Schema.optionalKey(Text),
+  reason: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed())),
 })
 
 export type TelegramProfilePhotoMime = typeof ProfilePhotoMimeWire.Type
