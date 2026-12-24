@@ -8,6 +8,8 @@ it("no Telegram document media is shown carrying a present file name with surrou
   assert.isTrue(Option.isNone(decode({ kind: "document", id: "123", mime: "application/pdf", size: 2048, name: " page.pdf" })))
   assert.isTrue(Option.isNone(decode({ kind: "document", id: "123", mime: "application/pdf", size: 2048, name: "page.pdf " })))
   assert.isTrue(Option.isNone(decodeData({ mime: "application/pdf", base64: "JVBERi0=", name: " page.pdf" })))
+  assert.isTrue(Option.isNone(decode({ kind: "document", id: "123", mime: "application/pdf", size: 2048, name: "" })))
+  assert.isTrue(Option.isNone(decodeData({ mime: "application/pdf", base64: "JVBERi0=", name: "" })))
   assert.isTrue(Option.isSome(decode({ kind: "document", id: "123", mime: "application/pdf", size: 2048, name: "page.pdf" })))
   assert.isTrue(Option.isSome(decode({ kind: "document", id: "123", mime: "application/pdf", size: 2048 })))
   assert.isTrue(Option.isSome(decodeData({ mime: "application/pdf", base64: "JVBERi0=", name: "page.pdf" })))
