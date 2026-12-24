@@ -1,0 +1,125 @@
+// spec/core/security.md, "A spawned process never inherits a blocked environment key"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  BLOCKED_SPAWN_ENV_KEYS,
+  BLOCKED_SPAWN_ENV_PREFIXES,
+  isBlockedSpawnEnvKey,
+  sanitizeSpawnEnv,
+} from "../src/security/spawn-env-policy.vibe"
+
+const posing = (value: unknown): never => value as never
+
+describe("spawn env policy reader", () => {
+  it("blocks genuine keys and keeps genuine env entries as a positive control", () => {
+    assert.isTrue(isBlockedSpawnEnvKey("LD_PRELOAD"))
+    assert.isTrue(isBlockedSpawnEnvKey("ld_dynamic_weak"))
+    assert.isTrue(isBlockedSpawnEnvKey("OPENSSL_CONF"))
+    assert.isTrue(isBlockedSpawnEnvKey(" GIT_CONFIG_KEY_0 "))
+    assert.isTrue(isBlockedSpawnEnvKey("PATH"))
+    assert.isFalse(isBlockedSpawnEnvKey("LANG"))
+    assert.isFalse(isBlockedSpawnEnvKey("API_PORT"))
+    assert.isTrue(BLOCKED_SPAWN_ENV_KEYS.has("OPENSSL_CONF"))
+    assert.deepEqual(
+      sanitizeSpawnEnv({
+        LANG: "en_US.UTF-8",
+        API_PORT: "8080",
+        EMPTY: "",
+        UNSET: undefined,
+        LD_PRELOAD: "/tmp/evil.so",
+        OPENSSL_CONF: "/tmp/bad.cnf",
+      }),
+      { LANG: "en_US.UTF-8", API_PORT: "8080", EMPTY: "", UNSET: undefined },
+    )
+  })
+
+  it("keeps the blocked key and prefix tables immutable whole", () => {
+    assert.isTrue(Object.isFrozen(BLOCKED_SPAWN_ENV_KEYS))
+    assert.isFalse("add" in BLOCKED_SPAWN_ENV_KEYS)
+    assert.isFalse("delete" in BLOCKED_SPAWN_ENV_KEYS)
+    assert.isFalse("clear" in BLOCKED_SPAWN_ENV_KEYS)
+    assert.isTrue(Object.isFrozen(BLOCKED_SPAWN_ENV_PREFIXES))
+    try {
+      ;(BLOCKED_SPAWN_ENV_KEYS as unknown as Set<string>).delete("OPENSSL_CONF")
+    } catch {}
+    try {
+      ;(BLOCKED_SPAWN_ENV_KEYS as unknown as Set<string>).clear()
+    } catch {}
+    try {
+      ;(BLOCKED_SPAWN_ENV_PREFIXES as unknown as string[]).splice(0)
+    } catch {}
+    try {
+      ;(BLOCKED_SPAWN_ENV_PREFIXES as unknown as string[])[0] = "SAFE_"
+    } catch {}
+    assert.isTrue(isBlockedSpawnEnvKey("OPENSSL_CONF"))
+    assert.isTrue(isBlockedSpawnEnvKey("PATH"))
+    assert.isTrue(isBlockedSpawnEnvKey("LD_ANYTHING"))
+    assert.isTrue(isBlockedSpawnEnvKey("GIT_CONFIG_KEY_0"))
+    assert.strictEqual(BLOCKED_SPAWN_ENV_KEYS.size, 78)
+    assert.strictEqual([...BLOCKED_SPAWN_ENV_KEYS][0], "LD_PRELOAD")
+    assert.strictEqual(BLOCKED_SPAWN_ENV_PREFIXES[0], "LD_")
+  })
+
+  it("reads env entries as own data only and invokes no accessor", () => {
+    let hit = false
+    const env = {
+      LANG: "C",
+      get LD_PRELOAD() {
+        hit = true
+        return "/tmp/evil.so"
+      },
+      get API_PORT() {
+        hit = true
+        return "8080"
+      },
+    }
+    assert.deepEqual(sanitizeSpawnEnv(posing(env)), { LANG: "C" })
+    assert.isFalse(hit)
+    const inherited = Object.assign(Object.create({ LANG: "C" }), {
+      API_PORT: "8080",
+    })
+    assert.deepEqual(sanitizeSpawnEnv(posing(inherited)), { API_PORT: "8080" })
+    const hidden: Record<string, string> = { LANG: "C" }
+    Object.defineProperty(hidden, "API_PORT", {
+      value: "8080",
+      enumerable: false,
+    })
+    assert.deepEqual(sanitizeSpawnEnv(hidden), { LANG: "C" })
+  })
+
+  it("reads a posing env as empty and drops posing values beside genuine ones", () => {
+    for (const bad of [null, undefined, "LANG=C", ["LANG=C"], 42, true]) {
+      assert.deepEqual(sanitizeSpawnEnv(posing(bad)), {})
+    }
+    const revoked = Proxy.revocable({ LANG: "C" }, {})
+    revoked.revoke()
+    assert.deepEqual(sanitizeSpawnEnv(posing(revoked.proxy)), {})
+    assert.deepEqual(
+      sanitizeSpawnEnv(
+        posing({
+          LANG: "C",
+          PORT: 8080,
+          FLAG: true,
+          NESTED: { toString: () => "x" },
+          LIST: ["x"],
+          UNSET: undefined,
+        }),
+      ),
+      { LANG: "C", UNSET: undefined },
+    )
+  })
+
+  it("preserves __proto__ as an own property without prototype mutation", () => {
+    const input: Record<string, string | undefined> = { LANG: "C" }
+    Object.defineProperty(input, "__proto__", {
+      value: "ordinary",
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    })
+    const sanitized = sanitizeSpawnEnv(input)
+    assert.strictEqual(Object.getPrototypeOf(sanitized), Object.prototype)
+    assert.isTrue(Object.hasOwn(sanitized, "__proto__"))
+    assert.strictEqual(sanitized["__proto__"], "ordinary")
+    assert.deepEqual(Object.keys(sanitized).sort(), ["LANG", "__proto__"])
+  })
+})
