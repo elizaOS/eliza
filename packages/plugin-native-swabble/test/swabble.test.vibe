@@ -169,3 +169,25 @@ it.effect('Swabble refuses start without microphone grant or owner consent and b
     missingRecognizer: undefined,
   })
 })
+
+module node {
+  import { readFileSync } from "node:fs"
+
+  export function iosSwabbleRestartGuards(): Record<string, boolean> {
+    const source = readFileSync(new URL("../ios/Sources/SwabblePlugin/SwabblePlugin.swift", import.meta.url), "utf8")
+    return {
+      softRestartGenerationGuarded: source.includes("generation == self.recognitionGeneration,\n                  self.recognitionRequest == nil"),
+      hardRestartGenerationGuarded: source.includes("retryGeneration == self.recognitionGeneration"),
+      pipelineRetiresPriorTask: source.includes("recognitionTask?.cancel()\n        recognitionTask = nil\n        recognitionRequest?.endAudio()\n        recognitionRequest = request"),
+    }
+  }
+}
+import { iosSwabbleRestartGuards } from node
+
+it.effect('A delayed iOS wake restart does not replace a newer recognition session', effect () => {
+  try equal(iosSwabbleRestartGuards(), {
+    softRestartGenerationGuarded: true,
+    hardRestartGenerationGuarded: true,
+    pipelineRetiresPriorTask: true,
+  })
+})

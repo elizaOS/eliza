@@ -585,6 +585,9 @@ public class SwabblePlugin: CAPPlugin, CAPBridgedPlugin {
         request.shouldReportPartialResults = true
         request.taskHint = .dictation
         if #available(iOS 16, *) { request.addsPunctuation = true }
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        recognitionRequest?.endAudio()
         recognitionRequest = request
 
         if audioEngine == nil { audioEngine = AVAudioEngine() }
@@ -635,7 +638,9 @@ public class SwabblePlugin: CAPPlugin, CAPBridgedPlugin {
         guard state != .idle, let speechRecognizer, speechRecognizer.isAvailable else { return }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + restartDelay) { [weak self] in
-            guard let self, self.state != .idle else { return }
+            guard let self, self.state != .idle,
+                  generation == self.recognitionGeneration,
+                  self.recognitionRequest == nil else { return }
 
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
@@ -658,9 +663,11 @@ public class SwabblePlugin: CAPPlugin, CAPBridgedPlugin {
     private func hardRestartRecognition() {
         haltRecognitionPipeline()
         guard let config, state != .idle else { return }
+        let generation = recognitionGeneration
 
         DispatchQueue.main.asyncAfter(deadline: .now() + restartDelay) { [weak self] in
-            guard let self, self.state != .idle else { return }
+            guard let self, self.state != .idle,
+                  generation == self.recognitionGeneration else { return }
             self.speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: config.locale))
             do {
                 try self.configureAudioSession()
@@ -669,8 +676,11 @@ public class SwabblePlugin: CAPPlugin, CAPBridgedPlugin {
                 self.emitError(code: "restart_failed", message: error.localizedDescription,
                                recoverable: true)
                 // Exponential backoff retry
+                let retryGeneration = self.recognitionGeneration
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
-                    self?.hardRestartRecognition()
+                    guard let self, self.state != .idle,
+                          retryGeneration == self.recognitionGeneration else { return }
+                    self.hardRestartRecognition()
                 }
             }
         }
