@@ -6,6 +6,8 @@ it("no Telegram reply markup is shown carrying a present placeholder with surrou
   const decode = Schema.decodeUnknownOption(ReplyMarkupWire)
   assert.isTrue(Option.isNone(decode({ kind: "keyboard", rows: [["Yes"]], placeholder: " Pick one" })))
   assert.isTrue(Option.isNone(decode({ kind: "forceReply", placeholder: "Reply here " })))
+  assert.isTrue(Option.isNone(decode({ kind: "keyboard", rows: [["Yes"]], placeholder: "" })))
+  assert.isTrue(Option.isNone(decode({ kind: "forceReply", placeholder: "" })))
   assert.isTrue(Option.isSome(decode({ kind: "keyboard", rows: [["Yes"]], placeholder: "Pick one" })))
   assert.isTrue(Option.isSome(decode({ kind: "forceReply", placeholder: "Reply here" })))
   assert.isTrue(Option.isSome(decode({ kind: "keyboard", rows: [["Yes"]] })))
