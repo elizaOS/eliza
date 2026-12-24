@@ -223,13 +223,13 @@ export const MessageWire = Schema.Struct({
 })
 
 export const ChatWire = Schema.Struct({
-  chat: PeerKeyWire, title: Text, kind: ConversationSchemas.ChatKind, username: Schema.optionalKey(Text),
+  chat: PeerKeyWire, title: Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed()), kind: ConversationSchemas.ChatKind, username: Schema.optionalKey(Text),
   photoVersion: Schema.optionalKey(PhotoVersionWire),
   unread: Count, mentions: Count, pinned: Schema.Boolean, archived: Schema.Boolean, muteUntil: Count, canPost: Schema.Boolean,
   readInboxMaxId: Count, lastMessage: Schema.optionalKey(MessageWire),
 })
 
-export const FolderWire = Schema.Struct({ id: Id, title: Text })
+export const FolderWire = Schema.Struct({ id: Id, title: Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed()) })
 
 export const FilterWire = Schema.Literals(["all", "unread", "personal", "groups", "channels", "archived", "folder"])
 
