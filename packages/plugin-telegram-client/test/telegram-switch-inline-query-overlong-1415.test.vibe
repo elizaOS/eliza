@@ -1,0 +1,11 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { InlineButtonWire } from "../src/wire.schema.vibe"
+
+it("no Telegram switch-inline button is shown carrying a query longer than Telegram holds", () => {
+  const decode = Schema.decodeUnknownOption(InlineButtonWire)
+  assert.isTrue(Option.isNone(decode({ kind: "switchInline", text: "Search", query: "x".repeat(257) })))
+  assert.isTrue(Option.isSome(decode({ kind: "switchInline", text: "Search", query: "x".repeat(256) })))
+  assert.isTrue(Option.isSome(decode({ kind: "switchInline", text: "Search", query: "cats" })))
+  assert.isTrue(Option.isSome(decode({ kind: "switchInline", text: "Search", query: "" })))
+})
