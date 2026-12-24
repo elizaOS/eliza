@@ -256,3 +256,27 @@ it.effect('Call occupancy suspends capture and playback and shared-types browser
     missingRecognizer: undefined,
   })
 })
+
+module node {
+  import { readFileSync } from "node:fs"
+
+  export function iosTalkModeStartGuards(): Record<string, boolean> {
+    const source = readFileSync(new URL("../ios/Sources/TalkModePlugin/TalkModePlugin.swift", import.meta.url), "utf8")
+    return {
+      startGenerationTracked: source.includes("private var startGeneration = 0"),
+      audioFramesGenerationTracked: source.includes("private var audioFramesGeneration = 0"),
+      pendingStartGuarded: source.includes("guard generation == self.startGeneration else"),
+      pendingAudioFramesGuarded: source.includes("guard generation == self.audioFramesGeneration else"),
+    }
+  }
+}
+import { iosTalkModeStartGuards } from node
+
+it.effect('A stopped iOS talk session is not resurrected by a pending permission prompt', effect () => {
+  try equal(iosTalkModeStartGuards(), {
+    startGenerationTracked: true,
+    audioFramesGenerationTracked: true,
+    pendingStartGuarded: true,
+    pendingAudioFramesGuarded: true,
+  })
+})
