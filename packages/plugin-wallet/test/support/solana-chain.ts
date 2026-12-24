@@ -171,6 +171,7 @@ export async function startSolanaChain(): Promise<SolanaChain> {
     const [first, second] = call.params
     switch (call.method) {
       case "getGenesisHash": return { result: state.genesisHash }
+      case "getEpochInfo": return { result: { absoluteSlot: context.slot, blockHeight: context.slot, epoch: 100, slotIndex: 0, slotsInEpoch: 432000 } }
       case "getBalance": return { result: { context, value: Number(balance(String(first))) } }
       case "getLatestBlockhash": return { result: { context, value: { blockhash, lastValidBlockHeight: 150 } } }
       case "getFeeForMessage": return { result: { context, value: fee(first) } }

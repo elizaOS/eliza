@@ -992,6 +992,14 @@ it.live('Quote no Solana token transfer the mint extensions would change or reje
   chain.tokenAccount(payer.address, zeroFeeMint, 5_000_000n)
   chain.tokenAccount(payee.address, zeroFeeMint, 0n)
   const zeroFeeQuote = try promise(() => signer.quote({ asset: { kind: "token", address: zeroFeeMint }, recipient: payee.address, atomicUnits: "1250000" }))
+  const futureFeeMint = chain.mint("token2022", 6, [{ extension: "transferFeeConfig", state: { olderTransferFee: zeroSchedule, newerTransferFee: { ...feeSchedule, epoch: 101 } } }])
+  chain.tokenAccount(payer.address, futureFeeMint, 5_000_000n)
+  chain.tokenAccount(payee.address, futureFeeMint, 0n)
+  const futureFeeQuote = try promise(() => signer.quote({ asset: { kind: "token", address: futureFeeMint }, recipient: payee.address, atomicUnits: "1250000" }))
+  const currentFeeMint = chain.mint("token2022", 6, [{ extension: "transferFeeConfig", state: { olderTransferFee: feeSchedule, newerTransferFee: { ...zeroSchedule, epoch: 101 } } }])
+  chain.tokenAccount(payer.address, currentFeeMint, 5_000_000n)
+  chain.tokenAccount(payee.address, currentFeeMint, 0n)
+  const currentFeeOutcome = try solanaOutcome(() => signer.quote({ asset: { kind: "token", address: currentFeeMint }, recipient: payee.address, atomicUnits: "1250000" }))
   const accountCases: readonly (readonly [string, { readonly state?: string; readonly extensions?: readonly object[] } | undefined, { readonly state?: string; readonly extensions?: readonly object[] } | undefined])[] = [
     ["frozenSource", { state: "frozen" }, undefined],
     ["frozenDestination", undefined, { state: "frozen" }],
@@ -1004,7 +1012,7 @@ it.live('Quote no Solana token transfer the mint extensions would change or reje
     const outcome = try solanaOutcome(() => signer.quote({ asset: { kind: "token", address: mint }, recipient: payee.address, atomicUnits: "1250000" }))
     return [name, outcome]
   })
-  try Effect.try(() => assert.deepStrictEqual({ refused, accountRefused, zeroFeeQuote, sends: chain.sent.length }, {
+  try Effect.try(() => assert.deepStrictEqual({ refused, accountRefused, zeroFeeQuote, futureFeeQuote, currentFeeOutcome, sends: chain.sent.length }, {
     refused: [
       ["nonTransferable", "This token cannot be transferred"],
       ["transferFee", "This token withholds a transfer fee, so the recipient would receive less than the reviewed amount"],
@@ -1017,6 +1025,8 @@ it.live('Quote no Solana token transfer the mint extensions would change or reje
       ["memoDestination", "The recipient's account requires a memo this wallet cannot attach"],
     ],
     zeroFeeQuote: { maximumFee: SOLANA_FEE },
+    futureFeeQuote: { maximumFee: SOLANA_FEE },
+    currentFeeOutcome: "This token withholds a transfer fee, so the recipient would receive less than the reviewed amount",
     sends: 0,
   }))
 })

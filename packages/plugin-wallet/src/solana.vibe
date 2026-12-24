@@ -34,6 +34,7 @@ module node {
   const Fee = Schema.Struct({ value: Schema.NullOr(Schema.Number) })
   const LatestBlockhash = Schema.Struct({ value: Schema.Struct({ blockhash: Schema.String.pipe(Schema.refine(isBlockhash)), lastValidBlockHeight: Count }) })
   const Account = Schema.Struct({ value: Schema.NullOr(Schema.Struct({ owner: SolanaAddress, data: Schema.Unknown })) })
+  const EpochInfo = Schema.Struct({ epoch: Count })
   const MintData = Schema.Struct({ parsed: Schema.Struct({ type: Schema.Literal("mint"), info: Schema.Struct({ decimals: Decimals }) }) })
   const TokenAccountData = Schema.Struct({ parsed: Schema.Struct({ type: Schema.Literal("account"), info: Schema.Struct({
     mint: SolanaAddress, owner: SolanaAddress, tokenAmount: Schema.Struct({ amount: Schema.String.check(Schema.isPattern(canonicalUnits)), decimals: Decimals }),
@@ -83,12 +84,28 @@ module node {
         const maximumFee = field(schedule, "maximumFee")
         return typeof basisPoints === "number" && basisPoints > 0 && maximumFee !== 0 && maximumFee !== "0"
       }
+      const olderFee = field(fee.state, "olderTransferFee")
+      const newerFee = field(fee.state, "newerTransferFee")
+      const epochOf = (schedule: unknown): bigint | undefined => {
+        const epoch = field(schedule, "epoch")
+        if (typeof epoch === "number" && Number.isSafeInteger(epoch) && epoch >= 0) return BigInt(epoch)
+        return typeof epoch === "string" && /^(0|[1-9]\d*)$/.test(epoch) ? BigInt(epoch) : undefined
+      }
+      let feeInEffect = false
+      if (fee.present && feeOf(olderFee) === feeOf(newerFee)) {
+        feeInEffect = feeOf(olderFee)
+      } else if (fee.present) {
+        const newerEpoch = epochOf(newerFee)
+        feeInEffect = newerEpoch === undefined
+          ? true
+          : feeOf(BigInt((await rpc("getEpochInfo", [confirmed], EpochInfo)).epoch) >= newerEpoch ? newerFee : olderFee)
+      }
       const hook = extension("transferHook")
       const hookProgram = field(hook.state, "programId")
       const paused = extension("pausableConfig").state ?? extension("pausable").state
       const transferRefusal = extension("nonTransferable").present
         ? "This token cannot be transferred"
-        : fee.present && (feeOf(field(fee.state, "olderTransferFee")) || feeOf(field(fee.state, "newerTransferFee")))
+        : feeInEffect
           ? "This token withholds a transfer fee, so the recipient would receive less than the reviewed amount"
           : hook.present && typeof hookProgram === "string" && hookProgram !== "" && hookProgram !== systemProgram
             ? "This token runs a transfer hook this wallet cannot call"
