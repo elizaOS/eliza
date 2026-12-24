@@ -102,11 +102,11 @@ export const InlineButtonWire = Schema.Union([
 export const ReplyMarkupWire = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("inline"),
-    rows: Schema.Array(Schema.Array(InlineButtonWire)),
+    rows: Schema.Array(Schema.Array(InlineButtonWire).check(Schema.isMinLength(1))).check(Schema.isMinLength(1)),
   }),
   Schema.Struct({
     kind: Schema.Literal("keyboard"),
-    rows: Schema.Array(Schema.Array(Text)),
+    rows: Schema.Array(Schema.Array(Text).check(Schema.isMinLength(1))).check(Schema.isMinLength(1)),
     resize: Schema.optionalKey(Schema.Boolean),
     singleUse: Schema.optionalKey(Schema.Boolean),
     selective: Schema.optionalKey(Schema.Boolean),
