@@ -1,0 +1,17 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { BotCallbackAnswerWire } from "../src/wire.schema.vibe"
+
+it("no Telegram bot callback is answered carrying a url outside the safe link protocols", () => {
+  const decode = Schema.decodeUnknownOption(BotCallbackAnswerWire)
+  assert.isTrue(Option.isNone(decode({ alert: false, url: "javascript:alert(1)" })))
+  assert.isTrue(Option.isNone(decode({ alert: false, url: "data:text/html,hi" })))
+  assert.isTrue(Option.isNone(decode({ alert: false, url: "file:///etc/passwd" })))
+  assert.isTrue(Option.isNone(decode({ alert: false, url: " https://example.com" })))
+  assert.isTrue(Option.isNone(decode({ alert: false, url: "https://" })))
+  assert.isTrue(Option.isSome(decode({ alert: false, url: "https://example.com" })))
+  assert.isTrue(Option.isSome(decode({ alert: true, message: "Done", url: "http://example.com/page" })))
+  assert.isTrue(Option.isSome(decode({ alert: false, url: "tg://resolve?domain=durov" })))
+  assert.isTrue(Option.isSome(decode({ alert: false, url: "mailto:someone@example.com" })))
+  assert.isTrue(Option.isSome(decode({ alert: false })))
+})
