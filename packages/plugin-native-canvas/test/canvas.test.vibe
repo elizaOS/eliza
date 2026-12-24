@@ -205,3 +205,34 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
     wrongIdPush: "PushCanvasUi",
   })
 })
+
+module node {
+  import { readFileSync } from "node:fs"
+
+  export function canvasLayerTransformGuards(): Record<string, boolean> {
+    const android = readFileSync(new URL("../android/src/main/java/ai/eliza/plugins/canvas/CanvasPlugin.kt", import.meta.url), "utf8")
+    const ios = readFileSync(new URL("../ios/Sources/CanvasPlugin/CanvasPlugin.swift", import.meta.url), "utf8")
+    return {
+      androidCreateReadsTransform: android.includes('val transformObj = layerObj.getJSObject("transform")'),
+      androidUpdateAppliesTransform: android.includes("layer.view.layerMatrix = layer.transformMatrix"),
+      androidGetLayersReturnsTransform: android.includes('layer.transform?.let { put("transform", it) }'),
+      androidCompositeUsesMatrix: android.includes("layer.view.getBitmap(), layer.transformMatrix"),
+      iosCreateReadsTransform: ios.includes('let transform = layerObj["transform"] as? [String: Any]'),
+      iosUpdateAppliesTransform: ios.includes("self?.applyLayerTransform(layer)"),
+      iosGetLayersReturnsTransform: ios.includes('dict["transform"] = transform'),
+    }
+  }
+}
+import { canvasLayerTransformGuards } from node
+
+it.effect('Canvas layer transform is stored, applied, and returned on Android and iOS', effect () => {
+  try equal(canvasLayerTransformGuards(), {
+    androidCreateReadsTransform: true,
+    androidUpdateAppliesTransform: true,
+    androidGetLayersReturnsTransform: true,
+    androidCompositeUsesMatrix: true,
+    iosCreateReadsTransform: true,
+    iosUpdateAppliesTransform: true,
+    iosGetLayersReturnsTransform: true,
+  })
+})
