@@ -203,8 +203,9 @@ export function notesServiceExactId(value: unknown): string | undefined {
 export function notesServicePath(value: unknown): string | undefined {
   if (typeof value !== "string" || notesServiceText(value) === undefined) return undefined
   const segments = value.trim().split(/[\\/]+/u).filter((segment) => segment !== "")
-  const visible = segments.length > 0 && segments.every((segment) => segment === "." || segment === ".."
-    || (segment.trim() !== "" && notesServiceId(segment.trim()) === segment.trim()))
+  const visible = (segments.length === 0 && /^[\\/]+$/u.test(value.trim()))
+    || (segments.length > 0 && segments.every((segment) => segment === "." || segment === ".."
+    || (segment.trim() !== "" && notesServiceId(segment.trim()) === segment.trim())))
   return visible ? value : undefined
 }
 
@@ -217,7 +218,7 @@ export function notesServiceReference(reference: {
 }
 export function notesServiceSavedPath(stateDirectory: unknown, agentId: unknown): boolean {
   return notesServicePath(stateDirectory) !== undefined
-    && typeof agentId === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/u.test(agentId)
+    && typeof agentId === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u.test(agentId) && !agentId.includes("..")
 }
 module edge {
   import { createHash, randomUUID } from "node:crypto"
