@@ -18,7 +18,7 @@ import {
 } from "@elizaos/core"
 import { contentTypeForMime } from "@elizaos/core-node"
 import { discordLocalClientSecret, Schemas } from "../gen/discord.effect.vibe"
-import { generateInviteUrl, PERMISSIONS_BASIC } from "./access.vibe"
+import { generateInviteUrl, isAliasedDiscordEntityId, PERMISSIONS_BASIC } from "./access.vibe"
 import {
   isDiscordAccountDisabledByPolicy,
   listDiscordAccountIds,
@@ -128,8 +128,11 @@ export function createDiscordDmSensitiveRequestAdapter(
       if (!service) {
         return { delivered: false, target: "dm", error: "DiscordService is unavailable." }
       }
-      const targetChannel = args.channelId ?? service.dmRegistry.list()[0]?.channelId
-      if (!targetChannel || !isValidSnowflake(targetChannel)) {
+      const entry = args.channelId !== undefined
+        ? service.dmRegistry.get(args.channelId)
+        : service.dmRegistry.list().find((candidate) => isAliasedDiscordEntityId(runtime, candidate.userId))
+      const targetChannel = entry?.channelId
+      if (!targetChannel || !isValidSnowflake(targetChannel) || entry === undefined || !isAliasedDiscordEntityId(runtime, entry.userId)) {
         return { delivered: false, target: "dm", error: "No verified Discord DM channel is available." }
       }
       const text = `Sensitive request (${args.request.kind}) requires your private confirmation (id: ${args.request.id}).`
