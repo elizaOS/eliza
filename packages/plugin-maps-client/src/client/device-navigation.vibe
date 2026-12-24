@@ -511,15 +511,18 @@ export effect function withMapsNavigationRelay<A, E, R, Owner extends object>(ho
     return try send
   }
   try sync(() => host.connected(true, offer))
-  const delivered = new Set<string>()
+  const delivered = new Map<string, Readonly<Record<string, unknown>>>()
 
   effect function answer(id: string, raw: unknown, expiresAt: number): void!RelayUnavailable {
     const now = try Clock.currentTimeMillis
     const live = host.current() === navigation
     const admitted = admitRelay({ protocol: 1, currentOffer: true, currentOwner: live, requestIdValid: true, alreadyDelivered: delivered.has(id), expiresIn: Math.floor(expiresAt - now) })
-    if (delivered.has(id)) return
+    const cached = delivered.get(id)
+    if (cached !== undefined) {
+      try ignore(request({ phase: "result", conversationId, offerId: offer, id, ...cached }))
+      return
+    }
     if (!admitted) throw new RelayUnavailable({ reason: "The relayed request was not admitted." })
-    delivered.add(id)
     const result: Readonly<Record<string, unknown>> = effect {
       const operation = decodeOperation(raw) catch effect () => { throw invalidInput("The navigation request is invalid.") }
       const status = try timeoutOption(host.execute(navigation, operation), commandBudget(Math.floor(expiresAt - now)))
@@ -527,7 +530,9 @@ export effect function withMapsNavigationRelay<A, E, R, Owner extends object>(ho
       if (host.current() !== navigation) throw new DeviceNavigationFailure({ code: "MAPS_PROVIDER_CHANGED", message: "The Maps account on the phone changed." })
       return { status: status.value }
     } catch (failure) => ({ failed: { code: failure.code, message: failure.message.trim().slice(0, 300) } })
-    try request({ phase: "result", conversationId, offerId: offer, id, ...result })
+    delivered.set(id, result)
+    if (delivered.size > 64) delivered.delete(delivered.keys().next().value as string)
+    try ignore(request({ phase: "result", conversationId, offerId: offer, id, ...result }))
   }
 
   const receive = effect {
