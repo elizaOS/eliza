@@ -1077,6 +1077,55 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     })
   })
 
+  it.effect('Keeps both disabled accounts when two disables persist concurrently (spec/discord/coordination.md, "Disconnecting an account disables only the fingerprinted token")', () => effect {
+    let stored: unknown
+    const runtime = {
+      getCache: async (_key: string) => {
+        const snapshot = stored
+        await Promise.resolve()
+        return snapshot
+      },
+      setCache: async (_key: string, value: unknown) => {
+        stored = value
+        return true
+      },
+    }
+    try promise(() => Promise.all([
+      persistDiscordAccountDisabled(runtime as never, { accountId: "alpha", token: "tok-alpha" }, 1000),
+      persistDiscordAccountDisabled(runtime as never, { accountId: "beta", token: "tok-beta" }, 2000),
+    ]))
+    const policy = try promise(() => readDiscordAccountPolicy(runtime as never))
+
+    let storedAfterFailure: unknown
+    let writeAttempts = 0
+    const failingRuntime = {
+      getCache: async (_key: string) => {
+        const snapshot = storedAfterFailure
+        await Promise.resolve()
+        return snapshot
+      },
+      setCache: async (_key: string, value: unknown) => {
+        writeAttempts += 1
+        if (writeAttempts === 1) return false
+        storedAfterFailure = value
+        return true
+      },
+    }
+    const outcomes = try promise(() => Promise.all([
+      persistDiscordAccountDisabled(failingRuntime as never, { accountId: "alpha", token: "tok-alpha" }, 1000).then(() => "saved", () => "failed"),
+      persistDiscordAccountDisabled(failingRuntime as never, { accountId: "beta", token: "tok-beta" }, 2000).then(() => "saved", () => "failed"),
+    ]))
+    const policyAfterFailure = try promise(() => readDiscordAccountPolicy(failingRuntime as never))
+
+    try Effect.try(() => {
+      assert.deepStrictEqual(Object.keys(policy).sort(), ["alpha", "beta"])
+      assert.isTrue(isDiscordAccountDisabledByPolicy(policy, { accountId: "alpha", token: "tok-alpha" }))
+      assert.isTrue(isDiscordAccountDisabledByPolicy(policy, { accountId: "beta", token: "tok-beta" }))
+      assert.deepStrictEqual(outcomes, ["failed", "saved"])
+      assert.deepStrictEqual(Object.keys(policyAfterFailure), ["beta"])
+    })
+  })
+
   it.effect("Verifies wire-strict actions, promoted virtuals, providers, routes, and evaluator (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => effect {
     const localService = new DiscordLocalService()
     localService.seedInventory(
