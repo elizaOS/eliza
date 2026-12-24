@@ -452,6 +452,32 @@ export interface ToolSearchCandidate {
   readonly entry: Record<string, unknown>
 }
 
+function compareExactText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+export function compareToolSearchCandidateIdentity(
+  left: ToolSearchCandidate,
+  right: ToolSearchCandidate,
+): number {
+  return compareExactText(left.kind, right.kind)
+    || left.id.localeCompare(right.id)
+    || compareExactText(left.id, right.id)
+    || left.label.localeCompare(right.label)
+    || compareExactText(left.label, right.label)
+    || left.summary.localeCompare(right.summary)
+    || compareExactText(left.summary, right.summary)
+    || Number(left.deferred) - Number(right.deferred)
+}
+
+export function compareToolSearchCandidates(
+  left: ToolSearchCandidate,
+  right: ToolSearchCandidate,
+): number {
+  return right.lexicalScore - left.lexicalScore
+    || compareToolSearchCandidateIdentity(left, right)
+}
+
 interface IndexedSearchDocument {
   readonly titleTokens: ReadonlySet<string>
   readonly keywordTokens: ReadonlySet<string>
@@ -801,7 +827,7 @@ export function executeToolSearch(
   const candidates = collectToolSearchCandidates(runtime, message, allActions, query, kind, callerRoles, group)
   const ranked = candidates
     .filter((candidate) => candidate.lexicalScore > 0)
-    .sort((left, right) => right.lexicalScore - left.lexicalScore)
+    .sort(compareToolSearchCandidates)
     .slice(0, limit)
     .map((candidate) => candidate.entry)
   return toolSearchResult(query, kind, ranked)
