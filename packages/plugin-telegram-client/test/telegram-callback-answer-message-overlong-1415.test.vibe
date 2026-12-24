@@ -1,0 +1,11 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { BotCallbackAnswerWire } from "../src/wire.schema.vibe"
+
+it("no Telegram bot callback is answered carrying a message longer than Telegram holds", () => {
+  const decode = Schema.decodeUnknownOption(BotCallbackAnswerWire)
+  assert.isTrue(Option.isNone(decode({ message: "x".repeat(201), alert: false })))
+  assert.isTrue(Option.isSome(decode({ message: "x".repeat(200), alert: false })))
+  assert.isTrue(Option.isSome(decode({ message: "Vote counted", alert: true })))
+  assert.isTrue(Option.isSome(decode({ alert: false })))
+})
