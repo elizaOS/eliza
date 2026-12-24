@@ -394,16 +394,15 @@ function runtimeOverrides(runtimeSettings: RuntimeSettings, present: readonly ob
 function stringSecrets(merged: Record<string, unknown>): Record<string, string> {
   const filtered: Record<string, string> = {}
   for (const [key, value] of Object.entries(merged)) {
-    if (value !== null && value !== undefined) filtered[key] = String(value)
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+      filtered[key] = String(value)
+    }
   }
   return filtered
 }
 
-export effect function mergePersistedSettings(existingAgent: Agent): void!!RuntimeKernel {
+export function mergePersistedSettingsInto(character: Character, settings: RuntimeSettings, existingAgent: Agent): void {
   if (!existingAgent.settings) return
-  const { runtime } = try Host
-  const settings = try runtimeSettings()
-  const character = runtime.character
   const dbSettings = plainRecord(existingAgent.settings)
   const dbExtraSettings = plainRecord(dbSettings.extra)
   const dbSettingsSecrets = plainRecord(dbSettings.secrets)
@@ -412,6 +411,7 @@ export effect function mergePersistedSettings(existingAgent: Agent): void!!Runti
   const characterSettingsSecrets = plainRecord(characterSettings.secrets)
   const characterSecrets = character.secrets && typeof character.secrets === "object" ? character.secrets : {}
 
+  const mergedExtraSettings = { ...dbExtraSettings, ...characterExtraSettings }
   character.settings = {
     ...existingAgent.settings,
     ...runtimeOverrides(
@@ -420,19 +420,26 @@ export effect function mergePersistedSettings(existingAgent: Agent): void!!Runti
       [characterSettings, characterExtraSettings, characterSettingsSecrets, characterSecrets],
     ),
     ...character.settings,
+    ...(Object.keys(mergedExtraSettings).length > 0 ? { extra: mergedExtraSettings } : {}),
   }
 
   const dbSecrets = existingAgent.secrets && typeof existingAgent.secrets === "object" ? existingAgent.secrets : {}
   const mergedSecrets = {
-    ...dbSecrets,
     ...dbSettingsSecrets,
+    ...dbSecrets,
     ...runtimeOverrides(settings, [dbSecrets, dbSettingsSecrets], [characterSecrets, characterSettingsSecrets]),
-    ...characterSecrets,
     ...characterSettingsSecrets,
+    ...characterSecrets,
   }
   const filteredSecrets = stringSecrets(mergedSecrets)
   if (Object.keys(filteredSecrets).length > 0) {
     character.secrets = filteredSecrets
     character.settings.secrets = filteredSecrets
   }
+}
+
+export effect function mergePersistedSettings(existingAgent: Agent): void!!RuntimeKernel {
+  if (!existingAgent.settings) return
+  const { runtime } = try Host
+  mergePersistedSettingsInto(runtime.character, try runtimeSettings(), existingAgent)
 }

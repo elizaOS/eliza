@@ -1,0 +1,35 @@
+// spec/core/settings.md, "Resolution preserves precedence and valid false zero and empty values"
+import { assert, it } from "@effect/vitest"
+import { mergePersistedSettingsInto } from "../src/runtime/agent-settings.vibe"
+import type { Agent, Character } from "../src/types/agent.vibe"
+
+it("merges persisted settings with top-level secrets winning over nested snapshots and extra keys surviving (spec/core/settings.md, \"Resolution preserves precedence and valid false zero and empty values\")", () => {
+  const character: Character = {
+    name: "Alpha",
+    settings: {
+      extra: { SHARED: "character-extra", CHARACTER_ONLY: "kept" },
+      secrets: { SHARED_SECRET: "character-nested", EMPTY_SECRET: "character-nested-empty" },
+    },
+    secrets: { SHARED_SECRET: "character-top", EMPTY_SECRET: "" },
+  }
+  const existingAgent: Agent = {
+    name: "Alpha",
+    createdAt: 0,
+    updatedAt: 0,
+    settings: {
+      extra: { SHARED: "db-extra", DB_ONLY: "kept" },
+      secrets: { SHARED_SECRET: "db-nested", DB_SECRET: "db-nested-only" },
+    },
+    secrets: { DB_SECRET: "db-top" },
+  }
+  mergePersistedSettingsInto(character, {}, existingAgent)
+  assert.strictEqual(character.secrets?.SHARED_SECRET, "character-top")
+  assert.strictEqual(character.secrets?.EMPTY_SECRET, "")
+  assert.strictEqual(character.secrets?.DB_SECRET, "db-top")
+  assert.strictEqual(character.settings?.secrets?.SHARED_SECRET, "character-top")
+  assert.deepStrictEqual(character.settings?.extra, {
+    SHARED: "character-extra",
+    DB_ONLY: "kept",
+    CHARACTER_ONLY: "kept",
+  })
+})
