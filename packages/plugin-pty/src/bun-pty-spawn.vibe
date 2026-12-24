@@ -29,6 +29,10 @@ module node {
     }
   }
 
+  export function boundedPtySpawnGeometry(value: number | undefined, fallback: number): number {
+    return value !== undefined && Number.isFinite(value) ? value : fallback
+  }
+
   /** @throws {never} */
   export function isBunRuntime(): boolean {
     return typeof (globalThis as { Bun?: unknown }).Bun !== "undefined"
@@ -64,8 +68,8 @@ module node {
       cwd: opts.cwd,
       env: opts.env,
       terminal: {
-        cols: opts.cols ?? 120,
-        rows: opts.rows ?? 30,
+        cols: boundedPtySpawnGeometry(opts.cols, 120),
+        rows: boundedPtySpawnGeometry(opts.rows, 30),
         ...(opts.name ? { name: opts.name } : {}),
         data: (_terminal, bytes) => emitData(decoder.decode(bytes, { stream: true })),
         exit: () => {},
@@ -105,5 +109,5 @@ module node {
   }
 }
 
-import { bunTruePtySpawn, isBunRuntime } from node
-export { bunTruePtySpawn, isBunRuntime }
+import { boundedPtySpawnGeometry, bunTruePtySpawn, isBunRuntime } from node
+export { boundedPtySpawnGeometry, bunTruePtySpawn, isBunRuntime }
