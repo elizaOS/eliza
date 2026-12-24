@@ -141,9 +141,11 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
   }
 }
 
-const registeredDispatchServices = new WeakMap<IAgentRuntime, WorkflowDispatchServiceEntry>()
+export type WorkflowDispatchRegistration = WorkflowDispatchServiceEntry
 
-export function registerWorkflowDispatchService(runtime: IAgentRuntime, resolveService: () => WorkflowService | undefined): void {
+const registeredDispatchServices = new WeakMap<IAgentRuntime, Set<WorkflowDispatchServiceEntry>>()
+
+export function registerWorkflowDispatchService(runtime: IAgentRuntime, resolveService: () => WorkflowService | undefined): WorkflowDispatchRegistration | undefined {
   const dispatch = createWorkflowDispatchService(resolveService)
   const entry: WorkflowDispatchServiceEntry = {
     execute: (workflowId, payload, options) => dispatch.execute(workflowId, payload, options),
@@ -151,15 +153,21 @@ export function registerWorkflowDispatchService(runtime: IAgentRuntime, resolveS
     capabilityDescription: "Executes reviewed workflows by id with durable idempotency deduplication.",
   }
   const registry = serviceRegistry(runtime)
-  if (registry === undefined) return
+  if (registry === undefined) return undefined
   registry.set(WORKFLOW_DISPATCH_SERVICE_TYPE, [entry])
-  registeredDispatchServices.set(runtime, entry)
+  const tracked = registeredDispatchServices.get(runtime) ?? new Set<WorkflowDispatchServiceEntry>()
+  tracked.add(entry)
+  registeredDispatchServices.set(runtime, tracked)
+  return entry
 }
 
-export function unregisterWorkflowDispatchService(runtime: IAgentRuntime): void {
-  const entry = registeredDispatchServices.get(runtime)
+export function unregisterWorkflowDispatchService(runtime: IAgentRuntime, registration?: WorkflowDispatchRegistration): void {
+  const tracked = registeredDispatchServices.get(runtime)
+  if (registration !== undefined && !(tracked?.has(registration) ?? false)) return
+  const entry = registration ?? (tracked?.size === 1 ? [...tracked][0] : undefined)
   if (entry === undefined) return
-  registeredDispatchServices.delete(runtime)
+  tracked?.delete(entry)
+  if (tracked?.size === 0) registeredDispatchServices.delete(runtime)
   const registry = serviceRegistry(runtime)
   const get = registry?.get
   if (registry === undefined || get === undefined) return
