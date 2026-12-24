@@ -191,7 +191,7 @@ export function linkProjectAgents(project: string, warn: (message: string) => vo
         for (const entry of fs.readdirSync(destination, { withFileTypes: true })) {
           const link = path.join(destination, entry.name);
           const target = entry.isSymbolicLink() ? path.resolve(destination, fs.readlinkSync(link)) : undefined;
-          if (target && path.dirname(target) === canonical && !fs.existsSync(target)) fs.unlinkSync(link);
+          if (target && path.dirname(target) === canonical && !skills.includes(path.basename(target))) fs.unlinkSync(link);
         }
         for (const name of skills) ensureLink(path.join(canonical, name), path.join(destination, name), "dir");
       } else ensureLink(canonical, destination, "dir");
