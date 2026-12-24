@@ -1,0 +1,11 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { FolderWire } from "../src/wire.schema.vibe"
+
+it("no Telegram folder is listed carrying a title of blanks", () => {
+  const decode = Schema.decodeUnknownOption(FolderWire)
+  assert.isTrue(Option.isNone(decode({ id: 1, title: "" })))
+  assert.isTrue(Option.isNone(decode({ id: 2, title: "   " })))
+  assert.isTrue(Option.isNone(decode({ id: 3, title: "\t" })))
+  assert.isTrue(Option.isSome(decode({ id: 1, title: "Work" })))
+})
