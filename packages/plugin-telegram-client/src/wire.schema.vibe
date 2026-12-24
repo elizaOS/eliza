@@ -48,7 +48,19 @@ export const MessageMediaDataWire = Schema.Struct({
   mime: MediaMimeWire,
   base64: MediaBase64,
   name: Schema.optionalKey(Text),
-})
+}).check(Schema.makeFilter((media) =>
+  media.mime === "image/jpeg"
+    ? media.base64.startsWith("/9j/")
+    : media.mime === "image/png"
+      ? media.base64.startsWith("iVBORw0KGgo")
+      : media.mime === "image/webp"
+        ? media.base64.startsWith("UklGR")
+        : media.mime === "image/gif"
+          ? media.base64.startsWith("R0lGOD")
+          : media.mime === "application/pdf"
+            ? media.base64.startsWith("JVBERi0")
+            : true,
+))
 export const MessageMediaReplyWire = Schema.Struct({ media: Schema.optionalKey(MessageMediaDataWire) })
 
 export const MessageEntityTypeWire = Schema.Literals([
