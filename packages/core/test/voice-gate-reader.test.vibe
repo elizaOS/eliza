@@ -1,0 +1,175 @@
+// spec/core/outboundStyle.md, "Story: Reuse scoped rephrasing while retaining original text on failure"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  buildVoiceGatePrompt,
+  ensureAgentVoicePromise,
+} from "../src/security/voice-gate.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+const posing = (value: unknown): never => value as never
+
+describe("voice gate reader", () => {
+  it("keeps a genuine name, bio and style as a positive control", () => {
+    const prompt = buildVoiceGatePrompt(
+      posing({
+        name: " Ada ",
+        bio: ["warm", " ", "curious"],
+        style: { all: ["brief"], chat: ["kind", ""] },
+      }),
+      "hello there",
+    )
+    assert.strictEqual(prompt.includes("You are Ada."), true)
+    assert.strictEqual(prompt.includes("- warm"), true)
+    assert.strictEqual(prompt.includes("- curious"), true)
+    assert.strictEqual(prompt.includes("- brief"), true)
+    assert.strictEqual(prompt.includes("- kind"), true)
+    assert.strictEqual(prompt.includes("hello there"), true)
+    const plain = buildVoiceGatePrompt(posing({}), "hello there")
+    assert.strictEqual(plain.includes("You are the assistant."), true)
+    assert.strictEqual(plain.includes("About you:"), false)
+    assert.strictEqual(plain.includes("Your voice and tone:"), false)
+  })
+
+  it("reads a posing name as no name without invoking it", () => {
+    let hit = false
+    const posingName = {
+      trim() {
+        hit = true
+        return "Injected Persona"
+      },
+      toString() {
+        hit = true
+        return "Injected Persona"
+      },
+    }
+    const prompt = buildVoiceGatePrompt(
+      posing({ name: posingName }),
+      "hello there",
+    )
+    assert.strictEqual(prompt.includes("You are the assistant."), true)
+    assert.strictEqual(prompt.includes("Injected Persona"), false)
+    assert.isFalse(hit)
+    for (const bad of [42, true, ["Ada"], new String("Ada")]) {
+      const badPrompt = buildVoiceGatePrompt(
+        posing({ name: bad }),
+        "hello there",
+      )
+      assert.strictEqual(badPrompt.includes("You are the assistant."), true)
+    }
+  })
+
+  it("reads posing bio and style lines as no lines without invoking them", () => {
+    let hit = false
+    const posingLines = {
+      [Symbol.iterator]: function* () {
+        hit = true
+        yield "injected style"
+      },
+    }
+    const prompt = buildVoiceGatePrompt(
+      posing({
+        name: "Ada",
+        bio: "warm",
+        style: { all: posingLines, chat: "kind" },
+      }),
+      "hello there",
+    )
+    assert.strictEqual(prompt.includes("You are Ada."), true)
+    assert.strictEqual(prompt.includes("About you:"), false)
+    assert.strictEqual(prompt.includes("Your voice and tone:"), false)
+    assert.strictEqual(prompt.includes("injected style"), false)
+    assert.strictEqual(prompt.includes("- k"), false)
+    assert.isFalse(hit)
+    const mixed = buildVoiceGatePrompt(
+      posing({
+        name: "Ada",
+        bio: ["warm", 42, new String("curious"), null],
+        style: { all: [{ toString: () => "brief" }], chat: ["kind"] },
+      }),
+      "hello there",
+    )
+    assert.strictEqual(mixed.includes("- warm"), true)
+    assert.strictEqual(mixed.includes("- curious"), false)
+    assert.strictEqual(mixed.includes("- brief"), false)
+    assert.strictEqual(mixed.includes("- kind"), true)
+  })
+
+  it("reads bio and style once, so a second read cannot swap them", () => {
+    let bioReads = 0
+    let styleReads = 0
+    const character = {
+      name: "Ada",
+      get bio() {
+        bioReads += 1
+        return bioReads === 1 ? ["genuine bio"] : ["swapped bio"]
+      },
+      get style() {
+        styleReads += 1
+        return styleReads === 1
+          ? { all: ["genuine style"] }
+          : { all: ["swapped style"], chat: ["swapped chat"] }
+      },
+    }
+    const prompt = buildVoiceGatePrompt(posing(character), "hello there")
+    assert.strictEqual(prompt.includes("- genuine bio"), true)
+    assert.strictEqual(prompt.includes("- genuine style"), true)
+    assert.strictEqual(prompt.includes("swapped"), false)
+    assert.strictEqual(bioReads, 1)
+    assert.strictEqual(styleReads, 1)
+  })
+
+  it("keys the rewrite cache by genuine agent and source words only", async () => {
+    let calls = 0
+    let hit = false
+    const runtime = {
+      agentId: "voice-reader-test-agent",
+      character: { name: "Ada" },
+      getSetting: () => undefined,
+      reportError: () => undefined,
+      useModel: async () => {
+        calls += 1
+        return `rewrite ${calls}`
+      },
+    } as unknown as IAgentRuntime
+    const posingSource = {
+      toString() {
+        hit = true
+        return "discord"
+      },
+    }
+    const first = await ensureAgentVoicePromise(
+      runtime,
+      { text: "Your order has shipped." },
+      posing({ source: posingSource }),
+    )
+    const second = await ensureAgentVoicePromise(
+      runtime,
+      { text: "Your order has shipped." },
+      { source: "discord" },
+    )
+    const repeat = await ensureAgentVoicePromise(
+      runtime,
+      { text: "Your order has shipped." },
+      { source: "discord" },
+    )
+    assert.strictEqual(first.text, "rewrite 1")
+    assert.strictEqual(second.text, "rewrite 2")
+    assert.strictEqual(repeat.text, "rewrite 2")
+    assert.strictEqual(calls, 2)
+    assert.isFalse(hit)
+    const throwing = await ensureAgentVoicePromise(
+      runtime,
+      { text: "Your order has shipped." },
+      posing({
+        source: {
+          toString() {
+            hit = true
+            throw new Error("boom")
+          },
+        },
+      }),
+    )
+    assert.strictEqual(throwing.text, "rewrite 1")
+    assert.isFalse(hit)
+  })
+})

@@ -30,18 +30,30 @@ function joinLines(...parts: (string | undefined | false)[]): string {
   return parts.filter((p): p is string => typeof p === "string").join("\n")
 }
 
+function readVoiceWord(value: unknown): string {
+  return typeof value === "string" ? value : ""
+}
+
+function readVoiceLines(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter(
+      (line): line is string =>
+        typeof line === "string" && line.trim().length > 0,
+    )
+    : []
+}
+
 export function buildVoiceGatePrompt(
   character: IAgentRuntime["character"],
   rawText: string,
 ): string {
-  const name = character?.name?.trim() || "the assistant"
-  const bio = Array.isArray(character?.bio)
-    ? character.bio.filter((b) => typeof b === "string" && b.trim())
-    : []
+  const name = readVoiceWord(character?.name).trim() || "the assistant"
+  const bio = readVoiceLines(character?.bio)
+  const styleValue = character?.style
   const style = [
-    ...(character?.style?.all ?? []),
-    ...(character?.style?.chat ?? []),
-  ].filter((s) => typeof s === "string" && s.trim())
+    ...readVoiceLines(styleValue?.all),
+    ...readVoiceLines(styleValue?.chat),
+  ]
 
   return joinLines(
     `You are ${name}. Rewrite the message below so it reads as if you, a real person, wrote it yourself in your own natural voice. It must sound human, never like a canned system string.`,
@@ -113,7 +125,7 @@ export effect function ensureAgentVoice(
   if (content.agentVoiced === true) return content
   if (typeof runtime.useModel !== "function") return content
 
-  const key: StyleCacheKey = { agent: String(runtime.agentId), source: String(options.source), hash: hashText(raw) }
+  const key: StyleCacheKey = { agent: readVoiceWord(runtime.agentId), source: readVoiceWord(options?.source), hash: hashText(raw) }
   if (cacheContains(voiceCache, key)) {
     const cached = cachedEntry(voiceCache, key).text
     voiceCache = touchCache(voiceCache, key)
@@ -125,7 +137,7 @@ export effect function ensureAgentVoice(
     && "escalation" in content.metadata
     && content.metadata.escalation === true
   const diagnostic = {
-    source: options.source,
+    source: options?.source,
     agentId: runtime.agentId,
     ...(escalationDiagnostic ? { diagnosticOnly: true } : {}),
   }
