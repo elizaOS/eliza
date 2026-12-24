@@ -77,7 +77,7 @@ export const MessageEntityWire = Schema.Struct({
   offset: Count,
   length: Id,
   url: Schema.optionalKey(Text),
-  language: Schema.optionalKey(Text),
+  language: Schema.optionalKey(Schema.String.check(Schema.isTrimmed())),
   userId: Schema.optionalKey(Id),
   documentId: Schema.optionalKey(PhotoVersionWire),
   collapsed: Schema.optionalKey(Schema.Boolean),
