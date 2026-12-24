@@ -760,6 +760,8 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(decodedProv.aci, "aci:owner-1")
     assert.strictEqual(decodedEnv.publicKey.length, 2)
     assert.strictEqual(decodedContent.dataMessage?.body, "Encrypted hello")
+    const bigAttachment = decodeSignalContent(new Uint8Array([10, 22, 18, 20, 8, 129, 128, 128, 128, 128, 128, 128, 16, 18, 9, 105, 109, 97, 103, 101, 47, 112, 110, 103, 128, 0, 0]))
+    assert.strictEqual(bigAttachment.dataMessage?.attachments?.[0]?.id, "9007199254740993")
     assert.strictEqual(decodedSigEnv.sourceServiceId, "aci:alice")
     assert.strictEqual(fp1, fp2)
     assert.strictEqual(s1.digits60, s2.digits60)

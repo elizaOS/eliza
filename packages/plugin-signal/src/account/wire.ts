@@ -364,8 +364,7 @@ function decodeAttachmentPointer(bytes: Uint8Array): DecodedSignalAttachment | u
   let caption: string | undefined
   for (const field of decodeFields(bytes)) {
     if (field.fieldNumber === 1) {
-      const num = numberOf(field)
-      if (num !== undefined && id === undefined) id = String(num)
+      if (typeof field.value === "bigint" && id === undefined) id = field.value.toString()
     } else if (field.fieldNumber === 2) contentType = stringOf(field)
     else if (field.fieldNumber === 4) size = numberOf(field)
     else if (field.fieldNumber === 7) fileName = stringOf(field)
