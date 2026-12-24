@@ -70,6 +70,7 @@ export const MessageEntityTypeWire = Schema.Literals([
   "botCommand",
   "blockquote",
   "customEmoji",
+  "bankCard",
 ])
 
 export const MessageEntityWire = Schema.Struct({
