@@ -1,0 +1,19 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { ChangeWire, ForwardResultWire, PinResultWire } from "../src/wire.schema.vibe"
+
+it("no Telegram change, forward, or pin is reported carrying a present reason with surrounding whitespace", () => {
+  const decodeChange = Schema.decodeUnknownOption(ChangeWire)
+  const decodeForward = Schema.decodeUnknownOption(ForwardResultWire)
+  const decodePin = Schema.decodeUnknownOption(PinResultWire)
+  const pin = { outcome: "unknown", chat: "user:42", message: 7, pinned: false }
+  assert.isTrue(Option.isNone(decodeChange({ outcome: "unknown", reason: " flood wait" })))
+  assert.isTrue(Option.isNone(decodeForward({ outcome: "unknown", messages: [], reason: "flood wait " })))
+  assert.isTrue(Option.isNone(decodePin({ ...pin, reason: " not an admin" })))
+  assert.isTrue(Option.isNone(decodeChange({ outcome: "unknown", reason: "" })))
+  assert.isTrue(Option.isNone(decodeForward({ outcome: "unknown", messages: [], reason: "" })))
+  assert.isTrue(Option.isNone(decodePin({ ...pin, reason: "" })))
+  assert.isTrue(Option.isSome(decodeChange({ outcome: "unknown", reason: "flood wait" })))
+  assert.isTrue(Option.isSome(decodeForward({ outcome: "delivered", messages: [] })))
+  assert.isTrue(Option.isSome(decodePin({ ...pin, outcome: "delivered", pinned: true })))
+})
