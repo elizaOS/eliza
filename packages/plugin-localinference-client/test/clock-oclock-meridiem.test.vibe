@@ -1,0 +1,10 @@
+// spec/localInference/screen/index.md, "A spoken reply says a written date, clock time, range and percentage in words"
+import { assert, it } from "@effect/vitest"
+import { spokenForm } from "../src/index.vibe"
+
+it('an on-the-hour clock time keeps its meridiem when spoken (spec/localInference/screen/index.md, "A spoken reply says a written date, clock time, range and percentage in words")', () => {
+  assert.strictEqual(spokenForm("Meet at 3:00 pm."), "Meet at three o'clock P M.")
+  assert.strictEqual(spokenForm("Meet at 9:00 am."), "Meet at nine o'clock A M.")
+  assert.strictEqual(spokenForm("Meet at 3:00."), "Meet at three o'clock.")
+  assert.strictEqual(spokenForm("Meet at 3:30 pm."), "Meet at three thirty P M.")
+})
