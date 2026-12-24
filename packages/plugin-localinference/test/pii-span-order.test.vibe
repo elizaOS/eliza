@@ -1,0 +1,85 @@
+// spec/core/privacy.md, "Publish scrub completion only after durable privacy work"
+import { assert, describe, it } from "@effect/vitest"
+import type { PiiDetectedSpan } from "../src/engine.vibe"
+import { comparePiiSpans } from "../src/pii.vibe"
+
+const span = (kind: string, score: number, over: Partial<PiiDetectedSpan> = {}): PiiDetectedSpan => ({
+  kind,
+  value: "123-45-6789",
+  start: 10,
+  end: 21,
+  score,
+  ...over,
+})
+
+function permutations<T>(items: readonly T[]): T[][] {
+  if (items.length < 2) return [[...items]]
+  return items.flatMap((item, index) =>
+    permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]))
+}
+
+describe("Local PII span order", () => {
+  it("orders equally long spans at one start by score and exact identity, not detector order", () => {
+    const tied = [span("phone", 0.51), span("ssn", 0.97), span("account", 0.62), span("passport", 0.83), span("iban", 0.74)]
+    const longer = span("address", 0.4, { value: "123 Long Street Road", start: 40, end: 60 })
+    const expected = ["address", "ssn", "passport", "iban", "account", "phone"]
+    const orders = permutations([...tied, longer])
+    assert.strictEqual(orders.length, 720)
+    for (const order of orders) {
+      const sorted = [...order].sort(comparePiiSpans).map((one) => one.kind)
+      assert.deepStrictEqual(sorted, expected)
+      assert.deepStrictEqual(sorted.slice(0, 2), expected.slice(0, 2))
+      assert.deepStrictEqual(sorted.slice(0, 5), expected.slice(0, 5))
+    }
+  })
+
+  it("keeps length and start ahead of score and identity in both directions", () => {
+    const longer = span("zzz", 0.1, { value: "123-45-6789-0", end: 23 })
+    const shorter = span("aaa", 0.99)
+    assert.isTrue(comparePiiSpans(longer, shorter) < 0)
+    assert.isTrue(comparePiiSpans(shorter, longer) > 0)
+    const earlier = span("zzz", 0.1, { start: 2, end: 13 })
+    const later = span("aaa", 0.99)
+    assert.isTrue(comparePiiSpans(earlier, later) < 0)
+    assert.isTrue(comparePiiSpans(later, earlier) > 0)
+    const confident = span("zzz", 0.9)
+    const unsure = span("aaa", 0.2)
+    assert.isTrue(comparePiiSpans(confident, unsure) < 0)
+    assert.isTrue(comparePiiSpans(unsure, confident) > 0)
+  })
+
+  it("breaks collator-equal kinds and values by their exact text", () => {
+    const plainValue = span("name", 0.5, { value: "K plan", end: 16 })
+    const kelvinValue = span("name", 0.5, { value: "\u212A plan", end: 16 })
+    assert.strictEqual("K plan".localeCompare("\u212A plan"), 0)
+    assert.isTrue(comparePiiSpans(plainValue, kelvinValue) < 0)
+    assert.isTrue(comparePiiSpans(kelvinValue, plainValue) > 0)
+    const plainKind = span("K", 0.5)
+    const kelvinKind = span("\u212A", 0.5)
+    assert.strictEqual("K".localeCompare("\u212A"), 0)
+    assert.isTrue(comparePiiSpans(plainKind, kelvinKind) < 0)
+    assert.isTrue(comparePiiSpans(kelvinKind, plainKind) > 0)
+  })
+
+  it("ranks unreadable starts, scores and ends below readable ones, then by identity", () => {
+    const placed = span("zzz", 0.1)
+    const unplaced = span("aaa", 0.99, { start: Number.NaN })
+    assert.isTrue(comparePiiSpans(placed, unplaced) < 0)
+    assert.isTrue(comparePiiSpans(unplaced, placed) > 0)
+    const alsoUnplaced = span("bbb", 0.99, { start: Number.POSITIVE_INFINITY })
+    assert.isTrue(comparePiiSpans(unplaced, alsoUnplaced) < 0)
+    assert.isTrue(comparePiiSpans(alsoUnplaced, unplaced) > 0)
+    const scored = span("zzz", 0.1)
+    const unscored = span("aaa", Number.NaN)
+    assert.isTrue(comparePiiSpans(scored, unscored) < 0)
+    assert.isTrue(comparePiiSpans(unscored, scored) > 0)
+    const ended = span("zzz", 0.5)
+    const unended = span("aaa", 0.5, { end: Number.NaN })
+    assert.isTrue(comparePiiSpans(ended, unended) < 0)
+    assert.isTrue(comparePiiSpans(unended, ended) > 0)
+  })
+
+  it("orders identical spans as equal", () => {
+    assert.strictEqual(comparePiiSpans(span("ssn", 0.97), span("ssn", 0.97)), 0)
+  })
+})
