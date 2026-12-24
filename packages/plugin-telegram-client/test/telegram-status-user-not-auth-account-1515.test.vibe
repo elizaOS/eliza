@@ -1,0 +1,18 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"
+import { assert, it } from "@effect/vitest"
+import { StatusWire } from "../src/wire.schema.vibe"
+
+it("no Telegram status is shown whose signed-in user is not the auth account", () => {
+  const decode = Schema.decodeUnknownOption(StatusWire)
+  const auth = {
+    stage: "Authenticated", work: "Idle", ticket: 3, account: 1001, credentialRev: 1,
+    floodUntil: 0, resendAt: 0, qrExpiresAt: 0, clock: 100, trouble: "Fine",
+  }
+  const status = { configured: true, auth, now: 100 }
+  const user = { id: 1001, firstName: "Ana" }
+  assert.isTrue(Option.isNone(decode({ ...status, user: { ...user, id: 2001 } })))
+  assert.isTrue(Option.isNone(decode({ ...status, auth: { ...auth, account: 0 }, user })))
+  assert.isTrue(Option.isSome(decode({ ...status, user })))
+  assert.isTrue(Option.isSome(decode(status)))
+  assert.isTrue(Option.isSome(decode({ ...status, auth: { ...auth, account: 0, stage: "SignedOut" } })))
+})
