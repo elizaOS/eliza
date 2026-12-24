@@ -1,0 +1,15 @@
+// spec/os/browser/surface/dock.md, "Each helper event fires once for the change it reports"
+import { assert, it } from "@effect/vitest"
+import { dockState } from "../../src/bridges/surface.vibe"
+
+it.live("a dock state whose bounds are not whole host pixels is refused", () => effect {
+  const plugin = (bounds: { x: number; y: number; width: number; height: number }) => ({
+    getBrowserDockState: async () => ({ supported: true, embedded: false, bounds }),
+  })
+  const refused = (bounds: { x: number; y: number; width: number; height: number }) =>
+    tryPromise(() => dockState(plugin(bounds) as never).then(() => false, () => true))
+  assert.isTrue(try refused({ x: 0, y: 0, width: -540, height: 1200 }))
+  assert.isTrue(try refused({ x: 0, y: 0, width: 540.5, height: 1200 }))
+  const dock = try tryPromise(() => dockState(plugin({ x: 0, y: 0, width: 540, height: 1200 }) as never))
+  assert.deepStrictEqual(dock, { supported: true, embedded: false, bounds: { x: 0, y: 0, width: 540, height: 1200 } })
+})
