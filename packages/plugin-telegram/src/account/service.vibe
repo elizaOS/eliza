@@ -409,7 +409,15 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
     const chat = mayNotify(state, asked, now) ? try settingsOf(message.chat, now) : undefined
     if (chat !== undefined) try notices.chatSettingsChanged(message.chat, chat.muteUntil > Math.floor(now / 1000), chat.archived)
     const incoming: Incoming = { ...asked, kind: chat?.kind ?? asked.kind }
-    const noticeBody = message.text !== "" ? message.text : message.media?.kind === "photo" ? "Photo" : message.media?.kind === "document" ? (message.media.name ?? "File") : "New message"
+    const media = message.media
+    const noticeBody = message.text !== "" ? message.text
+      : media?.voice === true ? "Voice message"
+      : media?.round === true ? "Video note"
+      : media?.alt !== undefined ? `Sticker ${media.alt}`
+      : media?.title !== undefined ? (media.performer === undefined ? media.title : `${media.performer} - ${media.title}`)
+      : media?.kind === "photo" ? (media.spoiler === true ? "Spoiler photo" : "Photo")
+      : media?.kind === "document" ? (media.name ?? "File")
+      : "New message"
     try notices.arrived(point, incoming, now, chat?.title ?? message.fromName ?? "Telegram", noticeBody)
     try publish({ kind: "messages", chat: message.chat })
     try publish({ kind: "chats" })
