@@ -56,10 +56,16 @@ const historyLimit = 32
 const unalertedMinute = 9 * 60
 
 export const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, Math.trunc(value)))
+const graphemeSegmenter = new Intl.Segmenter("en", { granularity: "grapheme" })
+
 const capped = (text: string, limit: number): string => {
-  const cut = text.slice(0, limit)
-  const last = cut.charCodeAt(cut.length - 1)
-  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut
+  if (text.length <= limit) return text
+  let end = 0
+  for (const { segment, index } of graphemeSegmenter.segment(text)) {
+    if (index + segment.length > limit) break
+    end = index + segment.length
+  }
+  return text.slice(0, end)
 }
 
 export function parseCivilDate(text: string): CivilDate | undefined {
