@@ -42,12 +42,12 @@ export const MessageMediaWire = Schema.Struct({
   size: Schema.optionalKey(Count),
   width: Schema.optionalKey(Count),
   height: Schema.optionalKey(Count),
-  name: Schema.optionalKey(Text),
+  name: Schema.optionalKey(Schema.String.check(Schema.isTrimmed())),
 })
 export const MessageMediaDataWire = Schema.Struct({
   mime: MediaMimeWire,
   base64: MediaBase64,
-  name: Schema.optionalKey(Text),
+  name: Schema.optionalKey(Schema.String.check(Schema.isTrimmed())),
 })
 export const MessageMediaReplyWire = Schema.Struct({ media: Schema.optionalKey(MessageMediaDataWire) })
 
