@@ -49,9 +49,9 @@ export function resolvePackageAssets(basePkgDir = path.resolve(import.meta.dirna
 
   const pickFile = (inAssets: string, inRepo: string) => {
     const inAssetsPath = path.join(assetsDir, inAssets);
-    if (fs.existsSync(inAssetsPath)) return inAssetsPath;
+    if (fs.statSync(inAssetsPath, { throwIfNoEntry: false })?.isFile()) return inAssetsPath;
     const inPkgPath = path.join(pkgRoot, inRepo);
-    if (fs.existsSync(inPkgPath)) return inPkgPath;
+    if (fs.statSync(inPkgPath, { throwIfNoEntry: false })?.isFile()) return inPkgPath;
     return repoRoot ? path.join(repoRoot, inRepo) : inAssetsPath;
   };
 
