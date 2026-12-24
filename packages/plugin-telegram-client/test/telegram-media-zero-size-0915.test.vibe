@@ -1,0 +1,12 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { MessageMediaWire } from "../src/wire.schema.vibe"
+
+it("no Telegram message media is shown carrying a present size of zero", () => {
+  const media = { kind: "document", id: "123456", mime: "application/pdf" }
+  const decode = Schema.decodeUnknownOption(MessageMediaWire)
+  assert.isTrue(Option.isNone(decode({ ...media, size: 0 })))
+  assert.isTrue(Option.isNone(decode({ ...media, size: 0, width: 640, height: 480 })))
+  assert.isTrue(Option.isSome(decode(media)))
+  assert.isTrue(Option.isSome(decode({ ...media, size: 2048 })))
+})
