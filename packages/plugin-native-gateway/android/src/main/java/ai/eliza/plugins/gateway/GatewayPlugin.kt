@@ -59,14 +59,18 @@ class GatewayPlugin : Plugin() {
     private var nsdManager: NsdManager? = null
     private var isDiscovering = false
     private var discoveryRequested = false
+    private var discoveryGeneration = 0L
+    private var discoveryListener: NsdManager.DiscoveryListener? = null
     private val discoveredGateways = ConcurrentHashMap<String, JSObject>()
     private val serviceType = "_eliza-gw._tcp."
 
-    private val discoveryListener = object : NsdManager.DiscoveryListener {
+    private fun makeDiscoveryListener(generation: Long) = object : NsdManager.DiscoveryListener {
         override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
             Log.e(TAG, "Discovery start failed: $errorCode")
+            if (generation != discoveryGeneration) return
             isDiscovering = false
             discoveryRequested = false
+            discoveryListener = null
         }
 
         override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
@@ -75,8 +79,7 @@ class GatewayPlugin : Plugin() {
 
         override fun onDiscoveryStarted(serviceType: String) {
             Log.d(TAG, "Discovery started for $serviceType")
-            if (!discoveryRequested) {
-                isDiscovering = false
+            if (generation != discoveryGeneration || !discoveryRequested) {
                 try {
                     nsdManager?.stopServiceDiscovery(this)
                 } catch (_: Throwable) {
@@ -89,17 +92,20 @@ class GatewayPlugin : Plugin() {
 
         override fun onDiscoveryStopped(serviceType: String) {
             Log.d(TAG, "Discovery stopped for $serviceType")
+            if (generation != discoveryGeneration) return
             isDiscovering = false
             discoveryRequested = false
+            discoveryListener = null
         }
 
         override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-            if (!discoveryRequested) return
+            if (generation != discoveryGeneration || !discoveryRequested) return
             if (serviceInfo.serviceType != this@GatewayPlugin.serviceType) return
             resolveService(serviceInfo)
         }
 
         override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+            if (generation != discoveryGeneration) return
             val serviceName = decodeServiceName(serviceInfo.serviceName)
             val id = stableId(serviceName, "local.")
             val removed = discoveredGateways.remove(id)
@@ -202,8 +208,11 @@ class GatewayPlugin : Plugin() {
 
         try {
             discoveryRequested = true
+            val generation = ++discoveryGeneration
+            val listener = makeDiscoveryListener(generation)
+            discoveryListener = listener
             nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
-            nsdManager?.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
+            nsdManager?.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
 
             // Return initial result after a brief delay for discovery
             scope.launch {
@@ -217,22 +226,29 @@ class GatewayPlugin : Plugin() {
             }
         } catch (e: Exception) {
             discoveryRequested = false
+            isDiscovering = false
+            discoveryListener = null
             call.reject("Failed to start discovery: ${e.message}")
         }
     }
 
     @PluginMethod
     fun stopDiscovery(call: PluginCall) {
-        val wasRequested = isDiscovering || discoveryRequested
+        val listener = discoveryListener
+        // Invalidate the current listener first: a stop-then-start creates a
+        // new generation/listener, so the pending onDiscoveryStopped for this
+        // one cannot clear the newer request.
+        discoveryGeneration++
         discoveryRequested = false
-        if (wasRequested) {
+        isDiscovering = false
+        discoveryListener = null
+        if (listener != null) {
             try {
-                nsdManager?.stopServiceDiscovery(discoveryListener)
+                nsdManager?.stopServiceDiscovery(listener)
             } catch (_: Throwable) {
                 // Ignore - best effort
             }
         }
-        isDiscovering = false
         call.resolve()
     }
 
