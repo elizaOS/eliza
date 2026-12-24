@@ -71,7 +71,8 @@ export interface MapsOffer {
 const coordinatesProvider = "coordinates"
 
 export function pointRef(point: Coordinate, name: string | undefined): AgentPlaceRef {
-  return { provider: coordinatesProvider, providerPlaceId: `coordinates:${point.latitude},${point.longitude}`, name: name ?? `${point.latitude}, ${point.longitude}`, coordinates: point }
+  const cleaned = name?.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, " ").trim().slice(0, 300).trim()
+  return { provider: coordinatesProvider, providerPlaceId: `coordinates:${point.latitude},${point.longitude}`, name: cleaned ? cleaned : `${point.latitude}, ${point.longitude}`, coordinates: point }
 }
 
 export function placeOf(ref: AgentPlaceRef, fetchedAt: number): Place {
@@ -162,7 +163,7 @@ export function mapsService(link: MapsCloudLink) {
   }
 
   effect function detail(id: string): (Place | null)!MapsFailure {
-    if (isMapsSelectionHandle(id) || !/^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$/.test(id)) return null
+    if (isMapsSelectionHandle(id) || !boundedText(id, 512)) return null
     const answer = try call({ method: "POST", path: "/api/v1/maps/places/details", body: { id } }, Detail, true)
     return answer.place === null ? null : try mapError(place(answer.place, answer.providerId), unusable)
   }

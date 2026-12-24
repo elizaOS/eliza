@@ -1,0 +1,20 @@
+// spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"; spec/maps/savedPlaces.md, "A destination may be a place saved with the assistant, or coordinates the owner names"
+import { assert, it } from "@effect/vitest"
+import { mapsService, pointRef, type MapsCloudLink } from "../src/service.vibe"
+
+it.effect(`A listed place id longer than 256 characters is still looked up, and a coordinate destination label fits the place-name bound (spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"; spec/maps/savedPlaces.md, "A destination may be a place saved with the assistant, or coordinates the owner names")`, effect () => {
+  const seen: string[] = []
+  const link: MapsCloudLink = {
+    async request(request) {
+      seen.push(request.path)
+      return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", place: null } }
+    },
+  }
+  const found = try mapsService(link).detail("a".repeat(300))
+  const named = pointRef({ latitude: 37.8, longitude: -122.4 }, "x".repeat(301))
+  const blank = pointRef({ latitude: 37.8, longitude: -122.4 }, "   ")
+  try Effect.try(() => assert.deepStrictEqual(
+    [found, seen, named.name.length, blank.name],
+    [null, ["/api/v1/maps/places/details"], 300, "37.8, -122.4"],
+  ))
+})
