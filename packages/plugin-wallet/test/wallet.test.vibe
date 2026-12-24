@@ -354,7 +354,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
       decline: (try called<{ readonly status: string }>(chainless, "POST", `/api/wallet/requests/${requested.body.id}/decide`, { decision: "decline" })).body,
       rewritten: files.deskText().startsWith(prefix),
     }
-    const unreadableDesks = try Effect.forEach([`wallet-requests-v5\n${payload}`, `wallet-requests-v2\n${payload}`, payload], (contents) => effect {
+    const unreadableDesks = try Effect.forEach([`wallet-requests-v5\n${payload}`, `wallet-requests-v2\n${payload}`, payload, `${prefix}${JSON.stringify({ ...keptDesk, waiting: keptDesk.waiting.map((row: object) => ({ ...row, service: undefined })) })}`, `${prefix}${JSON.stringify({ ...keptDesk, waiting: keptDesk.waiting.map((row: object) => ({ ...row, service: 42 })) })}`], (contents) => effect {
       try sync(() => files.writeDesk(contents))
       const unavailable = (try walletModule(try launched(files, chain))).plugin
       const closed = unavailable.routes ?? []
@@ -410,7 +410,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
       offeredOn: [true, false],
       hosted: [1, 1, 11],
       beforeChains: { waiting: [requested.body.id], review: 409, decline: { status: "declined" }, rewritten: true },
-      unreadableDesks: [0, 1, 2].map(() => ({
+      unreadableDesks: [0, 1, 2, 3, 4].map(() => ({
         status: { custody: "unavailable", canHold: false, accounts: [] }, holdings: 404, request: 404, actions: 0, kept: true,
       })),
       unopened: { status: { custody: "unavailable", canHold: false, accounts: [] }, holdings: 404, actions: 0 },
