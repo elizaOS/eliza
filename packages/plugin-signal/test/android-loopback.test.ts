@@ -1084,3 +1084,23 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it("pinning a Signal message without an expiry does not inherit the previous pin expiry", async () => {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = () => Promise.resolve(new Response(JSON.stringify({ sent: true }), { status: 200, headers: { "Content-Type": "application/json" } }))
+  try {
+    const api = createSignalServiceHttpApi("https://signal.test")
+    const signal = new AbortController().signal
+    const chat = await api.createChat(PEER_UUID, "Alice", signal)
+    const first = await api.send(chat.chat, "first", "", [], signal)
+    const second = await api.send(chat.chat, "second", "", [], signal)
+    await api.pinMessage?.(chat.chat, first.id, 1700003600000, signal)
+    assert.strictEqual((await api.chat(chat.chat, signal))?.pinnedUntil, 1700003600000)
+    await api.pinMessage?.(chat.chat, second.id, undefined, signal)
+    const pinned = await api.chat(chat.chat, signal)
+    assert.strictEqual(pinned?.pinnedMessageId, second.id)
+    assert.strictEqual(pinned?.pinnedUntil, undefined)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
