@@ -221,20 +221,20 @@ export function sqlSessionPath(value: unknown): string | undefined {
   return visible ? value : undefined
 }
 export function sqlSessionRequiredSetting(value: unknown, name: string): string | undefined {
-  if (value === undefined) return undefined
+  if (value === undefined || (typeof value === "string" && sqlSessionText(value) === undefined)) return undefined
   const cleaned = sqlSessionSetting(value)
   if (cleaned === undefined) throw new Error(`The SQL setting ${name} names nothing visible`)
   return cleaned
 }
 export function sqlSessionRequiredPath(value: unknown, name: string): string | undefined {
-  if (value === undefined) return undefined
+  if (value === undefined || (typeof value === "string" && sqlSessionText(value) === undefined)) return undefined
   const cleaned = sqlSessionPath(value)
   if (cleaned === undefined) throw new Error(`The SQL setting ${name} names no visible path`)
   return cleaned
 }
 
 export function sqlSessionTenant(value: unknown): string | undefined {
-  if (value === undefined) return "default"
+  if (value === undefined || (typeof value === "string" && sqlSessionText(value) === undefined)) return "default"
   return sqlSessionExactId(value) !== undefined && sqlSessionExactId(value) === value && !/\s/u.test(value as string)
     ? value as string : undefined
 }
