@@ -205,7 +205,7 @@ export const StatusWire = Schema.Struct({
   now: Count,
   user: Schema.optionalKey(PersonWire),
   code: Schema.optionalKey(CodeWire),
-  passwordHint: Schema.optionalKey(Text),
+  passwordHint: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed())),
   qrUrl: Schema.optionalKey(Text),
 })
 
