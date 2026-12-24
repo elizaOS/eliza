@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { AgentRuntime, ChannelType, stringToUuid, type Action, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
 import { configurePlannerProfile, isSafeParallelReadCall, readTurnContext, type AgentTurnProcessingOptions, type TurnTelemetry } from "../src/index.vibe"
-import { executeToolSearch, maxSearchPayloadChars } from "../src/conversation/planner-profile.vibe"
+import { compareToolSearchCandidates, executeToolSearch, maxSearchPayloadChars, type ToolSearchCandidate } from "../src/conversation/planner-profile.vibe"
 import { runTurnEvaluators } from "../src/conversation/turn-evaluators.vibe"
 import { compactToolSearchContent, maxToolSearchRecordBytes, recordedTurn, scrubToolRecord, toolRecordHolds, toolRecordOf } from "../src/conversation/tool-record.vibe"
 import { agendaOffer, mayAskForCalendarAgenda } from "../src/device-actions/agenda.vibe"
@@ -802,5 +802,48 @@ it.effect(`executeToolSearch enforces maxSearchPayloadChars when a single action
       deviceGuidance: "Open the selected photo item with verified metadata.",
       deviceTruncated: true,
     })
+  })
+})
+
+it.effect(`orders equally scored tool-search candidates by exact identity, not registration order (spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history")`, effect () => {
+  const candidate = (
+    id: string,
+    kind: ToolSearchCandidate["kind"],
+    label: string,
+    lexicalScore: number,
+    deferred = false,
+  ): ToolSearchCandidate => ({ id, kind, label, summary: "same summary", lexicalScore, deferred, entry: {} })
+  const tied = [
+    candidate("action:K", "action", "K", 5),
+    candidate("action:\u212A", "action", "\u212A", 5),
+    candidate("action:ALPHA", "action", "ALPHA", 5),
+    candidate("device_op:alpha", "device_op", "alpha", 5),
+    candidate("app_guide:alpha", "app_guide", "alpha", 5),
+    candidate("action:TOP", "action", "TOP", 9, true),
+  ]
+  const permutations = (items: readonly ToolSearchCandidate[]): ToolSearchCandidate[][] =>
+    items.length < 2
+      ? [[...items]]
+      : items.flatMap((item, index) =>
+        permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]))
+  const orders = permutations(tied)
+  try Effect.try(() => {
+    assert.strictEqual(orders.length, 720)
+    for (const limit of [2, 5, 6]) {
+      const sliced = new Set(orders.map((order) =>
+        [...order].sort(compareToolSearchCandidates).slice(0, limit).map((item) => item.id).join(",")))
+      assert.strictEqual(sliced.size, 1)
+    }
+    assert.deepStrictEqual(
+      [...tied].sort(compareToolSearchCandidates).map((item) => item.id),
+      ["action:TOP", "action:ALPHA", "action:K", "action:\u212A", "app_guide:alpha", "device_op:alpha"],
+    )
+    // Positive controls: score still outranks identity in both directions, and
+    // collator-equal ids still order by their exact text.
+    assert.isBelow(compareToolSearchCandidates(tied[5]!, tied[2]!), 0)
+    assert.isAbove(compareToolSearchCandidates(tied[2]!, tied[5]!), 0)
+    assert.isBelow(compareToolSearchCandidates(tied[0]!, tied[1]!), 0)
+    assert.isAbove(compareToolSearchCandidates(tied[1]!, tied[0]!), 0)
+    assert.strictEqual(compareToolSearchCandidates(tied[2]!, { ...tied[2]! }), 0)
   })
 })
