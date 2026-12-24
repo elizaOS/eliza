@@ -169,7 +169,7 @@ export const BotCallbackDataWire = Schema.String.check(
 )
 
 export const BotCallbackAnswerWire = Schema.Struct({
-  message: Schema.optionalKey(Schema.String.check(Schema.isTrimmed())),
+  message: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed())),
   alert: Schema.Boolean,
   url: Schema.optionalKey(Text),
 })
