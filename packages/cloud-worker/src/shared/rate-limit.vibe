@@ -91,10 +91,16 @@ export effect function admitAllWithBudget(
     try annotateLogs(logWarning("rate limiter could not count"), { limits: budget.rule.name, cause: failure._tag })
     throw new Refused({ refusal: unavailableRefusal(now) })
   }
-  if (budget.rule.limit >= 1 && spent.count >= budget.rule.limit && now < spent.end) {
-    throw new Refused({ refusal: budgetRefusal(spent.end) })
+  if (budget.rule.limit < 1 || (spent.count >= budget.rule.limit && now < spent.end)) {
+    throw new Refused({ refusal: budgetRefusal(now < spent.end ? spent.end : now + budget.rule.windowMs) })
   }
-  try admitAll([...checks, budget])
+  admitAll([...checks, budget]) catch effect (failure) => {
+    const after = readWindow(budget) catch effect () => { throw failure }
+    if (after.count >= budget.rule.limit && now < after.end) {
+      throw new Refused({ refusal: budgetRefusal(after.end) })
+    }
+    throw failure
+  }
 }
 
 export effect function admitAll(checks: ReadonlyArray<LimitCheck>): void!Refused!Store {
