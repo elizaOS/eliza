@@ -94,8 +94,19 @@ export const WebPageWire = Schema.Struct({
 
 export const InlineButtonWire = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("callback"), text: Text, data: Text }),
-  Schema.Struct({ kind: Schema.Literal("url"), text: Text, url: Text }),
-  Schema.Struct({ kind: Schema.Literal("webApp"), text: Text, url: Text }),
+  Schema.Struct({
+    kind: Schema.Literal("url"), text: Text,
+    url: Schema.String.check(Schema.makeFilter((url) =>
+      url.length <= 2048 && !/\s/.test(url)
+      && (/^https?:\/\/[^/?#\s]+/.test(url) || /^(?:tg|mailto):[^\s]+$/.test(url)),
+    )),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("webApp"), text: Text,
+    url: Schema.String.check(Schema.makeFilter((url) =>
+      url.length <= 2048 && !/\s/.test(url) && /^https:\/\/[^/?#\s]+/.test(url),
+    )),
+  }),
   Schema.Struct({ kind: Schema.Literal("switchInline"), text: Text, query: Text, samePeer: Schema.optionalKey(Schema.Boolean) }),
 ])
 
