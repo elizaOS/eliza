@@ -92,6 +92,39 @@ export const WebPageWire = Schema.Struct({
   photo: Schema.optionalKey(MessageMediaWire),
 })
 
+const Latitude = Schema.Number.check(Schema.makeFilter((value) => Number.isFinite(value) && value >= -90 && value <= 90))
+const Longitude = Schema.Number.check(Schema.makeFilter((value) => Number.isFinite(value) && value >= -180 && value <= 180))
+
+export const PollAnswerWire = Schema.Struct({
+  text: Text,
+  option: Text,
+  voters: Count,
+  chosen: Schema.Boolean,
+  correct: Schema.optionalKey(Schema.Boolean),
+})
+
+export const MediaContentWire = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("poll"), question: Text, answers: Schema.Array(PollAnswerWire), totalVoters: Count,
+    closed: Schema.Boolean, quiz: Schema.optionalKey(Schema.Boolean),
+    multipleChoice: Schema.optionalKey(Schema.Boolean), closeDate: Schema.optionalKey(Count),
+  }),
+  Schema.Struct({ kind: Schema.Literal("dice"), emoticon: Text, value: Id }),
+  Schema.Struct({
+    kind: Schema.Literal("location"), latitude: Latitude, longitude: Longitude,
+    accuracyRadius: Schema.optionalKey(Count), livePeriod: Schema.optionalKey(Count),
+    heading: Schema.optionalKey(Count),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("venue"), title: Text, address: Text, latitude: Latitude, longitude: Longitude,
+    provider: Schema.optionalKey(Text), venueId: Schema.optionalKey(Text), venueType: Schema.optionalKey(Text),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("contact"), phoneNumber: Text, firstName: Text,
+    lastName: Schema.optionalKey(Text), userId: Schema.optionalKey(Id),
+  }),
+])
+
 export const InlineButtonWire = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("callback"), text: Text, data: Text }),
   Schema.Struct({ kind: Schema.Literal("url"), text: Text, url: Text }),
@@ -217,6 +250,7 @@ export const MessageWire = Schema.Struct({
   date: Count, text: Text, out: Schema.Boolean,
   mentioned: Schema.Boolean, replyTo: Schema.optionalKey(Id), editDate: Schema.optionalKey(Count), reactions: Schema.Array(ReactionWire),
   media: Schema.optionalKey(MessageMediaWire),
+  content: Schema.optionalKey(MediaContentWire),
   entities: Schema.optionalKey(Schema.Array(MessageEntityWire)),
   webPage: Schema.optionalKey(WebPageWire),
   replyMarkup: Schema.optionalKey(ReplyMarkupWire),
@@ -271,6 +305,7 @@ export type TelegramChatPhoto = typeof ChatPhotoWire.Type
 export type TelegramMediaKind = typeof MediaKindWire.Type
 export type TelegramMediaMime = typeof MediaMimeWire.Type
 export type TelegramMessageMedia = typeof MessageMediaWire.Type
+export type TelegramMediaContent = typeof MediaContentWire.Type
 export type TelegramMediaData = typeof MessageMediaDataWire.Type
 export type Folder = typeof FolderWire.Type
 export type ChatFilter = typeof FilterWire.Type
