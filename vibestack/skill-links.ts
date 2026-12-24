@@ -228,9 +228,12 @@ export function linkProjectAgents(project: string, warn: (message: string) => vo
 
 /** The Claude Code settings a project gets: the bundled permissions, less the rules for Vibestack's own directories, and the worktree hook. */
 export function projectClaudeSettings(assets: PackageAssets): string {
-  const { permissions, hooks } = JSON.parse(fs.readFileSync(assets.claudeSettings, "utf8")) as { permissions: { deny: string[]; ask: string[] }; hooks?: unknown };
-  const deny = permissions.deny.filter((rule) => !/\/(?:vibestack|packages\/studio|template|examples)\//.test(rule));
-  return JSON.stringify({ permissions: { ...permissions, deny }, ...(hooks ? { hooks } : {}) }, null, 2) + "\n";
+  const parsed: unknown = JSON.parse(fs.readFileSync(assets.claudeSettings, "utf8"));
+  const settings = isRecord(parsed) ? parsed : {};
+  const permissions = isRecord(settings.permissions) ? settings.permissions : {};
+  const deny = (Array.isArray(permissions.deny) ? permissions.deny : [])
+    .filter((rule): rule is string => typeof rule === "string" && !/\/(?:vibestack|packages\/studio|template|examples)\//.test(rule));
+  return JSON.stringify({ permissions: { ...permissions, deny }, ...(settings.hooks ? { hooks: settings.hooks } : {}) }, null, 2) + "\n";
 }
 
 /** The line in the git hook that marks it as Vibestack's. */
