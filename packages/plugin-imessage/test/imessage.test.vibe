@@ -612,6 +612,31 @@ async function runBlooioLoopbackJourney(): Promise<void> {
     await cleanupWorker!.execute(harness.runtime, { receiptKey: expiredKey, acceptedAt: 1 }, cleanupTask ?? fallbackTask)
     assert.isUndefined(await harness.runtime.getCache(expiredKey))
     assert.isDefined(await harness.runtime.getCache(futureKey))
+    const pairingHarness = makeRuntimeHarness({
+      IMESSAGE_TRANSPORT: "blooio",
+      IMESSAGE_BLOOIO_API_KEY: token,
+      IMESSAGE_BLOOIO_WEBHOOK_SECRET: secret,
+      IMESSAGE_BLOOIO_FROM_NUMBER: "+15550001111",
+      IMESSAGE_BLOOIO_CHANNEL_ID: channelId,
+      IMESSAGE_DM_POLICY: "pairing",
+      IMESSAGE_GROUP_POLICY: "open",
+      IMESSAGE_AUTO_REPLY: "false",
+    })
+    const pairingService = await IMessageService.start(pairingHarness.runtime, { blooioApiBaseUrl: server.baseUrl })
+    const pairingBody = JSON.stringify({
+      id: "evt-pair",
+      type: "message.received",
+      created_at: nowSec,
+      data: { message_id: "bm-pair", channel_id: channelId, sender: "+15559998888", text: "Pair me" },
+    })
+    const pairingSig = signBlooio(secret, pairingBody, nowSec)
+    const sentBeforePairing = server.sentRequests.length
+    assert.strictEqual(await pairingService.handleBlooioWebhook(pairingBody, pairingSig), "ignored")
+    assert.strictEqual(await pairingService.handleBlooioWebhook(pairingBody, pairingSig), "ignored")
+    assert.strictEqual(server.sentRequests.length, sentBeforePairing + 1)
+    assert.strictEqual(server.sentRequests[sentBeforePairing].idempotencyKey, "imessage-pair-bm-pair-0")
+    assert.isDefined(await pairingHarness.runtime.getCache(blooioReceiptCacheKey(channelId, "bm-pair")))
+    await pairingService.stop()
     await service.stop()
   } finally {
     await server.close()

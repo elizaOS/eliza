@@ -1528,7 +1528,18 @@ export class IMessageService extends Service implements IIMessageService {
         attachmentCount: inbound.attachments.length,
       })
       if (disposition.decision === "IMessagePairingReply" && disposition.pairingReplyMessage) {
-        await this.sendMessage(inbound.sender, disposition.pairingReplyMessage)
+        const sent = await this.sendMessage(inbound.sender, disposition.pairingReplyMessage, {
+          idempotencyKey: `imessage-pair-${inbound.messageId}`,
+        })
+        if (!sent.success) {
+          return this.failBlooioWebhook(
+            "Blooio pairing reply could not be sent",
+            "IMESSAGE_BLOOIO_PAIRING_SEND_FAILED",
+            receiptDigest,
+            new Error(sent.error ?? "pairing reply send failed"),
+          )
+        }
+        await this.recordBlooioReceipt(receiptKey, receiptDigest)
         return "ignored"
       }
       if (disposition.decision === "IMessageSkip" || disposition.decision === "IMessageAuxiliary") {
@@ -1571,33 +1582,7 @@ export class IMessageService extends Service implements IIMessageService {
         attachments: [],
       }
       await this.dispatchInboundMessage(row, media, disposition.decision === "IMessageIngestAndReply")
-      const acceptedAt = Date.now()
-      let receiptStored = false
-      try {
-        receiptStored = await this.runtime.setCache<BlooioDispatchReceipt>(receiptKey, {
-          version: 1,
-          acceptedAt,
-        })
-      } catch (cause) {
-        const error = new ElizaError("Blooio durable dispatch receipt could not be written", {
-          code: "IMESSAGE_BLOOIO_RECEIPT_WRITE_FAILED",
-          cause,
-          context: { receiptDigest },
-          severity: "ephemeral",
-        })
-        this.runtime.reportError?.("IMessageService.blooioWebhook", error, { receiptDigest })
-        return runSync(Effect.fail(error))
-      }
-      if (!receiptStored) {
-        const error = new ElizaError("Blooio durable dispatch receipt was not stored", {
-          code: "IMESSAGE_BLOOIO_RECEIPT_WRITE_REJECTED",
-          context: { receiptDigest },
-          severity: "ephemeral",
-        })
-        this.runtime.reportError?.("IMessageService.blooioWebhook", error, { receiptDigest })
-        return runSync(Effect.fail(error))
-      }
-      await this.scheduleBlooioReceiptCleanup(receiptKey, receiptDigest, acceptedAt)
+      await this.recordBlooioReceipt(receiptKey, receiptDigest)
       return "accepted"
     } finally {
       this.blooioMessagesInFlight.delete(inbound.messageId)
@@ -2278,6 +2263,36 @@ export class IMessageService extends Service implements IIMessageService {
       })
     }
     this.blooioCleanupWorkerRegistered = true
+  }
+
+  private async recordBlooioReceipt(receiptKey: string, receiptDigest: string): Promise<void> {
+    const acceptedAt = Date.now()
+    let receiptStored = false
+    try {
+      receiptStored = await this.runtime.setCache<BlooioDispatchReceipt>(receiptKey, {
+        version: 1,
+        acceptedAt,
+      })
+    } catch (cause) {
+      const error = new ElizaError("Blooio durable dispatch receipt could not be written", {
+        code: "IMESSAGE_BLOOIO_RECEIPT_WRITE_FAILED",
+        cause,
+        context: { receiptDigest },
+        severity: "ephemeral",
+      })
+      this.runtime.reportError?.("IMessageService.blooioWebhook", error, { receiptDigest })
+      return runSync(Effect.fail(error))
+    }
+    if (!receiptStored) {
+      const error = new ElizaError("Blooio durable dispatch receipt was not stored", {
+        code: "IMESSAGE_BLOOIO_RECEIPT_WRITE_REJECTED",
+        context: { receiptDigest },
+        severity: "ephemeral",
+      })
+      this.runtime.reportError?.("IMessageService.blooioWebhook", error, { receiptDigest })
+      return runSync(Effect.fail(error))
+    }
+    await this.scheduleBlooioReceiptCleanup(receiptKey, receiptDigest, acceptedAt)
   }
 
   private async deleteBlooioReceipt(receiptKey: string, receiptDigest: string): Promise<void> {
