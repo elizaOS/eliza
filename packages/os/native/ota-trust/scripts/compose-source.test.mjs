@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { composeTrustSource } from "./compose-source.mjs";
+import { compareTrustSourceNames, composeTrustSource } from "./compose-source.mjs";
 
 const { test } = process.env.VITEST ? await import("vitest") : await import("node:test");
 
@@ -102,6 +102,63 @@ test("isolates hosts and source revisions, preserves source, and rejects tampere
       );
     fs.writeFileSync(path.join(sharedSource, "consumer_test.go"), "existing");
     assert.throws(() => composeTrustSource(options), /colliding/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("orders collator-equal source names by exact name, not listing order", () => {
+  const tied = ["K\u00e9.go", "Ke\u0301.go", "\u212a\u00e9.go", "\u212ae\u0301.go"];
+  for (const left of tied)
+    for (const right of tied) assert.equal(left.localeCompare(right), 0);
+  const expected = ["A.go", "Ke\u0301.go", "K\u00e9.go", "\u212ae\u0301.go", "\u212a\u00e9.go", "Z.go"];
+  const permutations = (items) => items.length < 2 ? [[...items]]
+    : items.flatMap((item, index) => permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]));
+  const orders = permutations([...tied, "A.go", "Z.go"]);
+  assert.equal(orders.length, 720);
+  for (const order of orders) {
+    const sorted = [...order].sort(compareTrustSourceNames);
+    assert.deepEqual(sorted, expected);
+    assert.deepEqual(sorted.slice(0, 2), expected.slice(0, 2));
+    assert.deepEqual(sorted.slice(0, 5), expected.slice(0, 5));
+  }
+  assert.ok(compareTrustSourceNames("apple.go", "Banana.go") < 0);
+  assert.ok(compareTrustSourceNames("Banana.go", "apple.go") > 0);
+  assert.ok(compareTrustSourceNames("K", "\u212a") < 0);
+  assert.ok(compareTrustSourceNames("\u212a", "K") > 0);
+  assert.equal(compareTrustSourceNames("go.mod", "go.mod"), 0);
+});
+
+test("composes the same cache source for collator-equal names created in opposite orders", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ota-compose-order-"));
+  try {
+    const names = ["K\u00e9.go", "\u212a\u00e9.go"];
+    const hostPolicy = {
+      schema: 3,
+      product: "host-one",
+      package: "org.fixture.one",
+      cohortDomain: "fixture",
+    };
+    const compose = (label, ordered) => {
+      const sharedSource = path.join(root, label);
+      fs.mkdirSync(sharedSource);
+      fs.writeFileSync(path.join(sharedSource, "go.mod"), "module fixture\n");
+      for (const name of ordered)
+        fs.writeFileSync(path.join(sharedSource, name), `package fixture // ${name}\n`);
+      return composeTrustSource({
+        sharedSource,
+        cacheDirectory: path.join(root, `${label}-cache`),
+        hostPolicy,
+      });
+    };
+    const forward = compose("forward", names);
+    const reverse = compose("reverse", [...names].reverse());
+    assert.equal(path.basename(forward.source), path.basename(reverse.source));
+    for (const name of names)
+      assert.equal(
+        fs.readFileSync(path.join(forward.source, name), "utf8"),
+        `package fixture // ${name}\n`,
+      );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
