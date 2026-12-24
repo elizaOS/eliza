@@ -214,7 +214,7 @@ export const ReactionWire = Schema.Struct({ emoji: Text, count: Count, chosen: S
 export const MessageWire = Schema.Struct({
   id: Id, chat: PeerKeyWire, from: Schema.optionalKey(PeerKeyWire), fromName: Schema.optionalKey(Text),
   fromUsername: Schema.optionalKey(Text), fromPhotoVersion: Schema.optionalKey(PhotoVersionWire),
-  date: Count, text: Text, out: Schema.Boolean,
+  date: Id, text: Text, out: Schema.Boolean,
   mentioned: Schema.Boolean, replyTo: Schema.optionalKey(Id), editDate: Schema.optionalKey(Count), reactions: Schema.Array(ReactionWire),
   media: Schema.optionalKey(MessageMediaWire),
   entities: Schema.optionalKey(Schema.Array(MessageEntityWire)),
