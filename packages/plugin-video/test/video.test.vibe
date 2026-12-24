@@ -59,6 +59,7 @@ module node {
     readonly dir: string
     readonly cacheDir: string
     readonly localClip: string
+    readonly longClip: string
     readonly dotDotClip: string
     readonly ffmpegCalls: () => Promise<number>
     readonly setFfmpegFail: (shouldFail: boolean) => Promise<void>
@@ -69,6 +70,7 @@ module node {
     const dir = await mkdtemp(join(tmpdir(), "eliza-video-local-"))
     const cacheDir = join(dir, "cache")
     const localClip = join(dir, "sample.mp4")
+    const longClip = join(dir, "long.mp4")
     const dotDotClip = join(dir, "..clip.mp4")
     const countFile = join(dir, "ffmpeg-count.txt")
     const failFlag = join(dir, "ffmpeg-fail.txt")
@@ -84,10 +86,11 @@ module node {
       'const out = process.argv[process.argv.length - 1];',
       'const inputIndex = process.argv.indexOf("-i");',
       'const src = inputIndex >= 0 ? fs.readFileSync(process.argv[inputIndex + 1]) : Buffer.from("raw");',
-      'fs.writeFileSync(out, Buffer.concat([Buffer.from("RIFF"), src]));',
+      'if (out.includes("%04d")) { const parts = src.includes("long") ? 2 : 1; for (let i = 0; i < parts; i += 1) fs.writeFileSync(out.replace("%04d", String(i).padStart(4, "0")), Buffer.concat([Buffer.from("RIFF"), src])); } else fs.writeFileSync(out, Buffer.concat([Buffer.from("RIFF"), src]));',
     ].join("\n")
     try {
       await writeFile(localClip, Buffer.from("fake-mp4-payload-bytes"))
+      await writeFile(longClip, Buffer.from("long-fake-mp4-payload-bytes"))
       await writeFile(dotDotClip, Buffer.from("dot-dot-clip-bytes"))
       await writeFile(join(dir, "ffmpeg"), fakeFfmpeg, { mode: 0o700 })
       process.env.PATH = `${dir}${delimiter}${previousPath ?? ""}`
@@ -95,6 +98,7 @@ module node {
         dir,
         cacheDir,
         localClip,
+        longClip,
         dotDotClip,
         ffmpegCalls: async () => {
           try {
@@ -273,6 +277,10 @@ describe('Transcribe a video and reuse only completed work (spec/video/index.md,
         } finally {
           await secondService.stop()
         }
+
+        const longTranscript = await service.transcribe(env.longClip)
+        assert.strictEqual(longTranscript, "Local clip spoken transcript Local clip spoken transcript")
+        assert.strictEqual(modelCalls, 3)
 
         const outsideRefused = await service.downloadVideo("/etc/hosts").catch((err: unknown) => err)
         assert.ok(outsideRefused instanceof VideoFailure)
