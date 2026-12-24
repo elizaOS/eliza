@@ -172,9 +172,15 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
           })
           // pdf.js OPS painting operators: path stroke/fill variants (20-27),
           // shadingFill (62), and the image-paint operators matched before.
-          hasVisualContent = operations.fnArray.some(
-            (code) => (code >= 20 && code <= 27) || code === 62 || code === 83 || code === 85 || code === 86 || code === 87 || code === 88,
-          )
+          // Path painting is aggregated into constructPath entries (91) whose
+          // first arg carries the paint op, so check those args too.
+          hasVisualContent = operations.fnArray.some((code, index) => {
+            const paint = code === 91 ? operations.argsArray[index]?.[0] : code
+            return (
+              typeof paint === "number" &&
+              ((paint >= 20 && paint <= 27) || paint === 62 || paint === 83 || paint === 85 || paint === 86 || paint === 87 || paint === 88)
+            )
+          })
           const image = try tryPromise({
             try: () => renderPdfPage(document, pageNumber, scale),
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page rendering failed.", cause }),
