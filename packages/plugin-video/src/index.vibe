@@ -26,7 +26,7 @@ export interface VideoServiceOptions {
 module node {
   import { execFile } from "node:child_process"
   import { createHash, randomUUID } from "node:crypto"
-  import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
+  import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
   import { tmpdir } from "node:os"
   import { isAbsolute, join, relative, resolve, sep } from "node:path"
   import { fileURLToPath } from "node:url"
@@ -155,14 +155,31 @@ module node {
     }
   }
 
-  export async function audioFromVideo(bytes: Uint8Array, signal: AbortSignal): Promise<Uint8Array | undefined> {
-    return convertMediaBytes(bytes, "wav", convertedAudioMaxBytes, signal)
+  export async function audioChunksFromVideo(bytes: Uint8Array, signal: AbortSignal): Promise<readonly Uint8Array[]> {
+    const directory = await mkdtemp(join(tmpdir(), "eliza-video-"))
+    try {
+      const source = join(directory, "source")
+      await writeFile(source, bytes)
+      await run("ffmpeg", ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-f", "segment", "-segment_time", "600", "-reset_timestamps", "1", join(directory, "chunk-%04d.wav")], { maxBuffer: 1048576, signal, timeout: 120000 })
+      const names = (await readdir(directory)).filter((name) => /^chunk-\d{4}\.wav$/.test(name)).sort()
+      if (names.length === 0) return []
+      const chunks: Uint8Array[] = []
+      for (const name of names) {
+        const chunkPath = join(directory, name)
+        const chunkStat = await stat(chunkPath)
+        if (chunkStat.size === 0 || chunkStat.size > convertedAudioMaxBytes) return []
+        chunks.push(Uint8Array.from(await readFile(chunkPath)))
+      }
+      return chunks
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
   }
 }
 import {
   approvedVideoSource,
   artifactCacheKey,
-  audioFromVideo,
+  audioChunksFromVideo,
   convertMediaBytes,
   createTempCacheDir,
   ensureDir,
@@ -326,15 +343,20 @@ effect function extractCaption(metadata: typeof videoMetadata.Type) {
 }
 
 effect function transcribeMedia(runtime: IAgentRuntime, bytes: Uint8Array) {
-  const audio = try tryPromise({
-    try: (signal) => audioFromVideo(bytes, signal),
+  const chunks = try tryPromise({
+    try: (signal) => audioChunksFromVideo(bytes, signal),
     catch: (cause) => new VideoFailure({ reason: "The media audio could not be converted.", cause }),
   })
-  if (audio === undefined) throw new VideoFailure({ reason: "The converted audio exceeds its byte budget." })
-  return try tryPromise({
-    try: (signal) => runtime.useModel(ModelType.TRANSCRIPTION, { audio, audioUrl: "", mimeType: "audio/wav", signal }),
-    catch: (cause) => new VideoFailure({ reason: "The video transcription provider did not answer.", cause }),
-  })
+  if (chunks.length === 0) throw new VideoFailure({ reason: "The converted audio exceeds its byte budget." })
+  const parts: string[] = []
+  for (const audio of chunks) {
+    const part = try tryPromise({
+      try: (signal) => runtime.useModel(ModelType.TRANSCRIPTION, { audio, audioUrl: "", mimeType: "audio/wav", signal }),
+      catch: (cause) => new VideoFailure({ reason: "The video transcription provider did not answer.", cause }),
+    })
+    if (part.trim() !== "") parts.push(part.trim())
+  }
+  return parts.join(" ")
 }
 
 effect function transcribeResolvedSource(
