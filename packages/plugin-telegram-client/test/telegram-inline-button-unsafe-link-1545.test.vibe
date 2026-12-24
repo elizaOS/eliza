@@ -1,0 +1,20 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { InlineButtonWire } from "../src/wire.schema.vibe"
+
+it("no Telegram inline button is shown linking outside the safe protocols", () => {
+  const decode = Schema.decodeUnknownOption(InlineButtonWire)
+  const button = { kind: "url", text: "Open", url: "https://example.com/page" }
+  assert.isTrue(Option.isNone(decode({ ...button, url: "javascript:alert(1)" })))
+  assert.isTrue(Option.isNone(decode({ ...button, url: "data:text/html;base64,SGVsbG8=" })))
+  assert.isTrue(Option.isNone(decode({ ...button, url: "/relative/path" })))
+  assert.isTrue(Option.isNone(decode({ ...button, url: "https://exa mple.com" })))
+  assert.isTrue(Option.isNone(decode({ kind: "webApp", text: "Play", url: "http://example.com/app" })))
+  assert.isTrue(Option.isNone(decode({ kind: "webApp", text: "Play", url: "tg://resolve?domain=bochen" })))
+  assert.isTrue(Option.isSome(decode(button)))
+  assert.isTrue(Option.isSome(decode({ ...button, url: "http://example.com/page" })))
+  assert.isTrue(Option.isSome(decode({ ...button, url: "tg://resolve?domain=bochen" })))
+  assert.isTrue(Option.isSome(decode({ ...button, url: "mailto:bo@example.com" })))
+  assert.isTrue(Option.isSome(decode({ kind: "webApp", text: "Play", url: "https://example.com/app" })))
+  assert.isTrue(Option.isSome(decode({ kind: "callback", text: "Tap", data: "aGVsbG8=" })))
+})
