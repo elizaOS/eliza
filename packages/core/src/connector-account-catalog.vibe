@@ -33,7 +33,27 @@ export interface ConnectorAccountCatalogEntry {
   readonly aliases?: readonly string[]
 }
 
-export const CONNECTOR_ACCOUNT_CATALOG: readonly ConnectorAccountCatalogEntry[] = [
+// The catalog is a grant table: an entry names a default role, purposes and
+// OAuth capabilities. It is frozen whole -- array, entries and every nested
+// list -- through this one reader, so no caller can push a fake entry or
+// upgrade a returned entry (role, purpose, capability, alias) for the next
+// reader. The declared types are already readonly throughout.
+function freezeCatalogEntry(
+  entry: ConnectorAccountCatalogEntry,
+): ConnectorAccountCatalogEntry {
+  Object.freeze(entry.defaultPurpose)
+  if (entry.oauthCapabilities) {
+    for (const capability of entry.oauthCapabilities) {
+      Object.freeze(capability)
+    }
+    Object.freeze(entry.oauthCapabilities)
+  }
+  if (entry.aliases) Object.freeze(entry.aliases)
+  return Object.freeze(entry)
+}
+
+export const CONNECTOR_ACCOUNT_CATALOG: readonly ConnectorAccountCatalogEntry[] =
+  Object.freeze([
   {
     connectorId: "telegram",
     provider: "telegram",
@@ -139,7 +159,7 @@ export const CONNECTOR_ACCOUNT_CATALOG: readonly ConnectorAccountCatalogEntry[] 
     defaultPurpose: ["messaging"],
     supportsOAuth: false,
   },
-]
+  ].map(freezeCatalogEntry))
 const CONNECTOR_ACCOUNT_CATALOG_BY_ID: ReadonlyMap<
   string,
   ConnectorAccountCatalogEntry
@@ -152,6 +172,9 @@ const CONNECTOR_ACCOUNT_CATALOG_BY_ID: ReadonlyMap<
 )
 
 export function normalizeConnectorCatalogId(connectorId: string): string {
+  // Exact reader: a posing non-string (number, object with toString, ...)
+  // names no connector instead of throwing or being coerced into an id.
+  if (typeof connectorId !== "string") return ""
   const normalized = connectorId
     .trim()
     .toLowerCase()
@@ -163,7 +186,7 @@ export function normalizeConnectorCatalogId(connectorId: string): string {
 export function getConnectorAccountCatalogEntry(
   connectorId: string | undefined | null,
 ): ConnectorAccountCatalogEntry | null {
-  if (!connectorId) return null
+  if (typeof connectorId !== "string" || !connectorId) return null
   return (
     CONNECTOR_ACCOUNT_CATALOG_BY_ID.get(
       normalizeConnectorCatalogId(connectorId),
