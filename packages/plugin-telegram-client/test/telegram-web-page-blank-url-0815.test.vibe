@@ -1,0 +1,12 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { WebPageWire } from "../src/wire.schema.vibe"
+
+it("no Telegram web page preview is shown carrying a url of blanks", () => {
+  const decode = Schema.decodeUnknownOption(WebPageWire)
+  assert.isTrue(Option.isNone(decode({ url: "" })))
+  assert.isTrue(Option.isNone(decode({ url: "   " })))
+  assert.isTrue(Option.isNone(decode({ url: "\t" })))
+  assert.isTrue(Option.isSome(decode({ url: "https://example.com/report" })))
+  assert.isTrue(Option.isSome(decode({ url: "http://example.com/report" })))
+})
