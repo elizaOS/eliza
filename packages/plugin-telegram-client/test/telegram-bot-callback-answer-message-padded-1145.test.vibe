@@ -7,6 +7,7 @@ it("no Telegram bot callback is answered carrying a present message with surroun
   assert.isTrue(Option.isNone(decode({ message: " Paid", alert: false })))
   assert.isTrue(Option.isNone(decode({ message: "Paid ", alert: false })))
   assert.isTrue(Option.isNone(decode({ message: "Paid\n", alert: true })))
+  assert.isTrue(Option.isNone(decode({ message: "", alert: false })))
   assert.isTrue(Option.isSome(decode({ message: "Paid", alert: false })))
   assert.isTrue(Option.isSome(decode({ alert: false })))
 })
