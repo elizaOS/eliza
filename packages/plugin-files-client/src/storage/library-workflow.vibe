@@ -49,7 +49,7 @@ function folderRow(parentId: string, name: string, now: number): LibraryRow {
 }
 
 function receiptRowOf(rows: readonly LibraryRow[], operationId: string): LibraryRow | undefined {
-  const store = childrenOf(rows, LIBRARY_ROOT).find((row) => row.name === RECEIPT_STORE && row.directory)
+  const store = childrenOf(rows, LIBRARY_ROOT).find((row) => row.name.toLowerCase() === RECEIPT_STORE.toLowerCase() && row.directory)
   return store === undefined ? undefined : childrenOf(rows, store.id).find((row) => row.name === `${operationId}.json`)
 }
 
@@ -76,12 +76,14 @@ export effect function saveWorkflowAttachment(input: MailAttachment & { readonly
   let answered: WorkflowSaved = saved
   const outcome = try Effect.result(library.commit((rows) => {
     const kept = receiptRowOf(rows, input.operationId)
-    const receipts = childrenOf(rows, LIBRARY_ROOT).find((row) => row.name === RECEIPTS)
+    const rootRows = childrenOf(rows, LIBRARY_ROOT)
+    const receipts = rootRows.find((row) => row.name.toLowerCase() === RECEIPTS.toLowerCase())
+    const storeRow = rootRows.find((row) => row.name.toLowerCase() === RECEIPT_STORE.toLowerCase())
     const answer = attachmentAnswer({ receiptKept: kept !== undefined, fingerprintMatches: receiptOf(kept?.bytes)?.fingerprint === fingerprint,
-      receiptsIsFolder: receipts === undefined || receipts.directory })
+      receiptsIsFolder: (receipts === undefined || receipts.directory) && (storeRow === undefined || storeRow.directory) })
     if (answer !== "SavedNew") return answer
     const folder = receipts ?? folderRow(LIBRARY_ROOT, RECEIPTS, now)
-    const store = childrenOf(rows, LIBRARY_ROOT).find((row) => row.name === RECEIPT_STORE && row.directory) ?? folderRow(LIBRARY_ROOT, RECEIPT_STORE, now)
+    const store = storeRow ?? folderRow(LIBRARY_ROOT, RECEIPT_STORE, now)
     const free = freeName(name, childrenOf(rows, folder.id).map((row) => row.name)) ?? `${saved.id}-${name}`
     answered = { ...saved, name: free }
     const receipt = new TextEncoder().encode(JSON.stringify({ fingerprint, result: answered }))
