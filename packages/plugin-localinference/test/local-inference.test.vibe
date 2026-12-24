@@ -465,6 +465,12 @@ it.effect(`Hear each reply on its admitted route, on this phone when the network
     assert.strictEqual(speechFailureOf({ name: "AbortError" }), undefined)
     const accountRefusal: SpeechFailure | undefined = speechFailureOf({ code: "cloud-http-401" })
     assert.deepStrictEqual(accountRefusal, { tag: "AccountRefused" })
+    const defected = try exit(speakOnRoute((route, heard) => effect {
+      try heard()
+      return try Effect.die(new Error("tts adapter bug"))
+    }))
+    assert.isTrue(Exit.isFailure(defected))
+    assert.strictEqual((try (try SpeechRoutingMachine).get()).turn.tag, "Quiet")
     assert.strictEqual(try speakOnRoute(speaks), "DirectRoute")
   }
 })

@@ -84,6 +84,7 @@ export effect function nextSpeechRoute() {
 export effect function speakOnRoute<A, R>(attempt: SpeechAttempt<A, R>) {
   const routing = try SpeechRoutingMachine
   const began = (routing.send({ type: "beginTurn", nowMs: try Clock.currentTimeMillis }) catch effect () => { throw new SpeechBusy() })
+  let settled = false
 
   effect function heardOn(route: SpeechRoute) {
     const state = try routing.get()
@@ -92,6 +93,7 @@ export effect function speakOnRoute<A, R>(attempt: SpeechAttempt<A, R>) {
   }
 
   effect function ended(route: SpeechRoute, failure: SpeechFailure, fellBackFrom: SpeechFailure | undefined): never!SpeechUnavailable {
+    settled = true
     try Effect.ignore(routing.send({ type: "speechFailed" }))
     throw new SpeechUnavailable({ route, failure, fellBackFrom })
   }
@@ -102,20 +104,29 @@ export effect function speakOnRoute<A, R>(attempt: SpeechAttempt<A, R>) {
       const state = try routing.get()
       if (route === "DeviceRoute" || audibleOf(state.turn)) return try ended(route, failure, fellBackFrom)
       const next = try orDie(routing.send({ type: "networkFailed", failure, nowMs: try Clock.currentTimeMillis }))
-      if (!fellBackOf(next.turn)) throw new SpeechUnavailable({ route, failure, fellBackFrom })
+      if (!fellBackOf(next.turn)) {
+        settled = true
+        throw new SpeechUnavailable({ route, failure, fellBackFrom })
+      }
       return try onRoute("DeviceRoute", failure)
     })
     const state = try routing.get()
-    if (!speaking(state.turn)) return value
+    if (!speaking(state.turn)) {
+      settled = true
+      return value
+    }
     if (audibleOf(state.turn)) {
       try orDie(routing.send({ type: "speechFinished" }))
+      settled = true
       return value
     }
     const silent: SpeechFailure = { tag: "NoSpeech" }
     if (route === "DeviceRoute") return try ended(route, silent, fellBackFrom)
     try orDie(routing.send({ type: "networkFailed", failure: silent, nowMs: try Clock.currentTimeMillis }))
+    settled = true
     throw new SpeechUnavailable({ route, failure: silent, fellBackFrom })
   }
 
-  return try onInterrupt(onRoute(routeOf(began.turn), undefined), () => Effect.ignore(routing.send({ type: "speechCancelled" })))
+  return try onExit(onRoute(routeOf(began.turn), undefined),
+    (exit) => Exit.isSuccess(exit) || settled ? Effect.void : Effect.ignore(routing.send({ type: "speechCancelled" })))
 }
