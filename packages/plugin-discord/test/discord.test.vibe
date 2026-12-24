@@ -474,6 +474,17 @@ describe("Route Discord messages and commands through the account that received 
     })
   })
 
+  it.effect("Admits listen channels and only listen channels when no allowlist is set (spec/discord/index.md, \"Account DM and guild rules decide admission before an agent turn\")", () => effect {
+    const runtime = try makeRuntime({ DISCORD_LISTEN_CHANNEL_IDS: "111111111111111111" })
+    const service = new DiscordService(runtime)
+    service.attachClientForAccount("default", null as never)
+    try Effect.try(() => {
+      assert.isTrue(service.isChannelAllowed("111111111111111111"))
+      assert.isFalse(service.isChannelAllowed("999999999999999999"))
+      assert.deepStrictEqual(service.getAllowedChannels(), ["111111111111111111"])
+    })
+  })
+
   it.effect("Truncates a slash-command reply at the Discord limit without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
     addCommand({
       name: "astralcap",
