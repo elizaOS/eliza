@@ -1,0 +1,44 @@
+// spec/os/build/androidHost.md, "Story: Generate my app's Android host from data"
+import { assert, describe, it } from "@effect/vitest"
+import { compareAndroidHostNames } from "../src/build/android-host.vibe"
+
+function permutations<T>(items: readonly T[]): T[][] {
+  if (items.length < 2) return [[...items]]
+  return items.flatMap((item, index) =>
+    permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]))
+}
+
+describe("Android host name order", () => {
+  it("orders collator-equal notification and component names by exact name, not listing order", () => {
+    const tied = ["K\u00e9", "Ke\u0301", "\u212a\u00e9", "\u212ae\u0301"]
+    for (const left of tied) {
+      for (const right of tied) assert.strictEqual(left.localeCompare(right), 0)
+    }
+    const expected = ["A", "Ke\u0301", "K\u00e9", "\u212ae\u0301", "\u212a\u00e9", "Z"]
+    const orders = permutations([...tied, "A", "Z"])
+    assert.strictEqual(orders.length, 720)
+    for (const order of orders) {
+      const sorted = [...order].sort(compareAndroidHostNames)
+      assert.deepStrictEqual(sorted, expected)
+      assert.deepStrictEqual(sorted.slice(0, 2), expected.slice(0, 2))
+      assert.deepStrictEqual(sorted.slice(0, 5), expected.slice(0, 5))
+    }
+  })
+
+  it("keeps locale order ahead of exact text in both directions", () => {
+    assert.isTrue(compareAndroidHostNames("apple", "Banana") < 0)
+    assert.isTrue(compareAndroidHostNames("Banana", "apple") > 0)
+    assert.isTrue(compareAndroidHostNames("example.Alpha", "example.Beta") < 0)
+    assert.isTrue(compareAndroidHostNames("example.Beta", "example.Alpha") > 0)
+  })
+
+  it("breaks collator-equal names by exact text and orders identical names as equal", () => {
+    assert.strictEqual("K".localeCompare("\u212a"), 0)
+    assert.isTrue(compareAndroidHostNames("K", "\u212a") < 0)
+    assert.isTrue(compareAndroidHostNames("\u212a", "K") > 0)
+    assert.strictEqual("\u00e9".localeCompare("e\u0301"), 0)
+    assert.isTrue(compareAndroidHostNames("e\u0301", "\u00e9") < 0)
+    assert.isTrue(compareAndroidHostNames("\u00e9", "e\u0301") > 0)
+    assert.strictEqual(compareAndroidHostNames("example.Main", "example.Main"), 0)
+  })
+})
