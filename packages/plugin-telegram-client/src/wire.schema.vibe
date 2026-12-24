@@ -293,7 +293,13 @@ export const ProfilePhotoMimeWire = Schema.Literals(["image/jpeg", "image/png", 
 export const ProfilePhotoUploadWire = Schema.Struct({
   mime: ProfilePhotoMimeWire,
   base64: MediaBase64,
-})
+}).check(Schema.makeFilter((upload) =>
+  upload.mime === "image/jpeg"
+    ? upload.base64.startsWith("/9j/")
+    : upload.mime === "image/png"
+      ? upload.base64.startsWith("iVBORw0KGgo")
+      : upload.base64.startsWith("UklGR"),
+))
 
 export const SendMediaKindWire = Schema.Literals(["photo", "file", "voice"])
 export const SendMediaMimeWire = Schema.Literals([
