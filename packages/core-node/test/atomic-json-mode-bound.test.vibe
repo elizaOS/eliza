@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedAtomicJsonMode } from "../src/utils/atomic-json.vibe"
+
+it("NaN atomic JSON modes fall back to the defaults", () => {
+  assert.strictEqual(boundedAtomicJsonMode(Number.NaN, 0o600), 0o600)
+  assert.strictEqual(boundedAtomicJsonMode(Number.POSITIVE_INFINITY, 0o700), 0o700)
+  assert.strictEqual(boundedAtomicJsonMode(undefined, 0o600), 0o600)
+  assert.strictEqual(boundedAtomicJsonMode(0o644, 0o600), 0o644)
+})
