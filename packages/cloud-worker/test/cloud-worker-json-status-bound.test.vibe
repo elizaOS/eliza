@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCloudWorkerJsonStatus } from "../src/http/routes.vibe"
+
+it("NaN cloud worker JSON status falls back to the default", () => {
+  assert.strictEqual(boundedCloudWorkerJsonStatus(Number.NaN, 200), 200)
+  assert.strictEqual(boundedCloudWorkerJsonStatus(Number.POSITIVE_INFINITY, 200), 200)
+  assert.strictEqual(boundedCloudWorkerJsonStatus(undefined, 200), 200)
+  assert.strictEqual(boundedCloudWorkerJsonStatus(404, 200), 404)
+})
