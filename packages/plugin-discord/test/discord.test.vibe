@@ -595,6 +595,48 @@ describe("Route Discord messages and commands through the account that received 
     },
   )
 
+  it.effect('Honors the account mediaMaxMb cap on connector sends instead of always allowing 8 MiB (spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds")', () =>
+    effect {
+      const service = new DiscordService()
+      const sent: { readonly content?: string; readonly files?: readonly unknown[] }[] = []
+      const fakeChannel = {
+        isSendable: () => true,
+        send: async (opts: { content?: string; files?: readonly unknown[] }) => {
+          sent.push(opts)
+          return { id: "900000000000000001" }
+        },
+      }
+      const fakeClient = { channels: { fetch: async (_id: string) => fakeChannel } }
+      service.pool.set(service.getDefaultAccountId(), {
+        accountId: service.getDefaultAccountId(),
+        account: {} as never,
+        client: fakeClient as never,
+        settings: { textChunkLimit: 2000, maxLinesPerMessage: 17, mediaMaxMb: 1 } as never,
+        dynamicChannelIds: new Set(),
+        clientReadyPromise: null,
+        loginFailed: false,
+        connected: true,
+        epoch: 0,
+      } as never)
+      const oversized = "data:application/octet-stream;base64," + "A".repeat(2 * 1024 * 1024)
+      const refused = try promise(() => service.sendConnectorMessage({
+        channelId: "800000000000000001",
+        text: "big",
+        attachments: [{ url: oversized, title: "big.bin" } as never],
+      })) catch () => undefined
+      try Effect.try(() => assert.strictEqual(refused, undefined))
+      try Effect.try(() => assert.strictEqual(sent.length, 0))
+      const small = try promise(() => service.sendConnectorMessage({
+        channelId: "800000000000000001",
+        text: "small",
+        attachments: [{ url: "data:application/octet-stream;base64,aGk=", title: "small.bin" } as never],
+      }))
+      try Effect.try(() => assert.isTrue(small.ok))
+      try Effect.try(() => assert.strictEqual(sent.length, 1))
+      try Effect.try(() => assert.strictEqual(sent[0]?.files?.length, 1))
+    },
+  )
+
   it.effect('Clips a thread name at 100 chars without splitting an astral character (spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair")', () => effect {
     const service = new DiscordService()
     let createdName = ""
