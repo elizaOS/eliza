@@ -18,15 +18,17 @@ The default branch is `develop`. Open contribution pull requests against `develo
   work separate.
 - Check your open PRs before submitting. The hard limit is **50 open PRs per
   author in this repository, including drafts**. At 50, work through the queue
-  before opening another. Team members, maintainers and regular contributors
-  are exempt from this cap only. A regular contributor has at least 10 merged
-  PRs in this repository.
+  before opening another. This applies to regular contributors regardless
+  of past merges. Only organization owners and members, maintainers and
+  others with repository write access are exempt from this cap.
+  The repository closes new PRs over the limit. It leaves older PRs open.
 - Agents must follow the instructions on `develop` and, for Slop submissions,
   the [Slop contributor workflow](https://slop.cash/contribute/SKILL.md).
   Custom submission prompts and scheduled PR loops are prohibited. Do not
   use parallel agents to flood the queue.
 - Address review feedback promptly on the same PR or close it if you cannot
-  finish. Ask for reconsideration on a closed PR instead of resubmitting it.
+  finish. If a closure looks wrong, ask a maintainer to reconsider on the
+  closed PR. Do not resubmit the same work.
 
 Maintainers may close duplicates, split or over-limit submissions, abandoned
 work and PRs that bypass these rules. Slopbot can debit 30 Points for confirmed
