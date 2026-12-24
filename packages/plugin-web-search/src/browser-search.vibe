@@ -503,9 +503,10 @@ function limitKeylessResult(
       ? options.offset
       : 0
   const limit =
-    options?.limit !== undefined && Number.isInteger(options.limit) && options.limit > 0
+    options?.limit !== undefined && Number.isInteger(options.limit) && options.limit >= 0
       ? options.limit
       : undefined
+  if (limit === 0) return undefined
   if (offset === 0 && limit === undefined) return result
   try {
     const parsed: unknown = JSON.parse(result.text)
