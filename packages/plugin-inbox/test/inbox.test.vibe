@@ -968,8 +968,10 @@ it.effect(`Read managed mail through the device's broker when the host names one
   cloud.state.pages.set("", { messages: day, next: null, history: "41" })
   const today = try managedInboxRead(client, { limit: 5, todayIn: "America/Los_Angeles" })
   assert.deepEqual(today.kind === "mail" && today.messages.map(({ id }) => id), ["at-end", "sent", "draft"], `${story.today}: yesterday evening's mail, under a day old, is not today's`)
-  const todaySearch = "/api/v1/eliza/google/gmail/search?side=owner&grantId=grant-a&query=in%3Ainbox+after%3A1795161599+before%3A1795230001&maxResults=10"
+  const todaySearch = "/api/v1/eliza/google/gmail/search?side=owner&grantId=grant-a&query=%28in%3Ainbox%29+after%3A1795161599+before%3A1795230001&maxResults=10"
   assert.deepEqual(fake.sent.splice(0).map(({ url }) => url), [accounts, todaySearch, accounts].map((target) => `${endpoint}${target}`))
+  try managedInboxRead(client, { limit: 5, todayIn: "America/Los_Angeles", query: "from:ana OR from:bob" })
+  assert.isTrue(fake.sent.splice(0).some(({ url }) => url.includes("query=%28from%3Aana+OR+from%3Abob%29+after%3A1795161599+before%3A1795230001")))
 
   cloud.state.pages.set("", { messages: [{ ...outgoing, snippet: "long snippet ".repeat(50) }, incoming], next: null, history: "41" })
   const shortened = try managedInboxRead(client, range)

@@ -214,7 +214,7 @@ export effect function managedInboxRead(client: ManagedGmailClient, request: Man
   }
 
   const asked = request.query?.trim() || "in:inbox"
-  const search = window !== undefined ? recapQuery(window) : today !== undefined ? `${asked} ${between(today)}` : asked
+  const search = window !== undefined ? recapQuery(window) : today !== undefined ? `(${asked}) ${between(today)}` : asked
   const size = (request.limit ?? 25) <= 10 ? 10 : (request.limit ?? 25) <= 25 ? 25 : 50
   const searched: { readonly grant: ReadableGmailAccount; readonly session: ManagedReadSession; readonly page: GmailSearchPage }[] = []
   for (const grant of targets) {

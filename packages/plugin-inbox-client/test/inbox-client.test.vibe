@@ -217,7 +217,8 @@ it.effect(`Drive Inbox screen mailbox, message safety, ledger and grants (${stor
     label: "ana@example.com",
   })
   assert.deepEqual(grant, { read: true, send: true, modify: true })
-  assert.equal(searchOf("Incoming", "invoice"), "in:inbox invoice")
+  assert.equal(searchOf("Incoming", "invoice OR receipt"), "in:inbox (invoice OR receipt)")
+  assert.equal(searchOf("Archived", "invoice OR receipt"), "in:all -in:inbox -in:spam -in:trash -in:sent -in:drafts (invoice OR receipt)")
   assert.equal(searchOf("DraftsFolder", ""), "in:drafts")
 
   const ledger = blankLedger()
