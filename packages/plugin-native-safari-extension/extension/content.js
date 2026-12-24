@@ -56,7 +56,7 @@
     if (action.kind === "click" && typeof target.click === "function") {
       const link = target.closest?.("a[href],area[href]");
       if (link && !sameOrigin(link.href)) return;
-      if (target.type === "submit" && target.form &&
+      if ((target.type === "submit" || target.type === "image") && target.form &&
           !sameOrigin(target.hasAttribute("formaction") ? target.formAction : target.form.action)) return;
       return () => target.click();
     }
