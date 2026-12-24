@@ -1,0 +1,20 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { ChatWire } from "../src/wire.schema.vibe"
+
+it("no Telegram chat is shown whose kind does not match its peer", () => {
+  const decode = Schema.decodeUnknownOption(ChatWire)
+  const chat = {
+    chat: "user:2001", title: "Bo Chen", kind: "DirectMessage",
+    unread: 2, mentions: 0, pinned: true, archived: false, muteUntil: 0,
+    canPost: true, readInboxMaxId: 10,
+  }
+  assert.isTrue(Option.isNone(decode({ ...chat, chat: "chat:3001" })))
+  assert.isTrue(Option.isNone(decode({ ...chat, kind: "GroupChat" })))
+  assert.isTrue(Option.isNone(decode({ ...chat, kind: "BroadcastChannel", chat: "chat:3001" })))
+  assert.isTrue(Option.isNone(decode({ ...chat, kind: "Supergroup" })))
+  assert.isTrue(Option.isSome(decode(chat)))
+  assert.isTrue(Option.isSome(decode({ ...chat, kind: "GroupChat", chat: "chat:3001" })))
+  assert.isTrue(Option.isSome(decode({ ...chat, kind: "Supergroup", chat: "channel:4001" })))
+  assert.isTrue(Option.isSome(decode({ ...chat, kind: "BroadcastChannel", chat: "channel:4001" })))
+})
