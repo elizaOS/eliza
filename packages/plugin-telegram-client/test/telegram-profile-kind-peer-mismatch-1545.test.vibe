@@ -1,0 +1,16 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { PeerProfileWire } from "../src/wire.schema.vibe"
+
+it("no Telegram profile is shown whose kind does not match its chat", () => {
+  const decode = Schema.decodeUnknownOption(PeerProfileWire)
+  const profile = { chat: "user:2001", kind: "DirectMessage", title: "Bo Chen", commonChatsCount: 3 }
+  assert.isTrue(Option.isNone(decode({ ...profile, chat: "chat:3001" })))
+  assert.isTrue(Option.isNone(decode({ ...profile, kind: "GroupChat" })))
+  assert.isTrue(Option.isNone(decode({ ...profile, kind: "BroadcastChannel", chat: "chat:3001" })))
+  assert.isTrue(Option.isNone(decode({ ...profile, kind: "Supergroup" })))
+  assert.isTrue(Option.isSome(decode(profile)))
+  assert.isTrue(Option.isSome(decode({ chat: "chat:3001", kind: "GroupChat", title: "Family" })))
+  assert.isTrue(Option.isSome(decode({ chat: "channel:4001", kind: "Supergroup", title: "Builders" })))
+  assert.isTrue(Option.isSome(decode({ chat: "channel:4001", kind: "BroadcastChannel", title: "Releases" })))
+})
