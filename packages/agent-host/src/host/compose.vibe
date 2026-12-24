@@ -175,6 +175,11 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
     }
     try orDie(plan.send({ type: "registerProduct", actions, routes: servedPrefixes }))
     state = try settled(plan, name)
+    // Prefixes alone do not judge the served list: a route init added that is malformed or
+    // duplicates another (without claiming a foreign prefix) refuses the whole list at boot,
+    // exactly as the same route declared up front does in the final check below.
+    const servedListAccepted = try Effect.try({ try: () => pluginRouteListAccepted([...routesByPlugin.values()].flat()), catch: () => new ModuleRefused({ module: name, reason: "The route list was refused whole" }) })
+    if (!servedListAccepted) throw new ModuleRefused({ module: name, reason: "The route list was refused whole" })
   }
   if (state.worker.tag === "Unverified") {
     try orDie(plan.send({ type: "verifyWorker", digest: input.worker.kind === "pinned" ? input.worker.measured : "" }))
