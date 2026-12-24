@@ -6,6 +6,7 @@ import { turnReadsFirst, type DeviceTurn, type EarlierRequest } from "@elizaos/a
 import { ChannelType, satisfiesContextGate, stringToUuid, validateToolArgs, type Content, type IAgentRuntime, type Memory } from "@elizaos/core"
 import { noteChangeResult, notesInteract, notesPlugin, notesRefusalResult, notesRoutes } from "../src/agent.vibe"
 import { notesDeviceFamily } from "../src/device-proposals.vibe"
+import { compareNoteIdentity, compareNotesNewestFirst } from "../src/collection.vibe"
 import {
   createNotesClient, noteScheduleText, recordNoteOriginFor, authoredNoteText, noteShareText, parseNoteFormat, decodeNotesOrganizeOperation, findNoteFolder, isNotesOrganizeType, notesOrganizeContextAllowed, notesOrganizeOffered, notesOrganizeRunsDirectly, readNoteFolders, noteLimits, type NotesOrganizeType, NotesReadRefused, selectedNotes, StoredDocument, type NotesAuthority, type NotesClaim, type NotesOwner, type NotesReadOperation, type NotesReadPorts, type NotesTarget, type StickyNote,
 } from "@elizaos/plugin-notes-client"
@@ -1248,4 +1249,59 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter" }),
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
+})
+
+it.effect('Order equally recent notes and note candidates by exact identity, not store order (spec/notes/records.md, "A search whose words no note holds offers the newest notes for the model to judge by meaning")', effect () => {
+  const tied: StickyNote[] = [
+    { id: "note-newer", title: "Newer", body: "", color: "yellow", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-03T00:00:00.000Z" },
+    { id: "K-note", title: "Alpha", body: "a", color: "yellow", createdAt: "2026-01-02T00:00:00.000Z", updatedAt: "2026-01-02T12:00:00.000Z" },
+    { id: "\u212A-note", title: "Beta", body: "b", color: "yellow", createdAt: "2026-01-02T00:00:00.000Z", updatedAt: "2026-01-02T12:00:00.000Z" },
+    { id: "note-a", title: "Gamma", body: "g", color: "yellow", createdAt: "2026-01-01T06:00:00.000Z", updatedAt: "2026-01-02T12:00:00.000Z" },
+    { id: "note-b", title: "Delta", body: "d", color: "yellow", createdAt: "2026-01-01T06:00:00.000Z", updatedAt: "2026-01-02T12:00:00.000Z" },
+    { id: "note-c", title: "Epsilon", body: "e", color: "yellow", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T12:00:00.000Z" },
+  ]
+  const expected = ["note-newer", "K-note", "\u212A-note", "note-a", "note-b", "note-c"]
+  const permutations = (rows: readonly StickyNote[]): StickyNote[][] => rows.length < 2 ? [[...rows]]
+    : rows.flatMap((row, index) => permutations([...rows.slice(0, index), ...rows.slice(index + 1)]).map((rest) => [row, ...rest]))
+  const orders = permutations(tied).map((rows) => rows.toSorted((a, b) => compareNotesNewestFirst(a, b, "updatedAt")).map((note) => note.id))
+  assert.equal(orders.length, 720)
+  assert.isTrue(orders.every((order) => order.join("|") === expected.join("|")))
+  assert.isTrue(orders.every((order) => order.slice(0, 2).join("|") === expected.slice(0, 2).join("|")))
+  assert.isTrue(orders.every((order) => order.slice(0, 5).join("|") === expected.slice(0, 5).join("|")))
+  // Controls: recency beats identity in both directions; the other instant breaks a primary tie.
+  assert.isTrue(compareNotesNewestFirst(tied[0]!, tied[3]!, "updatedAt") < 0)
+  assert.isTrue(compareNotesNewestFirst(tied[3]!, tied[0]!, "updatedAt") > 0)
+  assert.isTrue(compareNotesNewestFirst(tied[1]!, tied[3]!, "updatedAt") < 0)
+  assert.isTrue(compareNotesNewestFirst(tied[3]!, tied[1]!, "createdAt") > 0)
+  // Collator-equal ids fall through to exact text, in both directions.
+  assert.isTrue(compareNoteIdentity(tied[1]!, tied[2]!) < 0)
+  assert.isTrue(compareNoteIdentity(tied[2]!, tied[1]!) > 0)
+  assert.equal(compareNoteIdentity(tied[3]!, { ...tied[3]! }), 0)
+  // Equal instants written with different offsets tie, then identity decides; an unreadable instant sorts last.
+  const offset: StickyNote = { ...tied[3]!, id: "note-offset", updatedAt: "2026-01-02T13:00:00.000+01:00" }
+  assert.isTrue(compareNotesNewestFirst(tied[3]!, offset, "updatedAt") < 0)
+  assert.isTrue(compareNotesNewestFirst({ ...tied[3]!, updatedAt: "not-a-date" }, tied[3]!, "updatedAt") > 0)
+
+  const seededNotes: StickyNote[] = [
+    { id: "note-c", title: "Epsilon", body: "e", color: "yellow", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T12:00:00.000Z" },
+    { id: "note-b", title: "Delta", body: "d", color: "yellow", createdAt: "2026-01-01T06:00:00.000Z", updatedAt: "2026-01-02T12:00:00.000Z" },
+    { id: "note-z", title: "Zeta", body: "z", color: "yellow", createdAt: "2026-01-02T00:00:00.000Z", updatedAt: "2026-01-02T12:00:00.000Z" },
+    { id: "note-a", title: "Gamma", body: "g", color: "yellow", createdAt: "2026-01-01T06:00:00.000Z", updatedAt: "2026-01-02T12:00:00.000Z" },
+    { id: "note-d", title: "Eta", body: "h", color: "yellow", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-02T12:00:00.000Z" },
+  ]
+  const seededOrder = ["note-z", "note-a", "note-b", "note-c", "note-d"]
+  const offered: string[][] = []
+  for (const rows of [seededNotes, [...seededNotes].reverse()]) {
+    const seeded = fixture()
+    seeded.kept.value = { schemaVersion: 1, revision: 2, trash: [], creations: {}, recordingCleanup: [], notes: rows }
+    const listing = action(notesPlugin(notesOver(seeded)), "NOTES_LIST")
+    const fruit = try listing(message("where was that thing about a fruit"), { content: "fruit" })
+    const unmatched = (fruit.data?.unmatchedNotes as readonly { id: string }[]).map(({ id }) => id)
+    assert.isTrue(unmatched.length >= 2)
+    assert.deepEqual(unmatched, seededOrder.slice(0, unmatched.length))
+    offered.push(unmatched)
+    const latest = try listing(message("my latest notes"), { latestBy: "updatedAt" })
+    assert.deepEqual((latest.data?.notes as readonly { id: string }[]).map(({ id }) => id), seededOrder)
+  }
+  assert.deepEqual(offered[0], offered[1])
 })
