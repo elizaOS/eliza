@@ -128,8 +128,8 @@ class GatewayPlugin : Plugin() {
                 val displayName = txt(resolved, "displayName") ?: serviceName
                 val lanHost = txt(resolved, "lanHost")
                 val tailnetDns = txt(resolved, "tailnetDns")
-                val gatewayPort = txtInt(resolved, "gatewayPort")
-                val canvasPort = txtInt(resolved, "canvasPort")
+                val gatewayPort = txtInt(resolved, "gatewayPort")?.takeIf { it in 1..65535 }
+                val canvasPort = txtInt(resolved, "canvasPort")?.takeIf { it in 1..65535 }
                 val tlsEnabled = txtBool(resolved, "gatewayTls")
                 val tlsFingerprint = txt(resolved, "gatewayTlsSha256")
                 val id = stableId(serviceName, "local.")
@@ -184,6 +184,7 @@ class GatewayPlugin : Plugin() {
 
         try {
             nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+            isDiscovering = true
             nsdManager?.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
 
             // Return initial result after a brief delay for discovery
@@ -192,6 +193,7 @@ class GatewayPlugin : Plugin() {
                 call.resolve(GatewayDiscovery.buildDiscoveryResult(discoveredGateways.values, isDiscovering))
             }
         } catch (e: Exception) {
+            isDiscovering = false
             call.reject("Failed to start discovery: ${e.message}")
         }
     }
@@ -322,6 +324,7 @@ class GatewayPlugin : Plugin() {
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
+                .pingInterval(30, TimeUnit.SECONDS)
                 .build()
             okHttpClient = client
             webSocket = client.newWebSocket(request, object : WebSocketListener() {
