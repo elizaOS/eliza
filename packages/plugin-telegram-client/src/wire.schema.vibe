@@ -339,7 +339,7 @@ export const ForwardResultWire = Schema.Struct({
   outcome: OutcomeWire,
   messages: Schema.Array(MessageWire),
   reason: Schema.optionalKey(Text),
-})
+}).check(Schema.makeFilter((result) => result.outcome !== "not-delivered" || result.messages.length === 0))
 
 export const PinResultWire = Schema.Struct({
   outcome: OutcomeWire,
