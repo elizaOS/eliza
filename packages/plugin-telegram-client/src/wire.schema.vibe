@@ -90,7 +90,7 @@ export const WebPageWire = Schema.Struct({
   title: Schema.optionalKey(Text),
   description: Schema.optionalKey(Text),
   photo: Schema.optionalKey(MessageMediaWire),
-})
+}).check(Schema.makeFilter((page) => page.photo === undefined || page.photo.kind === "photo"))
 
 export const InlineButtonWire = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("callback"), text: Text, data: Text }),
