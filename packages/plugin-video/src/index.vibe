@@ -474,6 +474,7 @@ export function videoNormalizeLine(line: unknown): string | undefined {
       if (!Number.isSafeInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return entity
       const decoded = String.fromCodePoint(codePoint)
       if (/^\s$/u.test(decoded)) return " "
+      if (/^\p{M}$/u.test(decoded)) return entity
       return videoNormalizeText(decoded) === undefined ? "" : entity
     })
     .replace(/&(?:zwnj|zwj|shy|lrm|rlm|ZeroWidthSpace|ZeroWidthNonJoiner|ZeroWidthJoiner|NoBreak|InvisibleTimes|InvisibleComma|InvisiblePlus|ApplyFunction);/g, "")

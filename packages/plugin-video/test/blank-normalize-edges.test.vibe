@@ -35,6 +35,7 @@ it("normalize no caption by a blank-rendering line or entity", () => {
   assert.strictEqual(videoNormalizeLine("Hello&#x200B;"), "Hello")
   assert.strictEqual(videoNormalizeLine("Hello&zwj;"), "Hello")
   assert.strictEqual(videoNormalizeLine("&#65;"), "&#65;")
+  assert.strictEqual(videoNormalizeLine("e&#769;"), "e&#769;")
   assert.strictEqual(videoNormalizeLine("<b>Hello</b>\u200b"), "Hello")
   assert.strictEqual(normalizeCaptionText("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n\u200b\n\n00:00:03.000 --> 00:00:04.000\nHello\u200b"), "Hello")
   assert.strictEqual(videoNormalizeValue(" owner "), "owner")
