@@ -8,6 +8,7 @@ const Id = Schema.Int.check(Schema.isGreaterThan(0))
 
 export const PeerKeyWire = Schema.String.check(Schema.isPattern(/^(?:user|chat|channel):[1-9][0-9]{0,15}$/))
 export const PhotoVersionWire = Schema.String.check(Schema.isPattern(/^-?[1-9][0-9]{0,19}$/), Schema.isTrimmed())
+const UsernameWire = Schema.String.check(Schema.isTrimmed(), Schema.makeFilter((username) => !username.startsWith("@")))
 
 export const telegramPhotoMaxBytes = 65_536
 export const telegramMediaMaxBytes = 4 * 1024 * 1024
@@ -193,7 +194,7 @@ export const AuthWire = Schema.Struct({
 })
 
 export const PersonWire = Schema.Struct({
-  id: Id, firstName: Text, lastName: Schema.optionalKey(Text), username: Schema.optionalKey(Text), phone: Schema.optionalKey(Text),
+  id: Id, firstName: Text, lastName: Schema.optionalKey(Text), username: Schema.optionalKey(UsernameWire), phone: Schema.optionalKey(Text),
   photoVersion: Schema.optionalKey(PhotoVersionWire),
 })
 
@@ -213,7 +214,7 @@ export const ReactionWire = Schema.Struct({ emoji: Text, count: Count, chosen: S
 
 export const MessageWire = Schema.Struct({
   id: Id, chat: PeerKeyWire, from: Schema.optionalKey(PeerKeyWire), fromName: Schema.optionalKey(Text),
-  fromUsername: Schema.optionalKey(Text), fromPhotoVersion: Schema.optionalKey(PhotoVersionWire),
+  fromUsername: Schema.optionalKey(UsernameWire), fromPhotoVersion: Schema.optionalKey(PhotoVersionWire),
   date: Count, text: Text, out: Schema.Boolean,
   mentioned: Schema.Boolean, replyTo: Schema.optionalKey(Id), editDate: Schema.optionalKey(Count), reactions: Schema.Array(ReactionWire),
   media: Schema.optionalKey(MessageMediaWire),
@@ -223,7 +224,7 @@ export const MessageWire = Schema.Struct({
 })
 
 export const ChatWire = Schema.Struct({
-  chat: PeerKeyWire, title: Text, kind: ConversationSchemas.ChatKind, username: Schema.optionalKey(Text),
+  chat: PeerKeyWire, title: Text, kind: ConversationSchemas.ChatKind, username: Schema.optionalKey(UsernameWire),
   photoVersion: Schema.optionalKey(PhotoVersionWire),
   unread: Count, mentions: Count, pinned: Schema.Boolean, archived: Schema.Boolean, muteUntil: Count, canPost: Schema.Boolean,
   readInboxMaxId: Count, lastMessage: Schema.optionalKey(MessageWire),
@@ -307,7 +308,7 @@ export const MemberRoleWire = Schema.Literals(["creator", "admin", "member", "re
 export const ProfileMemberWire = Schema.Struct({
   id: PeerKeyWire,
   name: Text,
-  username: Schema.optionalKey(Text),
+  username: Schema.optionalKey(UsernameWire),
   photoVersion: Schema.optionalKey(PhotoVersionWire),
   role: MemberRoleWire,
 })
@@ -318,7 +319,7 @@ export const PeerProfileWire = Schema.Struct({
   title: Text,
   firstName: Schema.optionalKey(Text),
   lastName: Schema.optionalKey(Text),
-  username: Schema.optionalKey(Text),
+  username: Schema.optionalKey(UsernameWire),
   phone: Schema.optionalKey(Text),
   about: Schema.optionalKey(Text),
   photoVersion: Schema.optionalKey(PhotoVersionWire),
