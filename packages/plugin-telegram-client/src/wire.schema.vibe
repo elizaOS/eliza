@@ -245,7 +245,7 @@ export const OutcomeWire = Schema.Literals(["delivered", "not-delivered", "unkno
 
 export const ChangeWire = Schema.Struct({ outcome: OutcomeWire, message: Schema.optionalKey(MessageWire), reason: Schema.optionalKey(Text) })
 
-export const MuteWire = Schema.Struct({ outcome: OutcomeWire, chat: PeerKeyWire, muteUntil: Count })
+export const MuteWire = Schema.Struct({ outcome: OutcomeWire, chat: PeerKeyWire, muteUntil: Count }).check(Schema.makeFilter((mute) => mute.outcome === "delivered" || mute.muteUntil === 0))
 
 export const ReadWire = Schema.Struct({ chat: PeerKeyWire, unread: Count, readUpTo: Count })
 
