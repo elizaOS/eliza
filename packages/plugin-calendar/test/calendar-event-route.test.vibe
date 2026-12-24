@@ -23,3 +23,19 @@ it('A managed Google event can be changed through the listed routes (spec/calend
     "/api/calendar/events", "/api/calendar/events/response", "/api/calendar/events",
   ])
 })
+
+it('The update, respond and delete handlers decode a managed Google event id carried outside the path (spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account\'s calendars")', async () => {
+  const seen: string[] = []
+  const host = { find: (eventId: string) => { seen.push(eventId); return Effect.succeed(undefined) } }
+  const routes = calendarRoutes(async () => host as never)
+  const call = async (method: string, path: string, body?: object, query = new Map<string, string>()) => {
+    const route = routes.find((row) => row.method === method && row.path === path)
+    assert.notStrictEqual(route, undefined)
+    return route!.handler({ parameters: new Map(), query, body })
+  }
+  // 404 (not 400) proves the body/query eventId decoded and reached the host lookup unchanged.
+  assert.strictEqual((await call("PATCH", "/api/calendar/events", { eventId: managedId, expectedProviderVersion: "v1", idempotencyKey: "k1" })).status, 404)
+  assert.strictEqual((await call("POST", "/api/calendar/events/response", { eventId: managedId, responseStatus: "accepted", expectedProviderVersion: "v1", idempotencyKey: "k2" })).status, 404)
+  assert.strictEqual((await call("DELETE", "/api/calendar/events", undefined, new Map([["eventId", managedId], ["expectedProviderVersion", "v1"], ["idempotencyKey", "k3"], ["cancellationMode", "organizer_cancel"]]))).status, 404)
+  assert.deepStrictEqual(seen, [managedId, managedId, managedId])
+})
