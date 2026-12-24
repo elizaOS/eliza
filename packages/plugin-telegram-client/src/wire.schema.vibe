@@ -110,7 +110,7 @@ export const ReplyMarkupWire = Schema.Union([
     resize: Schema.optionalKey(Schema.Boolean),
     singleUse: Schema.optionalKey(Schema.Boolean),
     selective: Schema.optionalKey(Schema.Boolean),
-    placeholder: Schema.optionalKey(Text),
+    placeholder: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
   }),
   Schema.Struct({
     kind: Schema.Literal("hide"),
@@ -120,7 +120,7 @@ export const ReplyMarkupWire = Schema.Union([
     kind: Schema.Literal("forceReply"),
     singleUse: Schema.optionalKey(Schema.Boolean),
     selective: Schema.optionalKey(Schema.Boolean),
-    placeholder: Schema.optionalKey(Text),
+    placeholder: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64))),
   }),
 ])
 
