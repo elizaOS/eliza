@@ -23,7 +23,7 @@ import {
   createStatusReactionController,
   createTurnDrainRegistry,
   deterministicDiscordNonce,
-  DISCORD_PARITY_MATRIX,
+  DISCORD_CAPABILITY_MATRIX,
   discordAccountsProvider,
   discordCapabilitiesProvider,
   discordChannelStateProvider,
@@ -1077,7 +1077,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     })
   })
 
-  it.effect("Verifies consolidated wire-strict actions, promoted virtuals, providers, routes, and evaluator (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => effect {
+  it.effect("Verifies wire-strict actions, promoted virtuals, providers, routes, and evaluator (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => effect {
     const localService = new DiscordLocalService()
     localService.seedInventory(
       [{ id: "900000000000000001", name: "HQ" }],
@@ -1144,6 +1144,15 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     const facts = try promise(() => targetSrc.facts())
     const dmAdapter = createDiscordDmSensitiveRequestAdapter(runtime)
     const dmDeliver = try promise(() => dmAdapter.deliver({ request: { id: "sr-1", kind: "secret" }, runtime }))
+    const sensitiveTmp = try Effect.try(() => createTempPath("discord-sensitive-dm-"))
+    const sensitiveRegistry = new DmChannelRegistry(`${sensitiveTmp.dir}/dm.json`)
+    sensitiveRegistry.record("222222222222222222", "123456789012345678", 1000)
+    sensitiveRegistry.record("333333333333333333", "999999999999999999", 2000)
+    Object.assign(discordService, { dmRegistry: sensitiveRegistry })
+    runtime.setSetting("ELIZA_DISCORD_OWNER_USER_IDS_JSON", JSON.stringify(["123456789012345678"]))
+    const dmDeliverNonOwner = try promise(() => dmAdapter.deliver({ request: { id: "sr-2", kind: "secret" }, channelId: "333333333333333333", runtime }))
+    const dmDeliverImplicit = try promise(() => dmAdapter.deliver({ request: { id: "sr-3", kind: "secret" }, runtime }))
+    try Effect.try(() => sensitiveTmp.cleanup())
     try promise(() => Promise.resolve(discordPlugin.init?.({}, runtime)))
     try promise(() => Promise.resolve(discordPlugin.dispose?.(runtime)))
 
@@ -1192,7 +1201,10 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(oauthBlankRefusal, "DISCORD_APPLICATION_ID is not set.")
       assert.isTrue(Array.isArray(facts))
       assert.isFalse(dmDeliver.delivered)
-      assert.strictEqual(DISCORD_PARITY_MATRIX.length, 14)
+      assert.isFalse(dmDeliverNonOwner.delivered)
+      assert.strictEqual(dmDeliverNonOwner.error, "No verified Discord DM channel is available.")
+      assert.strictEqual(dmDeliverImplicit.channelId, "222222222222222222")
+      assert.strictEqual(DISCORD_CAPABILITY_MATRIX.length, 14)
     })
   })
 
