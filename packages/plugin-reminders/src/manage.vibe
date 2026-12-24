@@ -132,12 +132,25 @@ function listNamed(snapshot: RemindersSnapshot, name: string | undefined): Remin
   return wanted === undefined ? undefined : snapshot.lists.find((list) => list.id.toLowerCase() === wanted || list.name.toLowerCase() === wanted)
 }
 
-function reminderNamed(snapshot: RemindersSnapshot, target: ReminderTarget): ReminderItem | undefined {
+type TitleLookup<T> =
+  | { readonly kind: "one"; readonly entry: T }
+  | { readonly kind: "many"; readonly entries: readonly T[] }
+  | { readonly kind: "none" }
+
+function titleLookup<T extends { readonly title: string }>(entries: readonly T[], title: string): TitleLookup<T> {
+  const exact = entries.filter((entry) => entry.title.toLowerCase() === title)
+  const matches = exact.length > 0 ? exact : entries.filter((entry) => entry.title.toLowerCase().includes(title))
+  return matches.length === 1 ? { kind: "one", entry: matches[0] } : matches.length > 1 ? { kind: "many", entries: matches } : { kind: "none" }
+}
+
+function reminderNamed(snapshot: RemindersSnapshot, target: ReminderTarget): TitleLookup<ReminderItem> {
   const id = givenText(target.id)
-  if (id !== undefined) return snapshot.items.find((item) => item.id === id)
+  if (id !== undefined) {
+    const item = snapshot.items.find((entry) => entry.id === id)
+    return item === undefined ? { kind: "none" } : { kind: "one", entry: item }
+  }
   const title = givenText(target.title)?.toLowerCase()
-  if (title === undefined) return undefined
-  return snapshot.items.find((item) => item.title.toLowerCase() === title) ?? snapshot.items.find((item) => item.title.toLowerCase().includes(title))
+  return title === undefined ? { kind: "none" } : titleLookup(snapshot.items, title)
 }
 
 export function overdue(item: ReminderItem, now: number, timeZone: string): boolean {
@@ -286,8 +299,10 @@ export type ItemChange =
 
 export effect function changeReminder<R>(book: Book, target: ReminderTarget, change: ItemChange, receipt: R) {
   const snapshot = try book.store.read()
-  const item = reminderNamed(snapshot, target)
-  if (item === undefined) return refused("No matching reminder found.")
+  const found = reminderNamed(snapshot, target)
+  if (found.kind === "many") return refused(`That title matches ${found.entries.length} reminders (${found.entries.map((entry) => `"${entry.title}"`).join(", ")}); use the reminder id or a fuller title.`)
+  if (found.kind === "none") return refused("No matching reminder found.")
+  const item = found.entry
   const now = try book.store.now()
   const zone = book.timeZone
   const { op } = change
@@ -331,10 +346,17 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
       return done(`Added subtask "${title}" to "${item.title}".`, try patchItem(book, item.id, { subtasks: [...item.subtasks, { id: newId("sub"), title, done: false }] }))
     }
     case "toggle_subtask": {
-      const title = givenText(change.subtaskTitle)?.toLowerCase()
-      if (title === undefined) return refused("Please specify a subtask to toggle.")
-      const chosen = item.subtasks.find((sub) => sub.title.toLowerCase() === title) ?? item.subtasks.find((sub) => sub.title.toLowerCase().includes(title))
-      if (chosen === undefined) return refused("No matching subtask found.")
+      const asked = givenText(change.subtaskTitle)
+      if (asked === undefined) return refused("Please specify a subtask to toggle.")
+      const byId = item.subtasks.filter((sub) => sub.id === asked)
+      if (byId.length === 1) {
+        const chosen = byId[0]
+        return done(`Updated subtask on "${item.title}".`, try patchItem(book, item.id, { subtasks: item.subtasks.map((sub) => sub === chosen ? { ...sub, done: !sub.done } : sub) }))
+      }
+      const lookup = titleLookup(item.subtasks, asked.toLowerCase())
+      if (lookup.kind === "many") return refused(`That title matches ${lookup.entries.length} subtasks (${lookup.entries.map((entry) => `"${entry.title}" (${entry.id})`).join(", ")}); retry with the subtask id or a fuller subtask title.`)
+      if (lookup.kind === "none") return refused("No matching subtask found.")
+      const chosen = lookup.entry
       return done(`Updated subtask on "${item.title}".`, try patchItem(book, item.id, { subtasks: item.subtasks.map((sub) => sub === chosen ? { ...sub, done: !sub.done } : sub) }))
     }
     case "update": {
