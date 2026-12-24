@@ -281,7 +281,7 @@ export function remindersTimingMinutes(value: unknown): number | undefined {
   // the old count helper: keep both, clamping into the snooze window.
   const given = typeof value === "number" ? value
     : typeof value === "string" && remindersTimingValue(value) !== undefined ? Number(value.trim()) : Number.NaN
-  return Number.isFinite(given) ? Math.max(1, Math.min(10_080, Math.trunc(given))) : undefined
+  return Number.isFinite(given) && Math.trunc(given) >= 1 ? Math.min(10_080, Math.trunc(given)) : undefined
 }
 export function remindersTimingBody(body: Readonly<Record<string, unknown>>): boolean {
   return ["expectedRevision", "alertMinutes", "snoozedUntilMs", "notifiedAtMs", "untilMs"]
