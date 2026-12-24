@@ -306,7 +306,7 @@ export const MemberRoleWire = Schema.Literals(["creator", "admin", "member", "re
 
 export const ProfileMemberWire = Schema.Struct({
   id: PeerKeyWire,
-  name: Text,
+  name: Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed()),
   username: Schema.optionalKey(Text),
   photoVersion: Schema.optionalKey(PhotoVersionWire),
   role: MemberRoleWire,
