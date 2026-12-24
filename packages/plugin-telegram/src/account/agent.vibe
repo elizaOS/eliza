@@ -215,7 +215,12 @@ function chatLine(chat: TelegramChat): string {
 
 function messageLine(message: TelegramMessage): string {
   const shown = scrubbed(message)
-  const attachment = shown.media === undefined ? "" : shown.media.kind === "photo" ? "[photo]" : `[file: ${shown.media.name ?? shown.media.mime}]`
+  const media = shown.media
+  const clock = media?.duration === undefined ? "" : ` ${Math.floor(media.duration / 60)}:${String(media.duration % 60).padStart(2, "0")}`
+  const label = media === undefined ? "" : media.voice === true ? `[voice${clock}]` : media.round === true ? `[video note${clock}]`
+    : media.alt !== undefined ? `[sticker ${media.alt}]` : media.title !== undefined ? `[audio: ${media.performer === undefined ? "" : `${media.performer} - `}${media.title}${clock}]`
+    : media.kind === "photo" ? "[photo]" : `[file: ${media.name ?? media.mime}${clock}]`
+  const attachment = media?.spoiler === true && label !== "" ? `[spoiler ${label.slice(1)}` : label
   const body = [attachment, shown.text].filter((part) => part !== "").join(" ")
   return `${shown.out ? "Owner" : shown.fromName ?? shown.from ?? "Someone"} (${new Date(shown.date * 1000).toISOString()}) [message ${shown.id}]: ${body === "" ? "(no text)" : body}`
 }
