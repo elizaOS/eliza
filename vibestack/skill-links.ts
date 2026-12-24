@@ -402,6 +402,11 @@ function editAgentHooks(project: string, warn: (message: string) => void, remove
   for (const [host, file, take] of hookFiles(project, remove, hosts).filter(([, file]) => only === undefined || file === only)) {
     const { group, event, entry } = AGENT_HOOKS[host];
     const where = path.join(project, file);
+    const hookEntry = fs.lstatSync(where, { throwIfNoEntry: false });
+    if (hookEntry && !hookEntry.isFile() && fs.statSync(where, { throwIfNoEntry: false })?.isFile() !== true) {
+      warn(`Preserved ${file}. Expected a JSON file, so its worktree hook is not set.`);
+      continue;
+    }
     const text = readText(where);
     if (text === undefined && take) continue;
     let json: unknown;
