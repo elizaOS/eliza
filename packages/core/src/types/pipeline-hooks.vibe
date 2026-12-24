@@ -225,6 +225,10 @@ export function sortPipelineHooksByPosition(
   )
 }
 
+export function boundedPipelineHookPosition(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export function resolvePipelineHookSpec(
   spec: PipelineHookSpec,
 ): ResolvedPipelineHook {
@@ -232,7 +236,7 @@ export function resolvePipelineHookSpec(
   return {
     id: spec.id,
     phase,
-    position: spec.position ?? 0,
+    position: boundedPipelineHookPosition(spec.position, 0),
     schedule: spec.schedule ?? defaultPipelineHookSchedule(phase),
     mutatesPrimary: spec.mutatesPrimary ?? defaultPipelineHookMutatesPrimary(phase),
     handler: spec.handler,

@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPipelineHookPosition } from "../src/types/pipeline-hooks.vibe"
+
+it("NaN pipeline hook position falls back to the default", () => {
+  assert.strictEqual(boundedPipelineHookPosition(Number.NaN, 0), 0)
+  assert.strictEqual(boundedPipelineHookPosition(Number.POSITIVE_INFINITY, 0), 0)
+  assert.strictEqual(boundedPipelineHookPosition(undefined, 0), 0)
+  assert.strictEqual(boundedPipelineHookPosition(3, 0), 3)
+})
