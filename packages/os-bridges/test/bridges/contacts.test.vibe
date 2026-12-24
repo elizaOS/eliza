@@ -496,3 +496,17 @@ it.live("A save reply naming another contact confirms nothing and blocks another
     { answered: { status: "unknown" }, gate: "WriteUnsettled", lastWrite: { tag: "Wrote", result: "Uncertain" } },
   ))
 })
+
+it.live("A save reply naming no contact confirms no update and blocks another write until an explicit read (spec/os/android/contacts.md, \"Story: Change only the contact I reviewed\"; spec/os/android/contacts.md, \"A lost or malformed reply blocks another write until an explicit read that began after it settled\")", () => effect {
+  const phone = device({ readable: true, writable: true })
+  const book = createAddressBookClient({ install: "WritingInstall", plugin: androidContacts(phone), journal: androidJournal(phone) })
+  try promise(() => book.open())
+  const reviewed = try promise(() => book.get("1" as ContactId, "ExplicitRead"))
+  phone.saveReply = { status: "saved", id: null, version: null }
+  const answered = try promise(() => book.updateContact(reviewed, { displayName: "Ada King", givenName: "Ada", familyName: "King", phoneNumbers: reviewed.phoneNumbers, emailAddresses: [] }))
+  const after = try promise(() => book.state())
+  try Effect.try(() => assert.deepStrictEqual(
+    { answered, gate: after.gate, lastWrite: after.lastWrite },
+    { answered: { status: "unknown" }, gate: "WriteUnsettled", lastWrite: { tag: "Wrote", result: "Uncertain" } },
+  ))
+})
