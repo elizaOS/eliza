@@ -332,7 +332,7 @@ export const PeerProfileWire = Schema.Struct({
 
 export const MeProfileWire = Schema.Struct({
   user: PersonWire,
-  about: Schema.optionalKey(Text),
+  about: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed())),
 })
 
 export const ForwardResultWire = Schema.Struct({
