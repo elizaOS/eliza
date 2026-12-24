@@ -1,0 +1,12 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { BotCallbackAnswerWire } from "../src/wire.schema.vibe"
+
+it("no Telegram bot callback is answered carrying a present message with surrounding whitespace", () => {
+  const decode = Schema.decodeUnknownOption(BotCallbackAnswerWire)
+  assert.isTrue(Option.isNone(decode({ message: " Paid", alert: false })))
+  assert.isTrue(Option.isNone(decode({ message: "Paid ", alert: false })))
+  assert.isTrue(Option.isNone(decode({ message: "Paid\n", alert: true })))
+  assert.isTrue(Option.isSome(decode({ message: "Paid", alert: false })))
+  assert.isTrue(Option.isSome(decode({ alert: false })))
+})
