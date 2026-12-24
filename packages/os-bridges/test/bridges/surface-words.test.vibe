@@ -1,0 +1,97 @@
+// spec/os/browser/surface/lifecycle.md, "A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm"; spec/os/browser/surface/dock.md, "Each helper event fires once for the change it reports"
+import { assert, it } from "@effect/vitest"
+import { onDockNotice, onSurfaceNotice, readSurfaceReply, readSurfaceWord, surfaceState, surfaceStates, type DockNotice, type ElizaSurfaceManagerPlugin, type SurfaceNotice } from "../../src/bridges/surface.vibe"
+
+const realm = { owner: "owner-1", session: "session-1", epoch: 1 }
+
+function fakeSurface(reply: unknown, listed: unknown) {
+  const handlers = new Map<string, (event: unknown) => void>()
+  const plugin = {
+    getSurfaceState: () => Promise.resolve(reply),
+    listSurfaceStates: () => Promise.resolve(listed),
+    addListener: (name: string, handler: (event: unknown) => void) => {
+      handlers.set(name, handler)
+      return Promise.resolve({ remove: () => Promise.resolve() })
+    },
+  }
+  return {
+    plugin: plugin as unknown as ElizaSurfaceManagerPlugin,
+    emit: (name: string, event: unknown) => handlers.get(name)?.(event),
+  }
+}
+
+it.effect('One reader for the words surface replies and notices carry (spec/os/browser/surface/lifecycle.md, "A surface that crashed or lost its profile is closed before it is reported, once, to its owner\'s live realm")', () => effect {
+  for (const [written, word] of [
+    ["Isolated", "isolated"],
+    ["ISOLATED", "isolated"],
+    [" Shared ", "shared"],
+    ["SHARED", "shared"],
+    ["ProfilePurged", "profile-purged"],
+    ["profile_purged", "profile-purged"],
+    ["PROFILE-PURGED", "profile-purged"],
+    ["fullScreen", "full-screen"],
+    ["Full Screen", "full-screen"],
+    ["FULL_SCREEN", "full-screen"],
+    ["fullscreen", "full-screen"],
+    ["WebsiteOpened", "website-opened"],
+    ["website_opened", "website-opened"],
+    ["permissionRevoked", "permission-revoked"],
+    ["Permission Revoked", "permission-revoked"],
+    ["PERMISSION.REVOKED", "permission-revoked"],
+  ] as const) {
+    assert.strictEqual(readSurfaceWord(written), word, written)
+  }
+  for (const word of ["isolated", "shared", "profile-purged", "full-screen", "website-opened", "permission-revoked", "separate", "private", "purged", "windowed", "permission-granted", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readSurfaceWord(word), word, word)
+  }
+  assert.strictEqual(readSurfaceWord(undefined), "")
+  assert.strictEqual(readSurfaceWord(503), "")
+  assert.strictEqual(readSurfaceWord(null), "")
+
+  const raw = { process: "Isolated", storage: null, title: " Shared ", currentUrl: "https://example.com/full-screen" }
+  assert.deepStrictEqual(readSurfaceReply(raw), { process: "isolated", storage: null, title: " Shared ", currentUrl: "https://example.com/full-screen" })
+  assert.deepStrictEqual(raw, { process: "Isolated", storage: null, title: " Shared ", currentUrl: "https://example.com/full-screen" })
+  assert.deepStrictEqual(readSurfaceReply({ surfaces: [{ process: "SHARED", storage: "Isolated" }] }), { surfaces: [{ process: "shared", storage: "isolated" }] })
+  assert.deepStrictEqual(readSurfaceReply({ reason: "gone" }), { reason: "gone" })
+  assert.strictEqual(readSurfaceReply(null), null)
+  assert.strictEqual(readSurfaceReply("shared"), "shared")
+
+  const state = { exists: true, foregrounded: true, currentUrl: "https://example.com/", process: "Isolated", storage: "SHARED", owner: realm.owner, session: realm.session, epoch: realm.epoch }
+  const fake = fakeSurface(state, { surfaces: [{ ...state, id: "s1", process: "Shared", storage: "isolated" }] })
+  const read = try promise(() => surfaceState(realm, "s1", fake.plugin))
+  const listed = try promise(() => surfaceStates(realm, fake.plugin))
+  const strange = fakeSurface({ ...state, process: "separate" }, { surfaces: [] })
+  const strangeState = try promise(() => surfaceState(realm, "s1", strange.plugin).then(() => "read", () => "refused"))
+
+  const notices: SurfaceNotice[] = []
+  const dock: DockNotice[] = []
+  const surfaceListeners = try promise(() => onSurfaceNotice(realm, (notice) => notices.push(notice), fake.plugin))
+  const dockListeners = try promise(() => onDockNotice((notice) => dock.push(notice), fake.plugin))
+  fake.emit("surfaceClosed", { id: "s1", ...realm, reason: "ProfilePurged" })
+  fake.emit("surfaceClosed", { id: "s1", ...realm, reason: "gone" })
+  fake.emit("surfaceClosed", { id: "s1", owner: "other", session: realm.session, epoch: realm.epoch, reason: "profile-purged" })
+  fake.emit("navigationChanged", { id: "s1", ...realm, process: "Shared", storage: "ISOLATED" })
+  fake.emit("browserHelperReturned", { presentation: "fullScreen" })
+  fake.emit("browserHelperReturned", { presentation: "windowed" })
+  fake.emit("browserHelperWindowClosed", { reason: "PermissionRevoked" })
+  fake.emit("browserHelperWindowClosed", { reason: "website_opened" })
+  try promise(() => surfaceListeners.remove())
+  try promise(() => dockListeners.remove())
+
+  try Effect.try(() => {
+    assert.strictEqual(read.process, "isolated")
+    assert.strictEqual(read.storage, "shared")
+    assert.strictEqual(listed.surfaces[0]?.process, "shared")
+    assert.strictEqual(listed.surfaces[0]?.storage, "isolated")
+    assert.strictEqual(strangeState, "refused")
+    assert.deepStrictEqual(notices, [
+      { kind: "surface-closed", event: { id: "s1", ...realm, reason: "profile-purged" } },
+      { kind: "navigation-changed", event: { id: "s1", ...realm, process: "shared", storage: "isolated" } },
+    ])
+    assert.deepStrictEqual(dock, [
+      { kind: "helper-returned", presentation: "full-screen" },
+      { kind: "helper-window-closed", reason: "permission-revoked" },
+      { kind: "helper-window-closed", reason: "website-opened" },
+    ])
+  })
+})
