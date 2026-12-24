@@ -1,0 +1,21 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { MessageWire } from "../src/wire.schema.vibe"
+
+it("no Telegram message is shown whose sender cannot post in its chat", () => {
+  const decode = Schema.decodeUnknownOption(MessageWire)
+  const message = {
+    id: 102, chat: "user:2001", from: "user:2001", date: 1730001060,
+    text: "See you at noon", out: false, mentioned: false, reactions: [],
+  }
+  assert.isTrue(Option.isNone(decode({ ...message, from: "chat:3001" })))
+  assert.isTrue(Option.isNone(decode({ ...message, from: "channel:4001" })))
+  assert.isTrue(Option.isNone(decode({ ...message, chat: "chat:3001", from: "channel:4001" })))
+  assert.isTrue(Option.isNone(decode({ ...message, chat: "channel:4001", from: "chat:3001" })))
+  assert.isTrue(Option.isSome(decode(message)))
+  assert.isTrue(Option.isSome(decode({ ...message, chat: "chat:3001", from: "user:2002" })))
+  assert.isTrue(Option.isSome(decode({ ...message, chat: "channel:4001", from: "user:2002" })))
+  assert.isTrue(Option.isSome(decode({ ...message, chat: "channel:4001", from: "channel:4001" })))
+  const { from, ...noFrom } = message
+  assert.isTrue(Option.isSome(decode(noFrom)))
+})
