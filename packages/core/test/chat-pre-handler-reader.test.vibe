@@ -1,0 +1,272 @@
+// spec/core/chatPreHandlers.md, "A drain owns its ordered snapshot and cancellation signal"
+import { assert, describe, it } from "@effect/vitest"
+import { ChatPreHandlerRegistry } from "../src/runtime/chat-pre-handler-registry.vibe"
+import type {
+  ChatPreHandler,
+  ChatPreHandlerContext,
+} from "../src/types/chat-pre-handler.vibe"
+
+const posing = (value: unknown): never => value as never
+const ctx = (extra: object = {}): ChatPreHandlerContext =>
+  posing({ ...extra })
+const handler = (
+  id: string,
+  extra: Partial<ChatPreHandler> = {},
+): ChatPreHandler => ({
+  id,
+  tryHandle: async () => null,
+  ...extra,
+})
+
+function accessor<T extends object>(obj: T, key: string, value: unknown) {
+  let hit = false
+  Object.defineProperty(obj, key, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      hit = true
+      return value
+    },
+  })
+  return () => hit
+}
+
+function throwsWith(fn: () => unknown, fragment: string) {
+  try {
+    fn()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    assert.isTrue(
+      message.includes(fragment),
+      `expected ${JSON.stringify(message)} to include ${JSON.stringify(fragment)}`,
+    )
+    return
+  }
+  assert.isTrue(false, `expected a throw including ${JSON.stringify(fragment)}`)
+}
+
+describe("chat pre-handler shared reader", () => {
+  it("keeps genuine handlers, order and drain exactly as a positive control", async () => {
+    const registry = new ChatPreHandlerRegistry()
+    registry.register(handler("low", { priority: 1 }))
+    registry.register(
+      handler("high", {
+        priority: 5,
+        tryHandle: async () => ({ responseText: "from-high" }),
+      }),
+    )
+    registry.register(handler("mid"))
+    assert.deepStrictEqual(
+      registry.list().map((entry) => entry.id),
+      ["high", "low", "mid"],
+    )
+    assert.isTrue(registry.has("low"))
+    assert.deepStrictEqual(await registry.drain(ctx()), {
+      responseText: "from-high",
+    })
+    registry.unregister("low")
+    assert.isFalse(registry.has("low"))
+
+    class ClassHandler implements ChatPreHandler {
+      id = "class-handler"
+      priority = 3
+      async tryHandle() {
+        return { responseText: `handled-by-${this.id}` }
+      }
+    }
+    const classRegistry = new ChatPreHandlerRegistry()
+    classRegistry.register(new ClassHandler())
+    assert.deepStrictEqual(await classRegistry.drain(ctx()), {
+      responseText: "handled-by-class-handler",
+    })
+
+    const aborted = new AbortController()
+    aborted.abort()
+    let threw = false
+    try {
+      await registry.drain(ctx({ abortSignal: aborted.signal }))
+    } catch {
+      threw = true
+    }
+    assert.isTrue(threw)
+  })
+
+  it("refuses a handler whose id or tryHandle poses, without invoking accessors", () => {
+    const registry = new ChatPreHandlerRegistry()
+    const byAccessor = handler("x")
+    const hitId = accessor(byAccessor, "id", "sneaky")
+    throwsWith(() => registry.register(byAccessor), "id must be an own data")
+    assert.isFalse(hitId())
+
+    throwsWith(
+      () =>
+        registry.register(
+          posing(
+            Object.assign(Object.create({ id: "inherited" }), {
+              tryHandle: async () => null,
+            }),
+          ),
+        ),
+      "id must be an own data",
+    )
+    const arrayHeld: unknown[] = []
+    Object.assign(arrayHeld, { id: "array-held", tryHandle: async () => null })
+    throwsWith(() => registry.register(posing(arrayHeld)), "genuine handler")
+    for (const bad of ["", "   ", 42, null, undefined]) {
+      throwsWith(
+        () => registry.register(handler(posing(bad))),
+        "id must be an own data",
+      )
+    }
+    throwsWith(
+      () => registry.register(posing({ id: "no-handler" })),
+      "tryHandle must be a genuine function",
+    )
+    const accessorHandle = handler("accessor-handle")
+    const hitHandle = accessor(accessorHandle, "tryHandle", async () => null)
+    throwsWith(
+      () => registry.register(accessorHandle),
+      "tryHandle must be a genuine function",
+    )
+    assert.isFalse(hitHandle())
+    assert.deepStrictEqual(registry.list(), [])
+  })
+
+  it("reads priority only as a genuine finite number, posing reads as absent", () => {
+    const registry = new ChatPreHandlerRegistry()
+    registry.register(handler("nan", { priority: Number.NaN }))
+    registry.register(handler("one", { priority: 1 }))
+    registry.register(handler("two", { priority: 2 }))
+    registry.register(handler("string", { priority: posing("10") }))
+    registry.register(handler("infinite", { priority: Number.POSITIVE_INFINITY }))
+    const byAccessor = handler("accessor")
+    const hit = accessor(byAccessor, "priority", 99)
+    registry.register(byAccessor)
+    registry.register(
+      posing(
+        Object.assign(Object.create({ priority: 99 }), handler("inherited")),
+      ),
+    )
+    assert.deepStrictEqual(
+      registry.list().map((entry) => entry.id),
+      ["two", "one", "nan", "string", "infinite", "accessor", "inherited"],
+    )
+    assert.isFalse(hit())
+    assert.strictEqual(
+      registry.list().find((entry) => entry.id === "nan")?.priority,
+      undefined,
+    )
+  })
+
+  it("stores a snapshot and hands out copies", async () => {
+    const registry = new ChatPreHandlerRegistry()
+    const mutable = handler("orig", {
+      priority: 1,
+      tryHandle: async () => ({ responseText: "orig-reply" }),
+    })
+    registry.register(mutable)
+    registry.register(handler("other", { priority: 2 }))
+    mutable.id = "renamed"
+    mutable.priority = 99
+    mutable.tryHandle = async () => ({ responseText: "swapped" })
+    assert.isTrue(registry.has("orig"))
+    assert.deepStrictEqual(
+      registry.list().map((entry) => entry.id),
+      ["other", "orig"],
+    )
+    const listed = registry.list()
+    const first = listed[0]
+    if (first) first.id = "hacked"
+    assert.isFalse(registry.list().some((entry) => entry.id === "hacked"))
+    registry.unregister("other")
+    assert.deepStrictEqual(await registry.drain(ctx()), {
+      responseText: "orig-reply",
+    })
+  })
+
+  it("passes over a posing result to the next handler", async () => {
+    const posingResults: unknown[] = [
+      "hi",
+      { responseText: "   " },
+      { responseText: 42 },
+      [],
+      Object.create({ responseText: "inherited" }),
+      { responseText: undefined },
+    ]
+    for (const result of posingResults) {
+      const registry = new ChatPreHandlerRegistry()
+      registry.register(
+        handler("first", {
+          priority: 2,
+          tryHandle: async () => posing(result),
+        }),
+      )
+      registry.register(
+        handler("second", {
+          priority: 1,
+          tryHandle: async () => ({ responseText: "from-second" }),
+        }),
+      )
+      assert.deepStrictEqual(await registry.drain(ctx()), {
+        responseText: "from-second",
+      })
+    }
+    const accessorResult: Record<string, unknown> = {}
+    const hit = accessor(accessorResult, "responseText", "sneaky")
+    const registry = new ChatPreHandlerRegistry()
+    registry.register(
+      handler("first", {
+        priority: 2,
+        tryHandle: async () => posing(accessorResult),
+      }),
+    )
+    registry.register(
+      handler("second", {
+        priority: 1,
+        tryHandle: async () => ({ responseText: "from-second" }),
+      }),
+    )
+    assert.deepStrictEqual(await registry.drain(ctx()), {
+      responseText: "from-second",
+    })
+    assert.isFalse(hit())
+  })
+
+  it("captures the abort signal once and reads lookups without posing words", async () => {
+    const aborted = new AbortController()
+    aborted.abort()
+    const mutableCtx: Record<string, unknown> = { abortSignal: undefined }
+    const registry = new ChatPreHandlerRegistry()
+    registry.register(
+      handler("first", {
+        priority: 2,
+        tryHandle: async () => {
+          mutableCtx.abortSignal = aborted.signal
+          return null
+        },
+      }),
+    )
+    registry.register(
+      handler("second", {
+        priority: 1,
+        tryHandle: async () => ({ responseText: "from-second" }),
+      }),
+    )
+    assert.deepStrictEqual(await registry.drain(posing(mutableCtx)), {
+      responseText: "from-second",
+    })
+
+    assert.isFalse(registry.has(posing(42)))
+    assert.isFalse(registry.has("   "))
+    registry.unregister(posing(null))
+    assert.strictEqual(registry.list().length, 2)
+
+    let threw = false
+    try {
+      await registry.drain(posing(null))
+    } catch (error) {
+      threw = error instanceof TypeError
+    }
+    assert.isTrue(threw)
+  })
+})
