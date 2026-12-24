@@ -1,0 +1,19 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { PeerProfileWire } from "../src/wire.schema.vibe"
+
+it("no Telegram direct-message profile is shown carrying a member list", () => {
+  const decode = Schema.decodeUnknownOption(PeerProfileWire)
+  const profile = { chat: "user:2001", kind: "DirectMessage", title: "Bo Chen", firstName: "Bo" }
+  const member = { id: "user:2001", name: "Bo Chen", role: "member" }
+  assert.isTrue(Option.isNone(decode({ ...profile, members: [member] })))
+  assert.isTrue(Option.isNone(decode({ ...profile, memberCount: 12 })))
+  assert.isTrue(Option.isNone(decode({ ...profile, membersOffset: 0 })))
+  assert.isTrue(Option.isNone(decode({ ...profile, nextMembersOffset: 20 })))
+  assert.isTrue(Option.isNone(decode({ ...profile, canViewMembers: true })))
+  assert.isTrue(Option.isSome(decode(profile)))
+  assert.isTrue(Option.isSome(decode({
+    chat: "chat:3001", kind: "GroupChat", title: "Family",
+    memberCount: 3, members: [member], membersOffset: 0, canViewMembers: true,
+  })))
+})
