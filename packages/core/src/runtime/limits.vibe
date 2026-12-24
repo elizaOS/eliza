@@ -52,6 +52,77 @@ export type TrajectoryLimitKind =
   | "terminal_only_continuations"
   | "trajectory_token_budget"
 
+const TRAJECTORY_LIMIT_KINDS: readonly TrajectoryLimitKind[] = [
+  "tool_calls",
+  "repeated_observations",
+  "memory_search_rounds",
+  "repeated_failures",
+  "required_tool_misses",
+  "unavailable_tool_calls",
+  "terminal_only_continuations",
+  "trajectory_token_budget",
+]
+
+const CHAINING_LIMIT_FIELDS = [
+  "maxToolCalls",
+  "maxRepeatedFailures",
+  "maxRequiredToolMisses",
+  "maxUnavailableToolCallRetries",
+  "maxTerminalOnlyContinuations",
+  "maxRepeatedToolCalls",
+  "maxMemorySearchRounds",
+  "contextWindowTokens",
+  "compactionReserveTokens",
+  "maxTrajectoryPromptTokens",
+] as const
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function ownData(record: unknown, key: string): unknown {
+  if (!isRecord(record)) return undefined
+  const descriptor = Object.getOwnPropertyDescriptor(record, key)
+  return descriptor && "value" in descriptor ? descriptor.value : undefined
+}
+
+function readCount(value: unknown): number | undefined {
+  return typeof value === "number" && !Number.isNaN(value) ? value : undefined
+}
+
+function readLimit(value: unknown, fallback: number): number {
+  const count = readCount(value)
+  return count !== undefined && count >= 0 ? count : fallback
+}
+
+function readWord(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined
+}
+
+function readKind(value: unknown): TrajectoryLimitKind | undefined {
+  return TRAJECTORY_LIMIT_KINDS.find((kind) => kind === value)
+}
+
+function readProvenance(
+  value: unknown,
+): ActionFailureProvenance | undefined {
+  const kind = ownData(value, "kind")
+  const boundary = ownData(value, "boundary")
+  const code = readWord(ownData(value, "code"))
+  const retryable = ownData(value, "retryable")
+  if (!code || typeof retryable !== "boolean") return undefined
+  if (kind === "missing_capability" && boundary === "capability" && !retryable) {
+    return { kind, boundary, code, retryable: false }
+  }
+  if (kind === "handler_error" && boundary === "handler") {
+    return { kind, boundary, code, retryable }
+  }
+  if (kind === "persistence_error" && boundary === "persistence") {
+    return { kind, boundary, code, retryable }
+  }
+  return undefined
+}
+
 export class TrajectoryLimitExceeded extends Data.TaggedError("TrajectoryLimitExceeded")<{
   readonly kind: TrajectoryLimitKind
   readonly max: number
@@ -67,26 +138,42 @@ export class TrajectoryLimitExceeded extends Data.TaggedError("TrajectoryLimitEx
     message?: string
     failureProvenance?: ActionFailureProvenance
   }) {
+    const kind = readKind(ownData(params, "kind")) ?? "tool_calls"
+    const max = readCount(ownData(params, "max")) ?? 0
+    const observed = readCount(ownData(params, "observed")) ?? 0
+    const provenance = ownData(params, "failureProvenance")
     super({
-      kind: params.kind,
-      max: params.max,
-      observed: params.observed,
-      failureProvenance: params.failureProvenance,
+      kind,
+      max,
+      observed,
+      failureProvenance: readProvenance(provenance),
     })
-    this.message = params.message
-      ?? `Trajectory limit exceeded: ${params.kind} (${params.observed}/${params.max})`
+    const message = ownData(params, "message")
+    this.message = typeof message === "string"
+      ? message
+      : `Trajectory limit exceeded: ${kind} (${observed}/${max})`
   }
 }
 
 export function mergeChainingLoopConfig(
   config?: Partial<ChainingLoopConfig>,
 ): ChainingLoopConfig {
-  return {
-    ...DEFAULT_CHAINING_LOOP_CONFIG,
-    ...config,
-    compactionReserveTokensExplicit: config?.compactionReserveTokens !== undefined
-      || config?.compactionReserveTokensExplicit === true,
+  const merged: ChainingLoopConfig = { ...DEFAULT_CHAINING_LOOP_CONFIG }
+  for (const field of CHAINING_LIMIT_FIELDS) {
+    merged[field] = readLimit(
+      ownData(config, field),
+      DEFAULT_CHAINING_LOOP_CONFIG[field],
+    )
   }
+  const modelName = ownData(config, "contextWindowModelName")
+  if (typeof modelName === "string" && modelName.trim()) {
+    merged.contextWindowModelName = modelName
+  }
+  const reserve = readCount(ownData(config, "compactionReserveTokens"))
+  merged.compactionReserveTokensExplicit =
+    (reserve !== undefined && reserve >= 0)
+    || ownData(config, "compactionReserveTokensExplicit") === true
+  return merged
 }
 
 effect function assertTrajectoryLimit(params: {
@@ -94,8 +181,19 @@ effect function assertTrajectoryLimit(params: {
   max: number
   observed: number
 }): void!TrajectoryLimitExceeded {
-  if (params.observed > params.max) {
-    throw new TrajectoryLimitExceeded(params)
+  const kind = readKind(ownData(params, "kind"))
+  const max = readCount(ownData(params, "max"))
+  const observed = readCount(ownData(params, "observed"))
+  if (kind === undefined || max === undefined || observed === undefined) {
+    throw new TrajectoryLimitExceeded({
+      kind: kind ?? "tool_calls",
+      max: max ?? 0,
+      observed: observed ?? 0,
+      message: "Trajectory limit exceeded: limit could not be read",
+    })
+  }
+  if (observed > max) {
+    throw new TrajectoryLimitExceeded({ kind, max, observed })
   }
 }
 export const assertTrajectoryLimitOrThrow = thrown(assertTrajectoryLimit)
@@ -109,29 +207,43 @@ export interface FailureLike {
   failureProvenance?: ActionFailureProvenance
 }
 
-function getFailureSignature(failure: FailureLike): string | null {
-  if (failure.success !== false && failure.error == null) {
+function readErrorText(error: unknown): string {
+  if (error instanceof Error) {
+    const message = ownData(error, "message")
+    return typeof message === "string" ? message : "failed"
+  }
+  if (typeof error === "string") return error
+  if (error == null) return "failed"
+  try {
+    const encoded: unknown = JSON.stringify(error)
+    if (typeof encoded === "string") return encoded
+  } catch {
+    return "unserializable_error"
+  }
+  try {
+    return String(error)
+  } catch {
+    return "unserializable_error"
+  }
+}
+
+function getFailureSignature(failure: unknown): string | null {
+  if (!isRecord(failure)) return null
+  const error = ownData(failure, "error")
+  if (ownData(failure, "success") !== false && error == null) {
     return null
   }
-
-  const toolName = failure.toolName?.trim() || "unknown_tool"
-  const rawError = failure.error instanceof Error
-    ? failure.error.message
-    : typeof failure.error === "string"
-    ? failure.error
-    : failure.error == null
-    ? "failed"
-    : JSON.stringify(failure.error)
+  const toolName = readWord(ownData(failure, "toolName")) ?? "unknown_tool"
   const normalizedError = toWellFormedUnicode(
-    rawError.trim().replace(/\s+/g, " "),
+    readErrorText(error).trim().replace(/\s+/g, " "),
   )
   return `${toolName}:${normalizedError}`
 }
 
-function getFailureComparisonKey(failure: FailureLike): string | null {
+function getFailureComparisonKey(failure: unknown): string | null {
   const signature = getFailureSignature(failure)
   if (!signature) return null
-  const repeatKey = failure.repeatKey?.trim()
+  const repeatKey = readWord(ownData(failure, "repeatKey"))
   return repeatKey ? `${signature}:${repeatKey}` : signature
 }
 
@@ -140,24 +252,44 @@ effect function assertRepeatedFailureLimit(params: {
   latestFailure: FailureLike
   maxRepeatedFailures: number
 }): void!TrajectoryLimitExceeded {
-  const latestKey = getFailureComparisonKey(params.latestFailure)
-  let observed = 0
-  if (latestKey) {
-    for (const failure of params.failures) {
-      if (getFailureComparisonKey(failure) === latestKey) observed += 1
-    }
-  }
-  if (observed > params.maxRepeatedFailures) {
+  const failures = ownData(params, "failures")
+  const latestFailure = ownData(params, "latestFailure")
+  const maxRepeatedFailures = readCount(
+    ownData(params, "maxRepeatedFailures"),
+  )
+  if (
+    !Array.isArray(failures)
+    || !isRecord(latestFailure)
+    || maxRepeatedFailures === undefined
+  ) {
     throw new TrajectoryLimitExceeded({
       kind: "repeated_failures",
-      max: params.maxRepeatedFailures,
+      max: maxRepeatedFailures ?? 0,
+      observed: 0,
+      message: "Repeated tool failure limit exceeded: limit could not be read",
+    })
+  }
+  const latestKey = getFailureComparisonKey(latestFailure)
+  let observed = 0
+  if (latestKey) {
+    for (let index = 0; index < failures.length; index += 1) {
+      const descriptor = Object.getOwnPropertyDescriptor(failures, index)
+      if (!descriptor || !("value" in descriptor)) continue
+      if (getFailureComparisonKey(descriptor.value) === latestKey) {
+        observed += 1
+      }
+    }
+  }
+  if (observed > maxRepeatedFailures) {
+    const provenance = ownData(latestFailure, "failureProvenance")
+    throw new TrajectoryLimitExceeded({
+      kind: "repeated_failures",
+      max: maxRepeatedFailures,
       observed,
       message: `Repeated tool failure limit exceeded for ${
-        getFailureSignature(
-          params.latestFailure,
-        )
+        getFailureSignature(latestFailure)
       }`,
-      failureProvenance: params.latestFailure.failureProvenance,
+      failureProvenance: readProvenance(provenance),
     })
   }
 }

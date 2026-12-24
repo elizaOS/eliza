@@ -1,0 +1,264 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  assertRepeatedFailureLimitOrThrow,
+  assertTrajectoryLimitOrThrow,
+  mergeChainingLoopConfig,
+  TrajectoryLimitExceeded,
+} from "../src/runtime/limits.vibe"
+
+const posing = (value: unknown): never => value as never
+
+function accessor<T extends object>(obj: T, key: string, value: unknown) {
+  let hit = false
+  Object.defineProperty(obj, key, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      hit = true
+      return value
+    },
+  })
+  return () => hit
+}
+
+function limitError(fn: () => unknown): TrajectoryLimitExceeded {
+  try {
+    fn()
+  } catch (error) {
+    assert.instanceOf(error, TrajectoryLimitExceeded)
+    return error as TrajectoryLimitExceeded
+  }
+  assert.isTrue(false, "expected TrajectoryLimitExceeded")
+  throw new Error("unreachable")
+}
+
+describe("chaining limit shared reader", () => {
+  it("keeps genuine config, limits and failures exactly as a positive control", () => {
+    const merged = mergeChainingLoopConfig({
+      maxToolCalls: 10,
+      maxRepeatedFailures: 5,
+      contextWindowModelName: " model-x ",
+      compactionReserveTokens: 0,
+    })
+    assert.strictEqual(merged.maxToolCalls, 10)
+    assert.strictEqual(merged.maxRepeatedFailures, 5)
+    assert.strictEqual(merged.contextWindowModelName, " model-x ")
+    assert.strictEqual(merged.compactionReserveTokens, 0)
+    assert.strictEqual(merged.compactionReserveTokensExplicit, true)
+    assert.strictEqual(merged.maxRequiredToolMisses, 3)
+    assert.strictEqual(mergeChainingLoopConfig().maxToolCalls, Number.POSITIVE_INFINITY)
+    assert.strictEqual(
+      mergeChainingLoopConfig({ compactionReserveTokensExplicit: true })
+        .compactionReserveTokensExplicit,
+      true,
+    )
+    assertTrajectoryLimitOrThrow({ kind: "tool_calls", max: 2, observed: 2 })
+    const tripped = limitError(() =>
+      assertTrajectoryLimitOrThrow({ kind: "tool_calls", max: 2, observed: 3 })
+    )
+    assert.strictEqual(tripped.kind, "tool_calls")
+    assert.strictEqual(tripped.max, 2)
+    assert.strictEqual(tripped.observed, 3)
+    assert.strictEqual(tripped.message, "Trajectory limit exceeded: tool_calls (3/2)")
+    const failure = { success: false, toolName: " search ", error: new Error(" boom  now "), repeatKey: " k1 " }
+    const repeated = limitError(() =>
+      assertRepeatedFailureLimitOrThrow({
+        failures: [failure, { ...failure }, { success: true }],
+        latestFailure: failure,
+        maxRepeatedFailures: 1,
+      })
+    )
+    assert.strictEqual(repeated.kind, "repeated_failures")
+    assert.strictEqual(repeated.observed, 2)
+    assertRepeatedFailureLimitOrThrow({
+      failures: [{ success: true }],
+      latestFailure: { success: true },
+      maxRepeatedFailures: 0,
+    })
+  })
+
+  it("reads config limits only as genuine own data counts", () => {
+    for (const bad of [undefined, Number.NaN, -1, "9", null, true, {}]) {
+      assert.strictEqual(
+        mergeChainingLoopConfig(posing({ maxRepeatedFailures: bad }))
+          .maxRepeatedFailures,
+        2,
+      )
+    }
+    assert.strictEqual(
+      mergeChainingLoopConfig({ maxToolCalls: Number.NEGATIVE_INFINITY })
+        .maxToolCalls,
+      Number.POSITIVE_INFINITY,
+    )
+    assert.strictEqual(
+      mergeChainingLoopConfig({ maxRepeatedFailures: 2.5 }).maxRepeatedFailures,
+      2.5,
+    )
+    const config: Record<string, unknown> = {}
+    const hit = accessor(config, "maxRepeatedFailures", 99)
+    assert.strictEqual(mergeChainingLoopConfig(posing(config)).maxRepeatedFailures, 2)
+    assert.isFalse(hit())
+    assert.strictEqual(
+      mergeChainingLoopConfig(posing(Object.create({ maxRepeatedFailures: 99 })))
+        .maxRepeatedFailures,
+      2,
+    )
+    const fromArray = mergeChainingLoopConfig(posing([1, 2]))
+    assert.strictEqual(fromArray.maxRepeatedFailures, 2)
+    assert.isFalse("0" in fromArray)
+    assert.isFalse("bogus" in mergeChainingLoopConfig(posing({ bogus: 1 })))
+    assert.strictEqual(
+      mergeChainingLoopConfig(posing({ contextWindowModelName: "   " }))
+        .contextWindowModelName,
+      undefined,
+    )
+    assert.strictEqual(
+      mergeChainingLoopConfig(posing({ contextWindowModelName: 42 }))
+        .contextWindowModelName,
+      undefined,
+    )
+    const posingReserve = mergeChainingLoopConfig({
+      compactionReserveTokens: Number.NaN,
+    })
+    assert.strictEqual(posingReserve.compactionReserveTokens, 10_000)
+    assert.strictEqual(posingReserve.compactionReserveTokensExplicit, false)
+    const flag: Record<string, unknown> = {}
+    const flagHit = accessor(flag, "compactionReserveTokensExplicit", true)
+    assert.strictEqual(
+      mergeChainingLoopConfig(posing(flag)).compactionReserveTokensExplicit,
+      false,
+    )
+    assert.isFalse(flagHit())
+  })
+
+  it("trips instead of silently passing a posing trajectory limit", () => {
+    for (const params of [
+      { kind: "tool_calls", max: 2, observed: Number.NaN },
+      { kind: "tool_calls", max: Number.NaN, observed: 3 },
+      { kind: "bogus", max: 2, observed: 0 },
+      { kind: "TOOL_CALLS", max: 2, observed: 0 },
+      { kind: "tool_calls", max: "2", observed: 0 },
+      null,
+    ]) {
+      const error = limitError(() => assertTrajectoryLimitOrThrow(posing(params)))
+      assert.include(error.message, "could not be read")
+    }
+    const params: Record<string, unknown> = { kind: "tool_calls", max: 2 }
+    const hit = accessor(params, "observed", 99)
+    limitError(() => assertTrajectoryLimitOrThrow(posing(params)))
+    assert.isFalse(hit())
+    const inherited = Object.create({ kind: "tool_calls", max: 2, observed: 0 })
+    limitError(() => assertTrajectoryLimitOrThrow(posing(inherited)))
+    assertTrajectoryLimitOrThrow({
+      kind: "tool_calls",
+      max: Number.POSITIVE_INFINITY,
+      observed: 1_000_000,
+    })
+  })
+
+  it("reads failure words only as genuine own data values", () => {
+    const latest = { success: false, toolName: "t", error: "x" }
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    for (const error of [circular, 1n, () => {}, Symbol("s")]) {
+      const tripped = limitError(() =>
+        assertRepeatedFailureLimitOrThrow(posing({
+          failures: [{ success: false, toolName: "t", error }],
+          latestFailure: { success: false, toolName: "t", error },
+          maxRepeatedFailures: 0,
+        }))
+      )
+      assert.strictEqual(tripped.observed, 1)
+    }
+    assertRepeatedFailureLimitOrThrow(posing({
+      failures: [{ success: false, toolName: 42, error: "x", repeatKey: 42 }],
+      latestFailure: { success: false, toolName: "other", error: "x" },
+      maxRepeatedFailures: 0,
+    }))
+    const posingFailure: Record<string, unknown> = { success: false, toolName: "t" }
+    const hit = accessor(posingFailure, "error", "x")
+    assertRepeatedFailureLimitOrThrow(posing({
+      failures: [posingFailure],
+      latestFailure: latest,
+      maxRepeatedFailures: 0,
+    }))
+    assert.isFalse(hit())
+    assertRepeatedFailureLimitOrThrow(posing({
+      failures: [Object.create(latest), null, "junk"],
+      latestFailure: latest,
+      maxRepeatedFailures: 0,
+    }))
+    const sparse: unknown[] = []
+    sparse[1] = latest
+    const tripped = limitError(() =>
+      assertRepeatedFailureLimitOrThrow(posing({
+        failures: sparse,
+        latestFailure: latest,
+        maxRepeatedFailures: 0,
+      }))
+    )
+    assert.strictEqual(tripped.observed, 1)
+  })
+
+  it("trips instead of silently passing a posing repeated-failure limit", () => {
+    const latest = { success: false, toolName: "t", error: "x" }
+    for (const params of [
+      { failures: [latest], latestFailure: latest, maxRepeatedFailures: Number.NaN },
+      { failures: "abc", latestFailure: latest, maxRepeatedFailures: 0 },
+      { failures: [latest], latestFailure: null, maxRepeatedFailures: 0 },
+      { failures: [latest], latestFailure: latest, maxRepeatedFailures: "0" },
+      null,
+    ]) {
+      const error = limitError(() =>
+        assertRepeatedFailureLimitOrThrow(posing(params))
+      )
+      assert.include(error.message, "could not be read")
+    }
+  })
+
+  it("snapshots genuine failure provenance and drops posing provenance", () => {
+    const provenance = {
+      kind: "handler_error",
+      boundary: "handler",
+      code: "E_BOOM",
+      retryable: true,
+    } as const
+    const latest = {
+      success: false,
+      toolName: "t",
+      error: "x",
+      failureProvenance: provenance,
+    }
+    const tripped = limitError(() =>
+      assertRepeatedFailureLimitOrThrow({
+        failures: [latest],
+        latestFailure: latest,
+        maxRepeatedFailures: 0,
+      })
+    )
+    assert.deepStrictEqual(tripped.failureProvenance, provenance)
+    const posingLatest = {
+      ...latest,
+      failureProvenance: { ...provenance, kind: "missing_capability" },
+    }
+    const dropped = limitError(() =>
+      assertRepeatedFailureLimitOrThrow(posing({
+        failures: [posingLatest],
+        latestFailure: posingLatest,
+        maxRepeatedFailures: 0,
+      }))
+    )
+    assert.strictEqual(dropped.failureProvenance, undefined)
+    const direct = new TrajectoryLimitExceeded(posing({
+      kind: "bogus",
+      max: Number.NaN,
+      observed: "3",
+      message: 42,
+    }))
+    assert.strictEqual(direct.kind, "tool_calls")
+    assert.strictEqual(direct.max, 0)
+    assert.strictEqual(direct.observed, 0)
+    assert.strictEqual(direct.message, "Trajectory limit exceeded: tool_calls (0/0)")
+  })
+})
