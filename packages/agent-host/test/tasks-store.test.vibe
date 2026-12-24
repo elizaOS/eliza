@@ -177,6 +177,23 @@ module node {
     }
   }
 
+  export function reclaimAgedLockExclusively(directory: string) {
+    const aged = plantEmptyLock(directory, UNPARSEABLE_LOCK_GRACE_MS + 2_000)
+    const held = takeLock(aged.lockFile)
+    const second = takeLock(aged.lockFile)
+    const entriesWhileHeld = readdirSync(directory).sort()
+    if (held !== undefined) releaseLock(held)
+    const retaken = takeLock(aged.lockFile)
+    if (retaken !== undefined) releaseLock(retaken)
+    return {
+      held: held !== undefined,
+      secondRefused: second === undefined,
+      entriesWhileHeld,
+      retaken: retaken !== undefined,
+      releasedRemoved: !existsSync(aged.lockFile),
+    }
+  }
+
   export function lockState(file: string): { ino: number; text: string; pidMatches: boolean } {
     const text = readFileSync(file, "utf8")
     const ino = lstatSync(file).ino
@@ -251,7 +268,7 @@ module node {
 
 import {
   account, stranger, cancelled, closePermissions, decodes, exists, keyFor, laterBuild, leftUnderThisPid, lockGracePastMs, lockState, lockStats, newKey,
-  openPermissions, plantEmptyLock, plantSymlinkLock, processOwnerChecks, readText, reclaimAgedEmptyLock, removeLockPath, replaceLock, stealingDatabase,
+  openPermissions, plantEmptyLock, plantSymlinkLock, processOwnerChecks, readText, reclaimAgedEmptyLock, reclaimAgedLockExclusively, removeLockPath, replaceLock, stealingDatabase,
   storedIds, task, tryFreshEmptyLock, unknownOutcome,
 } from node
 
@@ -554,4 +571,16 @@ it.effect('An aged empty lock file past the unparseable lock grace window is rec
       currentId: "reclaimed-1",
     },
   ))
+})
+
+it.effect('Reclaiming an aged lock leaves one holder, no staged files, and a reusable lock path (spec/agent/tasks/store.md, "Storage opens only with a private path, the exclusive lock, a 32-byte key and the launch account")', effect () => {
+  const state = try scratch("task-store-aged-lock-exclusive")
+  const result = try support("reclaim aged lock exclusively", () => reclaimAgedLockExclusively(state.file("tasks")))
+  try Effect.try(() => assert.deepStrictEqual(result, {
+    held: true,
+    secondRefused: true,
+    entriesWhileHeld: ["tasks.sqlite.lock"],
+    retaken: true,
+    releasedRemoved: true,
+  }))
 })
