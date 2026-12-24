@@ -305,6 +305,11 @@ function truncateGraphemeSafe(text: string, maxLength: number): string {
   return truncateWellFormed(text, maxLength)
 }
 
+export function messagePreview(text: string): string {
+  if (text.length <= MAX_MESSAGE_PREVIEW_CHARS) return text
+  return `${truncateGraphemeSafe(text, MAX_MESSAGE_PREVIEW_CHARS - 1).trimEnd()}…`
+}
+
 function takeAtLeastOneUnit(text: string, limit: number): string {
   const chunk = truncateGraphemeSafe(text, limit)
   return chunk.length > 0 ? chunk : truncateWellFormed(text, limit + 1)
