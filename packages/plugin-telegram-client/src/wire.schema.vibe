@@ -83,12 +83,13 @@ export const MessageEntityWire = Schema.Struct({
   collapsed: Schema.optionalKey(Schema.Boolean),
 })
 
+const WebPageText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const WebPageWire = Schema.Struct({
   url: Text,
-  displayUrl: Schema.optionalKey(Text),
-  siteName: Schema.optionalKey(Text),
-  title: Schema.optionalKey(Text),
-  description: Schema.optionalKey(Text),
+  displayUrl: Schema.optionalKey(WebPageText),
+  siteName: Schema.optionalKey(WebPageText),
+  title: Schema.optionalKey(WebPageText),
+  description: Schema.optionalKey(WebPageText),
   photo: Schema.optionalKey(MessageMediaWire),
 })
 
