@@ -18,6 +18,7 @@ import {
   scoreChunksBm25AndCosine,
   tokenizeText,
 } from "../src/index.vibe"
+import { knowledgeExcerpt } from "../src/agent.vibe"
 
 function knowledgeRuntime(refuse?: (key: string) => boolean) {
   const cache = new Map<string, unknown>()
@@ -467,6 +468,62 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
       assert.strictEqual(
         context.text,
         "Accessible knowledge documents: 1 total, 1 indexed and searchable.\nRelevant excerpts:\n- [emoji-doc] Astral Handbook: " + "quantum " + "x".repeat(151) + "\u{1F600}" + "y".repeat(38),
+      )
+    })
+  })
+  it.effect("Clips knowledge excerpts without splitting a displayed character (spec/core/unicode.md, \"Prefix and suffix boundaries cannot introduce a split surrogate pair\"; spec/knowledge/index.md, \"Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT\")", () => effect {
+    try Effect.try(() => {
+      const graphemes = ["\u{1F1FA}\u{1F1F8}", "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}", "e\u0301", "\u{1F44D}\u{1F3FD}", "1\uFE0F\u20E3"]
+      for (const limit of [160, 200]) {
+        for (const grapheme of graphemes) {
+          const prefix = "x".repeat(limit - grapheme.length + 1)
+          assert.strictEqual(knowledgeExcerpt(prefix + grapheme + "y".repeat(50), limit), prefix)
+          const fits = "x".repeat(limit - grapheme.length) + grapheme
+          assert.strictEqual(knowledgeExcerpt(fits + "y".repeat(50), limit), fits)
+        }
+        assert.strictEqual(knowledgeExcerpt("x".repeat(limit + 50), limit), "x".repeat(limit))
+        assert.strictEqual(knowledgeExcerpt("x".repeat(limit - 1) + "\u{1F600}" + "y".repeat(50), limit), "x".repeat(limit - 1))
+        assert.strictEqual(knowledgeExcerpt("x".repeat(limit - 2) + "\u{1F600}" + "y".repeat(50), limit), "x".repeat(limit - 2) + "\u{1F600}")
+        assert.strictEqual(knowledgeExcerpt("quantum notes", limit), "quantum notes")
+        assert.strictEqual(knowledgeExcerpt("x".repeat(limit), limit), "x".repeat(limit))
+        assert.strictEqual(knowledgeExcerpt("", limit), "")
+      }
+    })
+
+    const { runtime } = knowledgeRuntime()
+    const plugin = createKnowledgePlugin()
+    try promise(() => Promise.resolve(plugin.init?.({}, runtime)))
+
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    const ownerMsg = viewerMessage(ownerId, "quantum")
+    const flag = "\u{1F1FA}\u{1F1F8}"
+    const thumbsUp = "\u{1F44D}\u{1F3FD}"
+    const content = "quantum " + "x".repeat(149) + flag + "y".repeat(36) + thumbsUp + "z".repeat(50)
+
+    const ingested = try promise(() => knowledgeAction.handler(runtime, ownerMsg, emptyState, {
+      parameters: {
+        action: "ingest_document",
+        docId: "grapheme-doc",
+        title: "Grapheme Handbook",
+        content,
+        scope: "owner_scope",
+      },
+    }, undefined))
+    try Effect.try(() => assert.strictEqual(ingested.success, true))
+
+    const searched = try promise(() => knowledgeAction.handler(runtime, ownerMsg, emptyState, {
+      parameters: { action: "search_knowledge", query: "quantum" },
+    }, undefined))
+    try Effect.try(() => {
+      assert.strictEqual(searched.success, true)
+      assert.strictEqual(searched.text, "- [grapheme-doc] Grapheme Handbook: " + "quantum " + "x".repeat(149))
+    })
+
+    const context = try promise(() => knowledgeContextProvider.get(runtime, ownerMsg, emptyState))
+    try Effect.try(() => {
+      assert.strictEqual(
+        context.text,
+        "Accessible knowledge documents: 1 total, 1 indexed and searchable.\nRelevant excerpts:\n- [grapheme-doc] Grapheme Handbook: " + "quantum " + "x".repeat(149) + flag + "y".repeat(36),
       )
     })
   })
