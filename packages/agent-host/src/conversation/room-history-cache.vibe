@@ -23,19 +23,25 @@ function compareDesc(left: Memory, right: Memory): number {
   return leftId === rightId ? 0 : rightId > leftId ? 1 : -1
 }
 
+export function boundedRoomHistoryCacheLimit(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export class AdapterRoomHistoryCache {
   private readonly rooms = new Map<string, MutableRoomHistory>()
 
   get(roomId: UUID, limit: number): CachedRoomHistory | undefined {
     const key = String(roomId)
     const entry = this.rooms.get(key)
-    if (entry === undefined || entry.limit < limit) return undefined
+    if (entry === undefined) return undefined
+    const boundedLimit = boundedRoomHistoryCacheLimit(limit, entry.limit)
+    if (entry.limit < boundedLimit) return undefined
     this.rooms.delete(key)
     this.rooms.set(key, entry)
     return {
-      recent: entry.recent.slice(0, limit),
+      recent: entry.recent.slice(0, boundedLimit),
       totalCount: entry.totalCount,
-      limit,
+      limit: boundedLimit,
     }
   }
 
@@ -46,10 +52,11 @@ export class AdapterRoomHistoryCache {
       const oldest = this.rooms.keys().next().value
       if (oldest !== undefined) this.rooms.delete(oldest)
     }
+    const boundedLimit = boundedRoomHistoryCacheLimit(limit, recent.length)
     this.rooms.set(key, {
       recent: [...recent],
-      totalCount: totalCount ?? (recent.length < limit ? recent.length : undefined),
-      limit,
+      totalCount: totalCount ?? (recent.length < boundedLimit ? recent.length : undefined),
+      limit: boundedLimit,
     })
   }
 
