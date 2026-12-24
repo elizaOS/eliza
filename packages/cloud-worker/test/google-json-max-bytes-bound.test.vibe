@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedGoogleJsonMaxBytes } from "../src/providers/google.vibe"
+
+it("NaN Google JSON max bytes falls back to the default", () => {
+  assert.strictEqual(boundedGoogleJsonMaxBytes(Number.NaN, 16777216), 16777216)
+  assert.strictEqual(boundedGoogleJsonMaxBytes(Number.POSITIVE_INFINITY, 16777216), 16777216)
+  assert.strictEqual(boundedGoogleJsonMaxBytes(undefined, 16777216), 16777216)
+  assert.strictEqual(boundedGoogleJsonMaxBytes(1024, 16777216), 1024)
+})
