@@ -331,8 +331,13 @@ effect function deviceFrame(shell: Shell, ports: RelayPorts, sessionId: string, 
     return { kind: "handled", opens: false }
   }
   const tokenMatches = frame.kind === "hello" && before.phase === "RelayAwaitingHello"
-    ? timedPhase(shell.phases, "speech_token_check", ports.session.tokenMatches(sessionId, frame.token)) catch () => false
+    ? timedPhase(shell.phases, "speech_token_check", ports.session.tokenMatches(sessionId, frame.token)) catch (failure) => failure._tag === "Refused" ? false : failure
     : false
+  if (typeof tokenMatches !== "boolean") {
+    try annotateLogs(logError("a speech session token could not be checked"), { sessionId, failure: tokenMatches._tag })
+    try advance(shell, writer, { tag: "ProviderFailed" })
+    return { kind: "handled", opens: false }
+  }
   const answer = relayStep(before, inputOf(frame, tokenMatches))
   const result = deviceEffects(shell, ports, sessionId, arrivals, before, answer.relay, frame) catch (failure): DeviceOutage => ({ kind: "failed", failure })
   if (result?.kind === "credentialRefused") {
