@@ -372,10 +372,10 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       seen.push(session.formPhase)
     })
     try formService.startSessionEffect(ref, { formId: "callback-intake" })
-    const submitted = try promise(() => Promise.race([
-      formService.submitSession(ref).then((step) => step.session.formPhase),
-      new Promise<string>((resolve) => setTimeout(() => resolve("timed-out"), 2_000)),
-    ]))
+    const submitted = try Effect.orDie(Effect.timeout(
+      promise(() => formService.submitSession(ref).then((step) => step.session.formPhase)),
+      "2 seconds",
+    ))
     try Effect.try(() => {
       assert.strictEqual(submitted, "SubmittedForm")
       assert.deepStrictEqual(seen, ["SubmittedForm"])
