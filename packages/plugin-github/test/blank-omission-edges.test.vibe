@@ -27,6 +27,8 @@ it("blank-rendering text reads as unset", () => {
 it("report no GitHub omission by a blank-rendering receipt or duplicate name", () => {
   assert.deepStrictEqual(githubOmissionNames(["Bug", "bug", "missing", "Missing"]), ["Bug", "missing"])
   assert.deepStrictEqual(githubOmissionNames(["", "bug"]), ["bug"])
+  assert.deepStrictEqual(githubOmissionNames(["\u200b", "bug", "\u2800", "Bug"]), ["bug"])
+  assert.deepStrictEqual(githubOmissionNames(["bug\u200b", "good first issue"]), ["bug", "good first issue"])
   assert.strictEqual(githubOmissionReceipt("https://github.com/elizaOS/eliza/issues/7"), "https://github.com/elizaOS/eliza/issues/7")
   assert.strictEqual(githubOmissionReceipt("https://github.com/%E2%80%8BelizaOS/eliza/issues/7"), undefined)
   assert.strictEqual(githubOmissionReceipt("\u200b"), undefined)

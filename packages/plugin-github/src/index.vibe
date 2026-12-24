@@ -355,11 +355,13 @@ export function githubOmissionNames(values: readonly unknown[]): string[] {
   const seen = new Set<string>()
   const kept: string[] = []
   for (const value of values) {
-    if (typeof value !== "string" || value === "") continue
-    const folded = value.toLowerCase()
+    if (typeof value !== "string") continue
+    const cleaned = githubOmissionText(value)?.trim()
+    if (cleaned === undefined || cleaned === "") continue
+    const folded = cleaned.toLowerCase()
     if (seen.has(folded)) continue
     seen.add(folded)
-    kept.push(value)
+    kept.push(cleaned)
   }
   return kept
 }
