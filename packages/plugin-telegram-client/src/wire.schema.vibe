@@ -197,7 +197,8 @@ export const PersonWire = Schema.Struct({
   photoVersion: Schema.optionalKey(PhotoVersionWire),
 })
 
-export const CodeWire = Schema.Struct({ delivery: Text, length: Count, phone: Text })
+const CodeText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+export const CodeWire = Schema.Struct({ delivery: CodeText, length: Count, phone: CodeText })
 
 export const StatusWire = Schema.Struct({
   configured: Schema.Boolean,
