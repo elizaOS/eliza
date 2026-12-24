@@ -1,0 +1,11 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { ReplyMarkupWire } from "../src/wire.schema.vibe"
+
+it("no Telegram keyboard button is shown carrying a label with surrounding whitespace", () => {
+  const decode = Schema.decodeUnknownOption(ReplyMarkupWire)
+  assert.isTrue(Option.isNone(decode({ kind: "keyboard", rows: [[" Yes"]] })))
+  assert.isTrue(Option.isNone(decode({ kind: "keyboard", rows: [["Yes"], ["No "]] })))
+  assert.isTrue(Option.isNone(decode({ kind: "keyboard", rows: [[""]] })))
+  assert.isTrue(Option.isSome(decode({ kind: "keyboard", rows: [["Yes"], ["No"]] })))
+})
