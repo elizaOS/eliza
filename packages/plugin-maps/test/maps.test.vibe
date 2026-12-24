@@ -252,6 +252,7 @@ it.live(`Navigate again when the phone never received my request: a lost deliver
   const agent = relay.navigation("phone-scope", conversationId, () => true)
   const runs: string[] = []
   let dropNextDelivery = true
+  let dropFirstPoll = true
   const screen = {}
   const phoneHost = {
     current: () => screen,
@@ -263,6 +264,10 @@ it.live(`Navigate again when the phone never received my request: a lost deliver
     connected: () => {},
   }
   const transport = effect (body: Readonly<Record<string, unknown>>) => {
+    if (body.phase === "poll" && dropFirstPoll) {
+      dropFirstPoll = false
+      throw new RelayUnavailable({ reason: "poll dropped" })
+    }
     const answer = try mapError(relay.handle("phone-scope", body), (refused) => new RelayUnavailable({ reason: refused.reason }))
     if (answer.request !== null && dropNextDelivery) {
       dropNextDelivery = false

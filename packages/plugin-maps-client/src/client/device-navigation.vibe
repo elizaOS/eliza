@@ -532,8 +532,14 @@ export effect function withMapsNavigationRelay<A, E, R, Owner extends object>(ho
 
   const receive = effect {
     while (host.current() === navigation) {
-      const reply = try flatMap(phase("poll"), (value) => mapError(decodeReply(value), () => new RelayUnavailable({ reason: "Maps navigation protocol changed." })))
-      if (reply.request !== null) try answer(reply.request.id, reply.request.operation, reply.request.expiresAt)
+      const polled = try exit(effect {
+        const reply = try flatMap(phase("poll"), (value) => mapError(decodeReply(value), () => new RelayUnavailable({ reason: "Maps navigation protocol changed." })))
+        if (reply.request !== null) try answer(reply.request.id, reply.request.operation, reply.request.expiresAt)
+      })
+      if (polled._tag === "Failure") {
+        if (Cause.hasInterruptsOnly(polled.cause)) return
+        try Effect.sleep(250)
+      }
     }
   }
   const receiving = fork receive
