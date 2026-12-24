@@ -85,12 +85,14 @@ function availableDirectory(directory: string, warn: (message: string) => void):
   return false;
 }
 
-function pointsTo(destination: string, source: string): boolean {
-  return fs.lstatSync(destination, { throwIfNoEntry: false })?.isSymbolicLink() === true
-    && path.resolve(path.dirname(destination), fs.readlinkSync(destination)) === source;
-}
-
 const realPath = (file: string) => { try { return fs.realpathSync(file); } catch { return undefined; } };
+
+function pointsTo(destination: string, source: string): boolean {
+  if (fs.lstatSync(destination, { throwIfNoEntry: false })?.isSymbolicLink() !== true) return false;
+  if (path.resolve(path.dirname(destination), fs.readlinkSync(destination)) === source) return true;
+  const real = realPath(destination);
+  return real !== undefined && real === realPath(source);
+}
 
 /** A Markdown text without the lines that mark Vibestack's block, its line endings made one and its ends trimmed: a copy that only one of two files marked is the same text. */
 export const withoutMarkers = (text: string) => text.replace(/\r\n/g, "\n").split("\n").filter((line) => !/^<!-- vibestack:(?:start|end) -->$/.test(line.trim())).join("\n").trim();
