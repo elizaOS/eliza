@@ -69,6 +69,20 @@ export effect function workflowCalendarRead(
 const validInstant = (value: number | null): value is number =>
   value !== null && Number.isSafeInteger(value) && Math.abs(value) <= 8_640_000_000_000_000
 
+const exactText = (left: string, right: string): number => left < right ? -1 : left > right ? 1 : 0
+const localeText = (left: string, right: string): number => left.localeCompare(right) || exactText(left, right)
+
+export function compareWorkflowReminderRows(
+  left: Omit<WorkflowReminderRow, "revision">,
+  right: Omit<WorkflowReminderRow, "revision">,
+): number {
+  return exactText(left.dueAt, right.dueAt)
+    || localeText(left.id, right.id)
+    || exactText(left.status, right.status)
+    || exactText(left.completedAt ?? "", right.completedAt ?? "")
+    || localeText(left.title, right.title)
+}
+
 function reviewedReminders(items: readonly WorkflowReminderSource[], start: number, end: number, maximum: number): readonly Omit<WorkflowReminderRow, "revision">[] | undefined {
   const rows = new Map<string, Omit<WorkflowReminderRow, "revision">>()
   const add = (row: Omit<WorkflowReminderRow, "revision">): boolean => {
@@ -87,7 +101,7 @@ function reviewedReminders(items: readonly WorkflowReminderSource[], start: numb
       if (!add({ id, title, dueAt: new Date(occurrence.dueAt).toISOString(), status: "completed", completedAt: new Date(occurrence.completedAt).toISOString() })) return undefined
     }
   }
-  return [...rows.values()].sort((left, right) => left.dueAt.localeCompare(right.dueAt) || left.id.localeCompare(right.id))
+  return [...rows.values()].sort(compareWorkflowReminderRows)
 }
 
 export effect function workflowRemindersRead(
