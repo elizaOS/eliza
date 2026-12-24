@@ -177,7 +177,9 @@ export function linkProjectAgents(project: string, warn: (message: string) => vo
     } else note();
   }
 
-  if (fs.lstatSync(canonical, { throwIfNoEntry: false })?.isDirectory()) {
+  if (fs.lstatSync(canonical, { throwIfNoEntry: false })?.isFile()) {
+    warn(`Preserved ${canonical}. Expected a skills directory, so no agent skills are linked.`);
+  } else if (fs.lstatSync(canonical, { throwIfNoEntry: false })?.isDirectory()) {
     const skills = fs.readdirSync(canonical, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".")
         && fs.statSync(path.join(canonical, entry.name, "SKILL.md"), { throwIfNoEntry: false })?.isFile())
