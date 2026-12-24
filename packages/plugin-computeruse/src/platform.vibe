@@ -37,6 +37,10 @@ export { clearCommandExistsCache, commandExists, currentPlatform, isHeadfulGuiAv
 
 export const NORMALIZED_COORD_MAX = 1000
 
+export function boundedComputerUseInputToolTimeout(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export type DriverName = "native" | "fallback"
 export type PlatformCapabilityStatus = "verified" | "supported" | "unavailable" | "blocked"
 
@@ -867,7 +871,7 @@ effect function runCheckedInputTool(
       reason: opts.missingReason ?? `${tool} is required`,
     })
   }
-  const res = try promise(() => runNativeCommand(tool, args, { timeoutMs: opts.timeoutMs ?? 5000, env: opts.env }))
+  const res = try promise(() => runNativeCommand(tool, args, { timeoutMs: boundedComputerUseInputToolTimeout(opts.timeoutMs, 5000), env: opts.env }))
   if (res.exitCode !== 0) {
     const permissionType = opts.darwinClassify
       ? (classifyPermissionDeniedError(res.stderr) ?? "accessibility")

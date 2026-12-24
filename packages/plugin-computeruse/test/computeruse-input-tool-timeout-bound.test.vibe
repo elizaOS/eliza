@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedComputerUseInputToolTimeout } from "../src/platform.vibe"
+
+it("NaN computer-use input tool timeout falls back to the default", () => {
+  assert.strictEqual(boundedComputerUseInputToolTimeout(Number.NaN, 5000), 5000)
+  assert.strictEqual(boundedComputerUseInputToolTimeout(Number.POSITIVE_INFINITY, 5000), 5000)
+  assert.strictEqual(boundedComputerUseInputToolTimeout(undefined, 5000), 5000)
+  assert.strictEqual(boundedComputerUseInputToolTimeout(6000, 5000), 6000)
+})
