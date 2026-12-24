@@ -33,9 +33,13 @@ const DEFAULT_SECRET_PATTERNS: readonly RegExp[] = [
 
 const MAX_WALK_DEPTH = 32
 
+export function compareRememberedTexts(left: string, right: string): number {
+  return right.length - left.length || left.localeCompare(right) || (left < right ? -1 : left > right ? 1 : 0)
+}
+
 export function redactTextValue(text: string, context: RedactionContext = {}): string {
   let out = text
-  const remembered = (context.rememberedTexts ?? []).filter((entry) => entry.length > 0).toSorted((a, b) => b.length - a.length)
+  const remembered = (context.rememberedTexts ?? []).filter((entry) => entry.length > 0).toSorted(compareRememberedTexts)
   for (const snippet of remembered) {
     if (out.includes(snippet)) out = out.split(snippet).join("[REDACTED]")
   }
