@@ -1,0 +1,21 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { InlineButtonWire, ReplyMarkupWire } from "../src/wire.schema.vibe"
+
+it("no Telegram reply markup is shown carrying a flag set to false", () => {
+  const button = Schema.decodeUnknownOption(InlineButtonWire)
+  const markup = Schema.decodeUnknownOption(ReplyMarkupWire)
+  assert.isTrue(Option.isNone(button({ kind: "switchInline", text: "Search", query: "weather ", samePeer: false })))
+  assert.isTrue(Option.isNone(markup({ kind: "keyboard", rows: [["Yes", "No"]], resize: false })))
+  assert.isTrue(Option.isNone(markup({ kind: "keyboard", rows: [["Yes", "No"]], singleUse: false })))
+  assert.isTrue(Option.isNone(markup({ kind: "keyboard", rows: [["Yes", "No"]], selective: false })))
+  assert.isTrue(Option.isNone(markup({ kind: "hide", selective: false })))
+  assert.isTrue(Option.isNone(markup({ kind: "forceReply", singleUse: false })))
+  assert.isTrue(Option.isNone(markup({ kind: "forceReply", selective: false })))
+  assert.isTrue(Option.isSome(button({ kind: "switchInline", text: "Search", query: "weather ", samePeer: true })))
+  assert.isTrue(Option.isSome(button({ kind: "switchInline", text: "Search", query: "weather " })))
+  assert.isTrue(Option.isSome(markup({ kind: "keyboard", rows: [["Yes", "No"]], resize: true, singleUse: true, selective: true })))
+  assert.isTrue(Option.isSome(markup({ kind: "hide", selective: true })))
+  assert.isTrue(Option.isSome(markup({ kind: "forceReply", singleUse: true, selective: true })))
+  assert.isTrue(Option.isSome(markup({ kind: "keyboard", rows: [["Yes", "No"]] })))
+})
