@@ -1,0 +1,13 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { MeProfileWire } from "../src/wire.schema.vibe"
+
+it("no Telegram own profile is shown carrying a present about of blanks", () => {
+  const profile = { user: { id: 42, firstName: "Ada" } }
+  const decode = Schema.decodeUnknownOption(MeProfileWire)
+  assert.isTrue(Option.isNone(decode({ ...profile, about: "" })))
+  assert.isTrue(Option.isNone(decode({ ...profile, about: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...profile, about: "\t" })))
+  assert.isTrue(Option.isSome(decode(profile)))
+  assert.isTrue(Option.isSome(decode({ ...profile, about: "Mathematician" })))
+})
