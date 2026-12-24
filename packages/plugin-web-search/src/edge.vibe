@@ -170,7 +170,7 @@ module node {
         for (const url of recordUrls) sourceUrls.add(url)
         if (recordUrls.size === 1 && !recordContainsUnsafeUrl) {
           const [recordUrl] = recordUrls
-          sourceTextByUrl.set(recordUrl, JSON.stringify(scalarRecord))
+          if (!sourceTextByUrl.has(recordUrl)) sourceTextByUrl.set(recordUrl, JSON.stringify(scalarRecord))
         }
       }
     } catch {
