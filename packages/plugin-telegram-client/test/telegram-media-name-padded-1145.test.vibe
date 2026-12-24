@@ -1,0 +1,14 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { MessageMediaDataWire, MessageMediaWire } from "../src/wire.schema.vibe"
+
+it("no Telegram document media is shown carrying a present file name with surrounding whitespace", () => {
+  const decode = Schema.decodeUnknownOption(MessageMediaWire)
+  const decodeData = Schema.decodeUnknownOption(MessageMediaDataWire)
+  assert.isTrue(Option.isNone(decode({ kind: "document", id: "123", mime: "application/pdf", size: 2048, name: " page.pdf" })))
+  assert.isTrue(Option.isNone(decode({ kind: "document", id: "123", mime: "application/pdf", size: 2048, name: "page.pdf " })))
+  assert.isTrue(Option.isNone(decodeData({ mime: "application/pdf", base64: "JVBERi0=", name: " page.pdf" })))
+  assert.isTrue(Option.isSome(decode({ kind: "document", id: "123", mime: "application/pdf", size: 2048, name: "page.pdf" })))
+  assert.isTrue(Option.isSome(decode({ kind: "document", id: "123", mime: "application/pdf", size: 2048 })))
+  assert.isTrue(Option.isSome(decodeData({ mime: "application/pdf", base64: "JVBERi0=", name: "page.pdf" })))
+})
