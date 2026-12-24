@@ -817,6 +817,11 @@ it.live('Message photos and allowed documents surface metadata, download within 
   const staleRefMsg = fake.deliver("user:2001", "Refreshed", { media: { kind: "photo", id: 5018, bytes: jpegBytes, width: 640, height: 480, staleRef: true } })
   const servicePhotoMsg = fake.deliver("user:777000", "Code card", { media: { kind: "photo", id: 5019, bytes: jpegBytes, width: 200, height: 200 } })
   const channelDocMsg = fake.deliver("channel:4001", "Spec", { from: "user:2002", media: { kind: "document", id: 5020, mime: "application/pdf", bytes: pdfBytes, name: "spec.pdf" } })
+  const voiceMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5021, mime: "audio/ogg", bytes: pdfBytes, duration: 47, voice: true } })
+  const musicMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5022, mime: "audio/mpeg", bytes: pdfBytes, name: "track01.mp3", duration: 213, title: "Song", performer: "Singer" } })
+  const roundMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5023, mime: "video/mp4", bytes: pdfBytes, width: 384, height: 384, duration: 12, round: true } })
+  const stickerMsg = fake.deliver("user:2001", "", { media: { kind: "document", id: 5024, mime: "image/webp", bytes: webpBytes, width: 512, height: 512, alt: "\u{1F602}" } })
+  const spoilerPhotoMsg = fake.deliver("user:2001", "", { media: { kind: "photo", id: 5025, bytes: jpegBytes, width: 800, height: 600, spoiler: true } })
   fake.deliver("channel:4001", "Follow-up", { from: "user:2002" })
 
   await until(() => agent.posted.some((n) => n.body === "Photo") && agent.posted.some((n) => n.body === "report.pdf"))
@@ -827,6 +832,11 @@ it.live('Message photos and allowed documents surface metadata, download within 
   assert.deepStrictEqual(byId.get(pdfMsg)?.media, { kind: "document", id: "5002", mime: "application/pdf", size: pdfBytes.length, name: "report.pdf" })
   assert.deepStrictEqual(byId.get(pngMsg)?.media, { kind: "document", id: "5003", mime: "image/png", size: pngBytes.length, width: 320, height: 240, name: "diagram.png" })
   assert.deepStrictEqual(byId.get(blockedExeMsg)?.media, { kind: "document", id: "5009", mime: "application/x-msdownload", size: 4, name: "setup.exe" })
+  assert.deepStrictEqual(byId.get(voiceMsg)?.media, { kind: "document", id: "5021", mime: "audio/ogg", size: pdfBytes.length, duration: 47, voice: true })
+  assert.deepStrictEqual(byId.get(musicMsg)?.media, { kind: "document", id: "5022", mime: "audio/mpeg", size: pdfBytes.length, name: "track01.mp3", duration: 213, title: "Song", performer: "Singer" })
+  assert.deepStrictEqual(byId.get(roundMsg)?.media, { kind: "document", id: "5023", mime: "video/mp4", size: pdfBytes.length, width: 384, height: 384, duration: 12, round: true })
+  assert.deepStrictEqual(byId.get(stickerMsg)?.media, { kind: "document", id: "5024", mime: "image/webp", size: webpBytes.length, width: 512, height: 512, alt: "\u{1F602}" })
+  assert.deepStrictEqual(byId.get(spoilerPhotoMsg)?.media, { kind: "photo", id: "5025", mime: "image/jpeg", size: jpegBytes.length, width: 800, height: 600, spoiler: true })
   assert.isUndefined(byId.get(ttlPhotoMsg)?.media)
   assert.isUndefined(byId.get(ttlDocMsg)?.media)
 
