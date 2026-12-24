@@ -1,0 +1,64 @@
+// spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
+import { assert, describe, it } from "@effect/vitest"
+import { findPhoneSpans, PHONE_PATTERN } from "../src/security/phone-spans.vibe"
+
+const posing = (value: unknown): never => value as never
+
+describe("phone spans reader", () => {
+  it("keeps genuine phone spans and exclusions as a positive control", () => {
+    assert.deepEqual(findPhoneSpans("call 415-555-0132 or 212-555-0147 today"), [
+      { value: "415-555-0132", start: 5, end: 17 },
+      { value: "212-555-0147", start: 21, end: 33 },
+    ])
+    assert.strictEqual(findPhoneSpans("ring +44 20 7946 0958 now").length, 1)
+    assert.deepEqual(findPhoneSpans("no numbers here"), [])
+    assert.deepEqual(findPhoneSpans("lat: 415.5550132"), [])
+    assert.deepEqual(
+      findPhoneSpans("[MAPSCARD]\n{\"phone\":\"415-555-0132\"}\n[/MAPSCARD]"),
+      [],
+    )
+    assert.deepEqual(findPhoneSpans(""), [])
+  })
+
+  it("scans from the start however the exported pattern was left", () => {
+    const text = "call 415-555-0132 or 212-555-0147 today"
+    PHONE_PATTERN.lastIndex = 20
+    try {
+      assert.strictEqual(findPhoneSpans(text).length, 2)
+      assert.strictEqual(PHONE_PATTERN.lastIndex, 20)
+    } finally {
+      PHONE_PATTERN.lastIndex = 0
+    }
+    assert.isTrue(PHONE_PATTERN.test(text))
+    try {
+      assert.strictEqual(findPhoneSpans(text).length, 2)
+    } finally {
+      PHONE_PATTERN.lastIndex = 0
+    }
+    assert.strictEqual(findPhoneSpans(text).length, 2)
+  })
+
+  it("reads a posing text as no spans without invoking it", () => {
+    let hit = false
+    const posingText = {
+      matchAll() {
+        hit = true
+        return [][Symbol.iterator]()
+      },
+      toString() {
+        hit = true
+        return "call 415-555-0132"
+      },
+    }
+    assert.deepEqual(findPhoneSpans(posing(posingText)), [])
+    assert.isFalse(hit)
+    for (const bad of [null, undefined, 42, true, ["call 415-555-0132"]]) {
+      assert.deepEqual(findPhoneSpans(posing(bad)), [])
+    }
+    assert.deepEqual(findPhoneSpans(posing(new String("call 415-555-0132"))), [])
+    const revoked = Proxy.revocable({ matchAll: () => [].values() }, {})
+    revoked.revoke()
+    assert.deepEqual(findPhoneSpans(posing(revoked.proxy)), [])
+    assert.isFalse(hit)
+  })
+})
