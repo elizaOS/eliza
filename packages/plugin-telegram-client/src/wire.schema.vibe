@@ -259,7 +259,11 @@ export const AccountEventWire = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("status"), status: StatusWire }),
   Schema.Struct({ kind: Schema.Literal("messages"), chat: PeerKeyWire }),
   Schema.Struct({ kind: Schema.Literal("chats") }),
-  Schema.Struct({ kind: Schema.Literal("proposal"), pending: Schema.optionalKey(ProposalWire), decided: Schema.optionalKey(DecisionWire) }),
+  Schema.Struct({ kind: Schema.Literal("proposal"), pending: Schema.optionalKey(ProposalWire), decided: Schema.optionalKey(DecisionWire) }).check(Schema.makeFilter((event) =>
+    event.pending === undefined
+    || event.decided === undefined
+    || event.pending.id !== event.decided.id,
+  )),
 ])
 
 export type Status = typeof StatusWire.Type
