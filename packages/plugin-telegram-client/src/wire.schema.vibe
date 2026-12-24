@@ -157,6 +157,22 @@ export const HttpsUrlWire = Schema.String.check(
   }),
 )
 
+const safeLinkProtocols: ReadonlySet<string> = new Set(["https:", "http:", "tg:", "mailto:"])
+
+const SafeLinkUrlWire = Schema.String.check(
+  Schema.makeFilter((raw) => {
+    if (raw === "" || raw.length > telegramMaxUrlLength || /\s/.test(raw)) return false
+    const parsed = parseUrl(raw)
+    if (parsed === undefined || !safeLinkProtocols.has(parsed.protocol)) return false
+    return (parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.hostname !== ""
+  }, {
+    expected: "a safe link URL",
+    arbitraryConstraint: {
+      patterns: [{ source: "^https://[a-z]{3,8}\\.test/[a-z0-9._/-]{0,16}$", flags: "" }],
+    },
+  }),
+)
+
 export const BotCallbackDataWire = Schema.String.check(
   Schema.isMinLength(4),
   Schema.isMaxLength(88),
@@ -171,7 +187,7 @@ export const BotCallbackDataWire = Schema.String.check(
 export const BotCallbackAnswerWire = Schema.Struct({
   message: Schema.optionalKey(Text),
   alert: Schema.Boolean,
-  url: Schema.optionalKey(Text),
+  url: Schema.optionalKey(SafeLinkUrlWire),
 })
 
 export const BotCommandWire = Schema.Struct({
