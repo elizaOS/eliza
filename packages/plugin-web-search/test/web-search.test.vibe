@@ -512,7 +512,7 @@ describe("Authorized browser-first web search", () => {
         actionName: "WEB_SEARCH",
         provider: "browser",
         query: "train schedules",
-        sourceUrls: ["https://rail.example/fares", "https://rail.example/schedules"],
+        sourceUrls: ["https://rail.example/schedules", "https://rail.example/fares"],
         sources: [],
       },
       promptData: {
@@ -522,8 +522,8 @@ describe("Authorized browser-first web search", () => {
         count: 2,
         totalUrls: 2,
         results: [
-          { url: "https://rail.example/fares", title: "Rail Fares", snippet: "Rail Fares" },
           { url: "https://rail.example/schedules", title: "Rail Schedules", snippet: "Rail Schedules" },
+          { url: "https://rail.example/fares", title: "Rail Fares", snippet: "Rail Fares" },
         ],
       },
     })
