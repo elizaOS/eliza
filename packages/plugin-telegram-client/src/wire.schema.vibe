@@ -206,7 +206,7 @@ export const StatusWire = Schema.Struct({
   user: Schema.optionalKey(PersonWire),
   code: Schema.optionalKey(CodeWire),
   passwordHint: Schema.optionalKey(Text),
-  qrUrl: Schema.optionalKey(Text),
+  qrUrl: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^tg:\/\/login\?token=[A-Za-z0-9_-]+$/))),
 })
 
 export const ReactionWire = Schema.Struct({ emoji: Text, count: Count, chosen: Schema.Boolean })
