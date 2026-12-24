@@ -69,6 +69,7 @@ import {
   removeCommand,
   renderDiscordInteractions,
   resetPairRateLimitStateForTesting,
+  resolveDiscordAccount,
   resolveDiscordAllowListMatch,
   resolveDiscordChannelConfig,
   resolveDiscordCommandAuthorized,
@@ -471,6 +472,35 @@ describe("Route Discord messages and commands through the account that received 
       assert.isTrue(shouldEnable({ DISCORD_API_TOKEN: "tok" }, {}))
       assert.deepStrictEqual(listDiscordAccountIds(runtime), ["default"])
       assert.strictEqual(getDiscordSettings(runtime).textChunkLimit, 2000)
+    })
+  })
+
+  it.effect("Parses string boolean character settings instead of treating \"false\" as truthy (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => effect {
+    const runtime = try makeRuntime({})
+    const settings = getDiscordSettings(runtime, {
+      shouldIgnoreBotMessages: "off",
+      shouldIgnoreDirectMessages: "0",
+      shouldRespondOnlyToMentions: "false",
+      allowAutoThreads: "no",
+    } as never)
+    const enabledSettings = getDiscordSettings(runtime, {
+      shouldRespondOnlyToMentions: true,
+      allowAutoThreads: "true",
+    } as never)
+    try Effect.try(() => {
+      Object.assign(runtime.character.settings as Record<string, unknown>, {
+        discord: { accounts: { default: { enabled: "false", token: "tok-alpha" } } },
+      })
+    })
+    const account = resolveDiscordAccount(runtime)
+    try Effect.try(() => {
+      assert.strictEqual(settings.shouldIgnoreBotMessages, false)
+      assert.strictEqual(settings.shouldIgnoreDirectMessages, false)
+      assert.strictEqual(settings.shouldRespondOnlyToMentions, false)
+      assert.strictEqual(settings.allowAutoThreads, false)
+      assert.strictEqual(enabledSettings.shouldRespondOnlyToMentions, true)
+      assert.strictEqual(enabledSettings.allowAutoThreads, true)
+      assert.strictEqual(account.enabled, false)
     })
   })
 
