@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCalendarLocalChangeDelay } from "../src/linked-sync/sync-host.vibe"
+
+it("NaN calendar local change delay falls back to the default", () => {
+  assert.strictEqual(boundedCalendarLocalChangeDelay(Number.NaN, 400), 400)
+  assert.strictEqual(boundedCalendarLocalChangeDelay(Number.POSITIVE_INFINITY, 400), 400)
+  assert.strictEqual(boundedCalendarLocalChangeDelay(undefined, 400), 400)
+  assert.strictEqual(boundedCalendarLocalChangeDelay(50, 400), 50)
+})
