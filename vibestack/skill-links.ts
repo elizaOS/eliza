@@ -207,7 +207,7 @@ export function linkProjectAgents(project: string, warn: (message: string) => vo
 
   const agentsFile = path.join(project, "AGENTS.md");
   const claudeFile = path.join(project, "CLAUDE.md");
-  if (fs.existsSync(agentsFile)) {
+  if (fs.statSync(agentsFile, { throwIfNoEntry: false })?.isFile()) {
     const existing = fs.lstatSync(claudeFile, { throwIfNoEntry: false });
     if (!existing) {
       try {
