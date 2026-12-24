@@ -83,6 +83,7 @@ export function extractEntities(raw: tl.RawMessage): readonly TelegramMessageEnt
       case "messageEntityBlockquote":
         out.push({ type: "blockquote", ...span, ...(entity.collapsed === true ? { collapsed: true } : {}) })
         break
+      case "messageEntityBankCard": out.push({ type: "bankCard", ...span }); break
       case "messageEntityCustomEmoji":
         out.push({ type: "customEmoji", ...span, documentId: entity.documentId.toString() })
         break
