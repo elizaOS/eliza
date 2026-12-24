@@ -1,0 +1,55 @@
+// spec/core/entities.md, "Story: Observe committed mutations through fresh runtime reads"
+import { assert, it } from "@effect/vitest"
+import { RuntimeDataMutations } from "../src/runtime/data-mutations.vibe"
+
+const secret = "sk-live-1234567890abcdef"
+const memory = {
+  id: "00000000-0000-5000-8000-000000000011",
+  entityId: "00000000-0000-5000-8000-000000000012",
+  roomId: "00000000-0000-5000-8000-000000000013",
+  content: {
+    text: `the key is ${secret}`,
+    attachments: [{
+      id: "a1",
+      url: "https://example.com/note.txt",
+      text: `attachment key ${secret}`,
+      description: `described key ${secret}`,
+    }],
+  },
+}
+
+function mutations(captured: unknown[]) {
+  const runtime = {
+    agentId: "00000000-0000-5000-8000-000000000014",
+    adapter: {
+      createMemories: async (entries: unknown) => {
+        captured.push(entries)
+        return [memory.id]
+      },
+      upsertMemories: async (entries: unknown) => {
+        captured.push(entries)
+      },
+      updateMemories: async (entries: unknown) => {
+        captured.push(entries)
+      },
+    },
+  }
+  const host = {
+    invalidateTurnEntityDetails: () => {},
+    invalidateTurnIdentityClusters: () => {},
+    getSecretsForRedaction: () => ({ API_KEY: secret }),
+    roomMessagesMemo: () => ({ invalidate: () => {} }),
+    roomReadMemo: () => ({ invalidate: () => {} }),
+  }
+  return new RuntimeDataMutations(runtime as never, host as never)
+}
+
+it("redacts configured secrets on batch create, batch upsert, and update (spec/core/entities.md, \"Story: Observe committed mutations through fresh runtime reads\")", async () => {
+  const captured: unknown[] = []
+  const data = mutations(captured)
+  await data.createMemories([{ memory, tableName: "messages" }])
+  await data.upsertMemories([{ memory, tableName: "messages" }])
+  await data.updateMemories([{ id: memory.id, content: memory.content }])
+  assert.strictEqual(captured.length, 3)
+  assert.isFalse(JSON.stringify(captured).includes(secret))
+})
