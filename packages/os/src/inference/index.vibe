@@ -253,6 +253,10 @@ function chunkTextsForBatch(texts: readonly string[]): string[][] {
   return chunks
 }
 
+export function boundedOsPiiThreshold(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) ? value : undefined
+}
+
 export function androidInferenceEngine(socket: string): AndroidInferenceEngine.Shape {
   effect function runSingleScanPii(request: PiiScanRequest): PiiScanResult!(EngineUnavailable | EngineFailed) {
     const modelFields = try piiModelRequest({ router: request.router, detector: request.detector })
@@ -260,8 +264,8 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
       op: "scanPii",
       ...modelFields,
       text: request.text,
-      ...(request.routeThreshold === undefined ? {} : { routeThreshold: request.routeThreshold }),
-      ...(request.nerThreshold === undefined ? {} : { nerThreshold: request.nerThreshold }),
+      ...(boundedOsPiiThreshold(request.routeThreshold) === undefined ? {} : { routeThreshold: boundedOsPiiThreshold(request.routeThreshold) }),
+      ...(boundedOsPiiThreshold(request.nerThreshold) === undefined ? {} : { nerThreshold: boundedOsPiiThreshold(request.nerThreshold) }),
       ...(request.mode === undefined ? {} : { mode: request.mode }),
     }, PiiReply)
     const spans = decodePiiSpans(request.text, reply.spans)
@@ -306,8 +310,8 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
           op: "scanPiiBatch",
           ...modelFields,
           texts: chunk,
-          ...(request.routeThreshold === undefined ? {} : { routeThreshold: request.routeThreshold }),
-          ...(request.nerThreshold === undefined ? {} : { nerThreshold: request.nerThreshold }),
+          ...(boundedOsPiiThreshold(request.routeThreshold) === undefined ? {} : { routeThreshold: boundedOsPiiThreshold(request.routeThreshold) }),
+          ...(boundedOsPiiThreshold(request.nerThreshold) === undefined ? {} : { nerThreshold: boundedOsPiiThreshold(request.nerThreshold) }),
           ...(request.mode === undefined ? {} : { mode: request.mode }),
         }, PiiBatchReply))
         if (Exit.isFailure(chunkOutcome)) {
@@ -325,8 +329,8 @@ export function androidInferenceEngine(socket: string): AndroidInferenceEngine.S
               router: request.router,
               detector: request.detector,
               text,
-              routeThreshold: request.routeThreshold,
-              nerThreshold: request.nerThreshold,
+              routeThreshold: boundedOsPiiThreshold(request.routeThreshold),
+              nerThreshold: boundedOsPiiThreshold(request.nerThreshold),
               mode: request.mode,
             }))
           }
