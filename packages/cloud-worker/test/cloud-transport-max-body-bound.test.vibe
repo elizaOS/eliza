@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCloudTransportMaxBodyBytes } from "../src/http/transport.vibe"
+
+it("NaN cloud transport max body bytes falls back to the default", () => {
+  assert.strictEqual(boundedCloudTransportMaxBodyBytes(Number.NaN, 1048576), 1048576)
+  assert.strictEqual(boundedCloudTransportMaxBodyBytes(Number.POSITIVE_INFINITY, 1048576), 1048576)
+  assert.strictEqual(boundedCloudTransportMaxBodyBytes(undefined, 1048576), 1048576)
+  assert.strictEqual(boundedCloudTransportMaxBodyBytes(1024, 1048576), 1024)
+})
