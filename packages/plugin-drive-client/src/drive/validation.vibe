@@ -241,7 +241,7 @@ function isPrivateOrLoopbackHost(hostname: string): boolean {
 
 export function workspaceBatchIssue(requests: readonly unknown[]): DriveValidationFailed | undefined {
   if (requests.length === 0 || requests.some(request => typeof request !== "object" || request === null || Array.isArray(request))) {
-    return new DriveValidationFailed({ field: "requests", detail: "Provide a non-empty list of Docs or Slides edit requests." })
+    return new DriveValidationFailed({ field: "requests", detail: "Provide a non-empty list of Workspace edit requests." })
   }
   const pending = [...requests]
   const seen = new Set<object>()

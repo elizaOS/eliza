@@ -288,6 +288,10 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   assert.equal(blockedDoc._tag, "DriveValidationFailed")
   const blockedSlide = try Effect.flip(client.batchUpdateSlide("deck_1", "rev_1", [buildSlideCreateImage("slide_1", imageUrl)]))
   assert.equal(blockedSlide._tag, "DriveValidationFailed")
+  const blockedSheet = try Effect.flip(client.batchUpdateSheet("sheet_1", [[] as unknown as Record<string, unknown>]))
+  assert.equal(blockedSheet._tag, "DriveValidationFailed")
+  const blockedSheetImage = try Effect.flip(client.batchUpdateSheet("sheet_1", [{ insertInlineImage: { uri: imageUrl } }]))
+  assert.equal(blockedSheetImage._tag, "DriveValidationFailed")
   assert.equal(calls.length, writesBefore)
   const updated = try client.batchUpdateDoc("file_123", "rev_1", [
     buildDocInsertText(1, "Updated "),
