@@ -284,3 +284,33 @@ it.effect(`Never re-apply a retried text change to a later item (spec/assistant/
     assert.include(emptied?.text ?? "", "empty")
   })
 })
+
+it.effect(`Recognize a retried change spelled by reference after text and by text after reference (spec/assistant/todos.md, "A mutation is applied once per idempotency key")`, effect () => {
+  const runtime = makeRuntime("owner-retry-spelling")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000009${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+
+  try tryPromise(async () => {
+    await todosAction.handler(runtime, msg(10, "add milk"), undefined, { parameters: { action: "create", content: "Buy milk" } })
+    const deletedByText = await todosAction.handler(runtime, msg(11, "delete milk"), undefined, { parameters: { action: "delete", target: "buy milk." } })
+    assert.isTrue(deletedByText?.success)
+    await todosAction.handler(runtime, msg(12, "add milk again"), undefined, { parameters: { action: "create", content: "buy milk." } })
+    const retriedByReference = await todosAction.handler(runtime, msg(11, "delete milk"), undefined, { parameters: { action: "delete", target: "t-1" } })
+    assert.include(retriedByReference?.text ?? "", "already recorded")
+
+    const deletedByReference = await todosAction.handler(runtime, msg(13, "delete t-2"), undefined, { parameters: { action: "delete", target: "t-2" } })
+    assert.isTrue(deletedByReference?.success)
+    await todosAction.handler(runtime, msg(14, "add milk once more"), undefined, { parameters: { action: "create", content: "buy milk." } })
+    const retriedByText = await todosAction.handler(runtime, msg(13, "delete t-2"), undefined, { parameters: { action: "delete", target: "buy milk." } })
+    assert.include(retriedByText?.text ?? "", "already recorded")
+
+    const listed = await todosAction.handler(runtime, msg(15, "list"), undefined, { parameters: { action: "list_todos" } })
+    assert.include(listed?.text ?? "", "buy milk. (t-3)")
+  })
+})

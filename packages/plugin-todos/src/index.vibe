@@ -202,12 +202,15 @@ function parseTarget(target: string, state: Todos): { readonly content: string; 
   const refMatch = /^t-(\d+)$/u.exec(trimmed)
   if (refMatch) {
     const parsed = Number(refMatch[1])
-    if (Number.isSafeInteger(parsed) && parsed > 0) return { content: `t-${parsed}`, todoId: parsed, candidates: [] }
+    if (Number.isSafeInteger(parsed) && parsed > 0) {
+      const named = state.todos.find((t) => t.todoId === parsed)
+      return { content: named?.content ?? `t-${parsed}`, todoId: parsed, candidates: [] }
+    }
   }
   const normalized = normalizeTodoText(trimmed)
   const looseMatches = state.todos.filter((t) => normalizeTodoText(t.content) === normalized)
   if (looseMatches.length > 1) return { content: trimmed, todoId: 0, candidates: looseMatches }
-  if (looseMatches.length === 1) return { content: looseMatches[0].content, todoId: 0, candidates: [] }
+  if (looseMatches.length === 1) return { content: looseMatches[0].content, todoId: looseMatches[0].todoId, candidates: [] }
   return { content: trimmed, todoId: 0, candidates: [] }
 }
 
@@ -329,11 +332,15 @@ async function runTodoTargetMutation(
   return withOwnerTodos(runtime, async (service, ownerId) => {
     const before = await runPromise(service.getState(ownerId))
     const { content, todoId, candidates } = parseTarget(target, before)
-    const asked = todoId > 0 ? content : target.trim()
-    const replayed = messageId !== undefined && before.mutations.some((mutation) =>
-      mutation.key.startsWith(`${messageId}:${actionTag}:`) &&
-      normalizeTodoText(mutation.request.requestContent) === normalizeTodoText(asked) &&
-      (renamed === undefined || mutation.request.requestRenamed === renamed))
+    const askedByReference = /^t-\d+$/u.test(target.trim())
+    const replayed = messageId !== undefined && before.mutations.some((mutation) => {
+      if (!mutation.key.startsWith(`${messageId}:${actionTag}:`)) return false
+      if (renamed !== undefined && mutation.request.requestRenamed !== renamed) return false
+      const recordedSuffix = mutation.key.slice(`${messageId}:${actionTag}:`.length)
+      const recordedId = /^\d+$/u.test(recordedSuffix) ? Number(recordedSuffix) : 0
+      if (askedByReference) return recordedId > 0 && recordedId === todoId
+      return normalizeTodoText(mutation.request.requestContent) === normalizeTodoText(target.trim())
+    })
     if (replayed) {
       return { filed: [] as const, text: "That request was already recorded. Nothing changed.", data: { outcome: "replayed" } }
     }
