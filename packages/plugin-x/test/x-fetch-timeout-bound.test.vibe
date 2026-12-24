@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedXFetchTimeout } from "../src/client.egress.vibe"
+
+it("NaN X fetch timeout falls back to the default", () => {
+  assert.strictEqual(boundedXFetchTimeout(Number.NaN, 20000), 20000)
+  assert.strictEqual(boundedXFetchTimeout(Number.POSITIVE_INFINITY, 20000), 20000)
+  assert.strictEqual(boundedXFetchTimeout(undefined, 20000), 20000)
+  assert.strictEqual(boundedXFetchTimeout(5000, 20000), 5000)
+})
