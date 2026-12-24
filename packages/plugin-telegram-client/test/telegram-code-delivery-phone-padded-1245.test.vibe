@@ -1,0 +1,12 @@
+// spec/telegram/account.md, "Story: Sign in to a Telegram account"
+import { assert, it } from "@effect/vitest"
+import { CodeWire } from "../src/wire.schema.vibe"
+
+it("no Telegram sign-in code is shown carrying a delivery or phone with surrounding whitespace", () => {
+  const decode = Schema.decodeUnknownOption(CodeWire)
+  assert.isTrue(Option.isNone(decode({ delivery: " app", length: 5, phone: "+6281234567890" })))
+  assert.isTrue(Option.isNone(decode({ delivery: "app", length: 5, phone: "+6281234567890 " })))
+  assert.isTrue(Option.isNone(decode({ delivery: "", length: 5, phone: "+6281234567890" })))
+  assert.isTrue(Option.isNone(decode({ delivery: "app", length: 5, phone: "" })))
+  assert.isTrue(Option.isSome(decode({ delivery: "app", length: 5, phone: "+6281234567890" })))
+})
