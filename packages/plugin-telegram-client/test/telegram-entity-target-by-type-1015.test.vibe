@@ -1,0 +1,18 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { MessageEntityWire } from "../src/wire.schema.vibe"
+
+it("no Telegram message entity is shown carrying a target its type does not carry", () => {
+  const decode = Schema.decodeUnknownOption(MessageEntityWire)
+  assert.isTrue(Option.isNone(decode({ type: "bold", offset: 0, length: 2, url: "https://example.com" })))
+  assert.isTrue(Option.isNone(decode({ type: "bold", offset: 0, length: 2, language: "typescript" })))
+  assert.isTrue(Option.isNone(decode({ type: "mention", offset: 0, length: 2, userId: 42 })))
+  assert.isTrue(Option.isNone(decode({ type: "bold", offset: 0, length: 2, documentId: "123" })))
+  assert.isTrue(Option.isNone(decode({ type: "spoiler", offset: 0, length: 2, collapsed: true })))
+  assert.isTrue(Option.isSome(decode({ type: "textUrl", offset: 0, length: 2, url: "https://example.com" })))
+  assert.isTrue(Option.isSome(decode({ type: "pre", offset: 0, length: 2, language: "typescript" })))
+  assert.isTrue(Option.isSome(decode({ type: "mentionName", offset: 0, length: 2, userId: 42 })))
+  assert.isTrue(Option.isSome(decode({ type: "customEmoji", offset: 0, length: 2, documentId: "123" })))
+  assert.isTrue(Option.isSome(decode({ type: "blockquote", offset: 0, length: 2, collapsed: true })))
+  assert.isTrue(Option.isSome(decode({ type: "bold", offset: 0, length: 2 })))
+})
