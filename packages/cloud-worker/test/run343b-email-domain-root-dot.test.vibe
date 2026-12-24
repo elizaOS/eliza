@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { domainOfEmail } from "../src/identity/accounts.vibe"
+
+it("An email domain reads past its root dot", () => {
+  assert.strictEqual(domainOfEmail("owner@example.com."), "example.com")
+  assert.strictEqual(domainOfEmail("owner@example.com"), "example.com")
+  assert.strictEqual(domainOfEmail("owner@EXAMPLE.COM."), "example.com")
+  assert.strictEqual(domainOfEmail("owner@.example.com"), "")
+  assert.strictEqual(domainOfEmail("owner@example..com"), "")
+  assert.strictEqual(domainOfEmail("owner@"), "")
+})
