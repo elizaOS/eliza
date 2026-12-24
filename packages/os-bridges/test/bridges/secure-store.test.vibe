@@ -65,15 +65,21 @@ it.live("Confirm no compare-and-exchange confirmed by the opposite outcome (spec
   const honest = androidSlots(slots, { reply: false })
   const opposite = secureStoreClient({
     ...honest,
+    set: async () => ({ ok: true, outcome: "Removed" }),
+    remove: async () => ({ ok: true, outcome: "Written" }),
     compareAndExchange: async ({ value }) => ({ ok: true, outcome: value === null ? "Written" : "Removed" }),
   }, "TestSecureStore")
+  const refusedSet = try failure(() => opposite.set({ key: "draft", value: "{}" }))
+  const refusedPlainRemove = try failure(() => opposite.remove({ key: "draft" }))
   const refusedWrite = try failure(() => opposite.compareAndExchange({ key: "draft", expected: null, value: "{}" }))
   const refusedRemove = try failure(() => opposite.compareAndExchange({ key: "draft", expected: "{}", value: null }))
   const store = secureStoreClient(honest, "TestSecureStore")
   const written = try promise(() => store.compareAndExchange({ key: "draft", expected: null, value: "{}" }))
   const conflict = try promise(() => store.compareAndExchange({ key: "draft", expected: "other", value: null }))
   const removed = try promise(() => store.compareAndExchange({ key: "draft", expected: "{}", value: null }))
-  assert.deepStrictEqual([refusedWrite, refusedRemove, written, conflict, removed], [
+  assert.deepStrictEqual([refusedSet, refusedPlainRemove, refusedWrite, refusedRemove, written, conflict, removed], [
+    "malformed set",
+    "malformed remove",
     "malformed compareAndExchange",
     "malformed compareAndExchange",
     { ok: true, outcome: "Written" },
