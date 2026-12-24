@@ -44,3 +44,30 @@ it("A fenced block split after a blank code line keeps that blank line (spec/dis
   }
   assert.deepStrictEqual(sentCode, ["", ...code])
 })
+
+it("A closing line that meets only the reopened opener sends no empty code block (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => {
+  const text = ["```ts", "code-line-here", "``````````", "after"].join("\n")
+  assert.deepStrictEqual(chunkDiscordText(text, { maxChars: 28 }), [
+    "```ts\ncode-line-here\n```",
+    "after",
+  ])
+})
+
+it("A blank code line after a reopened fence is kept before the closing line (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => {
+  const text = ["```ts", "code1", "code2", "", "```", "after"].join("\n")
+  assert.deepStrictEqual(chunkDiscordText(text, { maxLines: 4 }), [
+    "```ts\ncode1\ncode2\n```",
+    "```ts\n\n```\nafter",
+  ])
+})
+
+it("An unclosed fence opener at the end of the text is preserved (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => {
+  assert.deepStrictEqual(
+    chunkDiscordText(["intro1", "intro2", "intro3", "```ts"].join("\n"), { maxLines: 3 }),
+    ["intro1\nintro2\nintro3", "```ts"],
+  )
+  assert.deepStrictEqual(
+    chunkDiscordText(["intro1", "intro2", "intro3", "```ts", ""].join("\n"), { maxLines: 4 }),
+    ["intro1\nintro2\nintro3", "```ts\n"],
+  )
+})

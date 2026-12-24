@@ -129,11 +129,13 @@ export function chunkDiscordText(text: string, opts: ChunkDiscordTextOpts = {}):
     let out = [...bufferLines]
     const carriedBlankLines = openFence && openerBufferIndex >= 0 ? bufferLines.slice(openerBufferIndex + 1) : []
     if (openFence) {
-      if (openerBufferIndex >= 0) {
+      if (openerBufferIndex >= 0 && reopenFence) {
         out = out.slice(0, openerBufferIndex)
-      } else {
+      } else if (openerBufferIndex < 0) {
         out.push(closeFenceLine(openFence))
       }
+      // At end of text an opener with no code after it is original
+      // content, so it is kept as-is instead of being dropped.
     }
     const joined = out.join("\n")
     if (joined.trim().length > 0) {
@@ -191,6 +193,11 @@ export function chunkDiscordText(text: string, opts: ChunkDiscordTextOpts = {}):
         openerBufferIndex = bufferLines.length - 1
       } else if (segment.trim().length > 0) {
         openerBufferIndex = -1
+        reopenedOnly = false
+      } else if (reopenedOnly) {
+        // A blank line arriving after the fence was reopened is genuine
+        // code content (carried blanks already cleared reopenedOnly in
+        // flush), so a following closing line must not discard it.
         reopenedOnly = false
       }
     }
