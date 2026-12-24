@@ -10,6 +10,7 @@ import type { ModuleContext } from "@elizaos/agent-host"
 import { openWallet, walletModule, walletPlugin, type RemoteSignerBackend, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
+import { networkPlan } from "../src/networks.vibe"
 import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
 import { startSolanaChain, type SolanaChain, type SolanaGateway, type TokenProgram } from "./support/solana-chain.ts"
 
@@ -1220,3 +1221,18 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     }))
   }
 }, 60_000)
+
+it.effect('A malformed network fee cap leaves the wallet network unconfigured (spec/wallet/index.md, "The payment must fit each budget before it spends")', () => effect {
+  const setting = (feeCap: string) => (key: string) => ({
+    WALLET_EVM_RPC_URL: "http://127.0.0.1:8545",
+    WALLET_EVM_CHAIN_ID: "31337",
+    WALLET_EVM_MAX_FEE_ATOMIC: feeCap,
+  })[key] ?? ""
+  try Effect.try(() => {
+    assert.strictEqual(networkPlan(setting(""), "EvmWallet")?.feeCap, "20000000000000000")
+    assert.strictEqual(networkPlan(setting(" 5000 "), "EvmWallet")?.feeCap, "5000")
+    assert.strictEqual(networkPlan(setting("0.02"), "EvmWallet"), undefined)
+    assert.strictEqual(networkPlan(setting("not-a-number"), "EvmWallet"), undefined)
+    assert.strictEqual(networkPlan(setting("-5"), "EvmWallet"), undefined)
+  })
+})
