@@ -1,0 +1,15 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { ReplyMarkupWire } from "../src/wire.schema.vibe"
+
+it("no Telegram reply markup is shown carrying no buttons or an empty row", () => {
+  const decode = Schema.decodeUnknownOption(ReplyMarkupWire)
+  assert.isTrue(Option.isNone(decode({ kind: "inline", rows: [] })))
+  assert.isTrue(Option.isNone(decode({ kind: "keyboard", rows: [] })))
+  assert.isTrue(Option.isNone(decode({ kind: "inline", rows: [[{ kind: "callback", text: "Vote", data: "vote:1" }], []] })))
+  assert.isTrue(Option.isNone(decode({ kind: "keyboard", rows: [[]] })))
+  assert.isTrue(Option.isSome(decode({ kind: "inline", rows: [[{ kind: "callback", text: "Vote", data: "vote:1" }]] })))
+  assert.isTrue(Option.isSome(decode({ kind: "keyboard", rows: [["Yes", "No"]] })))
+  assert.isTrue(Option.isSome(decode({ kind: "hide" })))
+  assert.isTrue(Option.isSome(decode({ kind: "forceReply" })))
+})
