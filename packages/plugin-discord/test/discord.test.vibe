@@ -666,6 +666,26 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     try promise(() => draft.update("drafting"))
     const finalId = try promise(() => draft.finalize("final answer"))
 
+    const throttledEdits: string[] = []
+    const throttled = createDraftStreamController({
+      sendInitial: async (t) => { throttledEdits.push(`init:${t}`); return "draft-2" },
+      editMessage: async (id, t) => { throttledEdits.push(`edit:${id}:${t}`) },
+      minIntervalMs: 60_000,
+    })
+    try promise(() => throttled.update("drafting"))
+    try promise(() => throttled.update("final answer"))
+    const throttledId = try promise(() => throttled.finalize())
+
+    const sameTextEdits: string[] = []
+    const sameText = createDraftStreamController({
+      sendInitial: async (t) => { sameTextEdits.push(`init:${t}`); return "draft-3" },
+      editMessage: async (id, t) => { sameTextEdits.push(`edit:${id}:${t}`) },
+      minIntervalMs: 60_000,
+    })
+    try promise(() => sameText.update("drafting"))
+    try promise(() => sameText.update("final answer"))
+    const sameTextId = try promise(() => sameText.finalize("final answer"))
+
     const recon = try promise(() => reconcileStrandedStatusReactions({
       channelIds: ["c1"],
       fetchRecent: async () => [{
@@ -685,6 +705,10 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.isTrue(reactionCtrl.isTerminal())
       assert.strictEqual(finalId, "draft-1")
       assert.deepStrictEqual(edits, ["init:drafting", "edit:draft-1:final answer"])
+      assert.strictEqual(throttledId, "draft-2")
+      assert.deepStrictEqual(throttledEdits, ["init:drafting", "edit:draft-2:final answer"])
+      assert.strictEqual(sameTextId, "draft-3")
+      assert.deepStrictEqual(sameTextEdits, ["init:drafting", "edit:draft-3:final answer"])
       assert.strictEqual(recon.reconciledReactions, 1)
     })
   })
