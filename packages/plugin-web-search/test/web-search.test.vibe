@@ -423,6 +423,13 @@ describe("Authorized browser-first web search", () => {
     expect(paged?.provider).toBe("parallel")
     expect(JSON.parse(paged!.text).results).toEqual([{ url: "https://rail.example/second" }])
 
+    const zeroLimit = await searchBrowserFirstWeb(disabledRt, "trains", {
+      searchOptions: { limit: 0 },
+      fetchImpl: async () =>
+        mcpResponse(JSON.stringify({ results: [{ url: "https://rail.example/first" }] })),
+    })
+    expect(zeroLimit).toBeNull()
+
     const invalidRt = makeBrowserRuntime({ targetId: "", profileId: "p1" }, null)
     await expect(searchAuthorizedBrowser(invalidRt, "trains")).rejects.toMatchObject({
       code: "WEB_SEARCH_BROWSER_UNAVAILABLE",
