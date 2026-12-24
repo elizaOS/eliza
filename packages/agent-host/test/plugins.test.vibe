@@ -106,6 +106,15 @@ const mutatingSwap: AgentPlugin = {
   },
 }
 
+const mutatingBoot: AgentPlugin = {
+  ...productPlugin,
+  routes: [...productPlugin.routes],
+  init: () => {
+    ;(mutatingBoot.routes as Array<(typeof productPlugin.routes)[number]>).push({ ...productPlugin.routes[0], path: "/api/product/:id" })
+    return Promise.resolve()
+  },
+}
+
 const swapAttempts: ReadonlyArray<readonly [string, unknown]> = [
   ["route added while registering", mutatingSwap],
   ["route claim", { ...productV2, routes: [{ ...productV2.routes[0], path: "/api/conversations/product" }] }],
@@ -123,6 +132,9 @@ it.effect(`A malformed product route refuses the whole list, then a corrected la
   })
   const refused = try Effect.flip(startAgent(invalid.input))
   try Effect.try(() => assert.deepStrictEqual([refused._tag, "phase" in refused ? refused.phase : null], ["AgentBootFailed", "Config"]))
+  const mutating = try launched(state, { launch, bundled: [mutatingBoot] })
+  const refusedMutating = try Effect.flip(startAgent(mutating.input))
+  try Effect.try(() => assert.deepStrictEqual([refusedMutating._tag, "phase" in refusedMutating ? refusedMutating.phase : null], ["AgentBootFailed", "Config"]))
   const { frame, socket, input } = try launched(state, {
     launch, bundled: [productPlugin],
   })
