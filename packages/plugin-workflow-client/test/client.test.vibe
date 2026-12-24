@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
-  WORKFLOW_ENGINE, WORKFLOW_OPERATION_LABELS, compactStepOutput, digestInbox, digestZoneNote, estimateWorkflowCostMicros, estimateWorkflowTokens,
+  WORKFLOW_ENGINE, WORKFLOW_OPERATION_LABELS, compactStepOutput, compareWorkflowReminderRows, digestInbox, digestZoneNote, estimateWorkflowCostMicros, estimateWorkflowTokens,
   hostedDigestProtocol, keyValueIntentBackend, nextParallelWaveIndices, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice,
   revalidateWorkflowResultNotice, selectWorkflowModelTier, workflowApprovalNoticeIdentity, workflowApprovalProposalId, workflowClient, workflowHttpError,
   workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, workflowNoticeOffers, workflowNoticeReads, workflowOccurrenceNotRun,
@@ -372,4 +372,32 @@ it.effect('Exercise workflow-client HTTP protocol, intent store custody, and ope
       helpers: ["missed", "Workflow needs clarification: add a step", true],
     }))
   }
+})
+
+it.effect('Order reviewed reminders due at the same instant by exact identity, not device listing order', effect () => {
+  const dueAt = "2026-12-24T09:00:00.000Z"
+  const rows = [
+    { id: "a-early", title: "Early", dueAt: "2026-12-24T08:00:00.000Z", status: "open" },
+    { id: "caf\u00e9", title: "Composed", dueAt, status: "open" },
+    { id: "cafe\u0301", title: "Decomposed", dueAt, status: "open" },
+    { id: "same", title: "Same open", dueAt, status: "open" },
+    { id: "same", title: "Same done", dueAt, status: "completed", completedAt: "2026-12-24T09:05:00.000Z" },
+    { id: "z-late", title: "Late", dueAt: "2026-12-24T10:00:00.000Z", status: "open" },
+  ] as const
+  const permutations = (items: readonly typeof rows[number][]): (readonly typeof rows[number][])[] =>
+    items.length < 2 ? [items] : items.flatMap((item, index) =>
+      permutations([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [item, ...rest]))
+  const orders = new Set(permutations(rows).map((items) =>
+    [...items].sort(compareWorkflowReminderRows).map((row) => row.title).join("|")))
+  try Effect.try(() => assert.deepStrictEqual({
+    permutations: permutations(rows).length,
+    orders: [...orders],
+    dueBeatsId: compareWorkflowReminderRows(rows[0], rows[5]) < 0,
+    identical: compareWorkflowReminderRows(rows[3], rows[3]),
+  }, {
+    permutations: 720,
+    orders: ["Early|Decomposed|Composed|Same done|Same open|Late"],
+    dueBeatsId: true,
+    identical: 0,
+  }))
 })
