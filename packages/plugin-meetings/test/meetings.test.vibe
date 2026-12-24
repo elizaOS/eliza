@@ -518,6 +518,7 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         "Bob: All formal proofs are green.",
       ].join("\n")
       const audioBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x01, 0x02, 0x03, 0x04])
+      let serveEmptyAudio = false
       const server = try Effect.tryPromise(() =>
         startLoopbackZoomServer((req, res, baseUrl) => {
           const url = req.url ?? ""
@@ -552,7 +553,7 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
           }
           if (url === "/files/audio.m4a") {
             res.writeHead(200, { "content-type": "audio/mp4" })
-            res.end(audioBytes)
+            res.end(serveEmptyAudio ? new Uint8Array(0) : audioBytes)
             return
           }
           res.writeHead(404)
@@ -607,6 +608,20 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
           }
         })
         try Effect.try(() => assert.ok(tooBigErr instanceof ZoomCloudImportError && tooBigErr.code === "max_bytes"))
+        serveEmptyAudio = true
+        const emptyAudio = try Effect.tryPromise(() =>
+          importZoomCloudMeeting({
+            meetingId: "123456789",
+            accessToken: "tok-secret-123",
+            apiBaseUrl: server.baseUrl,
+            fetchImpl: loopbackFetch,
+            stateDir,
+          }),
+        )
+        try Effect.try(() => assert.strictEqual(emptyAudio.artifact.transcriptSpans.length, 2))
+        try Effect.try(() => assert.ok(emptyAudio.warnings.includes("audio_recording_unavailable")))
+        const mediaAfterEmpty = try Effect.try(() => listMediaFiles(stateDir))
+        try Effect.try(() => assert.strictEqual(mediaAfterEmpty.length, 2))
 
         const cues = parseWebVtt(vttBody)
         try Effect.try(() => assert.strictEqual(cues.length, 2))
