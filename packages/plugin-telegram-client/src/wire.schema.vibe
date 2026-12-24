@@ -102,7 +102,7 @@ export const InlineButtonWire = Schema.Union([
 export const ReplyMarkupWire = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("inline"),
-    rows: Schema.Array(Schema.Array(InlineButtonWire)),
+    rows: Schema.Array(Schema.Array(InlineButtonWire).check(Schema.isMaxLength(8))),
   }),
   Schema.Struct({
     kind: Schema.Literal("keyboard"),
