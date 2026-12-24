@@ -61,10 +61,11 @@ module node {
   const listingOrder = (a: ConversationRecord, b: ConversationRecord) =>
     listedBefore(modelOf(a), modelOf(b)) ? -1 : listedBefore(modelOf(b), modelOf(a)) ? 1 : 0
 
-  const stores = new WeakMap<AgentRuntime, ConversationStore>()
+  const stores = new WeakMap<AgentRuntime, Map<string, ConversationStore>>()
 
   export function conversationStore(runtime: AgentRuntime, owner: ConversationOwner): ConversationStore {
-    const known = stores.get(runtime)
+    const ownerKey = `${owner.user}\0${owner.world}`
+    const known = stores.get(runtime)?.get(ownerKey)
     if (known !== undefined) return known
     let queue: Promise<unknown> = Promise.resolve()
     const exclusive = <A>(work: () => Promise<A>): Promise<A> => {
@@ -125,7 +126,9 @@ module node {
         await keep(room, { ...record, updatedAt: at })
       }),
     }
-    stores.set(runtime, store)
+    const byOwner = stores.get(runtime) ?? new Map<string, ConversationStore>()
+    byOwner.set(ownerKey, store)
+    stores.set(runtime, byOwner)
     return store
   }
 
