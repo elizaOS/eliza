@@ -1,0 +1,43 @@
+// spec/core/services.md, "Story: Stop a late or removed service once"
+import { assert, it } from "@effect/vitest"
+import { Foreign, type IAgentRuntime, Service } from "../src/index.vibe"
+import { kernel } from "./support/kernel.vibe"
+
+const host = <A>(call: () => Promise<A>) =>
+  Effect.tryPromise({ try: call, catch: (cause) => new Foreign({ cause }) })
+
+it.live(
+  'a service whose send-handler registration throws is not served as started (spec/core/services.md, "Story: Stop a late or removed service once")',
+  () =>
+    effect {
+      class BrokenHandlersService extends Service {
+        static readonly serviceType = "broken_handlers_test"
+        static readonly instances: BrokenHandlersService[] = []
+        readonly capabilityDescription = "test service with failing handler registration"
+        stopped = false
+        static async start(runtime: IAgentRuntime): Promise<BrokenHandlersService> {
+          const service = new BrokenHandlersService(runtime)
+          BrokenHandlersService.instances.push(service)
+          return service
+        }
+        static registerSendHandlers(): void {
+          throw new Error("handler registration failed")
+        }
+        async stop(): Promise<void> {
+          this.stopped = true
+        }
+      }
+      const runtime = try kernel()
+      try host(() => runtime.registerService(BrokenHandlersService))
+      const outcome = try host(() =>
+        runtime.getServiceLoadPromise("broken_handlers_test").then(
+          () => "started",
+          () => "failed",
+        ))
+      assert.strictEqual(outcome, "failed")
+      assert.strictEqual(runtime.getService("broken_handlers_test"), null)
+      assert.deepStrictEqual(runtime.getServicesByType("broken_handlers_test"), [])
+      assert.ok(BrokenHandlersService.instances.length >= 1)
+      assert.ok(BrokenHandlersService.instances.every((service) => service.stopped))
+    },
+)
