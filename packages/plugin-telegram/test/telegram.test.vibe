@@ -6,6 +6,7 @@ import { chatListScreen, conversationScreen, MessageMediaDataWire, telegramAccou
 import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, mtcuteTelegram, telegramAccountModuleWith, verifyTelegramWebhookSecret } from "../src/index.vibe"
 import { host as telegramHostSender } from "../src/senders.auth.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
+import { extractMediaContent } from "../src/account/rich-content.vibe"
 import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 
 module host {
@@ -1002,4 +1003,41 @@ it.effect('Bot API webhook secret verification, monotonic offset deduplication, 
   assert.isTrue(try registry.step("cred-1", { type: "terminateTelegramPoller", claim: firstClaim! }, telegramHostSender))
   const secondClaim = try registry.claim("cred-1", { instanceId: "p-2", ownerId: "owner", accountId: "bot", mode: "TelegramStandalone" }, telegramHostSender)
   try Effect.try(() => assert.strictEqual(secondClaim?.generation, 2))
+})
+it.effect('Poll, dice, location, venue and contact media survive account message extraction (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")', () => effect {
+  try Effect.try(() => {
+    assert.deepStrictEqual(extractMediaContent({
+      _: "messageMediaPoll",
+      poll: {
+        _: "poll", question: { _: "textWithEntities", text: "Lunch?", entities: [] }, closed: false, quiz: true,
+        answers: [
+          { _: "pollAnswer", text: { _: "textWithEntities", text: "Noodles", entities: [] }, option: new Uint8Array([1]) },
+          { _: "pollAnswer", text: { _: "textWithEntities", text: "Rice", entities: [] }, option: new Uint8Array([2]) },
+        ],
+      },
+      results: {
+        _: "pollResults", totalVoters: 7,
+        results: [{ _: "pollAnswerVoters", option: new Uint8Array([1]), voters: 5, chosen: true, correct: true }],
+      },
+    } as never), {
+      kind: "poll", question: "Lunch?", totalVoters: 7, closed: false, quiz: true,
+      answers: [
+        { text: "Noodles", option: "AQ==", voters: 5, chosen: true, correct: true },
+        { text: "Rice", option: "Ag==", voters: 0, chosen: false },
+      ],
+    })
+    assert.deepStrictEqual(extractMediaContent({ _: "messageMediaDice", value: 6, emoticon: "\u{1F3B2}" } as never),
+      { kind: "dice", emoticon: "\u{1F3B2}", value: 6 })
+    assert.deepStrictEqual(extractMediaContent({
+      _: "messageMediaGeo", geo: { _: "geoPoint", lat: -6.2, long: 106.8, accuracyRadius: 25 },
+    } as never), { kind: "location", latitude: -6.2, longitude: 106.8, accuracyRadius: 25 })
+    assert.deepStrictEqual(extractMediaContent({
+      _: "messageMediaVenue", geo: { _: "geoPoint", lat: -6.2, long: 106.8 },
+      title: "Warung", address: "Jl. Sudirman", provider: "", venueId: "", venueType: "",
+    } as never), { kind: "venue", title: "Warung", address: "Jl. Sudirman", latitude: -6.2, longitude: 106.8 })
+    assert.deepStrictEqual(extractMediaContent({
+      _: "messageMediaContact", phoneNumber: "+6281200000000", firstName: "Budi", lastName: "", vcard: "", userId: 424242,
+    } as never), { kind: "contact", phoneNumber: "+6281200000000", firstName: "Budi", userId: 424242 })
+    assert.strictEqual(extractMediaContent({ _: "messageMediaGeo", geo: { _: "geoPointEmpty" } } as never), undefined)
+  })
 })
