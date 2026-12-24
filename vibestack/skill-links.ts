@@ -404,6 +404,14 @@ function editAgentHooks(project: string, warn: (message: string) => void, remove
     const where = path.join(project, file);
     const text = readText(where);
     if (text === undefined && take) continue;
+    const lstatOrUndefined = (file: string) => { try { return fs.lstatSync(file, { throwIfNoEntry: false }); } catch { return undefined; } };
+    const hookEntry = lstatOrUndefined(where);
+    let ancestor = path.dirname(where);
+    while (!lstatOrUndefined(ancestor) && path.dirname(ancestor) !== ancestor) ancestor = path.dirname(ancestor);
+    if ((hookEntry && !hookEntry.isFile() && !hookEntry.isSymbolicLink()) || !fs.statSync(ancestor, { throwIfNoEntry: false })?.isDirectory()) {
+      warn(`Preserved ${file}. Expected a file in a project directory, so its worktree hook is not set.`);
+      continue;
+    }
     let json: unknown;
     try { json = text === undefined ? (host === "cursor" ? { version: 1 } : {}) : JSON.parse(text); } catch { json = undefined; }
     const holder = !isObject(json) ? undefined : group === undefined ? json : json[group] ?? {};
