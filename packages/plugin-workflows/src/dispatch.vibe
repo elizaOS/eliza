@@ -169,8 +169,18 @@ export function unregisterWorkflowDispatchService(runtime: IAgentRuntime, regist
   tracked?.delete(entry)
   if (tracked?.size === 0) registeredDispatchServices.delete(runtime)
   const registry = serviceRegistry(runtime)
-  const get = registry?.get
-  if (registry === undefined || get === undefined) return
+  if (registry === undefined) return
+  const get = registry.get
+  if (get === undefined) {
+    const remainingTracked = tracked === undefined ? [] : [...tracked]
+    if (remainingTracked.length === 0) {
+      if (registry.delete !== undefined) registry.delete(WORKFLOW_DISPATCH_SERVICE_TYPE)
+      else registry.set(WORKFLOW_DISPATCH_SERVICE_TYPE, [])
+    } else {
+      registry.set(WORKFLOW_DISPATCH_SERVICE_TYPE, remainingTracked)
+    }
+    return
+  }
   const current: unknown = get(WORKFLOW_DISPATCH_SERVICE_TYPE)
   if (!Array.isArray(current) || !current.includes(entry)) return
   const remaining = current.filter((candidate) => candidate !== entry)
