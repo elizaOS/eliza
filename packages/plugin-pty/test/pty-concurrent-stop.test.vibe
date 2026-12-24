@@ -1,7 +1,7 @@
 // spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
 import { expect, it } from "@effect/vitest"
 import { PtyConsoleBridge, PtySessionStore, type PtyHandle } from "../src/index.vibe"
-import { chatOwner, routeOperator } from "../src/senders.auth.vibe"
+import { chatOwner, routeOperator, type StoreDriver } from "../src/senders.auth.vibe"
 
 module node {
   /** @throws {never} */
@@ -64,6 +64,38 @@ it('concurrent stops by different drivers both succeed and kill it once (spec/pt
   for (const listener of exitListeners) listener({ exitCode: 0 })
   const results = await Promise.allSettled([first, second])
   expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"])
+  expect(kills).toBe(1)
+  expect(store.has(info.sessionId)).toBe(false)
+  expect(store.getPoolState().entries).toEqual([])
+})
+
+it('an unauthorized driver stopping concurrently is refused, not handed the in-flight result (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+  let kills = 0
+  const exitListeners: Array<(event: { exitCode: number; signal?: number }) => void> = []
+  const handle: PtyHandle = {
+    pid: 4244,
+    write: () => void 0,
+    resize: () => void 0,
+    kill: () => { kills++ },
+    onData: () => ({ dispose: () => void 0 }),
+    onExit: (listener) => {
+      exitListeners.push(listener)
+      return { dispose: () => void 0 }
+    },
+  }
+  const store = new PtySessionStore(new PtyConsoleBridge(), () => Promise.resolve(() => handle), {
+    allowedRoot: cwd(),
+    idleTimeoutMs: 0,
+  })
+  const info = await store.start({ command: "bun", args: ["/bin/eliza-code.js"], cwd: cwd(), label: "test", kind: "test" })
+  // ChatAdmin may not drive a store session (mayDriveStoreSession); cast past
+  // the StoreDriver type the way a runtime caller bypassing it would arrive.
+  const chatAdmin = "ChatAdmin" as unknown as StoreDriver
+  const first = store.stop(info.sessionId, routeOperator)
+  const second = store.stop(info.sessionId, chatAdmin)
+  for (const listener of exitListeners) listener({ exitCode: 0 })
+  const results = await Promise.allSettled([first, second])
+  expect(results.map((result) => result.status)).toEqual(["fulfilled", "rejected"])
   expect(kills).toBe(1)
   expect(store.has(info.sessionId)).toBe(false)
   expect(store.getPoolState().entries).toEqual([])
