@@ -104,6 +104,10 @@ const xml = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&
 
 const androidString = (value: string) => `"${value.replace(/[\\"@?]/g, (character) => `\\${character}`)}"`
 
+export function compareAndroidHostNames(left: string, right: string): number {
+  return left.localeCompare(right) || (left < right ? -1 : left > right ? 1 : 0)
+}
+
 function qualified(name: string, namespace: string | undefined): string {
   if (namespace === undefined) return name
   if (name.startsWith(".")) return `${namespace}${name}`
@@ -137,7 +141,7 @@ function hostManifest(profile: AndroidHostProfile, service: string | undefined, 
       `  <meta-data android:name="${META}.notification.color" android:value="#${notification.color.slice(2)}" />`,
       `  <meta-data android:name="${META}.notification.channel" android:value="${xml(androidString(notification.channel))}" />`,
       `  <meta-data android:name="${META}.notification.stopAction" android:value="${notification.stopAction}" />`,
-      ...Object.entries(notification.strings).sort(([a], [b]) => a.localeCompare(b)).map(([key, resource]) => `  <meta-data android:name="${META}.notification.string.${key}" android:resource="@string/${resource}" />`),
+      ...Object.entries(notification.strings).sort(([a], [b]) => compareAndroidHostNames(a, b)).map(([key, resource]) => `  <meta-data android:name="${META}.notification.string.${key}" android:resource="@string/${resource}" />`),
     ]),
     ...(hook === undefined ? [] : [
       `  <meta-data android:name="${META}.launchHook.class" android:value="${hook.class}" />`,
@@ -416,7 +420,7 @@ export effect function generateAndroidHost(options: GenerateAndroidHost) {
   const keptComponents = mergedNodes(requestedComponents, exported.map((component) => component.name))
   const removals: Removals = {
     permissions: permissions.filter((permission) => !keptPermissions.includes(permission)),
-    components: exported.filter((component) => !keptComponents.includes(component.name)).sort((a, b) => a.name.localeCompare(b.name)),
+    components: exported.filter((component) => !keptComponents.includes(component.name)).sort((a, b) => compareAndroidHostNames(a.name, b.name)),
   }
   const overlay = hostManifest(profile, agent?.service, removals)
   if (overlay !== undefined) try add(HOST_MANIFEST, overlay)
