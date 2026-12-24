@@ -16,6 +16,18 @@ module node {
     return suffixes.at(-1) ?? ""
   }
 
+  export function compareBundleText(left: string, right: string): number {
+    return left.localeCompare(right) || (left < right ? -1 : left > right ? 1 : 0)
+  }
+
+  export function comparePayloadFiles(left: PayloadFile, right: PayloadFile): number {
+    const leftPath = [...left.directories, left.name].join("/")
+    const rightPath = [...right.directories, right.name].join("/")
+    const leftKey = JSON.stringify([left.directories, left.name, left.extension])
+    const rightKey = JSON.stringify([right.directories, right.name, right.extension])
+    return compareBundleText(leftPath, rightPath) || (leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0)
+  }
+
   export function payloadFile(path: string): PayloadFile {
     const segments = path.split(/[\\/]/).filter((segment) => segment !== "")
     const name = segments.at(-1) ?? ""
@@ -27,12 +39,12 @@ module node {
     const files = entries
       .filter((entry) => !entry.isDirectory())
       .map((entry) => payloadFile(relative(dir, `${entry.parentPath}${sep}${entry.name}`)))
-      .sort((a, b) => [...a.directories, a.name].join("/").localeCompare([...b.directories, b.name].join("/")))
+      .sort(comparePayloadFiles)
     return { files, refused: files.filter((file) => !fileAdmitted(localInference, file)) }
   }
 }
 import type { BuildVerdict } from "../../gen/agent__plugins__bundle.ts"
-export { admitPayload, fileExtension, payloadFile, type PayloadAdmission } from node
+export { admitPayload, compareBundleText, comparePayloadFiles, fileExtension, payloadFile, type PayloadAdmission } from node
 export { excludedPackages, fileAdmitted, modelWeightExtensions, type BuildVerdict, type PayloadFile } from "../../gen/agent__plugins__bundle.ts"
 
 export error BundleRefused { verdict: Exclude<BuildVerdict, "Built">; detail: string }
