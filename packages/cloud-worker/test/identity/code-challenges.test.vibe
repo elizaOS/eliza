@@ -121,4 +121,18 @@ describe("WP1 Identity: code challenges", () => {
       { first: 200, spent: [503, "service_unavailable", true, true], inbox: 404, destinationWindows: 1 }
     ))
   }))
+
+  it.live("A zero SMS budget answers service_unavailable and sends nothing (spec/cloud/identity/codeChallenges.md, \"Story: Sign in with a code sent to my email or phone\")", () => scoped(effect {
+    const cloud = try testCloud({ edit: (profile) => ({ ...profile, environments: { ...profile.environments, staging: { ...profile.environments.staging, signIn: { ...profile.environments.staging.signIn, smsHourlyBudget: 0 } } } }) })
+    const proof = pkce()
+    const startedAt = try Clock.currentTimeMillis
+    const refusedSend = try send(cloud, "sms", { phone: "+15555550126" }, proof.challenge)
+    const inbox = try cloud.call(`/api/test/inbox/${encodeURIComponent("+15555550126")}`)
+    const destinationWindows = try cloud.store.transaction((tx) => tx.query("SELECT key FROM rate_windows WHERE key LIKE 'codeSendPerDestination|%'"))
+    const body = refusedSend.body as { error: string; retryable: boolean; retryAt: number }
+    try check(() => assert.deepStrictEqual(
+      { refused: [refusedSend.status, body.error, body.retryable, body.retryAt > startedAt && body.retryAt <= Date.now() + 60 * 60_000], inbox: inbox.status, destinationWindows: destinationWindows.length },
+      { refused: [503, "service_unavailable", true, true], inbox: 404, destinationWindows: 0 }
+    ))
+  }))
 })
