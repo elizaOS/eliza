@@ -1,0 +1,13 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { MessageMediaWire } from "../src/wire.schema.vibe"
+
+it("no Telegram message media is shown carrying a mime type of blanks", () => {
+  const media = { kind: "photo", id: "123456", mime: "image/jpeg" }
+  const decode = Schema.decodeUnknownOption(MessageMediaWire)
+  assert.isTrue(Option.isNone(decode({ ...media, mime: "" })))
+  assert.isTrue(Option.isNone(decode({ ...media, mime: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...media, mime: "\t" })))
+  assert.isTrue(Option.isSome(decode(media)))
+  assert.isTrue(Option.isSome(decode({ ...media, kind: "document", mime: "video/mp4" })))
+})
