@@ -1,0 +1,12 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { ReplyMarkupWire } from "../src/wire.schema.vibe"
+
+it("no Telegram reply placeholder is shown longer than Telegram holds", () => {
+  const decode = Schema.decodeUnknownOption(ReplyMarkupWire)
+  assert.isTrue(Option.isNone(decode({ kind: "keyboard", rows: [["Yes"]], placeholder: "x".repeat(65) })))
+  assert.isTrue(Option.isNone(decode({ kind: "forceReply", placeholder: "x".repeat(65) })))
+  assert.isTrue(Option.isSome(decode({ kind: "keyboard", rows: [["Yes"]], placeholder: "x".repeat(64) })))
+  assert.isTrue(Option.isSome(decode({ kind: "forceReply", placeholder: "Your answer" })))
+  assert.isTrue(Option.isSome(decode({ kind: "keyboard", rows: [["Yes"]] })))
+})
