@@ -84,6 +84,8 @@ export interface SurfaceListeners {
 const PLUGIN = "ElizaSurfaceManager"
 
 schema Sharing = "isolated" | "shared"
+const Progress = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
+const Zoom = Schema.Finite.check(Schema.isGreaterThan(0))
 schema State {
   exists: boolean
   foregrounded: boolean
@@ -97,11 +99,11 @@ schema State {
   title?: string | null
   canGoBack?: boolean
   canGoForward?: boolean
-  progress?: number
+  progress?: Progress
   pageError?: string | null
   securityBlocked?: boolean
-  textZoom?: number | null
-  pageScale?: number | null
+  textZoom?: Zoom | null
+  pageScale?: Zoom | null
 }
 const StateList = Schema.Struct({
   surfaces: Schema.mutable(Schema.Array(Schema.Struct({ ...State.fields, id: Schema.String }))),
@@ -120,11 +122,11 @@ schema Navigation {
   title?: string | null
   canGoBack?: boolean
   canGoForward?: boolean
-  progress?: number
+  progress?: Progress
   pageError?: string | null
   securityBlocked?: boolean
-  textZoom?: number | null
-  pageScale?: number | null
+  textZoom?: Zoom | null
+  pageScale?: Zoom | null
 }
 schema Crashed { id: string; owner: string; session: string; epoch: number; didCrash: boolean; url: string | null }
 schema Closed { id: string; owner: string; session: string; epoch: number; reason: "profile-purged" }

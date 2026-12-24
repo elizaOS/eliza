@@ -1,0 +1,24 @@
+// spec/os/browser/surface/lifecycle.md, "A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model"
+import { assert, it } from "@effect/vitest"
+import { surfaceState } from "../../src/bridges/surface.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no web surface is read loading backwards or scaled to nothing", () => effect {
+  let reply: unknown
+  const plugin = { getSurfaceState: async () => reply }
+  const realm = { owner: "owner-1", session: "session-1", epoch: 1 }
+  const state = {
+    exists: true, foregrounded: true, currentUrl: "https://example.com/", process: "isolated", storage: "isolated",
+    owner: "owner-1", session: "session-1", epoch: 1, title: "Example", pageError: null,
+    progress: 0, textZoom: 1, pageScale: null,
+  }
+  for (const bad of [{ ...state, progress: -1 }, { ...state, textZoom: 0 }, { ...state, textZoom: -1 }, { ...state, pageScale: 0 }, { ...state, pageScale: -0.5 }]) {
+    reply = bad
+    assert.strictEqual(try promise(() => failureOf(surfaceState(realm, "surface-1", plugin as never))), "MalformedReply")
+  }
+  reply = state
+  assert.strictEqual((try promise(() => surfaceState(realm, "surface-1", plugin as never))).progress, 0)
+  reply = { ...state, progress: 100, textZoom: 1.5, pageScale: 2 }
+  assert.strictEqual((try promise(() => surfaceState(realm, "surface-1", plugin as never))).pageScale, 2)
+})
