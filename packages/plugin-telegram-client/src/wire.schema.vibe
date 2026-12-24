@@ -72,12 +72,13 @@ export const MessageEntityTypeWire = Schema.Literals([
   "customEmoji",
 ])
 
+const EntityText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const MessageEntityWire = Schema.Struct({
   type: MessageEntityTypeWire,
   offset: Count,
   length: Id,
-  url: Schema.optionalKey(Text),
-  language: Schema.optionalKey(Text),
+  url: Schema.optionalKey(EntityText),
+  language: Schema.optionalKey(EntityText),
   userId: Schema.optionalKey(Id),
   documentId: Schema.optionalKey(PhotoVersionWire),
   collapsed: Schema.optionalKey(Schema.Boolean),
