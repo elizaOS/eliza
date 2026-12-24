@@ -92,38 +92,6 @@ export const WebPageWire = Schema.Struct({
   photo: Schema.optionalKey(MessageMediaWire),
 })
 
-export const InlineButtonWire = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("callback"), text: Text, data: Text }),
-  Schema.Struct({ kind: Schema.Literal("url"), text: Text, url: Text }),
-  Schema.Struct({ kind: Schema.Literal("webApp"), text: Text, url: Text }),
-  Schema.Struct({ kind: Schema.Literal("switchInline"), text: Text, query: Text, samePeer: Schema.optionalKey(Schema.Boolean) }),
-])
-
-export const ReplyMarkupWire = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("inline"),
-    rows: Schema.Array(Schema.Array(InlineButtonWire)),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("keyboard"),
-    rows: Schema.Array(Schema.Array(Text)),
-    resize: Schema.optionalKey(Schema.Boolean),
-    singleUse: Schema.optionalKey(Schema.Boolean),
-    selective: Schema.optionalKey(Schema.Boolean),
-    placeholder: Schema.optionalKey(Text),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("hide"),
-    selective: Schema.optionalKey(Schema.Boolean),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("forceReply"),
-    singleUse: Schema.optionalKey(Schema.Boolean),
-    selective: Schema.optionalKey(Schema.Boolean),
-    placeholder: Schema.optionalKey(Text),
-  }),
-])
-
 module urlHost {
   /** @throws {never} */
   export function parseUrl(raw: string): URL | undefined {
@@ -156,6 +124,54 @@ export const HttpsUrlWire = Schema.String.check(
     },
   }),
 )
+
+const safeLinkProtocols: ReadonlySet<string> = new Set(["https:", "http:", "tg:", "mailto:"])
+
+const SafeLinkUrlWire = Schema.String.check(
+  Schema.makeFilter((raw) => {
+    if (raw === "" || raw.length > telegramMaxUrlLength || /\s/.test(raw)) return false
+    const parsed = parseUrl(raw)
+    if (parsed === undefined || !safeLinkProtocols.has(parsed.protocol)) return false
+    return (parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.hostname !== ""
+  }, {
+    expected: "a safe link URL",
+    arbitraryConstraint: {
+      patterns: [{ source: "^https://[a-z]{3,8}\.test/[a-z0-9._/-]{0,16}$", flags: "" }],
+    },
+  }),
+)
+
+export const InlineButtonWire = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("callback"), text: Text, data: Text }),
+  Schema.Struct({ kind: Schema.Literal("url"), text: Text, url: SafeLinkUrlWire }),
+  Schema.Struct({ kind: Schema.Literal("webApp"), text: Text, url: Text }),
+  Schema.Struct({ kind: Schema.Literal("switchInline"), text: Text, query: Text, samePeer: Schema.optionalKey(Schema.Boolean) }),
+])
+
+export const ReplyMarkupWire = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("inline"),
+    rows: Schema.Array(Schema.Array(InlineButtonWire)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("keyboard"),
+    rows: Schema.Array(Schema.Array(Text)),
+    resize: Schema.optionalKey(Schema.Boolean),
+    singleUse: Schema.optionalKey(Schema.Boolean),
+    selective: Schema.optionalKey(Schema.Boolean),
+    placeholder: Schema.optionalKey(Text),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("hide"),
+    selective: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("forceReply"),
+    singleUse: Schema.optionalKey(Schema.Boolean),
+    selective: Schema.optionalKey(Schema.Boolean),
+    placeholder: Schema.optionalKey(Text),
+  }),
+])
 
 export const BotCallbackDataWire = Schema.String.check(
   Schema.isMinLength(4),
