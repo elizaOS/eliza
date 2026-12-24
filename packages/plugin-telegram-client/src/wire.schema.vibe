@@ -229,7 +229,8 @@ export const ChatWire = Schema.Struct({
   readInboxMaxId: Count, lastMessage: Schema.optionalKey(MessageWire),
 })
 
-export const FolderWire = Schema.Struct({ id: Id, title: Text })
+const FolderTitleText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+export const FolderWire = Schema.Struct({ id: Id, title: FolderTitleText })
 
 export const FilterWire = Schema.Literals(["all", "unread", "personal", "groups", "channels", "archived", "folder"])
 
