@@ -358,62 +358,6 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
   }))
 })
 
-it.effect("REMINDERS_MANAGE refuses to add to or toggle a stored reminder holding more than fifty subtasks (spec/reminders/editor.md, \"Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded\")", () => effect {
-  const dir = scratch()
-  const earlier: RemindersSnapshot = {
-    version: 7, updatedAtMs: start, deletedAgentTaskIds: [],
-    lists: [{ id: "default", name: "Reminders", color: "blue", icon: "list", isDefault: true, order: 0, createdAtMs: start, updatedAtMs: start }],
-    items: [{
-      id: "rem-many", listId: "default", title: "Many steps", notes: "", dueDate: null, dueMinute: null, alertMinutes: null, recurrence: "none", priority: "none",
-      flagged: false, subtasks: Array.from({ length: 51 }, (_, index) => ({ id: `sub-${index + 1}`, title: `Step ${index + 1}`, done: false })),
-      completed: false, completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null, agentTaskId: null, revision: 1, createdAtMs: start, updatedAtMs: start,
-    }],
-  }
-  const phone = phoneOver(dir, scheduler().port, writeImportFile(dir, earlier))
-  const action = remindersAction(phone.book)
-  const said = try tryPromise(async () => {
-    const run = async (parameters: Record<string, string>) => (await action.handler(runtime, message(), undefined, { parameters })) ?? { success: false }
-    const added = await run({ op: "add_subtask", title: "Many steps", subtaskTitle: "Step 52" })
-    const toggled = await run({ op: "toggle_subtask", title: "Many steps", subtaskTitle: "Step 1" })
-    return {
-      added: { success: added.success, text: added.text },
-      toggled: { success: toggled.success, text: toggled.text },
-    }
-  })
-  try Effect.try(() => assert.deepStrictEqual(said, {
-    added: { success: false, text: "\"Many steps\" holds 51 subtasks, more than the 50 a reminder can hold, so nothing was changed." },
-    toggled: { success: false, text: "\"Many steps\" holds 51 subtasks, more than the 50 a reminder can hold, so nothing was changed." },
-  }))
-})
-
-it.effect("The reminders routes refuse more than fifty subtasks on create and patch and store nothing (spec/reminders/editor.md, \"Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded\")", () => effect {
-  const dir = scratch()
-  const phone = phoneOver(dir, scheduler().port)
-  const many = Array.from({ length: 51 }, (_, index) => `Step ${index + 1}`)
-  const said = try tryPromise(async () => {
-    const refusedCreate = await phone.call("POST", "/api/reminders/items", { title: "Too many steps", subtasks: many })
-    const afterCreate = bodySnapshot(await phone.call("GET", "/api/reminders")).items
-    const created = await phone.call("POST", "/api/reminders/items", { title: "One step", subtasks: ["Only step"] })
-    const item = itemOf(created)
-    const refusedPatch = await phone.call("PATCH", `/api/reminders/items/${item.id}`, { subtasks: many })
-    const afterPatch = bodySnapshot(await phone.call("GET", "/api/reminders")).items
-    return {
-      refusedCreate: { status: refusedCreate.status, body: refusedCreate.body },
-      afterCreate: afterCreate.map((entry) => entry.title),
-      created: created.status,
-      refusedPatch: { status: refusedPatch.status, body: refusedPatch.body },
-      stored: afterPatch.map((entry) => ({ title: entry.title, subtasks: entry.subtasks.map((sub) => sub.title) })),
-    }
-  })
-  try Effect.try(() => assert.deepStrictEqual(said, {
-    refusedCreate: { status: 400, body: { error: "invalid_reminder_subtasks" } },
-    afterCreate: [],
-    created: 201,
-    refusedPatch: { status: 400, body: { error: "invalid_reminder_subtasks" } },
-    stored: [{ title: "One step", subtasks: ["Only step"] }],
-  }))
-})
-
 it.effect("Import saved reminder lists into the agent (spec/reminders/lists.md, \"The saved document is imported once, exactly, and never over the current lists\")", () => effect {
   const earlier: RemindersSnapshot = {
     version: 7, updatedAtMs: start, deletedAgentTaskIds: [],
@@ -837,3 +781,60 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
+
+it.effect("REMINDERS_MANAGE refuses to add to or toggle a stored reminder holding more than fifty subtasks (spec/reminders/editor.md, \"Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded\")", () => effect {
+  const dir = scratch()
+  const earlier: RemindersSnapshot = {
+    version: 7, updatedAtMs: start, deletedAgentTaskIds: [],
+    lists: [{ id: "default", name: "Reminders", color: "blue", icon: "list", isDefault: true, order: 0, createdAtMs: start, updatedAtMs: start }],
+    items: [{
+      id: "rem-many", listId: "default", title: "Many steps", notes: "", dueDate: null, dueMinute: null, alertMinutes: null, recurrence: "none", priority: "none",
+      flagged: false, subtasks: Array.from({ length: 51 }, (_, index) => ({ id: `sub-${index + 1}`, title: `Step ${index + 1}`, done: false })),
+      completed: false, completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null, agentTaskId: null, revision: 1, createdAtMs: start, updatedAtMs: start,
+    }],
+  }
+  const phone = phoneOver(dir, scheduler().port, writeImportFile(dir, earlier))
+  const action = remindersAction(phone.book)
+  const said = try tryPromise(async () => {
+    const run = async (parameters: Record<string, string>) => (await action.handler(runtime, message(), undefined, { parameters })) ?? { success: false }
+    const added = await run({ op: "add_subtask", title: "Many steps", subtaskTitle: "Step 52" })
+    const toggled = await run({ op: "toggle_subtask", title: "Many steps", subtaskTitle: "Step 1" })
+    return {
+      added: { success: added.success, text: added.text },
+      toggled: { success: toggled.success, text: toggled.text },
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    added: { success: false, text: "\"Many steps\" holds 51 subtasks, more than the 50 a reminder can hold, so nothing was changed." },
+    toggled: { success: false, text: "\"Many steps\" holds 51 subtasks, more than the 50 a reminder can hold, so nothing was changed." },
+  }))
+})
+
+it.effect("The reminders routes refuse more than fifty subtasks on create and patch and store nothing (spec/reminders/editor.md, \"Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded\")", () => effect {
+  const dir = scratch()
+  const phone = phoneOver(dir, scheduler().port)
+  const many = Array.from({ length: 51 }, (_, index) => `Step ${index + 1}`)
+  const said = try tryPromise(async () => {
+    const refusedCreate = await phone.call("POST", "/api/reminders/items", { title: "Too many steps", subtasks: many })
+    const afterCreate = bodySnapshot(await phone.call("GET", "/api/reminders")).items
+    const created = await phone.call("POST", "/api/reminders/items", { title: "One step", subtasks: ["Only step"] })
+    const item = itemOf(created)
+    const refusedPatch = await phone.call("PATCH", `/api/reminders/items/${item.id}`, { subtasks: many })
+    const afterPatch = bodySnapshot(await phone.call("GET", "/api/reminders")).items
+    return {
+      refusedCreate: { status: refusedCreate.status, body: refusedCreate.body },
+      afterCreate: afterCreate.map((entry) => entry.title),
+      created: created.status,
+      refusedPatch: { status: refusedPatch.status, body: refusedPatch.body },
+      stored: afterPatch.map((entry) => ({ title: entry.title, subtasks: entry.subtasks.map((sub) => sub.title) })),
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    refusedCreate: { status: 400, body: { error: "invalid_reminder_subtasks" } },
+    afterCreate: [],
+    created: 201,
+    refusedPatch: { status: 400, body: { error: "invalid_reminder_subtasks" } },
+    stored: [{ title: "One step", subtasks: ["Only step"] }],
+  }))
+})
+
