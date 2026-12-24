@@ -26,6 +26,7 @@ module fake {
       readonly progressiveSizes?: readonly number[]
       readonly ttlSeconds?: number
       readonly staleRef?: boolean
+      readonly spoiler?: boolean
     }
     | {
       readonly kind: "document"
@@ -38,6 +39,13 @@ module fake {
       readonly declaredSize?: number
       readonly ttlSeconds?: number
       readonly staleRef?: boolean
+      readonly duration?: number
+      readonly title?: string
+      readonly performer?: string
+      readonly alt?: string
+      readonly voice?: boolean
+      readonly round?: boolean
+      readonly spoiler?: boolean
     }
     | {
       readonly kind: "webpage"
@@ -396,16 +404,26 @@ module fake {
             : [{ _: "photoSize", type: "x", w: media.width, h: media.height, size }]
         return {
           _: "messageMediaPhoto",
+          ...(media.spoiler === true ? { spoiler: true } : {}),
           ...(media.ttlSeconds === undefined ? {} : { ttlSeconds: media.ttlSeconds }),
           photo: { _: "photo", id: Long.fromNumber(media.id), accessHash: accessHash(media.id), fileReference, date: base, sizes, dcId: 2 },
         }
       }
       const attributes: tl.TypeDocumentAttribute[] = [
         ...(media.name === undefined ? [] : [{ _: "documentAttributeFilename" as const, fileName: media.name }]),
-        ...(media.width === undefined || media.height === undefined ? [] : [{ _: "documentAttributeImageSize" as const, w: media.width, h: media.height }]),
+        ...(media.round === true && media.width !== undefined && media.height !== undefined
+          ? [{ _: "documentAttributeVideo" as const, duration: media.duration ?? 0, w: media.width, h: media.height, roundMessage: true }]
+          : media.width === undefined || media.height === undefined ? [] : [{ _: "documentAttributeImageSize" as const, w: media.width, h: media.height }]),
+        ...(media.voice === true || media.title !== undefined || media.performer !== undefined
+          ? [{ _: "documentAttributeAudio" as const, duration: media.duration ?? 0, ...(media.voice === true ? { voice: true } : {}), ...(media.title === undefined ? {} : { title: media.title }), ...(media.performer === undefined ? {} : { performer: media.performer }) }]
+          : []),
+        ...(media.alt === undefined ? [] : [{ _: "documentAttributeSticker" as const, alt: media.alt, stickerset: { _: "inputStickerSetEmpty" as const } }]),
       ]
       return {
         _: "messageMediaDocument",
+        ...(media.spoiler === true ? { spoiler: true } : {}),
+        ...(media.voice === true ? { voice: true } : {}),
+        ...(media.round === true ? { round: true } : {}),
         ...(media.ttlSeconds === undefined ? {} : { ttlSeconds: media.ttlSeconds }),
         document: {
           _: "document", id: Long.fromNumber(media.id), accessHash: accessHash(media.id), fileReference, date: base,
