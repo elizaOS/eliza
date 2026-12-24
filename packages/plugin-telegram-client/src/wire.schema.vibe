@@ -83,8 +83,54 @@ export const MessageEntityWire = Schema.Struct({
   collapsed: Schema.optionalKey(Schema.Boolean),
 })
 
+module urlHost {
+  /** @throws {never} */
+  export function parseUrl(raw: string): URL | undefined {
+    try {
+      return new URL(raw)
+    } catch {
+      return undefined
+    }
+  }
+}
+import { parseUrl } from urlHost
+
+export const telegramMaxUrlLength = 2048
+
+export function parseTelegramUrl(raw: string): URL | undefined {
+  return parseUrl(raw)
+}
+
+export function isHttpsUrl(raw: string): boolean {
+  if (raw === "" || raw.length > telegramMaxUrlLength || /\s/.test(raw)) return false
+  const parsed = parseUrl(raw)
+  return parsed !== undefined && parsed.protocol === "https:" && parsed.hostname !== ""
+}
+
+export const HttpsUrlWire = Schema.String.check(
+  Schema.makeFilter(isHttpsUrl, {
+    expected: "an https URL with a hostname",
+    arbitraryConstraint: {
+      patterns: [{ source: "^https://[a-z]{3,8}\\.test/[a-z0-9._/-]{0,16}$", flags: "" }],
+    },
+  }),
+)
+
+const HttpUrlWire = Schema.String.check(
+  Schema.makeFilter((raw) => {
+    if (raw === "" || raw.length > telegramMaxUrlLength || /\s/.test(raw)) return false
+    const parsed = parseUrl(raw)
+    return parsed !== undefined && (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.hostname !== ""
+  }, {
+    expected: "an http or https URL with a hostname",
+    arbitraryConstraint: {
+      patterns: [{ source: "^https://[a-z]{3,8}\.test/[a-z0-9._/-]{0,16}$", flags: "" }],
+    },
+  }),
+)
+
 export const WebPageWire = Schema.Struct({
-  url: Text,
+  url: HttpUrlWire,
   displayUrl: Schema.optionalKey(Text),
   siteName: Schema.optionalKey(Text),
   title: Schema.optionalKey(Text),
@@ -123,39 +169,6 @@ export const ReplyMarkupWire = Schema.Union([
     placeholder: Schema.optionalKey(Text),
   }),
 ])
-
-module urlHost {
-  /** @throws {never} */
-  export function parseUrl(raw: string): URL | undefined {
-    try {
-      return new URL(raw)
-    } catch {
-      return undefined
-    }
-  }
-}
-import { parseUrl } from urlHost
-
-export const telegramMaxUrlLength = 2048
-
-export function parseTelegramUrl(raw: string): URL | undefined {
-  return parseUrl(raw)
-}
-
-export function isHttpsUrl(raw: string): boolean {
-  if (raw === "" || raw.length > telegramMaxUrlLength || /\s/.test(raw)) return false
-  const parsed = parseUrl(raw)
-  return parsed !== undefined && parsed.protocol === "https:" && parsed.hostname !== ""
-}
-
-export const HttpsUrlWire = Schema.String.check(
-  Schema.makeFilter(isHttpsUrl, {
-    expected: "an https URL with a hostname",
-    arbitraryConstraint: {
-      patterns: [{ source: "^https://[a-z]{3,8}\\.test/[a-z0-9._/-]{0,16}$", flags: "" }],
-    },
-  }),
-)
 
 export const BotCallbackDataWire = Schema.String.check(
   Schema.isMinLength(4),
