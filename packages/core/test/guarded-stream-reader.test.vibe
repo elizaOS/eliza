@@ -1,0 +1,225 @@
+// spec/core/guardedStream.md, "Story: Retain incomplete sensitive text across stream chunks"; spec/core/guardedStream.md, "Appending and releasing conserve every source character"
+import { assert, describe, it } from "@effect/vitest"
+import { GuardedStreamScanner, PseudonymSession, SecretSwapSession } from "../src/index.vibe"
+import { findSafeCut, transformGuardedText } from "../src/security/guarded-stream.vibe"
+
+const posing = (value: unknown): never => value as never
+
+const NOTHING = { safe: "", visible: "" }
+
+const stubSecretSession = () => ({
+  maxTokenLength: 40,
+  entries: [{ value: "s3cr3t-value-123", placeholder: "__ELIZA_SECRET_x_1__" }],
+  substituteText: (text: string) => text.split("s3cr3t-value-123").join("__ELIZA_SECRET_x_1__"),
+  restoreUserReplyText: (text: string) => text.split("__ELIZA_SECRET_x_1__").join("s3cr3t-value-123"),
+})
+
+describe("guarded stream scanner reader", () => {
+  it("keeps genuine sessions, chunks, and retention as a positive control", () => {
+    const scanner = new GuardedStreamScanner({
+      secretSession: new SecretSwapSession({
+        stableKey: "guarded-stream-reader",
+        knownSecrets: { MY_API_KEY: "s3cr3t-value-123" },
+      }),
+      piiSession: new PseudonymSession(),
+    })
+    const first = scanner.push("the value is s3cr3t-value-123")
+    assert.deepStrictEqual(first, NOTHING)
+    const rest = scanner.push(" and more words follow after it here ")
+    const tail = scanner.flush()
+    const safe = rest.safe + tail.safe
+    const visible = rest.visible + tail.visible
+    assert.isFalse(safe.includes("s3cr3t-value-123"))
+    assert.isTrue(safe.includes("__ELIZA_"))
+    assert.isTrue(visible.includes("s3cr3t-value-123"))
+    const plain = new GuardedStreamScanner({})
+    assert.deepStrictEqual(plain.push("greetings everyone "), {
+      safe: "greetings everyone ",
+      visible: "greetings everyone ",
+    })
+    assert.deepStrictEqual(plain.flush(), NOTHING)
+  })
+
+  it("reads null, primitive, and throwing options as no sessions without throwing", () => {
+    for (const bad of [null, undefined, 42, "options", true]) {
+      const scanner = new GuardedStreamScanner(posing(bad))
+      assert.deepStrictEqual(scanner.push("greetings everyone "), {
+        safe: "greetings everyone ",
+        visible: "greetings everyone ",
+      })
+      assert.deepStrictEqual(scanner.flush(), NOTHING)
+    }
+    const throwing = new GuardedStreamScanner(posing({
+      get secretSession() {
+        throw new Error("boom")
+      },
+    }))
+    assert.deepStrictEqual(throwing.flush(), NOTHING)
+  })
+
+  it("ignores non-string chunks instead of coercing them into the stream", () => {
+    let invoked = 0
+    const badChunks: unknown[] = [
+      12345,
+      ["alpha", "beta"],
+      true,
+      Symbol("chunk"),
+      null,
+      undefined,
+      {
+        toString: () => {
+          invoked += 1
+          return "manufactured "
+        },
+      },
+    ]
+    for (const bad of badChunks) {
+      const scanner = new GuardedStreamScanner({})
+      assert.deepStrictEqual(scanner.push(posing(bad)), NOTHING)
+      assert.deepStrictEqual(scanner.flush(), NOTHING)
+    }
+    assert.strictEqual(invoked, 0)
+  })
+
+  it("drops posing sessions and snapshots genuine session methods once", () => {
+    const posingScanner = new GuardedStreamScanner(posing({
+      secretSession: { maxTokenLength: 0, entries: [] },
+    }))
+    posingScanner.push("greetings ")
+    assert.deepStrictEqual(posingScanner.flush(), { safe: "greetings ", visible: "greetings " })
+
+    const stub = stubSecretSession()
+    const scanner = new GuardedStreamScanner(posing({ secretSession: stub }))
+    stub.substituteText = () => "SWAPPED"
+    scanner.push("use s3cr3t-value-123 now ")
+    assert.deepStrictEqual(scanner.flush(), {
+      safe: "use __ELIZA_SECRET_x_1__ now ",
+      visible: "use s3cr3t-value-123 now ",
+    })
+  })
+
+  it("fails closed on non-string substitute results and keeps safe text on non-string restore results", () => {
+    const badSubstitute = stubSecretSession()
+    badSubstitute.substituteText = posing(() => 42)
+    const first = new GuardedStreamScanner(posing({ secretSession: badSubstitute }))
+    first.push("greetings ")
+    assert.deepStrictEqual(first.flush(), NOTHING)
+
+    const badRestore = stubSecretSession()
+    badRestore.restoreUserReplyText = posing(() => 42)
+    const second = new GuardedStreamScanner(posing({ secretSession: badRestore }))
+    second.push("greetings ")
+    assert.deepStrictEqual(second.flush(), { safe: "greetings ", visible: "greetings " })
+  })
+
+  it("retains pending text until flush when session state is unreadable", () => {
+    const mutations: ((session: ReturnType<typeof stubSecretSession>) => void)[] = [
+      (session) => {
+        session.maxTokenLength = -5
+      },
+      (session) => {
+        session.maxTokenLength = Number.NaN
+      },
+      (session) => {
+        session.maxTokenLength = Number.POSITIVE_INFINITY
+      },
+      (session) => {
+        session.maxTokenLength = posing("0")
+      },
+      (session) => {
+        Object.defineProperty(session, "maxTokenLength", {
+          get() {
+            throw new Error("boom")
+          },
+        })
+      },
+      (session) => {
+        session.entries = posing("abc")
+      },
+      (session) => {
+        Object.defineProperty(session, "entries", {
+          get() {
+            throw new Error("boom")
+          },
+        })
+      },
+    ]
+    for (const mutate of mutations) {
+      const stub = stubSecretSession()
+      mutate(stub)
+      const scanner = new GuardedStreamScanner(posing({ secretSession: stub }))
+      assert.deepStrictEqual(
+        scanner.push("the value is s3cr3t-value-123 and more words here "),
+        NOTHING,
+      )
+      assert.isTrue(scanner.flush().safe.includes("__ELIZA_SECRET_x_1__"))
+    }
+  })
+
+  it("raises a too-small retention window to the longest genuine token key", () => {
+    const stub = stubSecretSession()
+    stub.maxTokenLength = 0
+    const scanner = new GuardedStreamScanner(posing({ secretSession: stub }))
+    assert.deepStrictEqual(scanner.push("prefix s3cr3t-value-12"), NOTHING)
+  })
+
+  it("skips posing entries without invoking their accessors", () => {
+    let invoked = 0
+    const stub = stubSecretSession()
+    stub.entries = posing([
+      null,
+      42,
+      { value: 123, placeholder: null },
+      {
+        get value() {
+          invoked += 1
+          return "hidden-value-99"
+        },
+        placeholder: "__ELIZA_SECRET_y_2__",
+      },
+      ...stub.entries,
+    ])
+    const scanner = new GuardedStreamScanner(posing({ secretSession: stub }))
+    scanner.push("greetings everyone this is a long enough sentence with words and more ")
+    assert.strictEqual(invoked, 0)
+    assert.strictEqual(typeof scanner.flush().safe, "string")
+  })
+
+  it("reads findSafeCut inputs through the same reader", () => {
+    assert.strictEqual(findSafeCut(posing(42), 0, () => []), 0)
+    assert.strictEqual(findSafeCut("greetings everyone ", -5, () => []), 0)
+    assert.strictEqual(findSafeCut("greetings everyone ", Number.NaN, () => []), 0)
+    assert.strictEqual(findSafeCut("greetings everyone ", posing("0"), () => []), 0)
+    assert.strictEqual(findSafeCut("greetings everyone ", 0, () => {
+      throw new Error("boom")
+    }), 0)
+    assert.strictEqual(findSafeCut("greetings everyone ", 0, posing(() => "abc")), 0)
+    assert.strictEqual(findSafeCut("greetings everyone ", 0, posing(null)), 0)
+    assert.strictEqual(findSafeCut("greetings everyone ", 0, () => []), 19)
+    assert.strictEqual(findSafeCut("greetings everyone ", 0, posing(() => [42, null, ""])), 19)
+  })
+
+  it.effect("reads transformGuardedText sessions and raw text through the same reader", effect () => {
+    const genuine = try transformGuardedText(
+      new SecretSwapSession({
+        stableKey: "guarded-stream-reader",
+        knownSecrets: { MY_API_KEY: "s3cr3t-value-123" },
+      }),
+      null,
+      "use s3cr3t-value-123 now",
+    )
+    assert.isFalse(genuine.safe.includes("s3cr3t-value-123"))
+    assert.isTrue(genuine.visible.includes("s3cr3t-value-123"))
+    const posingRaw = try transformGuardedText(null, null, posing(42))
+    assert.deepStrictEqual(posingRaw, NOTHING)
+    const posingSession = try transformGuardedText(
+      posing({ maxTokenLength: 0, entries: [] }),
+      null,
+      "greetings everyone",
+    )
+    assert.deepStrictEqual(posingSession, {
+      safe: "greetings everyone",
+      visible: "greetings everyone",
+    })
+  })
+})
