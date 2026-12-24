@@ -2,34 +2,71 @@
 import { contexts } from "../../gen/core__contexts.effect.vibe"
 import type { AgentContext, FirstPartyAgentContext } from "../types/contexts.vibe"
 
-export const FIRST_PARTY_CONTEXT_IDS: readonly FirstPartyAgentContext[] = contexts.map((context) =>
-  context.replace(/(?<=.)[A-Z]/g, "_$&").toLowerCase() as FirstPartyAgentContext)
+export const FIRST_PARTY_CONTEXT_IDS: readonly FirstPartyAgentContext[] = Object.freeze(contexts.map((context) =>
+  context.replace(/(?<=.)[A-Z]/g, "_$&").toLowerCase() as FirstPartyAgentContext))
 
 export const CONTEXT_ALIASES: Readonly<
   Record<string, readonly AgentContext[]>
 > = Object.freeze({
-  money: ["finance", "wallet", "crypto"],
-  balance: ["finance", "wallet", "crypto"],
-  balances: ["finance", "wallet", "crypto"],
-  portfolio: ["finance", "wallet", "crypto"],
-  web3: ["crypto", "wallet", "finance"],
-  defi: ["crypto", "wallet", "finance"],
+  money: Object.freeze(["finance", "wallet", "crypto"] as AgentContext[]),
+  balance: Object.freeze(["finance", "wallet", "crypto"] as AgentContext[]),
+  balances: Object.freeze(["finance", "wallet", "crypto"] as AgentContext[]),
+  portfolio: Object.freeze(["finance", "wallet", "crypto"] as AgentContext[]),
+  web3: Object.freeze(["crypto", "wallet", "finance"] as AgentContext[]),
+  defi: Object.freeze(["crypto", "wallet", "finance"] as AgentContext[]),
 })
 
+function readContextWord(value: unknown): string | undefined {
+  return typeof value === "string"
+    ? value.trim().toLowerCase().replace(/[\s-]+/g, "_")
+    : undefined
+}
+
+function ownDataEntry(list: readonly unknown[], index: number): unknown {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(list, index)
+    return descriptor && "value" in descriptor ? descriptor.value : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function normalizeContextId(context: string): AgentContext {
-  return context
-    .trim()
-    .toLowerCase()
-    .replace(/[\s-]+/g, "_") as AgentContext
+  return (readContextWord(context) ?? "") as AgentContext
 }
 
 export function expandContextAliases(context: AgentContext): AgentContext[] {
-  const normalized = normalizeContextId(context)
-  return Object.hasOwn(CONTEXT_ALIASES, normalized) ? [...CONTEXT_ALIASES[normalized]] : [normalized]
+  const normalized = readContextWord(context)
+  if (normalized === undefined) return []
+  return Object.hasOwn(CONTEXT_ALIASES, normalized)
+    ? [...CONTEXT_ALIASES[normalized]]
+    : [normalized as AgentContext]
 }
 
 export function normalizeContextList(
   contexts: readonly AgentContext[] | undefined,
 ): AgentContext[] {
-  return [...new Set(contexts?.flatMap(expandContextAliases))]
+  if (!Array.isArray(contexts)) return []
+  const normalized: AgentContext[] = []
+  const seen = new Set<AgentContext>()
+  let length = 0
+  try {
+    length = contexts.length
+  } catch {
+    return []
+  }
+  for (let index = 0; index < length; index += 1) {
+    const word = readContextWord(ownDataEntry(contexts, index))
+    if (word === undefined) continue
+    const expanded = Object.hasOwn(CONTEXT_ALIASES, word)
+      ? CONTEXT_ALIASES[word]
+      : [word as AgentContext]
+    for (const context of expanded) {
+      if (!seen.has(context)) {
+        seen.add(context)
+        normalized.push(context)
+      }
+    }
+  }
+  return normalized
 }
