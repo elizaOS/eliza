@@ -3,11 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+export function compareTrustSourceNames(left, right) {
+  return left.localeCompare(right) || (left < right ? -1 : left > right ? 1 : 0);
+}
 function inventory(directory, prefix = "") {
   const result = new Map();
   for (const item of fs
     .readdirSync(directory, { withFileTypes: true })
-    .sort((a, b) => a.name.localeCompare(b.name))) {
+    .sort((a, b) => compareTrustSourceNames(a.name, b.name))) {
     const relative = prefix + item.name;
     const absolute = path.join(directory, item.name);
     if (item.isDirectory()) {
@@ -53,7 +56,7 @@ export function composeTrustSource({
   if (testDirectory)
     for (const item of fs
       .readdirSync(testDirectory, { withFileTypes: true })
-      .sort((a, b) => a.name.localeCompare(b.name))) {
+      .sort((a, b) => compareTrustSourceNames(a.name, b.name))) {
       if (!item.name.endsWith("_test.go")) continue;
       if (!item.isFile() || expected.has(item.name))
         throw new Error("Invalid or colliding OTA compatibility test");
@@ -66,7 +69,7 @@ export function composeTrustSource({
   for (const bytes of [
     Buffer.from(encoded),
     ...[...expected]
-      .sort(([a], [b]) => a.localeCompare(b))
+      .sort(([a], [b]) => compareTrustSourceNames(a, b))
       .flatMap(([name, bytes]) => [Buffer.from(name), bytes]),
   ])
     digest.update(`${bytes.length}:`).update(bytes);
