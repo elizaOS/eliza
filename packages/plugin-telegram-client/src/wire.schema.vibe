@@ -193,7 +193,7 @@ export const AuthWire = Schema.Struct({
 })
 
 export const PersonWire = Schema.Struct({
-  id: Id, firstName: Text, lastName: Schema.optionalKey(Text), username: Schema.optionalKey(Text), phone: Schema.optionalKey(Text),
+  id: Id, firstName: Text, lastName: Schema.optionalKey(Text), username: Schema.optionalKey(Text), phone: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed())),
   photoVersion: Schema.optionalKey(PhotoVersionWire),
 })
 
