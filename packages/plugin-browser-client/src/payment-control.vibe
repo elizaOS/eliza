@@ -47,6 +47,8 @@ const ADD_TO_CART_PATTERN = /\b(?:add\s+to\s+(?:cart|bag|basket))\b/iu
 const FUNDING_CLASSIFICATION_PATTERN = /\b(?:card|credit|debit|bank|account|routing|iban|cvv|cvc|iban|ach)\b/iu
 const QUALIFYING_TOTAL_PATTERN = /\b(?:order\s+total|grand\s+total|total\s+price|total\s+to\s+pay|total\s+today|subtotal)\s*:?\s*(?:[$€£¥₹₩]|USD|EUR|GBP)?\s*\d[\d,]*(?:\.\d{1,2})?/giu
 const EXCLUDED_TOTAL_MODIFIER_PATTERN = /\b(?:still\s+due|owed|outstanding)\b/iu
+const ADJACENT_EXCLUDED_MODIFIER_AFTER_PATTERN = /^\s*(?:[:;,/\\|•—–-]\s*)?(?:still\s+due|owed|outstanding)\b/iu
+const ADJACENT_EXCLUDED_MODIFIER_BEFORE_PATTERN = /\b(?:still\s+due|owed|outstanding)\s*(?:[:;,/\\|•—–-]\s*)?$/iu
 const TOTAL_CLAUSE_BOUNDARY_PATTERN = /[\r\n\t;!?|•—–:\/]/u
 const OPT_IN_WORDS_PATTERN = /\b(?:subscribe|auto[-\s]?renew|recurring|save\s+card|marketing|newsletter|protect|insurance|warranty|add[-\s]?on|tip|donation|membership|terms|charge)\b/iu
 
@@ -115,8 +117,14 @@ function hasQualifyingPageTotal(pageText: string): boolean {
   for (const match of pageText.matchAll(QUALIFYING_TOTAL_PATTERN)) {
     const start = match.index
     if (start === undefined) continue
-    const clause = localTotalClause(pageText, start, start + match[0].length)
-    if (!EXCLUDED_TOTAL_MODIFIER_PATTERN.test(clause)) return true
+    const end = start + match[0].length
+    const clause = localTotalClause(pageText, start, end)
+    const lineStart = pageText.lastIndexOf("\n", start - 1) + 1
+    const lineEndIndex = pageText.indexOf("\n", end)
+    const lineEnd = lineEndIndex === -1 ? pageText.length : lineEndIndex
+    const adjacentAfter = ADJACENT_EXCLUDED_MODIFIER_AFTER_PATTERN.test(pageText.slice(end, lineEnd))
+    const adjacentBefore = ADJACENT_EXCLUDED_MODIFIER_BEFORE_PATTERN.test(pageText.slice(lineStart, start))
+    if (!EXCLUDED_TOTAL_MODIFIER_PATTERN.test(clause) && !adjacentAfter && !adjacentBefore) return true
   }
   return false
 }
