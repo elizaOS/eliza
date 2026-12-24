@@ -364,7 +364,15 @@ module mtproto {
       text: raw._ === "message" ? raw.message : "", out: raw.out === true, mentioned: raw.mentioned === true,
       ...(reply === undefined ? {} : { replyTo: reply }),
       ...(raw._ === "message" && raw.editDate !== undefined ? { editDate: raw.editDate } : {}),
-      reactions: raw.reactions?.results.flatMap(({ reaction, count, chosenOrder }) => reaction._ === "reactionEmoji" ? [{ emoji: reaction.emoticon, count, chosen: chosenOrder !== undefined }] : []) ?? [],
+      reactions: raw.reactions?.results.flatMap(({ reaction, count, chosenOrder }) => {
+        const chosen = chosenOrder !== undefined
+        switch (reaction._) {
+          case "reactionEmoji": return [{ emoji: reaction.emoticon, count, chosen }]
+          case "reactionCustomEmoji": return [{ emoji: "", customEmojiId: reaction.documentId.toString(), count, chosen }]
+          case "reactionPaid": return [{ emoji: "", paid: true, count, chosen }]
+          default: return []
+        }
+      }) ?? [],
       ...(media === undefined ? {} : { media }),
       ...(entities === undefined ? {} : { entities }),
       ...(webPage === undefined ? {} : { webPage }),
