@@ -9,7 +9,8 @@ import {
 type DecisionState = DecisionParams["state"]
 import type { TurnContext } from "@elizaos/agent"
 import {
-  collectToolSearchCandidates, decisionTurnContext, plannerProfileOf, tokenize, toolSearchResult,
+  collectToolSearchCandidates, compareToolSearchCandidateIdentity, compareToolSearchCandidates,
+  decisionTurnContext, plannerProfileOf, tokenize, toolSearchResult,
   type DecisionRoutingConfig, type ToolSearchCandidate,
 } from "./planner-profile.vibe"
 
@@ -594,7 +595,7 @@ export async function classifyPreTurn(input: {
 
   const remainingSlots = Math.max(0, MAX_DECISION_QUESTIONS - Object.keys(questions).length)
   const preRankedCandidates = [...deferredActions, ...availableDeviceOps]
-    .sort((left, right) => right.lexicalScore - left.lexicalScore)
+    .sort(compareToolSearchCandidates)
     .slice(0, Math.min(remainingSlots, 32))
   const candidateQuestionKeys = new Map<string, ToolSearchCandidate>()
   for (let i = 0; i < preRankedCandidates.length; i += 1) {
@@ -680,7 +681,8 @@ export async function classifyPreTurn(input: {
       (right.combined - left.combined)
       || ((right.evalResult?.expectedScore ?? 0) - (left.evalResult?.expectedScore ?? 0))
       || ((right.evalResult?.highTailMass ?? 0) - (left.evalResult?.highTailMass ?? 0))
-      || (right.candidate.lexicalScore - left.candidate.lexicalScore),
+      || (right.candidate.lexicalScore - left.candidate.lexicalScore)
+      || compareToolSearchCandidateIdentity(left.candidate, right.candidate),
     )
     .slice(0, shortlistLimit)
 
@@ -710,7 +712,7 @@ export async function classifyPreTurn(input: {
   const shortlistedGuides: DecisionShortlistGuide[] = (config.includeAppGuide !== false && needsGuideScore >= 0.6)
     ? guideCandidates
       .filter(({ lexicalScore }) => lexicalScore > 0)
-      .sort((left, right) => right.lexicalScore - left.lexicalScore)
+      .sort(compareToolSearchCandidates)
       .slice(0, 2)
       .map((candidate) => ({
         id: String(candidate.entry.id ?? candidate.id),
@@ -764,7 +766,7 @@ export async function executeToolSearchWithDecision(
   const candidates = collectToolSearchCandidates(runtime, message, allActions, query, kind, callerRoles, group)
   const lexicalFallback = () => candidates
     .filter((candidate) => candidate.lexicalScore > 0)
-    .sort((left, right) => right.lexicalScore - left.lexicalScore)
+    .sort(compareToolSearchCandidates)
     .slice(0, limit)
     .map((candidate) => candidate.entry)
 
@@ -775,7 +777,7 @@ export async function executeToolSearchWithDecision(
   }
 
   const pool = [...candidates]
-    .sort((left, right) => right.lexicalScore - left.lexicalScore)
+    .sort(compareToolSearchCandidates)
     .slice(0, Math.min(48, MAX_DECISION_QUESTIONS))
 
   const questions: Record<string, DecisionQuestion> = {}
@@ -824,7 +826,8 @@ export async function executeToolSearchWithDecision(
       (right.decisionScore - left.decisionScore)
       || (right.evaluation.expectedScore - left.evaluation.expectedScore)
       || (right.evaluation.highTailMass - left.evaluation.highTailMass)
-      || (right.candidate.lexicalScore - left.candidate.lexicalScore),
+      || (right.candidate.lexicalScore - left.candidate.lexicalScore)
+      || compareToolSearchCandidateIdentity(left.candidate, right.candidate),
     )
     .slice(0, limit)
     .map(({ candidate }) => candidate.entry)
