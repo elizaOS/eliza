@@ -43,6 +43,13 @@ export const MessageMediaWire = Schema.Struct({
   width: Schema.optionalKey(Count),
   height: Schema.optionalKey(Count),
   name: Schema.optionalKey(Text),
+  duration: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(86400))),
+  title: Schema.optionalKey(Text),
+  performer: Schema.optionalKey(Text),
+  alt: Schema.optionalKey(Text),
+  voice: Schema.optionalKey(Schema.Boolean),
+  round: Schema.optionalKey(Schema.Boolean),
+  spoiler: Schema.optionalKey(Schema.Boolean),
 })
 export const MessageMediaDataWire = Schema.Struct({
   mime: MediaMimeWire,
