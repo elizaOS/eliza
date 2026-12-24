@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPseudonymSessionMinValueLength } from "../src/security/pii-pseudonymizer.vibe"
+
+it("NaN pseudonym session min value length falls back to the default", () => {
+  assert.strictEqual(boundedPseudonymSessionMinValueLength(Number.NaN, 2), 2)
+  assert.strictEqual(boundedPseudonymSessionMinValueLength(Number.POSITIVE_INFINITY, 2), 2)
+  assert.strictEqual(boundedPseudonymSessionMinValueLength(undefined, 2), 2)
+  assert.strictEqual(boundedPseudonymSessionMinValueLength(5, 2), 5)
+})
