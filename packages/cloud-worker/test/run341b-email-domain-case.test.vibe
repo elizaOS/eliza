@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { domainOfEmail } from "../src/identity/accounts.vibe"
+
+it("An email domain reads in one case", () => {
+  assert.strictEqual(domainOfEmail("User@EXAMPLE.COM"), "example.com")
+  assert.strictEqual(domainOfEmail("user@example.com"), "example.com")
+})
