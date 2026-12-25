@@ -45,10 +45,20 @@ export function rustLex(text: string) {
 
 export const rustCodeLines = (text: string) => rustLex(text).code;
 
+// eslint-disable-next-line no-control-regex
+export function rustLexText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function rustLexSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
 export function rustPathLiteral(text: string): string | undefined {
-  const literal = /^\s*(?:r(#*))?"([^"\r\n]+)"\1\s*,?\s*[)\]}]/.exec(text);
+  const literal = /^\s*(?:r(#*))?"([^"\r\n]+)"\1\s*,?\s*[)\]}]/.exec(rustLexText(text));
   if (!literal) return undefined;
-  const value = literal[2]!;
+  const value = rustLexText(literal[2]!);
   if (literal[1] !== undefined) return value;
   if (value.replaceAll("\\\\", "").includes("\\")) return undefined;
   return value.replaceAll("\\\\", "\\");
@@ -132,9 +142,10 @@ interface RustInclude {
 }
 
 export function rustIncludes(text: string, code?: string): (RustInclude | undefined)[] {
+  text = rustLexSource(text);
   if (!text.includes("include") && !text.includes("path")) return [];
   const files: (RustInclude | undefined)[] = [];
-  const source = code ?? rustCodeLines(text).join("\n");
+  const source = rustLexSource(code ?? rustCodeLines(text).join("\n"));
   if (source.includes("path")) {
     let depth = 0;
     for (const attr of source.matchAll(/[{}]|#\s*\[\s*(?:cfg_attr\s*\([^\]]*?,\s*)?path\s*=/g)) {
@@ -187,7 +198,7 @@ interface RustUse {
 }
 
 export function rustPaths(code: string, qualified: boolean): RustUse[] {
-  const source = code.replace(/\br#(?=[A-Za-z_])/g, "");
+  const source = rustLexSource(code).replace(/\br#(?=[A-Za-z_])/g, "");
   const uses: RustUse[] = [];
   let line = 1;
   let offset = 0;
