@@ -1,0 +1,9 @@
+import { assert, describe, it } from "@effect/vitest"
+import { allowedRecipients } from "../src/networks.vibe"
+
+describe("allowedRecipients duplicates", () => {
+  it.effect("lists each allowed recipient once however often it is named", effect () => {
+    const setting = (key: string) => key === "WALLET_TRANSFER_RECIPIENTS" ? "0xA, 0xB, 0xA" : ""
+    try Effect.try(() => assert.deepStrictEqual(allowedRecipients(setting), ["0xA", "0xB"]))
+  })
+})
