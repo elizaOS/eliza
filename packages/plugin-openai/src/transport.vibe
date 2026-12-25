@@ -1,5 +1,5 @@
 // spec/openai/index.md, "Confidential and capability requirements are routing constraints"
-import { logger, providerRetryAfterMs, type IAgentRuntime } from "@elizaos/core"
+import { joinBaseUrlPath, logger, providerRetryAfterMs, type IAgentRuntime } from "@elizaos/core"
 import { postConfidential } from "./authorization.egress.vibe"
 import { getBaseURL, getCerebrasApiKey, getCerebrasBaseURL, hasCustomBaseURL, type OpenAiCredential } from "./config.vibe"
 import { extractErrorBodyMessage, isTransientProviderError, OpenAiFailure } from "./errors.vibe"
@@ -54,7 +54,7 @@ export interface PostOptions {
 }
 
 export effect function openAiPost(options: PostOptions) {
-  const url = options.baseURL.replace(/\/+$/, "") + options.path
+  const url = joinBaseUrlPath(options.baseURL, options.path)
   if (options.apiKey === undefined && !options.allowKeyless) {
     throw new OpenAiFailure({
       reason: "No OpenAI API key is configured for the selected endpoint.",
@@ -134,7 +134,7 @@ export effect function openAiPost(options: PostOptions) {
 
 export effect function openAiJsonPost(options: PostOptions) {
   const response = try openAiPost(options)
-  const url = options.baseURL.replace(/\/+$/, "") + options.path
+  const url = joinBaseUrlPath(options.baseURL, options.path)
   return try tryPromise({
     try: (): Promise<unknown> => response.json(),
     catch: (cause) => new OpenAiFailure({

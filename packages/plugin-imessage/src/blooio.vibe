@@ -1,5 +1,5 @@
 // spec/imessage/index.md, "The Blooio key and webhook secret leave only to Blooio's API and the signature check"; spec/imessage/index.md, "Blooio needs the signed raw body, exact configured channel and a dispatchable receipt state"
-import { ElizaError } from "@elizaos/core"
+import { ElizaError, joinBaseUrlPath } from "@elizaos/core"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import {
   imessageCanDispatchWebhook,
@@ -263,8 +263,7 @@ effect function executeBlooioHttp(request: HttpClientRequest.HttpClientRequest) 
 export effect function verifyBlooioChannelEffect(
   input: VerifyBlooioChannelInput,
 ): void!ElizaError {
-  const baseUrl = (input.apiBaseUrl ?? BLOOIO_API_DEFAULT_BASE).replace(/\/+$/, "")
-  const url = `${baseUrl}/v4/channels/${encodeURIComponent(input.fromNumber)}/settings`
+  const url = joinBaseUrlPath(input.apiBaseUrl ?? BLOOIO_API_DEFAULT_BASE, `/v4/channels/${encodeURIComponent(input.fromNumber)}/settings`)
   const request = blooioAuthorized(HttpClientRequest.get(url), input.apiKey)
   const response = executeBlooioHttp(request) catch effect (cause) => {
     throw new ElizaError("Blooio channel verification failed; check connectivity and retry", {
@@ -308,11 +307,11 @@ export interface SendBlooioMessageInput {
 export effect function sendBlooioMessageEffect(
   input: SendBlooioMessageInput,
 ): IMessageSendResult!IMessageUnavailable {
-  const baseUrl = (input.apiBaseUrl ?? BLOOIO_API_DEFAULT_BASE).replace(/\/+$/, "")
   const chat = input.to.startsWith("chat_id:") ? input.to.slice("chat_id:".length) : ""
-  const url = chat === ""
-    ? `${baseUrl}/v4/messages`
-    : `${baseUrl}/v4/chats/${encodeURIComponent(chat)}/messages`
+  const url = joinBaseUrlPath(
+    input.apiBaseUrl ?? BLOOIO_API_DEFAULT_BASE,
+    chat === "" ? "/v4/messages" : `/v4/chats/${encodeURIComponent(chat)}/messages`,
+  )
   const key = input.idempotencyKey ?? `imessage-${try Effect.try({ try: () => randomId(), catch: () => new IMessageUnavailable({ stage: "id" }) })}`
   const body = JSON.stringify(
     chat === "" ? { to: input.to, from: input.from, text: input.text } : { text: input.text },

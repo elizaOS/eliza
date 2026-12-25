@@ -2,6 +2,7 @@
 import {
   ElizaError,
   isPermanentQuotaError,
+  joinBaseUrlPath,
   logger,
   ModelType,
   MODEL_PROVIDER_ATTEMPTS,
@@ -587,7 +588,7 @@ function isEventStreamResponse(response: Response): boolean {
 
 effect function openStreamingAttempt(args: AttemptExecutionBase & { readonly cerebrasMode: boolean }) {
   const { runtime, params, modelType, target, wireBody, model, attempt, reverseToolNameMap, restoreText, needsSchema, cerebrasMode, retryState } = args
-  const url = target.specEndpoint.address.replace(/\/+$/, "") + "/chat/completions"
+  const url = joinBaseUrlPath(target.specEndpoint.address, "/chat/completions")
   const postEffect = openAiPost({
     baseURL: target.specEndpoint.address,
     path: "/chat/completions",
