@@ -1,0 +1,115 @@
+// spec/agent/notificationSummaries.md, "One canonical privacy screen blocks sensitive, locked, invalid, opted-out and disabled notifications"; spec/agent/notificationSummaries.md, "Conversations stay out of promotional bundles"
+import { assert, describe, it } from "@effect/vitest"
+import { classifyNotification } from "../src/notifications/classifier.vibe"
+import {
+  readNotificationCategory,
+  readNotificationVisibility,
+  withCanonicalVisibility,
+} from "../src/notifications/words.vibe"
+
+describe("One reader for notification category and visibility words", () => {
+  it("reads a category however it is written", () => {
+    for (const [value, expected] of [
+      ["promo", "promo"],
+      ["Promo", "promo"],
+      [" promo ", "promo"],
+      ["promo.", "promo"],
+      ["\"promo\"", "promo"],
+      ["social", "social"],
+      ["Social.", "social"],
+      ["recommendation", "recommendation"],
+      ["Recommendation", "recommendation"],
+      ["recommen\u200bdation", "recommendation"],
+      ["msg", "msg"],
+      ["MSG", "msg"],
+      ["msg.", "msg"],
+      ["ｍｓｇ", "msg"],
+    ] as const) {
+      assert.strictEqual(readNotificationCategory(value), expected, value)
+    }
+    // No synonym is widened in and a negated or unknown category
+    // still names nothing, so it bundles exactly as before.
+    for (const value of [
+      "promotion",
+      "promotions",
+      "message",
+      "messages",
+      "recommended",
+      "not-promo",
+      "non-social",
+      "reminder",
+      "constructor",
+      "",
+      " ",
+      undefined,
+      null,
+      3,
+    ]) {
+      assert.strictEqual(readNotificationCategory(value), null, String(value))
+    }
+  })
+
+  it("reads a visibility however it is written", () => {
+    for (const [value, expected] of [
+      ["public", "public"],
+      ["Public", "public"],
+      ["private", "private"],
+      ["Private.", "private"],
+      ["secret", "secret"],
+      ["Secret", "secret"],
+      [" secret ", "secret"],
+      ["\"secret\"", "secret"],
+      ["ｓｅｃｒｅｔ", "secret"],
+      ["sec\u200bret", "secret"],
+    ] as const) {
+      assert.strictEqual(readNotificationVisibility(value), expected, value)
+    }
+    for (const value of [
+      "secretive",
+      "private-locked",
+      "publicized",
+      "hidden",
+      "not-secret",
+      "constructor",
+      "",
+      undefined,
+      null,
+      3,
+    ]) {
+      assert.strictEqual(readNotificationVisibility(value), null, String(value))
+    }
+  })
+
+  it("canonicalises only a known visibility in a summarize body", () => {
+    assert.deepStrictEqual(
+      withCanonicalVisibility({ id: "n1", visibility: "Secret" }),
+      { id: "n1", visibility: "secret" },
+    )
+    assert.deepStrictEqual(
+      withCanonicalVisibility({ id: "n1", visibility: "private." }),
+      { id: "n1", visibility: "private" },
+    )
+    // An unknown or absent visibility is left exactly as written,
+    // so the route refuses it exactly as before.
+    const unknown = { id: "n1", visibility: "hidden" }
+    assert.strictEqual(withCanonicalVisibility(unknown), unknown)
+    const absent = { id: "n1" }
+    assert.strictEqual(withCanonicalVisibility(absent), absent)
+    assert.strictEqual(withCanonicalVisibility("secret"), "secret")
+    assert.strictEqual(withCanonicalVisibility(null), null)
+  })
+
+  it("screens an unknown visibility as secret in the classifier, never as public", () => {
+    const base = { id: "n1", packageName: "com.example.app", title: "Hello", text: "Lunch at noon" }
+    // A raw payload naming no known visibility must not be screened as public even if it
+    // reaches the classifier without the route schema refusing it first.
+    const unknown = classifyNotification(true, [], { ...base, visibility: "hidden" as never })
+    assert.strictEqual(unknown.signal.visibility, "VisibilitySecret")
+    assert.strictEqual(unknown.sensitivity, "SensitivityVisibilitySecret")
+    const absent = classifyNotification(true, [], base)
+    assert.strictEqual(absent.signal.visibility, "VisibilityPublic")
+    assert.strictEqual(absent.sensitivity, "SensitivityClear")
+    const secret = classifyNotification(true, [], { ...base, visibility: "Secret" as never })
+    assert.strictEqual(secret.signal.visibility, "VisibilitySecret")
+  })
+})

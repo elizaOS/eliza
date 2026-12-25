@@ -11,6 +11,7 @@ import {
   type RouterMode,
   type Sensitivity,
 } from "../../gen/agent__notificationSummaries.effect.vibe"
+import { readNotificationCategory, readNotificationVisibility } from "./words.vibe"
 
 export type SensitivityName =
   | "clear"
@@ -262,7 +263,7 @@ function classifyContentSensitivity(packageName: string, fields: readonly string
 }
 
 function inferBundleHint(notice: NotificationSummaryPayload): BundleKind {
-  const category = (notice.category ?? "").trim().toLowerCase()
+  const category = readNotificationCategory(notice.category)
   if (category === "promo") return "BundlePromotions"
   if (category === "social") return "BundleSocial"
   if (category === "recommendation") return "BundleRecommendations"
@@ -277,7 +278,7 @@ function inferBundleHint(notice: NotificationSummaryPayload): BundleKind {
 }
 
 function isConversationNotice(notice: NotificationSummaryPayload): boolean {
-  return notice.isConversation === true || (notice.category ?? "").trim().toLowerCase() === "msg"
+  return notice.isConversation === true || readNotificationCategory(notice.category) === "msg"
 }
 
 export function classifyNotification(
@@ -294,7 +295,12 @@ export function classifyNotification(
     packageName: trimmedPackage,
     userUnlocked: notice.userUnlocked !== false,
     deviceLocked: notice.deviceLocked === true,
-    visibility: visibilitiesByName[notice.visibility ?? "public"],
+    // An absent visibility is public, but a present word naming no known visibility stays
+    // invalid: screened as secret (the most restrictive) rather than waved through as public,
+    // so a raw payload that bypassed the route schema cannot slip past the privacy screen.
+    visibility: visibilitiesByName[
+      readNotificationVisibility(notice.visibility) ?? (notice.visibility === undefined ? "public" : "secret")
+    ],
     sensitiveContent: classifyContentSensitivity(trimmedPackage, fields),
     isConversation: isConversationNotice(notice),
     bundleHint: inferBundleHint(notice),
