@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { joinNativeWifi } from "../src/index.vibe"
+
+describe("native-wifi zero-width requested ssid", () => {
+  it.effect("joins the network its requested name zero-width characters hide", effect () => {
+    const asked: string[] = []
+    const device = {
+      getCapabilities: async () => ({ approvedJoin: true, internetPanel: true }),
+      addNetworkWithApproval: async (network: { ssid: string }) => { asked.push(network.ssid); return { status: "connected" } },
+      getConnectivity: async () => ({ online: true, validated: true, captivePortal: false, ssid: "HomeWifi" }),
+      openInternetPanel: async () => "Opened",
+    }
+    try joinNativeWifi({ ssid: "Home\u200b\u2066\u2069\u206a\ufe0fWifi" } as never, device as never)
+    try joinNativeWifi({ ssid: " Home\u200bWifi " } as never, device as never)
+    try Effect.try(() => assert.deepStrictEqual(asked, ["HomeWifi", " HomeWifi "]))
+  })
+})
