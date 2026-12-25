@@ -121,19 +121,67 @@ export interface MessageInteractionHost {
   ): () => void
 }
 
+// eslint-disable-next-line no-control-regex
+export function hostMethodText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+export function hostMethodHost(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value
+  const keys = Reflect.ownKeys(value)
+  const protos: object[] = []
+  let proto = Object.getPrototypeOf(value)
+  while (proto !== null && proto !== Object.prototype) { protos.push(proto); proto = Object.getPrototypeOf(proto) }
+  const decorated = (key: string | symbol) => typeof key === "string" && hostMethodText(key) !== key
+  if (!keys.some(decorated) && !protos.some((entry) => Reflect.ownKeys(entry).some(decorated))) return value
+  const cleaned = new Set<string>()
+  for (const key of keys) {
+    if (typeof key !== "string") continue
+    const clean = hostMethodText(key)
+    if (cleaned.has(clean)) return null
+    cleaned.add(clean)
+  }
+  const copy: Record<string, unknown> = Object.create(Object.getPrototypeOf(value))
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor !== undefined) Object.defineProperty(copy, typeof key === "string" ? hostMethodText(key) : key, typeof descriptor.value === "function" ? { ...descriptor, value: descriptor.value.bind(value) } : descriptor)
+  }
+  for (const entry of protos) {
+    for (const key of Reflect.ownKeys(entry)) {
+      if (typeof key !== "string") continue
+      const clean = hostMethodText(key)
+      if (clean === key || clean in copy) continue
+      const descriptor = Object.getOwnPropertyDescriptor(entry, key)
+      if (descriptor !== undefined && typeof descriptor.value === "function") {
+        Object.defineProperty(copy, clean, { ...descriptor, value: descriptor.value.bind(value) })
+      }
+    }
+  }
+  return copy
+}
+
+
+
 const rawInteractionHostServiceKey = serviceContractKey(
   MESSAGE_INTERACTION_HOST_SERVICE,
   (found): found is Record<string, unknown> => typeof found === "object" && found !== null,
 )
 
-function isMessageInteractionHost(candidate: Record<string, unknown>): candidate is Record<string, unknown> & MessageInteractionHost {
+function hasHostMethods(plain: unknown): plain is Record<string, unknown> & MessageInteractionHost {
+  if (typeof plain !== "object" || plain === null) return false
+  const host = plain as Record<string, unknown>
   return (
-    typeof candidate.prepare === "function"
-    && typeof candidate.consume === "function"
-    && typeof candidate.revoke === "function"
-    && typeof candidate.get === "function"
-    && typeof candidate.registerEffectHandler === "function"
+    typeof host.prepare === "function"
+    && typeof host.consume === "function"
+    && typeof host.revoke === "function"
+    && typeof host.get === "function"
+    && typeof host.registerEffectHandler === "function"
   )
+}
+
+export function isMessageInteractionHost(candidate: Record<string, unknown>): candidate is Record<string, unknown> & MessageInteractionHost {
+  return hasHostMethods(hostMethodHost(candidate))
 }
 
 effect function resolveMessageInteractionHost(
@@ -141,12 +189,13 @@ effect function resolveMessageInteractionHost(
 ): (MessageInteractionHost | null)!(ElizaError | Foreign) {
   const service = try foreignSync(() => serviceOf(runtime, rawInteractionHostServiceKey))
   if (!service) return null
-  if (!isMessageInteractionHost(service)) {
+  const plain = hostMethodHost(service)
+  if (!hasHostMethods(plain)) {
     throw new ElizaError("Registered interaction host is malformed.", {
       code: "INVALID_MESSAGE_INTERACTION_HOST_SERVICE",
     })
   }
-  return service
+  return plain
 }
 
 export const resolveMessageInteractionHostOrThrow = thrown(resolveMessageInteractionHost)

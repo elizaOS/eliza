@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { hostMethodHost, hostMethodText, isMessageInteractionHost } from "../src/messaging/interaction-host.vibe"
+
+it("An interaction host reads past its spelling", () => {
+  assert.strictEqual(hostMethodText(" pre\u2066pare "), "prepare")
+  assert.strictEqual(hostMethodText("regis\u2069terEffectHandler"), "registerEffectHandler")
+  assert.strictEqual(hostMethodText("con\u206asume"), "consume")
+  class Host {
+    marker = "host-1"
+    ["pre\u2066pare"]() { return this.marker }
+    ["con\u200bsume"]() { return this.marker }
+    ["rev\u2069oke"]() { return this.marker }
+    ["g\u206aet"]() { return this.marker }
+    ["registerEffect\u2066Handler"]() { return this.marker }
+  }
+  const host = new Host()
+  assert.strictEqual(isMessageInteractionHost(host as never), true)
+  const resolved = hostMethodHost(host) as { prepare: () => string; marker: string }
+  assert.strictEqual(resolved.prepare(), "host-1")
+  assert.strictEqual(resolved.marker, "host-1")
+  assert.strictEqual(hostMethodHost(host) instanceof Host, true)
+  const colliding = { prepare: () => 1, "pre\u2066pare": () => 2, consume: () => 1, revoke: () => 1, get: () => 1, registerEffectHandler: () => () => {} }
+  assert.strictEqual(isMessageInteractionHost(colliding as never), false)
+  assert.strictEqual(hostMethodHost(colliding), null)
+})
