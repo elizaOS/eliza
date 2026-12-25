@@ -207,14 +207,19 @@ public final class AgentSocketClient {
               byte[] data = Base64.getDecoder().decode(line.getString("dataBase64"));
               yield new Chunk(data, sse == null ? List.of() : sse.feed(data));
             }
-            case "complete" -> new Complete(line.has("error") ? line.optString("error", "stream_failed")
-              : sse != null && !sse.finished() ? "incomplete_event" : null);
+            case "complete" -> new Complete(completeError(line, sse != null && !sse.finished()));
             default -> throw new IOException("agent sent an unknown stream frame");
           };
         }
       }
       if (!sink.accept(frame)) return;
     }
+  }
+
+  /** A complete frame's error: an explicit JSON null names no error, like an absent key. */
+  static String completeError(JSONObject line, boolean sseUnfinished) {
+    if (line.has("error") && !line.isNull("error")) return line.optString("error", "stream_failed");
+    return sseUnfinished ? "incomplete_event" : null;
   }
 
   private static Result result(JSONObject result) throws JSONException {
