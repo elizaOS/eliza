@@ -1,0 +1,28 @@
+// spec/anthropic/index.md, "Completion follows the provider terminal reason"
+import { assert, it } from "@effect/vitest"
+import { normalizeAnthropicUsage } from "../src/events.vibe"
+
+it("normalizeAnthropicUsage reads past a negative token count to the count its alias names (spec/anthropic/index.md)", () => {
+  assert.deepStrictEqual(
+    normalizeAnthropicUsage({
+      promptTokens: -5,
+      input_tokens: 120,
+      completionTokens: -1,
+      output_tokens: 30,
+      totalTokens: -9,
+      cacheReadInputTokens: -2,
+      cache_read_input_tokens: 40,
+      cacheCreationInputTokens: -3,
+    }),
+    {
+      promptTokens: 120,
+      completionTokens: 30,
+      totalTokens: 150,
+      cacheReadInputTokens: 40,
+    },
+  )
+  assert.deepStrictEqual(
+    normalizeAnthropicUsage({ input_tokens: 0, output_tokens: 0 }),
+    { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+  )
+})
