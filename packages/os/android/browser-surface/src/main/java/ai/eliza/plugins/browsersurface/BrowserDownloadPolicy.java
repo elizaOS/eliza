@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Predicate;
+import org.json.JSONObject;
 
 /**
  * Generic download policy for a browser surface with persistent and ephemeral (private) profiles.
@@ -35,6 +36,15 @@ public final class BrowserDownloadPolicy {
   public static final int MAX_NAME = 100;
 
   private BrowserDownloadPolicy() {}
+
+  /**
+   * A persisted text field, or null when it is absent or an explicit JSON null.
+   * {@code JSONObject.optString} renders an explicit null as the literal text "null", which
+   * would restore a download named, originating from, or saved at "null".
+   */
+  static String persistedText(JSONObject item, String field) {
+    return item.isNull(field) ? null : item.optString(field);
+  }
 
   /**
    * Whether the request may carry the source tab's cookie. {@code pageOrigin} is the canonical
