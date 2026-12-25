@@ -58,6 +58,20 @@ export effect function loadRegistryFromRawEntries(raws: RawEntry[]) {
 
 export const loadRegistryFromRawEntriesOrThrow = thrown(loadRegistryFromRawEntries)
 
+// eslint-disable-next-line no-control-regex
+export function catalogText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function catalogId(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim().toLowerCase()
+}
+
+export function plainCatalogEntry<T extends RegistryEntry>(entry: T): T {
+  return { ...entry, id: catalogId(entry.id), kind: catalogId(entry.kind), name: catalogText(entry.name), ...(entry.npmName ? { npmName: catalogId(entry.npmName) } : {}), render: { ...entry.render, group: catalogText(entry.render.group) } } as T
+}
+
 export function normalizeConnectorAuth(entry: ConnectorEntry): ConnectorEntry {
   if (!entry.auth || entry.accounts?.agent) {
     return entry
@@ -72,7 +86,7 @@ export function normalizeConnectorAuth(entry: ConnectorEntry): ConnectorEntry {
       agent: {
         supported: true,
         authKind,
-        credentialKeys: entry.auth.credentialKeys,
+        credentialKeys: entry.auth.credentialKeys.map((key) => catalogText(key)),
       },
     },
   }
@@ -81,7 +95,7 @@ export function normalizeConnectorAuth(entry: ConnectorEntry): ConnectorEntry {
 function normalizeAuthKindToAccountAuthKind(
   kind: "token" | "oauth" | "credentials" | "none",
 ): AccountAuthKind {
-  switch (kind) {
+  switch (catalogId(kind) as typeof kind) {
     case "oauth":
       return "oauth-cloud"
     case "none":
@@ -101,7 +115,9 @@ export function indexEntries(entries: RegistryEntry[]): LoadedRegistry {
   const byGroup = new Map<string, RegistryEntry[]>()
   const byNpmName = new Map<string, RegistryEntry>()
 
-  for (const entry of entries) {
+  for (const rawEntry of entries) {
+    const entry = plainCatalogEntry(rawEntry)
+    if (byId.has(entry.id)) throw new Error(`duplicate catalog id after spelling normalisation: ${entry.id}`)
     byId.set(entry.id, entry)
     byKind.get(entry.kind)?.push(entry)
 
@@ -113,6 +129,7 @@ export function indexEntries(entries: RegistryEntry[]): LoadedRegistry {
     }
 
     if (entry.npmName) {
+      if (byNpmName.has(entry.npmName)) throw new Error(`duplicate catalog npm name after spelling normalisation: ${entry.npmName}`)
       byNpmName.set(entry.npmName, entry)
     }
   }
@@ -143,22 +160,28 @@ export function getEntry(
   registry: LoadedRegistry,
   id: string,
 ): RegistryEntry | undefined {
-  return registry.byId.get(id)
+  return registry.byId.get(catalogId(id))
 }
 
 export function getEntryByNpmName(
   registry: LoadedRegistry,
   npmName: string,
 ): RegistryEntry | undefined {
-  return registry.byNpmName.get(npmName)
+  return registry.byNpmName.get(catalogId(npmName))
 }
 
 export function mergeWithRuntime(
   entries: RegistryEntry[],
   overlays: RegistryRuntimeOverlay[],
 ): RegistryView[] {
-  const overlayById = new Map(overlays.map((o) => [o.id, o]))
-  return entries.map((entry) => {
+  const overlayById = new Map<string, RegistryRuntimeOverlay>()
+  for (const overlay of overlays) {
+    const id = catalogId(overlay.id)
+    if (overlayById.has(id)) throw new Error(`duplicate catalog overlay after spelling normalisation: ${id}`)
+    overlayById.set(id, { ...overlay, id })
+  }
+  return entries.map((rawEntry) => {
+    const entry = plainCatalogEntry(rawEntry)
     const overlay = overlayById.get(entry.id) ?? defaultOverlay(entry.id)
     return { ...entry, ...overlay }
   })
