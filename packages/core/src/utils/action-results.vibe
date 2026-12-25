@@ -146,8 +146,8 @@ export function trimActionResultForPromptState<T extends ActionResult>(
   result: T,
   references: ActionResultReferences = {},
 ): T {
-  const textReference = references.text ?? getActionResultReference(result, "text")
-  const errorReference = references.error ?? getActionResultReference(result, "error")
+  const textReference = references.text?.trim() ? references.text.trim() : getActionResultReference(result, "text")
+  const errorReference = references.error?.trim() ? references.error.trim() : getActionResultReference(result, "error")
   const data: ProviderDataRecord = { ...(result.data ?? {}) }
   if (textReference) {
     data.fullOutputPath = textReference
