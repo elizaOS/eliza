@@ -116,10 +116,10 @@ effect function batch(plugin: string, method: string, items: readonly Reviewed[]
   return confirmed
 }
 
-effect function oneRow(plugin: string, method: string, item: Reviewed, call: () => Promise<unknown>) {
+effect function oneRow(plugin: string, method: string, item: Reviewed, expected: readonly RowStatus[], call: () => Promise<unknown>) {
   const changed = try reply(plugin, method, ChangedItem, call)
   try sameRows(plugin, method, [item.id], [changed.id])
-  if (!rowVerified(REPLY[changed.status])) throw new UnconfirmedRow({ plugin, method, id: changed.id, status: changed.status })
+  if (!expected.includes(changed.status) || !rowVerified(REPLY[changed.status])) throw new UnconfirmedRow({ plugin, method, id: changed.id, status: changed.status })
   return changed
 }
 
@@ -179,8 +179,8 @@ export function photosClient(plugin: PhotosPlugin = photosPlugin(), name = "Eliz
     read: (options) => settled(oneItem(name, "read", options.id, () => plugin.read(options))),
     keepCapture: (options) => settled(reply(name, "keepCapture", KeepOutcome, () => plugin.keepCapture(options))),
     shareMany: (items) => settled(reply(name, "shareMany", SharedMany, () => plugin.shareMany({ items }))),
-    setTrashed: (item, trashed) => settled(oneRow(name, "setTrashed", item, () => plugin.setTrashed({ id: item.id, revision: item.revision, trashed }))),
-    setFavorite: (item, favorite) => settled(oneRow(name, "setFavorite", item, () => plugin.setFavorite({ id: item.id, revision: item.revision, favorite }))),
+    setTrashed: (item, trashed) => settled(oneRow(name, "setTrashed", item, trashed ? ["trashed", "unchanged"] : ["restored", "unchanged"], () => plugin.setTrashed({ id: item.id, revision: item.revision, trashed }))),
+    setFavorite: (item, favorite) => settled(oneRow(name, "setFavorite", item, favorite ? ["favorited", "unchanged"] : ["unfavorited", "unchanged"], () => plugin.setFavorite({ id: item.id, revision: item.revision, favorite }))),
     deletePermittedTrash: (items) => settled(batch(name, "deletePermittedTrash", items, () => plugin.deletePermittedTrash({ items }))),
     changeMany: (operation, items) => settled(batch(name, "changeMany", items, () => plugin.changeMany({ operation, items }))),
     summary: () => settled(reply(name, "summary", LibrarySummary, () => plugin.summary())),
