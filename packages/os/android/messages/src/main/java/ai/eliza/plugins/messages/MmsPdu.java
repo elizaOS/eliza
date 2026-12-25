@@ -243,6 +243,9 @@ public final class MmsPdu {
    byte[] data = r.bytes((int) dataLength);
    parts.add(new Part(type[0], type[1], name, contentId, location, data));
   }
+  // The declared parts are the whole body: bytes past them are a part the count
+  // did not declare, or corruption, and must not be silently dropped.
+  if (r.more()) throw new IllegalArgumentException("Trailing bytes after MMS multipart body");
  }
  private static String quoted(Reader r) { r.u8(); return r.textString(); }
 
