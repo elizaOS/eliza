@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { inCategory } from "../src/storage/model.vibe"
+
+describe("inCategory zero-width media type", () => {
+  it.effect("files a media entry in the category its type zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(inCategory("images", { path: "photo.png", directory: false, mimeType: "im\u200bage/png" }), true)
+      assert.strictEqual(inCategory("documents", { path: "report.pdf", directory: false, mimeType: "application/p\u200bdf" }), true)
+      assert.strictEqual(inCategory("videos", { path: "photo.png", directory: false, mimeType: "im\u200bage/png" }), false)
+      assert.strictEqual(inCategory("images", { path: "photo.png", directory: false, mimeType: "im\u200cage/png" }), true)
+    })
+  })
+})
