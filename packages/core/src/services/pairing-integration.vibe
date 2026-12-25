@@ -109,16 +109,18 @@ export function buildPairingReplyMessage(params: {
   idLabel?: string
 }): string {
   const { channel, senderId, code, idLabel = "userId" } = params
+  const singleLine = (value: string): string =>
+    value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim()
 
   const lines = [
     "Access not configured.",
     "",
-    `Your ${idLabel}: ${senderId}`,
+    `Your ${singleLine(idLabel)}: ${singleLine(senderId)}`,
     "",
-    `Pairing code: ${code}`,
+    `Pairing code: ${singleLine(code)}`,
     "",
     "Ask the bot owner to approve with:",
-    `  pairing approve ${channel} ${code}`,
+    `  pairing approve ${singleLine(channel)} ${singleLine(code)}`,
   ]
 
   return lines.join("\n")
