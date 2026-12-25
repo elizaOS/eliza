@@ -268,4 +268,10 @@ public final class InferenceHostTest {
       root.delete();
     }
   }
+
+  @Test public void explicitNullTextIsNoTextNotTheWordNull() throws Exception {
+    assertEquals("", InferenceHost.textOf(new JSONObject("{\"text\":null}"), "text"));
+    assertEquals("", InferenceHost.textOf(new JSONObject("{}"), "text"));
+    assertEquals("speak this", InferenceHost.textOf(new JSONObject().put("text", "speak this"), "text"));
+  }
 }
