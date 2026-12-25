@@ -146,7 +146,7 @@ export effect function getStatus(port: WebsiteBlockerPlugin = WebsiteBlocker) {
   const nowMs = try Clock.currentTimeMillis
   const inForce = activeWebsiteWindow(websiteWindow(status.endsAt), nowMs)
   const active = status.active && inForce
-  const normalizedStatus = status.status === "active" && !active ? "inactive" : status.status
+  const normalizedStatus = status.status === "inactive" && active ? "active" : status.status === "active" && !active ? "inactive" : status.status
   return { ...status, active, status: normalizedStatus }
 }
 
