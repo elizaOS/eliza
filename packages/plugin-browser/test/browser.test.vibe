@@ -650,6 +650,8 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
   const propagated = try arbitrator.readCurrentPage()
   embeddedPage = { ok: false, errorKind: "UNAVAILABLE", errorCode: "UNAVAILABLE" }
   const fallbackRead = try arbitrator.readCurrentPage()
+  embeddedPage = { ok: true, page: "  " }
+  const blankEmbeddedRead = try arbitrator.readCurrentPage()
   embeddedPage = { ok: true, page: "https://shop.example/cart" }
   const bound = try arbitrator.bindTask("task-1", "bind-1", 1)
   const sentSame = try arbitrator.dispatchOperation("task-1", "bind-1", { op: "click" })
@@ -684,6 +686,9 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
     assert.strictEqual(firstRead.kind === "page" ? firstRead.peer : "", "EmbeddedPeer")
     assert.strictEqual(propagated.kind, "error")
     assert.strictEqual(fallbackRead.kind === "page" ? fallbackRead.peer : "", "OwnedPeer")
+    assert.strictEqual(blankEmbeddedRead.kind, "page")
+    assert.strictEqual(blankEmbeddedRead.kind === "page" ? blankEmbeddedRead.peer : "", "OwnedPeer")
+    assert.strictEqual(blankEmbeddedRead.kind === "page" ? blankEmbeddedRead.page : "", "https://owned.example/")
     assert.strictEqual(bound.kind, "bound")
     assert.strictEqual(sentSame.kind, "sent")
     assert.strictEqual(staleSwitch.kind, "stale-ref")
