@@ -210,6 +210,30 @@ describe(`List pull requests and triage notifications under the selected account
   })
 })
 
+describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
+  it.effect(`Notification triage says when unread notifications remain past the paging cap (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => effect {
+    const notice = (id: number) => ({ id: String(id), reason: "mention", subject: { title: `Notice ${id}`, type: "Issue" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" })
+    const api = try Effect.try(() => githubApi({
+      "GET /notifications": (url: URL) => url.searchParams.get("page") === "11" ? [notice(501)] : Array.from({ length: 50 }, (_, index) => notice((Number(url.searchParams.get("page")) - 1) * 50 + index + 1)),
+    }))
+    const runtime = try ownerRuntime()
+    const result = try run(runtime, turn("00000000-0000-4000-8000-000000000028", "triage my notifications"), { parameters: { action: "notification_triage" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({
+      success: result.success,
+      lines: result.text?.split("\n").length,
+      last: result.text?.split("\n").at(-1),
+      sent: api.sent.length,
+      probe: api.sent.at(-1)?.url,
+    }, {
+      success: true,
+      lines: 501,
+      last: "Showing the first 500 notifications; more are unread.",
+      sent: 11,
+      probe: "https://api.github.com/notifications?per_page=50&page=11",
+    }))
+  })
+})
+
 describe(`Review the exact GitHub operation before it changes a repository (spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository")`, () => {
   it.effect(`A request_changes review is previewed, confirmed and sent as a change request (spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation")`, () => effect {
     const api = try Effect.try(() => githubApi({ "POST /repos/octo/projects/pulls/42/reviews": { id: 9001, html_url: "https://github.com/octo/projects/pull/42#pullrequestreview-9001" } }))
