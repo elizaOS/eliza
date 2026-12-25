@@ -167,8 +167,21 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     contacts: () => call(Schema.Array(PersonWire), "GET", "/contacts"),
     effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },
     proposals: () => call(ProposalsWire, "GET", "/proposals"),
-    approve: (id, revision) => call(DecisionWire, "POST", "/proposals/approve", { id, revision }),
-    decline: (id) => call(DecisionWire, "POST", "/proposals/decline", { id }),
+    effect approve(id, revision) {
+      if (!Number.isSafeInteger(id)) {
+        throw new TelegramAccountRefused({ status: 0, code: "TELEGRAM_INVALID_ID", message: "A proposal id is a whole number." })
+      }
+      if (!Number.isSafeInteger(revision)) {
+        throw new TelegramAccountRefused({ status: 0, code: "TELEGRAM_INVALID_REVISION", message: "A proposal revision is a whole number." })
+      }
+      return try call(DecisionWire, "POST", "/proposals/approve", { id, revision })
+    },
+    effect decline(id) {
+      if (!Number.isSafeInteger(id)) {
+        throw new TelegramAccountRefused({ status: 0, code: "TELEGRAM_INVALID_ID", message: "A proposal id is a whole number." })
+      }
+      return try call(DecisionWire, "POST", "/proposals/decline", { id })
+    },
   }
 }
 
