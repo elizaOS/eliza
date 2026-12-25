@@ -1,0 +1,24 @@
+// spec/x/index.md, "Story: Do not repeat an X direct message that may already have reached the recipient"
+import { assert, it } from "@effect/vitest"
+import { XDmAdapter } from "../src/service.vibe"
+
+async function draftErrorCode(draftId: string): Promise<string | undefined> {
+  try {
+    await new XDmAdapter().sendDraft({} as never, draftId)
+    return undefined
+  } catch (error) {
+    return (error as { code?: string }).code
+  }
+}
+
+it("a DM draft id whose percent-encoding cannot be read is refused as an invalid draft (spec/x/index.md, \"Story: Do not repeat an X direct message that may already have reached the recipient\")", async () => {
+  assert.strictEqual(await draftErrorCode("twitter:%:1700000000000:hello"), "X_DM_DRAFT_INVALID")
+  assert.strictEqual(await draftErrorCode("twitter:888:1700000000000:%zz"), "X_DM_DRAFT_INVALID")
+  assert.strictEqual(await draftErrorCode("twitter:888:1700000000000:hello:%"), "X_DM_DRAFT_INVALID")
+})
+
+it("a DM draft id with a segment createDraft never writes is refused instead of sending a truncated draft (spec/x/index.md, \"Story: Do not repeat an X direct message that may already have reached the recipient\")", async () => {
+  assert.strictEqual(await draftErrorCode("twitter:888:1700000000000:hello:account:extra"), "X_DM_DRAFT_INVALID")
+  assert.strictEqual(await draftErrorCode("twitter::1700000000000:hello"), "X_DM_DRAFT_INVALID")
+  assert.strictEqual(await draftErrorCode("twitter:888:1700000000000:"), "X_DM_DRAFT_INVALID")
+})
