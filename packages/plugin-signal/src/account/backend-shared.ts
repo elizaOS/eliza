@@ -31,6 +31,9 @@ export function parseSignalServiceUrl(raw: string): string {
   } catch {
     throw new SignalWireError(500, "SIGNAL_INVALID_SERVICE_URL", "Signal service URL is not valid.")
   }
+  if (parsed.search !== "" || parsed.hash !== "") {
+    throw new SignalWireError(500, "SIGNAL_INVALID_SERVICE_URL", "Signal service URL must not include a query or fragment.")
+  }
   if (parsed.username !== "" || parsed.password !== "") {
     throw new SignalWireError(500, "SIGNAL_INVALID_SERVICE_URL", "Signal service URL must not embed credentials.")
   }
