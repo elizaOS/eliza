@@ -1321,7 +1321,8 @@ module node {
         [this.actor.tenantId, this.actor.agentId, params.worldIds && params.worldIds.length > 0 ? params.worldIds : null, params.tableName ?? null],
       )
       const memories = this.filterVisible(res.rows)
-      return params.limit === undefined ? memories : memories.slice(0, params.limit)
+      const limit = params.limit === undefined ? undefined : Number.isFinite(params.limit) ? Math.max(0, Math.floor(params.limit)) : 0
+      return limit === undefined ? memories : memories.slice(0, limit)
     }
 
     async searchMemories(params: Parameters<IDatabaseAdapter["searchMemories"]>[0]): Promise<Memory[]> {
