@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { feedsOf, viewClientText } from "../src/views/module.vibe"
+
+it("A view client reads past its spelling", () => {
+  assert.strictEqual(viewClientText(" client-1\u2066 "), "client-1")
+  assert.strictEqual(viewClientText("{123E4567-E89B-12D3-A456-426614174000}\u2069"), "123e4567-e89b-12d3-a456-426614174000")
+  const seen: string[] = []
+  const feeds = feedsOf(((stream: string, frame: unknown, clientId: string) => { seen.push(stream + ":" + clientId) }) as never, { receivers: (clientId: string) => { seen.push("receivers:" + clientId); return [] }, onRendererClosed: (clientId: string) => { seen.push("closed:" + clientId) } } as never)
+  feeds.receivers(" client-1\u206a ")
+  feeds.onRendererClosed("client-1\ufe0f", () => {})
+  assert.deepStrictEqual(seen, ["receivers:client-1", "closed:client-1"])
+  assert.strictEqual(viewClientText("client-1\u0007"), "client-1")
+  assert.strictEqual(viewClientText("cli\u0085ent-1"), "client-1")
+  assert.strictEqual(viewClientText("{client-1"), "{client-1")
+  assert.strictEqual(viewClientText("123E4567E89B12D3A45642661417400"), "123E4567E89B12D3A45642661417400")
+})

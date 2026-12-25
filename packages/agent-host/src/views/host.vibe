@@ -12,6 +12,13 @@ module node {
 }
 import { newViewId } from node
 
+export function viewClientText(value: string): string {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const stripped = value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+  const plain = stripped.startsWith("{") && stripped.endsWith("}") ? stripped.slice(1, -1) : stripped
+  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : stripped
+}
+
 export interface ViewBinding extends RequestBinding {
   readonly viewType: "gui"
 }
@@ -195,14 +202,21 @@ export effect function makeViewHost(port: ViewFeedPort, newId: () => string = ne
 
   const host: ViewHost.Shape = {
     boot: effect (declared: DeclaredView[]) => (try send({ type: "bootViews", views: declared })) !== undefined,
-    prepare: (requestId: string, clientId: string, viewId: string) =>
-      navigation({ type: "prepareNavigation", requestId, clientId, viewId }, requestId, clientId),
-    show: (requestId: string, clientId: string, target: string) =>
-      navigation({ type: "showView", requestId, clientId, target }, requestId, clientId),
-    showSavedNote: (requestId: string, clientId: string, noteId: string) =>
-      noteId === "" ? Effect.succeed(undefined)
-        : navigation({ type: "prepareNavigation", requestId, clientId, viewId: "notes" }, requestId, clientId, noteId),
-    claim: effect (binding: RequestBinding, targetProtocol?: "saved-note-v1") => {
+    prepare: (requestId: string, clientId: string, viewId: string) => {
+      const plain = viewClientText(clientId)
+      return navigation({ type: "prepareNavigation", requestId, clientId: plain, viewId }, requestId, plain)
+    },
+    show: (requestId: string, clientId: string, target: string) => {
+      const plain = viewClientText(clientId)
+      return navigation({ type: "showView", requestId, clientId: plain, target }, requestId, plain)
+    },
+    showSavedNote: (requestId: string, clientId: string, noteId: string) => {
+      const plain = viewClientText(clientId)
+      return noteId === "" ? Effect.succeed(undefined)
+        : navigation({ type: "prepareNavigation", requestId, clientId: plain, viewId: "notes" }, requestId, plain, noteId)
+    },
+    claim: effect (rawBinding: RequestBinding, targetProtocol?: "saved-note-v1") => {
+      const binding = { ...rawBinding, clientId: viewClientText(rawBinding.clientId) }
       const entry = waiting.get(binding.requestId)
       const noteId = entry?.savedNoteId ?? ""
       if (!savedNoteClaimAllowed(noteId, targetProtocol === "saved-note-v1")) return undefined
@@ -212,7 +226,8 @@ export effect function makeViewHost(port: ViewFeedPort, newId: () => string = ne
       if (entry !== undefined && waiterAt(state, binding.requestId).kind === "Navigation") fork.detached expire(binding.requestId, entry.done, navigationClaimLeaseMs)
       return noteId === "" ? { claimId } : { claimId, target: { kind: "saved-note" as const, noteId } }
     },
-    answer: effect (binding: RequestBinding, claimId: string, reply: Reply, answer: ViewAnswer) => {
+    answer: effect (rawBinding: RequestBinding, claimId: string, reply: Reply, answer: ViewAnswer) => {
+      const binding = { ...rawBinding, clientId: viewClientText(rawBinding.clientId) }
       const entry = waiting.get(binding.requestId)
       if (!savedNoteResultAllowed(entry?.savedNoteId ?? "", reply === "NotSwitched", shownNoteOf(answer, reply))) return false
       if (entry !== undefined) entry.answered = { reply, answer }
@@ -222,14 +237,15 @@ export effect function makeViewHost(port: ViewFeedPort, newId: () => string = ne
     },
     ask: effect (request: ViewAsk) => {
       const requestId = newId()
-      const subscribed = port.receivers(request.clientId) > 0
+      const clientId = viewClientText(request.clientId)
+      const subscribed = port.receivers(clientId) > 0
       const state = try send({
-        type: "askView", requestId, clientId: request.clientId, viewId: request.viewId,
+        type: "askView", requestId, clientId, viewId: request.viewId,
         capability: request.capability, grant: request.grant, subscribed,
       })
       if (state === undefined) return subscribed ? { kind: "refused" } as const : { kind: "unavailable" } as const
       const pending = try wait(state, requestId, interactionWaitMs)
-      try publish(request.clientId, {
+      try publish(clientId, {
         type: "view:interact", installationId: pending.binding.installationId, viewId: request.viewId, viewType: "gui",
         capability: request.capability, params: request.params, requestId,
       })

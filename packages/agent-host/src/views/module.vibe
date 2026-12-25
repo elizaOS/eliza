@@ -4,22 +4,23 @@ import { Service, serviceContractKey, serviceKey, type IAgentRuntime } from "@el
 import { ModuleRefused, type AgentModule, type ModuleFactory, type PublishEvent, type ViewFeeds } from "../host/module.vibe"
 import { declaredNamesOf, declaredViewsService } from "../../gen/agent__views.effect.vibe"
 import { declareViews, viewsModuleName } from "./declarations.vibe"
-import { makeViewHost, type ViewFeedPort, type ViewHost } from "./host.vibe"
+import { makeViewHost, viewClientText, type ViewFeedPort, type ViewHost } from "./host.vibe"
 import { viewRoutes } from "./routes.vibe"
 import { viewsShowAction } from "./show-action.vibe"
 
-export { viewsModuleName }
+export { viewClientText, viewsModuleName }
 export const viewHostServiceType = declaredViewsService.instance.key
 
 const viewInteractStream = "view-interact"
 
-function feedsOf(publishEvent: PublishEvent, viewFeeds: ViewFeeds): ViewFeedPort {
+
+export function feedsOf(publishEvent: PublishEvent, viewFeeds: ViewFeeds): ViewFeedPort {
   return {
     publish: effect (clientId, frame) => {
-      try Effect.try(() => publishEvent(viewInteractStream, frame, clientId))
+      try Effect.try(() => publishEvent(viewInteractStream, frame, viewClientText(clientId)))
     },
-    receivers: (clientId) => viewFeeds.receivers(clientId),
-    onRendererClosed: (clientId, closed) => { viewFeeds.onRendererClosed(clientId, closed) },
+    receivers: (clientId) => viewFeeds.receivers(viewClientText(clientId)),
+    onRendererClosed: (clientId, closed) => { viewFeeds.onRendererClosed(viewClientText(clientId), closed) },
   }
 }
 
