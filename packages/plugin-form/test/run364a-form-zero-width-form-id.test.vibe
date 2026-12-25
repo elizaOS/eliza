@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/definition.vibe"
+
+describe("resolveFormDefinition zero-width form id", () => {
+  it.effect("defines a form under the identifier its zero-width characters hide", effect () => {
+    const definition = try resolveFormDefinition({ formId: "inta\u200bke", controls: [{ name: "name" }] })
+    try Effect.try(() => {
+      assert.strictEqual(definition.formId, "intake")
+      assert.strictEqual(definition.title, "intake")
+    })
+  })
+})
