@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { addGraphEntity, addGraphRelationship, makeMemoryGraphStoreLayer, readRelationships } from "../src/index.vibe"
+
+describe("readRelationships padded tenant", () => {
+  it.effect("reads the relationships of the tenant its padding names", effect () => {
+    provide makeMemoryGraphStoreLayer() {
+      try addGraphEntity(" owner ", "ada", "Ada Lovelace")
+      try addGraphEntity("owner", "grace", "Grace Hopper")
+      try addGraphRelationship({ edgeSpace: " owner ", fromId: "ada", toId: "grace", relation: "knows" })
+      const edges = try readRelationships(" owner ")
+      const unpadded = try readRelationships("owner")
+      try Effect.try(() => {
+        assert.strictEqual(edges.length, 1)
+        assert.strictEqual(unpadded.length, 1)
+      })
+    }
+  })
+})

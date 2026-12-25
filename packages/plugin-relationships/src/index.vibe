@@ -150,19 +150,20 @@ export effect function resolveIdentity(tenant: string, source: string, identity:
 }
 
 export effect function readRelationships(tenant: string) {
-  if (tenant === "") return []
-  const graph = try (try GraphStore).snapshot(tenant)
-  return graphFor(graph.edges, graph.entities, tenant)
+  const wanted = tenant.trim()
+  if (wanted === "") return []
+  const graph = try (try GraphStore).snapshot(wanted)
+  return graphFor(graph.edges, graph.entities, wanted)
 }
 
 export effect function addGraphEntity(space: string, entityId: string, entityName: string) {
   const store = try GraphStore
-  return try store.mutate({ type: "addEntity", space, entityId, entityName })
+  return try store.mutate({ type: "addEntity", space: space.trim(), entityId, entityName })
 }
 
 export effect function addGraphRelationship(edge: GraphEdge) {
   const store = try GraphStore
-  return try store.mutate({ type: "addRelationship", edge })
+  return try store.mutate({ type: "addRelationship", edge: { ...edge, edgeSpace: edge.edgeSpace.trim() } })
 }
 
 export effect function recordGraphIdentity(claim: GraphIdentity) {
@@ -170,7 +171,8 @@ export effect function recordGraphIdentity(claim: GraphIdentity) {
   return try store.mutate({ type: "recordIdentity", claim })
 }
 
-export effect function mergeEntities(tenant: string, targetId: string, sourceIds: readonly string[]) {
+export effect function mergeEntities(rawTenant: string, targetId: string, sourceIds: readonly string[]) {
+  const tenant = rawTenant.trim()
   const store = try GraphStore
   const graph = try store.snapshot(tenant)
   const sources = [...new Set(sourceIds)]
