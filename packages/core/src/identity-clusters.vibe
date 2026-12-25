@@ -30,6 +30,18 @@ const principalAuthorityServiceKey = serviceContractKey(
     typeof found === "object" && found !== null && typeof (found as PrincipalService).getCluster === "function",
 )
 
+function validMemberEntityIds(entityId: UUID, relatedEntityIds: readonly UUID[]): UUID[] {
+  return Array.from(
+    new Set([
+      entityId,
+      ...relatedEntityIds.filter(
+        (relatedEntityId): relatedEntityId is UUID =>
+          typeof relatedEntityId === "string" && relatedEntityId.length > 0,
+      ),
+    ]),
+  )
+}
+
 function getIdentityClusterResolver(
   runtime: IAgentRuntime,
 ): IdentityClusterResolver | null {
@@ -51,7 +63,7 @@ effect function getRelatedEntityIds(
     memoizeTurnWork(key, () =>
       runDetached(effect {
         const relatedEntityIds = try foreign(() => getMemberEntityIds(entityId))
-        return Array.from(new Set([entityId, ...relatedEntityIds]))
+        return validMemberEntityIds(entityId, relatedEntityIds)
       })))
 }
 
@@ -91,7 +103,7 @@ effect function verifiedClusterIds(runtime: IAgentRuntime, entityId: UUID) {
   if (!resolver?.getVerifiedMemberEntityIds) return [entityId]
   const getVerifiedMemberEntityIds = resolver.getVerifiedMemberEntityIds.bind(resolver)
   const relatedEntityIds = try foreign(() => getVerifiedMemberEntityIds(entityId))
-  return Array.from(new Set([entityId, ...relatedEntityIds]))
+  return validMemberEntityIds(entityId, relatedEntityIds)
 }
 
 export effect function getVerifiedRelatedEntityIds(
@@ -128,7 +140,10 @@ effect function resolvePrimaryEntityId(
     return entityId
   }
   const resolvePrimary = resolver.resolvePrimaryEntityId.bind(resolver)
-  return try foreign(() => resolvePrimary(entityId))
+  const primaryEntityId = try foreign(() => resolvePrimary(entityId))
+  return typeof primaryEntityId === "string" && primaryEntityId.length > 0
+    ? primaryEntityId
+    : entityId
 }
 
 export const resolvePrimaryEntityIdPromise = promised(resolvePrimaryEntityId)
