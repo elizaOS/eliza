@@ -1,0 +1,26 @@
+import { assert, it } from "@effect/vitest"
+import { _resetActionRolePolicyCacheForTests, getActionRolePolicyWarnings, policyText, resolveActionRolePolicyRoleOrThrow } from "../src/runtime/action-role-policy.vibe"
+
+it("A role policy reads past its spelling", () => {
+  assert.strictEqual(policyText(" SEND_MESSAGE\u2066 "), "SEND_MESSAGE")
+  process.env.ACTION_ROLE_POLICY = JSON.stringify({ ["SEND_MESSAGE\u2069"]: "owner\u206a", ["READ\ufe0f"]: "MEMBER" })
+  _resetActionRolePolicyCacheForTests()
+  try {
+    assert.strictEqual(resolveActionRolePolicyRoleOrThrow("SEND_MESSAGE"), "OWNER")
+    assert.strictEqual(resolveActionRolePolicyRoleOrThrow("READ\u2066"), "MEMBER")
+  } finally { delete process.env.ACTION_ROLE_POLICY; _resetActionRolePolicyCacheForTests() }
+  process.env.ACTION_ROLE_POLICY = JSON.stringify({ SEND_MESSAGE: "OWNER", ["SEND_MESSAGE\u2069"]: "MEMBER" })
+  _resetActionRolePolicyCacheForTests()
+  try {
+    assert.throws(() => resolveActionRolePolicyRoleOrThrow("SEND_MESSAGE"))
+  } finally { delete process.env.ACTION_ROLE_POLICY; _resetActionRolePolicyCacheForTests() }
+})
+
+it.effect("An unparseable declared minRole fails closed in warnings", effect () => {
+  process.env.ACTION_ROLE_POLICY = JSON.stringify({ SEND_MESSAGE: "MEMBER" })
+  _resetActionRolePolicyCacheForTests()
+  try {
+    const warnings = try getActionRolePolicyWarnings([{ name: "SEND_MESSAGE", roleGate: { minRole: "SUPERUSER" } } as never])
+    try Effect.try(() => assert.deepStrictEqual(warnings, [{ type: "loosens", actionName: "SEND_MESSAGE", policyRole: "MEMBER", declaredRole: "OWNER" }]))
+  } finally { delete process.env.ACTION_ROLE_POLICY; _resetActionRolePolicyCacheForTests() }
+})
