@@ -47,7 +47,11 @@ schema Offer {
   security: "open" | "owe" | "wpa2" | "wpa3" | "eap" | "wep"
 }
 schema Permission { location: "granted" | "denied" | "prompt" | "prompt-with-rationale" }
-schema Capabilities { sdk: number; approvedJoin: boolean; internetPanel: boolean }
+const Capabilities = Schema.Struct({
+  sdk: Schema.Number,
+  approvedJoin: Schema.Boolean,
+  internetPanel: Schema.Boolean,
+}).check(Schema.makeFilter((capabilities) => Number.isInteger(capabilities.sdk) && capabilities.sdk >= 0 && (!capabilities.approvedJoin || capabilities.sdk >= 30) && (!capabilities.internetPanel || capabilities.sdk >= 29)))
 schema Radio { enabled: boolean; connected: boolean; rssi: number | null }
 schema Connected { network: Network | null }
 schema Scan { networks: Offer[] }
