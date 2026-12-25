@@ -1,0 +1,23 @@
+// spec/core/confirmation.md, "A refusal overrides an initial affirmative and an unclear reply stays pending"
+import { assert, it } from "@effect/vitest"
+import type { Memory } from "../src/types/memory.vibe"
+import { isAffirmativeConfirmationReply } from "../src/utils/confirmation.vibe"
+
+function reply(text: string): Memory {
+  return { content: { text } } as Memory
+}
+
+it("Korean guidance and safety words do not refuse a confirmation (spec/core/confirmation.md, \"A refusal overrides an initial affirmative and an unclear reply stays pending\")", () => {
+  assert.isTrue(isAffirmativeConfirmationReply(reply("확인, 안내대로 진행해")))
+  assert.isTrue(isAffirmativeConfirmationReply(reply("확인, 안전하게 진행해")))
+  assert.isTrue(isAffirmativeConfirmationReply(reply("확인, 안심하고 진행해")))
+  assert.isFalse(isAffirmativeConfirmationReply(reply("확인, 안 돼요")))
+  assert.isFalse(isAffirmativeConfirmationReply(reply("확인, 취소해")))
+})
+
+it("Chinese reassurance does not refuse a confirmation (spec/core/confirmation.md, \"A refusal overrides an initial affirmative and an unclear reply stays pending\")", () => {
+  assert.isTrue(isAffirmativeConfirmationReply(reply("确认，不错")))
+  assert.isTrue(isAffirmativeConfirmationReply(reply("确认，不用担心")))
+  assert.isFalse(isAffirmativeConfirmationReply(reply("确认，不要")))
+  assert.isFalse(isAffirmativeConfirmationReply(reply("确认，不错，取消")))
+})
