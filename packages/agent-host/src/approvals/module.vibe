@@ -8,7 +8,38 @@ export const approvalsModuleName = "@elizaos/agent/approvals"
 
 error ApprovalsNotStarted { serviceType: string }
 
-function servicePort(context: ModuleContext): ApprovalsPort {
+// eslint-disable-next-line no-control-regex
+export function approvalText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function approvalId(value: string): string {
+  if (approvalText(value) !== value.trim()) return value
+  const text = approvalText(value)
+  const plain = text.startsWith("{") && text.endsWith("}") ? text.slice(1, -1) : text
+  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : plain
+}
+
+export function approvalDecision(value: string): string {
+  if (approvalText(value) !== value.trim()) return ""
+  return approvalText(value).toLowerCase().replace(/[\s-]+/g, "_")
+}
+
+export function approvalQuery(query: unknown): unknown {
+  if (typeof query === "string") return approvalText(query) === query.trim() ? approvalText(query) : query
+  if (Array.isArray(query)) return query.map(approvalQuery)
+  if (!query || typeof query !== "object") return query
+  const plain: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(query)) {
+    const name = approvalText(key) === key.trim() ? approvalText(key) : key
+    const entry = approvalQuery(value)
+    if (name in plain && plain[name] !== entry) throw new Error(`duplicate approval query field ${name}`)
+    plain[name] = entry
+  }
+  return plain
+}
+
+export function servicePort(context: ModuleContext): ApprovalsPort {
   const service = () => runPromise(effect {
     const started = loadService(context.runtime, ownerApprovals) catch effect () => {
       throw new ApprovalsNotStarted({ serviceType: OwnerApprovalsService.serviceType })
@@ -17,8 +48,8 @@ function servicePort(context: ModuleContext): ApprovalsPort {
     return started
   })
   return {
-    list: async (query) => (await service()).list(query),
-    resolve: async (id, decision, revision) => (await service()).resolve(id, decision, revision),
+    list: async (query) => (await service()).list(approvalQuery(query) as typeof query),
+    resolve: async (id, decision, revision) => (await service()).resolve(approvalId(id) as typeof id, approvalDecision(decision) as typeof decision, (typeof revision === "string" ? approvalText(revision) : revision) as typeof revision),
   }
 }
 
@@ -29,7 +60,7 @@ export const approvalsModule: ModuleFactory<never> = effect (context) => {
       name: approvalsModuleName,
       description: "The owner's approval queue: list requests and resolve the one the owner reviewed",
       services: [OwnerApprovalsService],
-      routes: approvalRoutes(servicePort(context), context.ownerEntityId),
+      routes: approvalRoutes(servicePort(context), approvalId(context.ownerEntityId) as typeof context.ownerEntityId),
     },
   } satisfies AgentModule
 }
