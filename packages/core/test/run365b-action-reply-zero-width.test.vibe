@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { readActionReplyFailure } from "../src/types/action-reply.vibe"
+
+it("No reply failure code or message renders as nothing", () => {
+  assert.strictEqual(readActionReplyFailure({ kind: "provider_issue", code: "\u200b", message: "Down", transient: false }), undefined)
+  assert.isDefined(readActionReplyFailure({ kind: "provider_issue", code: "E_DOWN", message: "Down", transient: false }))
+})

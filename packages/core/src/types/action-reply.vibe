@@ -44,6 +44,10 @@ export function createUnavailableGroundedActionReply(
 
 export error InvalidActionReplyFailure { message: string }
 
+export function writtenReplyFailureText(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export effect function normalizeActionReplyFailure(
   value: unknown,
 ): ActionReplyFailure!InvalidActionReplyFailure {
@@ -57,9 +61,9 @@ export effect function normalizeActionReplyFailure(
       && record.kind !== "no_provider"
       && record.kind !== "reply_generation_error")
     || typeof record.code !== "string"
-    || !record.code.trim()
+    || !writtenReplyFailureText(record.code)
     || typeof record.message !== "string"
-    || !record.message.trim()
+    || !writtenReplyFailureText(record.message)
     || record.transient !== false
   ) {
     throw new InvalidActionReplyFailure({ message: "ActionResult.replyFailure must declare a non-replayable reply failure." })
