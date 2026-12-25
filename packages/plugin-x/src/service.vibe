@@ -1196,9 +1196,15 @@ export class XService extends Service {
         const parsed: unknown = JSON.parse(raw)
         if (Array.isArray(parsed)) {
           for (const entry of parsed) {
-            if (entry && typeof entry === "object" && "accountId" in entry) {
-              const id = (entry as { accountId?: unknown }).accountId
-              if (typeof id === "string" && id.trim()) ids.add(id.trim())
+            if (entry && typeof entry === "object") {
+              const rec = entry as { accountId?: unknown; id?: unknown }
+              const id =
+                typeof rec.accountId === "string"
+                  ? rec.accountId.trim()
+                  : typeof rec.id === "string"
+                    ? rec.id.trim()
+                    : ""
+              if (id) ids.add(id)
             }
           }
         } else if (parsed && typeof parsed === "object") {
