@@ -20,7 +20,7 @@ import {
   type SlackChannelRecord,
   type SlackConnection,
 } from "../src/index.vibe"
-import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
+import { isAllowedSlackUploadUrl, slackTsMicros, slackTsOf } from "../src/user/web.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
 import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
@@ -1262,6 +1262,16 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://evil.example/upload"))
         assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://slack.com.evil.example/upload"))
         assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack.com@evil.example/upload"))
+        assert.equal(slackTsOf(1700000000123456), "1700000000.123456")
+        assert.equal(slackTsOf(1.5), "0.000001")
+        assert.equal(slackTsOf(-1), "0.000000")
+        assert.equal(slackTsOf(Number.NaN), "0.000000")
+        assert.equal(slackTsMicros("1700000000.123456"), 1700000000123456)
+        assert.equal(slackTsMicros("1700000000.1"), 1700000000100000)
+        assert.equal(slackTsMicros("1.-5"), 0)
+        assert.equal(slackTsMicros("1e3.5"), 0)
+        assert.equal(slackTsMicros("1.5.9"), 0)
+        assert.equal(slackTsMicros(" 1.5"), 0)
 
         const fakePort = new URL(slack.origin).port
         for (const rogueUrl of [
