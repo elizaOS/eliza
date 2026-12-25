@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { Effect, Layer } from "effect"
+import { driverKeyText, effectDriver } from "../../testing/conformance.ts"
+
+it("A conformance driver reads past its key spelling", async () => {
+  assert.strictEqual(driverKeyText(" app-1\u2066 "), "app-1")
+  assert.strictEqual(driverKeyText("{123E4567-E89B-12D3-A456-426614174000}\u2069"), "123e4567-e89b-12d3-a456-426614174000")
+  const seen = new Map<string, string>()
+  const driver = effectDriver(Layer.empty, { dispatch: (key: string, event: string) => Effect.sync(() => { seen.set(key, event); return event }), observe: (key: string) => Effect.sync(() => seen.get(key)), receive: (key: string, raw: unknown) => Effect.sync(() => { seen.set(key, String(raw)); return String(raw) }) } as never)
+  await driver.dispatch(" app-1\u206a ", "sent" as never)
+  assert.strictEqual(await driver.observe("app-1\ufe0f"), "sent")
+  assert.strictEqual(driverKeyText("{app-1"), "{app-1")
+  assert.strictEqual(driverKeyText("app-1}"), "app-1}")
+  assert.strictEqual(driverKeyText("123E4567E89B12D3A45642661417400"), "123E4567E89B12D3A45642661417400")
+  await driver[Symbol.asyncDispose]()
+})
