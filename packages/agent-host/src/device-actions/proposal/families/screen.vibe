@@ -225,8 +225,12 @@ function affirmative(press: string): boolean {
 
 type OwnerScreenRequest = ScreenRequest | "InboxDraftIncomplete"
 
+export function ownerWordsWritten(text: string): boolean {
+  return text.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]/g, "").trim() !== ""
+}
+
 function rewriteRequest(screen: ScreenDescription, control: ScreenControl, value: string): OwnerScreenRequest {
-  if (!inboxComposer(screen) || normalized(control.label) !== "message" || value.trim() === "") return "ScreenNotAsked"
+  if (!inboxComposer(screen) || normalized(control.label) !== "message" || !ownerWordsWritten(value)) return "ScreenNotAsked"
   const current = control.value?.trim() ?? ""
   return current === "" || current.endsWith("…") || screen.truncated ? "InboxDraftIncomplete" : "ScreenUnclear"
 }
@@ -356,7 +360,7 @@ function ground(operation: ScreenOperation, turn: DeviceTurn): Grounding {
   const screen = screenOf(turn)
   const fill = operation.type === "screen_fill"
   const kind = fill ? "field" : "control"
-  if (screen === undefined || turn.ownerText.trim() === "") {
+  if (screen === undefined || !ownerWordsWritten(turn.ownerText)) {
     return {
       kind: "Refused", code: "SCREEN_NOT_DESCRIBED",
       forModel: "The owner's message carries no description of the screen, or no words of the owner's. No device proposal was created, and nothing was pressed or filled.",
