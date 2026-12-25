@@ -157,7 +157,7 @@ export effect function readRelationships(tenant: string) {
 
 export effect function addGraphEntity(space: string, entityId: string, entityName: string) {
   const store = try GraphStore
-  return try store.mutate({ type: "addEntity", space, entityId, entityName })
+  return try store.mutate({ type: "addEntity", space: space.trim(), entityId: entityId.trim(), entityName })
 }
 
 export effect function addGraphRelationship(edge: GraphEdge) {
