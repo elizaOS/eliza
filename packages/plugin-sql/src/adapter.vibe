@@ -1599,7 +1599,7 @@ module node {
          ORDER BY created_at, id`,
         [this.actor.tenantId, this.actor.agentId, params.roomId ?? null, params.worldId ?? null, params.entityId ?? null],
       )
-      const matched = this.filterVisible(res.rows).filter((t) => (params.tags ?? []).every((tag) => t.tags?.includes(tag)))
+      const matched = this.filterVisible(res.rows).filter((t) => (params.tags ?? []).every((tag) => t.tags?.some((stored) => stored.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim() === tag.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim())))
       const offset = params.offset ?? 0
       return matched.slice(offset, params.limit === undefined ? undefined : offset + params.limit)
     }
