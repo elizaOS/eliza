@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeDiscordSlug } from "../src/access.vibe"
+
+describe("discord zero-width channel slug", () => {
+  it.effect("slugs the channel name its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(normalizeDiscordSlug("#gen\u200beral\u2066\u2069\u206a\ufe0f"), "general")
+      assert.strictEqual(normalizeDiscordSlug("gen\u200ceral"), "gen-eral")
+      assert.notStrictEqual(normalizeDiscordSlug("gen\u200dral"), "general")
+    })
+  })
+})
