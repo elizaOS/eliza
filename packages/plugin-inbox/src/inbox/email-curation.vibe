@@ -264,8 +264,24 @@ function confidenceBandOf(score: number): EmailCurationConfidenceBand {
   return score >= 0.8 ? "high" : score >= 0.55 ? "medium" : "low"
 }
 
+function validatedPolicy(overrides: EmailCurationPolicy | undefined): Required<EmailCurationPolicy> {
+  const given = overrides ?? {}
+  const threshold = (value: number | undefined, fallback: number): number =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : fallback
+  return {
+    allowDelete: typeof given.allowDelete === "boolean" ? given.allowDelete : given.allowDelete === undefined ? DEFAULT_POLICY.allowDelete : false,
+    allowBulkDelete: typeof given.allowBulkDelete === "boolean" ? given.allowBulkDelete : given.allowBulkDelete === undefined ? DEFAULT_POLICY.allowBulkDelete : false,
+    blockDeleteForKnownPeople: typeof given.blockDeleteForKnownPeople === "boolean" ? given.blockDeleteForKnownPeople : given.blockDeleteForKnownPeople === undefined ? DEFAULT_POLICY.blockDeleteForKnownPeople : true,
+    blockDeleteForVip: typeof given.blockDeleteForVip === "boolean" ? given.blockDeleteForVip : given.blockDeleteForVip === undefined ? DEFAULT_POLICY.blockDeleteForVip : true,
+    deleteConfidenceThreshold: threshold(given.deleteConfidenceThreshold, DEFAULT_POLICY.deleteConfidenceThreshold),
+    archiveConfidenceThreshold: threshold(given.archiveConfidenceThreshold, DEFAULT_POLICY.archiveConfidenceThreshold),
+    saveConfidenceThreshold: threshold(given.saveConfidenceThreshold, DEFAULT_POLICY.saveConfidenceThreshold),
+    protectedLabels: Array.isArray(given.protectedLabels) ? given.protectedLabels.filter((label) => typeof label === "string") : DEFAULT_POLICY.protectedLabels,
+  }
+}
+
 export function curateEmailCandidates(input: EmailCurationInput): EmailCurationOutput {
-  const policy: Required<EmailCurationPolicy> = { ...DEFAULT_POLICY, ...(input.policy ?? {}) }
+  const policy: Required<EmailCurationPolicy> = validatedPolicy(input.policy)
   const protectedLabels = new Set(policy.protectedLabels.map((l) => l.toUpperCase()))
   const generatedAt = input.now ?? new Date().toISOString()
 

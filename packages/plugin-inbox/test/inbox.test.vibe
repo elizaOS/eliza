@@ -1300,6 +1300,13 @@ it.effect(`Curate emails deterministically with VIP protection and prompt-inject
   assert.equal(ceoDecision?.action, "review")
   assert.include(ceoDecision?.blockedActions ?? [], "delete")
   assert.isAbove(service.curate(messages).decisions.length, 0)
+  const spamCandidate = [{ id: "s1", from: "x@shop.test", fromEmail: "x@shop.test", subject: "Hello", snippet: "hi", bodyText: "hello there", labels: ["SPAM"] }]
+  assert.equal(curateEmailCandidates({ candidates: spamCandidate }).decisions[0]?.action, "review")
+  assert.equal(curateEmailCandidates({ candidates: spamCandidate, policy: { deleteConfidenceThreshold: Number.NaN } }).decisions[0]?.action, "review")
+  assert.equal(curateEmailCandidates({ candidates: spamCandidate, policy: { deleteConfidenceThreshold: -1 } }).decisions[0]?.action, "review")
+  const stringGate = curateEmailCandidates({ candidates: spamCandidate, policy: { allowDelete: "false", deleteConfidenceThreshold: 0 } as never })
+  assert.equal(stringGate.decisions[0]?.action, "archive")
+  assert.include(stringGate.decisions[0]?.blockedActions ?? [], "delete")
 })
 
 it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authorization, and SSRF guards (${story.unsubscribe})`, effect () => {
