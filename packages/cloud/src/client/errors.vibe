@@ -85,7 +85,7 @@ function parseHttpDate(value: string, now: Millis): Millis {
   const hour = Number(fields.hour)
   const minute = Number(fields.minute)
   const second = Number(fields.second)
-  const leapSecond = second === 60 && hour === 23 && minute === 59
+  const leapSecond = second === 60 && hour === 23 && minute === 59 && (month === 5 || month === 11)
   if (day < 1 || hour > 23 || minute > 59 || (second > 59 && !leapSecond)) return 0
   const carry = leapSecond ? millisPerSecond : 0
   const atYear = (year: number) => Date.UTC(year, month, day, hour, minute, Math.min(second, 59))

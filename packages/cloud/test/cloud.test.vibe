@@ -217,6 +217,8 @@ it.effect('Read retry advice from a Cloud refusal (spec/cloud/client.md, "Every 
     { header: "Monday, 01-Mar-76 00:00:01 GMT", expected: Date.UTC(1976, 2, 1, 0, 0, 1) },
     { header: "Fri, 30 Dec 2016 23:59:60 GMT", expected: 0 },
     { header: "Sat, 31 Dec 2016 23:59:60 GMT", expected: Date.UTC(2017, 0, 1) },
+    { header: "Wed, 30 Jun 2027 23:59:60 GMT", expected: Date.UTC(2027, 6, 1) },
+    { header: "Sun, 31 Jan 2027 23:59:60 GMT", expected: 0 },
     { header: "120", bodyRetryAt, expected: bodyRetryAt },
   ]
   const observed = try Effect.promise(() => retryTimes(now, cases))
