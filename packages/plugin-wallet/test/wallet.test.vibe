@@ -9,6 +9,7 @@ import {
 import type { ModuleContext } from "@elizaos/agent-host"
 import { openWallet, walletModule, walletPlugin, type RemoteSignerBackend, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
+import { openEvmAccount } from "../src/evm.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
 import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
 import { startSolanaChain, type SolanaChain, type SolanaGateway, type TokenProgram } from "./support/solana-chain.ts"
@@ -1067,6 +1068,18 @@ it.live('Read holdings and quote an EVM token whose symbol returns bytes32, and 
     }))
   }
 }, 60_000)
+
+it.live('Name an EVM token by its address when its symbol answer cannot be read as a symbol (spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes")', () => effect {
+  const encodings = ["bytes32Unterminated", "empty"] as const
+  const rows = try Effect.forEach(encodings, (encoding) => effect {
+    const chain = try acquireRelease(promise(() => startChain()), (running) => promise(() => running.close()))
+    chain.symbolEncoding = encoding
+    const account = try promise(() => openEvmAccount({ family: "EvmWallet", chainId: "31337", rpc: chain.url }, chain.recipient))
+    const facts = try promise(() => account.tokenFacts(chain.token))
+    return { encoding, symbol: facts.symbol, fallback: `${chain.token.slice(0, 6)}…${chain.token.slice(-4)}`, decimals: facts.decimals }
+  })
+  try Effect.try(() => assert.deepStrictEqual(rows.map((row) => [row.encoding, row.symbol === row.fallback, row.decimals]), encodings.map((encoding) => [encoding, true, 6])))
+})
 
 it.live('Enforce real owner presence, exact per-request and daily spend limits, autonomous trade caps, and RemoteSigner operations (spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "A chain amount compares exactly at every digit"; spec/wallet/index.md, "The payment must fit each budget before it spends"; spec/wallet/index.md, "A review binds the complete immutable wallet operation"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "A route quote answers the current amount and destination"; spec/wallet/custody.md, "Only the owner makes the wallet, once, with an account for each family")', () => effect {
   provide NodeServices.layer {

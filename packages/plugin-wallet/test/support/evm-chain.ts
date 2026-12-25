@@ -19,7 +19,7 @@ export interface Chain {
   readonly token: string;
   gateway: Gateway;
   automine: boolean;
-  symbolEncoding: "string" | "bytes32";
+  symbolEncoding: "string" | "bytes32" | "bytes32Unterminated" | "empty";
   readonly sent: string[];
   readonly refusals: string[];
   /** @throws {never} */
@@ -136,6 +136,12 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     if (method === "symbol") {
       if (state.symbolEncoding === "bytes32") {
         return { result: encodeBytes32String("MKR") };
+      }
+      if (state.symbolEncoding === "bytes32Unterminated") {
+        return { result: `0x${Buffer.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ012345").toString("hex")}` };
+      }
+      if (state.symbolEncoding === "empty") {
+        return { result: "0x" };
       }
       return { result: erc20.encodeFunctionResult("symbol", ["TKN"]) };
     }
