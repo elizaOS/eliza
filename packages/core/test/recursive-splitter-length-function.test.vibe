@@ -1,0 +1,24 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  splitterSettings,
+  splitWithSettings,
+} from "../src/utils/recursive-character-text-splitter.vibe"
+
+it.effect("a length function that returns no usable length falls back to the text length", () => effect {
+  for (const lengthFunction of [
+    () => Number.NaN,
+    () => Number.POSITIVE_INFINITY,
+    () => -1,
+  ]) {
+    const settings = try splitterSettings({
+      chunkSize: 5,
+      chunkOverlap: 0,
+      separators: [" "],
+      keepSeparator: true,
+      lengthFunction,
+    })
+    const chunks = try splitWithSettings(settings, "aa bb cc")
+    assert.deepStrictEqual(chunks, ["aa bb", "cc"])
+  }
+})
