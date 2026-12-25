@@ -304,7 +304,7 @@ public final class AgentConfig {
 
   private static boolean validPort(String port) {
     return !port.isEmpty() && port.length() <= 5 && port.chars().allMatch(Character::isDigit)
-        && Integer.parseInt(port) <= 65535;
+        && Integer.parseInt(port) >= 1 && Integer.parseInt(port) <= 65535;
   }
 
   private static List<Object> views(Object value) throws Refused {
