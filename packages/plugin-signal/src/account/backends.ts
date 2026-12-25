@@ -73,10 +73,14 @@ const decodeStoredChat = Schema.decodeUnknownOption(SignalChatWire)
 const decodeStoredMessage = Schema.decodeUnknownOption(SignalMessageWire)
 const decodeStoredSafety = Schema.decodeUnknownOption(SignalSafetyNumberWire)
 
-function pruneCachedAttachments(cache: Map<string, StoredAttachmentEntry>, now: number): void {
+function pruneExpiredCachedAttachments(cache: Map<string, StoredAttachmentEntry>, now: number): void {
   for (const [id, entry] of cache.entries()) {
     if (now - entry.cachedAt > CACHED_ATTACHMENT_TTL_MS) cache.delete(id)
   }
+}
+
+function pruneCachedAttachments(cache: Map<string, StoredAttachmentEntry>, now: number): void {
+  pruneExpiredCachedAttachments(cache, now)
   while (cache.size >= MAX_CACHED_ATTACHMENTS) {
     const oldest = cache.keys().next().value
     if (oldest === undefined) break
@@ -1174,6 +1178,7 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
   const { state, request, requestBinary, emit, appendMessage, persist } = ctx
 
   function resolveAttachments(attachmentIds: readonly string[]): SignalAttachment[] {
+    pruneExpiredCachedAttachments(state.attachments, Date.now())
     if (attachmentIds.length > MAX_ATTACHMENTS_PER_MESSAGE) {
       throw new SignalWireError(400, "INVALID_ARGUMENT", `At most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments are allowed per message.`)
     }
@@ -1362,7 +1367,7 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
       }, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "ATTACHMENT_REJECTED", "Could not upload attachment.")
       const stored: SignalAttachmentData = {
-        id: readStr(res.data, "id") ?? randomUUID(),
+        id: readStr(res.data, "id")?.trim() || randomUUID(),
         mime,
         base64: cleanB64,
         ...(fileName === undefined ? {} : { fileName }),
@@ -1373,6 +1378,7 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
       return stored
     },
     async getAttachment(id, signal) {
+      pruneExpiredCachedAttachments(state.attachments, Date.now())
       const cached = state.attachments.get(id)
       if (cached !== undefined) return cached.data
       const res = await requestBinary(`/v1/attachments/${encodeURIComponent(id)}`, signal)
