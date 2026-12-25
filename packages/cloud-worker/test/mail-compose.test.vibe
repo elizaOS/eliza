@@ -55,12 +55,16 @@ describe("Mail composition", () => {
     const ambiguous = try run(Effect.flip(composeMessage({ kind: "send", mode: "reply", subject: "Re: Plan", bodyText: "ok", replyMessageId: "msg-two" }, context)))
     const badType = try run(Effect.flip(composeMessage({ ...proposal, attachments: [{ name: "a.png", mimeType: "image/png", dataBase64: pdf }] }, context)))
     const protoType = try run(Effect.flip(composeMessage({ ...proposal, attachments: [{ name: "a.pdf", mimeType: "toString", dataBase64: pdf }] }, context)))
+    const crOnly = try run(composeMessage({ kind: "send", mode: "compose", to: ["ada@example.org"], subject: "Breaks", bodyText: "Line one\rLine two\r\nLine three\nLine four" }, context))
+    const crMime = decodedText(Base64Url.decode(crOnly.raw))
+    const crBody = decodedText(Base64.decode((crMime.split("\r\n\r\n")[1] ?? "").replace(/\r\n/g, "")))
     const decodedSubject = /Subject: ((?:.|\r\n )*)\r\n/.exec(mime)?.[1]?.split("\r\n ").map((word) => decodedText(Base64.decode(word.slice(10, -2)))).join("")
     try Effect.try(() => assert.deepStrictEqual(
       {
         same: [first.raw === second.raw, requestDigest(first.digestInput) === requestDigest(second.digestInput)],
         lines: mime.split("\r\n").every((line) => line.length <= 78),
         subject: decodedSubject,
+        body: crBody,
         attachment: [first.review.attachments.map((file) => [file.name, file.size]), mime.includes("Content-Type: multipart/mixed"), mime.includes("Content-Type: application/pdf")],
         reply: [reply.threadId, reply.review.to, reply.review.cc, replyMime.includes("In-Reply-To: <p1@example.org>"), replyMime.includes("References: <p0@example.org>\r\n <p1@example.org>")],
         ambiguous: [ambiguous._tag, ambiguous.refusal.code],
@@ -71,6 +75,7 @@ describe("Mail composition", () => {
         same: [true, true],
         lines: true,
         subject: proposal.subject,
+        body: "Line one\r\nLine two\r\nLine three\r\nLine four",
         attachment: [[["a.pdf", 14]], true, true],
         reply: ["thread-msg-one", ["ada@example.org"], ["grace@example.org", "lin@example.org"], true, true],
         ambiguous: ["Refused", "PreconditionFailed"],

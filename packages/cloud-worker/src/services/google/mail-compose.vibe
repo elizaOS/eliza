@@ -271,7 +271,7 @@ function dispositionName(name: string): string {
 }
 
 function mimeText(review: MailReview, requestId: string, binding: ReplyBinding | undefined, files: ReadonlyArray<File>): string {
-  const body = folded(base64Text(review.bodyText.replace(/\r?\n/g, "\r\n")))
+  const body = folded(base64Text(review.bodyText.replace(/\r\n|\r|\n/g, "\r\n")))
   const headers = [
     `From: ${review.from}`,
     ...recipientHeader("To", review.to),
