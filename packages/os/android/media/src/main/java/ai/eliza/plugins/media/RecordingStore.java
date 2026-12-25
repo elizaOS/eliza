@@ -354,8 +354,12 @@ public final class RecordingStore {
   }
 
   private static String prior(JSONObject record, String operation) {
-    JSONObject receipts = record.optJSONObject("deletionOperations");
-    return receipts == null ? UNKNOWN : receipts.optString(operation, UNKNOWN);
+    return receiptOf(record.optJSONObject("deletionOperations"), operation);
+  }
+
+  /** A deletion receipt: an explicit JSON null is unknown, not the word "null" optString returns. */
+  static String receiptOf(JSONObject receipts, String operation) {
+    return receipts == null || receipts.isNull(operation) ? UNKNOWN : receipts.optString(operation, UNKNOWN);
   }
 
   /** Moves a recording to the store's trash under {@code operation}. */
@@ -383,7 +387,7 @@ public final class RecordingStore {
       JSONObject record = owned(key, ownerId);
       JSONObject receipts = record.optJSONObject("deletionOperations");
       if (receipts == null) receipts = new JSONObject();
-      String prior = receipts.optString(operation, UNKNOWN);
+      String prior = receiptOf(receipts, operation);
       // Retired operations never regain permission to delete, even after renderer death.
       if (prior.equals(RESTORED) || (deleted && (prior.equals(REMOVED) || prior.equals(PURGED))))
         return receipt(record, operation, prior);
@@ -501,7 +505,7 @@ public final class RecordingStore {
         if (!value.equals(record.optString("audioId"))
             || !ownerId.equals(record.optString(ownerField))) return false;
         JSONObject receipts = record.optJSONObject("deletionOperations");
-        String prior = receipts == null ? UNKNOWN : receipts.optString(operation, UNKNOWN);
+        String prior = receiptOf(receipts, operation);
         if (prior.equals(UNKNOWN)) {
           // Never moved. A recording already in the store's trash belongs to another deletion.
           if (record.has("deletedAt") || record.has("activeDeletionOperation")) return false;
