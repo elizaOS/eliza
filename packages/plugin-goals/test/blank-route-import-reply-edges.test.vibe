@@ -1,0 +1,89 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, it } from "@effect/vitest"
+import { goalRouteImportReplyId, goalRouteImportReplyText, goalRouteImportReplyRow } from "../src/routes.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalRouteImportReplyText("\u200b"), undefined)
+  assert.strictEqual(goalRouteImportReplyText("\u2800"), undefined)
+  assert.strictEqual(goalRouteImportReplyText("\uFFFC"), undefined)
+  assert.strictEqual(goalRouteImportReplyText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalRouteImportReplyText("\u11A7"), undefined)
+  assert.strictEqual(goalRouteImportReplyText("\u11FF"), undefined)
+  assert.strictEqual(goalRouteImportReplyText("\u0301"), undefined)
+  assert.strictEqual(goalRouteImportReplyText("\uFFFF"), undefined)
+  assert.strictEqual(goalRouteImportReplyText("\uD800"), undefined)
+  assert.strictEqual(goalRouteImportReplyText("\uE000"), undefined)
+  assert.strictEqual(goalRouteImportReplyText("\u0378"), undefined)
+  assert.strictEqual(goalRouteImportReplyText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalRouteImportReplyText("report\u200b"), "report")
+  assert.strictEqual(goalRouteImportReplyText("Ana \u0301"), "Ana")
+  assert.strictEqual(goalRouteImportReplyText("status"), "status")
+  assert.strictEqual(goalRouteImportReplyText("class"), "class")
+  assert.strictEqual(goalRouteImportReplyText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(goalRouteImportReplyText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no goal route import reply with blank-rendering edges", () => {
+  assert.strictEqual(goalRouteImportReplyText("Ship it"), "Ship it")
+  assert.strictEqual(goalRouteImportReplyText("\u200b"), undefined)
+  assert.strictEqual(goalRouteImportReplyId("goal-1"), "goal-1")
+  assert.strictEqual(goalRouteImportReplyRow({ ownerId: "owner-1", goalId: "goal-1", title: "\u200bShip it\u2800", goalStatus: "GoalActive", goalReview: "ReviewIdle" } as never)?.title, "Ship it")
+  assert.strictEqual(goalRouteImportReplyRow({ ownerId: "\u200bowner-1", goalId: "goal-1", title: "Ship it", goalStatus: "GoalActive", goalReview: "ReviewIdle" } as never), undefined)
+  assert.strictEqual(goalRouteImportReplyRow({ ownerId: "owner-1", goalId: "goal-1", title: "Ship it", goalStatus: "GoalActive", goalReview: "Review\u200bIdle" } as never), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(goalRouteImportReplyText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(goalRouteImportReplyText("hello \u{E0100}"), "hello")
+  assert.strictEqual(goalRouteImportReplyText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(goalRouteImportReplyText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(goalRouteImportReplyText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(goalRouteImportReplyText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(goalRouteImportReplyText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(goalRouteImportReplyText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(goalRouteImportReplyText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(goalRouteImportReplyText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(goalRouteImportReplyText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(goalRouteImportReplyText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(goalRouteImportReplyText("\u180B"), undefined)
+  assert.strictEqual(goalRouteImportReplyText("\u034F"), undefined)
+  assert.strictEqual(goalRouteImportReplyText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(goalRouteImportReplyText("\u2764 \u0301\uFE0F"), "\u2764")
+  assert.strictEqual(goalRouteImportReplyText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(goalRouteImportReplyText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(goalRouteImportReplyText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("a keycap without VS16 followed by a dangling mark is not duplicated", () => {
+  assert.strictEqual(goalRouteImportReplyText("1\u20E3\u0301"), "1\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("#\u20E3\u0301"), "#\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("*\u20E3\u0301"), "*\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("x1\u20E3\u0301"), "x1\u20E3")
+})
+
+it("a keycap followed by a second U+20E3 is not duplicated", () => {
+  assert.strictEqual(goalRouteImportReplyText("1\u20E3\u20E3"), "1\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("#\u20E3\u20E3"), "#\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("x1\u20E3\u20E3"), "x1\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("1\u20E3\u0301\u20E3"), "1\u20E3")
+})
+
+it("a keycap with selectors or a second enclosing mark is not mutated", () => {
+  assert.strictEqual(goalRouteImportReplyText("1\uFE0F\uFE0F\u20E3"), "1\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("#\uFE0F\uFE0F\u20E3"), "#\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("1\uFE0E\u20E3"), "1\uFE0E\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("1\u{E0100}\u20E3"), "1\u{E0100}\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("1\u034F\u20E3"), "1\u034F\u20E3")
+  assert.strictEqual(goalRouteImportReplyText("1\u20E3\u20DD"), "1\u20E3\u20DD")
+  assert.strictEqual(goalRouteImportReplyText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
+  assert.strictEqual(goalRouteImportReplyText("1\u20E3\u20E3"), "1\u20E3")
+})
+
+it("exact enum spellings are not cleaned before validation", () => {
+  assert.strictEqual(goalRouteImportReplyRow({ ownerId: "owner-1", goalId: "goal-1", title: "Ship it", goalStatus: "\u200bGoalActive", goalReview: "ReviewIdle" } as never), undefined)
+  assert.strictEqual(goalRouteImportReplyRow({ ownerId: "owner-1", goalId: "goal-1", title: "Ship it", goalStatus: "GoalActive", goalReview: "\u2800ReviewIdle" } as never), undefined)
+})
