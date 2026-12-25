@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { profile, profileName, profileText } from "../../testing/profile.ts"
+
+it("A test profile reads past its spelling", () => {
+  assert.strictEqual(profileName(" Nightly\u2066 "), "nightly")
+  assert.strictEqual(profileText(" Normal\u2069 "), "normal")
+  assert.strictEqual(profile("nightly\u206a").runs, 20000)
+  assert.strictEqual(profile("\ufe0f").runs, 1000)
+  assert.strictEqual(profile(" Normal\u2066 ").runs, 1000)
+  assert.throws(() => profile("nightyl"))
+})
