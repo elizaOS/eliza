@@ -464,7 +464,9 @@ export effect function connectXAccount(
   const send = (target: TargetInfo, content: Content, runtimeKey?: string) =>
     dispatchJournaledDm(runtime, api, config, active, target, content, runtimeKey)
 
-  effect function poll() {
+  const pollPermit = Semaphore.makeUnsafe(1)
+
+  effect function pollOnce() {
     const before = try poller.get()
     const collected: DirectMessageEvent[] = []
     let token: string | undefined = undefined
@@ -513,6 +515,8 @@ export effect function connectXAccount(
       )
     }
   }
+
+  const poll = () => pollPermit.withPermits(1)(pollOnce())
 
   effect function publish(content: Content) {
     const text = content.text?.trim() ?? ""

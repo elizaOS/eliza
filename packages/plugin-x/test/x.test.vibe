@@ -1111,6 +1111,76 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
     )
   })
 
+  it.live(
+    'Concurrent DM poll cycles handle a fresh message and its reply only once (spec/x/index.md, "Do not repeat an X direct message that may already have reached the recipient")',
+    () =>
+      effect {
+        let dmPhase = 0
+        let sentCount = 0
+        const server = try promise(() =>
+          startLoopbackXServer((req: RecordedXRequest) => {
+            if (req.path === "/2/users/me") {
+              return { body: { data: { id: "900", username: "eliza_x", name: "Eliza X" } } }
+            }
+            if (req.path === "/2/dm_events") {
+              return {
+                body: {
+                  data: [
+                    {
+                      id: dmPhase === 0 ? "1899999999999999998" : "1899999999999999999",
+                      sender_id: "42",
+                      text: dmPhase === 0 ? "old message before connect" : "fresh message after seed",
+                      dm_conversation_id: "42-900",
+                      event_type: "MessageCreate",
+                      created_at: "2026-01-01T00:00:00Z",
+                    },
+                  ],
+                },
+              }
+            }
+            if (req.method === "POST" && req.path.includes("/2/dm_conversations/")) {
+              sentCount += 1
+              return { body: { data: { dm_event_id: `dm-out-${sentCount}` } } }
+            }
+            return { status: 404, body: { error: "not found" } }
+          }),
+        )
+        try ensuring(
+          effect {
+            const { runtime, memories } = makeRuntime()
+            const conn = try connectXAccount(
+              runtime,
+              {
+                binding: { accountId: "acct-poll", epoch: 1, auth: "XOauth" },
+                credentials: { kind: "oauth2", accessToken: mustSeal("tok-poll") },
+                policy: {
+                  dryRun: false,
+                  postsEnabled: true,
+                  repliesEnabled: true,
+                  directEnabled: true,
+                  timelineActionsEnabled: true,
+                },
+                dmMode: "XDmAllowlist",
+                allowedSenders: new Set(["42"]),
+                pollSeconds: 60,
+                apiBaseUrl: server.baseUrl,
+              },
+              { allowLoopback: true, autoStartPoller: false },
+            )
+            try conn.poll()
+            dmPhase = 1
+            try promise(() => Promise.all([runPromise(conn.poll()), runPromise(conn.poll())]))
+            try Effect.try(() => {
+              assert.strictEqual(memories.length, 1)
+              assert.strictEqual(sentCount, 1)
+            })
+            try conn.stop()
+          },
+          promise(() => server.close()),
+        )
+      },
+  )
+
   it.effect('Respects stored dry-run and write policy values (spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates")', effect () => {
     const runtime = try Effect.try(() => new AgentRuntime({ character: {
       name: "X policy test",
