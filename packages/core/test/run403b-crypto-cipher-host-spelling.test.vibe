@@ -1,0 +1,26 @@
+import { assert, it } from "@effect/vitest"
+import { cipherHostText, nodeSecretCipher } from "../src/utils/crypto-primitives.vibe"
+
+it("A secret cipher host reads past its spelling", () => {
+  assert.strictEqual(cipherHostText(" create\u2066Cipheriv "), "createCipheriv")
+  assert.strictEqual(cipherHostText("getBuiltin\u2069Module"), "getBuiltinModule")
+  assert.strictEqual(cipherHostText("pro\u206acess"), "process")
+  class FakeCipher {
+    marker = "cipher-1"
+    ["set\u2066AAD"]() {}
+    ["up\u200bdate"]() { return new Uint8Array([1]) }
+    ["fin\u2069al"]() { return new Uint8Array([2]) }
+    ["getAuth\u206aTag"]() { return new Uint8Array([3]) }
+  }
+  class FakeCrypto {
+    ["create\u2066Cipheriv"]() { return new FakeCipher() }
+    ["create\u200bDecipheriv"]() { return new FakeCipher() }
+  }
+  const cipher = nodeSecretCipher(new FakeCrypto())
+  assert.notStrictEqual(cipher, undefined)
+  const sealed = cipher!.encryptAes256Gcm(new Uint8Array(32), new Uint8Array(12), new Uint8Array([9]), new Uint8Array())
+  assert.deepStrictEqual([...sealed.ciphertext], [1, 2])
+  assert.deepStrictEqual([...sealed.tag], [3])
+  const colliding = { createCipheriv: () => new FakeCipher(), "create\u2066Cipheriv": () => new FakeCipher(), createDecipheriv: () => new FakeCipher() }
+  assert.strictEqual(nodeSecretCipher(colliding), undefined)
+})

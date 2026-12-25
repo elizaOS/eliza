@@ -5,10 +5,52 @@ export interface SecretCipher {
   decryptAes256Cbc(key: Uint8Array, iv: Uint8Array, ciphertext: Uint8Array): Uint8Array
 }
 
+// eslint-disable-next-line no-control-regex
+export function cipherHostText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+export function cipherHostHost(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value
+  const keys = Reflect.ownKeys(value)
+  const protos: object[] = []
+  let proto = Object.getPrototypeOf(value)
+  while (proto !== null && proto !== Object.prototype) { protos.push(proto); proto = Object.getPrototypeOf(proto) }
+  const decorated = (key: string | symbol) => typeof key === "string" && cipherHostText(key) !== key
+  if (!keys.some(decorated) && !protos.some((entry) => Reflect.ownKeys(entry).some(decorated))) return value
+  const cleaned = new Set<string>()
+  for (const key of keys) {
+    if (typeof key !== "string") continue
+    const clean = cipherHostText(key)
+    if (cleaned.has(clean)) return null
+    cleaned.add(clean)
+  }
+  const copy: Record<string, unknown> = Object.create(Object.getPrototypeOf(value))
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor !== undefined) Object.defineProperty(copy, typeof key === "string" ? cipherHostText(key) : key, typeof descriptor.value === "function" ? { ...descriptor, value: descriptor.value.bind(value) } : descriptor)
+  }
+  for (const entry of protos) {
+    for (const key of Reflect.ownKeys(entry)) {
+      if (typeof key !== "string") continue
+      const clean = cipherHostText(key)
+      if (clean === key || clean in copy) continue
+      const descriptor = Object.getOwnPropertyDescriptor(entry, key)
+      if (descriptor !== undefined && typeof descriptor.value === "function") {
+        Object.defineProperty(copy, clean, { ...descriptor, value: descriptor.value.bind(value) })
+      }
+    }
+  }
+  return copy
+}
+
+
+
 module platform {
   import { sha1 } from "@noble/hashes/legacy.js"
   import { sha256 } from "@noble/hashes/sha2.js"
-  import type { SecretCipher } from "./crypto-primitives.vibe"
+  import { cipherHostHost, type SecretCipher } from "./crypto-primitives.vibe"
 
   interface NodeCipherModule {
     createCipheriv(algorithm: string, key: Uint8Array, iv: Uint8Array, options?: { authTagLength: number }): {
@@ -76,7 +118,7 @@ module platform {
 
   /** @throws {never} */
   export function nodeSecretCipher(source: unknown): SecretCipher | undefined {
-    const candidate = source as Partial<NodeCipherModule> | null | undefined
+    const candidate = cipherHostHost(source) as Partial<NodeCipherModule> | null | undefined
     if (typeof candidate?.createCipheriv !== "function" || typeof candidate.createDecipheriv !== "function") return undefined
     const nodeCrypto = candidate as NodeCipherModule
     return {
@@ -84,7 +126,8 @@ module platform {
       encryptAes256Gcm(key: Uint8Array, iv: Uint8Array, plaintext: Uint8Array, aad: Uint8Array) {
         requireLength("AES-256 key", key, AES_256_KEY_BYTES)
         requireLength("AES-GCM IV", iv, GCM_IV_BYTES)
-        const cipher = nodeCrypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES })
+        const cipher = cipherHostHost(nodeCrypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES })) as ReturnType<NodeCipherModule["createCipheriv"]>
+        if (cipher === null) throw new Error("Cipher object fields clean to the same name")
         cipher.setAAD(aad)
         const ciphertext = joined(cipher.update(plaintext), cipher.final())
         return { ciphertext, tag: Uint8Array.from(cipher.getAuthTag()) }
@@ -94,7 +137,8 @@ module platform {
         requireLength("AES-256 key", key, AES_256_KEY_BYTES)
         requireLength("AES-GCM IV", iv, GCM_IV_BYTES)
         requireLength("AES-GCM tag", tag, GCM_TAG_BYTES)
-        const decipher = nodeCrypto.createDecipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES })
+        const decipher = cipherHostHost(nodeCrypto.createDecipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES })) as ReturnType<NodeCipherModule["createDecipheriv"]>
+        if (decipher === null) throw new Error("Cipher object fields clean to the same name")
         decipher.setAAD(aad)
         decipher.setAuthTag(tag)
         return joined(decipher.update(ciphertext), decipher.final())
@@ -103,7 +147,8 @@ module platform {
       decryptAes256Cbc(key: Uint8Array, iv: Uint8Array, ciphertext: Uint8Array) {
         requireLength("AES-256 key", key, AES_256_KEY_BYTES)
         requireLength("AES-CBC IV", iv, CBC_IV_BYTES)
-        const decipher = nodeCrypto.createDecipheriv("aes-256-cbc", key, iv)
+        const decipher = cipherHostHost(nodeCrypto.createDecipheriv("aes-256-cbc", key, iv)) as ReturnType<NodeCipherModule["createDecipheriv"]>
+        if (decipher === null) throw new Error("Cipher object fields clean to the same name")
         return joined(decipher.update(ciphertext), decipher.final())
       },
     }
@@ -111,7 +156,7 @@ module platform {
 
   /** @throws {never} */
   function secretCipherFor(host: unknown): SecretCipher | undefined {
-    const runtime = (host as { process?: { getBuiltinModule?: (id: string) => unknown } } | null | undefined)?.process
+    const runtime = (cipherHostHost((cipherHostHost(host) as { process?: unknown } | null | undefined)?.process) as { getBuiltinModule?: (id: string) => unknown } | null | undefined)
     let builtin: unknown
     try {
       builtin = typeof runtime?.getBuiltinModule === "function" ? runtime.getBuiltinModule("node:crypto") : undefined
@@ -125,7 +170,7 @@ module platform {
 
   /** @throws {never} */
   export function registerSecretCipher(cipher: SecretCipher | undefined): void {
-    activeCipher = cipher
+    activeCipher = cipher === undefined ? undefined : (cipherHostHost(cipher) as SecretCipher | null) ?? undefined
   }
 
   /** @throws {SecretCipherUnavailableError} */
