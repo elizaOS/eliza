@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { journalTextWritten } from "../src/image/ota-journal.vibe"
+
+it("No OTA journal identity renders as nothing", () => {
+  assert.isFalse(journalTextWritten("\u200b"))
+  assert.isFalse(journalTextWritten("\u2060"))
+  assert.isFalse(journalTextWritten("\u00ad"))
+  assert.isFalse(journalTextWritten("\u0600"))
+  assert.isFalse(journalTextWritten("\u0007"))
+  assert.isFalse(journalTextWritten("\u0301"))
+  assert.isFalse(journalTextWritten("  "))
+  assert.isTrue(journalTextWritten("device-1"))
+})
