@@ -710,6 +710,10 @@ function readWorkspacePackageDirs(root: string, codeDirs: readonly string[]): st
   return [...dirs].sort();
 }
 
+export function packageNameWritten(value: string): boolean {
+  return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0;
+}
+
 function getWorkspaceMap(root: string, memo: QaFingerprintMemo): { map: Map<string, WorkspacePkgInfo>; sig: string } {
   if (memo.workspaceMap && memo.workspaceSig !== undefined) {
     return { map: memo.workspaceMap, sig: memo.workspaceSig };
@@ -725,7 +729,7 @@ function getWorkspaceMap(root: string, memo: QaFingerprintMemo): { map: Map<stri
     } catch {
       continue;
     }
-    if (typeof pkg.name !== "string" || !pkg.name.trim()) continue;
+    if (typeof pkg.name !== "string" || !packageNameWritten(pkg.name)) continue;
     const pkgName = pkg.name.trim();
     const pkgStamp = statStampMemo(path.join(absDir, "package.json"), memo)?.stamp ?? "";
     sigParts.push(`${pkgName}\0${relDir}\0${pkgStamp}`);
