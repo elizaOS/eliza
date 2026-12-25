@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyDomainRelation, matchesDomain } from "../src/index.vibe"
+
+describe("websiteblocker punctuation domain", () => {
+  it.effect("blocks no domain a punctuation mark splits", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(matchesDomain("exam!ple.com", "exam!ple.com"), false)
+      assert.strictEqual(classifyDomainRelation("www.exam!ple.com", "exam!ple.com"), "DomainUnrelated")
+      assert.strictEqual(matchesDomain("example.com", "example.com"), true)
+      assert.strictEqual(matchesDomain("192.168.1.1", "192.168.1.1"), true)
+    })
+  })
+})
