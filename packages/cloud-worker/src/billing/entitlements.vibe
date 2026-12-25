@@ -80,8 +80,12 @@ const entitledServices: ReadonlyArray<EntitledService> = ["inference", "speech",
 
 const planStatuses: Readonly<Record<ClaimedStatus, PlanStatus>> = { ClaimActive: "active", ClaimPastDue: "past_due", ClaimCanceled: "canceled", ClaimNone: "none" }
 
-function publishedKeys(keys: ReadonlyArray<{ readonly kid: string; readonly x: string; readonly y: string }>): ReadonlyArray<EntitlementPublicKey> {
-  return keys.map((key) => ({ kid: key.kid, kty: "EC", crv: "P-256", x: key.x, y: key.y, alg: "ES256", use: "sig" }))
+export function entitlementKeyText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+}
+
+export function publishedKeys(keys: ReadonlyArray<{ readonly kid: string; readonly x: string; readonly y: string }>): ReadonlyArray<EntitlementPublicKey> {
+  return keys.map((key) => ({ kid: entitlementKeyText(key.kid), kty: "EC", crv: "P-256", x: entitlementKeyText(key.x), y: entitlementKeyText(key.y), alg: "ES256", use: "sig" }))
 }
 
 effect function signEntitlement(tx: Tx, caller: { readonly userId: string; readonly organizationId: string }, now: number, cache?: InferenceCache): string!(StoreFailure | RowCorrupt | PolicyUnreadable | SecretMissing | EntitlementUnavailable | Refused)!Deployment {
@@ -89,7 +93,7 @@ effect function signEntitlement(tx: Tx, caller: { readonly userId: string; reado
   const { entitlement, capabilities } = deployment.settings
   const pkcs8 = try deployment.secret(entitlement.signingKeyEnv)
   const point = try Effect.try({ try: () => publicPoint(pkcs8), catch: () => new EntitlementUnavailable({ problem: "the signing key is not a base64 PKCS#8 P-256 key" }) })
-  if (!entitlement.publicKeys.some((key) => key.kid === entitlement.keyId && key.x === point.x && key.y === point.y)) {
+  if (!entitlement.publicKeys.some((key) => entitlementKeyText(key.kid) === entitlementKeyText(entitlement.keyId) && entitlementKeyText(key.x) === point.x && entitlementKeyText(key.y) === point.y)) {
     throw new EntitlementUnavailable({ problem: `the signing key is not the published key ${entitlement.keyId}` })
   }
   const { period } = try readSpendableFunding(tx, caller.organizationId, now, cache)

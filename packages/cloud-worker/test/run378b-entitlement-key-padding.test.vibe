@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { entitlementKeyText, publishedKeys } from "../src/billing/entitlements.vibe"
+
+it("A published entitlement key reads past its padding", () => {
+  assert.strictEqual(entitlementKeyText("ab+cd/ef=="), "ab-cd_ef")
+  assert.strictEqual(entitlementKeyText("ab\u2066cd"), "abcd")
+  assert.strictEqual(entitlementKeyText("ab\u2069cd="), "abcd")
+  assert.strictEqual(entitlementKeyText("ab\u206acd"), "abcd")
+  assert.strictEqual(entitlementKeyText("ab\ufe0fcd"), "abcd")
+  assert.deepStrictEqual(publishedKeys([{ kid: "key-1", x: "ab+cd==", y: "ef/gh=" }])[0], { kid: "key-1", kty: "EC", crv: "P-256", x: "ab-cd", y: "ef_gh", alg: "ES256", use: "sig" })
+})
