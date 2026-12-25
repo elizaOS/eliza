@@ -359,9 +359,17 @@ export const todosAction = defineAction(todoActionInstance, {
         if (content === "") return { refused: "To-do content cannot be blank." }
         const key = `${tools.message.id ?? "msg"}:create:${content}`
         const affirmed = isAffirmativeConfirmationReply(tools.message)
-        const after = await service.create(ownerId, key, content, affirmed)
+        const before = await runPromise(service.getState(ownerId))
+        const twin = affirmed
+          ? undefined
+          : before.todos.find(
+              (todo) =>
+                (todo.todoStatus === "TodoPending" || todo.todoStatus === "TodoInProgress") &&
+                normalizeTodoText(todo.content) === normalizeTodoText(content),
+            )?.content
+        const after = await service.create(ownerId, key, twin ?? content, affirmed)
         if (after.lastOutcome === "Duplicate") {
-          return { asked: `"${content}" is already on your list. Reply yes to add another copy.`, data: { outcome: "duplicate" } }
+          return { asked: `"${twin ?? content}" is already on your list. Reply yes to add another copy.`, data: { outcome: "duplicate" } }
         }
         return { filed: [] as const, text: `Added "${content}".`, data: { outcome: "applied", count: after.todos.length } }
       }),
