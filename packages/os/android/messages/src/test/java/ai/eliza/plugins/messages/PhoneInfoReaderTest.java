@@ -65,6 +65,8 @@ public final class PhoneInfoReaderTest {
 
   require(PhoneInfoReader.signalLevel(-1) == 0 && PhoneInfoReader.signalLevel(3) == 3 && PhoneInfoReader.signalLevel(9) == 4, "signal clamped");
   require(PhoneInfoReader.name(null).isEmpty() && PhoneInfoReader.name(new String(new char[80]).replace('\0', 'x')).length() == 64, "names bounded");
+  require(PhoneInfoReader.name("x".repeat(63) + "\uD83D\uDE00y").equals("x".repeat(63)), "name clip never splits a surrogate pair");
+  require(PhoneInfoReader.name("x".repeat(62) + "\uD83D\uDE00y").equals("x".repeat(62) + "\uD83D\uDE00"), "name clip keeps a pair ending at the cap");
  }
 
  private static SubscriptionInfo sim(int id, int slot, String name, String number, String iccid) {
