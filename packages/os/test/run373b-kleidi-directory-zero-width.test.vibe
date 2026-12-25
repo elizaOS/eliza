@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { androidArm64SimdCmakeFlags, kleidiDirWritten } from "../android/local-inference/scripts/build-helpers/arm64-simd.ts"
+
+it("No KleidiAI directory renders as nothing", () => {
+  assert.isFalse(kleidiDirWritten("\u200b"))
+  assert.isFalse(kleidiDirWritten("\u2060"))
+  assert.isFalse(kleidiDirWritten("\u00ad"))
+  assert.isFalse(kleidiDirWritten("  "))
+  assert.isTrue(kleidiDirWritten("vendor/kleidiai"))
+  assert.isTrue(androidArm64SimdCmakeFlags("arm64-v8a", { ELIZA_ANDROID_KLEIDIAI_DIR: "\u200bvendor/kleidiai" }).includes("-DFETCHCONTENT_SOURCE_DIR_KLEIDIAI=vendor/kleidiai"))
+  assert.isFalse(androidArm64SimdCmakeFlags("arm64-v8a", { ELIZA_ANDROID_KLEIDIAI_DIR: "\u2060" }).some((flag) => flag.startsWith("-DFETCHCONTENT_SOURCE_DIR_KLEIDIAI=")))
+})
