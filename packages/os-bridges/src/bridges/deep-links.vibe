@@ -65,9 +65,23 @@ effect function begin(session: Session, before: DeepLinks, after: DeepLinks) {
   }
 }
 
+// A gap past this is refused rather than replayed capture-by-capture. Note the
+// lifetime consequence: receipts only ever increment and the native slot clears
+// only on acknowledgement, while a relaunch restarts `captured` at 0 -- so after
+// 1,000,000 lifetime captures a cold start would refuse a slot-held link on
+// every start. Closing that needs a machine resync transition (fast-forward
+// `captured` for a slot-held receipt), which is a spec-level change for the
+// maintainer to approve; until then the refusal stays fail-closed (nothing
+// opens, the slot is untouched) instead of hanging the renderer.
+const receiptGapLimit = 1_000_000
+
 effect function deliver(session: Session, link: FollowedLink) {
-  session.urls.set(link.receipt, link.url)
   let before = try session.links.get()
+  if (link.receipt - before.captured > receiptGapLimit) {
+    try logError("A captured link receipt is too far ahead of the links captured so far", { receipt: link.receipt, captured: before.captured })
+    return
+  }
+  session.urls.set(link.receipt, link.url)
   while (before.captured < link.receipt) before = try orDie(session.links.send({ type: "capture" }))
   const after = try orDie(session.links.send({ type: "deliver", id: link.receipt }))
   try begin(session, before, after)
