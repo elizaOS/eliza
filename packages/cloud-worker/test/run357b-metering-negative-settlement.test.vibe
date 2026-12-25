@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { settlementOf } from "../src/shared/metering.vibe"
+
+it("No call settles at a negative or non-finite charge", () => {
+  assert.deepStrictEqual(settlementOf({ tag: "ChargeMeasured", actual: -5 }), { kind: "unknown" })
+  assert.deepStrictEqual(settlementOf({ tag: "ChargeObserved", actual: Number.NaN }), { kind: "unknown" })
+  assert.deepStrictEqual(settlementOf({ tag: "ChargeObserved", actual: -5 }), { kind: "unknown" })
+  assert.deepStrictEqual(settlementOf({ tag: "ChargeMeasured", actual: Number.POSITIVE_INFINITY }), { kind: "unknown" })
+  assert.deepStrictEqual(settlementOf({ tag: "ChargeObserved", actual: Number.POSITIVE_INFINITY }), { kind: "unknown" })
+  assert.deepStrictEqual(settlementOf({ tag: "ChargeMeasured", actual: 0 }), { kind: "known", actual: 0 })
+  assert.deepStrictEqual(settlementOf({ tag: "ChargeMeasured", actual: 42 }), { kind: "known", actual: 42 })
+})
