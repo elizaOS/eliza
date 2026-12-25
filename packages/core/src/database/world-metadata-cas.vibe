@@ -15,100 +15,116 @@ function actualMetadataType(value: unknown): string {
   return Array.isArray(value) ? "array" : value === null ? "null" : typeof value
 }
 
+function isCanonicalArrayIndex(key: string, length: number): boolean {
+  const index = Number(key)
+  return Number.isInteger(index) && index >= 0 && index < length && String(index) === key
+}
+
 function valuesEqual(
-  left: unknown,
-  right: unknown,
+  leftRoot: unknown,
+  rightRoot: unknown,
   seen: WeakMap<object, WeakSet<object>>,
   budget: { nodes: number },
 ): boolean {
-  if (left === right) return true
-  if (typeof left === "number" && typeof right === "number" && Number.isNaN(left) && Number.isNaN(right)) {
-    return true
-  }
-  if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) {
-    return false
-  }
-  if (budget.nodes <= 0) return false
-  budget.nodes -= 1
-
-  const leftIsArray = Array.isArray(left)
-  const rightIsArray = Array.isArray(right)
-  if (leftIsArray || rightIsArray) {
-    if (!leftIsArray || !rightIsArray || left.length !== right.length) return false
-    let rightSeen = seen.get(left)
-    if (rightSeen?.has(right)) return true
-    if (!rightSeen) {
-      rightSeen = new WeakSet<object>()
-      seen.set(left, rightSeen)
+  const stack: [unknown, unknown][] = [[leftRoot, rightRoot]]
+  while (stack.length > 0) {
+    const pair = stack.pop()
+    if (pair === undefined) continue
+    const left = pair[0]
+    const right = pair[1]
+    if (left === right) continue
+    if (typeof left === "number" && typeof right === "number" && Number.isNaN(left) && Number.isNaN(right)) {
+      continue
     }
-    rightSeen.add(right)
-    for (let index = 0; index < left.length; index += 1) {
-      if (budget.nodes <= 0) {
-        rightSeen.delete(right)
-        return false
-      }
-      budget.nodes -= 1
-      const hasLeft = Object.hasOwn(left, index)
-      const hasRight = Object.hasOwn(right, index)
-      if (hasLeft !== hasRight) {
-        rightSeen.delete(right)
-        return false
-      }
-      if (!hasLeft) continue
-      if (!valuesEqual(left[index], right[index], seen, budget)) {
-        rightSeen.delete(right)
-        return false
-      }
-    }
-    return true
-  }
-
-  if (isPlainObject(left) && isPlainObject(right)) {
-    let rightSeen = seen.get(left)
-    if (rightSeen?.has(right)) return true
-    if (!rightSeen) {
-      rightSeen = new WeakSet<object>()
-      seen.set(left, rightSeen)
-    }
-    rightSeen.add(right)
-
-    const leftEntries = new Map<string, unknown>()
-    for (const key of Object.keys(left)) {
-      if (budget.nodes <= 0) {
-        rightSeen.delete(right)
-        return false
-      }
-      budget.nodes -= 1
-      const value = left[key]
-      if (value !== undefined) leftEntries.set(key, value)
-    }
-
-    const rightEntries = new Map<string, unknown>()
-    for (const key of Object.keys(right)) {
-      if (budget.nodes <= 0) {
-        rightSeen.delete(right)
-        return false
-      }
-      budget.nodes -= 1
-      const value = right[key]
-      if (value !== undefined) rightEntries.set(key, value)
-    }
-
-    if (leftEntries.size !== rightEntries.size) {
-      rightSeen.delete(right)
+    if (typeof left !== "object" || left === null || typeof right !== "object" || right === null) {
       return false
     }
+    if (budget.nodes <= 0) return false
+    budget.nodes -= 1
 
-    for (const [key, leftValue] of leftEntries) {
-      if (!rightEntries.has(key) || !valuesEqual(leftValue, rightEntries.get(key), seen, budget)) {
-        rightSeen.delete(right)
-        return false
+    const leftIsArray = Array.isArray(left)
+    const rightIsArray = Array.isArray(right)
+    if (leftIsArray || rightIsArray) {
+      if (!leftIsArray || !rightIsArray || left.length !== right.length) return false
+      let rightSeen = seen.get(left)
+      if (rightSeen?.has(right)) continue
+      if (!rightSeen) {
+        rightSeen = new WeakSet<object>()
+        seen.set(left, rightSeen)
       }
-    }
-    return true
-  }
+      rightSeen.add(right)
 
-  return false
+      for (let index = 0; index < left.length; index += 1) {
+        if (budget.nodes <= 0) return false
+        budget.nodes -= 1
+        const hasLeft = Object.hasOwn(left, index)
+        const hasRight = Object.hasOwn(right, index)
+        if (hasLeft !== hasRight) return false
+        if (!hasLeft) continue
+        stack.push([left[index], right[index]])
+      }
+
+      const leftRecord = left as unknown as Record<string, unknown>
+      const leftExtra = new Map<string, unknown>()
+      for (const key of Object.keys(left)) {
+        if (isCanonicalArrayIndex(key, left.length)) continue
+        if (budget.nodes <= 0) return false
+        budget.nodes -= 1
+        leftExtra.set(key, leftRecord[key])
+      }
+      const rightRecord = right as unknown as Record<string, unknown>
+      const rightExtra = new Map<string, unknown>()
+      for (const key of Object.keys(right)) {
+        if (isCanonicalArrayIndex(key, right.length)) continue
+        if (budget.nodes <= 0) return false
+        budget.nodes -= 1
+        rightExtra.set(key, rightRecord[key])
+      }
+      if (leftExtra.size !== rightExtra.size) return false
+      for (const [key, leftValue] of leftExtra) {
+        if (!rightExtra.has(key)) return false
+        stack.push([leftValue, rightExtra.get(key)])
+      }
+      continue
+    }
+
+    if (isPlainObject(left) && isPlainObject(right)) {
+      let rightSeen = seen.get(left)
+      if (rightSeen?.has(right)) continue
+      if (!rightSeen) {
+        rightSeen = new WeakSet<object>()
+        seen.set(left, rightSeen)
+      }
+      rightSeen.add(right)
+
+      const leftEntries = new Map<string, unknown>()
+      for (const key of Object.keys(left)) {
+        if (budget.nodes <= 0) return false
+        budget.nodes -= 1
+        const value = left[key]
+        if (value !== undefined) leftEntries.set(key, value)
+      }
+
+      const rightEntries = new Map<string, unknown>()
+      for (const key of Object.keys(right)) {
+        if (budget.nodes <= 0) return false
+        budget.nodes -= 1
+        const value = right[key]
+        if (value !== undefined) rightEntries.set(key, value)
+      }
+
+      if (leftEntries.size !== rightEntries.size) return false
+
+      for (const [key, leftValue] of leftEntries) {
+        if (!rightEntries.has(key)) return false
+        stack.push([leftValue, rightEntries.get(key)])
+      }
+      continue
+    }
+
+    return false
+  }
+  return true
 }
 
 export function worldMetadataValueEquals(

@@ -208,4 +208,36 @@ describe("world-metadata-cas hardening", () => {
     const audited = appendWorldMetadataRoleAuditOrThrow(initialized, { actor: "owner-1", role: "ADMIN" })
     expect(audited[WORLD_METADATA_ROLE_AUDIT_KEY]).toEqual([{ actor: "owner-1", role: "ADMIN" }])
   })
+
+  it("handles deeply nested structures iteratively without stack overflow and compares own non-index array properties", () => {
+    const buildNested = (depth: number, leaf: unknown): Record<string, unknown> => {
+      let current: Record<string, unknown> = { leaf }
+      for (let i = 0; i < depth; i += 1) {
+        current = { next: current }
+      }
+      return current
+    }
+
+    // 25,000 levels exceeds V8's recursive call stack while remaining inside the 100,000-node budget.
+    expect(worldMetadataValueEquals(buildNested(25_000, "same"), buildNested(25_000, "same"))).toBe(true)
+    expect(worldMetadataValueEquals(buildNested(25_000, "a"), buildNested(25_000, "b"))).toBe(false)
+    // 55,000 levels exceeds the node budget and must fail closed without throwing RangeError.
+    expect(worldMetadataValueEquals(buildNested(55_000, "same"), buildNested(55_000, "same"))).toBe(false)
+
+    const withRoleA = [1] as number[] & { roles?: string }
+    withRoleA.roles = "ADMIN"
+    const withRoleB = [1] as number[] & { roles?: string }
+    withRoleB.roles = "ADMIN"
+    const withRoleC = [1] as number[] & { roles?: string }
+    withRoleC.roles = "USER"
+    expect(worldMetadataValueEquals(withRoleA, [1])).toBe(false)
+    expect(worldMetadataValueEquals([1], withRoleA)).toBe(false)
+    expect(worldMetadataValueEquals(withRoleA, withRoleB)).toBe(true)
+    expect(worldMetadataValueEquals(withRoleA, withRoleC)).toBe(false)
+
+    const withLeadingZero = Object.assign([1], { "01": "extra" })
+    expect(worldMetadataValueEquals(withLeadingZero, [1])).toBe(false)
+    const withUndefinedExtra = Object.assign([1], { extra: undefined })
+    expect(worldMetadataValueEquals(withUndefinedExtra, [1])).toBe(false)
+  })
 })
