@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { grantIdWritten } from "../src/services/google/mail-operations.vibe"
+
+it("No mail grant id renders as nothing", () => {
+  assert.isFalse(grantIdWritten("\u200b"))
+  assert.isFalse(grantIdWritten("  "))
+  assert.isTrue(grantIdWritten("grant-1"))
+})
