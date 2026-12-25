@@ -133,9 +133,16 @@ effect function serve<R>(cli: AgentCli<R>) {
   try never
 }
 
+export function smokeStateDirectory(arguments_: readonly string[]): string | undefined {
+  if (arguments_[0] !== "smoke") return undefined
+  if (arguments_.length === 3 && arguments_[1] === "--state" && arguments_[2]) return arguments_[2]
+  if (arguments_.length === 2 && arguments_[1]?.startsWith("--state=") && arguments_[1].length > "--state=".length) return arguments_[1].slice("--state=".length)
+  return undefined
+}
+
 effect function smoke<R>(cli: AgentCli<R>, arguments_: readonly string[]) {
-  const [, stateFlag, stateDirectory] = arguments_
-  if (arguments_.length !== 3 || stateFlag !== "--state" || !stateDirectory) throw new LaunchDocumentRejected()
+  const stateDirectory = smokeStateDirectory(arguments_)
+  if (stateDirectory === undefined) throw new LaunchDocumentRejected()
   const writeLine = try sync(reserveStdout)
   const bundled = try bundledPluginMap(cli.bundled, hostedNames(cli))
   const resident: ResidentHost = { stateDirectory, environment: {} }
