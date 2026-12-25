@@ -81,6 +81,9 @@ public final class GoogleSignIn {
 
   public GoogleSignIn(CodeSignIn.Http http, SignInRegistration registration) { this.http = http; this.registration = registration; }
 
+  /** An explicit JSON null challenge field is missing like an absent one, not the word "null" passing the checks below. */
+  static String field(JSONObject body, String key) { return body.isNull(key) ? "" : body.optString(key, ""); }
+
   public Challenge challenge(SignInRegistration.Environment environment, long now) {
     String verifier = SignInPolicy.newVerifier();
     Answer answer;
@@ -92,7 +95,7 @@ public final class GoogleSignIn {
     }
     if (!answer.ok()) return null;
     JSONObject body = answer.body();
-    String challengeId = body.optString("challengeId", ""), nonce = body.optString("nonce", ""), serverClientId = body.optString("serverClientId", "");
+    String challengeId = field(body, "challengeId"), nonce = field(body, "nonce"), serverClientId = field(body, "serverClientId");
     long expiresAt = SignInPolicy.challengeExpiresAt(body.opt("expiresAt"), now);
     if (challengeId.isEmpty() || challengeId.length() > 256 || !SignInPolicy.validNonce(nonce)
         || !SignInPolicy.validServerClientId(serverClientId) || expiresAt == 0) return null;
