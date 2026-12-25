@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { ArchiveRefused, fileArchive } from "../src/documents/archive.vibe"
+
+describe("fileArchive padded duplicate path", () => {
+  it.effect("archives no file twice under paths their padding makes one", effect () => {
+    const bytes = new Uint8Array([1, 2, 3])
+    const refused = fileArchive([
+      { path: "dir/a.txt", bytes },
+      { path: " dir / a.txt ", bytes },
+    ]) catch (error) => error instanceof ArchiveRefused ? "refused" : "unexpected"
+    const single = try fileArchive([{ path: " dir / a.txt ", bytes }])
+    const text = try tryPromise(() => single.text())
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.include(text, "dir/a.txt")
+      assert.notInclude(text, " dir / a.txt ")
+    })
+  })
+})
