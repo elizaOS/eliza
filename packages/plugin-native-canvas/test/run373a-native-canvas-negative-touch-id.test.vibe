@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { observeCanvasTouch, type CanvasFrame, type CanvasTouchEvent } from "../src/index.vibe"
+
+describe("observeCanvasTouch negative touch id", () => {
+  it.effect("forwards no touch event that names a touch by a negative identity", effect () => {
+    const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+    const forwarded: CanvasTouchEvent[] = []
+    let handler: ((event: CanvasTouchEvent) => void) | undefined
+    const port = {
+      addListener: async (_name: string, listener: (event: CanvasTouchEvent) => void) => {
+        handler = listener
+        return { remove: async () => {} }
+      },
+    }
+    try scoped(effect {
+      try observeCanvasTouch(() => frame, "drawing", (event) => { forwarded.push(event) }, port as never)
+      handler?.({ type: "start", touches: [{ id: -1, x: 10, y: 20 }], timestamp: 500 })
+      handler?.({ type: "start", touches: [{ id: 0, x: 10, y: 20 }], timestamp: 516 })
+      handler?.({ type: "start", touches: [{ id: 1, x: 10, y: 20 }], timestamp: 532 })
+    })
+    try Effect.try(() => assert.deepStrictEqual(forwarded.map((event) => event.timestamp), [516, 532]))
+  })
+})
