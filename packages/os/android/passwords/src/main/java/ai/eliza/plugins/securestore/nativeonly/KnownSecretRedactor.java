@@ -1,3 +1,4 @@
+// spec/os/android/passwords/vault.md, "Page text matches a saved secret exactly, and my own words also match it loosely near a password cue"
 package ai.eliza.plugins.securestore.nativeonly;
 
 import java.util.*;
@@ -22,11 +23,16 @@ public final class KnownSecretRedactor {
   public static final int MIN_SECRET_LENGTH = 4;
   public static final int SHORT_SECRET_MAX_LENGTH = 7;
   public static final int MIN_DIGIT_SECRET_LENGTH = 8;
+  public static final int MIN_SPOKEN_LENGTH = 6, MAX_WORDS_FROM_CUE = 8;
   private static final int MAX_CONSECUTIVE_SEPARATORS = 3;
+  private static final Pattern CUE = Pattern.compile(
+      "(?<![\\p{L}\\p{N}])(?:pass[ -]?(?:word|code|phrase|key)|pin|log[ -]?in|sign[ -]?in)s?(?![\\p{L}\\p{N}])",
+      Pattern.CASE_INSENSITIVE);
   private static final Pattern PLACEHOLDER_PATTERN =
-      Pattern.compile("__ELIZA_(?:SECRET|CONTACT)_(?:[0-9a-f]{8,}_)?\\d+__");
+      Pattern.compile("__ELIZA_(?:SECRET|CONTACT)_(?:[0-9a-f]{8,}_)?\\d+__|" + Pattern.quote(DEFAULT_PLACEHOLDER));
 
   public record RedactionResult(String redacted, int replacementCount) {}
+  public record Passage(String text, boolean ownWords) {}
 
   @FunctionalInterface
   public interface PlaceholderSupplier {
@@ -72,16 +78,18 @@ public final class KnownSecretRedactor {
   }
 
   private final List<AcNode> textNodes;
+  private final List<AcNode> spokenNodes;
   private final List<DigitNode> digitNodes;
   private final int secretCount;
 
-  private KnownSecretRedactor(List<AcNode> textNodes, List<DigitNode> digitNodes, int secretCount) {
+  private KnownSecretRedactor(List<AcNode> textNodes, List<AcNode> spokenNodes, List<DigitNode> digitNodes, int secretCount) {
     this.textNodes = textNodes;
+    this.spokenNodes = spokenNodes;
     this.digitNodes = digitNodes;
     this.secretCount = secretCount;
   }
 
-  public static final KnownSecretRedactor EMPTY = new KnownSecretRedactor(Collections.emptyList(), Collections.emptyList(), 0);
+  public static final KnownSecretRedactor EMPTY = new KnownSecretRedactor(Collections.emptyList(), Collections.emptyList(), Collections.emptyList(), 0);
 
   public boolean isEmpty() { return secretCount == 0; }
   public int secretCount() { return secretCount; }
@@ -91,13 +99,17 @@ public final class KnownSecretRedactor {
     if (rawSecrets == null || rawSecrets.isEmpty()) return EMPTY;
     LinkedHashSet<String> exactSecrets = new LinkedHashSet<>();
     LinkedHashSet<String> digitSecrets = new LinkedHashSet<>();
+    LinkedHashSet<String> spokenSecrets = new LinkedHashSet<>();
     for (String candidate : rawSecrets) {
       addCandidate(candidate, exactSecrets, digitSecrets);
+      String spoken = candidate == null ? "" : Folded.of(candidate).text;
+      if (spoken.length() >= MIN_SPOKEN_LENGTH) spokenSecrets.add(spoken);
     }
     if (exactSecrets.isEmpty() && digitSecrets.isEmpty()) return EMPTY;
     List<AcNode> ac = exactSecrets.isEmpty() ? Collections.emptyList() : buildTextAutomaton(exactSecrets);
     List<DigitNode> digits = digitSecrets.isEmpty() ? Collections.emptyList() : buildDigitAutomaton(digitSecrets);
-    return new KnownSecretRedactor(ac, digits, exactSecrets.size() + digitSecrets.size());
+    List<AcNode> spoken = spokenSecrets.isEmpty() ? Collections.emptyList() : buildTextAutomaton(spokenSecrets);
+    return new KnownSecretRedactor(ac, spoken, digits, exactSecrets.size() + digitSecrets.size());
   }
 
   /** Compiles a redactor over decrypted password vault and payment card vault entries. */
@@ -335,8 +347,16 @@ public final class KnownSecretRedactor {
     return redact(text, index -> DEFAULT_PLACEHOLDER);
   }
 
+  public RedactionResult redactPassage(Passage passage) {
+    return redact(passage.text(), passage.ownWords(), index -> DEFAULT_PLACEHOLDER);
+  }
+
   /** Redacts all known secrets using a caller-supplied placeholder supplier. */
   public RedactionResult redact(String text, PlaceholderSupplier placeholders) {
+    return redact(text, false, placeholders);
+  }
+
+  private RedactionResult redact(String text, boolean ownWords, PlaceholderSupplier placeholders) {
     if (text == null || text.isEmpty() || isEmpty()) {
       return new RedactionResult(text == null ? "" : text, 0);
     }
@@ -344,6 +364,7 @@ public final class KnownSecretRedactor {
     List<int[]> blocked = collectPlaceholderRanges(text);
     List<int[]> spans = new ArrayList<>();
     if (!textNodes.isEmpty()) scanText(text, blocked, spans);
+    if (ownWords && !spokenNodes.isEmpty()) scanSpoken(text, blocked, spans);
     if (!digitNodes.isEmpty()) scanNormalizedDigits(text, blocked, spans);
     if (spans.isEmpty()) return new RedactionResult(text, 0);
 
@@ -370,7 +391,7 @@ public final class KnownSecretRedactor {
   }
 
   private static List<int[]> collectPlaceholderRanges(String text) {
-    if (!text.contains("__ELIZA_")) return Collections.emptyList();
+    if (!text.contains("__ELIZA_") && !text.contains(DEFAULT_PLACEHOLDER)) return Collections.emptyList();
     List<int[]> ranges = new ArrayList<>();
     Matcher matcher = PLACEHOLDER_PATTERN.matcher(text);
     while (matcher.find()) {
@@ -388,29 +409,80 @@ public final class KnownSecretRedactor {
   }
 
   private void scanText(String text, List<int[]> blocked, List<int[]> spans) {
+    scan(textNodes, text, (start, end) ->
+        (end - start > SHORT_SECRET_MAX_LENGTH || hasWordBoundaries(text, start, end)) && claim(start, end, blocked, spans));
+  }
+
+  private void scanSpoken(String text, List<int[]> blocked, List<int[]> spans) {
+    List<int[]> cues = new ArrayList<>();
+    Matcher matcher = CUE.matcher(text);
+    while (matcher.find()) cues.add(new int[]{matcher.start(), matcher.end()});
+    if (cues.isEmpty()) return;
+    Folded said = Folded.of(text);
+    scan(spokenNodes, said.text, (from, to) -> {
+      int start = said.positions[from], end = said.positions[to - 1] + 1;
+      return standsAlone(text, start, end) && nearCue(text, start, end, cues) && claim(start, end, blocked, spans);
+    });
+  }
+
+  private static boolean claim(int start, int end, List<int[]> blocked, List<int[]> spans) {
+    if (!blocked.isEmpty() && overlapsAny(start, end, blocked)) return false;
+    spans.add(new int[]{start, end});
+    return true;
+  }
+
+  private static boolean nearCue(String text, int start, int end, List<int[]> cues) {
+    for (int[] cue : cues) {
+      if (cue[1] <= start && wordsBetween(text, cue[1], start) <= MAX_WORDS_FROM_CUE) return true;
+      if (end <= cue[0] && wordsBetween(text, end, cue[0]) <= MAX_WORDS_FROM_CUE) return true;
+    }
+    return false;
+  }
+
+  private static int wordsBetween(String text, int from, int to) {
+    int words = 0;
+    boolean inside = false;
+    for (int i = from; i < to && words <= MAX_WORDS_FROM_CUE; i++) {
+      boolean word = isWordChar(text.charAt(i));
+      if (word && !inside) words++;
+      inside = word;
+    }
+    return words;
+  }
+
+  private record Folded(String text, int[] positions) {
+    static Folded of(String raw) {
+      StringBuilder folded = new StringBuilder(raw.length());
+      int[] positions = new int[raw.length()];
+      for (int i = 0; i < raw.length(); i++) {
+        char c = raw.charAt(i);
+        if (!Character.isLetterOrDigit(c)) continue;
+        positions[folded.length()] = i;
+        folded.append(Character.toLowerCase(Character.toUpperCase(c)));
+      }
+      return new Folded(folded.toString(), positions);
+    }
+  }
+
+  private interface Candidate { boolean take(int start, int end); }
+
+  private static void scan(List<AcNode> nodes, String text, Candidate candidate) {
     int state = 0;
     int len = text.length();
     for (int i = 0; i < len; i++) {
       char c = text.charAt(i);
       if (c < 128) {
-        state = textNodes.get(state).ascii[c];
+        state = nodes.get(state).ascii[c];
       } else {
-        while (state != 0 && textNodes.get(state).next(c) == -1) state = textNodes.get(state).fail;
-        int next = textNodes.get(state).next(c);
+        while (state != 0 && nodes.get(state).next(c) == -1) state = nodes.get(state).fail;
+        int next = nodes.get(state).next(c);
         state = next == -1 ? 0 : next;
       }
-      AcNode current = textNodes.get(state);
+      AcNode current = nodes.get(state);
       int out = current.ownMatchLength > 0 ? state : current.outLink;
       while (out != -1) {
-        AcNode matchNode = textNodes.get(out);
-        int matchLen = matchNode.ownMatchLength;
-        int start = i - matchLen + 1;
-        int end = i + 1;
-        if ((matchLen > SHORT_SECRET_MAX_LENGTH || hasWordBoundaries(text, start, end))
-            && (blocked.isEmpty() || !overlapsAny(start, end, blocked))) {
-          spans.add(new int[]{start, end});
-          break;
-        }
+        AcNode matchNode = nodes.get(out);
+        if (candidate.take(i - matchNode.ownMatchLength + 1, i + 1)) break;
         out = matchNode.outLink;
       }
     }
@@ -420,6 +492,11 @@ public final class KnownSecretRedactor {
     if (start > 0 && isWordChar(text.charAt(start - 1))) return false;
     if (end < text.length() && isWordChar(text.charAt(end))) return false;
     return true;
+  }
+
+  private static boolean standsAlone(String text, int start, int end) {
+    return (start == 0 || !Character.isLetterOrDigit(text.charAt(start - 1)))
+        && (end == text.length() || !Character.isLetterOrDigit(text.charAt(end)));
   }
 
   private static boolean isWordChar(char c) {

@@ -33,7 +33,7 @@ type SurfacePolicy = { process: ProcessPolicy, storage: SurfaceStorage, layer: S
 type HostRect = { x: int, y: int, width: int, height: int }
 type OuterClip = { x: int, y: int, width: int, height: int, topLeft: int, topRight: int, bottomRight: int, bottomLeft: int }
 type HostChrome = { x: int, y: int, width: int, height: int, cornerRadius: int }
-type PageResult = PageLoading | PageLoaded | PageFailed | PageBlocked
+type PageResult = PageLoading | PageLoaded | PageFailed | PageBlocked | PageInsecure
 type Page = { href: str, result: PageResult }
 type NativeSurface = { id: str, realm: Realm, gen: int, policy: SurfacePolicy, presented: bool, paused: bool,
   hostRectsSet: bool, bounds: HostRect, clip: OuterClip, hostRects: List[HostChrome], page: Page }
@@ -72,8 +72,14 @@ pure def sometimesTwoOwnersShowPages(s: SurfaceHost): bool = s.surfaces.some(a =
 The device's support is read once when the plugin loads. An isolated
 process needs a renderer outside the app's process, and any storage of its
 own needs WebView profiles: the surface is refused, never quietly shared.
+`getEngineState` reports the installed WebView's package and version and
+whether it has profiles and scripts in a world of their own, so a host can
+say before it opens a page that the device cannot.
 A keyed profile is shared only by the same owner and key (`profiles.md`),
 a fresh one by no one. The layer and flags are fixed for the surface's life.
+Creating a live surface again with the same policy keeps it and its page,
+and loads the address only when it is neither the one shown nor the one the
+app last asked for there (shell).
 
 ```quint
 pure def canLearnSupport(s: SurfaceHost): bool = s.support == SupportUnknown
@@ -237,9 +243,10 @@ at once; one on a subresource only fails that resource (shell). A main-frame loa
 makes the page failed; a finished load reports the page. In this host
 model, a new page start at another address ends the block; the error page
 of the blocked address, which starts at that address, keeps it. The native
-shell (and `navigate` in `commands.md`) also clears its security block on
-an explicit navigate or reload from the renderer, before it asks WebView to
-load again.
+shell keeps its block through a navigate, a reload, a stop and a hand-over
+to another browser: it ends when a page starts at another address, or when
+the address the app asked for again is shown without being refused or
+flagged, which is reported. Until then no command opens that address outside.
 
 ```quint
 pure def reported(s: SurfaceHost, id: str): List[SurfaceNotice] = s.surfaces.select(x => x.id == id).listMap(x =>
@@ -273,6 +280,100 @@ pure val hrefValues = Set("https://example.test/", "https://other.test/")
 pure def sometimesSecurityBlocked(s: SurfaceHost): bool = s.surfaces.some(x => x.page.result == PageBlocked)
 pure def sometimesPageLoaded(s: SurfaceHost): bool = s.surfaces.some(x => x.page.result == PageLoaded and x.presented)
 pure def sometimesPageFailed(s: SurfaceHost): bool = s.surfaces.some(x => x.page.result == PageFailed)
+```
+
+### A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only
+
+Safe Browsing flags an address as a threat before it is shown. The shell
+goes back to safety, sends Google no report of its own, and makes the page
+the same security block as a refused certificate, at the flagged address,
+or at the page's own address when what was flagged is a frame inside it;
+no command opens it anyway. Where the app's network policy refuses
+cleartext, a main-frame `http` address that the host loads, a tapped link or
+a redirect names is loaded as `https`, with the rest of the address
+unchanged; one with a port or a user name stays as written. When no server
+answers at that secure address (the connection is refused, reset, closed,
+timed out or left empty, or shares no TLS version), or when it sends the
+page back to the same `http` address, the load stops there: the page is
+`insecureOnly` at the `http` address, reported at once, and stays so until a
+new page starts. A certificate not accepted is a security block at the
+`https` address, whether that address was typed, linked, redirected to or
+tried for an `http` one: a server that answers with the wrong certificate may
+be someone between the person and the site, so the `http` address is not
+offered outside either. Any other failure, such as no network, is a failed
+page.
+
+An address is tried securely once after the app or the person asks for a
+page, and at most five addresses are before one loads, so addresses that
+point at each other never loop. A sixth ends the load as a failed page at
+its secure address, never as a site without a secure version, and Reload
+asks for it afresh. It is reported in place of an earlier security block at
+another address; that block still holds, and is reported again if the next
+load shows no page. When a page finishes loading the count starts again, but
+the addresses already tried are remembered until the app or the person next
+asks: a page that finishes and then sends itself to an `http` address already
+tried stops there as insecure-only.
+
+```quint
+type HttpLoad = LoadAsWritten | LoadSecurely | StopInsecure | StopMovedTooOften
+pure val mostSecureTries = 5
+pure def httpLoad(address: WebAddress, explicitPort: bool, cleartextPermitted: bool, retried: bool, secureTries: int): HttpLoad =
+  if (address.scheme != HttpScheme or address.userInfo or explicitPort or cleartextPermitted) LoadAsWritten
+  else if (retried) StopInsecure else if (secureTries >= mostSecureTries) StopMovedTooOften else LoadSecurely
+pure def lawASecureVersionIsTriedOnceAndOnlyForAnHttpAddress(address: WebAddress, explicitPort: bool, cleartextPermitted: bool, retried: bool, secureTries: int): bool = {
+  val tried = httpLoad(address, explicitPort, cleartextPermitted, retried, secureTries)
+  (tried == LoadAsWritten or address.scheme == HttpScheme) and not(retried and tried == LoadSecurely) and
+    (cleartextPermitted implies tried == LoadAsWritten) and
+    (tried == LoadSecurely implies secureTries < mostSecureTries) and
+    (tried == StopInsecure implies retried) and
+    (tried == StopMovedTooOften implies (not(retried) and secureTries >= mostSecureTries))
+}
+pure val secureTriesValues = Set(0, 4, 5)
+type SecureTries = { tried: List[str], sinceLoaded: int }
+type SecureTriesChange = PageAsked | TriedSecurely({ secure: str }) | PageShown
+pure def secureTriesAfter(tries: SecureTries, change: SecureTriesChange): SecureTries = match change {
+  | PageAsked => { tried: List(), sinceLoaded: 0 }
+  | TriedSecurely(t) => { tried: tries.tried.append(t.secure), sinceLoaded: tries.sinceLoaded + 1 }
+  | PageShown => { ...tries, sinceLoaded: 0 }
+}
+pure def lawOnlyAskingForAPageForgetsATriedAddress(tries: SecureTries, change: SecureTriesChange): bool = {
+  val after = secureTriesAfter(tries, change)
+  match change {
+    | PageAsked => after.tried.length() == 0 and after.sinceLoaded == 0
+    | TriedSecurely(t) => after.tried.includes(t.secure) and tries.tried.every(a => after.tried.includes(a)) and after.sinceLoaded == tries.sinceLoaded + 1
+    | PageShown => after.tried == tries.tried and after.sinceLoaded == 0
+  }
+}
+pure def lawALoadedPageSentBackToATriedAddressStops(address: WebAddress, secure: str, tries: SecureTries): bool = {
+  val after = secureTriesAfter(secureTriesAfter(tries, TriedSecurely({ secure: secure })), PageShown)
+  (address.scheme == HttpScheme and not(address.userInfo)) implies
+    httpLoad(address, false, false, after.tried.includes(secure), after.sinceLoaded) == StopInsecure
+}
+pure val secureValues = Set("https://example.test/", "https://other.test/")
+pure val triesValues: Set[SecureTries] = Set({ tried: List(), sinceLoaded: 0 }).union(Set({ tried: List("https://example.test/"), sinceLoaded: 1 }))
+pure val changeValues: Set[SecureTriesChange] = Set(PageAsked).union(Set(PageShown)).union(Set(TriedSecurely({ secure: "https://other.test/" })))
+type SecureFailure = NoSecureServer | CertificateNotAccepted | OtherLoadFailure
+pure def secureLoadFailed(upgraded: bool, failure: SecureFailure): PageResult =
+  if (failure == CertificateNotAccepted) PageBlocked
+  else if (upgraded and failure == NoSecureServer) PageInsecure else PageFailed
+pure def lawOnlyAnUpgradedAddressStopsAsInsecureOnly(upgraded: bool, failure: SecureFailure): bool = {
+  val result = secureLoadFailed(upgraded, failure)
+  (result == PageInsecure iff (upgraded and failure == NoSecureServer)) and
+    (result == PageBlocked iff failure == CertificateNotAccepted)
+}
+pure def pageStops(id: str, s: SurfaceHost, page: Page): SurfaceChange = {
+  val changed = { ...s, surfaces: s.surfaces.listMap(x => if (x.id == id) { ...x, page: page } else x) }
+  { state: changed, out: reported(changed, id) }
+}
+pure def canPageFlaggedUnsafe(s: SurfaceHost, id: str, address: WebAddress): bool = isWebAddress(address) and hasSurface(s, id)
+pure def pageFlaggedUnsafe(s: SurfaceHost, id: str, address: WebAddress): SurfaceChange = pageStops(id, s, { href: address.href, result: PageBlocked })
+pure def canSecureVersionMissing(s: SurfaceHost, id: str, address: WebAddress): bool =
+  isWebAddress(address) and address.scheme == HttpScheme and s.surfaces.some(x => x.id == id and x.page.result == PageLoading)
+pure def secureVersionMissing(s: SurfaceHost, id: str, address: WebAddress): SurfaceChange = pageStops(id, s, { href: address.href, result: PageInsecure })
+pure def stepAnInsecureOnlyPageIsNeverShown(before: SurfaceHost, via: str, after: SurfaceHost): bool =
+  before.surfaces.every(x => x.page.result != PageInsecure or after.surfaces.every(y => y.gen != x.gen or y.page.result == PageInsecure or
+    y.page.result == PageBlocked or via == "pageStarted"))
+pure def sometimesInsecureOnly(s: SurfaceHost): bool = s.surfaces.some(x => x.page.result == PageInsecure)
 ```
 
 ## Story: Make room for the keyboard

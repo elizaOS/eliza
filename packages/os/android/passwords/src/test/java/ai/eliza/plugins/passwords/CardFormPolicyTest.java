@@ -1,6 +1,9 @@
 package ai.eliza.plugins.passwords;
 
 import java.util.Collections;
+import java.util.Map;
+import java.util.Set;
+import org.json.JSONObject;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -105,6 +108,51 @@ public final class CardFormPolicyTest {
     } catch (PasswordFormPolicy.Rejected expected) {
       assertEquals("Host interface is never filled", expected.getMessage());
     }
+  }
+
+  // spec/os/android/passwords/autofill.md, "A form with a card box is never a sign-in"
+  @Test public void sendsACheckoutWithAMaskedSecurityCodeToTheCardPathOnly() throws Exception {
+    PasswordFormPolicy.Node root = new PasswordFormPolicy.Node();
+    PasswordFormPolicy.Node number = webField("f-num", "shop.example.com", "https", "https://shop.example.com", "cc-number");
+    PasswordFormPolicy.Node code = webField("f-csc", "shop.example.com", "https", "https://shop.example.com", "cc-csc");
+    code.htmlType = "password";
+    number.value = "4242424242424242";
+    code.value = "739";
+    root.add(number).add(code);
+
+    PasswordFormPolicy.Target target = PasswordFormPolicy.evaluate(BROWSER, HOST, false, root, TRUST, false, true);
+    assertTrue(target.isCard());
+    assertEquals("f-num", target.cardNumberId);
+    assertEquals("f-csc", target.cvvId);
+    assertNull(target.passwordId);
+
+    for (boolean forSave : new boolean[]{false, true}) {
+      try {
+        PasswordFormPolicy.evaluate(BROWSER, HOST, false, root, TRUST, forSave, forSave);
+        fail("Expected a checkout never to be a sign-in");
+      } catch (PasswordFormPolicy.Rejected expected) {
+        assertEquals("Card form", expected.getMessage());
+      }
+    }
+  }
+
+  // spec/os/android/passwords/vault.md, "A card security code is kept, asked for and filled only when the host opts in"
+  @Test public void offersAndFillsTheSecurityCodeBoxOnlyForAHostThatKeepsCodes() throws Exception {
+    PasswordFormPolicy.Node root = new PasswordFormPolicy.Node();
+    for (String token : new String[]{"cc-number", "cc-name", "cc-exp", "cc-csc", "street-address"})
+      root.add(webField(token, "shop.example.com", "https", "https://shop.example.com", token));
+    PasswordFormPolicy.Target target = PasswordFormPolicy.evaluate(BROWSER, HOST, false, root, TRUST, false, true);
+    JSONObject record = new JSONObject().put("cardNumber", "4532148803436464").put("cardholderName", "Ada")
+      .put("expiryMonth", 5).put("expiryYear", 2029).put("cvv", "737").put("billingAddress", "");
+
+    Map<Object, String> closed = CardFill.values(record, target, false);
+    assertEquals(Map.of("cc-number", "4532148803436464", "cc-name", "Ada", "cc-exp", "05/29"), closed);
+    assertEquals(Set.of("cc-number", "cc-name", "cc-exp", "street-address"), Set.copyOf(CardFill.offeredIds(target, false)));
+
+    Map<Object, String> open = CardFill.values(record, target, true);
+    assertEquals("737", open.get("cc-csc"));
+    assertEquals(4, open.size());
+    assertTrue(CardFill.offeredIds(target, true).contains("cc-csc"));
   }
 
   @Test public void detectsNativeAndroidAppCardFormWhenEnabled() throws Exception {

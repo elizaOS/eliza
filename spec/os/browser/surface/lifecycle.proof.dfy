@@ -79,6 +79,7 @@ lemma CloseOnPurgePreserves(s: SurfaceHost, gonePred: NativeSurface -> bool, via
     stepClosedSurfaceIsReportedOnceAfterItCloses(s, via, res.state, res.out) &&
     stepNavigationReportsTheStateAsSent(s, via, res.state, res.out) &&
     stepSecurityBlockEndsOnlyAtANewAddress(s, via, res.state) &&
+    stepAnInsecureOnlyPageIsNeverShown(s, via, res.state) &&
     stepKeyboardReportedOncePerChange(s, via, res.state, res.out)
 {
   var gone := ProofLib.Filter(gonePred, s.surfaces);
@@ -124,6 +125,7 @@ lemma reconcileOwner_ensures(s: SurfaceHost, realm: Realm, desiredIds: seq<strin
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepClosedSurfaceIsReportedOnceAfterItCloses(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds), []))
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepNavigationReportsTheStateAsSent(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds), []))
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepSecurityBlockEndsOnlyAtANewAddress(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds)))
+  ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepAnInsecureOnlyPageIsNeverShown(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds)))
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepKeyboardReportedOncePerChange(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds), []))
 {
   if inv(s) && canReconcileOwner(s, realm, desiredIds) {
@@ -159,6 +161,7 @@ lemma destroySurface_ensures(s: SurfaceHost, realm: Realm, id: string)
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepClosedSurfaceIsReportedOnceAfterItCloses(s, "destroySurface", destroySurface(s, realm, id), []))
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepNavigationReportsTheStateAsSent(s, "destroySurface", destroySurface(s, realm, id), []))
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepSecurityBlockEndsOnlyAtANewAddress(s, "destroySurface", destroySurface(s, realm, id)))
+  ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepAnInsecureOnlyPageIsNeverShown(s, "destroySurface", destroySurface(s, realm, id)))
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepKeyboardReportedOncePerChange(s, "destroySurface", destroySurface(s, realm, id), []))
 {
   if inv(s) && canDestroySurface(s, realm, id) {
@@ -186,6 +189,7 @@ lemma rendererGone_ensures(s: SurfaceHost, id: string)
   ensures (inv(s) ==> stepClosedSurfaceIsReportedOnceAfterItCloses(s, "rendererGone", rendererGone(s, id).state, rendererGone(s, id).out))
   ensures (inv(s) ==> stepNavigationReportsTheStateAsSent(s, "rendererGone", rendererGone(s, id).state, rendererGone(s, id).out))
   ensures (inv(s) ==> stepSecurityBlockEndsOnlyAtANewAddress(s, "rendererGone", rendererGone(s, id).state))
+  ensures (inv(s) ==> stepAnInsecureOnlyPageIsNeverShown(s, "rendererGone", rendererGone(s, id).state))
   ensures (inv(s) ==> stepKeyboardReportedOncePerChange(s, "rendererGone", rendererGone(s, id).state, rendererGone(s, id).out))
 {
   if inv(s) {
@@ -217,6 +221,7 @@ lemma keyedProfilePurged_ensures(s: SurfaceHost, owner: string, key: string)
   ensures (inv(s) ==> stepClosedSurfaceIsReportedOnceAfterItCloses(s, "keyedProfilePurged", keyedProfilePurged(s, owner, key).state, keyedProfilePurged(s, owner, key).out))
   ensures (inv(s) ==> stepNavigationReportsTheStateAsSent(s, "keyedProfilePurged", keyedProfilePurged(s, owner, key).state, keyedProfilePurged(s, owner, key).out))
   ensures (inv(s) ==> stepSecurityBlockEndsOnlyAtANewAddress(s, "keyedProfilePurged", keyedProfilePurged(s, owner, key).state))
+  ensures (inv(s) ==> stepAnInsecureOnlyPageIsNeverShown(s, "keyedProfilePurged", keyedProfilePurged(s, owner, key).state))
   ensures (inv(s) ==> stepKeyboardReportedOncePerChange(s, "keyedProfilePurged", keyedProfilePurged(s, owner, key).state, keyedProfilePurged(s, owner, key).out))
 {
   if inv(s) {
@@ -237,6 +242,7 @@ lemma allProfilesPurged_ensures(s: SurfaceHost)
   ensures (inv(s) ==> stepClosedSurfaceIsReportedOnceAfterItCloses(s, "allProfilesPurged", allProfilesPurged(s).state, allProfilesPurged(s).out))
   ensures (inv(s) ==> stepNavigationReportsTheStateAsSent(s, "allProfilesPurged", allProfilesPurged(s).state, allProfilesPurged(s).out))
   ensures (inv(s) ==> stepSecurityBlockEndsOnlyAtANewAddress(s, "allProfilesPurged", allProfilesPurged(s).state))
+  ensures (inv(s) ==> stepAnInsecureOnlyPageIsNeverShown(s, "allProfilesPurged", allProfilesPurged(s).state))
   ensures (inv(s) ==> stepKeyboardReportedOncePerChange(s, "allProfilesPurged", allProfilesPurged(s).state, allProfilesPurged(s).out))
 {
   if inv(s) {
@@ -257,6 +263,7 @@ lemma certificateRefused_ensures(s: SurfaceHost, id: string, address: os__browse
   ensures (inv(s) ==> canCertificateRefused(s, id, address) ==> stepClosedSurfaceIsReportedOnceAfterItCloses(s, "certificateRefused", certificateRefused(s, id, address).state, certificateRefused(s, id, address).out))
   ensures (inv(s) ==> canCertificateRefused(s, id, address) ==> stepNavigationReportsTheStateAsSent(s, "certificateRefused", certificateRefused(s, id, address).state, certificateRefused(s, id, address).out))
   ensures (inv(s) ==> canCertificateRefused(s, id, address) ==> stepSecurityBlockEndsOnlyAtANewAddress(s, "certificateRefused", certificateRefused(s, id, address).state))
+  ensures (inv(s) ==> canCertificateRefused(s, id, address) ==> stepAnInsecureOnlyPageIsNeverShown(s, "certificateRefused", certificateRefused(s, id, address).state))
   ensures (inv(s) ==> canCertificateRefused(s, id, address) ==> stepKeyboardReportedOncePerChange(s, "certificateRefused", certificateRefused(s, id, address).state, certificateRefused(s, id, address).out))
 {
   if inv(s) && canCertificateRefused(s, id, address) {
@@ -284,6 +291,7 @@ lemma pageFinished_ensures(s: SurfaceHost, id: string)
   ensures (inv(s) ==> canPageFinished(s, id) ==> stepClosedSurfaceIsReportedOnceAfterItCloses(s, "pageFinished", pageFinished(s, id).state, pageFinished(s, id).out))
   ensures (inv(s) ==> canPageFinished(s, id) ==> stepNavigationReportsTheStateAsSent(s, "pageFinished", pageFinished(s, id).state, pageFinished(s, id).out))
   ensures (inv(s) ==> canPageFinished(s, id) ==> stepSecurityBlockEndsOnlyAtANewAddress(s, "pageFinished", pageFinished(s, id).state))
+  ensures (inv(s) ==> canPageFinished(s, id) ==> stepAnInsecureOnlyPageIsNeverShown(s, "pageFinished", pageFinished(s, id).state))
   ensures (inv(s) ==> canPageFinished(s, id) ==> stepKeyboardReportedOncePerChange(s, "pageFinished", pageFinished(s, id).state, pageFinished(s, id).out))
 {
   if inv(s) && canPageFinished(s, id) {
@@ -311,6 +319,7 @@ lemma imeChanged_ensures(s: SurfaceHost, visible: bool, height: int)
   ensures (inv(s) ==> canImeChanged(s, visible, height) ==> stepClosedSurfaceIsReportedOnceAfterItCloses(s, "imeChanged", imeChanged(s, visible, height).state, imeChanged(s, visible, height).out))
   ensures (inv(s) ==> canImeChanged(s, visible, height) ==> stepNavigationReportsTheStateAsSent(s, "imeChanged", imeChanged(s, visible, height).state, imeChanged(s, visible, height).out))
   ensures (inv(s) ==> canImeChanged(s, visible, height) ==> stepSecurityBlockEndsOnlyAtANewAddress(s, "imeChanged", imeChanged(s, visible, height).state))
+  ensures (inv(s) ==> canImeChanged(s, visible, height) ==> stepAnInsecureOnlyPageIsNeverShown(s, "imeChanged", imeChanged(s, visible, height).state))
   ensures (inv(s) ==> canImeChanged(s, visible, height) ==> stepKeyboardReportedOncePerChange(s, "imeChanged", imeChanged(s, visible, height).state, imeChanged(s, visible, height).out))
 {
   if inv(s) && canImeChanged(s, visible, height) {
@@ -324,5 +333,61 @@ lemma imeChanged_ensures(s: SurfaceHost, visible: bool, height: int)
       assert after.out[1..] == [];
       ProofLib.FilterNil(p, []);
     }
+  }
+}
+
+lemma pageFlaggedUnsafe_ensures(s: SurfaceHost, id: string, address: os__browser__address_WebAddress)
+  ensures (inv(s) ==> canPageFlaggedUnsafe(s, id, address) ==> alwaysOneLeasePerOwner(pageFlaggedUnsafe(s, id, address).state))
+  ensures (inv(s) ==> canPageFlaggedUnsafe(s, id, address) ==> alwaysSurfacesBelongToTheirOwnersLease(pageFlaggedUnsafe(s, id, address).state))
+  ensures (inv(s) ==> canPageFlaggedUnsafe(s, id, address) ==> alwaysIsolationIsHonoured(pageFlaggedUnsafe(s, id, address).state))
+  ensures (inv(s) ==> canPageFlaggedUnsafe(s, id, address) ==> alwaysIssuedOnce(pageFlaggedUnsafe(s, id, address).state))
+  ensures (inv(s) ==> canPageFlaggedUnsafe(s, id, address) ==> alwaysOnePresentedPerOwner(pageFlaggedUnsafe(s, id, address).state))
+  ensures (inv(s) ==> canPageFlaggedUnsafe(s, id, address) ==> alwaysHiddenKeyboardHasNoHeight(pageFlaggedUnsafe(s, id, address).state))
+  ensures (inv(s) ==> canPageFlaggedUnsafe(s, id, address) ==> stepLeaseMovesOnlyToANewerEpoch(s, pageFlaggedUnsafe(s, id, address).state))
+  ensures (inv(s) ==> canPageFlaggedUnsafe(s, id, address) ==> stepPresentingNeverResumes(s, "pageFlaggedUnsafe", pageFlaggedUnsafe(s, id, address).state))
+  ensures (inv(s) ==> canPageFlaggedUnsafe(s, id, address) ==> stepClosedSurfaceIsReportedOnceAfterItCloses(s, "pageFlaggedUnsafe", pageFlaggedUnsafe(s, id, address).state, pageFlaggedUnsafe(s, id, address).out))
+  ensures (inv(s) ==> canPageFlaggedUnsafe(s, id, address) ==> stepNavigationReportsTheStateAsSent(s, "pageFlaggedUnsafe", pageFlaggedUnsafe(s, id, address).state, pageFlaggedUnsafe(s, id, address).out))
+  ensures (inv(s) ==> canPageFlaggedUnsafe(s, id, address) ==> stepSecurityBlockEndsOnlyAtANewAddress(s, "pageFlaggedUnsafe", pageFlaggedUnsafe(s, id, address).state))
+  ensures (inv(s) ==> canPageFlaggedUnsafe(s, id, address) ==> stepAnInsecureOnlyPageIsNeverShown(s, "pageFlaggedUnsafe", pageFlaggedUnsafe(s, id, address).state))
+  ensures (inv(s) ==> canPageFlaggedUnsafe(s, id, address) ==> stepKeyboardReportedOncePerChange(s, "pageFlaggedUnsafe", pageFlaggedUnsafe(s, id, address).state, pageFlaggedUnsafe(s, id, address).out))
+{
+  if inv(s) && canPageFlaggedUnsafe(s, id, address) {
+    var after := pageFlaggedUnsafe(s, id, address);
+    ReportedBridge(after.state, id);
+    var p := (x: NativeSurface) => (x.id == id);
+    forall x | x in ProofLib.Filter(p, after.state.surfaces)
+      ensures x in after.state.surfaces
+    {
+      ProofLib.FilterMember(p, after.state.surfaces, x);
+    }
+    NoKeyboardNotices(after.out);
+  }
+}
+
+lemma secureVersionMissing_ensures(s: SurfaceHost, id: string, address: os__browser__address_WebAddress)
+  ensures (inv(s) ==> canSecureVersionMissing(s, id, address) ==> alwaysOneLeasePerOwner(secureVersionMissing(s, id, address).state))
+  ensures (inv(s) ==> canSecureVersionMissing(s, id, address) ==> alwaysSurfacesBelongToTheirOwnersLease(secureVersionMissing(s, id, address).state))
+  ensures (inv(s) ==> canSecureVersionMissing(s, id, address) ==> alwaysIsolationIsHonoured(secureVersionMissing(s, id, address).state))
+  ensures (inv(s) ==> canSecureVersionMissing(s, id, address) ==> alwaysIssuedOnce(secureVersionMissing(s, id, address).state))
+  ensures (inv(s) ==> canSecureVersionMissing(s, id, address) ==> alwaysOnePresentedPerOwner(secureVersionMissing(s, id, address).state))
+  ensures (inv(s) ==> canSecureVersionMissing(s, id, address) ==> alwaysHiddenKeyboardHasNoHeight(secureVersionMissing(s, id, address).state))
+  ensures (inv(s) ==> canSecureVersionMissing(s, id, address) ==> stepLeaseMovesOnlyToANewerEpoch(s, secureVersionMissing(s, id, address).state))
+  ensures (inv(s) ==> canSecureVersionMissing(s, id, address) ==> stepPresentingNeverResumes(s, "secureVersionMissing", secureVersionMissing(s, id, address).state))
+  ensures (inv(s) ==> canSecureVersionMissing(s, id, address) ==> stepClosedSurfaceIsReportedOnceAfterItCloses(s, "secureVersionMissing", secureVersionMissing(s, id, address).state, secureVersionMissing(s, id, address).out))
+  ensures (inv(s) ==> canSecureVersionMissing(s, id, address) ==> stepNavigationReportsTheStateAsSent(s, "secureVersionMissing", secureVersionMissing(s, id, address).state, secureVersionMissing(s, id, address).out))
+  ensures (inv(s) ==> canSecureVersionMissing(s, id, address) ==> stepSecurityBlockEndsOnlyAtANewAddress(s, "secureVersionMissing", secureVersionMissing(s, id, address).state))
+  ensures (inv(s) ==> canSecureVersionMissing(s, id, address) ==> stepAnInsecureOnlyPageIsNeverShown(s, "secureVersionMissing", secureVersionMissing(s, id, address).state))
+  ensures (inv(s) ==> canSecureVersionMissing(s, id, address) ==> stepKeyboardReportedOncePerChange(s, "secureVersionMissing", secureVersionMissing(s, id, address).state, secureVersionMissing(s, id, address).out))
+{
+  if inv(s) && canSecureVersionMissing(s, id, address) {
+    var after := secureVersionMissing(s, id, address);
+    ReportedBridge(after.state, id);
+    var p := (x: NativeSurface) => (x.id == id);
+    forall x | x in ProofLib.Filter(p, after.state.surfaces)
+      ensures x in after.state.surfaces
+    {
+      ProofLib.FilterMember(p, after.state.surfaces, x);
+    }
+    NoKeyboardNotices(after.out);
   }
 }
