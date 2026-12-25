@@ -85,7 +85,7 @@ export effect function scheduleTaskWake(
   const delayMs = Math.round(delaySeconds * 1000)
   const scheduler = try Machine
   const current = try scheduler.get()
-  if (!Number.isSafeInteger(nowMs) || !Number.isSafeInteger(delayMs) ||
+  if (!Number.isSafeInteger(nowMs) || !Number.isSafeInteger(delaySeconds) || !Number.isSafeInteger(delayMs) ||
       !canScheduleNext(current, nowMs, delayMs, true)) {
     throw new InvalidWakeDelay({ delaySeconds })
   }
