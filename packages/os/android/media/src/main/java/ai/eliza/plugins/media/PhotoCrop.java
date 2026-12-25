@@ -40,6 +40,10 @@ public final class PhotoCrop {
     if (!(x >= 0 && x < 1 && y >= 0 && y < 1 && width > 0 && height > 0 && x + width <= 1 + EDGE
             && y + height <= 1 + EDGE))
       throw new IllegalArgumentException("Choose a crop area inside the photo");
+    // A renderer may spell the origin -0.0; it is the same rectangle as 0.0, and the
+    // durable rectKey must not tell them apart or a retry of the reserved edit is refused.
+    if (x == 0) x = 0;
+    if (y == 0) y = 0;
     width = Math.min(width, 1 - x);
     height = Math.min(height, 1 - y);
     if (x == 0 && y == 0 && width == 1 && height == 1)
