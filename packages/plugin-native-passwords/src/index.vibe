@@ -9,7 +9,7 @@ import { mayReturnVaultPayload, mayUseVault, type VaultAction, type VaultAuthori
 
 export const ElizaPasswords = passwordsPlugin()
 
-export error VaultOperationRefused { operation: VaultAction; reason: "authority" | "plaintext-payload" }
+export error VaultOperationRefused { operation: VaultAction; reason: "authority" | "plaintext-payload" | "disguised-entry-id" }
 
 export function vaultAuthorityFromStatus(
   status: PasswordsStatus,
@@ -67,7 +67,11 @@ export effect function openVaultEditor(
 ): PasswordEditorResult!(VaultOperationRefused | Cause.UnknownError) {
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "OpenVaultEditor")
-  const result = try tryPromise(() => device.openEditor(options.input))
+  if (options.input?.entryId !== undefined && /(?:\p{Cf}|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/u.test(options.input.entryId)) {
+    throw new VaultOperationRefused({ operation: "OpenVaultEditor", reason: "disguised-entry-id" })
+  }
+  const input = options.input
+  const result = try tryPromise(() => device.openEditor(input))
   return try guardPublicVaultPayload("OpenVaultEditor", "VaultReceipt", result)
 }
 
