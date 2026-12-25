@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { compareMailTriage } from "../src/google-read.vibe"
+
+it("Mail with no readable date ranks below mail that has one", () => {
+  const dated = { triageScore: 1, receivedAt: "2026-12-16T00:00:00Z" }
+  const undated = { triageScore: 1, receivedAt: "not-a-date" }
+  assert.isTrue(compareMailTriage(dated, undated) < 0)
+  assert.isTrue(compareMailTriage(undated, dated) > 0)
+  assert.strictEqual(compareMailTriage(undated, undated), 0)
+})
