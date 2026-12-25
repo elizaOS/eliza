@@ -1,0 +1,35 @@
+import { assert, describe, it } from "@effect/vitest"
+import { SchedulingService } from "../src/index.vibe"
+
+describe("scheduling zero-width completion and consolidation ids", () => {
+  it.effect("resolves the completion check and consolidation policy their zero-width characters hide", effect () => {
+    const service = new SchedulingService()
+    let checkRuns = 0
+    const check = {
+      id: "done-\u200bcheck\u2066\u2069\u206a\ufe0f",
+      isCompleted: () => { checkRuns += 1; return true },
+    }
+    const registered = [
+      service.registerCompletionCheck(check as never),
+      service.registerCompletionCheck({ ...check, id: "done-check" } as never),
+      service.registerConsolidationPolicy({
+        id: "merge-\u200bdupes\u2066\u2069\u206a\ufe0f",
+        consolidate: (taskIds: readonly string[]) => [...new Set(taskIds)],
+      } as never),
+    ]
+    const completed = try tryPromise(() => service.isTaskAlreadyCompleted("dossier", 15_000))
+    try Effect.try(() => {
+      assert.deepStrictEqual(registered, [true, true, true])
+      assert.strictEqual(completed, true)
+      assert.strictEqual(checkRuns, 1)
+      assert.deepStrictEqual(
+        service.consolidateTaskIds("merge-dupes", ["task-\u200b1", "task-\u200b1", "task-2"]),
+        ["task-\u200b1", "task-2"],
+      )
+      assert.deepStrictEqual(
+        service.consolidateTaskIds("merge-\u2066dupes\u2069", ["task-1", "task-1"]),
+        ["task-1"],
+      )
+    })
+  })
+})
