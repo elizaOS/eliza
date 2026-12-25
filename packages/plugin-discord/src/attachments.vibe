@@ -154,12 +154,19 @@ export class AttachmentManager {
 
     const mime = normalizeMime(attachment.contentType)
     let media: Media
+    let cacheable = true
     if (mime.startsWith("image/")) {
-      media = await this.processImageAttachment(attachment, mime)
+      const processed = await this.processImageAttachment(attachment, mime)
+      media = processed.media
+      cacheable = processed.cacheable
     } else if (mime.startsWith("audio/")) {
-      media = await this.processAudioAttachment(attachment, mime)
+      const processed = await this.processAudioAttachment(attachment, mime)
+      media = processed.media
+      cacheable = processed.cacheable
     } else if (mime.startsWith("text/") || mime === "application/json") {
-      media = await this.processPlaintextAttachment(attachment, mime)
+      const processed = await this.processPlaintextAttachment(attachment, mime)
+      media = processed.media
+      cacheable = processed.cacheable
     } else {
       media = {
         id: attachment.id,
@@ -172,90 +179,113 @@ export class AttachmentManager {
       }
     }
 
-    this.storeCached(attachment.id, media)
+    if (cacheable) this.storeCached(attachment.id, media)
     return media
   }
 
-  private async processImageAttachment(attachment: Attachment, mime: string): Promise<Media> {
+  private async processImageAttachment(attachment: Attachment, mime: string): Promise<{ readonly media: Media; readonly cacheable: boolean }> {
     try {
       const described = await describeImageCached(
         this.runtime,
         attachment.url,
         "Describe this Discord image attachment concisely.",
       )
+      const description = described?.description?.trim() ? described.description : undefined
       return {
-        id: attachment.id,
-        url: attachment.url,
-        title: described?.title || attachment.name || "image",
-        source: "discord",
-        description: described?.description || `Image attachment (${mime})`,
-        contentType: contentTypeForMime(mime),
-        mimeType: mime,
+        media: {
+          id: attachment.id,
+          url: attachment.url,
+          title: described?.title || attachment.name || "image",
+          source: "discord",
+          description: description ?? `Image attachment (${mime})`,
+          contentType: contentTypeForMime(mime),
+          mimeType: mime,
+        },
+        cacheable: description !== undefined,
       }
     } catch {
       return {
-        id: attachment.id,
-        url: attachment.url,
-        title: attachment.name ?? "image",
-        source: "discord",
-        description: `Image attachment (${mime})`,
-        contentType: contentTypeForMime(mime),
-        mimeType: mime,
+        media: {
+          id: attachment.id,
+          url: attachment.url,
+          title: attachment.name ?? "image",
+          source: "discord",
+          description: `Image attachment (${mime})`,
+          contentType: contentTypeForMime(mime),
+          mimeType: mime,
+        },
+        cacheable: false,
       }
     }
   }
 
-  private async processAudioAttachment(attachment: Attachment, mime: string): Promise<Media> {
+  private async processAudioAttachment(attachment: Attachment, mime: string): Promise<{ readonly media: Media; readonly cacheable: boolean }> {
     try {
       const fetched = await fetchRemoteMedia({ url: attachment.url, maxBytes: MAX_ATTACHMENT_BYTES })
-      const transcribed = await this.runtime.useModel(ModelType.TRANSCRIPTION, fetched.buffer).catch(() => "")
+      let transcriptionFailed = false
+      const transcribed = await this.runtime.useModel(ModelType.TRANSCRIPTION, fetched.buffer).catch(() => {
+        transcriptionFailed = true
+        return ""
+      })
       const text = typeof transcribed === "string" ? transcribed.trim() : ""
       return {
-        id: attachment.id,
-        url: attachment.url,
-        title: attachment.name ?? "audio",
-        source: "discord",
-        description: text ? `Audio transcript: ${text}` : `Audio attachment (${mime})`,
-        text: text || undefined,
-        contentType: contentTypeForMime(mime),
-        mimeType: mime,
+        media: {
+          id: attachment.id,
+          url: attachment.url,
+          title: attachment.name ?? "audio",
+          source: "discord",
+          description: text ? `Audio transcript: ${text}` : `Audio attachment (${mime})`,
+          text: text || undefined,
+          contentType: contentTypeForMime(mime),
+          mimeType: mime,
+        },
+        cacheable: !transcriptionFailed,
       }
     } catch {
       return {
-        id: attachment.id,
-        url: attachment.url,
-        title: attachment.name ?? "audio",
-        source: "discord",
-        description: `Audio attachment (${mime})`,
-        contentType: contentTypeForMime(mime),
-        mimeType: mime,
+        media: {
+          id: attachment.id,
+          url: attachment.url,
+          title: attachment.name ?? "audio",
+          source: "discord",
+          description: `Audio attachment (${mime})`,
+          contentType: contentTypeForMime(mime),
+          mimeType: mime,
+        },
+        cacheable: false,
       }
     }
   }
 
-  private async processPlaintextAttachment(attachment: Attachment, mime: string): Promise<Media> {
+  private async processPlaintextAttachment(attachment: Attachment, mime: string): Promise<{ readonly media: Media; readonly cacheable: boolean }> {
     try {
       const fetched = await fetchRemoteMedia({ url: attachment.url, maxBytes: 256 * 1024 })
       const preview = truncateWellFormed(new TextDecoder("utf-8", { fatal: false }).decode(fetched.buffer), 4000)
       return {
-        id: attachment.id,
-        url: attachment.url,
-        title: attachment.name ?? "document",
-        source: "discord",
-        description: `Text attachment (${mime})`,
-        text: preview,
-        contentType: contentTypeForMime(mime),
-        mimeType: mime,
+        media: {
+          id: attachment.id,
+          url: attachment.url,
+          title: attachment.name ?? "document",
+          source: "discord",
+          description: `Text attachment (${mime})`,
+          text: preview,
+          contentType: contentTypeForMime(mime),
+          mimeType: mime,
+        },
+        cacheable: true,
       }
     } catch {
       return {
-        id: attachment.id,
-        url: attachment.url,
-        title: attachment.name ?? "document",
-        source: "discord",
-        description: `Text attachment (${mime})`,
-        contentType: contentTypeForMime(mime),
-        mimeType: mime,
+        media: {
+          id: attachment.id,
+          url: attachment.url,
+          title: attachment.name ?? "document",
+          source: "discord",
+          description: `Text attachment (${mime})`,
+          contentType: contentTypeForMime(mime),
+          mimeType: mime,
+        },
+        cacheable: false,
       }
     }
   }

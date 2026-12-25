@@ -633,6 +633,22 @@ describe("Route Discord messages and commands through the account that received 
     try Effect.try(() => assert.strictEqual(asciiName, "y".repeat(100)))
     try Effect.try(() => assert.strictEqual(asciiName, asciiName.toWellFormed()))
   })
+
+  it.live("Does not cache a fallback attachment result, but still caches a deterministic one", () => effect {
+    const mgr = new AttachmentManager({} as never)
+    const image = { id: "att-img-fallback", url: "https://cdn.discordapp.com/attachments/1/2/a.png", size: 100, contentType: "image/png", name: "a.png" } as never
+    const firstImage = try promise(() => mgr.processAttachment(image))
+    const secondImage = try promise(() => mgr.processAttachment(image))
+    const binary = { id: "att-bin", url: "https://cdn.discordapp.com/attachments/1/2/a.pdf", size: 100, contentType: "application/pdf", name: "a.pdf" } as never
+    const firstBinary = try promise(() => mgr.processAttachment(binary))
+    const secondBinary = try promise(() => mgr.processAttachment(binary))
+    try Effect.try(() => {
+      assert.isNotNull(firstImage)
+      assert.notStrictEqual(firstImage, secondImage)
+      assert.isNotNull(firstBinary)
+      assert.strictEqual(firstBinary, secondBinary)
+    })
+  })
 })
 
 describe("Batch inbound bursts, drain turns, coordinate leases, and manage guilds/voice (spec/discord/debouncer.md, \"Story: Batch inbound Discord bursts and drain active turns cleanly on shutdown\")", () => {
