@@ -180,6 +180,7 @@ export function screenBreakdown(
     }
   }
   const activeObservations = observationsFor(activeCandidates, ownerId, window, "ScreenInterval")
+    .sort((left, right) => left.span.fromMs - right.span.fromMs || left.span.untilMs - right.span.untilMs || left.sourceId.localeCompare(right.sourceId))
   const orderedSpans = activeObservations.map(({ span }) => span).sort((left, right) => left.fromMs - right.fromMs)
   const activeMs = intervalCoverage(orderedSpans, window)
   const sources = [...new Set(activeObservations.map((item) => item.sourceId))].sort()
