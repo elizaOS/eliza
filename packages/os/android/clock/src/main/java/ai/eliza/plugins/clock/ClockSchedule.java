@@ -37,6 +37,6 @@ final class ClockSchedule {
 
     /** Whether an alert due at {@code due} still rings at {@code now}: a timer always, an alarm only within ten minutes of its due time. */
     static boolean audible(String kind, long due, long now) {
-        return !"alarm".equals(kind) || now - due < MISSED_AFTER_MS;
+        return !"alarm".equals(kind) || (now >= due && now - due < MISSED_AFTER_MS);
     }
 }
