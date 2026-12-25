@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { buildKeys } from "../src/image/ota-retention.vibe"
+
+it("A release fingerprint reads past its padding", () => {
+  assert.strictEqual(buildKeys("brand/device:user/release-keys  "), "ReleaseKeys")
+  assert.strictEqual(buildKeys("brand/device:user/test-keys"), "TestKeys")
+  assert.strictEqual(buildKeys("brand/device:user/dev-keys"), "DevKeys")
+})
