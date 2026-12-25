@@ -825,7 +825,7 @@ export class Tokenizer {
 error DocumentIndexOutOfBounds { message: string }
 
 export effect function documentAt(documents: Array<Record<string, unknown>>, index: number) {
-  if (index < 0 || index >= documents.length) {
+  if (!Number.isSafeInteger(index) || index < 0 || index >= documents.length) {
     throw new DocumentIndexOutOfBounds({ message: `Document index ${index} out of bounds (0-${documents.length - 1})` })
   }
   return documents[index]
@@ -1303,7 +1303,9 @@ export function withinCreatedAtWindow(
   until?: number,
 ): boolean {
   if (since === undefined && until === undefined) return true
-  if (typeof createdAt !== "number") return false
+  if (typeof createdAt !== "number" || !Number.isFinite(createdAt)) return false
+  if (since !== undefined && Number.isNaN(since)) return false
+  if (until !== undefined && Number.isNaN(until)) return false
   if (since !== undefined && createdAt < since) return false
   if (until !== undefined && createdAt > until) return false
   return true
@@ -1366,8 +1368,8 @@ export function rankMessageSearch<T extends SearchableMessage>(
     if (b.trigramSimilarity !== a.trigramSimilarity) {
       return b.trigramSimilarity - a.trigramSimilarity
     }
-    const ta = typeof a.item.createdAt === "number" ? a.item.createdAt : 0
-    const tb = typeof b.item.createdAt === "number" ? b.item.createdAt : 0
+    const ta = typeof a.item.createdAt === "number" && Number.isFinite(a.item.createdAt) ? a.item.createdAt : 0
+    const tb = typeof b.item.createdAt === "number" && Number.isFinite(b.item.createdAt) ? b.item.createdAt : 0
     if (tb !== ta) return tb - ta
     return compareMemoryIds(a.item.id ?? "", b.item.id ?? "")
   })
