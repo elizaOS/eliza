@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { applyVolume } from "../src/index.vibe"
+
+describe("native-settings zero-width listed stream", () => {
+  it.effect("sets the volume of the stream the device lists past its invisible characters", effect () => {
+    const set: unknown[] = []
+    const device = {
+      getDeviceSettings: async () => ({
+        brightness: 0.5, brightnessMode: "manual", canWriteSettings: true,
+        volumes: [{ stream: "mus\u2066ic\u2069\u206a\ufe0f", current: 7, max: 15 }],
+      }),
+      setVolume: async (input: unknown) => { set.push(input); return { reading: { kind: "reported", level: 9 } } },
+      openSoundSettings: async () => ({ outcome: "Opened" }),
+    }
+    try applyVolume("music" as never, 9, device as never)
+    try Effect.try(() => assert.deepStrictEqual(set, [{ stream: "music", volume: 9 }]))
+  })
+})
