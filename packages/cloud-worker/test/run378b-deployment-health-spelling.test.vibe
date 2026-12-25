@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { coreDeploymentChecks } from "../deploy/checks.ts"
+
+it("A deployment health answer reads past its spelling", () => {
+  const checks = coreDeploymentChecks({ publicServiceError: "service", authMethodsCheck: () => true, authMethodsError: () => "methods" })
+  assert.strictEqual(checks[0]?.expectJson({ status: " OK " }), true)
+  assert.strictEqual(checks[0]?.expectJson({ status: "o\u2066k" }), true)
+  assert.strictEqual(checks[0]?.expectJson({ status: "o\u2069k" }), true)
+  assert.strictEqual(checks[0]?.expectJson({ status: "o\u206ak" }), true)
+  assert.strictEqual(checks[0]?.expectJson({ status: "o\ufe0fk" }), true)
+  assert.strictEqual(checks[1]?.expectJson({ success: true, version: "1" }), true)
+})
