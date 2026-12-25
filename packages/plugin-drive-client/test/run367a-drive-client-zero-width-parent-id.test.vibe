@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { buildDriveQuery } from "../src/drive/validation.vibe"
+
+describe("buildDriveQuery zero-width parent id", () => {
+  it.effect("lists under the parent folder its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(buildDriveQuery({ parentId: "folder\u200b-1" } as never), "trashed = false and 'folder-1' in parents")
+      assert.strictEqual(buildDriveQuery({ parentId: "folder\u200c-1" } as never), "trashed = false and 'folder-1' in parents")
+      let refused = false
+      try { buildDriveQuery({ parentId: "\u200b" } as never) } catch { refused = true }
+      assert.isTrue(refused)
+    })
+  })
+})
