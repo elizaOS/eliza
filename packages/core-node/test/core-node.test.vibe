@@ -363,6 +363,8 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
     "attachment; filename*=UTF-8''inv%00oice%0D%0A%7F.txt",
     "attachment; filename=\"clean.txt\"; filename*=UTF-8''bad%ZZ.txt",
     "attachment; filename=\"fallback.txt\"; filename*=SHIFT_JIS''%82%A0.txt",
+    "attachment; filename*=UTF-8''evil%E2%80%AEgnp.exe",
+    `attachment; filename="${"a".repeat(300)}.txt"`,
   ]
   const loops: Record<string, string> = { "/loop/self": "/loop/self", "/loop/a": "/loop/b", "/loop/b": "/loop/a", "/loop/frag": "#second" }
   const handler: Handler = (request, response) => {
@@ -574,7 +576,7 @@ it.live("Fetch media and guard outbound requests (spec/core/media.md, \"Story: F
       failure(at("/long-error"), `HTTP 500 Internal Server Error; body: ${"x".repeat(199)}…`, "http_error"),
       { value: failure(at("/endless-error"), `HTTP 502 Bad Gateway; body: ${"y".repeat(199)}…`, "http_error"), withinDeadline: true },
     ],
-    names: ["naïve file.txt", "café.txt", "a;b \"c\".txt", "passwd.png", "4", "invoice.txt", "clean.txt", "fallback.txt"],
+    names: ["naïve file.txt", "café.txt", "a;b \"c\".txt", "passwd.png", "4", "invoice.txt", "clean.txt", "fallback.txt", "evilgnp.exe", "9"],
     handles: [
       { hostname: "localhost", pathname: `/api/media/${hash}.png` },
       { rejected: { MediaFetchError: "fetch_failed", message: "local media URL is not a canonical media-store handle", cause: undefined } },
