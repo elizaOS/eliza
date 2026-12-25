@@ -1,0 +1,16 @@
+// spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
+import { assert, it } from "@effect/vitest"
+import { verifiedUrlsExcludingDead } from "../src/index.vibe"
+
+it.effect("verified urls drop sentence punctuation and still honor the dead list (spec/agentOrchestrator/verification.md, \"Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly\")", effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      verifiedUrlsExcludingDead("Deployed at https://example.com/app. Mirror: https://example.org/docs, and https://dead.example/x."),
+      ["https://example.com/app", "https://example.org/docs", "https://dead.example/x"],
+    )
+    assert.deepStrictEqual(
+      verifiedUrlsExcludingDead("Old link https://dead.example/x. New link https://example.com/app!", ["https://dead.example/x"]),
+      ["https://example.com/app"],
+    )
+  })
+})
