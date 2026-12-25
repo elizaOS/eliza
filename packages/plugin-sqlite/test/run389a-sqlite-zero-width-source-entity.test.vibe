@@ -1,0 +1,33 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { UUID } from "@elizaos/core"
+import { openSqliteAdapter } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000001" as UUID
+const ROOM = "00000000-0000-0000-0000-000000000041" as UUID
+const COMP = "00000000-0000-0000-0000-000000000042" as UUID
+
+describe("getComponentsForEntities zero-width source entity", () => {
+  it.effect("decorated component ids match no row, clean ids read", effect () => {
+    provide NodeServices.layer {
+      try scoped(effect {
+        const fs = try FileSystem.FileSystem
+        const path = try Path.Path
+        const folder = try fs.makeTempDirectoryScoped()
+        const adapter = try openSqliteAdapter({ path: path.join(folder, "source.sqlite"), agentId: AGENT })
+        const found = try tryPromise(async () => {
+          await adapter.createRooms([{ id: ROOM, agentId: AGENT, worldId: AGENT, name: "General" } as never])
+          await adapter.createComponents([{ id: COMP, entityId: AGENT, agentId: AGENT, roomId: ROOM, worldId: AGENT, sourceEntityId: AGENT, type: "profile", createdAt: 1000, data: {} } as never])
+          const listed = await adapter.getComponentsForEntities([AGENT], undefined, "00000000-\u200b0000\u2066-0000\u2069-0000\u206a-000000000001\ufe0f" as never)
+          const keyed = await adapter.getComponentsByNaturalKeys([{ entityId: "00000000-\u200b0000-0000-0000-000000000001" as never, type: "profile", worldId: "00000000-0000\u2066-0000-0000-000000000001" as never, sourceEntityId: "00000000-\u200b0000-0000-0000-000000000001" as never }])
+          const blankSource = await adapter.getComponentsForEntities([AGENT], undefined, "\u200b\u2066" as never)
+          const decoratedEntity = await adapter.getComponentsForEntities(["00000000-0000-0000-0000-000000000001\ufe0f" as never], "00000000-\u20690000-0000-0000-000000000001" as never)
+          const clean = await adapter.getComponentsForEntities([AGENT], undefined, AGENT)
+          await adapter.close()
+          return [listed.map((row) => row.id), keyed.map((row) => row?.id), blankSource.map((row) => row.id), decoratedEntity.map((row) => row.id), clean.map((row) => row.id)]
+        })
+        try Effect.try(() => assert.deepStrictEqual(found, [[], [undefined], [], [], [COMP]]))
+      })
+    }
+  })
+})

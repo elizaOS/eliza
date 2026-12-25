@@ -29,6 +29,16 @@ module node {
     "CREATE TABLE IF NOT EXISTS eliza_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
   ].join("\n")
 
+  // One cleaner for every component identifier bound below, so entity,
+  // world and source ids all read past the same invisible spelling. A
+  // blank-after-cleaning id stays "" and matches no row (fail-closed),
+  // never widening to an absent filter.
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  function componentIdText(value: string): string {
+    const cleaned = value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+    return cleaned === value.trim() ? cleaned : value
+  }
+
   function scoreVector(query: readonly number[], candidate: readonly number[]): number {
     if (query.length === 0 || query.length !== candidate.length) return -1
     const dot = query.reduce((sum, val, idx) => sum + val * candidate[idx], 0)
@@ -452,10 +462,11 @@ module node {
     }
 
     async getComponentsForEntities(entityIds: Core.UUID[], worldId?: Core.UUID, sourceEntityId?: Core.UUID): Promise<Core.Component[]> {
-      if (entityIds.length === 0) return []
-      const { where, args } = buildFilterSql([`entity_id IN (${qMarks(entityIds.length)})`], entityIds, [
-        ["world_id = ?", worldId],
-        ["source_entity_id = ?", sourceEntityId],
+      const cleanedEntityIds = entityIds.map((id) => componentIdText(id)).filter((id) => id !== "")
+      if (cleanedEntityIds.length === 0) return []
+      const { where, args } = buildFilterSql([`entity_id IN (${qMarks(cleanedEntityIds.length)})`], cleanedEntityIds, [
+        ["world_id = ?", worldId === undefined ? undefined : componentIdText(worldId)],
+        ["source_entity_id = ?", sourceEntityId === undefined ? undefined : componentIdText(sourceEntityId)],
       ])
       return this.openDb().prepare(`SELECT data FROM eliza_components ${where} ORDER BY created_at, id`).all(...args).map((r) => decodeJson<Core.Component>(r.data))
     }
@@ -465,9 +476,9 @@ module node {
     ): Promise<(Core.Component | null)[]> {
       const db = this.openDb()
       return keys.map((key) => {
-        const { where, args } = buildFilterSql(["entity_id = ?", "type = ?"], [key.entityId, key.type], [
-          ["world_id = ?", key.worldId],
-          ["source_entity_id = ?", key.sourceEntityId],
+        const { where, args } = buildFilterSql(["entity_id = ?", "type = ?"], [componentIdText(key.entityId), key.type], [
+          ["world_id = ?", key.worldId === undefined ? undefined : componentIdText(key.worldId)],
+          ["source_entity_id = ?", key.sourceEntityId === undefined ? undefined : componentIdText(key.sourceEntityId)],
         ])
         const row = db.prepare(`SELECT data FROM eliza_components ${where} LIMIT 1`).get(...args)
         return row ? decodeJson<Core.Component>(row.data) : null
