@@ -1,0 +1,50 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { graphTenantSettingId, graphTenantSettingText, graphTenantSettingValue } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphTenantSettingText("\u200b"), undefined)
+  assert.strictEqual(graphTenantSettingText("\u2800"), undefined)
+  assert.strictEqual(graphTenantSettingText("\uFFFC"), undefined)
+  assert.strictEqual(graphTenantSettingText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphTenantSettingText("\u11A7"), undefined)
+  assert.strictEqual(graphTenantSettingText("\u11FF"), undefined)
+  assert.strictEqual(graphTenantSettingText("\u0301"), undefined)
+  assert.strictEqual(graphTenantSettingText("\uFFFF"), undefined)
+  assert.strictEqual(graphTenantSettingText("\uD800"), undefined)
+  assert.strictEqual(graphTenantSettingText("\uE000"), undefined)
+  assert.strictEqual(graphTenantSettingText("\u0378"), undefined)
+  assert.strictEqual(graphTenantSettingText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphTenantSettingText("report\u200b"), "report")
+  assert.strictEqual(graphTenantSettingText("Ana \u0301"), "Ana")
+  assert.strictEqual(graphTenantSettingText("status"), "status")
+  assert.strictEqual(graphTenantSettingText("class"), "class")
+  assert.strictEqual(graphTenantSettingText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(graphTenantSettingText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphTenantSettingText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("scope no graph by a tenant setting with blank-rendering edges", () => {
+  assert.strictEqual(graphTenantSettingText("tenant-1"), "tenant-1")
+  assert.strictEqual(graphTenantSettingText("\u200b"), undefined)
+  assert.strictEqual(graphTenantSettingId("tenant-1"), "tenant-1")
+  assert.strictEqual(graphTenantSettingValue("\u200btenant-1\u200b", "agent-1"), "tenant-1")
+  assert.strictEqual(graphTenantSettingValue("\u2800", "agent-1"), "agent-1")
+  assert.strictEqual(graphTenantSettingValue("tenant\u200b-1", "agent-1"), "agent-1")
+  assert.strictEqual(graphTenantSettingValue(undefined, "agent-1"), "agent-1")
+  assert.strictEqual(graphTenantSettingValue(" tenant-1 ", "agent-1"), "tenant-1")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(graphTenantSettingText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(graphTenantSettingText("hello \u{E0100}"), "hello")
+  assert.strictEqual(graphTenantSettingText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(graphTenantSettingText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(graphTenantSettingText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(graphTenantSettingText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(graphTenantSettingText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(graphTenantSettingText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(graphTenantSettingText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(graphTenantSettingText("\u180B"), undefined)
+  assert.strictEqual(graphTenantSettingText("\u034F"), undefined)
+})
