@@ -102,7 +102,8 @@ export effect function readIdToken(google: GoogleProfile, request: { readonly id
 }
 
 export function authorizeUrl(google: GoogleProfile, request: { readonly state: string; readonly challenge: string; readonly callback: string }): string {
-  return `${google.accountsUrl}?${new URLSearchParams({
+  const joiner = google.accountsUrl.includes("?") ? (google.accountsUrl.endsWith("?") || google.accountsUrl.endsWith("&") ? "" : "&") : "?"
+  return `${google.accountsUrl}${joiner}${new URLSearchParams({
     client_id: google.clientId,
     redirect_uri: request.callback,
     response_type: "code",
