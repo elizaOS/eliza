@@ -118,6 +118,15 @@ function normalizeDocumentItem(
   return null
 }
 
+function documentSourceKey(item: DocumentSourceItem): string {
+  if (item.item.case === "path") return `path\u0000${item.item.value}`
+  if (item.item.case === "directory") {
+    const value = item.item.value
+    return `directory\u0000${value.path ?? ""}\u0000${value.directory ?? ""}\u0000${value.shared ?? ""}`
+  }
+  return "undefined"
+}
+
 export function normalizeCharacterInput(
   input: CharacterInput,
 ): NormalizedCharacterInput {
@@ -132,9 +141,16 @@ export function normalizeCharacterInput(
     ...(input.documents ?? []),
     ...(input.knowledge ?? []),
   ]
+  const seenDocuments = new Set<string>()
   const normalizedDocuments = documentInput
     .map((item) => normalizeDocumentItem(item))
     .filter((item): item is DocumentSourceItem => item !== null)
+    .filter((item) => {
+      const key = documentSourceKey(item)
+      if (seenDocuments.has(key)) return false
+      seenDocuments.add(key)
+      return true
+    })
 
   return {
     id: input.id,
