@@ -47,7 +47,7 @@ import {
   wipePersistedState,
   type SignalBackendStorage,
 } from "./backend-shared.ts"
-import { SignalWireError, decodeValidatedBase64 } from "./wire.ts"
+import { SignalWireError, decodeValidatedBase64, sanitizeSignalAttachmentFileName } from "./wire.ts"
 
 const EVENT_POLL_INTERVAL_MS = 750
 
@@ -273,7 +273,7 @@ function decodeBridgeAttachment(raw: unknown): SignalAttachment | undefined {
   if (id === undefined || id === "") return undefined
   const mime = normalizeAttachmentMime(readStr(rec, "contentType") ?? readStr(rec, "mime"))
   const size = Math.max(0, Math.trunc(readNum(rec, "size") ?? 0))
-  const fileName = readStr(rec, "fileName")?.trim()
+  const fileName = sanitizeSignalAttachmentFileName(readStr(rec, "fileName"))
   const width = readNum(rec, "width")
   const height = readNum(rec, "height")
   const duration = readNum(rec, "duration")
@@ -283,7 +283,7 @@ function decodeBridgeAttachment(raw: unknown): SignalAttachment | undefined {
     id,
     mime,
     size,
-    ...(fileName !== undefined && fileName !== "" ? { fileName } : {}),
+    ...(fileName !== undefined ? { fileName } : {}),
     ...(width !== undefined && width > 0 ? { width: Math.trunc(width) } : {}),
     ...(height !== undefined && height > 0 ? { height: Math.trunc(height) } : {}),
     ...(duration !== undefined && duration > 0 ? { duration: Math.trunc(duration) } : {}),
@@ -1609,7 +1609,7 @@ function loopbackMediaAndSyncMethods(ctx: LoopbackCtx): Pick<
         id,
         mime: cleanMime,
         base64: base64.replace(/\s+/g, ""),
-        ...(fileName === undefined || fileName.trim() === "" ? {} : { fileName: fileName.trim() }),
+        ...(sanitizeSignalAttachmentFileName(fileName) === undefined ? {} : { fileName: sanitizeSignalAttachmentFileName(fileName) }),
         ...(options?.voiceNote === true ? { voiceNote: true } : {}),
         ...(options?.caption === undefined || options.caption.trim() === "" ? {} : { caption: options.caption.trim() }),
         stagedAt: now,
@@ -1627,14 +1627,14 @@ function loopbackMediaAndSyncMethods(ctx: LoopbackCtx): Pick<
       }
       const attRec = asRecord(body.attachment)
       const mime = normalizeAttachmentMime(readStr(attRec, "contentType") ?? readStr(attRec, "mime"))
-      const fileName = readStr(attRec, "fileName")?.trim()
+      const fileName = sanitizeSignalAttachmentFileName(readStr(attRec, "fileName"))
       const voiceNote = readBool(attRec, "voiceNote")
       const caption = readStr(attRec, "caption")?.trim()
       return {
         id: readStr(attRec, "id")?.trim() || id,
         mime,
         base64: dataBase64,
-        ...(fileName !== undefined && fileName !== "" ? { fileName } : {}),
+        ...(fileName !== undefined ? { fileName } : {}),
         ...(voiceNote === true ? { voiceNote: true } : {}),
         ...(caption !== undefined && caption !== "" ? { caption } : {}),
       }

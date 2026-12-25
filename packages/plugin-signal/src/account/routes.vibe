@@ -24,6 +24,7 @@ const NonNegative = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const NonEmptyText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(signalMaxMessageChars))
 const OptionalMessageText = Schema.String.check(Schema.isMaxLength(signalMaxMessageChars))
 const NameText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
+const AttachmentFileNameText = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.isPattern(/^(?!\s*$)(?!\s*\.\.?\s*$)[^/\\\p{Cc}\p{Cn}\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+$/u))
 const OptionalKey = Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)))
 const FrontChat = Schema.Union([SignalChatIdWire, Schema.Literal("")])
 const RequestDecision = Schema.Literals(["accept", "delete", "block"])
@@ -94,7 +95,7 @@ schema TypingBody { readonly chat: SignalChatIdWire; readonly typing: boolean }
 const UploadAttachmentBody = Schema.Struct({
   mime: SignalAttachmentMimeWire,
   base64: Schema.String.check(Schema.isMinLength(1)),
-  fileName: Schema.optionalKey(NameText),
+  fileName: Schema.optionalKey(AttachmentFileNameText),
   voiceNote: Schema.optionalKey(Schema.Boolean),
   caption: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1024))),
 })

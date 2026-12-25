@@ -54,6 +54,7 @@ import {
   generateEphemeralX25519,
   normalizeE164Phone,
   parseSignalLinkUri,
+  sanitizeSignalAttachmentFileName,
 } from "./wire.ts"
 
 export { createAndroidLoopbackSignalApi } from "./backend-loopback.ts"
@@ -958,7 +959,7 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
         id,
         mime: normalizeAttachmentMime(readStr(rec, "mime") ?? readStr(rec, "contentType")),
         size: Math.max(0, Math.trunc(readNum(rec, "size") ?? 0)),
-        ...(readStr(rec, "fileName") === undefined ? {} : { fileName: readStr(rec, "fileName") }),
+        ...(sanitizeSignalAttachmentFileName(readStr(rec, "fileName")) === undefined ? {} : { fileName: sanitizeSignalAttachmentFileName(readStr(rec, "fileName")) }),
         ...(readBool(rec, "voiceNote") === true ? { voiceNote: true } : {}),
         ...(readStr(rec, "caption") === undefined ? {} : { caption: readStr(rec, "caption") }),
       }]
@@ -993,7 +994,7 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
             id: a.id,
             mime: normalizeAttachmentMime(a.contentType),
             size: a.size ?? 0,
-            ...(a.fileName === undefined ? {} : { fileName: a.fileName }),
+            ...(sanitizeSignalAttachmentFileName(a.fileName) === undefined ? {} : { fileName: sanitizeSignalAttachmentFileName(a.fileName) }),
             ...(a.voiceNote === true ? { voiceNote: true } : {}),
             ...(a.caption === undefined ? {} : { caption: a.caption }),
           }]
@@ -1353,10 +1354,11 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
     async uploadAttachment(mime, base64, fileName, options, signal) {
       const decoded = decodeValidatedBase64(base64, signalMaxAttachmentBytes)
       const cleanB64 = base64.replace(/\s+/g, "")
+      const cleanFileName = sanitizeSignalAttachmentFileName(fileName)
       const res = await request("POST", "/v1/attachments", {
         mime,
         base64: cleanB64,
-        ...(fileName === undefined ? {} : { fileName }),
+        ...(cleanFileName === undefined ? {} : { fileName: cleanFileName }),
         ...(options?.voiceNote === true ? { voiceNote: true } : {}),
         ...(options?.caption === undefined ? {} : { caption: options.caption }),
       }, signal)
@@ -1365,7 +1367,7 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
         id: readStr(res.data, "id") ?? randomUUID(),
         mime,
         base64: cleanB64,
-        ...(fileName === undefined ? {} : { fileName }),
+        ...(cleanFileName === undefined ? {} : { fileName: cleanFileName }),
         ...(options?.voiceNote === true ? { voiceNote: true } : {}),
         ...(options?.caption === undefined ? {} : { caption: options.caption }),
       }
@@ -1391,12 +1393,12 @@ function httpMessageMethods(ctx: HttpServiceCtx): Pick<
         const mime = normalizeAttachmentMime(readStr(data, "mime") ?? readStr(data, "contentType"))
         const base64 = readStr(data, "base64") ?? readStr(data, "dataBase64") ?? ""
         const decodedSize = base64 !== "" ? decodeValidatedBase64(base64, signalMaxAttachmentBytes).length : 0
-        const fileName = readStr(data, "fileName") ?? readStr(data, "filename")
+        const fileName = sanitizeSignalAttachmentFileName(readStr(data, "fileName") ?? readStr(data, "filename"))
         const found: SignalAttachmentData = {
           id,
           mime,
           base64,
-          ...(fileName === undefined || fileName === "" ? {} : { fileName }),
+          ...(fileName === undefined ? {} : { fileName }),
         }
         storeCachedAttachment(state.attachments, id, found, decodedSize)
         return found
