@@ -60,7 +60,10 @@ function duration(ms: number): string {
 const dayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
 
 function daysMaskOf(named: readonly string[]): { readonly mask: number } | { readonly unknown: readonly string[] } {
-  const days = named.map((day) => ({ day, index: dayNames.findIndex((full) => full === day.trim().toLowerCase() || full.slice(0, 3) === day.trim().toLowerCase()) }))
+  const days = named.map((day) => {
+    const asked = day.trim().toLowerCase()
+    return { day, index: dayNames.findIndex((full) => full === asked || `${full}s` === asked || full.slice(0, 3) === asked) }
+  })
   const unknown = days.filter((entry) => entry.index < 0).map((entry) => entry.day)
   return unknown.length > 0 ? { unknown } : { mask: days.reduce((mask, entry) => mask | (1 << entry.index), 0) }
 }
