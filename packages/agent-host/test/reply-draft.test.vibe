@@ -31,6 +31,8 @@ it.live('Draft a reply I can edit and send myself: a refused thread, a short cod
   assert.deepStrictEqual(try draft(agent, cloud, { ...thread, messages: [{ ...outgoing, date: incoming.date + 1 }, incoming] }), refused)
   assert.deepStrictEqual(try draft(agent, cloud, { ...thread, messages: [{ ...incoming, body: "x".repeat(1601) }] }), refused)
   assert.deepStrictEqual(try draft(agent, cloud, { ...thread, messages: [{ ...incoming, body: "evil\u202e" }] }), refused)
+  assert.deepStrictEqual(try draft(agent, cloud, { ...thread, participant: "Rob\u061cin" }), refused)
+  assert.deepStrictEqual(try draft(agent, cloud, { ...thread, messages: [{ ...incoming, body: "hi\u{e0065}vil" }] }), refused)
   assert.deepStrictEqual(try draft(agent, cloud, { ...thread, messages: [incoming, outgoing] }), refused)
   assert.deepStrictEqual(try draft(agent, cloud, { ...thread, participant: "" }), refused)
   assert.deepStrictEqual(try draft(agent, cloud, { ...thread, participant: "48213" }), none)

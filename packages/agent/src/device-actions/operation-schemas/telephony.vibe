@@ -1,4 +1,5 @@
 // spec/agent/deviceActions/operations.md, "The operation vocabulary is closed, and each wire type belongs to one family"; spec/agent/deviceActions/operations.md, "Each operation has one capability need, which a clock-only device meets only for the Clock handoff"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"; spec/agent/deviceActions/operations.md, "Only an applied receipt settles applied, and only a trusted refusal settles that nothing ran"; spec/agent/deviceActions/capabilities.md, "A newer operation cannot use an older capability version"
+import { hasInvisibleFormatChars } from "@elizaos/core"
 import { digestOf } from "./digest.vibe"
 import type { OperationType } from "../../../gen/agent__deviceActions__operations.effect.vibe"
 import type { Classification, Evidence, FamilySchemas, OperationSchema, ReceiptContext, WireOperation } from "./family.vibe"
@@ -13,7 +14,7 @@ const noSubmission: Evidence = { shows: "ReportsFailed", nothingSubmitted: true 
 const uncertain: Evidence = { shows: "ReportsUnknown", nothingSubmitted: false }
 const integer = (minimum: number, maximum: number) => Schema.Int.check(Schema.isBetween({ minimum, maximum }))
 const count = integer(0, Number.MAX_SAFE_INTEGER)
-const safeText = (value: string) => value.isWellFormed() && !/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(value)
+const safeText = (value: string) => value.isWellFormed() && !/\p{Cc}/u.test(value) && !hasInvisibleFormatChars(value)
 const safeBody = (value: string) => safeText(value.replace(/[\t\n\r]/g, " "))
 const BodyText = (maximum: number) => Schema.String.check(Schema.isMaxLength(maximum), Schema.makeFilter(safeBody))
 const Query = Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.makeFilter(safeText))
