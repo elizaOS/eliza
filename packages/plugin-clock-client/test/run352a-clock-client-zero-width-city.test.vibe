@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { findCity, searchCities } from "../src/cities.vibe"
+
+describe("city lookup zero-width query", () => {
+  it.effect("finds the city its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(findCity("Tok\u200byo")?.city, "Tokyo")
+      assert.isTrue(searchCities("tok\u200byo").some((entry) => entry.city === "Tokyo"))
+      assert.strictEqual(findCity("Tokyo")?.city, "Tokyo")
+    })
+  })
+})
