@@ -25,7 +25,7 @@ import { newSolanaSeed, openKeystore, type Keystore, type WalletKeys } from "./k
 import * as From from "./senders.auth.vibe"
 import { allowedRecipients, familyNames, largestAtomic, networkPlan, spendCaps, type NetworkPlan, type Setting } from "./networks.vibe"
 import {
-  buildWalletIntent, prepareWalletOperationRun,
+  buildWalletIntent, prepareWalletOperationRun, venueAdaptersFor, venueIdText,
   type RemoteSignerBackend, type WalletOperationPreview, type WalletOperationTerms, type WalletVenueAdapter,
 } from "./operations.vibe"
 import { importedSolanaKeypair, openImportedSolanaSigner, openSolanaAccount, openSolanaSigner, solanaAccountOf, solanaKeypairText } from "./solana.vibe"
@@ -686,7 +686,10 @@ function walletOperations(
     if (terms.atomicUnits !== "0") try ensureSpendFits(state, net, terms.asset, terms.atomicUnits, service, now)
     const intentId = try checked(() => walletDigest([host.agentId, host.ownerId, terms.operation, terms.intentMode, terms.chainId, terms.account, terms.recipient, terms.asset, terms.atomicUnits, String(now)]), "The operation has no identity.")
     const intent = buildWalletIntent(intentId, terms)
-    const venue = (host.venues ?? []).find((candidate) => (terms.venueId === undefined || candidate.venueId === terms.venueId) && candidate.operations.includes(terms.operation))
+    if (terms.venueId !== undefined && venueIdText(terms.venueId) === "") throw new WalletRefused({ reason: "The requested venue is blank." })
+    const venueMatches = venueAdaptersFor(host.venues ?? [], terms.venueId, terms.operation)
+    if (terms.venueId !== undefined && venueMatches.length > 1) throw new WalletRefused({ reason: "The requested venue is ambiguous." })
+    const venue = venueMatches[0]
     const venueQuoted = venue !== undefined
       ? try reach(() => venue.quote(intent, terms))
       : terms.backend === "RemoteSigner" && host.remoteSigner !== undefined
