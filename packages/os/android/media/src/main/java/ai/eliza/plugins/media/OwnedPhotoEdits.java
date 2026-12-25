@@ -299,6 +299,11 @@ public final class OwnedPhotoEdits {
       out.put("id", Long.toString(ContentUris.parseId(uri)));
     return out;
   }
+  /** An explicit JSON null saved id is no saved id, not the word "null" handed to {@link #source}. */
+  static String savedIdOf(JSONObject saved) {
+    return saved.isNull("id") ? null : saved.optString("id", null);
+  }
+
   public JSObject result(String token) throws Exception {
     name(token);
     String record = journal.getString(token, null);
@@ -310,7 +315,7 @@ public final class OwnedPhotoEdits {
     String status = saved.optString("status");
     if (status.equals("failed")) return receipt(status, token, null);
     if (status.equals("saved")) {
-      String id = saved.optString("id", null);
+      String id = savedIdOf(saved);
       return receipt(status, token, id == null ? null : source(id));
     }
     // Pending rows from an interrupted save must be visible to recovery as well as published copies.
