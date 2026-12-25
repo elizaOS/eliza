@@ -555,6 +555,13 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
     )
     assert.isTrue(Exit.isFailure(badScoreExit))
 
+    for (const instructions of [[""], [null], { text: "" }, false]) {
+      const emptyInstructionsExit = try Effect.exit(
+        validateDecisionParams({ state: {}, questions: { q1: { type: "noul", instructions } as unknown as DecisionQuestion } }, "test"),
+      )
+      assert.isTrue(Exit.isFailure(emptyInstructionsExit))
+    }
+
     const httpOriginExit = try Effect.exit(validateOriginUrl("http://evil.example.com", "test"))
     assert.isTrue(Exit.isFailure(httpOriginExit))
 
