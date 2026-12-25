@@ -166,7 +166,7 @@ export function createDeterministicLanePlan(input: {
   readonly dependencies?: Readonly<Record<string, readonly string[]>>
   readonly maxParallel?: number
 }): LanePlan {
-  const lanes: LaneSpec[] = input.parts.map((part, idx) => {
+  const lanes: LaneSpec[] = input.parts.map((part, idx) => ({ part, idx })).filter(({ part }) => part.trim() !== "").map(({ part, idx }) => {
     const id = `lane-${idx + 1}`
     return {
       id,
