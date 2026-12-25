@@ -1,0 +1,32 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, describe, it } from "@effect/vitest"
+import { DiscordLocalService, discordDataRoutes } from "../src/adapters.vibe"
+import type { DiscordRouteRequest, DiscordRouteResponse } from "../src/types.vibe"
+
+describe("Discord local subscription route body shape (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => {
+  it("refuses a malformed body instead of clearing existing subscriptions", async () => {
+    const local = new DiscordLocalService()
+    const runtime = { services: new Map([["discord-local", [local]]]) }
+    const route = discordDataRoutes.find((candidate) => candidate.path === "/api/discord/subscriptions")
+    assert.isDefined(route)
+    const call = async (body: unknown) => {
+      let status = 0
+      let payload: unknown
+      const res: DiscordRouteResponse = {
+        status(code: number) { status = code; return res },
+        json(value: unknown) { payload = value },
+      }
+      await route?.handler({ method: "POST", body } as DiscordRouteRequest, res, runtime as never)
+      return { status, payload }
+    }
+
+    assert.equal((await call({ channelIds: ["800000000000000001"] })).status, 200)
+    assert.deepEqual(local.getStatus().subscribedChannelIds, ["800000000000000001"])
+    for (const malformed of [{}, { channelIds: "800000000000000001" }, "800000000000000001", null]) {
+      assert.equal((await call(malformed)).status, 400)
+      assert.deepEqual(local.getStatus().subscribedChannelIds, ["800000000000000001"])
+    }
+    assert.equal((await call({ channelIds: [] })).status, 200)
+    assert.deepEqual(local.getStatus().subscribedChannelIds, [])
+  })
+})
