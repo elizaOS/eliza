@@ -179,6 +179,9 @@ function encodeVarint(value: bigint): number[] {
 }
 
 function encodeVarintField(fieldNumber: number, value: number | bigint): number[] {
+  if (typeof value === "number" && !Number.isSafeInteger(value)) {
+    throw new SignalWireError(400, "SIGNAL_MALFORMED_PROTO", "Protobuf varint value is not a safe integer.")
+  }
   return [...encodeVarint(BigInt(fieldNumber) << 3n), ...encodeVarint(BigInt(value))]
 }
 
