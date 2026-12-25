@@ -1,0 +1,15 @@
+// spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"
+import { assert, it } from "@effect/vitest"
+import { outputPage } from "../src/lib/format.vibe"
+
+it('an output page advances past a quantum that cannot align (spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated")', () => {
+  const content = "x".repeat(20_000)
+  for (const quantum of [0, Number.NaN, -4, 2.5]) {
+    const page = outputPage(content, 0, content.length, (next) => `[next=${next}]`, quantum)
+    assert.strictEqual(Number.isSafeInteger(page.nextOffset), true)
+    assert.strictEqual(page.nextOffset > 0, true)
+    assert.strictEqual(page.nextOffset < content.length, true)
+  }
+  const aligned = outputPage(content, 0, content.length, (next) => `[next=${next}]`, 4)
+  assert.strictEqual(aligned.nextOffset % 4, 0)
+})
