@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { netPolicyText, netPolicyValue } from "../../src/bridges/network-policy.vibe"
+
+it("A network-policy code reads past its spelling", () => {
+  assert.strictEqual(netPolicyText(" UNIMPLE\u2066MENTED "), "UNIMPLEMENTED")
+  assert.strictEqual(netPolicyText("Link\u2069Metered"), "LinkMetered")
+  assert.strictEqual(netPolicyText("DIS\u206aABLED"), "DISABLED")
+  assert.deepStrictEqual(netPolicyValue({ code: "a\ufe0f", note: " keep\u200cme\u2069 " }), { code: "a", note: " keep\u200cme\u2069 " })
+})
