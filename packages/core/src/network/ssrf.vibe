@@ -232,6 +232,25 @@ function isPrivateIpv4(parts: number[]): boolean {
   if (octet1 === 192 && octet2 === 0 && octet3 === 0) {
     return true
   }
+  // IPv4 special-purpose ranges: documentation, AS112 and AMT (RFC 5737, 7534, 7450).
+  if (octet1 === 192 && octet2 === 0 && octet3 === 2) {
+    return true
+  }
+  if (octet1 === 198 && octet2 === 51 && octet3 === 100) {
+    return true
+  }
+  if (octet1 === 203 && octet2 === 0 && octet3 === 113) {
+    return true
+  }
+  if (octet1 === 192 && octet2 === 31 && octet3 === 196) {
+    return true
+  }
+  if (octet1 === 192 && octet2 === 52 && octet3 === 193) {
+    return true
+  }
+  if (octet1 === 192 && octet2 === 175 && octet3 === 48) {
+    return true
+  }
   if (octet1 === 198 && (octet2 === 18 || octet2 === 19)) {
     return true
   }
@@ -320,6 +339,23 @@ function isNat64LocalUsePrefix(hextets: number[]): boolean {
   return hextets[0] === 0x64 && hextets[1] === 0xff9b && hextets[2] === 0x1
 }
 
+/**
+ * IPv6 special-purpose ranges that are never public endpoints and are not
+ * already covered by the ULA/link-local/multicast first-hextet check:
+ * 100::/64 (discard), 2001::/23 (IANA specials, incl. ORCHIDv2 2001:20::/28
+ * and Drone 2001:30::/28), 2001:db8::/32 (documentation), 2620:4f:8000::/48
+ * (AS112) and 5f00::/16 (SRv6 SIDs).
+ */
+function isSpecialPurposeIpv6(hextets: number[]): boolean {
+  const [h0, h1, h2, h3] = hextets
+  if (h0 === 0x0100 && h1 === 0 && h2 === 0 && h3 === 0) return true
+  if (h0 === 0x2001 && h1 <= 0x01ff) return true
+  if (h0 === 0x2001 && h1 === 0x0db8) return true
+  if (h0 === 0x2620 && h1 === 0x004f && h2 === 0x8000) return true
+  if (h0 === 0x5f00) return true
+  return false
+}
+
 function isPrivateIpv6(address: string): boolean {
   if (address === "::" || address === "::1") return true
   const firstHextet = /^([0-9a-f]{1,4})(?=:|$)/i.exec(address)?.[1]
@@ -338,6 +374,7 @@ function isPrivateIpv6(address: string): boolean {
   const hextets = parseIpv6Hextets(address)
   if (hextets) {
     if (isNat64LocalUsePrefix(hextets)) return true
+    if (isSpecialPurposeIpv6(hextets)) return true
     const embedded = embeddedIpv4ForPolicy(hextets)
     if (embedded && isPrivateIpv4(embedded)) {
       return true

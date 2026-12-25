@@ -67,3 +67,30 @@ it("blocks octal, hex, and shorthand IPv4 embedded in non-canonical IPv6 mapped 
   assert.strictEqual(lookupCalled, false)
   assert.ok(caught instanceof SsrfBlockedError)
 })
+
+it("blocks the remaining IANA special-purpose IPv4 and IPv6 ranges", () => {
+  for (const special of [
+    "192.0.2.1",
+    "198.51.100.7",
+    "203.0.113.9",
+    "192.31.196.5",
+    "192.52.193.5",
+    "192.175.48.5",
+    "100::1",
+    "2001:db8::1",
+    "2001:1::1",
+    "2001:1::2",
+    "2001:3::1",
+    "2001:4:112::1",
+    "2001:5::1",
+    "2001:20::1",
+    "2001:30::1",
+    "2620:4f:8000::1",
+    "5f00::1",
+  ]) {
+    assert.strictEqual(isPrivateIpAddress(special), true, `${special} must be classified as private`)
+  }
+  for (const publicAddr of ["8.8.8.8", "2001:200::1", "2606:4700:4700::1111"]) {
+    assert.strictEqual(isPrivateIpAddress(publicAddr), false, `${publicAddr} must remain public`)
+  }
+})
