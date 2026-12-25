@@ -3,14 +3,14 @@ import { unwrapWholeCodeFence } from "../markdown/code.vibe"
 import { findNextCloseTag, findNextOpenTag, REASONING_TAG_ALTERNATION } from "../utils/reasoning-tags.vibe"
 
 function stripReasoningPreamble(candidate: string): string {
-  const open = findNextOpenTag(candidate, 0, REASONING_TAG_ALTERNATION)
-  if (open?.start !== 0) return candidate
-  const close = findNextCloseTag(
-    candidate,
-    open.end,
-    REASONING_TAG_ALTERNATION,
-  )
-  return close ? candidate.slice(close.end).trim() : candidate
+  let text = candidate
+  for (;;) {
+    const open = findNextOpenTag(text, 0, REASONING_TAG_ALTERNATION)
+    if (open?.start !== 0) return text
+    const close = findNextCloseTag(text, open.end, REASONING_TAG_ALTERNATION)
+    if (!close) return text
+    text = text.slice(close.end).trim()
+  }
 }
 
 export function parseJsonModelOutput(raw: string): unknown | null {

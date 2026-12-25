@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { parseJsonModelRecord } from "../src/actions/json-model-output.vibe"
+
+it("Json reads past every reasoning block a model opens with", () => {
+  assert.deepStrictEqual(parseJsonModelRecord('<think>a</think><thinking>b</thinking>{"ok":true}'), { ok: true })
+  assert.deepStrictEqual(parseJsonModelRecord('<think>a</think>{"ok":true}'), { ok: true })
+})
