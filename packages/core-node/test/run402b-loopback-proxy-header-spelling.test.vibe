@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { proxyHeaderText, proxyHeaderValue, proxyClientHeaderBlocksLocalTrust } from "../src/security/loopback-trust.vibe"
+
+it("A proxy header reads past its spelling", () => {
+  assert.strictEqual(proxyHeaderText(" x-forwarded-\u2066for "), "x-forwarded-for")
+  assert.strictEqual(proxyHeaderText("for\u2069warded"), "forwarded")
+  assert.strictEqual(proxyHeaderText("unk\u206anown"), "unknown")
+  assert.strictEqual(proxyClientHeaderBlocksLocalTrust({ "x-forwarded-\ufe0ffor": "203.0.113.9" }), true)
+  assert.strictEqual(proxyClientHeaderBlocksLocalTrust({ "x-forwarded\u00a0for": "203.0.113.9" }), true)
+  assert.strictEqual(proxyClientHeaderBlocksLocalTrust({ "x-forwarded-fo\u0301r": "203.0.113.9" }), true)
+  assert.strictEqual(proxyClientHeaderBlocksLocalTrust({ "\uff58-forwarded-for": "203.0.113.9" }), true)
+  assert.strictEqual(proxyClientHeaderBlocksLocalTrust({ "x\u2011forwarded-for": "203.0.113.9" }), true)
+  assert.deepStrictEqual(proxyHeaderValue({ header: "a\ufe0f", note: " keep\u200cme\u2069 " }), { header: "a", note: " keep\u200cme\u2069 " })
+})
