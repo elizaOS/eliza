@@ -500,6 +500,14 @@ export class VisionService extends Service {
         throw new VisionRefused({ reason: "The capture authorization changed while the device was processing it." })
       }
 
+      const stateAfterCapture = try tryPromise({
+        try: () => machineRuntime.runPromise(effect { const m = try Machine; return try m.get() }),
+        catch: () => new VisionRefused({ reason: "Vision state could not be read." }),
+      })
+      if (stateAfterCapture.revision !== revision || stateAfterCapture.phase !== "Capturing" || stateAfterCapture.captureId !== captureId) {
+        throw new VisionRefused({ reason: "The capture was invalidated while the device was processing it." })
+      }
+
       const elements = words(captured.controlTable, captureScale(captured.width, captured.sourceWidth), captureScale(captured.height, captured.sourceHeight))
       const ocr = elements.map((word) => word.text).join(" ")
 
@@ -557,10 +565,24 @@ export class VisionService extends Service {
 
       let subjects: readonly SubjectObservation[] = []
       if (purpose === "TrackScene" && subjectDetector !== undefined) {
+        const stateBeforeDetection = try tryPromise({
+          try: () => machineRuntime.runPromise(effect { const m = try Machine; return try m.get() }),
+          catch: () => new VisionRefused({ reason: "Vision state could not be read." }),
+        })
+        if (stateBeforeDetection.revision !== revision || stateBeforeDetection.phase !== "FrameReady" || stateBeforeDetection.captureId !== captureId || stateBeforeDetection.frameRef !== captureId) {
+          throw new VisionRefused({ reason: "The capture was invalidated before its subjects were detected." })
+        }
         const detected = try tryPromise({
           try: (signal) => subjectDetector({ dataUrl: captured.dataUrl, frameRef: captureId, revision, signal }),
           catch: () => new VisionRefused({ reason: "Scene subject detection failed." }),
         })
+        const stateAfterDetection = try tryPromise({
+          try: () => machineRuntime.runPromise(effect { const m = try Machine; return try m.get() }),
+          catch: () => new VisionRefused({ reason: "Vision state could not be read." }),
+        })
+        if (stateAfterDetection.revision !== revision || stateAfterDetection.phase !== "FrameReady" || stateAfterDetection.captureId !== captureId || stateAfterDetection.frameRef !== captureId) {
+          throw new VisionRefused({ reason: "The capture was invalidated while its subjects were being detected." })
+        }
         subjects = detected.filter((candidate) => subjectIsCurrent(snapshot, candidate))
         const detectorProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
         if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || detectorProtected) {
