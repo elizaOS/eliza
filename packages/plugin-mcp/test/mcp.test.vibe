@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { type Action, type ActionParameters, actionToTool, AgentRuntime, serviceOf, type ServiceTypeName, stringToUuid, validateToolArgs } from "@elizaos/core"
 import defaultMcpPlugin, {
   callMcpTool,
+  createMcpInvocationSession,
   createMcpConnectionPolicy,
   createMcpPlugin,
   filterMcpEnv,
@@ -604,3 +605,32 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.effect('An MCP invocation sends the nested arguments its schema accepted, not a later mutation of them (spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments")', effect () => {
+  let sent: Readonly<Record<string, unknown>> | undefined
+  const session = try createMcpInvocationSession("fixture", {
+    type: "object",
+    properties: {
+      nested: {
+        type: "object",
+        properties: { count: { type: "integer", maximum: 10 } },
+        required: ["count"],
+        additionalProperties: false,
+      },
+      list: { type: "array", items: { type: "integer" } },
+    },
+    required: ["nested", "list"],
+    additionalProperties: false,
+  }, (args) => Effect.sync(() => {
+    sent = args
+    return args
+  }))
+  const candidate = { nested: { count: 1 }, list: [1] }
+  try session.submitArguments(candidate)
+  candidate.nested.count = 999
+  candidate.list.push(2)
+  try session.authorizeAndInvoke()
+  try Effect.try(() => {
+    assert.deepStrictEqual(sent, { nested: { count: 1 }, list: [1] })
+  })
+})
