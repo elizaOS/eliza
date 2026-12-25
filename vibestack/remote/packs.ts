@@ -497,11 +497,14 @@ const mb = (bytes: number) => (bytes / 1e6).toFixed(1);
 
 /** What rounds with the shared store did, as the parts of one line; [] when they did nothing worth a line. */
 export function shareParts(did: Pick<Exchanged, "pulled" | "pulledBytes" | "landed" | "pushed" | "pushedBytes" | "merged" | "rejected" | "trouble">): string[] {
+  const count = (value: number) => (Number.isSafeInteger(value) && value >= 0 ? value : 0);
+  const bytes = (value: number) => (Number.isFinite(value) && value >= 0 ? value : 0);
+  const pulled = count(did.pulled), pushed = count(did.pushed), merged = count(did.merged), rejected = count(did.rejected);
   return [
-    did.pulled > 0 ? `pulled ${did.pulled} pack(s) (${mb(did.pulledBytes)} MB, ${did.landed} new results)` : "",
-    did.pushed > 0 ? `pushed ${did.pushed} pack(s) (${mb(did.pushedBytes)} MB)` : "",
-    did.merged > 0 ? `merged ${did.merged} small packs into one` : "",
-    did.rejected > 0 ? `${did.rejected} rejected` : "",
+    pulled > 0 ? `pulled ${pulled} pack(s) (${mb(bytes(did.pulledBytes))} MB, ${count(did.landed)} new results)` : "",
+    pushed > 0 ? `pushed ${pushed} pack(s) (${mb(bytes(did.pushedBytes))} MB)` : "",
+    merged > 0 ? `merged ${merged} small packs into one` : "",
+    rejected > 0 ? `${rejected} rejected` : "",
     did.trouble ?? "",
   ].filter(Boolean);
 }
