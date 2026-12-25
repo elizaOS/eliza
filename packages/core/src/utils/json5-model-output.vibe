@@ -22,13 +22,40 @@ function isContainer(value: unknown, allowArray: boolean): value is JsonContaine
   return value !== null && typeof value === "object" && (allowArray || !Array.isArray(value))
 }
 
+// The formal fence path reads a tagged span by its first info token and
+// ignores the rest of the info string, so ```json title="response.json"
+// parses when the payload sits on following lines. The compact candidate
+// strips only the label, leaving attribute tokens (title=..., linenums,
+// {1,3}) in front of a payload written on the opener segment, and the
+// parse fails. Strip leading info-string attribute tokens after a matched
+// json/json5 label, but only when what remains starts a JSON5 container
+// (or a comment before one); anything else keeps the original source, so
+// unlabeled and non-JSON fences and unparseable payloads are unchanged.
+const fenceInfoAttribute = /^[ \t]*(?:[A-Za-z_][A-Za-z0-9_-]*=(?:"[^"\n]*"|'[^'\n]*'|[^\s{[\],]+)|[A-Za-z_][A-Za-z0-9_-]*|\{[0-9][0-9,\s-]*\})[ \t]*,?/
+
+function compactFenceSource(raw: string): string {
+  const labelled = raw.replace(backtickJsonLabel, "")
+  if (labelled === raw) return labelled.trim()
+  let rest = labelled
+  let stripped = false
+  for (;;) {
+    const match = fenceInfoAttribute.exec(rest)
+    if (!match) break
+    rest = rest.slice(match[0].length)
+    stripped = true
+  }
+  if (!stripped) return labelled.trim()
+  const payload = rest.trim()
+  return payload.startsWith("{") || payload.startsWith("[") || payload.startsWith("/*") || payload.startsWith("//") ? payload : labelled.trim()
+}
+
 effect function backtickFenceCandidate(text: string, allowArray: boolean) {
   const start = text.indexOf("```")
   if (start < 0) return null
   const bodyStart = start + 3
   const close = text.indexOf("```", bodyStart)
   if (close < 0) return null
-  const source = text.slice(bodyStart, close).replace(backtickJsonLabel, "").trim()
+  const source = compactFenceSource(text.slice(bodyStart, close))
   const value = try parseCandidate(source, allowArray)
   return { source, value, start, end: close + 3 }
 }
