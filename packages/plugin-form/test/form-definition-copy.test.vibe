@@ -1,0 +1,45 @@
+// spec/form/index.md, "Story: Complete a form across several turns"
+import { assert, it } from "@effect/vitest"
+import { FormService } from "../src/service.vibe"
+
+it.effect('writing to a returned form definition does not rewrite the definition the service holds (spec/form/index.md, "Story: Complete a form across several turns")', effect () => {
+  const entries = new Map<string, unknown>()
+  const formService = new FormService(undefined, {
+    getCache: async (key: string) => entries.get(key),
+    setCache: async (key: string, value: unknown) => { entries.set(key, value); return true },
+    now: sync(() => 1_000),
+  })
+  const registered = try formService.registerDefinitionEffect({
+    formId: "intake",
+    ttlMs: 10_000,
+    controls: [
+      { name: "name", required: true },
+      { name: "contact.email", required: true, dependsOn: ["name"] },
+    ],
+  })
+  Object.assign(registered, { ttlMs: 1, fields: [], order: [] })
+  ;(registered.fieldMap as Map<string, unknown>).delete("name")
+  const fetched = formService.getDefinition("intake")
+  try Effect.try(() => {
+    assert.notStrictEqual(fetched, undefined)
+    assert.strictEqual(fetched?.ttlMs, 10_000)
+    assert.deepStrictEqual(fetched?.order, ["name", "contact.email"])
+    assert.strictEqual(fetched?.fieldMap.get("name")?.path, "name")
+  })
+  if (fetched !== undefined) {
+    Object.assign(fetched, { ttlMs: 1, fields: [], order: [] })
+    ;(fetched.fieldMap as Map<string, unknown>).delete("contact.email")
+  }
+  const ownerId = "owner-1"
+  const started = try formService.startSessionEffect({ ownerId, sessionId: "s-1" }, { formId: "intake" })
+  const recorded = try formService.recordAnswerEffect(
+    { ownerId, sessionId: "s-1" },
+    { question: "name", answerText: "Ada", confirmed: true },
+  )
+  try Effect.try(() => {
+    assert.deepStrictEqual(started.session.visibleFields, ["name"])
+    assert.deepStrictEqual(started.session.requiredFields, ["name"])
+    assert.deepStrictEqual(recorded.session.visibleFields, ["name", "contact.email"])
+    assert.deepStrictEqual(recorded.session.requiredFields, ["name", "contact.email"])
+  })
+})

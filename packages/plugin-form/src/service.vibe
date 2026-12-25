@@ -155,6 +155,22 @@ schema SessionIndex = {
 
 const decodeIndex = Schema.decodeUnknownOption(SessionIndex)
 
+function copyDefinition(definition: ResolvedFormDefinition): ResolvedFormDefinition {
+  const fields = definition.fields.map((field) => ({
+    ...field,
+    segments: [...field.segments],
+    dependsOn: [...field.dependsOn],
+  }))
+  return {
+    ...definition,
+    fields,
+    fieldMap: new Map(fields.map((field) => [field.path, field] as const)),
+    order: [...definition.order],
+    edges: definition.edges.map((edge) => ({ ...edge })),
+    ranks: { ...definition.ranks },
+  }
+}
+
 export interface RecordAnswerParams {
   readonly question: string
   readonly answerText: string
@@ -249,7 +265,7 @@ export class FormService extends Service {
   effect registerDefinitionEffect(input: FormDefinitionInput) {
     const resolved = try resolveFormDefinition(input)
     this.definitions.set(resolved.formId, resolved)
-    return resolved
+    return copyDefinition(resolved)
   }
 
   registerDefinition(input: FormDefinitionInput): Promise<ResolvedFormDefinition> {
@@ -257,7 +273,8 @@ export class FormService extends Service {
   }
 
   getDefinition(formId: string): ResolvedFormDefinition | undefined {
-    return this.definitions.get(formId)
+    const definition = this.definitions.get(formId)
+    return definition === undefined ? undefined : copyDefinition(definition)
   }
 
   effect registerSubmissionCallbackEffect(
