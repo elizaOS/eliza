@@ -82,10 +82,10 @@ export function filterUnindexedAssetIds(
   candidateIds: readonly string[],
   indexedIds: readonly string[],
 ): readonly string[] {
-  const seen = [...new Set(indexedIds.map((id) => id.trim()).filter((id) => id !== ""))]
+  const seen = [...new Set(indexedIds.map((id) => id.replace(/[\u200B-\u200D\uFEFF]/g, "").trim()).filter((id) => id !== ""))]
   const pending: string[] = []
   for (const rawId of candidateIds) {
-    const id = rawId.trim()
+    const id = rawId.replace(/[\u200B-\u200D\uFEFF]/g, "").trim()
     if (needsAssetOCR(id, seen)) {
       seen.push(id)
       pending.push(id)
