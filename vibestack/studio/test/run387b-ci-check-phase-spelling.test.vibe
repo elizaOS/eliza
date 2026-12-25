@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { checkPhaseEnabled, checkPhaseText, checkPhaseTiming } from "../../ci-check-phase.ts"
+
+it("A check phase reads past its spelling", () => {
+  assert.strictEqual(checkPhaseText(" check\u2066 "), "check")
+  assert.isTrue(checkPhaseEnabled({ ["GITHUB_ACTIONS\u2069"]: " TRUE\u206a ", GITHUB_JOB: "check\ufe0f" }))
+  assert.deepStrictEqual(checkPhaseTiming({ ["phase\u2066"]: " build\u2069 ", event: "end\u206a", elapsedMs: "1_250\ufe0f" }), { phase: "build", event: "end", elapsedMs: 1250 })
+})
