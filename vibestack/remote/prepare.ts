@@ -40,12 +40,13 @@ const RESTORE_ASK_AGAIN_MS = 1_000;
 
 const digest = (...parts: readonly string[]) => createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 24);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const envNonNeg = (name: string, fallback: number): number => {
-  const raw = process.env[name];
-  if (raw === undefined || raw === "") return fallback;
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+export const envNonNegOf = (raw: string | undefined, fallback: number): number => {
+  const text = raw?.trim() ?? "";
+  if (!/^\d+(?:\.\d+)?$/.test(text)) return fallback;
+  const value = Number(text);
+  return Number.isFinite(value) ? value : fallback;
 };
+const envNonNeg = (name: string, fallback: number): number => envNonNegOf(process.env[name], fallback);
 const isStrings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
 
 export interface SetupStep { readonly command: string; readonly inputs: string }
