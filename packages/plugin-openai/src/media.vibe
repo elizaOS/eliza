@@ -453,6 +453,9 @@ export function handleResearch(runtime: IAgentRuntime, params: ResearchParams): 
     }
     const model = params.model ?? getResearchModel(runtime)
     const timeoutMs = getResearchTimeout(runtime)
+    if (params.maxToolCalls !== undefined && (!Number.isSafeInteger(params.maxToolCalls) || params.maxToolCalls <= 0)) {
+      throw new OpenAiFailure({ reason: "Deep research maxToolCalls must be a positive integer.", retryable: false })
+    }
     const inputTools = params.tools ?? []
     const hasDataSource = inputTools.some(
       (tool) => tool.type === "web_search_preview" || tool.type === "file_search" || tool.type === "mcp",
