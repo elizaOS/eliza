@@ -1,0 +1,54 @@
+// spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
+module node {
+  import { execFileSync } from "node:child_process"
+  import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+  import * as os from "node:os"
+  import * as path from "node:path"
+
+  /** @throws {never} */
+  export function makeTempDir(prefix: string): string {
+    return mkdtempSync(path.join(os.tmpdir(), prefix))
+  }
+
+  /** @throws {never} */
+  export function git(dir: string, ...args: string[]): void {
+    execFileSync("git", args, { cwd: dir, stdio: "ignore" })
+  }
+
+  /** @throws {never} */
+  export function writeTempFile(dir: string, rel: string, content: string): void {
+    writeFileSync(path.join(dir, rel), content, "utf8")
+  }
+
+  /** @throws {never} */
+  export function removeTempDir(dir: string): void {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+import { git, makeTempDir, removeTempDir, writeTempFile } from node
+import { assert, it } from "@effect/vitest"
+import { CodingWorkspaceService } from "../src/workspace.vibe"
+
+it.effect("Workspace status names changed files exactly, including spaces, non-ASCII names, and staged renames (spec/agentOrchestrator/verification.md, \"Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly\")", () => effect {
+  const repoDir = makeTempDir("orch-status-repo-")
+  const wsRoot = makeTempDir("orch-status-ws-")
+  git(repoDir, "init", "-b", "main")
+  git(repoDir, "config", "user.name", "Test Agent")
+  git(repoDir, "config", "user.email", "test@example.com")
+  writeTempFile(repoDir, "old name.txt", "before\n")
+  writeTempFile(repoDir, "café.txt", "before\n")
+  git(repoDir, "add", "-A")
+  git(repoDir, "commit", "-m", "initial")
+  const service = new CodingWorkspaceService(undefined, { rootDir: wsRoot })
+  const ws = try service.provisionWorkspaceEffect({ repo: "local/demo", baseBranch: "main", branchName: "feat/status", localSourcePath: repoDir })
+  git(ws.path, "mv", "old name.txt", "renamed file.txt")
+  writeTempFile(ws.path, "café.txt", "after\n")
+  writeTempFile(ws.path, "new file.txt", "new\n")
+  const status = try service.getStatusEffect(ws.id)
+  try Effect.try(() => assert.deepStrictEqual(
+    { clean: status.clean, changedFiles: status.changedFiles },
+    { clean: false, changedFiles: ["café.txt", "new file.txt", "renamed file.txt"] },
+  ))
+  removeTempDir(repoDir)
+  removeTempDir(wsRoot)
+})
