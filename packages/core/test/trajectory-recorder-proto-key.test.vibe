@@ -1,0 +1,37 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import {
+  cloneTrajectoryValue,
+  encodeTrajectoryFieldValueOrThrow,
+} from "../src/runtime/trajectory-recorder.vibe"
+
+it("Trajectory cloning keeps a __proto__ field as data instead of adopting it as the prototype (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", () => {
+  const input = Object.fromEntries([
+    ["__proto__", { inherited: "yes" }],
+    ["name", "tool"],
+  ])
+  const cloned = cloneTrajectoryValue(input) as Record<string, unknown>
+
+  assert.deepStrictEqual(
+    {
+      keys: Object.keys(cloned),
+      hasOwnProto: Object.hasOwn(cloned, "__proto__"),
+      protoValue: Object.getOwnPropertyDescriptor(cloned, "__proto__")?.value,
+      prototypeUnchanged: Object.getPrototypeOf(cloned) === Object.prototype,
+      inherited: (cloned as { inherited?: unknown }).inherited,
+      encoded: encodeTrajectoryFieldValueOrThrow(input),
+      mapEncoded: encodeTrajectoryFieldValueOrThrow(
+        new Map<string, unknown>([["__proto__", { inherited: "yes" }]]),
+      ),
+    },
+    {
+      keys: ["__proto__", "name"],
+      hasOwnProto: true,
+      protoValue: { inherited: "yes" },
+      prototypeUnchanged: true,
+      inherited: undefined,
+      encoded: '{"__proto__":{"inherited":"yes"},"name":"tool"}',
+      mapEncoded: '{"__proto__":{"inherited":"yes"}}',
+    },
+  )
+})
