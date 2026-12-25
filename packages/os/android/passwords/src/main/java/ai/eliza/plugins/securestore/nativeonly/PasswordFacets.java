@@ -35,7 +35,7 @@ public final class PasswordFacets {
     try { uri = new URI(input.trim()); } catch (Exception invalid) { throw new IOException("Use an HTTPS website address without a path"); }
     if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null || uri.getRawQuery() != null
         || uri.getRawFragment() != null || !(uri.getRawPath() == null || uri.getRawPath().isEmpty() || uri.getRawPath().equals("/"))
-        || uri.getPort() < -1 || uri.getPort() > 65535) throw new IOException("Use an HTTPS website address without a path");
+        || uri.getPort() < -1 || uri.getPort() == 0 || uri.getPort() > 65535) throw new IOException("Use an HTTPS website address without a path");
     String host = uri.getHost().toLowerCase(Locale.ROOT);
     if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
     if (host.length() > 253 || !HOST.matcher(host).matches()) throw new IOException("Use an HTTPS website address without a path");
