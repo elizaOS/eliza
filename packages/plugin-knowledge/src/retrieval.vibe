@@ -36,7 +36,7 @@ export function tokenizeText(text: string): string[] {
 }
 
 export function chunkText(docId: string, text: string, options?: ChunkingOptions): KnowledgeChunk[] {
-  const normalized = text.replace(/\r\n/gu, "\n").trim()
+  const normalized = text.replace(/\r\n?/gu, "\n").trim()
   if (normalized === "") return []
   const maxChars = Math.max(64, Math.floor(options?.maxChars ?? 600))
   const overlapChars = Math.max(0, Math.min(Math.floor(options?.overlapChars ?? 80), Math.floor(maxChars / 2)))
