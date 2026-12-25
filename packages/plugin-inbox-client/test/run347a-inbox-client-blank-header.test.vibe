@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { sanitizeHeaderValue } from "../src/mailbox/preview.vibe"
+
+describe("sanitizeHeaderValue blank value", () => {
+  it.effect("shows no mail header value that renders as nothing", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(sanitizeHeaderValue("\u200b"), null)
+      assert.strictEqual(sanitizeHeaderValue("  "), null)
+      assert.strictEqual(sanitizeHeaderValue(" Ferry  times "), "Ferry times")
+      assert.strictEqual(sanitizeHeaderValue("\u200c\u200d\u00ad\ufe0f"), null)
+      assert.strictEqual(sanitizeHeaderValue("a\u200bb"), "ab")
+    })
+  })
+})

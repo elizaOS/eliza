@@ -75,7 +75,8 @@ export function stripHtmlToPlainText(input: string): string {
 
 export function sanitizeHeaderValue(value: string): string | null {
   if (value.includes("\r") || value.includes("\n") || value.includes("\0")) return null
-  return replaceAsciiControlChars(value).replace(/\s+/g, " ").trim()
+  const cleaned = replaceAsciiControlChars(value).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "").replace(/\s+/g, " ").trim()
+  return cleaned === "" ? null : cleaned
 }
 
 export function compactMailSnippet(text: string, maxChars = 180): string {
