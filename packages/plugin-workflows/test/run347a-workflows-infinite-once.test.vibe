@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { nextOccurrence } from "../src/when.vibe"
+
+describe("nextOccurrence infinite once", () => {
+  it.effect("schedules no one-time run at a time that cannot hold", effect () => {
+    const noCron = () => undefined
+    try Effect.try(() => {
+      assert.strictEqual(nextOccurrence({ kind: "once", at: Number.POSITIVE_INFINITY }, 1000, noCron), undefined)
+      assert.strictEqual(nextOccurrence({ kind: "once", at: 2000 }, 1000, noCron), 2000)
+      assert.strictEqual(nextOccurrence({ kind: "once", at: Number.NaN }, 1000, noCron), undefined)
+      assert.strictEqual(nextOccurrence({ kind: "once", at: Number.NEGATIVE_INFINITY }, 1000, noCron), undefined)
+      assert.strictEqual(nextOccurrence({ kind: "once", at: 1e308 }, 1000, noCron), undefined)
+      assert.strictEqual(nextOccurrence({ kind: "once", at: 2000 }, Number.NaN, noCron), undefined)
+    })
+  })
+})
