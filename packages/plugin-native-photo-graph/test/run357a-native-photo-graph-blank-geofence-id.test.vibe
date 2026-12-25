@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { selectGeofenceCandidates } from "../src/bridge.vibe"
+
+describe("selectGeofenceCandidates blank-rendering identity", () => {
+  it.effect("arms no geofence under an identity that renders as nothing", effect () => {
+    const selected = selectGeofenceCandidates([
+      { id: "\u200b", latitude: 37.7955, longitude: -122.3937 },
+      { id: "\u2060\u00ad", latitude: 37.7955, longitude: -122.3937 },
+      { id: "\u200e\u200f", latitude: 37.7955, longitude: -122.3937 },
+      { id: "ferry", latitude: 37.7955, longitude: -122.3937 },
+    ])
+    const twins = selectGeofenceCandidates([
+      { id: "\u200bferry", latitude: 37.7955, longitude: -122.3937 },
+      { id: "ferry", latitude: 37.7955, longitude: -122.3937 },
+    ])
+    try Effect.try(() => {
+      assert.deepStrictEqual(selected.map((place) => place.id), ["ferry"])
+      assert.strictEqual(twins.length, 1)
+    })
+  })
+})
