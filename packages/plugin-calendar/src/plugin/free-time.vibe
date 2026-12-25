@@ -100,6 +100,9 @@ export function openingText(span: TimeWindow, timeZone: string): string {
 }
 
 export function spanText(span: TimeWindow, timeZone: string): string {
+  if (!Number.isFinite(new Date(span.begin).getTime()) || !Number.isFinite(new Date(span.finish).getTime())) {
+    return "an unknown time"
+  }
   try {
     return new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" })
       .formatRange(new Date(span.begin), new Date(span.finish))
