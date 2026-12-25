@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { participantOf } from "../src/device-actions/reply-draft.vibe"
+
+it("No reply drafts to a participant who is only spaces", () => {
+  assert.strictEqual(participantOf("   ").tag, "NoParticipant")
+  assert.strictEqual(participantOf(null).tag, "NoParticipant")
+  assert.strictEqual(participantOf("Ada").tag, "Named")
+  const control = participantOf("Ada\u0007")
+  assert.strictEqual(control.tag === "Named" ? control.safe : true, false)
+})
