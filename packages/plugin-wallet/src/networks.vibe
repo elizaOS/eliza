@@ -87,10 +87,10 @@ export function spendCaps(setting: Setting, family: WalletFamily, service = "def
 export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan | undefined {
   const evm = family === "EvmWallet"
   const prefix = evm ? "WALLET_EVM" : "WALLET_SOLANA"
-  const rpc = setting(`${prefix}_RPC_URL`)
-  const chainId = setting(`${prefix}_CHAIN_ID`)
+  const rpc = setting(`${prefix}_RPC_URL`).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")
+  const chainId = setting(`${prefix}_CHAIN_ID`).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")
   if (rpc === "" || chainId === "") return undefined
-  const feeCap = setting(`${prefix}_MAX_FEE_ATOMIC`)
+  const feeCap = setting(`${prefix}_MAX_FEE_ATOMIC`).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")
   return {
     family,
     name: familyNames[family],
