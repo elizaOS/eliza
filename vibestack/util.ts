@@ -570,11 +570,12 @@ export function specCompanionPaths(root: string, name: string): string[] {
       || dirs.some((dir) => typeof dir !== "string" || !/^(?:apps|packages)\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(dir))) {
       throw new Error(`package.json: specCompanions.${area} must list workspace directories under apps/ or packages/`);
     }
-    for (const dir of dirs as string[]) {
+    const unique = [...new Set(dirs as string[])];
+    for (const dir of unique) {
       if (claimed.has(dir) || owners.has(dir)) throw new Error(`package.json: specCompanions assigns ${dir} to more than one spec area or also owns an area with it`);
       claimed.add(dir);
     }
-    if (area === name) match = dirs as string[];
+    if (area === name) match = unique;
   }
   return match;
 }
