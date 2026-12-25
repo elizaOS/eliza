@@ -1,6 +1,7 @@
 // spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import {
   logger,
+  parseBooleanSettingValue,
   rawEnv,
   resolveSetting,
   VECTOR_DIMS,
@@ -96,10 +97,7 @@ export function getBooleanSetting(
   key: string,
   defaultValue: boolean,
 ): boolean {
-  const value = getSetting(runtime, key)
-  if (value === undefined) return defaultValue
-  const normalized = value.trim().toLowerCase()
-  return normalized === "true" || normalized === "1" || normalized === "yes"
+  return parseBooleanSettingValue(getSetting(runtime, key)) ?? defaultValue
 }
 
 function nonEmptySetting(runtime: IAgentRuntime, key: string): string | undefined {
