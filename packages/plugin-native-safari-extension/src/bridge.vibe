@@ -157,7 +157,7 @@ export effect function updateSafariPolicy(policy: SafariPolicyUpdate, port: Safa
 export effect function searchSafariMemory(query: string, limit = 30, port: SafariExtensionPlugin = SafariExtension) {
   const boundedLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 30
   return try nativeReply("ElizaSafariExtension", "getCapturedPages", SafariPagesReplySchema, () => port.getCapturedPages({
-    query: query.trim(),
+    query: query.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]/g, "").trim() === "" ? "" : query.trim(),
     limit: boundedLimit,
   }))
 }
