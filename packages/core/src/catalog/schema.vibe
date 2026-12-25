@@ -52,13 +52,24 @@ export const configFieldSchema = z.object({
   options: z.array(configFieldOption).optional(),
   pattern: z.string().optional(),
   patternError: z.string().optional(),
-  min: z.number().optional(),
-  max: z.number().optional(),
-  step: z.number().optional(),
+  min: z.number().finite().optional(),
+  max: z.number().finite().optional(),
+  step: z.number().finite().positive().optional(),
   unit: z.string().optional(),
   visible: visibilityCondition.optional(),
   autoEnableProvider: z.boolean().optional(),
-})
+}).refine(
+  (field) => {
+    if (field.pattern === undefined) return true
+    try {
+      new RegExp(field.pattern)
+      return true
+    } catch {
+      return false
+    }
+  },
+  { message: "pattern must be a valid regular expression", path: ["pattern"] },
+)
 
 export type ConfigField = z.infer<typeof configFieldSchema>
 

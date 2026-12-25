@@ -1,0 +1,14 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { configFieldSchema } from "../src/catalog/schema.vibe"
+
+it("catalog config fields refuse an uncompilable pattern and a non-advancing step (spec/core/catalog.md, \"Story: Discover and register first-party capabilities\")", () => {
+  assert.strictEqual(configFieldSchema.safeParse({ type: "string", required: true, pattern: "^[a-z]+$" }).success, true)
+  assert.strictEqual(configFieldSchema.safeParse({ type: "string", required: true, pattern: "[" }).success, false)
+  assert.strictEqual(configFieldSchema.safeParse({ type: "number", required: true, min: 0, max: 10, step: 0.5 }).success, true)
+  assert.strictEqual(configFieldSchema.safeParse({ type: "number", required: true, step: 0 }).success, false)
+  assert.strictEqual(configFieldSchema.safeParse({ type: "number", required: true, step: -1 }).success, false)
+  assert.strictEqual(configFieldSchema.safeParse({ type: "number", required: true, step: Number.POSITIVE_INFINITY }).success, false)
+  assert.strictEqual(configFieldSchema.safeParse({ type: "number", required: true, min: Number.NEGATIVE_INFINITY }).success, false)
+  assert.strictEqual(configFieldSchema.safeParse({ type: "number", required: true, max: Number.POSITIVE_INFINITY }).success, false)
+})
