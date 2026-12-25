@@ -706,7 +706,13 @@ export function createTypingController(
           try sleep(Duration.millis(clampedInterval))
         }
       }
-      fiber = Effect.runFork(loop)
+      const current = Effect.runFork(loop)
+      fiber = current
+      void runPromise(Fiber.await(current))
+        .then(() => {
+          if (fiber === current) fiber = null
+        })
+        .catch(() => undefined)
     },
     stop(): void {
       if (!fiber) return
