@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { taskTextWritten } from "../src/schedule/scheduled-task-routes.vibe"
+
+it("No scheduled task text renders as nothing", () => {
+  assert.isFalse(taskTextWritten("\u200b"))
+  assert.isFalse(taskTextWritten("\u2060"))
+  assert.isFalse(taskTextWritten("\u00ad"))
+  assert.isFalse(taskTextWritten("\u0600"))
+  assert.isFalse(taskTextWritten("\u0007"))
+  assert.isFalse(taskTextWritten("\u0301"))
+  assert.isFalse(taskTextWritten("  "))
+  assert.isTrue(taskTextWritten("0 9 * * *"))
+})
