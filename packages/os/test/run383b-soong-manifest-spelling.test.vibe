@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { soongDigest, soongManifest, soongPath } from "../aosp/soong-app-native.mjs"
+
+it("A Soong manifest reads past its spelling", () => {
+  const manifest = soongManifest("\ufeff" + JSON.stringify({ patch: " ./patches\\native.patch\u2066 ", patchSha256: "AB:12\u2069", baselineLockSha256: "CD34\u206a" }))
+  assert.strictEqual(manifest.patch, "patches/native.patch")
+  assert.strictEqual(manifest.patchSha256, "ab12")
+  assert.strictEqual(manifest.baselineLockSha256, "cd34")
+  assert.strictEqual(soongPath(".\\a\\b\ufe0f"), "a/b")
+  assert.strictEqual(soongDigest(" AB:12 "), "ab12")
+})
