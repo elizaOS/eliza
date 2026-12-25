@@ -63,4 +63,10 @@ public final class AgentConfigTest {
   @Test public void emptyPortOwnKeyBaseUrlIsRefused() {
     assertRefused("https://own.example:/v1");
   }
+
+  @Test public void zeroPortOwnKeyBaseUrlIsRefused() {
+    assertRefused("https://own.example:0/v1");
+    assertRefused("https://own.example:00000/v1");
+    assertRefused("https://[::1]:0/v1");
+  }
 }
