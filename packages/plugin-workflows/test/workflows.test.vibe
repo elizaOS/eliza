@@ -1322,6 +1322,8 @@ it.live('An automation runs at its reviewed local time or records why it skipped
   try rig.service.fire({ workflowId: receipt.workflowId, armVersion: version, scheduledAt: midnight - 86_400_000 }, rig.digests.fire)
   const runs = try rig.client.executions(receipt.workflowId)
   try check(() => assert.deepStrictEqual(runs.map((found) => [found.occurrence?.status, found.finished]), [["missed", true]]))
+  const missedSuite = try rig.client.evaluationSamples(receipt.workflowId)
+  try check(() => assert.deepStrictEqual([missedSuite.sampleCount, missedSuite.summary?.passRate], [0, 0]))
   const key = `workflow:${receipt.workflowId}`
   const armed = rig.wakeups.get(key)
   try check(() => assert.isTrue(armed !== undefined && armed.dueAt > Date.now() && armed.metadata.armVersion === version))

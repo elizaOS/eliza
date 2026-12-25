@@ -1503,7 +1503,13 @@ function workflowDefinitions(
 
   effect function evaluationSuite(id: string, limit: number) {
     const current = try definitionOf(id)
-    const runs = (try db(store.runs({ owner, workflowId: id }))).toReversed().slice(0, Math.max(1, Math.min(100, limit)))
+    const runs = (try db(store.runs({ owner, workflowId: id }))).toReversed().filter((row) => {
+      if (!row.finished || row.occurrence?.status === "missed" || row.occurrence?.status === "overlap") return false
+      if (row.hostedDigest === undefined) return true
+      const output = row.output
+      const status = typeof output === "object" && output !== null && "status" in output ? output.status : undefined
+      return status !== "missed" && status !== "overlap" && status !== "unavailable"
+    }).slice(0, Math.max(1, Math.min(100, limit)))
     const samples = runs.map((row) => ({
       executionId: row.id, workflowVersionId: versionId(row.version), input: row.input, output: row.output ?? null, status: row.status, passed: row.status === "finished",
       tokensUsed: row.budget?.tokensUsed ?? 0, modelCallsUsed: row.budget?.modelCallsUsed ?? 0,
