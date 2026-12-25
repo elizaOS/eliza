@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { BufferUtils } from "../src/utils/buffer.vibe"
+
+it("A hex reading stops at the first pair that is not hex", () => {
+  assert.deepStrictEqual(Array.from(BufferUtils.fromHex("zzab")), [])
+  assert.deepStrictEqual(Array.from(BufferUtils.fromHex("abzzcd")), [0xab])
+  assert.deepStrictEqual(Array.from(BufferUtils.fromHex("abcd")), [0xab, 0xcd])
+})
