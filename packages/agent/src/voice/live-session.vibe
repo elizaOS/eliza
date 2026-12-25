@@ -27,9 +27,9 @@ export type LiveTranscriptEvent =
   | { readonly kind: "final"; readonly turnId: string; readonly text: string }
   | { readonly kind: "failed"; readonly turnId: string }
 
-const TurnId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
+const TurnId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.isPattern(/\S/))
 const Transcript = Schema.String.check(Schema.isMaxLength(16000))
-const about = { type: Schema.Literal(VOICE_TRANSCRIPT_STREAM), sessionId: Schema.String, turnId: TurnId }
+const about = { type: Schema.Literal(VOICE_TRANSCRIPT_STREAM), sessionId: Schema.String.check(Schema.isPattern(/\S/)), turnId: TurnId }
 const Payload = Schema.Union([
   Schema.Struct({ ...about, phase: Schema.Literal("speech-start") }),
   Schema.Struct({ ...about, phase: Schema.Literal("speech-end") }),
