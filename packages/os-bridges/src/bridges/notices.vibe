@@ -5,7 +5,7 @@ import type { Account, DeviceCredential } from "../../gen/os__signIn__credential
 import { accountOf } from "../../gen/os__signIn__credential.effect.vibe"
 import type { NoticeDecision, NoticeFence, NoticeReads, SuspendedNotice, TapResolution } from "../../gen/os__android__noticeRoutes.ts"
 import { approvalOffered, fenceFailed, freshFence, presentsWorkflowNotices, resolveTap, revalidateNotice, updateFence } from "../../gen/os__android__noticeRoutes.effect.vibe"
-import { nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, nativeReply, settled } from "./bridge.vibe"
 import {
   PENDING_WORKFLOW_TAP_EVENT,
   bindingLive,
@@ -235,7 +235,12 @@ export function noticesClient(options: NoticesClientOptions = {}): NoticesClient
     list: () => settled(call("list", Rows, () => plugin.list())),
     open: (row) => done("open", () => plugin.open(row)),
     dismiss: (row) => done("dismiss", () => plugin.dismiss(row)),
-    clear: (rows) => settled(call("clear", Outcomes, () => plugin.clear({ items: rows }))).then((reply) => reply.outcomes),
+    clear: (rows) => settled(effect {
+      const reply = try call("clear", Outcomes, () => plugin.clear({ items: rows }))
+      const asked = new Set(rows.map((row) => row.id))
+      if (reply.outcomes.some((outcome) => !asked.has(outcome.id))) throw new MalformedReply({ plugin: name, method: "clear", issue: "The reply names another notice" })
+      return reply.outcomes
+    }),
     onPendingTap: (listener) => plugin.addListener(PENDING_WORKFLOW_TAP_EVENT, listener),
   }
 }
@@ -252,3 +257,4 @@ effect function restoreApprovals<Run, Review>(client: NoticesClient, notices: re
 export function restoreSuspendedApprovals<Run, Review>(client: NoticesClient, notices: readonly SuspendedApprovalNotice[], reads: WorkflowApprovalNoticeReads<Run, Review>, valid: () => boolean, signal: AbortSignal, now?: () => number): Promise<void> {
   return settled(restoreApprovals(client, notices, reads, valid, signal, now))
 }
+
