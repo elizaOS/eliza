@@ -67,10 +67,12 @@ export { DatabaseIdentityMismatch, DatabaseUnreadable, observeIdentity, readIden
 export error StoreLocationInvalid { input: string }
 
 export effect function parseStoreLocation(input: string): StoreLocation!StoreLocationInvalid {
-  if (input === "pglite") return { kind: "pglite", file: undefined }
-  if (input.startsWith("pglite:") && input.length > "pglite:".length) return { kind: "pglite", file: input.slice("pglite:".length) }
-  if (/^postgres(ql)?:\/\/./.test(input)) return { kind: "pg", url: input }
-  throw new StoreLocationInvalid({ input: input.startsWith("postgres") ? "postgres://…" : input })
+  const text = input.trim()
+  if (/^pglite$/i.test(text)) return { kind: "pglite", file: undefined }
+  const file = /^pglite:(.+)$/is.exec(text)?.[1]?.trim()
+  if (file) return { kind: "pglite", file }
+  if (/^postgres(ql)?:\/\//i.test(text)) return { kind: "pg", url: text }
+  throw new StoreLocationInvalid({ input: /^postgres/i.test(text) ? "postgres://…" : text })
 }
 
 export function storeLayer(location: StoreLocation): Layer.Layer<Store, StoreFailure> {
