@@ -1,0 +1,33 @@
+import { assert, describe, it } from "@effect/vitest"
+import { signalAccountClient } from "../src/index.vibe"
+import { signalCleanedId } from "../src/client.vibe"
+
+describe("signalAccountClient zero-width group id", () => {
+  it.effect("refuses a decorated Signal group id, acts on the clean id", effect () => {
+    const calls: Array<{ readonly method: string; readonly path: string }> = []
+    const transport = {
+      request: (method: string, path: string) => {
+        calls.push({ method, path })
+        return Effect.succeed({ status: 200, body: { outcome: "delivered" } })
+      },
+    }
+    const client = signalAccountClient(transport as never)
+    let disguisedRefused = false
+    const disguised = client.leaveGroup("gro\u200bup-1\u2066\u2069\u206a\ufe0f") catch effect () => { disguisedRefused = true; return { outcome: "refused" } }
+    try disguised
+    try client.leaveGroup("group-1")
+    let refused = false
+    const blank = client.leaveGroup("\u200b\u2066") catch effect () => { refused = true; return { outcome: "refused" } }
+    try blank
+    try Effect.try(() => {
+      assert.deepStrictEqual(calls, [
+        { method: "POST", path: "/api/signal/account/groups/group-1/leave" },
+      ])
+      assert.isTrue(disguisedRefused)
+      assert.isTrue(refused)
+      assert.strictEqual(signalCleanedId("aci\u200b-1\u2066"), "")
+      assert.strictEqual(signalCleanedId("chat-1"), "chat-1")
+      assert.strictEqual(signalCleanedId("\u200b\u2066"), "")
+    })
+  })
+})
