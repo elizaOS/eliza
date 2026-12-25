@@ -1,0 +1,47 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpToolFailureId, mcpToolFailureText, mcpToolFailureError } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpToolFailureText("\u200b"), undefined)
+  assert.strictEqual(mcpToolFailureText("\u2800"), undefined)
+  assert.strictEqual(mcpToolFailureText("\uFFFC"), undefined)
+  assert.strictEqual(mcpToolFailureText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpToolFailureText("\u11A7"), undefined)
+  assert.strictEqual(mcpToolFailureText("\u11FF"), undefined)
+  assert.strictEqual(mcpToolFailureText("\u0301"), undefined)
+  assert.strictEqual(mcpToolFailureText("\uFFFF"), undefined)
+  assert.strictEqual(mcpToolFailureText("\uD800"), undefined)
+  assert.strictEqual(mcpToolFailureText("\uE000"), undefined)
+  assert.strictEqual(mcpToolFailureText("\u0378"), undefined)
+  assert.strictEqual(mcpToolFailureText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpToolFailureText("report\u200b"), "report")
+  assert.strictEqual(mcpToolFailureText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpToolFailureText("status"), "status")
+  assert.strictEqual(mcpToolFailureText("class"), "class")
+  assert.strictEqual(mcpToolFailureText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpToolFailureText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpToolFailureText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("echo no blank-rendering server or tool name in an MCP tool failure", () => {
+  assert.strictEqual(mcpToolFailureText("search"), "search")
+  assert.strictEqual(mcpToolFailureText("\u200b"), undefined)
+  assert.strictEqual(mcpToolFailureId("srv-1"), "srv-1")
+  assert.strictEqual(mcpToolFailureError("\u200b", "\u2800"), "The MCP server could not run the tool.")
+  assert.strictEqual(mcpToolFailureError("\u200bsrv-1", "\u200bsearch"), "The srv-1 MCP server could not run search.")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpToolFailureText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpToolFailureText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpToolFailureText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpToolFailureText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpToolFailureText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpToolFailureText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpToolFailureText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(mcpToolFailureText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpToolFailureText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(mcpToolFailureText("\u180B"), undefined)
+  assert.strictEqual(mcpToolFailureText("\u034F"), undefined)
+})
