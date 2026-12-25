@@ -24,7 +24,10 @@ export type WireData = string | Uint8Array
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-const bytesOf = (text: string): number[] => Array.from(encoder.encode(text))
+const bytesOf = (text: string): number[] => {
+  if (!text.isWellFormed()) throw new RangeError("relay text is not well-formed")
+  return Array.from(encoder.encode(text))
+}
 const textOf = (bytes: number[]): string => decoder.decode(Uint8Array.from(bytes))
 const isBinary = (data: WireData): data is Uint8Array => typeof data !== "string"
 const numbersOf = (data: WireData): number[] => Array.from(isBinary(data) ? data : encoder.encode(data))
@@ -75,7 +78,11 @@ function deviceWireOf(frame: ClientFrame): DeviceWire {
 }
 
 export function encodeClientFrame(frame: ClientFrame): WireData | undefined {
-  return sent(writeDevice(deviceWireOf(frame)), frame.kind === "audio")
+  try {
+    return sent(writeDevice(deviceWireOf(frame)), frame.kind === "audio")
+  } catch {
+    return undefined
+  }
 }
 
 export function decodeServerFrame(data: WireData): WireServerFrame | undefined {
@@ -115,7 +122,11 @@ function relayWireOf(frame: WireServerFrame): RelayWire {
 }
 
 export function encodeWireFrame(frame: WireServerFrame): WireData | undefined {
-  return sent(writeRelay(relayWireOf(frame)), frame.kind === "audio")
+  try {
+    return sent(writeRelay(relayWireOf(frame)), frame.kind === "audio")
+  } catch {
+    return undefined
+  }
 }
 
 export const relayCloseCodes = { normal: normalClose, violation: violationClose, unauthorized: unauthorizedClose, funding: fundingClose, sessionClosed: sessionClosedClose } as const
@@ -128,6 +139,10 @@ export function decodeRelayFrame(frame: Uint8Array): RelayAudio | undefined {
 }
 
 export function encodeRelayAudio(audio: RelayAudio): Uint8Array | undefined {
-  const written = writeRelay({ kind: "Audio", id: bytesOf(audio.id), pcm: Array.from(audio.pcm) })
-  return written.kind === "Written" ? Uint8Array.from(written.bytes) : undefined
+  try {
+    const written = writeRelay({ kind: "Audio", id: bytesOf(audio.id), pcm: Array.from(audio.pcm) })
+    return written.kind === "Written" ? Uint8Array.from(written.bytes) : undefined
+  } catch {
+    return undefined
+  }
 }
