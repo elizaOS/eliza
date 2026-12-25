@@ -143,7 +143,11 @@ export effect function startTalkMode(session: TalkSession, options?: { config?: 
   if (!mayPublishTalkEvent(session, session.conversationId, "TalkStateChange")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkStateChange" })
   }
-  return try callTalkMode("start", TalkStartReply, () => port.start(options))
+  const started = try callTalkMode("start", TalkStartReply, () => port.start(options))
+  if (!started.started || (started.error !== undefined && started.error.trim() !== "")) {
+    throw new TalkBridgeError({ method: "start", cause: started.error ?? "talk mode did not start" })
+  }
+  return started
 }
 
 export effect function stopTalkMode(session: TalkSession, port: TalkModePlugin = TalkMode): TalkSession!TalkBridgeError {
@@ -171,7 +175,11 @@ export effect function startTalkAudioFrames(session: TalkSession, options?: Audi
   if (options?.frameMs !== undefined && (!Number.isSafeInteger(options.frameMs) || options.frameMs < 10 || options.frameMs > 200)) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkAudioFrame" })
   }
-  return try callTalkMode("startAudioFrames", AudioFrameReply, () => port.startAudioFrames(options))
+  const started = try callTalkMode("startAudioFrames", AudioFrameReply, () => port.startAudioFrames(options))
+  if (!started.started) {
+    throw new TalkBridgeError({ method: "startAudioFrames", cause: "talk audio frames did not start" })
+  }
+  return started
 }
 
 export effect function stopTalkAudioFrames(port: TalkModePlugin = TalkMode) {
