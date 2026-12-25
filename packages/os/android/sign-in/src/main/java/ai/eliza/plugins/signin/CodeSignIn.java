@@ -129,7 +129,7 @@ public final class CodeSignIn {
     if (!answer.ok()) return new Checked.NotChecked(refusal(answer));
     String status = answer.body.optString("status", "");
     if (status.equals("mfa_required")) {
-      String challengeId = answer.body.optString("challengeId", "");
+      String challengeId = answer.body.isNull("challengeId") ? "" : answer.body.optString("challengeId", "");
       long expiresAt = SignInPolicy.challengeExpiresAt(answer.body.opt("expiresAt"), now);
       List<String> factors = factors(answer.body.optJSONArray("methods"));
       return challengeId.isEmpty() || challengeId.length() > 256 || expiresAt == 0 || factors.isEmpty()
