@@ -1,0 +1,39 @@
+import { assert, describe, it } from "@effect/vitest"
+import { slackAgent } from "../src/index.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export function mockHttp() {
+    const sent: string[] = []
+    const client = HttpClient.make((request, url) => {
+      sent.push(`${url.origin}${url.pathname}`)
+      return Effect.succeed(HttpClientResponse.fromWeb(
+        request,
+        new Response(JSON.stringify({
+          id: "general", kind: "channel", name: "general", title: "General",
+          latestTs: "1", lastRead: "1", counted: true, unread: 0,
+          unreadAtLeast: false, mentions: 0, threadReplies: 0, muted: false,
+        }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+}
+import { mockHttp } from node
+
+describe("slackAgent zero-width account channel", () => {
+  it.effect("reads the Slack conversation its account and channel zero-width characters hide", effect () => {
+    const api = mockHttp()
+    const client = slackAgent({ base: "http://agent.local" }, api.layer)
+    let refused = false
+    try { try client.info("acct\u200b-1", "gen\u200beral") } catch { refused = true }
+    try client.info("acct-1", "general")
+    try Effect.try(() => assert.isTrue(refused))
+    try Effect.try(() => assert.deepStrictEqual(api.sent, ["http://agent.local/api/slack/accounts/acct-1/conversations/general/info"]))
+  })
+})
