@@ -1,0 +1,20 @@
+// spec/calendar/managedFeed.md, "The resident accepts only a whole Cloud answer for the exact selected calendar"
+import { assert, it } from "@effect/vitest"
+import { googleCalendarReadEvent, type GoogleCalendarEvent, type GoogleCalendarSource } from "../src/linked-sync/google-reader.vibe"
+
+const calendar: GoogleCalendarSource = {
+  id: "google:conn:primary", name: "Primary", account: "ana@example.com", connectionId: "conn",
+  providerCalendarId: "primary", timeZone: "America/New_York", primary: true, source: "google", readOnly: true,
+}
+const allDay = (timezone: string): GoogleCalendarEvent => ({
+  externalId: "evt-1", calendarId: "primary", title: "Holiday", description: "", location: "", status: "confirmed",
+  startAt: "2030-03-04", endAt: "2030-03-05", isAllDay: true, timezone,
+  htmlLink: null, conferenceLink: null, organizer: null, metadata: {}, attendees: [],
+})
+
+it.effect('An all-day Google event keeps its civil date west of UTC (spec/calendar/managedFeed.md, "The resident accepts only a whole Cloud answer for the exact selected calendar")', () => effect {
+  const west = try googleCalendarReadEvent(allDay("America/New_York"), calendar)
+  assert.deepEqual([west.begin, west.end, west.allDay, west.timeZone], [Date.UTC(2030, 2, 4), Date.UTC(2030, 2, 5), true, "UTC"])
+  const east = try googleCalendarReadEvent(allDay("Asia/Jakarta"), calendar)
+  assert.deepEqual([east.begin, east.end], [Date.UTC(2030, 2, 4), Date.UTC(2030, 2, 5)])
+})
