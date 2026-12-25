@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { addLanguageRule, LANGUAGE_REPLY_RULES } from "../src/character-language.vibe"
+
+it("A language rule joins a blank system prompt without a leading gap", () => {
+  assert.strictEqual(addLanguageRule("", "en"), LANGUAGE_REPLY_RULES.en)
+  assert.strictEqual(addLanguageRule("  ", "en"), LANGUAGE_REPLY_RULES.en)
+  assert.strictEqual(addLanguageRule("Be kind. ", "en"), `Be kind. ${LANGUAGE_REPLY_RULES.en}`)
+})
