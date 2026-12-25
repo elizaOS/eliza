@@ -211,13 +211,17 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export function configTextWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "").trim().length > 0;
+}
+
 function normalizeRelativeDir(value: unknown, field: string, source: string): string {
   if (typeof value !== "string" || !value.trim() || value.includes("\0")) {
     throw new Error(`${source}: ${field} must be a non-empty relative path`);
   }
   const posix = value.trim().replaceAll("\\", "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
   const segments = posix.split("/");
-  if (!posix || posix.startsWith("/") || /^[A-Za-z]:/.test(posix) || segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
+  if (!posix || posix.startsWith("/") || /^[A-Za-z]:/.test(posix) || segments.some((seg) => !configTextWritten(seg) || seg === "." || seg === "..")) {
     throw new Error(`${source}: ${field} must stay within the project root`);
   }
   return posix;
@@ -257,7 +261,7 @@ function readJsonFile(file: string): unknown {
 }
 
 function parseNonEmptyString(value: unknown, field: string, source: string): string {
-  if (typeof value !== "string" || !value.trim()) {
+  if (typeof value !== "string" || !configTextWritten(value)) {
     throw new Error(`${source}: ${field} must be a non-empty string`);
   }
   return value.trim();
@@ -390,7 +394,7 @@ function parseDrivers(raw: unknown, field: string, source: string): Record<strin
       cfg.cache = entry.cache;
     }
     if (entry.keys !== undefined) {
-      if (!Array.isArray(entry.keys) || !entry.keys.length || entry.keys.some((k) => typeof k !== "string" || !k.trim())) {
+      if (!Array.isArray(entry.keys) || !entry.keys.length || entry.keys.some((k) => typeof k !== "string" || !configTextWritten(k))) {
         throw new Error(`${source}: ${entryField}.keys must be a non-empty array of strings`);
       }
       cfg.keys = entry.keys.map((k) => k.trim());
