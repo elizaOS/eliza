@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeSubaction, readSubaction } from "../src/actions/subaction-dispatch.vibe"
+
+it("A subaction spelled with repeated or edge underscores still reads", () => {
+  assert.strictEqual(normalizeSubaction(" list__items "), "list_items")
+  assert.strictEqual(readSubaction({ action: "_list--items_" }, { allowed: ["list_items"] }), "list_items")
+})
