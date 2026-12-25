@@ -2,9 +2,10 @@
 // spec/cloud/services/speechRelay.md, "Every end of a socket is one error and a close code for its cause, except a stop the device asked for, and only funding carries a reason"; spec/cloud/identity/requestAuth.md, "Inference reads one cached decision and refreshes it outside the request"
 import { Socket } from "effect/socket"
 import {
-  acceptsAudio, helloDeadline, isSttFrame, listeningLinkEnd, listeningTurnAfter, maxDownlinkPcmBytes, relayAtUpgrade, relayChannels, relaySampleRate, relayStep,
-  speaking, speakingLinkEnd, stageIs, windowLength, windowTtsChars, type ProviderLink, type Relay, type RelayAnswer, type RelayInput, type ServerFrame, type Shortfall
+  acceptsAudio, emptyDeviceQueue, frameHandled, frameQueued, helloDeadline, isSttFrame, listeningLinkEnd, listeningTurnAfter, maxDownlinkPcmBytes, queueFits, relayAtUpgrade, relayStep,
+  speaking, speakingLinkEnd, speakingLinkTriedAgain, speakingLinkUnopened, stageIs, type DeviceQueue, type ProviderLink, type Relay, type RelayAnswer, type RelayInput, type ServerFrame, type Shortfall
 } from "../../gen/cloud__services__speechRelay.effect.vibe"
+import { withinWindowBudget } from "../../gen/cloud__services__speechSession.effect.vibe"
 import { readDevice, validUplink, writeRelay, type RelayWire } from "@elizaos/cloud"
 import { refused, Refused } from "../http/refusal.vibe"
 import type { CloudContext, Route, RouteContext } from "../http/routes.vibe"
@@ -62,13 +63,7 @@ type DeviceFrame =
   | { readonly kind: "stop" }
   | { readonly kind: "audio"; readonly pcm: Uint8Array }
 
-const windowBudget = {
-  pcmBytes: (windowLength / 1000) * relaySampleRate * relayChannels * 2,
-  ttsChars: windowTtsChars,
-  outputBytes: 8 * 1024 * 1024,
-  queuedFrames: 64,
-  renewLeadMs: 10_000
-} as const
+const renewLeadMs = 10_000
 
 interface Window {
   readonly number: number
@@ -96,11 +91,14 @@ interface Shell {
   refusal: Shortfall | undefined
   stt: SttConnection | undefined
   tts: TtsLink | undefined
+  ttsOpening: boolean
+  readonly devices: QueuedDevice[]
+  speakingWait: SpeakingWait | undefined
   readonly transcripts: string[]
   readonly spoken: Set<string>
   ttsUncertain: boolean
   graceful: boolean
-  queued: number
+  queued: DeviceQueue
   gone: boolean
   renewal: Deferred.Deferred<void> | undefined
   settling: Deferred.Deferred<void> | undefined
@@ -113,6 +111,9 @@ type Arrival =
   | { readonly kind: "opened" }
   | { readonly kind: "stt"; readonly edge: SttEdge }
   | { readonly kind: "tts"; readonly edge: TtsEdge }
+  | { readonly kind: "speakingOpened"; readonly link: TtsLink }
+  | { readonly kind: "speakingUnopened"; readonly failure: Failure }
+  | { readonly kind: "speakingTimeout"; readonly wait: SpeakingWait }
   | { readonly kind: "closed"; readonly code: CloseCode; readonly from: ProviderConnection }
   | { readonly kind: "writeTimeout"; readonly write: WaitingForProviderClose }
   | { readonly kind: "renewed"; readonly window: Window }
@@ -121,11 +122,21 @@ type Arrival =
 
 type Arrivals = Queue.Queue<Arrival>
 type ProviderConnection = SttLink | TtsLink
-type QueuedDevice = { readonly data: string | Uint8Array; readonly retried: boolean }
+interface QueuedDevice {
+  readonly data: string | Uint8Array
+  readonly frame: DeviceFrame | undefined
+  readonly retried: boolean
+  readonly neededAt?: number
+}
+type SpeakingFrame = QueuedDevice & { readonly neededAt: number }
+interface SpeakingWait {
+  frames: ReadonlyArray<SpeakingFrame>
+  ownTry: boolean
+}
 type WaitingForProviderClose = { readonly kind: "waiting"; readonly from: ProviderConnection }
-type DeviceProgress = { readonly kind: "handled"; readonly opens: boolean } | WaitingForProviderClose
+type DeviceProgress = { readonly kind: "handled"; readonly opens: boolean } | { readonly kind: "held" } | WaitingForProviderClose
 type DeviceOutage = { readonly kind: "failed"; readonly failure: Failure }
-type DeviceEffect = WaitingForProviderClose | { readonly kind: "credentialRefused" }
+type DeviceEffect = WaitingForProviderClose | { readonly kind: "credentialRefused" } | { readonly kind: "speakingLinkNeeded" }
 type RelayPayload = { readonly transcript?: string; readonly pcm?: Uint8Array }
 
 type Sent = "sent" | "unwritable" | "gone"
@@ -257,8 +268,8 @@ function inputOf(frame: DeviceFrame, tokenMatches: boolean): RelayInput {
 function breaksBudget(shell: Shell, before: Relay, frame: DeviceFrame): boolean {
   const window = windowOf(shell, shell.current)
   if (window === undefined) return false
-  if (frame.kind === "tts") return window.ttsChars + frame.text.length > windowBudget.ttsChars
-  if (frame.kind === "audio") return acceptsAudio(before) && window.pcmBytes + frame.pcm.length > windowBudget.pcmBytes
+  if (frame.kind === "tts") return !withinWindowBudget(window.number, window.pcmBytes, window.ttsChars + frame.text.length, window.outputBytes)
+  if (frame.kind === "audio") return acceptsAudio(before) && !withinWindowBudget(window.number, window.pcmBytes + frame.pcm.length, window.ttsChars, window.outputBytes)
   return false
 }
 
@@ -290,18 +301,18 @@ effect function deviceEffects(shell: Shell, ports: RelayPorts, sessionId: string
     }
     case "tts": {
       if (!stageIs(after, frame.id, "UtteranceOpen") || window === undefined) return
-      const link = try ttsLink(shell, ports, sessionId, arrivals, window)
+      if (tts === undefined) return { kind: "speakingLinkNeeded" }
       if (!(try ports.session.providerInputAllowed())) return { kind: "credentialRefused" }
-      const accepted = try providerWrite(link.speak(frame.id, frame.text, frame.flush), () => { window.ttsChars += frame.text.length })
-      if (!accepted) return { kind: "waiting", from: link }
+      const accepted = try providerWrite(tts.speak(frame.id, frame.text, frame.flush), () => { window.ttsChars += frame.text.length })
+      if (!accepted) return { kind: "waiting", from: tts }
       shell.spoken.add(frame.id)
       return
     }
     case "finish": {
       if (!stageIs(before, frame.id, "UtteranceOpen") || !stageIs(after, frame.id, "UtteranceFinishing") || window === undefined) return
-      const link = try ttsLink(shell, ports, sessionId, arrivals, window)
-      const accepted = try providerWrite(link.finish(frame.id))
-      if (!accepted) return { kind: "waiting", from: link }
+      if (tts === undefined) return { kind: "speakingLinkNeeded" }
+      const accepted = try providerWrite(tts.finish(frame.id))
+      if (!accepted) return { kind: "waiting", from: tts }
       shell.spoken.add(frame.id)
       return
     }
@@ -324,8 +335,12 @@ effect function deviceEffects(shell: Shell, ports: RelayPorts, sessionId: string
 }
 
 effect function deviceFrame(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals, writer: Socket.Writer, queued: QueuedDevice): DeviceProgress!!(Scope.Scope | CloudContext) {
-  const frame = decodeDeviceFrame(queued.data)
+  const { frame } = queued
   const before = shell.relay
+  if (shell.speakingWait !== undefined && speakingIdOf(frame) !== undefined) {
+    try holdForSpeakingLink(shell, ports, arrivals, queued)
+    return { kind: "held" }
+  }
   if (frame === undefined || breaksBudget(shell, before, frame)) {
     try advance(shell, writer, { tag: "ClientViolation" })
     return { kind: "handled", opens: false }
@@ -339,6 +354,10 @@ effect function deviceFrame(shell: Shell, ports: RelayPorts, sessionId: string, 
     try advance(shell, writer, { tag: "CredentialRefused" })
     return { kind: "handled", opens: false }
   }
+  if (result?.kind === "speakingLinkNeeded") {
+    try holdForSpeakingLink(shell, ports, arrivals, queued)
+    return { kind: "held" }
+  }
   if (result?.kind === "waiting") {
     if (!queued.retried) return result
     try annotateLogs(logError("a replacement speech provider link closed before writing"), { sessionId })
@@ -346,6 +365,7 @@ effect function deviceFrame(shell: Shell, ports: RelayPorts, sessionId: string, 
     return { kind: "handled", opens: false }
   }
   try applyRelayAnswer(shell, writer, answer)
+  if (frame.kind === "cancel") try dropCancelledSpeech(shell, arrivals, frame.id)
   if (result?.kind === "failed") {
     try annotateLogs(logError("a speech provider link failed"), { sessionId, failure: result.failure._tag })
     try advance(shell, writer, { tag: "ProviderFailed" })
@@ -365,7 +385,7 @@ effect function pump<A>(sessionId: string, arrivals: Arrivals, link: ProviderLin
     return false
   }
   if (!closed) {
-    try Queue.offer(arrivals, providerFailed)
+    try Queue.offer(arrivals, link === "SpeakingLink" ? { kind: "closed", code: undefined, from } : providerFailed)
     return
   }
   const code = try from.closeCode()
@@ -386,16 +406,62 @@ effect function sttLink(shell: Shell, ports: RelayPorts, sessionId: string, arri
   return stt
 }
 
-effect function ttsLink(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals, window: Window): TtsLink!Failure!(Scope.Scope | CloudContext) {
-  const open = shell.tts
-  if (open !== undefined) return open
-  const tts = try timedPhase(shell.phases, "speech_tts_connect", ports.links.openTts(effect {
-    try ports.session.beforeProviderStart(window.number)
-    window.started.tts = true
-  }))
-  shell.tts = tts
-  fork.scoped pump(sessionId, arrivals, "SpeakingLink", tts, tts.edges, (edge) => ({ kind: "tts", edge }))
-  return tts
+effect function openSpeakingLink(shell: Shell, ports: RelayPorts, arrivals: Arrivals): void!!(Scope.Scope | CloudContext) {
+  const window = windowOf(shell, shell.current)
+  if (window === undefined) return
+  shell.ttsOpening = true
+  const opened: Arrival!Failure!(Scope.Scope | CloudContext) = effect {
+    const link = try timedPhase(shell.phases, "speech_tts_connect", ports.links.openTts(effect {
+      try ports.session.beforeProviderStart(window.number)
+      window.started.tts = true
+    }))
+    return { kind: "speakingOpened", link }
+  }
+  fork.scoped (effect {
+    const arrival = opened catch (failure): Arrival => ({ kind: "speakingUnopened", failure })
+    try Queue.offer(arrivals, arrival)
+  })
+}
+
+function speakingIdOf(frame: DeviceFrame | undefined): string | undefined {
+  return frame?.kind === "prepare" || frame?.kind === "tts" || frame?.kind === "finish" ? frame.id : undefined
+}
+
+function freeQueueRoom(shell: Shell, { data }: QueuedDevice): void {
+  shell.queued = frameHandled(shell.queued, typeof data !== "string", data.length)
+}
+
+effect function waitForSpeakingLink(shell: Shell, arrivals: Arrivals, frames: ReadonlyArray<SpeakingFrame>): void!!Scope.Scope {
+  const [first] = frames
+  const wait: SpeakingWait | undefined = first === undefined ? undefined : { frames, ownTry: false }
+  shell.speakingWait = wait
+  if (first === undefined || wait === undefined) return
+  fork.scoped (effect {
+    try untilAt(first.neededAt + realtimeOpenBudget)
+    try Queue.offer(arrivals, { kind: "speakingTimeout", wait })
+  })
+}
+
+effect function holdForSpeakingLink(shell: Shell, ports: RelayPorts, arrivals: Arrivals, queued: QueuedDevice): void!!(Scope.Scope | CloudContext) {
+  const held: SpeakingFrame = { ...queued, neededAt: queued.neededAt ?? (try Clock.currentTimeMillis) }
+  const wait = shell.speakingWait
+  if (wait !== undefined) {
+    wait.frames = [...wait.frames, held]
+    return
+  }
+  try waitForSpeakingLink(shell, arrivals, [held])
+  if (shell.ttsOpening || shell.speakingWait === undefined) return
+  shell.speakingWait.ownTry = true
+  try openSpeakingLink(shell, ports, arrivals)
+}
+
+effect function dropCancelledSpeech(shell: Shell, arrivals: Arrivals, id: string): void!!Scope.Scope {
+  const wait = shell.speakingWait
+  if (wait === undefined) return
+  const kept = wait.frames.filter(({ frame }) => speakingIdOf(frame) !== id)
+  for (const each of wait.frames) if (!kept.includes(each)) freeQueueRoom(shell, each)
+  if (kept[0] === wait.frames[0]) wait.frames = kept
+  else try waitForSpeakingLink(shell, arrivals, kept)
 }
 
 effect function openProviders(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals) {
@@ -408,7 +474,8 @@ effect function openProviders(shell: Shell, ports: RelayPorts, sessionId: string
   shell.windows.push(window)
   shell.current = 1
   try ports.session.beforeProviderStart(window.number)
-  try Effect.all([sttLink(shell, ports, sessionId, arrivals, window), ttsLink(shell, ports, sessionId, arrivals, window)], { concurrency: "unbounded" })
+  try openSpeakingLink(shell, ports, arrivals)
+  try sttLink(shell, ports, sessionId, arrivals, window)
   try Queue.offer(arrivals, { kind: "opened" })
 }
 
@@ -442,7 +509,7 @@ effect function renew(ports: RelayPorts, sessionId: string, window: Window): Arr
 }
 
 effect function watchWindow(shell: Shell, ports: RelayPorts, sessionId: string, arrivals: Arrivals, window: Window) {
-  try untilAt(window.expiresAt - windowBudget.renewLeadMs)
+  try untilAt(window.expiresAt - renewLeadMs)
   if (shell.relay.extend && shell.relay.phase === "RelayLive") {
     const renewal = try Deferred.make<void>()
     shell.renewal = renewal
@@ -508,7 +575,7 @@ effect function ttsEdge(shell: Shell, writer: Socket.Writer, edge: TtsEdge) {
       for (let offset = 0; offset < edge.pcm.length; offset += maxDownlinkPcmBytes) {
         const slice = edge.pcm.subarray(offset, offset + maxDownlinkPcmBytes)
         const window = windowOf(shell, shell.current)
-        const over = window !== undefined && window.outputBytes + slice.length > windowBudget.outputBytes
+        const over = window !== undefined && !withinWindowBudget(window.number, window.pcmBytes, window.ttsChars, window.outputBytes + slice.length)
         try advance(shell, writer, over ? { tag: "ClientViolation" } : { tag: "ProviderAudio", id: edge.id }, { pcm: slice })
       }
       return
@@ -550,6 +617,33 @@ effect function arrive(shell: Shell, ports: RelayPorts, sessionId: string, arriv
     case "tts":
       try ttsEdge(shell, writer, arrival.edge)
       return
+    case "speakingOpened": {
+      const window = windowOf(shell, shell.current)
+      if (window !== undefined) window.started.tts = true
+      shell.ttsOpening = false
+      shell.tts = arrival.link
+      fork.scoped pump(sessionId, arrivals, "SpeakingLink", arrival.link, arrival.link.edges, (edge) => ({ kind: "tts", edge }))
+      shell.devices.unshift(...shell.speakingWait?.frames ?? [])
+      shell.speakingWait = undefined
+      return
+    }
+    case "speakingUnopened": {
+      const wait = shell.speakingWait
+      shell.ttsOpening = false
+      try annotateLogs(logWarning("a speaking link could not open"), { sessionId, failure: arrival.failure._tag, waiting: wait?.frames.length ?? 0 })
+      if (wait !== undefined && speakingLinkTriedAgain(true, wait.ownTry)) {
+        wait.ownTry = true
+        try openSpeakingLink(shell, ports, arrivals)
+        return
+      }
+      try advance(shell, writer, speakingLinkUnopened(wait !== undefined))
+      return
+    }
+    case "speakingTimeout":
+      if (arrival.wait !== shell.speakingWait) return
+      try annotateLogs(logError("a phrase waited too long for a speaking link"), { sessionId })
+      try advance(shell, writer, speakingLinkUnopened(true))
+      return
     case "closed": {
       const stt = shell.stt
       if (stt !== undefined && stt.link === arrival.from) {
@@ -586,8 +680,8 @@ effect function readDeviceFrames(reader: Socket.Reader, shell: Shell, arrivals: 
       return
     }
     for (const data of chunk) {
-      shell.queued += 1
-      if (shell.queued > windowBudget.queuedFrames) {
+      shell.queued = frameQueued(shell.queued, typeof data !== "string", data.length)
+      if (!queueFits(shell.queued)) {
         try Queue.offer(arrivals, { kind: "edge", input: { tag: "ClientViolation" } })
         return
       }
@@ -620,9 +714,10 @@ effect function settleAll(shell: Shell, ports: RelayPorts, sessionId: string) {
 
 effect function serve(ports: RelayPorts, sessionId: string, socket: Socket.Socket, phases: PhaseLog) {
   const shell: Shell = {
-    phases, relay: relayAtUpgrade, windows: [], current: 0, refusal: undefined, stt: undefined, tts: undefined,
+    phases, relay: relayAtUpgrade, windows: [], current: 0, refusal: undefined, stt: undefined, tts: undefined, ttsOpening: false,
+    devices: [], speakingWait: undefined,
     transcripts: [], spoken: new Set(), ttsUncertain: false,
-    graceful: false, queued: 0, gone: false, renewal: undefined, settling: undefined
+    graceful: false, queued: emptyDeviceQueue, gone: false, renewal: undefined, settling: undefined
   }
   const session = effect {
     const reader = try socket.reader
@@ -637,28 +732,27 @@ effect function serve(ports: RelayPorts, sessionId: string, socket: Socket.Socke
       const end = try ports.session.ended(sessionId)
       try Queue.offer(arrivals, { kind: "edge", input: { tag: end } })
     })
-    const devices: QueuedDevice[] = []
     let waitForClose: WaitingForProviderClose | undefined
     while (shell.relay.phase !== "RelayEnded" && !shell.gone) {
-      const next = waitForClose === undefined ? devices.shift() : undefined
+      const next = waitForClose === undefined ? shell.devices.shift() : undefined
       if (next !== undefined) {
         const progress = try deviceFrame(shell, ports, sessionId, arrivals, writer, next)
         if (progress.kind === "waiting") {
           waitForClose = progress
-          devices.unshift({ data: next.data, retried: true })
+          shell.devices.unshift({ ...next, retried: true })
           fork.scoped (effect {
             try sleep(Duration.millis(realtimeOpenBudget))
             try Queue.offer(arrivals, { kind: "writeTimeout", write: progress })
           })
-        } else {
-          shell.queued -= 1
+        } else if (progress.kind === "handled") {
+          freeQueueRoom(shell, next)
           if (progress.opens) fork.scoped openFirstWindow(shell, ports, sessionId, arrivals)
         }
         continue
       }
       const arrival = try Queue.take(arrivals)
       if (arrival.kind === "device") {
-        devices.push({ data: arrival.data, retried: false })
+        shell.devices.push({ data: arrival.data, frame: decodeDeviceFrame(arrival.data), retried: false })
         continue
       }
       if (arrival.kind === "writeTimeout") {

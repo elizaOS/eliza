@@ -36,7 +36,7 @@ lemma PageNavigatesBridge(s: SurfaceCommands, id: string, href: string, origin: 
     (if held(s, id, origin) then
        CommandChange(s, (var s_map := ProofLib.Filter((x: os__browser__surface__lifecycle_NativeSurface) => (x.id == id), s.host.surfaces); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var x := s_map[i_map]; NavigationRequested(id, x.realm, href))))
      else
-       CommandChange(afterHostChange(os__browser__surface__lifecycle_pageStarted(s.host, id, href), s.(controls := (var s_map := s.controls; seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var c := s_map[i_map]; (if forId(s, id, c) then c.(origin := origin, approval := Approval.NoApproval) else c))))), []))
+       CommandChange(afterHostChange(os__browser__surface__lifecycle_pageStarted(s.host, id, href), s.(controls := (var s_map := s.controls; seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var c := s_map[i_map]; (if forId(s, id, c) then c.(origin := origin, approval := Approval.NoApproval, fullscreen := false) else c))))), []))
 {}
 
 lemma LifecycleReconcileBridge(s: os__browser__surface__lifecycle_SurfaceHost, realm: os__browser__surface__lifecycle_Realm, desiredIds: seq<string>)
@@ -106,6 +106,38 @@ lemma OriginUnchanged(before: SurfaceCommands, via: string, after: SurfaceComman
   {
     var b0 :| b0 in before.controls && b0.gen == c.gen && c.origin == b0.origin;
     ControlByGenUnique(before, b, b0);
+  }
+}
+
+lemma TextKept(before: SurfaceCommands, via: string, after: SurfaceCommands)
+  requires alwaysEachSurfaceHasOneRecord(before) && alwaysTextStaysReadable(before)
+  requires forall c :: c in after.controls ==> exists b0 :: b0 in before.controls && b0.gen == c.gen && c.textZoom == b0.textZoom && c.muted == b0.muted
+  ensures alwaysTextStaysReadable(after)
+  ensures stepTextSizeAndSoundChangeOnlyAsTheAppAsks(before, via, after)
+{
+  hide *;
+  reveal alwaysTextStaysReadable, stepTextSizeAndSoundChangeOnlyAsTheAppAsks;
+  forall c, b | c in after.controls && b in before.controls && b.gen == c.gen
+    ensures b.textZoom == c.textZoom && b.muted == c.muted
+  {
+    var b0 :| b0 in before.controls && b0.gen == c.gen && c.textZoom == b0.textZoom && c.muted == b0.muted;
+    ControlByGenUnique(before, b, b0);
+  }
+}
+
+lemma ScreenKept(s: SurfaceCommands, controls: seq<SurfaceControl>, issued: int)
+  requires alwaysOnlyAShownRunningPageFillsTheScreen(s)
+  requires |controls| == |s.controls|
+  requires forall i :: 0 <= i < |controls| ==> controls[i].gen == s.controls[i].gen && (controls[i].fullscreen ==> s.controls[i].fullscreen)
+  ensures alwaysOnlyAShownRunningPageFillsTheScreen(s.(issued := issued, controls := controls))
+{
+  hide *;
+  reveal alwaysOnlyAShownRunningPageFillsTheScreen;
+  forall c | c in controls && c.fullscreen
+    ensures exists x :: x in s.host.surfaces && x.gen == c.gen && running(x)
+  {
+    var i :| 0 <= i < |controls| && controls[i] == c;
+    assert s.controls[i] in s.controls;
   }
 }
 
@@ -230,7 +262,10 @@ lemma AfterHostChangePreserves(host: os__browser__surface__lifecycle_SurfaceHost
     alwaysObservationsAreOnReadyPages(after) &&
     alwaysDialogsWaitOnShownRunningPages(after) &&
     stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, via, after) &&
-    (forall c :: c in after.controls ==> exists b :: b in s.controls && b.gen == c.gen && c.origin == b.origin && c.approval == b.approval)
+    alwaysTextStaysReadable(after) &&
+    alwaysOnlyAShownRunningPageFillsTheScreen(after) &&
+    stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, via, after) &&
+    (forall c :: c in after.controls ==> exists b :: b in s.controls && b.gen == c.gen && c.origin == b.origin && c.approval == b.approval && c.textZoom == b.textZoom && c.muted == b.muted)
 {
   AfterHostChangeBridge(host, s);
   var after := afterHostChange(host, s);
@@ -264,6 +299,7 @@ lemma AfterHostChangePreserves(host: os__browser__surface__lifecycle_SurfaceHost
     ProofLib.FilterLengthPointwise(eq, eq, s_map, after.controls);
   }
   OriginUnchanged(s, via, after);
+  TextKept(s, via, after);
 }
 
 lemma LoadPreserves(id: string, s: SurfaceCommands, via: string, approval: Approval, closesDialog: bool)
@@ -278,19 +314,25 @@ lemma LoadPreserves(id: string, s: SurfaceCommands, via: string, approval: Appro
     stepOnlyAShownLoadedPageIsReadOrDriven(s, via, after, []) &&
     stepAHistoryStepSpendsTheReferenceJustObserved(s, via, after, []) &&
     stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, via, after) &&
+    alwaysTextStaysReadable(after) &&
+    alwaysOnlyAShownRunningPageFillsTheScreen(after) &&
+    stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, via, after) &&
+    stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, after, []) &&
     stepAHeldNavigationIsReportedAndChangesNothing(s, via, after, [])
 {
   hide *;
-  reveal inv, load, refOf, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, load, refOf, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
   var after := load(id, s, approval, closesDialog);
   MapControlsKeepsOneRecord(s, after.controls, s.issued);
   forall c | c in after.controls
-    ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin
+    ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin && c.textZoom == b0.textZoom && c.muted == b0.muted
   {
     var i :| 0 <= i < |s.controls| && after.controls[i] == c;
     assert s.controls[i] in s.controls;
   }
   OriginUnchanged(s, via, after);
+  TextKept(s, via, after);
+  ScreenKept(s, after.controls, s.issued);
   UnchangedOtherControls(s, id, after.controls);
   SingleChangedSurface(s, via, after, id);
 }
@@ -300,7 +342,7 @@ lemma NavigateSingleChanged(s: SurfaceCommands, realm: os__browser__surface__lif
   ensures stepACommandChangesOnlyTheSurfaceItNames(s, "navigate", navigate(s, realm, id, href, origin))
 {
   hide *;
-  reveal inv, canNavigate, navigate, load, forId, keepValid, ready, mayHoldDialog, hostCommand, os__browser__surface__lifecycle_owns, os__browser__surface__lifecycle_alwaysIssuedOnce, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages;
+  reveal inv, canNavigate, navigate, load, forId, keepValid, ready, mayHoldDialog, running, hostCommand, os__browser__surface__lifecycle_owns, os__browser__surface__lifecycle_alwaysIssuedOnce, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, alwaysTextStaysReadable, alwaysOnlyAShownRunningPageFillsTheScreen;
   OneRecordBridge(s);
   var local_0 := s.host.(surfaces := (var s_map := s.host.surfaces; seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var x := s_map[i_map]; (if (x.id == id) then x.(page := os__browser__surface__lifecycle_Page(href, os__browser__surface__lifecycle_PageResult.PageLoading)) else x))));
   var local_1 := load(id, s, Approval.NoApproval, true);
@@ -342,14 +384,18 @@ lemma navigate_ensures(s: SurfaceCommands, realm: os__browser__surface__lifecycl
   ensures (inv(s) ==> canNavigate(s, realm, id, href, origin) ==> alwaysEachSurfaceHasOneRecord(navigate(s, realm, id, href, origin)))
   ensures (inv(s) ==> canNavigate(s, realm, id, href, origin) ==> alwaysObservationsAreOnReadyPages(navigate(s, realm, id, href, origin)))
   ensures (inv(s) ==> canNavigate(s, realm, id, href, origin) ==> alwaysDialogsWaitOnShownRunningPages(navigate(s, realm, id, href, origin)))
+  ensures (inv(s) ==> canNavigate(s, realm, id, href, origin) ==> alwaysTextStaysReadable(navigate(s, realm, id, href, origin)))
+  ensures (inv(s) ==> canNavigate(s, realm, id, href, origin) ==> alwaysOnlyAShownRunningPageFillsTheScreen(navigate(s, realm, id, href, origin)))
   ensures (inv(s) ==> canNavigate(s, realm, id, href, origin) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "navigate", navigate(s, realm, id, href, origin)))
   ensures (inv(s) ==> canNavigate(s, realm, id, href, origin) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "navigate", navigate(s, realm, id, href, origin), []))
   ensures (inv(s) ==> canNavigate(s, realm, id, href, origin) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "navigate", navigate(s, realm, id, href, origin), []))
+  ensures (inv(s) ==> canNavigate(s, realm, id, href, origin) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "navigate", navigate(s, realm, id, href, origin)))
+  ensures (inv(s) ==> canNavigate(s, realm, id, href, origin) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, navigate(s, realm, id, href, origin), []))
   ensures (inv(s) ==> canNavigate(s, realm, id, href, origin) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "navigate", navigate(s, realm, id, href, origin)))
   ensures (inv(s) ==> canNavigate(s, realm, id, href, origin) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "navigate", navigate(s, realm, id, href, origin), []))
 {
   hide *;
-  reveal inv, canNavigate, navigate, load, refOf, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAnInterceptingPageLeavesItsOriginOnlyAsApproved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, canNavigate, navigate, load, refOf, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, alwaysTextStaysReadable, alwaysOnlyAShownRunningPageFillsTheScreen, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAnInterceptingPageLeavesItsOriginOnlyAsApproved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
   if inv(s) && canNavigate(s, realm, id, href, origin) {
     OneRecordBridge(s);
     var local_0 := s.host.(surfaces := (var s_map := s.host.surfaces; seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var x := s_map[i_map]; (if (x.id == id) then x.(page := os__browser__surface__lifecycle_Page(href, os__browser__surface__lifecycle_PageResult.PageLoading)) else x))));
@@ -358,6 +404,14 @@ lemma navigate_ensures(s: SurfaceCommands, realm: os__browser__surface__lifecycl
     MapControlsKeepsOneRecord(s, mid.controls, s.issued);
     HostMapPreserves(s.host, local_0);
     AfterHostChangePreserves(local_0, mid, "navigate");
+    forall c | c in navigate(s, realm, id, href, origin).controls
+      ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.textZoom == b0.textZoom && c.muted == b0.muted
+    {
+      var m :| m in mid.controls && m.gen == c.gen && c.textZoom == m.textZoom && c.muted == m.muted;
+      var i :| 0 <= i < |s.controls| && mid.controls[i] == m;
+      assert s.controls[i] in s.controls;
+    }
+    TextKept(s, "navigate", navigate(s, realm, id, href, origin));
     NavigateSingleChanged(s, realm, id, href, origin);
   }
 }
@@ -366,9 +420,13 @@ lemma reloadSurface_ensures(s: SurfaceCommands, realm: os__browser__surface__lif
   ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> alwaysEachSurfaceHasOneRecord(reloadSurface(s, realm, id)))
   ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> alwaysObservationsAreOnReadyPages(reloadSurface(s, realm, id)))
   ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> alwaysDialogsWaitOnShownRunningPages(reloadSurface(s, realm, id)))
+  ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> alwaysTextStaysReadable(reloadSurface(s, realm, id)))
+  ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> alwaysOnlyAShownRunningPageFillsTheScreen(reloadSurface(s, realm, id)))
   ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "reloadSurface", reloadSurface(s, realm, id)))
   ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "reloadSurface", reloadSurface(s, realm, id), []))
   ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "reloadSurface", reloadSurface(s, realm, id), []))
+  ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "reloadSurface", reloadSurface(s, realm, id)))
+  ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, reloadSurface(s, realm, id), []))
   ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "reloadSurface", reloadSurface(s, realm, id)))
   ensures (inv(s) ==> canReloadSurface(s, realm, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "reloadSurface", reloadSurface(s, realm, id), []))
 {
@@ -381,9 +439,13 @@ lemma goBack_ensures(s: SurfaceCommands, realm: os__browser__surface__lifecycle_
   ensures (inv(s) ==> canGoBack(s, realm, id, origin) ==> alwaysEachSurfaceHasOneRecord(goBack(s, realm, id, origin)))
   ensures (inv(s) ==> canGoBack(s, realm, id, origin) ==> alwaysObservationsAreOnReadyPages(goBack(s, realm, id, origin)))
   ensures (inv(s) ==> canGoBack(s, realm, id, origin) ==> alwaysDialogsWaitOnShownRunningPages(goBack(s, realm, id, origin)))
+  ensures (inv(s) ==> canGoBack(s, realm, id, origin) ==> alwaysTextStaysReadable(goBack(s, realm, id, origin)))
+  ensures (inv(s) ==> canGoBack(s, realm, id, origin) ==> alwaysOnlyAShownRunningPageFillsTheScreen(goBack(s, realm, id, origin)))
   ensures (inv(s) ==> canGoBack(s, realm, id, origin) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "goBack", goBack(s, realm, id, origin)))
   ensures (inv(s) ==> canGoBack(s, realm, id, origin) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "goBack", goBack(s, realm, id, origin), []))
   ensures (inv(s) ==> canGoBack(s, realm, id, origin) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "goBack", goBack(s, realm, id, origin), []))
+  ensures (inv(s) ==> canGoBack(s, realm, id, origin) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "goBack", goBack(s, realm, id, origin)))
+  ensures (inv(s) ==> canGoBack(s, realm, id, origin) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, goBack(s, realm, id, origin), []))
   ensures (inv(s) ==> canGoBack(s, realm, id, origin) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "goBack", goBack(s, realm, id, origin)))
   ensures (inv(s) ==> canGoBack(s, realm, id, origin) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "goBack", goBack(s, realm, id, origin), []))
 {
@@ -396,9 +458,13 @@ lemma goForward_ensures(s: SurfaceCommands, realm: os__browser__surface__lifecyc
   ensures (inv(s) ==> canGoForward(s, realm, id, origin) ==> alwaysEachSurfaceHasOneRecord(goForward(s, realm, id, origin)))
   ensures (inv(s) ==> canGoForward(s, realm, id, origin) ==> alwaysObservationsAreOnReadyPages(goForward(s, realm, id, origin)))
   ensures (inv(s) ==> canGoForward(s, realm, id, origin) ==> alwaysDialogsWaitOnShownRunningPages(goForward(s, realm, id, origin)))
+  ensures (inv(s) ==> canGoForward(s, realm, id, origin) ==> alwaysTextStaysReadable(goForward(s, realm, id, origin)))
+  ensures (inv(s) ==> canGoForward(s, realm, id, origin) ==> alwaysOnlyAShownRunningPageFillsTheScreen(goForward(s, realm, id, origin)))
   ensures (inv(s) ==> canGoForward(s, realm, id, origin) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "goForward", goForward(s, realm, id, origin)))
   ensures (inv(s) ==> canGoForward(s, realm, id, origin) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "goForward", goForward(s, realm, id, origin), []))
   ensures (inv(s) ==> canGoForward(s, realm, id, origin) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "goForward", goForward(s, realm, id, origin), []))
+  ensures (inv(s) ==> canGoForward(s, realm, id, origin) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "goForward", goForward(s, realm, id, origin)))
+  ensures (inv(s) ==> canGoForward(s, realm, id, origin) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, goForward(s, realm, id, origin), []))
   ensures (inv(s) ==> canGoForward(s, realm, id, origin) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "goForward", goForward(s, realm, id, origin)))
   ensures (inv(s) ==> canGoForward(s, realm, id, origin) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "goForward", goForward(s, realm, id, origin), []))
 {
@@ -411,9 +477,13 @@ lemma stopLoading_ensures(s: SurfaceCommands, realm: os__browser__surface__lifec
   ensures (inv(s) ==> canStopLoading(s, realm, id) ==> alwaysEachSurfaceHasOneRecord(stopLoading(s, realm, id)))
   ensures (inv(s) ==> canStopLoading(s, realm, id) ==> alwaysObservationsAreOnReadyPages(stopLoading(s, realm, id)))
   ensures (inv(s) ==> canStopLoading(s, realm, id) ==> alwaysDialogsWaitOnShownRunningPages(stopLoading(s, realm, id)))
+  ensures (inv(s) ==> canStopLoading(s, realm, id) ==> alwaysTextStaysReadable(stopLoading(s, realm, id)))
+  ensures (inv(s) ==> canStopLoading(s, realm, id) ==> alwaysOnlyAShownRunningPageFillsTheScreen(stopLoading(s, realm, id)))
   ensures (inv(s) ==> canStopLoading(s, realm, id) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "stopLoading", stopLoading(s, realm, id)))
   ensures (inv(s) ==> canStopLoading(s, realm, id) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "stopLoading", stopLoading(s, realm, id), []))
   ensures (inv(s) ==> canStopLoading(s, realm, id) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "stopLoading", stopLoading(s, realm, id), []))
+  ensures (inv(s) ==> canStopLoading(s, realm, id) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "stopLoading", stopLoading(s, realm, id)))
+  ensures (inv(s) ==> canStopLoading(s, realm, id) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, stopLoading(s, realm, id), []))
   ensures (inv(s) ==> canStopLoading(s, realm, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "stopLoading", stopLoading(s, realm, id)))
   ensures (inv(s) ==> canStopLoading(s, realm, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "stopLoading", stopLoading(s, realm, id), []))
 {
@@ -426,14 +496,18 @@ lemma learnSupport_ensures(s: SurfaceCommands, isolatedRenderer: bool, multiProf
   ensures (inv(s) ==> canLearnSupport(s) ==> alwaysEachSurfaceHasOneRecord(learnSupport(s, isolatedRenderer, multiProfile)))
   ensures (inv(s) ==> canLearnSupport(s) ==> alwaysObservationsAreOnReadyPages(learnSupport(s, isolatedRenderer, multiProfile)))
   ensures (inv(s) ==> canLearnSupport(s) ==> alwaysDialogsWaitOnShownRunningPages(learnSupport(s, isolatedRenderer, multiProfile)))
+  ensures (inv(s) ==> canLearnSupport(s) ==> alwaysTextStaysReadable(learnSupport(s, isolatedRenderer, multiProfile)))
+  ensures (inv(s) ==> canLearnSupport(s) ==> alwaysOnlyAShownRunningPageFillsTheScreen(learnSupport(s, isolatedRenderer, multiProfile)))
   ensures (inv(s) ==> canLearnSupport(s) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "learnSupport", learnSupport(s, isolatedRenderer, multiProfile)))
   ensures (inv(s) ==> canLearnSupport(s) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "learnSupport", learnSupport(s, isolatedRenderer, multiProfile), []))
   ensures (inv(s) ==> canLearnSupport(s) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "learnSupport", learnSupport(s, isolatedRenderer, multiProfile), []))
+  ensures (inv(s) ==> canLearnSupport(s) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "learnSupport", learnSupport(s, isolatedRenderer, multiProfile)))
+  ensures (inv(s) ==> canLearnSupport(s) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, learnSupport(s, isolatedRenderer, multiProfile), []))
   ensures (inv(s) ==> canLearnSupport(s) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "learnSupport", learnSupport(s, isolatedRenderer, multiProfile)))
   ensures (inv(s) ==> canLearnSupport(s) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "learnSupport", learnSupport(s, isolatedRenderer, multiProfile), []))
 {
   hide *;
-  reveal inv, canLearnSupport, learnSupport, os__browser__surface__lifecycle_learnSupport, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, canLearnSupport, learnSupport, os__browser__surface__lifecycle_learnSupport, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
   if inv(s) && canLearnSupport(s) {
     OneRecordBridge(s);
     var host := os__browser__surface__lifecycle_learnSupport(s.host, isolatedRenderer, multiProfile);
@@ -446,14 +520,18 @@ lemma reconcileOwner_ensures(s: SurfaceCommands, realm: os__browser__surface__li
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> alwaysEachSurfaceHasOneRecord(reconcileOwner(s, realm, desiredIds)))
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> alwaysObservationsAreOnReadyPages(reconcileOwner(s, realm, desiredIds)))
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> alwaysDialogsWaitOnShownRunningPages(reconcileOwner(s, realm, desiredIds)))
+  ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> alwaysTextStaysReadable(reconcileOwner(s, realm, desiredIds)))
+  ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> alwaysOnlyAShownRunningPageFillsTheScreen(reconcileOwner(s, realm, desiredIds)))
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds)))
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds), []))
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds), []))
+  ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds)))
+  ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, reconcileOwner(s, realm, desiredIds), []))
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds)))
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds), []))
 {
   hide *;
-  reveal inv, canReconcileOwner, reconcileOwner, os__browser__surface__lifecycle_alwaysIssuedOnce, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, canReconcileOwner, reconcileOwner, os__browser__surface__lifecycle_alwaysIssuedOnce, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
   if inv(s) && canReconcileOwner(s, realm, desiredIds) {
     OneRecordBridge(s);
     LifecycleReconcileBridge(s.host, realm, desiredIds);
@@ -480,7 +558,7 @@ lemma CreateSurfaceMidFacts(s: SurfaceCommands, realm: os__browser__surface__lif
     var mid := afterHostChange(host, s);
     os__browser__surface__lifecycle_alwaysIssuedOnce(host) &&
     (forall x :: x in host.surfaces ==> |ProofLib.Filter((y: os__browser__surface__lifecycle_NativeSurface) => (y.id == x.id), host.surfaces)| == 1) &&
-    (forall c :: c in mid.controls ==> exists b :: b in s.controls && b.gen == c.gen && c.origin == b.origin && (exists x :: x in host.surfaces && x.gen == c.gen && c == keepValid(b, x))) &&
+    (forall c :: c in mid.controls ==> exists b :: b in s.controls && b.gen == c.gen && c.origin == b.origin && c.textZoom == b.textZoom && c.muted == b.muted && (exists x :: x in host.surfaces && x.gen == c.gen && c == keepValid(b, x))) &&
     (forall x :: x in s.host.surfaces ==> |ProofLib.Filter((c: SurfaceControl) => (c.gen == x.gen), mid.controls)| == 1)
 {
   hide *;
@@ -527,26 +605,30 @@ lemma CreateSurfaceMidFacts(s: SurfaceCommands, realm: os__browser__surface__lif
   }
 }
 
-lemma createSurface_ensures(s: SurfaceCommands, realm: os__browser__surface__lifecycle_Realm, id: string, policy: os__browser__surface__lifecycle_SurfacePolicy, url: string, origin: string)
-  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin) ==> alwaysEachSurfaceHasOneRecord(createSurface(s, realm, id, policy, url, origin)))
-  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin) ==> alwaysObservationsAreOnReadyPages(createSurface(s, realm, id, policy, url, origin)))
-  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin) ==> alwaysDialogsWaitOnShownRunningPages(createSurface(s, realm, id, policy, url, origin)))
-  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "createSurface", createSurface(s, realm, id, policy, url, origin)))
-  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "createSurface", createSurface(s, realm, id, policy, url, origin), []))
-  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "createSurface", createSurface(s, realm, id, policy, url, origin), []))
-  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "createSurface", createSurface(s, realm, id, policy, url, origin)))
-  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "createSurface", createSurface(s, realm, id, policy, url, origin), []))
+lemma createSurface_ensures(s: SurfaceCommands, realm: os__browser__surface__lifecycle_Realm, id: string, policy: os__browser__surface__lifecycle_SurfacePolicy, url: string, origin: string, textZoom: int)
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin, textZoom) ==> alwaysEachSurfaceHasOneRecord(createSurface(s, realm, id, policy, url, origin, textZoom)))
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin, textZoom) ==> alwaysObservationsAreOnReadyPages(createSurface(s, realm, id, policy, url, origin, textZoom)))
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin, textZoom) ==> alwaysDialogsWaitOnShownRunningPages(createSurface(s, realm, id, policy, url, origin, textZoom)))
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin, textZoom) ==> alwaysTextStaysReadable(createSurface(s, realm, id, policy, url, origin, textZoom)))
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin, textZoom) ==> alwaysOnlyAShownRunningPageFillsTheScreen(createSurface(s, realm, id, policy, url, origin, textZoom)))
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin, textZoom) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "createSurface", createSurface(s, realm, id, policy, url, origin, textZoom)))
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin, textZoom) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "createSurface", createSurface(s, realm, id, policy, url, origin, textZoom), []))
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin, textZoom) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "createSurface", createSurface(s, realm, id, policy, url, origin, textZoom), []))
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin, textZoom) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "createSurface", createSurface(s, realm, id, policy, url, origin, textZoom)))
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin, textZoom) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, createSurface(s, realm, id, policy, url, origin, textZoom), []))
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin, textZoom) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "createSurface", createSurface(s, realm, id, policy, url, origin, textZoom)))
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url, origin, textZoom) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "createSurface", createSurface(s, realm, id, policy, url, origin, textZoom), []))
 {
   hide *;
-  reveal inv, canCreateSurface, createSurface, os__browser__surface__lifecycle_createSurface, os__browser__surface__lifecycle_alwaysIssuedOnce, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, keepValid, ready, mayHoldDialog, refOf, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAnInterceptingPageLeavesItsOriginOnlyAsApproved, stepAHeldNavigationIsReportedAndChangesNothing;
-  if inv(s) && canCreateSurface(s, realm, id, policy, url, origin) {
+  reveal inv, canCreateSurface, createSurface, os__browser__surface__lifecycle_createSurface, os__browser__surface__lifecycle_alwaysIssuedOnce, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, alwaysTextStaysReadable, alwaysOnlyAShownRunningPageFillsTheScreen, stepTextSizeAndSoundChangeOnlyAsTheAppAsks, keepValid, ready, mayHoldDialog, running, refOf, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAnInterceptingPageLeavesItsOriginOnlyAsApproved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
+  if inv(s) && canCreateSurface(s, realm, id, policy, url, origin, textZoom) {
     CreateSurfaceMidFacts(s, realm, id, policy, url);
     OneRecordBridge(s);
     var host := os__browser__surface__lifecycle_createSurface(s.host, realm, id, policy, url);
     var mid := afterHostChange(host, s);
-    var after := createSurface(s, realm, id, policy, url, origin);
+    var after := createSurface(s, realm, id, policy, url, origin, textZoom);
     var newSurf := os__browser__surface__lifecycle_NativeSurface(id, realm, (s.host.issued + 1), policy, false, false, false, os__browser__surface__lifecycle_HostRect(0, 0, 0, 0), os__browser__surface__lifecycle_OuterClip(0, 0, 0, 0, 0, 0, 0, 0), [], os__browser__surface__lifecycle_Page(url, os__browser__surface__lifecycle_PageResult.PageLoading));
-    var newCtrl := SurfaceControl((s.host.issued + 1), origin, Approval.NoApproval, HistoryObservation.NotObserved, false);
+    var newCtrl := SurfaceControl((s.host.issued + 1), origin, Approval.NoApproval, HistoryObservation.NotObserved, false, textZoom, false, false);
     assert after.host == host && after.issued == s.issued && after.controls == mid.controls + [newCtrl] by {
       reveal afterHostChange;
     }
@@ -561,10 +643,10 @@ lemma createSurface_ensures(s: SurfaceCommands, realm: os__browser__surface__lif
       }
     }
     forall c, b | c in after.controls && b in s.controls && b.gen == c.gen
-      ensures b.origin == c.origin
+      ensures b.origin == c.origin && b.textZoom == c.textZoom && b.muted == c.muted
     {
       assert c in mid.controls;
-      var b0 :| b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin;
+      var b0 :| b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin && c.textZoom == b0.textZoom && c.muted == b0.muted;
       ControlByGenUnique(s, b, b0);
     }
   }
@@ -574,14 +656,18 @@ lemma presentSurface_ensures(s: SurfaceCommands, realm: os__browser__surface__li
   ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> alwaysEachSurfaceHasOneRecord(presentSurface(s, realm, id)))
   ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> alwaysObservationsAreOnReadyPages(presentSurface(s, realm, id)))
   ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> alwaysDialogsWaitOnShownRunningPages(presentSurface(s, realm, id)))
+  ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> alwaysTextStaysReadable(presentSurface(s, realm, id)))
+  ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> alwaysOnlyAShownRunningPageFillsTheScreen(presentSurface(s, realm, id)))
   ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "presentSurface", presentSurface(s, realm, id)))
   ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "presentSurface", presentSurface(s, realm, id), []))
   ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "presentSurface", presentSurface(s, realm, id), []))
+  ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "presentSurface", presentSurface(s, realm, id)))
+  ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, presentSurface(s, realm, id), []))
   ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "presentSurface", presentSurface(s, realm, id)))
   ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "presentSurface", presentSurface(s, realm, id), []))
 {
   hide *;
-  reveal inv, canPresentSurface, presentSurface, os__browser__surface__lifecycle_presentSurface, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, canPresentSurface, presentSurface, os__browser__surface__lifecycle_presentSurface, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
   if inv(s) && canPresentSurface(s, realm, id) {
     OneRecordBridge(s);
     var host := os__browser__surface__lifecycle_presentSurface(s.host, realm, id);
@@ -594,14 +680,18 @@ lemma pauseSurface_ensures(s: SurfaceCommands, realm: os__browser__surface__life
   ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> alwaysEachSurfaceHasOneRecord(pauseSurface(s, realm, id)))
   ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> alwaysObservationsAreOnReadyPages(pauseSurface(s, realm, id)))
   ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> alwaysDialogsWaitOnShownRunningPages(pauseSurface(s, realm, id)))
+  ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> alwaysTextStaysReadable(pauseSurface(s, realm, id)))
+  ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> alwaysOnlyAShownRunningPageFillsTheScreen(pauseSurface(s, realm, id)))
   ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "pauseSurface", pauseSurface(s, realm, id)))
   ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "pauseSurface", pauseSurface(s, realm, id), []))
   ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "pauseSurface", pauseSurface(s, realm, id), []))
+  ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "pauseSurface", pauseSurface(s, realm, id)))
+  ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, pauseSurface(s, realm, id), []))
   ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "pauseSurface", pauseSurface(s, realm, id)))
   ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "pauseSurface", pauseSurface(s, realm, id), []))
 {
   hide *;
-  reveal inv, canPauseSurface, pauseSurface, os__browser__surface__lifecycle_pauseSurface, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, canPauseSurface, pauseSurface, os__browser__surface__lifecycle_pauseSurface, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
   if inv(s) && canPauseSurface(s, realm, id) {
     OneRecordBridge(s);
     var host := os__browser__surface__lifecycle_pauseSurface(s.host, realm, id);
@@ -614,14 +704,18 @@ lemma resumeSurface_ensures(s: SurfaceCommands, realm: os__browser__surface__lif
   ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> alwaysEachSurfaceHasOneRecord(resumeSurface(s, realm, id)))
   ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> alwaysObservationsAreOnReadyPages(resumeSurface(s, realm, id)))
   ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> alwaysDialogsWaitOnShownRunningPages(resumeSurface(s, realm, id)))
+  ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> alwaysTextStaysReadable(resumeSurface(s, realm, id)))
+  ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> alwaysOnlyAShownRunningPageFillsTheScreen(resumeSurface(s, realm, id)))
   ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "resumeSurface", resumeSurface(s, realm, id)))
   ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "resumeSurface", resumeSurface(s, realm, id), []))
   ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "resumeSurface", resumeSurface(s, realm, id), []))
+  ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "resumeSurface", resumeSurface(s, realm, id)))
+  ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, resumeSurface(s, realm, id), []))
   ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "resumeSurface", resumeSurface(s, realm, id)))
   ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "resumeSurface", resumeSurface(s, realm, id), []))
 {
   hide *;
-  reveal inv, canResumeSurface, resumeSurface, os__browser__surface__lifecycle_resumeSurface, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, canResumeSurface, resumeSurface, os__browser__surface__lifecycle_resumeSurface, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
   if inv(s) && canResumeSurface(s, realm, id) {
     OneRecordBridge(s);
     var host := os__browser__surface__lifecycle_resumeSurface(s.host, realm, id);
@@ -634,14 +728,18 @@ lemma destroySurface_ensures(s: SurfaceCommands, realm: os__browser__surface__li
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> alwaysEachSurfaceHasOneRecord(destroySurface(s, realm, id)))
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> alwaysObservationsAreOnReadyPages(destroySurface(s, realm, id)))
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> alwaysDialogsWaitOnShownRunningPages(destroySurface(s, realm, id)))
+  ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> alwaysTextStaysReadable(destroySurface(s, realm, id)))
+  ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> alwaysOnlyAShownRunningPageFillsTheScreen(destroySurface(s, realm, id)))
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "destroySurface", destroySurface(s, realm, id)))
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "destroySurface", destroySurface(s, realm, id), []))
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "destroySurface", destroySurface(s, realm, id), []))
+  ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "destroySurface", destroySurface(s, realm, id)))
+  ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, destroySurface(s, realm, id), []))
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "destroySurface", destroySurface(s, realm, id)))
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "destroySurface", destroySurface(s, realm, id), []))
 {
   hide *;
-  reveal inv, canDestroySurface, destroySurface, os__browser__surface__lifecycle_alwaysIssuedOnce, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, canDestroySurface, destroySurface, os__browser__surface__lifecycle_alwaysIssuedOnce, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
   if inv(s) && canDestroySurface(s, realm, id) {
     OneRecordBridge(s);
     LifecycleDestroyBridge(s.host, realm, id);
@@ -664,14 +762,18 @@ lemma pageFinished_ensures(s: SurfaceCommands, id: string)
   ensures (inv(s) ==> canPageFinished(s, id) ==> alwaysEachSurfaceHasOneRecord(pageFinished(s, id)))
   ensures (inv(s) ==> canPageFinished(s, id) ==> alwaysObservationsAreOnReadyPages(pageFinished(s, id)))
   ensures (inv(s) ==> canPageFinished(s, id) ==> alwaysDialogsWaitOnShownRunningPages(pageFinished(s, id)))
+  ensures (inv(s) ==> canPageFinished(s, id) ==> alwaysTextStaysReadable(pageFinished(s, id)))
+  ensures (inv(s) ==> canPageFinished(s, id) ==> alwaysOnlyAShownRunningPageFillsTheScreen(pageFinished(s, id)))
   ensures (inv(s) ==> canPageFinished(s, id) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "pageFinished", pageFinished(s, id)))
   ensures (inv(s) ==> canPageFinished(s, id) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "pageFinished", pageFinished(s, id), []))
   ensures (inv(s) ==> canPageFinished(s, id) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "pageFinished", pageFinished(s, id), []))
+  ensures (inv(s) ==> canPageFinished(s, id) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "pageFinished", pageFinished(s, id)))
+  ensures (inv(s) ==> canPageFinished(s, id) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, pageFinished(s, id), []))
   ensures (inv(s) ==> canPageFinished(s, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "pageFinished", pageFinished(s, id)))
   ensures (inv(s) ==> canPageFinished(s, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "pageFinished", pageFinished(s, id), []))
 {
   hide *;
-  reveal inv, canPageFinished, pageFinished, os__browser__surface__lifecycle_pageFinished, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, canPageFinished, pageFinished, os__browser__surface__lifecycle_pageFinished, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
   if inv(s) && canPageFinished(s, id) {
     OneRecordBridge(s);
     var host := os__browser__surface__lifecycle_pageFinished(s.host, id).state;
@@ -684,25 +786,31 @@ lemma dialogOpened_ensures(s: SurfaceCommands, id: string)
   ensures (inv(s) ==> canDialogOpened(s, id) ==> alwaysEachSurfaceHasOneRecord(dialogOpened(s, id)))
   ensures (inv(s) ==> canDialogOpened(s, id) ==> alwaysObservationsAreOnReadyPages(dialogOpened(s, id)))
   ensures (inv(s) ==> canDialogOpened(s, id) ==> alwaysDialogsWaitOnShownRunningPages(dialogOpened(s, id)))
+  ensures (inv(s) ==> canDialogOpened(s, id) ==> alwaysTextStaysReadable(dialogOpened(s, id)))
+  ensures (inv(s) ==> canDialogOpened(s, id) ==> alwaysOnlyAShownRunningPageFillsTheScreen(dialogOpened(s, id)))
   ensures (inv(s) ==> canDialogOpened(s, id) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "dialogOpened", dialogOpened(s, id)))
   ensures (inv(s) ==> canDialogOpened(s, id) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "dialogOpened", dialogOpened(s, id), []))
   ensures (inv(s) ==> canDialogOpened(s, id) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "dialogOpened", dialogOpened(s, id), []))
+  ensures (inv(s) ==> canDialogOpened(s, id) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "dialogOpened", dialogOpened(s, id)))
+  ensures (inv(s) ==> canDialogOpened(s, id) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, dialogOpened(s, id), []))
   ensures (inv(s) ==> canDialogOpened(s, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "dialogOpened", dialogOpened(s, id)))
   ensures (inv(s) ==> canDialogOpened(s, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "dialogOpened", dialogOpened(s, id), []))
 {
   hide *;
-  reveal inv, canDialogOpened, dialogOpened, forId, os__browser__surface__lifecycle_alwaysIssuedOnce, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, canDialogOpened, dialogOpened, forId, os__browser__surface__lifecycle_alwaysIssuedOnce, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
   if inv(s) && canDialogOpened(s, id) {
     OneRecordBridge(s);
     var after := dialogOpened(s, id);
     MapControlsKeepsOneRecord(s, after.controls, s.issued);
     forall c | c in after.controls
-      ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin
+      ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin && c.textZoom == b0.textZoom && c.muted == b0.muted
     {
       var i :| 0 <= i < |s.controls| && after.controls[i] == c;
       assert s.controls[i] in s.controls;
     }
     OriginUnchanged(s, "dialogOpened", after);
+    TextKept(s, "dialogOpened", after);
+    ScreenKept(s, after.controls, s.issued);
   }
 }
 
@@ -710,24 +818,30 @@ lemma dialogClosed_ensures(s: SurfaceCommands, id: string)
   ensures (inv(s) ==> canDialogClosed(s, id) ==> alwaysEachSurfaceHasOneRecord(dialogClosed(s, id)))
   ensures (inv(s) ==> canDialogClosed(s, id) ==> alwaysObservationsAreOnReadyPages(dialogClosed(s, id)))
   ensures (inv(s) ==> canDialogClosed(s, id) ==> alwaysDialogsWaitOnShownRunningPages(dialogClosed(s, id)))
+  ensures (inv(s) ==> canDialogClosed(s, id) ==> alwaysTextStaysReadable(dialogClosed(s, id)))
+  ensures (inv(s) ==> canDialogClosed(s, id) ==> alwaysOnlyAShownRunningPageFillsTheScreen(dialogClosed(s, id)))
   ensures (inv(s) ==> canDialogClosed(s, id) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "dialogClosed", dialogClosed(s, id)))
   ensures (inv(s) ==> canDialogClosed(s, id) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "dialogClosed", dialogClosed(s, id), []))
   ensures (inv(s) ==> canDialogClosed(s, id) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "dialogClosed", dialogClosed(s, id), []))
+  ensures (inv(s) ==> canDialogClosed(s, id) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "dialogClosed", dialogClosed(s, id)))
+  ensures (inv(s) ==> canDialogClosed(s, id) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, dialogClosed(s, id), []))
   ensures (inv(s) ==> canDialogClosed(s, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "dialogClosed", dialogClosed(s, id)))
   ensures (inv(s) ==> canDialogClosed(s, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "dialogClosed", dialogClosed(s, id), []))
 {
   hide *;
-  reveal inv, dialogClosed, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, dialogClosed, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
   if inv(s) && canDialogClosed(s, id) {
     var after := dialogClosed(s, id);
     MapControlsKeepsOneRecord(s, after.controls, s.issued);
     forall c | c in after.controls
-      ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin
+      ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin && c.textZoom == b0.textZoom && c.muted == b0.muted
     {
       var i :| 0 <= i < |s.controls| && after.controls[i] == c;
       assert s.controls[i] in s.controls;
     }
     OriginUnchanged(s, "dialogClosed", after);
+    TextKept(s, "dialogClosed", after);
+    ScreenKept(s, after.controls, s.issued);
   }
 }
 
@@ -735,9 +849,13 @@ lemma readPage_ensures(s: SurfaceCommands, realm: os__browser__surface__lifecycl
   ensures (inv(s) ==> canReadPage(s, realm, id) ==> alwaysEachSurfaceHasOneRecord(readPage(s, realm, id).state))
   ensures (inv(s) ==> canReadPage(s, realm, id) ==> alwaysObservationsAreOnReadyPages(readPage(s, realm, id).state))
   ensures (inv(s) ==> canReadPage(s, realm, id) ==> alwaysDialogsWaitOnShownRunningPages(readPage(s, realm, id).state))
+  ensures (inv(s) ==> canReadPage(s, realm, id) ==> alwaysTextStaysReadable(readPage(s, realm, id).state))
+  ensures (inv(s) ==> canReadPage(s, realm, id) ==> alwaysOnlyAShownRunningPageFillsTheScreen(readPage(s, realm, id).state))
   ensures (inv(s) ==> canReadPage(s, realm, id) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "readPage", readPage(s, realm, id).state))
   ensures (inv(s) ==> canReadPage(s, realm, id) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "readPage", readPage(s, realm, id).state, readPage(s, realm, id).out))
   ensures (inv(s) ==> canReadPage(s, realm, id) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "readPage", readPage(s, realm, id).state, readPage(s, realm, id).out))
+  ensures (inv(s) ==> canReadPage(s, realm, id) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "readPage", readPage(s, realm, id).state))
+  ensures (inv(s) ==> canReadPage(s, realm, id) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, readPage(s, realm, id).state, readPage(s, realm, id).out))
   ensures (inv(s) ==> canReadPage(s, realm, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "readPage", readPage(s, realm, id).state))
   ensures (inv(s) ==> canReadPage(s, realm, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "readPage", readPage(s, realm, id).state, readPage(s, realm, id).out))
 {
@@ -745,6 +863,7 @@ lemma readPage_ensures(s: SurfaceCommands, realm: os__browser__surface__lifecycl
     ReadPageBridge(s, realm, id);
     SingleChangedSurface(s, "readPage", s, id);
     OriginUnchanged(s, "readPage", s);
+    TextKept(s, "readPage", s);
   }
 }
 
@@ -752,15 +871,20 @@ lemma controlPage_ensures(s: SurfaceCommands, realm: os__browser__surface__lifec
   ensures (inv(s) ==> canControlPage(s, realm, id) ==> alwaysEachSurfaceHasOneRecord(controlPage(s, realm, id).state))
   ensures (inv(s) ==> canControlPage(s, realm, id) ==> alwaysObservationsAreOnReadyPages(controlPage(s, realm, id).state))
   ensures (inv(s) ==> canControlPage(s, realm, id) ==> alwaysDialogsWaitOnShownRunningPages(controlPage(s, realm, id).state))
+  ensures (inv(s) ==> canControlPage(s, realm, id) ==> alwaysTextStaysReadable(controlPage(s, realm, id).state))
+  ensures (inv(s) ==> canControlPage(s, realm, id) ==> alwaysOnlyAShownRunningPageFillsTheScreen(controlPage(s, realm, id).state))
   ensures (inv(s) ==> canControlPage(s, realm, id) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "controlPage", controlPage(s, realm, id).state))
   ensures (inv(s) ==> canControlPage(s, realm, id) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "controlPage", controlPage(s, realm, id).state, controlPage(s, realm, id).out))
   ensures (inv(s) ==> canControlPage(s, realm, id) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "controlPage", controlPage(s, realm, id).state, controlPage(s, realm, id).out))
+  ensures (inv(s) ==> canControlPage(s, realm, id) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "controlPage", controlPage(s, realm, id).state))
+  ensures (inv(s) ==> canControlPage(s, realm, id) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, controlPage(s, realm, id).state, controlPage(s, realm, id).out))
   ensures (inv(s) ==> canControlPage(s, realm, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "controlPage", controlPage(s, realm, id).state))
   ensures (inv(s) ==> canControlPage(s, realm, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "controlPage", controlPage(s, realm, id).state, controlPage(s, realm, id).out))
 {
   if inv(s) && canControlPage(s, realm, id) {
     SingleChangedSurface(s, "controlPage", s, id);
     OriginUnchanged(s, "controlPage", s);
+    TextKept(s, "controlPage", s);
   }
 }
 
@@ -771,10 +895,11 @@ lemma ObserveHistoryCore(s: SurfaceCommands, realm: os__browser__surface__lifecy
     alwaysDialogsWaitOnShownRunningPages(after.state) &&
     stepOnlyAShownLoadedPageIsReadOrDriven(s, "observeHistory", after.state, after.out) &&
     stepAHistoryStepSpendsTheReferenceJustObserved(s, "observeHistory", after.state, after.out) &&
-    stepAHeldNavigationIsReportedAndChangesNothing(s, "observeHistory", after.state, after.out)
+    stepAHeldNavigationIsReportedAndChangesNothing(s, "observeHistory", after.state, after.out) &&
+    stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, after.state, after.out)
 {
   hide *;
-  reveal inv, canObserveHistory, canControlPage, observeHistory, os__browser__surface__lifecycle_owns, os__browser__surface__lifecycle_alwaysIssuedOnce, forId, ready, refOf, shownAndLoaded, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, canObserveHistory, canControlPage, observeHistory, os__browser__surface__lifecycle_owns, os__browser__surface__lifecycle_alwaysIssuedOnce, forId, ready, refOf, shownAndLoaded, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
   OneRecordBridge(s);
 }
 
@@ -782,9 +907,13 @@ lemma observeHistory_ensures(s: SurfaceCommands, realm: os__browser__surface__li
   ensures (inv(s) ==> canObserveHistory(s, realm, id) ==> alwaysEachSurfaceHasOneRecord(observeHistory(s, realm, id).state))
   ensures (inv(s) ==> canObserveHistory(s, realm, id) ==> alwaysObservationsAreOnReadyPages(observeHistory(s, realm, id).state))
   ensures (inv(s) ==> canObserveHistory(s, realm, id) ==> alwaysDialogsWaitOnShownRunningPages(observeHistory(s, realm, id).state))
+  ensures (inv(s) ==> canObserveHistory(s, realm, id) ==> alwaysTextStaysReadable(observeHistory(s, realm, id).state))
+  ensures (inv(s) ==> canObserveHistory(s, realm, id) ==> alwaysOnlyAShownRunningPageFillsTheScreen(observeHistory(s, realm, id).state))
   ensures (inv(s) ==> canObserveHistory(s, realm, id) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "observeHistory", observeHistory(s, realm, id).state))
   ensures (inv(s) ==> canObserveHistory(s, realm, id) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "observeHistory", observeHistory(s, realm, id).state, observeHistory(s, realm, id).out))
   ensures (inv(s) ==> canObserveHistory(s, realm, id) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "observeHistory", observeHistory(s, realm, id).state, observeHistory(s, realm, id).out))
+  ensures (inv(s) ==> canObserveHistory(s, realm, id) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "observeHistory", observeHistory(s, realm, id).state))
+  ensures (inv(s) ==> canObserveHistory(s, realm, id) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, observeHistory(s, realm, id).state, observeHistory(s, realm, id).out))
   ensures (inv(s) ==> canObserveHistory(s, realm, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "observeHistory", observeHistory(s, realm, id).state))
   ensures (inv(s) ==> canObserveHistory(s, realm, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "observeHistory", observeHistory(s, realm, id).state, observeHistory(s, realm, id).out))
 {
@@ -795,12 +924,14 @@ lemma observeHistory_ensures(s: SurfaceCommands, realm: os__browser__surface__li
     var after := observeHistory(s, realm, id);
     MapControlsKeepsOneRecord(s, after.state.controls, s.issued + 1);
     forall c | c in after.state.controls
-      ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin
+      ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin && c.textZoom == b0.textZoom && c.muted == b0.muted
     {
       var i :| 0 <= i < |s.controls| && after.state.controls[i] == c;
       assert s.controls[i] in s.controls;
     }
     OriginUnchanged(s, "observeHistory", after.state);
+    TextKept(s, "observeHistory", after.state);
+    ScreenKept(s, after.state.controls, s.issued + 1);
     UnchangedOtherControls(s, id, after.state.controls);
     SingleChangedSurface(s, "observeHistory", after.state, id);
   }
@@ -811,9 +942,10 @@ lemma NavigateHistoryStepRule(s: SurfaceCommands, realm: os__browser__surface__l
   ensures stepOnlyAShownLoadedPageIsReadOrDriven(s, "navigateHistory", navigateHistory(s, realm, id, ref).state, navigateHistory(s, realm, id, ref).out)
   ensures stepAHistoryStepSpendsTheReferenceJustObserved(s, "navigateHistory", navigateHistory(s, realm, id, ref).state, navigateHistory(s, realm, id, ref).out)
   ensures stepAHeldNavigationIsReportedAndChangesNothing(s, "navigateHistory", navigateHistory(s, realm, id, ref).state, navigateHistory(s, realm, id, ref).out)
+  ensures stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, navigateHistory(s, realm, id, ref).state, navigateHistory(s, realm, id, ref).out)
 {
   hide *;
-  reveal inv, canNavigateHistory, os__browser__surface__lifecycle_owns, os__browser__surface__lifecycle_alwaysIssuedOnce, forId, ready, shownAndLoaded, alwaysObservationsAreOnReadyPages, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, canNavigateHistory, os__browser__surface__lifecycle_owns, os__browser__surface__lifecycle_alwaysIssuedOnce, forId, ready, shownAndLoaded, alwaysObservationsAreOnReadyPages, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
   OneRecordBridge(s);
   NavigateHistoryBridge(s, realm, id, ref);
   var after := navigateHistory(s, realm, id, ref);
@@ -834,9 +966,13 @@ lemma navigateHistory_ensures(s: SurfaceCommands, realm: os__browser__surface__l
   ensures (inv(s) ==> canNavigateHistory(s, realm, id, ref) ==> alwaysEachSurfaceHasOneRecord(navigateHistory(s, realm, id, ref).state))
   ensures (inv(s) ==> canNavigateHistory(s, realm, id, ref) ==> alwaysObservationsAreOnReadyPages(navigateHistory(s, realm, id, ref).state))
   ensures (inv(s) ==> canNavigateHistory(s, realm, id, ref) ==> alwaysDialogsWaitOnShownRunningPages(navigateHistory(s, realm, id, ref).state))
+  ensures (inv(s) ==> canNavigateHistory(s, realm, id, ref) ==> alwaysTextStaysReadable(navigateHistory(s, realm, id, ref).state))
+  ensures (inv(s) ==> canNavigateHistory(s, realm, id, ref) ==> alwaysOnlyAShownRunningPageFillsTheScreen(navigateHistory(s, realm, id, ref).state))
   ensures (inv(s) ==> canNavigateHistory(s, realm, id, ref) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "navigateHistory", navigateHistory(s, realm, id, ref).state))
   ensures (inv(s) ==> canNavigateHistory(s, realm, id, ref) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "navigateHistory", navigateHistory(s, realm, id, ref).state, navigateHistory(s, realm, id, ref).out))
   ensures (inv(s) ==> canNavigateHistory(s, realm, id, ref) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "navigateHistory", navigateHistory(s, realm, id, ref).state, navigateHistory(s, realm, id, ref).out))
+  ensures (inv(s) ==> canNavigateHistory(s, realm, id, ref) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "navigateHistory", navigateHistory(s, realm, id, ref).state))
+  ensures (inv(s) ==> canNavigateHistory(s, realm, id, ref) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, navigateHistory(s, realm, id, ref).state, navigateHistory(s, realm, id, ref).out))
   ensures (inv(s) ==> canNavigateHistory(s, realm, id, ref) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "navigateHistory", navigateHistory(s, realm, id, ref).state))
   ensures (inv(s) ==> canNavigateHistory(s, realm, id, ref) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "navigateHistory", navigateHistory(s, realm, id, ref).state, navigateHistory(s, realm, id, ref).out))
 {
@@ -850,15 +986,18 @@ lemma navigateHistory_ensures(s: SurfaceCommands, realm: os__browser__surface__l
     if exists c :: c in local_3 && c.dialogOpen {
       SingleChangedSurface(s, "navigateHistory", s, id);
       OriginUnchanged(s, "navigateHistory", s);
+      TextKept(s, "navigateHistory", s);
     } else {
       MapControlsKeepsOneRecord(s, after.state.controls, s.issued);
       forall c | c in after.state.controls
-        ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin
+        ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin && c.textZoom == b0.textZoom && c.muted == b0.muted
       {
         var i :| 0 <= i < |s.controls| && after.state.controls[i] == c;
         assert s.controls[i] in s.controls;
       }
       OriginUnchanged(s, "navigateHistory", after.state);
+      TextKept(s, "navigateHistory", after.state);
+      ScreenKept(s, after.state.controls, s.issued);
       UnchangedOtherControls(s, id, after.state.controls);
       SingleChangedSurface(s, "navigateHistory", after.state, id);
     }
@@ -901,9 +1040,23 @@ lemma PageNavigatesHeld(s: SurfaceCommands, id: string, href: string, origin: st
   OriginUnchanged(s, "pageNavigates", s);
 }
 
+lemma PageNavigatesHeldScreen(s: SurfaceCommands, id: string, href: string, origin: string)
+  requires inv(s) && held(s, id, origin)
+  ensures var after := pageNavigates(s, id, href, origin);
+    alwaysTextStaysReadable(after.state) &&
+    alwaysOnlyAShownRunningPageFillsTheScreen(after.state) &&
+    stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "pageNavigates", after.state) &&
+    stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, after.state, after.out)
+{
+  hide *;
+  reveal inv, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
+  PageNavigatesBridge(s, id, href, origin);
+  TextKept(s, "pageNavigates", s);
+}
+
 lemma PageNavigatesUnheldOrigin(s: SurfaceCommands, id: string, href: string, origin: string, mid: SurfaceCommands, after: SurfaceCommands)
   requires alwaysEachSurfaceHasOneRecord(s) && !held(s, id, origin)
-  requires mid == s.(controls := (var s_map := s.controls; seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var c := s_map[i_map]; (if forId(s, id, c) then c.(origin := origin, approval := Approval.NoApproval) else c))))
+  requires mid == s.(controls := (var s_map := s.controls; seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var c := s_map[i_map]; (if forId(s, id, c) then c.(origin := origin, approval := Approval.NoApproval, fullscreen := false) else c))))
   requires forall c :: c in after.controls ==> exists m :: m in mid.controls && m.gen == c.gen && c.origin == m.origin
   ensures stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "pageNavigates", after)
 {
@@ -932,17 +1085,29 @@ lemma PageNavigatesUnheld(s: SurfaceCommands, id: string, href: string, origin: 
     stepOnlyAShownLoadedPageIsReadOrDriven(s, "pageNavigates", after.state, after.out) &&
     stepAHistoryStepSpendsTheReferenceJustObserved(s, "pageNavigates", after.state, after.out) &&
     stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "pageNavigates", after.state) &&
+    alwaysTextStaysReadable(after.state) &&
+    alwaysOnlyAShownRunningPageFillsTheScreen(after.state) &&
+    stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "pageNavigates", after.state) &&
+    stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, after.state, after.out) &&
     stepAHeldNavigationIsReportedAndChangesNothing(s, "pageNavigates", after.state, after.out)
 {
   hide *;
-  reveal inv, os__browser__surface__lifecycle_pageStarted, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing;
+  reveal inv, os__browser__surface__lifecycle_pageStarted, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, alwaysTextStaysReadable, alwaysOnlyAShownRunningPageFillsTheScreen, stepACommandChangesOnlyTheSurfaceItNames, hostCommand, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds;
   PageNavigatesBridge(s, id, href, origin);
   OneRecordBridge(s);
   var host := os__browser__surface__lifecycle_pageStarted(s.host, id, href);
-  var mid := s.(controls := (var s_map := s.controls; seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var c := s_map[i_map]; (if forId(s, id, c) then c.(origin := origin, approval := Approval.NoApproval) else c))));
+  var mid := s.(controls := (var s_map := s.controls; seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var c := s_map[i_map]; (if forId(s, id, c) then c.(origin := origin, approval := Approval.NoApproval, fullscreen := false) else c))));
   MapControlsKeepsOneRecord(s, mid.controls, s.issued);
   HostMapPreserves(s.host, host);
   AfterHostChangePreserves(host, mid, "pageNavigates");
+  forall c | c in pageNavigates(s, id, href, origin).state.controls
+    ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.textZoom == b0.textZoom && c.muted == b0.muted
+  {
+    var m :| m in mid.controls && m.gen == c.gen && c.textZoom == m.textZoom && c.muted == m.muted;
+    var i :| 0 <= i < |s.controls| && mid.controls[i] == m;
+    assert s.controls[i] in s.controls;
+  }
+  TextKept(s, "pageNavigates", pageNavigates(s, id, href, origin).state);
   PageNavigatesUnheldOrigin(s, id, href, origin, mid, pageNavigates(s, id, href, origin).state);
 }
 
@@ -950,9 +1115,13 @@ lemma pageNavigates_ensures(s: SurfaceCommands, id: string, href: string, origin
   ensures (inv(s) ==> canPageNavigates(s, id, href, origin) ==> alwaysEachSurfaceHasOneRecord(pageNavigates(s, id, href, origin).state))
   ensures (inv(s) ==> canPageNavigates(s, id, href, origin) ==> alwaysObservationsAreOnReadyPages(pageNavigates(s, id, href, origin).state))
   ensures (inv(s) ==> canPageNavigates(s, id, href, origin) ==> alwaysDialogsWaitOnShownRunningPages(pageNavigates(s, id, href, origin).state))
+  ensures (inv(s) ==> canPageNavigates(s, id, href, origin) ==> alwaysTextStaysReadable(pageNavigates(s, id, href, origin).state))
+  ensures (inv(s) ==> canPageNavigates(s, id, href, origin) ==> alwaysOnlyAShownRunningPageFillsTheScreen(pageNavigates(s, id, href, origin).state))
   ensures (inv(s) ==> canPageNavigates(s, id, href, origin) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "pageNavigates", pageNavigates(s, id, href, origin).state))
   ensures (inv(s) ==> canPageNavigates(s, id, href, origin) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "pageNavigates", pageNavigates(s, id, href, origin).state, pageNavigates(s, id, href, origin).out))
   ensures (inv(s) ==> canPageNavigates(s, id, href, origin) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "pageNavigates", pageNavigates(s, id, href, origin).state, pageNavigates(s, id, href, origin).out))
+  ensures (inv(s) ==> canPageNavigates(s, id, href, origin) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "pageNavigates", pageNavigates(s, id, href, origin).state))
+  ensures (inv(s) ==> canPageNavigates(s, id, href, origin) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, pageNavigates(s, id, href, origin).state, pageNavigates(s, id, href, origin).out))
   ensures (inv(s) ==> canPageNavigates(s, id, href, origin) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "pageNavigates", pageNavigates(s, id, href, origin).state))
   ensures (inv(s) ==> canPageNavigates(s, id, href, origin) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "pageNavigates", pageNavigates(s, id, href, origin).state, pageNavigates(s, id, href, origin).out))
 {
@@ -960,8 +1129,176 @@ lemma pageNavigates_ensures(s: SurfaceCommands, id: string, href: string, origin
   if inv(s) && canPageNavigates(s, id, href, origin) {
     if held(s, id, origin) {
       PageNavigatesHeld(s, id, href, origin);
+      PageNavigatesHeldScreen(s, id, href, origin);
     } else {
       PageNavigatesUnheld(s, id, href, origin);
+    }
+  }
+}
+
+lemma setTextZoom_ensures(s: SurfaceCommands, realm: os__browser__surface__lifecycle_Realm, id: string, textZoom: int)
+  ensures (inv(s) ==> canSetTextZoom(s, realm, id, textZoom) ==> alwaysEachSurfaceHasOneRecord(setTextZoom(s, realm, id, textZoom)))
+  ensures (inv(s) ==> canSetTextZoom(s, realm, id, textZoom) ==> alwaysObservationsAreOnReadyPages(setTextZoom(s, realm, id, textZoom)))
+  ensures (inv(s) ==> canSetTextZoom(s, realm, id, textZoom) ==> alwaysDialogsWaitOnShownRunningPages(setTextZoom(s, realm, id, textZoom)))
+  ensures (inv(s) ==> canSetTextZoom(s, realm, id, textZoom) ==> alwaysTextStaysReadable(setTextZoom(s, realm, id, textZoom)))
+  ensures (inv(s) ==> canSetTextZoom(s, realm, id, textZoom) ==> alwaysOnlyAShownRunningPageFillsTheScreen(setTextZoom(s, realm, id, textZoom)))
+  ensures (inv(s) ==> canSetTextZoom(s, realm, id, textZoom) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "setTextZoom", setTextZoom(s, realm, id, textZoom)))
+  ensures (inv(s) ==> canSetTextZoom(s, realm, id, textZoom) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "setTextZoom", setTextZoom(s, realm, id, textZoom), []))
+  ensures (inv(s) ==> canSetTextZoom(s, realm, id, textZoom) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "setTextZoom", setTextZoom(s, realm, id, textZoom), []))
+  ensures (inv(s) ==> canSetTextZoom(s, realm, id, textZoom) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "setTextZoom", setTextZoom(s, realm, id, textZoom)))
+  ensures (inv(s) ==> canSetTextZoom(s, realm, id, textZoom) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, setTextZoom(s, realm, id, textZoom), []))
+  ensures (inv(s) ==> canSetTextZoom(s, realm, id, textZoom) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "setTextZoom", setTextZoom(s, realm, id, textZoom)))
+  ensures (inv(s) ==> canSetTextZoom(s, realm, id, textZoom) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "setTextZoom", setTextZoom(s, realm, id, textZoom), []))
+{
+  hide *;
+  reveal inv, setTextZoom, canSetTextZoom, os__browser__surface__lifecycle_owns, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds, hostCommand, alwaysTextStaysReadable, stepTextSizeAndSoundChangeOnlyAsTheAppAsks;
+  if inv(s) && canSetTextZoom(s, realm, id, textZoom) {
+    OneRecordBridge(s);
+    var after := setTextZoom(s, realm, id, textZoom);
+    MapControlsKeepsOneRecord(s, after.controls, s.issued);
+    forall c | c in after.controls
+      ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin
+    {
+      var i :| 0 <= i < |s.controls| && after.controls[i] == c;
+      assert s.controls[i] in s.controls;
+    }
+    OriginUnchanged(s, "setTextZoom", after);
+    UnchangedOtherControls(s, id, after.controls);
+    SingleChangedSurface(s, "setTextZoom", after, id);
+    ScreenKept(s, after.controls, s.issued);
+    forall c, b | c in after.controls && b in s.controls && b.gen == c.gen
+      ensures b.muted == c.muted
+    {
+      var i :| 0 <= i < |s.controls| && after.controls[i] == c;
+      ControlByGenUnique(s, b, s.controls[i]);
+    }
+  }
+}
+
+lemma setMuted_ensures(s: SurfaceCommands, realm: os__browser__surface__lifecycle_Realm, id: string, muted: bool)
+  ensures (inv(s) ==> canSetMuted(s, realm, id, muted) ==> alwaysEachSurfaceHasOneRecord(setMuted(s, realm, id, muted)))
+  ensures (inv(s) ==> canSetMuted(s, realm, id, muted) ==> alwaysObservationsAreOnReadyPages(setMuted(s, realm, id, muted)))
+  ensures (inv(s) ==> canSetMuted(s, realm, id, muted) ==> alwaysDialogsWaitOnShownRunningPages(setMuted(s, realm, id, muted)))
+  ensures (inv(s) ==> canSetMuted(s, realm, id, muted) ==> alwaysTextStaysReadable(setMuted(s, realm, id, muted)))
+  ensures (inv(s) ==> canSetMuted(s, realm, id, muted) ==> alwaysOnlyAShownRunningPageFillsTheScreen(setMuted(s, realm, id, muted)))
+  ensures (inv(s) ==> canSetMuted(s, realm, id, muted) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "setMuted", setMuted(s, realm, id, muted)))
+  ensures (inv(s) ==> canSetMuted(s, realm, id, muted) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "setMuted", setMuted(s, realm, id, muted), []))
+  ensures (inv(s) ==> canSetMuted(s, realm, id, muted) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "setMuted", setMuted(s, realm, id, muted), []))
+  ensures (inv(s) ==> canSetMuted(s, realm, id, muted) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "setMuted", setMuted(s, realm, id, muted)))
+  ensures (inv(s) ==> canSetMuted(s, realm, id, muted) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, setMuted(s, realm, id, muted), []))
+  ensures (inv(s) ==> canSetMuted(s, realm, id, muted) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "setMuted", setMuted(s, realm, id, muted)))
+  ensures (inv(s) ==> canSetMuted(s, realm, id, muted) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "setMuted", setMuted(s, realm, id, muted), []))
+{
+  hide *;
+  reveal inv, setMuted, canSetMuted, os__browser__surface__lifecycle_owns, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds, hostCommand, alwaysTextStaysReadable, stepTextSizeAndSoundChangeOnlyAsTheAppAsks;
+  if inv(s) && canSetMuted(s, realm, id, muted) {
+    OneRecordBridge(s);
+    var after := setMuted(s, realm, id, muted);
+    MapControlsKeepsOneRecord(s, after.controls, s.issued);
+    forall c | c in after.controls
+      ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin
+    {
+      var i :| 0 <= i < |s.controls| && after.controls[i] == c;
+      assert s.controls[i] in s.controls;
+    }
+    OriginUnchanged(s, "setMuted", after);
+    UnchangedOtherControls(s, id, after.controls);
+    SingleChangedSurface(s, "setMuted", after, id);
+    ScreenKept(s, after.controls, s.issued);
+    forall c, b | c in after.controls && b in s.controls && b.gen == c.gen
+      ensures b.textZoom == c.textZoom
+    {
+      var i :| 0 <= i < |s.controls| && after.controls[i] == c;
+      ControlByGenUnique(s, b, s.controls[i]);
+    }
+  }
+}
+
+lemma pageFillsScreen_ensures(s: SurfaceCommands, id: string)
+  ensures (inv(s) ==> canPageFillsScreen(s, id) ==> alwaysEachSurfaceHasOneRecord(pageFillsScreen(s, id)))
+  ensures (inv(s) ==> canPageFillsScreen(s, id) ==> alwaysObservationsAreOnReadyPages(pageFillsScreen(s, id)))
+  ensures (inv(s) ==> canPageFillsScreen(s, id) ==> alwaysDialogsWaitOnShownRunningPages(pageFillsScreen(s, id)))
+  ensures (inv(s) ==> canPageFillsScreen(s, id) ==> alwaysTextStaysReadable(pageFillsScreen(s, id)))
+  ensures (inv(s) ==> canPageFillsScreen(s, id) ==> alwaysOnlyAShownRunningPageFillsTheScreen(pageFillsScreen(s, id)))
+  ensures (inv(s) ==> canPageFillsScreen(s, id) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "pageFillsScreen", pageFillsScreen(s, id)))
+  ensures (inv(s) ==> canPageFillsScreen(s, id) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "pageFillsScreen", pageFillsScreen(s, id), []))
+  ensures (inv(s) ==> canPageFillsScreen(s, id) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "pageFillsScreen", pageFillsScreen(s, id), []))
+  ensures (inv(s) ==> canPageFillsScreen(s, id) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "pageFillsScreen", pageFillsScreen(s, id)))
+  ensures (inv(s) ==> canPageFillsScreen(s, id) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, pageFillsScreen(s, id), []))
+  ensures (inv(s) ==> canPageFillsScreen(s, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "pageFillsScreen", pageFillsScreen(s, id)))
+  ensures (inv(s) ==> canPageFillsScreen(s, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "pageFillsScreen", pageFillsScreen(s, id), []))
+{
+  hide *;
+  reveal inv, pageFillsScreen, canPageFillsScreen, os__browser__surface__lifecycle_owns, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds, hostCommand, forId, os__browser__surface__lifecycle_alwaysIssuedOnce, alwaysOnlyAShownRunningPageFillsTheScreen, stepACommandChangesOnlyTheSurfaceItNames;
+  if inv(s) && canPageFillsScreen(s, id) {
+    OneRecordBridge(s);
+    var after := pageFillsScreen(s, id);
+    MapControlsKeepsOneRecord(s, after.controls, s.issued);
+    forall c | c in after.controls
+      ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin
+    {
+      var i :| 0 <= i < |s.controls| && after.controls[i] == c;
+      assert s.controls[i] in s.controls;
+    }
+    OriginUnchanged(s, "pageFillsScreen", after);
+    forall c | c in after.controls
+      ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.textZoom == b0.textZoom && c.muted == b0.muted
+    {
+      var i :| 0 <= i < |s.controls| && after.controls[i] == c;
+      assert s.controls[i] in s.controls;
+    }
+    TextKept(s, "pageFillsScreen", after);
+  }
+}
+
+lemma exitFullscreen_ensures(s: SurfaceCommands, realm: os__browser__surface__lifecycle_Realm, id: string)
+  ensures (inv(s) ==> canExitFullscreen(s, realm, id) ==> alwaysEachSurfaceHasOneRecord(exitFullscreen(s, realm, id).state))
+  ensures (inv(s) ==> canExitFullscreen(s, realm, id) ==> alwaysObservationsAreOnReadyPages(exitFullscreen(s, realm, id).state))
+  ensures (inv(s) ==> canExitFullscreen(s, realm, id) ==> alwaysDialogsWaitOnShownRunningPages(exitFullscreen(s, realm, id).state))
+  ensures (inv(s) ==> canExitFullscreen(s, realm, id) ==> alwaysTextStaysReadable(exitFullscreen(s, realm, id).state))
+  ensures (inv(s) ==> canExitFullscreen(s, realm, id) ==> alwaysOnlyAShownRunningPageFillsTheScreen(exitFullscreen(s, realm, id).state))
+  ensures (inv(s) ==> canExitFullscreen(s, realm, id) ==> stepACommandChangesOnlyTheSurfaceItNames(s, "exitFullscreen", exitFullscreen(s, realm, id).state))
+  ensures (inv(s) ==> canExitFullscreen(s, realm, id) ==> stepOnlyAShownLoadedPageIsReadOrDriven(s, "exitFullscreen", exitFullscreen(s, realm, id).state, exitFullscreen(s, realm, id).out))
+  ensures (inv(s) ==> canExitFullscreen(s, realm, id) ==> stepAHistoryStepSpendsTheReferenceJustObserved(s, "exitFullscreen", exitFullscreen(s, realm, id).state, exitFullscreen(s, realm, id).out))
+  ensures (inv(s) ==> canExitFullscreen(s, realm, id) ==> stepTextSizeAndSoundChangeOnlyAsTheAppAsks(s, "exitFullscreen", exitFullscreen(s, realm, id).state))
+  ensures (inv(s) ==> canExitFullscreen(s, realm, id) ==> stepLeavingFullScreenIsReportedOnlyWhenItEnds(s, exitFullscreen(s, realm, id).state, exitFullscreen(s, realm, id).out))
+  ensures (inv(s) ==> canExitFullscreen(s, realm, id) ==> stepAnInterceptingPageLeavesItsOriginOnlyAsApproved(s, "exitFullscreen", exitFullscreen(s, realm, id).state))
+  ensures (inv(s) ==> canExitFullscreen(s, realm, id) ==> stepAHeldNavigationIsReportedAndChangesNothing(s, "exitFullscreen", exitFullscreen(s, realm, id).state, exitFullscreen(s, realm, id).out))
+{
+  hide *;
+  reveal inv, exitFullscreen, canExitFullscreen, os__browser__surface__lifecycle_owns, alwaysObservationsAreOnReadyPages, alwaysDialogsWaitOnShownRunningPages, stepOnlyAShownLoadedPageIsReadOrDriven, stepAHistoryStepSpendsTheReferenceJustObserved, stepAHeldNavigationIsReportedAndChangesNothing, stepLeavingFullScreenIsReportedOnlyWhenItEnds, hostCommand;
+  if inv(s) && canExitFullscreen(s, realm, id) {
+    OneRecordBridge(s);
+    var after := exitFullscreen(s, realm, id).state;
+    MapControlsKeepsOneRecord(s, after.controls, s.issued);
+    forall c | c in after.controls
+      ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.origin == b0.origin
+    {
+      var i :| 0 <= i < |s.controls| && after.controls[i] == c;
+      assert s.controls[i] in s.controls;
+    }
+    OriginUnchanged(s, "exitFullscreen", after);
+    UnchangedOtherControls(s, id, after.controls);
+    forall c | c in after.controls
+      ensures exists b0 :: b0 in s.controls && b0.gen == c.gen && c.textZoom == b0.textZoom && c.muted == b0.muted
+    {
+      var i :| 0 <= i < |s.controls| && after.controls[i] == c;
+      assert s.controls[i] in s.controls;
+    }
+    TextKept(s, "exitFullscreen", after);
+    SingleChangedSurface(s, "exitFullscreen", after, id);
+    ScreenKept(s, after.controls, s.issued);
+    RecordOfBridge(s, id);
+    RecordOfBridge(after, id);
+    assert forall c :: forId(after, id, c) == forId(s, id, c) by {
+      reveal forId;
+    }
+    forall c
+      ensures c in recordOf(s, id) <==> c in s.controls && forId(s, id, c)
+      ensures c in recordOf(after, id) <==> c in after.controls && forId(after, id, c)
+    {
+      ProofLib.FilterMember((c: SurfaceControl) => forId(s, id, c), s.controls, c);
+      ProofLib.FilterMember((c: SurfaceControl) => forId(after, id, c), after.controls, c);
     }
   }
 }

@@ -1,11 +1,10 @@
 # Account-selection bridge slots
 
-The source is `packages/core/src/account-pool-bridge.ts` at
-`72fed7e4069ecd35d61d886ab6eec5c02c137517`. Core exposes two
+The source is `packages/core/src/account-pool-bridge.vibe`. Core exposes two
 `globalThis`/`Symbol.for` slots so independently loaded module copies
 resolve the same bridge identity. Account selection, credentials, strategy,
 leases and account health are owned by the authentication provider and
-retain the exact public interfaces in the baseline.
+keep their public interfaces.
 
 ## Story: Install and clear shared account-selection contracts
 

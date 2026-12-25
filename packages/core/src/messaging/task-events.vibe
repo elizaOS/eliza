@@ -482,7 +482,7 @@ export effect function pollReader(reader: ReaderRuntime, ticket: number): void!F
 }
 
 module edge {
-  import { asLegacy, runDetached, runDetachedSync } from "../edge.vibe"
+  import { toError, runDetached, runDetachedSync } from "../edge.vibe"
   import type { ElizaError } from "../errors.vibe"
   import {
     createReader,
@@ -506,12 +506,12 @@ module edge {
 
     /** @throws {Error} */
     constructor(options: TaskEventReaderOptions) {
-      this.#reader = runDetachedSync(asLegacy(Error, createReader(options, () => void this.refresh())))
+      this.#reader = runDetachedSync(toError(Error, createReader(options, () => void this.refresh())))
     }
 
     /** @throws {Error} */
     start(taskId: string): Promise<void> {
-      const ticket = runDetachedSync(asLegacy(Error, startReader(this.#reader, taskId)))
+      const ticket = runDetachedSync(toError(Error, startReader(this.#reader, taskId)))
       return ticket === undefined ? Promise.resolve() : runDetached(pollReader(this.#reader, ticket))
     }
 

@@ -1,5 +1,5 @@
 // spec/core/batchQueue.md, "A failed capability probe leaves queued items untouched"; spec/core/batchQueue.md, "A batched call settles successful items before retrying failures"; spec/core/batchQueue.md, "Disposal keeps an in-flight drain independent from its serial urgent flush"; spec/core/priorityQueue.md, "High priority precedes normal priority which precedes low priority"; spec/core/priorityQueue.md, "Dequeue returns a bounded prefix and selective drain preserves all other items"; spec/core/batchProcessor.md, "Configured parallelism limits running attempts across all batches"; spec/core/batchProcessor.md, "Failure releases capacity before backoff and exhaustion callbacks"
-import { asLegacy, foreign, Foreign, foreignSync, runDetached } from "../edge.vibe"
+import { toError, foreign, Foreign, foreignSync, runDetached } from "../edge.vibe"
 import { logger } from "../logger.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { type BackoffPolicy, computeBackoff, type RetryConfig, resolveRetryConfig, sleepWithAbort } from "./retry.vibe"
@@ -241,7 +241,7 @@ export class BatchQueue<T> {
   }
 
   async start(runtime: IAgentRuntime): Promise<void> {
-    return runDetached(asLegacy(Error, startBatchQueue(this, runtime)))
+    return runDetached(toError(Error, startBatchQueue(this, runtime)))
   }
 
   async updateDrainInterval(runtime: IAgentRuntime, ms: number): Promise<void> {

@@ -1,9 +1,7 @@
 # Sign-in methods
 
 A signed-in person reviews the methods that sign in to their account (email,
-phone, Google), links a phone or Google, and removes a method. Sources:
-develop's `/user/me/accounts*` routes in `packages/auth/src/server/api/routes/user.ts`
-and the old `spec/auth/accountMethods.md` and `platformUsers.md` (`LinkProof`).
+phone, Google), links a phone or Google, and removes a method.
 The device half, which shows the list and never repeats an ambiguous change,
 is the os account settings.
 
@@ -88,6 +86,14 @@ answered with that refusal. An identity held by another account, or a second
 identity of a kind the account already holds, answers `409 identity_in_use`;
 one this account holds answers success and changes nothing. `LinkIdentity`
 is `accounts`' `link`, applied in the same transaction.
+
+One path outside this list also adds a method: a signed-in device that
+connects Google mail and calendar for its account's own proven address. It
+needs no review, because Google already signs in to that account by the same
+address. It links only a first Google identity, never one another account
+holds, and its answer says that a sign-in method was added
+([Google sign-in](./federatedSignIn.md)). The new method is in the next list,
+where the person can remove it.
 
 ```quint
 pure def phoneProof(c: C::Challenge, userId: str): LinkProof =

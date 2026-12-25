@@ -109,7 +109,7 @@ module node {
   }
 
   /** @throws {never} */
-  export function legacyInstallLockPath(serial: string): string {
+  export function alternateInstallLockPath(serial: string): string {
     const name = createHash("sha256").update(serial).digest("hex")
     return path.join(os.homedir(), ".local", "state", "elizaos", "android-install-locks", `${name}.jsonl`)
   }
@@ -238,7 +238,7 @@ module node {
   }
 }
 import { hostName, leaseDirectories, listenSingleDevice, preparePrivateDirectory, processAlive, processId, sha256Hex, syncDirectory, uniqueToken } from node
-export { legacyInstallLockPath } from node
+export { alternateInstallLockPath } from node
 
 export type AdbSerial = string & { readonly __brand: "AdbSerial" }
 type AndroidPackage = string & { readonly __brand: "AndroidPackage" }

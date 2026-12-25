@@ -23,7 +23,7 @@ const answered = {
   status: Schema.Literals(["ready", "denied", "unavailable", "invalid", "exists", "missing", "failed", "changed", "confirmation-required", "superseded", "unsupported"]),
   message: Schema.optionalKey(Schema.String),
   access: Schema.optionalKey(Schema.Literals(["granted", "denied", "unsupported"])),
-  legacy: Schema.optionalKey(Schema.Boolean),
+  externalStoragePermissions: Schema.optionalKey(Schema.Boolean),
 }
 schema Volume { id: string; name: string; primary: boolean; free: number; total: number }
 schema Entry { path: string; name: string; directory: boolean; mimeType: string; size: number; modified: number; children?: number }

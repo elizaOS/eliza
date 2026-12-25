@@ -1,4 +1,4 @@
-// spec/notes/audioCustody.md, "Story: Keep a stopped recording until it is claimed for its note"; spec/notes/audioCustody.md, "A stopped recording is claimed once and committed only to its canonical note"; spec/notes/audioCustody.md, "A browser recording answers only to the connection that recorded it"
+// spec/notes/audioCustody.md, "Story: Keep a stopped recording until it is claimed for its note"; spec/notes/audioCustody.md, "A stopped recording is claimed once and committed only to its saved note"; spec/notes/audioCustody.md, "A browser recording answers only to the connection that recorded it"
 import { describe, expect, it } from "@effect/vitest"
 import { NotesAudioRefused, createNotesAudioStore } from "../src/browser-audio.vibe"
 import { RecordingJournalRefused, createBrowserRecordingJournal } from "../src/browser-recording-journal.vibe"

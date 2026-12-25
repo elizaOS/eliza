@@ -940,7 +940,7 @@ class CameraPlugin : Plugin() {
         val targetHeight = call.getInt("height")
         val includeExif = call.getBoolean("exifOrientation") ?: false
 
-        // Use file-based capture for EXIF support (matches classic CameraCaptureManager pattern).
+        // Use file-based capture for EXIF support.
         val tempFile = File.createTempFile("eliza-snap-", ".jpg", context.cacheDir)
         val outputOptions = ImageCapture.OutputFileOptions.Builder(tempFile).build()
 
@@ -963,7 +963,7 @@ class CameraPlugin : Plugin() {
                         bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
                             ?: throw IllegalStateException("Failed to decode captured image")
 
-                        // Rotate based on EXIF orientation (like classic implementation).
+                        // Rotate based on EXIF orientation.
                         bitmap = rotateBitmapByExif(bitmap, orientation)
 
                         // Each dimension is independently optional. Preserve the
@@ -1070,7 +1070,7 @@ class CameraPlugin : Plugin() {
         return null
     }
 
-    /** Rotate bitmap using EXIF orientation (ported from classic CameraCaptureManager). */
+    /** Rotate bitmap using EXIF orientation. */
     private fun rotateBitmapByExif(bitmap: Bitmap, orientation: Int): Bitmap {
         val matrix = Matrix()
         when (orientation) {

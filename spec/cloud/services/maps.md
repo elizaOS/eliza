@@ -6,16 +6,12 @@ serves a deployment, `google`, `osm` or `none`, named by the profile of
 [the deployment](../deployment.md), with no fallback. Each metered request runs
 over one hold of [metering](../shared/metering.md) and is settled once; maps
 has no unit allowance, bucket or receipt of its own. The device side is
-[the maps cloud connection](../../maps/cloudConnection.md). Sources are
-develop `packages/cloud/api/src/lib/{maps-route,maps-request-admission}.ts`,
-`packages/cloud/shared/src/lib/services/maps/{contract,google-provider,osm-provider}.ts`
-and the Quint models `maps_credit_funding`, `MapsPlaceLookup` and
-`MapsTileCache`.
+[the maps cloud connection](../../maps/cloudConnection.md).
 
 The `google` profile's `baseUrl` is a template with exactly one `{host}`, such
 as `https://{host}.googleapis.com`; for each call the shell puts in its place
 `places`, `maps`, `routes` or `tile`, the Google service that answers it. A
-legacy profile with exactly `https://maps.googleapis.com` is read as the
+profile with `https://maps.googleapis.com` is read as the
 public Google template above.
 
 The shell handles a request in this order: `requestAuth`, the deployment's

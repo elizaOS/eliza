@@ -494,7 +494,7 @@ export async function searchAuthorizedBrowser(
   return runPromise(searchAuthorizedBrowserEffect(runtime, query, options))
 }
 
-async function runUnifiedSearchOnSession(
+async function runSearchOnSession(
   session: WebSearchSession,
   runtime: IAgentRuntime,
   query: string,
@@ -528,11 +528,11 @@ export async function searchBrowserFirstWeb(
   options: BrowserFirstSearchOptions = {},
 ): Promise<KeylessWebSearchResult | { provider: "browser"; text: string; truncated: false } | null> {
   if (options.session !== undefined) {
-    return runUnifiedSearchOnSession(options.session, runtime, query, options)
+    return runSearchOnSession(options.session, runtime, query, options)
   }
   const session = new WebSearchSession()
   try {
-    return await runUnifiedSearchOnSession(session, runtime, query, options)
+    return await runSearchOnSession(session, runtime, query, options)
   } finally {
     await session.dispose()
   }

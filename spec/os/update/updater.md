@@ -3,8 +3,8 @@
 The system updater is the privileged app in the image that installs OS
 updates through Android's A/B update engine, for one enrolled device and one
 candidate at a time. This machine is its durable journal
-(`packages/os/aosp/system-updater/src/ai/eliza/systemupdater/UpdateJournal.java`
-on develop) and the decisions its single job makes around it
+(`packages/os/aosp/system-updater/src/ai/eliza/systemupdater/UpdateJournal.java`)
+and the decisions its single job makes around it
 (`UpdateRunner.java`, `UpdateChannel.java`, `PackageVerifier.java`,
 `EngineInstaller.java`). The shell writes each journal state atomically and
 reads it back before it calls Android, so a process death never repeats an
@@ -265,10 +265,10 @@ withdrawal recorded by this updater is recovered the same way if the source
 build is running after a restart (`reconciledPhase` maps a persisted
 `RebootReady` with `withdrawn` in a later boot to `RecoveryIntent`).
 
-An upgrade keeps an exact withdrawal already recorded by the previous
-updater. That legacy hold requires a fresh recovery decision in the original
+An upgrade keeps an exact withdrawal already recorded without a recovery
+intent. That unscoped hold requires a fresh recovery decision in the original
 boot. If the source is running in a later boot without a persisted recovery
-intent, the updater shell routes that legacy hold to review with an unknown
+intent, the updater shell routes that hold to review with an unknown
 outcome.
 
 Finishing a superseded build requires the normal idle conditions,
@@ -387,8 +387,8 @@ pure val eval_witness_sometimesDifferentUpdateAfterOwnerRecovery = (
 After a signed withdrawal is recorded, the updater writes its recovery
 intent and calls the engine's reset; the reset is assumed to return, with
 the engine idle while the source build runs. The journal then reaches
-`SourceRetained`. A withdrawal kept from the previous updater has no recovery
-intent written with it: for that hold, the outcome also assumes the owner
+`SourceRetained`. A retained withdrawal without a recovery
+intent written with it also assumes the owner
 gives the fresh signed recovery decision in the original boot while the
 phone and the engine allow it. Only a restart before that settles it otherwise: booting
 the withdrawn candidate is `Complete`, and an unreadable boot or an

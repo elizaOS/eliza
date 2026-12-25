@@ -1771,7 +1771,7 @@
 		{
 			"id": "local-inference",
 			"name": "Local Inference",
-			"description": "Unified Eliza-1 local inference provider — text generation, embeddings, voice (TTS/ASR), and image description via the elizaOS llama.cpp fork. Replaces the deprecated plugin-local-ai / plugin-local-embedding pair.",
+			"description": "Local inference provider — text generation, embeddings, voice (TTS/ASR), and image description via the elizaOS llama.cpp fork.",
 			"npmName": "@elizaos/plugin-local-inference",
 			"version": "2.0.0-beta.2",
 			"source": "bundled",
@@ -2596,7 +2596,7 @@
 					"required": false,
 					"sensitive": true,
 					"label": "Cerebras Api Key",
-					"help": "Compatibility API key for Cerebras-hosted OpenAI-compatible requests.",
+					"help": "API key for Cerebras-hosted OpenAI-compatible requests.",
 					"advanced": false,
 					"autoEnableProvider": true
 				},
@@ -2770,12 +2770,12 @@
 		},
 		{
 			"id": "personal-assistant",
-			"name": "LifeOps",
-			"description": "Personal-assistant LifeOps routes for goals, todos, schedules, connectors, and related owner workflows.",
+			"name": "Personal Assistant",
+			"description": "Personal-assistant routes for goals, todos, schedules, connectors, and related owner workflows.",
 			"npmName": "@elizaos/plugin-personal-assistant",
 			"version": "2.0.3-beta.7",
 			"source": "bundled",
-			"tags": ["personal-assistant", "lifeops", "goals", "todos"],
+			"tags": ["personal-assistant", "assistant", "goals", "todos"],
 			"config": {},
 			"render": {
 				"visible": false,

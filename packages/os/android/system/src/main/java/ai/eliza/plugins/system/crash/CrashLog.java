@@ -25,8 +25,8 @@ import org.json.JSONObject;
  *
  * <p>Stored as one {@link AtomicFile} ({@code no_backup/crash-log/v1.json}, a stable installed
  * path), bounded to {@link #MAX_ENTRIES} entries, {@link #RETENTION_MS} and {@link #MAX_FILE_BYTES};
- * a missing or damaged file starts again. {@link #export} re-applies the field allowlist, so a
- * value written by an older build is never exported verbatim.
+ * a missing or damaged file starts again. {@link #export} re-applies the field allowlist, so
+ * unvalidated values are never exported verbatim.
  *
  * <p>Hosts call {@link #install} from {@code Application.onCreate} in the main process, expose
  * {@link #read}/{@link #recordRenderer}/{@link #clear} through their bridge, and call

@@ -5,8 +5,7 @@ back: one `Funds` row per organization, keyed by the organization id. Each
 hold or settle step runs in the same transaction as the
 [metering](../shared/metering.md) `Hold` step it mirrors. The derived column
 `organizations.credit_balance` and the snapshot's `balance.usdMicros` are
-`availableCredits`. Source: develop
-`packages/cloud/shared/src/lib/services/credits.ts`.
+`availableCredits`.
 
 Credits are never sold in the app: the operator adds them and a plan
 allowance (`billing/allowance`) pays first. There is no purchase, refund or

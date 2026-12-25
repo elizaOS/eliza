@@ -25,7 +25,7 @@ function shown(op: Wire, result: unknown): Evidence | undefined {
   const operation = Schema.decodeUnknownOption(schema.operation, strict)(op)
   if (Option.isNone(operation) || schema.result === undefined) return assert.fail(`Operation ${op.type} does not decode or has no result`)
   const decoded = Schema.decodeUnknownOption(schema.result, strict)(result)
-  return Option.isSome(decoded) ? schema.evidence(decoded.value, operation.value, { operationId: undefined, versionTwo: false }) : undefined
+  return Option.isSome(decoded) ? schema.evidence(decoded.value, operation.value, { operationId: undefined, extendedForm: false }) : undefined
 }
 
 const rev = (digit: string) => digit.repeat(64)
@@ -149,15 +149,15 @@ it('Each calendar, reminder, Clock and notes filter field is admitted up to its 
 it('A newer reminder timing or Clock repeat is classified as version two (spec/agent/deviceActions/capabilities.md, "Story: Offer the agent only what my device advertised")', () => {
   const dueAt = 1_800_000_000_000
   const schedule = { at: dueAt - 600_000, recurrence: null, dueAt, alertMinutes: 10 }
-  assert.isFalse(classified({ type: "reminder_snooze", target: reminderTarget })!.versionTwo)
-  assert.isTrue(classified({ type: "reminder_snooze", target: { ...reminderTarget, timingVersion: 2 } })!.versionTwo)
-  assert.isTrue(classified({ type: "reminder_update", target: reminderTarget, fields: { title: "Call mom", body: "", schedule } })!.versionTwo)
-  assert.isTrue(classified({ type: "reminder_named", action: "update", name: "Call mom", fields: { title: "Call mom", body: "", schedule } })!.versionTwo)
-  assert.isFalse(classified({ type: "reminder_named", action: "update", name: "Call mom", fields: { title: "Call mom", body: "" } })!.versionTwo)
+  assert.isFalse(classified({ type: "reminder_snooze", target: reminderTarget })!.extendedForm)
+  assert.isTrue(classified({ type: "reminder_snooze", target: { ...reminderTarget, timingVersion: 2 } })!.extendedForm)
+  assert.isTrue(classified({ type: "reminder_update", target: reminderTarget, fields: { title: "Call mom", body: "", schedule } })!.extendedForm)
+  assert.isTrue(classified({ type: "reminder_named", action: "update", name: "Call mom", fields: { title: "Call mom", body: "", schedule } })!.extendedForm)
+  assert.isFalse(classified({ type: "reminder_named", action: "update", name: "Call mom", fields: { title: "Call mom", body: "" } })!.extendedForm)
   const set = { type: "clock_handoff", action: "set", hour: 7, minute: 30, label: "Wake", timeZone: "Europe/Berlin" }
-  assert.isFalse(classified(set)!.versionTwo)
-  assert.isTrue(classified({ ...set, days: [] })!.versionTwo)
-  assert.isTrue(classified({ ...set, days: [2, 3, 4, 5, 6] })!.versionTwo)
+  assert.isFalse(classified(set)!.extendedForm)
+  assert.isTrue(classified({ ...set, days: [] })!.extendedForm)
+  assert.isTrue(classified({ ...set, days: [2, 3, 4, 5, 6] })!.extendedForm)
   assert.deepStrictEqual(reminderScheduleAt({ localDate: "2026-11-24", localTime: "09:00", timeZone: "America/New_York", alertMinutes: 15, recurrence: null }), {
     at: Date.parse("2026-11-24T13:45:00.000Z"), recurrence: null, dueAt: Date.parse("2026-11-24T14:00:00.000Z"), alertMinutes: 15,
   })

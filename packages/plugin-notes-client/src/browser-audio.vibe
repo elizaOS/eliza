@@ -1,4 +1,4 @@
-// spec/notes/audioCustody.md, "A stopped recording is claimed once and committed only to its canonical note"; spec/notes/audioCustody.md, "A browser recording answers only to the connection that recorded it"
+// spec/notes/audioCustody.md, "A stopped recording is claimed once and committed only to its saved note"; spec/notes/audioCustody.md, "A browser recording answers only to the connection that recorded it"
 module indexed {
   import { Data, Schema } from "effect"
   import { type PendingRecording, claimPending, commitAnswer, discardPending, pendingRecoverable, recordingOwner } from "../gen/notes__audioCustody.ts"
@@ -19,7 +19,7 @@ module indexed {
   const pendingPhases = { stopped: "PendingStopped", claimed: "PendingClaimed", committed: "PendingCommitted" } as const
   const savePhases = { PendingStopped: "stopped", PendingClaimed: "claimed", PendingCommitted: "committed" } as const
   function pendingOf(phase: SavePhase): PendingRecording {
-    return { phase: pendingPhases[phase], bytes: true, claims: phase === "stopped" ? 0 : 1, canonicalNote: phase === "committed" }
+    return { phase: pendingPhases[phase], bytes: true, claims: phase === "stopped" ? 0 : 1, savedNote: phase === "committed" }
   }
   function savePhaseOf(pending: PendingRecording): SavePhase {
     if (pending.phase === "PendingEmpty" || pending.phase === "PendingDiscarded") throw refused("needsRecovery")

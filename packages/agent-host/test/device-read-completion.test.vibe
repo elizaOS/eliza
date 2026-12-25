@@ -167,13 +167,13 @@ module node {
       digest: lapsed.native.digest, attemptId: lapsed.native.attemptId,
       receipt: { ...providerReceipt, operationId: "p2" },
     })
-    const legacy = await Effect.runPromise(openRequest(adapter, "p2"))
+    const resultOnly = await Effect.runPromise(openRequest(adapter, "p2"))
     const receiptChecks = {
       refusals: [wrongReceiptAttempt, invalidEvidence, changedEnvelope, rejectedBackfill].map(({ status }) => status),
       exactWire: sentReceipt.status === 200 && isDeepStrictEqual(sentReceipt.json, receiptWire),
       sameReplay: repeatedReceipt.status === 200 && isDeepStrictEqual(repeatedReceipt.json, receiptWire),
       kept: isDeepStrictEqual(keptReceipt?.providerReceipt, providerReceipt) && isDeepStrictEqual(keptReceipt?.result, result),
-      legacyHasResultOnly: legacy?.providerReceipt === undefined && isDeepStrictEqual(legacy?.result, result),
+      hasResultOnly: resultOnly?.providerReceipt === undefined && isDeepStrictEqual(resultOnly?.result, result),
     }
     const { hint: cancelHint } = await appliedRead("p3")
     const completion = pathOf("p1")
@@ -586,7 +586,7 @@ it.effect('A shared device read answers the original request once, in its conver
   }
   try Effect.try(() => assert.deepStrictEqual({ ...observed, expected: undefined }, {
     reviewed: { refusals: [401, 401, 409, 409, 409, 409, 409, 409, 409, 409], sameRejection: true, sameApproval: true, approvalWire: true, claimWire: true },
-    receiptChecks: { refusals: [409, 409, 409, 409], exactWire: true, sameReplay: true, kept: true, legacyHasResultOnly: true },
+    receiptChecks: { refusals: [409, 409, 409, 409], exactWire: true, sameReplay: true, kept: true, hasResultOnly: true },
     noRoot: 401, wrongKey: 401, wrongConversation: 409, wrongAttempt: 409, wrongNativeAttempt: 409,
     successfulReplaysAgree: true, simultaneousRefused: true, internalReplay: { reply },
     first: { reply: { version: 1, ...reply } }, repeated: { reply: { version: 1, ...reply } },

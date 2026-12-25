@@ -38,18 +38,18 @@ import { scratch } from "./support/scratch.vibe"
 it("Read the exact signer from apksigner output (spec/os/image/apk.md, \"A signer observation names exactly one certificate for the requested API\")", () => {
   const first = "A".repeat(64)
   const second = "b".repeat(64)
-  const legacy = "Signer #1 certificate SHA-256 digest: " + first
+  const unrotated = "Signer #1 certificate SHA-256 digest: " + first
   const ranged = "Signer (minSdkVersion=24, maxSdkVersion=32) certificate SHA-256 digest: " + first
     + "\nSigner (minSdkVersion=33, maxSdkVersion=2147483647) certificate SHA-256 digest: " + second
-  assert.strictEqual(parseApkSignerDigest(legacy), first.toLowerCase())
+  assert.strictEqual(parseApkSignerDigest(unrotated), first.toLowerCase())
   assert.strictEqual(parseApkSignerDigest(ranged, 32), first.toLowerCase())
   assert.strictEqual(parseApkSignerDigest(ranged, 34), second)
   assert.isUndefined(parseApkSignerDigest(ranged))
   assert.isUndefined(parseApkSignerDigest(ranged, 23))
-  assert.isUndefined(parseApkSignerDigest(legacy, 0))
-  assert.isUndefined(parseApkSignerDigest(legacy, 1.5))
+  assert.isUndefined(parseApkSignerDigest(unrotated, 0))
+  assert.isUndefined(parseApkSignerDigest(unrotated, 1.5))
   assert.isUndefined(parseApkSignerDigest(ranged + "\n" + ranged, 34))
-  assert.isUndefined(parseApkSignerDigest(legacy + "\n" + ranged, 34))
+  assert.isUndefined(parseApkSignerDigest(unrotated + "\n" + ranged, 34))
   assert.isUndefined(parseApkSignerDigest("No signers"))
 })
 

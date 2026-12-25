@@ -1,6 +1,6 @@
-// spec/os/browser/surface/lifecycle.md, "A command applies only with the owner's current session and epoch, and reconciling an owner destroys every surface it does not list"; spec/os/browser/surface/lifecycle.md, "A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm"; spec/os/browser/surface/lifecycle.md, "A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model"; spec/os/browser/surface/lifecycle.md, "Each time the keyboard opens or closes it is reported once, with its height in host pixels"; spec/os/browser/surface/dock.md, "Each helper event fires once for the change it reports"
+// spec/os/browser/surface/pageRequests.md, "The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported"; spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"; spec/os/browser/surface/lifecycle.md, "A command applies only with the owner's current session and epoch, and reconciling an owner destroys every surface it does not list"; spec/os/browser/surface/lifecycle.md, "A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm"; spec/os/browser/surface/lifecycle.md, "A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model"; spec/os/browser/surface/lifecycle.md, "Each time the keyboard opens or closes it is reported once, with its height in host pixels"; spec/os/browser/surface/dock.md, "Each helper event fires once for the change it reports"
 import { MalformedReply, nativeReply, settled } from "./bridge.vibe"
-import type { BrowserDockState, ElizaSurfaceManagerPlugin, KeyboardChangedEvent, NavigationChangedEvent, SurfaceClosedEvent, SurfaceCrashedEvent, SurfaceOwnerOptions, SurfaceState, SurfaceStateList } from "./definitions/surface.ts"
+import type { BrowserDockState, BrowserClosedEvent, ElizaSurfaceManagerPlugin, KeyboardChangedEvent, NavigationChangedEvent, SurfaceClosedEvent, SurfaceCrashedEvent, SurfaceEngineState, SurfaceOwnerOptions, SurfaceState, SurfaceStateList } from "./definitions/surface.ts"
 
 export type * from "./definitions/surface.ts"
 
@@ -36,6 +36,7 @@ module capacitor {
     answerSitePermission = refuse
     saveDownload = refuse
     openIdentityProvider = refuse
+    openPageInBrowser = refuse
     openExternalLink = refuse
     purgeProfiles = refuse
     observeHistory = refuse
@@ -45,6 +46,10 @@ module capacitor {
     presentSurface = refuse
     pauseSurface = refuse
     resumeSurface = refuse
+    exitFullscreen = refuse
+    setTextZoom = refuse
+    setMuted = refuse
+    getEngineState = refuse
     destroySurface = refuse
     getSurfaceState = refuse
     listSurfaceStates = refuse
@@ -70,6 +75,7 @@ export type SurfaceNotice =
   | { readonly kind: "navigation-changed"; readonly event: NavigationChangedEvent }
   | { readonly kind: "surface-crashed"; readonly event: SurfaceCrashedEvent }
   | { readonly kind: "surface-closed"; readonly event: SurfaceClosedEvent }
+  | { readonly kind: "browser-closed"; readonly event: BrowserClosedEvent }
   | { readonly kind: "keyboard-changed"; readonly event: KeyboardChangedEvent }
 
 export type DockNotice =
@@ -100,7 +106,9 @@ schema State {
   progress?: number
   pageError?: string | null
   securityBlocked?: boolean
+  insecureOnly?: boolean
   textZoom?: number | null
+  muted?: boolean
   pageScale?: number | null
 }
 const StateList = Schema.Struct({
@@ -123,11 +131,15 @@ schema Navigation {
   progress?: number
   pageError?: string | null
   securityBlocked?: boolean
+  insecureOnly?: boolean
   textZoom?: number | null
+  muted?: boolean
   pageScale?: number | null
 }
 schema Crashed { id: string; owner: string; session: string; epoch: number; didCrash: boolean; url: string | null }
 schema Closed { id: string; owner: string; session: string; epoch: number; reason: "profile-purged" }
+schema Realm { id: string; owner: string; session: string; epoch: number }
+schema Engine { packageName: string | null; version: string | null; multiProfile: boolean; isolatedWorlds: boolean; mute: boolean }
 schema Keyboard { visible: boolean; height: number }
 schema Bounds { x: number; y: number; width: number; height: number }
 schema Dock { supported: boolean; embedded: boolean; bounds: Bounds }
@@ -170,6 +182,10 @@ export async function surfaceStates(realm: SurfaceOwnerOptions, plugin: ElizaSur
   return listed
 }
 
+export function engineState(plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceEngineState> {
+  return settled(nativeReply(PLUGIN, "getEngineState", Engine, () => plugin.getEngineState()))
+}
+
 export function dockState(plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<BrowserDockState> {
   return settled(nativeReply(PLUGIN, "getBrowserDockState", Dock, () => plugin.getBrowserDockState()))
 }
@@ -189,6 +205,9 @@ export function onSurfaceNotice(realm: SurfaceOwnerOptions, listener: (notice: S
     plugin.addListener("surfaceClosed", heard(Closed, (event) => {
       if (sameRealm(realm, event)) listener({ kind: "surface-closed", event })
     })),
+    plugin.addListener("browserClosed", heard(Realm, (event) => {
+      if (sameRealm(realm, event)) listener({ kind: "browser-closed", event })
+    })),
     plugin.addListener("keyboardChanged", heard(Keyboard, (event) => {
       if (event.height >= 0) listener({ kind: "keyboard-changed", event: { visible: event.visible, height: event.visible ? event.height : 0 } })
     })),
@@ -202,4 +221,3 @@ export function onDockNotice(listener: (notice: DockNotice) => void, plugin: Eli
     plugin.addListener("browserHelperWindowClosed", heard(HelperWindowClosed, ({ reason }) => listener({ kind: "helper-window-closed", reason }))),
   ])
 }
-

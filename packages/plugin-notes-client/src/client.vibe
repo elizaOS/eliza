@@ -94,7 +94,7 @@ effect function brokerResult(value: unknown, capability: string, params?: Record
   const state = snapshot(try snapshotOf(result.state))
   const data = result.data
   const note = typeof data === "object" && data !== null && "note" in data ? { ...(try noteOf(data.note)) } : undefined
-  if (mutations.has(capability) && note === undefined) throw new NotesClientRefused({ message: "Notes mutation returned no canonical note identity." })
+  if (mutations.has(capability) && note === undefined) throw new NotesClientRefused({ message: "Notes mutation returned no note identity." })
   if (note !== undefined) {
     const committed = [...state.notes, ...(state.trash ?? []).map((entry) => entry.note)].find((item) => item.id === note.id)
     if (committed === undefined || !sameJson(committed, note)) throw new NotesClientRefused({ message: "Notes mutation identity does not match its committed snapshot." })

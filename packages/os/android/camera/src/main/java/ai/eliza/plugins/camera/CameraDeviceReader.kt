@@ -9,9 +9,9 @@ import android.hardware.camera2.CameraManager
  * Pure, [Context]-backed reader for the camera enumeration that
  * [CameraPlugin.getDevices] exposes (id / facing / flash / zoom / sizes / fps).
  *
- * Extracted from the Capacitor plugin so the real `CameraManager` enumeration
- * can be exercised by an instrumented `androidTest` on a real device/emulator
- * without a Capacitor `Bridge`/WebView (issue #9967). Camera *enumeration*
+ * Keeps the real `CameraManager` enumeration separate from the Capacitor plugin
+ * so it can be exercised by an instrumented `androidTest` on a real device/emulator
+ * without a Capacitor `Bridge`/WebView. Camera *enumeration*
  * (`cameraIdList` + characteristics) needs no runtime permission — only opening
  * a camera does — so this read is permission-light and keyguard-tolerant.
  * [CameraPlugin] delegates to it and builds the same JS array.

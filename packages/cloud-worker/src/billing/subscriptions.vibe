@@ -127,23 +127,23 @@ export effect function scheduleDowngrade(tx: Tx, organizationId: string, command
 }
 
 effect function recover(organizationId: string, row: Row, observed: SubscriptionObservation, now: number): Subscription!RowCorrupt {
-  const legacy = row.state
-  if (typeof legacy !== "object" || legacy === null || Array.isArray(legacy) ||
-      !("customerId" in legacy) || legacy.customerId !== row.customer_id ||
-      !("subscriptionId" in legacy) || legacy.subscriptionId !== row.provider_subscription_id ||
-      !("planKey" in legacy) || parsePlanKey(legacy.planKey) === undefined ||
-      !("status" in legacy) || legacy.status !== row.status ||
-      !("periodEnd" in legacy) || typeof legacy.periodEnd !== "number" || !Number.isSafeInteger(legacy.periodEnd) ||
-      Object.keys(legacy).length !== 5) throw invalid(organizationId, "unrecognized persisted subscription state")
-  if (legacy.subscriptionId !== observed.subscriptionId || legacy.customerId !== observed.customerId ||
-      (legacy.subscriptionId !== null && typeof legacy.subscriptionId !== "string"))
+  const stored = row.state
+  if (typeof stored !== "object" || stored === null || Array.isArray(stored) ||
+      !("customerId" in stored) || stored.customerId !== row.customer_id ||
+      !("subscriptionId" in stored) || stored.subscriptionId !== row.provider_subscription_id ||
+      !("planKey" in stored) || parsePlanKey(stored.planKey) === undefined ||
+      !("status" in stored) || stored.status !== row.status ||
+      !("periodEnd" in stored) || typeof stored.periodEnd !== "number" || !Number.isSafeInteger(stored.periodEnd) ||
+      Object.keys(stored).length !== 5) throw invalid(organizationId, "unrecognized persisted subscription state")
+  if (stored.subscriptionId !== observed.subscriptionId || stored.customerId !== observed.customerId ||
+      (stored.subscriptionId !== null && typeof stored.subscriptionId !== "string"))
     throw invalid(organizationId, "provider did not confirm the stored subscription identity")
-  const status = Object.entries(wireStatus).find(([, wire]) => wire === legacy.status)?.[0]
-  const restored = parseState({ ...initial, status, subscriptionId: legacy.subscriptionId ?? "", planKey: parsePlanKey(legacy.planKey),
+  const status = Object.entries(wireStatus).find(([, wire]) => wire === stored.status)?.[0]
+  const restored = parseState({ ...initial, status, subscriptionId: stored.subscriptionId ?? "", planKey: parsePlanKey(stored.planKey),
     customer: { tag: "PinnedCustomer", customerId: observed.customerId }, revision: toInt(row.revision),
     periodStart: observed.startsAt, periodEnd: observed.endsAt, cancelAtPeriodEnd: observed.cancelAtPeriodEnd,
     dunning: status === "Dunning" || status === "PastDue" || status === "Unpaid"
-      ? windowFrom({ ...initial, periodEnd: legacy.periodEnd }, now) : initial.dunning })
+      ? windowFrom({ ...initial, periodEnd: stored.periodEnd }, now) : initial.dunning })
   if (restored === undefined) throw invalid(organizationId, "stored subscription cannot be restored from verified provider state")
   return restored
 }

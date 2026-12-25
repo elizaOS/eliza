@@ -178,7 +178,7 @@ public final class FolderSession<U> {
 
   /** {@link #cursorOffset}: the cursor names another folder (or no folder is listed). */
   public static final int OTHER_FOLDER = -1;
-  /** {@link #cursorOffset}: the cursor is malformed, from an older build, or not positive. */
+  /** {@link #cursorOffset}: the cursor is malformed, unrecognized, or not positive. */
   public static final int MALFORMED = -2;
 
   /**

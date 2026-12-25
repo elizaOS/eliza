@@ -7,9 +7,7 @@ owner chose, and nothing more. Files are served by the host's nonexported
 read permission only; a tap opens the file in the Files preview through a
 selection the [bridge](../bridge.md) host registers. The shell resolves
 paths, builds the intents, waits on the UI thread and turns a `HandoffOutcome`
-into a receipt with `receiptOfHandoff`. Source:
-`plugins/plugin-native-filesystem/android/.../browser/ReadOnlyStorageFileProvider.java`
-and the files plugin's `storageOpen`, `storageShare` and `storageSelect`.
+into a receipt with `receiptOfHandoff`.
 
 ## Story: Open or share a file without granting write
 

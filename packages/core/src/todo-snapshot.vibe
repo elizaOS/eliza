@@ -1,0 +1,407 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { Foreign, promised } from "./edge.vibe"
+import { sha256Hex } from "./runtime/trajectory-provider-attribution.vibe"
+
+export const SHARED_TODO_SNAPSHOT_VERSION = 2 as const
+export const SHARED_TODO_MUTATION_WIRE_VERSION = 1 as const
+export const MAX_SHARED_TODO_SNAPSHOT_COUNT = 1_000
+export const MAX_SHARED_TODO_SNAPSHOT_MUTATION_COUNT = 4_096
+export const MAX_SHARED_TODO_SNAPSHOT_BYTES = 4 * 1024 * 1024
+export const TODO_SNAPSHOT_PROVENANCE_KEY = "__elizaSharedTodoImport"
+
+export const SHARED_TODO_STATUSES = [
+  "pending",
+  "in_progress",
+  "completed",
+  "cancelled",
+] as const
+
+export type SharedTodoStatus = (typeof SHARED_TODO_STATUSES)[number]
+export const SHARED_TODO_MUTATION_OPERATIONS = [
+  "create",
+  "update",
+  "complete",
+  "cancel",
+  "delete",
+  "write",
+  "clear",
+] as const
+export type SharedTodoMutationOperation = (typeof SHARED_TODO_MUTATION_OPERATIONS)[number]
+export type TodoSnapshotJsonValue =
+  | null
+  | boolean
+  | number
+  | string
+  | TodoSnapshotJsonValue[]
+  | { [key: string]: TodoSnapshotJsonValue }
+
+export interface SharedTodoSnapshotRecord {
+  sourceId: string
+  roomId: string | null
+  worldId: string | null
+  content: string
+  activeForm: string
+  status: SharedTodoStatus
+  parentSourceId: string | null
+  parentTrajectoryStepId: string | null
+  metadata: Record<string, TodoSnapshotJsonValue>
+  createdAt: string
+  updatedAt: string
+  completedAt: string | null
+}
+
+export interface SharedTodoMutationSnapshotRecord {
+  version: typeof SHARED_TODO_MUTATION_WIRE_VERSION
+  mutationId: string
+  idempotencyKey: string
+  requestDigest: string
+  operation: SharedTodoMutationOperation
+  applied: boolean
+  resultJson: unknown
+  committedAt: string
+}
+
+export interface SharedTodoSnapshot {
+  version: typeof SHARED_TODO_SNAPSHOT_VERSION
+  sourceAgentId: string
+  todos: SharedTodoSnapshotRecord[]
+  mutations: SharedTodoMutationSnapshotRecord[]
+  digest: string
+}
+
+export class TodoSnapshotContractError extends Data.TaggedError("TodoSnapshotContractError")<{ readonly code: string }> {
+  constructor(code: string, message: string) {
+    super({ code })
+    this.message = message
+    this.name = "TodoSnapshotContractError"
+  }
+}
+
+module contract {
+  import {
+    MAX_SHARED_TODO_SNAPSHOT_BYTES,
+    MAX_SHARED_TODO_SNAPSHOT_COUNT,
+    MAX_SHARED_TODO_SNAPSHOT_MUTATION_COUNT,
+    SHARED_TODO_SNAPSHOT_VERSION,
+    SHARED_TODO_MUTATION_OPERATIONS,
+    SHARED_TODO_MUTATION_WIRE_VERSION,
+    SHARED_TODO_STATUSES,
+    TODO_SNAPSHOT_PROVENANCE_KEY,
+    TodoSnapshotContractError,
+    type SharedTodoSnapshotRecord,
+    type SharedTodoMutationSnapshotRecord,
+    type SharedTodoMutationOperation,
+    type SharedTodoStatus,
+    type TodoSnapshotJsonValue,
+  } from "./todo-snapshot.vibe"
+  import { utf8ByteLength } from "./utils/unicode.vibe"
+  import { validateUuid } from "./utils/uuid.vibe"
+
+  const MAX_ID_LENGTH = 256
+  const MAX_IDEMPOTENCY_KEY_LENGTH = 1_024
+  const MAX_CONTENT_LENGTH = 16_384
+  const MAX_ACTIVE_FORM_LENGTH = 4_096
+  const MAX_METADATA_DEPTH = 32
+  const ISO_TIMESTAMP_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
+
+  /** @throws {TodoSnapshotContractError} */
+  function invalid(code: string, message: string): never {
+    throw new TodoSnapshotContractError(code, message)
+  }
+
+  /** @throws {never} */
+  export function isRecord(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === "object" && !Array.isArray(value)
+  }
+
+  /** @throws {TodoSnapshotContractError} */
+  function requiredString(value: unknown, field: string, maxLength: number): string {
+    if (typeof value !== "string" || value.length === 0) {
+      return invalid("TODO_SNAPSHOT_INVALID_FIELD", `${field} must be a non-empty string`)
+    }
+    if (value.length > maxLength) {
+      return invalid("TODO_SNAPSHOT_FIELD_TOO_LARGE", `${field} exceeds ${maxLength} characters`)
+    }
+    return value
+  }
+
+  /** @throws {TodoSnapshotContractError} */
+  function nullableString(value: unknown, field: string): string | null {
+    if (value === null) return null
+    return requiredString(value, field, MAX_ID_LENGTH)
+  }
+
+  /** @throws {TodoSnapshotContractError} */
+  function requiredUuid(value: unknown, field: string): string {
+    const raw = requiredString(value, field, MAX_ID_LENGTH)
+    if (!validateUuid(raw)) {
+      return invalid("TODO_SNAPSHOT_INVALID_UUID", `${field} must be a UUID`)
+    }
+    return raw.toLowerCase()
+  }
+
+  /** @throws {TodoSnapshotContractError} */
+  function nullableUuid(value: unknown, field: string): string | null {
+    if (value === null) return null
+    return requiredUuid(value, field)
+  }
+
+  /** @throws {never} */
+  function hasValidIsoCalendarFields(raw: string): boolean {
+    const match = ISO_TIMESTAMP_PATTERN.exec(raw)
+    if (!match) return false
+
+    const [year, month, day, hour, minute, second] = match.slice(1).map(Number)
+    const calendar = new Date(0)
+    calendar.setUTCFullYear(year, month - 1, day)
+    calendar.setUTCHours(hour, minute, second, 0)
+    return (
+      calendar.getUTCFullYear() === year
+      && calendar.getUTCMonth() === month - 1
+      && calendar.getUTCDate() === day
+      && calendar.getUTCHours() === hour
+      && calendar.getUTCMinutes() === minute
+      && calendar.getUTCSeconds() === second
+    )
+  }
+
+  /** @throws {TodoSnapshotContractError} */
+  function canonicalTimestamp(value: unknown, field: string): string {
+    const raw = requiredString(value, field, 64)
+    const timestamp = new Date(raw)
+    if (!hasValidIsoCalendarFields(raw) || !Number.isFinite(timestamp.getTime())) {
+      return invalid("TODO_SNAPSHOT_INVALID_TIMESTAMP", `${field} must be an ISO timestamp`)
+    }
+    return timestamp.toISOString()
+  }
+
+  /** @throws {TodoSnapshotContractError} */
+  function canonicalJsonValue(value: unknown, path: string, depth = 0): TodoSnapshotJsonValue {
+    if (depth > MAX_METADATA_DEPTH) {
+      return invalid("TODO_SNAPSHOT_METADATA_TOO_DEEP", `${path} exceeds ${MAX_METADATA_DEPTH} nested levels`)
+    }
+    if (value === null || typeof value === "boolean" || typeof value === "string") {
+      return value
+    }
+    if (typeof value === "number") {
+      if (!Number.isFinite(value)) {
+        return invalid("TODO_SNAPSHOT_INVALID_METADATA", `${path} contains a non-finite number`)
+      }
+      return value
+    }
+    if (Array.isArray(value)) {
+      return value.map((entry, index) => canonicalJsonValue(entry, `${path}[${index}]`, depth + 1))
+    }
+    if (!isRecord(value)) {
+      return invalid("TODO_SNAPSHOT_INVALID_METADATA", `${path} must contain JSON values only`)
+    }
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, canonicalJsonValue(value[key], `${path}.${key}`, depth + 1)]),
+    )
+  }
+
+  /** @throws {TodoSnapshotContractError} */
+  function normalizeRecord(value: unknown, index: number): SharedTodoSnapshotRecord {
+    if (!isRecord(value)) {
+      return invalid("TODO_SNAPSHOT_INVALID_RECORD", `todos[${index}] must be an object`)
+    }
+    if (!SHARED_TODO_STATUSES.includes(value.status as SharedTodoStatus)) {
+      return invalid("TODO_SNAPSHOT_INVALID_STATUS", `todos[${index}].status is invalid`)
+    }
+    if (!isRecord(value.metadata)) {
+      return invalid("TODO_SNAPSHOT_INVALID_METADATA", `todos[${index}].metadata must be an object`)
+    }
+    if (Object.hasOwn(value.metadata, TODO_SNAPSHOT_PROVENANCE_KEY)) {
+      return invalid("TODO_SNAPSHOT_RESERVED_METADATA", `todos[${index}].metadata uses a reserved snapshot key`)
+    }
+    const completedAt = value.completedAt === null
+      ? null
+      : canonicalTimestamp(value.completedAt, `todos[${index}].completedAt`)
+    return {
+      sourceId: requiredUuid(value.sourceId, `todos[${index}].sourceId`),
+      roomId: nullableUuid(value.roomId, `todos[${index}].roomId`),
+      worldId: nullableUuid(value.worldId, `todos[${index}].worldId`),
+      content: requiredString(value.content, `todos[${index}].content`, MAX_CONTENT_LENGTH),
+      activeForm: requiredString(value.activeForm, `todos[${index}].activeForm`, MAX_ACTIVE_FORM_LENGTH),
+      status: value.status as SharedTodoStatus,
+      parentSourceId: nullableUuid(value.parentSourceId, `todos[${index}].parentSourceId`),
+      parentTrajectoryStepId: nullableString(value.parentTrajectoryStepId, `todos[${index}].parentTrajectoryStepId`),
+      metadata: canonicalJsonValue(value.metadata, `todos[${index}].metadata`) as Record<string, TodoSnapshotJsonValue>,
+      createdAt: canonicalTimestamp(value.createdAt, `todos[${index}].createdAt`),
+      updatedAt: canonicalTimestamp(value.updatedAt, `todos[${index}].updatedAt`),
+      completedAt,
+    }
+  }
+
+  /** @throws {TodoSnapshotContractError} */
+  function normalizeMutation(value: unknown, index: number): SharedTodoMutationSnapshotRecord {
+    if (!isRecord(value)) {
+      return invalid("TODO_SNAPSHOT_INVALID_MUTATION_RECORD", `mutations[${index}] must be an object`)
+    }
+    if (value.version !== SHARED_TODO_MUTATION_WIRE_VERSION) {
+      return invalid("TODO_SNAPSHOT_INVALID_MUTATION_VERSION", `mutations[${index}].version is invalid`)
+    }
+    const idempotencyKey = requiredString(
+      value.idempotencyKey,
+      `mutations[${index}].idempotencyKey`,
+      MAX_IDEMPOTENCY_KEY_LENGTH,
+    )
+    if (idempotencyKey.trim().length === 0) {
+      return invalid("TODO_SNAPSHOT_INVALID_FIELD", `mutations[${index}].idempotencyKey must not be blank`)
+    }
+    const requestDigest = requiredString(value.requestDigest, `mutations[${index}].requestDigest`, 64)
+    if (!/^[a-f0-9]{64}$/.test(requestDigest)) {
+      return invalid(
+        "TODO_SNAPSHOT_INVALID_REQUEST_DIGEST",
+        `mutations[${index}].requestDigest must be a lowercase SHA-256 digest`,
+      )
+    }
+    if (!SHARED_TODO_MUTATION_OPERATIONS.includes(value.operation as SharedTodoMutationOperation)) {
+      return invalid("TODO_SNAPSHOT_INVALID_MUTATION_OPERATION", `mutations[${index}].operation is invalid`)
+    }
+    if (typeof value.applied !== "boolean") {
+      return invalid("TODO_SNAPSHOT_INVALID_FIELD", `mutations[${index}].applied must be a boolean`)
+    }
+    return {
+      version: SHARED_TODO_MUTATION_WIRE_VERSION,
+      mutationId: requiredUuid(value.mutationId, `mutations[${index}].mutationId`),
+      idempotencyKey,
+      requestDigest,
+      operation: value.operation as SharedTodoMutationOperation,
+      applied: value.applied,
+      resultJson: canonicalJsonValue(value.resultJson, `mutations[${index}].resultJson`),
+      committedAt: canonicalTimestamp(value.committedAt, `mutations[${index}].committedAt`),
+    }
+  }
+
+  /** @throws {TodoSnapshotContractError} */
+  function assertHierarchy(todos: readonly SharedTodoSnapshotRecord[]): void {
+    const byId = new Map(todos.map((todo) => [todo.sourceId, todo]))
+    if (byId.size !== todos.length) {
+      invalid("TODO_SNAPSHOT_DUPLICATE_ID", "Todo source ids must be unique")
+    }
+    for (const todo of todos) {
+      if (!todo.parentSourceId) continue
+      if (!byId.has(todo.parentSourceId)) {
+        invalid("TODO_SNAPSHOT_INVALID_PARENT", `Todo ${todo.sourceId} references a parent outside the snapshot`)
+      }
+      const visited = new Set([todo.sourceId])
+      let cursor: SharedTodoSnapshotRecord | undefined = todo
+      while (cursor?.parentSourceId) {
+        if (visited.has(cursor.parentSourceId)) {
+          invalid("TODO_SNAPSHOT_PARENT_CYCLE", "Todo snapshot contains a parent cycle")
+        }
+        visited.add(cursor.parentSourceId)
+        cursor = byId.get(cursor.parentSourceId)
+      }
+    }
+  }
+
+  /** @throws {TodoSnapshotContractError} */
+  function assertUniqueMutations(mutations: readonly SharedTodoMutationSnapshotRecord[]): void {
+    const mutationIds = new Set<string>()
+    const idempotencyKeys = new Set<string>()
+    for (const mutation of mutations) {
+      if (mutationIds.has(mutation.mutationId)) {
+        invalid("TODO_SNAPSHOT_DUPLICATE_MUTATION_ID", "Todo mutation ids must be unique")
+      }
+      mutationIds.add(mutation.mutationId)
+      if (idempotencyKeys.has(mutation.idempotencyKey)) {
+        invalid("TODO_SNAPSHOT_DUPLICATE_IDEMPOTENCY_KEY", "Todo mutation idempotency keys must be unique")
+      }
+      idempotencyKeys.add(mutation.idempotencyKey)
+    }
+  }
+
+  /** @throws {never} */
+  function compareCanonicalStrings(left: string, right: string): number {
+    if (left < right) return -1
+    if (left > right) return 1
+    return 0
+  }
+
+  /** @throws {TodoSnapshotContractError} */
+  export function normalizeSnapshot(input: {
+    sourceAgentId: string
+    todos: readonly unknown[]
+    mutations: readonly unknown[]
+  }) {
+    const sourceAgentId = requiredString(input.sourceAgentId, "sourceAgentId", MAX_ID_LENGTH)
+    if (input.todos.length > MAX_SHARED_TODO_SNAPSHOT_COUNT) {
+      invalid("TODO_SNAPSHOT_TOO_MANY_RECORDS", `Todo snapshot exceeds ${MAX_SHARED_TODO_SNAPSHOT_COUNT} records`)
+    }
+    if (input.mutations.length > MAX_SHARED_TODO_SNAPSHOT_MUTATION_COUNT) {
+      invalid(
+        "TODO_SNAPSHOT_TOO_MANY_MUTATIONS",
+        `Todo snapshot exceeds ${MAX_SHARED_TODO_SNAPSHOT_MUTATION_COUNT} mutations`,
+      )
+    }
+    const todos = input.todos
+      .map((todo, index) => normalizeRecord(todo, index))
+      .sort((left, right) => compareCanonicalStrings(left.sourceId, right.sourceId))
+    assertHierarchy(todos)
+    const mutations = input.mutations
+      .map((mutation, index) => normalizeMutation(mutation, index))
+      .sort(
+        (left, right) =>
+          compareCanonicalStrings(left.committedAt, right.committedAt)
+          || compareCanonicalStrings(left.mutationId, right.mutationId),
+      )
+    assertUniqueMutations(mutations)
+    const payload = JSON.stringify({ version: SHARED_TODO_SNAPSHOT_VERSION, sourceAgentId, todos, mutations })
+    if (utf8ByteLength(payload) > MAX_SHARED_TODO_SNAPSHOT_BYTES) {
+      invalid("TODO_SNAPSHOT_PAYLOAD_TOO_LARGE", `Todo snapshot exceeds ${MAX_SHARED_TODO_SNAPSHOT_BYTES} bytes`)
+    }
+    return { sourceAgentId, todos, mutations, payload }
+  }
+}
+import { isRecord, normalizeSnapshot } from contract
+
+const contractFailure = (cause: unknown) =>
+  cause instanceof TodoSnapshotContractError ? cause : new Foreign({ cause })
+
+effect function createSharedTodoSnapshot(input: {
+  sourceAgentId: string
+  todos: readonly unknown[]
+  mutations: readonly unknown[]
+}) {
+  const { sourceAgentId, todos, mutations, payload } = try Effect.try({
+    try: () => normalizeSnapshot(input),
+    catch: contractFailure,
+  })
+  const snapshot: SharedTodoSnapshot = {
+    version: SHARED_TODO_SNAPSHOT_VERSION,
+    sourceAgentId,
+    todos,
+    mutations,
+    digest: sha256Hex(payload),
+  }
+  return snapshot
+}
+
+export const createSharedTodoSnapshotPromise = promised(createSharedTodoSnapshot)
+
+effect function parseSharedTodoSnapshot(value: unknown) {
+  if (!isRecord(value) || value.version !== SHARED_TODO_SNAPSHOT_VERSION) {
+    throw new TodoSnapshotContractError("TODO_SNAPSHOT_INVALID_VERSION", "Todo snapshot version is invalid")
+  }
+  if (!Array.isArray(value.todos)) {
+    throw new TodoSnapshotContractError("TODO_SNAPSHOT_INVALID_RECORDS", "Todo snapshot must include a todos array")
+  }
+  if (!Array.isArray(value.mutations)) {
+    throw new TodoSnapshotContractError("TODO_SNAPSHOT_INVALID_MUTATIONS", "Todo snapshot must include a mutations array")
+  }
+  const normalized = try createSharedTodoSnapshot({
+    sourceAgentId: value.sourceAgentId as string,
+    todos: value.todos,
+    mutations: value.mutations,
+  })
+  if (typeof value.digest !== "string" || value.digest !== normalized.digest) {
+    throw new TodoSnapshotContractError("TODO_SNAPSHOT_DIGEST_MISMATCH", "Todo snapshot digest does not match its records")
+  }
+  return normalized
+}
+
+export const parseSharedTodoSnapshotPromise = promised(parseSharedTodoSnapshot)

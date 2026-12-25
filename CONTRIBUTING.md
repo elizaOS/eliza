@@ -8,6 +8,37 @@ Everything is built on [the stack](AGENTS.md#the-stack): Node 26, pnpm, VibeLang
 
 The default branch is `develop`. Open contribution pull requests against `develop`.
 
+### Before opening a PR
+
+- Link a maintainer request or approved Eliza story, or reproduce a defect
+  through a supported entry point. Include [evidence](#evidence) before opening.
+- Search for related work before starting and again before submitting. Update
+  your existing PR whenever possible. If 100 cases expose the same plugin
+  pagination bug, fix it once and cover the cases in that PR. Keep unrelated
+  work separate.
+- Check your open PRs before submitting. The hard limit is **50 open PRs per
+  author in this repository, including drafts**. At 50, work through the queue
+  before opening another. This applies to regular contributors regardless
+  of past merges. Only organization owners and members, maintainers and
+  others with repository write access are exempt from this cap.
+  The repository closes new PRs over the limit. It leaves older PRs open.
+- Agents must follow the instructions on `develop` and, for Slop submissions,
+  the [Slop contributor workflow](https://slop.cash/contribute/SKILL.md).
+  Custom submission prompts and scheduled PR loops are prohibited. Do not
+  use parallel agents to flood the queue.
+- Address review feedback promptly on the same PR or close it if you cannot
+  finish. If a closure looks wrong, ask a maintainer to reconsider on the
+  closed PR. Do not resubmit the same work.
+
+Maintainers may close duplicates, split or over-limit submissions, abandoned
+work and PRs that bypass these rules. Slopbot can debit 30 Points for confirmed
+spam or 10 for a clear violation of a quoted project rule. This requires
+authorized automatic closure and an eligible non-maintainer's authenticated
+Slop record for that PR. Neither delay nor closure alone costs Points.
+To appeal a Slopbot finding, comment `/slopbot appeal` on the PR.
+
+### Verification
+
 - Verify through the application's normal entry points that the top-level
   stories, rules, and Quint models are fully implemented and integrated.
   Keep every change in exact agreement with them. Cite the relevant stories
@@ -64,12 +95,11 @@ Include the first three fields for every PR and each remaining field when its
 change type applies. Use substantive output or inspectable links and remove
 credentials and private data. Update evidence when a new revision affects the
 result. For Slop.cash submissions, include `Made via @slopdotcash` and record
-the opened PR using the [Slop.cash contributor workflow](https://slop.cash/contribute/SKILL.md).
+the opened PR using the contributor workflow above.
 
 Maintainers close PRs that fail to show a useful change. This includes added
 complexity for highly unlikely paths without evidence that supported use can
-reach the path and that it matters. Slop.cash deducts Points from eligible
-signed submissions when its published closure and Points policy applies.
+reach the path and that it matters.
 
 ## The monorepo
 
@@ -415,7 +445,7 @@ other spec cache entries. The check computes its own keys and recomputes a
 missing or unreadable result.
 
 Turborepo caches `gen`, `build`, `typecheck`, tests, selftest and lint according
-to `turbo.json`. When a legacy generation config excludes proof paths, the
+to `turbo.json`. When a generation config excludes proof paths, the
 task entry point includes the spec ownership layout and any Markdown under
 those proof-named directories in the generation key. Dependent task keys
 follow these changes. The task entry point fingerprints Node, VibeLang, Dafny, Z3

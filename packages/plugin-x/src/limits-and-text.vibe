@@ -95,18 +95,27 @@ function splitTokenToBudget(token: string, limit: number): string[] {
   const parts: string[] = []
   let current = ""
   let weight = 0
-  for (const ch of token) {
-    const cp = ch.codePointAt(0)
-    const chWeight = cp === undefined ? 1 : codePointWeight(cp)
-    if (weight + chWeight > limit && current.length > 0) {
-      parts.push(current)
-      current = ""
-      weight = 0
-    }
-    current += ch
-    weight += chWeight
+  const flush = () => {
+    if (current.length > 0) parts.push(current)
+    current = ""
+    weight = 0
   }
-  if (current.length > 0) parts.push(current)
+  const append = (piece: string, pieceWeight: number) => {
+    if (weight + pieceWeight > limit) flush()
+    current += piece
+    weight += pieceWeight
+  }
+  for (const ch of segmentGraphemes(token)) {
+    const scalars = Array.from(ch).map((cp) => ({ cp, w: codePointWeight(cp.codePointAt(0) ?? 0) }))
+    const chWeight = scalars.reduce((sum, s) => sum + s.w, 0)
+    if (chWeight > limit) {
+      flush()
+      for (const s of scalars) append(s.cp, s.w)
+    } else {
+      append(ch, chWeight)
+    }
+  }
+  flush()
   return parts
 }
 

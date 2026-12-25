@@ -117,9 +117,8 @@ The shell passes the parsed numeric ID together with the reference text
 derived from that same ID. A recorded reference keeps the same identity
 after a rename or deletion, so replay never applies a second change. A
 missing reference changes nothing. A text request passes zero for its ID.
-Earlier versions stored only the resolved item text, so an outstanding
-retry of such a request has no recorded reference to recover after its
-item was renamed or deleted.
+A stored retry without a numeric reference cannot recover after its item
+was renamed or deleted.
 
 ```quint
 pure val todoValues: Set[Todo] = Set(
@@ -165,7 +164,7 @@ for a yes removes them; any other reply, a refusal after an opening yes
 included, cancels the clear. Items added after the preview stay. A
 clear of an empty list previews nothing and awaits no reply, so a
 later clear previews the items then on the list. A stored preview of
-an empty list from an earlier version also awaits no reply. A preview
+an empty list also awaits no reply. A preview
 that captured items still awaits confirmation if those items later leave
 the list.
 

@@ -1,10 +1,10 @@
-// spec/os/update/operator.md, "One device has one operator: every journal change and device write happens under the device's install lock"; spec/os/update/operator.md, "Each run resumes from what the device shows, sends the package only under a marked lock, and refuses a foreign build or the installed build on the other slot"; spec/os/update/operator.md, "Status can read earlier journal formats without adopting an update"; spec/os/update/operator.md, "A fallback rolls back only when the installed build boots enforcing on the original slot, and a journal that started a fallback is never updated again"
+// spec/os/update/operator.md, "One device has one operator: every journal change and device write happens under the device's install lock"; spec/os/update/operator.md, "Each run resumes from what the device shows, sends the package only under a marked lock, and refuses a foreign build or the installed build on the other slot"; spec/os/update/operator.md, "Status can read compact journal formats without adopting an update"; spec/os/update/operator.md, "A fallback rolls back only when the installed build boots enforcing on the original slot, and a journal that started a fallback is never updated again"
 import {
-  acquireLock, beginWrites, canBeginWrites, decodeState, initial, inv, lockHeld, machineOver, readsLegacyJournal, releaseLock, removeLeftLock,
-  type LegacyJournalUse, type OperatorJournal, type OperatorPhase,
+  acquireLock, beginWrites, canBeginWrites, decodeState, initial, inv, lockHeld, machineOver, readsCompactJournal, releaseLock, removeLeftLock,
+  type CompactJournalUse, type OperatorJournal, type OperatorPhase,
 } from "../../gen/os__update__operator.effect.vibe"
 import type { BootState } from "../../gen/os__image__verification.effect.vibe"
-import { acquireDeviceLease, HELD_FOR_THE_RUN, legacyInstallLockPath, markDeviceLeaseForWrites, settleDeviceLease, writeDurableDeviceState, type AdbSerial } from "./device.vibe"
+import { acquireDeviceLease, HELD_FOR_THE_RUN, alternateInstallLockPath, markDeviceLeaseForWrites, settleDeviceLease, writeDurableDeviceState, type AdbSerial } from "./device.vibe"
 import { OtaRefused, patchLevel } from "./ota-records.vibe"
 import { readSigningJson } from "./signing-keys.vibe"
 
@@ -36,7 +36,7 @@ const contents = Schema.Struct({
 })
 const decodeContents = Schema.decodeUnknownEffect(contents, { onExcessProperty: "error" })
 
-const decodeLegacy = Schema.decodeUnknownEffect(Schema.Struct({
+const decodeCompact = Schema.decodeUnknownEffect(Schema.Struct({
   schema: Schema.Literal(1), kind: Schema.Literal("aosp-ota-update-journal"), serial: identity, state: identity,
   release: Schema.Struct({ device: identity, product: identity, channel: identity, fingerprint: identity, securityPatch: identity,
     otaSha256: digest, recordSha256: digest }),
@@ -44,7 +44,7 @@ const decodeLegacy = Schema.decodeUnknownEffect(Schema.Struct({
     verifiedBootState: Schema.Literals(["green", "yellow", "orange", "red"]),
     flashLocked: Schema.Union([Schema.Boolean, Schema.Literals(["0", "1"])]), virtualAb: Schema.Boolean, recordSha256: digest }),
 }))
-const legacyPhases = new Map<string, OperatorPhase>([
+const compactPhases = new Map<string, OperatorPhase>([
   ["preflight", "AwaitingSideload"], ["interrupted", "AwaitingSideload"], ["recovery", "AwaitingSideload"], ["sideload-unavailable", "AwaitingSideload"],
   ["transfer-failed", "AwaitingSideload"], ["sideload-failed", "AwaitingSideload"],
   ["sideload", "Sideloading"], ["sideloading", "Sideloading"],
@@ -64,7 +64,7 @@ export interface JournalAdoption {
   readonly candidatePatch: number
 }
 
-effect function readStored(file: string, serial: string, use: LegacyJournalUse) {
+effect function readStored(file: string, serial: string, use: CompactJournalUse) {
   const files = try FileSystem.FileSystem
   if (!(try files.exists(file))) return undefined
   const info = try files.stat(file)
@@ -76,37 +76,37 @@ effect function readStored(file: string, serial: string, use: LegacyJournalUse) 
     if (stored.binding.serial !== serial || !inv(state) || state.phase === "Unstarted") throw new OtaRefused({ reason: "OTA journal is invalid or belongs to a different device" })
     return { kind: "bound", binding: stored.binding, state, createdAt: stored.createdAt, events: stored.events ?? [] } as const
   }
-  const legacy = try decodeLegacy(raw)
-  const { flashLocked } = legacy.from
-  const interrupted = legacy.state === "interrupted"
-  const phase = interrupted ? "AwaitingSideload" : legacyPhases.get(legacy.state)
-  const candidatePatch = patchLevel(legacy.release.securityPatch)
-  if (!readsLegacyJournal(use, { propertyLock: typeof flashLocked === "string", interrupted }) ||
-      legacy.serial !== serial || phase === undefined || candidatePatch === 0 || legacy.from.fingerprint === legacy.release.fingerprint) {
-    throw new OtaRefused({ reason: "Earlier OTA journal is invalid or belongs to a different device" })
+  const compact = try decodeCompact(raw)
+  const { flashLocked } = compact.from
+  const interrupted = compact.state === "interrupted"
+  const phase = interrupted ? "AwaitingSideload" : compactPhases.get(compact.state)
+  const candidatePatch = patchLevel(compact.release.securityPatch)
+  if (!readsCompactJournal(use, { propertyLock: typeof flashLocked === "string", interrupted }) ||
+      compact.serial !== serial || phase === undefined || candidatePatch === 0 || compact.from.fingerprint === compact.release.fingerprint) {
+    throw new OtaRefused({ reason: "Compact OTA journal is invalid or belongs to a different device" })
   }
-  const state: OperatorJournal = { phase, lock: { tag: "Unlocked" }, start: { device: legacy.release.device,
-    installedBuild: legacy.from.fingerprint, candidateBuild: legacy.release.fingerprint, candidatePatch,
-    originalSlot: legacy.from.slot === "a" ? "SlotA" : "SlotB", originalBoot: bootStates[legacy.from.verifiedBootState],
-    wasLocked: flashLocked === true || flashLocked === "1", virtualAb: legacy.from.virtualAb } }
-  if (!inv(state)) throw new OtaRefused({ reason: "Earlier OTA journal has an invalid state" })
-  return { kind: "legacy", state, legacy, createdAt: undefined, events: [] } as const
+  const state: OperatorJournal = { phase, lock: { tag: "Unlocked" }, start: { device: compact.release.device,
+    installedBuild: compact.from.fingerprint, candidateBuild: compact.release.fingerprint, candidatePatch,
+    originalSlot: compact.from.slot === "a" ? "SlotA" : "SlotB", originalBoot: bootStates[compact.from.verifiedBootState],
+    wasLocked: flashLocked === true || flashLocked === "1", virtualAb: compact.from.virtualAb } }
+  if (!inv(state)) throw new OtaRefused({ reason: "Compact OTA journal has an invalid state" })
+  return { kind: "compact", state, compact, createdAt: undefined, events: [] } as const
 }
 
 export effect function readOperatorStatus(file: string, serial: string) {
-  return (try readStored(file, serial, "LegacyStatus"))?.state
+  return (try readStored(file, serial, "CompactStatus"))?.state
 }
 
 export effect function readOperatorJournal(file: string, serial: string, adoption?: JournalAdoption) {
-  const stored = try readStored(file, serial, "LegacyAdoption")
+  const stored = try readStored(file, serial, "CompactAdoption")
   if (stored === undefined) return undefined
   if (stored.kind === "bound") return { binding: stored.binding, state: stored.state, adopted: false, createdAt: stored.createdAt, events: stored.events }
-  const { legacy, state } = stored
-  if (adoption === undefined || adoption.binding.serial !== serial || adoption.binding.installedRecord !== legacy.from.recordSha256 ||
-      adoption.binding.candidateRecord !== legacy.release.recordSha256 || adoption.binding.ota !== legacy.release.otaSha256 ||
-      adoption.name !== legacy.release.channel || adoption.product !== legacy.release.product || adoption.device !== legacy.release.device ||
+  const { compact, state } = stored
+  if (adoption === undefined || adoption.binding.serial !== serial || adoption.binding.installedRecord !== compact.from.recordSha256 ||
+      adoption.binding.candidateRecord !== compact.release.recordSha256 || adoption.binding.ota !== compact.release.otaSha256 ||
+      adoption.name !== compact.release.channel || adoption.product !== compact.release.product || adoption.device !== compact.release.device ||
       adoption.installedBuild !== state.start.installedBuild || adoption.candidateBuild !== state.start.candidateBuild || adoption.candidatePatch !== state.start.candidatePatch) {
-    throw new OtaRefused({ reason: "Use apply with the original signed records and OTA bytes to resume this earlier journal" })
+    throw new OtaRefused({ reason: "Use apply with the original signed records and OTA bytes to resume this compact journal" })
   }
   return { binding: adoption.binding, state, adopted: true, createdAt: undefined, events: [] as readonly JournalEvent[] }
 }
@@ -122,8 +122,8 @@ export effect function openOperatorJournal(file: string, serial: AdbSerial, expe
   const target = path.resolve(file)
   const held = try acquireDeviceLease(serial, { ttlMs: HELD_FOR_THE_RUN, waitMs: 0, ...(directory === undefined ? {} : { stateDir: directory }) })
   const previous = try readOperatorJournal(target, serial, adoption)
-  if (previous?.adopted === true && (try files.exists(legacyInstallLockPath(serial)))) {
-    throw new OtaRefused({ reason: "Inspect the earlier install lock and device before resuming the OTA" })
+  if (previous?.adopted === true && (try files.exists(alternateInstallLockPath(serial)))) {
+    throw new OtaRefused({ reason: "Inspect the alternate install lock and device before resuming the OTA" })
   }
   const identity = previous?.binding ?? expected
   if (identity === undefined || (expected !== undefined && !sameJournalBinding(identity, expected))) {

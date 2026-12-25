@@ -5,10 +5,7 @@ image, the launcher's bytes, its place as Home and its privileges when it
 is privileged, the stock launcher kept as a way back, the system clock's
 alarm handlers, a WebView provider, the first-boot grants, the wake
 listener when one was staged, the system secure camera, SELinux and
-verified boot. Sources: develop's
-`verify-launcher-image.mjs` and the device halves of
-`aosp-clock-handlers.mjs`, `sense-listener.mjs` (`verifyAospListener`) and
-`secure-camera.mjs` (`verifySecureCameraImage`). The shell is `verifyImage`
+verified boot. The shell is `verifyImage`
 in `src/image/verify-device.vibe`, exported from `@elizaos/os`; the
 cable update operator ([operator](../update/operator.md)) uses it after an
 update.

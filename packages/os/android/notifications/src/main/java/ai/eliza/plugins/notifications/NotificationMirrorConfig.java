@@ -1,9 +1,8 @@
 package ai.eliza.plugins.notifications;
 
 /**
- * Host configuration for one notification mirror. Every field is migration-sensitive: a host
- * adopting this module keeps its existing preference name, Keystore alias, history file name and
- * listener component so an installed owner's opt-in policy and history keep their meaning.
+ * Host configuration for one notification mirror. Keep the preference name, Keystore alias, history
+ * file name and listener component stable so an owner's opt-in policy and history keep their meaning.
  */
 public final class NotificationMirrorConfig {
   private static final java.util.regex.Pattern NAME =

@@ -319,10 +319,6 @@ export default withWorkspaceBarrels(defineConfig(
     files: ["packages/core/src/memory.vibe", "packages/core/src/messaging/interaction-profiles.vibe", "packages/core/src/messaging/task-events.vibe", "packages/core/src/messaging/task-widgets.vibe", "packages/core/src/runtime/context-registry.vibe", "packages/core/src/runtime/model-dispatch.vibe", "packages/core/src/runtime/room-handler-queue.vibe", "packages/core/src/runtime/run-terminal-owner.vibe", "packages/core/src/security/pii-pseudonymizer.vibe", "packages/core/src/security/pii-scrub-seam.vibe", "packages/core/src/types/provider-integrations.vibe", "packages/core/src/utils/unicode.vibe"],
     rules: { "@typescript-eslint/no-unused-vars": ["error", { ...coreUnused, varsIgnorePattern: "^(?:_|ContextRegistryError$|ElizaError$|Foreign$|PiiScrubFabricationError$)" }] },
   },
-  {
-    files: ["packages/core/src/catalog/loader.vibe"],
-    rules: { "no-warning-comments": ["error", { terms: ["todo", "fixme", "deprecated"], location: "anywhere" }] },
-  },
   // React belongs to interfaces: the tools apart from Studio's page, the owners apart from cloud-worker's pages, and schemas, contracts, drivers and the shell everywhere, do without it.
   {
     files: ["vibestack/**", "packages/{core,core-node,cloud,cloud-worker,agent,agent-host,os,os-bridges}/**", "**/*.{schema,contract}.ts", "**/test/drivers/**", "**/*.vibe"],

@@ -218,9 +218,8 @@ carries the provider key the consumer's credential source holds for the
 owner, and with none it carries no credential, so the agent refuses it as
 a credential error (`Launch::needsCredential`); a launch with no backend
 carries none. A newer device key is pushed only to a running cloud launch.
-Sources: develop's `NativeProviderSlot.java` and
-`NativeProviderAdmission.java`, which keep the provider key apart from the
-Cloud credential.
+`NativeProviderSlot.java` and `NativeProviderAdmission.java` keep the
+provider key apart from the Cloud credential.
 
 ```quint
 type FramedKey = DeviceKey({ version: int }) | ProviderKey({ version: int }) | NoFramedKey
@@ -267,8 +266,7 @@ starting or running agent is then restarted so that its next launch is
 handed the new broker, and a stopping agent's exit decides what follows
 as before ([lifecycle](./lifecycle.md)). The bearer admits only the
 broker's reads for that account; the device key, the account session and
-the lease stay in the app. Source: the old line's
-`native-managed-google-host.ts`, which published the broker the same way.
+the lease stay in the app.
 
 ```quint
 type BrokerHandoff = BrokerNamed | NoBroker

@@ -67,17 +67,17 @@ public final class SmsTelephony {
   if (journal != null) return journal;
   final SmsTelephonyConfiguration.JournalStore store;
   try { store = config.store.open(context); } catch (Exception failure) { throw new IOException("SMS journal unavailable", failure); }
-  final File legacy = config.legacyJournalFile == null ? null : new File(context.getNoBackupFilesDir(), config.legacyJournalFile);
+  final File fallback = config.fallbackJournalFile == null ? null : new File(context.getNoBackupFilesDir(), config.fallbackJournalFile);
   final String slot = config.journalSlot;
   SmsSendJournal loaded = new SmsSendJournal(new SmsSendJournal.Storage() {
    public String read() throws IOException {
     try {
      String encrypted = store.read(slot);
      // The encrypted ledger is authoritative once written; a leftover plaintext copy is only removed.
-     if (encrypted != null) { removeLegacy(legacy); return new JSONObject(encrypted).getString("journal"); }
-     if (legacy == null || !legacy.exists()) return null;
-     String previous = new String(java.nio.file.Files.readAllBytes(legacy.toPath()), java.nio.charset.StandardCharsets.UTF_8);
-     // Encrypt before removing the old file; an interrupted migration never loses replay protection.
+     if (encrypted != null) { removeFallback(fallback); return new JSONObject(encrypted).getString("journal"); }
+     if (fallback == null || !fallback.exists()) return null;
+     String previous = new String(java.nio.file.Files.readAllBytes(fallback.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+     // Encrypt before removing the plaintext file; an interruption never loses replay protection.
      write(previous);
      return previous;
     } catch (IOException failure) { throw failure; }
@@ -86,15 +86,15 @@ public final class SmsTelephony {
    public void write(String value) throws IOException {
     try { store.write(slot, new JSONObject().put("journal", value).toString()); }
     catch (Exception failure) { throw new IOException("SMS journal unavailable", failure); }
-    // After a durable encrypted write, failing to delete the old copy must not read as an unrecorded send.
-    removeLegacy(legacy);
+    // After a durable encrypted write, failing to delete the plaintext copy must not read as an unrecorded send.
+    removeFallback(fallback);
    }
   }, config.retiredNamespace);
   loaded.reconcile(boot(context), false);
   JOURNALS.put(config.journalKey(), loaded);
   return loaded;
  }
- private static void removeLegacy(File legacy) { if (legacy != null && legacy.exists() && !legacy.delete()) android.util.Log.w("SmsTelephony", "Legacy plaintext SMS journal could not be removed yet"); }
+ private static void removeFallback(File fallback) { if (fallback != null && fallback.exists() && !fallback.delete()) android.util.Log.w("SmsTelephony", "Plaintext SMS journal could not be removed yet"); }
  public static long boot(Context context) {
   try { return Settings.Global.getInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, -1); }
   catch (RuntimeException unreadable) { return -1; }

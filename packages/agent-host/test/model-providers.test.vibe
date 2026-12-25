@@ -2,7 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { FetchHttpClient } from "effect/http"
 import { AgentRuntime, ModelType, MODEL_USAGE_RESULT, type GenerateTextParams, type GenerateTextResult, type JSONSchema } from "@elizaos/core"
-import { allowanceExhausted, answerJson, cachedText, dropped, echoImages, gateway, insufficientCredits, providerUnavailable, rateLimited, refusal, requestFault, text, textWithoutEof, toolCalls, unavailable, type CloudFake } from "./support/cloud-fake.ts"
+import { allowanceExhausted, answerJson, cachedText, dropped, echoImages, gateway, insufficientCredits, providerUnavailable, rateLimited, reasoningText, refusal, requestFault, text, textWithoutEof, toolCalls, unavailable, type CloudFake } from "./support/cloud-fake.ts"
 import { parseLaunch } from "../src/host/launch.vibe"
 import { bindModels } from "../src/models/binding.vibe"
 import { ModelRefusal } from "../src/models/chat.vibe"
@@ -362,6 +362,23 @@ it.effect('A tool call and its token use reach the caller as one result, a strea
   assert.deepStrictEqual<unknown>(
     [longStreamed === long + long, longWhole === long, typeof longCall === "string" ? longCall : longCall.toolCalls?.map((made) => made.arguments)],
     [true, true, [{ expression: longArgument }]])
+})
+
+it.effect('Reasoning a provider names reasoning_content reaches the caller as the reasoning part, streamed and whole (spec/agent/models/binding.md, "A tool call, a structured answer and the token use reach the caller as one result")', effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const { runtime } = try cloudAgent(cloud)
+  const tools = [{ name: "CALCULATE", description: "Arithmetic.", parameters: { type: "object", properties: { expression: { type: "string" } }, required: ["expression"] } }]
+  try Effect.sync(() => cloud.script(reasoningText("Need the weather.", "Sunny."), reasoningText("Need the weather.", "Sunny.")))
+  const whole = try host("whole reasoning_content", () => runtime.useModel<typeof ModelType.TEXT_LARGE, string | GenerateTextResult>(ModelType.TEXT_LARGE, {
+    tools, toolChoice: "auto", prompt: "Weather?",
+  }))
+  const streamed = try host("streamed reasoning_content", () => runtime.useModel<typeof ModelType.TEXT_LARGE, string | GenerateTextResult>(ModelType.TEXT_LARGE, {
+    tools, toolChoice: "auto", prompt: "Weather?", stream: true, onStreamChunk: () => undefined,
+  }))
+  const content = [{ type: "text", text: "Sunny." }, { type: "reasoning", text: "Need the weather." }]
+  assert.deepStrictEqual<unknown>(
+    [typeof whole === "string" ? whole : whole.content, typeof streamed === "string" ? streamed : streamed.content],
+    [content, content])
 })
 
 it.effect('A Qwen call on a Cerebras route reads a tool call written as text as that call only when every block names an offered tool, and every other call keeps the text (spec/agent/models/binding.md, "A Qwen call on a Cerebras route reads a tool call the model wrote as text as that call, when it names an offered tool")', effect () => {

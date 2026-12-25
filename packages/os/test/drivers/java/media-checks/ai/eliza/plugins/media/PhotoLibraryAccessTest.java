@@ -37,8 +37,8 @@ public final class PhotoLibraryAccessTest {
   }
 
   public static void main(String[] args) throws Exception {
-    check(Arrays.equals(PhotoLibraryAccess.permissionAliases(29), new String[] {"libraryLegacy"}));
-    check(Arrays.equals(PhotoLibraryAccess.permissionAliases(32), new String[] {"libraryLegacy"}));
+    check(Arrays.equals(PhotoLibraryAccess.permissionAliases(29), new String[] {"libraryExternal"}));
+    check(Arrays.equals(PhotoLibraryAccess.permissionAliases(32), new String[] {"libraryExternal"}));
     check(Arrays.equals(PhotoLibraryAccess.permissionAliases(33), new String[] {"libraryImages", "libraryVideos"}));
     check(Arrays.equals(PhotoLibraryAccess.permissionAliases(36),
         new String[] {"libraryImages", "libraryVideos", "librarySelected"}));

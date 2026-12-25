@@ -1,3 +1,52 @@
+lemma OpenInBrowserBridge(id: string, s: PageRequests, browser: OtherBrowser)
+  ensures openInBrowser(id, s, browser) ==
+    (if browser.NoOtherBrowser? then
+       PageChange(s, [])
+     else
+       PageChange((if browser.OpensBesideTheApp? then s.(browsers := s.browsers + [OpenBrowser(id, genOf(s.host, id))]) else s), (var s_map := ProofLib.Filter((x: os__browser__surface__lifecycle_NativeSurface) => opensOutside(x, id), s.host.surfaces); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var x := s_map[i_map]; BrowserOpened(id, x.page.href, browser.OpensBesideTheApp?)))))
+{}
+
+lemma ClosingBridge(host: os__browser__surface__lifecycle_SurfaceHost, b: OpenBrowser)
+  ensures closingOf(host, b) ==
+    (var s_map := ProofLib.Filter((x: os__browser__surface__lifecycle_NativeSurface) => openedFor(b, x), host.surfaces); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var x := s_map[i_map]; BrowserClosed(x.id)))
+{}
+
+lemma BrowserClosedBridge(s: PageRequests, position: int)
+  requires 0 <= position < |s.browsers|
+  ensures browserClosed(s, position) ==
+    PageChange(s.(browsers := s.browsers[..position] + s.browsers[position + 1..]), closingOf(s.host, s.browsers[position]))
+{}
+
+lemma OpenedNotices(id: string, s: PageRequests, browser: OtherBrowser)
+  ensures forall n :: n in openInBrowser(id, s, browser).out ==>
+    exists x :: x in s.host.surfaces && opensOutside(x, id) && n == BrowserOpened(id, x.page.href, browser.OpensBesideTheApp?)
+{
+  OpenInBrowserBridge(id, s, browser);
+  var p := (x: os__browser__surface__lifecycle_NativeSurface) => opensOutside(x, id);
+  forall x | x in ProofLib.Filter(p, s.host.surfaces)
+    ensures x in s.host.surfaces && opensOutside(x, id)
+  {
+    ProofLib.FilterMember(p, s.host.surfaces, x);
+  }
+}
+
+lemma OnlyAWatchedBrowserIsKept(id: string, s: PageRequests, browser: OtherBrowser)
+  requires mayLeave(s.host, id)
+  ensures openInBrowser(id, s, browser).state.browsers ==
+    (if browser.OpensBesideTheApp? then s.browsers + [OpenBrowser(id, genOf(s.host, id))] else s.browsers)
+  ensures browser.OpensBesideTheApp? ==>
+    exists n :: n in openInBrowser(id, s, browser).out && n.BrowserOpened? && n.reportsClosing
+{
+  OpenInBrowserBridge(id, s, browser);
+  var p := (x: os__browser__surface__lifecycle_NativeSurface) => opensOutside(x, id);
+  var x :| x in s.host.surfaces && opensOutside(x, id);
+  ProofLib.FilterMember(p, s.host.surfaces, x);
+  if browser.OpensBesideTheApp? {
+    var i :| 0 <= i < |ProofLib.Filter(p, s.host.surfaces)| && ProofLib.Filter(p, s.host.surfaces)[i] == x;
+    assert openInBrowser(id, s, browser).out[i] == BrowserOpened(id, x.page.href, true);
+  }
+}
+
 lemma WithdrawnBridge(gone: seq<PageRequest>)
   ensures withdrawn(gone) ==
     (var s_map := ProofLib.Filter((r: PageRequest) => r.kind.SitePermission?, gone); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var r := s_map[i_map]; PermissionWithdrawn(r.surface, r.id)))
@@ -166,7 +215,7 @@ lemma EndUnheldWithdrawn(host: os__browser__surface__lifecycle_SurfaceHost, s: P
 
 lemma EndUnheldPreserves(host: os__browser__surface__lifecycle_SurfaceHost, s: PageRequests, via: string)
   requires inv(s)
-  requires via != "pageStarted" && via != "androidAnswered"
+  requires via != "pageStarted" && via != "androidAnswered" && via != "browserClosed"
   ensures var after := endUnheld(host, s);
     alwaysHeldRequestsAreOnSurfacesThatMayHoldThem(after.state) &&
     alwaysRequestIdsAreIssuedOnce(after.state) &&
@@ -178,10 +227,13 @@ lemma EndUnheldPreserves(host: os__browser__surface__lifecycle_SurfaceHost, s: P
     stepEveryOutcomeIsItsAnswerOrAnEnding(s, via, after.state) &&
     stepRequestsAreNeverForgotten(s, after.state) &&
     stepEndedPermissionsAreWithdrawnBeforeTheStart(s, via, after.state, after.out) &&
-    stepGrantFollowsMyGrantAndAndroid(s, via, after.state)
+    stepGrantFollowsMyGrantAndAndroid(s, via, after.state) &&
+    stepABrowserOpensOnlyForThePageIChose(s, via, after.state, after.out) &&
+    stepAClosedBrowserIsReportedToAnOpenSurface(s, via, after.state, after.out) &&
+    stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, via, after.state, after.out)
 {
   hide *;
-  reveal inv, active, ended, endsOn, saveStops, fitsKind, shownOnly, oneAtATime, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
+  reveal inv, active, ended, endsOn, saveStops, fitsKind, shownOnly, oneAtATime, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid, stepABrowserOpensOnlyForThePageIChose, stepAClosedBrowserIsReportedToAnOpenSurface, stepOnlyABrowserThatReportsItsClosingIsWaitedFor;
   EndUnheldWithdrawn(host, s, via);
   EndUnheldBridge(host, s);
   var after := endUnheld(host, s);
@@ -230,9 +282,12 @@ lemma pageAsks_ensures(s: PageRequests, id: string, kind: RequestKind)
   ensures (inv(s) ==> canPageAsks(s, id, kind) ==> stepRequestsAreNeverForgotten(s, pageAsks(s, id, kind).state))
   ensures (inv(s) ==> canPageAsks(s, id, kind) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "pageAsks", pageAsks(s, id, kind).state, pageAsks(s, id, kind).out))
   ensures (inv(s) ==> canPageAsks(s, id, kind) ==> stepGrantFollowsMyGrantAndAndroid(s, "pageAsks", pageAsks(s, id, kind).state))
+  ensures (inv(s) ==> canPageAsks(s, id, kind) ==> stepABrowserOpensOnlyForThePageIChose(s, "pageAsks", pageAsks(s, id, kind).state, pageAsks(s, id, kind).out))
+  ensures (inv(s) ==> canPageAsks(s, id, kind) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "pageAsks", pageAsks(s, id, kind).state, pageAsks(s, id, kind).out))
+  ensures (inv(s) ==> canPageAsks(s, id, kind) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "pageAsks", pageAsks(s, id, kind).state, pageAsks(s, id, kind).out))
 {
   hide *;
-  reveal inv, canPageAsks, pageAsks, active, ended, allowedOn, mayHold, fitsKind, shownOnly, oneAtATime, isWithdrawal, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
+  reveal inv, canPageAsks, pageAsks, active, ended, allowedOn, mayHold, fitsKind, shownOnly, oneAtATime, isWithdrawal, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid, stepABrowserOpensOnlyForThePageIChose, stepAClosedBrowserIsReportedToAnOpenSurface, stepOnlyABrowserThatReportsItsClosingIsWaitedFor;
   if inv(s) && canPageAsks(s, id, kind) {
     var after := pageAsks(s, id, kind);
     RequestsNeverForgotten(s, after.state);
@@ -252,6 +307,9 @@ lemma answerDialog_ensures(s: PageRequests, realm: os__browser__surface__lifecyc
   ensures (inv(s) ==> canAnswerDialog(s, realm, id, request, accept) ==> stepRequestsAreNeverForgotten(s, answerDialog(s, realm, id, request, accept)))
   ensures (inv(s) ==> canAnswerDialog(s, realm, id, request, accept) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "answerDialog", answerDialog(s, realm, id, request, accept), []))
   ensures (inv(s) ==> canAnswerDialog(s, realm, id, request, accept) ==> stepGrantFollowsMyGrantAndAndroid(s, "answerDialog", answerDialog(s, realm, id, request, accept)))
+  ensures (inv(s) ==> canAnswerDialog(s, realm, id, request, accept) ==> stepABrowserOpensOnlyForThePageIChose(s, "answerDialog", answerDialog(s, realm, id, request, accept), []))
+  ensures (inv(s) ==> canAnswerDialog(s, realm, id, request, accept) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "answerDialog", answerDialog(s, realm, id, request, accept), []))
+  ensures (inv(s) ==> canAnswerDialog(s, realm, id, request, accept) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "answerDialog", answerDialog(s, realm, id, request, accept), []))
 {
   if inv(s) && canAnswerDialog(s, realm, id, request, accept) {
     var after := answerDialog(s, realm, id, request, accept);
@@ -272,9 +330,12 @@ lemma pageStarted_ensures(s: PageRequests, id: string, href: string)
   ensures (inv(s) ==> canPageStarted(s, id, href) ==> stepRequestsAreNeverForgotten(s, pageStarted(s, id, href).state))
   ensures (inv(s) ==> canPageStarted(s, id, href) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "pageStarted", pageStarted(s, id, href).state, pageStarted(s, id, href).out))
   ensures (inv(s) ==> canPageStarted(s, id, href) ==> stepGrantFollowsMyGrantAndAndroid(s, "pageStarted", pageStarted(s, id, href).state))
+  ensures (inv(s) ==> canPageStarted(s, id, href) ==> stepABrowserOpensOnlyForThePageIChose(s, "pageStarted", pageStarted(s, id, href).state, pageStarted(s, id, href).out))
+  ensures (inv(s) ==> canPageStarted(s, id, href) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "pageStarted", pageStarted(s, id, href).state, pageStarted(s, id, href).out))
+  ensures (inv(s) ==> canPageStarted(s, id, href) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "pageStarted", pageStarted(s, id, href).state, pageStarted(s, id, href).out))
 {
   hide *;
-  reveal inv, canPageStarted, os__browser__surface__lifecycle_pageStarted, active, ended, allowedOn, mayHold, onPage, fitsKind, shownOnly, oneAtATime, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
+  reveal inv, canPageStarted, os__browser__surface__lifecycle_pageStarted, active, ended, allowedOn, mayHold, onPage, fitsKind, shownOnly, oneAtATime, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid, stepABrowserOpensOnlyForThePageIChose, stepAClosedBrowserIsReportedToAnOpenSurface, stepOnlyABrowserThatReportsItsClosingIsWaitedFor;
   if inv(s) && canPageStarted(s, id, href) {
     PageStartedWithdrawn(s, id, href);
     PageStartedBridge(s, id, href);
@@ -302,6 +363,9 @@ lemma withdrawSitePermission_ensures(s: PageRequests, request: int)
   ensures (inv(s) ==> canWithdrawSitePermission(s, request) ==> stepRequestsAreNeverForgotten(s, withdrawSitePermission(s, request).state))
   ensures (inv(s) ==> canWithdrawSitePermission(s, request) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "withdrawSitePermission", withdrawSitePermission(s, request).state, withdrawSitePermission(s, request).out))
   ensures (inv(s) ==> canWithdrawSitePermission(s, request) ==> stepGrantFollowsMyGrantAndAndroid(s, "withdrawSitePermission", withdrawSitePermission(s, request).state))
+  ensures (inv(s) ==> canWithdrawSitePermission(s, request) ==> stepABrowserOpensOnlyForThePageIChose(s, "withdrawSitePermission", withdrawSitePermission(s, request).state, withdrawSitePermission(s, request).out))
+  ensures (inv(s) ==> canWithdrawSitePermission(s, request) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "withdrawSitePermission", withdrawSitePermission(s, request).state, withdrawSitePermission(s, request).out))
+  ensures (inv(s) ==> canWithdrawSitePermission(s, request) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "withdrawSitePermission", withdrawSitePermission(s, request).state, withdrawSitePermission(s, request).out))
 {
   if inv(s) && canWithdrawSitePermission(s, request) {
     WithdrawSitePermissionBridge(s, request);
@@ -343,6 +407,9 @@ lemma learnSupport_ensures(s: PageRequests, isolatedRenderer: bool, multiProfile
   ensures (inv(s) ==> canLearnSupport(s) ==> stepRequestsAreNeverForgotten(s, learnSupport(s, isolatedRenderer, multiProfile).state))
   ensures (inv(s) ==> canLearnSupport(s) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "learnSupport", learnSupport(s, isolatedRenderer, multiProfile).state, learnSupport(s, isolatedRenderer, multiProfile).out))
   ensures (inv(s) ==> canLearnSupport(s) ==> stepGrantFollowsMyGrantAndAndroid(s, "learnSupport", learnSupport(s, isolatedRenderer, multiProfile).state))
+  ensures (inv(s) ==> canLearnSupport(s) ==> stepABrowserOpensOnlyForThePageIChose(s, "learnSupport", learnSupport(s, isolatedRenderer, multiProfile).state, learnSupport(s, isolatedRenderer, multiProfile).out))
+  ensures (inv(s) ==> canLearnSupport(s) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "learnSupport", learnSupport(s, isolatedRenderer, multiProfile).state, learnSupport(s, isolatedRenderer, multiProfile).out))
+  ensures (inv(s) ==> canLearnSupport(s) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "learnSupport", learnSupport(s, isolatedRenderer, multiProfile).state, learnSupport(s, isolatedRenderer, multiProfile).out))
 {
   if inv(s) && canLearnSupport(s) {
     EndUnheldPreserves(os__browser__surface__lifecycle_learnSupport(s.host, isolatedRenderer, multiProfile), s, "learnSupport");
@@ -361,6 +428,9 @@ lemma reconcileOwner_ensures(s: PageRequests, realm: os__browser__surface__lifec
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepRequestsAreNeverForgotten(s, reconcileOwner(s, realm, desiredIds).state))
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds).state, reconcileOwner(s, realm, desiredIds).out))
   ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepGrantFollowsMyGrantAndAndroid(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds).state))
+  ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepABrowserOpensOnlyForThePageIChose(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds).state, reconcileOwner(s, realm, desiredIds).out))
+  ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds).state, reconcileOwner(s, realm, desiredIds).out))
+  ensures (inv(s) ==> canReconcileOwner(s, realm, desiredIds) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "reconcileOwner", reconcileOwner(s, realm, desiredIds).state, reconcileOwner(s, realm, desiredIds).out))
 {
   if inv(s) && canReconcileOwner(s, realm, desiredIds) {
     EndUnheldPreserves(os__browser__surface__lifecycle_reconcileOwner(s.host, realm, desiredIds), s, "reconcileOwner");
@@ -379,6 +449,9 @@ lemma createSurface_ensures(s: PageRequests, realm: os__browser__surface__lifecy
   ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url) ==> stepRequestsAreNeverForgotten(s, createSurface(s, realm, id, policy, url).state))
   ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "createSurface", createSurface(s, realm, id, policy, url).state, createSurface(s, realm, id, policy, url).out))
   ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url) ==> stepGrantFollowsMyGrantAndAndroid(s, "createSurface", createSurface(s, realm, id, policy, url).state))
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url) ==> stepABrowserOpensOnlyForThePageIChose(s, "createSurface", createSurface(s, realm, id, policy, url).state, createSurface(s, realm, id, policy, url).out))
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "createSurface", createSurface(s, realm, id, policy, url).state, createSurface(s, realm, id, policy, url).out))
+  ensures (inv(s) ==> canCreateSurface(s, realm, id, policy, url) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "createSurface", createSurface(s, realm, id, policy, url).state, createSurface(s, realm, id, policy, url).out))
 {
   if inv(s) && canCreateSurface(s, realm, id, policy, url) {
     EndUnheldPreserves(os__browser__surface__lifecycle_createSurface(s.host, realm, id, policy, url), s, "createSurface");
@@ -397,6 +470,9 @@ lemma presentSurface_ensures(s: PageRequests, realm: os__browser__surface__lifec
   ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> stepRequestsAreNeverForgotten(s, presentSurface(s, realm, id).state))
   ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "presentSurface", presentSurface(s, realm, id).state, presentSurface(s, realm, id).out))
   ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> stepGrantFollowsMyGrantAndAndroid(s, "presentSurface", presentSurface(s, realm, id).state))
+  ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> stepABrowserOpensOnlyForThePageIChose(s, "presentSurface", presentSurface(s, realm, id).state, presentSurface(s, realm, id).out))
+  ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "presentSurface", presentSurface(s, realm, id).state, presentSurface(s, realm, id).out))
+  ensures (inv(s) ==> canPresentSurface(s, realm, id) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "presentSurface", presentSurface(s, realm, id).state, presentSurface(s, realm, id).out))
 {
   if inv(s) && canPresentSurface(s, realm, id) {
     EndUnheldPreserves(os__browser__surface__lifecycle_presentSurface(s.host, realm, id), s, "presentSurface");
@@ -415,6 +491,9 @@ lemma pauseSurface_ensures(s: PageRequests, realm: os__browser__surface__lifecyc
   ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> stepRequestsAreNeverForgotten(s, pauseSurface(s, realm, id).state))
   ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "pauseSurface", pauseSurface(s, realm, id).state, pauseSurface(s, realm, id).out))
   ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> stepGrantFollowsMyGrantAndAndroid(s, "pauseSurface", pauseSurface(s, realm, id).state))
+  ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> stepABrowserOpensOnlyForThePageIChose(s, "pauseSurface", pauseSurface(s, realm, id).state, pauseSurface(s, realm, id).out))
+  ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "pauseSurface", pauseSurface(s, realm, id).state, pauseSurface(s, realm, id).out))
+  ensures (inv(s) ==> canPauseSurface(s, realm, id) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "pauseSurface", pauseSurface(s, realm, id).state, pauseSurface(s, realm, id).out))
 {
   if inv(s) && canPauseSurface(s, realm, id) {
     EndUnheldPreserves(os__browser__surface__lifecycle_pauseSurface(s.host, realm, id), s, "pauseSurface");
@@ -433,6 +512,9 @@ lemma resumeSurface_ensures(s: PageRequests, realm: os__browser__surface__lifecy
   ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> stepRequestsAreNeverForgotten(s, resumeSurface(s, realm, id).state))
   ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "resumeSurface", resumeSurface(s, realm, id).state, resumeSurface(s, realm, id).out))
   ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> stepGrantFollowsMyGrantAndAndroid(s, "resumeSurface", resumeSurface(s, realm, id).state))
+  ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> stepABrowserOpensOnlyForThePageIChose(s, "resumeSurface", resumeSurface(s, realm, id).state, resumeSurface(s, realm, id).out))
+  ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "resumeSurface", resumeSurface(s, realm, id).state, resumeSurface(s, realm, id).out))
+  ensures (inv(s) ==> canResumeSurface(s, realm, id) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "resumeSurface", resumeSurface(s, realm, id).state, resumeSurface(s, realm, id).out))
 {
   if inv(s) && canResumeSurface(s, realm, id) {
     EndUnheldPreserves(os__browser__surface__lifecycle_resumeSurface(s.host, realm, id), s, "resumeSurface");
@@ -451,6 +533,9 @@ lemma destroySurface_ensures(s: PageRequests, realm: os__browser__surface__lifec
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepRequestsAreNeverForgotten(s, destroySurface(s, realm, id).state))
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "destroySurface", destroySurface(s, realm, id).state, destroySurface(s, realm, id).out))
   ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepGrantFollowsMyGrantAndAndroid(s, "destroySurface", destroySurface(s, realm, id).state))
+  ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepABrowserOpensOnlyForThePageIChose(s, "destroySurface", destroySurface(s, realm, id).state, destroySurface(s, realm, id).out))
+  ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "destroySurface", destroySurface(s, realm, id).state, destroySurface(s, realm, id).out))
+  ensures (inv(s) ==> canDestroySurface(s, realm, id) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "destroySurface", destroySurface(s, realm, id).state, destroySurface(s, realm, id).out))
 {
   if inv(s) && canDestroySurface(s, realm, id) {
     EndUnheldPreserves(os__browser__surface__lifecycle_destroySurface(s.host, realm, id), s, "destroySurface");
@@ -469,6 +554,9 @@ lemma answerSitePermission_ensures(s: PageRequests, realm: os__browser__surface_
   ensures (inv(s) ==> canAnswerSitePermission(s, realm, id, request, grant) ==> stepRequestsAreNeverForgotten(s, answerSitePermission(s, realm, id, request, grant)))
   ensures (inv(s) ==> canAnswerSitePermission(s, realm, id, request, grant) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "answerSitePermission", answerSitePermission(s, realm, id, request, grant), []))
   ensures (inv(s) ==> canAnswerSitePermission(s, realm, id, request, grant) ==> stepGrantFollowsMyGrantAndAndroid(s, "answerSitePermission", answerSitePermission(s, realm, id, request, grant)))
+  ensures (inv(s) ==> canAnswerSitePermission(s, realm, id, request, grant) ==> stepABrowserOpensOnlyForThePageIChose(s, "answerSitePermission", answerSitePermission(s, realm, id, request, grant), []))
+  ensures (inv(s) ==> canAnswerSitePermission(s, realm, id, request, grant) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "answerSitePermission", answerSitePermission(s, realm, id, request, grant), []))
+  ensures (inv(s) ==> canAnswerSitePermission(s, realm, id, request, grant) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "answerSitePermission", answerSitePermission(s, realm, id, request, grant), []))
 {
   if inv(s) && canAnswerSitePermission(s, realm, id, request, grant) {
     var after := answerSitePermission(s, realm, id, request, grant);
@@ -489,6 +577,9 @@ lemma androidAnswered_ensures(s: PageRequests, request: int, reply: AndroidReply
   ensures (inv(s) ==> canAndroidAnswered(s, request) ==> stepRequestsAreNeverForgotten(s, androidAnswered(s, request, reply)))
   ensures (inv(s) ==> canAndroidAnswered(s, request) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "androidAnswered", androidAnswered(s, request, reply), []))
   ensures (inv(s) ==> canAndroidAnswered(s, request) ==> stepGrantFollowsMyGrantAndAndroid(s, "androidAnswered", androidAnswered(s, request, reply)))
+  ensures (inv(s) ==> canAndroidAnswered(s, request) ==> stepABrowserOpensOnlyForThePageIChose(s, "androidAnswered", androidAnswered(s, request, reply), []))
+  ensures (inv(s) ==> canAndroidAnswered(s, request) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "androidAnswered", androidAnswered(s, request, reply), []))
+  ensures (inv(s) ==> canAndroidAnswered(s, request) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "androidAnswered", androidAnswered(s, request, reply), []))
 {
   if inv(s) && canAndroidAnswered(s, request) {
     var after := androidAnswered(s, request, reply);
@@ -510,6 +601,9 @@ lemma answerFileChooser_ensures(s: PageRequests, realm: os__browser__surface__li
   ensures (inv(s) ==> canAnswerFileChooser(s, realm, id, request, open) ==> stepRequestsAreNeverForgotten(s, answerFileChooser(s, realm, id, request, open)))
   ensures (inv(s) ==> canAnswerFileChooser(s, realm, id, request, open) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "answerFileChooser", answerFileChooser(s, realm, id, request, open), []))
   ensures (inv(s) ==> canAnswerFileChooser(s, realm, id, request, open) ==> stepGrantFollowsMyGrantAndAndroid(s, "answerFileChooser", answerFileChooser(s, realm, id, request, open)))
+  ensures (inv(s) ==> canAnswerFileChooser(s, realm, id, request, open) ==> stepABrowserOpensOnlyForThePageIChose(s, "answerFileChooser", answerFileChooser(s, realm, id, request, open), []))
+  ensures (inv(s) ==> canAnswerFileChooser(s, realm, id, request, open) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "answerFileChooser", answerFileChooser(s, realm, id, request, open), []))
+  ensures (inv(s) ==> canAnswerFileChooser(s, realm, id, request, open) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "answerFileChooser", answerFileChooser(s, realm, id, request, open), []))
 {
   if inv(s) && canAnswerFileChooser(s, realm, id, request, open) {
     var after := answerFileChooser(s, realm, id, request, open);
@@ -530,9 +624,12 @@ lemma pickerReturned_ensures(s: PageRequests, picked: bool)
   ensures (inv(s) ==> canPickerReturned(s, picked) ==> stepRequestsAreNeverForgotten(s, pickerReturned(s, picked)))
   ensures (inv(s) ==> canPickerReturned(s, picked) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "pickerReturned", pickerReturned(s, picked), []))
   ensures (inv(s) ==> canPickerReturned(s, picked) ==> stepGrantFollowsMyGrantAndAndroid(s, "pickerReturned", pickerReturned(s, picked)))
+  ensures (inv(s) ==> canPickerReturned(s, picked) ==> stepABrowserOpensOnlyForThePageIChose(s, "pickerReturned", pickerReturned(s, picked), []))
+  ensures (inv(s) ==> canPickerReturned(s, picked) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "pickerReturned", pickerReturned(s, picked), []))
+  ensures (inv(s) ==> canPickerReturned(s, picked) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "pickerReturned", pickerReturned(s, picked), []))
 {
   hide *;
-  reveal inv, canPickerReturned, pickerReturned, pickerRequest, active, answerStep, fitsKind, shownOnly, oneAtATime, isWithdrawal, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
+  reveal inv, canPickerReturned, pickerReturned, pickerRequest, active, answerStep, fitsKind, shownOnly, oneAtATime, isWithdrawal, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid, stepABrowserOpensOnlyForThePageIChose, stepAClosedBrowserIsReportedToAnOpenSurface, stepOnlyABrowserThatReportsItsClosingIsWaitedFor;
   if inv(s) && canPickerReturned(s, picked) {
     var after := pickerReturned(s, picked);
     RequestsNeverForgotten(s, after);
@@ -552,6 +649,9 @@ lemma saveDownload_ensures(s: PageRequests, realm: os__browser__surface__lifecyc
   ensures (inv(s) ==> canSaveDownload(s, realm, id, request) ==> stepRequestsAreNeverForgotten(s, saveDownload(s, realm, id, request)))
   ensures (inv(s) ==> canSaveDownload(s, realm, id, request) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "saveDownload", saveDownload(s, realm, id, request), []))
   ensures (inv(s) ==> canSaveDownload(s, realm, id, request) ==> stepGrantFollowsMyGrantAndAndroid(s, "saveDownload", saveDownload(s, realm, id, request)))
+  ensures (inv(s) ==> canSaveDownload(s, realm, id, request) ==> stepABrowserOpensOnlyForThePageIChose(s, "saveDownload", saveDownload(s, realm, id, request), []))
+  ensures (inv(s) ==> canSaveDownload(s, realm, id, request) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "saveDownload", saveDownload(s, realm, id, request), []))
+  ensures (inv(s) ==> canSaveDownload(s, realm, id, request) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "saveDownload", saveDownload(s, realm, id, request), []))
 {
   if inv(s) && canSaveDownload(s, realm, id, request) {
     var after := saveDownload(s, realm, id, request);
@@ -572,9 +672,12 @@ lemma downloadFinished_ensures(s: PageRequests, request: int, published: bool)
   ensures (inv(s) ==> canDownloadFinished(s, request, published) ==> stepRequestsAreNeverForgotten(s, downloadFinished(s, request, published).state))
   ensures (inv(s) ==> canDownloadFinished(s, request, published) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "downloadFinished", downloadFinished(s, request, published).state, downloadFinished(s, request, published).out))
   ensures (inv(s) ==> canDownloadFinished(s, request, published) ==> stepGrantFollowsMyGrantAndAndroid(s, "downloadFinished", downloadFinished(s, request, published).state))
+  ensures (inv(s) ==> canDownloadFinished(s, request, published) ==> stepABrowserOpensOnlyForThePageIChose(s, "downloadFinished", downloadFinished(s, request, published).state, downloadFinished(s, request, published).out))
+  ensures (inv(s) ==> canDownloadFinished(s, request, published) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "downloadFinished", downloadFinished(s, request, published).state, downloadFinished(s, request, published).out))
+  ensures (inv(s) ==> canDownloadFinished(s, request, published) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "downloadFinished", downloadFinished(s, request, published).state, downloadFinished(s, request, published).out))
 {
   hide *;
-  reveal inv, canDownloadFinished, setStatus, active, answerStep, fitsKind, shownOnly, oneAtATime, isWithdrawal, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid;
+  reveal inv, canDownloadFinished, setStatus, active, answerStep, fitsKind, shownOnly, oneAtATime, isWithdrawal, alwaysHeldRequestsAreOnSurfacesThatMayHoldThem, alwaysRequestIdsAreIssuedOnce, alwaysOneAtATimeKindsWaitAlone, alwaysOutcomeFitsItsKind, alwaysAnOpenPickerServesItsRequest, alwaysASaveRunsOnlyWhileItsSurfaceIsOpen, stepOnlyAHeldRequestIsReported, stepEveryOutcomeIsItsAnswerOrAnEnding, stepGrantFollowsMyGrantAndAndroid, stepABrowserOpensOnlyForThePageIChose, stepAClosedBrowserIsReportedToAnOpenSurface, stepOnlyABrowserThatReportsItsClosingIsWaitedFor;
   if inv(s) && canDownloadFinished(s, request, published) {
     DownloadFinishedBridge(s, request, published);
     var after := downloadFinished(s, request, published);
@@ -595,6 +698,9 @@ lemma openExternalLink_ensures(s: PageRequests, realm: os__browser__surface__lif
   ensures (inv(s) ==> canOpenExternalLink(s, realm, id, request, found) ==> stepRequestsAreNeverForgotten(s, openExternalLink(s, realm, id, request, found)))
   ensures (inv(s) ==> canOpenExternalLink(s, realm, id, request, found) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "openExternalLink", openExternalLink(s, realm, id, request, found), []))
   ensures (inv(s) ==> canOpenExternalLink(s, realm, id, request, found) ==> stepGrantFollowsMyGrantAndAndroid(s, "openExternalLink", openExternalLink(s, realm, id, request, found)))
+  ensures (inv(s) ==> canOpenExternalLink(s, realm, id, request, found) ==> stepABrowserOpensOnlyForThePageIChose(s, "openExternalLink", openExternalLink(s, realm, id, request, found), []))
+  ensures (inv(s) ==> canOpenExternalLink(s, realm, id, request, found) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "openExternalLink", openExternalLink(s, realm, id, request, found), []))
+  ensures (inv(s) ==> canOpenExternalLink(s, realm, id, request, found) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "openExternalLink", openExternalLink(s, realm, id, request, found), []))
 {
   if inv(s) && canOpenExternalLink(s, realm, id, request, found) {
     var after := openExternalLink(s, realm, id, request, found);
@@ -603,22 +709,85 @@ lemma openExternalLink_ensures(s: PageRequests, realm: os__browser__surface__lif
   }
 }
 
-lemma openIdentityProvider_ensures(s: PageRequests, realm: os__browser__surface__lifecycle_Realm, id: string, request: int, found: bool)
-  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, found) ==> alwaysHeldRequestsAreOnSurfacesThatMayHoldThem(openIdentityProvider(s, realm, id, request, found)))
-  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, found) ==> alwaysRequestIdsAreIssuedOnce(openIdentityProvider(s, realm, id, request, found)))
-  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, found) ==> alwaysOneAtATimeKindsWaitAlone(openIdentityProvider(s, realm, id, request, found)))
-  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, found) ==> alwaysOutcomeFitsItsKind(openIdentityProvider(s, realm, id, request, found)))
-  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, found) ==> alwaysAnOpenPickerServesItsRequest(openIdentityProvider(s, realm, id, request, found)))
-  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, found) ==> alwaysASaveRunsOnlyWhileItsSurfaceIsOpen(openIdentityProvider(s, realm, id, request, found)))
-  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, found) ==> stepOnlyAHeldRequestIsReported(s, "openIdentityProvider", openIdentityProvider(s, realm, id, request, found), []))
-  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, found) ==> stepEveryOutcomeIsItsAnswerOrAnEnding(s, "openIdentityProvider", openIdentityProvider(s, realm, id, request, found)))
-  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, found) ==> stepRequestsAreNeverForgotten(s, openIdentityProvider(s, realm, id, request, found)))
-  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, found) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "openIdentityProvider", openIdentityProvider(s, realm, id, request, found), []))
-  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, found) ==> stepGrantFollowsMyGrantAndAndroid(s, "openIdentityProvider", openIdentityProvider(s, realm, id, request, found)))
+lemma openIdentityProvider_ensures(s: PageRequests, realm: os__browser__surface__lifecycle_Realm, id: string, request: int, browser: OtherBrowser)
+  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, browser) ==> alwaysHeldRequestsAreOnSurfacesThatMayHoldThem(openIdentityProvider(s, realm, id, request, browser).state))
+  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, browser) ==> alwaysRequestIdsAreIssuedOnce(openIdentityProvider(s, realm, id, request, browser).state))
+  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, browser) ==> alwaysOneAtATimeKindsWaitAlone(openIdentityProvider(s, realm, id, request, browser).state))
+  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, browser) ==> alwaysOutcomeFitsItsKind(openIdentityProvider(s, realm, id, request, browser).state))
+  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, browser) ==> alwaysAnOpenPickerServesItsRequest(openIdentityProvider(s, realm, id, request, browser).state))
+  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, browser) ==> alwaysASaveRunsOnlyWhileItsSurfaceIsOpen(openIdentityProvider(s, realm, id, request, browser).state))
+  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, browser) ==> stepOnlyAHeldRequestIsReported(s, "openIdentityProvider", openIdentityProvider(s, realm, id, request, browser).state, openIdentityProvider(s, realm, id, request, browser).out))
+  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, browser) ==> stepEveryOutcomeIsItsAnswerOrAnEnding(s, "openIdentityProvider", openIdentityProvider(s, realm, id, request, browser).state))
+  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, browser) ==> stepRequestsAreNeverForgotten(s, openIdentityProvider(s, realm, id, request, browser).state))
+  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, browser) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "openIdentityProvider", openIdentityProvider(s, realm, id, request, browser).state, openIdentityProvider(s, realm, id, request, browser).out))
+  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, browser) ==> stepGrantFollowsMyGrantAndAndroid(s, "openIdentityProvider", openIdentityProvider(s, realm, id, request, browser).state))
+  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, browser) ==> stepABrowserOpensOnlyForThePageIChose(s, "openIdentityProvider", openIdentityProvider(s, realm, id, request, browser).state, openIdentityProvider(s, realm, id, request, browser).out))
+  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, browser) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "openIdentityProvider", openIdentityProvider(s, realm, id, request, browser).state, openIdentityProvider(s, realm, id, request, browser).out))
+  ensures (inv(s) ==> canOpenIdentityProvider(s, realm, id, request, browser) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "openIdentityProvider", openIdentityProvider(s, realm, id, request, browser).state, openIdentityProvider(s, realm, id, request, browser).out))
 {
-  if inv(s) && canOpenIdentityProvider(s, realm, id, request, found) {
-    var after := openIdentityProvider(s, realm, id, request, found);
-    RequestsNeverForgotten(s, after);
-    NoEndedPermissions(s, "openIdentityProvider", after, []);
+  if inv(s) && canOpenIdentityProvider(s, realm, id, request, browser) {
+    var after := openIdentityProvider(s, realm, id, request, browser);
+    OpenedNotices(id, setStatus(request, s, (if browser.NoOtherBrowser? then RequestStatus.NoHandler else RequestStatus.Dispatched)), browser);
+    OnlyAWatchedBrowserIsKept(id, setStatus(request, s, (if browser.NoOtherBrowser? then RequestStatus.NoHandler else RequestStatus.Dispatched)), browser);
+    RequestsNeverForgotten(s, after.state);
+    NoEndedPermissions(s, "openIdentityProvider", after.state, after.out);
+  }
+}
+
+lemma openPageInBrowser_ensures(s: PageRequests, realm: os__browser__surface__lifecycle_Realm, id: string, browser: OtherBrowser)
+  ensures (inv(s) ==> canOpenPageInBrowser(s, realm, id, browser) ==> alwaysHeldRequestsAreOnSurfacesThatMayHoldThem(openPageInBrowser(s, realm, id, browser).state))
+  ensures (inv(s) ==> canOpenPageInBrowser(s, realm, id, browser) ==> alwaysRequestIdsAreIssuedOnce(openPageInBrowser(s, realm, id, browser).state))
+  ensures (inv(s) ==> canOpenPageInBrowser(s, realm, id, browser) ==> alwaysOneAtATimeKindsWaitAlone(openPageInBrowser(s, realm, id, browser).state))
+  ensures (inv(s) ==> canOpenPageInBrowser(s, realm, id, browser) ==> alwaysOutcomeFitsItsKind(openPageInBrowser(s, realm, id, browser).state))
+  ensures (inv(s) ==> canOpenPageInBrowser(s, realm, id, browser) ==> alwaysAnOpenPickerServesItsRequest(openPageInBrowser(s, realm, id, browser).state))
+  ensures (inv(s) ==> canOpenPageInBrowser(s, realm, id, browser) ==> alwaysASaveRunsOnlyWhileItsSurfaceIsOpen(openPageInBrowser(s, realm, id, browser).state))
+  ensures (inv(s) ==> canOpenPageInBrowser(s, realm, id, browser) ==> stepOnlyAHeldRequestIsReported(s, "openPageInBrowser", openPageInBrowser(s, realm, id, browser).state, openPageInBrowser(s, realm, id, browser).out))
+  ensures (inv(s) ==> canOpenPageInBrowser(s, realm, id, browser) ==> stepEveryOutcomeIsItsAnswerOrAnEnding(s, "openPageInBrowser", openPageInBrowser(s, realm, id, browser).state))
+  ensures (inv(s) ==> canOpenPageInBrowser(s, realm, id, browser) ==> stepRequestsAreNeverForgotten(s, openPageInBrowser(s, realm, id, browser).state))
+  ensures (inv(s) ==> canOpenPageInBrowser(s, realm, id, browser) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "openPageInBrowser", openPageInBrowser(s, realm, id, browser).state, openPageInBrowser(s, realm, id, browser).out))
+  ensures (inv(s) ==> canOpenPageInBrowser(s, realm, id, browser) ==> stepGrantFollowsMyGrantAndAndroid(s, "openPageInBrowser", openPageInBrowser(s, realm, id, browser).state))
+  ensures (inv(s) ==> canOpenPageInBrowser(s, realm, id, browser) ==> stepABrowserOpensOnlyForThePageIChose(s, "openPageInBrowser", openPageInBrowser(s, realm, id, browser).state, openPageInBrowser(s, realm, id, browser).out))
+  ensures (inv(s) ==> canOpenPageInBrowser(s, realm, id, browser) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "openPageInBrowser", openPageInBrowser(s, realm, id, browser).state, openPageInBrowser(s, realm, id, browser).out))
+  ensures (inv(s) ==> canOpenPageInBrowser(s, realm, id, browser) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "openPageInBrowser", openPageInBrowser(s, realm, id, browser).state, openPageInBrowser(s, realm, id, browser).out))
+{
+  if inv(s) && canOpenPageInBrowser(s, realm, id, browser) {
+    var after := openPageInBrowser(s, realm, id, browser);
+    OpenedNotices(id, s, browser);
+    OnlyAWatchedBrowserIsKept(id, s, browser);
+    RequestsNeverForgotten(s, after.state);
+    NoEndedPermissions(s, "openPageInBrowser", after.state, after.out);
+  }
+}
+
+lemma browserClosed_ensures(s: PageRequests, position: int)
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> alwaysHeldRequestsAreOnSurfacesThatMayHoldThem(browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> alwaysRequestIdsAreIssuedOnce(browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> alwaysOneAtATimeKindsWaitAlone(browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> alwaysOutcomeFitsItsKind(browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> alwaysAnOpenPickerServesItsRequest(browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> alwaysASaveRunsOnlyWhileItsSurfaceIsOpen(browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepOnlyAHeldRequestIsReported(s, "browserClosed", browserClosed(s, position).state, browserClosed(s, position).out))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepEveryOutcomeIsItsAnswerOrAnEnding(s, "browserClosed", browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepRequestsAreNeverForgotten(s, browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "browserClosed", browserClosed(s, position).state, browserClosed(s, position).out))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepGrantFollowsMyGrantAndAndroid(s, "browserClosed", browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepABrowserOpensOnlyForThePageIChose(s, "browserClosed", browserClosed(s, position).state, browserClosed(s, position).out))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "browserClosed", browserClosed(s, position).state, browserClosed(s, position).out))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepOnlyABrowserThatReportsItsClosingIsWaitedFor(s, "browserClosed", browserClosed(s, position).state, browserClosed(s, position).out))
+{
+  if inv(s) && canBrowserClosed(s, position) {
+    var after := browserClosed(s, position);
+    BrowserClosedBridge(s, position);
+    var b := s.browsers[position];
+    var p := (x: os__browser__surface__lifecycle_NativeSurface) => openedFor(b, x);
+    forall x
+      ensures x in ProofLib.Filter(p, s.host.surfaces) <==> x in s.host.surfaces && openedFor(b, x)
+    {
+      ProofLib.FilterMember(p, s.host.surfaces, x);
+    }
+    ClosingBridge(s.host, b);
+    assert b in s.browsers && after.out == closingOf(s.host, b);
+    RequestsNeverForgotten(s, after.state);
+    NoEndedPermissions(s, "browserClosed", after.state, after.out);
   }
 }

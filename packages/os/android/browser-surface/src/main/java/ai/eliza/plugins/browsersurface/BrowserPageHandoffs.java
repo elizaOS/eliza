@@ -144,12 +144,13 @@ public final class BrowserPageHandoffs {
   }
 
   private static String pathOf(String url) {
-    try {
-      String path = new java.net.URI(url).getRawPath();
-      return path == null ? "" : path;
-    } catch (Exception invalid) {
-      return "";
-    }
+    int start = url.indexOf("://") + 3;
+    while (start < url.length() && "/?#".indexOf(url.charAt(start)) < 0)
+      start++;
+    int end = start;
+    while (end < url.length() && "?#".indexOf(url.charAt(end)) < 0)
+      end++;
+    return url.substring(start, end);
   }
 
   /**

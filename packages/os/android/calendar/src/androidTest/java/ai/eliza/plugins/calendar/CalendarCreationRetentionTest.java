@@ -22,16 +22,16 @@ public final class CalendarCreationRetentionTest {
 
  @Test public void retiresOnlyOldestAcknowledgedSavedRows()throws Exception{
   JSONObject all=new JSONObject();
-  all.put("legacy-a",row("saved",true,-1)).put("legacy-b",row("saved",true,-1));
+  all.put("unsequenced-a",row("saved",true,-1)).put("unsequenced-b",row("saved",true,-1));
   all.put("open-unknown",row("unknown",false,-1)).put("open-saved",row("saved",false,0));
   for(int i=1;i<=CalendarCreationStore.RETAINED_SETTLED;i++)all.put("settled-"+i,row("saved",true,i));
   long next=CalendarCreationStore.retire(all);
   assertEquals(CalendarCreationStore.RETAINED_SETTLED+1,next);
-  assertFalse(all.has("legacy-a"));assertFalse(all.has("legacy-b"));
+  assertFalse(all.has("unsequenced-a"));assertFalse(all.has("unsequenced-b"));
   assertTrue(all.has("open-unknown"));assertTrue(all.has("open-saved"));
   assertTrue(all.has("settled-1"));assertTrue(all.has("settled-"+CalendarCreationStore.RETAINED_SETTLED));
   assertEquals(CalendarCreationStore.RETAINED_SETTLED+2,all.length());
-  // Sequential saves past the old 1000-row cap stay bounded once each is acknowledged.
+  // Sequential saves past the 1000-row cap stay bounded once each is acknowledged.
   for(int i=0;i<CalendarCreationStore.MAX_OPEN+1;i++){long seq=CalendarCreationStore.retire(all);all.put("next-"+i,row("saved",true,seq));}
   assertTrue(all.length()<=CalendarCreationStore.RETAINED_SETTLED+3);
   assertTrue(all.has("next-"+CalendarCreationStore.MAX_OPEN));assertTrue(all.has("open-unknown"));

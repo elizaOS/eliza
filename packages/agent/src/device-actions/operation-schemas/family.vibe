@@ -3,7 +3,7 @@ import type { OperationType, ReportedOutcome } from "../../../gen/agent__deviceA
 
 export interface Classification {
   readonly opType: OperationType
-  readonly versionTwo: boolean
+  readonly extendedForm: boolean
 }
 
 export interface Evidence {
@@ -13,7 +13,7 @@ export interface Evidence {
 
 export interface ReceiptContext {
   readonly operationId: string | undefined
-  readonly versionTwo: boolean
+  readonly extendedForm: boolean
 }
 
 export type WireOperation = { readonly type: string }

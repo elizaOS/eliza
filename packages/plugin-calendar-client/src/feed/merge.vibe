@@ -190,7 +190,7 @@ export function mergeFeedEvents(components: readonly FeedComponent[], links: rea
       metadata: {
         ...winner.event.metadata,
         deduplication: {
-          identityVersion: linkedLocal.has(winner.event.id) ? "canonical-linked-calendar-v1" : "rfc5545-uid-recurrence-id-v2",
+          identityVersion: linkedLocal.has(winner.event.id) ? "linked-calendar" : "rfc5545-uid-recurrence-id-v2",
           authoritativeSource: referenceOf(winner),
           sources: group.map(referenceOf).sort((left, right) => referenceOrder(left).localeCompare(referenceOrder(right))),
           conflictingFields,

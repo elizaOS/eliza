@@ -1,7 +1,7 @@
 // spec/os/browser/tabHost/document.md, "Story: Keep my tab's page and privacy stable"; spec/os/browser/tabHost/document.md, "Story: Open new tabs and other apps only when I tap"; spec/os/browser/surface/lifecycle.md, "Story: Keep each web surface owned by the current screen"; spec/os/browser/surface/lifecycle.md, "Story: Hear once when a page closed by itself, and what it shows"; spec/os/browser/surface/lifecycle.md, "Story: Make room for the keyboard"; spec/os/browser/surface/dock.md, "Story: Hide the app behind a return badge and come back"
 import { assert, it } from "@effect/vitest"
 import { BrowserTabSession, newBrowserTabId, validBrowserTabId, type BrowserTabState } from "../src/bridges/tab-host.vibe"
-import { dockState, helperEntryState, onDockNotice, onSurfaceNotice, surfacePlugin, surfaceState, surfaceStates, type DockNotice, type SurfaceNotice } from "../src/bridges/surface.vibe"
+import { dockState, engineState, helperEntryState, onDockNotice, onSurfaceNotice, surfacePlugin, surfaceState, surfaceStates, type DockNotice, type SurfaceNotice } from "../src/bridges/surface.vibe"
 
 module android {
   import { CapacitorException, registerPlugin, WebPlugin } from "@capacitor/core"
@@ -38,6 +38,7 @@ module android {
         if (state === undefined) throw Object.assign(new CapacitorException("No such surface"), { code: "not-found" })
         return state === "garbled" ? { exists: "yes" } : state
       },
+      getEngineState: async () => ({ packageName: "com.google.android.webview", version: "145.0.7632.79", multiProfile: true, isolatedWorlds: true, mute: false }),
       listSurfaceStates: async () => ({ surfaces: Object.entries(surfaces).flatMap(([id, state]) => (state === "garbled" ? [] : [{ ...state, id }])) }),
       getBrowserDockState: async () => ({ supported: true, embedded: false, bounds: { x: 0, y: 0, width: 540, height: 1200 } }),
       getBrowserHelperEntryState: async () => ({ permissionGranted: true, visible: false, fullScreen: false }),
@@ -261,18 +262,20 @@ it.effect("A private tab's pages stay out of history and its pop-ups open in its
 })
 
 const realm = { owner: "browser", session: "realm-1", epoch: 2 }
-const shown = { exists: true, foregrounded: true, currentUrl: "https://example.test/", process: "isolated" as const, storage: "isolated" as const, owner: realm.owner, session: realm.session, epoch: realm.epoch, title: "Example", canGoBack: false, canGoForward: false, progress: 100, pageError: null, securityBlocked: false }
+const shown = { exists: true, foregrounded: true, currentUrl: "https://example.test/", process: "isolated" as const, storage: "isolated" as const, owner: realm.owner, session: realm.session, epoch: realm.epoch, title: "Example", canGoBack: false, canGoForward: false, progress: 100, pageError: null, securityBlocked: false, insecureOnly: false, textZoom: 150, muted: false }
 
-it.live("A surface answers only its owner's current realm, and its notices reach only that realm, once each (spec/os/browser/surface/lifecycle.md, \"A command applies only with the owner's current session and epoch, and reconciling an owner destroys every surface it does not list\"; spec/os/browser/surface/lifecycle.md, \"A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm\"; spec/os/browser/surface/lifecycle.md, \"A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model\"; spec/os/browser/surface/lifecycle.md, \"Each time the keyboard opens or closes it is reported once, with its height in host pixels\")", () => effect {
+it.live("A surface answers only its owner's current realm, and its notices reach only that realm, once each (spec/os/browser/surface/pageRequests.md, \"The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported\"; spec/os/browser/surface/lifecycle.md, \"A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only\"; spec/os/browser/surface/lifecycle.md, \"A command applies only with the owner's current session and epoch, and reconciling an owner destroys every surface it does not list\"; spec/os/browser/surface/lifecycle.md, \"A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm\"; spec/os/browser/surface/lifecycle.md, \"A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model\"; spec/os/browser/surface/lifecycle.md, \"Each time the keyboard opens or closes it is reported once, with its height in host pixels\")", () => effect {
   const device = surfaceDevice({ "browser-tab:a": shown, "browser-tab:b": "garbled" }, realm)
   const read = try tryPromise(() => surfaceState(realm, "browser-tab:a", device.plugin))
   const listed = try tryPromise(() => surfaceStates(realm, device.plugin))
   const stale = try refusal(() => surfaceState({ ...realm, epoch: 1 }, "browser-tab:a", device.plugin))
   const garbled = try refusal(() => surfaceState(realm, "browser-tab:b", device.plugin))
+  const engine = try tryPromise(() => engineState(device.plugin))
   const heard: SurfaceNotice[] = []
   const listening = try tryPromise(() => onSurfaceNotice(realm, (notice) => heard.push(notice), device.plugin))
   const identity = { ...realm, id: "browser-tab:a" }
   emit(device, "navigationChanged", { ...identity, currentUrl: "https://example.test/next", securityBlocked: true, progress: 40 })
+  emit(device, "navigationChanged", { ...identity, currentUrl: "http://old.test/", insecureOnly: true })
   emit(device, "navigationChanged", identity)
   emit(device, "navigationChanged", { ...identity, epoch: 1, currentUrl: "https://old.test/" })
   emit(device, "navigationChanged", { ...identity, exists: false })
@@ -280,23 +283,28 @@ it.live("A surface answers only its owner's current realm, and its notices reach
   emit(device, "surfaceCrashed", { ...identity, didCrash: true, url: "https://example.test/next" })
   emit(device, "surfaceCrashed", { ...identity, session: "realm-0", didCrash: false, url: null })
   emit(device, "surfaceClosed", { ...identity, reason: "profile-purged" })
+  emit(device, "browserClosed", identity)
+  emit(device, "browserClosed", { ...identity, session: "realm-0" })
   emit(device, "keyboardChanged", { visible: true, height: 812 })
   emit(device, "keyboardChanged", { visible: false, height: 812 })
   emit(device, "keyboardChanged", { visible: true, height: -1 })
   try tryPromise(() => listening.remove())
   emit(device, "keyboardChanged", { visible: true, height: 400 })
   try Effect.try(() => assert.deepStrictEqual(
-    { read, listed, stale, garbled: garbled.startsWith("MalformedReply"), heard },
+    { read, listed, stale, garbled: garbled.startsWith("MalformedReply"), engine, heard },
     {
       read: shown,
       listed: { surfaces: [{ ...shown, id: "browser-tab:a" }] },
       stale: "stale-owner: Surface owner is stale",
       garbled: true,
+      engine: { packageName: "com.google.android.webview", version: "145.0.7632.79", multiProfile: true, isolatedWorlds: true, mute: false },
       heard: [
         { kind: "navigation-changed", event: { ...identity, currentUrl: "https://example.test/next", securityBlocked: true, progress: 40 } },
+        { kind: "navigation-changed", event: { ...identity, currentUrl: "http://old.test/", insecureOnly: true } },
         { kind: "navigation-changed", event: identity },
         { kind: "surface-crashed", event: { ...identity, didCrash: true, url: "https://example.test/next" } },
         { kind: "surface-closed", event: { ...identity, reason: "profile-purged" } },
+        { kind: "browser-closed", event: identity },
         { kind: "keyboard-changed", event: { visible: true, height: 812 } },
         { kind: "keyboard-changed", event: { visible: false, height: 0 } },
       ],
@@ -321,6 +329,7 @@ it.live("The dock reports its state and each helper event once, and a web host r
     try refusal(() => web.listSurfaceStates(realm)),
     try refusal(() => web.getBrowserDockState()),
     try refusal(() => surfaceState(realm, "browser-tab:a")),
+    try refusal(() => web.openPageInBrowser({ ...realm, id: "browser-tab:a" })),
   ]
   try Effect.try(() => assert.deepStrictEqual(
     { dock, entry, heard, refused, sameRegistration: surfacePlugin() === web },
@@ -332,7 +341,7 @@ it.live("The dock reports its state and each helper event once, and a web host r
         { kind: "helper-return-failed", code: "permission-missing" },
         { kind: "helper-window-closed", reason: "website-opened" },
       ],
-      refused: Array(3).fill("UNAVAILABLE: ElizaSurfaceManager is a native-only plugin: a web host has no native child web surface."),
+      refused: Array(4).fill("UNAVAILABLE: ElizaSurfaceManager is a native-only plugin: a web host has no native child web surface."),
       sameRegistration: true,
     },
   ))

@@ -17,7 +17,7 @@ import { admitCheck } from "../shared/rate-limit.vibe"
 import { newId, sameText, secretText, tokenDigest } from "../shared/sealing.vibe"
 import { loadRow, stepRow, type Columns, type MachineRows } from "../store/rows.vibe"
 import { Store, toText, type Row, type Tx } from "../store/connection.vibe"
-import { domainOfEmail, landAccount, type Identity } from "./accounts.vibe"
+import { landAccount, provenGoogleEmail, type Identity } from "./accounts.vibe"
 import { clientAddress } from "./code-challenges.vibe"
 import { afterFirstFactor } from "./second-factor.vibe"
 
@@ -472,9 +472,8 @@ export effect function googleLinkProof(input: { readonly userId: string; readonl
     const verified = try verifyNativeGoogle(tx, { challengeId: input.challengeId, idToken: input.idToken, presenter: { kind: "link", userId: input.userId, codeVerifier: input.codeVerifier } })
     fileSpent((try spendNativeGoogle(tx, verified, "SessionStarts")).step)
     const domain = (try Deployment).settings.billing?.lifetimeProEmailDomain
-    const email = verified.verifiedEmail
-    const outsideAuthority = domain !== undefined && domainOfEmail(email) === domain && verified.hostedDomain !== domain
-    return { subject: verified.identity.subject, provenEmail: outsideAuthority ? undefined : email }
+    const offer = domain === undefined ? undefined : { emailDomain: domain, googleHostedDomain: verified.hostedDomain }
+    return { subject: verified.identity.subject, provenEmail: provenGoogleEmail(verified.verifiedEmail, offer) }
   })
 }
 

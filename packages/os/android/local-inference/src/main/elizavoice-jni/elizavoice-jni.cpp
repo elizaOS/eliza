@@ -201,14 +201,10 @@ constexpr size_t kSpeakerEmbeddingDim = 256;
 constexpr size_t kDiarizWindow = 80000;  // pyannote 5 s window @ 16 kHz
 constexpr size_t kDiarizLabelCap = 2048;
 
-// --- Native turn-segmentation state machine (ports VadDetector core) ------
+// --- Native turn-segmentation state machine ------------------------------
 //
 // Phases mirror vad.ts: idle → speaking → paused → (end) → idle. Thresholds
-// are the LiveDiarizationSession defaults (onset 0.5, pause hangover 120 ms,
-// end hangover 500 ms, min speech 250 ms). The adaptive-hangover (V4) and
-// fast-endpoint (V1) refinements are intentionally NOT ported — this native
-// loop only needs robust turn boundaries; the JS layer no longer runs the
-// per-window detector when the native pipeline owns segmentation.
+// are onset 0.5, pause hangover 120 ms, end hangover 500 ms, min speech 250 ms.
 struct VadSegmenter {
     float onsetThreshold = 0.5f;
     float offsetThreshold = 0.35f;     // onset - 0.15
@@ -523,16 +519,15 @@ int bionic_int_env_or_default(const char* name, int fallback) {
 //
 // KV-quant stays OFF by default. The shipped Eliza-1 tiers are Gemma 4, whose
 // KV is already minimal by construction (MQA + windowed-SWA + shared-KV, dual
-// head dims 512 global / 256 SWA) and runs on stock f16/q8_0 KV. The legacy
+// head dims 512 global / 256 SWA) and runs on stock f16/q8_0 KV. The
 // QJL1_256 / fused QJL-TBQ kernels are head_dim=128 and dimensionally
 // inapplicable to Gemma, so cache_type_k=qjl1_256/cache_type_v=tbq3_0 is not a
 // shipping path; F16 KV is correct. ELIZA_BIONIC_KV_QUANT=1 is left as an
 // explicit lab override for head_dim=128 test bundles only.
 //
-// MTP is enabled only when the caller supplies a Gemma separate-drafter GGUF.
-// Omitting cfg.mtp_drafter_path would select the retired same-file NextN path,
-// so shipped Gemma bundles without a staged drafter run plain decode even if
-// ELIZA_BIONIC_MTP is set in the app process.
+// MTP is enabled only when the caller supplies a Gemma separate-drafter GGUF;
+// bundles without a staged drafter run plain decode even if ELIZA_BIONIC_MTP
+// is set in the app process.
 //
 // The two static names below outlive the cfg they're attached to (cfg is a
 // stack struct consumed synchronously by eliza_inference_llm_stream_open).
@@ -570,7 +565,7 @@ void arm_bionic_text_cfg(eliza_llm_stream_config_t& cfg,
 
 #endif  // ELIZA_VOICE_JNI_FULL
 
-// ── ABI / capability probes (Phase 3a, retained) ─────────────────────────
+// ── ABI / capability probes ──────────────────────────────────────────────
 
 jstring nativeVoiceAbiVersion(JNIEnv* env, jclass) {
     const char* abi = eliza_inference_abi_version();
@@ -1186,7 +1181,7 @@ jstring nativeWakewordSelfTest(JNIEnv* env, jclass,
     return to_jstring(env, j);
 }
 
-// ── VAD self-test (Phase 3a, retained for the existing harness) ──────────
+// ── VAD self-test ────────────────────────────────────────────────────────
 
 jstring nativeVadSelfTest(JNIEnv* env, jclass,
                                                        jstring jBundleDir) {
@@ -1364,9 +1359,9 @@ static jfloatArray embed_utf8(JNIEnv* env, jlong handle, jbyteArray input, jint 
     char* error = nullptr;
     int rc;
     if (with_options) {
-        // This additive entrypoint is absent in older externally supplied fused
-        // libraries. Never substitute legacy embedding: its token semantics
-        // differ and it cannot uphold complete-input admission.
+        // Probe eliza_inference_embed_with_options at runtime. Never substitute
+        // eliza_inference_embed: its token semantics differ and it cannot
+        // uphold complete-input admission.
         using EmbedWithOptions = int (*)(EliInferenceContext*, const char*, size_t,
             int, int, float*, size_t, int*, char**);
         auto embed = reinterpret_cast<EmbedWithOptions>(

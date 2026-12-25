@@ -6,8 +6,7 @@ One `Command` is one row with its review, required provider operations
 transaction the shell applies `ClaimSlot`, `ScheduleDowngrade` and
 `ReleaseSlot` to the subscription (`spec/cloud/billing/subscriptions.md`) and
 `AdjustAllowance` to the open renewal period
-(`spec/cloud/billing/allowance.md`). Sources are develop
-`organization-{upgrade,downgrade}-*` and `subscription-cancellation.ts`.
+(`spec/cloud/billing/allowance.md`).
 
 Provider calls, the answers' shapes and the person's session stay in the
 shell. Every review, confirm and payment route is for an owner with a fresh

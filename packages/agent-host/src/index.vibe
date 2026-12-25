@@ -15,7 +15,7 @@ export { activityLabel, agentCache, isSafeParallelReadCall, offeredActions, offe
 export { ownerMessageService, type AgentTurnProcessingOptions, type TurnTelemetry } from "./conversation/message-service.vibe"
 export {
   configurePlannerProfile, executeToolSearch, GET_LIVE_CONTEXT_NAME, offeredDeviceOpTypes, plannerProfileOf, registerAppGuideSections, registeredDeviceOpSchemas, registerLiveContextScope, RUN_ACTION_NAME, TOOL_SEARCH_NAME,
-  type AppGuideSection, type DecisionRoutingConfig, type LiveContextScope, type PlannerProfile, type RegisteredDeviceOpSchema, type ToolSearchCandidate,
+  type AppGuideSection, type DecisionRoutingConfig, type LiveContextScope, type PlannerProfile, type RegisteredDeviceOpSchema, type ToolSearchCandidate, type TurnContextReader,
 } from "./conversation/planner-profile.vibe"
 export {
   classifyPreTurn, domainForActionName, evaluateScoreAnswer, executeToolSearchWithDecision, formatDecisionPreamble, isScoreRelevant, selectPlannerModel, shouldSuppressPhoneReadNudge,

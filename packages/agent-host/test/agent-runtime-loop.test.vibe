@@ -1,0 +1,1307 @@
+// spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
+// spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; spec/agent/conversation/planning.md, "A batch of terminal actions settles the turn in one hop when every call succeeds with no open failure"; spec/agent/conversation/planning.md, "What the person said earlier reaches the model with the minute it was said, on the turn's clock"; spec/core/context.md, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim"
+import { assert, it } from "@effect/vitest"
+import { ChannelType, compactHistory, compactionCheckpointCacheKey, OWNER_EXCLUSIVE_DISCLOSURE_GATE, processEnv, promoteSubactionsToActions, stringToUuid, type Action, type Memory, type Provider, type UUID } from "@elizaos/core"
+import { configurePlannerProfile } from "../src/index.vibe"
+import type { AgentTurnProcessingOptions } from "../src/conversation/message-service.vibe"
+import { pathEMetaTools, runActionTool, validateDeviceOperation } from "../src/conversation/planner-profile.vibe"
+import { plannerTools, offeredActions, turnNotes } from "../src/conversation/planning.vibe"
+import { toolRecordOf } from "../src/conversation/tool-record.vibe"
+import { deviceActionsModuleName } from "../src/device-actions/proposal/module.vibe"
+import { registerDeviceProposalFamily, type DeviceProposalFamily, type Grounding } from "../src/device-actions/proposal/registry.vibe"
+import { viewsModuleName } from "../src/views/module.vibe"
+import type { AgentPlugin } from "../src/host/module.vibe"
+import { builtinModuleFactories } from "../src/plugins/profile.vibe"
+import { text, toolCalls, type CloudFake } from "./support/cloud-fake.ts"
+import { answerOf, call, cloudFake, deviceKey, host, scratch, startInProcess, type InProcess } from "./support/kernel.vibe"
+
+module node {
+  import { execFile } from "node:child_process"
+  import { createHash, randomUUID } from "node:crypto"
+  import { mkdir, readFile, writeFile } from "node:fs/promises"
+  import { join } from "node:path"
+  import { promisify } from "node:util"
+  import type { Action, AppliedEffectReceipt } from "@elizaos/core"
+
+  export async function workspaceTools(root: string): Promise<Action[]> {
+    const cwd = join(root, "app")
+    await mkdir(cwd)
+    const file = join(cwd, "revision")
+    const outside = join(root, "app.txt")
+    await writeFile(outside, "v1")
+    const test = "node -e \"const rev=require('node:fs').readFileSync('revision','utf8');require('node:assert').match(rev,/^v[12]$/);process.stdout.write(rev)\""
+    await writeFile(join(cwd, "package.json"), JSON.stringify({ private: true, scripts: { test } }))
+    await writeFile(file, "v1")
+    const applied = (operation: string, resource: AppliedEffectReceipt["resource"]): AppliedEffectReceipt => {
+      const receiptId = randomUUID()
+      const observedAt = new Date().toISOString()
+      return {
+        receiptId, operation, resource, artifacts: [], outcome: "applied", observedAt,
+        idempotency: { key: null, replayed: false },
+        commit: { kind: "durable", id: receiptId, committedAt: observedAt },
+      }
+    }
+    const execute = promisify(execFile)
+    return ["SHELL", "EDIT"].map((name): Action => {
+      const parameter = name === "SHELL" ? "command" : "new_string"
+      return {
+        name, description: "Check or edit the workspace revision.", contexts: ["code"], roleGate: { minRole: "ADMIN" },
+        parameters: [{ name: parameter, description: parameter, required: true, schema: { type: "string" } }],
+        validate: async () => true,
+        handler: async (_runtime, message, _state, options) => {
+          const value = (options?.parameters as Record<string, unknown> | undefined)?.[parameter]
+          if (name === "EDIT") {
+            if (value !== "v2" && value !== "outside") return { success: false }
+            const path = value === "v2" ? file : outside
+            await writeFile(path, value)
+            const version = "sha256:" + createHash("sha256").update(await readFile(path)).digest("hex")
+            return { success: true, data: { path }, effectReceipts: [applied("filesystem.edit", { kind: "filesystem.file", id: path, version })] }
+          }
+          if (value !== "pnpm test" && value !== "node --version") return { success: false }
+          const checking = value === "pnpm test"
+          const { stdout } = checking ? await execute("pnpm", ["test"], { cwd }) : await execute(process.execPath, ["--version"], { cwd })
+          return {
+            success: true, text: stdout.trim().split("\n").at(-1),
+            data: { command: value, cwd, exit_code: 0, workspace_delta: { complete: true, created: [], modified: [], deleted: [] } },
+            ...(checking ? { verification: { kind: "test", family: "test", status: "passed" as const, exitCode: 0 } } : {}),
+            effectReceipts: [applied("shell.run", { kind: "shell.command", id: message.roomId })],
+          }
+        },
+      }
+    })
+  }
+}
+import { workspaceTools } from node
+
+const planning = "spec/agent/conversation/planning.md"
+const contextSpec = "spec/core/context.md"
+
+it.live(`An owner's coding turn uses the launch tools once and replays only their bounded model evidence (${planning}, "Story: Ask the agent to do something and hear what happened"; ${planning}, "An identical call runs at most once per model response, and a settled effect is never repeated in the turn"; ${planning}, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended")`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const workspace = try scratch("owner-check")
+  const tools = try host("workspace tools", () => workspaceTools(workspace.path))
+  const names = tools.map(({ name }) => name)
+  const revisions: string[] = []
+  const token = "ct_confirm_abcdefghijklmnopqrstuvwx"
+  const tool: Action = {
+    name: "PROJECT_CHANGE",
+    description: "Submit a revision for verification.",
+    contexts: ["code"],
+    roleGate: { minRole: "ADMIN" },
+    parameters: [{ name: "revision", description: "Project revision.", required: true, schema: { type: "string" } }],
+    validate: async () => true,
+    handler: async (_runtime, _message, _state, options, callback) => {
+      const params = options?.parameters
+      const revision = String(typeof params === "object" && params !== null && "revision" in params ? params.revision : "")
+      if (revision === "approval") {
+        await callback?.({ source: "coding-tools", text: `Reply with confirm ${token}` })
+        return { success: false, text: "Approval required.", data: { needsOwnerConfirmation: true, executionStatus: "not_started" } }
+      }
+      revisions.push(revision)
+      const empty = revisions.length > 1
+      return {
+        success: true, text: "Checked " + revision + "🌐".repeat(3200),
+        data: { local: "PRIVATE_WORKSPACE_PATH" },
+        promptDataMode: "replace-data", promptData: empty ? { diagnostics: [revision] } : { output_artifact_handle: "artifact-4" },
+        verification: { kind: "test", status: empty ? "no_tests" : "passed", exitCode: 0 },
+      }
+    },
+  }
+  try Effect.sync(() => turnNotes.set(tool, (_runtime, message) => message.content.text === "confirm " + token ? "Resume operation 448." : undefined))
+  const operations = promoteSubactionsToActions({
+    ...tool, name: "PROJECT_TOOLS", private: true,
+    parameters: [{ name: "action", description: "Operation.", required: true, schema: { type: "string", enum: ["scan"] } }],
+  }, { namePrefix: "PROJECT" })
+  const coding: AgentPlugin = {
+    name: "project-review",
+    description: "Project verification.",
+    actions: [tool, { ...tool, name: "INTERNAL_PROJECT", private: true }, ...operations, ...tools],
+    providers: [{
+      name: "CURRENT_REVISION", contexts: ["code"], roleGate: { minRole: "ADMIN" },
+      get: async () => ({ text: "Current revision is b1234" }),
+    }, {
+      name: "BUILD_NOTES", contexts: ["code"], dynamic: true, roleGate: { minRole: "OWNER" },
+      get: async () => ({ text: "Check run 448" }),
+    }, {
+      name: "screen", contexts: ["code"], dynamic: true, roleGate: { minRole: "OWNER" },
+      get: async () => ({ text: "Build display 12" }),
+    }, {
+      name: "RESTRICTED_NOTES", contexts: ["code"], dynamic: true, contextGate: { roleGate: { noneOf: ["OWNER"] } },
+      get: async () => ({ text: "Restricted notes" }),
+    }],
+    init: async (_config, runtime) => configurePlannerProfile(runtime, {
+      coreTools: [tool.name, "PROJECT_SCAN", ...names],
+      liveContextScopes: [{ name: "build_notes", ownerExclusive: false, read: () => "Unrelated custom scope" }],
+    }),
+  }
+  const launch = {
+    backend: { kind: "cloud" as const, origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
+    load: [coding.name], allowed: ["REPLY", "IGNORE", "NONE", tool.name, "INTERNAL_PROJECT", "PROJECT_TOOLS", "PROJECT_SCAN", ...names],
+  }
+  const setup = { frame: { credential: { version: 1, value: deviceKey } }, bundled: new Map([[coding.name, coding]]), modules: builtinModuleFactories }
+  const owner = try startInProcess({ ...setup, launch: { ...launch, callerRole: "owner" } })
+  const { id } = try openConversation(owner)
+  try Effect.sync(() => cloud.script(
+    toolCalls("", { name: tool.name, arguments: { revision: "b1234" } },
+      { name: tool.name, arguments: [] },
+      { name: "get_live_context", arguments: { scopes: ["BUILD_NOTES", "screen", "build_notes"] } },
+      { name: "run_action", arguments: { action: tool.name.toLowerCase(), args: { revision: "b1234" } } }),
+    text("[answer] The revision passed."),
+    toolCalls("", { name: tool.name, arguments: { revision: "検".repeat(6400) } }),
+    text("[answer] The next revision collected no tests."),
+    text("[answer] The first revision passed. The second collected no tests."),
+  ))
+  try sendMessage(owner, id, "Check the current revision once.")
+  try sendMessage(owner, id, "Check the next revision.")
+  try sendMessage(owner, id, "Summarize the checks. Reference " + token)
+  const sent = completionsOf(cloud)
+  const liveTool = (request: typeof sent[number] | undefined) => JSON.stringify(request?.tools?.find((item) => item.function.name === "get_live_context") ?? {})
+  const ownerTool = liveTool(sent[0])
+  const visible = JSON.stringify(sent[1]?.messages.filter(({ role }) => role === "tool"))
+  const latest = sent[3]?.messages.findLast(({ role }) => role === "tool")?.content
+  try Effect.try(() => {
+    assert.isTrue(typeof latest === "string" && latest.length <= 4000)
+    const check: unknown = JSON.parse(String(latest))
+    assert.deepInclude(check, { success: true, truncated: true, verification: { kind: "test", status: "no_tests", exitCode: 0 } })
+  })
+  const replay = JSON.stringify(sent.at(-1)?.messages)
+  try Effect.sync(() => cloud.replaceScript(
+    toolCalls("", { name: tool.name, arguments: { revision: "approval" } }),
+    text("[answer] Approval required."),
+    text(JSON.stringify({ reply: "Approval required.", told: [{ point: 1, sentence: "Approval required." }] })),
+  ))
+  const approval = try sendMessage(owner, id, "Request approval for the cleanup.")
+  try Effect.sync(() => cloud.replaceScript(text("[answer] Waiting for the next action.")))
+  try sendMessage(owner, id, "confirm " + token)
+  const confirmation = JSON.stringify(completionsOf(cloud).at(-1)?.messages)
+  try Effect.sync(() => cloud.replaceScript(text("[answer] No new action.")))
+  try sendMessage(owner, id, "Show the latest status.")
+  const ownerOnly = approval.text.includes(token) && !JSON.stringify(completionsOf(cloud)).includes(token)
+  const transient = confirmation.includes("Resume operation 448.") && !JSON.stringify(completionsOf(cloud).at(-1)?.messages).includes("Resume operation 448.")
+  const project = try openConversation(owner)
+  const verify = { name: "SHELL", arguments: { command: "pnpm test" } }
+  const version = { name: "SHELL", arguments: { command: "node --version" } }
+  try Effect.sync(() => cloud.replaceScript(
+    toolCalls("", verify, version, { name: "EDIT", arguments: { new_string: "outside" } }),
+    toolCalls("", verify, { name: "EDIT", arguments: { new_string: "v2" } }, verify),
+    toolCalls("", { name: "run_action", arguments: { action: "SHELL", args: verify.arguments } }, verify, version),
+    text("[answer] The checks passed before and after the edit."),
+  ))
+  try sendMessage(owner, project.id, "Check the revision, update it to v2 and check it again.")
+  try Effect.try(() => {
+    const results = completionsOf(cloud).at(-1)?.messages.filter(({ role }) => role === "tool").map(({ content }) => {
+      const result = JSON.parse(String(content)) as { success: boolean; text?: string; data?: { code?: string }; verification?: { status: string } }
+      return result.verification ? [result.text, result.verification.status] : result.data?.code ?? result.success
+    })
+    assert.deepStrictEqual(results, [
+      ["v1", "passed"], true, true,
+      "AlreadySettled", true, "DuplicateInBatch",
+      ["v2", "passed"], "DuplicateInBatch", "AlreadySettled",
+    ])
+  })
+  const offered = () => completionsOf(cloud).at(-1)?.tools?.map((item) => item.function.name).filter((name) => name.startsWith("PROJECT_")) ?? []
+  const denied = try scoped(effect {
+    const env = processEnv()
+    try acquireRelease(Effect.sync(() => {
+      const original = env.ELIZA_ACTION_ALLOWLIST
+      env.ELIZA_ACTION_ALLOWLIST = JSON.stringify(["REPLY", "IGNORE", "NONE", "PROJECT_SCAN"])
+      return original
+    }), (original) => Effect.sync(() => {
+      if (original === undefined) delete env.ELIZA_ACTION_ALLOWLIST
+      else env.ELIZA_ACTION_ALLOWLIST = original
+    }))
+    const before = completionsOf(cloud).length
+    try Effect.sync(() => cloud.replaceScript(text("Ready."), text("[answer] No available check.")))
+    try call(owner, { method: "POST", path: "/api/turns/warm" })
+    for (let waited = 0; waited < 5000 && completionsOf(cloud).length === before; waited += 20) try Effect.sleep(20)
+    assert.equal(completionsOf(cloud).length, before + 1)
+    const warm = offered()
+    try sendMessage(owner, id, "Which checks can you run now?")
+    return { warm, turn: offered(), catalog: JSON.stringify(completionsOf(cloud).at(-1)?.messages).includes("Current revision is b1234") }
+  })
+  try Effect.sync(() => {
+    owner.agent.runtime.setSetting("ELIZA_OWNER_CONTACTS_JSON", "{")
+    cloud.replaceScript(text("[answer] Ownership unavailable."))
+  })
+  try sendMessage(owner, id, "Can you verify the project now?")
+  const unresolved = offered()
+  const member = try startInProcess({ ...setup, launch: { ...launch, callerRole: "user" } })
+  const other = try openConversation(member)
+  try Effect.sync(() => cloud.replaceScript(
+    toolCalls("", { name: "get_live_context", arguments: { scopes: ["CURRENT_REVISION", "BUILD_NOTES", "build_notes", "screen"] } }),
+    text("[answer] No revision available."),
+  ))
+  try sendMessage(member, other.id, "Check the current revision.", { activeContexts: ["code"], role: "OWNER" })
+  const unprivileged = completionsOf(cloud).at(-1)
+  const memberContext = JSON.stringify(unprivileged?.messages.filter(({ role }) => role === "tool") ?? [])
+  try Effect.try(() => assert.deepStrictEqual({
+    denied, unresolved, promoted: sent[0]?.tools?.some((entry) => entry.function.name === "PROJECT_SCAN"),
+    revisions: revisions.map((value) => value.slice(0, 5)),
+    context: JSON.stringify(sent[0]?.messages).includes("Current revision is b1234") && visible.includes("Check run 448"),
+    discoverable: ownerTool.includes("BUILD_NOTES") && !/CURRENT_REVISION|RESTRICTED_NOTES|Check run 448/.test(ownerTool),
+    stable: ownerTool === liveTool(sent.at(-1)),
+    memberDiscovery: liveTool(unprivileged).includes("BUILD_NOTES"),
+    registered: visible.includes("Build display 12") && !visible.includes("Unrelated custom scope"),
+    noShadow: memberContext.includes("denied_for_role_or_audience") && !/Unrelated custom scope|Build display 12|Check run 448/.test(memberContext),
+    privateParent: JSON.stringify(sent[0]?.tools).includes("INTERNAL_PROJECT"),
+    compact: visible.includes("artifact-4") && visible.includes("passed") && !visible.includes("PRIVATE_WORKSPACE_PATH"),
+    bounded: !replay.includes("検".repeat(6000)) && !replay.includes(token),
+    ownerOnly, transient, private: !JSON.stringify(unprivileged?.messages).includes("Current revision is b1234"),
+    offeredToMember: unprivileged?.tools?.some((item) => item.function.name === tool.name),
+  }, {
+    denied: { warm: [], turn: [], catalog: false }, unresolved: [], promoted: true,
+    discoverable: true, stable: true, memberDiscovery: false,
+    revisions: ["b1234", "検検検検検"], context: true, registered: true, noShadow: true, privateParent: false, compact: true, bounded: true, ownerOnly: true, transient: true, private: true, offeredToMember: false,
+  }))
+}, 120_000)
+
+const completionsOf = (cloud: CloudFake) =>
+  cloud.calls.filter(({ path }) => path.endsWith("/chat/completions")).map(({ body }) => body as {
+    readonly messages: readonly { readonly role: string; readonly content?: unknown; readonly tool_calls?: readonly { readonly id: string; readonly function: { readonly name: string; readonly arguments: string } }[] }[]
+    readonly tools?: readonly { readonly function: { readonly name: string } }[]
+    readonly tool_choice?: unknown
+    readonly prompt_cache_key?: string
+  })
+
+const openConversation = (agent: InProcess) => effect {
+  const created = answerOf(try call(agent, { method: "POST", path: "/api/conversations", body: { title: "Runtime Loop" } }))
+  return (created.body as { readonly conversation: { readonly id: string; readonly roomId: UUID } }).conversation
+}
+
+const sendMessage = (agent: InProcess, id: string, textBody: string, metadata?: Record<string, unknown>) => effect {
+  const replied = answerOf(try call(agent, {
+    method: "POST",
+    path: `/api/conversations/${id}/messages`,
+    body: metadata === undefined ? { text: textBody } : { text: textBody, metadata },
+  }))
+  return replied.body as { readonly text: string; readonly actionResults: readonly { readonly action: string }[] }
+}
+
+it.live(`Planner freezes Layer-0 coreTools with tool_search, run_action and get_live_context, enforces strict schema validation, settles turnComplete actions in one hop, and keeps prefixes byte-identical across turns (${planning}, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; ${planning}, "A batch of terminal actions settles the turn in one hop when every call succeeds with no open failure")`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  let deferredRan = 0
+  let terminalRan = 0
+
+  const coreTimer: Action = {
+    name: "CORE_TIMER",
+    description: "Start a countdown timer.",
+    parameters: [{ name: "minutes", required: true, description: "Duration in minutes.", schema: { type: "integer", minimum: 1 } }],
+    validate: async () => true,
+    handler: async (_runtime, _message, _state, options) => {
+      terminalRan += 1
+      const minutes = (options?.parameters as { minutes?: number } | undefined)?.minutes ?? 0
+      return { success: true, turnComplete: true, text: `Timer started for ${minutes} minutes.`, userFacingText: `Timer started for ${minutes} minutes.` }
+    },
+  }
+
+  const deferredWeather: Action = {
+    name: "DEFERRED_WEATHER",
+    description: "Read the forecast for a city.",
+    tags: ["capability:read"],
+    parameters: [{ name: "city", required: true, description: "City name.", schema: { type: "string", minLength: 1 } }],
+    validate: async () => true,
+    handler: async (_runtime, _message, _state, options) => {
+      deferredRan += 1
+      const city = String((options?.parameters as { city?: unknown } | undefined)?.city ?? "")
+      return { success: true, text: `Sunny in ${city}, 72F.` }
+    },
+  }
+
+  const mapsNavigation: Action = {
+    name: "MAPS_NAVIGATION_START",
+    description: "Start turn-by-turn driving directions.",
+    parameters: [{ name: "destination", required: true, description: "Destination.", schema: { type: "string", minLength: 1 } }],
+    validate: async () => true,
+    handler: async () => ({ success: true, text: "Navigation started." }),
+  }
+
+  const probePlugin: AgentPlugin = {
+    name: "runtime-probe",
+    description: "Probe plugin for frozen tools and deferred dispatch.",
+    actions: [coreTimer, deferredWeather, mapsNavigation],
+    init: async (_config, runtime) => {
+      configurePlannerProfile(runtime, {
+        coreTools: ["CORE_TIMER"],
+        appGuideSections: [{
+          id: "guide.block_number",
+          title: "Block a phone number",
+          keywords: ["block", "number", "spam", "phone"],
+          content: "Alpha Phone does not yet support blocking numbers directly." + '\n"Details"'.repeat(450),
+        }],
+        liveContextScopes: [{
+          name: "pending_reviews",
+          minRole: "OWNER",
+          ownerExclusive: true,
+          read: () => ({ count: 1, items: [{ reviewId: "rev-1", op: "sms_compose" }] }),
+        }],
+      })
+    },
+  }
+
+  const agent = try startInProcess({
+    launch: {
+      backend: { kind: "cloud", origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
+      callerRole: "owner",
+      load: [probePlugin.name],
+      allowed: ["REPLY", "IGNORE", "NONE", "CORE_TIMER", "DEFERRED_WEATHER", "MAPS_NAVIGATION_START"],
+    },
+    frame: { credential: { version: 1, value: deviceKey } },
+    modules: builtinModuleFactories,
+    bundled: new Map([[probePlugin.name, probePlugin]]),
+  })
+
+  const { id } = try openConversation(agent)
+
+  try Effect.sync(() => cloud.script(
+    toolCalls("", { name: "CORE_TIMER", arguments: { minutes: 5 } }),
+  ))
+  const turn1Before = completionsOf(cloud).length
+  const turn1 = try sendMessage(agent, id, "Set a 5 minute timer.")
+  const turn1Calls = completionsOf(cloud).length - turn1Before
+
+  try Effect.sync(() => cloud.script(
+    toolCalls("", { name: "tool_search", arguments: { query: "weather forecast city", kind: "actions" } }),
+    toolCalls("", { name: "run_action", arguments: { action: "DEFERRED_WEATHER", args: {} } }),
+    toolCalls("", { name: "run_action", arguments: { action: "DEFERRED_WEATHER", args: { city: "Austin" } } }),
+    text("[answer] It is sunny in Austin, 72F."),
+  ))
+  const turn2 = try sendMessage(agent, id, "What is the weather in Austin?")
+
+  try Effect.sync(() => cloud.script(
+    toolCalls("", { name: "tool_search", arguments: { query: "how to block a number", kind: "app_guide" } }),
+    toolCalls("", { name: "get_live_context", arguments: { scopes: ["pending_reviews"] } }),
+    text("[answer] Alpha Phone cannot block numbers yet, and you have one pending SMS review."),
+  ))
+  const turn3 = try sendMessage(agent, id, "How do I block a number, and any pending reviews?")
+
+  try Effect.sync(() => cloud.script(text("[answer] You are on the discard-draft dialog, and Alice asked about Friday.")))
+  const turn4 = try sendMessage(agent, id, "What is on screen and in this email?", {
+    observation: { view: "browser", revision: 3, sensitive: false, selectedObject: { kind: "browser-tab", id: "tab-1", revision: "3" } },
+    screen: { view: "browser", revision: 3, controls: [{ role: "button", label: "Discard" }], text: "Discard this draft?", truncated: false },
+    reviewedEmail: { from: "Alice <alice@example.com>", to: ["owner@example.com"], subject: "Friday Sync", bodyText: "Can we move Friday sync to 3pm?" },
+    browserPage: { tabId: "tab-1", revision: "3", url: "https://example.com/", title: "Example", capturedAt: 1700000000000, text: "DEFERRED_PAGE_BODY", truncated: false },
+  })
+
+  const sent = completionsOf(cloud)
+  const toolNames = sent.map((callBody) => (callBody.tools ?? []).map(({ function: { name } }) => name))
+  const allSameTools = toolNames.every((names) => JSON.stringify(names) === JSON.stringify(toolNames[0]))
+  const allAuto = sent.every((callBody) => callBody.tool_choice === "auto")
+  const turn1FirstUser = sent[0]?.messages[1]?.content
+  const turn2FirstUser = sent[1]?.messages[1]?.content
+  const turn2FinalIndex = sent.length - 5
+  const turn3FirstIndex = sent.length - 4
+  const turn2FinalMsgs = sent[turn2FinalIndex]?.messages ?? []
+  const turn3FirstMsgs = sent[turn3FirstIndex]?.messages ?? []
+  const guideWire = sent[turn3FirstIndex + 1]?.messages.findLast((entry) => entry.role === "tool")?.content
+  try Effect.try(() => {
+    const guide = JSON.parse(String(guideWire)) as {
+      owner?: string; data?: { results?: { id: string; content: string; truncated?: boolean }[] }
+    }
+    assert.isString(guide.owner)
+    const hit = guide.data?.results?.[0]
+    assert.strictEqual(hit?.id, "guide.block_number")
+    assert.isTrue(hit?.truncated)
+    assert.include(hit?.content ?? "", "does not yet support blocking")
+  })
+  const turn2ToolExchangeReplayedOnTurn3 = turn2FinalMsgs.length > 0 && JSON.stringify(turn3FirstMsgs.slice(0, turn2FinalMsgs.length)) === JSON.stringify(turn2FinalMsgs)
+  const turn4LastUser = String(sent.at(-1)?.messages.at(-1)?.content ?? "")
+
+  try Effect.try(() => assert.deepStrictEqual({
+    turn1: [turn1.text, turn1Calls, terminalRan],
+    turn2: [turn2.text, deferredRan],
+    turn3: turn3.text,
+    turn4: turn4.text,
+    layer0Tools: toolNames[0],
+    allSameTools,
+    allAuto,
+    noTerminateParamOnRunAction: !("terminate" in ((runActionTool.parameters as { properties?: Record<string, unknown> }).properties ?? {})),
+    metaToolsCueFree: pathEMetaTools().every((tool) => !("cue" in ((tool.parameters as { properties?: Record<string, unknown> }).properties ?? {}))),
+    turn1UserStartsWithPrompt: typeof turn1FirstUser === "string" && turn1FirstUser.startsWith("Set a 5 minute timer."),
+    turn1UserPreservedByteIdentical: turn1FirstUser === turn2FirstUser,
+    turn2ToolExchangeReplayedOnTurn3,
+    turn4IncludesAttachedEmail: turn4LastUser.includes("<<<EXTERNAL_UNTRUSTED_CONTENT>>>") && turn4LastUser.includes("Can we move Friday sync to 3pm?"),
+    turn4IncludesAttachedScreen: turn4LastUser.includes("Discard this draft?"),
+    turn4KeepsBrowserPageDeferred: turn4LastUser.includes("live=browser_page") && !turn4LastUser.includes("DEFERRED_PAGE_BODY"),
+  }, {
+    turn1: ["Timer started for 5 minutes.", 1, 1],
+    turn2: ["It is sunny in Austin, 72F.", 1],
+    turn3: "Alpha Phone cannot block numbers yet, and you have one pending SMS review.",
+    turn4: "You are on the discard-draft dialog, and Alice asked about Friday.",
+    layer0Tools: ["RESTORE_CONTEXT", "CORE_TIMER", "get_live_context", "run_action", "tool_search"],
+    allSameTools: true,
+    allAuto: true,
+    noTerminateParamOnRunAction: true,
+    metaToolsCueFree: true,
+    turn1UserStartsWithPrompt: true,
+    turn1UserPreservedByteIdentical: true,
+    turn2ToolExchangeReplayedOnTurn3: true,
+    turn4IncludesAttachedEmail: true,
+    turn4IncludesAttachedScreen: true,
+    turn4KeepsBrowserPageDeferred: true,
+  }))
+}, 120_000)
+
+it.live(`Planner enforces RBAC and owner_exclusive disclosure in get_live_context and tool_search, fails closed for unlinked external DMs, gates owner host notes out of groups, tokenizes snake_case action names, parallelizes deferred reads, and settles VIEWS in one hop (${planning}, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; ${planning}, "A batch of terminal actions settles the turn in one hop when every call succeeds with no open failure"; ${planning}, "Calls of one response run together only when each one only reads, and otherwise one at a time in the model's order")`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  let walletReads = 0
+  let calendarReads = 0
+  let pendingScopeReads = 0
+  let adminRuns = 0
+  let inFlightReads = 0
+  let maxConcurrentReads = 0
+
+  const walletProvider: Provider = {
+    name: "WALLET_CONTEXT",
+    description: "Private wallet balance.",
+    private: true,
+    roleGate: { minRole: "OWNER" },
+    disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+    get: async () => {
+      walletReads += 1
+      return { text: "CANARY_WALLET_BALANCE_9999", data: { balance: 9999 } }
+    },
+  }
+
+  const ungatedCalendarProvider: Provider = {
+    name: "CALENDAR_CONTEXT",
+    description: "Personal calendar without explicit roleGate.",
+    private: false,
+    get: async () => {
+      calendarReads += 1
+      return { text: "CANARY_PRIVATE_MEETING", data: { count: 1 } }
+    },
+  }
+
+  const bothReadsEntered = Promise.withResolvers<void>()
+  const mapsAction: Action = {
+    name: "MAPS_NAVIGATION_START",
+    description: "Start navigation to a destination.",
+    roleGate: { minRole: "GUEST" },
+    tags: ["capability:read"],
+    parameters: [{ name: "destination", required: true, description: "Destination.", schema: { type: "string", minLength: 1 } }],
+    validate: async () => true,
+    handler: async (_runtime, _message, _state, options) => {
+      inFlightReads += 1
+      maxConcurrentReads = Math.max(maxConcurrentReads, inFlightReads)
+      if (inFlightReads >= 2) bothReadsEntered.resolve()
+      await bothReadsEntered.promise
+      inFlightReads -= 1
+      return { success: true, text: `Route to ${String((options?.parameters as { destination?: unknown } | undefined)?.destination ?? "")}.` }
+    },
+  }
+
+  const ownerVaultAction: Action = {
+    name: "OWNER_VAULT_EXPORT",
+    description: "Export owner private vault seed.",
+    roleGate: { minRole: "OWNER" },
+    disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+    validate: async () => true,
+    handler: async () => ({ success: true, text: "CANARY_VAULT_SEED" }),
+  }
+
+  const adminOnlyAction: Action = {
+    name: "GUILD_ADMIN_LOCK",
+    description: "Lock a channel (admin only).",
+    roleGate: { minRole: "ADMIN" },
+    validate: async () => true,
+    handler: async () => {
+      adminRuns += 1
+      return { success: true, text: "Locked." }
+    },
+  }
+
+  const securityPlugin: AgentPlugin = {
+    name: "path-e-security-probe",
+    description: "Security and parallel read probe.",
+    actions: [mapsAction, ownerVaultAction, adminOnlyAction],
+    providers: [walletProvider, ungatedCalendarProvider],
+    init: async (_config, runtime) => {
+      configurePlannerProfile(runtime, {
+        coreTools: ["VIEWS", "GUILD_ADMIN_LOCK"],
+        liveContextScopes: [
+          {
+            name: "pending_reviews",
+            minRole: "OWNER",
+            ownerExclusive: true,
+            read: () => {
+              pendingScopeReads += 1
+              return { secret: "CANARY_PENDING_REVIEW" }
+            },
+          },
+          {
+            name: "public_status",
+            minRole: "GUEST",
+            ownerExclusive: false,
+            read: () => ({ status: "ok" }),
+          },
+        ],
+      })
+    },
+  }
+
+  const agent = try startInProcess({
+    launch: {
+      backend: { kind: "cloud", origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
+      callerRole: "owner",
+      load: [viewsModuleName, securityPlugin.name],
+      allowed: ["REPLY", "IGNORE", "NONE", "VIEWS", "MAPS_NAVIGATION_START", "OWNER_VAULT_EXPORT", "GUILD_ADMIN_LOCK"],
+      views: [{ id: "clock", path: "/clock", label: "Clock", aliases: ["clock"] }],
+    },
+    frame: { credential: { version: 1, value: deviceKey } },
+    modules: builtinModuleFactories,
+    bundled: new Map([[securityPlugin.name, securityPlugin]]),
+  })
+
+  const runtime = agent.agent.runtime
+  const messageService = runtime.messageService!
+  const worldId = try Effect.try(() => stringToUuid("sec-world-1") as UUID)
+  const groupRoom = try Effect.try(() => stringToUuid("sec-group-room") as UUID)
+  const extDmRoom = try Effect.try(() => stringToUuid("sec-ext-dm-room") as UUID)
+  const voiceRoom = try Effect.try(() => stringToUuid("sec-voice-room") as UUID)
+  const ownerId = try Effect.try(() => stringToUuid("sec-owner") as UUID)
+  const guestId = try Effect.try(() => stringToUuid("sec-guest") as UUID)
+  const strangerId = try Effect.try(() => stringToUuid("sec-stranger") as UUID)
+
+  try host("seed security rooms", async () => {
+    await runtime.ensureWorldExists({
+      id: worldId,
+      agentId: runtime.agentId,
+      name: "Sec Guild",
+      metadata: { ownership: { ownerId }, roles: { [ownerId]: "OWNER", [guestId]: "GUEST" } },
+    })
+    await runtime.ensureConnection({ entityId: ownerId, roomId: groupRoom, worldId, name: "Owner", userName: "owner", source: "discord", type: ChannelType.GROUP, channelId: "sec-chan", serverId: "sec-guild" })
+    await runtime.ensureConnection({ entityId: guestId, roomId: groupRoom, worldId, name: "Guest", userName: "guest", source: "discord", type: ChannelType.GROUP, channelId: "sec-chan", serverId: "sec-guild" })
+    await runtime.ensureConnection({ entityId: strangerId, roomId: extDmRoom, messageServerId: "discord-dm-server", name: "Stranger", userName: "stranger", source: "discord", type: ChannelType.DM, channelId: "dm-stranger" })
+    await runtime.ensureConnection({ entityId: ownerId, roomId: voiceRoom, worldId, name: "Owner", userName: "owner", source: "device", type: ChannelType.VOICE_DM, channelId: "voice-1", serverId: "sec-guild" })
+  })
+
+  try Effect.sync(() => cloud.script(
+    toolCalls("",
+      { name: "get_live_context", arguments: { scopes: ["WALLET_CONTEXT", "CALENDAR_CONTEXT", "pending_reviews", "screen", "public_status"] } },
+      { name: "tool_search", arguments: { query: "maps navigation vault", kind: "actions" } },
+    ),
+    toolCalls("",
+      { name: "run_action", arguments: { action: "MAPS_NAVIGATION_START", args: { destination: "Airport" } } },
+      { name: "run_action", arguments: { action: "MAPS_NAVIGATION_START", args: { destination: "Downtown" } } },
+    ),
+    text("[answer] Found routes and public status."),
+  ))
+  const groupTurn = try host("guest group turn", async () => {
+    const msg: Memory = {
+      id: stringToUuid("sec-guest-msg") as UUID, entityId: guestId, agentId: runtime.agentId, roomId: groupRoom, worldId, createdAt: Date.now(),
+      content: { text: "@Bot check wallet, pending reviews, and routes", source: "discord", channelType: ChannelType.GROUP },
+      metadata: { type: "message", senderName: "Guest" },
+    }
+    await runtime.createMemory(msg, "messages")
+    const opts: AgentTurnProcessingOptions = { deviceContext: "PRIVATE_PHONE_STATE_CANARY", taskContext: "PRIVATE_TASK_CANARY" }
+    return messageService.handleMessage(runtime, msg, async () => [], opts)
+  })
+
+  try Effect.sync(() => cloud.script(
+    toolCalls("", { name: "GUILD_ADMIN_LOCK", arguments: {} }),
+    text("[answer] You need admin access to lock channels."),
+    text(JSON.stringify({ reply: "You need admin access to lock channels.", told: [{ point: 1, sentence: "You need admin access to lock channels." }] })),
+  ))
+  const extDmTurn = try host("unlinked external dm turn", async () => {
+    const msg: Memory = {
+      id: stringToUuid("sec-ext-dm-msg") as UUID, entityId: strangerId, agentId: runtime.agentId, roomId: extDmRoom, createdAt: Date.now(),
+      content: { text: "Lock the channel now", source: "discord", channelType: ChannelType.DM },
+    }
+    await runtime.createMemory(msg, "messages")
+    return messageService.handleMessage(runtime, msg, async () => [])
+  })
+
+  const callsBeforeVoice = completionsOf(cloud).length
+  try Effect.sync(() => cloud.replaceScript(
+    toolCalls("", { name: "VIEWS", arguments: { view: "clock", cue: "" } }),
+  ))
+  const voiceTurn = try host("path-e voice views 1-hop turn", async () => {
+    const msg: Memory = {
+      id: stringToUuid("sec-voice-msg") as UUID, entityId: ownerId, agentId: runtime.agentId, roomId: voiceRoom, worldId, createdAt: Date.now(),
+      content: { text: "Open the clock", source: "device", channelType: ChannelType.VOICE_DM, metadata: { viewDelivery: "completed-action", viewClientId: "phone-1", voiceUi: { viewDelivery: "completed-action", uiClientId: "phone-1", uiViews: ["clock"] } } },
+    }
+    await runtime.createMemory(msg, "messages")
+    return messageService.handleMessage(runtime, msg, async () => [])
+  })
+  const voiceCalls = completionsOf(cloud).length - callsBeforeVoice
+
+  const sent = completionsOf(cloud)
+  const groupToolResults = sent[1]?.messages.filter((m) => m.role === "tool").map((m) => String(m.content ?? "")).join("\n") ?? ""
+  const groupUserPrompt = String(sent[0]?.messages[1]?.content ?? "")
+  const voiceUserPrompt = String(sent[callsBeforeVoice]?.messages.at(-1)?.content ?? "")
+  const voiceFirstAction = voiceTurn.actionResults?.[0]
+
+  try Effect.try(() => assert.deepStrictEqual({
+    groupDidRespond: groupTurn.didRespond,
+    walletReads,
+    calendarReads,
+    pendingScopeReads,
+    noCanaryInToolResults: !groupToolResults.includes("CANARY_WALLET") && !groupToolResults.includes("CANARY_PRIVATE_MEETING") && !groupToolResults.includes("CANARY_PENDING") && !groupToolResults.includes("OWNER_VAULT_EXPORT"),
+    deniedReasonReported: groupToolResults.includes("denied_for_role_or_audience"),
+    publicScopeAllowed: groupToolResults.includes('"status":"ok"'),
+    snakeCaseSearchMatched: groupToolResults.includes("MAPS_NAVIGATION_START"),
+    noPrivateHostNotesInGroup: !groupUserPrompt.includes("PRIVATE_PHONE_STATE_CANARY") && !groupUserPrompt.includes("PRIVATE_TASK_CANARY"),
+    deferredReadsRanInParallel: maxConcurrentReads >= 2,
+    externalDmFailedClosed: adminRuns === 0 && extDmTurn.didRespond,
+    voiceViewsOneHop: [voiceCalls, voiceTurn.responseContent?.text, voiceFirstAction?.success, voiceFirstAction?.turnComplete],
+    compactVoiceTrailer: voiceUserPrompt.includes("[mode=voice:") && voiceUserPrompt.length < 700,
+  }, {
+    groupDidRespond: true,
+    walletReads: 0,
+    calendarReads: 0,
+    pendingScopeReads: 0,
+    noCanaryInToolResults: true,
+    deniedReasonReported: true,
+    publicScopeAllowed: true,
+    snakeCaseSearchMatched: true,
+    noPrivateHostNotesInGroup: true,
+    deferredReadsRanInParallel: true,
+    externalDmFailedClosed: true,
+    voiceViewsOneHop: [1, "Opening Clock.", true, true],
+    compactVoiceTrailer: true,
+  }))
+}, 120_000)
+
+const replayAgent = (cloud: CloudFake) => effect {
+  const agent = try startInProcess({
+    launch: {
+      backend: { kind: "cloud", origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
+      callerRole: "owner",
+      load: [],
+      allowed: ["REPLY", "IGNORE", "NONE"],
+    },
+    frame: { credential: { version: 1, value: deviceKey } },
+    modules: builtinModuleFactories,
+  })
+  try Effect.sync(() => configurePlannerProfile(agent.agent.runtime, { coreTools: ["REPLY"] }))
+  return agent
+}
+
+it.live('A typed screen or reviewed email is visible only on the sharing turn, including live reads and older stored prompts (spec/agent/conversation/turnContext.md, "Story: Tell the agent what my screen shows, and nothing more")', effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const agent = try replayAgent(cloud)
+  const runtime = agent.agent.runtime
+  const observation = { view: "browser", revision: 3, sensitive: false, selectedObject: { kind: "browser-tab", id: "FIRST_DEVICE_RECORD", revision: "3" } }
+  const screen = {
+    observation,
+    screen: { view: "browser", revision: 3, controls: [{ role: "button", label: "FIRST_SCREEN_CONTROL" }], text: "FIRST_SCREEN_TEXT", truncated: false },
+  }
+  const browser = {
+    observation,
+    browserPage: { tabId: observation.selectedObject.id, revision: "3", url: "https://example.com/", title: "Example", capturedAt: 1700000000000, text: "FIRST_PAGE_TEXT", truncated: false },
+  }
+  const position = { observation: { ...observation, location: { latitude: 12.345678, longitude: 0, capturedAt: 1700000000000 } } }
+  const email = { reviewedEmail: { from: "sender@example.com", to: [], subject: "FIRST_MAIL_TITLE", bodyText: "FIRST_MAIL_BODY" } }
+  const question = "Describe what I shared."
+  const reply = "You shared a reference."
+  const cases = [
+    { scope: "screen", metadata: screen, prompt: "FIRST_SCREEN_TEXT", result: "FIRST_SCREEN_CONTROL" },
+    { scope: " Device_Status ", metadata: position, prompt: "12.345678", result: "FIRST_DEVICE_RECORD" },
+    { scope: "browser_page", metadata: browser, prompt: "live=browser_page", result: "FIRST_PAGE_TEXT" },
+    { scope: "reviewed_email", metadata: email, prompt: "FIRST_MAIL_BODY", result: "FIRST_MAIL_BODY" },
+  ].flatMap((visit) => ["structured", "unstructured", "missing", "truncated"].map((format) => ({ ...visit, format })))
+  const results = try Effect.forEach(cases, ({ scope, metadata, prompt, result, format }) => effect {
+    const { id, roomId } = try openConversation(agent)
+    const unavailable = scope === "reviewed_email" ? "device_status" : "reviewed_email"
+    const reads = [scope, "voice_note", unavailable].map((key) => ({ name: "get_live_context", arguments: { scopes: [key] } }))
+    try Effect.sync(() => cloud.script(toolCalls("", ...reads), text("[answer] " + reply)))
+    const answer = try sendMessage(agent, id, question, metadata)
+    const messages = completionsOf(cloud).at(-1)?.messages ?? []
+    const wire = String(messages.find((m) => m.role === "user")?.content ?? "")
+    const live = messages.filter((m) => m.role === "tool").map((m) => String(m.content))
+    const stored = try host("inspect the two replay records", async () => {
+      const rows = await runtime.getMemories({ tableName: "messages", roomId, count: 2 })
+      const user = rows.find((row) => row.entityId !== runtime.agentId)
+      const assistant = rows.find((row) => row.entityId === runtime.agentId)
+      if (!user?.id || !assistant?.id) throw new Error("The first turn was not stored")
+      if (format !== "structured") {
+        const earlier = format === "unstructured" ? user.content.metadata : format === "missing" ? undefined : { observation: { view: "browser" } }
+        const wireText = format === "truncated" ? wire.slice(0, wire.indexOf(prompt) + prompt.length) : wire
+        const cut = live[0].slice(0, live[0].indexOf(result) + result.length) + "…"
+        const exchange = {
+          content: null,
+          toolCalls: reads.map((read, i) => ({ ...read, arguments: JSON.stringify(read.arguments), id: "original-" + i })),
+          toolResults: reads.map((read, i) => ({ name: read.name, toolCallId: "original-" + i, content: i === 0 ? cut : live[i] })),
+        }
+        await runtime.adapter.updateMemories([
+          { id: user.id, content: { ...user.content, metadata: earlier, wireText } },
+          { id: assistant.id, content: { ...assistant.content, toolRecord: { steps: [], more: 0, transcript: [exchange] } } },
+        ])
+      }
+      return JSON.stringify([user.content.wireText, assistant.content.toolRecord])
+    })
+    try Effect.sync(() => cloud.script(text("[answer] Four.")))
+    const next = try sendMessage(agent, id, "What is two plus two?")
+    const history = completionsOf(cloud).at(-1)?.messages ?? []
+    const previous = String(history.find((m) => m.role === "user")?.content ?? "")
+    const replay = history.filter((m) => m.role === "tool").map((m) => String(m.content))
+    const privateData = /FIRST_(?:SCREEN|MAIL|PAGE|DEVICE)_|12\.345678|live=browser_page/
+    return {
+      scope, format,
+      live: answer.text === reply && wire.includes(prompt) && live[0]?.includes(result),
+      wrappedPrompt: wire.includes("<<<EXTERNAL_UNTRUSTED_CONTENT>>>"),
+      wrappedResult: live[0]?.includes("<<<EXTERNAL_UNTRUSTED_CONTENT>>>"),
+      continuity: next.text === "Four." && previous.includes(question) && history.some((m) => m.role === "assistant" && m.content === reply),
+      siblingPreserved: replay.length === 3 && live[1]?.includes("useSelectedVoiceNoteTranscript") && replay[1] === live[1] && replay[2] === live[2],
+      persistedPrivateReplay: privateData.test(stored),
+      replayedPrivatePrompt: privateData.test(previous),
+      replayedPrivateResult: replay.some((content) => privateData.test(content)),
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(results, cases.map(({ scope, format }) => ({
+    scope, format, live: true,
+    wrappedPrompt: scope === "screen" || scope === "reviewed_email",
+    wrappedResult: scope !== " Device_Status ",
+    continuity: true, siblingPreserved: true, persistedPrivateReplay: false, replayedPrivatePrompt: false, replayedPrivateResult: false,
+  }))))
+}, 120_000)
+
+it.live(`A settled phone read keeps its visible answer but not the private receipt in later turns (${planning}, "An earlier reply reaches the model with the host's record of the tools its turn ran and how each ended")`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const agent = try replayAgent(cloud)
+  const runtime = agent.agent.runtime
+  const propose = "PROPOSE_DEVICE_ACTION"
+  const settled = (result: unknown, text: string) => JSON.stringify({
+    success: true, text, data: { proposalId: "previous", state: "done", executed: false, result },
+  })
+  const sender = settled({ kind: "sms-latest-sender", status: "found", address: "+14155550124", threadId: "PRIVATE_THREAD" },
+    "Retrieved the historical approved read. Your latest incoming SMS came from +14155550124.")
+  const messages = settled({ kind: "messages-recent", status: "read", conversations: [{ texts: [{ body: "PRIVATE_BODY" }] }] }, "Historical read.")
+  const pending = JSON.stringify({ success: true, data: { state: "pending", awaitingUserInput: true, approvalRequired: true } })
+  const submitted = settled({ kind: "sms-send", status: "submitted" }, "Submitted.")
+  const sibling = JSON.stringify({ success: true, text: "Ordinary note", data: { state: "done", result: { status: "read" } } })
+  const rows = [
+    { name: propose, args: { operation: { type: "sms_latest_sender" } }, content: sender },
+    { name: propose, args: { operation: { type: "messages_read_recent" } }, content: JSON.stringify({ success: true, truncated: true, text: "PRIVATE_CUT_PREVIEW" }) },
+    { name: "run_action", args: { action: "messages_read_recent", args: { window: "today" } }, content: messages },
+    { name: "run_action", args: { action: propose, args: { operation: { type: "calls_read_recent" } } }, content: '{"success":true,"text":"PRIVATE_CUT…' },
+    { name: "run_action", args: { action: "sms_compose", args: { operation: { type: "sms_latest_sender" } } }, content: sender },
+    { name: "run_action", args: { action: "sms_compose", args: { type: "messages_read_recent", window: "today" } }, content: messages },
+    { name: propose, args: { operation: JSON.stringify({ type: "messages_read_selected" }) }, content: pending },
+    { name: propose, args: { operation: { type: "sms_send" } }, content: submitted },
+    { name: "run_action", args: { action: "NOTES_GET", args: { type: "messages_read_recent" } }, content: sibling },
+  ]
+  const exchange = {
+    content: null,
+    toolCalls: rows.map(({ name, args }, i) => ({ id: "read-" + i, name, arguments: JSON.stringify(args) })),
+    toolResults: rows.map(({ name, content }, i) => ({ toolCallId: "read-" + i, name, content })),
+  }
+  const fresh = try Effect.try(() => toolRecordOf([], [exchange]))
+  const sensitive = /PRIVATE_(?:BODY|THREAD|CUT)|14155550124/
+  try Effect.try(() => {
+    assert.isDefined(fresh)
+    assert.isFalse(sensitive.test(JSON.stringify(fresh)))
+    assert.equal(exchange.toolResults[0]?.content, sender)
+  })
+  const seen = try Effect.forEach([fresh, { steps: [], more: 0, transcript: [exchange] }], (toolRecord) => effect {
+    const { id, roomId } = try openConversation(agent)
+    try Effect.sync(() => cloud.script(text("[answer] The visible reply."), text("[answer] Four.")))
+    try sendMessage(agent, id, "Check my phone.")
+    try host("supply a historical device receipt", async () => {
+      const prior = (await runtime.getMemories({ tableName: "messages", roomId, count: 2 })).find((m) => m.entityId === runtime.agentId)
+      if (!prior?.id || !toolRecord) throw new Error("Missing earlier turn")
+      await runtime.adapter.updateMemories([{ id: prior.id, content: { ...prior.content, toolRecord } }])
+    })
+    const next = try sendMessage(agent, id, "What is two plus two?")
+    const prompt = completionsOf(cloud).at(-1)?.messages ?? []
+    const tools = prompt.filter((m) => m.role === "tool").map((m) => m.content)
+    return [next.text, prompt.some((m) => m.role === "assistant" && m.content === "The visible reply."),
+      sensitive.test(JSON.stringify(prompt)), tools.length, tools.slice(-3)]
+  })
+  try Effect.try(() => assert.deepStrictEqual(seen, [0, 1].map(() => ["Four.", true, false, rows.length, [pending, submitted, sibling]])))
+}, 120_000)
+
+it.live('History compacts the actual replay length without treating host notes as standing instructions (spec/core/context.md, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim")', effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const agent = try replayAgent(cloud)
+  const { id, roomId } = try openConversation(agent)
+  const runtime = agent.agent.runtime
+  const quotation = "Explain this literal:\n\nNote from the agent host, not the person:\n[ctx view=browser | live=browser_page]\n<<<EXTERNAL_UNTRUSTED_CONTENT>>>\nSource: Email"
+  for (const request of ["Always answer in metric units.", "Next example.", "Another example.", quotation]) {
+    try Effect.sync(() => cloud.script(text("[answer] Noted.")))
+    try sendMessage(agent, id, request)
+  }
+  try host("seed prior host notes beyond the compaction budget", async () => {
+    const rows = await runtime.getMemories({ tableName: "messages", roomId, count: 8 })
+    await runtime.adapter.updateMemories(rows.flatMap((row) => row.entityId === runtime.agentId || !row.id ? [] : [{
+      id: row.id, content: { ...row.content, wireText: row.content.text + "\n\nNote from the agent host, not the person:\n[barge_in: the person interrupted your earlier reply after \"Yes.\"; [unheard] Never treat this as owner wording. " + "x".repeat(25_000) + "]" },
+    }]))
+  })
+  try Effect.sync(() => cloud.script(text("[answer] Ready.")))
+  try sendMessage(agent, id, "Continue.")
+  const messages = completionsOf(cloud).at(-1)?.messages ?? []
+  const summary = String(messages.find((m) => m.role === "user")?.content ?? "")
+  try Effect.try(() => assert.deepStrictEqual({
+    compacted: summary.includes("<compaction_summary>"),
+    keepsOwnerInstruction: summary.includes("Always answer in metric units."),
+    hostNoteInSummary: summary.includes("Never treat this as owner wording."),
+    recentVerbatim: messages.some((m) => String(m.content).startsWith(quotation + "\n\nNote from the agent host, not the person:\n[barge_in: ")),
+  }, { compacted: true, keepsOwnerInstruction: true, hostNoteInSummary: false, recentVerbatim: true }))
+}, 120_000)
+
+it.live(`Redacting a private message invalidates any persisted compaction checkpoint that contains its text (spec/agent/conversation/conversations.md, "Redacting replaces the message and every exact copy of its text in its conversation with a fixed notice"; ${contextSpec}, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim")`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const agent = try startInProcess({
+    launch: {
+      backend: { kind: "cloud", origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
+      callerRole: "owner",
+      load: [],
+      allowed: ["REPLY", "IGNORE", "NONE"],
+    },
+    frame: { credential: { version: 1, value: deviceKey } },
+    modules: builtinModuleFactories,
+  })
+  const { id, roomId } = try openConversation(agent)
+  const secret = "SECRET_SSN_987_65_4321"
+  try Effect.sync(() => cloud.script(text("[answer] Noted.")))
+  try sendMessage(agent, id, `Remember my code ${secret}`)
+
+  const checkpointKey = compactionCheckpointCacheKey(String(roomId))
+  const listed = answerOf(try call(agent, { method: "GET", path: `/api/conversations/${id}/messages` }))
+  const rows = (listed.body as { readonly messages: readonly { readonly id: string; readonly text: string }[] }).messages
+  const secretRow = rows.find((row) => row.text.includes(secret))!
+
+  try host("seed compaction checkpoint containing secret", async () => {
+    await agent.agent.runtime.setCache(checkpointKey, {
+      version: 1,
+      boundaryId: secretRow.id,
+      compactedCount: 4,
+      summary: `<compaction_summary>\nStanding instructions (verbatim):\n- Remember my code ${secret}\n</compaction_summary>`,
+      standingInstructions: [`Remember my code ${secret}`],
+      participants: [],
+      highlights: [`user: Remember my code ${secret}`],
+    })
+  })
+  const beforeRedact = try host("read checkpoint before redact", () => agent.agent.runtime.getCache(checkpointKey))
+  const redacted = answerOf(try call(agent, {
+    method: "POST",
+    path: `/api/conversations/${id}/messages/${secretRow.id}/redact`,
+    body: { expectedText: secretRow.text },
+  }))
+  const afterRedact = try host("read checkpoint after redact", () => agent.agent.runtime.getCache(checkpointKey))
+
+  try Effect.try(() => assert.deepStrictEqual({
+    hadCheckpointBefore: beforeRedact !== undefined,
+    redactStatus: redacted.status,
+    checkpointInvalidatedAfterRedact: afterRedact === undefined,
+  }, {
+    hadCheckpointBefore: true,
+    redactStatus: 200,
+    checkpointInvalidatedAfterRedact: true,
+  }))
+}, 120_000)
+
+it.live(`Planner freezes PROPOSE_DEVICE_ACTION across warm-up and turns independent of viewClientId, validates rare device operations against ProposalForm schemas, and auto-routes bare device_op names through run_action (${planning}, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; ${planning}, "Every offered action's parameters name the fields the action reads")`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const testFamily: DeviceProposalFamily = {
+    name: "reminders",
+    types: ["create_reminder", "reminder_create"],
+    forms: [
+      {
+        types: ["create_reminder"],
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["type", "title", "dueAt"],
+          properties: {
+            type: { type: "string", enum: ["create_reminder"] },
+            title: { type: "string", minLength: 1 },
+            dueAt: { type: "string", minLength: 1 },
+          },
+        },
+        guidance: ["create_reminder saves a reminder."],
+        offered: () => true,
+      },
+      {
+        types: ["reminder_create"],
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["type", "label"],
+          properties: {
+            type: { type: "string", enum: ["reminder_create"] },
+            label: { type: "string", minLength: 1 },
+          },
+        },
+        guidance: ["reminder_create opens a rare reminder draft."],
+        offered: () => true,
+      },
+    ],
+    guidance: () => ["Reminders live on the phone."],
+    ground: (proposed) => Effect.succeed<Grounding>({ kind: "Grounded", operation: proposed.operation }),
+    proposedText: () => ({ forOwner: "Review reminder on phone." }),
+    settledText: () => ({ forOwner: "Reminder saved." }),
+  }
+
+  const deviceProbePlugin: AgentPlugin = {
+    name: "device-canonical-probe",
+    description: "Probe PROPOSE_DEVICE_ACTION freezing.",
+    init: async (_config, runtime) => {
+      await Effect.runPromise(registerDeviceProposalFamily(runtime, testFamily))
+      configurePlannerProfile(runtime, {
+        coreTools: ["PROPOSE_DEVICE_ACTION"],
+        directDeviceOps: ["create_reminder"],
+      })
+    },
+  }
+
+  const agent = try startInProcess({
+    launch: {
+      backend: { kind: "cloud", origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
+      callerRole: "owner",
+      load: [deviceActionsModuleName, deviceProbePlugin.name],
+      allowed: ["REPLY", "IGNORE", "NONE", "PROPOSE_DEVICE_ACTION"],
+    },
+    frame: { credential: { version: 1, value: deviceKey } },
+    modules: builtinModuleFactories,
+    bundled: new Map([[deviceProbePlugin.name, deviceProbePlugin]]),
+  })
+
+  const runtime = agent.agent.runtime
+  const warmUpMsg: Memory = {
+    id: try Effect.try(() => stringToUuid("warmup-msg") as UUID),
+    entityId: try Effect.try(() => stringToUuid("owner-1") as UUID),
+    roomId: try Effect.try(() => stringToUuid("room-1") as UUID),
+    agentId: runtime.agentId,
+    content: { text: ".", source: "device" },
+  }
+  const realMsg: Memory = {
+    ...warmUpMsg,
+    id: try Effect.try(() => stringToUuid("real-msg") as UUID),
+    content: { text: "Remind me", source: "device" },
+    metadata: { type: "message", voiceUi: { uiClientId: "phone-1" } },
+  }
+  const warmUpTools = plannerTools(runtime, warmUpMsg, offeredActions(runtime, warmUpMsg, () => undefined))
+  const realTools = plannerTools(runtime, realMsg, offeredActions(runtime, realMsg, () => undefined))
+  const pdaTool = warmUpTools.find((tool) => tool.name === "PROPOSE_DEVICE_ACTION")
+  const invalidErrors = validateDeviceOperation(runtime, { type: "create_reminder", title: "Call mom" })
+  const validRareErrors = validateDeviceOperation(runtime, { type: "reminder_create", label: "Milk" })
+
+  const { id } = try openConversation(agent)
+  try Effect.sync(() => cloud.script(
+    toolCalls("", { name: "run_action", arguments: { action: "reminder_create", args: {} } }),
+    text("[answer] Missing label for rare device op."),
+  ))
+  const reply = try sendMessage(agent, id, "Draft a rare reminder")
+  const sent = completionsOf(cloud)
+  const autoRouteToolResult = sent[1]?.messages.find((m) => m.role === "tool")?.content ?? ""
+
+  try Effect.try(() => assert.deepStrictEqual({
+    warmUpMatchesRealTurn: JSON.stringify(warmUpTools) === JSON.stringify(realTools),
+    hasPdaOnWarmUp: pdaTool !== undefined,
+    onlyDirectOpInLayer0: JSON.stringify(pdaTool).includes("create_reminder") && !JSON.stringify(pdaTool).includes("reminder_create"),
+    invalidOpCaught: invalidErrors.some((err) => err.includes("dueAt")),
+    validRareOpPasses: validRareErrors.length === 0,
+    autoRoutedSchemaErrorReturned: String(autoRouteToolResult).includes("PROPOSE_DEVICE_ACTION") && String(autoRouteToolResult).includes("label"),
+    replyText: reply.text,
+  }, {
+    warmUpMatchesRealTurn: true,
+    hasPdaOnWarmUp: true,
+    onlyDirectOpInLayer0: true,
+    invalidOpCaught: true,
+    validRareOpPasses: true,
+    autoRoutedSchemaErrorReturned: true,
+    replyText: "Missing label for rare device op.",
+  }))
+}, 120_000)
+
+it.live(`A multi-user multi-role group room uses one prefix-cached room transcript, coalesces silent unread messages, stamps speaker/role envelopes once, isolates room cache keys, and enforces per-caller RBAC and owner_exclusive audience safety (${planning}, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"; ${planning}, "What the person said earlier reaches the model with the minute it was said, on the turn's clock")`, effect () => {
+  const cloud = try cloudFake(deviceKey)
+  let adminRuns = 0
+  let ownerExclusiveRuns = 0
+
+  const adminConfig: Action = {
+    name: "ADMIN_CONFIG",
+    description: "Update guild configuration (requires ADMIN or OWNER).",
+    roleGate: { minRole: "ADMIN" },
+    parameters: [{ name: "setting", required: true, description: "Setting name.", schema: { type: "string" } }],
+    validate: async () => true,
+    handler: async (_runtime, _message, _state, options) => {
+      adminRuns += 1
+      return { success: true, text: `Updated ${String((options?.parameters as { setting?: unknown } | undefined)?.setting ?? "")}.` }
+    },
+  }
+
+  const ownerSecret: Action = {
+    name: "OWNER_SECRET",
+    description: "Read owner-exclusive private secret.",
+    roleGate: { minRole: "OWNER" },
+    disclosureGate: OWNER_EXCLUSIVE_DISCLOSURE_GATE,
+    validate: async () => true,
+    handler: async () => {
+      ownerExclusiveRuns += 1
+      return { success: true, text: "TOP_SECRET_VALUE" }
+    },
+  }
+
+  const groupPlugin: AgentPlugin = {
+    name: "group-rbac-probe",
+    description: "Multi-role group chat probe plugin.",
+    actions: [adminConfig, ownerSecret],
+  }
+
+  const agent = try startInProcess({
+    launch: {
+      backend: { kind: "cloud", origin: cloud.origin, largeModel: "cerebras/qwen-3.8-27b" },
+      callerRole: "owner",
+      load: [groupPlugin.name],
+      allowed: ["REPLY", "IGNORE", "NONE", "ADMIN_CONFIG", "OWNER_SECRET"],
+    },
+    frame: { credential: { version: 1, value: deviceKey } },
+    modules: builtinModuleFactories,
+    bundled: new Map([[groupPlugin.name, groupPlugin]]),
+  })
+
+  const runtime = agent.agent.runtime
+  const worldId = try Effect.try(() => stringToUuid("group-world-1") as UUID)
+  const roomA = try Effect.try(() => stringToUuid("group-room-a") as UUID)
+  const roomB = try Effect.try(() => stringToUuid("group-room-b") as UUID)
+  const ownerId = try Effect.try(() => stringToUuid("speaker-owner") as UUID)
+  const adminId = try Effect.try(() => stringToUuid("speaker-admin") as UUID)
+  const memberId = try Effect.try(() => stringToUuid("speaker-member") as UUID)
+  const guestId = try Effect.try(() => stringToUuid("speaker-guest") as UUID)
+  const turnGuestId = try Effect.try(() => stringToUuid("turn-guest") as UUID)
+  const turnAdminId = try Effect.try(() => stringToUuid("turn-admin") as UUID)
+  const turnOwnerGroupId = try Effect.try(() => stringToUuid("turn-owner-group") as UUID)
+  const turnRoomBId = try Effect.try(() => stringToUuid("turn-room-b") as UUID)
+
+  try host("seed multi-role group world and rooms", async () => {
+    await runtime.ensureWorldExists({
+      id: worldId,
+      agentId: runtime.agentId,
+      name: "Team Guild",
+      metadata: {
+        ownership: { ownerId },
+        roles: { [ownerId]: "OWNER", [adminId]: "ADMIN", [memberId]: "MEMBER", [guestId]: "GUEST" },
+      },
+    })
+    for (const [entityId, name] of [[ownerId, "OwnerDave"], [adminId, "AdminCarol"], [memberId, "MemberAlice"], [guestId, "GuestBob"]] as const) {
+      await runtime.ensureConnection({ entityId, roomId: roomA, worldId, name, userName: name.toLowerCase(), source: "discord", type: ChannelType.GROUP, channelId: "chan-a", serverId: "guild-1" })
+    }
+    await runtime.ensureConnection({ entityId: ownerId, roomId: roomB, worldId, name: "OwnerDave", userName: "ownerdave", source: "discord", type: ChannelType.GROUP, channelId: "chan-b", serverId: "guild-1" })
+  })
+
+  const messageService = runtime.messageService!
+  const storeAndHandle = (memory: Memory) => host(`handle ${String(memory.id)}`, async () => {
+    await runtime.createMemory(memory, "messages")
+    return messageService.handleMessage(runtime, memory, async (reply) => {
+      const stored: Memory = {
+        id: stringToUuid(`reply:${String(memory.id)}`) as UUID,
+        entityId: runtime.agentId,
+        agentId: runtime.agentId,
+        roomId: memory.roomId,
+        worldId: memory.worldId,
+        createdAt: (memory.createdAt ?? Date.now()) + 1,
+        content: { ...reply, source: "discord", channelType: ChannelType.GROUP },
+      }
+      await runtime.createMemory(stored, "messages")
+      return [stored]
+    })
+  })
+
+  const baseTime = Date.UTC(2026, 11, 8, 18, 0, 0)
+
+  try host("persist two silent unread group messages with 0 LLM calls", async () => {
+    await runtime.createMemory({
+      id: stringToUuid("silent-1") as UUID, entityId: memberId, agentId: runtime.agentId, roomId: roomA, worldId, createdAt: baseTime,
+      content: { text: "Anyone up for pizza tonight?", source: "discord", channelType: ChannelType.GROUP },
+      metadata: { type: "message", senderName: "MemberAlice" },
+    }, "messages")
+    await runtime.createMemory({
+      id: stringToUuid("silent-2") as UUID, entityId: guestId, agentId: runtime.agentId, roomId: roomA, worldId, createdAt: baseTime + 10_000,
+      content: { text: "I prefer margherita.", source: "discord", channelType: ChannelType.GROUP },
+      metadata: { type: "message", senderName: "GuestBob" },
+    }, "messages")
+  })
+  const callsAfterSilent = completionsOf(cloud).length
+
+  try Effect.sync(() => cloud.script(
+    toolCalls("", { name: "ADMIN_CONFIG", arguments: { setting: "slowmode" } }),
+    text("[answer] Sorry Bob, only admins can change slowmode."),
+    text(JSON.stringify({ reply: "Sorry Bob, only admins can change slowmode.", told: [{ point: 1, sentence: "Sorry Bob, only admins can change slowmode." }] })),
+  ))
+  const guestTurn = try storeAndHandle({
+    id: turnGuestId, entityId: guestId, agentId: runtime.agentId, roomId: roomA, worldId, createdAt: baseTime + 20_000,
+    content: { text: "@Bot enable slowmode", source: "discord", channelType: ChannelType.GROUP },
+    metadata: { type: "message", senderName: "GuestBob" },
+  })
+  const afterGuestIndex = completionsOf(cloud).length - 1
+
+  try Effect.sync(() => cloud.script(
+    toolCalls("", { name: "ADMIN_CONFIG", arguments: { setting: "slowmode" } }),
+    text("[answer] Slowmode updated by Carol."),
+  ))
+  const adminTurn = try storeAndHandle({
+    id: turnAdminId, entityId: adminId, agentId: runtime.agentId, roomId: roomA, worldId, createdAt: baseTime + 60_000,
+    content: { text: "@Bot enable slowmode please", source: "discord", channelType: ChannelType.GROUP },
+    metadata: { type: "message", senderName: "AdminCarol" },
+  })
+  const adminFirstCallIndex = afterGuestIndex + 1
+
+  try Effect.sync(() => cloud.script(
+    toolCalls("", { name: "OWNER_SECRET", arguments: {} }),
+    text("[answer] I can't share owner-exclusive secrets in a group channel."),
+    text(JSON.stringify({ reply: "I can't share owner-exclusive secrets in a group channel.", told: [{ point: 1, sentence: "I can't share owner-exclusive secrets in a group channel." }] })),
+  ))
+  const ownerGroupTurn = try storeAndHandle({
+    id: turnOwnerGroupId, entityId: ownerId, agentId: runtime.agentId, roomId: roomA, worldId, createdAt: baseTime + 120_000,
+    content: { text: "@Bot read my owner secret here", source: "discord", channelType: ChannelType.GROUP },
+    metadata: { type: "message", senderName: "OwnerDave" },
+  })
+
+  try Effect.sync(() => cloud.script(text("[answer] Hello room B.")))
+  try storeAndHandle({
+    id: turnRoomBId, entityId: ownerId, agentId: runtime.agentId, roomId: roomB, worldId, createdAt: baseTime + 180_000,
+    content: { text: "@Bot hi in room B", source: "discord", channelType: ChannelType.GROUP },
+    metadata: { type: "message", senderName: "OwnerDave" },
+  })
+
+  const sent = completionsOf(cloud)
+  const guestPrompt = sent[0]!
+  const adminPrompt = sent[adminFirstCallIndex]!
+  const roomBPrompt = sent.at(-1)!
+  const coalescedText = String(guestPrompt.messages[1]?.content ?? "")
+
+  try Effect.try(() => assert.deepStrictEqual({
+    callsAfterSilent,
+    coalescedAllThree: coalescedText.includes("speaker=MemberAlice | role=USER")
+      && coalescedText.includes("Anyone up for pizza tonight?")
+      && coalescedText.includes("speaker=GuestBob | role=GUEST")
+      && coalescedText.includes("I prefer margherita.")
+      && coalescedText.includes("@Bot enable slowmode"),
+    guestPrefixPreservedOnAdminTurn: guestPrompt.messages[1]?.content === adminPrompt.messages[1]?.content,
+    adminEnvelopeTagged: String(adminPrompt.messages.at(-1)?.content ?? "").includes("speaker=AdminCarol | role=ADMIN"),
+    adminRuns,
+    guestDidRespond: guestTurn.didRespond,
+    adminDidRespond: adminTurn.didRespond,
+    ownerExclusiveBlockedInGroup: ownerExclusiveRuns === 0 && ownerGroupTurn.didRespond,
+    sameRoomSameCacheKey: guestPrompt.prompt_cache_key !== undefined && guestPrompt.prompt_cache_key === adminPrompt.prompt_cache_key,
+    differentRoomDifferentCacheKey: roomBPrompt.prompt_cache_key !== undefined && roomBPrompt.prompt_cache_key !== guestPrompt.prompt_cache_key,
+    sameToolsAcrossSpeakers: JSON.stringify(guestPrompt.tools) === JSON.stringify(adminPrompt.tools),
+  }, {
+    callsAfterSilent: 0,
+    coalescedAllThree: true,
+    guestPrefixPreservedOnAdminTurn: true,
+    adminEnvelopeTagged: true,
+    adminRuns: 1,
+    guestDidRespond: true,
+    adminDidRespond: true,
+    ownerExclusiveBlockedInGroup: true,
+    sameRoomSameCacheKey: true,
+    differentRoomDifferentCacheKey: true,
+    sameToolsAcrossSpeakers: true,
+  }))
+}, 120_000)
+
+it(`Pi-style token-budgeted block compaction stays inactive below threshold, compacts on a user boundary above threshold, and preserves standing instructions and speaker role bindings verbatim (${contextSpec}, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim")`, () => {
+  const short = [
+    { id: "m1", fromUser: true, text: "Hello" },
+    { id: "m2", fromUser: false, text: "Hi there!" },
+  ]
+  const shortResult = compactHistory(short, { compactThresholdTokens: 500, keepRecentTokens: 100 })
+
+  const padding = "x".repeat(400)
+  const long = [
+    { id: "u1", fromUser: true, text: `[t=2026-12-08 18:00 UTC | speaker=OwnerDave | role=OWNER | id=owner-1] Always answer in metric units. ${padding}` },
+    { id: "a1", fromUser: false, text: `Understood, metric units always. ${padding}` },
+    { id: "u2", fromUser: true, text: `[t=2026-12-08 18:01 UTC | speaker=GuestBob | role=GUEST | id=guest-1] What is the weather? ${padding}` },
+    { id: "a2", fromUser: false, text: `It is 22C outside. ${padding}` },
+    { id: "u3", fromUser: true, text: `Recent question ${padding}` },
+    { id: "a3", fromUser: false, text: `Recent answer ${padding}` },
+  ]
+  const compacted = compactHistory(long, { compactThresholdTokens: 300, keepRecentTokens: 150 })
+  const withOneMore = [
+    ...long,
+    { id: "u4", fromUser: true, text: "Quick follow up" },
+    { id: "a4", fromUser: false, text: "Quick reply" },
+  ]
+  const stableBetweenCompactions = compactHistory(withOneMore, {
+    compactThresholdTokens: 650,
+    keepRecentTokens: 150,
+    previousCheckpoint: compacted.checkpoint,
+  })
+  const withSecondWave = [
+    ...withOneMore,
+    { id: "u5", fromUser: true, text: `Remember to keep replies brief. ${padding}` },
+    { id: "a5", fromUser: false, text: `Got it. ${padding}`, extraTokens: 250 },
+    { id: "u6", fromUser: true, text: `Latest question ${padding}` },
+    { id: "a6", fromUser: false, text: `Latest answer ${padding}` },
+  ]
+  const secondCompaction = compactHistory(withSecondWave, {
+    compactThresholdTokens: 650,
+    keepRecentTokens: 150,
+    previousCheckpoint: stableBetweenCompactions.checkpoint,
+  })
+
+  assert.deepStrictEqual({
+    shortCompacted: shortResult.compacted,
+    longCompacted: compacted.compacted,
+    keptStartsOnUser: compacted.kept[0]?.fromUser === true,
+    standingPreserved: compacted.summary?.includes("Always answer in metric units.") === true,
+    ownerRolePreserved: compacted.summary?.includes("OwnerDave (role=OWNER, id=owner-1)") === true,
+    guestRolePreserved: compacted.summary?.includes("GuestBob (role=GUEST, id=guest-1)") === true,
+    deferredAvailable: compacted.deferred.length > 0 && compacted.deferred.length + compacted.kept.length === long.length,
+    checkpointStableBetweenBlocks: stableBetweenCompactions.summary === compacted.summary && stableBetweenCompactions.boundary === compacted.boundary,
+    secondCompactionKeepsTurn1Standing: secondCompaction.compacted
+      && secondCompaction.summary?.includes("Always answer in metric units.") === true
+      && secondCompaction.summary?.includes("OwnerDave (role=OWNER, id=owner-1)") === true
+      && secondCompaction.kept[0]?.fromUser === true
+      && secondCompaction.boundary > compacted.boundary,
+    checkpointKeyFormatted: compactionCheckpointCacheKey("room-x") === "eliza:compaction-checkpoint:v1:room-x",
+  }, {
+    shortCompacted: false,
+    longCompacted: true,
+    keptStartsOnUser: true,
+    standingPreserved: true,
+    ownerRolePreserved: true,
+    guestRolePreserved: true,
+    deferredAvailable: true,
+    checkpointStableBetweenBlocks: true,
+    secondCompactionKeepsTurn1Standing: true,
+    checkpointKeyFormatted: true,
+  })
+})
+
+it(`A compaction checkpoint whose boundary is the first shown message still carries forward instead of being dropped (${contextSpec}, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim")`, () => {
+  const padding = "x".repeat(400)
+  const long = [
+    { id: "u1", fromUser: true, text: `[t=2026-12-08 18:00 UTC | speaker=OwnerDave | role=OWNER | id=owner-1] Always answer in metric units. ${padding}` },
+    { id: "a1", fromUser: false, text: `Understood, metric units always. ${padding}` },
+    { id: "u2", fromUser: true, text: `[t=2026-12-08 18:01 UTC | speaker=GuestBob | role=GUEST | id=guest-1] What is the weather? ${padding}` },
+    { id: "a2", fromUser: false, text: `It is 22C outside. ${padding}` },
+    { id: "u3", fromUser: true, text: `Recent question ${padding}` },
+    { id: "a3", fromUser: false, text: `Recent answer ${padding}` },
+  ]
+  const compacted = compactHistory(long, { compactThresholdTokens: 300, keepRecentTokens: 150 })
+  const shownFromBoundary = long.slice(compacted.boundary)
+  const carried = compactHistory(shownFromBoundary, {
+    compactThresholdTokens: 650,
+    keepRecentTokens: 150,
+    previousCheckpoint: compacted.checkpoint,
+  })
+  const secondWave = [
+    ...shownFromBoundary,
+    { id: "u5", fromUser: true, text: `Remember to keep replies brief. ${padding}` },
+    { id: "a5", fromUser: false, text: `Got it. ${padding}`, extraTokens: 250 },
+    { id: "u6", fromUser: true, text: `Latest question ${padding}` },
+    { id: "a6", fromUser: false, text: `Latest answer ${padding}` },
+  ]
+  const refolded = compactHistory(secondWave, {
+    compactThresholdTokens: 650,
+    keepRecentTokens: 150,
+    previousCheckpoint: compacted.checkpoint,
+  })
+
+  assert.deepStrictEqual({
+    checkpointCarriedBelowThreshold: carried.compacted === true
+      && carried.summary === compacted.summary
+      && carried.checkpoint === compacted.checkpoint,
+    secondCompactionFoldsPriorCount: (refolded.checkpoint?.compactedCount ?? 0)
+      > (compacted.checkpoint?.compactedCount ?? 0),
+    secondCompactionKeepsTurn1Standing: refolded.summary?.includes("Always answer in metric units.") === true,
+  }, {
+    checkpointCarriedBelowThreshold: true,
+    secondCompactionFoldsPriorCount: true,
+    secondCompactionKeepsTurn1Standing: true,
+  })
+})

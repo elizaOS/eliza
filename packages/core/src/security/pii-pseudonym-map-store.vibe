@@ -125,7 +125,7 @@ export effect function savePseudonymMap(
 }
 
 module edge {
-  import { asLegacy, runDetached, runDetachedSync } from "../edge.vibe"
+  import { toError, runDetached, runDetachedSync } from "../edge.vibe"
   import type { PseudonymMapSnapshot } from "./pii-pseudonym-map.vibe"
   import { PseudonymMapIntegrityError } from "./pii-pseudonym-map.vibe"
   import type { ScrubMarkerCache } from "./pii-scrub-markers.vibe"
@@ -148,17 +148,17 @@ module edge {
       options: EncryptedCachePseudonymMapStoreOptions = {},
     ) {
       this.cache = cache
-      this.key = runDetachedSync(asLegacy(Error, pseudonymMapKey(options), PseudonymMapStoreError))
+      this.key = runDetachedSync(toError(Error, pseudonymMapKey(options), PseudonymMapStoreError))
     }
 
     /** @throws {never} */
     async load(): Promise<PseudonymMapSnapshot | null> {
-      return runDetached(asLegacy(Error, loadPseudonymMap(this.cache, this.key), PseudonymMapStoreError, PseudonymMapIntegrityError))
+      return runDetached(toError(Error, loadPseudonymMap(this.cache, this.key), PseudonymMapStoreError, PseudonymMapIntegrityError))
     }
 
     /** @throws {never} */
     async save(snapshot: PseudonymMapSnapshot): Promise<void> {
-      return runDetached(asLegacy(Error, savePseudonymMap(this.cache, this.key, snapshot), PseudonymMapStoreError, PseudonymMapIntegrityError))
+      return runDetached(toError(Error, savePseudonymMap(this.cache, this.key, snapshot), PseudonymMapStoreError, PseudonymMapIntegrityError))
     }
   }
 }

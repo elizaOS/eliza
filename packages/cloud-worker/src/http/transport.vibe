@@ -19,11 +19,11 @@ import { authenticateIn, deviceKeyPerMinute, inferenceCredential, type Caller } 
 import { defaultMaxBodyBytes, matchRoute, type CloudContext, type Route } from "./routes.vibe"
 
 const requestIdPattern = /^[A-Za-z0-9._:-]{8,128}$/
-type Compatibility = (route: Route) => (HttpServerResponse.HttpServerResponse | undefined)!Refused
+type ResponseShape = (route: Route) => (HttpServerResponse.HttpServerResponse | undefined)!Refused
 
 interface TransportOptions {
   readonly fallback?: Route
-  readonly compatibility?: Compatibility
+  readonly responseShape?: ResponseShape
   readonly compute?: InferenceRuntime
   readonly rateCache?: InferenceCache
   readonly credentialIssued?: (token: string) => void
@@ -96,7 +96,7 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
   const request = try HttpServerRequest.HttpServerRequest
   const deployment = try Deployment
   const url = new URL(request.url, deployment.settings.api)
-  const { fallback, compatibility, compute, rateCache } = options
+  const { fallback, responseShape, compute, rateCache } = options
   const found = matchRoute(routes, request.method, url.pathname)
   const matched = found.kind === "none" && fallback !== undefined && (request.method === "GET" || request.method === "HEAD") ? { kind: "route" as const, route: fallback, params: {} } : found
   if (matched.kind !== "route") throw refused("NotFound")
@@ -107,12 +107,12 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
   const declared = Number(request.headers["content-length"] ?? "0")
   if (offered && (!Number.isSafeInteger(declared) || declared > limit)) throw refused("ContentTooLarge")
   const authorization = request.headers.authorization
-  const compatibleResponse = effect {
-    if (offered && compatibility !== undefined) return try compatibility(route)
+  const shapedResponse = effect {
+    if (offered && responseShape !== undefined) return try responseShape(route)
   }
   if (authorization === undefined) {
-    const compatible = try compatibleResponse
-    if (compatible !== undefined) return compatible
+    const shaped = try shapedResponse
+    if (shaped !== undefined) return shaped
   }
   let caller: Caller
   let planLimit: PlanLimit = null
@@ -175,8 +175,8 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
   if (!offered) throw refused("CapabilityUnavailable")
   if (compute === undefined) try enforcePlanRate(route, caller, planLimit, now, rateCache)
   if (authorization !== undefined) {
-    const compatible = try compatibleResponse
-    if (compatible !== undefined) return compatible
+    const shaped = try shapedResponse
+    if (shaped !== undefined) return shaped
   }
   const response = provideService(
     route.handler({ request, synthesis, params, query: url.searchParams, caller, requestId, now, credentialIssued: options.credentialIssued, compute, inferenceCache: rateCache,

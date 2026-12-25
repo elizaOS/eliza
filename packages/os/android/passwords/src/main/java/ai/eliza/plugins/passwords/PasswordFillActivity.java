@@ -1,6 +1,7 @@
 package ai.eliza.plugins.passwords;
 
 import ai.eliza.plugins.securestore.nativeonly.PasswordVaultStore;
+import ai.eliza.plugins.securestore.nativeonly.PaymentCardRecords;
 import ai.eliza.plugins.securestore.nativeonly.PaymentCardVaultStore;
 import android.app.Activity;
 import android.content.Intent;
@@ -10,6 +11,7 @@ import android.service.autofill.Dataset;
 import android.view.autofill.AutofillId;
 import android.view.autofill.AutofillManager;
 import android.view.autofill.AutofillValue;
+import java.time.YearMonth;
 import java.util.List;
 import java.util.Locale;
 import org.json.JSONArray;
@@ -124,17 +126,12 @@ public class PasswordFillActivity extends Activity {
         int month = entry.optInt("expiryMonth", 0);
         int year = entry.optInt("expiryYear", 0);
         label = entry.optString("label") + "\n" + brand + " •••• " + last4 + String.format(Locale.ROOT, " (%02d/%d)", month, year);
+        if (PaymentCardRecords.expired(month, year, YearMonth.now())) label += " · " + getString(R.string.eliza_passwords_card_expired);
       } else {
         String username = entry.optString("username");
         label = entry.optString("label") + "\n" + (username.isEmpty() ? getString(R.string.eliza_passwords_no_username) : username);
       }
       sheet.list.addView(sheet.button(this, label, view -> choose(id)));
-    }
-  }
-
-  private static void putTextIfPresent(Dataset.Builder builder, Object fieldId, String value) {
-    if (fieldId != null && value != null && !value.isEmpty()) {
-      builder.setValue((AutofillId) fieldId, AutofillValue.forText(value));
     }
   }
 
@@ -151,19 +148,8 @@ public class PasswordFillActivity extends Activity {
             JSONObject record = access.useCards(owner, store -> store.get(id));
             if (cardTargetPermitted(record, request)) {
               Dataset.Builder builder = new Dataset.Builder(ElizaPasswordAutofillService.presentation(this, record.optString("label", "")));
-              putTextIfPresent(builder, request.cardNumberId, record.getString("cardNumber"));
-              putTextIfPresent(builder, request.cardholderNameId, record.optString("cardholderName", ""));
-              int month = record.getInt("expiryMonth");
-              int year = record.getInt("expiryYear");
-              putTextIfPresent(builder, request.expiryId, String.format(Locale.ROOT, "%02d/%02d", month, year % 100));
-              putTextIfPresent(builder, request.expiryMonthId, String.format(Locale.ROOT, "%02d", month));
-              putTextIfPresent(builder, request.expiryYearId, String.valueOf(year));
-              putTextIfPresent(builder, request.cvvId, record.optString("cvv", ""));
-              putTextIfPresent(builder, request.postalCodeId, record.optString("billingZip", ""));
-              putTextIfPresent(builder, request.streetAddressId, record.optString("billingAddress", ""));
-              putTextIfPresent(builder, request.addressLocalityId, record.optString("billingCity", ""));
-              putTextIfPresent(builder, request.addressRegionId, record.optString("billingRegion", ""));
-              putTextIfPresent(builder, request.addressCountryId, record.optString("billingCountry", ""));
+              CardFill.values(record, request, access.config.keepCardSecurityCode)
+                .forEach((field, value) -> builder.setValue((AutofillId) field, AutofillValue.forText(value)));
               dataset = builder.build();
             }
           }
