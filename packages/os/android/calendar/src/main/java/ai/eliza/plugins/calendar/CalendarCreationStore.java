@@ -67,8 +67,10 @@ public final class CalendarCreationStore {
   for(String key:keys){String value=values.getAsString(key);text.append(key.length()).append(':').append(key).append(value==null?-1:value.length()).append(':').append(value==null?"":value);}
   byte[] hash=MessageDigest.getInstance("SHA-256").digest(text.toString().getBytes(StandardCharsets.UTF_8));StringBuilder out=new StringBuilder();for(byte b:hash)out.append(String.format(java.util.Locale.ROOT,"%02x",b&255));return out.toString();
  }
+ /** A record status: an explicit JSON null is unknown, not the word "null" optString returns. */
+ static String statusOf(JSONObject record){return record.isNull("status")?"unknown":record.optString("status","unknown");}
  private static JSObject response(String id,JSONObject record)throws Exception {
-  JSObject result=new JSObject();result.put("creationId",id);result.put("status",record.optString("status","unknown"));
+  JSObject result=new JSObject();result.put("creationId",id);result.put("status",statusOf(record));
   if("saved".equals(record.optString("status"))){result.put("id",record.getString("eventId"));result.put("calendarId",record.getString("calendarId"));}
   return result;
  }
@@ -85,7 +87,7 @@ public final class CalendarCreationStore {
   ArrayList<String> settled=new ArrayList<>();long next=0;
   for(Iterator<String> it=all.keys();it.hasNext();){
    String id=it.next();JSONObject record=all.getJSONObject(id);next=Math.max(next,record.optLong("seq",-1)+1);
-   if(record.optBoolean("acknowledged")&&!"unknown".equals(record.optString("status","unknown")))settled.add(id);
+   if(record.optBoolean("acknowledged")&&!"unknown".equals(statusOf(record)))settled.add(id);
   }
   settled.sort((a,b)->Long.compare(all.optJSONObject(a).optLong("seq",-1),all.optJSONObject(b).optLong("seq",-1)));
   for(int i=0;i<settled.size()-RETAINED_SETTLED;i++)all.remove(settled.get(i));
@@ -183,7 +185,7 @@ public final class CalendarCreationStore {
  public String dismiss(Context context,String id)throws Exception {synchronized(state(context)){return dismissLocked(context,id);}}
  private String dismissLocked(Context context,String id)throws Exception {
   identity(id);JSONObject all=read(context);JSONObject record=all.getJSONObject(id);
-  if(record.optBoolean("acknowledged")||!"unknown".equals(record.optString("status","unknown")))throw new IllegalStateException("Only an unconfirmed calendar creation can be dismissed");
+  if(record.optBoolean("acknowledged")||!"unknown".equals(statusOf(record)))throw new IllegalStateException("Only an unconfirmed calendar creation can be dismissed");
   if(!reconcile(context,id,record,true))record.put("status","dismissed");
   record.put("acknowledged",true);write(context,all);return record.getString("status");
  }
