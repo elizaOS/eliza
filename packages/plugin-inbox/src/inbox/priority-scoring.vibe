@@ -94,15 +94,15 @@ function buildPriorityPrompt(batch: readonly PriorityScoringMessage[], opts: Sco
     "Score each inbox message. Return JSON object {\"scores\": [{\"id\": string, \"score\": 0..100, \"category\": \"important\"|\"planning\"|\"casual\", \"flags\": string[]}]}.",
     "Allowed flags: mention, question, deadline, meeting, money, urgent, group_call, ask.",
   ]
-  if (opts.ownerName) lines.push(`Owner: ${opts.ownerName}`)
+  if (opts.ownerName) lines.push(`Owner: ${JSON.stringify(opts.ownerName)}`)
   if (opts.topRelationships && opts.topRelationships.length > 0) {
-    lines.push(`Key relationships: ${opts.topRelationships.slice(0, 12).join(", ")}`)
+    lines.push(`Key relationships: ${JSON.stringify(opts.topRelationships.slice(0, 12))}`)
   }
   lines.push("Messages:")
   for (const msg of batch) {
-    const subject = msg.subject ? ` subj="${compactMailSnippet(msg.subject, 80)}"` : ""
+    const subject = msg.subject ? ` subj=${JSON.stringify(compactMailSnippet(msg.subject, 80))}` : ""
     const snippet = compactMailSnippet(msg.snippet, 160)
-    lines.push(`- id=${msg.id} ch=${msg.channel} type=${msg.chatType ?? "dm"} from="${msg.senderName}"${subject} text="${snippet}"`)
+    lines.push(`- id=${JSON.stringify(msg.id)} ch=${JSON.stringify(msg.channel)} type=${msg.chatType ?? "dm"} from=${JSON.stringify(msg.senderName)}${subject} text=${JSON.stringify(snippet)}`)
   }
   return lines.join("\n")
 }
