@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { nextAlarmAt } from "../src/time.vibe"
+
+describe("nextAlarmAt zero-width time zone (spec/clock/alarms.md, Story: Manage my alarms)", () => {
+  it.effect("arms an alarm in the time zone its zero-width characters hide", effect () => {
+    const now = Date.UTC(2026, 11, 16, 0, 0)
+    try Effect.try(() => {
+      assert.strictEqual(nextAlarmAt(9, 30, 0, now, "Asia\u200b/Tokyo"), nextAlarmAt(9, 30, 0, now, "Asia/Tokyo"))
+      assert.strictEqual(nextAlarmAt(9, 30, 0, now, "Asia\u200d/Tokyo"), nextAlarmAt(9, 30, 0, now, "Asia/Tokyo"))
+      assert.strictEqual(nextAlarmAt(9, 30, 0, now, "Asia\u00ad/Tokyo"), nextAlarmAt(9, 30, 0, now, "Asia/Tokyo"))
+      assert.notStrictEqual(nextAlarmAt(9, 30, 0, now, "Asia/Tokyo"), now + 86_400_000)
+    })
+  })
+})
