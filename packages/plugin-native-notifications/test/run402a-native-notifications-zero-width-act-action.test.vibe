@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { actOnMirroredNotification } from "../src/index.vibe"
+
+describe("native-notifications zero-width act action", () => {
+  it.effect("acts on the mirrored notice in the action its zero-width characters hide", effect () => {
+    const acted: string[] = []
+    const device = {
+      mirrorStatus: async () => ({ enabled: true, accessGranted: true, connected: true, paused: false, apps: [] }),
+      open: async () => { acted.push("open") },
+      dismiss: async () => { acted.push("dismiss") },
+    }
+    const result = try actOnMirroredNotification({
+      row: { id: "row-1", revision: "rev-1", source: "own" },
+      action: "op\u200b\u2066\u2069\u206a\ufe0fen",
+      context: { unlocked: true, foreground: true },
+    } as never, device as never)
+    const dismissed = try actOnMirroredNotification({
+      row: { id: "row-1", revision: "rev-1", source: "own" },
+      action: "dis\u200b\u2066miss",
+      context: { unlocked: true, foreground: true },
+    } as never, device as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(acted, ["open", "dismiss"])
+      assert.strictEqual(result.action, "open")
+      assert.strictEqual(dismissed.action, "dismiss")
+    })
+  })
+})
