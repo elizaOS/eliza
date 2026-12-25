@@ -163,7 +163,7 @@ module node {
   /** @throws {never} */
   export function parseJsonUnknown(raw: string): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
     try {
-      return { ok: true, value: JSON.parse(raw) as unknown }
+      return { ok: true, value: JSON.parse(raw.replace(/^\uFEFF/, "")) as unknown }
     } catch {
       return { ok: false }
     }
@@ -182,6 +182,7 @@ module node {
   }
 }
 import { parseJsonUnknown, policyFilePath, readRawPolicyFile, systemFreeRamMb, writePolicyFileAtomic } from node
+export { parseJsonUnknown }
 
 function normalizeOptedOutPackages(packages: readonly string[]): string[] {
   return [...new Set(packages.map((entry) => entry.trim()).filter((entry) => isValidPackageName(entry)))].sort()
