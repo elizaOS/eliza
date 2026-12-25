@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { FirstPartyOrigin } from "../src/profile/profile.schema.ts"
+
+it("No first-party origin reads at a port that cannot hold", () => {
+  const decode = Schema.decodeUnknownOption(FirstPartyOrigin)
+  assert.strictEqual(decode("https://example.com:65536")._tag, "None")
+  assert.strictEqual(decode("http://localhost:99999")._tag, "None")
+  assert.strictEqual(decode("https://example.com:65535")._tag, "Some")
+  assert.strictEqual(decode("http://localhost:3000")._tag, "Some")
+})
