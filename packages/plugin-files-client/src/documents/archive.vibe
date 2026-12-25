@@ -104,7 +104,7 @@ export effect function mediaDownloads(ports: DownloadPorts) {
     if (begun === undefined) return { kind: "refused" }
     const exportId = begun.ticket
     const selection = try ports.read(sources)
-    const valid = selection !== undefined && selection.length === sources.length && selection.every((media, at) => media.source === sources[at] && /^(?:image|video)\//.test(media.mimeType))
+    const valid = selection !== undefined && selection.length === sources.length && selection.every((media, at) => media.source === sources[at] && /^(?:image|video)\//i.test(media.mimeType))
     const read = flight.send({ type: "finishBatch", exportId, payloadValid: valid }) catch () => undefined
     if (read?.phase !== "BuildingExport" || selection === undefined) return { kind: "refused" }
     const file = ports.encode !== undefined
