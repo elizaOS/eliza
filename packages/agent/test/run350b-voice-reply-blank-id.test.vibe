@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { voiceNetworkPorts } from "../src/voice/agent-ports.vibe"
+
+it("A voice reply with a blank message id is refused", async () => {
+  const ports = voiceNetworkPorts("c1", async () => ({ status: 200, body: { messageId: "\u200b\u2060", text: "hi" } }))
+  let refused = false
+  try {
+    await ports.turns.send({ text: "hello", channelType: "voice", metadata: {}, clientMessageId: "m1" }, new AbortController().signal)
+  } catch {
+    refused = true
+  }
+  assert.strictEqual(refused, true)
+})
