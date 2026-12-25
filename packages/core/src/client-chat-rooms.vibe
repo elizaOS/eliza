@@ -3,9 +3,28 @@ import { foreign, promised } from "./edge.vibe"
 import { MESSAGE_SOURCE_CLIENT_CHAT } from "./types/message-source.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 
+export function clientChatText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().toLowerCase().replace(/[\s-]+/g, "_")
+}
+
+export function clientChatRoomId(value: string): string {
+  const stripped = value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  const plain = stripped.startsWith("{") && stripped.endsWith("}") ? stripped.slice(1, -1) : stripped
+  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : stripped
+}
+
 effect function getClientChatRooms(runtime: IAgentRuntime) {
-  const roomIds = try foreign(() => runtime.getRoomsForParticipant(runtime.agentId))
-  const rooms = try foreign(() => runtime.getRoomsByIds(roomIds))
-  return rooms.filter((room) => room.source === MESSAGE_SOURCE_CLIENT_CHAT)
+  const listed = try foreign(() => runtime.getRoomsForParticipant(runtime.agentId))
+  const rooms = try foreign(() => runtime.getRoomsByIds(listed))
+  const seen = new Set<string>()
+  const found = []
+  for (const room of rooms) {
+    if (typeof room.source !== "string" || clientChatText(room.source) !== MESSAGE_SOURCE_CLIENT_CHAT) continue
+    const id = clientChatRoomId(room.id)
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    found.push({ ...room, id, source: MESSAGE_SOURCE_CLIENT_CHAT })
+  }
+  return found
 }
 export const getClientChatRoomsPromise = promised(getClientChatRooms)
