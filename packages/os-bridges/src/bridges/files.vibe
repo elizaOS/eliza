@@ -1,6 +1,6 @@
 // spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"; spec/os/android/files/storage.md, "Erasing forever takes the owner's confirmation and is counted only when both data and record are gone"; spec/os/android/files/handoff.md, "A chooser reply reports dispatch only, and a start that comes after the timeout never changes it"; spec/os/android/files/storageWatch.md, "Only the watch of the newest ticket publishes a change"; spec/files/reviewedOperations.md, "A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied"
 import { nativeAcknowledged, receiptOutcome, type FilesOp, type WriteResult } from "../../gen/os__android__files__storage.effect.vibe"
-import { nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, nativeReply, settled } from "./bridge.vibe"
 import type { ElizaFilesPlugin, FileOutcomeRow, FilesResult } from "./definitions/files.ts"
 
 export type * from "./definitions/files.ts"
@@ -60,6 +60,12 @@ function receipts<Reply extends { readonly outcomes?: readonly FileOutcomeRow[] 
   return reply.outcomes === undefined ? reply : { ...reply, outcomes: reply.outcomes.map((row) => acknowledged(op, row)) }
 }
 
+function reviewed(name: string, paths: readonly string[], reply: FilesResult & { readonly reviewed?: readonly string[] }): FilesResult & { readonly reviewed?: readonly string[] } {
+  if (reply.status === "ready" ? reply.reviewed === undefined || reply.reviewed.length !== paths.length : reply.reviewed !== undefined && reply.reviewed.length !== paths.length)
+    throw new MalformedReply({ plugin: name, method: "storageReviewedIdentities", issue: "The reply does not answer each reviewed file" })
+  return reply
+}
+
 export function filesClient(plugin: ElizaFilesPlugin = filesPlugin(), name = "ElizaFiles"): ElizaFilesPlugin {
   return {
     storageState: () => settled(nativeReply(name, "storageState", Volumes, () => plugin.storageState())),
@@ -67,7 +73,7 @@ export function filesClient(plugin: ElizaFilesPlugin = filesPlugin(), name = "El
     storageList: (input) => settled(nativeReply(name, "storageList", Listing, () => plugin.storageList(input))),
     storageCategory: (input) => settled(nativeReply(name, "storageCategory", Category, () => plugin.storageCategory(input))),
     storageQuery: (input) => settled(nativeReply(name, "storageQuery", Listing, () => plugin.storageQuery(input))),
-    storageReviewedIdentities: (input) => settled(nativeReply(name, "storageReviewedIdentities", Reviewed, () => plugin.storageReviewedIdentities(input))),
+    storageReviewedIdentities: async (input) => reviewed(name, input.paths, await settled(nativeReply(name, "storageReviewedIdentities", Reviewed, () => plugin.storageReviewedIdentities(input)))),
     storageTransfer: async (input) => receipts(input.copy ? "Copy" : "Move", await settled(nativeReply(name, "storageTransfer", Outcomes, () => plugin.storageTransfer(input)))),
     storageRename: (input) => settled(nativeReply(name, "storageRename", Placed, () => plugin.storageRename(input))),
     storageCreateFolder: (input) => settled(nativeReply(name, "storageCreateFolder", Placed, () => plugin.storageCreateFolder(input))),
