@@ -68,10 +68,10 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
 
   effect function shade(): void!! {
     const id = noticedProposal(try agent.get())
-    if ((try Ref.getAndSet(noticed, id)) === id) return
+    if ((try Ref.get(noticed)) === id) return
     const shown = try proposal()
-    if (shown === undefined) tryPromise(() => notices.withdraw()) catch () => undefined
-    else tryPromise(() => notices.show(shown)) catch () => undefined
+    const done = map(tryPromise(() => shown === undefined ? notices.withdraw() : notices.show(shown)), () => true) catch () => false
+    if (done) try Ref.set(noticed, id)
   }
 
   try account.onSession(effect (signedIn) => {
