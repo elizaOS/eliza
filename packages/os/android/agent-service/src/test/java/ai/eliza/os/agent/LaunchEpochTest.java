@@ -124,6 +124,8 @@ public final class LaunchEpochTest {
     assertNotEquals(signature, frame.messagesSigner().sign(review(NativeMessagesReview.Decision.AUTHORIZE, 80_001), current, 5_000).orElseThrow());
     assertTrue(frame.messagesSigner().sign(review, current, 4_999).isEmpty());
     assertTrue(frame.messagesSigner().sign(review, current, 35_000).isEmpty());
+    assertTrue(frame.messagesSigner().sign(review(NativeMessagesReview.Decision.AUTHORIZE, 5_000), current, 5_000).isEmpty());
+    assertFalse(frame.messagesSigner().sign(review(NativeMessagesReview.Decision.REVOKE, 5_000), current, 5_000).isEmpty());
     assertThrows(IllegalArgumentException.class, () -> new NativeMessagesReview("phone\nrole", "enrollment", "daily",
       3, "origin", "a".repeat(64), NativeMessagesReview.Decision.AUTHORIZE, 80_000, review.id(), 35_000));
 
