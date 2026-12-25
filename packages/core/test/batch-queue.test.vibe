@@ -26,3 +26,18 @@ it('A queue configured with a non-finite batch size still drains, and a fraction
   assert.deepStrictEqual(priorities.dequeueBatch(Number.NaN), [])
   assert.strictEqual(priorities.size, 1)
 })
+
+it('A drain whose filter throws leaves every queued item in place instead of dropping the buckets it already scanned (spec/core/priorityQueue.md, "Dequeue returns a bounded prefix and selective drain preserves all other items")', () => {
+  const priorities = new PriorityQueue<string>({
+    getPriority: (item) => item.startsWith("high") ? "high" : item.startsWith("low") ? "low" : "normal",
+  })
+  priorities.enqueue("high-1")
+  priorities.enqueue("boom")
+  priorities.enqueue("low-1")
+  assert.throws(() => priorities.drain((item) => {
+    if (item === "boom") throw new Error("priority lookup failed")
+    return item.startsWith("high")
+  }))
+  assert.strictEqual(priorities.size, 3)
+  assert.deepStrictEqual(priorities.dequeueBatch(3), ["high-1", "boom", "low-1"])
+})
