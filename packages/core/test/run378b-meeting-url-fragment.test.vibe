@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { parseMeetingUrlOrThrow } from "../src/meetings.vibe"
+
+it("A meeting link reads past its fragment", () => {
+  assert.strictEqual(parseMeetingUrlOrThrow("https://meet.google.com/abc-defg-hij#notes")?.nativeMeetingId, "abc-defg-hij")
+  assert.strictEqual(parseMeetingUrlOrThrow("https://zoom.us/j/123456789#success")?.nativeMeetingId, "123456789")
+  assert.deepStrictEqual(parseMeetingUrlOrThrow("https://meet.google.com/abc-defg-hij"), { platform: "google_meet", meetingUrl: "https://meet.google.com/abc-defg-hij", nativeMeetingId: "abc-defg-hij" })
+})
