@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { resolveSetting } from "../src/utils/environment.vibe"
+
+it("A blank runtime setting falls through to the environment", () => {
+  assert.strictEqual(resolveSetting({ getSetting: () => "   " }, "KEY", { env: { KEY: "from-env" } }), "from-env")
+  assert.strictEqual(resolveSetting({ getSetting: () => "from-runtime" }, "KEY", { env: { KEY: "from-env" } }), "from-runtime")
+})
