@@ -41,6 +41,7 @@ dependencies {
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.activity:activity:$androidxActivityVersion"
     testImplementation "junit:junit:$junitVersion"
+    testImplementation "org.json:json:20250517"
 
     // Instrumented test deps (issue #9967 — first androidTest for a native plugin).
     // Test activities extend Capacitor BridgeActivity; its implementation dependency is not exported.

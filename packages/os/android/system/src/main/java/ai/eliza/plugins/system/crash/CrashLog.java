@@ -198,7 +198,7 @@ public final class CrashLog {
                 String kind = entry.optString("kind", "");
                 if (!RENDERER_KIND.matcher(kind).matches()) return null;
                 out.put("kind", kind);
-                String cls = entry.optString("errorClass", "");
+                String cls = entry.isNull("errorClass") ? "" : entry.optString("errorClass", "");
                 if (RENDERER_CLASS.matcher(cls).matches()) out.put("errorClass", cls);
                 break;
             }
@@ -209,7 +209,7 @@ public final class CrashLog {
                 break;
             }
             case "uncaught": {
-                String cls = entry.optString("errorClass", ""), root = entry.optString("rootClass", "");
+                String cls = entry.isNull("errorClass") ? "" : entry.optString("errorClass", ""), root = entry.isNull("rootClass") ? "" : entry.optString("rootClass", "");
                 if (CLASS_NAME.matcher(cls).matches()) out.put("errorClass", cls);
                 if (CLASS_NAME.matcher(root).matches()) out.put("rootClass", root);
                 String thread = entry.optString("thread", "");
