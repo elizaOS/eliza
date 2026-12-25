@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedText } from "../src/providers/maps-osm.vibe"
+
+it("No place is named by text that renders as nothing", () => {
+  assert.strictEqual(boundedText("\u200b", 300), undefined)
+  assert.strictEqual(boundedText("\u2060", 300), undefined)
+  assert.strictEqual(boundedText("\u2064", 300), undefined)
+  assert.strictEqual(boundedText(" 12 Main Street ", 300), "12 Main Street")
+  assert.strictEqual(boundedText("A\u200bB", 300), "AB")
+  assert.strictEqual(boundedText(" \u200b ", 300), undefined)
+})
