@@ -38,7 +38,7 @@ it.effect("declareViews catches case/whitespace/trailing-slash built-in clashes 
   })
 })
 
-it.effect("declareViews still allows a launch view to replace a preview built-in view with normalized id and path", effect () => {
+it.effect("declareViews requires exact id and path to replace a preview built-in view and preserves declared path", effect () => {
   const previewPlugin: Plugin = {
     name: "preview-views",
     description: "Preview views",
@@ -46,18 +46,24 @@ it.effect("declareViews still allows a launch view to replace a preview built-in
       { id: "notes", label: "Preview Notes", path: "/notes", modalities: ["gui"], viewKind: "preview" } as unknown as NonNullable<Plugin["views"]>[number],
     ],
   }
-  const declared = try declareViews([previewPlugin], [
-    { id: "Notes", label: "My Notes", path: "/notes/" },
+  const exact = try declareViews([previewPlugin], [
+    { id: "notes", label: "My Notes", path: "/notes" },
   ])
-  const declaredSpaced = try declareViews([previewPlugin], [
-    { id: "Notes", label: "My Notes", path: "/notes /" },
-  ])
+  const respelledId = try Effect.flip(declareViews([previewPlugin], [
+    { id: "Notes", label: "My Notes", path: "/notes" },
+  ]))
+  const trailingSlashPath = try Effect.flip(declareViews([previewPlugin], [
+    { id: "notes", label: "My Notes", path: "/notes/" },
+  ]))
+  const spacedSlashPath = try Effect.flip(declareViews([previewPlugin], [
+    { id: "notes", label: "My Notes", path: "/notes /" },
+  ]))
   try Effect.try(() => {
-    assert.strictEqual(declared.views.length, 1)
-    assert.strictEqual(declared.views[0].viewId, "notes")
-    assert.strictEqual(declared.views[0].path, "/notes")
-    assert.strictEqual(declaredSpaced.views.length, 1)
-    assert.strictEqual(declaredSpaced.views[0].viewId, "notes")
-    assert.strictEqual(declaredSpaced.views[0].path, "/notes")
+    assert.strictEqual(exact.views.length, 1)
+    assert.strictEqual(exact.views[0].viewId, "notes")
+    assert.strictEqual(exact.views[0].path, "/notes")
+    assert.strictEqual(respelledId._tag, "ModuleRefused")
+    assert.strictEqual(trailingSlashPath._tag, "ModuleRefused")
+    assert.strictEqual(spacedSlashPath._tag, "ModuleRefused")
   })
 })

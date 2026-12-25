@@ -33,13 +33,11 @@ function normalizePath(path: string): string {
 }
 
 function folded(view: DeclaredView): DeclaredView {
-  return { ...view, viewId: foldName(view.viewId), label: foldName(view.label), path: normalizePath(view.path), aliases: view.aliases.map(foldName) }
+  return { ...view, viewId: foldName(view.viewId), label: foldName(view.label), aliases: view.aliases.map(foldName) }
 }
 
 function replaces(launched: ViewDeclaration, builtin: PluginView): boolean {
-  return foldName(builtin.id) === foldName(launched.id)
-    && normalizePath(builtin.path ?? "") === normalizePath(launched.path)
-    && builtin.viewKind === "preview"
+  return builtin.id === launched.id && builtin.path === launched.path && builtin.viewKind === "preview"
 }
 
 function pluginViews(plugin: Plugin, installationId: string, launched: readonly ViewDeclaration[]): DeclaredView[] {
