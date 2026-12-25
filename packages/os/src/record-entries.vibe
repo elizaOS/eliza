@@ -1,0 +1,20 @@
+// spec/os/browser/chromium.md, "Story: Use the owned browser only with its expected identity"; spec/os/image/apk.md, "Story: Put only a reviewed release APK into an image"
+//
+// One shared writer for the os records built entry by entry from
+// words os does not mint: the extension asset inventory read from a
+// directory listing and the aapt XML attribute record read from a
+// manifest tree. Each site used to assign into a plain record
+// directly, so an entry named "__proto__" -- a plain file name in
+// the extension directory, a plain attribute name in the tree --
+// never landed as an entry at all: the asset bytes became the
+// inventory record's prototype, so the extra file was invisible to
+// the exact-inventory refusal every other extra file meets, and
+// the attribute value was silently dropped from the attribute
+// record. An entry lands as the record's own entry under the exact
+// word it arrived with, never trimmed, case-folded or cleaned, and
+// a repeated word overwrites exactly as assignment did, so the
+// inventory and attribute records name everything that was read.
+
+export function putRecordEntry<Value>(record: Record<string, Value>, word: string, value: Value): void {
+  Object.defineProperty(record, word, { value, enumerable: true, writable: true, configurable: true })
+}

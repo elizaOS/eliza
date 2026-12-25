@@ -1,0 +1,66 @@
+// spec/os/browser/chromium.md, "Story: Use the owned browser only with its expected identity"; spec/os/image/apk.md, "Story: Put only a reviewed release APK into an image"
+import { assert, describe, it } from "@effect/vitest"
+import { putRecordEntry } from "../src/record-entries.vibe"
+
+const inherited = ["__proto__", "constructor", "toString", "valueOf", "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]
+
+describe("record entries", () => {
+  it("lands every extension asset and manifest attribute under its own name, exactly as read", () => {
+    const assets: Record<string, Uint8Array> = {}
+    putRecordEntry(assets, "manifest.json", new Uint8Array([1]))
+    putRecordEntry(assets, "background.mjs", new Uint8Array([2, 3]))
+    assert.deepStrictEqual(Object.keys(assets).sort(), ["background.mjs", "manifest.json"])
+    assert.deepStrictEqual(assets["manifest.json"], new Uint8Array([1]))
+    const attrs: Record<string, string> = {}
+    putRecordEntry(attrs, "name", "Main")
+    putRecordEntry(attrs, "exported", "true")
+    assert.strictEqual(attrs.name, "Main")
+    assert.strictEqual(attrs.exported, "true")
+  })
+
+  it("keeps an entry named like an inherited Object member as an own entry, in both record shapes", () => {
+    for (const word of inherited) {
+      const assets: Record<string, Uint8Array> = {}
+      putRecordEntry(assets, word, new Uint8Array([9]))
+      assert.strictEqual(Object.hasOwn(assets, word), true, word)
+      assert.deepStrictEqual(Object.keys(assets), [word], word)
+      assert.deepStrictEqual(assets[word], new Uint8Array([9]), word)
+      const attrs: Record<string, string> = {}
+      putRecordEntry(attrs, word, "recorded")
+      assert.strictEqual(Object.hasOwn(attrs, word), true, word)
+      assert.deepStrictEqual(Object.keys(attrs), [word], word)
+      assert.strictEqual(attrs[word], "recorded", word)
+    }
+  })
+
+  it("keeps the exact-inventory refusal reachable for a __proto__ asset beside the reviewed set", () => {
+    const reviewed = ["background.mjs", "manifest.json", "runtime-config.mjs"]
+    const assets: Record<string, Uint8Array> = {}
+    for (const name of [...reviewed, "__proto__"]) putRecordEntry(assets, name, new Uint8Array([1]))
+    assert.deepStrictEqual(Object.keys(assets).sort(), [...reviewed, "__proto__"].sort())
+    assert.notStrictEqual(JSON.stringify(Object.keys(assets).sort()), JSON.stringify([...reviewed].sort()))
+    assert.strictEqual(Object.getPrototypeOf(assets), Object.prototype)
+  })
+
+  it("overwrites a repeated word exactly as assignment did, and leaves the prototype alone", () => {
+    const attrs: Record<string, string> = {}
+    putRecordEntry(attrs, "name", "first")
+    putRecordEntry(attrs, "name", "second")
+    putRecordEntry(attrs, "__proto__", "first")
+    putRecordEntry(attrs, "__proto__", "second")
+    assert.strictEqual(attrs.name, "second")
+    assert.strictEqual(attrs["__proto__"], "second")
+    assert.deepStrictEqual(Object.keys(attrs).sort(), ["__proto__", "name"])
+    assert.strictEqual(Object.getPrototypeOf(attrs), Object.prototype)
+  })
+
+  it("never trims, case-folds or cleans a word into the entry it resembles", () => {
+    const attrs: Record<string, string> = {}
+    for (const word of [" __proto__", "__proto__ ", "__PROTO__", "Name", "name ", "\u00a0name"]) {
+      putRecordEntry(attrs, word, word)
+    }
+    assert.deepStrictEqual(Object.keys(attrs).sort(), [" __proto__", "Name", "__PROTO__", "__proto__ ", "name ", "\u00a0name"].sort())
+    assert.strictEqual(Object.hasOwn(attrs, "__proto__"), false)
+    assert.strictEqual(Object.hasOwn(attrs, "name"), false)
+  })
+})

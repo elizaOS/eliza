@@ -3,6 +3,7 @@ import { ChildProcess } from "effect/process"
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import type { Buffer } from "node:buffer"
 import { readApkSignerDigest } from "../image/apk.vibe"
+import { putRecordEntry } from "../record-entries.vibe"
 import { assetNames, pin, type ComponentReport } from "#chromium-component"
 
 module node {
@@ -215,7 +216,7 @@ effect function readFlatDirectory(directory: string) {
   for (const name of (try mapError(files.readDirectory(directory), unreadable)).sort()) {
     const info = try mapError(files.stat(path.join(directory, name)), unreadable)
     if (info.type !== "File") throw new BrowserExtensionInvalid({ reason: `${name} in ${directory} is not a regular file` })
-    assets[name] = try mapError(files.readFile(path.join(directory, name)), unreadable)
+    putRecordEntry(assets, name, try mapError(files.readFile(path.join(directory, name)), unreadable))
   }
   return assets
 }
