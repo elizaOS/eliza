@@ -1,0 +1,31 @@
+// spec/nativeElizaTasks/index.md, "Story: Schedule a background wake without stacking duplicate requests"
+import { assert, describe, it } from "@effect/vitest"
+import { TaskScheduleRefused, currentTaskSchedule, elizaTasksMachine, receiveTaskScheduleEvent } from "../src/index.vibe"
+
+describe("tasks zero-width schedule event fields", () => {
+  it.effect("receives the schedule event whose field names its zero-width characters hide", effect () => {
+    provide elizaTasksMachine() {
+      try receiveTaskScheduleEvent({
+        ["ty\u200b\u2066\u2069\u206a\ufe0fpe"]: "scheduleNext",
+        ["now\u200bMs"]: 1700000000000,
+        delayMs: 900000,
+        platformAccepted: true,
+        alsoProcessing: false,
+      })
+      const schedule = try currentTaskSchedule()
+      const arrayEvent = Object.assign([], { type: "cancelWakes" })
+      const arrayRefused = receiveTaskScheduleEvent(arrayEvent) catch (error) => error instanceof TaskScheduleRefused ? "refused" : "other"
+      const throwing = {}
+      Object.defineProperty(throwing, "type", { enumerable: true, get: () => { throw new Error("boom") } })
+      const getterRefused = receiveTaskScheduleEvent(throwing) catch (error) => error instanceof TaskScheduleRefused ? "refused" : "other"
+      const hidden = { nowMs: 1700000000000, delayMs: 900000, platformAccepted: true, alsoProcessing: false }
+      Object.defineProperty(hidden, "type", { enumerable: false, value: "scheduleNext" })
+      try receiveTaskScheduleEvent(hidden)
+      try Effect.try(() => {
+        assert.strictEqual(schedule.refreshAt > 0, true)
+        assert.strictEqual(arrayRefused, "refused")
+        assert.strictEqual(getterRefused, "refused")
+      })
+    }
+  })
+})
