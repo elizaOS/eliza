@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { ANDROID_RUNTIME_PACKAGING_DIRECTIVE, injectAndroidRuntimeBytePreservation } from "../android/android-runtime-packaging.ts"
+
+it("An indented packaging directive is not added twice", () => {
+  const indented = "android {\n    " + ANDROID_RUNTIME_PACKAGING_DIRECTIVE + "  \n}\n"
+  assert.strictEqual(injectAndroidRuntimeBytePreservation(indented), indented)
+  const hidden = "android {\n\u2066" + ANDROID_RUNTIME_PACKAGING_DIRECTIVE + "\n}\n"
+  assert.strictEqual(injectAndroidRuntimeBytePreservation(hidden), hidden)
+  const plain = "android {\n}\n"
+  assert.isTrue(injectAndroidRuntimeBytePreservation(plain).includes(ANDROID_RUNTIME_PACKAGING_DIRECTIVE))
+})
