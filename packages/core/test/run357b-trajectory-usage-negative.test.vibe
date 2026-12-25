@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { rollUpTrajectoryUsage } from "../src/runtime/trajectory-usage-rollup.vibe"
+
+it("No negative trajectory usage counts against the totals", () => {
+  const rollup = rollUpTrajectoryUsage([{ traceId: "t", metrics: { totalPromptTokens: -5, totalCompletionTokens: 10, totalCostUsd: -1 } }] as never)
+  assert.strictEqual(rollup.promptTokens, 0)
+  assert.strictEqual(rollup.totalTokens, 10)
+  assert.strictEqual(rollup.costUsd, 0)
+})
