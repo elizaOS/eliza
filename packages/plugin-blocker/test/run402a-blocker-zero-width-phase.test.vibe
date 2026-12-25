@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { createFocusStatusProvider, describeBlock } from "../src/plugin.vibe"
+
+describe("blocker zero-width phase", () => {
+  it.effect("describes the focus block phase its zero-width characters hide", effect () => {
+    const provider = createFocusStatusProvider({} as never)
+    try Effect.try(() => {
+      assert.strictEqual(typeof provider.get, "function")
+      assert.strictEqual(describeBlock("Websites", { phase: "Block\u200b\u2066ing", targets: ["example.com"], generation: 2 } as never), "- Websites: active (example.com, generation 2)")
+      assert.strictEqual(describeBlock("Websites", { phase: "Block\ufe0fFailed", targets: ["example.com"], generation: 2 } as never), "- Websites: failed (example.com, generation 2)")
+    })
+  })
+})
