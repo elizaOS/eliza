@@ -182,7 +182,8 @@ export interface PromptEdit {
 }
 
 export function normalizePromptCron(cron: string | undefined): string | undefined {
-  return cron?.trim().replace(/\s+/g, " ")
+  const expression = cron?.trim().replace(/\s+/g, " ")
+  return expression ? expression : undefined
 }
 
 export effect function editPrompt(runtime: IAgentRuntime, row: AutomationRow, change: PromptEdit): AutomationChange!! {
