@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { PdfReadSession } from "../src/index.vibe"
+
+describe("pdf zero-width session document", () => {
+  it.effect("records each page under the session document its zero-width characters hide", effect () => {
+    const session = new PdfReadSession()
+    const begun = try tryPromise(() => session.begin({
+      kind: "complete", document: "doc-\u200b\u2066\u2069\u206a\ufe0f1",
+      first: 1, lastPage: 1, pageCount: 1, authorized: true,
+    } as never))
+    const recorded = try tryPromise(() => session.recordPage({ document: "doc-\u200b\u2066\u2069\u206a\ufe0f1", pageNumber: 1, visualSucceeded: true, authorized: true } as never))
+    try Effect.try(() => {
+      assert.include(JSON.stringify(begun), '"doc-1"')
+      assert.notInclude(JSON.stringify(begun), "\\u200b")
+      assert.include(JSON.stringify(recorded), '"doc-1"')
+      assert.notInclude(JSON.stringify(recorded), "\\u200b")
+    })
+    try tryPromise(() => session.dispose())
+  })
+})
