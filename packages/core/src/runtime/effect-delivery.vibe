@@ -48,7 +48,7 @@ export function effectDeliveryBindingIsValid(content: Content): boolean {
   if (!Array.isArray(effectReceiptIds)) return false
   if (effectReceiptIds.length !== binding.receiptIds.length) return false
   return binding.receiptIds.every(
-    (receiptId, index) => effectReceiptIds[index] === receiptId,
+    (receiptId, index) => typeof receiptId === "string" && receiptId.replace(/[\s\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "").length > 0 && effectReceiptIds[index] === receiptId,
   )
 }
 

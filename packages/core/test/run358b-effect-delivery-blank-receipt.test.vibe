@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { bindEffectDelivery, effectDeliveryBindingProvesApplication } from "../src/runtime/effect-delivery.vibe"
+
+it("No application is proved by a receipt id that names nothing", () => {
+  const blank = bindEffectDelivery({ text: "done", effectReceiptIds: ["  "] } as never, "done", ["  "], true)
+  assert.isFalse(effectDeliveryBindingProvesApplication(blank))
+  const named = bindEffectDelivery({ text: "done", effectReceiptIds: ["r1"] } as never, "done", ["r1"], true)
+  assert.isTrue(effectDeliveryBindingProvesApplication(named))
+  const malformed = bindEffectDelivery({ text: "done", effectReceiptIds: [42] } as never, "done", [42] as never, true)
+  assert.isFalse(effectDeliveryBindingProvesApplication(malformed))
+  const zeroWidth = bindEffectDelivery({ text: "done", effectReceiptIds: ["\u200b"] } as never, "done", ["\u200b"], true)
+  assert.isFalse(effectDeliveryBindingProvesApplication(zeroWidth))
+  const wordJoiner = bindEffectDelivery({ text: "done", effectReceiptIds: ["\u2060"] } as never, "done", ["\u2060"], true)
+  assert.isFalse(effectDeliveryBindingProvesApplication(wordJoiner))
+  const softHyphen = bindEffectDelivery({ text: "done", effectReceiptIds: ["\u00ad"] } as never, "done", ["\u00ad"], true)
+  assert.isFalse(effectDeliveryBindingProvesApplication(softHyphen))
+})
