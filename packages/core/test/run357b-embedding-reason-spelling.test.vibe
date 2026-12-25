@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { isExpectedLocalEmbeddingUnavailability } from "../src/utils/expected-local-embedding-unavailability.vibe"
+
+it("An expected embedding outage reads however its reason is spelled", () => {
+  const failure = { code: "LOCAL_INFERENCE_UNAVAILABLE", modelType: "TEXT_EMBEDDING", reason: " Backend-Unavailable " }
+  assert.isTrue(isExpectedLocalEmbeddingUnavailability(failure))
+  assert.isFalse(isExpectedLocalEmbeddingUnavailability({ ...failure, reason: "disk full" }))
+})
