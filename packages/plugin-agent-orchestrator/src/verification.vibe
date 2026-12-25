@@ -56,7 +56,7 @@ import {
   statPathMtime,
   writeFileIfMissing,
 } from node
-import type { IAgentRuntime } from "@elizaos/core"
+import { compileSensitiveTextPattern, PROVIDER_SECRET_TOKEN_PATTERNS, type IAgentRuntime } from "@elizaos/core"
 import {
   evaluateTask,
   type AcceptanceDecision,
@@ -258,7 +258,11 @@ export interface DiffGateResult {
 }
 
 const DIFF_SECRET_PATTERNS: readonly RegExp[] = [
-  /(?:(?:csk-|sk-|ghp_|github_pat_)[A-Za-z0-9_-]{24,}|AKIA[0-9A-Z]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/u,
+  ...PROVIDER_SECRET_TOKEN_PATTERNS.flatMap((entry) => {
+    const compiled = compileSensitiveTextPattern(entry.pattern)
+    return compiled ? [new RegExp(compiled.source, compiled.flags.replace("g", ""))] : []
+  }),
+  /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/u,
 ]
 
 export function reviewDiff(

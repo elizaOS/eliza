@@ -1140,6 +1140,7 @@ export {
 export {
   compileSensitiveTextPattern,
   isSensitiveLogKey,
+  PROVIDER_SECRET_TOKEN_PATTERNS,
   REDACTION_FAILED_VALUE,
   redactLogValue,
   redactSensitiveLogText,
