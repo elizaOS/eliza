@@ -48,7 +48,7 @@ module node {
       const { message, signal } = turn
       signal.throwIfAborted()
       const sent = agendaSource(message.content.metadata)
-      const ownerText = typeof turn.ownerText === "string" ? turn.ownerText : message.content.text
+      const ownerText = typeof turn.ownerText === "string" && turn.ownerText.trim() !== "" ? turn.ownerText : message.content.text
       if (sent._tag !== "Some" || !ownerText) return undefined
       const source = sourceOf(sent.value.clientDevice.calendarAgendaSource)
       if (source._tag !== "Some") return undefined

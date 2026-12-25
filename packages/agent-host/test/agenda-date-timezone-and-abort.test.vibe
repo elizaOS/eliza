@@ -67,14 +67,16 @@ function makeAgendaRuntime(onEnroll?: () => void) {
         }),
       }),
   }
+  const prompts: string[] = []
   const runtime = {
     adapter,
-    useModel: async () => {
+    useModel: async (_model: unknown, params: { readonly messages?: ReadonlyArray<{ readonly content: string }> }) => {
       modelCalls += 1
+      prompts.push(params.messages?.[0]?.content ?? "")
       return JSON.stringify({ kind: "reply" })
     },
   } as unknown as AgentRuntime
-  return { runtime, getModelCalls: () => modelCalls }
+  return { runtime, getModelCalls: () => modelCalls, prompts }
 }
 
 it.effect("agendaOffer returns undefined cleanly instead of throwing or rolling over on non-existent calendar date or invalid timeZone", effect () => {
@@ -102,5 +104,44 @@ it.effect("agendaOffer checks signal abort before querying enrollment storage", 
   try Effect.try(() => {
     assert.isDefined(failed)
     assert.strictEqual(enrollmentReads, 0)
+  })
+})
+
+it.effect("agendaOffer prefers non-empty ownerText over wrapped message text and falls back when ownerText is empty", effect () => {
+  const { runtime, getModelCalls, prompts } = makeAgendaRuntime()
+  const offer = try Effect.try(() => agendaOffer(runtime))
+
+  try Effect.promise(() => offer(makeAgendaTurn({
+    date: "2026-11-18",
+    timeZone: "UTC",
+    text: "System wrapper without cue words",
+    ownerText: "What's on my schedule today?",
+  })))
+  try Effect.promise(() => offer(makeAgendaTurn({
+    date: "2026-11-18",
+    timeZone: "UTC",
+    text: "System wrapper mentioning schedule today",
+    ownerText: "Thanks for the update",
+  })))
+  try Effect.promise(() => offer(makeAgendaTurn({
+    date: "2026-11-18",
+    timeZone: "UTC",
+    text: "What's on my calendar today?",
+    ownerText: "",
+  })))
+  try Effect.promise(() => offer(makeAgendaTurn({
+    date: "2026-11-18",
+    timeZone: "UTC",
+    text: "Check my calendar agenda today",
+    ownerText: "   ",
+  })))
+
+  try Effect.try(() => {
+    assert.strictEqual(getModelCalls(), 3)
+    assert.deepStrictEqual(prompts, [
+      "What's on my schedule today?",
+      "What's on my calendar today?",
+      "Check my calendar agenda today",
+    ])
   })
 })
