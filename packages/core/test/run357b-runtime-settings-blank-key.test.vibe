@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { flattenRuntimeSettings } from "../src/runtime-settings.vibe"
+
+it("No runtime setting flattens under a blank key", () => {
+  const flat = flattenRuntimeSettings({ settings: { "   ": "x", "\u2800": "b", "\u200b": "z", REAL: "y", secrets: { "": "s", "\u2060": "w" } } } as never, {})
+  assert.deepStrictEqual(flat, { REAL: "y" })
+})
