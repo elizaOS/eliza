@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { studioStageText, studioStageValue, stagesOf } from "../src/page/studio.ts"
+
+it("A studio stage reads past its spelling", () => {
+  assert.strictEqual(studioStageText(" rev\u2066iew "), "review")
+  assert.strictEqual(studioStageText("spec\u2069s"), "specs")
+  assert.strictEqual(studioStageText("skip\u206aped"), "skipped")
+  assert.strictEqual(stagesOf([{ ok: false, stage: "rev\ufe0fiew", summary: "x" } as never], false).find((s) => s.stage === "review")?.mark, "failed")
+  assert.deepStrictEqual(studioStageValue({ stage: "a\ufe0f", note: " keep\u200cme\u2069 " }), { stage: "a", note: " keep\u200cme\u2069 " })
+})
