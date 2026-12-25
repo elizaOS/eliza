@@ -284,12 +284,13 @@ it.live("Ask about a page even when it cannot be read privately: the public page
     "/data": { type: "application/json", body: "{}" },
     "/moved": { status: 302, type: "text/html", body: "", location: "/article" },
     "/code": { type: "text/plain", body: "Your code is 4829131" },
+    "/linked-code": { type: "text/html", body: "<main><h1>Garden journal</h1><p>Plant beans in May.</p><a href=\"/help\">Your verification code is 482913</a></main>" },
   }
   const served = try promise(() => serve(site))
   const read = (path: string, timeoutMs?: number) => outcome(() => readPublicPageSource(`${served.base}${path}`, new AbortController().signal, { parseHtml, timeoutMs }))
   const results = try ensuring(
     promise(() => Promise.all([
-      ...["/article", "/notes", "/form", "/huge", "/stream-huge", "/data", "/moved", "/code", "/missing"].map((path) => read(path)),
+      ...["/article", "/notes", "/form", "/huge", "/stream-huge", "/data", "/moved", "/code", "/linked-code", "/missing"].map((path) => read(path)),
       read("/unfinished", 250),
     ])),
     promise(() => close(served)),
@@ -302,6 +303,7 @@ it.live("Ask about a page even when it cannot be read privately: the public page
     { ok: { blocked: true } },
     { ok: undefined },
     { ok: undefined },
+    { ok: { blocked: true } },
     { ok: { blocked: true } },
     { ok: undefined },
     { ok: undefined },

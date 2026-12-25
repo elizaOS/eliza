@@ -135,7 +135,7 @@ async function publicSource(url: string, request: AbortSignal, ports: PageSource
   if (body.kind === "unreadable") return undefined
   if (type === "text/html") {
     const text = pageSourceText((ports.parseHtml ?? templateParser)(body.source))
-    return text === undefined ? BLOCKED : pageSourceExcerpt(text)
+    return text === undefined || sensitiveReadingText(text) ? BLOCKED : pageSourceExcerpt(text)
   }
   return body.source.length > MAX_PLAIN_SOURCE_CHARS || sensitiveReadingText(body.source) ? BLOCKED : pageSourceExcerpt(body.source)
 }
