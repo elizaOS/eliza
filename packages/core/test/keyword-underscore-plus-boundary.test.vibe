@@ -1,0 +1,18 @@
+// spec/core/protocols.md, "Story: Match catalog keywords without changing their authored identity or order"
+import { assert, describe, it } from "@effect/vitest"
+import { textIncludesKeywordTerm } from "../src/i18n/keyword-matching.vibe"
+
+describe("keyword-matching underscore and plus/hash terms", () => {
+  it("matches an underscore keyword only as a whole term", () => {
+    assert.strictEqual(textIncludesKeywordTerm("use foo_bar tonight", "foo_bar"), true)
+    assert.strictEqual(textIncludesKeywordTerm("xfoo_bar tonight", "foo_bar"), false)
+    assert.strictEqual(textIncludesKeywordTerm("foo_barx tonight", "foo_bar"), false)
+  })
+
+  it("matches a plus or hash keyword only as a whole term", () => {
+    assert.strictEqual(textIncludesKeywordTerm("use c++ tonight", "c++"), true)
+    assert.strictEqual(textIncludesKeywordTerm("xc++ tonight", "c++"), false)
+    assert.strictEqual(textIncludesKeywordTerm("use c# tonight", "c#"), true)
+    assert.strictEqual(textIncludesKeywordTerm("use c#x tonight", "c#"), false)
+  })
+})
