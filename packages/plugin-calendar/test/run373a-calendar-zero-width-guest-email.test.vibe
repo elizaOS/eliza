@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { guestAddresses, holdsFields } from "../src/plugin/providers.vibe"
+
+describe("guestAddresses zero-width email", () => {
+  it.effect("lists each guest under the address its zero-width characters hide", effect () => {
+    const event = { title: "Tea", description: "", location: "", startAt: "2026-01-01T00:00:00.000Z", endAt: "2026-01-01T01:00:00.000Z", isAllDay: false, attendees: [
+      { email: "ada\u200b@example.com", self: false },
+      { email: " Ada@Example.com ", self: false },
+      { email: "\u200b", self: false },
+      { email: "owner@example.com", self: true },
+      { email: null, self: false },
+    ] }
+    const fields = { title: "Tea", description: "", location: "", startAt: event.startAt, endAt: event.endAt, isAllDay: false, attendees: ["ada\u200b@example.com"] }
+    try Effect.try(() => {
+      assert.deepStrictEqual(guestAddresses(event as never), ["ada@example.com"])
+      assert.strictEqual(holdsFields(event as never, fields as never), true)
+    })
+  })
+})
