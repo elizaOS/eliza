@@ -270,15 +270,14 @@ export function normalizeDiscordMessageText(
   if (typeof input === "string") return toWellFormedUnicode(input)
   if (input === null || input === undefined) return ""
 
-  const visited = new WeakSet<object>()
   const parts: string[] = []
   let nodesSeen = 0
 
-  const stack: Array<{ readonly value: unknown; readonly depth: number }> = [{ value: input, depth: 0 }]
+  const stack: Array<{ readonly value: unknown; readonly depth: number; readonly ancestors: ReadonlySet<object> }> = [{ value: input, depth: 0, ancestors: new Set() }]
   while (stack.length > 0 && nodesSeen < maxNodes) {
     const current = stack.pop()
     if (!current) break
-    const { value, depth } = current
+    const { value, depth, ancestors } = current
     if (depth > maxDepth) continue
     nodesSeen += 1
 
@@ -287,23 +286,23 @@ export function normalizeDiscordMessageText(
       continue
     }
     if (typeof value !== "object" || value === null) continue
-    if (visited.has(value)) continue
-    visited.add(value)
+    if (ancestors.has(value)) continue
+    const childAncestors = new Set(ancestors).add(value)
 
     if (Array.isArray(value)) {
       for (let i = value.length - 1; i >= 0; i -= 1) {
-        stack.push({ value: value[i], depth: depth + 1 })
+        stack.push({ value: value[i], depth: depth + 1, ancestors: childAncestors })
       }
       continue
     }
     const rec = value as Record<string, unknown>
     if (Array.isArray(rec.parts)) {
       for (let i = rec.parts.length - 1; i >= 0; i -= 1) {
-        stack.push({ value: rec.parts[i], depth: depth + 1 })
+        stack.push({ value: rec.parts[i], depth: depth + 1, ancestors: childAncestors })
       }
     }
     if (rec.content !== undefined) {
-      stack.push({ value: rec.content, depth: depth + 1 })
+      stack.push({ value: rec.content, depth: depth + 1, ancestors: childAncestors })
     }
     if (typeof rec.text === "string" && rec.text.length > 0) {
       parts.push(rec.text)
