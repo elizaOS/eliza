@@ -375,13 +375,15 @@ export effect function assertSheetWriteBytes(payloadBytes: number): void!Refused
 
 export effect function assertBatchRequestsSafe(requests: ReadonlyArray<unknown>): void!Refused {
   const pending: object[] = []
+  const seen = new Set<object>()
   for (const request of requests) {
     if (typeof request !== "object" || request === null || Array.isArray(request)) throw refused("InvalidRequest")
     pending.push(request)
   }
   while (pending.length > 0) {
     const current = pending.pop()
-    if (current === undefined) break
+    if (current === undefined || seen.has(current)) continue
+    seen.add(current)
     for (const [key, value] of Object.entries(current)) {
       if (requiresVerifiedImage(key.replaceAll("_", "").toLowerCase())) throw refused("InvalidRequest")
       if (typeof value === "object" && value !== null) pending.push(value)
