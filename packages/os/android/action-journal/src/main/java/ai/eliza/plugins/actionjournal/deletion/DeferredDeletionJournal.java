@@ -68,6 +68,13 @@ public final class DeferredDeletionJournal {
    for (int i = 0; i < x.length(); i++) if (!same(x.get(i), y.get(i))) return false;
    return true;
   }
+  if (a == null || a == JSONObject.NULL) return b == null || b == JSONObject.NULL;
+  // Parsed and in-memory JSON may hold the same number as Integer, Long or Double,
+  // as ActionJournal.sameJson already allows; a restaged row must not read as changed.
+  if (a instanceof Number && b instanceof Number) {
+   try { return new java.math.BigDecimal(a.toString()).compareTo(new java.math.BigDecimal(b.toString())) == 0; }
+   catch (NumberFormatException notFinite) { return a.toString().equals(b.toString()); }
+  }
   return Objects.equals(a, b);
  }
 
