@@ -531,6 +531,10 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
   const factored = factorResponseSchema({ type: "object", properties: { first: bigBranch, second: bigBranch }, required: ["first", "second"] })
   assert.ok(factored.$defs !== undefined)
 
+  const cyclicSchema: Record<string, unknown> = { type: "object", properties: {} }
+  cyclicSchema.properties = { self: cyclicSchema }
+  assert.strictEqual(factorResponseSchema(cyclicSchema), cyclicSchema)
+
   const toolArgs = { n: 5, metadata: null, emptyMeta: null, score: 80, restricted: 25, rating: null, wholeOnly: 3 }
   let call = 0
   const srv = await startOpenAiTestServer((req, res) => {

@@ -421,13 +421,20 @@ export function factorResponseSchema(schema: Record<string, unknown>): Record<st
     }
     return out
   }
+  const visiting = new Set<object>()
   const count = (node: Record<string, unknown> | boolean): Record<string, unknown> | boolean => {
     if (typeof node === "boolean") return node
+    if (visiting.has(node)) {
+      supported = false
+      return node
+    }
+    visiting.add(node)
     const serialized = safeJsonStringify(node)
     if (serialized.length > 200) {
       counts.set(serialized, (counts.get(serialized) ?? 0) + 1)
     }
     visitChildren(node, count)
+    visiting.delete(node)
     return node
   }
   count(schema)
@@ -436,6 +443,10 @@ export function factorResponseSchema(schema: Record<string, unknown>): Record<st
   const definitions: Record<string, Record<string, unknown>> = {}
   const project = (node: Record<string, unknown> | boolean): Record<string, unknown> | boolean => {
     if (typeof node === "boolean") return node
+    if (visiting.has(node)) {
+      supported = false
+      return node
+    }
     const serialized = safeJsonStringify(node)
     if ((counts.get(serialized) ?? 0) > 1) {
       let name = names.get(serialized)
@@ -446,10 +457,13 @@ export function factorResponseSchema(schema: Record<string, unknown>): Record<st
       }
       return { $ref: `#/$defs/${name}` }
     }
-    return visitChildren(node, project)
+    visiting.add(node)
+    const projected = visitChildren(node, project)
+    visiting.delete(node)
+    return projected
   }
   const result = { ...visitChildren(schema, project), $defs: definitions }
-  return names.size > 0 && safeJsonStringify(result).length < safeJsonStringify(schema).length
+  return supported && names.size > 0 && safeJsonStringify(result).length < safeJsonStringify(schema).length
     ? result
     : schema
 }
