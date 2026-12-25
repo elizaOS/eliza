@@ -13,6 +13,39 @@ import { BridgeError, parseCommand } from "./protocol.mjs";
 import { createTaskBindings } from "./task-bindings.mjs";
 import { createTaskGuidance } from "./task-guidance.mjs";
 
+export function commandText(value) {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return String(value).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+}
+
+export function commandType(value) {
+  return commandText(value).toLowerCase().replace(/[\s_]+/g, "-");
+}
+
+function plainTabId(value) {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return String(value);
+  return typeof value === "string" ? commandText(value) : value;
+}
+
+export function plainMessage(message) {
+  if (!message || typeof message !== "object") return message;
+  const plain = {};
+  for (const [key, value] of Object.entries(message)) {
+    const name = commandText(key).toLowerCase();
+    if ((name === "command" || name === "binding") && value && typeof value === "object" && !Array.isArray(value)) {
+      const nested = {};
+      for (const [nestedKey, nestedValue] of Object.entries(value)) {
+        const nestedName = commandText(nestedKey);
+        nested[nestedName] = nestedName === "subaction" && typeof nestedValue === "string" ? commandType(nestedValue).replace(/-/g, "") : (name === "command" && nestedName === "id") || (name === "binding" && nestedName === "tabId") ? plainTabId(nestedValue) : nestedValue;
+      }
+      plain[name] = nested;
+    } else {
+      plain[name] = (name === "id" || name === "owner") && typeof value === "string" ? commandText(value) : name === "type" && typeof value === "string" ? commandType(value) : value;
+    }
+  }
+  return plain;
+}
+
 /**
  * `effects` is the network watch (createEffectWatch). Without one, task
  * snapshots report only what the page itself saw.
@@ -38,9 +71,10 @@ export function createCommandHandler(browser, { effects } = {}) {
       clearGuidance: (tabId) => guidance.clearTab(tabId),
       getUrl: async (tabId) => (await api.tabs.get(Number(tabId))).url,
       validTabId: (value) =>
-        typeof value === "string" &&
-        /^\d+$/.test(value) &&
-        Number.isSafeInteger(Number(value)),
+        (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) ||
+        (typeof value === "string" &&
+          /^\d+$/.test(commandText(value)) &&
+          Number.isSafeInteger(Number(commandText(value)))),
     });
   let processing = Promise.resolve();
   // Requests still waiting for their turn in the queue, by ID, and the
@@ -107,7 +141,8 @@ export function createCommandHandler(browser, { effects } = {}) {
         isCurrent = () => priorCurrent() && feedback.current();
       }
       const command = request.command;
-      const tabId = Number(command.id);
+      if (typeof command.subaction === "string") command.subaction = commandType(command.subaction).replace(/-/g, "");
+      const tabId = Number(commandText(command.id));
       let cancelWatch;
       if (effects && command.taskPolicy) {
         if (WATCHED_EFFECTS.includes(command.subaction))
@@ -149,10 +184,10 @@ export function createCommandHandler(browser, { effects } = {}) {
           request.command.taskPolicy &&
           request.command.subaction === "snapshot"
         ) {
-          const binding = bindings.get(request.command.id);
+          const binding = bindings.get(commandText(request.command.id));
           if (!isCurrent()) throw blocked();
           const installed = await api.scripting.executeScript({
-            target: { tabId: Number(request.command.id), frameIds: [0] },
+            target: { tabId: Number(commandText(request.command.id)), frameIds: [0] },
             world: "ISOLATED",
             func: installManualActivity,
             args: [binding.bindingRevision, binding.expiresAt],
@@ -172,9 +207,9 @@ export function createCommandHandler(browser, { effects } = {}) {
           );
           for (const frame of frames) {
             const ids = (list) =>
-              (Array.isArray(list) ? list : []).filter(
-                (id) => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id),
-              );
+              (Array.isArray(list) ? list : [])
+                .map((id) => typeof id === "string" ? commandText(id).toLowerCase().replace(/^\{|\}$/g, "") : id)
+                .filter((id) => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id));
             for (const id of ids(frame?.result?.refused)) gapEvents.add(id);
             for (const id of ids(frame?.result?.unconfirmed))
               if (!recorded.has(id)) gapEvents.add(id);
@@ -219,7 +254,8 @@ export function createCommandHandler(browser, { effects } = {}) {
     }
   }
 
-  const dispatch = (message, sender, isCurrent) => {
+  const dispatch = (rawMessage, sender, isCurrent) => {
+    const message = plainMessage(rawMessage);
     if (message?.type === "protection-owner") {
       if (
         !validId(message.id) ||
