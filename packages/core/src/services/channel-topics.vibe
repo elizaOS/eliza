@@ -9,30 +9,23 @@ import type { Room } from "../types/environment.vibe"
 import type { UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { Service } from "../types/service.vibe"
+import {
+  CHANNEL_TOPICS_LRU_CAPACITY,
+  readChannelTopicQuery,
+  readChannelTopicRoomId,
+  readChannelTopicRoomRecord,
+  readChannelTopicSearchLimit,
+  readChannelTopicsByRoom,
+  readIncomingChannelTopics,
+  readRoomPersistedChannelTopics,
+  snapshotChannelTopicsByRoom,
+} from "./channel-topic-words.vibe"
 
 export const CHANNEL_TOPICS_METADATA_KEY = "currentTopics"
 
-export const CHANNEL_TOPICS_LRU_CAPACITY = 20
+export { CHANNEL_TOPICS_LRU_CAPACITY }
 
 const LOG_PREFIX = "[ChannelTopicsService]"
-
-function coerceTopicList(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const item of value) {
-    if (typeof item !== "string") continue
-    const normalized = item.trim()
-    if (!normalized) continue
-    if (seen.has(normalized)) continue
-    seen.add(normalized)
-    result.push(normalized)
-  }
-
-  return result.length > CHANNEL_TOPICS_LRU_CAPACITY
-    ? result.slice(result.length - CHANNEL_TOPICS_LRU_CAPACITY)
-    : result
-}
 
 interface TopicRooms {
   readonly topicsByRoom: Map<UUID, string[]>
@@ -94,7 +87,7 @@ effect function hydrateRoom(runtime: IAgentRuntime, rooms: TopicRooms, roomId: U
   const room = foreign(() => runtime.getRoom(roomId)) catch effect ({ cause }) => {
     throw reportDatabaseFailure(runtime, "hydrate", roomId, cause)
   }
-  const persisted = coerceTopicList(room?.metadata?.[CHANNEL_TOPICS_METADATA_KEY])
+  const persisted = readRoomPersistedChannelTopics(room, CHANNEL_TOPICS_METADATA_KEY)
   if (persisted.length > 0) rooms.topicsByRoom.set(roomId, persisted)
   rooms.hydrated.add(roomId)
 }
@@ -103,24 +96,25 @@ effect function persistRoom(runtime: IAgentRuntime, roomId: UUID, topics: string
   const room = foreign(() => runtime.getRoom(roomId)) catch effect ({ cause }) => {
     throw reportDatabaseFailure(runtime, "persist", roomId, cause)
   }
-  if (!room) {
+  const snapshot = readChannelTopicRoomRecord(room)
+  if (!snapshot) {
     logger.debug({ src: "service:channel_topics", roomId }, `${LOG_PREFIX} room not found; skipping topic persistence`)
     return
   }
-  const updated: Room = {
-    ...room,
-    metadata: { ...room.metadata, [CHANNEL_TOPICS_METADATA_KEY]: topics },
-  }
+  const metadata = snapshot.metadata as Record<string, unknown>
+  const updated = {
+    ...snapshot,
+    metadata: { ...metadata, [CHANNEL_TOPICS_METADATA_KEY]: topics },
+  } as unknown as Room
   foreign(() => runtime.updateRoom(updated)) catch effect ({ cause }) => {
     throw reportDatabaseFailure(runtime, "persist", roomId, cause)
   }
 }
 
 effect function recordTopics(runtime: IAgentRuntime, rooms: TopicRooms, roomId: UUID, topics: string[]) {
-  if (!roomId || !Array.isArray(topics) || topics.length === 0) return
   try enqueueRoomOperation(rooms, roomId, effect {
     try hydrateRoom(runtime, rooms, roomId)
-    const next = topics.reduce((current, raw) => refreshTopic(current, raw.trim()), rooms.topicsByRoom.get(roomId) ?? [])
+    const next = topics.reduce((current, topic) => refreshTopic(current, topic), rooms.topicsByRoom.get(roomId) ?? [])
     rooms.topicsByRoom.set(roomId, next)
     try persistRoom(runtime, roomId, next)
   })
@@ -148,24 +142,26 @@ export class ChannelTopicsService extends Service {
   }
 
   async recordTopics(roomId: UUID, topics: string[]): Promise<void> {
-    return runDetached(recordTopics(this.runtime, this.rooms, roomId, topics))
+    const id = readChannelTopicRoomId(roomId)
+    if (!id || !Array.isArray(topics) || topics.length === 0) return
+    const incoming = readIncomingChannelTopics(topics)
+    return runDetached(recordTopics(this.runtime, this.rooms, id as UUID, incoming))
   }
 
   getTopicsForRoom(roomId: UUID): string[] {
-    const topics = this.rooms.topicsByRoom.get(roomId)
+    const id = readChannelTopicRoomId(roomId)
+    const topics = id ? this.rooms.topicsByRoom.get(id as UUID) : undefined
     return topics ? [...topics] : []
   }
 
   async ensureHydrated(roomId: UUID): Promise<string[]> {
-    return runDetached(ensureHydrated(this.runtime, this.rooms, roomId))
+    const id = readChannelTopicRoomId(roomId)
+    if (!id) return []
+    return runDetached(ensureHydrated(this.runtime, this.rooms, id as UUID))
   }
 
   getTopicsForAllRooms(): Record<string, string[]> {
-    const out: Record<string, string[]> = {}
-    for (const [roomId, topics] of this.rooms.topicsByRoom.entries()) {
-      out[roomId] = [...topics]
-    }
-    return out
+    return snapshotChannelTopicsByRoom(this.rooms.topicsByRoom.entries())
   }
 
   searchTopics(query: string, limit?: number): TopicSearchHit[] {
@@ -186,10 +182,10 @@ export function matchTopicRooms(
   query: string,
   limit?: number,
 ): TopicSearchHit[] {
-  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const tokens = readChannelTopicQuery(query)
   if (tokens.length === 0) return []
   const scored: Array<TopicSearchHit & { score: number }> = []
-  for (const [roomId, topics] of Object.entries(topicsByRoom)) {
+  for (const { roomId, topics } of readChannelTopicsByRoom(topicsByRoom)) {
     const matched = topics.filter((t) => {
       const lower = t.toLowerCase()
       return tokens.some((tok) => lower.includes(tok))
@@ -206,6 +202,7 @@ export function matchTopicRooms(
   scored.sort(
     (a, b) => b.score - a.score || compareMemoryIds(a.roomId, b.roomId),
   )
-  const selected = limit === undefined ? scored : scored.slice(0, Math.max(0, limit))
+  const readableLimit = readChannelTopicSearchLimit(limit)
+  const selected = readableLimit === undefined ? scored : scored.slice(0, readableLimit)
   return selected.map(({ score, ...hit }) => hit)
 }
