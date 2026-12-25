@@ -1,0 +1,10 @@
+import { assert, describe, it } from "@effect/vitest"
+import { formatGoalLine } from "../src/index.vibe"
+
+describe("goals zero-width goal line state", () => {
+  it.effect("lists each goal under the status and review their zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(formatGoalLine({ title: "Sh\u202eip", goalId: "g\u200b1", goalStatus: "Goal\u200bActive", goalReview: "review\u2066_idle" } as never), '- "Ship" [g1] (active, review_idle)')
+    })
+  })
+})
