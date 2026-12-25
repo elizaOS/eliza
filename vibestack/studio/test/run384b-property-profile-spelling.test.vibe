@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { declared, isContract, propertyMode, propertyNumber, propertyText } from "../../testing/properties.ts"
+
+it("A property reads past its spelling", () => {
+  assert.strictEqual(propertyMode(" Nightly\u2066 "), "nightly")
+  assert.strictEqual(propertyText(" Deterministic\u2069 "), "deterministic")
+  assert.strictEqual(propertyNumber(" 1_000\u206a "), 1000)
+  assert.strictEqual(propertyMode("normal\ufe0f"), "normal")
+  assert.isUndefined(propertyNumber(""))
+  assert.isUndefined(propertyNumber("___"))
+  assert.isUndefined(propertyNumber(null))
+  assert.isUndefined(propertyNumber(false))
+  assert.isUndefined(propertyNumber("0x10"))
+  assert.strictEqual(propertyNumber("-5"), -5)
+  const contract = { input: undefined, run: (value: number) => value, deterministic: true }
+  assert.isDefined(declared(contract as never)[propertyText(" Deterministic\u2066 ")])
+  assert.isTrue(isContract({ "~vibestack/testing/Contract\u2069": true }))
+})
