@@ -214,6 +214,7 @@ it.effect('Call occupancy suspends capture and playback and shared-types browser
   const lowSampleRate = startTalkAudioFrames(activeSession, { sampleRate: 4000, frameMs: 20 }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
   const highFrameMs = startTalkAudioFrames(activeSession, { sampleRate: 16000, frameMs: 250 }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
   const lateSpeakClosed = speakTalkMode(closedSession, { text: "late reply" }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const audioObserveClosed = scoped(effect { try observeTalkAudio(() => closedSession, () => {}, port) }) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
 
   const forwarded: TalkModeTranscriptEvent[] = []
   const entry = talkListenerEntry("transcript", () => activeSession, "talk-1", "TalkTranscript", (event: TalkModeTranscriptEvent) => {
@@ -238,6 +239,7 @@ it.effect('Call occupancy suspends capture and playback and shared-types browser
     lowSampleRate,
     highFrameMs,
     lateSpeakClosed,
+    audioObserveClosed,
     entryEvent: entry.eventName,
     deliveredActive,
     deliveredOnCall,
@@ -249,6 +251,7 @@ it.effect('Call occupancy suspends capture and playback and shared-types browser
     lowSampleRate: "TalkAudioFrame",
     highFrameMs: "TalkAudioFrame",
     lateSpeakClosed: "TalkPlaybackFrame",
+    audioObserveClosed: "TalkAudioFrame",
     entryEvent: "transcript",
     deliveredActive: 1,
     deliveredOnCall: 0,
