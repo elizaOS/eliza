@@ -90,6 +90,7 @@ export function seriesOccursAt(series: CalendarRow, begin: number): boolean {
 export function expandDocumentCalendar(rows: readonly CalendarRow[], window: { readonly start: string; readonly end: string }, maximum = rangeCap): DocumentRange | undefined {
   const win = { begin: Date.parse(window.start), finish: Date.parse(window.end) }
   if (!(win.finish > win.begin)) return undefined
+  const cap = Number.isSafeInteger(maximum) && maximum > 0 ? Math.min(maximum, rangeCap) : rangeCap
   const found: CalendarRow[] = []
   let truncated = false
   for (const row of rows) {
@@ -97,13 +98,13 @@ export function expandDocumentCalendar(rows: readonly CalendarRow[], window: { r
       if (positiveOverlap(win, { begin: row.begin, finish: row.end })) found.push(row)
       continue
     }
-    const series = seriesOccurrences(row, win, rows.filter((other) => other.seriesId === row.id), maximum)
+    const series = seriesOccurrences(row, win, rows.filter((other) => other.seriesId === row.id), cap)
     if (series === undefined) return undefined
     truncated ||= series.truncated
     found.push(...series.rows)
   }
   found.sort((left, right) => left.begin - right.begin || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
-  return { rows: found.slice(0, rangeCap), truncated: rangeCapped(truncated, found.length) }
+  return { rows: found.slice(0, cap), truncated: rangeCapped(truncated || found.length > cap, found.length) }
 }
 
 export function documentAvailability(rows: readonly CalendarRow[], window: { readonly start: string; readonly end: string }): ReadAnswer {
