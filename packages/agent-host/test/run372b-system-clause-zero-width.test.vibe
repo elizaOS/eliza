@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { clauseWritten } from "../src/device-actions/proposal/families/system-intent.vibe"
+
+it("No system clause renders as nothing", () => {
+  assert.isFalse(clauseWritten("\u200b"))
+  assert.isFalse(clauseWritten("  "))
+  assert.isTrue(clauseWritten("turn it up"))
+})
