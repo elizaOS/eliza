@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { collectTargetFastStamps, isPythonInput, sameEntries, stampText, targetEnvironment } from "../../targets/stamps.ts"
+
+it("A target stamp reads past its spelling", () => {
+  assert.strictEqual(stampText(" Cargo.toml\u2066 "), "Cargo.toml")
+  assert.isFalse(sameEntries([["src/lib.rs\u2069", "abc\u206a"]], [["src/lib.rs", "abc"]]))
+  assert.isTrue(sameEntries([["src/lib.rs", "abc"]], [["src/lib.rs", "abc"]]))
+  assert.isTrue(isPythonInput("conftest.py\ufe0f"))
+  assert.strictEqual(targetEnvironment("python\u2066" as never), targetEnvironment("python"))
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zwj\u200ddir-"))
+  fs.writeFileSync(path.join(dir, "conftest.py"), "")
+  assert.isTrue(collectTargetFastStamps("python", dir, dir).some(([name]) => name.endsWith("conftest.py")))
+})
