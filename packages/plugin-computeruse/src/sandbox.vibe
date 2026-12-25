@@ -285,15 +285,32 @@ export class SandboxDriver {
 
 export type SandboxMode = "host" | "docker" | "qemu" | "wsb"
 
+export class HostSandboxBackend implements SandboxBackend {
+  readonly name = "host"
+
+  async start(): Promise<void> {}
+
+  async stop(): Promise<void> {}
+
+  async invoke<TResult>(op: SandboxOp): Promise<TResult> {
+    throw new SandboxBackendUnavailableError({
+      backend: "host",
+      reason: `host mode has no sandbox guest to run ${op.kind}; use the host computer-use service or a sandbox mode`,
+    })
+  }
+}
+
 export function resolveModeFromEnv(): SandboxMode {
-  const raw = (getEnvValue("COMPUTERUSE_SANDBOX_MODE") ?? "host").trim().toLowerCase()
-  if (raw === "docker" || raw === "qemu" || raw === "wsb") return raw
+  const raw = (getEnvValue("COMPUTERUSE_SANDBOX_MODE") ?? "").trim().toLowerCase()
+  if (raw === "") return "docker"
+  if (raw === "docker" || raw === "qemu" || raw === "wsb" || raw === "host") return raw
   return "host"
 }
 
 export function createSandboxDriver(options: { readonly mode?: SandboxMode; readonly backend?: SandboxBackend; readonly rpcUrl?: string; readonly transport?: RemoteGuestTransport } = {}): SandboxDriver {
   if (options.backend) return new SandboxDriver(options.backend)
   const mode = options.mode ?? resolveModeFromEnv()
+  if (mode === "host") return new SandboxDriver(new HostSandboxBackend())
   if (mode === "qemu") return new SandboxDriver(new QEMUBackend({ rpcUrl: options.rpcUrl, transport: options.transport }))
   if (mode === "wsb") return new SandboxDriver(new WSBBackend({ rpcUrl: options.rpcUrl, transport: options.transport }))
   return new SandboxDriver(new DockerBackend({ rpcUrl: options.rpcUrl, transport: options.transport }))

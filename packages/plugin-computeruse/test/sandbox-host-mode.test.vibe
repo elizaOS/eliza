@@ -1,0 +1,21 @@
+// spec/computerUse/index.md, "Story: Control an authorized computer session"
+import { assert, describe, it } from "@effect/vitest"
+import { createSandboxDriver } from "../src/sandbox.vibe"
+
+describe('sandbox host mode (spec/computerUse/index.md, "Story: Control an authorized computer session")', () => {
+  it.effect("runs no Docker sandbox for host mode", () =>
+    effect {
+      const host = createSandboxDriver({ mode: "host" })
+      try Effect.try(() => {
+        assert.strictEqual(host.name, "sandbox:host")
+        assert.strictEqual(createSandboxDriver({ mode: "docker" }).name, "sandbox:docker")
+        assert.strictEqual(createSandboxDriver({ mode: "qemu" }).name, "sandbox:qemu")
+        assert.strictEqual(createSandboxDriver({ mode: "wsb" }).name, "sandbox:wsb")
+      })
+      try promise(() => host.start())
+      const failure = try promise(() => host.mouseClick(1, 2).then(() => undefined, (error: unknown) => error))
+      try Effect.try(() => assert.strictEqual(failure instanceof Error, true))
+      try promise(() => host.dispose())
+    },
+  )
+})
