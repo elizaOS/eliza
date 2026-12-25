@@ -270,6 +270,8 @@ it.live("Report device facts honestly (spec/os/android/system.md, \"Story: Repor
   const cached = try promise(() => location.getCurrentPosition({ accuracy: "low", maxAge: 60000 }))
   phone.fixAgeMs = 90000
   const tooOld = try promise(() => location.getCurrentPosition({ maxAge: 60000 }))
+  phone.fixAgeMs = -60000
+  const fromFuture = try promise(() => location.getCurrentPosition({ maxAge: 60000 }))
   phone.accuracy = "precise"
   phone.fixAgeMs = 1000
   const precise = try promise(() => location.getCurrentPosition({ accuracy: "best" }))
@@ -290,6 +292,7 @@ it.live("Report device facts honestly (spec/os/android/system.md, \"Story: Repor
       fresh: fresh.kind === "fix" ? [fresh.source, fresh.precise] : fresh.kind,
       cached: cached.kind === "fix" ? [cached.source, cached.precise] : cached.kind,
       tooOld: tooOld.kind,
+      fromFuture: fromFuture.kind,
       precise: precise.kind === "fix" ? [precise.source, precise.precise] : precise.kind,
       noProvider: noProvider.kind,
       denied: denied.kind,
@@ -304,6 +307,7 @@ it.live("Report device facts honestly (spec/os/android/system.md, \"Story: Repor
       fresh: ["fresh", false],
       cached: ["cached", false],
       tooOld: "unavailable",
+      fromFuture: "unavailable",
       precise: ["fresh", true],
       noProvider: "unavailable",
       denied: "permission-denied",
