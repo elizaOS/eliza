@@ -1,0 +1,13 @@
+// spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
+import { assert, it } from "@effect/vitest"
+import { lookupMatches, sameTitle } from "../src/lookup.vibe"
+
+it("a curly apostrophe in a note title matches a straight one in the query", () => {
+  const notes = [{ title: "Mom\u2019s list", body: "milk", color: "yellow" }, { title: "Shopping", body: "eggs", color: "yellow" }] as never
+  assert.strictEqual(sameTitle("Mom\u2019s list", "Mom's list"), true)
+  assert.strictEqual(sameTitle("Mom's list", "MOM\u2019S  LIST"), true)
+  assert.strictEqual(lookupMatches(notes, "title", "Mom's list").length, 1)
+  assert.strictEqual(lookupMatches(notes, "query", "mom's list").length, 1)
+  assert.strictEqual(sameTitle("Mom\u2019s list", "Dad's list"), false)
+  assert.strictEqual(lookupMatches(notes, "title", "Dad's list").length, 0)
+})
