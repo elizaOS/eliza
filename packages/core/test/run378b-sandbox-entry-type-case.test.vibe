@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeSandboxEntryType } from "../src/capabilities/remote-runner.vibe"
+
+it("A sandbox entry type reads past its letter case", () => {
+  assert.strictEqual(normalizeSandboxEntryType("Directory"), "dir")
+  assert.strictEqual(normalizeSandboxEntryType("FILE"), "file")
+  assert.strictEqual(normalizeSandboxEntryType(" Symlink "), "symlink")
+  assert.strictEqual(normalizeSandboxEntryType("fol\u2066der"), "dir")
+  assert.strictEqual(normalizeSandboxEntryType("fi\u2069le"), "file")
+  assert.strictEqual(normalizeSandboxEntryType("sym\u206alink"), "symlink")
+  assert.strictEqual(normalizeSandboxEntryType("socket\ufe0f"), "other")
+})
