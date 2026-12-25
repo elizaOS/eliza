@@ -582,6 +582,21 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
     const r1 = try runAsync(() => mock.decide(params))
     const r2 = try runAsync(() => mock.decide(params))
     assert.deepStrictEqual(r1, r2)
+    const cjk = try runAsync(() => mock.decide({
+      state: { message: "東京へ行く" },
+      questions: {
+        route: {
+          type: "choice",
+          instructions: "Pick the destination.",
+          criteria: { osaka: "大阪", tokyo: "東京" },
+        },
+      },
+    }))
+    if (cjk.answers.route?.type === "choice") {
+      assert.strictEqual(cjk.answers.route.choice, "tokyo")
+    } else {
+      assert.fail("expected choice answer")
+    }
     assert.strictEqual(r1.model, DEFAULT_MOCK_DECISION_MODEL)
     if (r1.answers.should_reply?.type === "noul") {
       assert.strictEqual(r1.answers.should_reply.noul, 0.75)
