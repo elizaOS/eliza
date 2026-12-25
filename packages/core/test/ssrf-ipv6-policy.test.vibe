@@ -67,3 +67,12 @@ it("blocks octal, hex, and shorthand IPv4 embedded in non-canonical IPv6 mapped 
   assert.strictEqual(lookupCalled, false)
   assert.ok(caught instanceof SsrfBlockedError)
 })
+
+it("blocks the 3fff::/20 documentation range while public neighbours pass", () => {
+  for (const documentation of ["3fff::1", "3fff:0fff::1"]) {
+    assert.strictEqual(isPrivateIpAddress(documentation), true, `${documentation} must be classified as private`)
+  }
+  for (const publicAddr of ["3fff:1000::1", "2606:4700:4700::1111"]) {
+    assert.strictEqual(isPrivateIpAddress(publicAddr), false, `${publicAddr} must remain public`)
+  }
+})

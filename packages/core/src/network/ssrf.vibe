@@ -338,6 +338,9 @@ function isPrivateIpv6(address: string): boolean {
   const hextets = parseIpv6Hextets(address)
   if (hextets) {
     if (isNat64LocalUsePrefix(hextets)) return true
+    // 3fff::/20 is the IPv6 documentation prefix RFC 9637 reserved; its
+    // addresses are never public endpoints, like 2001:db8::/32.
+    if (hextets[0] === 0x3fff && hextets[1] <= 0x0fff) return true
     const embedded = embeddedIpv4ForPolicy(hextets)
     if (embedded && isPrivateIpv4(embedded)) {
       return true
