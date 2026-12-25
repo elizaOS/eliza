@@ -689,6 +689,23 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     })
   })
 
+  it.effect("Buffers unaddressed messages as context instead of flushing them in mention-only mode", () => effect {
+    const flushed: string[][] = []
+    const debouncer = createChannelDebouncer((msgs) => {
+      flushed.push(msgs.map((m) => m.id))
+    }, { debounceMs: 0, maxBatch: 2, botUserId: "999", shouldRespondOnlyToMentions: true })
+    const msg = (id: string, content: string) => ({ id, channelId: "c1", content, mentions: { users: new Map() }, reference: null }) as never
+    debouncer.enqueue(msg("ctx-1", "hello everyone"))
+    debouncer.enqueue(msg("ctx-2", "anyone here"))
+    debouncer.flushAll()
+    try Effect.try(() => assert.deepStrictEqual(flushed, []))
+    debouncer.enqueue(msg("mention-1", "<@999> hi"))
+    debouncer.enqueue(msg("ctx-3", "later chatter"))
+    debouncer.flushAll()
+    debouncer.destroy()
+    try Effect.try(() => assert.deepStrictEqual(flushed, [["ctx-2", "mention-1"]]))
+  })
+
   it.effect("Clips command and option descriptions at 100 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
     const payload = try Effect.try(() => transformCommandToDiscordApi({
       name: "ask",
