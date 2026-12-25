@@ -40,9 +40,58 @@ export type CapabilityErrorPayload = {
   details?: JsonValue
 }
 
+// eslint-disable-next-line no-control-regex
+export function capErrText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+const capErrValueIdFields = new Set(["code", "capability", "method", "type", "kind", "environment", "name"])
+export function capErrValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (capErrValueIdFields.has(field)) return capErrText(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(capErrValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = capErrText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && capErrValueIdFields.has(field) ? field : clean
+      const cleaned = capErrValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+
+const CAPABILITY_ERROR_CODES = new Set<string>(["CAPABILITY_UNAVAILABLE", "CAPABILITY_DECODE_FAILED", "CAPABILITY_REQUEST_FAILED"])
+
+function capabilityErrorCode(code: string): CapabilityErrorCode {
+  const cleaned = capErrText(code)
+  if (!CAPABILITY_ERROR_CODES.has(cleaned)) throw new TypeError(`unknown capability error code: ${cleaned}`)
+  return cleaned as CapabilityErrorCode
+}
+
 export class CapabilityError extends Data.TaggedError("CapabilityError")<Omit<CapabilityErrorPayload, "message">> {
   constructor({ message, code, capability, method, details }: CapabilityErrorPayload) {
-    super({ code, capability, method, details })
+    super({ code: capabilityErrorCode(code), capability: capability === undefined ? undefined : capErrText(capability) as CapabilityName, method: method === undefined ? undefined : capErrText(method), details: capErrValue(details) as JsonValue })
     this.message = message
     this.name = "CapabilityError"
   }
