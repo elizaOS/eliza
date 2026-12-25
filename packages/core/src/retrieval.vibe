@@ -755,7 +755,7 @@ export class Tokenizer {
       text
         .toLowerCase()
         .normalize("NFKD")
-        .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g, "")
+        .replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "")
         .replace(/[\u0300-\u036f]/g, "")
         .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, "")
         .replace(/[™®©℠‼]/g, "")
@@ -1145,6 +1145,7 @@ export { BM25 }
 
 export function foldForSearch(text: string): string {
   return text
+    .replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\ufff0-\ufff8]/gu, "")
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/['\u2019`]/g, "")
