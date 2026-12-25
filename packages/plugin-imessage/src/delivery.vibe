@@ -176,6 +176,7 @@ end run`
     filePath: string,
     maxBytes: number,
     allowedRoot?: string,
+    hooks?: { readonly afterInitialStat?: () => Promise<void> | void },
   ): Promise<Uint8Array> {
     if (hasPathTraversalSegment(filePath)) {
       throw new Error("attachment path contains disallowed traversal segment")
@@ -205,6 +206,7 @@ end run`
       if (fileStat.size > maxBytes) {
         throw new Error(`attachment exceeds maxBytes ${maxBytes}`)
       }
+      await hooks?.afterInitialStat?.()
       const bytes = Buffer.alloc(fileStat.size)
       let offset = 0
       while (offset < bytes.byteLength) {
@@ -394,7 +396,7 @@ import {
   stageTemporaryAttachment,
 } from node
 
-export { isDarwin }
+export { isDarwin, readBoundedRegularFile }
 
 export class DeliveryJobTracker {
   private readonly jobs = new Map<string, DeliveryJob>()
