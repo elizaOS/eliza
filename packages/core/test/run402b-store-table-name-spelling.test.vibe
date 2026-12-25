@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { storeTableText } from "../src/runtime/store.vibe"
+
+it("A store table reads past its spelling", () => {
+  assert.strictEqual(storeTableText(" mes\u2066sages "), "messages")
+  assert.strictEqual(storeTableText("docu\u2069ment_fragments"), "document_fragments")
+  assert.strictEqual(storeTableText("a\u206asc"), "asc")
+  assert.strictEqual(storeTableText("\u2066\u200b"), "")
+  // An all-invisible table name cleans to empty and is passed verbatim by
+  // get/count/delete (never rewritten to "messages"), so a destructive
+  // delete can never land on the messages table by fallback.
+  assert.strictEqual(storeTableText("de\u2069sc"), "desc")
+})

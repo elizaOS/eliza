@@ -24,6 +24,14 @@ import { Host } from "./host.vibe"
 import type { RuntimeKernel } from "./kernel.vibe"
 import { SingleFlightMemo } from "./single-flight-memo.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function storeTableText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+
+
 const READ_MEMO_TTL_MS = 1_000
 const READ_MEMO_MAX_ENTRIES = 1_000
 const ROOM_MESSAGES_MEMO_MIN_WINDOW = 50
@@ -673,7 +681,7 @@ export effect function getComponents(entityId: UUID, worldId?: UUID, sourceEntit
 }
 
 function coalescibleLimit(params: GetMemoriesParams): number | null {
-  if (params.tableName !== "messages" || !params.roomId) return null
+  if (storeTableText(params.tableName) !== "messages" || !params.roomId) return null
   if (
     params.entityId !== undefined
     || params.authorEntityIds !== undefined
@@ -686,7 +694,7 @@ function coalescibleLimit(params: GetMemoriesParams): number | null {
     || params.end !== undefined
     || params.metadata !== undefined
     || params.textContains !== undefined
-    || params.orderDirection === "asc"
+    || (params.orderDirection !== undefined && storeTableText(params.orderDirection) === "asc")
     || params.includeEmbedding !== undefined
     || params.accessContext !== undefined
   ) {
@@ -729,7 +737,7 @@ export effect function getMemories(params: GetMemoriesParams): Memory[]!StoreFai
   const requested = coalescibleLimit(params)
   if (requested !== null && params.roomId) return try coalesceRoomMessagesScan(params, requested, params.roomId)
   const current = try adapter()
-  return try foreign(() => current.getMemories({ ...params, limit: params.limit ?? params.count, tableName: params.tableName }))
+  return try foreign(() => current.getMemories({ ...params, limit: params.limit ?? params.count, tableName: storeTableText(params.tableName) || params.tableName, ...(params.orderDirection ? { orderDirection: (storeTableText(params.orderDirection) === "asc" || storeTableText(params.orderDirection) === "desc" ? storeTableText(params.orderDirection) : params.orderDirection) as "asc" | "desc" } : {}) }))
 }
 
 effect function readMemoryPartition(
@@ -792,8 +800,8 @@ export effect function clearAllAgentMemories(): void!StoreFailure!RuntimeKernel 
 
 export effect function deleteAllMemories(roomIds: UUID[], tableName: string): void!StoreFailure!RuntimeKernel {
   const current = try adapter()
-  try foreign(() => current.deleteAllMemories(roomIds, tableName))
-  if (tableName === "messages") {
+  try foreign(() => current.deleteAllMemories(roomIds, storeTableText(tableName) || tableName))
+  if (storeTableText(tableName) === "messages") {
     const { roomMessagesMemo } = try Store
     for (const roomId of roomIds) roomMessagesMemo.invalidate(roomId)
   }
@@ -802,13 +810,13 @@ export effect function deleteAllMemories(roomIds: UUID[], tableName: string): vo
 export effect function countMemories(roomIdOrParams: | UUID | { roomId?: UUID; roomIds?: UUID[]; unique?: boolean; tableName?: string; entityId?: UUID; agentId?: UUID; metadata?: Record<string, unknown>; }, unique?: boolean, tableName?: string): number!StoreFailure!RuntimeKernel {
   const current = try adapter()
   if (typeof roomIdOrParams === "string") {
-    return try foreign(() => current.countMemories({ roomIds: [roomIdOrParams], unique, tableName: tableName ?? "messages" }))
+    return try foreign(() => current.countMemories({ roomIds: [roomIdOrParams], unique, tableName: tableName ? storeTableText(tableName) || tableName : "messages" }))
   }
   return try foreign(() =>
     current.countMemories({
       roomIds: roomIdOrParams.roomIds ?? (roomIdOrParams.roomId ? [roomIdOrParams.roomId] : undefined),
       unique: roomIdOrParams.unique,
-      tableName: roomIdOrParams.tableName ?? "messages",
+      tableName: roomIdOrParams.tableName ? storeTableText(roomIdOrParams.tableName) || roomIdOrParams.tableName : "messages",
       entityId: roomIdOrParams.entityId,
       agentId: roomIdOrParams.agentId,
       metadata: roomIdOrParams.metadata,
