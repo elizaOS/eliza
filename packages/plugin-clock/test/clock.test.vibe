@@ -465,3 +465,18 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
 })
+
+journey(`Toggle an alarm and pause a timer by the label as typed, past its curly apostrophe and spacing (${stories.manage}; ${stories.timers})`, async (dir) => {
+  const agent = await startAgent(dir)
+  const set = await agent.act(clockAlarmActionName, { action: "create", hour: 7, minute: 30, label: "Mom\u2019s wake up" })
+  assert.isTrue(set.success, set.text)
+  const toggled = await agent.act(clockAlarmActionName, { action: "toggle", label: "mom's  wake up" })
+  assert.isTrue(toggled.success, toggled.text)
+  assert.deepInclude((await run(agent.phone.snapshot())).alarms.items[0], { label: "Mom\u2019s wake up", enabled: false })
+  const timer = await agent.act(clockTimerActionName, { action: "start", durationSeconds: 600, label: "Mom\u2019s tea" })
+  assert.isTrue(timer.success, timer.text)
+  const paused = await agent.act(clockTimerActionName, { action: "pause", label: "mom's  tea" })
+  assert.isTrue(paused.success, paused.text)
+  assert.deepInclude((await run(agent.phone.snapshot())).timers.items[0], { label: "Mom\u2019s tea", status: "Paused" })
+  await agent.stop()
+})
