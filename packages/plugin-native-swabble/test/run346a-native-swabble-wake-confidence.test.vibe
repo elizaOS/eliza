@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { observeWakeWord } from "../src/index.vibe"
+
+describe("observeWakeWord confidence bound", () => {
+  it.effect("forwards no wake word by a confidence outside [0, 1]", effect () => {
+    const lease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+    const forwarded: number[] = []
+    let handler: ((event: never) => void) | undefined
+    const port = {
+      addListener: async (_name: string, listener: (event: never) => void) => {
+        handler = listener
+        return { remove: async () => undefined }
+      },
+    }
+    try scoped(effect {
+      try observeWakeWord(() => lease, (event) => { forwarded.push(event.confidence ?? -1) }, port as never)
+      handler?.({ wakeWord: "hey eliza", command: "play", transcript: "hey eliza play", postGap: 0.2, confidence: 1.5 } as never)
+      handler?.({ wakeWord: "hey eliza", command: "play", transcript: "hey eliza play", postGap: 0.2, confidence: 0.9 } as never)
+    })
+    try Effect.try(() => assert.deepStrictEqual(forwarded, [0.9]))
+  })
+})
