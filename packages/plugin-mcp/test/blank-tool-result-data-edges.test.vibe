@@ -1,0 +1,70 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { mcpToolResultDataId, mcpToolResultDataText, mcpToolResultDataName, mcpToolResultDataValue, mcpToolResultDataPayload } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpToolResultDataText("\u200b"), undefined)
+  assert.strictEqual(mcpToolResultDataText("\u2800"), undefined)
+  assert.strictEqual(mcpToolResultDataText("\uFFFC"), undefined)
+  assert.strictEqual(mcpToolResultDataText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpToolResultDataText("\u11A7"), undefined)
+  assert.strictEqual(mcpToolResultDataText("\u11FF"), undefined)
+  assert.strictEqual(mcpToolResultDataText("\u0301"), undefined)
+  assert.strictEqual(mcpToolResultDataText("\uFFFF"), undefined)
+  assert.strictEqual(mcpToolResultDataText("\uD800"), undefined)
+  assert.strictEqual(mcpToolResultDataText("\uE000"), undefined)
+  assert.strictEqual(mcpToolResultDataText("\u0378"), undefined)
+  assert.strictEqual(mcpToolResultDataText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpToolResultDataText("report\u200b"), "report")
+  assert.strictEqual(mcpToolResultDataText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpToolResultDataText("status"), "status")
+  assert.strictEqual(mcpToolResultDataText("class"), "class")
+  assert.strictEqual(mcpToolResultDataText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpToolResultDataText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpToolResultDataText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no MCP tool result data with blank-rendering edges", () => {
+  assert.strictEqual(mcpToolResultDataText("done"), "done")
+  assert.strictEqual(mcpToolResultDataText("\u200b"), undefined)
+  assert.strictEqual(mcpToolResultDataId("done"), "done")
+  assert.strictEqual(mcpToolResultDataName("\u200bquery\u200b"), "query")
+  assert.deepStrictEqual(mcpToolResultDataPayload("\u200bdone\u2800", { "\u200bquery": "\u200bShip\u200b", count: 2 }), { text: "done", structuredContent: { query: "Ship", count: 2 } })
+  assert.deepStrictEqual(mcpToolResultDataValue({ query: "exact", "\u200bquery": "edged" }), { query: "exact" })
+  assert.deepStrictEqual(mcpToolResultDataValue({ "qu\u200bery": 1 }), { "qu\u200bery": 1 })
+  assert.strictEqual(Object.hasOwn(mcpToolResultDataValue({ "__proto__\u200b": 1 }) as object, "__proto__"), true)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpToolResultDataText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpToolResultDataText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpToolResultDataText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpToolResultDataText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpToolResultDataText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpToolResultDataText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpToolResultDataText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(mcpToolResultDataText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpToolResultDataText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(mcpToolResultDataText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(mcpToolResultDataText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(mcpToolResultDataText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(mcpToolResultDataText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(mcpToolResultDataText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(mcpToolResultDataText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(mcpToolResultDataText("\u180B"), undefined)
+  assert.strictEqual(mcpToolResultDataText("\u034F"), undefined)
+})
+
+it("a dangling mark does not anchor a selector or extender", () => {
+  assert.strictEqual(mcpToolResultDataText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(mcpToolResultDataText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(mcpToolResultDataText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(mcpToolResultDataText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("grapheme keys survive and all-blank keys are dropped", () => {
+  assert.deepStrictEqual(mcpToolResultDataValue({ "\u2764\uFE0F": 1, "\u2764": 2 }), { "\u2764\uFE0F": 1, "\u2764": 2 })
+  assert.deepStrictEqual(mcpToolResultDataValue({ "1\uFE0F\u20E3": 1, "1": 2 }), { "1\uFE0F\u20E3": 1, "1": 2 })
+  assert.deepStrictEqual(mcpToolResultDataValue({ "\u200b": 1, query: "Ship" }), { query: "Ship" })
+  assert.strictEqual(mcpToolResultDataName("\u2764\uFE0F"), "\u2764\uFE0F")
+})
