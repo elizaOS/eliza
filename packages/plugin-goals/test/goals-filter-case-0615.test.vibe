@@ -1,0 +1,40 @@
+// spec/goals/index.md, "Only the owner's goals are returned in the selected status group"
+import { assert, it } from "@effect/vitest"
+import { goalRoutes } from "../src/routes.vibe"
+import { inMemoryGoalDirectory } from "../src/store.vibe"
+
+it.effect("a goals filter written in any letter case selects its status group (spec/goals/index.md, \"Only the owner's goals are returned in the selected status group\")", effect () => {
+  const ownerId = "owner-1"
+  const directory = try inMemoryGoalDirectory({
+    goals: [
+      { ownerId, goalId: "goal-active", title: "Active goal", goalStatus: "GoalActive", goalReview: "OnTrack" },
+      { ownerId, goalId: "goal-archived", title: "Archived goal", goalStatus: "GoalArchived", goalReview: "ReviewIdle" },
+    ],
+  })
+  const routes = goalRoutes(async () => ({ ownerId, directory }))
+  const list = routes[0]
+  const ask = (filter: string) => tryPromise(() => list.handler({
+    parameters: new Map(),
+    query: new Map([["filter", filter]]),
+    body: undefined,
+  }))
+  const active = try ask("ACTIVE")
+  const archived = try ask("Archived")
+  const all = try ask("ALL")
+  const unknown = try ask("paused")
+  try Effect.try(() => {
+    const activeBody = active.body as { readonly filter: string; readonly goals: readonly { readonly goalId: string }[] }
+    const archivedBody = archived.body as { readonly filter: string; readonly goals: readonly { readonly goalId: string }[] }
+    const allBody = all.body as { readonly filter: string; readonly goals: readonly { readonly goalId: string }[] }
+    assert.strictEqual(active.status, 200)
+    assert.strictEqual(activeBody.filter, "ActiveGoals")
+    assert.deepStrictEqual(activeBody.goals.map((goal) => goal.goalId), ["goal-active"])
+    assert.strictEqual(archived.status, 200)
+    assert.strictEqual(archivedBody.filter, "ArchivedGoals")
+    assert.deepStrictEqual(archivedBody.goals.map((goal) => goal.goalId), ["goal-archived"])
+    assert.strictEqual(all.status, 200)
+    assert.strictEqual(allBody.filter, "AllGoals")
+    assert.deepStrictEqual(allBody.goals.map((goal) => goal.goalId).sort(), ["goal-active", "goal-archived"])
+    assert.strictEqual(unknown.status, 400)
+  })
+})
