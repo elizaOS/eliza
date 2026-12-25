@@ -9,6 +9,21 @@ import {
   plausibleTime,
   RULE_BASE,
 } from "./policy.mjs";
+// eslint-disable-next-line no-control-regex
+export function protectionText(value) {
+  return String(value).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+}
+
+export function protectionPage(value) {
+  const text = protectionText(value);
+  return text === String(value).trim() ? text.replace(/^\.?\//, "") : "";
+}
+
+export function protectionAlarm(value) {
+  const text = protectionText(value);
+  return text === String(value).trim() ? text : "";
+}
+
 /** Install one shared protection engine inside a host-owned extension worker.
  * `neverBlock` lists reviewed hosts (confirmed feed false positives) that no threat rule
  * blocks or redirects, with their subdomains; it comes only from trusted host composition. */
@@ -18,14 +33,19 @@ export function installBrowserProtection({
   advisory,
   feeds,
   neverBlock = [],
-  warningPage = "warning.html",
-  refreshAlarm = "eliza-protection-refresh",
-  exceptionAlarm = "eliza-protection-exception",
+  warningPage: rawWarningPage = "warning.html",
+  refreshAlarm: rawRefreshAlarm = "eliza-protection-refresh",
+  exceptionAlarm: rawExceptionAlarm = "eliza-protection-exception",
 }) {
+  const warningPage = protectionPage(rawWarningPage);
+  const refreshAlarm = protectionAlarm(rawRefreshAlarm);
+  const exceptionAlarm = protectionAlarm(rawExceptionAlarm);
+  if (!refreshAlarm || !exceptionAlarm || refreshAlarm === exceptionAlarm)
+    throw Error("Protection alarm names must be distinct");
   if (!Array.isArray(feeds) || !feeds.length || feeds.length > 8)
     throw Error("Protection feeds are required");
   const excluded = neverBlockHosts(neverBlock);
-  if (!/^[a-z][a-z0-9-]*\.html$/.test(warningPage))
+  if (!/^[A-Za-z][A-Za-z0-9-]*\.html$/.test(warningPage))
     throw Error("Invalid warning page");
   const chrome = chromeApi,
     fetch = fetchImpl,
@@ -36,7 +56,7 @@ export function installBrowserProtection({
   const HOUR = 3600000;
   async function source(feed) {
     const { domains, downloadedAt, publishedAt } = await downloadThreatFeed(
-      { ...feed, mirror: feed.mirror ?? feed.id === "phishing" },
+      { ...feed, id: typeof feed.id === "string" ? protectionText(feed.id).toLowerCase() : feed.id, mirror: feed.mirror ?? protectionText(feed.id ?? "").toLowerCase() === "phishing" },
       { fetchImpl: fetch },
     );
     const publication = plausibleTime(publishedAt, downloadedAt)
