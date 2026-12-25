@@ -20,7 +20,37 @@ import { heardOf } from proved
 export type { ReplyWindow }
 
 const fillers: ReadonlySet<string> = new Set(["um", "uh", "uhh", "uhm", "umm", "hmm", "hm", "mm", "mmm", "er", "erm", "ah", "eh"])
-const annotation = /\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|[♪♫][^♪♫]*[♪♫]?/g
+const annotation = /\*[^*]*\*|[♪♫][^♪♫]*[♪♫]?/g
+
+function withoutAnnotations(text: string): string {
+  let out = ""
+  let index = 0
+  while (index < text.length) {
+    const opener = text[index]
+    if (opener === "(" || opener === "[") {
+      const closer = opener === "(" ? ")" : "]"
+      let depth = 0
+      let end = index
+      for (; end < text.length; end++) {
+        if (text[end] === opener) depth++
+        else if (text[end] === closer) {
+          depth--
+          if (depth === 0) break
+        }
+      }
+      if (end >= text.length) {
+        out += text.slice(index)
+        break
+      }
+      out += " "
+      index = end + 1
+      continue
+    }
+    out += opener
+    index++
+  }
+  return out.replace(annotation, " ")
+}
 const openAnnotation = /^[[(*][^\])*]*$/
 const wordPattern = /[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu
 
@@ -29,7 +59,7 @@ export function wordsOf(text: string): string[] {
 }
 
 export function spokenWordsOf(text: string): string[] {
-  return wordsOf(text.replace(annotation, " "))
+  return wordsOf(withoutAnnotations(text))
 }
 
 export function isFillerWord(word: string): boolean {
@@ -42,11 +72,11 @@ export function isFillerOnly(words: readonly string[]): boolean {
 
 export function isNonSpeechVoiceTranscript(transcript: string): boolean {
   const text = transcript.trim()
-  return text.length > 0 && text.replace(annotation, "").trim().length === 0
+  return text.length > 0 && withoutAnnotations(text).trim().length === 0
 }
 
 export function mayBecomeNonSpeechVoiceTranscript(transcript: string): boolean {
-  const rest = transcript.replace(annotation, "").trim()
+  const rest = withoutAnnotations(transcript).trim()
   return rest === "" ? transcript.trim().length > 0 : openAnnotation.test(rest)
 }
 

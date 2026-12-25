@@ -132,3 +132,12 @@ it.effect("Report what of an interrupted reply I heard: the route, the body and 
     ])
   })
 })
+
+it.effect("Filler, sound annotations and the assistant's own echo are never a turn: nested annotations stay non-speech", () => effect {
+  try Effect.try(() => {
+    assert.deepStrictEqual(spokenWordsOf("(music (soft) playing)"), [])
+    assert.deepStrictEqual(spokenWordsOf("[music [soft] playing] hello"), ["hello"])
+    assert.strictEqual(isNonSpeechVoiceTranscript("[music [soft] playing]"), true)
+    assert.deepStrictEqual(spokenWordsOf("(wait stop"), ["wait", "stop"])
+  })
+})
