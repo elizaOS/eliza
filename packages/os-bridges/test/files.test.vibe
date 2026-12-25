@@ -206,3 +206,21 @@ it.live("Move only what I reviewed, trash and restore it, erase Trash only when 
     },
   ))
 })
+
+it.live("Confirm no share or open handed over a different number of files (spec/os/android/files/handoff.md, \"Story: Open or share a file without granting write\")", () => effect {
+  const phone = device(["a.txt", "b.txt"])
+  const honest = androidFiles(phone)
+  const shareMore = filesClient({ ...honest, storageShare: async () => ({ status: "opened", count: 3 }) })
+  const shareFewer = filesClient({ ...honest, storageShare: async () => ({ status: "opened", count: 1 }) })
+  const openTwo = filesClient({ ...honest, storageOpen: async () => ({ status: "opened", count: 2 }) })
+  const refusedShareMore = try refusal(() => shareMore.storageShare({ paths: ["a.txt", "b.txt"] }))
+  const refusedShareFewer = try refusal(() => shareFewer.storageShare({ paths: ["a.txt", "b.txt"] }))
+  const refusedOpenTwo = try refusal(() => openTwo.storageOpen({ path: "a.txt" }))
+  const shared = try promise(() => filesClient(honest).storageShare({ paths: ["a.txt", "b.txt"] }))
+  const opened = try promise(() => filesClient(honest).storageOpen({ path: "a.txt" }))
+  const gone = try promise(() => filesClient(honest).storageOpen({ path: "gone.txt" }))
+  try Effect.try(() => assert.deepStrictEqual(
+    [refusedShareMore, refusedShareFewer, refusedOpenTwo, shared, opened, gone],
+    ["malformed storageShare", "malformed storageShare", "malformed storageOpen", { status: "opened", count: 2 }, { status: "opened", count: 1 }, { status: "missing", message: "This item is no longer there." }],
+  ))
+})
