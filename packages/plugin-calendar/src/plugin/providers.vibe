@@ -34,7 +34,8 @@ export interface CalendarProviderPort {
 }
 
 export function eventVersion(event: CalendarEvent): string {
-  return typeof event.metadata.etag === "string" && event.metadata.etag !== "" ? event.metadata.etag : event.updatedAt
+  const etag = typeof event.metadata.etag === "string" ? event.metadata.etag.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() : ""
+  return etag !== "" ? etag : event.updatedAt
 }
 
 export function ownerRole(event: CalendarEvent, accountEmail: string | null): OwnerRole {

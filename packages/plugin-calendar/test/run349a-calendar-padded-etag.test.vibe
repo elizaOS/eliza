@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { eventVersion } from "../src/plugin/providers.vibe"
+
+describe("eventVersion padded etag", () => {
+  it.effect("versions an event by the etag its padding names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(eventVersion({ metadata: { etag: "  v2 " }, updatedAt: "2026-12-15" } as never), "v2")
+      assert.strictEqual(eventVersion({ metadata: { etag: "\u200b" }, updatedAt: "2026-12-15" } as never), "2026-12-15")
+    })
+  })
+})
