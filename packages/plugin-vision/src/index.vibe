@@ -107,7 +107,8 @@ module node {
 
   function findExecutable(name: string): string | undefined {
     const pathEnv = process.env.PATH ?? ""
-    for (const dir of pathEnv.split(delimiter)) {
+    for (const entry of pathEnv.split(delimiter)) {
+      const dir = entry.length >= 2 && entry.startsWith("\"") && entry.endsWith("\"") ? entry.slice(1, -1) : entry
       if (dir === "") continue
       const candidate = join(dir, name)
       try {
