@@ -66,14 +66,14 @@ export effect function currentLocationWatch() {
 
 export effect function registerLocationWatch(watchId: string, grant: LocationGrant) {
   const watch = try Machine
-  return watch.send({ type: "registerWatch", watchId, grant }) catch effect () => {
+  return watch.send({ type: "registerWatch", watchId: watchId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufe00-\ufe0f\ufeff]/gu, ""), grant }) catch effect () => {
     throw new LocationWatchRefused({ reason: `Cannot register location watch "${watchId}" with grant ${grant}.` })
   }
 }
 
 export effect function clearLocationWatch(watchId: string) {
   const watch = try Machine
-  return watch.send({ type: "clearWatch", watchId }) catch effect () => {
+  return watch.send({ type: "clearWatch", watchId: watchId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufe00-\ufe0f\ufeff]/gu, "") }) catch effect () => {
     throw new LocationWatchRefused({ reason: `Cannot clear location watch "${watchId}".` })
   }
 }
