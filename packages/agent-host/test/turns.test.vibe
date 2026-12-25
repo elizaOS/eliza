@@ -2501,6 +2501,25 @@ it.effect(`A calendar change is reported at the time it got, and the model is as
     reply("I pushed the reminder to Friday and also booked the dentist from 8 AM to 9 AM.", [changed("e1")]),
     reply("I pushed the reminder to Friday and your dentist was booked from 8 AM to 9 AM.", [changed("e1")]),
   ], [own, own, own, own, own, own, own, own]))
+  const atHours = (id: string, startAt: string, endAt: string): ActionResult => ({
+    ...changed(id),
+    data: { event: { ...(changed(id).data?.event as object), startAt, endAt } },
+  })
+  const noon = atHours("noon", "2030-03-04T19:00:00.000Z", "2030-03-04T20:00:00.000Z")
+  const midnight = atHours("midnight", "2030-03-05T07:00:00.000Z", "2030-03-05T08:00:00.000Z")
+  try Effect.try(() => assert.deepStrictEqual([
+    reply("Done, your dentist is now 11–12 PM.", [noon]),
+    reply("Done, your dentist is now 11 AM–12 PM.", [noon]),
+    reply("Done, your dentist is now 11 PM–12 PM.", [noon]),
+    reply("Done, your dentist is now 11–12 AM.", [midnight]),
+    reply("Done, your dentist is now 11 AM–12 AM.", [midnight]),
+  ], [
+    "Done, your dentist is now 11–12 PM.",
+    "Done, your dentist is now 11 AM–12 PM.",
+    own,
+    "Done, your dentist is now 11–12 AM.",
+    own,
+  ]))
 })
 
 it.effect(`A reply that copies the phone's earlier answer while this message's request waits for the phone gives way to the request's own words (spec/agent/conversation/planning.md, "A reply that repeats an earlier answer of the phone while this message's request still waits for the phone is asked for again, and the request's own words are the last resort")`, effect () => {
