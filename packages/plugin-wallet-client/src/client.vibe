@@ -49,7 +49,7 @@ function endpointUrl(baseUrl: string, path: string): string {
 }
 
 export function createWalletClient(options: WalletClientOptions = {}): WalletClient {
-  const baseUrl = options.baseUrl ?? ""
+  const baseUrl = (options.baseUrl ?? "").trim()
   const token = options.token
 
   effect function request<A>(
