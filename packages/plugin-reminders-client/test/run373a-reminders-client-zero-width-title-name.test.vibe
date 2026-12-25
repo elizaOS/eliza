@@ -1,0 +1,37 @@
+import { assert, describe, it } from "@effect/vitest"
+import { reminderWriteRequest } from "../src/requests.vibe"
+
+module node {
+  /** @throws {never} */
+  export function decodedJson(bytes: Uint8Array): unknown {
+    try {
+      return JSON.parse(new TextDecoder().decode(bytes))
+    } catch {
+      return undefined
+    }
+  }
+}
+import { decodedJson } from node
+
+describe("reminder zero-width title and list name", () => {
+  it.effect("writes a reminder and list under the title and name their zero-width characters hide", effect () => {
+    const bodyOf = (request: ReturnType<typeof reminderWriteRequest>) =>
+      request.body._tag === "Uint8Array" ? decodedJson(request.body.body) : undefined
+    const created = bodyOf(reminderWriteRequest({ kind: "createItem", item: { title: "Buy mi\u200blk" } }, "idem-1"))
+    const renamed = bodyOf(reminderWriteRequest({ kind: "updateItem", id: "rem-1", item: { title: "Buy oat mi\u200blk" } }, "idem-2"))
+    const listed = bodyOf(reminderWriteRequest({ kind: "createList", list: { name: "Err\u200bands" } }, "idem-3"))
+    const relisted = bodyOf(reminderWriteRequest({ kind: "updateList", id: "list-1", list: { name: "Off\u200bice" } }, "idem-4"))
+    const blankCreated = bodyOf(reminderWriteRequest({ kind: "createItem", item: { title: "\u2060 " } }, "idem-5"))
+    const blankRenamed = bodyOf(reminderWriteRequest({ kind: "updateItem", id: "rem-1", item: { title: "\u200b" } }, "idem-6"))
+    const blankListed = bodyOf(reminderWriteRequest({ kind: "createList", list: { name: "\u00ad" } }, "idem-7"))
+    try Effect.try(() => {
+      assert.deepStrictEqual(created, { title: "Buy milk", idempotencyKey: "idem-1" })
+      assert.deepStrictEqual(blankCreated, { idempotencyKey: "idem-5" })
+      assert.deepStrictEqual(blankRenamed, { idempotencyKey: "idem-6" })
+      assert.deepStrictEqual(blankListed, { idempotencyKey: "idem-7" })
+      assert.deepStrictEqual(renamed, { title: "Buy oat milk", idempotencyKey: "idem-2" })
+      assert.deepStrictEqual(listed, { name: "Errands", idempotencyKey: "idem-3" })
+      assert.deepStrictEqual(relisted, { name: "Office", idempotencyKey: "idem-4" })
+    })
+  })
+})
