@@ -553,7 +553,9 @@ export effect function ensureTaskWorkdir(
   const root = baseRoot ?? defaultWorkspacesRoot()
   const normalized = taskSlug.replace(/[^a-zA-Z0-9._-]+/gu, "-").replace(/^[.-]+|[.-]+$/gu, "")
   const safeSlug = normalized
-    ? normalized === taskSlug && normalized === normalized.toLowerCase()
+    ? normalized === taskSlug &&
+        normalized === normalized.toLowerCase() &&
+        !/-[0-9a-f]{8}$/u.test(normalized)
       ? normalized
       : `${normalized}-${sha256Hex(taskSlug).slice(0, 8)}`
     : `task-${sha256Hex(taskSlug).slice(0, 8)}`
