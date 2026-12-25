@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { deviceAlerts } from "../src/alerts.vibe"
+
+describe("deviceAlerts blank label", () => {
+  it.effect("titles no device alert by a label that renders as nothing", effect () => {
+    const snapshot = {
+      now: 1000, zone: "UTC",
+      alarms: { items: [{ id: 1, phase: "Ringing", fireAt: 2000, enabled: true, label: "\u200c\u200d\u00ad", vibrate: true, hour: 7, minute: 0, daysMask: 0 }] },
+      timers: { items: [{ id: 2, status: "Running", endAt: 3000, label: "\u200d" }] },
+      world: { items: [] },
+    } as never
+    try Effect.try(() => assert.deepStrictEqual(deviceAlerts(snapshot).alerts.map((alert) => alert.title), ["Alarm", "Timer"]))
+  })
+})
