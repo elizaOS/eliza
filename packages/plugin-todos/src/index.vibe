@@ -172,9 +172,17 @@ export effect function createTodoItem(ownerId: string, key: string, content: str
   return try store.mutate(ownerId, { type: "createTodo", key, content: content.trim(), affirmed })
 }
 
+export function todoStatusOf(value: string): TodoStatus | undefined {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleaned = value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  return Object.hasOwn(statusMarks, cleaned) ? cleaned as TodoStatus : undefined
+}
+
 export effect function setTodoItemStatus(ownerId: string, key: string, target: string, todoId: number, status: TodoStatus, at = Date.now()) {
   const store = try TodoStore
-  return try store.mutate(ownerId, { type: "setTodoStatus", key, content: target, todoId, status, at })
+  const cleanedStatus = todoStatusOf(status)
+  if (cleanedStatus === undefined) throw new TodoMutationRejected({ ownerId, reason: `Unknown todo status "${status}".` })
+  return try store.mutate(ownerId, { type: "setTodoStatus", key, content: target, todoId, status: cleanedStatus, at })
 }
 
 export effect function renameTodoItem(ownerId: string, key: string, target: string, todoId: number, renamed: string) {
