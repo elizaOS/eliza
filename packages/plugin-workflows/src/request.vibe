@@ -42,6 +42,22 @@ export function confirmationAnswer(words: string, name?: string): "none" | "yes"
   return outside.length <= 8 ? "yes" : "none"
 }
 
+function pluralWordVariants(word: string): string[] {
+  const variants = new Set([word, `${word}s`, `${word}es`])
+  if (/[^aeiou]y$/u.test(word)) variants.add(`${word.slice(0, -1)}ies`)
+  if (/ies$/u.test(word) && word.length > 4) variants.add(`${word.slice(0, -3)}y`)
+  if (/es$/u.test(word) && word.length > 4) variants.add(word.slice(0, -2))
+  if (/s$/u.test(word) && word.length > 3 && !/(?:ss|us|is)$/u.test(word) && !["news", "series", "species"].includes(word)) variants.add(word.slice(0, -1))
+  return [...variants]
+}
+
+function pluralQueryVariants(query: string): string[] {
+  const words = query.split(" ")
+  const last = words[words.length - 1] ?? ""
+  if (!/^\p{L}+$/u.test(last)) return [query]
+  return pluralWordVariants(last).map((variant) => [...words.slice(0, -1), variant].join(" "))
+}
+
 export function nameMatchTier(stored: string, reference: string, folded = false): "exact" | "bare" | "partial" | undefined {
   const name = spokenName(folded ? foldLatinMarks(stored) : stored)
   const given = spokenName(folded ? foldLatinMarks(reference) : reference)
@@ -49,10 +65,9 @@ export function nameMatchTier(stored: string, reference: string, folded = false)
   if (name === given) return "exact"
   const query = withoutFiller(given)
   if (withoutFiller(name) === query) return "bare"
-  const plural = /\p{L}{4,}$/u.test(query) ? "(?:e?s)?" : ""
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const escaped = pluralQueryVariants(query).map((variant) => variant.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")
   try {
-    return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}${plural}(?![\\p{L}\\p{N}])`, "u").test(name) ? "partial" : undefined
+    return new RegExp(`(?<![\\p{L}\\p{N}])(?:${escaped})(?![\\p{L}\\p{N}])`, "u").test(name) ? "partial" : undefined
   } catch {
     return undefined
   }
