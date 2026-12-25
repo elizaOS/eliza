@@ -6,6 +6,14 @@ import {
 } from "./studio.ts";
 import { Icon, IconButton, Tooltip, type IconName } from "./text.tsx";
 
+// eslint-disable-next-line no-control-regex
+export function topBarNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+
+
 const PIPELINE_DOT: Record<Exclude<StageState, "running">, string> = {
   idle: "bg-border", todo: "bg-warn", active: "bg-primary", ok: "bg-ok", bad: "bg-destructive",
 };
@@ -22,17 +30,17 @@ const MODES: { id: StudioView; label: string; icon: IconName; needsComponents?: 
   { id: "prototypes", label: "Prototypes", icon: "prototype" },
 ];
 
-function pipelineHeadline(steps: PipelineStep[]): { text: string; state: StageState } {
-  const running = steps.find((s) => s.state === "running");
+export function pipelineHeadline(steps: PipelineStep[]): { text: string; state: StageState } {
+  const running = steps.find((s) => topBarNameText(s.state) === "running");
   if (running) return { text: `${running.name}…`, state: "running" };
-  const bad = steps.find((s) => s.state === "bad");
+  const bad = steps.find((s) => topBarNameText(s.state) === "bad");
   if (bad) return { text: bad.label, state: "bad" };
-  const active = steps.find((s) => s.state === "active");
+  const active = steps.find((s) => topBarNameText(s.state) === "active");
   if (active) return { text: active.label, state: "active" };
-  const todo = steps.find((s) => s.state === "todo" && s.count > 0);
+  const todo = steps.find((s) => topBarNameText(s.state) === "todo" && s.count > 0);
   if (todo) return { text: todo.label, state: "todo" };
-  const check = steps.find((s) => s.name === "Check");
-  if (check?.state === "ok") return { text: "All green", state: "ok" };
+  const check = steps.find((s) => topBarNameText(s.name) === "Check");
+  if (check !== undefined && topBarNameText(check.state) === "ok") return { text: "All green", state: "ok" };
   return { text: "In step", state: "idle" };
 }
 
@@ -42,10 +50,10 @@ export function TopBar({ onPublish, onDiscard }: { onPublish: () => void; onDisc
   const dirty = dirtySpecs();
   const steps = pipelineSteps();
   const review = snap?.review.length ?? 0;
-  const running = snap?.session.job && snap.session.job !== "Idle";
+  const running = snap?.session.job && topBarNameText(snap.session.job) !== "Idle";
   const hasComponents = !!S.components;
   const dark = isDarkTheme();
-  const activeProject = S.projects.find((p) => p.id === S.project)?.name ?? snap?.project.name ?? "Vibestack Studio";
+  const activeProject = S.projects.find((p) => topBarNameText(p.id) === topBarNameText(S.project))?.name ?? snap?.project.name ?? "Vibestack Studio";
   const blocking = failing(snap?.check?.results).length;
   const visibleModes = MODES.filter((m) => !m.needsComponents || hasComponents);
   const openProtoNotes = S.prototypes?.notes.length ?? 0;
@@ -78,7 +86,7 @@ export function TopBar({ onPublish, onDiscard }: { onPublish: () => void; onDisc
         <span aria-hidden className="h-4 w-px bg-border" />
         <div role="tablist" aria-label="Workspace mode" className="flex items-center gap-0.5 rounded-md bg-muted p-0.5">
           {visibleModes.map((m) => {
-            const active = S.view === m.id;
+            const active = topBarNameText(S.view) === m.id;
             return (
               <button key={m.id} type="button" role="tab" aria-selected={active}
                 onClick={() => setView(m.id)}
@@ -86,7 +94,7 @@ export function TopBar({ onPublish, onDiscard }: { onPublish: () => void; onDisc
                   active ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
                 <Icon name={m.icon} className="size-3.5" />
                 <span>{m.label}</span>
-                {m.id === "prototypes" && openProtoNotes > 0 && (
+                {topBarNameText(m.id) === "prototypes" && openProtoNotes > 0 && (
                   <span className="text-muted-foreground tabular-nums">{openProtoNotes}</span>
                 )}
               </button>
@@ -112,19 +120,19 @@ export function TopBar({ onPublish, onDiscard }: { onPublish: () => void; onDisc
       )}
 
       <div className="flex flex-none items-center gap-1">
-        {S.view === "specs" && (
+        {topBarNameText(S.view) === "specs" && (
           <IconButton
             name="code"
-            label={S.density === "quint" ? "Hide Quint blocks (Prose only)" : "Show Quint blocks"}
-            active={S.density === "quint"}
-            onClick={() => setDensity(S.density === "quint" ? "prose" : "quint")}
+            label={topBarNameText(S.density) === "quint" ? "Hide Quint blocks (Prose only)" : "Show Quint blocks"}
+            active={topBarNameText(S.density) === "quint"}
+            onClick={() => setDensity(topBarNameText(S.density) === "quint" ? "prose" : "quint")}
           />
         )}
         <IconButton name={dark ? "sun" : "moon"} label={dark ? "Switch to light theme" : "Switch to dark theme"} onClick={toggleTheme} />
-        <Tooltip label={snap?.session.job === "Checking" ? "Checking…" : "Run check"}>
+        <Tooltip label={snap?.session.job !== undefined && topBarNameText(snap.session.job) === "Checking" ? "Checking…" : "Run check"}>
           <Button data-story='spec/index.md, "Story: Check"' data-quint="check" variant="ghost" size="icon" aria-label="Run check" disabled={!can({ type: "check" })}
             className="size-7 text-muted-foreground hover:text-foreground" onClick={() => start("check")}>
-            {snap?.session.job === "Checking" ? <Spinner size="sm" label="Checking" className="size-3.5 text-primary" /> : <Icon name="play" className="size-3.5" />}
+            {snap?.session.job !== undefined && topBarNameText(snap.session.job) === "Checking" ? <Spinner size="sm" label="Checking" className="size-3.5 text-primary" /> : <Icon name="play" className="size-3.5" />}
           </Button>
         </Tooltip>
         <Tooltip label={snap?.app.script ? "App & activity" : "Build & activity"} align={dirty.length === 0 && review === 0 ? "right" : "center"}>
