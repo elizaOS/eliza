@@ -1,0 +1,48 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoCreateEchoText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoCreateEchoText("\u200b"), undefined)
+  assert.strictEqual(todoCreateEchoText("\u2800"), undefined)
+  assert.strictEqual(todoCreateEchoText("\uFFFC"), undefined)
+  assert.strictEqual(todoCreateEchoText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoCreateEchoText("\u11A7"), undefined)
+  assert.strictEqual(todoCreateEchoText("\u11FF"), undefined)
+  assert.strictEqual(todoCreateEchoText("\u0301"), undefined)
+  assert.strictEqual(todoCreateEchoText("\uFFFF"), undefined)
+  assert.strictEqual(todoCreateEchoText("\uD800"), undefined)
+  assert.strictEqual(todoCreateEchoText("\uE000"), undefined)
+  assert.strictEqual(todoCreateEchoText("\u0378"), undefined)
+  assert.strictEqual(todoCreateEchoText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoCreateEchoText("report\u200b"), "report")
+  assert.strictEqual(todoCreateEchoText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoCreateEchoText("status"), "status")
+  assert.strictEqual(todoCreateEchoText("class"), "class")
+  assert.strictEqual(todoCreateEchoText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoCreateEchoText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoCreateEchoText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("echo no blank-rendering to-do in a create reply", () => {
+  assert.strictEqual(todoCreateEchoText("Buy milk"), "Buy milk")
+  assert.strictEqual(todoCreateEchoText("\u200bBuy milk"), "Buy milk")
+  assert.strictEqual(todoCreateEchoText("\u200b"), undefined)
+  // Interior blank-rendering characters are preserved, matching the stored
+  // to-do a later list shows; only blank edges are cleaned.
+  assert.strictEqual(todoCreateEchoText("buy\u200bmilk"), "buy\u200bmilk")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoCreateEchoText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoCreateEchoText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoCreateEchoText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoCreateEchoText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoCreateEchoText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoCreateEchoText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoCreateEchoText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(todoCreateEchoText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoCreateEchoText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(todoCreateEchoText("\u180B"), undefined)
+  assert.strictEqual(todoCreateEchoText("\u034F"), undefined)
+})
