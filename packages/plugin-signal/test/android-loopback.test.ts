@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -1083,4 +1083,47 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.ok(linkErr instanceof SignalWireError)
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
+})
+
+it('never reuses a persisted message id when the stored counter is behind the messages (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = () => Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }))
+  const dir = mkdtempSync(join(tmpdir(), "eliza-signal-next-id-"))
+  try {
+    const stateFile = join(dir, "state.json")
+    writeFileSync(stateFile, JSON.stringify({
+      chats: [{
+        chat: "aci:alice", title: "Alice", kind: "DirectChat", unread: 0, pinned: false, muted: false,
+        archived: false, blocked: false, requestState: "Accepted", safetyState: "Verified",
+        disappearingSeconds: 0, isMember: true, isAdmin: false, adminOnly: false,
+      }],
+      messages: {
+        "aci:alice": [{
+          id: 99, chat: "aci:alice", senderId: "aci:alice", timestamp: 1700000005000,
+          text: "already here", out: false, reactions: [],
+        }],
+      },
+      privacy: {
+        readReceipts: true, typingIndicators: true, linkPreviews: true, sealedSender: true,
+        defaultDisappearingSeconds: 0, phoneNumberSharing: "contacts",
+      },
+      identityPublicKey: "",
+      peerIdentityKeys: {},
+      safetyNumbers: {},
+      nextMsgId: 2,
+    }))
+    const api = createSignalServiceHttpApi("https://signal.example.test", 10_000, { stateFile })
+    const signal = new AbortController().signal
+    await api.restore(JSON.stringify({
+      profile: { aci: "aci:owner", displayName: "Owner", deviceId: 1, deviceName: "Phone", mode: "PrimaryDevice", regLock: false },
+      password: "test-password",
+    }), signal)
+    const sent = await api.send("aci:alice", "new message", "key-next-id", [], signal)
+    assert.strictEqual(sent.id, 100)
+    const history = await api.history("aci:alice", "", 10, signal)
+    assert.deepStrictEqual(history.messages.map((message) => message.id), [100, 99])
+  } finally {
+    globalThis.fetch = originalFetch
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

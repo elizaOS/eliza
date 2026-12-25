@@ -339,6 +339,11 @@ function makeHttpContext(origin: string, timeoutMs: number, storage: SignalBacke
     }
     const nextId = readNum(loaded, "nextMsgId")
     if (nextId !== undefined && nextId > state.nextMsgId) state.nextMsgId = Math.trunc(nextId)
+    for (const rows of state.messages.values()) {
+      for (const row of rows) {
+        if (row.id >= state.nextMsgId) state.nextMsgId = row.id + 1
+      }
+    }
   }
 
   const buildAuthResult: HttpServiceCtx["buildAuthResult"] = (profile) => {
