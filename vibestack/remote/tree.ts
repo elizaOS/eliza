@@ -241,7 +241,7 @@ export function planDelta(delta: readonly PathDelta[], current: (file: string) =
 }
 
 /** A path a sync may write: relative, inside the worktree, never into a .git directory. */
-export const safePath = (file: string) => !file.startsWith("/") && !file.split("/").some((part) => part === ".." || part === "." || part === ".git" || part === "");
+export const safePath = (file: string) => !file.startsWith("/") && !file.includes("\\") && !file.includes("\0") && !/^[A-Za-z]:/.test(file) && !file.split("/").some((part) => { const win32 = part.replace(/[. ]+$/, "").toLowerCase(); return part === "" || win32 === "" || win32 === ".git"; });
 
 function isInsideRoot(realRoot: string, candidate: string): boolean {
   return candidate === realRoot || candidate.startsWith(realRoot + path.sep);
