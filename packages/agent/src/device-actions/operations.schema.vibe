@@ -14,6 +14,47 @@ import { systemOperations } from "./operation-schemas/system.vibe"
 
 export type { Classification, Evidence, FamilySchemas, OperationSchema } from "./operation-schemas/family.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function deviceOpText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+const deviceOpValueIdFields = new Set(["type", "outcome", "code", "kind", "source"])
+export function deviceOpValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (deviceOpValueIdFields.has(field)) return deviceOpText(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(deviceOpValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = deviceOpText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && deviceOpValueIdFields.has(field) ? field : clean
+      const cleaned = deviceOpValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+
 const families = { ...personalFamilies, ...deviceOperations, ...browserOperations, ...screenOperations, ...systemOperations } satisfies FamilySchemas
 
 export type DeviceOperation = OperationOf<typeof families>
@@ -27,7 +68,7 @@ interface Reader {
   readonly result: ((input: unknown) => Option.Option<unknown>) | undefined
 }
 
-const readers: ReadonlyMap<string, Reader> = new Map(Object.entries(families).map(([type, schema]: [string, OperationSchema]) => [type, {
+const readers: ReadonlyMap<string, Reader> = new Map(Object.entries(families).map(([type, schema]: [string, OperationSchema]) => [deviceOpText(type), {
   schema,
   operation: Schema.decodeUnknownOption(schema.operation as Schema.Decoder<DeviceOperation>, strict),
   result: schema.result === undefined ? undefined : Schema.decodeUnknownOption(schema.result, strict),
@@ -43,9 +84,11 @@ export interface CheckedOperation {
 }
 
 export function readOperation(input: unknown): CheckedOperation | undefined {
-  const type = typeof input === "object" && input !== null && "type" in input ? input.type : undefined
-  const reader = typeof type === "string" ? readers.get(type) : undefined
-  const operation = reader === undefined ? Option.none() : reader.operation(input)
+  const rawType = typeof input === "object" && input !== null && "type" in input ? input.type : undefined
+  const type = typeof rawType === "string" ? deviceOpText(rawType) : undefined
+  const reader = type === undefined ? undefined : readers.get(type)
+  // Clean nested type/kind discriminators too, not only the outer type.
+  const operation = reader === undefined ? Option.none() : reader.operation(deviceOpValue({ ...(input as Record<string, unknown>), type }))
   if (reader === undefined || Option.isNone(operation)) return undefined
   const { opType, extendedForm } = reader.schema.classify(operation.value)
   return { operation: operation.value, opType, extendedForm, need: operationNeed(opType, extendedForm) }
@@ -53,14 +96,14 @@ export function readOperation(input: unknown): CheckedOperation | undefined {
 
 export function operationOf<T extends DeviceOperationType>(input: unknown, type: T): Extract<DeviceOperation, { type: T }> | undefined {
   const checked = readOperation(input)
-  return checked?.operation.type === type ? checked.operation as Extract<DeviceOperation, { type: T }> : undefined
+  return checked !== undefined && deviceOpText(checked.operation.type) === deviceOpText(type) ? checked.operation as Extract<DeviceOperation, { type: T }> : undefined
 }
 
 export type OperationResultOf<T extends DeviceOperationType> = (typeof families)[T] extends infer F ? F extends { readonly result: Schema.Decoder<infer R> } ? R : never : never
 
 export function readResult<T extends DeviceOperationType>(operation: Extract<DeviceOperation, { type: T }>, input: unknown): OperationResultOf<T> | undefined {
-  const reader = readers.get(operation.type)
-  return reader?.result === undefined ? undefined : Option.getOrUndefined(reader.result(input)) as OperationResultOf<T> | undefined
+  const reader = readers.get(deviceOpText(operation.type))
+  return reader?.result === undefined ? undefined : Option.getOrUndefined(reader.result(deviceOpValue(input))) as OperationResultOf<T> | undefined
 }
 
 export function capabilityNamesOf(checked: CheckedOperation): { readonly required: readonly string[]; readonly oneOf: readonly string[] } {
@@ -109,13 +152,13 @@ export type ReceiptVerdict =
   | { readonly kind: "admitted"; readonly reported: ReceiptOutcome; readonly receipt: DeviceReceipt; readonly result: unknown }
 
 function codeOf(code: string | undefined): FailureCode {
-  return code === undefined ? "NoCode" : code === notDispatchedCode ? "NotDispatched" : "OtherCode"
+  return code === undefined ? "NoCode" : deviceOpText(code) === notDispatchedCode ? "NotDispatched" : "OtherCode"
 }
 
 function evidenceOf(checked: CheckedOperation, receipt: DeviceReceipt): { readonly evidence: ResultEvidence; readonly result: unknown } {
   if (!("result" in receipt)) return { evidence: { tag: "NoResult" }, result: undefined }
-  const reader = readers.get(checked.operation.type)
-  const decoded = reader?.result === undefined ? Option.none() : reader.result(receipt.result)
+  const reader = readers.get(deviceOpText(checked.operation.type))
+  const decoded = reader?.result === undefined ? Option.none() : reader.result(deviceOpValue(receipt.result))
   const shown = reader === undefined || reader.schema.result === undefined || Option.isNone(decoded)
     ? undefined
     : reader.schema.evidence(decoded.value, checked.operation, { operationId: receipt.operationId, extendedForm: checked.extendedForm })
@@ -125,13 +168,13 @@ function evidenceOf(checked: CheckedOperation, receipt: DeviceReceipt): { readon
 }
 
 export function receiptOutcome(checked: CheckedOperation, input: unknown, claimKey: string): ReceiptVerdict {
-  const decoded = decodeReceipt(input)
+  const decoded = decodeReceipt(deviceOpValue(input))
   if (Option.isNone(decoded)) return { kind: "refused" }
   const receipt = decoded.value
   const { evidence, result } = evidenceOf(checked, receipt)
   const facts: ReceiptFacts = { reported: reportedOf[receipt.outcome], operationId: receipt.operationId ?? "", code: codeOf(receipt.code), result: evidence }
   const verdict = admission(checked.opType, facts, claimKey)
-  switch (verdict.tag) {
+  switch (deviceOpText(verdict.tag)) {
     case "ReceiptRefused": return { kind: "refused" }
     case "ReceiptAdmitted": return { kind: "admitted", reported: receiptOutcomeOf[verdict.settles], receipt, result }
   }
