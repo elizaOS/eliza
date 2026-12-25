@@ -323,6 +323,11 @@ public final class InferenceHost {
     return watch;
   }
 
+  /** A request text field: an explicit JSON null is no text, not the word "null" optString returns. */
+  static String textOf(JSONObject request, String field) {
+    return request.isNull(field) ? "" : request.optString(field, "");
+  }
+
   private static List<String> pathsOf(JSONObject request) {
     List<String> paths = new ArrayList<>();
     if (request.has("bundleDir")) paths.add(request.optString("bundleDir", ""));
@@ -345,10 +350,10 @@ public final class InferenceHost {
         case UNLOAD_PII: return unloadPii();
         case SCAN_PII: return scanPii(request);
         case SCAN_PII_BATCH: return scanPiiBatch(request);
-        case SYNTHESIZE: return synthesize(request.optString("text", ""), speech);
+        case SYNTHESIZE: return synthesize(textOf(request, "text"), speech);
         case TRANSCRIBE: return transcribe(request.optString("pcmBase64", ""), request.optInt("sampleRate", 0), speech);
         case CANCEL_SPEECH: return ok().put("signalled", signalCancel(null)).toString();
-        case END_OF_TURN: return endOfTurn(request.optString("transcript", ""));
+        case END_OF_TURN: return endOfTurn(textOf(request, "transcript"));
         default: return refusal("OP_REFUSED", "the operation is not offered");
       }
     } catch (Refusal refused) {
@@ -612,7 +617,7 @@ public final class InferenceHost {
     String sha256 = request.optString("sha256", "");
     String routerFile = request.has("routerFile") ? request.optString("routerFile", "") : null;
     String routerSha256 = request.has("routerSha256") ? request.optString("routerSha256", "") : "";
-    byte[] utf8 = wellFormed(request.optString("text", ""));
+    byte[] utf8 = wellFormed(textOf(request, "text"));
     double defaultRouteThreshold = (routerFile != null && !routerFile.isEmpty()) ? 0.35 : 0.0;
     float routeThreshold = (float) request.optDouble("routeThreshold", defaultRouteThreshold);
     float nerThreshold = (float) request.optDouble("nerThreshold", 0.35);
