@@ -1,7 +1,7 @@
 // spec/files/workspace.md, "Story: Keep the agent's working files inside its workspace"; spec/files/workspace.md, "A workspace path is relative, has no parent segment or NUL, and names the root only where a folder is asked for"; spec/files/workspace.md, "A call touches a file only when its real location is inside the workspace, and a write never follows a link"
 module node {
   import { constants } from "node:fs"
-  import { lstat, mkdir, open, readdir, readFile, realpath, stat } from "node:fs/promises"
+  import { lstat, mkdir, open, readdir, realpath, stat } from "node:fs/promises"
   import * as path from "node:path"
   import type { Resolved } from "../gen/files__workspace.ts"
 
@@ -41,15 +41,22 @@ module node {
   }
 
   export async function readTarget(target: string, encoding: "utf8" | "base64"): Promise<string> {
-    return readFile(target, encoding)
+    const handle = await open(target, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+    try {
+      if (!(await handle.stat()).isFile()) throw new Error("Workspace target is not a regular file")
+      return await handle.readFile(encoding)
+    } finally {
+      await handle.close()
+    }
   }
 
   export async function writeTarget(target: string, content: string, encoding: "utf8" | "base64"): Promise<void> {
-    const flags = constants.O_WRONLY | constants.O_NOFOLLOW
+    const flags = constants.O_WRONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0)
     const handle = await open(target, flags).catch((error: unknown) => code(error) === "ENOENT"
       ? open(target, flags | constants.O_CREAT | constants.O_EXCL).catch((raced: unknown) => code(raced) === "EEXIST" ? open(target, flags) : Promise.reject(raced))
       : Promise.reject(error))
     try {
+      if (!(await handle.stat()).isFile()) throw new Error("Workspace target is not a regular file")
       await handle.truncate(0)
       await handle.writeFile(content, encoding)
     } finally {
