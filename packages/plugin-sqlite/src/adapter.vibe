@@ -168,6 +168,14 @@ module node {
       return target
     }
 
+    private assertFiniteEmbedding(embedding: readonly number[]): void {
+      for (let index = 0; index < embedding.length; index += 1) {
+        if (!Number.isFinite(embedding[index])) {
+          throw new Core.ElizaError("Memory embedding contains non-finite numbers", { code: "SQLITE_INVALID_EMBEDDING" })
+        }
+      }
+    }
+
     private selectJsonByIds<T>(table: string, ids: readonly Core.UUID[]): T[] {
       if (ids.length === 0) return []
       return this.openDb()
@@ -215,9 +223,7 @@ module node {
         if (this.embeddingDimension !== undefined && memory.embedding.length !== this.embeddingDimension) {
           throw new Core.ElizaError("Memory embedding dimension mismatch", { code: "SQLITE_EMBEDDING_DIMENSION" })
         }
-        if (!memory.embedding.every(Number.isFinite)) {
-          throw new Core.ElizaError("Memory embedding contains non-finite numbers", { code: "SQLITE_INVALID_EMBEDDING" })
-        }
+        this.assertFiniteEmbedding(memory.embedding)
       }
       const id = memory.id ?? (randomUUID() as Core.UUID)
       const createdAt = memory.createdAt ?? Date.now()
@@ -717,6 +723,7 @@ module node {
           if (merged.embedding && this.embeddingDimension !== undefined && merged.embedding.length !== this.embeddingDimension) {
             throw new Core.ElizaError("Memory embedding dimension mismatch", { code: "SQLITE_EMBEDDING_DIMENSION" })
           }
+          if (merged.embedding) this.assertFiniteEmbedding(merged.embedding)
           const finalRecord: Core.Memory = { ...merged, agentId }
           write.run(finalRecord.unique ? 1 : 0, finalRecord.embedding ? JSON.stringify(finalRecord.embedding) : null, JSON.stringify(finalRecord), patch.id)
         }
@@ -728,6 +735,7 @@ module node {
       if (this.embeddingDimension !== undefined && update.embedding.length !== this.embeddingDimension) {
         throw new Core.ElizaError("Memory embedding dimension mismatch", { code: "SQLITE_EMBEDDING_DIMENSION" })
       }
+      this.assertFiniteEmbedding(update.embedding)
       const row = db.prepare("SELECT data FROM eliza_memories WHERE id = ?").get(update.id)
       if (!row) return false
       const cur = decodeJson<Core.Memory>(row.data)

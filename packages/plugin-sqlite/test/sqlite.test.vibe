@@ -117,6 +117,23 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
           assert.strictEqual(ranked.length, 1)
           assert.strictEqual(ranked[0]?.id, MEM_1)
 
+          let nonFiniteEmbeddingRejected = false
+          try {
+            await adapter.updateMemoryEmbedding({ id: MEM_1, embedding: [Number.NaN, 0, 0], expected: { agentId: AGENT_A, roomId: ROOM_1, entityId: ENTITY_1, text: "alpha vector" } })
+          } catch {
+            nonFiniteEmbeddingRejected = true
+          }
+          assert.isTrue(nonFiniteEmbeddingRejected)
+          let nonFinitePatchRejected = false
+          try {
+            await adapter.updateMemories([{ id: MEM_1, embedding: [Number.POSITIVE_INFINITY, 0, 0] }])
+          } catch {
+            nonFinitePatchRejected = true
+          }
+          assert.isTrue(nonFinitePatchRejected)
+          const [preserved] = await adapter.getMemoriesByIds([MEM_1])
+          assert.deepStrictEqual(preserved?.embedding, [1, 0, 0])
+
           const relIds = await adapter.createRelationships([{ sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2, tags: ["colleague"] }])
           assert.strictEqual(relIds.length, 1)
           const rels = await adapter.getRelationships({ entityIds: [ENTITY_1], tags: ["colleague"] })
