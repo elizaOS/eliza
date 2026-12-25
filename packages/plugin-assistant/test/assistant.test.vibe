@@ -1242,6 +1242,8 @@ it.effect('A routine told to the assistant is added once, a change applies only 
 it.effect('A check-in stores a summary only when the model wrote one for today (spec/assistant/checkin.md, "Story: Summarize my day only from a real answer")', effect () => {
   const seen = ports()
   provide portsLayer(seen) {
+    seen.answers.push("Summary for 2026-11-21T09:00:00Z: nothing new.")
+    const wrongIsoTime = try runCheckin("morning")
     seen.answers.push("Summary for 2026-11-21: nothing new.")
     const wrongDay = try runCheckin("morning")
     seen.answers.push("Summary for November 22, 2025: nothing new.")
@@ -1250,10 +1252,12 @@ it.effect('A check-in stores a summary only when the model wrote one for today (
     const wrongShort = try runCheckin("morning")
     seen.answers.push("Summary for 21 November 2026: nothing new.")
     const wrongDayFirst = try runCheckin("morning")
+    seen.answers.push("Good morning. No open to-dos today, 2026-11-22T09:00:00Z.")
+    const storedIsoTime = try runCheckin("morning")
     seen.answers.push("Good morning. No open to-dos today, November 22.")
     const stored = try runCheckin("morning")
     const kept = try checkinReport("2026-11-22", "morning")
-    try equal([wrongDay.stored, wrongDay.result, wrongYear.stored, wrongYear.result, wrongShort.stored, wrongShort.result, wrongDayFirst.stored, wrongDayFirst.result, stored.stored, kept?.summary], [false, "WrongDaySummary", false, "WrongDaySummary", false, "WrongDaySummary", false, "WrongDaySummary", true, "Good morning. No open to-dos today, November 22."])
+    try equal([wrongIsoTime.stored, wrongIsoTime.result, wrongDay.stored, wrongDay.result, wrongYear.stored, wrongYear.result, wrongShort.stored, wrongShort.result, wrongDayFirst.stored, wrongDayFirst.result, storedIsoTime.stored, stored.stored, kept?.summary], [false, "WrongDaySummary", false, "WrongDaySummary", false, "WrongDaySummary", false, "WrongDaySummary", false, "WrongDaySummary", true, true, "Good morning. No open to-dos today, November 22."])
     seen.answers.push("Summary for 11/21/2026: nothing new.", "Summary for 2026/11/21: nothing new.", "Summary for the 21st of November 2026: nothing new.")
     const wrongSlash = try runCheckin("morning")
     const wrongBigEndianSlash = try runCheckin("morning")
