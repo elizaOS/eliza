@@ -173,7 +173,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
   const status = try readSafariStatus(port)
   const access = evaluateSafariDomainAccess(action.targetDomain, status)
   const reason = action.reason.trim()
-  if (reason === "") {
+  if (reason.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() === "") {
     throw new SafariActionRefused({
       reason: "A clear owner-facing reason is required before proposing a Safari action.",
       domain: access.domain || action.targetDomain,
