@@ -25,6 +25,7 @@ function unitLength(values: readonly number[]): number[] | undefined {
 }
 
 export effect function embedText(models: LocalModelsApi, text: string) {
+  if (text.trim() === "") throw new EmbeddingRefused({ reason: "malformed-input" })
   const engine = try InferenceEngine
   const model = try models.embeddingModel()
   const embedding = model?.model.embedding
