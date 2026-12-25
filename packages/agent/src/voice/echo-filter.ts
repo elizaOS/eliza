@@ -29,7 +29,8 @@ export function overlapPercent(count: number, words: number): number {
   //@ requires 0 <= count && count <= words
   //@ ensures 0 <= \result && \result <= 100
   //@ ensures words > 0 ==> forall(threshold, (\result >= threshold) === (count * 100 >= threshold * words))
-  return words === 0 ? 0 : Math.floor((count * 100) / words);
+  if (Number.isNaN(count) || !Number.isFinite(words) || words <= 0) return 0;
+  return Math.floor((Math.min(Math.max(count, 0), words) * 100) / words);
 }
 
 export function heardTurn(words: string[], onlyFiller: boolean, reply: string[], replyWindow: ReplyWindow): HeardSummary {
