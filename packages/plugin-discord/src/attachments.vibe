@@ -3,6 +3,7 @@ import {
   assertPublicHttpsEndpoint,
   ElizaError,
   ModelType,
+  normalizeMimeTypeValue,
   truncateWellFormed,
   type IAgentRuntime,
   type Media,
@@ -95,7 +96,7 @@ export function isSafeRemoteAttachmentUrl(url: string): boolean {
 }
 
 function normalizeMime(contentType?: string | null): string {
-  return (contentType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? ""
+  return normalizeMimeTypeValue(contentType) ?? ""
 }
 
 interface CachedAttachmentEntry {

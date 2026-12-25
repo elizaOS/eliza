@@ -5,6 +5,7 @@ import {
   ContentType,
   isPublicInternetAddress,
   logger,
+  normalizeMimeTypeValue,
   renderContentInteractionsAsPlainText,
   ServiceType,
   type Content,
@@ -509,7 +510,7 @@ export async function resolveOutboundMedia(
 }
 
 export function mimeToContentType(mimeType: string | null, uti: string | null): ContentType {
-  const m = (mimeType ?? "").toLowerCase()
+  const m = normalizeMimeTypeValue(mimeType) ?? ""
   const u = (uti ?? "").toLowerCase()
   if (m.startsWith("image/") || u.includes("image")) return ContentType.IMAGE
   if (m.startsWith("video/") || u.includes("movie") || u.includes("video")) return ContentType.VIDEO
@@ -518,7 +519,7 @@ export function mimeToContentType(mimeType: string | null, uti: string | null): 
 }
 
 function attachmentMimeType(attachment: ChatDbAttachment): string {
-  const explicit = attachment.mimeType?.trim()
+  const explicit = normalizeMimeTypeValue(attachment.mimeType)
   if (explicit) return explicit
   const uti = attachment.uti?.toLowerCase() ?? ""
   if (uti.includes("jpeg") || uti.includes("jpg")) return "image/jpeg"
