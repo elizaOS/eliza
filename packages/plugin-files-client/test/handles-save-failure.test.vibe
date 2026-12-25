@@ -1,0 +1,31 @@
+// spec/files/screen/index.md, "Story: Come back after a restart"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { FileHandles, fileHandles } from "../src/screen/handles.vibe"
+
+it.effect('A file handle is only issued once its table is saved (spec/files/screen/index.md, "Story: Come back after a restart")', effect () => {
+  let refuse = false
+  const bindings = Layer.effect(KeyValueStore.KeyValueStore, effect {
+    const store = try KeyValueStore.KeyValueStore
+    return { ...store, set: (key: string, value: string | Uint8Array) => effect {
+      if (key === "files/handles" && refuse) {
+        refuse = false
+        throw new KeyValueStore.KeyValueStoreError({ message: "The store is full", method: "set", key })
+      }
+      try store.set(key, value)
+    } }
+  }) |> Layer.provide(%, KeyValueStore.layerMemory)
+  provide Layer.provideMerge(fileHandles("files/handles"), bindings) {
+    const numbered = try FileHandles
+    const keptSpot = { volume: "primary", path: "Download/kept.txt" }
+    const refusedSpot = { volume: "primary", path: "Download/refused.txt" }
+    const kept = try numbered.of(keptSpot)
+    refuse = true
+    const refused = try numbered.many([keptSpot, refusedSpot])
+    assert.deepStrictEqual(refused, [kept, 0])
+    assert.deepStrictEqual(try numbered.spot(kept + 1), Option.none())
+    const retried = try numbered.of(refusedSpot)
+    assert.strictEqual(retried, kept + 1)
+    assert.deepStrictEqual(try numbered.spot(retried), Option.some(refusedSpot))
+  }
+})
