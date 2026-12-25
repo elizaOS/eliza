@@ -64,4 +64,9 @@ public final class PhotoCropJournalTest {
     assertEquals(true, same.invoke(null, new JSONObject().put("crop", false), PhotoCrop.NONE));
     assertEquals(false, same.invoke(null, new JSONObject().put("crop", true), chosen));
   }
+  @Test public void negativeZeroOriginIsTheSameRectangle() {
+    assertEquals(PhotoCrop.rect(0, 0, .5, .5).rectKey(),
+        PhotoCrop.rect(-0.0, -0.0, .5, .5).rectKey());
+    assertEquals("0.0,0.0,0.5,0.5", PhotoCrop.rect(-0.0, 0, .5, .5).rectKey());
+  }
 }
