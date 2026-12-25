@@ -205,3 +205,35 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Serialize concurrent database todo mutations and refuse a declined persist (spec/todos/index.md, "Story: Keep my to-do list as I asked, once")`, effect () => {
+  const backing = new Map<string, unknown>()
+  const adapter: TodoCacheAdapter = {
+    getCaches: async <T,>(keys: string[]) => {
+      await Promise.resolve()
+      return new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))
+    },
+    setCaches: <T,>(entries: Array<{ key: string; value: T }>) => {
+      entries.forEach(({ key, value }) => backing.set(key, value))
+      return Promise.resolve(true)
+    },
+  }
+  const store = makeDatabaseTodoStore(adapter, "todos:concurrent:")
+  try Effect.all([
+    store.mutate("alice", { type: "createTodo", key: "c1", content: "First", affirmed: false }),
+    store.mutate("alice", { type: "createTodo", key: "c2", content: "Second", affirmed: false }),
+  ], { concurrency: "unbounded" })
+  const rows = try store.list("alice")
+
+  const refusing = makeDatabaseTodoStore({
+    getCaches: async <T,>(_keys: string[]) => new Map<string, T>(),
+    setCaches: async <T,>(_entries: Array<{ key: string; value: T }>) => false,
+  }, "todos:refused:")
+  const refusedErr = try Effect.flip(refusing.mutate("alice", { type: "createTodo", key: "c3", content: "Lost", affirmed: false }))
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(rows.map((row) => row.value.content).sort(), ["First", "Second"])
+    assert.strictEqual(refusedErr._tag, "TodoStoreUnavailable")
+    assert.include(refusedErr.reason, "refused to persist")
+  })
+})
