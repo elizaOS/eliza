@@ -36,6 +36,38 @@ effect function serializedText(value: unknown): string!ElizaError {
   })
 }
 
+// eslint-disable-next-line no-control-regex
+export function budgetText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim().toLowerCase()
+}
+
+// eslint-disable-next-line no-control-regex
+export function budgetKey(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
+}
+
+// Plain-object keys only: non-plain values (Date, class instances, typed
+// arrays) and string values pass through untouched, exact spelling wins a
+// key collision.
+export function budgetValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => budgetValue(item))
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    const plain: Record<string, unknown> = Object.create(null)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const normalized = budgetKey(key)
+      if (!Object.hasOwn(plain, normalized) || key === normalized) plain[normalized] = budgetValue(item)
+    }
+    return plain
+  }
+  return value
+}
+
+export function readEstimationMode(value: unknown): EstimationMode {
+  return typeof value === "string" && budgetText(value) === "utf8-upper-bound" ? "utf8-upper-bound" : "heuristic"
+}
+
 type EstimationMode = ModelInputBudget["estimationMode"]
 
 effect function textMeasure(value: unknown, mode: EstimationMode): number!ElizaError {
@@ -72,7 +104,7 @@ interface ModelInput {
 }
 
 effect function estimateModelInputTokens(args: ModelInput): number!ElizaError {
-  const estimationMode = args.estimationMode ?? "heuristic"
+  const estimationMode = readEstimationMode(args.estimationMode)
   const upperBound = estimationMode === "utf8-upper-bound"
   if (Object.hasOwn(args, "completeRequest")) {
     const measured = try textMeasure(args.completeRequest, estimationMode)
@@ -122,7 +154,7 @@ export effect function buildModelInputBudget(args: ModelInput & {
     contextWindowTokens - reserveTokens,
   )
   const estimatedInputTokens = try estimateModelInputTokens(args)
-  const estimationMode = args.estimationMode ?? "heuristic"
+  const estimationMode = readEstimationMode(args.estimationMode)
   return {
     estimatedInputTokens,
     contextWindowTokens,
@@ -136,11 +168,22 @@ export const buildModelInputBudgetOrThrow = thrown(buildModelInputBudget)
 export function withModelInputBudgetProviderOptions<
   T extends Record<string, unknown>,
 >(providerOptions: T, budget: ModelInputBudget): T {
-  const eliza = typeof providerOptions.eliza === "object" && providerOptions.eliza !== null
-    ? (providerOptions.eliza as Record<string, unknown>)
+  // Only the top-level eliza key is located by spelling; every other
+  // provider option (and eliza's own nested values) passes through as-is.
+  const plainOptions: Record<string, unknown> = { ...providerOptions }
+  const elizaKey = Object.keys(plainOptions).find((key) => key === "eliza")
+    ?? Object.keys(plainOptions).find((key) => budgetKey(key) === "eliza")
+  const rawEliza = elizaKey === undefined ? undefined : plainOptions[elizaKey]
+  // Drop every non-exact eliza spelling, not just the chosen one: a stale
+  // decorated twin must not reach the provider beside the exact key.
+  for (const key of Object.keys(plainOptions)) {
+    if (key !== "eliza" && budgetKey(key) === "eliza") delete plainOptions[key]
+  }
+  const eliza = typeof rawEliza === "object" && rawEliza !== null && !Array.isArray(rawEliza)
+    ? (rawEliza as Record<string, unknown>)
     : {}
   return {
-    ...providerOptions,
+    ...plainOptions,
     eliza: {
       ...eliza,
       modelInputBudget: budget,
