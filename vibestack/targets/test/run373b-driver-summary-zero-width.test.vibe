@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { verdictTextWritten } from "../../conform.ts"
+
+it("No driver summary renders as nothing", () => {
+  assert.isFalse(verdictTextWritten("\u200b"))
+  assert.isFalse(verdictTextWritten("\u2060"))
+  assert.isFalse(verdictTextWritten("\u00ad"))
+  assert.isFalse(verdictTextWritten("  "))
+  assert.isTrue(verdictTextWritten("all drivers passed"))
+})
