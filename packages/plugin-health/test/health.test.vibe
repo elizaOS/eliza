@@ -250,7 +250,22 @@ describe("Health connectors, interval summaries, and screen-time classification 
       androidLauncher: classifyScreenSignal({ platform: "android", appId: "com.android.launcher" }),
       unconfirmed: classifyScreenSignal({ platform: "ios", appId: "com.example.notes" }),
       foreground: classifyScreenSignal({ platform: "ios", appId: "com.example.notes", foreground: true }),
+      wlgreet: classifyScreenSignal({ platform: "linux", processName: "wlgreet", foreground: true }),
+      wlgreetUpper: classifyScreenSignal({ platform: "linux", processName: "WLGREET", foreground: true }),
+      wlgreetAppId: classifyScreenSignal({ platform: "linux", appId: "wlgreet" }),
+      wlgreetScreenOff: classifyScreenSignal({ platform: "linux", processName: "wlgreet", screenOn: false, foreground: true }),
+      wlgreetLockedFlag: classifyScreenSignal({ platform: "linux", processName: "wlgreet", deviceLocked: true }),
+      greetdDaemon: classifyScreenSignal({ platform: "linux", processName: "greetd", foreground: true }),
+      regreetDemo: classifyScreenSignal({ platform: "linux", processName: "regreet", foreground: true }),
+      nwgHelloTest: classifyScreenSignal({ platform: "linux", processName: "nwg-hello", foreground: true }),
+      lockerLookalike: classifyScreenSignal({ platform: "linux", processName: "wlgreets", foreground: true }),
     }
+    const wlgreetBreakdown = screenBreakdown(ownerId, window, [
+      { subjectId: ownerId, sourceId: "linux", fromMs: 1000, untilMs: 4000, processName: "wlgreet", foreground: true },
+      { subjectId: ownerId, sourceId: "linux", fromMs: 4000, untilMs: 6000, appId: "com.example.notes", foreground: true },
+      { subjectId: ownerId, sourceId: "linux", fromMs: 6000, untilMs: 9000, processName: "wlgreet", screenOn: false, foreground: true },
+      { subjectId: ownerId, sourceId: "linux", fromMs: 9000, untilMs: 10_000, appId: "com.example.notes", foreground: true },
+    ])
     const breakdown = screenBreakdown(ownerId, window, [
       { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
       { subjectId: ownerId, sourceId: "macos", fromMs: 3000, untilMs: 5000, appId: "com.example.editor", foreground: true },
@@ -276,6 +291,24 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(screenSignalIsActive("ScreenBlank"), false)
       assert.strictEqual(screenSignalIsActive("InactivityPlaceholder"), false)
       assert.strictEqual(screenSignalIsActive("UnconfirmedUse"), false)
+      assert.strictEqual(classified.wlgreet, "DeviceLocked")
+      assert.strictEqual(classified.wlgreetUpper, "DeviceLocked")
+      assert.strictEqual(classified.wlgreetAppId, "DeviceLocked")
+      assert.strictEqual(classified.wlgreetScreenOff, "DeviceLocked")
+      assert.strictEqual(classified.wlgreetLockedFlag, "DeviceLocked")
+      assert.strictEqual(classified.greetdDaemon, "ForegroundUse")
+      assert.strictEqual(classified.regreetDemo, "ForegroundUse")
+      assert.strictEqual(classified.nwgHelloTest, "ForegroundUse")
+      assert.strictEqual(classified.lockerLookalike, "ForegroundUse")
+      assert.strictEqual(wlgreetBreakdown.activeMs, 3000)
+      assert.strictEqual(wlgreetBreakdown.excludedCount, 2)
+      assert.deepStrictEqual(wlgreetBreakdown.signalCounts, {
+        ForegroundUse: 2,
+        DeviceLocked: 2,
+        ScreenBlank: 0,
+        InactivityPlaceholder: 0,
+        UnconfirmedUse: 0,
+      })
       assert.strictEqual(breakdown.activeMs, 4000)
       assert.strictEqual(breakdown.excludedCount, 4)
       assert.deepStrictEqual(breakdown.signalCounts, {
