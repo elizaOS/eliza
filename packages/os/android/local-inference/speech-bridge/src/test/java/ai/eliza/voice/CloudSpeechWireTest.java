@@ -90,6 +90,7 @@ public final class CloudSpeechWireTest {
     CloudSpeechWire.Control end = CloudSpeechWire.control("{\"t\":\"stt\",\"event\":{\"type\":\"end-of-turn\",\"transcript\":\"hello\"}}");
     require(end.frame.equals(new CloudSpeechPolicy.Frame.Stt(CloudSpeechPolicy.SttKind.END_OF_TURN)) && end.transcript.equals("hello"), "turn end with its text");
     require(refused(() -> CloudSpeechWire.control("{\"t\":\"stt\",\"event\":{\"type\":\"speech\"}}")), "unknown recognition event");
+    require(CloudSpeechWire.control("{\"t\":\"stt\",\"event\":{\"type\":\"end-of-turn\",\"transcript\":null}}").transcript.isEmpty(), "an explicit null transcript is no transcript, not the word null");
     require(CloudSpeechWire.control("{\"t\":\"complete\",\"id\":\"u1\"}").frame.equals(new CloudSpeechPolicy.Frame.Complete("u1")), "complete");
     require(refused(() -> CloudSpeechWire.control("{\"t\":\"complete\",\"id\":\"u 1\"}")), "complete names a valid id");
     CloudSpeechWire.Control funding = CloudSpeechWire.control("{\"t\":\"error\",\"code\":\"unavailable\",\"reason\":\"allowance_exhausted\"}");
