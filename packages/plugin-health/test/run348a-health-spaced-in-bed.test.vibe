@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeAppleHealthPayload } from "../src/connectors.vibe"
+
+describe("decodeAppleHealthPayload in-bed value", () => {
+  it.effect("counts no in-bed sample as sleep however it is spaced", effect () => {
+    const sample = (value: string) => ({
+      type: "HKCategoryTypeIdentifierSleepAnalysis", startDate: 1000, endDate: 2000, value,
+    })
+    const batch = try decodeAppleHealthPayload("owner-1", { samples: [sample("in bed"), sample("asleep")] })
+    const variants = try decodeAppleHealthPayload("owner-1", {
+      samples: [sample("in-bed"), sample("in_bed"), sample("asleep_core"), sample("HKCategoryValueSleepAnalysisInBed")],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(batch.observations.length, 1)
+      assert.strictEqual(variants.observations.length, 1)
+    })
+  })
+})
