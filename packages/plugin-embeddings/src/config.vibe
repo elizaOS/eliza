@@ -98,7 +98,7 @@ export function getBooleanSetting(
 ): boolean {
   const value = getSetting(runtime, key)
   if (value === undefined) return defaultValue
-  const normalized = value.trim().toLowerCase()
+  const normalized = value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim().toLowerCase()
   return normalized === "true" || normalized === "1" || normalized === "yes"
 }
 
