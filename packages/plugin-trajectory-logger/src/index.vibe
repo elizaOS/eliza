@@ -238,6 +238,9 @@ export class TrajectoryLoggerService extends Service {
           this.completedList.shift()
         }
         this.completedList.push(target)
+        for (const step of target.steps) {
+          if (step.stepId) this.stepToTrajectory.delete(step.stepId)
+        }
       }
     } else if (event.type === "clearCompleted") {
       this.completedList.length = 0
