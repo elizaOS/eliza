@@ -204,6 +204,13 @@ function normalizeAnchorType(raw: unknown): CodamaTypeNode {
     }
   }
   if (!isObject(raw)) return { kind: "unknownTypeNode" };
+  if (raw.kind === "struct") {
+    return { kind: "structTypeNode", fields: normalizeAnchorStructFields(raw.fields) };
+  }
+  if (raw.kind === "enum") {
+    return { kind: "enumTypeNode", variants: normalizeAnchorEnumVariants(raw.variants) };
+  }
+  if (raw.kind === "type" && "alias" in raw) return normalizeAnchorType(raw.alias);
   if (typeof raw.kind === "string") return raw as unknown as CodamaTypeNode;
   if ("vec" in raw) return { kind: "arrayTypeNode", item: normalizeAnchorType(raw.vec) };
   if ("option" in raw || "coption" in raw) {
@@ -217,12 +224,6 @@ function normalizeAnchorType(raw: unknown): CodamaTypeNode {
     const def = raw.defined;
     const name = typeof def === "string" ? def : isObject(def) && typeof def.name === "string" ? def.name : "";
     return { kind: "definedTypeLinkNode", name };
-  }
-  if (raw.kind === "struct" || Array.isArray(raw.fields)) {
-    return { kind: "structTypeNode", fields: normalizeAnchorStructFields(raw.fields) };
-  }
-  if (raw.kind === "enum" || Array.isArray(raw.variants)) {
-    return { kind: "enumTypeNode", variants: normalizeAnchorEnumVariants(raw.variants) };
   }
   return { kind: "unknownTypeNode" };
 }
