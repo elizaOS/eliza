@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { locationWatchMachine, watchDeviceLocation } from "../src/index.vibe"
+
+describe("watchDeviceLocation non-boolean cached flag", () => {
+  it.effect("publishes a watch fix past a cached flag that is not a boolean", effect () => {
+    const nowMs = try Clock.currentTimeMillis
+    let listener: ((update: unknown) => void) | undefined
+    const client = {
+      checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+      watchPosition: async () => ({ watchId: "watch-1" }),
+      clearWatch: async () => undefined,
+      onLocation: async (fn: (update: unknown) => void) => {
+        listener = fn
+        return { remove: async () => undefined }
+      },
+    }
+    const published: number[] = []
+    provide locationWatchMachine() {
+      const handle = try watchDeviceLocation(client as never, (res) => { published.push(res.coords.latitude) }, { maxAge: 0 })
+      listener?.({ coords: { latitude: 37.77, longitude: -122.41, accuracy: 5, timestamp: nowMs }, cached: "false" })
+      listener?.({ coords: { latitude: 37.77, longitude: -122.41, accuracy: 5, timestamp: nowMs }, cached: true })
+      listener?.({ coords: { latitude: 37.77, longitude: -122.41, accuracy: 5, timestamp: nowMs }, cached: "true" })
+      listener?.({ coords: { latitude: 37.77, longitude: -122.41, accuracy: 5, timestamp: nowMs }, cached: 1 })
+      try handle.clear()
+      try Effect.try(() => assert.deepStrictEqual(published, [37.77, 37.77, 37.77]))
+    }
+  })
+})
