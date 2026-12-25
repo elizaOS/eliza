@@ -51,7 +51,7 @@ record NativeMessagesReview(String deviceId, String enrollmentId, String trigger
   }
 
   boolean fresh(long now) {
-    return freshUntil(now, expiresAt);
+    return freshUntil(now, expiresAt) && (decision == Decision.REVOKE || grantExpiresAt > now);
   }
 
   byte[] canonical(long epoch, AgentCredentials.Account account, long ownerGeneration) {
