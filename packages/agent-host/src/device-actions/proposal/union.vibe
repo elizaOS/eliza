@@ -25,7 +25,9 @@ function shaped(branch: ActionParameterSchema): Shaped {
 
 function stringValues(field: ActionParameterSchema | undefined): string[] | undefined {
   const values = field?.type === "string" ? field.enum : undefined
-  return values !== undefined && values.length > 0 && values.every((value): value is string => typeof value === "string") ? values : undefined
+  if (values === undefined || values.length === 0 || !values.every((value): value is string => typeof value === "string" && value.replace(/[\p{Cf}\u034f\ufe00-\ufe0f]/gu, "").trim() !== "")) return undefined
+  const folded = values.map((value) => value.replace(/[\p{Cf}\u034f\ufe00-\ufe0f]/gu, "").trim())
+  return new Set(folded).size === folded.length ? values : undefined
 }
 
 function besideValues(field: ActionParameterSchema | undefined): string {
