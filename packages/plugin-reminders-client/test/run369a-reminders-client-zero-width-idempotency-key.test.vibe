@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { reminderWriteRequest } from "../src/requests.vibe"
+
+describe("reminderWriteRequest zero-width idempotency key", () => {
+  it.effect("writes a reminder under the idempotency key its zero-width characters hide", effect () => {
+    const request = reminderWriteRequest({ kind: "completeItem", id: "rem-1" }, "idem\u2060-1")
+    try Effect.try(() => {
+      assert.strictEqual(request.headers["idempotency-key"], "idem-1")
+      assert.strictEqual(request.url, "/api/reminders/items/rem-1/complete")
+    })
+  })
+  it.effect("never collapses distinct all-blank keys onto an empty key", effect () => {
+    const write = { kind: "completeItem", id: "rem-1" } as const
+    try Effect.try(() => {
+      assert.strictEqual(reminderWriteRequest(write, "\u200b").headers["idempotency-key"], "blank:200b")
+      assert.strictEqual(reminderWriteRequest(write, "\u2060").headers["idempotency-key"], "blank:2060")
+      assert.strictEqual(reminderWriteRequest(write, "  ").headers["idempotency-key"], "blank:20-20")
+      assert.strictEqual(reminderWriteRequest(write, " idem-1 ").headers["idempotency-key"], "idem-1")
+      assert.notStrictEqual(reminderWriteRequest(write, "blank:200b").headers["idempotency-key"], "blank:200b")
+      assert.notStrictEqual(reminderWriteRequest(write, "blank:200b").headers["idempotency-key"], reminderWriteRequest(write, "\u200b").headers["idempotency-key"])
+      assert.strictEqual(reminderWriteRequest(write, "\u0007idem").headers["idempotency-key"], "idem")
+    })
+  })
+})
