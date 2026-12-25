@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { emergencyServicesRequest, namesEmergencyService } from "../src/device-actions/proposal/telephony/request.vibe"
+
+it("Triple zero reads as an emergency request", () => {
+  assert.isTrue(emergencyServicesRequest("call 000"))
+  assert.isTrue(emergencyServicesRequest("call triple zero"))
+  assert.isTrue(namesEmergencyService("000"))
+  assert.isFalse(emergencyServicesRequest("call 0000"))
+})

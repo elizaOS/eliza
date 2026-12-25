@@ -1,7 +1,7 @@
 // spec/agent/deviceActions/telephony.md, "An emergency request is never refused for its recipient, and the owner dials it themselves on the keypad"
 export type PhoneTarget = { readonly kind: "number"; readonly number: string } | { readonly kind: "contact"; readonly query: string }
 
-const emergencyService = String.raw`(?:(?:an?|the|my\s+local|local)\s+)?(?:ambulances?|paramedics?|police|cops|fire\s+(?:department|brigade|service|truck)s?|fire\s*fighters?|emergency(?:\s+(?:services?|number|line))?(?!\s+contacts?)|9-?1-?1|1-?1-?2|9-?9-?9|nine[\s-]+one[\s-]+one|one[\s-]+one[\s-]+two|nine[\s-]+nine[\s-]+nine)(?![\p{L}\p{N}])`
+const emergencyService = String.raw`(?:(?:an?|the|my\s+local|local)\s+)?(?:ambulances?|paramedics?|police|cops|fire\s+(?:department|brigade|service|truck)s?|fire\s*fighters?|emergency(?:\s+(?:services?|number|line))?(?!\s+contacts?)|9-?1-?1|1-?1-?2|9-?9-?9|0-?0-?0|nine[\s-]+one[\s-]+one|one[\s-]+one[\s-]+two|nine[\s-]+nine[\s-]+nine|triple[\s-]+zero)(?![\p{L}\p{N}])`
 const emergencyEnd = String.raw`(?:\s+(?:now|right\s+now|right\s+away|immediately|please|asap|quick(?:ly)?|here|over\s+here|for\s+(?:me|us|him|her|them)|(?:to|at)\s+[^.!?;]+))*\s*(?:[,.!?;:]|$)`
 const emergencyHedge = String.raw`(?:(?:really|actually|even|necessarily)\s+){0,3}`
 const emergencyDenial = String.raw`\b(?:(?:don['’]?t|do\s+not|doesn['’]?t|does\s+not|didn['’]?t|did\s+not|won['’]?t|never)\s+${emergencyHedge}(?:(?:think|thought|believe|believed|feel|felt|say|said|suppose)\s+(?:that\s+)?(?:i|we|you|they)\s+${emergencyHedge})?|no\s+)`
