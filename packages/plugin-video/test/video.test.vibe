@@ -1,7 +1,7 @@
 // spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
 import { assert, describe, it } from "@effect/vitest"
 import { AgentRuntime, ModelType } from "@elizaos/core"
-import { normalizeCaptionText, pinVideoCaption, VideoFailure, VideoService } from "../src/index.vibe"
+import { directAudio, normalizeCaptionText, pinVideoCaption, VideoFailure, VideoService } from "../src/index.vibe"
 
 module node {
   import dns from "node:dns"
@@ -154,6 +154,25 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
       { sourceUrl: timedText("en", "json3").url, formatKind: "JsonCaptions" },
       { sourceUrl: "", formatKind: "ExtractAudio" },
     ])
+  })
+
+  it("Direct audio selection prefers the best format that fits the download budget (spec/video/index.md, \"Manual English captions outrank automatic English captions and audio\")", () => {
+    const audio = (name: string, extra: Record<string, unknown>) => ({ protocol: "https", vcodec: "none", acodec: "opus", url: `https://media.example/${name}`, ...extra })
+    const picked = directAudio({ formats: [
+      audio("small", { filesize: 10000000, abr: 64 }),
+      audio("large", { filesize: 300000000, abr: 160 }),
+    ] }, 268435456)
+    assert.strictEqual(picked?.href, "https://media.example/small")
+    const approx = directAudio({ formats: [
+      audio("approx", { filesize: null, filesize_approx: 20000000, abr: 96 }),
+      audio("unknown", { abr: 160 }),
+    ] }, 268435456)
+    assert.strictEqual(approx?.href, "https://media.example/approx")
+    const oversized = directAudio({ formats: [
+      audio("huge", { filesize: 400000000, abr: 160 }),
+      audio("big", { filesize: 300000000, abr: 96 }),
+    ] }, 268435456)
+    assert.strictEqual(oversized?.href, "https://media.example/big")
   })
 
   it("Caption text keeps only spoken lines, dropping the WebVTT header, note blocks, cue identifiers and markup while keeping numeric or arrow dialogue (spec/video/index.md, \"Manual English captions outrank automatic English captions and audio\")", () => {
