@@ -25,16 +25,17 @@ public final class BufferedStreamExchange {
  static {DEADLINES.setRemoveOnCancelPolicy(true);}
  public static JSONObject exchange(Port port,JSONObject input,AtomicReference<Handle> active,Guard guard,long timeoutMs)throws Exception{
   guard.check();Handle handle=port.open();if(!active.compareAndSet(null,handle)){handle.cancel();throw new IllegalStateException("Concurrent voice IPC");}
-  ByteArrayOutputStream body=new ByteArrayOutputStream();int[] status={0};boolean[] complete={false};AtomicReference<Exception> failed=new AtomicReference<>();
+  ByteArrayOutputStream body=new ByteArrayOutputStream();int[] status={0};boolean[] responded={false},complete={false};AtomicReference<Exception> failed=new AtomicReference<>();
   ScheduledFuture<?> deadline;
   try{deadline=DEADLINES.schedule(()->{failed.compareAndSet(null,new java.io.IOException("Voice IPC deadline"));handle.cancel();},timeoutMs,TimeUnit.MILLISECONDS);}
   catch(RejectedExecutionException stopped){active.compareAndSet(handle,null);handle.cancel();throw stopped;}
   try{
    guard.check();if(failed.get()!=null)throw failed.get();port.request(input,raw->{try{
     guard.check();if(raw.length()>256*1024)throw new IllegalStateException("Voice response too large");JSONObject event=new JSONObject(raw);
+    if(complete[0])throw new IllegalStateException("Unexpected voice response");
     switch(event.optString("type")){
-     case "response":status[0]=event.getInt("status");break;
-     case "chunk":byte[] bytes=Base64.getDecoder().decode(event.getString("dataBase64"));if(body.size()+bytes.length>128*1024)throw new IllegalStateException("Voice response too large");body.write(bytes,0,bytes.length);break;
+     case "response":if(responded[0])throw new IllegalStateException("Unexpected voice response");responded[0]=true;status[0]=event.getInt("status");break;
+     case "chunk":if(!responded[0])throw new IllegalStateException("Unexpected voice response");byte[] bytes=Base64.getDecoder().decode(event.getString("dataBase64"));if(body.size()+bytes.length>128*1024)throw new IllegalStateException("Voice response too large");body.write(bytes,0,bytes.length);break;
      case "complete":if(event.has("error"))throw new IllegalStateException("Voice transport interrupted");complete[0]=true;break;
      default:throw new IllegalStateException("Unexpected voice response");
     }
