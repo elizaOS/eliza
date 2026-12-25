@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { explicitSourcePath } from "../src/image/source-lock.vibe"
+
+it("No source file is pinned by a path that climbs out", () => {
+  const decode = Schema.decodeUnknownOption(explicitSourcePath)
+  assert.strictEqual(decode("../etc/passwd")._tag, "None")
+  assert.strictEqual(decode("a/../../etc/passwd")._tag, "None")
+  assert.strictEqual(decode("./a.txt")._tag, "None")
+  assert.strictEqual(decode(".hidden/file.txt")._tag, "Some")
+  assert.strictEqual(decode("a/b.txt")._tag, "Some")
+})
