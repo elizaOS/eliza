@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { evaluateFormVisibility, resolveFormDefinition } from "../src/definition.vibe"
+
+describe("evaluateFormVisibility zero-width answered question", () => {
+  it.effect("shows the dependent field an answered question names past its zero-width characters", effect () => {
+    const definition = try resolveFormDefinition({
+      formId: "intake",
+      controls: [{ name: "name" }, { name: "city", dependsOn: ["name"] }],
+    })
+    try Effect.try(() => {
+      const step = evaluateFormVisibility(definition, [{ question: "na\u200bme", answerText: "Ada", certainty: "ConfirmedAnswer" }])
+      assert.deepStrictEqual(step.visible, ["name", "city"])
+      const isolate = evaluateFormVisibility(definition, [{ question: "na\u2066me\u2069", answerText: "Ada", certainty: "ConfirmedAnswer" }])
+      assert.deepStrictEqual(isolate.visible, ["name", "city"])
+      const deprecated = evaluateFormVisibility(definition, [{ question: "na\u206ame\ufe0f", answerText: "Ada", certainty: "ConfirmedAnswer" }])
+      assert.deepStrictEqual(deprecated.visible, ["name", "city"])
+      const blank = evaluateFormVisibility(definition, [{ question: "name", answerText: "\u200b\u2066\ufe0f", certainty: "ConfirmedAnswer" }])
+      assert.deepStrictEqual(blank.visible, ["name"])
+    })
+  })
+})
