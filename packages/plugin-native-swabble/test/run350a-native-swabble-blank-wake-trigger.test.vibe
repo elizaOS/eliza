@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { SwabbleLeaseRefused, startWakeListening } from "../src/index.vibe"
+
+describe("startWakeListening blank-rendering trigger", () => {
+  it.effect("listens for no wake trigger that renders as nothing", effect () => {
+    const lease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+    let starts = 0
+    const port = {
+      checkPermissions: async () => ({ microphone: "granted", speechRecognition: "granted" }),
+      start: async () => { starts += 1; return { started: true } },
+    }
+    const refused = startWakeListening(lease, { config: { triggers: ["\u200d", "\u2800"] } }, port as never) catch (error) =>
+      error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(starts, 0)
+    })
+  })
+})
