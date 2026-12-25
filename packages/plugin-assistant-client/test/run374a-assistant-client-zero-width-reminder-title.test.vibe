@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { reminderPresentationAuthority } from "../src/index.vibe"
+
+describe("reminderPresentationAuthority zero-width title", () => {
+  it.effect("issues a reminder presentation under the title its zero-width characters hide", effect () => {
+    const authority = try reminderPresentationAuthority()
+    const issued = try authority.issue("rem-1", "Take vitamins", "Take vitamins (9:00 AM)", "Remin\u200bder")
+    try Effect.try(() => assert.strictEqual(issued.title, "Reminder"))
+    const joined = try (try reminderPresentationAuthority()).issue("rem-2", "Take vitamins", "Take vitamins (9:00 AM)", "Mi\u200ckham")
+    try Effect.try(() => assert.strictEqual(joined.title, "Mi\u200ckham"))
+  })
+})
