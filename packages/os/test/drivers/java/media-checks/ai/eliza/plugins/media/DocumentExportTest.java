@@ -53,6 +53,11 @@ public final class DocumentExportTest {
     check(DocumentExport.title(null, "Scan").equals("Scan"), "missing title falls back");
     check(DocumentExport.title("x".repeat(150), "Note").length() == DocumentExport.TITLE_LIMIT,
         "title is cut");
+    check(DocumentExport.title("x".repeat(99) + "\uD83D\uDE00tail", "Note").equals("x".repeat(99)),
+        "cut title keeps no half of a surrogate pair");
+    check(DocumentExport.title("x".repeat(98) + "\uD83D\uDE00", "Note").length()
+            == DocumentExport.TITLE_LIMIT,
+        "title ending in a whole surrogate pair is kept");
 
     byte[] bytes = {1, 2, 3};
     DocumentExport.verify(new ByteArrayInputStream(bytes), bytes, 3);
