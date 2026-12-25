@@ -268,12 +268,16 @@ function fields(value: unknown): Fields | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Fields) : undefined;
 }
 
+export function telephonyTextWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "").trim().length > 0;
+}
+
 function text(value: unknown, max = 256): value is string {
   return typeof value === "string" && value.length <= max;
 }
 
 function nullableText(value: unknown): string | null | undefined {
-  return value === null || value === undefined ? null : text(value) ? value : undefined;
+  return value === null || value === undefined ? null : text(value) && telephonyTextWritten(value) ? value : undefined;
 }
 
 function permission(value: unknown): TelephonyPermissionState | undefined {
@@ -292,7 +296,7 @@ function role(value: unknown): TelephonyRoleState | undefined {
 
 function subscription(value: unknown): TelephonySubscription | undefined {
   const s = fields(value);
-  if (!s || !count(s.id) || !count(s.slot) || !text(s.displayName) || !text(s.carrierName)) return undefined;
+  if (!s || !count(s.id) || !count(s.slot) || !text(s.displayName) || !telephonyTextWritten(s.displayName) || !text(s.carrierName) || !telephonyTextWritten(s.carrierName)) return undefined;
   if (typeof s.defaultSms !== "boolean" || typeof s.defaultVoice !== "boolean") return undefined;
   return { id: s.id, slot: s.slot, displayName: s.displayName, carrierName: s.carrierName, defaultSms: s.defaultSms, defaultVoice: s.defaultVoice };
 }
@@ -315,7 +319,7 @@ export function detectTelephonyProfile(platform: string, headers: unknown, plugi
 /** @throws {never} */
 export function parseImageCapability(value: unknown): ImageCapability | undefined {
   const data = fields(value);
-  return data?.version === 1 && data.image === true && text(data.feature) ? { version: 1, image: true, feature: data.feature } : undefined;
+  return data?.version === 1 && data.image === true && text(data.feature) && telephonyTextWritten(data.feature) ? { version: 1, image: true, feature: data.feature } : undefined;
 }
 
 /** @throws {never} */
