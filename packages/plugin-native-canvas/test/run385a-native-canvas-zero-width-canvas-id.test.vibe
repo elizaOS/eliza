@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { clearCanvas, drawCanvasLayer, type CanvasFrame } from "../src/index.vibe"
+
+describe("canvas zero-width canvas identity", () => {
+  it.effect("draws and clears the canvas its zero-width characters hide", effect () => {
+    const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+    const calls: string[] = []
+    const port = {
+      getLayers: async (input: { canvasId: string }) => { calls.push(`layers:${input.canvasId}`); return { layers: [{ id: "fg" }] } },
+      drawBatch: async (input: { canvasId: string }) => { calls.push(`draw:${input.canvasId}`) },
+      clear: async (input: { canvasId: string; layerId?: string }) => { calls.push(`clear:${input.canvasId}:${input.layerId}`) },
+    }
+    try drawCanvasLayer({
+      frame, canvasId: "draw\u200bing\u2066\u2069\u206a\ufe0f", layerId: "fg",
+      commands: [{ type: "clear", args: { layerId: "fg" } }],
+    }, port as never)
+    try clearCanvas({ frame, canvasId: "draw\u2066ing\u2069", layerId: "fg" }, port as never)
+    try Effect.try(() => assert.deepStrictEqual(calls, [
+      "layers:drawing", "draw:drawing", "layers:drawing", "clear:drawing:fg",
+    ]))
+  })
+})
