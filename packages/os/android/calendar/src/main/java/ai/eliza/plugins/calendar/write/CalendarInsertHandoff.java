@@ -18,7 +18,7 @@ public final class CalendarInsertHandoff {
  public static Intent intent(JSONObject input) throws Exception {
   JSONObject event = new JSONObject();
   for (String key : new String[]{"title", "body", "location", "begin", "end", "allDay", "timeZone"}) if (input.has(key)) event.put(key, input.get(key));
-  String rule = input.optString("rrule", "");
+  String rule = ruleOf(input);
   if (!event.has("timeZone")) event.put("timeZone", input.optBoolean("allDay", false) ? "UTC" : CalendarEventOptions.defaultZone());
   // The handoff accepts any rule the editor understands, but still refuses malformed text.
   if (rule.length() > 500 || rule.indexOf(0) >= 0 || !rule.isEmpty() && !rule.matches("[A-Z0-9=;,:+-]+")) throw new IllegalArgumentException("Unsupported repeat rule");
@@ -37,6 +37,8 @@ public final class CalendarInsertHandoff {
   }
   return intent;
  }
+ /** An explicit JSON null rrule is no repeat rule, not the word "null" optString returns. */
+ static String ruleOf(JSONObject input) { return input.isNull("rrule") ? "" : input.optString("rrule", ""); }
  /** Alerts requested by the draft that the editor must set itself. */
  public static boolean alertsNeedEditor(JSONObject input) { JSONArray alerts = input.optJSONArray("alerts"); return alerts != null && alerts.length() > 0; }
 }
