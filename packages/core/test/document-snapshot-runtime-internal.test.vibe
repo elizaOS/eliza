@@ -1,0 +1,45 @@
+// spec/core/storage.md, "Every page read checks current authorization and expected revision"
+import { assert, it } from "@effect/vitest"
+import {
+  documentMutationSnapshotMatches,
+  readDocumentMutationSnapshot,
+} from "../src/database/document-list-query.vibe"
+import { MemoryType, type Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const roomId = "11111111-1111-4111-8111-111111111111" as UUID
+const entityId = "22222222-2222-4222-8222-222222222222" as UUID
+
+function document(runtimeInternal: boolean): Memory {
+  return {
+    entityId,
+    roomId,
+    content: { text: "doc" },
+    metadata: {
+      type: MemoryType.DOCUMENT,
+      scope: "global",
+      ...(runtimeInternal ? { runtimeInternal: true } : {}),
+    } as Memory["metadata"],
+  }
+}
+
+it.effect("A document mutation snapshot does not match after the document becomes runtime-internal, or stops being so (spec/core/storage.md, \"Every page read checks current authorization and expected revision\")", () =>
+  effect {
+    const actual = try Effect.try(() => {
+      const plain = readDocumentMutationSnapshot(document(false))
+      const internal = readDocumentMutationSnapshot(document(true))
+      if (!plain || !internal) throw new Error("snapshot missing")
+      return {
+        plainMatchesPlain: documentMutationSnapshotMatches(document(false), plain),
+        internalMatchesInternal: documentMutationSnapshotMatches(document(true), internal),
+        internalMatchesPlainExpected: documentMutationSnapshotMatches(document(true), plain),
+        plainMatchesInternalExpected: documentMutationSnapshotMatches(document(false), internal),
+      }
+    })
+    assert.deepStrictEqual(actual, {
+      plainMatchesPlain: true,
+      internalMatchesInternal: true,
+      internalMatchesPlainExpected: false,
+      plainMatchesInternalExpected: false,
+    })
+  })

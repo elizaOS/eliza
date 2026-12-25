@@ -813,6 +813,7 @@ effect function validateDocumentRevisionReplacement(
     || replacementSnapshot.ingestionAttemptId
       !== params.expected.ingestionAttemptId
     || replacementSnapshot.ingestionState !== params.expected.ingestionState
+    || replacementSnapshot.runtimeInternal !== params.expected.runtimeInternal
   ) {
     throw invalid("parent identity or revision does not match the mutation")
   }
@@ -970,6 +971,7 @@ export function documentMutationSnapshotMatches(
     && actual.revision === expected.revision
     && actual.ingestionAttemptId === expected.ingestionAttemptId
     && actual.ingestionState === expected.ingestionState
+    && actual.runtimeInternal === expected.runtimeInternal
   )
 }
 
