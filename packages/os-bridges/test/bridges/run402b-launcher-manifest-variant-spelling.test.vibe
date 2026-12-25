@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { launcherRelText, launcherRelValue } from "../../src/bridges/launcher-update.vibe"
+
+it("A launcher variant reads past its spelling", () => {
+  assert.strictEqual(launcherRelText(" laun\u2066cher "), "launcher")
+  assert.strictEqual(launcherRelText("pau\u2069sed"), "paused")
+  assert.strictEqual(launcherRelText("instal\u206aled"), "installed")
+  assert.deepStrictEqual(launcherRelValue({ variant: "a\ufe0f", note: " keep\u200cme\u2069 " }), { variant: "a", note: " keep\u200cme\u2069 " })
+})
