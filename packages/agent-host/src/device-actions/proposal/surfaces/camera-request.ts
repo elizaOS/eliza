@@ -11,7 +11,7 @@ function escaped(word: string): string {
 }
 
 function command(assistantName: string, question: boolean): RegExp {
-  const name = (assistantName.trim().toLowerCase() || "eliza").split(/\s+/).map(escaped).join(String.raw`\s+`);
+  const name = (assistantName.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim().toLowerCase() || "eliza").split(/\s+/).map(escaped).join(String.raw`\s+`);
   return new RegExp(
     String.raw`^(?:(?:hey|hi|ok|okay)[,.!]?\s+)?(?:${name}[,.!]?\s+)?(?:please,?\s+)?` +
       (question ? String.raw`(?:can|could|would|will)\s+you\s+(?:please\s+)?` : "") +
@@ -29,7 +29,7 @@ function command(assistantName: string, question: boolean): RegExp {
 /** @throws {never} */
 export function cameraWords(text: string, assistantName: string): CameraWords {
   const hasControl = CONTROL.test(text);
-  const spoken = text.trim();
+  const spoken = text.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim();
   const match = text.length > cameraWordsMaxUnits || hasControl
     ? null
     : command(assistantName, false).exec(spoken) ?? command(assistantName, true).exec(spoken);
