@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { originOf } from "../src/client/client.vibe"
+
+it.effect("A cloud on localhost with its root dot is a loopback origin", () => effect {
+  const origin = try originOf("http://localhost.:3000")
+  const refused = try Effect.flip(originOf("http://example.com"))
+  try Effect.try(() => {
+    assert.strictEqual(origin, "http://localhost.:3000")
+    assert.ok(refused)
+  })
+})
