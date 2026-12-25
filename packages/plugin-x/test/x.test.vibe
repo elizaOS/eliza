@@ -1111,6 +1111,37 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
     )
   })
 
+  it.live(
+    'Classifies HTTP DM refusals like SDK refusals (spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted")',
+    () =>
+      effect {
+        let refusal: { readonly status: number; readonly body: unknown } = { status: 400, body: {} }
+        const server = try promise(() => startLoopbackXServer(() => refusal))
+        try ensuring(
+          effect {
+            const api = new XApiClient({
+              credentials: { kind: "oauth2", accessToken: mustSeal("tok") },
+              apiBaseUrl: server.baseUrl,
+              allowLoopback: true,
+            })
+            const cases: ReadonlyArray<readonly [number, unknown, string]> = [
+              [400, { title: "Invalid Request", detail: "One or more parameters to your request was invalid." }, "XDmExplicitPermanentRefusal"],
+              [403, { errors: [{ code: 349, message: "usage-capped" }] }, "XDmExplicitTransientRefusal"],
+              [403, { errors: [{ code: 349, message: "You cannot send messages to this user." }] }, "XDmExplicitPermanentRefusal"],
+              [403, {}, "XDmExplicitTransientRefusal"],
+              [401, {}, "XDmExplicitTransientRefusal"],
+            ]
+            for (const [status, body, expected] of cases) {
+              refusal = { status, body }
+              const issue = try promise(() => api.sendDmToParticipant("42", "hi").catch((e: unknown) => e))
+              try Effect.try(() => assert.strictEqual(api.classifyDmError(issue), expected))
+            }
+          },
+          promise(() => server.close()),
+        )
+      },
+  )
+
   it.effect('Respects stored dry-run and write policy values (spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates")', effect () => {
     const runtime = try Effect.try(() => new AgentRuntime({ character: {
       name: "X policy test",

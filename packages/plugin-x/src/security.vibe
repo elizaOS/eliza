@@ -673,11 +673,17 @@ const readRefusalEntry = Schema.decodeUnknownOption(RefusalEntry)
 export function xDmRefusal(
   issue: unknown,
 ): "XDmExplicitPermanentRefusal" | "XDmExplicitTransientRefusal" | "XDmOutcomeUnknown" {
-  if (!(issue instanceof ApiResponseError) || issue.code < 400 || issue.code >= 500) {
-    return "XDmOutcomeUnknown"
-  }
-  if ([401, 402, 408, 429].includes(issue.code)) return "XDmExplicitTransientRefusal"
-  const data = Option.getOrUndefined(readRefusalDetails(issue.data))
+  if (!(issue instanceof ApiResponseError)) return "XDmOutcomeUnknown"
+  return xHttpDmRefusal(issue.code, issue.data)
+}
+
+export function xHttpDmRefusal(
+  status: number,
+  rawData: unknown,
+): "XDmExplicitPermanentRefusal" | "XDmExplicitTransientRefusal" | "XDmOutcomeUnknown" {
+  if (status < 400 || status >= 500) return "XDmOutcomeUnknown"
+  if ([401, 402, 408, 429].includes(status)) return "XDmExplicitTransientRefusal"
+  const data = Option.getOrUndefined(readRefusalDetails(rawData))
   const rawEntries: readonly unknown[] = Array.isArray(data?.errors) ? data.errors : []
   const entries = rawEntries
     .map((entry) => Option.getOrUndefined(readRefusalEntry(entry)))
@@ -691,7 +697,7 @@ export function xDmRefusal(
     ),
   ].filter((text) => typeof text === "string")
   if (texts.some((text) => appRefusal.test(text))) return "XDmExplicitTransientRefusal"
-  if (issue.code !== 403) return "XDmExplicitPermanentRefusal"
+  if (status !== 403) return "XDmExplicitPermanentRefusal"
   return entries.some((entry) => typeof entry.code === "number" && recipientRefusalCodes.has(entry.code)) ||
     texts.some((text) => recipientRefusal.test(text))
     ? "XDmExplicitPermanentRefusal"
