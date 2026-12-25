@@ -127,6 +127,8 @@ public final class MmsPduTest {
   assertThrows(IllegalArgumentException.class, () -> MmsPdu.parse(truncated));
   byte[] send = MmsPdu.encodeSendRequest("op-1", Arrays.asList("+15555550100"), null, Arrays.asList(MmsPdu.Part.text("x", "t.txt")));
   assertThrows(IllegalArgumentException.class, () -> MmsPdu.parse(Arrays.copyOf(send, send.length - 1)));
+  // Bytes past the declared multipart parts are refused, not silently dropped.
+  assertThrows(IllegalArgumentException.class, () -> MmsPdu.parse(concat(send, b(0))));
   assertThrows(IllegalArgumentException.class, () -> MmsPdu.encodeSendRequest("op 1", Arrays.asList("+15555550100"), null, Arrays.asList(MmsPdu.Part.text("x", "t.txt"))));
  }
 
