@@ -1,6 +1,12 @@
 // spec/core/runtime.md, "Story: Initialize an explicit host composition"; spec/core/runtime.md, "Story: Retire every owned operation"; spec/core/packageExports.md, "Story: Preserve the imported core surface in the consumer build and the npm package"
 
+// eslint-disable-next-line no-control-regex
+export function runtimeEventText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
 module edge {
+  import { runtimeEventText } from "./runtime.vibe"
   import type { ReportedError } from "./errors.vibe"
   import type { FetchLike } from "./types/fetch.vibe"
   import type { ExecutionTrace, PromptOptimizationRuntimeHooks } from "./prompt-optimization.vibe"
@@ -526,24 +532,24 @@ module edge {
     registerEvent<P extends EventPayload = EventPayload>(event: string, handler: (params: P) => Promise<void>): void
     /** @throws {never} */
     registerEvent(event: string, handler: (params: EventPayload) => Promise<void>): void {
-      return this.#kernel.runSync(components.registerEvent(event, handler))
+      return this.#kernel.runSync(components.registerEvent(runtimeEventText(event), handler))
     }
 
     unregisterEvent<T extends keyof EventPayloadMap>(event: T, handler: EventHandler<T>): void
     unregisterEvent<P extends EventPayload = EventPayload>(event: string, handler: (params: P) => Promise<void>): void
     /** @throws {never} */
     unregisterEvent(event: string, handler: (params: EventPayload) => Promise<void>): void {
-      return this.#kernel.runSync(components.unregisterEvent(event, handler))
+      return this.#kernel.runSync(components.unregisterEvent(runtimeEventText(event), handler))
     }
 
     /** @throws {never} */
     getEvent(event: string): | (( params: EventPayloadMap[keyof EventPayloadMap] | EventPayload, ) => Promise<void>)[] | undefined {
-      return this.#kernel.runSync(components.getEvent(event))
+      return this.#kernel.runSync(components.getEvent(runtimeEventText(event)))
     }
 
     /** @throws {never} */
     emitEvent(event: string | string[], params: JsonValue | object) {
-      return this.#kernel.run(toPublicError(dispatch.emitEvent(event, params)))
+      return this.#kernel.run(toPublicError(dispatch.emitEvent(Array.isArray(event) ? event.map(runtimeEventText) : runtimeEventText(event), params)))
     }
 
     /** @throws {never} */
