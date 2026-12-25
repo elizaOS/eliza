@@ -345,6 +345,8 @@ it.effect('Canonical privacy screen fails closed on OTPs, PINs, credentials, fin
     { payload: { id: "cred-zw", packageName: "com.example.mail", title: "Alert", text: "Pass\u200bword reset link" }, expected: "credential" },
     { payload: { id: "fin-1", packageName: "com.chase.sig.android", title: "Account", text: "Statement available" }, expected: "financial" },
     { payload: { id: "fin-2", packageName: "com.example.mail", title: "Alert", text: "Unauthorized charge on your credit card" }, expected: "financial" },
+    { payload: { id: "fin-card-contiguous", packageName: "com.example.mail", title: "Alert", text: "Charge to 4111111111111111 was approved" }, expected: "financial" },
+    { payload: { id: "fin-amex-contiguous", packageName: "com.example.mail", title: "Alert", text: "Charge to 378282246310005 was approved" }, expected: "financial" },
     { payload: { id: "sec-1", packageName: "com.example.chat", title: "Sam", text: "Lunch tomorrow", visibility: "secret" }, expected: "visibility_secret" },
     { payload: { id: "lock-1", packageName: "com.example.chat", title: "Sam", text: "Lunch tomorrow", visibility: "private", deviceLocked: true }, expected: "visibility_private_locked" },
     { payload: { id: "boot-1", packageName: "com.example.chat", title: "Sam", text: "Lunch tomorrow", userUnlocked: false }, expected: "user_locked" },

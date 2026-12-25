@@ -205,6 +205,25 @@ export function isValidPackageName(packageName: string): boolean {
   return packageName.length > 0 && packageName.length <= maxPackageNameLength && packageNamePattern.test(packageName)
 }
 
+const contiguousCardPattern = /\b\d{13,19}\b/g
+
+function hasContiguousCardNumber(text: string): boolean {
+  for (const match of text.matchAll(contiguousCardPattern)) {
+    const digits = match[0]
+    let sum = 0
+    for (let index = 0; index < digits.length; index++) {
+      let digit = Number(digits[digits.length - 1 - index])
+      if (index % 2 === 1) {
+        digit *= 2
+        if (digit > 9) digit -= 9
+      }
+      sum += digit
+    }
+    if (sum % 10 === 0) return true
+  }
+  return false
+}
+
 function hasAlphanumericCode(text: string): boolean {
   for (const match of text.matchAll(alphanumericCodeTokenPattern)) {
     const token = match[1]
@@ -255,7 +274,7 @@ function classifyContentSensitivity(packageName: string, fields: readonly string
   if (isCredentialPackage(normalizedPackage) || credentialContentPattern.test(combinedStripped) || credentialContentPattern.test(combinedSpaced)) {
     return "SensitivityCredential"
   }
-  if (isFinancialPackage(normalizedPackage) || financialContentPattern.test(combinedStripped) || financialContentPattern.test(combinedSpaced)) {
+  if (isFinancialPackage(normalizedPackage) || financialContentPattern.test(combinedStripped) || financialContentPattern.test(combinedSpaced) || hasContiguousCardNumber(combinedStripped) || hasContiguousCardNumber(combinedSpaced)) {
     return "SensitivityFinancial"
   }
   return "SensitivityClear"
