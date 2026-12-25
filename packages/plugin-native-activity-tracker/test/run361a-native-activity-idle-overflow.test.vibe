@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector, stopActivityCollector } from "../src/index.vibe"
+
+describe("parseCollectorLine idle overflow", () => {
+  it.effect("publishes no collector line from an idle time that overflows", effect () => {
+    provide activityCollectorMachine() {
+      const started = try startActivityCollector("MacCollector", true)
+      const overflow = try parseCollectorLine('{"ts":1714000000000,"event":"hid_idle","idleSeconds":1e308}', started.generation)
+      const valid = try parseCollectorLine('{"ts":1714000000000,"event":"hid_idle","idleSeconds":2}', started.generation)
+      try stopActivityCollector()
+      try Effect.try(() => {
+        assert.strictEqual(Option.isNone(overflow), true)
+        assert.strictEqual(Option.isSome(valid), true)
+      })
+    }
+  })
+})
