@@ -1,0 +1,44 @@
+// spec/os/signIn/cloudRequests.md, "A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused"
+import { assert, it } from "@effect/vitest"
+import { cloudClient, type CloudPath } from "../../src/bridges/cloud.vibe"
+
+module android {
+  import type { ElizaCloudPlugin } from "../../src/bridges/definitions/cloud.ts"
+
+  export interface Device {
+    reply: unknown
+  }
+
+  /** @throws {never} */
+  export function device(reply: unknown): Device {
+    return { reply }
+  }
+
+  /** @throws {never} */
+  export function androidCloud(phone: Device): ElizaCloudPlugin {
+    return {
+      request: async () => phone.reply,
+      readGrant: async () => ({ data: "aGk=", done: true }),
+      cancel: async () => undefined,
+      openExternal: async () => ({ opened: true }),
+    }
+  }
+}
+import { androidCloud, device } from android
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live('A cloud reply body returns inline only within the inline limit (spec/os/signIn/cloudRequests.md, "A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused")', () => effect {
+  const path = "/api/v1/eliza/example" as CloudPath
+  const phone = device({ status: 200, body: "aGk=" })
+  const cloud = cloudClient(androidCloud(phone))
+  const inline = try promise(() => cloud.request({ method: "GET", path }))
+  phone.reply = { status: 200, body: "AAAA".repeat(2796203) }
+  const oversize = try promise(() => failureOf(cloud.request({ method: "GET", path })))
+  phone.reply = { status: 200, grant: { id: "grant-1", size: 2, sha256: "0".repeat(64) } }
+  const granted = try promise(() => cloud.request({ method: "GET", path }))
+  try Effect.try(() => assert.deepStrictEqual(
+    { inline: [...inline.body], oversize, granted: [...granted.body] },
+    { inline: [104, 105], oversize: "MalformedReply", granted: [104, 105] },
+  ))
+})
