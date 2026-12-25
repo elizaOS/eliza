@@ -772,8 +772,11 @@ export function zoneNamedIn(text: string): NamedZone {
   const offset = offsetZone.exec(text)
   if (offset !== null) {
     const hours = Number(offset[2]), minutes = Number(offset[3] ?? "0")
-    if (minutes !== 0 || hours > 14) return { kind: "unknown" }
-    const zone = hours === 0 ? "UTC" : `Etc/GMT${offset[1] === "+" ? "-" : "+"}${hours}`
+    const totalMinutes = hours * 60 + minutes
+    if (minutes > 59 || totalMinutes > (offset[1] === "+" ? 14 * 60 : 12 * 60)) return { kind: "unknown" }
+    const zone = totalMinutes === 0 ? "UTC"
+      : minutes === 0 ? `Etc/GMT${offset[1] === "+" ? "-" : "+"}${hours}`
+      : `${offset[1] === "+" ? "+" : "-"}${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`
     return knownTimeZone(zone) ? { kind: "zone", zone } : { kind: "unknown" }
   }
   const iana = ianaName.exec(text)?.[1]
