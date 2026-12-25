@@ -91,4 +91,26 @@ describe("network effect watch service-worker attribution", () => {
     } as never);
     expect(watch.read(1, "s")).toBeNull();
   });
+  it("still creates the watch when tabs.query throws synchronously", async () => {
+    const on = () => ({ addListener: () => {} });
+    let watch: ReturnType<typeof createEffectWatch> | undefined;
+    expect(() => {
+      watch = createEffectWatch({
+        webRequest: { onBeforeRequest: on() },
+        webNavigation: {
+          onCreatedNavigationTarget: on(),
+          onCommitted: on(),
+        },
+        tabs: {
+          onRemoved: on(),
+          query: () => {
+            throw new Error("tabs unavailable");
+          },
+        },
+      });
+    }).not.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(watch).toBeDefined();
+  });
+
 });
