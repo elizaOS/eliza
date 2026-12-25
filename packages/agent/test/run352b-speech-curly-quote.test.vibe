@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { planCloudSpeechChunks } from "../src/voice/speech-pieces.vibe"
+
+it.effect("Cloud speech ends a piece at a curly-quoted sentence", () => effect {
+  const lead = "She said \u201cwe leave at dawn tomorrow morning.\u201d"
+  const filler = "The forecast says rain in the morning, so bring a coat and leave a little early to find parking near the park."
+  const pieces = try planCloudSpeechChunks(`${lead} ${Array.from({ length: 8 }, () => filler).join(" ")}`)
+  try Effect.try(() => assert.strictEqual(pieces[0], lead))
+})
