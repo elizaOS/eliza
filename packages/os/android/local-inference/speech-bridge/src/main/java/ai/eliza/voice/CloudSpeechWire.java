@@ -306,7 +306,7 @@ final class CloudSpeechWire {
         case "stt": {
           JSONObject event = row.getJSONObject("event");
           CloudSpeechPolicy.SttKind kind = sttKind(event.getString("type"));
-          String transcript = event.optString("transcript", "");
+          String transcript = event.isNull("transcript") ? "" : event.optString("transcript", "");
           if (kind == null || transcript.length() > MAX_TRANSCRIPT) throw new IllegalArgumentException("Invalid recognition event");
           return new Control(new CloudSpeechPolicy.Frame.Stt(kind), transcript, null, null);
         }
