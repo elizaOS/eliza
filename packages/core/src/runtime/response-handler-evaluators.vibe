@@ -266,7 +266,14 @@ effect function applyResponseHandlerPatch(
     changed.push("candidateActions:clear")
   }
   if (patch.addCandidateActions) {
-    candidateActionsAdded = uniqueStrings(patch.addCandidateActions)
+    const existingCandidateActions = new Set(
+      uniqueStrings(messageHandler.plan.candidateActions).map((name) =>
+        name.toLowerCase()
+      ),
+    )
+    candidateActionsAdded = uniqueStrings(patch.addCandidateActions).filter(
+      (name) => !existingCandidateActions.has(name.toLowerCase()),
+    )
     messageHandler.plan.candidateActions = mergeUniqueStrings(
       messageHandler.plan.candidateActions,
       patch.addCandidateActions,
