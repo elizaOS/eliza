@@ -28,6 +28,20 @@ export function truncateWellFormed(text: string, maxLength: number): string {
   return text.slice(0, end)
 }
 
+const UNSAFE_ATTACHMENT_FILE_NAME_CHARS = /[\p{Cc}\p{Cf}\p{Cn}\p{Cs}]/u
+
+export function sanitizeAttachmentFileName(
+  name: string | null | undefined,
+): string | undefined {
+  if (typeof name !== "string") return undefined
+  const trimmed = name.trim()
+  if (!trimmed || trimmed.length > 255) return undefined
+  if (trimmed === "." || trimmed === "..") return undefined
+  if (trimmed.includes("/") || trimmed.includes("\\")) return undefined
+  if (UNSAFE_ATTACHMENT_FILE_NAME_CHARS.test(trimmed)) return undefined
+  return trimmed
+}
+
 export function tailWellFormed(text: string, maxLength: number): string {
   if (!Number.isFinite(maxLength) || maxLength <= 0) {
     return ""

@@ -1,6 +1,6 @@
 // spec/telegram/index.md, "The bot token leaves only to the bot client and the poller's credential fingerprint"; spec/telegram/index.md, "Only the current poller can mark its claim healthy, terminated or released"; spec/telegram/index.md, "The effective Telegram allowlist can deny all chats, and DMs default to pairing when no list is set"; spec/telegram/index.md, "An admitted command keeps its sender and a reply stays in its account, chat and topic"; spec/telegram/index.md, "Bot webhook requests require a matching secret when enabled and advance update offsets strictly monotonically"; spec/telegram/index.md, "Outbound Bot API sends obey bounded 429 retry-after cooldowns and drain in-flight work before stopping"
 import { Input, type Context } from "telegraf"
-import { ChannelType, Service, checkPairingAllowed, chunkText, createUniqueUuid, type Content, type IAgentRuntime, type Memory, type Plugin, type SendHandlerOutcome, type TargetInfo, requireConfirmedSendHandlerDelivery } from "@elizaos/core"
+import { ChannelType, Service, checkPairingAllowed, chunkText, createUniqueUuid, type Content, type IAgentRuntime, type Memory, type Plugin, type SendHandlerOutcome, type TargetInfo, requireConfirmedSendHandlerDelivery, sanitizeAttachmentFileName } from "@elizaos/core"
 import { fetchRemoteMedia } from "@elizaos/core-node"
 import { instances as telegramSettings, Schemas, telegramBotToken, telegramChatAdmission, telegramMessageDisposition, telegramReplyAddress, type TelegramChatList, type TelegramCommand, type TelegramDmPolicy, type TelegramInbound, type TelegramMode, type SecretTelegramBotToken } from "../gen/telegram.effect.vibe"
 import * as From from "./senders.auth.vibe"
@@ -58,7 +58,7 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
       const files = []
       for (const attachment of attachments) {
         const media = try tryPromise({ try: signal => fetchRemoteMedia({ url: attachment.url, maxBytes: 20 * 1024 * 1024, signal }), catch: () => new TelegramRequestFailed({ stage: "media" }) })
-        files.push(try Effect.try({ try: () => Input.fromBuffer(media.buffer, media.fileName ?? attachment.filename ?? "attachment"), catch: () => new TelegramRequestFailed({ stage: "media" }) }))
+        files.push(try Effect.try({ try: () => Input.fromBuffer(media.buffer, sanitizeAttachmentFileName(media.fileName) ?? sanitizeAttachmentFileName(attachment.filename) ?? "attachment"), catch: () => new TelegramRequestFailed({ stage: "media" }) }))
       }
       const writes: Array<() => Promise<{ message_id: number }>> = [
         ...parts.map(part => () => bot.telegram.sendMessage(chat, part, { ...reply, link_preview_options: { is_disabled: true } })),

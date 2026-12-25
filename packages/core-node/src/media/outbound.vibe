@@ -5,7 +5,7 @@ import type { LookupFn } from "@elizaos/core"
 import { DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES, type ResolvedAttachmentBytes } from "./attachments.vibe"
 import { type FetchLike, fetchRemoteMedia, MediaFetchError, readResponseWithLimit } from "./fetch.vibe"
 import { trustedLocalMediaUrl } from "./local-store.vibe"
-import { extensionForMime } from "@elizaos/core"
+import { extensionForMime, sanitizeAttachmentFileName } from "@elizaos/core"
 
 export type ResolveOutboundAttachmentOptions = {
   maxBytes?: number
@@ -128,6 +128,16 @@ effect function decodeDataUrl(
   } satisfies ResolvedAttachmentBytes
 }
 
+function localStoreFileName(pathname: string): string | undefined {
+  const raw = pathname.split("/").pop()
+  if (!raw) return undefined
+  try {
+    return sanitizeAttachmentFileName(decodeURIComponent(raw))
+  } catch {
+    return undefined
+  }
+}
+
 effect function fetchLocalMediaStoreBytes(
   localUrl: URL,
   opts: ResolveOutboundAttachmentOptions,
@@ -168,7 +178,7 @@ effect function fetchLocalMediaStoreBytes(
   })
   const contentType = response.headers.get("content-type")?.split(";")[0]?.trim()
     || "application/octet-stream"
-  const fileName = localUrl.pathname.split("/").pop()
+  const fileName = localStoreFileName(localUrl.pathname)
   return {
     buffer,
     contentType,

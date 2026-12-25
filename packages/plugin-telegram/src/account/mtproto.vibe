@@ -299,7 +299,7 @@ module mtproto {
       const id = doc.id.toString()
       const mime = doc.mimeType.trim().toLowerCase()
       const fileAttr = doc.attributes.find((attr): attr is tl.RawDocumentAttributeFilename => attr._ === "documentAttributeFilename")
-      const name = fileAttr?.fileName.trim() || undefined
+      const name = sanitizeUploadFileName(fileAttr?.fileName)
       const dims = doc.attributes.find((attr): attr is tl.RawDocumentAttributeImageSize | tl.RawDocumentAttributeVideo =>
         attr._ === "documentAttributeImageSize" || attr._ === "documentAttributeVideo")
       if (isAllowedMediaMime(mime) && doc.size > 0 && doc.size <= telegramMediaMaxBytes) {
