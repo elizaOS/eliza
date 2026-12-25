@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { processAlive, processStart } from "../src/host/process-owner.vibe"
+
+it("No process probes by a pid that is not a process", () => {
+  const signal = () => { throw new Error("probed") }
+  assert.strictEqual(processAlive(0, undefined, { signal }), false)
+  assert.strictEqual(processAlive(-1, undefined, { signal }), false)
+  assert.strictEqual(processAlive(1.5, undefined, { signal }), false)
+  assert.strictEqual(processStart(0, () => { throw new Error("probed") }), undefined)
+})
