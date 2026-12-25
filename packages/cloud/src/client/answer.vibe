@@ -46,5 +46,5 @@ export async function bytesOf(answer: CloudAnswer): Promise<Uint8Array> {
 }
 
 export function queryOf(entries: Readonly<Record<string, string | number | undefined>>): Readonly<Record<string, string>> {
-  return Object.fromEntries(Object.entries(entries).flatMap(([name, value]) => value === undefined ? [] : [[name, String(value)]]))
+  return Object.fromEntries(Object.entries(entries).flatMap(([name, value]) => value === undefined || name.trim() === "" ? [] : [[name.trim(), String(value)]]))
 }
