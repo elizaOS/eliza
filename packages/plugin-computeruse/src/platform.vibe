@@ -413,8 +413,8 @@ export function parseSwayOutputs(jsonText: string): DisplayDescriptor[] {
       bounds: {
         x: typeof rect.x === "number" ? rect.x : 0,
         y: typeof rect.y === "number" ? rect.y : 0,
-        width: typeof rect.width === "number" ? rect.width : 1920,
-        height: typeof rect.height === "number" ? rect.height : 1080,
+        width: typeof rect.width === "number" && Number.isInteger(rect.width) && rect.width > 0 ? rect.width : 1920,
+        height: typeof rect.height === "number" && Number.isInteger(rect.height) && rect.height > 0 ? rect.height : 1080,
       },
       scaleFactor: typeof item.scale === "number" && item.scale > 0 ? item.scale : 1,
       primary: item.primary === true || idx === 0,
