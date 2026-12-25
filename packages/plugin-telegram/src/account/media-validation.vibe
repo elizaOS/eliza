@@ -96,7 +96,12 @@ export function decodeValidatedProfilePhoto(mime: TelegramProfilePhotoMime, base
   return decodeValidatedMedia(mime, base64)
 }
 
-const unsafeUploadFileNameChars = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
+// Unassigned code points (\p{Cn}) have no glyph of their own, so a
+// name carrying one renders differently from the name that was
+// validated; refuse them generally instead of listing the gaps in
+// any one block (the Cherokee gaps U+13F6-U+13F7 and U+13FE-U+13FF
+// included).
+const unsafeUploadFileNameChars = /[\p{Cc}\p{Cn}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
 
 export function sanitizeUploadFileName(fileName: string | undefined): string | undefined {
   if (fileName === undefined) return undefined

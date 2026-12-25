@@ -22,3 +22,18 @@ it.effect("upload file names with control or bidi format characters are refused 
   assert.isUndefined(sanitizeUploadFileName(".."))
   assert.isUndefined(sanitizeUploadFileName(undefined))
 })
+
+it.effect("upload file names with an unassigned code point are refused (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
+  // All four unassigned gaps in the Cherokee blocks.
+  assert.isUndefined(sanitizeUploadFileName("report\u13f6secret.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u13f7b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u13feb.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u13ffb.pdf"))
+  // Unassigned code points generally, not one block's list.
+  assert.isUndefined(sanitizeUploadFileName("a\u0378b.pdf"))
+  // Assigned Cherokee either side of the gaps still passes.
+  assert.strictEqual(sanitizeUploadFileName("a\u13f5b.pdf"), "a\u13f5b.pdf")
+  assert.strictEqual(sanitizeUploadFileName("a\u13f8b.pdf"), "a\u13f8b.pdf")
+  assert.strictEqual(sanitizeUploadFileName("a\u13fdb.pdf"), "a\u13fdb.pdf")
+  assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
+})
