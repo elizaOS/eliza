@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { agentSaves } from "../src/saves.vibe"
+
+describe("agentSaves remove padded id", () => {
+  it.effect("removes the saved place its padded id names", effect () => {
+    let stored: { readonly revision: number; readonly text: string } | undefined
+    const store = {
+      effect read() { return stored },
+      effect write(_owner: string, _revision: number | undefined, text: string) {
+        stored = { revision: 1, text }
+        return true
+      },
+    }
+    const saves = agentSaves(store as never)
+    const saved = try saves.save("owner-1", {
+      provider: "eliza-cloud", providerPlaceId: "ferry", name: "Ferry Building",
+      coordinates: { latitude: 37.7955, longitude: -122.3937 }, categories: [],
+    } as never, "Ferry Building")
+    const removed = try saves.remove("owner-1", ` ${saved.savedPlace.id} `)
+    const again = try saves.remove("owner-1", ` ${saved.savedPlace.id} `)
+    try Effect.try(() => {
+      assert.strictEqual(removed?.removed.id, saved.savedPlace.id)
+      assert.strictEqual(removed?.receipt.resource.id, saved.savedPlace.id)
+      assert.strictEqual(again, undefined)
+      assert.notInclude(stored?.text ?? "", saved.savedPlace.id)
+    })
+  })
+})
