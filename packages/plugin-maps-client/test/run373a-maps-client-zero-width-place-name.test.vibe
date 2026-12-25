@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { place } from "../src/client/contracts.vibe"
+
+describe("place zero-width name", () => {
+  it.effect("names a place by the name its zero-width characters hide", effect () => {
+    const kept = try place({
+      providerId: "cloud", id: "place-1", name: " Fer\u200bry Building ",
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      categories: ["ferry"],
+      attribution: "OpenStreetMap contributors", fetchedAt: 1700000000000,
+    })
+    const refused = place({
+      providerId: "cloud", id: "place-2", name: "\u2060\u00ad",
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      attribution: "OpenStreetMap contributors", fetchedAt: 1700000000000,
+    }) catch () => "refused"
+    try Effect.try(() => {
+      assert.strictEqual(kept.name, "Ferry Building")
+      assert.strictEqual(refused, "refused")
+      assert.deepStrictEqual(kept.categories, ["ferry"])
+    })
+  })
+})
