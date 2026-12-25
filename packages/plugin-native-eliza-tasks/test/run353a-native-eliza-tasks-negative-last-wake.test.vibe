@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TaskScheduleRefused, readTaskStatus } from "../src/index.vibe"
+
+describe("readTaskStatus negative last wake", () => {
+  it.effect("reports no last wake at a time that cannot hold", effect () => {
+    const status = (lastWakeFiredAtMs: number) => ({
+      supported: true, platform: "ios", refreshScheduled: true, processingScheduled: false,
+      lastWakeFiredAtMs, lastWakeKind: "refresh", reason: null,
+    })
+    const bad = { getStatus: async () => status(-5) }
+    const good = { getStatus: async () => status(1700000000000) }
+    const refused = readTaskStatus(bad as never)
+      catch (error) => error instanceof TaskScheduleRefused ? "refused" : "other"
+    const kept = try readTaskStatus(good as never)
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(kept.lastWakeFiredAtMs, 1700000000000)
+    })
+  })
+})
