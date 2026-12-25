@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { plan, storyFlag, storyPair } from "../../stories/variants.ts"
+
+it("Story variants read past their spelling", () => {
+  assert.deepStrictEqual(storyPair(["1\u2066", " 5 "]), [1, 5])
+  assert.strictEqual(storyPair(["", "5"]), undefined)
+  assert.strictEqual(storyPair([null, 5]), undefined)
+  assert.strictEqual(storyPair([true, 5]), undefined)
+  assert.strictEqual(storyPair(["0x10", 5]), undefined)
+  assert.isTrue(storyFlag(" True\u2069 "))
+  const found = { name: "Button", package: "@elizaos/ui", props: [{ name: "disabled", kind: "Boolean", required: false }, { name: "size", kind: "number", required: false }], meta: { file: "Button.meta.tsx", args: { disabled: "true\u206a" }, examples: {}, states: {}, bounds: { size: ["1", "5\ufe0f"] }, open: false, decorator: false, play: [], extra: [] }, inherited: [], design: [] }
+  const planned = plan(found as never, "10" as never)
+  assert.deepStrictEqual(planned.diagnostics, [])
+  assert.isTrue(planned.stories.some((story) => story.export === "SizeMin"))
+  assert.isTrue(planned.stories.find((story) => story.export === "Default")?.refuses === true)
+})
