@@ -352,6 +352,14 @@ describe('Plugin metadata, auto-enable, strict config, and dimension probe (spec
     const { runtime: emptyBatchRuntime } = makeRuntime({ EMBEDDING_BASE_URL: "", EMBEDDING_DIMENSIONS: "not-a-number" })
     assert.deepStrictEqual(await handleBatchTextEmbedding(emptyBatchRuntime, []), [])
 
+    const { runtime: plaintextKeyRuntime } = makeRuntime({
+      EMBEDDING_BASE_URL: "http://embedding.example.com",
+      EMBEDDING_API_KEY: "test-key",
+      EMBEDDING_DIMENSIONS: "384",
+    })
+    const plaintextErr = await expectRejects(() => handleTextEmbedding(plaintextKeyRuntime, "hello"))
+    assert.ok(plaintextErr instanceof Error && plaintextErr.message.includes("plaintext HTTP to a non-loopback host"))
+
     const invalidParamErr = await expectRejects(() => handleTextEmbedding(configured, {}))
     assert.ok(invalidParamErr instanceof Error && invalidParamErr.message.includes("Invalid embedding params"))
 
