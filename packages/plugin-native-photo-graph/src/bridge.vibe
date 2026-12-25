@@ -179,7 +179,12 @@ export effect function runPhotoGraphDemoOCR(port: PhotoGraphPlugin = PhotoGraph)
 }
 
 export effect function searchPhotoGraph(query: string, limit = 40, port: PhotoGraphPlugin = PhotoGraph) {
-  const boundedLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 40
+  if (!Number.isSafeInteger(limit) || limit <= 0) {
+    throw new PhotoGraphRefused({
+      reason: "Screenshot search limit must be a positive integer.",
+    })
+  }
+  const boundedLimit = Math.min(limit, 200)
   return try nativeReply("ElizaPhotoGraph", "searchMemory", PhotoGraphRecordsReplySchema, () => port.searchMemory({
     query: query.trim(),
     limit: boundedLimit,
@@ -191,7 +196,12 @@ export effect function listSavedPlaces(port: PhotoGraphPlugin = PhotoGraph) {
 }
 
 export effect function listUpcomingDeadlines(withinDays = 45, port: PhotoGraphPlugin = PhotoGraph) {
-  const boundedDays = Number.isSafeInteger(withinDays) && withinDays > 0 ? Math.min(withinDays, 365) : 45
+  if (!Number.isSafeInteger(withinDays) || withinDays <= 0) {
+    throw new PhotoGraphRefused({
+      reason: "Deadline look-ahead window must be a positive integer number of days.",
+    })
+  }
+  const boundedDays = Math.min(withinDays, 365)
   return try nativeReply("ElizaPhotoGraph", "getUpcomingDeadlines", PhotoGraphDeadlinesReplySchema, () => port.getUpcomingDeadlines({
     withinDays: boundedDays,
   }))

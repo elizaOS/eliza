@@ -10,10 +10,12 @@ import {
   disarmPhotoGraphRegion,
   filterUnindexedAssetIds,
   indexPhotoGraphAsset,
+  listUpcomingDeadlines,
   maxGeofenceRegions,
   photoGraphMachine,
   runPhotoGraphDemoOCR,
   scanDeviceScreenshots,
+  searchPhotoGraph,
   selectGeofenceCandidates,
   type PhotoGraphPlugin,
   type PhotoGraphRecord,
@@ -244,4 +246,34 @@ it.effect('Persistent Photo Graph machine deduplicates indexed assets, disarms r
       afterDisarmRegions: ["spot-2", "spot-3"],
     })
   }
+})
+
+it.effect('Screenshot search and deadline listing refuse a bound that cannot hold instead of silently widening it (spec/nativePhotoGraph/index.md, "The Photo Graph actions search, list and answer for the owner")', effect () => {
+  const { port } = createFakePhotoGraphPort()
+
+  const zeroLimit = searchPhotoGraph("zara", 0, port) catch (error) => error instanceof PhotoGraphRefused ? "refused-limit" : "unexpected"
+  const negativeLimit = searchPhotoGraph("zara", -1, port) catch (error) => error instanceof PhotoGraphRefused ? "refused-limit" : "unexpected"
+  const fractionalLimit = searchPhotoGraph("zara", 1.5, port) catch (error) => error instanceof PhotoGraphRefused ? "refused-limit" : "unexpected"
+  const zeroDays = listUpcomingDeadlines(0, port) catch (error) => error instanceof PhotoGraphRefused ? "refused-days" : "unexpected"
+  const negativeDays = listUpcomingDeadlines(-7, port) catch (error) => error instanceof PhotoGraphRefused ? "refused-days" : "unexpected"
+  const found = try searchPhotoGraph("zara", 5, port)
+  const upcoming = try listUpcomingDeadlines(45, port)
+
+  try checkEqual({
+    zeroLimit,
+    negativeLimit,
+    fractionalLimit,
+    zeroDays,
+    negativeDays,
+    foundCount: found.records.length,
+    upcomingCount: upcoming.deadlines.length,
+  }, {
+    zeroLimit: "refused-limit",
+    negativeLimit: "refused-limit",
+    fractionalLimit: "refused-limit",
+    zeroDays: "refused-days",
+    negativeDays: "refused-days",
+    foundCount: 1,
+    upcomingCount: 1,
+  })
 })
