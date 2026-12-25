@@ -199,7 +199,8 @@ export effect function discardUnsent(store: InboxOperationStore, owner: string, 
   for (let attempt = 0; attempt < 4; attempt++) {
     const value = try store.read(key)
     const decoded = decodeRecord(value)
-    if (Option.isNone(decoded) || !canCancelReview({ ...initial, phase: phaseOf(decoded.value) })) return false
+    if (Option.isNone(decoded) || decoded.value.owner !== owner || decoded.value.grantId !== grantId ||
+      !canCancelReview({ ...initial, phase: phaseOf(decoded.value) })) return false
     if ((try store.compareExchange(key, value, null)) === "saved") return true
   }
   throw refused("unsent-review-moving")
