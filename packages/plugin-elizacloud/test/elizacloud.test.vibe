@@ -356,6 +356,55 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         ] }],
         responseFormat: { type: "json_object" },
       }))
+      const structuredText = try tryPromise(() => handleCloudTextSmall(runtime, {
+        prompt: "settle this",
+        responseSchema: {
+          type: "object",
+          required: ["reply", "told"],
+          properties: {
+            reply: { type: "string" },
+            told: { type: "array", items: { type: "object", required: ["point", "sentence"], properties: { point: { type: "integer" }, sentence: { type: "string" } } } },
+          },
+        },
+      }))
+      const wrappedStrictText = try tryPromise(() => handleCloudTextSmall(runtime, {
+        prompt: "settle strictly",
+        responseSchema: {
+          name: "verdict",
+          strict: true,
+          schema: { type: "object", additionalProperties: false, required: ["ok"], properties: { ok: { type: "boolean" } } },
+        },
+      }))
+      const jsonAliasText = try tryPromise(() => handleCloudTextSmall(runtime, {
+        prompt: "reply as json",
+        responseFormat: "json",
+      }))
+      const nullSchemaText = try tryPromise(() => handleCloudTextSmall(runtime, {
+        prompt: "null schema falls back",
+        responseSchema: null,
+        responseFormat: "json",
+      } as never))
+      const arraySchemaText = try tryPromise(() => handleCloudTextSmall(runtime, {
+        prompt: "array schema falls back",
+        responseSchema: [{ type: "object" }],
+      } as never))
+      const plainSchemaPropertyText = try tryPromise(() => handleCloudTextSmall(runtime, {
+        prompt: "plain schema property stays",
+        responseSchema: {
+          type: "object",
+          properties: { ok: { type: "boolean" } },
+          schema: { type: "string" },
+        },
+      }))
+      const schemalessText = try tryPromise(() => handleCloudTextSmall(runtime, {
+        prompt: "schemaless json schema falls back",
+        responseFormat: { type: "json_schema", json_schema: { name: "verdict" } },
+      } as never))
+      const precedenceText = try tryPromise(() => handleCloudTextSmall(runtime, {
+        prompt: "schema wins over format",
+        responseSchema: { type: "object", properties: { ok: { type: "boolean" } } },
+        responseFormat: "json",
+      }))
       const inlineVision = try tryPromise(() => handleCloudTextLarge(runtime, {
         messages: [{ role: "user", content: [
           { type: "text", text: "inspect this" },
@@ -391,6 +440,33 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
           body.includes('"image_url":{"url":"data:image/jpeg;base64,+/8="}') &&
           body.includes('"image_url":{"url":"data:image/png;base64,iVBORw=="}') &&
           body.includes('"response_format":{"type":"json_object"}')))
+        assert.isTrue(structuredText.length > 0)
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"response_format":{"type":"json_schema","json_schema":{"name":"response","schema":{"type":"object","required":["reply","told"]') &&
+          body.includes('"strict":false}')))
+        assert.isTrue(wrappedStrictText.length > 0)
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"json_schema":{"name":"verdict","schema":{"type":"object","additionalProperties":false') &&
+          body.includes('"strict":true}')))
+        assert.isTrue(nullSchemaText.length > 0)
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"content":"null schema falls back"') && body.includes('"response_format":{"type":"json_object"}')))
+        assert.isTrue(arraySchemaText.length > 0)
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"content":"array schema falls back"') && !body.includes('"response_format"')))
+        assert.isTrue(plainSchemaPropertyText.length > 0)
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"content":"plain schema property stays"') &&
+          body.includes('"schema":{"type":"object","properties":{"ok":{"type":"boolean"}},"schema":{"type":"string"}}')))
+        assert.isTrue(schemalessText.length > 0)
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"content":"schemaless json schema falls back"') && !body.includes('"response_format"')))
+        assert.isTrue(precedenceText.length > 0)
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"content":"schema wins over format"') && body.includes('"response_format":{"type":"json_schema"')))
+        assert.isTrue(jsonAliasText.length > 0)
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"content":"reply as json"') && body.includes('"response_format":{"type":"json_object"}')))
         assert.strictEqual(inlineVision, "[gpt-4.1] inspect this [image_url] [image_url]")
         assert.isTrue(server.state.chatBodies.some((body) =>
           body.includes('"image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}') &&
