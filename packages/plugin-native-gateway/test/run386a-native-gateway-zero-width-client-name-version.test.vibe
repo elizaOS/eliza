@@ -1,0 +1,37 @@
+import { assert, describe, it } from "@effect/vitest"
+import { gatewayClientText, gatewayMachine, openManagedGatewaySession } from "../src/index.vibe"
+
+describe("gateway zero-width client name and version", () => {
+  it.effect("connects under the client name and version their zero-width characters hide", effect () => {
+    assert.strictEqual(gatewayClientText(undefined), undefined)
+    assert.strictEqual(gatewayClientText("\u200b \u2066"), undefined)
+    assert.strictEqual(gatewayClientText(" eli\u200bza "), "eliza")
+    const presented: string[] = []
+    let activeUrl: string | null = null
+    let activeSession: string | null = null
+    const port = {
+      connect: async (options: { url: string; clientName?: string; clientVersion?: string }) => {
+        presented.push(`${options.clientName}/${options.clientVersion}`)
+        activeUrl = options.url
+        activeSession = "sess-1"
+        return { connected: true, sessionId: activeSession }
+      },
+      disconnect: async () => { activeUrl = null; activeSession = null },
+      getConnectionInfo: async () => ({ url: activeUrl, sessionId: activeSession, protocol: 1, role: "owner" }),
+      send: async () => ({ ok: true }),
+      addListener: async () => ({ remove: async () => undefined }),
+      removeAllListeners: async () => undefined,
+    }
+    provide gatewayMachine() {
+      try Effect.scoped(effect {
+        const session = try openManagedGatewaySession({
+          url: "wss://gw.local",
+          clientName: "eli\u200bza\u2066\u2069\u206a\ufe0f",
+          clientVersion: "1.\u200b2\u2066\u2069",
+        }, port as never)
+        assert.strictEqual(session.sessionId, "sess-1")
+      })
+      try Effect.try(() => assert.deepStrictEqual(presented, ["eliza/1.2"]))
+    }
+  })
+})
