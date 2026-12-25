@@ -120,6 +120,13 @@ const INDEX_FILES = ["index.ts", "index.tsx", "index.vibe", "index.vibex", "inde
 
 const wrappedVibelangPlugins = new WeakSet<Plugin>();
 
+// eslint-disable-next-line no-control-regex
+export function viteFileText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+
 function slash(filePath: string): string {
   return filePath.replaceAll("\\", "/");
 }
@@ -139,16 +146,21 @@ function canonicalPaths(filePath: string): string[] {
   }
 }
 
-function isVibeFile(filePath: string): boolean {
-  const normalized = slash(filePath);
+export function isVibeFile(filePath: string): boolean {
+  const normalized = viteFileText(slash(filePath));
   return VIBE_EXT.test(normalized) || VIBE_MODULE_OUTPUT.test(normalized);
 }
 
-function vibeCacheKey(idOrFile: string): string {
-  const cleaned = cleanId(idOrFile);
-  const source = cleaned.endsWith(".vibex.jsx") && !fs.existsSync(cleaned) && fs.existsSync(cleaned.slice(0, -4))
-    ? cleaned.slice(0, -4)
-    : cleaned;
+export function vibeCacheKey(idOrFile: string): string {
+  // Recognition is spelling-insensitive, identity is not: the key keeps the
+  // file's actual name, so distinct files differing only by an invisible
+  // character never share a cache entry. Only the `.vibex.jsx` fallback
+  // comparison reads past the spelling, and existence is checked on the
+  // real path.
+  const raw = cleanId(idOrFile).trim();
+  const source = viteFileText(raw).endsWith(".vibex.jsx") && raw.endsWith(".jsx") && !fs.existsSync(raw) && fs.existsSync(raw.slice(0, -4))
+    ? raw.slice(0, -4)
+    : raw;
   return slash(path.resolve(source));
 }
 
@@ -165,8 +177,8 @@ function isNativeVibeDecl(filePath: string, specifier: string): boolean {
     || text === `import vibe = require(${quoted});\nexport = vibe;\n`;
 }
 
-function isGeneratedVibeDecl(filePath: string): boolean {
-  const normalized = slash(filePath);
+export function isGeneratedVibeDecl(filePath: string): boolean {
+  const normalized = viteFileText(slash(filePath));
   if (VIBE_DECL_DIR.test(normalized) || VIBE_SIDECAR_TMP.test(normalized)) return true;
   if (normalized.endsWith(".d.vibe.ts") || normalized.endsWith(".d.vibex.ts")) return true;
   if (normalized.endsWith(".d.ts") && !/\.d\.[^./\\]+\.ts$/.test(normalized)) {
@@ -217,7 +229,10 @@ interface DepCacheEntry {
   readonly deps: readonly CachedDep[];
 }
 
-function extractRelativeSpecifiers(text: string): string[] {
+export function extractRelativeSpecifiers(text: string): string[] {
+  // Specifiers are returned verbatim: rewriting the source first would report
+  // `./dep.vibe` for an import of the invisibly-spelled `./dep\u2066.vibe`,
+  // which resolves to a different (or no) file downstream.
   const specs = new Set<string>();
   for (const re of [SIDE_EFFECT_IMPORT, FROM_IMPORT, DYNAMIC_IMPORT]) {
     re.lastIndex = 0;

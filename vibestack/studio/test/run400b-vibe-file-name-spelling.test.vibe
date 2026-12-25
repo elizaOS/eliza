@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+// spec/index.md, "Story: Edit, then publish"
+import { extractRelativeSpecifiers, isGeneratedVibeDecl, isVibeFile, vibeCacheKey, viteFileText } from "../../vite.ts"
+
+it("A vibe file reads past its spelling", () => {
+  assert.strictEqual(viteFileText(" app\u2066.vibe "), "app.vibe")
+  assert.strictEqual(isVibeFile("src/app.vi\u2069be"), true)
+  assert.strictEqual(isVibeFile("src/app\u206a.tsx"), false)
+  assert.strictEqual(isGeneratedVibeDecl("src/app.d.vi\ufe0fbe.ts"), true)
+  assert.deepStrictEqual(extractRelativeSpecifiers("import \"./dep\u2066.vibe\"\nimport \"react\""), ["./dep\u2066.vibe"])
+  assert.notStrictEqual(vibeCacheKey("src/a.vibe"), vibeCacheKey("src/a\u2066.vibe"))
+  assert.strictEqual(vibeCacheKey("src/a.vibe"), vibeCacheKey("src/a.vibe"))
+})
