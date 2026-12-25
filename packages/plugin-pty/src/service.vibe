@@ -1,7 +1,7 @@
 // spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"; spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
 
 module node {
-  import { ElizaError, type IAgentRuntime, logger, Service, serviceContractKey } from "@elizaos/core"
+  import { ElizaError, type IAgentRuntime, logger, normalizeDurationMsValue, Service, serviceContractKey } from "@elizaos/core"
   import { validIdleTimeoutMs } from "../gen/pty__policy.ts"
   import {
     PtyConsoleBridge,
@@ -42,9 +42,7 @@ module node {
     const parsed =
       typeof configured === "number"
         ? configured
-        : typeof configured === "string" && /^\d+$/.test(configured)
-          ? Number(configured)
-          : Number.NaN
+        : normalizeDurationMsValue(configured) ?? Number.NaN
     if (!Number.isSafeInteger(parsed) || !validIdleTimeoutMs(parsed)) {
       throw new ElizaError(`${PTY_IDLE_TIMEOUT_SETTING} must be an integer from 0 to ${MAX_TIMER_DELAY_MS}`, {
         code: "PTY_IDLE_TIMEOUT_INVALID",

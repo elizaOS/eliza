@@ -2429,7 +2429,12 @@ export {
   shortStringHash,
   stableStringify,
 } from "./utils/deterministic.vibe"
-export { type DurationMsParseOptions, parseDurationMsOrThrow as parseDurationMs } from "./utils/duration.vibe"
+export {
+  type DurationMsParseOptions,
+  type DurationMsValueOptions,
+  normalizeDurationMsValue,
+  parseDurationMsOrThrow as parseDurationMs,
+} from "./utils/duration.vibe"
 export {
   isEnvDisabled,
   isExactTrueEnvFlag,
