@@ -519,6 +519,9 @@ importers:
       '@elizaos/cloud':
         specifier: workspace:*
         version: link:../cloud
+      '@elizaos/core':
+        specifier: workspace:*
+        version: link:../core
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1

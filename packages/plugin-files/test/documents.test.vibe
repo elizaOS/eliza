@@ -40,6 +40,16 @@ it.effect('Keep a source link and reopen the exact document I reviewed (spec/fil
   assert.equal(try reason(admitSourceReopen({ ...live, bytes: changed })), "changed")
   assert.equal(try reason(admitSourceReopen({ ...live, currentGeneration: false })), "not-current")
   assert.equal(try reason(reviewMailAttachment({ name: "lease.png", mimeType: "image/png", dataBase64: base64(pdfBytes) })), "content-mismatch")
+  const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x01, 0x49, 0x44, 0x41, 0x54, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82])
+  assert.equal((try reviewMailAttachment({ name: "photo.png", mimeType: "image/png", dataBase64: base64(pngBytes) })).size, pngBytes.length)
+  assert.equal((try reviewMailAttachment({ name: "photo.jpg", mimeType: "image/jpeg", dataBase64: base64(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9])) })).size, 8)
+  assert.equal((try reviewMailAttachment({ name: "photo.webp", mimeType: "image/webp", dataBase64: base64(Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c, 0x04, 0x00, 0x00, 0x00, 0x2f, 0x00, 0x00, 0x00])) })).size, 24)
+  for (const truncated of [
+    { name: "lease.pdf", mimeType: "application/pdf", dataBase64: base64(new TextEncoder().encode("%PDF-1.7")) },
+    { name: "photo.png", mimeType: "image/png", dataBase64: base64(pngBytes.subarray(0, 20)) },
+    { name: "photo.jpg", mimeType: "image/jpeg", dataBase64: base64(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xd9, 0x01])) },
+    { name: "photo.webp", mimeType: "image/webp", dataBase64: base64(Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0x04, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])) },
+  ]) assert.equal(try reason(reviewMailAttachment(truncated)), "content-mismatch")
   assert.equal(try reason(reviewMailAttachment({ name: "lease.pdf", mimeType: "application/pdf", dataBase64: "not base64!" })), "invalid-attachment")
   assert.deepEqual(try sourceKeepSet([reference, reference]), [reference])
   assert.equal(try reason(sourceKeepSet([reference, "b1:" + "0".repeat(36)])), "invalid-keep-set")

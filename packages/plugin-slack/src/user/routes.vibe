@@ -1,5 +1,6 @@
 // spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"; spec/slack/screen.md, "The owner sends one message at a time from the open conversation or thread"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
+import { isStructurallyCompleteMediaBytes } from "@elizaos/core"
 import {
   SlackApproveWire, SlackDeleteWire, SlackEditWire, SlackFrontWire, SlackMarkWire, SlackMuteWire, SlackOpenDirectWire, SlackReactWire, SlackReviseWire, SlackRunCommandWire, SlackSectionName, SlackSendWire,
   SlackSignInRequestWire, SlackSignInReturnWire, SlackUploadFileWire, slackUploadMaxBodyBytes, slackUploadMaxBytes, type SlackAccountView,
@@ -70,17 +71,8 @@ function normalizeMimeType(raw: string): string | undefined {
   return mimePattern.test(normalized) ? normalized : undefined
 }
 
-function hasBytesAt(bytes: Uint8Array, offset: number, expected: readonly number[]): boolean {
-  if (offset < 0 || bytes.length < offset + expected.length) return false
-  return expected.every((byte, index) => bytes[offset + index] === byte)
-}
-
 function matchesDeclaredMime(mimeType: string, bytes: Uint8Array): boolean {
-  if (mimeType === "image/jpeg") return bytes.length >= 4 && hasBytesAt(bytes, 0, [0xff, 0xd8, 0xff])
-  if (mimeType === "image/png") return hasBytesAt(bytes, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-  if (mimeType === "image/gif") return bytes.length >= 6 && hasBytesAt(bytes, 0, [0x47, 0x49, 0x46, 0x38])
-  if (mimeType === "image/webp") return bytes.length >= 12 && hasBytesAt(bytes, 0, [0x52, 0x49, 0x46, 0x46]) && hasBytesAt(bytes, 8, [0x57, 0x45, 0x42, 0x50])
-  if (mimeType === "application/pdf") return hasBytesAt(bytes, 0, [0x25, 0x50, 0x44, 0x46, 0x2d])
+  if (mimeType === "image/jpeg" || mimeType === "image/png" || mimeType === "image/gif" || mimeType === "image/webp" || mimeType === "application/pdf") return isStructurallyCompleteMediaBytes(mimeType, bytes)
   return true
 }
 

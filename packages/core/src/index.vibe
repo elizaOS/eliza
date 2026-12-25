@@ -589,6 +589,7 @@ export {
   detectMimePromise as detectMime,
   extensionForMime,
   getFileExtension,
+  isStructurallyCompleteMediaBytes,
   sniffMimePromise as sniffMime,
 } from "./media/mime.vibe"
 export {

@@ -1,6 +1,6 @@
 // spec/core/media.md, "Story: Infer media type with the established precedence"
 import { assert, it } from "@effect/vitest"
-import { detectMimePromise, extensionForMime, getFileExtension } from "../src/media/mime.vibe"
+import { detectMimePromise, extensionForMime, getFileExtension, isStructurallyCompleteMediaBytes } from "../src/media/mime.vibe"
 
 it("MIME lookup guards prototype properties, strips header parameters, and handles dotfiles and query suffixes (spec/core/media.md, \"Story: Infer media type with the established precedence\")", async () => {
   assert.strictEqual(extensionForMime("toString"), undefined)
@@ -23,4 +23,21 @@ it("MIME lookup guards prototype properties, strips header parameters, and handl
 
   const detected = await detectMimePromise({ filePath: "/uploads/photo.png?v=1" })
   assert.strictEqual(detected, "image/png")
+})
+
+it("structural completeness requires whole JPEG, PNG, GIF, WebP and PDF payloads (spec/core/media.md, \"Story: Infer media type with the established precedence\")", () => {
+  const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9])
+  const pngChunk = (type: string, data: number[]) => [0, 0, 0, data.length, ...Array.from(type, (character) => character.charCodeAt(0)), ...data, 0, 0, 0, 0]
+  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...pngChunk("IHDR", Array(13).fill(0)), ...pngChunk("IDAT", [0]), ...pngChunk("IEND", [])])
+  const gif = Uint8Array.from([...Array.from("GIF89a", (character) => character.charCodeAt(0)), 1, 0, 1, 0, 0, 0, 0, 0x3b])
+  const webp = Uint8Array.from([...Array.from("RIFF", (character) => character.charCodeAt(0)), 16, 0, 0, 0, ...Array.from("WEBPVP8 ", (character) => character.charCodeAt(0)), 4, 0, 0, 0, 0, 0, 0, 0])
+  const pdf = new TextEncoder().encode("%PDF-1.7\n%%EOF")
+  const complete: Array<[string, Uint8Array]> = [["image/jpeg", jpeg], ["image/png", png], ["image/gif", gif], ["image/webp", webp], ["application/pdf", pdf]]
+  for (const [mimeType, bytes] of complete) {
+    assert.strictEqual(isStructurallyCompleteMediaBytes(mimeType, bytes), true, mimeType)
+    assert.strictEqual(isStructurallyCompleteMediaBytes(mimeType, bytes.slice(0, bytes.length - 1)), false, mimeType)
+    assert.strictEqual(isStructurallyCompleteMediaBytes(mimeType, Uint8Array.from([...bytes, 0])), false, mimeType)
+  }
+  assert.strictEqual(isStructurallyCompleteMediaBytes("image/gif", Uint8Array.from([...Array.from("GIF99a", (character) => character.charCodeAt(0)), 1, 0, 1, 0, 0, 0, 0, 0x3b])), false)
+  assert.strictEqual(isStructurallyCompleteMediaBytes("text/plain", pdf), false)
 })

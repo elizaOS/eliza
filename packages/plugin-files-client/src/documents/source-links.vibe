@@ -37,6 +37,7 @@ import {
   allowsSourceDispatch, exactSourceBytes, initial, keepsReference, linkedSourceAccessible, machineOver, selectedDocumentAllowed, sourceProvesPastBytes, validDescriptor,
   type LinkRef, type SourceDescriptor, type SourceKind, type SourceMime, type SourceStore,
 } from "../../gen/files__sourceReferences.effect.vibe"
+import { isStructurallyCompleteMediaBytes } from "@elizaos/core"
 import { decodeBase64, parsedUrl, sha256Hex, utf8 } from browser
 export { decodeBase64 }
 
@@ -167,7 +168,6 @@ export interface ReviewedDocument {
   readonly text?: string
 }
 
-const ascii = (bytes: Uint8Array, at: number, text: string) => [...text].every((character, index) => bytes[at + index] === character.charCodeAt(0))
 const extensions: Readonly<Record<string, RegExp>> = {
   "text/plain": /\.txt$/, "application/pdf": /\.pdf$/, "image/png": /\.png$/, "image/jpeg": /\.jpe?g$/, "image/webp": /\.webp$/,
 }
@@ -177,10 +177,7 @@ function contentMatches(mimeType: string, bytes: Uint8Array): { readonly matches
     const text = utf8(bytes)
     return text === undefined || text.includes("\0") ? { matches: false } : { matches: true, text }
   }
-  if (mimeType === "application/pdf") return { matches: ascii(bytes, 0, "%PDF-") }
-  if (mimeType === "image/png") return { matches: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((byte, index) => bytes[index] === byte) }
-  if (mimeType === "image/jpeg") return { matches: bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff }
-  return { matches: mimeType === "image/webp" && ascii(bytes, 0, "RIFF") && ascii(bytes, 8, "WEBP") }
+  return { matches: isStructurallyCompleteMediaBytes(mimeType, bytes) }
 }
 
 export effect function reviewDocumentBytes(name: string, mimeType: string, bytes: Uint8Array<ArrayBuffer>): ReviewedDocument!SourceRefused {

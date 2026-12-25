@@ -1180,7 +1180,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         const challenge = new URL(started.authorizeUrl).searchParams.get("code_challenge") ?? ""
         await run(agent.finishSignIn(slack.consent(challenge, "app.example://slack/oauth/callback"), started.state))
 
-        const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d])
+        const pngBytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x01, 0x49, 0x44, 0x41, 0x54, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82])
         const pngBase64 = Base64.encode(pngBytes)
         const photo = await run(agent.uploadFile("T1", "CGENERAL", {
           base64: pngBase64,
@@ -1223,6 +1223,13 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
           { base64: oversizedBase64, fileName: "huge.bin", mimeType: "application/octet-stream" },
           { base64: "not-valid-base64!!!", fileName: "note.txt", mimeType: "text/plain" },
           { base64: Base64.encode(textBytes), fileName: "spoofed.png", mimeType: "image/png" },
+          { base64: Base64.encode(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), fileName: "truncated.png", mimeType: "image/png" },
+          { base64: Base64.encode(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0])), fileName: "truncated.jpg", mimeType: "image/jpeg" },
+          { base64: Base64.encode(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xd9, 0x01])), fileName: "appended.jpg", mimeType: "image/jpeg" },
+          { base64: Base64.encode(new TextEncoder().encode("GIF89a")), fileName: "truncated.gif", mimeType: "image/gif" },
+          { base64: Base64.encode(new TextEncoder().encode("GIF99a" + "\u0001".repeat(7) + ";")), fileName: "bad-version.gif", mimeType: "image/gif" },
+          { base64: Base64.encode(Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0x04, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])), fileName: "truncated.webp", mimeType: "image/webp" },
+          { base64: Base64.encode(new TextEncoder().encode("%PDF-1.7")), fileName: "truncated.pdf", mimeType: "application/pdf" },
           { base64: Base64.encode(textBytes), fileName: "../escape.txt", mimeType: "text/plain" },
           { base64: Base64.encode(textBytes), fileName: "dir/file.txt", mimeType: "text/plain" },
           { base64: Base64.encode(textBytes), fileName: "note.txt", mimeType: "bad mime" },
@@ -1248,7 +1255,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         const afterRefresh = await run(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "refreshed.png", mimeType: "image/png" }))
         assert.equal(afterRefresh.ok, true)
 
-        const jpegWithTrailer = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9, 0x01, 0x02])
+        const jpegWithTrailer = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9])
         const jpegUpload = await run(agent.uploadFile("T1", "CGENERAL", {
           base64: Base64.encode(jpegWithTrailer),
           fileName: "motion.jpg",
