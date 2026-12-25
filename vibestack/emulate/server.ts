@@ -1476,9 +1476,9 @@ function buildPreflightHeaders<S>(
   const customAllowed = config.preflightHeaders?.(pathname);
   const requested = incoming.headers["access-control-request-headers"];
   const allowHeaders =
-    typeof customAllowed === "string" && customAllowed.trim() !== ""
+    typeof customAllowed === "string" && customAllowed.trim() !== "" && !CRLF_RE.test(customAllowed)
       ? customAllowed
-      : typeof requested === "string" && requested.trim() !== ""
+      : typeof requested === "string" && requested.trim() !== "" && !CRLF_RE.test(requested)
         ? requested
         : undefined;
   const headers: Record<string, string> = {
