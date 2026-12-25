@@ -345,12 +345,15 @@ export function validateBoardAnswerList(
 ): readonly BoardAnswerItem[] {
   if (responseGeneration !== currentGeneration) return previous
   const valid: BoardAnswerItem[] = []
+  const seenTasks = new Set<string>()
   for (const item of rawItems) {
     if (item.taskId.trim().length === 0) continue
+    if (seenTasks.has(item.taskId.trim())) continue
     if (!Number.isSafeInteger(item.observedAt) || item.observedAt <= 0) continue
     if (cleanHttpsAddress(item.cleanUrl) === undefined) continue
     if (item.message.trim().length === 0 || item.message.length > 400) continue
-    valid.push(item)
+    seenTasks.add(item.taskId.trim())
+    valid.push({ ...item, taskId: item.taskId.trim() })
   }
   return valid
 }

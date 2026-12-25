@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validateBoardAnswerList } from "../src/website-goal.vibe"
+
+describe("validateBoardAnswerList duplicate answer", () => {
+  it.effect("keeps each board answer once however often it is listed", effect () => {
+    const answer = (taskId: string) => ({
+      taskId, cleanUrl: "https://example.test/ferry", observedAt: 4000, message: "The ferry leaves at nine.",
+    })
+    const kept = validateBoardAnswerList([answer("t1"), answer(" t1 "), answer("t2")], 1, 1, [])
+    const paddedFirst = validateBoardAnswerList([
+      answer(" t1 "), { ...answer("t1"), observedAt: 9000, message: "Corrected." },
+    ], 1, 1, [])
+    try Effect.try(() => {
+      assert.deepStrictEqual(kept.map((item) => item.taskId), ["t1", "t2"])
+      assert.deepStrictEqual(paddedFirst.map((item) => item.taskId), ["t1"])
+      assert.strictEqual(paddedFirst[0]?.message, "The ferry leaves at nine.")
+    })
+  })
+})
