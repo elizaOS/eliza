@@ -15,7 +15,7 @@ export interface RefusalBody {
 }
 
 export function wireName(name: string): string {
-  return name.replace(/(?<=[a-z0-9])(?=[A-Z])/g, "_").toLowerCase()
+  return name.replace(/OAuth/g, "Oauth").replace(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/g, "_").toLowerCase()
 }
 
 export function refused(code: RefusalCode, reason: RefusalReason = "NoReason", retryAt = 0): Refused {
