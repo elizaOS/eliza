@@ -7,7 +7,7 @@ import {
   acknowledgeIn, clearIn, createIn, deleteIn, eraseIn, listIn, moveIn, NotesRefused, requireUnreferencedCleanup, restoreIn, sameCleanup, updateIn,
   type DeleteTarget, type Instant, type ModelPick, type NoteTarget, type NotesQuery,
 } from "./collection.vibe"
-import { CleanupReceipt, CreateRequest, RestoreRequest, Revision, TrashErase, UpdateRequest } from "@elizaos/plugin-notes-client"
+import { canonicalJson, CleanupReceipt, CreateRequest, RestoreRequest, Revision, TrashErase, UpdateRequest } from "@elizaos/plugin-notes-client"
 import type { NoteDocumentText } from "./import.vibe"
 import { cacheStorage, notesStore, NotesUnavailable, type Committed, type NotesStorage } from "./store.vibe"
 import type { NotesSnapshot, NotesTrashRecordingCleanup, StickyNote } from "@elizaos/plugin-notes-client"
@@ -151,7 +151,7 @@ export function notesCollection(host: NotesHost): NotesCollection {
   const store = notesStore(host.storage, savedImport === undefined ? undefined : { read: () => savedImport.read(), at: map(at(), (now) => now.iso) })
 
   function sourceReference(note: StickyNote): NoteSourceReference {
-    return { agentId: host.agentId, noteId: note.id, contentHash: sourceHash([host.agentId, note.id, note.title, note.body]) }
+    return { agentId: host.agentId, noteId: note.id, contentHash: sourceHash([host.agentId, note.id, note.title, note.body, note.color, canonicalJson(note.format ?? null)]) }
   }
 
   effect function assertSourceReference(input: unknown): void!NotesRefused {
