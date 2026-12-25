@@ -96,6 +96,14 @@ const keyPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/
 const eventIdPattern = /^[A-Za-z0-9_-]{1,1024}$/
 const isoDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
 const isoDate = /^\d{4}-\d{2}-\d{2}$/
+export function eventDayWritten(value: string): boolean {
+  const day = new Date(0)
+  day.setUTCFullYear(Number(value.slice(0, 4)), Number(value.slice(5, 7)) - 1, Number(value.slice(8, 10)))
+  if (day.toISOString().slice(0, 10) !== value.slice(0, 10)) return false
+  if (value.length <= 10) return true
+  const [hour, minute, second] = value.slice(11, 19).split(":").map(Number)
+  return hour < 24 && minute < 60 && second < 60
+}
 const reviewedRule = /^RRULE:FREQ=(?:DAILY|WEEKLY(?:;BYDAY=MO,TU,WE,TH,FR)?)(?:;UNTIL=(\d{8}(?:T\d{6}Z)?))?$/
 const reviewedException = /^EXDATE(;VALUE=DATE)?:(\d{8}(?:T\d{6}Z)?)$/
 const mailAddress = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/
@@ -382,7 +390,7 @@ effect function eventBody(fields: Fields): EventBody!Refused {
   if (fields.timeZone !== undefined && (allDay || !timed || canonicalZone(fields.timeZone) === undefined)) throw refused("InvalidRequest")
   if (timed) {
     const pattern = allDay ? isoDate : isoDateTime
-    if (!pattern.test(fields.startAt ?? "") || !pattern.test(fields.endAt ?? "") || !(Date.parse(fields.startAt ?? "") < Date.parse(fields.endAt ?? ""))) throw refused("InvalidRequest")
+    if (!pattern.test(fields.startAt ?? "") || !pattern.test(fields.endAt ?? "") || !eventDayWritten(fields.startAt ?? "") || !eventDayWritten(fields.endAt ?? "") || !(Date.parse(fields.startAt ?? "") < Date.parse(fields.endAt ?? ""))) throw refused("InvalidRequest")
   }
   if ((fields.attendees ?? []).some((who) => !mailAddress.test(who.email))) throw refused("InvalidRequest")
   const timeOf = (value: string): EventTime => allDay ? { date: value } : { dateTime: value, ...(fields.timeZone === undefined ? {} : { timeZone: fields.timeZone }) }
