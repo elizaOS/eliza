@@ -322,7 +322,7 @@ effect function readProbability(value: unknown, provider: string, context: strin
   return value
 }
 
-effect function readProbabilitiesMap(value: unknown, provider: string, questionId: string) {
+effect function readProbabilitiesMap(value: unknown, provider: string, questionId: string, offered: ReadonlySet<string>) {
   if (!isPlainRecord(value)) {
     throw new DecisionModelFailed({
       provider,
@@ -334,6 +334,15 @@ effect function readProbabilitiesMap(value: unknown, provider: string, questionI
   }
   const out: Record<string, number> = Object.create(null)
   for (const [k, v] of Object.entries(value)) {
+    if (!offered.has(k)) {
+      throw new DecisionModelFailed({
+        provider,
+        stage: "response",
+        status: 502,
+        detail: `Answer "${questionId}" probabilities name an option the question never offered: "${k}".`,
+        retryable: false,
+      })
+    }
     out[k] = try readProbability(v, provider, `${questionId}.probabilities`)
   }
   return out
@@ -426,7 +435,7 @@ export effect function parseSystemOneResult(
       answers[id] = {
         type: "choice",
         choice: entry.choice,
-        probabilities: try readProbabilitiesMap(entry.probabilities, provider, id),
+        probabilities: try readProbabilitiesMap(entry.probabilities, provider, id, new Set(Object.keys(question.criteria))),
         confidence: try readProbability(entry.confidence, provider, `${id}.confidence`),
       }
     } else {
@@ -448,9 +457,19 @@ export effect function parseSystemOneResult(
           retryable: false,
         })
       }
+      const levels = new Set(question.criteria.map((_, i) => String(i)))
       const legend: Record<string, DecisionJsonValue> = Object.create(null)
       if (isPlainRecord(entry.legend)) {
         for (const [k, v] of Object.entries(entry.legend)) {
+          if (!levels.has(k)) {
+            throw new DecisionModelFailed({
+              provider,
+              stage: "response",
+              status: 502,
+              detail: `Answer "${id}" legend names a level the question never offered: "${k}".`,
+              retryable: false,
+            })
+          }
           legend[k] = v as DecisionJsonValue
         }
       } else {
@@ -462,7 +481,7 @@ export effect function parseSystemOneResult(
         type: "score",
         score: entry.score,
         legend,
-        probabilities: try readProbabilitiesMap(entry.probabilities, provider, id),
+        probabilities: try readProbabilitiesMap(entry.probabilities, provider, id, levels),
         confidence: try readProbability(entry.confidence, provider, `${id}.confidence`),
       }
     }

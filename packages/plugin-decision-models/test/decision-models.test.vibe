@@ -19,6 +19,7 @@ import {
   createDecisionModelsPlugin,
   createTypeSafeJevAdapter,
   decideWithFailOpen,
+  parseSystemOneResult,
   resolveCloudflareClefOptions,
   resolveTypeSafeJevOptions,
   validateDecisionParams,
@@ -563,6 +564,28 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
 
     const loopbackOrigin = try validateOriginUrl("http://127.0.0.1:8787/", "test")
     assert.strictEqual(loopbackOrigin, "http://127.0.0.1:8787")
+  })
+
+  it.live("refuses answer probability and legend keys the question never offered", () => effect {
+    const questions: Readonly<Record<string, DecisionQuestion>> = {
+      route: { type: "choice", instructions: "pick", criteria: { reply: "r", ignore: "i" } },
+      urgency: { type: "score", instructions: "rate", criteria: ["low", "high"] },
+    }
+    const answers = {
+      route: { type: "choice", choice: "reply", probabilities: { reply: 0.9, ignore: 0.1 }, confidence: 0.9 },
+      urgency: { type: "score", score: 1, probabilities: { "0": 0.2, "1": 0.8 }, confidence: 0.8 },
+    }
+    const ok = try parseSystemOneResult({ model: "m", answers }, questions, "test", "fallback", 1)
+    assert.strictEqual(ok.answers.route?.type, "choice")
+
+    const unknownChoice = { ...answers, route: { ...answers.route, probabilities: { reply: 0.9, escalate: 0.1 } } }
+    assert.isTrue(Exit.isFailure(try Effect.exit(parseSystemOneResult({ answers: unknownChoice }, questions, "test", "fallback", 1))))
+
+    const unknownLevel = { ...answers, urgency: { ...answers.urgency, probabilities: { "1": 0.2, "99": 0.8 } } }
+    assert.isTrue(Exit.isFailure(try Effect.exit(parseSystemOneResult({ answers: unknownLevel }, questions, "test", "fallback", 1))))
+
+    const unknownLegend = { ...answers, urgency: { ...answers.urgency, legend: { "0": "low", "1": "high", "99": "off scale" } } }
+    assert.isTrue(Exit.isFailure(try Effect.exit(parseSystemOneResult({ answers: unknownLegend }, questions, "test", "fallback", 1))))
   })
 
   it.live("calibrated mock is deterministic and supports custom resolver overrides", () => effect {
