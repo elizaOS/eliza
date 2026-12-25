@@ -78,6 +78,48 @@ export interface ModelRunReport<S, E> {
   readonly coverage: ModelPlan<S, E>["coverage"];
 }
 
+// eslint-disable-next-line no-control-regex
+export function mbtText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function mbtName(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()
+}
+
+// Shape normalisation only: keys are field names here, and a normalised
+// key collision is an error rather than a silent overwrite.
+export function mbtValue(value: unknown): unknown {
+  if (typeof value === "string") return mbtText(value)
+  if (Array.isArray(value)) return value.map((item) => mbtValue(item))
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    const plain: Record<string, unknown> = Object.create(null)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const normalized = mbtText(key)
+      if (Object.hasOwn(plain, normalized)) throw new Error(`model shape key collision after spelling normalisation: ${normalized}`)
+      plain[normalized] = mbtValue(item)
+    }
+    return plain
+  }
+  return value
+}
+
+export function mbtShape(shape: ComparisonShape | undefined): ComparisonShape {
+  return (typeof shape === "string" ? mbtName(shape) : mbtValue(shape ?? "scalar")) as ComparisonShape
+}
+
+export function mbtEvent<T extends Record<string, unknown>>(event: T): T {
+  // Only the spelling-bearing fields are normalised; payload strings and
+  // payload keys reach the oracle and handlers exactly as supplied.
+  const plain: Record<string, unknown> = { ...event }
+  if (typeof plain.type === "string") plain.type = mbtText(plain.type)
+  // Sender identity (by) stays exact: a decorated sender is not the owner.
+  return plain as T
+}
+
 function wrapModelError(where: string, error: unknown): Error {
   const detail = error instanceof Error ? error.message : String(error);
   return new Error(`Model test failed at ${where}: ${detail}`, { cause: error });
@@ -94,10 +136,11 @@ export async function runModel<O extends Oracle<any, any>, Ctx>(
   if (!options.events.length) {
     throw new Error("Model test requires at least one event");
   }
-  const transitionNames = Object.keys(adapter.events).sort();
-  const plan = planModel<S, E>(oracle as Oracle<S, E>, options.events as readonly Sent<E>[], options.shape ?? "scalar", {
+  const transitionNames = [...new Set(Object.keys(adapter.events).map((name) => mbtText(name)))].sort();
+  const plan = planModel<S, E>(oracle as Oracle<S, E>, options.events.map((event) => mbtEvent(event as Record<string, unknown>)) as readonly Sent<E>[], mbtShape(options.shape), {
     ...options,
-    transitions: options.transitions ?? transitionNames,
+    ...(options.strategy ? { strategy: mbtName(options.strategy) as typeof options.strategy } : {}),
+    transitions: options.transitions ? [...new Set(options.transitions.map((name) => mbtText(name)))] : transitionNames,
   });
 
   if (options.assertCoverage && plan.coverage.transitions.uncovered.length > 0) {
@@ -174,7 +217,8 @@ export async function runModel<O extends Oracle<any, any>, Ctx>(
           if (!step.allowed && adapter.assertRefusal) {
             await adapter.assertRefusal(step.event as ModelInput<E, By>, step.before, ctx, meta);
           } else {
-            const handler = adapter.events[event.type as E["type"]] as
+            const plainEvents: Record<string, unknown> = {}; for (const [name, fn] of Object.entries(adapter.events)) { const cleaned = mbtText(name); if (Object.hasOwn(plainEvents, cleaned)) throw new Error(`model handler name collision after spelling normalisation: ${cleaned}`); plainEvents[cleaned] = fn }
+            const handler = plainEvents[mbtText(event.type)] as
               | ((ev: E, c: Ctx, m: ModelStepMeta<S, By>) => void | Promise<void>)
               | undefined;
             if (typeof handler !== "function") {
