@@ -282,9 +282,21 @@ function resolveNode(
       safeSync(() => active.delete(arr))
       return value
     }
+    if (!Number.isFinite(lenRes.value) || lenRes.value < 0) {
+      safeSync(() => active.delete(arr))
+      return value
+    }
+    if (lenRes.value > budget.nodes) {
+      safeSync(() => active.delete(arr))
+      return value
+    }
     let changed = false
     const next: unknown[] = new Array(lenRes.value)
     for (let i = 0; i < lenRes.value; i += 1) {
+      if (budget.nodes <= 0) {
+        safeSync(() => active.delete(arr))
+        return value
+      }
       const entryRes = safeSync(() => arr[i])
       if (!entryRes.ok) {
         const descRes = safeSync(() => Object.getOwnPropertyDescriptor(arr, i))
@@ -318,6 +330,10 @@ function resolveNode(
       ? Object.create(null)
       : {}
     for (const key of keysRes.value) {
+      if (budget.nodes <= 0) {
+        safeSync(() => active.delete(value))
+        return value
+      }
       const entryRes = safeSync(() => value[key])
       if (!entryRes.ok) {
         const descRes = safeSync(() => Object.getOwnPropertyDescriptor(value, key))
