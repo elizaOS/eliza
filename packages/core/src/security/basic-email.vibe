@@ -19,6 +19,9 @@ export function basicEmailValid(value: string): boolean {
   if (containsAsciiWhitespace(value)) return false
   const local = value.slice(0, at)
   if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) return false
+  for (let i = 0; i < local.length; i += 1) {
+    if (!isEmailAtomChar(local.charCodeAt(i))) return false
+  }
   const domain = value.slice(at + 1)
   return isValidEmailDomain(domain)
 }

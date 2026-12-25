@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { basicEmailValid } from "../src/security/basic-email.vibe"
+
+it("No email reads whose local part carries a character it cannot hold", () => {
+  assert.strictEqual(basicEmailValid('a"b@example.com'), false)
+  assert.strictEqual(basicEmailValid("a[b@example.com"), false)
+  assert.strictEqual(basicEmailValid("a\\b@example.com"), false)
+  assert.strictEqual(basicEmailValid("a.b+tag@example.com"), true)
+  for (const mark of "!#$%&'*+-/=?^_`{|}~") {
+    assert.strictEqual(basicEmailValid(`a${mark}b@example.com`), true)
+  }
+  assert.strictEqual(basicEmailValid("caf\u00e9@example.com"), false)
+})
