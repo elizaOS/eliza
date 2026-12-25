@@ -214,3 +214,83 @@ it.effect("Read whole model responses with formal and compact fences (spec/core/
     unlabeled: '{"ok": true}',
   })
 })
+
+it.effect("parseJsonObject repairs unquoted and single-quoted object keys in model output (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", effect () => {
+  assert.deepStrictEqual(
+    {
+      bareKey: parseJsonObject("{a: 1}"),
+      bareKeys: parseJsonObject("{a:1, b:2}"),
+      nestedBareKey: parseJsonObject('{"outer": {inner: 1}}'),
+      arrayBareKey: parseJsonObject('{"a": [{b: 1}]}'),
+      dollarUnderscoreKeys: parseJsonObject("{$id: 1, _x: 2}"),
+      mixedKeys: parseJsonObject('{"a": 1, b: 2}'),
+      digitKey: parseJsonObject('{42: "x"}'),
+      zeroKey: parseJsonObject('{0: "x"}'),
+      singleQuotedKey: parseJsonObject("{'a': 1}"),
+      singleQuotedKeys: parseJsonObject("{'a': \"x\", 'b': [1, 2]}"),
+      escapedApostropheKey: parseJsonObject("{'it\\'s': 1}"),
+      doubleQuoteKey: parseJsonObject("{'a\"b': 1}"),
+      reservedWordKeys: parseJsonObject("{true: 1, null: 2}"),
+      spacedColon: parseJsonObject("{a : 1 , b : 2}"),
+      multiline: parseJsonObject("{\n  name: \"x\",\n  ok: true\n}"),
+      deepNest: parseJsonObject("{a: {b: {c: 1}}}"),
+      proseWrapped: parseJsonObject("Result: {a: 1}"),
+      withBadEscape: parseJsonObject('{a: "x\\y"}'),
+    },
+    {
+      bareKey: { a: 1 },
+      bareKeys: { a: 1, b: 2 },
+      nestedBareKey: { outer: { inner: 1 } },
+      arrayBareKey: { a: [{ b: 1 }] },
+      dollarUnderscoreKeys: { $id: 1, _x: 2 },
+      mixedKeys: { a: 1, b: 2 },
+      digitKey: { 42: "x" },
+      zeroKey: { 0: "x" },
+      singleQuotedKey: { a: 1 },
+      singleQuotedKeys: { a: "x", b: [1, 2] },
+      escapedApostropheKey: { "it's": 1 },
+      doubleQuoteKey: { 'a"b': 1 },
+      reservedWordKeys: { true: 1, null: 2 },
+      spacedColon: { a: 1, b: 2 },
+      multiline: { name: "x", ok: true },
+      deepNest: { a: { b: { c: 1 } } },
+      proseWrapped: { a: 1 },
+      withBadEscape: { a: "x\\y" },
+    },
+  )
+
+  // Canonical keys and key-shaped string content are untouched, and
+  // ambiguous or out-of-scope key forms stay unsalvaged: non-canonical
+  // digit keys name a different key than their numeric value, and
+  // single-quoted values are a separate repair.
+  assert.deepStrictEqual(
+    {
+      canonical: parseJsonObject('{"a": 1}'),
+      stringKeyShape: parseJsonObject('{"a": "{b: 1}"}'),
+      stringApostrophe: parseJsonObject('{"a": "it\'s {fine}"}'),
+      leadingZeroKey: parseJsonObject("{007: 1}"),
+      decimalKey: parseJsonObject("{1.5: 1}"),
+      hexKey: parseJsonObject("{0x1F: 1}"),
+      unquotedValue: parseJsonObject("{a: hello}"),
+      singleQuotedValue: parseJsonObject("{\"a\": 'x'}"),
+      singleQuotedPair: parseJsonObject("{'a': 'x'}"),
+      missingColon: parseJsonObject("{a 1}"),
+      hyphenKey: parseJsonObject("{my-key: 1}"),
+      unterminatedKey: parseJsonObject("{'a: 1}"),
+    },
+    {
+      canonical: { a: 1 },
+      stringKeyShape: { a: "{b: 1}" },
+      stringApostrophe: { a: "it's {fine}" },
+      leadingZeroKey: null,
+      decimalKey: null,
+      hexKey: null,
+      unquotedValue: null,
+      singleQuotedValue: null,
+      singleQuotedPair: null,
+      missingColon: null,
+      hyphenKey: null,
+      unterminatedKey: null,
+    },
+  )
+})
