@@ -1,6 +1,6 @@
 // spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"; spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"
 import { Foreign, thrown } from "@elizaos/core"
-import { getEnv } from "@elizaos/core"
+import { getEnv, normalizePortValue } from "@elizaos/core"
 import { MediaFetchError } from "./fetch.vibe"
 
 export const VISION_IMAGE_MAX_BYTES = 20 * 1024 * 1024
@@ -57,15 +57,8 @@ const DEFAULT_LOCAL_SERVER_PORT = "3000"
 const LOCAL_SERVER_PORT_ENV_KEYS = ["ELIZA_API_PORT", "ELIZA_PORT", "SERVER_PORT"] as const
 
 function parseValidTcpPort(raw: string | undefined): string | undefined {
-  const trimmed = raw?.trim()
-  if (!trimmed || !/^\d+$/.test(trimmed)) {
-    return undefined
-  }
-  const port = Number(trimmed)
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-    return undefined
-  }
-  return String(port)
+  const port = normalizePortValue(raw)
+  return port === undefined ? undefined : String(port)
 }
 
 function resolveLocalServerPort(): string {

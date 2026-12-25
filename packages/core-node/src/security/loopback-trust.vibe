@@ -1,7 +1,7 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/security.md, "Story: Trust only a request from this machine"; spec/core/security.md, "Every element of a proxy client header must name this machine for a request to be trusted as local"
 import type http from "node:http"
 import { headerAllowsLocalTrust, type ProxyElement } from "../../gen/core__security.effect.vibe"
-import { isLoopbackBindHost, stripOptionalHostPort } from "@elizaos/core"
+import { isLoopbackBindHost, normalizePortValue, stripOptionalHostPort } from "@elizaos/core"
 import { firstHeaderValue } from "./request-token.vibe"
 
 module node {
@@ -189,9 +189,10 @@ function isNeutralProxyClientAddress(raw: string): boolean {
 }
 
 function isValidPort(portText: string): boolean {
-  if (!/^\d+$/.test(portText)) return false
-  const port = Number(portText)
-  return Number.isInteger(port) && port >= 1 && port <= 65_535
+  // Trust boundary: only the canonical spelling counts. A fullwidth,
+  // zero-width, padded or leading-zero port in a host authority or proxy
+  // element must not be trusted, however another parser might read it.
+  return normalizePortValue(portText, { canonical: true }) !== undefined
 }
 
 function normalizeProxyClientIp(raw: string): string | null {

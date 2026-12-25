@@ -1,4 +1,5 @@
 // spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
+import { normalizePortValue } from "@elizaos/core"
 import { commandExists, fetchJsonOverHttp, getEnvValue, runNativeCommand } from "./platform-native.vibe"
 import type { FileActionResult, ProcessInfo, ScreenRegion, TerminalActionResult, WindowInfo } from "./types.vibe"
 
@@ -57,10 +58,8 @@ export function resolveGuestRpcUrl(rawUrl?: string, defaultPort = 8765): string 
   if (value.startsWith("http://") || value.startsWith("https://")) {
     return value
   }
-  const portRaw = getEnvValue("COMPUTERUSE_SANDBOX_RPC_PORT")
-  const port = portRaw && /^\d+$/.test(portRaw) ? Number(portRaw) : defaultPort
-  const safePort = port >= 1 && port <= 65535 ? port : defaultPort
-  return `http://127.0.0.1:${safePort}/rpc`
+  const port = normalizePortValue(getEnvValue("COMPUTERUSE_SANDBOX_RPC_PORT")) ?? defaultPort
+  return `http://127.0.0.1:${port}/rpc`
 }
 
 export class HttpGuestTransport implements RemoteGuestTransport {

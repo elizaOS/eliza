@@ -73,4 +73,58 @@ describe("loopback-trust proxy quote, empty for=, zone-id, and null-origin refer
       ),
     )
   })
+
+  it("trusts only a canonical port spelling in proxy elements and the Host authority", () => {
+    // Positive controls: the plain canonical spelling stays trusted.
+    assert.isFalse(proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": "[::1]:8080" }))
+    assert.isFalse(proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": "127.0.0.1:8080" }))
+    // Fullwidth, zero-width, BOM, padded and leading-zero ports in a proxy
+    // element name no trusted loopback address, however a lenient reader
+    // or another parser might fold them into 8080.
+    for (const element of [
+      "[::1]:\uff18\uff10\uff18\uff10",
+      "[::1]:80\u200b80",
+      "[::1]:\ufeff8080",
+      "[::1]: 8080",
+      "[::1]:08080",
+      "127.0.0.1:\uff18\uff10\uff18\uff10",
+      "127.0.0.1:80\u200b80",
+      "127.0.0.1:08080",
+    ]) {
+      assert.isTrue(
+        proxyClientHeaderBlocksLocalTrust({ "x-forwarded-for": element }),
+        element,
+      )
+    }
+    const policy = { localAuthRequired: false, cloudProvisioned: false }
+    assert.isTrue(
+      isTrustedLocalRequest(
+        fakeReq("::1", {
+          host: "127.0.0.1:8080",
+          origin: "http://127.0.0.1:8080",
+        }),
+        policy,
+      ),
+    )
+    assert.isTrue(
+      isTrustedLocalRequest(fakeReq("::1", { host: "[::1]:8080" }), policy),
+    )
+    for (const host of [
+      "127.0.0.1:08080",
+      "localhost:08080",
+      "[::1]:08080",
+      "127.0.0.1:\uff18\uff10\uff18\uff10",
+      "127.0.0.1:80\u200b80",
+      "[::1]:\uff18\uff10\uff18\uff10",
+      "[::1]:80\u200b80",
+    ]) {
+      assert.isFalse(
+        isTrustedLocalRequest(
+          fakeReq("::1", { host, origin: "http://127.0.0.1:8080" }),
+          policy,
+        ),
+        host,
+      )
+    }
+  })
 })
