@@ -1236,7 +1236,7 @@ it.effect('A direct question about where Maps works needs this turn’s coverage
   if (guard === undefined) return try die("Missing coverage check")
   try Effect.try(() => {
     const runtime = {} as IAgentRuntime
-    for (const text of ["Where does Maps work?", "Which regions does Alpha Maps cover?", "What countries does Cloud Maps cover?"]) {
+    for (const text of ["Where does Maps work?", "Which regions does Alpha Maps cover?", "What countries does Cloud Maps cover?", "Where does Maps work, please?", "Please, which regions does Cloud Maps cover?"]) {
       const [read] = guard(runtime, ownerTurn(text))
       assert.strictEqual(read?.requiresSuccess, true)
       assert.strictEqual(read?.insteadOfView, "MAPS_COVERAGE_REQUIRED")

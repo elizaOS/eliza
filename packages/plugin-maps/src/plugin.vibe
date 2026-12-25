@@ -942,7 +942,7 @@ function directMapsRequest(message: Memory): string | undefined {
   if (source !== "device" || task !== undefined || inReplyTo !== undefined || (attachments?.length ?? 0) > 0 ||
     (channelType !== undefined && channelType !== ChannelType.DM && channelType !== ChannelType.VOICE_DM)) return undefined
   return unwrapUserMessageText(message).trim().toLowerCase().replace(/\s+/gu, " ").replace(/[.!?]+$/, "")
-    .replace(/^(?:(?:can|could|would) you )?(?:please )?/, "")
+    .replace(/^(?:(?:can|could|would) you )?(?:please,? )?/, "").replace(/,? please$/, "")
 }
 
 function requestsCoverage(message: Memory): boolean {
