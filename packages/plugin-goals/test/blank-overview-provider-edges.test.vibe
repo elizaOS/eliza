@@ -1,0 +1,73 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"; spec/goals/index.md, "GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records"; spec/goals/index.md, "The owner's goal overview is offered in the goals and general contexts"
+import { assert, it } from "@effect/vitest"
+import { goalOverviewProviderId, goalOverviewProviderText, goalOverviewProviderRows } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalOverviewProviderText("\u200b"), undefined)
+  assert.strictEqual(goalOverviewProviderText("\u2800"), undefined)
+  assert.strictEqual(goalOverviewProviderText("\uFFFC"), undefined)
+  assert.strictEqual(goalOverviewProviderText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalOverviewProviderText("\u11A7"), undefined)
+  assert.strictEqual(goalOverviewProviderText("\u11FF"), undefined)
+  assert.strictEqual(goalOverviewProviderText("\u0301"), undefined)
+  assert.strictEqual(goalOverviewProviderText("\uFFFF"), undefined)
+  assert.strictEqual(goalOverviewProviderText("\uD800"), undefined)
+  assert.strictEqual(goalOverviewProviderText("\uE000"), undefined)
+  assert.strictEqual(goalOverviewProviderText("\u0378"), undefined)
+  assert.strictEqual(goalOverviewProviderText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalOverviewProviderText("report\u200b"), "report")
+  assert.strictEqual(goalOverviewProviderText("Ana \u0301"), "Ana")
+  assert.strictEqual(goalOverviewProviderText("status"), "status")
+  assert.strictEqual(goalOverviewProviderText("class"), "class")
+  assert.strictEqual(goalOverviewProviderText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(goalOverviewProviderText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalOverviewProviderText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no goals overview provider data with blank-rendering edges", () => {
+  assert.strictEqual(goalOverviewProviderText("Ship"), "Ship")
+  assert.strictEqual(goalOverviewProviderText("\u200b"), undefined)
+  assert.strictEqual(goalOverviewProviderId("goal-1"), "goal-1")
+  const rows = goalOverviewProviderRows([
+    { ownerId: "owner-1", goalId: "goal-1", title: "\u200bShip\u200b", goalStatus: "\u200bGoalActive", goalReview: "ReviewIdle\u2800" },
+    { ownerId: "\u200bowner-1", goalId: "goal-2", title: "Hide", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+    { ownerId: "owner-1", goalId: "goal-3", title: "\u2800", goalStatus: "GoalActive", goalReview: "ReviewIdle" },
+  ] as never)
+  assert.deepStrictEqual(rows.map((row) => [row.title, row.goalStatus, row.goalReview]), [["Ship", "GoalActive", "ReviewIdle"]])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(goalOverviewProviderText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(goalOverviewProviderText("hello \u{E0100}"), "hello")
+  assert.strictEqual(goalOverviewProviderText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(goalOverviewProviderText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(goalOverviewProviderText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(goalOverviewProviderText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(goalOverviewProviderText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(goalOverviewProviderText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalOverviewProviderText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(goalOverviewProviderText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(goalOverviewProviderText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(goalOverviewProviderText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(goalOverviewProviderText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(goalOverviewProviderText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(goalOverviewProviderText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(goalOverviewProviderText("\u180B"), undefined)
+  assert.strictEqual(goalOverviewProviderText("\u034F"), undefined)
+})
+
+it("a dangling mark does not anchor a selector or extender", () => {
+  assert.strictEqual(goalOverviewProviderText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(goalOverviewProviderText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(goalOverviewProviderText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(goalOverviewProviderText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("interior-blank status or review rows are omitted", () => {
+  const rows = goalOverviewProviderRows([
+    { ownerId: "owner-1", goalId: "goal-1", title: "Ship", goalStatus: "Goal\u200bActive", goalReview: "ReviewIdle" },
+    { ownerId: "owner-1", goalId: "goal-2", title: "Ship", goalStatus: "GoalActive", goalReview: "Review\u2800Idle" },
+    { ownerId: "owner-1", goalId: "goal-3", title: "Ship", goalStatus: "\u200bGoalActive", goalReview: "ReviewIdle" },
+  ] as never)
+  assert.deepStrictEqual(rows.map((row) => row.goalId), ["goal-3"])
+})
