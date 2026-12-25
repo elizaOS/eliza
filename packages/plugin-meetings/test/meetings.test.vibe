@@ -706,6 +706,35 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         try Effect.try(() => assert.ok(bounded.text.length <= 400))
         try Effect.try(() => assert.strictEqual(bounded.window.hasMore, true))
         try Effect.try(() => assert.ok(bounded.nextOffset !== null && bounded.nextOffset > 10))
+
+        const stereo = new Uint8Array(64)
+        const view = new DataView(stereo.buffer)
+        const putText = (at: number, text: string) => {
+          for (let i = 0; i < text.length; i++) stereo[at + i] = text.charCodeAt(i)
+        }
+        putText(0, "RIFF")
+        view.setUint32(4, 56, true)
+        putText(8, "WAVE")
+        putText(12, "fmt ")
+        view.setUint32(16, 16, true)
+        view.setUint16(20, 1, true)
+        view.setUint16(22, 2, true)
+        view.setUint32(24, 16000, true)
+        view.setUint32(28, 64000, true)
+        view.setUint16(32, 4, true)
+        view.setUint16(34, 16, true)
+        putText(36, "LIST")
+        view.setUint32(40, 4, true)
+        putText(44, "INFO")
+        putText(48, "data")
+        view.setUint32(52, 8, true)
+        view.setInt16(56, 16384, true)
+        view.setInt16(58, -16384, true)
+        view.setInt16(60, 8192, true)
+        view.setInt16(62, 8192, true)
+        const decodedStereo = try Effect.try(() => wavToFloat32(stereo))
+        try Effect.try(() => assert.strictEqual(decodedStereo.sampleRate, 16000))
+        try Effect.try(() => assert.deepStrictEqual([...decodedStereo.samples].map((sample) => Math.round(sample * 1000)), [0, 250]))
       }
       const cleanup = Effect.ignore(
         Effect.andThen(

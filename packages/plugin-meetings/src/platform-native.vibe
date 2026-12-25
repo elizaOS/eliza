@@ -380,16 +380,43 @@ module node {
 
   export function wavToFloat32(wav: Uint8Array): { samples: Float32Array; sampleRate: number } {
     const buf = toNodeBuffer(wav)
-    if (buf.length < WAV_HEADER_SIZE || buf.toString("ascii", 0, 4) !== "RIFF") {
+    if (buf.length < 12 || buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") {
       throw new Error("[MeetingPipeline] Not a RIFF WAV buffer")
     }
-    const sampleRate = buf.readUInt32LE(24)
-    const dataSize = buf.readUInt32LE(40)
-    const count = Math.floor(Math.min(dataSize, buf.length - WAV_HEADER_SIZE) / BYTES_PER_SAMPLE)
+    let format = 0
+    let channels = 0
+    let sampleRate = 0
+    let bitsPerSample = 0
+    let dataStart = -1
+    let dataSize = 0
+    for (let offset = 12; offset + 8 <= buf.length;) {
+      const chunkId = buf.toString("ascii", offset, offset + 4)
+      const chunkSize = buf.readUInt32LE(offset + 4)
+      const chunkStart = offset + 8
+      if (chunkId === "fmt " && chunkSize >= 16 && chunkStart + 16 <= buf.length) {
+        format = buf.readUInt16LE(chunkStart)
+        channels = buf.readUInt16LE(chunkStart + 2)
+        sampleRate = buf.readUInt32LE(chunkStart + 4)
+        bitsPerSample = buf.readUInt16LE(chunkStart + 14)
+      } else if (chunkId === "data" && dataStart < 0) {
+        dataStart = chunkStart
+        dataSize = Math.min(chunkSize, buf.length - chunkStart)
+      }
+      offset = chunkStart + chunkSize + (chunkSize % 2)
+    }
+    if (format !== 1 || channels < 1 || sampleRate < 1 || bitsPerSample !== 16 || dataStart < 0) {
+      throw new Error("[MeetingPipeline] Unsupported WAV buffer")
+    }
+    const frameBytes = channels * BYTES_PER_SAMPLE
+    const count = Math.floor(dataSize / frameBytes)
     const samples = new Float32Array(count)
     for (let i = 0; i < count; i++) {
-      const int16 = buf.readInt16LE(WAV_HEADER_SIZE + i * BYTES_PER_SAMPLE)
-      samples[i] = int16 < 0 ? int16 / 0x8000 : int16 / 0x7fff
+      let sum = 0
+      for (let channel = 0; channel < channels; channel++) {
+        const int16 = buf.readInt16LE(dataStart + i * frameBytes + channel * BYTES_PER_SAMPLE)
+        sum += int16 < 0 ? int16 / 0x8000 : int16 / 0x7fff
+      }
+      samples[i] = sum / channels
     }
     return { samples, sampleRate }
   }
