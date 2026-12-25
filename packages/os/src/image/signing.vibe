@@ -127,6 +127,10 @@ const runtimeMacFiles = {
   vendor: ["VENDOR", "SYSTEM/vendor"], odm: ["ODM", "VENDOR/odm", "SYSTEM/vendor/odm"],
 }
 
+export function signingValueWritten(value: string): boolean {
+  return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0
+}
+
 export effect function parseArgs(argv: readonly string[]) {
   const values = new Map<string, string>()
   let testKeys = false
@@ -134,7 +138,7 @@ export effect function parseArgs(argv: readonly string[]) {
     const arg = argv[cursor] ?? ""
     if (arg === "--test-keys" && !testKeys) { testKeys = true; continue }
     const value = argv[cursor + 1]
-    if (!keyOptions.has(arg) || values.has(arg) || value === undefined || value === "" || value.startsWith("--")) {
+    if (!keyOptions.has(arg) || values.has(arg) || value === undefined || !signingValueWritten(value) || value.startsWith("--")) {
       throw new SigningRefused({ reason: `Invalid or repeated generation option ${arg}` })
     }
     cursor++
