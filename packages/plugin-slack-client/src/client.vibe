@@ -104,7 +104,12 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
     approve: (draftId, revision) => call("POST", `/api/slack/drafts/${piece(draftId)}/approve`, SlackDraftWire, { revision }),
     decline: (draftId) => call("POST", `/api/slack/drafts/${piece(draftId)}/decline`, SlackDraftWire),
     front: (accountId, channel) => Effect.asVoid(call("POST", "/api/slack/front", Done, { ...(accountId === undefined ? {} : { accountId }), ...(channel === undefined ? {} : { channel }) })),
-    activity: (after, shown) => call("GET", `/api/slack/activity${query({ after: String(after), account: shown?.accountId, channel: shown?.channel })}`, SlackActivityPageWire),
+    effect activity(after, shown) {
+      if (!Number.isSafeInteger(after) || after < 0) {
+        throw new SlackAgentFailed({ status: 0, code: "SLACK_INVALID_AFTER", message: "The activity cursor could not be read." })
+      }
+      return try call("GET", `/api/slack/activity${query({ after: String(after), account: shown?.accountId.trim(), channel: shown?.channel.trim() })}`, SlackActivityPageWire)
+    },
   }
 }
 

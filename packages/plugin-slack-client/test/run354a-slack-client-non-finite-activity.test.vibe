@@ -1,0 +1,40 @@
+import { assert, describe, it } from "@effect/vitest"
+import { SlackAgentFailed, slackAgent } from "../src/index.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export function mockHttp() {
+    const sent: string[] = []
+    const client = HttpClient.make((request, url) => {
+      sent.push(`${url.origin}${url.pathname}${url.search}`)
+      return Effect.succeed(HttpClientResponse.fromWeb(
+        request,
+        new Response(JSON.stringify({ accounts: [], signIn: "available" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+}
+import { mockHttp } from node
+
+describe("slackAgent non-finite activity cursor", () => {
+  it.effect("asks Slack for no activity after a time that cannot hold", effect () => {
+    const api = mockHttp()
+    const client = slackAgent({ base: "http://agent.local" }, api.layer)
+    for (const after of [Infinity, -Infinity, -1, 1.5, NaN]) {
+      const refused = client.activity(after) catch (error) =>
+        error instanceof SlackAgentFailed ? "refused" : "unexpected"
+      try Effect.try(() => assert.strictEqual(refused, "refused"))
+    }
+    try Effect.try(() => assert.deepStrictEqual(api.sent, []))
+    try client.activity(123, { accountId: " acct ", channel: "  " })
+    try Effect.try(() => {
+      assert.deepStrictEqual(api.sent, ["http://agent.local/api/slack/activity?after=123&account=acct"])
+    })
+  })
+})
