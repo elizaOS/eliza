@@ -88,7 +88,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
       method: "GET",
       path: `${base}/documents`,
       handler: (input) => withService(input.principalId, async (service, viewer) => {
-        const indexedOnly = input.query.get("indexedOnly") === "true"
+        const indexedOnly = (input.query.get("indexedOnly") ?? "").trim().toLowerCase() === "true"
         const documents = await service.listDocuments(viewer, indexedOnly)
         return { status: 200, body: { documents } }
       }),
