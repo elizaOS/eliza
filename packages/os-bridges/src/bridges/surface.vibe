@@ -90,11 +90,12 @@ export interface SurfaceListeners {
 const PLUGIN = "ElizaSurfaceManager"
 
 schema Sharing = "isolated" | "shared"
+const ShownText = Schema.String.check(Schema.makeFilter((text: string) => text === "" || text.trim() !== ""))
 schema State {
   exists: boolean
   foregrounded: boolean
   paused?: boolean
-  currentUrl: string | null
+  currentUrl: ShownText | null
   process: Sharing | null
   storage: Sharing | null
   owner: string | null
@@ -122,7 +123,7 @@ schema Navigation {
   exists?: boolean
   foregrounded?: boolean
   paused?: boolean
-  currentUrl?: string | null
+  currentUrl?: ShownText | null
   process?: Sharing | null
   storage?: Sharing | null
   title?: string | null
@@ -136,7 +137,7 @@ schema Navigation {
   muted?: boolean
   pageScale?: number | null
 }
-schema Crashed { id: string; owner: string; session: string; epoch: number; didCrash: boolean; url: string | null }
+schema Crashed { id: string; owner: string; session: string; epoch: number; didCrash: boolean; url: ShownText | null }
 schema Closed { id: string; owner: string; session: string; epoch: number; reason: "profile-purged" }
 schema Realm { id: string; owner: string; session: string; epoch: number }
 schema Engine { packageName: string | null; version: string | null; multiProfile: boolean; isolatedWorlds: boolean; mute: boolean }
