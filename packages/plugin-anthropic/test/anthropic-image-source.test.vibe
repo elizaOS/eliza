@@ -1,0 +1,54 @@
+// spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response"
+import { assert, describe, it } from "@effect/vitest"
+import type { GenerateTextParams, IAgentRuntime } from "@elizaos/core"
+import { imageSourceForWire, resolveSystemAndMessages } from "../src/wire.vibe"
+
+describe("Anthropic image sources the wire can hold", () => {
+  it("refuses non-http(s) URLs, unsupported media types, and empty image data", () => {
+    assert.strictEqual(imageSourceForWire(new URL("ftp://example.com/cat.png")), undefined)
+    assert.strictEqual(imageSourceForWire(new URL("file:///etc/passwd")), undefined)
+    assert.strictEqual(imageSourceForWire(new Uint8Array([60, 115]), "image/svg+xml"), undefined)
+    assert.strictEqual(imageSourceForWire("data:image/svg+xml;base64,PHN2Zz4="), undefined)
+    assert.strictEqual(imageSourceForWire(new Uint8Array(0), "image/png"), undefined)
+    assert.strictEqual(imageSourceForWire("", "image/png"), undefined)
+    assert.deepStrictEqual(imageSourceForWire(new URL("https://example.com/cat.png")), {
+      type: "url",
+      url: "https://example.com/cat.png",
+    })
+    assert.deepStrictEqual(imageSourceForWire("data:image/jpg;base64,/9j/2Q=="), {
+      type: "base64",
+      media_type: "image/jpeg",
+      data: "/9j/2Q==",
+    })
+  })
+
+  it("drops an unsupported image part instead of failing the whole message", () => {
+    const runtime = { character: { name: "Ada", bio: [] } } as unknown as IAgentRuntime
+    const params = {
+      messages: [{
+        role: "user",
+        content: [
+          { type: "text", text: "What is in this picture?" },
+          { type: "image", image: new URL("file:///etc/passwd") },
+          { type: "image", image: "https://example.com/cat.png" },
+        ],
+      }],
+    } as unknown as GenerateTextParams
+    const { messages } = resolveSystemAndMessages({
+      runtime,
+      params,
+      anthropicOptions: undefined,
+      cacheControl: undefined,
+      cacheSystem: false,
+      cacheTools: false,
+      cacheTrajectory: false,
+    })
+    assert.deepStrictEqual(messages, [{
+      role: "user",
+      content: [
+        { type: "text", text: "What is in this picture?" },
+        { type: "image", source: { type: "url", url: "https://example.com/cat.png" } },
+      ],
+    }])
+  })
+})

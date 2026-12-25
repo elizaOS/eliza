@@ -30,10 +30,13 @@ const DATA_PDF_RE = /^data:(application\/pdf)(?:;[^;,]+)*;base64,([\s\S]+)$/i
 const DATA_TEXT_RE = /^data:(text\/plain)(?:;[^;,]+)*;base64,([\s\S]+)$/i
 const TRAJECTORY_CACHEABLE_TYPES = new Set(["text", "tool_use", "tool_result"])
 
-function normalizeImageMediaType(mediaType: string | undefined): string {
+const SUPPORTED_IMAGE_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
+
+function normalizeImageMediaType(mediaType: string | undefined): string | undefined {
   const base = mediaType?.split(";")[0]?.trim().toLowerCase() ?? ""
-  if (base === "image/jpg") return "image/jpeg"
-  return base || "image/png"
+  if (base === "") return "image/png"
+  const normalized = base === "image/jpg" ? "image/jpeg" : base
+  return SUPPORTED_IMAGE_MEDIA_TYPES.has(normalized) ? normalized : undefined
 }
 
 function stripBase64Whitespace(data: string): string {
@@ -84,46 +87,59 @@ function isHttpUrl(value: string): boolean {
 export function imageSourceForWire(
   input: string | URL | Uint8Array,
   mediaType?: string,
-): Record<string, unknown> {
+): Record<string, unknown> | undefined {
   if (input instanceof URL) {
-    return { type: "url", url: input.toString() }
+    return input.protocol === "http:" || input.protocol === "https:"
+      ? { type: "url", url: input.toString() }
+      : undefined
   }
   if (input instanceof Uint8Array) {
+    const normalizedMediaType = normalizeImageMediaType(mediaType)
+    if (normalizedMediaType === undefined || input.byteLength === 0) return undefined
     return {
       type: "base64",
-      media_type: normalizeImageMediaType(mediaType),
+      media_type: normalizedMediaType,
       data: uint8ToBase64(input),
     }
   }
   const match = DATA_IMAGE_RE.exec(input)
   if (match) {
+    const data = stripBase64Whitespace(match[2])
+    if (data === "") return undefined
     return {
       type: "base64",
       media_type: normalizeImageMediaType(match[1]),
-      data: stripBase64Whitespace(match[2]),
+      data,
     }
   }
+  if (/^data:/i.test(input)) return undefined
   if (isHttpUrl(input)) {
     return { type: "url", url: input }
   }
+  const normalizedMediaType = normalizeImageMediaType(mediaType)
+  const data = stripBase64Whitespace(input)
+  if (normalizedMediaType === undefined || data === "") return undefined
   return {
     type: "base64",
-    media_type: normalizeImageMediaType(mediaType),
-    data: stripBase64Whitespace(input),
+    media_type: normalizedMediaType,
+    data,
   }
 }
 
-function attachmentToWireBlock(attachment: GenerateTextAttachment): AnthropicWireContentBlock {
+function attachmentToWireBlock(
+  attachment: GenerateTextAttachment,
+): AnthropicWireContentBlock | undefined {
   const mime = attachment.mediaType.split(";")[0]?.trim().toLowerCase() ?? ""
   if (mime.startsWith("image/")) {
-    return {
-      type: "image",
-      source: imageSourceForWire(attachment.data, mime),
-    }
+    const source = imageSourceForWire(attachment.data, mime)
+    return source === undefined ? undefined : { type: "image", source }
   }
   if (mime === "application/pdf") {
     let source: Record<string, unknown>
     if (attachment.data instanceof URL) {
+      if (attachment.data.protocol !== "http:" && attachment.data.protocol !== "https:") {
+        return undefined
+      }
       source = { type: "url", url: attachment.data.toString() }
     } else if (attachment.data instanceof Uint8Array) {
       source = { type: "base64", media_type: "application/pdf", data: uint8ToBase64(attachment.data) }
@@ -246,7 +262,8 @@ function buildSegmentedBlocks(
     })
   })
   for (const attachment of attachments ?? []) {
-    blocks.push(attachmentToWireBlock(attachment))
+    const block = attachmentToWireBlock(attachment)
+    if (block !== undefined) blocks.push(block)
   }
   return blocks
 }
@@ -269,10 +286,11 @@ function normalizeContentPartForWire(part: unknown): AnthropicWireContentBlock |
   if (part.type === "image" && "image" in part) {
     const image = part.image
     if (typeof image === "string" || image instanceof URL || image instanceof Uint8Array) {
-      return {
-        type: "image",
-        source: imageSourceForWire(image, typeof part.mediaType === "string" ? part.mediaType : undefined),
-      }
+      const source = imageSourceForWire(
+        image,
+        typeof part.mediaType === "string" ? part.mediaType : undefined,
+      )
+      return source === undefined ? undefined : { type: "image", source }
     }
   }
   if (part.type === "file" && "data" in part && typeof part.mediaType === "string") {
@@ -513,7 +531,9 @@ export function resolveSystemAndMessages(options: {
   } else if (attachments && attachments.length > 0) {
     const blocks: AnthropicWireContentBlock[] = [
       ...(params.prompt?.trim() ? [{ type: "text", text: params.prompt }] : []),
-      ...attachments.map(attachmentToWireBlock),
+      ...attachments
+        .map(attachmentToWireBlock)
+        .filter((block): block is AnthropicWireContentBlock => block !== undefined),
     ]
     wireMessages = [{ role: "user", content: blocks }]
   } else {
