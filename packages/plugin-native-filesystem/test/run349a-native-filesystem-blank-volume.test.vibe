@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { listDeviceFiles } from "../src/index.vibe"
+
+describe("listDeviceFiles blank-rendering volume", () => {
+  it.effect("asks for no volume that renders as nothing", effect () => {
+    let asked: unknown
+    const device = {
+      storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
+      storageList: async (input: unknown) => { asked = input; return { status: "ready", entries: [], truncated: false } },
+    }
+    const listed = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents", volume: "\u200b" }, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(listed.outcome, "FileApplied")
+      assert.deepStrictEqual(asked, { path: "/Documents" })
+    })
+  })
+})
