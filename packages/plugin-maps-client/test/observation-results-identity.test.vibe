@@ -1,0 +1,20 @@
+// spec/maps/observation.md, "A search observation validates only against the source it captured"
+import { assert, it } from "@effect/vitest"
+import { mapsObservation } from "../src/client/observation.vibe"
+
+it.effect('A search observation validates only against the results it captured (spec/maps/observation.md, "Story: Let the agent see only what the Maps screen shows now")', effect () => {
+  const observation = try mapsObservation()
+  const source = { query: "coffee", area: "mission", results: ["a\u0000b"], provider: "google", ready: true }
+  try observation.publish(source)
+  const seen = try observation.observe()
+  if (seen === undefined) return try Effect.die(new Error("No observation was captured"))
+  const current = try observation.validate(seen)
+  try observation.publish({ ...source, results: ["a", "b"] })
+  const split = try observation.validate(seen)
+  try observation.renew({ ...source, results: [] })
+  const empty = try observation.observe()
+  if (empty === undefined) return try Effect.die(new Error("No observation was captured"))
+  try observation.publish({ ...source, results: [""] })
+  const blank = try observation.validate(empty)
+  try Effect.try(() => assert.deepStrictEqual({ current, split, blank }, { current: true, split: false, blank: false }))
+})
