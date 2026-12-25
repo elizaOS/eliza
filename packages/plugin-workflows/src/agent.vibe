@@ -475,7 +475,8 @@ effect function renameWorkflow(
   const confirmation = try confirmChange(ask, workflowTarget(current), { verb: "rename", name }, matches)
   if (confirmation !== undefined) return confirmation
   if (name === current.name) return notApplied("WORKFLOW_NAME_UNCHANGED", `${current.name} already has that name. Nothing was changed.`, `${current.name} already has that name.`)
-  const clash = ((try service.list(false)) as WorkflowView[]).find((workflow) => workflow.id !== current.id && normalizeWorkflowName(workflow.name) === normalizeWorkflowName(name))
+  const clash = [...((try service.list(false)) as WorkflowView[]).filter((workflow) => workflow.id !== current.id), ...(try otherAutomations(runtime, zone)).rows]
+    .find((workflow) => normalizeWorkflowName(workflow.name) === normalizeWorkflowName(name))
   if (clash !== undefined) return notApplied("WORKFLOW_NAME_TAKEN", `Another workflow is already named “${clash.name}”. Nothing was changed. Ask the owner for another name.`, `You already have a workflow called “${clash.name}”, so I left ${current.name} as it is. What else should I call it?`)
   const row = (try service.definitionOf(current.id)).row
   const inSettings = `${current.name} is a digest. Rename it in the digest settings.`
@@ -572,8 +573,8 @@ effect function perform(
       const requested = text(params.name)
       const cron = text(params.cron)
       const recap = params.program === "communications-recap-v1"
-      const prompts = cron === undefined ? [] : (try otherAutomations(runtime, zone)).rows.filter((row) => row.kind === "prompt")
-      const taken = new Set([...((try service.list(false)) as WorkflowView[]), ...prompts].map((workflow) => normalizeWorkflowName(workflow.name)))
+      const beside = (try otherAutomations(runtime, zone)).rows
+      const taken = new Set([...((try service.list(false)) as WorkflowView[]), ...beside].map((workflow) => normalizeWorkflowName(workflow.name)))
       if (requested !== undefined && createdName("OwnerChosenName", taken.has(normalizeWorkflowName(requested))) === "NameRefused") {
         return notApplied("WORKFLOW_NAME_TAKEN", `A workflow named “${requested}” already exists. Nothing was created. Ask the owner for another name or whether they mean the existing one.`,
           `You already have a workflow called “${requested}”, so I didn’t create another. Give me a different name, or tell me what to do with that one.`)

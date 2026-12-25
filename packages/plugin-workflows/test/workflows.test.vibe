@@ -2303,3 +2303,30 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     unfiltered: [true, ["Taco Night Prep"]],
   }))
 })
+
+it.live('Rename no workflow onto the name a scheduled prompt already holds (spec/workflow/lifecycle.md, "A workflow the owner names never shares its name")', effect () => {
+  const rig = try harness()
+  const { receipt } = try saved(rig, greeting)
+  const promptsApi = {
+    list: () => Promise.resolve([{
+      id: "prompt-evening", displayName: "Evening digest", instructions: "Summarize the day", timezone: "Asia/Tokyo",
+      timing: { kind: "cron", expression: "0 21 * * *" }, enabled: true, revision: 1, deliveryConversationId: "chat-1",
+    }]),
+    create: () => Promise.resolve({ kind: "refused", reason: "RoomUnavailable" }),
+    edit: () => Promise.resolve({ kind: "notFound" }),
+    setEnabled: () => Promise.resolve({ kind: "notFound" }),
+    remove: () => Promise.resolve({ kind: "notFound" }),
+    runNow: () => Promise.resolve("gone"),
+    runs: () => Promise.resolve([]),
+  }
+  const runtime = stubRuntime({
+    getSetting: (key: string) => key === "TIMEZONE" ? "Asia/Tokyo" : null,
+    getService: ((name: string) => name === promptTriggersServiceType ? promptsApi : null) as IAgentRuntime["getService"],
+  })
+  workflowInstances.set(runtime, { service: rig.service, digests: rig.digests, generated: rig.generated })
+  const renamed = try promise(() => workflowAction.handler(runtime,
+    { entityId: "owner-entity", roomId: "room-1", content: { text: "rename Morning note to Evening digest", source: "device" } } as Memory,
+    undefined, { parameters: { action: "rename", workflowName: "Morning note", name: "Evening digest" } }) as Promise<ActionResult>)
+  const after = try rig.client.detail(receipt.workflowId)
+  try check(() => assert.deepStrictEqual([renamed.success, renamed.error, after.name], [false, "WORKFLOW_NAME_TAKEN", "Morning note"]))
+})
