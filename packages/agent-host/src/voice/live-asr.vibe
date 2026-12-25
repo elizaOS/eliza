@@ -75,13 +75,14 @@ const decodeBody = Schema.decodeUnknownOption(Schema.Struct({
 
 const refused = (status: number, error: string, code?: string): Answer => ({ status, body: { error, ...(code === undefined ? {} : { code }) } })
 
-function pcmOf(frame: Frame): Uint8Array | string {
+export function pcmOf(frame: Frame): Uint8Array | string {
   if (frame.channels !== 1) return `expected mono (channels=1); got channels=${frame.channels}`
   if (frame.sampleRate !== sampleRate) return `expected ${sampleRate} Hz; got ${frame.sampleRate} Hz`
   const decoded = Base64.decode(frame.pcm16)
   if (Result.isFailure(decoded)) return "pcm16 must be base64"
   const bytes = decoded.success
   if (bytes.length % 2 !== 0) return `PCM byte length ${bytes.length} is odd`
+  if (frame.samples !== bytes.length / 2) return `expected ${bytes.length / 2} samples; got ${frame.samples}`
   return bytes
 }
 
