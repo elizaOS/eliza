@@ -416,6 +416,7 @@ effect function validateScrubResult(
     }
   >()
   const exactSafeTrimmed = new Set<string>()
+  const paddedSafeSpansByTrimmed = new Map<string, Set<string>>()
   const uniqueCoveredSpans = new Set<string>()
 
   for (const verdict of r.verdicts as readonly PiiScrubVerdict[]) {
@@ -528,6 +529,13 @@ effect function validateScrubResult(
       }
       if (verdict.span === trimmedSpan) {
         exactSafeTrimmed.add(trimmedSpan)
+      } else {
+        let paddedSpans = paddedSafeSpansByTrimmed.get(trimmedSpan)
+        if (paddedSpans === undefined) {
+          paddedSpans = new Set<string>()
+          paddedSafeSpansByTrimmed.set(trimmedSpan, paddedSpans)
+        }
+        paddedSpans.add(verdict.span)
       }
     } else {
       throw new PiiScrubFabricationError(
@@ -574,7 +582,17 @@ effect function validateScrubResult(
         coveredRanges = mergeOverlappingRanges(rawRanges)
       }
 
-      if (!coveredBySortedRanges(needle, options.text, coveredRanges)) {
+      const paddedSafeSpans = paddedSafeSpansByTrimmed.get(needle)
+      let effectiveRanges = coveredRanges
+      if (paddedSafeSpans !== undefined) {
+        const rawWithSafe = [...coveredRanges]
+        for (const span of paddedSafeSpans) {
+          appendSpanOccurrences(rawWithSafe, options.text, span)
+        }
+        effectiveRanges = mergeOverlappingRanges(rawWithSafe)
+      }
+
+      if (!coveredBySortedRanges(needle, options.text, effectiveRanges)) {
         throw new PiiScrubFabricationError(
           `escalated candidate ${
             JSON.stringify(
