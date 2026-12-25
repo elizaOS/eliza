@@ -331,7 +331,7 @@ effect function verifyCheckoutAuthority(stored: StoredCheckout, authority: Check
     { onFailure: (failure) => failure, onSuccess: () => undefined }
   )
   if (failed !== undefined) {
-    if (stored.state.phase === "Open") {
+    if (stored.state.phase === "Open" && typeof failed === "object" && failed !== null && "_tag" in failed && failed._tag === "Refused") {
       try Effect.ignore(replaceLive(stored))
     }
     throw failed
