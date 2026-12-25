@@ -1,0 +1,36 @@
+import { assert, describe, it } from "@effect/vitest"
+import { speakTalkMode } from "../src/index.vibe"
+
+describe("speakTalkMode zero-width text", () => {
+  it.effect("speaks the text its zero-width characters hide", effect () => {
+    const spoken: string[] = []
+    const session = {
+      conversationId: "talk-1", ownerSession: true, active: true,
+      captureLease: true, outputFocus: true, onCall: false,
+    }
+    const port = {
+      speak: async (options: { text: string }) => {
+        spoken.push(options.text)
+        return { completed: true, interrupted: false, usedSystemTts: false }
+      },
+    }
+    try speakTalkMode(session, { text: "hel\u200blo" }, port as never)
+    try Effect.try(() => assert.deepStrictEqual(spoken, ["hello"]))
+  })
+
+  it.effect("refuses text made only of blank-rendering characters", effect () => {
+    const spoken: string[] = []
+    const session = {
+      conversationId: "talk-1", ownerSession: true, active: true,
+      captureLease: true, outputFocus: true, onCall: false,
+    }
+    const port = {
+      speak: async (options: { text: string }) => {
+        spoken.push(options.text)
+        return { completed: true, interrupted: false, usedSystemTts: false }
+      },
+    }
+    const refused = try Effect.flip(speakTalkMode(session, { text: "\u00ad\u034f\u2800\ufe0f" }, port as never))
+    try Effect.try(() => assert.deepStrictEqual([refused.eventKind, spoken], ["TalkPlaybackFrame", []]))
+  })
+})
