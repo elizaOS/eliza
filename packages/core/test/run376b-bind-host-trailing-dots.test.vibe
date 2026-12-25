@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isLoopbackBindHost, isWildcardBindHost } from "../src/security/bind-host.vibe"
+
+it("A bind host reads past every trailing dot", () => {
+  assert.isTrue(isLoopbackBindHost("localhost."))
+  assert.isFalse(isLoopbackBindHost("localhost.."))
+  assert.isFalse(isLoopbackBindHost("127.0.0.1..:8080"))
+  assert.isFalse(isLoopbackBindHost("http://localhost../"))
+  assert.isFalse(isWildcardBindHost("0.0.0.0.."))
+  assert.isFalse(isLoopbackBindHost("example.com.."))
+})

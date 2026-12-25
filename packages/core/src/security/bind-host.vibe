@@ -39,9 +39,12 @@ function canonicalIpv6(address: string): string | null {
     : null
 }
 
+// One trailing dot is the valid FQDN root spelling; two or more is an invalid host and must not classify as the bare name.
+const withoutTrailingDots = (host: string): string => host.endsWith("..") ? host : host.replace(/\.$/, "")
+
 export function stripOptionalHostPort(value: string): string {
   const host = value.trim().toLowerCase()
-  if (host.startsWith("http://") || host.startsWith("https://")) return urlHostname(host) ?? host
+  if (host.startsWith("http://") || host.startsWith("https://")) return withoutTrailingDots(urlHostname(host) ?? host)
 
   const bracketed = BRACKETED_HOST.exec(host)
   if (bracketed) {
@@ -52,9 +55,9 @@ export function stripOptionalHostPort(value: string): string {
   if (canonical !== null) return canonical
   const hostPort = HOST_PORT.exec(host)
   if (hostPort) {
-    return isValidPort(hostPort[2]) ? hostPort[1] : host
+    return isValidPort(hostPort[2]) ? withoutTrailingDots(hostPort[1]) : host
   }
-  return host
+  return withoutTrailingDots(host)
 }
 
 export function isLoopbackBindHost(host: string): boolean {
