@@ -158,13 +158,21 @@ function splitList(value: string): ReadonlyArray<string> {
   let current = ""
   let quoted = false
   let angled = false
+  let comment = 0
   for (let index = 0; index < value.length; index += 1) {
     const character = value[index] ?? ""
-    if (quoted && character === "\\") {
+    if ((quoted || comment > 0) && character === "\\") {
       current += character + (value[index + 1] ?? "")
       index += 1
       continue
     }
+    if (comment > 0) {
+      if (character === "(") comment += 1
+      if (character === ")") comment -= 1
+      current += character
+      continue
+    }
+    if (character === "(" && !quoted) comment = 1
     if (character === "\"" && !angled) quoted = !quoted
     if (character === "<" && !quoted) angled = true
     if (character === ">" && !quoted) angled = false
@@ -222,7 +230,7 @@ effect function replyBinding(context: ComposeContext, messageId: string, subject
   return {
     threadId: message.threadId,
     inReplyTo: parentId,
-    references: chain === undefined ? parentId : `${chain} ${parentId}`,
+    references: [...new Set([...(chain === undefined ? [] : chain.split(/\s+/)), parentId])].join(" "),
     target,
     allRecipients: listed.filter((address): address is string => address !== undefined)
   } satisfies ReplyBinding

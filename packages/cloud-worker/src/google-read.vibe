@@ -44,8 +44,36 @@ export const mailAddress = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.
 export const composeAddress = /^[A-Za-z0-9.!#$%&'*+\-/=?^_`{|}~]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,63}$/
 const mailbox = /^(?:"(?:[^"\\]|\\.)*"|[^<>,@"]*)\s*<([^<>]+)>$/
 
+function withoutComments(entry: string): string {
+  let kept = ""
+  let quoted = false
+  let comment = 0
+  for (let index = 0; index < entry.length; index += 1) {
+    const character = entry[index] ?? ""
+    if ((quoted || comment > 0) && character === "\\") {
+      if (comment === 0) kept += character + (entry[index + 1] ?? "")
+      index += 1
+      continue
+    }
+    if (comment > 0) {
+      if (character === "(") comment += 1
+      if (character === ")") comment -= 1
+      continue
+    }
+    if (character === "(" && !quoted) {
+      comment = 1
+      kept += " "
+      continue
+    }
+    if (character === "\"") quoted = !quoted
+    kept += character
+  }
+  return comment > 0 ? entry : kept
+}
+
 export function composeMailboxAddress(entry: string): string | undefined {
-  const address = (mailbox.exec(entry)?.[1] ?? entry).trim()
+  const stripped = withoutComments(entry).trim()
+  const address = (mailbox.exec(stripped)?.[1] ?? stripped).trim()
   return address.length <= 254 && composeAddress.test(address) ? address : undefined
 }
 export const hasControlCharacter = (text: string) => [...text].some((character) => character.charCodeAt(0) <= 0x1f || character.charCodeAt(0) === 0x7f)
