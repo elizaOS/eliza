@@ -1,0 +1,29 @@
+// spec/core/pairing/replies.md, "A live retained claim suppresses a reply and expired claims can rearm it"
+import { assert, it } from "@effect/vitest"
+import { PairingService } from "../src/services/pairing.vibe"
+
+it("an unusable pairing request ttl falls back instead of never suppressing a reply claim (spec/core/pairing/replies.md, \"A live retained claim suppresses a reply and expired claims can rearm it\")", () => {
+  const claims = (config: { requestTtlMs?: number }) => {
+    const service = new PairingService(undefined, config)
+    return [
+      service.claimPairingReply("telegram", "sender-1"),
+      service.claimPairingReply("telegram", "sender-1"),
+    ]
+  }
+  assert.deepStrictEqual(
+    {
+      nanTtl: claims({ requestTtlMs: Number.NaN }),
+      zeroTtl: claims({ requestTtlMs: 0 }),
+      negativeTtl: claims({ requestTtlMs: -1 }),
+      absentTtl: claims({ requestTtlMs: undefined }),
+      validTtl: claims({ requestTtlMs: 60_000 }),
+    },
+    {
+      nanTtl: [true, false],
+      zeroTtl: [true, false],
+      negativeTtl: [true, false],
+      absentTtl: [true, false],
+      validTtl: [true, false],
+    },
+  )
+})
