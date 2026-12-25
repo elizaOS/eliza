@@ -263,10 +263,10 @@ export function isDuplicateTweetText(candidate: string, recentPosts: readonly st
 export function parseActionResponseFromText(text: string): ActionResponse {
   const upper = text.toUpperCase()
   return {
-    like: upper.includes("[LIKE]"),
-    retweet: upper.includes("[RETWEET]") || upper.includes("[REPOST]"),
-    quote: upper.includes("[QUOTE]"),
-    reply: upper.includes("[REPLY]"),
+    like: /\[\s*LIKE\s*\]/.test(upper),
+    retweet: /\[\s*RETWEET\s*\]/.test(upper) || /\[\s*REPOST\s*\]/.test(upper),
+    quote: /\[\s*QUOTE\s*\]/.test(upper),
+    reply: /\[\s*REPLY\s*\]/.test(upper),
   }
 }
 
