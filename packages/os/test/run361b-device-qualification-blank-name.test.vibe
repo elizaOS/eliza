@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { nonBlankName } from "../src/image/device-qualification.vibe"
+
+it("No device qualifies against a requirement that renders as nothing", () => {
+  assert.isFalse(nonBlankName("\u200b"))
+  assert.isTrue(nonBlankName("arm64-v8a"))
+})
