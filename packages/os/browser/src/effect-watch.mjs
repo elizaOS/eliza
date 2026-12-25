@@ -426,7 +426,7 @@ export function createEffectWatch(api) {
     tabOrigins.delete(tabId);
     watch.forget(tabId);
   });
-  Promise.resolve(api.tabs.query?.({}))
+  Promise.resolve().then(() => api.tabs.query?.({}))
     .then((tabs) => {
       for (const tab of tabs ?? []) {
         if (
