@@ -15,7 +15,293 @@ function unparsable(cause: unknown): UnparsableModelJson {
 }
 
 function parseJson5(source: string) {
-  return Effect.try({ try: (): unknown => JSON5.parse(source.trim()), catch: unparsable })
+  return Effect.try({ try: (): unknown => parseJson5WithRepairs(source.trim()), catch: unparsable })
+}
+
+// Model output cut off mid-object (token limit, stream drop) whose
+// only defect is the missing tail returned null from the JSON5 path,
+// even when every complete member was readable: JSON5.parse rejects
+// "{a:1, b:'x'" outright. The runtime parser already salvages
+// truncated JSON for parseJsonObject; this gives the JSON5 path the
+// same treatment, adapted to JSON5 tokens: single-quoted strings,
+// comments, unquoted keys, hex and signed numbers, Infinity and
+// NaN, and the trailing comma JSON5 allows. The repair appends only
+// what the open structure requires -- a closing quote, a comment
+// terminator, closing brackets -- never content characters, and it
+// runs only after the raw parse fails, so any source JSON5 already
+// accepts keeps its exact value. It refuses when the cut lands
+// somewhere ambiguous: inside an escape or hex sequence, mid-number
+// ("1.", "1e", "-", "0x"), on a partial literal ("tru", "Infinit"),
+// after a key or colon (closing would invent the member value), or
+// on a mismatched closer. A cut after a comma that followed a
+// complete value salvages as the trailing comma JSON5 allows.
+// Anything that is not truncation -- alternate separators, missing
+// commas, malformed tokens -- aborts the repair and leaves the
+// source untouched for the repair that owns that defect.
+function parseJson5WithRepairs(source: string): unknown {
+  try {
+    return JSON5.parse(source)
+  } catch (error) {
+    for (const candidate of repairedJson5Sources(source)) {
+      try {
+        return JSON5.parse(candidate)
+      } catch {
+        // fall through to the next repair candidate
+      }
+    }
+    throw error
+  }
+}
+
+function repairedJson5Sources(source: string): string[] {
+  const candidates: string[] = []
+  const truncation = repairJson5Truncation(source)
+  if (truncation !== source) candidates.push(truncation)
+  return candidates
+}
+
+function repairJson5Truncation(raw: string): string {
+  type TruncationFrame = {
+    object: boolean
+    state: "key" | "colon" | "value" | "afterValue"
+    afterComma: boolean
+  }
+  const brace = raw.indexOf("{")
+  const bracket = raw.indexOf("[")
+  const start = brace < 0 ? bracket : bracket < 0 ? brace : Math.min(brace, bracket)
+  if (start < 0) return raw
+
+  const isWhitespace = (char: string): boolean =>
+    char === " " || char === "\t" || char === "\n" || char === "\r"
+    || char === "\v" || char === "\f" || char === "\u00a0"
+    || char === "\ufeff" || char === "\u2028" || char === "\u2029"
+  const isDigit = (char: string | undefined): boolean =>
+    char !== undefined && char >= "0" && char <= "9"
+  const isHex = (char: string | undefined): boolean =>
+    char !== undefined && /^[0-9A-Fa-f]$/.test(char)
+  const isIdentStart = (char: string): boolean =>
+    char !== "" && (/^[A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+  const isIdentChar = (char: string): boolean =>
+    char !== "" && (/^[0-9A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+
+  const stack: TruncationFrame[] = []
+  let rootClosed = false
+  let index = start
+
+  const closers = (): string =>
+    stack.slice().reverse().map((frame) => frame.object ? "}" : "]").join("")
+  const salvageAtEof = (prefix: string): string => {
+    const frame = stack[stack.length - 1]
+    if (!frame) return raw
+    return frame.state === "afterValue" || frame.afterComma
+      ? `${raw}${prefix}${closers()}`
+      : raw
+  }
+
+  // "closed": index past the closing quote. "cut": end of input
+  // inside the string, salvageable. "bad": malformed or cut inside
+  // an escape, so no closing quote can repair it.
+  const scanString = (): "closed" | "cut" | "bad" => {
+    const quote = raw[index] ?? ""
+    index++
+    let hexLeft = 0
+    while (index < raw.length) {
+      const char = raw[index] ?? ""
+      if (hexLeft > 0) {
+        if (!isHex(char)) return "bad"
+        hexLeft--
+        index++
+        continue
+      }
+      if (char === "\\") {
+        const next = raw[index + 1]
+        if (next === undefined) return "bad"
+        if (next === "u") {
+          hexLeft = 4
+          index += 2
+          continue
+        }
+        if (next === "x") {
+          hexLeft = 2
+          index += 2
+          continue
+        }
+        index += next === "\r" && raw[index + 2] === "\n" ? 3 : 2
+        continue
+      }
+      if (char === quote) {
+        index++
+        return "closed"
+      }
+      if (char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029") return "bad"
+      index++
+    }
+    return hexLeft > 0 ? "bad" : "cut"
+  }
+
+  // "complete": index past the number. "cutComplete": end of input
+  // on a whole number. "cutIncomplete": end of input mid-number.
+  // "bad": malformed at a delimiter.
+  const scanNumber = (): "complete" | "cutComplete" | "cutIncomplete" | "bad" => {
+    if (raw[index] === "+" || raw[index] === "-") index++
+    if (raw.startsWith("Infinity", index)) {
+      index += 8
+      return index >= raw.length ? "cutComplete" : "complete"
+    }
+    if (raw.startsWith("NaN", index)) {
+      index += 3
+      return index >= raw.length ? "cutComplete" : "complete"
+    }
+    if (index >= raw.length) return "cutIncomplete"
+    if (raw[index] === "0" && (raw[index + 1] === "x" || raw[index + 1] === "X")) {
+      index += 2
+      let hexDigits = 0
+      while (index < raw.length && isHex(raw[index])) {
+        index++
+        hexDigits++
+      }
+      if (hexDigits === 0) return index >= raw.length ? "cutIncomplete" : "bad"
+      return index >= raw.length ? "cutComplete" : "complete"
+    }
+    let digits = 0
+    while (index < raw.length && isDigit(raw[index])) {
+      index++
+      digits++
+    }
+    if (index < raw.length && raw[index] === ".") {
+      index++
+      let fraction = 0
+      while (index < raw.length && isDigit(raw[index])) {
+        index++
+        fraction++
+      }
+      if (fraction === 0 && digits === 0) return index >= raw.length ? "cutIncomplete" : "bad"
+      // "1." is a whole JSON5 number at a delimiter, but at end of
+      // input it may be cut from "1.5", so only a fraction salvages.
+      if (index >= raw.length) return fraction > 0 ? "cutComplete" : "cutIncomplete"
+      digits += fraction
+    }
+    if (digits === 0) return index >= raw.length ? "cutIncomplete" : "bad"
+    if (index < raw.length && (raw[index] === "e" || raw[index] === "E")) {
+      index++
+      if (index < raw.length && (raw[index] === "+" || raw[index] === "-")) index++
+      let exponent = 0
+      while (index < raw.length && isDigit(raw[index])) {
+        index++
+        exponent++
+      }
+      if (exponent === 0) return index >= raw.length ? "cutIncomplete" : "bad"
+      return index >= raw.length ? "cutComplete" : "complete"
+    }
+    return index >= raw.length ? "cutComplete" : "complete"
+  }
+
+  while (index < raw.length) {
+    const char = raw[index] ?? ""
+    if (isWhitespace(char)) {
+      index++
+      continue
+    }
+    if (char === "/" && raw[index + 1] === "/") {
+      while (index < raw.length && raw[index] !== "\n" && raw[index] !== "\r" && raw[index] !== "\u2028" && raw[index] !== "\u2029") index++
+      if (index >= raw.length) return rootClosed ? raw : salvageAtEof("\n")
+      continue
+    }
+    if (char === "/" && raw[index + 1] === "*") {
+      const end = raw.indexOf("*/", index + 2)
+      if (end < 0) return rootClosed ? raw : salvageAtEof("*/")
+      index = end + 2
+      continue
+    }
+    if (rootClosed) return raw
+    const frame = stack[stack.length - 1]
+    if (char === "{" || char === "[") {
+      if (frame && frame.state !== "value") return raw
+      stack.push({ object: char === "{", state: char === "{" ? "key" : "value", afterComma: false })
+      index++
+      continue
+    }
+    if (char === "}" || char === "]") {
+      if (!frame || frame.object !== (char === "}")) return raw
+      // Closing is legal after a complete value, after a trailing
+      // comma, or on an empty container. An object in "value" state
+      // just read a colon (closing would invent the member value)
+      // and "colon" state just read a key: both refuse.
+      if (frame.state === "colon") return raw
+      if (frame.object && frame.state === "value") return raw
+      stack.pop()
+      index++
+      if (stack.length === 0) {
+        rootClosed = true
+        continue
+      }
+      const parent = stack[stack.length - 1]
+      if (parent) {
+        parent.state = "afterValue"
+        parent.afterComma = false
+      }
+      continue
+    }
+    if (!frame) return raw
+    if (char === ",") {
+      if (frame.state !== "afterValue") return raw
+      frame.state = frame.object ? "key" : "value"
+      frame.afterComma = true
+      index++
+      continue
+    }
+    if (char === ":") {
+      if (!frame.object || frame.state !== "colon") return raw
+      frame.state = "value"
+      index++
+      continue
+    }
+    if (char === "'" || char === '"') {
+      const asKey = frame.object && frame.state === "key"
+      if (!asKey && frame.state !== "value") return raw
+      const result = scanString()
+      if (result === "bad") return raw
+      if (result === "cut") {
+        if (asKey) return raw
+        frame.state = "afterValue"
+        frame.afterComma = false
+        return `${raw}${char}${closers()}`
+      }
+      frame.state = asKey ? "colon" : "afterValue"
+      frame.afterComma = false
+      continue
+    }
+    if (isDigit(char) || char === "+" || char === "-" || char === ".") {
+      if (frame.state !== "value") return raw
+      const result = scanNumber()
+      if (result === "bad" || result === "cutIncomplete") return raw
+      frame.state = "afterValue"
+      frame.afterComma = false
+      if (result === "cutComplete") return `${raw}${closers()}`
+      continue
+    }
+    if (isIdentStart(char)) {
+      const asKey = frame.object && frame.state === "key"
+      if (!asKey && frame.state !== "value") return raw
+      const begin = index
+      while (index < raw.length && isIdentChar(raw[index] ?? "")) index++
+      const word = raw.slice(begin, index)
+      if (asKey) {
+        if (index >= raw.length) return raw
+        frame.state = "colon"
+        frame.afterComma = false
+        continue
+      }
+      if (word !== "true" && word !== "false" && word !== "null" && word !== "Infinity" && word !== "NaN") return raw
+      frame.state = "afterValue"
+      frame.afterComma = false
+      if (index >= raw.length) return `${raw}${closers()}`
+      continue
+    }
+    return raw
+  }
+  if (rootClosed || stack.length === 0) return raw
+  return salvageAtEof("")
 }
 
 function isContainer(value: unknown, allowArray: boolean): value is JsonContainer {
