@@ -96,13 +96,49 @@ function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   }
 }
 
-function textRun(item: unknown): TextRun[] {
-  if (typeof item !== "object" || item === null || !("str" in item) || typeof item.str !== "string") return []
-  return [{ letters: item.str, hardBreak: "hasEOL" in item && item.hasEOL === true }]
+interface PositionedRun extends TextRun {
+  readonly x: number
+  readonly y: number
+  readonly endX: number
+  readonly fontSize: number
 }
 
-function joinRuns(runs: readonly TextRun[]): string {
-  return runs.map((run) => run.letters + (run.hardBreak ? "\n" : "")).join("")
+function finiteNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : Number.NaN
+}
+
+function textRun(item: unknown): PositionedRun[] {
+  if (typeof item !== "object" || item === null || !("str" in item) || typeof item.str !== "string") return []
+  const transform = "transform" in item && Array.isArray(item.transform) ? item.transform : []
+  const x = finiteNumber(transform[4])
+  const width = "width" in item ? finiteNumber(item.width) : Number.NaN
+  const fontSize = Math.hypot(finiteNumber(transform[1]), finiteNumber(transform[3]))
+  return [{
+    letters: item.str,
+    hardBreak: "hasEOL" in item && item.hasEOL === true,
+    x,
+    y: finiteNumber(transform[5]),
+    endX: x + width,
+    fontSize: Number.isFinite(fontSize) && fontSize > 0 ? fontSize : finiteNumber("height" in item ? item.height : undefined),
+  }]
+}
+
+function joinRuns(runs: readonly PositionedRun[]): string {
+  let text = ""
+  let previous: PositionedRun | undefined
+  for (const run of runs) {
+    if (previous !== undefined && !previous.hardBreak && !/\s$/u.test(previous.letters) && !/^\s/u.test(run.letters)) {
+      const fontSize = Math.max(previous.fontSize, run.fontSize)
+      const sameLine = Number.isFinite(fontSize) && fontSize > 0 && Math.abs(run.y - previous.y) <= fontSize / 2
+      // Separate text-showing operations on one line carry no space of their
+      // own: a clear horizontal gap between runs is the word space, so
+      // joining verbatim glues the words together ("HelloWorld").
+      if (sameLine && run.x - previous.endX > fontSize / 5) text += " "
+    }
+    text += run.letters + (run.hardBreak ? "\n" : "")
+    previous = run
+  }
+  return text
 }
 
 function hasHeader(input: Uint8Array): boolean {
