@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { extractAnswer } from "../src/limits-and-text.vibe"
+
+describe("extractAnswer blank post", () => {
+  it.effect("extracts no post that renders as nothing", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(extractAnswer(JSON.stringify({ post: "\u200b" })), "")
+      assert.strictEqual(extractAnswer(JSON.stringify({ post: "ferry" })), "ferry")
+      assert.strictEqual(extractAnswer(JSON.stringify({ post: "\u200c\u200d\u00ad" })), "")
+      assert.strictEqual(extractAnswer(JSON.stringify({ post: "\u200bferry" })), "ferry")
+    })
+  })
+})

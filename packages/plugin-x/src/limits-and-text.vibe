@@ -307,7 +307,10 @@ export function extractAnswer(text: string): string {
       const parsed: unknown = JSON.parse(cleaned.slice(jsonStart, jsonEnd + 1))
       if (parsed && typeof parsed === "object" && "post" in parsed) {
         const post = (parsed as { post?: unknown }).post
-        if (typeof post === "string" && post.trim().length > 0) return post.trim()
+        if (typeof post === "string") {
+          const visible = post.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "").trim()
+          return visible.length > 0 ? post.replace(/^[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]+|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]+$/gu, "").trim() : ""
+        }
       }
     } catch {
       return cleaned
