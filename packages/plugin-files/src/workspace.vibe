@@ -83,7 +83,7 @@ export function normalizeWorkspacePath(input: string, folderCall = false): strin
     nul: input.includes("\0"),
     namesRoot: segments.length === 0,
   }, folderCall)
-  return admitted ? segments.join("/") : undefined
+  return admitted && segments.every((segment) => !segment.includes(":")) ? segments.join("/") : undefined
 }
 
 effect function admitted(input: string, call: WorkspaceCall): string!WorkspaceRefused {
