@@ -3,6 +3,46 @@ import { BridgeUnavailable, nativeReply, settled } from "./bridge.vibe"
 import type { AgentEvents, AgentStatus, ElizaAgentPlugin, ScheduledMessagesReviewOutcome, WalletPrivateKeyImport, WalletPrivateKeyReveal } from "./definitions/agent.ts"
 import { Schemas } from "../../gen/os__agentService__channel.effect.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function agentBridgeText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+const agentBridgeValueIdFields = new Set(["state", "kind", "family", "decision", "failure", "type", "source"])
+export function agentBridgeValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (depth > 100) throw new Error("Value nested too deeply to clean")
+  if (typeof value === "string") {
+    if (agentBridgeValueIdFields.has(field)) return agentBridgeText(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(agentBridgeValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = agentBridgeText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) throw new Error(`Two fields clean to the same name: ${clean}`)
+      const childField = typeof item === "string" && agentBridgeValueIdFields.has(field) ? field : clean
+      const cleaned = agentBridgeValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
   import type { ElizaAgentPlugin } from "./definitions/agent.ts"
@@ -16,6 +56,7 @@ import { agentPlugin } from capacitor
 export { agentPlugin }
 
 const PLUGIN = "ElizaAgent"
+const plainReply = <T,>(reply: Promise<T>): Promise<T> => reply.then((value) => agentBridgeValue(value) as T)
 
 const statusFacts = { available: Schema.Boolean, epoch: Schema.Int, requestBodyLimit: Schema.Int }
 const Status = Schema.Union([
@@ -71,10 +112,11 @@ const events: { [Name in keyof AgentEvents]: Schema.Codec<AgentEvents[Name]> } =
 }
 const noPlugin: AgentStatus = { available: false, state: "unavailable", epoch: 0, requestBodyLimit: 0 }
 
-function heard<Name extends keyof AgentEvents>(name: Name, listener: (event: AgentEvents[Name]) => void) {
+function heard<Name extends keyof AgentEvents>(rawName: Name, listener: (event: AgentEvents[Name]) => void) {
+  const name = agentBridgeText(rawName) as Name
   const shape: Schema.Codec<AgentEvents[Name]> = events[name]
   return (event: unknown) =>
-    runFork(matchEffect(Schema.decodeUnknownEffect(shape)(event), {
+    runFork(matchEffect(Effect.flatMap(Effect.try({ try: () => agentBridgeValue(event), catch: (cause) => cause instanceof Error ? cause : new Error(String(cause)) }), (cleaned) => Schema.decodeUnknownEffect(shape)(cleaned)), {
       onSuccess: (parsed) => sync(() => listener(parsed)),
       onFailure: (refusal) => logError("A native agent event did not match its shape", { event: name, issue: refusal.message }),
     }))
@@ -82,32 +124,32 @@ function heard<Name extends keyof AgentEvents>(name: Name, listener: (event: Age
 
 export function agentClient(plugin: ElizaAgentPlugin = agentPlugin()): ElizaAgentPlugin {
   return {
-    getStatus: () => settled(Effect.catchIf(nativeReply(PLUGIN, "getStatus", Status, () => plugin.getStatus()), (failure) => failure instanceof BridgeUnavailable, () => Effect.succeed(noPlugin))),
-    start: () => settled(nativeReply(PLUGIN, "start", Status, () => plugin.start())),
-    stop: () => settled(nativeReply(PLUGIN, "stop", Status, () => plugin.stop())),
-    restart: () => settled(nativeReply(PLUGIN, "restart", Status, () => plugin.restart())),
+    getStatus: () => settled(Effect.catchIf(nativeReply(PLUGIN, "getStatus", Status, () => plainReply(plugin.getStatus())), (failure) => failure instanceof BridgeUnavailable, () => Effect.succeed(noPlugin))),
+    start: () => settled(nativeReply(PLUGIN, "start", Status, () => plainReply(plugin.start()))),
+    stop: () => settled(nativeReply(PLUGIN, "stop", Status, () => plainReply(plugin.stop()))),
+    restart: () => settled(nativeReply(PLUGIN, "restart", Status, () => plainReply(plugin.restart()))),
     request: (options) => settled(nativeReply(PLUGIN, "request", Response, () => plugin.request(options))),
     requestStream: (options) => settled(nativeReply(PLUGIN, "requestStream", CallId, () => plugin.requestStream(options))),
     abort: (options) => settled(nativeReply(PLUGIN, "abort", Abort, () => plugin.abort(options))),
     subscribeEvents: (options) => settled(nativeReply(PLUGIN, "subscribeEvents", CallId, () => plugin.subscribeEvents(options))),
     unsubscribeEvents: (options) => settled(nativeReply(PLUGIN, "unsubscribeEvents", Abort, () => plugin.unsubscribeEvents(options))),
-    reviewRecovery: () => settled(nativeReply(PLUGIN, "reviewRecovery", Review, () => plugin.reviewRecovery())),
-    archiveRecovery: (options) => settled(nativeReply(PLUGIN, "archiveRecovery", Archive, () => plugin.archiveRecovery(options))),
+    reviewRecovery: () => settled(nativeReply(PLUGIN, "reviewRecovery", Review, () => plainReply(plugin.reviewRecovery()))),
+    archiveRecovery: (options) => settled(nativeReply(PLUGIN, "archiveRecovery", Archive, () => plainReply(plugin.archiveRecovery(agentBridgeValue(options) as typeof options)))),
     revealWalletPrivateKey: (options) => settled(Effect.catchIf(
-      nativeReply(PLUGIN, "revealWalletPrivateKey", WalletExport, () => plugin.revealWalletPrivateKey(options)),
+      nativeReply(PLUGIN, "revealWalletPrivateKey", WalletExport, () => plainReply(plugin.revealWalletPrivateKey(agentBridgeValue(options) as typeof options))),
       (failure) => failure instanceof BridgeUnavailable, () => Effect.succeed({ kind: "unavailable" } satisfies WalletPrivateKeyReveal),
     )),
     importWalletPrivateKey: (options) => settled(Effect.catchIf(
-      nativeReply(PLUGIN, "importWalletPrivateKey", WalletImport, () => plugin.importWalletPrivateKey({ family: options.family })),
+      nativeReply(PLUGIN, "importWalletPrivateKey", WalletImport, () => plainReply(plugin.importWalletPrivateKey({ family: agentBridgeText(options.family) as typeof options.family }))),
       (failure) => failure instanceof BridgeUnavailable, () => Effect.succeed({ kind: "unavailable" } satisfies WalletPrivateKeyImport),
     )),
     reviewScheduledMessages: (options) => settled(Effect.catchIf(
-      nativeReply(PLUGIN, "reviewScheduledMessages", MessagesReview, () => plugin.reviewScheduledMessages({
+      nativeReply(PLUGIN, "reviewScheduledMessages", MessagesReview, () => plainReply(plugin.reviewScheduledMessages({
         triggerId: options.triggerId, revision: options.revision, conversationId: options.conversationId,
-        decision: options.decision, grantExpiresAt: options.grantExpiresAt,
-      })),
+        decision: agentBridgeText(options.decision) as typeof options.decision, grantExpiresAt: options.grantExpiresAt,
+      }))),
       (failure) => failure instanceof BridgeUnavailable, () => Effect.succeed({ kind: "unavailable" } satisfies ScheduledMessagesReviewOutcome),
     )),
-    addListener: (eventName, listener) => plugin.addListener(eventName, heard(eventName, listener)),
+    addListener: (eventName, listener) => plugin.addListener(agentBridgeText(eventName) as typeof eventName, heard(eventName, listener)),
   }
 }

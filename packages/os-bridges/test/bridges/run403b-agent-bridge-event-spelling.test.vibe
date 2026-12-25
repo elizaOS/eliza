@@ -1,0 +1,22 @@
+import { assert, it } from "@effect/vitest"
+import { agentBridgeText, agentBridgeValue, agentClient } from "../../src/bridges/agent.vibe"
+
+it("An agent event reads past its spelling", () => {
+  assert.strictEqual(agentBridgeText(" stream\u2066Data "), "streamData")
+  assert.strictEqual(agentBridgeText("run\u2069ning"), "running")
+  assert.strictEqual(agentBridgeText("sol\u206aana"), "solana")
+  assert.deepStrictEqual(agentBridgeValue({ kind: "a\ufe0f", note: " keep\u200cme\u2069 " }), { kind: "a", note: " keep\u200cme\u2069 " })
+  assert.throws(() => agentBridgeValue({ kind: "a", "ki\u200bnd": "b" }))
+  const heard: string[] = []
+  const listeners = new Map<string, (event: unknown) => void>()
+  const plugin = { addListener: (name: string, listener: (event: unknown) => void) => { listeners.set(name, listener); return Promise.resolve({ remove: async () => {} }) } }
+  const client = agentClient(plugin as never)
+  void client.addListener("stream\u2066Data" as never, ((event: { state?: string }) => { heard.push(event.state ?? "") }) as never)
+  assert.strictEqual(listeners.has("streamData"), true)
+  // A cleaned-key collision is dropped via the failure path, not thrown
+  // out of the listener; deep nesting is bounded the same way.
+  listeners.get("streamData")!({ state: "running", ["sta\u200bte"]: "stopped" })
+  let deep: Record<string, unknown> = { kind: "x" }
+  for (let i = 0; i < 150; i++) deep = { nested: deep }
+  assert.throws(() => agentBridgeValue(deep))
+})
