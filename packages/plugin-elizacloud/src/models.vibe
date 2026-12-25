@@ -19,6 +19,256 @@ import {
 } from "./catalog.vibe"
 import { getElizaCloudService, validateCloudOrigin } from "./connection.vibe"
 
+const ELIZACLOUD_MODEL_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function elizaCloudModelText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  const chars = [...trimmed]
+  const blankOnly = new RegExp(`^(?:${ELIZACLOUD_MODEL_BLANK_RENDERING.source})$`, "u")
+  const isMark = (char: string) => /\p{M}/u.test(char)
+  const isSpace = (char: string) => /\s/u.test(char)
+  const isBlankTail = (char: string) => blankOnly.test(char) || isMark(char) || isSpace(char)
+  // Edge strip in one pass each way: leading blank/mark/space and trailing
+  // blank/space characters are filler, interior characters are untouched.
+  // Scanning code points directly keeps the strip linear even for a long
+  // selector or mark run that does not reach the end of the string, where
+  // overlapping restore regexes backtracked catastrophically.
+  let start = 0
+  let end = chars.length
+  while (start < end && isBlankTail(chars[start])) start += 1
+  while (end > start && (blankOnly.test(chars[end - 1]) || isSpace(chars[end - 1]))) end -= 1
+  // A trailing blank edge followed by dangling marks blocks the edge
+  // strip; cut the tail at its first blank or space in one pass. Marks
+  // before that blank belong to the preceding visible base and stay.
+  let tailStart = end
+  while (tailStart > start && isBlankTail(chars[tailStart - 1])) tailStart -= 1
+  let cut = end
+  for (let index = tailStart; index < end; index += 1) {
+    if (blankOnly.test(chars[index]) || isSpace(chars[index])) { cut = index; break }
+  }
+  let cleaned = chars.slice(start, cut).join("")
+  // Grapheme extenders stripped above are restored only when they sit in
+  // the trailing blank tail directly after a visible base, with nothing
+  // but non-blank marks in between: a dangling mark, blank or space in
+  // front of an extender does not anchor it, so the strip is idempotent.
+  let suffixStart = chars.length
+  while (suffixStart > 0 && isBlankTail(chars[suffixStart - 1])) suffixStart -= 1
+  const base = suffixStart > 0 ? chars[suffixStart - 1] : undefined
+  const anchored = (index: number) => {
+    if (base === undefined || cleaned === "") return false
+    for (let i = suffixStart; i < index; i += 1) {
+      if (!isMark(chars[i]) || blankOnly.test(chars[i])) return false
+    }
+    return true
+  }
+  // A variation selector after a visible base is part of the grapheme
+  // ("❤️"), not blank edge filler; a lone selector still reads as unset.
+  const isSelector = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]$/u.test(char)
+  let selectorIndex = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isSelector(chars[i])) { selectorIndex = i; break }
+  }
+  if (selectorIndex >= 0 && anchored(selectorIndex)) {
+    let selectorEnd = selectorIndex
+    while (selectorEnd < chars.length && isSelector(chars[selectorEnd])) selectorEnd += 1
+    const run = chars.slice(selectorIndex, selectorEnd).join("")
+    if (!cleaned.endsWith(run)) cleaned += run
+    // Enclosing marks after an anchored selector are part of the same
+    // grapheme, like the keycap branch preserves: keep them and their
+    // trailing marks, while a dangling mark with no enclosing mark
+    // before it still strips.
+    let keptEnclosing = false
+    for (let i = selectorEnd; i < chars.length; i += 1) {
+      const char = chars[i]
+      if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
+      if (/^\p{Me}$/u.test(char)) { cleaned += char; keptEnclosing = true; continue }
+      if (isMark(char)) { if (keptEnclosing) cleaned += char; continue }
+      break
+    }
+  }
+  // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
+  // characters) are visible graphemes too: restore them after the
+  // trailing strip like the selector, by suffix overlap so a selector
+  // already restored is not appended twice.
+  let graphemeEnd = -1
+  if (base !== undefined && cleaned !== "") {
+    let grapheme: string | undefined
+    let preserved = ""
+    if (/^[#*0-9]$/u.test(base)) {
+      let i = suffixStart
+      // Skip the whole mark run before the enclosing keycap mark, not
+      // just one U+FE0F: a second selector, VS15, a supplementary
+      // selector or a grapheme joiner before U+20E3 is still part of
+      // the visible keycap grapheme, and stopping after one selector
+      // dropped the U+20E3 and returned a plain digit.
+      while (i < chars.length && isMark(chars[i]) && chars[i] !== "\u20E3") i += 1
+      if (chars[i] === "\u20E3") {
+        i += 1
+        while (i < chars.length && isSelector(chars[i])) i += 1
+        grapheme = base + chars.slice(suffixStart, i).join("")
+        graphemeEnd = i
+      }
+    } else if (base === "\u{1F3F4}") {
+      let i = suffixStart
+      while (i < chars.length && /^[\u{E0020}-\u{E007F}]$/u.test(chars[i])) i += 1
+      if (i > suffixStart) { grapheme = base + chars.slice(suffixStart, i).join(""); graphemeEnd = i }
+    }
+    if (grapheme !== undefined) {
+      // A keycap without VS16 is already in cleaned with any dangling
+      // marks after it (the combining enclosing mark is not blank), so
+      // drop every trailing mark before the overlap test or the whole
+      // grapheme is appended a second time. Dropping only marks that
+      // differ from the grapheme's last character stops at a second
+      // U+20E3 and still duplicates ("1\u20E3\u20E3"); the base is
+      // never a mark, so dropping all trailing marks cannot eat it,
+      // and the overlap append below restores the grapheme itself.
+      const cleanedChars = [...cleaned]
+      let markEnd = cleanedChars.length
+      while (markEnd > 0 && isMark(cleanedChars[markEnd - 1])) markEnd -= 1
+      cleaned = cleanedChars.slice(0, markEnd).join("")
+      // Further trailing enclosing marks after the grapheme are visible
+      // too ("1\u20E3\u20DD" keeps both marks, like "a\u20DD\u0301"
+      // keeps its marks), so preserve them and the marks that follow
+      // them instead of letting the trailing-mark drop above eat them.
+      // A repeated U+20E3 with no other enclosing mark before it is
+      // still deduplicated, dangling marks before the first enclosing
+      // mark still strip, and anything after a blank or space is
+      // dangling and stops the preservation.
+      let keptEnclosing = false
+      for (let i = graphemeEnd; i < chars.length; i += 1) {
+        const char = chars[i]
+        if (isSpace(char) || (blankOnly.test(char) && !isMark(char))) break
+        if (/^\p{Me}$/u.test(char)) {
+          if (char === "\u20E3" && !keptEnclosing) continue
+          preserved += char
+          keptEnclosing = true
+          continue
+        }
+        if (keptEnclosing && isMark(char)) { preserved += char; continue }
+        if (isSelector(char) || /^[\u180B-\u180D\u180F\u034F]$/u.test(char)) {
+          let next = i
+          while (next < chars.length && (isSelector(chars[next]) || /^[\u180B-\u180D\u180F\u034F]$/u.test(chars[next]))) next += 1
+          if (next < chars.length && /^\p{Me}$/u.test(chars[next]) && chars[next] !== "\u20E3") preserved += char
+        }
+      }
+    }
+    if (grapheme !== undefined && !cleaned.endsWith(grapheme)) {
+      let overlap = 0
+      for (let length = Math.min(cleaned.length, grapheme.length); length > 0; length -= 1) {
+        if (cleaned.endsWith(grapheme.slice(0, length))) { overlap = length; break }
+      }
+      cleaned += grapheme.slice(overlap)
+    }
+    if (grapheme !== undefined) cleaned += preserved
+  }
+  // Other trailing grapheme extenders are visible too: Mongolian free
+  // variation selectors, the combining grapheme joiner, and a ZWJ/ZWNJ
+  // directly after an Indic virama select the rendered form, so restore
+  // them like the selector when they directly follow a visible base; a
+  // lone or whitespace-dangling extender still reads as unset/stripped.
+  const isExtender = (char: string) => /^[\u180B-\u180D\u180F\u034F]$/u.test(char)
+  let extenderIndex = -1
+  let extenderEnd = -1
+  for (let i = suffixStart; i < chars.length; i += 1) {
+    if (isExtender(chars[i])) {
+      extenderIndex = i
+      extenderEnd = i
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+    if (/^[\u094D\u09CD\u0A4D\u0ACD\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u17D1\u17D3\u1B45\uA98B\uA9C0\uAAF6]$/u.test(chars[i]) && (chars[i + 1] === "\u200C" || chars[i + 1] === "\u200D")) {
+      extenderIndex = i
+      extenderEnd = i + 2
+      while (extenderEnd < chars.length && isExtender(chars[extenderEnd])) extenderEnd += 1
+      break
+    }
+  }
+  if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && anchored(extenderIndex)) {
+    const extender = chars.slice(extenderIndex, extenderEnd).join("")
+    if (!cleaned.endsWith(extender)) {
+      const first = chars[extenderIndex]
+      cleaned += cleaned.endsWith(first) ? extender.slice(first.length) : extender
+    }
+  }
+  return cleaned.replace(ELIZACLOUD_MODEL_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function elizaCloudModelId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (elizaCloudModelText(trimmed) !== trimmed) return undefined
+  // Blank-class characters anchored inside a visible grapheme (selector
+  // or extender after a base, keycap/tag sequence, ZWJ/ZWNJ between
+  // letters or after a virama) are part of the visible spelling and
+  // stay; an unanchored blank-rendering character disqualifies the id.
+  const chars = [...trimmed]
+  const blankOnly = new RegExp(`^(?:${ELIZACLOUD_MODEL_BLANK_RENDERING.source})$`, "u")
+  const isSelectorOrExtender = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u180B-\u180D\u180F\u034F]$/u.test(char)
+  const isVirama = (char: string) => /^[\u094D\u09CD\u0A4D\u0ACD\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u17D1\u17D3\u1B45\uA98B\uA9C0\uAAF6]$/u.test(char)
+  const visibleAt = (index: number) => index >= 0 && index < chars.length && !blankOnly.test(chars[index]) && !/\s/u.test(chars[index])
+  for (let i = 0; i < chars.length; i += 1) {
+    const char = chars[i]
+    if (!blankOnly.test(char)) continue
+    if (isSelectorOrExtender(char) && (visibleAt(i - 1) || /^\p{M}$/u.test(chars[i - 1] ?? ""))) continue
+    if (char === "\u20E3") {
+      let j = i - 1
+      while (j >= 0 && /^\p{M}$/u.test(chars[j])) j -= 1
+      if (j >= 0 && /^[#*0-9]$/u.test(chars[j])) continue
+      return undefined
+    }
+    if (/^[\u{E0020}-\u{E007F}]$/u.test(char) && (chars[i - 1] === "\u{1F3F4}" || /^[\u{E0020}-\u{E007F}]$/u.test(chars[i - 1] ?? ""))) continue
+    if ((char === "\u200C" || char === "\u200D")
+      && ((visibleAt(i - 1) && visibleAt(i + 1)) || (isVirama(chars[i - 1] ?? "") && visibleAt(i - 2)))) continue
+    return undefined
+  }
+  return trimmed
+}
+
+export function elizaCloudModelValue(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed !== "" && elizaCloudModelText(trimmed) === trimmed ? trimmed : undefined
+}
+
+export function elizaCloudModelStop(sequences: readonly string[] | undefined): string[] | undefined {
+  if (sequences === undefined) return []
+  if (new Set(sequences).size !== sequences.length) return undefined
+  return sequences.every((sequence) => elizaCloudModelValue(sequence) === sequence.trim())
+    ? sequences.map((sequence) => sequence.trim())
+    : undefined
+}
+
+export function elizaCloudModelImage(item: { readonly url?: unknown; readonly b64_json?: unknown }): string | undefined {
+  const url = elizaCloudModelValue(item.url)
+  if (url !== undefined) {
+    try {
+      const parsed = new URL(url)
+      if ((parsed.protocol === "https:" || parsed.protocol === "http:") && elizaCloudModelValue(parsed.hostname) === parsed.hostname) return url
+    } catch {
+      return undefined
+    }
+    return undefined
+  }
+  if (item.url !== undefined && item.url !== "") return undefined
+  const encoded = elizaCloudModelValue(item.b64_json)
+  return encoded !== undefined && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded) ? `data:image/png;base64,${encoded}` : undefined
+}
+
+export function elizaCloudModelMime(raw: unknown): string {
+  const declared = typeof raw === "string" ? elizaCloudModelValue(raw.split(";", 1)[0]?.trim().toLowerCase()) : undefined
+  return declared !== undefined && /^[a-z]+\/[a-z0-9.+-]+$/.test(declared) ? declared : "audio/wav"
+}
+
 export error CloudModelFailed { stage: string; status: number; detail: string }
 
 module node {
@@ -102,20 +352,20 @@ function imageUrlOf(part: { readonly type: string }): string | undefined {
 
 function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
   const messages: CloudChatMessage[] = []
-  if (params.system !== undefined && params.system.trim() !== "") {
+  if (params.system !== undefined && elizaCloudModelValue(params.system) !== undefined) {
     messages.push({ role: "system", content: params.system })
   }
   if (params.messages !== undefined && params.messages.length > 0) {
     for (const msg of params.messages) {
       const role = msg.role === "developer" ? "system" : msg.role === "tool" ? "user" : msg.role
       if (typeof msg.content === "string") {
-        if (msg.content !== "") messages.push({ role, content: msg.content })
+        if (elizaCloudModelValue(msg.content) !== undefined) messages.push({ role, content: msg.content })
         continue
       }
       if (!Array.isArray(msg.content)) continue
       const parts: ContentPart[] = []
       for (const part of msg.content) {
-        if (part.type === "text" && "text" in part && typeof part.text === "string" && part.text !== "") {
+        if (part.type === "text" && "text" in part && typeof part.text === "string" && elizaCloudModelValue(part.text) !== undefined) {
           parts.push({ type: "text", text: part.text })
         } else {
           const url = imageUrlOf(part)
@@ -133,7 +383,7 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
       })
     }
   }
-  if (params.prompt !== undefined && params.prompt.trim() !== "") {
+  if (params.prompt !== undefined && elizaCloudModelValue(params.prompt) !== undefined) {
     messages.push({ role: "user", content: params.prompt })
   }
   return messages
@@ -145,11 +395,21 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
   if (firstMessage === undefined) {
     throw new CloudModelFailed({ stage: "request", status: 400, detail: "Chat request requires a prompt or messages." })
   }
+  if (params.model !== undefined && elizaCloudModelValue(params.model) === undefined) {
+    throw new CloudModelFailed({ stage: "request", status: 400, detail: "Cloud model must be a visible model name." })
+  }
+  if (elizaCloudModelValue(modelId) === undefined) {
+    throw new CloudModelFailed({ stage: "request", status: 400, detail: "Configured Cloud model must be a visible model name." })
+  }
+  const stop = elizaCloudModelStop(params.stopSequences)
+  if (stop === undefined) {
+    throw new CloudModelFailed({ stage: "request", status: 400, detail: "Cloud stop sequences must be distinct visible text." })
+  }
   const client = createElizaCloudClient(access.origin, access.key, access.fetchFn)
-  const [firstStop, ...restStop] = params.stopSequences ?? []
+  const [firstStop, ...restStop] = stop
   const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
   const request: ChatRequest = {
-    model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
+    model: elizaCloudModelValue(params.model ?? modelId) ?? modelId,
     messages: [firstMessage, ...restMessages],
     ...(params.maxTokens === undefined ? {} : { max_tokens: params.maxTokens }),
     ...(params.temperature === undefined ? {} : { temperature: params.temperature }),
@@ -255,6 +515,9 @@ export function handleCloudTextLarge(runtime: IAgentRuntime, params: GenerateTex
 export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmbeddingParams | string | null): Promise<number[]> {
   return runPromise(effect {
     const text = params === null ? "" : typeof params === "string" ? params : params.text
+    if (elizaCloudModelValue(text) === undefined) {
+      throw new CloudModelFailed({ stage: "embedding", status: 400, detail: "Cloud embedding requires visible text." })
+    }
     const embedKey = readCloudEmbeddingKey(runtime)
     const access = try requireCloudAccess(runtime, embedKey)
     const overrideUrl = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_EMBEDDING_URL")
@@ -289,10 +552,13 @@ export function handleCloudImageGeneration(runtime: IAgentRuntime, params: Image
   return runPromise(effect {
     const access = try requireCloudAccess(runtime)
     const models = resolveEffectiveCloudModels(runtime)
+    if (elizaCloudModelValue(params.prompt) === undefined || (params.size !== undefined && elizaCloudModelValue(params.size) === undefined)) {
+      throw new CloudModelFailed({ stage: "image", status: 400, detail: "Cloud image generation requires a visible prompt and size." })
+    }
     const payload = {
       model: models.image.modelId,
       prompt: params.prompt,
-      ...(params.size === undefined ? {} : { size: params.size }),
+      ...(params.size === undefined ? {} : { size: elizaCloudModelValue(params.size) }),
       ...(params.count === undefined ? {} : { n: params.count }),
     }
     const raw = try executeAuthorizedJson(`${access.origin}/api/v1/images/generations`, access.key, payload, false, "image", access.fetchFn)
@@ -301,11 +567,8 @@ export function handleCloudImageGeneration(runtime: IAgentRuntime, params: Image
     }
     const images: ImageGenerationResult[] = []
     for (const item of decoded.data) {
-      if (item.url !== undefined && item.url !== "") {
-        images.push({ url: item.url })
-      } else if (item.b64_json !== undefined && item.b64_json !== "") {
-        images.push({ url: `data:image/png;base64,${item.b64_json}` })
-      }
+      const url = elizaCloudModelImage(item)
+      if (url !== undefined) images.push({ url })
     }
     if (images.length === 0) {
       throw new CloudModelFailed({ stage: "image", status: 502, detail: "Cloud image generation returned no image." })
@@ -318,8 +581,11 @@ export function handleCloudTextToSpeech(runtime: IAgentRuntime, params: TextToSp
   return runPromise(effect {
     const access = try requireCloudAccess(runtime)
     const text = typeof params === "string" ? params : params.text
-    const voice = (typeof params === "string" ? "" : params.voice?.trim() ?? "") || readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_VOICE")
-    const model = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_MODEL") || readCloudTextSetting(runtime, "TTS_MODEL")
+    if (elizaCloudModelValue(text) === undefined) {
+      throw new CloudModelFailed({ stage: "tts", status: 400, detail: "Cloud text to speech requires visible text." })
+    }
+    const voice = elizaCloudModelValue(typeof params === "string" ? undefined : params.voice) ?? elizaCloudModelValue(readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_VOICE")) ?? ""
+    const model = elizaCloudModelValue(readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_MODEL")) ?? elizaCloudModelValue(readCloudTextSetting(runtime, "TTS_MODEL")) ?? ""
     const speed = typeof params === "string" ? undefined : params.speed
     const payload = {
       text,
@@ -348,10 +614,7 @@ export function handleCloudTranscription(runtime: IAgentRuntime, params: Transcr
     if (audioBytes === undefined || audioBytes.length === 0) {
       throw new CloudModelFailed({ stage: "transcription", status: 400, detail: "Cloud transcription requires audio bytes; an audio URL alone is not accepted." })
     }
-    const declared = typeof params === "string" || params instanceof Uint8Array || params instanceof ArrayBuffer
-      ? ""
-      : (params.mimeType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? ""
-    const mimeType = declared === "" ? "audio/wav" : declared
+    const mimeType = elizaCloudModelMime(typeof params === "string" || params instanceof Uint8Array || params instanceof ArrayBuffer ? undefined : params.mimeType)
     const extension = mimeType === "audio/wav" || mimeType === "audio/x-wav" ? "wav"
       : mimeType === "audio/mpeg" || mimeType === "audio/mp3" ? "mp3"
         : mimeType === "audio/webm" ? "webm"
@@ -362,6 +625,9 @@ export function handleCloudTranscription(runtime: IAgentRuntime, params: Transcr
     const raw = try executeAuthorizedJson(`${access.origin}/api/v1/voice/stt`, access.key, form, true, "transcription", access.fetchFn)
     const decoded = Schema.decodeUnknownEffect(TranscriptionResponse)(raw) catch effect () => {
       throw new CloudModelFailed({ stage: "transcription", status: 502, detail: "Cloud transcription response did not match schema." })
+    }
+    if (elizaCloudModelValue(decoded.transcript) === undefined) {
+      throw new CloudModelFailed({ stage: "transcription", status: 502, detail: "Cloud transcription returned no visible transcript." })
     }
     return decoded.transcript
   })
