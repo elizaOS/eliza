@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { PhotoGraphRefused, filterUnindexedAssetIds, indexPhotoGraphAsset, photoGraphMachine } from "../src/index.vibe"
+
+describe("photo graph zero-width index asset", () => {
+  it.effect("indexes each asset once under the identity its zero-width characters hide", effect () => {
+    provide photoGraphMachine() {
+      const first = try indexPhotoGraphAsset("PhotosAuthorized", "asset-a")
+      const duplicateRefused = indexPhotoGraphAsset("PhotosAuthorized", "asset\u2060-a") catch (error) => error instanceof PhotoGraphRefused ? "dup" : "other"
+      try Effect.try(() => {
+        assert.strictEqual(first.totalScans, 1)
+        assert.strictEqual(duplicateRefused, "dup")
+        assert.deepStrictEqual(filterUnindexedAssetIds(["asset\u2060-a", "asset-b"], ["asset-a"]), ["asset-b"])
+        assert.deepStrictEqual(filterUnindexedAssetIds(["asset-a"], ["asset\u200b-a"]), [])
+      })
+    }
+  })
+})
