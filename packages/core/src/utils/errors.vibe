@@ -65,7 +65,7 @@ export function isTimeoutError(error: unknown): boolean {
     : readDiagnosticProperty(error, "message")
   if (typeof message !== "string") return false
   const normalized = message.toLowerCase()
-  return normalized.includes("timed out") || normalized.includes("timeout")
+  return normalized.includes("timed out") || normalized.includes("timeout") || normalized.includes("time out") || normalized.includes("time-out")
 }
 
 export function isRedirectResponse(response: Response): boolean {
