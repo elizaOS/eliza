@@ -166,3 +166,38 @@ it.effect(`Mirror withholds rows when paused or locked and refuses partial outpu
     atLimitReturnedRows: 100,
   })
 })
+
+it.effect('A secret mirrored notice is never opened, though it can still be dismissed (spec/os/android/notificationMirror.md, "A secret notice\'s content is never shown or opened, and previews off hide the content")', effect () => {
+  const secret = makeRow(7, { appLabel: "BankApp", title: "Bank alert", text: "2FA code 999111", redacted: true })
+  const { client, calls } = createFakeNotificationsBridge({ rows: [secret] })
+
+  const openRefused = actOnMirroredNotification({ row: secret, action: "open", context: { unlocked: true, foreground: true } }, client) catch (error) =>
+    error instanceof MirrorActionRefused ? error.action : "unexpected"
+  const dismissed = try actOnMirroredNotification({ row: secret, action: "dismiss", context: { unlocked: true, foreground: true } }, client)
+
+  const publicRow = makeRow(8)
+  const secretVerdict = actOnMirroredNotification({
+    row: publicRow,
+    action: "open",
+    context: {
+      unlocked: true,
+      foreground: true,
+      rowAccess: () => ({ liveHandle: true, sameUser: true, signerMatches: true, ownPostingUid: true, secretNotice: true }),
+    },
+  }, client) catch (error) => error instanceof MirrorActionRefused ? error.action : "unexpected"
+  const opened = try actOnMirroredNotification({ row: publicRow, action: "open", context: { unlocked: true, foreground: true } }, client)
+
+  try equal({
+    openRefused,
+    dismissedAction: dismissed.action,
+    secretVerdict,
+    openedAction: opened.action,
+    calls,
+  }, {
+    openRefused: "open",
+    dismissedAction: "dismiss",
+    secretVerdict: "open",
+    openedAction: "open",
+    calls: { list: 0, open: 1, dismiss: 1 },
+  })
+})

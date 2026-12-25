@@ -84,7 +84,8 @@ export effect function actOnMirroredNotification(
 ) {
   const status = try tryPromise(() => device.mirrorStatus())
   const fence = noticeFenceFromStatus(status, input.context)
-  if (mirrorListOutcome(fence, 1) !== "MirrorRows") {
+  const access = input.context.rowAccess === undefined ? defaultRowAccess(input.row) : input.context.rowAccess(input.row)
+  if (mirrorListOutcome(fence, 1) !== "MirrorRows" || (input.action === "open" && access.secretNotice)) {
     throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
   }
   const ref = { id: input.row.id, revision: input.row.revision, source: input.row.source }
