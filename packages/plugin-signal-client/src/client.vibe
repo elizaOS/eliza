@@ -272,7 +272,10 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     respondRequest: (chat, decision) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/request`, { decision }),
     setDisappearing: (chat, seconds) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/disappearing`, { seconds }),
     history: (chat, cursor, limit) => call(SignalMessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
-    search: (text, chat, cursor, limit) => call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
+    effect search(text, chat, cursor, limit) {
+      if (text.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "") === "") throw new SignalAccountInvalid({ path: "/search" })
+      return try call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`)
+    },
     send: (chat, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/send", { chat, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
     reply: (chat, replyTo, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
     forward: (fromChat, toChat, message) => call(SignalChangeWire, "POST", "/forward", { fromChat, toChat, message }),
