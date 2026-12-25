@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { resolveFormDefinition } from "../src/definition.vibe"
+
+describe("resolveFormDefinition zero-width dependsOn", () => {
+  it.effect("depends on the field its zero-width characters hide", effect () => {
+    const definition = try resolveFormDefinition({
+      formId: "intake",
+      controls: [{ name: "address" }, { name: "city", dependsOn: ["addr\u200bess\u2066\u2069\u206a\ufe0f"] }],
+    })
+    const spelledName = try resolveFormDefinition({
+      formId: "intake",
+      controls: [{ name: "addr\u200bess\u2066" }, { name: "city", dependsOn: ["address"] }],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(definition.fields[1]?.dependsOn, ["address"])
+      assert.strictEqual(spelledName.fields[0]?.path, "address")
+      assert.deepStrictEqual(spelledName.fields[1]?.dependsOn, ["address"])
+    })
+  })
+})
