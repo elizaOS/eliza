@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { cacheKeyOf } from "../src/models/chat.vibe"
+
+it("A prompt cache keys by the key its padding names", () => {
+  const params = (promptCacheKey: string) => ({ providerOptions: { cerebras: { promptCacheKey } } }) as never
+  assert.strictEqual(cacheKeyOf(params(" workflow-1 ")), "workflow-1")
+  assert.strictEqual(cacheKeyOf(params("\u200b")), undefined)
+  assert.strictEqual(cacheKeyOf(params(" \u2060workflow-1 ")), "workflow-1")
+  assert.strictEqual(cacheKeyOf(params("\u00ad")), undefined)
+  // Deliberate: interior invisibles are stripped too, so respellings of
+  // one visible key share that key's cache entry.
+  assert.strictEqual(cacheKeyOf(params("work\u200bflow-1")), "workflow-1")
+})
