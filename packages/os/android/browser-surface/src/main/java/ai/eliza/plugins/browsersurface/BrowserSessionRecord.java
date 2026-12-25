@@ -25,16 +25,16 @@ public final class BrowserSessionRecord {
     List<BrowserSessionPolicy.Tab> tabs = new ArrayList<>();
     JSONArray rawHistory = input.optJSONArray("history"), rawTabs = input.optJSONArray("tabs");
     if (rawHistory != null)
-      for (int i = 0; i < rawHistory.length(); i++) history.add(rawHistory.optString(i, null));
+      for (int i = 0; i < rawHistory.length(); i++) history.add(rawHistory.isNull(i) ? null : rawHistory.optString(i, null));
     if (rawTabs != null)
       for (int i = 0; i < rawTabs.length(); i++) {
         JSONObject tab = rawTabs.optJSONObject(i);
         if (tab == null) continue;
-        tabs.add(new BrowserSessionPolicy.Tab(tab.optString("id", null), tab.optString("url", null),
-            tab.optString("title", ""), tab.optBoolean("private", false)));
+        tabs.add(new BrowserSessionPolicy.Tab(stringOrNull(tab, "id"), stringOrNull(tab, "url"),
+            tab.isNull("title") ? "" : tab.optString("title", ""), tab.optBoolean("private", false)));
       }
     BrowserSessionPolicy.Snapshot saved =
-        BrowserSessionPolicy.restore(tabs, history, input.optString("cur", ""));
+        BrowserSessionPolicy.restore(tabs, history, input.isNull("cur") ? "" : input.optString("cur", ""));
     JSONArray rows = new JSONArray();
     for (BrowserSessionPolicy.Tab tab : saved.tabs)
       rows.put(new JSONObject().put("id", tab.id).put("url", tab.url).put("title", tab.title));
@@ -58,6 +58,11 @@ public final class BrowserSessionRecord {
       if (retained.length() > 0) result.put("visitTimes", retained);
     }
     return result;
+  }
+
+  /** The string at key, or null when it is absent or an explicit JSON null (which org.json would otherwise read as the text "null"). */
+  private static String stringOrNull(JSONObject input, String key) {
+    return input.isNull(key) ? null : input.optString(key, null);
   }
 
   private static long tabNumber(Object input) {
