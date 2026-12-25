@@ -609,16 +609,17 @@ export function handleTrajectoryInspectorRequest(
   service: TrajectoryLoggerService,
   req: TrajectoryRouteRequest,
 ): TrajectoryRouteResponse {
-  if (req.method === "GET" && req.path === "/api/trajectories") {
+  const path = req.path.length > 1 ? req.path.replace(/\/+$/u, "") : req.path
+  if (req.method === "GET" && path === "/api/trajectories") {
     return trajectoryInspectorRoutes[0].handler(service, req)
   }
-  if (req.method === "GET" && req.path === "/api/trajectories/current") {
+  if (req.method === "GET" && path === "/api/trajectories/current") {
     return trajectoryInspectorRoutes[1].handler(service, req)
   }
-  if (req.method === "DELETE" && req.path === "/api/trajectories") {
+  if (req.method === "DELETE" && path === "/api/trajectories") {
     return trajectoryInspectorRoutes[3].handler(service, req)
   }
-  const detailMatch = /^\/api\/trajectories\/([^/]+)$/u.exec(req.path)
+  const detailMatch = /^\/api\/trajectories\/([^/]+)$/u.exec(path)
   if (req.method === "GET" && detailMatch) {
     return trajectoryInspectorRoutes[2].handler(service, { ...req, params: { id: decodeSegment(detailMatch[1]) } })
   }
