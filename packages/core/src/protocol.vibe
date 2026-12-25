@@ -2436,6 +2436,7 @@ export {
   isTruthyEnvValue,
   normalizeEnvValue,
   normalizeEnvValueOrNull,
+  parseListSettingValue,
 } from "./utils/env.vibe"
 export { EXAMPLE_NAMES } from "./utils/example-names.vibe"
 export { isSafeExecutableValue } from "./utils/exec-safety.vibe"

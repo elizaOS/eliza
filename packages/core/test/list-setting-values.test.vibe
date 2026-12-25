@@ -1,0 +1,117 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { parseKeyValueXml, parseListSettingValue } from "../src/index.vibe"
+
+describe('Shared list-setting reader (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  it("reads the plain comma form and keeps order, spaces and accents", () => {
+    assert.deepStrictEqual(parseListSettingValue("alpha,beta"), ["alpha", "beta"])
+    assert.deepStrictEqual(parseListSettingValue("  beta ,  alpha  "), ["beta", "alpha"])
+    assert.deepStrictEqual(parseListSettingValue("my model,café-model"), ["my model", "café-model"])
+    assert.deepStrictEqual(
+      parseListSettingValue("https://a.example/v1?x=1&y=2"),
+      ["https://a.example/v1?x=1&y=2"],
+    )
+  })
+
+  it("reads JSON, quoted and bracketed spellings of the same list", () => {
+    for (const value of [
+      '["alpha","beta"]',
+      '["alpha","beta",]',
+      "'alpha','beta'",
+      '"alpha" , "beta"',
+      "[alpha,beta]",
+      "［\"alpha\",\"beta\"]",
+    ]) {
+      assert.deepStrictEqual(parseListSettingValue(value), ["alpha", "beta"], value)
+    }
+    assert.deepStrictEqual(parseListSettingValue('["a,b","c"]'), ["a,b", "c"])
+  })
+
+  it("splits on the other separators a copied list arrives with", () => {
+    for (const value of [
+      "alpha;beta",
+      "alpha\nbeta",
+      "alpha\tbeta",
+      "alpha，beta",
+      "alpha、beta",
+      "alpha；beta",
+    ]) {
+      assert.deepStrictEqual(parseListSettingValue(value), ["alpha", "beta"], JSON.stringify(value))
+    }
+  })
+
+  it("folds compatibility spellings and reads past invisible characters", () => {
+    assert.deepStrictEqual(parseListSettingValue("ａｌｐｈａ,ｂｅｔａ"), ["alpha", "beta"])
+    assert.deepStrictEqual(parseListSettingValue("al\u200bpha,\u200bbeta"), ["alpha", "beta"])
+    assert.deepStrictEqual(
+      parseListSettingValue("１２３４５６７８９０１２３４５６７８,234567890123456789"),
+      ["123456789012345678", "234567890123456789"],
+    )
+  })
+
+  it("drops blank, blank-rendering, empty and duplicate entries", () => {
+    assert.deepStrictEqual(parseListSettingValue("alpha,\u200b,beta"), ["alpha", "beta"])
+    assert.deepStrictEqual(parseListSettingValue("alpha,,beta,"), ["alpha", "beta"])
+    assert.deepStrictEqual(parseListSettingValue("alpha,alpha,beta"), ["alpha", "beta"])
+    for (const value of [undefined, null, "", "   ", "\u200b", "[]", {}]) {
+      assert.deepStrictEqual(parseListSettingValue(value), [], JSON.stringify(value))
+    }
+  })
+
+  it("reads array and number inputs without losing long ids", () => {
+    assert.deepStrictEqual(parseListSettingValue(["alpha", " beta ", "alpha"]), ["alpha", "beta"])
+    assert.deepStrictEqual(parseListSettingValue([123, "x", null, {}]), ["123", "x"])
+    assert.deepStrictEqual(
+      parseListSettingValue("[123456789012345678,234567890123456789]"),
+      ["123456789012345678", "234567890123456789"],
+    )
+  })
+})
+
+// Generic XML is not a config setting. parseKeyValueXml list fields
+// (actions/providers/evaluators) keep their original literal comma split:
+// the shared reader's extra separators, NFKC folding, unquoting, dedupe and
+// private-use/invisible stripping must not rewrite model-output values.
+// The same spellings through parseListSettingValue (config settings only,
+// e.g. Anthropic temperature-locked models) still read broadly, as pinned
+// above and contrasted here.
+describe("parseKeyValueXml list fields stay literal", () => {
+  const actions = (value: string) =>
+    parseKeyValueXml(`<response><actions>${value}</actions></response>`)?.actions
+
+  it("splits on commas only, not semicolons, tabs or newlines", () => {
+    assert.deepStrictEqual(actions("alpha,beta"), ["alpha", "beta"])
+    assert.deepStrictEqual(actions("alpha;beta,gamma"), ["alpha;beta", "gamma"])
+    assert.deepStrictEqual(actions("alpha\tbeta,gamma"), ["alpha\tbeta", "gamma"])
+    assert.deepStrictEqual(actions("alpha\nbeta,gamma"), ["alpha\nbeta", "gamma"])
+    // Contrast: the config reader splits on all of those.
+    assert.deepStrictEqual(parseListSettingValue("alpha;beta\tgamma\ndelta"), [
+      "alpha",
+      "beta",
+      "gamma",
+      "delta",
+    ])
+  })
+
+  it("does not fold, unquote, unwrap or strip entries", () => {
+    // No NFKC compatibility folding.
+    assert.deepStrictEqual(actions("ａｌｐｈａ,ｂｅｔａ"), ["ａｌｐｈａ", "ｂｅｔａ"])
+    // Quotes are kept and JSON/brackets are not unwrapped.
+    assert.deepStrictEqual(actions('"alpha",\'beta\''), ['"alpha"', "'beta'"])
+    assert.deepStrictEqual(actions('["alpha","beta"]'), ['["alpha"', '"beta"]'])
+    // Zero-width and private-use characters survive, including a
+    // private-use-only entry the config reader would drop.
+    assert.deepStrictEqual(actions("al\u200bpha,beta"), ["al\u200bpha", "beta"])
+    assert.deepStrictEqual(actions("\ue000,alpha"), ["\ue000", "alpha"])
+    assert.deepStrictEqual(parseListSettingValue("\ue000,alpha"), ["alpha"])
+  })
+
+  it("keeps duplicate and empty entries exactly as written", () => {
+    assert.deepStrictEqual(actions("alpha,alpha,beta"), ["alpha", "alpha", "beta"])
+    assert.deepStrictEqual(actions("alpha,,beta"), ["alpha", "", "beta"])
+    assert.deepStrictEqual(actions("  alpha ,  beta  "), ["alpha", "beta"])
+    assert.deepStrictEqual(actions(""), [])
+    // Contrast: the config reader dedupes and drops empties.
+    assert.deepStrictEqual(parseListSettingValue("alpha,alpha,,beta"), ["alpha", "beta"])
+  })
+})
