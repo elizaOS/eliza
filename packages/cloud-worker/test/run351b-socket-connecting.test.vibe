@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { ClosedSocketWrite, guardProviderWebSocket } from "../src/providers/socket.vibe"
+
+it("No provider frame writes to a socket still connecting", () => {
+  let sent = 0
+  const socket = { readyState: 0, addEventListener: () => {}, removeEventListener: () => {}, close: () => {}, send: () => { sent += 1 } }
+  assert.throws(() => guardProviderWebSocket(socket as never).send("x"), ClosedSocketWrite)
+  socket.readyState = 1
+  guardProviderWebSocket(socket as never).send("x")
+  assert.strictEqual(sent, 1)
+})
