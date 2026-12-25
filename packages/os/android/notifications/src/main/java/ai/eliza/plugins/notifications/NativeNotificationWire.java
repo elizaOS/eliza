@@ -35,7 +35,9 @@ public final class NativeNotificationWire {
         boolean ended = removed || (notice.has("readAt") && !notice.isNull("readAt"));
         String id = notice.getString("id");
         if (!id.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) throw new IllegalArgumentException("Invalid notification id");
-        String epoch = notice.optString("nativeEpoch", null);
+        // Android optString stringifies an explicit JSON null as "null", so ask isNull first:
+        // a legacy notice carries nativeEpoch: null, the same as no epoch at all.
+        String epoch = notice.isNull("nativeEpoch") ? null : notice.optString("nativeEpoch", null);
         if (epoch != null && !epoch.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) throw new IllegalArgumentException("Invalid notification epoch");
         return ended && (epoch != null || removed)
             ? new Withdrawal(id.toLowerCase(java.util.Locale.ROOT), epoch == null ? null : epoch.toLowerCase(java.util.Locale.ROOT)) : null;
