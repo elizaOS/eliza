@@ -51,6 +51,10 @@ const actions = new Set([
   "reload",
   "close",
 ]);
+export function commandSelectorWritten(value) {
+  return typeof value === "string" && value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().length > 0;
+}
+
 export function parseCommand(value) {
   if (
     !value ||
@@ -109,7 +113,7 @@ export function parseCommand(value) {
     ["click", "fill", "select", "scroll", "follow"].includes(
       String(command.subaction),
     ) &&
-    typeof command.selector !== "string"
+    !commandSelectorWritten(command.selector)
   )
     throw new BridgeError(
       "INVALID_REQUEST",
