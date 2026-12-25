@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../src/bridges/reminders.vibe"
+
+const row = (alertMinutes: number) => ({ id: "r1", title: "Pills", body: "", occurrenceId: "o1", target: { sourceId: "s1", sourceRevision: "1", reminderId: "r1", occurrenceId: "o1", revision: "1" }, createdAt: 0, at: 60000, dueAt: 60000, alertMinutes, status: "scheduled", mode: "inexact", history: [] })
+const listing = (alertMinutes: number) => remindersClient({ plugin: { listReminders: async () => ({ reminders: [row(alertMinutes)], notificationsEnabled: true }) } as never })
+
+it("No reminder lists by an alert minute that is not whole", async () => {
+  let refused = false
+  try { await listing(1.5).list() } catch { refused = true }
+  assert.strictEqual(refused, true)
+  let belowZero = false
+  try { await listing(-5).list() } catch { belowZero = true }
+  assert.strictEqual(belowZero, true)
+  let unsafe = false
+  try { await listing(9007199254740992).list() } catch { unsafe = true }
+  assert.strictEqual(unsafe, true)
+  assert.strictEqual((await listing(5).list()).reminders[0]?.alertMinutes, 5)
+})
