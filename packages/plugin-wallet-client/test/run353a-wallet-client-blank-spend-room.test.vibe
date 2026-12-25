@@ -1,0 +1,32 @@
+import { assert, describe, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { createWalletClient } from "../src/client.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+
+describe("spendRoom blank-rendering asset", () => {
+  it.effect("asks spend room for no asset or service that renders as nothing", effect () => {
+    const seen: string[] = []
+    const fakeHttp = HttpClient.make((req) => effect {
+      seen.push(req.url)
+      return HttpClientResponse.fromWeb(req, jsonResponse({
+        service: "inference", family: "evm", chainId: "1", asset: "native",
+        spentToday: "100", reservedToday: "0",
+        remaining: { globalRequest: "500", serviceRequest: "250", globalDay: "900", serviceDay: "400" },
+        autonomousTradesToday: 1,
+      }, 200))
+    })
+    provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
+      const client = createWalletClient({ baseUrl: "https://agent.local" })
+      try client.spendRoom({ family: "evm", asset: "\u200b", service: " inference " })
+      try client.spendRoom({ family: "evm", asset: "\u200bETH\u200b" })
+      try Effect.try(() => assert.deepStrictEqual(seen, ["https://agent.local/api/wallet/spend-room?family=evm&service=inference", "https://agent.local/api/wallet/spend-room?family=evm&asset=ETH"]))
+    }
+  })
+})
