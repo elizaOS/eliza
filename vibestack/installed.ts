@@ -13,7 +13,11 @@ export class InstallationChanged extends Error {
  * What was said of installed files, remembered across processes while each is unchanged: the same device, inode, size,
  * and modification and change times, which a copy or an archive cannot set back. An unchanged toolchain is not read again.
  */
-export const LASTING = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "vibestack", "toolchain.json");
+export function lastingPath(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
+  const xdg = env.XDG_CACHE_HOME;
+  return path.join(xdg && path.isAbsolute(xdg) ? xdg : path.join(home, ".cache"), "vibestack", "toolchain.json");
+}
+export const LASTING = lastingPath();
 const MAX_TOOLCHAIN_ENTRIES = 512;
 const PRUNE_EXISTENCE_THRESHOLD = 256;
 const TOUCH_FLUSH_AGE_MS = 60 * 60 * 1000;
