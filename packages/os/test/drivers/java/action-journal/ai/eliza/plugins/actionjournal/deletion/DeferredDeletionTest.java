@@ -54,6 +54,12 @@ public final class DeferredDeletionTest {
  }
 
  static void journal() throws Exception {
+  // A restaged target built in memory may hold a number as Long/Double where the
+  // persisted row parses it back as Integer; that is the same JSON, not a change.
+  check(DeferredDeletionJournal.same(new JSONObject().put("version", 3L), new JSONObject("{\"version\":3}")));
+  check(DeferredDeletionJournal.same(new JSONObject().put("version", 3.0), new JSONObject("{\"version\":3}")));
+  check(DeferredDeletionJournal.same(new JSONObject().put("ids", new JSONArray().put(7L)), new JSONObject("{\"ids\":[7]}")));
+  check(!DeferredDeletionJournal.same(new JSONObject().put("version", 3L), new JSONObject("{\"version\":4}")));
   Store store = new Store();
   JSONObject owner = object("owner"), target = object("exact-event-revision");
   DeferredDeletionJournal j = new DeferredDeletionJournal(store);
