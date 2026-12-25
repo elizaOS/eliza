@@ -683,7 +683,7 @@
         "74f7db5cade7"
       ],
       "Story: Get one account on first sign-in / An identity held by nobody is linked, and an identity is removed only while another remains": [
-        "1d80285904af",
+        "a7ce1453f8f3",
         "883cbb3dcb93",
         "74f7db5cade7"
       ],
@@ -790,7 +790,7 @@
         "175303e67197"
       ],
       "Story: Share realtime speech fairly / Without complimentary approval, a speech window must fit within the account's remaining 120 minutes for the observed UTC day": [
-        "5d599333209a",
+        "5785b0876b0d",
         "1fbeca5c047c",
         "44213b5b2c34"
       ]
@@ -1638,8 +1638,8 @@
         "30fd2c1e4dcb"
       ],
       "Story: Ask the agent to do something and hear what happened / Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history": [
-        "8db40c538a33",
-        "f24042e97213"
+        "9b555c96e62f",
+        "8933fdc285fe"
       ],
       "Story: Ask the agent to do something and hear what happened / A spoken message asks the model for one short spoken turn, and a typed message never does": [
         "eea5f24158b3",
@@ -1716,7 +1716,7 @@
       "Story: Ask the agent to do something and hear what happened / A reply that leaves a failure unreported is written again once, and the delivered reply still reports open failures and attachment omissions": [
         "7790a885826d",
         "7817739e4d12",
-        "3ec17d52dbb4"
+        "1f4f96099e7d"
       ],
       "Story: Ask the agent to do something and hear what happened / A failed lookup tells the model to look in the other places the turn offers before it answers": [
         "dc50072261c8",
@@ -1725,20 +1725,21 @@
       "Story: Ask the agent to do something and hear what happened / A failure with no receipt that a later step may have answered is the model's to report, and its own words follow the reply unless the model stands by a reply without them": [
         "f98aa39398d1",
         "f85efe5392d2",
-        "898517fb9fd6"
+        "8230618180ff"
       ],
       "Story: Ask the agent to do something and hear what happened / A coaching response stays in the planner transcript": [
         "b419aab63c0a",
         "ba0ace9c1b31"
       ],
       "Story: Ask the agent to do something and hear what happened / A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole": [
-        "f1e7c6a23519",
-        "3a7d3e4ba93e"
+        "a3536c475a58",
+        "08f4b1c81857",
+        "32012d755d96"
       ],
       "Story: Ask the agent to do something and hear what happened / The first admitted tool calls can acknowledge a turn that has not already sent a receipt": [
         "228b182a5368",
         "8effcf219a8e",
-        "90058a8768e7"
+        "6725f9a469b0"
       ],
       "Story: Ask the agent to do something and hear what happened / A direct request to open an app gets one receipt before planning": [
         "c3dfd279c10e",
@@ -1749,9 +1750,9 @@
         "4b05beb19a20"
       ],
       "Story: Ask the agent to do something and hear what happened / A response that is only a written call of an offered tool runs as that call, and one copying the host's own data is asked again once": [
-        "846ee68cd177",
+        "e45ed009a997",
         "06f899713094",
-        "e59f1b4a422d"
+        "0e728d6397a2"
       ],
       "Story: Ask the agent to do something and hear what happened / When nothing ran in a turn, the answer it asks for is told so": [
         "78bc00ca7085",
@@ -1761,12 +1762,12 @@
       "Story: Ask the agent to do something and hear what happened / A delivered cue is told to the model as already said, so the reply never repeats it or takes it as evidence": [
         "f2c747c672d5",
         "6cbdf3e662d7",
-        "d975b1354e4f"
+        "0e728d6397a2"
       ],
       "Story: Ask the agent to do something and hear what happened / Text that repeats the agent host's notes is never delivered or streamed, and is asked again once as a blank": [
         "82bf1be8c4e2",
         "f40de5b25069",
-        "e59f1b4a422d"
+        "0e728d6397a2"
       ],
       "Story: Ask the agent to do something and hear what happened / A tool's progress names its app only when one labelled app applies, and never its arguments or results": [
         "92a2d00054df",
@@ -1859,7 +1860,7 @@
         "8183c0024d81"
       ],
       "Story: See a reply as it is written / A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark": [
-        "07eacac37f0d",
+        "89c4b89efcc7",
         "77be50598932",
         "d1f7cb588fe1"
       ],
@@ -8405,7 +8406,7 @@
         "ddec8956485f"
       ],
       "Story: Answer only the deployment's own callers / A deployment serves the speech operations it advertises": [
-        "4366ad0847d3",
+        "850e2a7ab6a4",
         "8c4aee56f8cb"
       ],
       "Story: Answer only the deployment's own callers / The entitlement's services claim names the enabled capabilities in one fixed order": [
@@ -8441,7 +8442,7 @@
         "48741765b6c6"
       ],
       "Story: Serve the deployment from a Worker / A Worker routes the declared Google mount, then the server table, then direct Worker paths": [
-        "771f4f195b42",
+        "2be4ac6ceafd",
         "9d98743760f9"
       ],
       "Story: Serve the deployment from a Worker / A scheduled tick runs each sweep whose period ends within the tick": [
@@ -9351,11 +9352,15 @@
         "d7080d9cb514"
       ],
       "## Story: Connect mail and calendar from the same Google sheet": [
-        "e93ffdc2d8cb"
+        "304474a9a474"
       ],
       "Story: Connect mail and calendar from the same Google sheet / A native connect stores tokens only for the signed-in account's own Google identity and only the selected scopes Google granted": [
-        "19888bd36155",
+        "c42e9ca0d9a2",
         "ee0ad3b793b0"
+      ],
+      "Story: Connect mail and calendar from the same Google sheet / A native connect on the Google mount links a Google identity only to an account that has none and whose proven address Google verifies": [
+        "56700f363682",
+        "56472f516ca0"
       ]
     },
     "spec/cloud/nativeClients/deviceKeys.md": {
@@ -9569,7 +9574,7 @@
         "8dd2336ef36b"
       ],
       "Story: Review, link and remove my sign-in methods / A phone or Google is linked only with a proof from this attempt for the caller, and never when another account holds it": [
-        "d99d12188c54",
+        "903eb86ab84b",
         "168c08229cd0",
         "eb68c5f688c8"
       ],
@@ -9747,8 +9752,8 @@
         "d12209f978b9"
       ],
       "Story: Use a cloud speech session / A speech window bounds the audio and text sent to providers": [
-        "5d11a091a159",
-        "35957b0be024"
+        "90109ebd6fdb",
+        "e798aba0c587"
       ],
       "## Story: Transcribe a recording": [
         "87d29b68ae90"
@@ -10411,39 +10416,44 @@
         "44213b5b2c34"
       ],
       "Story: Speak the relay protocol on one socket / A relay awaits a hello, opens, is live or has ended, and knows the stage of every utterance it has seen": [
-        "4476581f1ca9",
+        "976af7db715b",
         "429176975efc",
-        "8e5860b06def"
+        "0af1e18c4100"
       ],
       "Story: Speak the relay protocol on one socket / Every end of a socket is one error and a close code for its cause, except a stop the device asked for, and only funding carries a reason": [
         "b5adfcf53f08",
         "573f9d008cb5",
-        "fe0da83a77bd"
+        "ecc460224fca"
       ],
       "Story: Speak the relay protocol on one socket / Only the session token opens the relay, ready and then the held edges follow the first admitted window, and turn events follow connected": [
-        "b9830c72963e",
+        "89f3a032e8c5",
         "9fc0c0c9035d",
-        "1b91e4546567"
+        "bfed033bded1"
+      ],
+      "Story: Speak the relay protocol on one socket / Device frames wait in one bounded queue, with room for the 20 s a device recorded while it connected": [
+        "5e7dcd97caaa",
+        "27b970785e4b",
+        "868c469d1194"
       ],
       "Story: Speak the relay protocol on one socket / While live, frames follow the life of each utterance, and extended goes only to a hello that asked": [
         "2e168af4c063",
         "d499aaf9ab99",
-        "b8179ebcfe1e"
+        "fabcf59421bd"
       ],
       "Story: Speak the relay protocol on one socket / A listening link that loses its open turn ends the relay": [
         "ec4f0605ea39",
         "746612e04029",
-        "1765e7cca81b"
+        "6bc710068475"
       ],
       "Story: Speak the relay protocol on one socket / A provider link that closes while idle is opened again when it is next needed, and one that closes under an unfinished utterance is an outage": [
-        "498f2b8fe175",
-        "b4da296a56d4",
+        "430ecacb6892",
+        "36d5dd702a1c",
         "3571169ed2d8"
       ],
       "Story: Speak the relay protocol on one socket / A listening link that closes before connected is an outage": [
-        "226dac1cbd3a",
+        "bca07e9f28a7",
         "cb67911a5892",
-        "1765e7cca81b"
+        "6bc710068475"
       ],
       "## Story: Start speech only from a consent I gave": [
         "8ae0ed724930"
@@ -10487,45 +10497,45 @@
       "Story: Start speech only from a consent I gave / A consent lasts five minutes and belongs to the account and credential that asked for it": [
         "75b23240c73c",
         "775a8e3ba895",
-        "1765e7cca81b"
+        "6bc710068475"
       ],
       "Story: Start speech only from a consent I gave / The consent credential mints one session before expiry when its daily speech policy permits it": [
         "3bf4259f9b10",
         "80bab68d4f59",
-        "a8873dd3dd98"
+        "8f5281e302f0"
       ],
       "Story: Start speech only from a consent I gave / A minted session accepts one socket before its deadline, and every other upgrade is session_closed": [
         "5de3dd95c88c",
         "752625fbea94",
-        "067fcd3af883"
+        "45d67f146542"
       ],
       "Story: Start speech only from a consent I gave / Only a consent becomes a session, and a session keeps its owner, its token and its credential's expiry": [
         "e3b0c44298fc",
         "b2e46ddb984e",
-        "30bd45c18855"
+        "6429d2145571"
       ],
       "## Story: Keep a live session funded and close it with receipts": [
         "e9d1ce0b8d21"
       ],
-      "Story: Keep a live session funded and close it with receipts / A window lasts a minute and carries at most 60 s of audio in, 4096 characters and 8 MiB of audio out": [
-        "a3e56a8a12a4",
-        "d2ce547bb28c",
-        "22a91c05b7bd"
+      "Story: Keep a live session funded and close it with receipts / A window lasts a minute and carries at most 60 s of audio in, or 80 s in the first, 4096 characters and 8 MiB of audio out": [
+        "4d481600aa3b",
+        "ab938582a459",
+        "4a82e6bf1621"
       ],
       "Story: Keep a live session funded and close it with receipts / A window is admitted only when the day has room for it and both its holds are funded": [
         "8d585f2bb306",
         "d8a924728e55",
-        "8b21dcdf158e"
+        "a8518e718927"
       ],
       "Story: Keep a live session funded and close it with receipts / A stop, a revocation, a withdrawn credential, a deleting account, a failed relay or a passed deadline retires the session, and the relay hears each as its own end": [
         "cfd1feddc8c9",
         "118525149327",
-        "d373d7b17d73"
+        "c0402a16b300"
       ],
       "Story: Keep a live session funded and close it with receipts / Each window settles each direction once, an earlier window while the next one serves and the live one while retiring, and a session closes only with every receipt": [
         "6348a151df59",
         "26a1d32f24ed",
-        "ab66e8ce4cdc"
+        "9540dcc1caa8"
       ]
     },
     "spec/codingTools/fileSession.md": {
@@ -23754,12 +23764,12 @@
       ],
       "Story: Keep each web surface owned by the current screen / A command applies only with the owner's current session and epoch, and reconciling an owner destroys every surface it does not list": [
         "cc2734aeda7b",
-        "fb875bf9fff6"
+        "97dd78e2a4cc"
       ],
       "Story: Keep each web surface owned by the current screen / A surface is created with an explicit process and storage policy the device honours, and each id and generation names one surface": [
-        "a6760e6877c2",
+        "77a8389bdbc0",
         "46237be2b9ad",
-        "8252193f4902"
+        "176b180b1ce0"
       ],
       "## Story: Let the page take input only where and when I can see it": [
         "b6e63da900ce"
@@ -23767,12 +23777,12 @@
       "Story: Let the page take input only where and when I can see it / Presenting one surface hides its owner's other surfaces and never resumes a paused page": [
         "9fba82d7eab9",
         "162edbb9ad4f",
-        "8252193f4902"
+        "176b180b1ce0"
       ],
       "Story: Let the page take input only where and when I can see it / A page draws only inside its outer clip and takes input only where it draws, while shown, running and told the host's rects, and never on a rounded host rect": [
         "47ecff3909a2",
         "0afe09906e49",
-        "e43c6b08a737"
+        "aafb1b2598b5"
       ],
       "## Story: Hear once when a page closed by itself, and what it shows": [
         "57b4830b9e08"
@@ -23780,12 +23790,17 @@
       "Story: Hear once when a page closed by itself, and what it shows / A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm": [
         "d08ee5a7ca61",
         "8e4b5d18eb37",
-        "8252193f4902"
+        "176b180b1ce0"
       ],
       "Story: Hear once when a page closed by itself, and what it shows / A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model": [
-        "90366d4957dc",
+        "fc89d5fbb8c5",
         "4945cd098779",
-        "1a8611d89666"
+        "be6116aeaefc"
+      ],
+      "Story: Hear once when a page closed by itself, and what it shows / A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only": [
+        "46542d4c5ab0",
+        "bbb6e14a7ab7",
+        "3e4a084c0a43"
       ],
       "## Story: Make room for the keyboard": [
         "46de1da8a77a"
@@ -23793,43 +23808,48 @@
       "Story: Make room for the keyboard / Each time the keyboard opens or closes it is reported once, with its height in host pixels": [
         "163122a007c9",
         "3bbff99b882c",
-        "2123c56d8a1b"
+        "037cddab7889"
       ]
     },
     "spec/os/browser/surface/commands.md": {
       "@document": [
-        "7e06e4c20add"
+        "2da325c5ba25"
       ],
       "## Story: Drive a page only as the app asks": [
         "2f3678c00572"
       ],
       "Story: Drive a page only as the app asks / A command changes only the one surface its realm names, and a refused one changes nothing": [
-        "9dc939742922",
-        "88316f141585",
-        "8d0aaf856c4c"
+        "ec74dac5d2b2",
+        "2e9ba5fd1330",
+        "78ff5b33700b"
       ],
       "Story: Drive a page only as the app asks / A lifecycle change keeps a history observation only on a ready page and a waiting dialog only on a shown, running page": [
         "9683e23977d5",
-        "3d919ed6f65a",
-        "c4719ddde7cc"
+        "38e8cd56bb1d",
+        "a7bcb294d5bd"
       ],
       "Story: Drive a page only as the app asks / Reading needs the shown, loaded page, and a paused page is never driven or observed": [
         "b9d23a2c7955",
         "42b405f47669",
-        "b821f267f49f"
+        "f468a84a0289"
       ],
       "Story: Drive a page only as the app asks / A history step goes only to the entry the host just observed, and an open dialog keeps its reference": [
         "bfe360b80314",
         "8f74acd539f6",
-        "b821f267f49f"
+        "65af19dbc3ca"
+      ],
+      "Story: Drive a page only as the app asks / A page keeps the text size it was created with or last given, its sound changes only as the app asks, and leaving full screen is reported once": [
+        "512cab2d567a",
+        "76c1daba3d23",
+        "6bea7c2c7f56"
       ],
       "## Story: Keep a guarded page on the sites the app approved": [
         "5b091bb4433e"
       ],
       "Story: Keep a guarded page on the sites the app approved / A page on an intercepting surface reaches another origin only through a load the app asked for, and a held navigation is reported and changes nothing": [
-        "3fe9463871b3",
-        "8800cb840083",
-        "84d044e1ec7b"
+        "faabd498b0a2",
+        "89c417ca441d",
+        "f468a84a0289"
       ]
     },
     "spec/os/browser/surface/dock.md": {
@@ -23880,30 +23900,30 @@
     },
     "spec/os/browser/surface/pageRequests.md": {
       "@document": [
-        "979e66688035"
+        "7f3367f4679c"
       ],
       "## Story: Answer what a page asks, once, only while it is mine": [
         "ede23e977b27"
       ],
       "Story: Answer what a page asks, once, only while it is mine / A request is held only on a surface created to answer requests, and only while the page may ask it": [
         "e40b7fc84850",
-        "dec45956280f",
-        "e43c6b08a737"
+        "58933547bb81",
+        "6f7975bacc1d"
       ],
       "Story: Answer what a page asks, once, only while it is mine / Each request is answered once, by its id, while it is held, and every outcome is its own answer or an ending that gives the page nothing": [
         "5a1d72be55b9",
         "8e8894e63e5d",
-        "63619f6940c2"
+        "343b7e4c0cb8"
       ],
       "Story: Answer what a page asks, once, only while it is mine / A page start ends everything its page asked and reports each withdrawn permission before the start": [
         "ff5aef4fe3fe",
         "01cdb49da2c3",
-        "0a6a5a2fda43"
+        "717705ac4cdf"
       ],
       "Story: Answer what a page asks, once, only while it is mine / Hiding ends what only the shown page may ask, pausing ends its dialogs, and closing ends everything": [
         "3363e2d18170",
         "4323ac62dbf4",
-        "8f978ec72f60"
+        "bb73ac065454"
       ],
       "## Story: Let a site have the device, my files or a download only as I choose": [
         "823d6cca4c56"
@@ -23911,30 +23931,40 @@
       "Story: Let a site have the device, my files or a download only as I choose / A site permission is never remembered, and is granted only by my grant and then Android's": [
         "5781acc19b7f",
         "df76dbd2b934",
-        "4255cdb993b9"
+        "5fd1a7124622"
       ],
       "Story: Let a site have the device, my files or a download only as I choose / A file request opens the system picker only when I choose, the page gets only files I pick, and a busy picker keeps the request": [
         "c5b2d8925b5f",
         "38d2290cb3e8",
-        "4255cdb993b9"
+        "5fd1a7124622"
       ],
       "Story: Let a site have the device, my files or a download only as I choose / A download is saved only after I chose Save and the host published the file": [
         "dfa5da9bad69",
         "30a8bd44cf9b",
-        "4255cdb993b9"
+        "5fd1a7124622"
       ],
       "Story: Let a site have the device, my files or a download only as I choose / A save stops unpublished once its surface is closed, so its cookie is not sent again and no file lands unreported": [
         "479b544f82d3",
         "b52f8104d03c",
-        "3447a4fededf"
+        "51db0de2ca4d"
       ],
       "## Story: Leave the page for another app or a full browser only when I choose": [
-        "ddbbe83e7199"
+        "623773d19ada"
       ],
-      "Story: Leave the page for another app or a full browser only when I choose / Another app opens only for the held link I tapped, and a refused sign-in page opens in a full browser only when I choose": [
-        "ee978fffec54",
-        "8a3e6837c39d",
-        "4255cdb993b9"
+      "Story: Leave the page for another app or a full browser only when I choose / Another app opens only for the held link I tapped, and for a refused sign-in page the website that asked opens in a full browser only when I choose": [
+        "882935cfa8fd",
+        "1cab3d236982",
+        "5fd1a7124622"
+      ],
+      "Story: Leave the page for another app or a full browser only when I choose / The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported": [
+        "4fd62f779817",
+        "cc0ed4605973",
+        "aedfcb98f48b"
+      ],
+      "Story: Leave the page for another app or a full browser only when I choose / Each open says whether its closing will be reported, and only a browser that opens beside or over the app is waited for": [
+        "a0cd8d106473",
+        "8449bb62fbbb",
+        "51db0de2ca4d"
       ]
     },
     "spec/os/browser/surface/profiles.md": {
@@ -25458,7 +25488,7 @@
     },
     "spec/os/signIn/flow.md": {
       "@document": [
-        "d2676f70e12b"
+        "132568c61695"
       ],
       "## Story: Sign in with a code, Google or a second factor": [
         "6f9eaae32769"
@@ -25489,8 +25519,14 @@
         "d4bb3e5fb861"
       ],
       "Story: Sign in with a code, Google or a second factor / Standalone email sign-in exchanges a session only after an accepted code and retires an attempt that needs an additional factor": [
-        "16d6004e34f9",
-        "fad9874f7959"
+        "792948eeb474",
+        "9bcbc40611b7",
+        "387e25f442ab"
+      ],
+      "Story: Sign in with a code, Google or a second factor / Standalone sign-in sends an email or text code the same way, and says which refusal it met": [
+        "cced9134e5fe",
+        "4752246e2b0f",
+        "03cdaae13cb9"
       ],
       "Story: Sign in with a code, Google or a second factor / The person is signed in only when the credential has the new key acknowledged": [
         "46630437dcba",
@@ -25831,22 +25867,22 @@
       "Story: Talk to the agent through the cloud speech relay / An open session and every waiting batch request run under the current key, and a key change ends them": [
         "7d7557dde14b",
         "dd423a51b6c9",
-        "bb8fb030fe74"
+        "9c6eb94c7554"
       ],
       "Story: Talk to the agent through the cloud speech relay / Only a mint answer naming the deployment's own relay opens the socket, and a refused key is reported once and never retried": [
         "e5b4fc7c06e7",
         "a4bde5c41ec8",
-        "d9ac581365de"
+        "54014873c88a"
       ],
       "Story: Talk to the agent through the cloud speech relay / The device accepts relay frames only in protocol order, and any other frame ends the session": [
         "971f3e5085c2",
         "9e56b180f827",
-        "24ea53bc8f40"
+        "c193c2022b4e"
       ],
       "Story: Talk to the agent through the cloud speech relay / Capture starts muted, and listens only once the microphone slot is granted with RECORD_AUDIO": [
         "4271effc7e2d",
         "fd584e911744",
-        "0051620c0fab"
+        "fdebe9262145"
       ],
       "Story: Talk to the agent through the cloud speech relay / The speaker is muted for the whole session without ending voice, and only an open session whose bridge can mute it applies the mute": [
         "dcb47f5811e2",
@@ -25855,7 +25891,7 @@
       "Story: Talk to the agent through the cloud speech relay / A provider speech edge belongs to the capture live when it began, and a retired capture owns none": [
         "ef2d62331b74",
         "7fa17b8dde16",
-        "2f4acf506181"
+        "9e83b645a644"
       ],
       "Story: Talk to the agent through the cloud speech relay / A confirmed mute whose turn has not ended in 2.5 seconds replaces the session with a fresh muted one, and the old session's late text is dropped": [
         "25509405f77e",
@@ -25865,27 +25901,27 @@
       "Story: Talk to the agent through the cloud speech relay / A reply plays at a pace from 50 to 200 percent, one at a time, and never ahead of the audio received": [
         "4a6f3f59d6ba",
         "808e8f6b7f73",
-        "21547af9c026"
+        "1c733be1a676"
       ],
       "Story: Talk to the agent through the cloud speech relay / A reply settles once: completed when all its audio has played, or cancelled": [
         "9616c21182dc",
         "871ce9237d17",
-        "55dc9fdf242e"
+        "9af8d55f4cf5"
       ],
       "Story: Talk to the agent through the cloud speech relay / Every end of a session releases the microphone, settles the reply, revokes the session and reports a failure once": [
         "741113152968",
         "efb2fd358b81",
-        "2110cd917986"
+        "a00d8050fea0"
       ],
       "Story: Talk to the agent through the cloud speech relay / A device that can no longer hold an open session ends it as a failure that names its cause": [
         "947b7030e997",
         "c4e53fb67647",
-        "bb8fb030fe74"
+        "9c6eb94c7554"
       ],
       "Story: Talk to the agent through the cloud speech relay / A transient focus loss pauses listening and speaking until focus returns": [
         "7197628dc591",
         "4c94ba156a93",
-        "0051620c0fab"
+        "fdebe9262145"
       ],
       "## Story: Transcribe a recording or hear a reply with one cloud request": [
         "ca90e08114ba"
@@ -25893,7 +25929,7 @@
       "Story: Transcribe a recording or hear a reply with one cloud request / Each batch transcription or synthesis settles once, and a refusal keeps its retry time": [
         "be62152c8aa3",
         "caeb384c8c4c",
-        "bb8fb030fe74"
+        "9c6eb94c7554"
       ]
     },
     "spec/os/voice/indicatorLease.md": {

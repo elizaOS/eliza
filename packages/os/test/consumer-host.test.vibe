@@ -223,6 +223,16 @@ const nativeSuites: readonly { name: string; tests: Readonly<Record<string, read
         "centerAndEdgesYieldWhileRoundedCornersStayOnThePage", "outerClipRejectsOnlyPixelsOutsideItsComputedRoundedCorners",
         "oversizedRadiiUseTheSameCssNormalizationForPaintAndHitTesting", "asymmetricCornerHitTestingUsesTheSelectedCornersOwnCenter",
       ],
+      "ai.eliza.plugins.browsersurface.BrowserNavigationPolicyTest": [
+        "anHttpAddressAndroidRefusesGoesToItsSecureVersionUnchangedOtherwise", "aSecureVersionIsTriedOnceForEachLoad",
+        "onlyAMissingSecureServerMakesAPageInsecureOnly", "anAddressThatChromiumLeavesUnescapedStillHasASecureVersion",
+        "oneAddressIsTheSameHoweverChromiumWritesIt", "aCertificateRefusedOnAnUpgradeIsNeverAMissingSecureVersion",
+        "aGuardedPageIsCheckedAtTheSecureVersionOfTheAddressItMovesTo",
+      ],
+      "ai.eliza.plugins.browsersurface.BrowserSurfaceRequestsTest": [
+        "theOtherBrowserIsTheDefaultThenOneThatOpensBesideTheAppAndNeverAWebViewShell", "onlyAnUnblockedPageOutsideTheAppOpensInAnotherBrowser",
+        "aFlaggedPageAndAnInsecureSiteSayWhyTheyStopped", "onlyTheSignInPagesThatRefuseThisBrowserAreHandedOver",
+      ],
     },
   },
   {
@@ -325,7 +335,7 @@ it.effect('Keep building my product against the paths and names I import (spec/o
   }
 })
 
-it.effect('The packaged device account keeps mail on a lease the agent never holds: it rotates the lease once for every waiting reader, presents the same refresh again after a lost reply, renews its key only past half its life, signs out completely when the lease is revoked, and keeps the lease of a native Google or email sign-in (spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device out"; spec/cloud/identity/sessions.md, "Story: Stay signed in"; spec/os/signIn/flow.md, "Story: Sign in with a code, Google or a second factor")', effect () => {
+it.effect('The packaged device account keeps mail on a lease the agent never holds: it rotates the lease once for every waiting reader, presents the same refresh again after a lost reply, renews its key only past half its life, signs out completely when the lease is revoked, and keeps the lease of a native Google or email sign-in (spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device out"; spec/cloud/identity/sessions.md, "Story: Stay signed in"; spec/os/signIn/flow.md, "Story: Sign in with a code, Google or a second factor"; spec/os/signIn/flow.md, "Standalone sign-in sends an email or text code the same way, and says which refusal it met")', effect () => {
   const seen = try tryPromise(() => walkDeviceAccount())
   try Effect.try(() => assert.deepStrictEqual(seen, {
     signedIn: true,
@@ -417,5 +427,28 @@ it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Reopen sealed boo
   try instrument("browser-surface", "ai.eliza.plugins.browsersurface", [
     "BrowserSurfaceIsolationInstrumentedTest#sealedBookmarkTitlesSurviveReopenAndReadPlainUrlEntries",
     "SurfaceBridgeInstrumentedTest#manualSignInKeepsTheBrowserToolsOutsideTheTemporaryProfile",
+  ])
+}, 1_200_000)
+
+it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Open a page in another browser, stop at a site without a secure version, and set its text and full screen (spec/os/browser/surface/pageRequests.md, "Story: Leave the page for another app or a full browser only when I choose"; spec/os/browser/surface/pageRequests.md, "The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported"; spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"; spec/os/browser/surface/commands.md, "A page keeps the text size it was created with or last given, its sound changes only as the app asks, and leaving full screen is reported once")', effect () => {
+  try instrument("browser-surface", "ai.eliza.plugins.browsersurface", [
+    "SurfaceBridgeInstrumentedTest#aFailedPageOpensInTheOtherBrowserAndItsClosingIsReportedOnce",
+    "SurfaceBridgeInstrumentedTest#aSignInAddressLoadsNothingAndIsRequestedWhereverASurfaceIsGivenIt",
+    "SurfaceBridgeInstrumentedTest#aWebsiteThatSendsMeToARefusedSignInPageIsWhatOpensInTheBrowser",
+    "SurfaceBridgeInstrumentedTest#aLoadThatEndedWithoutAPageIsNotTheWebsiteThatAsked",
+    "SurfaceBridgeInstrumentedTest#aSignInPageNoWebsiteAskedForOpensNoOtherPage",
+    "SurfaceBridgeInstrumentedTest#eachBrowserIsReportedClosedToTheSurfaceThatOpenedIt",
+    "SurfaceBridgeInstrumentedTest#creatingASurfaceAgainKeepsThePageItAlreadyAskedFor",
+    "SurfaceBridgeInstrumentedTest#aFlaggedPageOrOneWithAFlaggedFrameIsBlockedAndOpensNowhere",
+    "SurfaceBridgeInstrumentedTest#aBlockedPageStaysBlockedUntilItLoadsCleanlyOrAnotherPageStarts",
+    "SurfaceBridgeInstrumentedTest#aSiteWithoutASecureVersionStopsAtItsHttpAddress",
+    "SurfaceBridgeInstrumentedTest#aSiteWhoseSecureServerDropsTheConnectionStopsAsInsecureOnlyAndOneWithARefusedCertificateIsBlocked",
+    "SurfaceBridgeInstrumentedTest#aSiteThatMovesThePageOnTooManyTimesIsAFailedPageAndOneThatLoadsStartsTheCountAgain",
+    "SurfaceBridgeInstrumentedTest#aFinishedPageThatSendsItselfBackToItsHttpAddressStopsAsInsecureOnly",
+    "SurfaceBridgeInstrumentedTest#aLoadThatMovesOnTooOftenIsReportedOverAnEarlierBlockThatStillKeepsItsAddress",
+    "SurfaceBridgeInstrumentedTest#aGuardedPageThatMovesOnManyTimesStillAsksBeforeAnotherSite",
+    "SurfaceBridgeInstrumentedTest#aGuardedPageOpenedAtOneOfItsPartsAsksBeforePostingToItsHttpAddress",
+    "SurfaceBridgeInstrumentedTest#aPageStartsAtTheAppsTextSizeAndOnlyItsOwnRealmChangesIt",
+    "SurfaceBridgeInstrumentedTest#theAppEndsAPagesFullScreenOnceAndThePageIsTold",
   ])
 }, 1_200_000)

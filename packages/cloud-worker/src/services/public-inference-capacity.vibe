@@ -1,6 +1,7 @@
 // spec/cloud/shared/metering.md, "Public provider work consumes one locally held permit from a bounded shared reservation"; spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"
 import { offersSpeech, type EnvironmentProfile } from "@elizaos/cloud"
 import { audioTypes } from "../../gen/cloud__services__speech.effect.vibe"
+import { windowLimitCovers } from "../../gen/cloud__services__speechSession.effect.vibe"
 import { providerCapacityRemaining } from "../../gen/cloud__shared__metering.effect.vibe"
 import { planRpm } from "../billing/plans.vibe"
 import { deviceKeyPerMinute } from "../http/request-auth.vibe"
@@ -132,7 +133,11 @@ export function missingPublicSupplierLimits(encoded: string | undefined, setting
     const formats = offered?.transcription ?? [...audioTypes, "pcm", "opus"]
     for (const format of formats) operations.push({ provider: "cartesia", operation: "transcription/" + format })
     if (formats.includes("opus") && !config.batchMicrosPerSecond || formats.includes("pcm") && !(config.batchMicrosPerSecond ?? config.pcmBatchMicrosPerSecond)) unroutable.push("cartesia/transcription per-second price")
-    if (offersSpeech(offered, { tag: "LiveConversation" })) operations.push({ provider: "cartesia", operation: "realtime-window" })
+    if (offersSpeech(offered, { tag: "LiveConversation" })) {
+      operations.push({ provider: "cartesia", operation: "realtime-window" })
+      const windowLimit = config.maximumPerCallMicros.cartesia?.["realtime-window"]
+      if (windowLimit !== undefined && !windowLimitCovers(windowLimit, settings.speech.stt.microsPerSecond, settings.speech.tts.microsPerCharacter)) unroutable.push("cartesia/realtime-window for the largest speech window")
+    }
   }
   operations.push({ provider: "cloudflare", operation: "clef" })
   return unroutable.concat(operations.filter((op) => {
