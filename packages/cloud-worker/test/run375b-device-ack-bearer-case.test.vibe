@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { ackBearerToken } from "../src/worker.vibe"
+
+it("A device credential warms however its bearer scheme is cased", () => {
+  assert.strictEqual(ackBearerToken("bearer abc123"), "abc123")
+  assert.strictEqual(ackBearerToken("BEARER abc123"), "abc123")
+  assert.strictEqual(ackBearerToken("bearer"), undefined)
+  assert.strictEqual(ackBearerToken("Bearer  abc123"), "abc123")
+  assert.strictEqual(ackBearerToken("Bearer abc123"), "abc123")
+  assert.strictEqual(ackBearerToken("abc123"), "abc123")
+  assert.strictEqual(ackBearerToken("Bearer"), undefined)
+})
