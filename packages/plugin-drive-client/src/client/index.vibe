@@ -363,7 +363,7 @@ function buildFilesQuery(filter: DriveListFilter, pageSize: number, pageToken: s
     pageToken,
     orderBy: filter.orderBy,
     corpora: filter.corpora,
-    driveId: filter.driveId,
+    driveId: filter.driveId?.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "") || undefined,
     parentId,
     nameContains: filter.nameContains,
     fullTextContains: filter.fullTextContains,
@@ -465,7 +465,8 @@ function driveAccountAndReadMethods(call: DriveCall) {
       const page = try validateDriveListPagination(filter.pageSize, filter.pageToken)
       const parentId = filter.parentId ?? filter.folderId
       if (parentId !== undefined) try assertValidDriveId("parentId", parentId)
-      if (filter.driveId !== undefined) try assertValidDriveId("driveId", filter.driveId)
+      const driveId = filter.driveId?.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "") || undefined
+      if (driveId !== undefined) try assertValidDriveId("driveId", driveId)
       const raw = try decoded(DriveFileListWire, try call(`${driveBase}/files${buildFilesQuery(filter, page.pageSize, page.pageToken, scope)}`, { method: "GET" }))
       const next = raw.nextPageToken ?? null
       if (!isDrivePageResponseValid(page.pageToken, next, raw.files.length, page.pageSize)) throw invalidResponse("invalid_file_page")
