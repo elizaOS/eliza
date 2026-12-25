@@ -160,6 +160,14 @@ function normalizeAudience(scope: DocumentScope, audience: readonly string[] | u
   return [...new Set((audience ?? []).map((member) => member.trim()).filter((member) => member !== ""))]
 }
 
+function copyChunks(chunks: readonly KnowledgeChunk[]): KnowledgeChunk[] {
+  return chunks.map((chunk) => ({
+    ...chunk,
+    tokens: [...chunk.tokens],
+    ...(chunk.embedding === undefined ? {} : { embedding: [...chunk.embedding] }),
+  }))
+}
+
 export class KnowledgeService extends Service {
   static override readonly serviceType = knowledgeDocumentService.instance.key
   static override readonly allowsMultiple = knowledgeDocumentService.instance.allowsMultiple
@@ -233,12 +241,12 @@ export class KnowledgeService extends Service {
     })
     if (raw === undefined) return { content: "", chunks: [] }
     const parsed = decodePayload(raw)
-    return Option.isSome(parsed) ? parsed.value : { content: "", chunks: [] }
+    return Option.isSome(parsed) ? { content: parsed.value.content, chunks: copyChunks(parsed.value.chunks) } : { content: "", chunks: [] }
   }
 
   private effect writePayload(docId: string, content: string, chunks: readonly KnowledgeChunk[]): void!DocumentStoreUnavailable {
     const saved = try tryPromise({
-      try: () => this.host.setCache(payloadKey(docId), { content, chunks }),
+      try: () => this.host.setCache(payloadKey(docId), { content, chunks: copyChunks(chunks) }),
       catch: (cause) => new DocumentStoreUnavailable({ reason: `Could not write payload for ${docId}.`, cause }),
     })
     if (!saved) throw new DocumentStoreUnavailable({ reason: `Cache refused to store payload for ${docId}.` })
