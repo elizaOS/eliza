@@ -1,8 +1,13 @@
 // spec/cloud/returnPages.md, "Story: Bring me back to the app when its link did not open"; spec/cloud/returnPages.md, "Story: Tell a payer the checkout ended"; spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
 import { renderedTemplate } from "./rendered.vibe"
 
+export function pageTemplateText(value: string): string {
+  const plain = value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim().replace(/\\/g, "/").toLowerCase()
+  return plain.split("/").filter((segment) => segment !== "" && segment !== ".").join("/")
+}
+
 export service PageTemplates {
   static readonly key = "@elizaos/cloud/pages/PageTemplates"
-  static readonly defaultValue = () => ({ read: async (file: string) => renderedTemplate(file) })
+  static readonly defaultValue = () => ({ read: async (file: string) => renderedTemplate(pageTemplateText(file)) })
   readonly read: (file: string) => Promise<string | undefined>
 }
