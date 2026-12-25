@@ -112,7 +112,10 @@ public final class SpeechOutputGate {
         speaking = false;
         return stopped ? List.of(Notice.STOP_PLAYBACK, Notice.PAUSE_LISTENING) : List.of(Notice.PAUSE_LISTENING);
       case RESUME:
-        return List.of(Notice.RESUME_LISTENING);
+        // A can-duck loss that ends a pause resumes listening already ducked:
+        // hosts apply volume only from notices, so the duck must be reported too.
+        return focus.ducked() ? List.of(Notice.RESUME_LISTENING, Notice.DUCK_VOLUME)
+            : List.of(Notice.RESUME_LISTENING);
       case DUCK:
         return List.of(Notice.DUCK_VOLUME);
       case RESTORE:
