@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+describe("TrajectoryLoggerService zero-width complete trajectory id", () => {
+  it.effect("completes a step of the trajectory its zero-width characters hide", effect () => {
+    const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+    const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+    const stepId = service.startStep(runId)
+    service.completeStep("turn\u200b-1", stepId, { actionName: "search", success: true })
+    const records = service.getTrajectory(runId)?.records ?? []
+    const reverseId = service.startTrajectory("agent-1", { trajectoryId: "turn\u2060-2", source: "chat" })
+    const reverseStep = service.startStep("turn-2")
+    service.completeStep("turn-2", reverseStep, { actionName: "lookup", success: true })
+    const reverse = service.getTrajectory("turn\u200b-2")?.records ?? []
+    try Effect.try(() => {
+      assert.isTrue(records.some((record) => record.label === "search"))
+      assert.strictEqual(reverseId, "turn-2")
+      assert.isTrue(reverse.some((record) => record.label === "lookup"))
+    })
+  })
+})
