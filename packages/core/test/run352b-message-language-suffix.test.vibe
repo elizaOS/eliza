@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { userRequestFromAugmentedText } from "../src/utils/message-text.vibe"
+
+it("The user request reads past its language instruction", () => {
+  const augmented = "Answer the user request using the contextual documents below:\n<user_request>Summarize this</user_request>\n[language instruction: reply in English]"
+  assert.strictEqual(userRequestFromAugmentedText(augmented), "Summarize this")
+  assert.strictEqual(userRequestFromAugmentedText("<user_request>a</user_request> trailing"), "<user_request>a</user_request> trailing")
+})
