@@ -44,8 +44,10 @@ function boundedText(value: unknown, max: number): string | undefined {
   return text.length > 0 && text.length <= max && !/[^\x20-\uffff]/.test(text) ? text : undefined
 }
 
+const decimalNumber = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/
+
 function finiteNumber(value: unknown): number | undefined {
-  if (typeof value === "string" && value.trim() === "") return undefined
+  if (typeof value === "string" && !decimalNumber.test(value.trim())) return undefined
   const number = typeof value === "string" ? Number(value) : value
   return typeof number === "number" && Number.isFinite(number) ? number : undefined
 }
@@ -82,7 +84,7 @@ function extrasOf(tags: unknown): Pick<Candidate, "phone" | "website" | "opening
   const website = websiteOf(fields.website)
   const openingHours = boundedText(fields.opening_hours, 255)
   return {
-    ...(phone !== undefined && /^[+0-9() .-]{3,80}$/.test(phone) ? { phone } : {}),
+    ...(phone !== undefined && /^[+0-9() .-]{3,80}$/.test(phone) && phone.replace(/\D/g, "").length >= 3 ? { phone } : {}),
     ...(website === undefined ? {} : { website }),
     ...(openingHours === undefined ? {} : { openingHours }),
   }
