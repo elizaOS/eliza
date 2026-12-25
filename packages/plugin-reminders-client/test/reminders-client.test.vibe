@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
+  decodeRemindersSnapshot,
   readReminders,
   readRemindersRequest,
   RecurrenceRules,
@@ -401,4 +402,17 @@ it.effect("RemindersScreen, ReminderEditor, ReminderAlerts, and shared machine e
     assert.strictEqual(listDeletion, false)
     assert.deepStrictEqual(sharedStates, ["Idle", "Planned", "Free", "Kept"])
   })
+})
+
+it.effect("A snapshot whose reminder timing or revision is outside its range does not decode (spec/reminders/lists.md, "Story: Keep my reminder lists on the agent")", () => effect {
+  const withItem = (item: object) => ({ ...sampleSnapshot, items: [{ ...sampleItem, ...item }] })
+  const refused = [
+    Exit.isFailure(try Effect.exit(decodeRemindersSnapshot(withItem({ dueMinute: 1440 })))),
+    Exit.isFailure(try Effect.exit(decodeRemindersSnapshot(withItem({ dueMinute: -1 })))),
+    Exit.isFailure(try Effect.exit(decodeRemindersSnapshot(withItem({ dueMinute: 540.5 })))),
+    Exit.isFailure(try Effect.exit(decodeRemindersSnapshot(withItem({ alertMinutes: -1 })))),
+    Exit.isFailure(try Effect.exit(decodeRemindersSnapshot(withItem({ revision: -1 })))),
+  ]
+  const accepted = try decodeRemindersSnapshot(sampleSnapshot)
+  assert.deepStrictEqual([refused, accepted.items[0]?.dueMinute], [[true, true, true, true, true], 540])
 })
