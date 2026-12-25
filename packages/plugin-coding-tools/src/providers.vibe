@@ -37,6 +37,15 @@ export const availableToolsProvider = defineProvider(toolsInstance, {
   },
 })
 
+const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim()
+
+export function shellHistoryPreview(command: string, cwd: string): { readonly command: string; readonly cwd: string } {
+  return {
+    command: truncateHead(oneLine(command), 1, 512).text,
+    cwd: truncateHead(oneLine(cwd), 1, 512).text,
+  }
+}
+
 export const shellHistoryProvider = defineProvider(historyInstance, {
   description: "Recent redacted shell commands for the active conversation.",
   descriptionCompressed: "Recent conversation shell history.",
@@ -50,8 +59,7 @@ export const shellHistoryProvider = defineProvider(historyInstance, {
     const shellSvc = serviceOf(runtime, shellServiceKey)
     if (!shellSvc) return { text: "", discoveryText: "Shell history: unavailable", referenceBodyDeferred: true }
     const recent = shellSvc.getHistory(conversationId, 10).map(({ command, cwd, exitCode }) => ({
-      command: truncateHead(command, 3, 512).text,
-      cwd,
+      ...shellHistoryPreview(command, cwd),
       exitCode,
     }))
     if (recent.length === 0) {
