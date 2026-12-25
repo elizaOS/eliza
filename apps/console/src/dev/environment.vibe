@@ -33,6 +33,7 @@ module node {
   const hostPackage = "@elizaos/agent-host"
   const loopbackNames = new Set(["localhost", "127.0.0.1", "[::1]"])
   const loopbackPeers = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"])
+  const maxProxyBodyBytes = 20 * 1024 * 1024
 
   const packageNames = new Map<string, string | undefined>()
 
@@ -100,11 +101,21 @@ module node {
 
   const launchToken = Schema.decodeUnknownSync(LaunchSchemas.SecretLaunchToken)
 
-  function bodyOf(request: IncomingMessage): Promise<string> {
+  function bodyOf(request: IncomingMessage): Promise<string | undefined> {
     return new Promise((done, fail) => {
       const chunks: Buffer[] = []
-      request.on("data", (chunk: Buffer) => chunks.push(chunk))
+      let bytes = 0
+      request.on("data", (chunk: Buffer) => {
+        bytes += chunk.length
+        if (bytes > maxProxyBodyBytes) {
+          chunks.length = 0
+          done(undefined)
+          return
+        }
+        chunks.push(chunk)
+      })
       request.once("end", () => done(Buffer.concat(chunks).toString("utf8")))
+      request.once("close", () => fail(new Error("The console proxy request closed before its body arrived")))
       request.once("error", fail)
     })
   }
@@ -242,6 +253,12 @@ module node {
         return response.end()
       }
       const body = await bodyOf(request)
+      if (body === undefined) {
+        response.statusCode = 413
+        response.once("finish", () => request.destroy())
+        response.end()
+        return
+      }
       const answer = await proxied(socket, token, { path: (request.url ?? "/").slice("/agent".length), method: request.method ?? "GET", body }).catch(() => ({ status: 502, headers: {}, body: "" }))
       response.writeHead(answer.status, answer.headers)
       response.end(answer.body)
