@@ -125,6 +125,18 @@ class ApprovedJoinTrackerTest {
         rejects { WiFiConnectionRequests.security("cafe-secret", "wep") }
     }
 
+    @Test
+    fun requestedSsid_keepsTheExactNameAScanReports() {
+        // An SSID may begin or end with spaces; trimming it would aim the join and the
+        // approval tracker at a different network sharing the trimmed spelling.
+        assertEquals(" cafe ", WiFiConnectionRequests.requestedSsid(" cafe "))
+        assertEquals("cafe ", WiFiConnectionRequests.requestedSsid("cafe "))
+        assertEquals("   ", WiFiConnectionRequests.requestedSsid("   "))
+        assertEquals("cafe", WiFiConnectionRequests.requestedSsid("cafe"))
+        assertNull(WiFiConnectionRequests.requestedSsid(""))
+        assertNull(WiFiConnectionRequests.requestedSsid(null))
+    }
+
     private fun rejects(body: () -> Unit) {
         try {
             body()
