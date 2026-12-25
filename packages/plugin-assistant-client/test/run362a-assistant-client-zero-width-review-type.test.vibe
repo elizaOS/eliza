@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isForegroundReviewType } from "../src/index.vibe"
+
+describe("isForegroundReviewType zero-width type", () => {
+  it.effect("reads a foreground review type past its zero-width characters", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(isForegroundReviewType("calendar\u200b_availability"), true)
+      assert.strictEqual(isForegroundReviewType("notes_search"), true)
+      assert.strictEqual(isForegroundReviewType("notes_record"), false)
+    })
+  })
+})
