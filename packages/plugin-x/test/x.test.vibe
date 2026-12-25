@@ -1111,6 +1111,38 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
     )
   })
 
+  it.live(
+    'User-tweet pagination stops on an empty page even when the provider keeps minting cursors (spec/x/index.md, "Pagination tracks seen cursors and refuses cycles while engagement barriers prevent duplicate writes")',
+    () =>
+      effect {
+        let pageCalls = 0
+        const server = try promise(() =>
+          startLoopbackXServer((req: RecordedXRequest) => {
+            if (req.path === "/2/users/700/tweets") {
+              pageCalls += 1
+              return { body: { data: [], meta: { next_token: `cursor-${pageCalls}` } } }
+            }
+            return { status: 404, body: { error: "not found" } }
+          }),
+        )
+        try ensuring(
+          effect {
+            const api = new XApiClient({
+              credentials: { kind: "oauth2", accessToken: mustSeal("tok-pages") },
+              apiBaseUrl: server.baseUrl,
+              allowLoopback: true,
+            })
+            const tweets = try promise(() => api.fetchUserTweetsPaginated("700"))
+            try Effect.try(() => {
+              assert.deepStrictEqual(tweets, [])
+              assert.strictEqual(pageCalls, 1)
+            })
+          },
+          promise(() => server.close()),
+        )
+      },
+  )
+
   it.effect('Respects stored dry-run and write policy values (spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates")', effect () => {
     const runtime = try Effect.try(() => new AgentRuntime({ character: {
       name: "X policy test",
