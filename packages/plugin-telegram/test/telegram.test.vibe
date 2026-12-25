@@ -976,6 +976,8 @@ it.effect('Bot API webhook secret verification, monotonic offset deduplication, 
     assert.strictEqual(extractTelegramRetryAfterSeconds({ response: { error_code: 429, parameters: { retry_after: 3.2 } } }), 4)
     assert.strictEqual(extractTelegramRetryAfterSeconds(new Error("Too Many Requests: retry after 12")), 12)
     assert.isUndefined(extractTelegramRetryAfterSeconds(new Error("Bad Request")))
+    assert.isUndefined(extractTelegramRetryAfterSeconds({ response: { error_code: 400, description: "Bad Request: retry after 30" } }))
+    assert.isUndefined(extractTelegramRetryAfterSeconds(new Error(`Too Many Requests: retry after ${"9".repeat(400)}`)))
   })
 
   const gate = try createTelegramDeliveryGate()
