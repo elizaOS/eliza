@@ -555,14 +555,15 @@ export function parseSseStream(text: string): readonly ParsedSseFrame[] {
   let dataLines: string[] = [];
 
   const flush = (): void => {
-    if (dataLines.length === 0 && currentEvent === undefined && currentId === undefined) return;
+    if (dataLines.length === 0 && currentEvent === undefined) return;
     const rawData = dataLines.join("\n");
     frames.push({
       ...(currentId !== undefined ? { id: currentId } : {}),
       ...(currentEvent !== undefined ? { event: currentEvent } : {}),
       data: parseSseDataValue(rawData),
     });
-    currentId = undefined;
+    // Per SSE, the last event ID persists: a frame without its own `id:`
+    // field carries the most recent one, so `currentId` is not reset here.
     currentEvent = undefined;
     dataLines = [];
   };
