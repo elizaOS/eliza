@@ -609,37 +609,43 @@ function unwrapResponseSchema(responseSchema: unknown): Record<string, unknown> 
   return {}
 }
 
-function readCallerEffort(anthropicOpts: AnthropicProviderOptions | undefined): AnthropicEffortLevel | undefined {
-  const raw = anthropicOpts?.effort
-  if (typeof raw !== "string") return undefined
-  const normalized = raw.trim().toLowerCase()
-  return (ANTHROPIC_EFFORT_LEVELS as readonly string[]).includes(normalized)
-    ? (normalized as AnthropicEffortLevel)
-    : undefined
-}
-
-function readCallerThinking(anthropicOpts: AnthropicProviderOptions | undefined): {
-  readonly adaptive: boolean
-  readonly budgetTokens: number
-} {
-  const raw = anthropicOpts?.thinking
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return { adaptive: false, budgetTokens: 0 }
-  }
-  const rec = raw as Record<string, unknown>
-  if (rec.type === "adaptive") return { adaptive: true, budgetTokens: 0 }
-  if (rec.type === "enabled") {
-    const budget =
-      typeof rec.budgetTokens === "number"
-        ? rec.budgetTokens
-        : typeof rec.budget_tokens === "number"
-          ? rec.budget_tokens
-          : 0
-    if (Number.isSafeInteger(budget) && budget > 0) {
-      return { adaptive: false, budgetTokens: budget }
+effect function readCallerEffort(anthropicOpts: AnthropicProviderOptions | undefined): (AnthropicEffortLevel | undefined)!ElizaError {
+  const raw: unknown = anthropicOpts?.effort
+  if (raw === undefined || raw === null) return undefined
+  if (typeof raw === "string") {
+    const normalized = raw.trim().toLowerCase()
+    if (normalized === "") return undefined
+    if ((ANTHROPIC_EFFORT_LEVELS as readonly string[]).includes(normalized)) {
+      return normalized as AnthropicEffortLevel
     }
   }
-  return { adaptive: false, budgetTokens: 0 }
+  throw new ElizaError(
+    `Anthropic providerOptions effort ${JSON.stringify(raw)} is invalid; expected ${ANTHROPIC_EFFORT_LEVELS.join("|")}`,
+    { code: "ANTHROPIC_EFFORT_INVALID", context: { effort: raw }, severity: "fatal" },
+  )
+}
+
+effect function readCallerThinking(anthropicOpts: AnthropicProviderOptions | undefined): {
+  readonly adaptive: boolean
+  readonly budgetTokens: number
+}!ElizaError {
+  const raw: unknown = anthropicOpts?.thinking
+  if (raw === undefined || raw === null) return { adaptive: false, budgetTokens: 0 }
+  if (typeof raw === "object" && !Array.isArray(raw)) {
+    const rec = raw as Record<string, unknown>
+    if (rec.type === "adaptive") return { adaptive: true, budgetTokens: 0 }
+    if (rec.type === "disabled") return { adaptive: false, budgetTokens: 0 }
+    if (rec.type === "enabled") {
+      const budget = rec.budgetTokens !== undefined ? rec.budgetTokens : rec.budget_tokens
+      if (typeof budget === "number" && Number.isSafeInteger(budget) && budget > 0) {
+        return { adaptive: false, budgetTokens: budget }
+      }
+    }
+  }
+  throw new ElizaError(
+    "Anthropic providerOptions thinking is invalid; expected { type: \"adaptive\" }, { type: \"disabled\" }, or { type: \"enabled\", budgetTokens: <positive safe integer> }",
+    { code: "ANTHROPIC_THINKING_INVALID", context: { thinking: raw }, severity: "fatal" },
+  )
 }
 
 effect function buildSamplingAndThinking(options: {
@@ -652,8 +658,8 @@ effect function buildSamplingAndThinking(options: {
   const { runtime, params, modelName, modelSize, anthropicOpts } = options
   const runtimeCotBudget = try getCoTBudgetEffect(runtime, modelSize)
   const runtimeEffortLevel = getAnthropicEffort(runtime, modelSize)
-  const callerEffortLevel = readCallerEffort(anthropicOpts)
-  const callerThinking = readCallerThinking(anthropicOpts)
+  const callerEffortLevel = try readCallerEffort(anthropicOpts)
+  const callerThinking = try readCallerThinking(anthropicOpts)
 
   const requestedEffortLevel = runtimeEffortLevel ?? callerEffortLevel
   const effectiveCotBudget =
