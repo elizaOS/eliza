@@ -1,0 +1,30 @@
+import { assert, describe, it } from "@effect/vitest"
+import { deleteDeviceFiles, moveDeviceFiles } from "../src/index.vibe"
+
+describe("device file batch duplicate reviewed paths", () => {
+  it.effect("reviews each listed file once however its path is spelled", effect () => {
+    const sent: string[][] = []
+    const device = {
+      storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
+      storageTransfer: async (input: { readonly reviewed?: readonly string[] }) => {
+        sent.push([...(input.reviewed ?? [])])
+        return { status: "ready", outcomes: [{ path: "/Documents/notes.txt", status: "moved" }] }
+      },
+      storageTrash: async (input: { readonly reviewed?: readonly string[] }) => {
+        sent.push([...(input.reviewed ?? [])])
+        return { status: "ready", outcomes: [{ path: "/Documents/notes.txt", status: "trashed" }] }
+      },
+    }
+    const reviewed = ["/Documents/notes.txt", "/Documents/./notes.txt", "//Documents//notes.txt", "/Documents/a.txt"]
+    try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], dest: "/Documents/reports", reviewed }, device as never)
+    try deleteDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], reviewed }, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(sent[0]?.[0], "/Documents/notes.txt")
+      assert.strictEqual(sent[1]?.[0], "/Documents/notes.txt")
+      assert.deepStrictEqual(sent, [
+        ["/Documents/notes.txt", "/Documents/a.txt"],
+        ["/Documents/notes.txt", "/Documents/a.txt"],
+      ])
+    })
+  })
+})
