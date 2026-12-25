@@ -162,7 +162,16 @@ function unquoted(text: string): string {
       if (list !== undefined && bounds !== undefined) {
         while (bounds.left <= bounds.right && list[bounds.left] < lo) bounds.left += 1
         while (bounds.right >= bounds.left && list[bounds.right] >= hi) bounds.right -= 1
-        wraps = bounds.right === bounds.left + 1 && list[bounds.left] === lo && list[bounds.right] === hi - 1
+        const count = bounds.right - bounds.left + 1
+        if (count === 2 && list[bounds.left] === lo && list[bounds.right] === hi - 1) {
+          wraps = true
+        } else if (count >= 4 && count % 2 === 0 && list[bounds.left] === lo && list[bounds.right] === hi - 1) {
+          let lead = 1
+          while (bounds.left + lead <= bounds.right && list[bounds.left + lead] === lo + lead) lead += 1
+          let trail = 1
+          while (bounds.right - trail >= bounds.left && list[bounds.right - trail] === hi - 1 - trail) trail += 1
+          wraps = lead >= 2 && trail >= 2 && lead + trail <= count
+        }
       }
     } else {
       wraps = distinctMatch.get(open)?.[lo] === hi - 1

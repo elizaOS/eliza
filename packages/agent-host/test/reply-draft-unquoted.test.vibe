@@ -45,6 +45,8 @@ it.live('reply-draft preserves multiple quoted phrases and handles deeply nested
     "‘Don’t worry, I’ll be there’",
     "`'Don't worry'`",
     "'Don't' or 'Do'",
+    '""See you at 6""',
+    "''See you at 6''",
   ]
   const runtime = {
     useModel: async () => outputs.shift() ?? "",
@@ -81,6 +83,12 @@ it.live('reply-draft preserves multiple quoted phrases and handles deeply nested
   // Multiple single-quoted phrases where one contains a contraction are still preserved intact
   const multiSingleQuoted = try Effect.promise(() => Promise.resolve(route!.handler(routeInput(thread))))
   assert.deepStrictEqual(multiSingleQuoted, { status: 200, body: { draft: "'Don't' or 'Do'" } })
+
+  // Nested balanced same-quote layers unwrap cleanly
+  const nestedDouble = try Effect.promise(() => Promise.resolve(route!.handler(routeInput(thread))))
+  assert.deepStrictEqual(nestedDouble, { status: 200, body: { draft: "See you at 6" } })
+  const nestedSingle = try Effect.promise(() => Promise.resolve(route!.handler(routeInput(thread))))
+  assert.deepStrictEqual(nestedSingle, { status: 200, body: { draft: "See you at 6" } })
 })
 
 it.live('reply-draft unwraps deeply nested quotes in linear time without O(L^2) slowdown', effect () => {
