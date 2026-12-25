@@ -56,7 +56,11 @@ function poolProvider(name: string, config: Extract<ProviderConfig, { kind: "ssh
 }
 
 export function providerFor(machine: MachineConfig, marker: RepoMarker | null): Provider {
-  const name = marker?.provider || machine.defaultProvider || Object.keys(machine.providers)[0];
+  const plain = (value: string | undefined) => (value ?? "").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim().toLowerCase();
+  const wanted = plain(marker?.provider) || plain(machine.defaultProvider);
+  const requested = plain(marker?.provider) ? marker?.provider : machine.defaultProvider;
+  const exactName = requested !== undefined && Object.hasOwn(machine.providers, requested) ? requested : undefined;
+  const name = exactName ?? Object.keys(machine.providers).find((candidate) => plain(candidate) === wanted) ?? (wanted ? undefined : Object.keys(machine.providers)[0]);
   const config = name ? machine.providers[name] : undefined;
   if (!name || !config) throw new Error("no remote provider is configured; run `vibestack-remote add boat` or `vibestack-remote add ssh <host>`");
   return config.kind === "boat" ? boatProvider(name, config) : poolProvider(name, config);
