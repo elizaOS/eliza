@@ -15,6 +15,7 @@ export { planAdmission }
 
 const millis = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const micros = Schema.Int
+const allowanceMicros = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
 
@@ -61,13 +62,13 @@ const snapshotGrantSchema = Schema.Struct({
 
 const snapshotAllowanceSchema = Schema.Struct({
   state: wireAllowanceStateSchema,
-  granted: micros,
+  granted: allowanceMicros,
   adjustment: micros,
-  available: micros,
-  reserved: micros,
-  settled: micros,
-  expired: micros,
-  clawedBack: micros,
+  available: allowanceMicros,
+  reserved: allowanceMicros,
+  settled: allowanceMicros,
+  expired: allowanceMicros,
+  clawedBack: allowanceMicros,
   periodStart: millis,
   resetsAt: millis
 })
