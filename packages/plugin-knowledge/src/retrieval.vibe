@@ -77,9 +77,10 @@ export function chunkText(docId: string, text: string, options?: ChunkingOptions
   }
   flushBuffer()
   const chunks: KnowledgeChunk[] = []
-  segments.forEach((segment, index) => {
+  for (const segment of segments) {
     const tokens = tokenizeText(segment)
     if (tokens.length > 0) {
+      const index = chunks.length
       chunks.push({
         chunkId: `${docId}#${index}`,
         docId,
@@ -88,7 +89,7 @@ export function chunkText(docId: string, text: string, options?: ChunkingOptions
         tokens,
       })
     }
-  })
+  }
   return chunks
 }
 
