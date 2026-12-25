@@ -61,8 +61,11 @@ public final class DocumentExport {
    */
   public static String title(String title, String fallback) {
     String value = (title == null ? fallback : title).replaceAll("[\\\\/\\p{Cntrl}]", "_");
-    if (value.length() > TITLE_LIMIT)
+    if (value.length() > TITLE_LIMIT) {
       value = value.substring(0, TITLE_LIMIT);
+      if (Character.isHighSurrogate(value.charAt(value.length() - 1)))
+        value = value.substring(0, value.length() - 1);
+    }
     return value.isBlank() ? fallback : value;
   }
 
