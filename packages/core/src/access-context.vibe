@@ -9,15 +9,40 @@ import type { Memory } from "./types/memory.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import type { InvalidUuidSource } from "./utils/uuid.vibe"
 
+export function accessText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function accessId(value: string): string {
+  if (accessText(value) !== value.trim()) return value
+  const text = accessText(value)
+  const plain = text.startsWith("{") && text.endsWith("}") ? text.slice(1, -1) : text
+  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : plain
+}
+
+export function accessRole(value: string): string {
+  if (accessText(value) !== value.trim()) return ""
+  return accessText(value).toUpperCase().replace(/[\s-]+/g, "_")
+}
+
+export function accessSource(value: string): string {
+  if (accessText(value) !== value.trim()) return ""
+  return accessText(value).toLowerCase().replace(/[\s-]+/g, "_")
+}
+
+function plainIds(values: readonly string[]): string[] {
+  return Array.from(new Set(values.map(accessId).filter(Boolean)))
+}
+
 export effect function buildAccessContext(
   runtime: IAgentRuntime,
   message: Memory,
 ): AccessContext!(Foreign | InvalidUuidSource | ElizaError) {
-  const requesterEntityId = message.entityId
+  const requesterEntityId = accessId(message.entityId) as typeof message.entityId
   const source = message.content?.source
-  const sourceField = typeof source === "string" ? source : undefined
+  const sourceField = typeof source === "string" ? accessSource(source) || undefined : undefined
 
-  const resolved = try resolveWorldForMessage(runtime, message)
+  const resolved = try resolveWorldForMessage(runtime, { ...message, entityId: requesterEntityId })
   if (!resolved) {
     return { requesterEntityId, source: sourceField }
   }
@@ -28,11 +53,12 @@ export effect function buildAccessContext(
     liveEntityId: requesterEntityId,
   })
 
+  const plainRole = role === undefined ? undefined : accessRole(role) as typeof role
   return {
     requesterEntityId,
-    worldId: world?.id,
-    role,
-    isOwner: role === "OWNER",
+    worldId: world?.id === undefined ? undefined : accessId(world.id) as typeof world.id,
+    role: plainRole,
+    isOwner: plainRole === "OWNER",
     source: sourceField,
   }
 }
@@ -44,15 +70,15 @@ export effect function buildCrossWorldConversationAccessContext(
   message: Memory,
 ): AccessContext!(Foreign | InvalidUuidSource | ElizaError) {
   const base = try buildAccessContext(runtime, message)
-  const relatedEntityIds = try getVerifiedRelatedEntityIds(runtime, message.entityId)
+  const relatedEntityIds = plainIds(try getVerifiedRelatedEntityIds(runtime, accessId(message.entityId) as typeof message.entityId))
   const [requesterRoomIds, agentRoomIds] = try.all [
-    foreign(() => runtime.getRoomsForParticipants(relatedEntityIds)),
-    foreign(() => runtime.getRoomsForParticipant(runtime.agentId)),
+    foreign(() => runtime.getRoomsForParticipants(relatedEntityIds as typeof relatedEntityIds)),
+    foreign(() => runtime.getRoomsForParticipant(accessId(runtime.agentId) as typeof runtime.agentId)),
   ]
-  const agentRooms = Array.from(new Set(agentRoomIds))
-  const authorizedRoomIds = authorizedRooms(Array.from(new Set(requesterRoomIds)), agentRooms)
+  const agentRooms = plainIds(agentRoomIds)
+  const authorizedRoomIds = plainIds(authorizedRooms(plainIds(requesterRoomIds), agentRooms))
 
-  return { ...base, worldId: undefined, authorizedRoomIds }
+  return { ...base, worldId: undefined, authorizedRoomIds: authorizedRoomIds as typeof authorizedRoomIds }
 }
 
 export const buildCrossWorldConversationAccessContextPromise = promised(
