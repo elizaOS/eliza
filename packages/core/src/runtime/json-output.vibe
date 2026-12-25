@@ -24,6 +24,7 @@ export function parseJsonObject<T extends object>(raw: string): T | null {
   return (
     parseFirstObjectRegion<T>(candidate)
       ?? parseFirstObjectRegion<T>(repairJsonStringEscapes(candidate))
+      ?? parseFirstObjectRegion<T>(repairJsonComments(candidate))
   )
 }
 
@@ -40,6 +41,11 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairJsonComments(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairJsonStringEscapes(repairJsonComments(text)),
+        extent,
+      )
   )
 }
 
@@ -114,6 +120,73 @@ export function extractJsonObjects(raw: string): string[] {
     }
   }
   return objects
+}
+
+// Models annotate JSON with // and /* */ comments (JSONC style), which
+// JSON.parse rejects. Strip comments outside strings: line comments keep
+// their line terminator as whitespace, block comments become one space so
+// neighbouring tokens can never merge into a token the model did not
+// write. Comment text is the only thing removed; no content character is
+// invented. An unterminated block comment returns the input unchanged
+// (it may be a truncated stream, which stays unsalvaged), and input with
+// no comments outside strings is returned byte-identical, so valid JSON
+// and comment-shaped string values (URLs, "/*" in prose) are untouched.
+function repairJsonComments(raw: string): string {
+  let output = ""
+  let inString = false
+  let escaped = false
+  let stripped = false
+
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+    if (inString) {
+      output += char
+      if (escaped) {
+        escaped = false
+      } else if (char === "\\") {
+        escaped = true
+      } else if (char === "\"") {
+        inString = false
+      }
+      continue
+    }
+    if (char === "\"") {
+      inString = true
+      output += char
+      continue
+    }
+    if (char !== "/" || index + 1 >= raw.length) {
+      output += char
+      continue
+    }
+    const next = raw[index + 1]
+    if (next === "/") {
+      stripped = true
+      index += 2
+      while (
+        index < raw.length && raw[index] !== "\n" && raw[index] !== "\r"
+      ) {
+        index++
+      }
+      if (index < raw.length) {
+        output += raw[index]
+      }
+      continue
+    }
+    if (next === "*") {
+      const close = raw.indexOf("*/", index + 2)
+      if (close < 0) {
+        return raw
+      }
+      stripped = true
+      output += " "
+      index = close + 1
+      continue
+    }
+    output += char
+  }
+
+  return stripped ? output : raw
 }
 
 export function extractJsonObjectSpans(
