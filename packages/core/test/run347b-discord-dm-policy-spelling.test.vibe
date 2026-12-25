@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { isDiscordDmSenderAllowed } from "../src/discord-dm-policy.vibe"
+
+it("A discord dm policy reads however it is spelled", () => {
+  assert.strictEqual(isDiscordDmSenderAllowed({ dmPolicy: "OPEN" as never }, "anyone"), true)
+  assert.strictEqual(isDiscordDmSenderAllowed({ dmPolicy: " disabled " as never, ownerDiscordUserId: "owner" }, "owner"), false)
+  assert.strictEqual(isDiscordDmSenderAllowed({ dmPolicy: "Allowlist" as never, dmAllowFrom: ["friend"] }, "friend"), true)
+  assert.strictEqual(isDiscordDmSenderAllowed({ dmPolicy: "pairing", ownerDiscordUserId: "owner" }, "stranger"), false)
+})

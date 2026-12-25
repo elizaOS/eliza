@@ -10,7 +10,7 @@ export function isDiscordDmSenderAllowed(
   metadata: DiscordDmPolicyMetadata,
   authorId: string,
 ): boolean {
-  const dmPolicy = metadata.dmPolicy ?? "open"
+  const dmPolicy = (metadata.dmPolicy ?? "open").trim().toLowerCase()
   if (dmPolicy === "open") return true
   if (dmPolicy === "disabled") return false
 
