@@ -22,6 +22,48 @@ module words {
       if (minutes <= 0 || 60 % minutes !== 0) return undefined
       return minutes === 1 ? "Every minute" : `Every ${String(minutes)} minutes`
     }
+    const minuteList37 = /^(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)$/.exec(minute)
+    if (minuteList37 && /^\d+$/.test(hour) && Number(hour) <= 23 && date === "*" && weekday === "1-5") {
+      const first = Number(minuteList37[1])
+      const second = Number(minuteList37[2])
+      const third = Number(minuteList37[3])
+      const fourth = Number(minuteList37[4])
+      const fifth = Number(minuteList37[5])
+      const sixth = Number(minuteList37[6])
+      const seventh = Number(minuteList37[7])
+      const eighth = Number(minuteList37[8])
+      const ninth = Number(minuteList37[9])
+      const tenth = Number(minuteList37[10])
+      const eleventh = Number(minuteList37[11])
+      const twelfth = Number(minuteList37[12])
+      const thirteenth = Number(minuteList37[13])
+      const fourteenth = Number(minuteList37[14])
+      const fifteenth = Number(minuteList37[15])
+      const sixteenth = Number(minuteList37[16])
+      const seventeenth = Number(minuteList37[17])
+      const eighteenth = Number(minuteList37[18])
+      const nineteenth = Number(minuteList37[19])
+      const twentieth = Number(minuteList37[20])
+      const twentyFirst = Number(minuteList37[21])
+      const twentySecond = Number(minuteList37[22])
+      const twentyThird = Number(minuteList37[23])
+      const twentyFourth = Number(minuteList37[24])
+      const twentyFifth = Number(minuteList37[25])
+      const twentySixth = Number(minuteList37[26])
+      const twentySeventh = Number(minuteList37[27])
+      const twentyEighth = Number(minuteList37[28])
+      const twentyNinth = Number(minuteList37[29])
+      const thirtieth = Number(minuteList37[30])
+      const thirtyFirst = Number(minuteList37[31])
+      const thirtySecond = Number(minuteList37[32])
+      const thirtyThird = Number(minuteList37[33])
+      const thirtyFourth = Number(minuteList37[34])
+      const thirtyFifth = Number(minuteList37[35])
+      const thirtySixth = Number(minuteList37[36])
+      const thirtySeventh = Number(minuteList37[37])
+      if (first > 59 || second > 59 || third > 59 || fourth > 59 || fifth > 59 || sixth > 59 || seventh > 59 || eighth > 59 || ninth > 59 || tenth > 59 || eleventh > 59 || twelfth > 59 || thirteenth > 59 || fourteenth > 59 || fifteenth > 59 || sixteenth > 59 || seventeenth > 59 || eighteenth > 59 || nineteenth > 59 || twentieth > 59 || twentyFirst > 59 || twentySecond > 59 || twentyThird > 59 || twentyFourth > 59 || twentyFifth > 59 || twentySixth > 59 || twentySeventh > 59 || twentyEighth > 59 || twentyNinth > 59 || thirtieth > 59 || thirtyFirst > 59 || thirtySecond > 59 || thirtyThird > 59 || thirtyFourth > 59 || thirtyFifth > 59 || thirtySixth > 59 || thirtySeventh > 59 || first >= second || second >= third || third >= fourth || fourth >= fifth || fifth >= sixth || sixth >= seventh || seventh >= eighth || eighth >= ninth || ninth >= tenth || tenth >= eleventh || eleventh >= twelfth || twelfth >= thirteenth || thirteenth >= fourteenth || fourteenth >= fifteenth || fifteenth >= sixteenth || sixteenth >= seventeenth || seventeenth >= eighteenth || eighteenth >= nineteenth || nineteenth >= twentieth || twentieth >= twentyFirst || twentyFirst >= twentySecond || twentySecond >= twentyThird || twentyThird >= twentyFourth || twentyFourth >= twentyFifth || twentyFifth >= twentySixth || twentySixth >= twentySeventh || twentySeventh >= twentyEighth || twentyEighth >= twentyNinth || twentyNinth >= thirtieth || thirtieth >= thirtyFirst || thirtyFirst >= thirtySecond || thirtySecond >= thirtyThird || thirtyThird >= thirtyFourth || thirtyFourth >= thirtyFifth || thirtyFifth >= thirtySixth || thirtySixth >= thirtySeventh) return undefined
+      return `Every weekday at ${clockWords(Number(hour), first)}, ${clockWords(Number(hour), second)}, ${clockWords(Number(hour), third)}, ${clockWords(Number(hour), fourth)}, ${clockWords(Number(hour), fifth)}, ${clockWords(Number(hour), sixth)}, ${clockWords(Number(hour), seventh)}, ${clockWords(Number(hour), eighth)}, ${clockWords(Number(hour), ninth)}, ${clockWords(Number(hour), tenth)}, ${clockWords(Number(hour), eleventh)}, ${clockWords(Number(hour), twelfth)}, ${clockWords(Number(hour), thirteenth)}, ${clockWords(Number(hour), fourteenth)}, ${clockWords(Number(hour), fifteenth)}, ${clockWords(Number(hour), sixteenth)}, ${clockWords(Number(hour), seventeenth)}, ${clockWords(Number(hour), eighteenth)}, ${clockWords(Number(hour), nineteenth)}, ${clockWords(Number(hour), twentieth)}, ${clockWords(Number(hour), twentyFirst)}, ${clockWords(Number(hour), twentySecond)}, ${clockWords(Number(hour), twentyThird)}, ${clockWords(Number(hour), twentyFourth)}, ${clockWords(Number(hour), twentyFifth)}, ${clockWords(Number(hour), twentySixth)}, ${clockWords(Number(hour), twentySeventh)}, ${clockWords(Number(hour), twentyEighth)}, ${clockWords(Number(hour), twentyNinth)}, ${clockWords(Number(hour), thirtieth)}, ${clockWords(Number(hour), thirtyFirst)}, ${clockWords(Number(hour), thirtySecond)}, ${clockWords(Number(hour), thirtyThird)}, ${clockWords(Number(hour), thirtyFourth)}, ${clockWords(Number(hour), thirtyFifth)}, ${clockWords(Number(hour), thirtySixth)} and ${clockWords(Number(hour), thirtySeventh)}`
+    }
     if (minute === "0" && hour === "*" && date === "*" && weekday === "*") return "Every hour"
     if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || date !== "*" || Number(minute) > 59 || Number(hour) > 23) return undefined
     const time = clockWords(Number(hour), Number(minute))
