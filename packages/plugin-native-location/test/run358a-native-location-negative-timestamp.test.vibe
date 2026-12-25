@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { NativeLocationRejected, readCurrentDeviceLocation } from "../src/index.vibe"
+
+describe("readCurrentDeviceLocation negative timestamp", () => {
+  it.effect("uses no location fix stamped before the epoch", effect () => {
+    const client = {
+      checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+      getCurrentPosition: async () => ({
+        kind: "fix", source: "cached", precise: true,
+        coords: { latitude: 37.7749, longitude: -122.4194, accuracy: 8, timestamp: -1000 },
+      }),
+    }
+    const refused = readCurrentDeviceLocation(client as never, { maxAge: Number.MAX_SAFE_INTEGER }) catch (error) =>
+      error instanceof NativeLocationRejected ? "refused" : "unexpected"
+    try Effect.try(() => assert.strictEqual(refused, "refused"))
+  })
+})
