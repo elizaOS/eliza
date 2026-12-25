@@ -380,6 +380,7 @@ export function parseHyprlandMonitors(jsonText: string): DisplayDescriptor[] {
   const out: DisplayDescriptor[] = []
   for (let i = 0; i < parsed.length; i += 1) {
     const item = parsed[i] as Record<string, unknown>
+    if (item.disabled === true) continue
     const width = typeof item.width === "number" ? item.width : 1920
     const height = typeof item.height === "number" ? item.height : 1080
     out.push({
@@ -392,7 +393,7 @@ export function parseHyprlandMonitors(jsonText: string): DisplayDescriptor[] {
         height,
       },
       scaleFactor: typeof item.scale === "number" && item.scale > 0 ? item.scale : 1,
-      primary: i === 0 || item.focused === true,
+      primary: out.length === 0 || item.focused === true,
     })
   }
   return out
