@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { notificationSummaryRoutes } from "../src/notifications/summary-routes.vibe"
+
+it("No notification from a blank package is summarised", async () => {
+  let summarised = 0
+  const routes = notificationSummaryRoutes({ summarize: () => { summarised += 1; throw new Error("must not summarise") } } as never)
+  const route = routes.find((entry) => (entry as { maxBodyBytes?: number }).maxBodyBytes === 32768)
+  const answer = await route?.handler({ body: { id: "n1", packageName: "   " }, signal: new AbortController().signal } as never)
+  assert.deepStrictEqual(answer, { status: 400, body: { error: "invalid_notification_summary_request" } })
+  for (const packageName of ["", "\t\n"]) {
+    const blank = await route?.handler({ body: { id: "n1", packageName }, signal: new AbortController().signal } as never)
+    assert.deepStrictEqual(blank, { status: 400, body: { error: "invalid_notification_summary_request" } })
+  }
+  assert.strictEqual(summarised, 0)
+})
