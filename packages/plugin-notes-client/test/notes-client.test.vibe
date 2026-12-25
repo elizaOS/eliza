@@ -87,6 +87,10 @@ it.effect('Draft recovery opens saved notes safely, merges failed saves across C
     { a: { tag: "AddedDraftNote", authored: "old" } },
     { a: { tag: "NoDraftChange" }, b: { tag: "RemovedDraftNote", beforeText: "gone" } },
   )
+  const mergedProtoKey = mergeDraftChanges(
+    {},
+    JSON.parse('{"__proto__":{"tag":"AddedDraftNote","authored":"kept"}}') as DraftChangeMap,
+  )
 
   try Effect.try(() => {
     assert.strictEqual(retired.outcome, "OpenRetired")
@@ -116,6 +120,9 @@ it.effect('Draft recovery opens saved notes safely, merges failed saves across C
     assert.strictEqual(slotRaw, null)
     assert.deepStrictEqual(mergedDirect.a, { tag: "AddedDraftNote", authored: "old" })
     assert.deepStrictEqual(mergedDirect.b, { tag: "RemovedDraftNote", beforeText: "gone" })
+    assert.strictEqual(Object.hasOwn(mergedProtoKey, "__proto__"), true)
+    assert.deepStrictEqual(mergedProtoKey["__proto__"], { tag: "AddedDraftNote", authored: "kept" })
+    assert.strictEqual(JSON.stringify(mergedProtoKey), '{"__proto__":{"tag":"AddedDraftNote","authored":"kept"}}')
   })
 })
 
