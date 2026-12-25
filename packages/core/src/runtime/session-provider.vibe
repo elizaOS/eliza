@@ -13,17 +13,22 @@ interface SessionContext {
 }
 
 export function extractSessionContext(memory: Memory): SessionContext | null {
-  const directSessionId = memory.sessionId || undefined
-  const directSessionKey = memory.sessionKey || undefined
+  const namedId = (value: unknown): string | undefined => {
+    if (typeof value !== "string") return undefined
+    const trimmed = value.trim()
+    return trimmed.replace(/[\s\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "") === "" ? undefined : trimmed
+  }
+  const directSessionId = namedId(memory.sessionId)
+  const directSessionKey = namedId(memory.sessionKey)
 
   const metadata = memory.metadata as
     | (MemoryMetadata & Record<string, unknown>)
     | undefined
-  const metaSessionId = metadata?.sessionId as string | undefined
-  const metaSessionKey = metadata?.sessionKey as string | undefined
+  const metaSessionId = namedId(metadata?.sessionId)
+  const metaSessionKey = namedId(metadata?.sessionKey)
   const metaSession = metadata?.session as SessionEntry | undefined
 
-  const sessionId = directSessionId ?? metaSessionId ?? metaSession?.sessionId
+  const sessionId = directSessionId ?? metaSessionId ?? namedId(metaSession?.sessionId)
   const sessionKey = directSessionKey ?? metaSessionKey
 
   if (!sessionId && !sessionKey) {
