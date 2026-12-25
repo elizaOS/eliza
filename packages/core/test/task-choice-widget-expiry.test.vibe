@@ -1,0 +1,44 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import { admitTaskChoiceResponseOrThrow } from "../src/messaging/task-widgets.vibe"
+
+function widget(state: string, expiresAt: string) {
+  return {
+    schemaVersion: 1,
+    taskId: "task-1",
+    epoch: 1,
+    contextKey: "a".repeat(64),
+    callbackData: `is1:${"b".repeat(32)}`,
+    expiresAt,
+    state,
+    block: {
+      kind: "choice",
+      id: "choice-1",
+      scope: "task",
+      options: [{ value: "yes", label: "Yes" }],
+    },
+  }
+}
+
+it('an expired pending task choice is not admitted, while a completed one is a record (spec/core/messaging.md, "Story: Dispatch through a selected connector account")', () => {
+  const task = { taskId: "task-1", epoch: 1 }
+  assert.throws(() =>
+    admitTaskChoiceResponseOrThrow(
+      [widget("pending", "2000-01-01T00:00:00.000Z")],
+      task,
+      1,
+    ),
+  )
+  const admitted = admitTaskChoiceResponseOrThrow(
+    [widget("completed", "2000-01-01T00:00:00.000Z")],
+    task,
+    1,
+  )
+  assert.strictEqual(admitted.length, 1)
+  const live = admitTaskChoiceResponseOrThrow(
+    [widget("pending", "2999-01-01T00:00:00.000Z")],
+    task,
+    1,
+  )
+  assert.strictEqual(live.length, 1)
+})

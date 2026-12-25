@@ -144,6 +144,14 @@ effect function admitTaskChoiceResponse(
         code: "TASK_CHOICES_MISMATCH",
       })
     }
+    if (
+      (valid.state === "pending" || valid.state === "claimed")
+      && Date.parse(valid.expiresAt) <= Date.now()
+    ) {
+      throw new ElizaError("Task choice response has expired", {
+        code: "TASK_CHOICES_EXPIRED",
+      })
+    }
     admitted.push(valid)
   }
   return admitted
