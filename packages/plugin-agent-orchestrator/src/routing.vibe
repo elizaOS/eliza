@@ -54,7 +54,7 @@ const PERSONA_NAMES: readonly string[] = [
 ]
 
 export function pickSubAgentName(existingLabels: readonly string[]): string {
-  const taken = new Set(existingLabels.map((l) => l.trim().toLowerCase()))
+  const taken = new Set(existingLabels.map((l) => l.replace(/[\u200b\u200c\u200d\ufeff\u2060]/gu, "").trim().toLowerCase()))
   for (const name of PERSONA_NAMES) {
     if (!taken.has(name.toLowerCase())) return name
   }

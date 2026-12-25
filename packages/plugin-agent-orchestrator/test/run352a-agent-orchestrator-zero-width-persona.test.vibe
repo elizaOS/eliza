@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { pickSubAgentName } from "../src/routing.vibe"
+
+describe("pickSubAgentName zero-width label", () => {
+  it.effect("names no sub-agent for a persona its zero-width label already holds", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(pickSubAgentName(["Ada\u200b"]), "Bob")
+      assert.strictEqual(pickSubAgentName(["Ada\u200d"]), "Bob")
+      assert.strictEqual(pickSubAgentName(["Ada\u200c"]), "Bob")
+      assert.strictEqual(pickSubAgentName([" ada "]), "Bob")
+      assert.strictEqual(pickSubAgentName([]), "Ada")
+    })
+  })
+})
