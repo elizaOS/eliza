@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { workflowIntentKey, workflowIntentOwnerPrefix } from "../src/client/intents.vibe"
+
+describe("workflowIntentKey zero-width owner and id", () => {
+  it.effect("refuses decorated owner/id components, keys clean ones", effect () => {
+    const disguised = { origin: "ph\u200bone", ownerId: "own\u2066er-1\u2069", agentId: "agent\u206a-1\ufe0f" }
+    const plain = { origin: "phone", ownerId: "owner-1", agentId: "agent-1" }
+    try Effect.try(() => {
+      assert.throws(() => workflowIntentKey(disguised, "wf-1"))
+      assert.throws(() => workflowIntentKey(plain, "wf\u200b-1\u2066"))
+      assert.isTrue(workflowIntentKey(plain, "wf-1").startsWith(workflowIntentOwnerPrefix(plain)))
+      assert.throws(() => workflowIntentKey({ origin: "\u2066", ownerId: "owner-1", agentId: "agent-1" }, "wf-1"))
+      assert.throws(() => workflowIntentKey(plain, "\u2069"))
+    })
+  })
+})
