@@ -1,0 +1,18 @@
+// spec/nativeGateway/index.md, "Discovery does not create a connected gateway"
+import { assert, describe, it } from "@effect/vitest"
+import { discoverGateways, listDiscoveredGateways } from "../src/index.vibe"
+
+describe("gateway zero-width discovery status", () => {
+  it.effect("reports the discovery status its zero-width characters hide", effect () => {
+    const port = {
+      startDiscovery: async () => ({ gateways: [], status: "scan\u200b\u2066\u2069\u206a\ufe0fning" }),
+      getDiscoveredGateways: async () => ({ gateways: [], status: " rea\u200bdy " }),
+    }
+    const started = try discoverGateways(undefined, port as never)
+    const listed = try listDiscoveredGateways(port as never)
+    try Effect.try(() => {
+      assert.strictEqual(started.status, "scanning")
+      assert.strictEqual(listed.status, " ready ")
+    })
+  })
+})
