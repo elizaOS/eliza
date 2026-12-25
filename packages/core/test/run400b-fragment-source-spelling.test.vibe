@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { fragSourceText, fragSourceValue, locateConfiguredSecretFragmentTaint } from "../src/security/fragment-redaction.vibe"
+
+it("A fragment source reads past its spelling", () => {
+  assert.strictEqual(fragSourceText(" log\u2066s "), "logs")
+  const found = locateConfiguredSecretFragmentTaint([
+    { source: "lo\u2069gs", startOffset: 0, text: "xxsecretvalue" },
+    { source: "logs", startOffset: 10, text: "secretvalueyy" },
+  ], { token: "secretvalue" })
+  assert.strictEqual(found.status, "complete")
+  assert.deepStrictEqual(found.ranges, [{ source: "logs", startOffset: 2, endOffset: 21 }])
+  const refused = locateConfiguredSecretFragmentTaint([{ source: "\u206a\ufe0f", startOffset: 0, text: "secretvalue" }], { token: "secretvalue" })
+  assert.strictEqual(refused.status, "incomplete")
+  assert.deepStrictEqual(fragSourceValue({ source: "a\u2066", note: " keep\u200cme\u2069 " }), { source: "a", note: " keep\u200cme\u2069 " })
+})
