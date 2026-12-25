@@ -1,0 +1,32 @@
+// spec/cloud/services/google/connection.md, "Story: Connect my Google account with the access I chose"
+import { assert, it } from "@effect/vitest"
+import { liveGoogleAccounts, liveGoogleCalendars, type ManagedGoogleReads } from "../src/service/google.vibe"
+
+it.effect("hosted Google calendars are listed once each with a whole label", () => effect {
+  const row = (calendarId: string, label: string, read = true) => ({
+    calendarId, accountId: "acct", accountEmail: "owner@example.com", label, accessRole: "reader", read, write: false,
+  })
+  const google: ManagedGoogleReads = {
+    googleStatus: () => Promise.resolve({
+      provider: "google", side: "owner", mode: "managed", configured: true, connected: true, reason: "connected", identity: { email: "owner@example.com" },
+      grantedCapabilities: ["google.calendar.read"], grantedScopes: [], expiresAt: null, hasRefreshToken: true, connectionId: "conn-1", linkedAt: "2026-11-01T00:00:00.000Z", lastUsedAt: null,
+    }),
+    calendarCalendars: () => Promise.resolve([
+      row("cal-1", "Work"),
+      row("cal-1", "Work again"),
+      row("primary", "Primary"),
+      row("cal-2", "Hidden", false),
+      row("cal-3", "x".repeat(255) + "\u{1F600}tail"),
+    ]),
+    gmailSearch: () => Promise.resolve({ messages: [], nextPageToken: null, syncedAt: new Date().toISOString(), mailboxHistoryId: "1", supportsSpamTrash: false }),
+    calendarFeed: () => Promise.resolve({ calendarId: "cal-1", events: [], syncedAt: new Date().toISOString() }),
+  }
+  const [account] = try liveGoogleAccounts(google)
+  const listed = try liveGoogleCalendars(google, { accountId: account.accountId, accountRevision: account.accountRevision })
+  try Effect.try(() => {
+    assert.strictEqual(listed.truncated, false)
+    assert.deepStrictEqual(listed.calendars.map((calendar) => calendar.calendarId), ["cal-1", "cal-3"])
+    assert.strictEqual(listed.calendars[0]?.label, "Work")
+    assert.strictEqual(listed.calendars[1]?.label, "x".repeat(255))
+  })
+})
