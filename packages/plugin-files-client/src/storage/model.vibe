@@ -81,7 +81,7 @@ export function within(path: string, folder: string): boolean {
 }
 
 export function inCategory(category: FilesCategory, entry: Pick<StorageEntry, "path" | "directory" | "mimeType">): boolean {
-  if (category === "downloads") return parentOf(entry.path) === DOWNLOAD_FOLDER
+  if (category === "downloads") return entry.path !== DOWNLOAD_FOLDER && within(entry.path, DOWNLOAD_FOLDER)
   if (entry.directory) return false
   switch (category) {
     case "images": return entry.mimeType.startsWith("image/")

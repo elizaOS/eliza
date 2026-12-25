@@ -33,6 +33,7 @@ import { assert, it } from "@effect/vitest"
 import { FilesVolume } from "../src/storage/volume.vibe"
 import { deletePlan, indexedLibrary, LibraryFailed, LibraryStore, type LibraryRow } from "../src/storage/library.vibe"
 import { importLibraryFile, libraryVolume, librarySelections } from "../src/storage/library-volume.vibe"
+import { inCategory } from "../src/storage/model.vibe"
 import { importLibraryFolder, saveWorkflowAttachment, workflowFiles } from "../src/storage/library-workflow.vibe"
 import { recognizeLocalText, type OcrProgress } from "../src/documents/local-ocr.vibe"
 import { decodedImage, encoded, fittedSize, imageAdmitted, pageSetAdmitted, rasterOf } from "../src/documents/images.vibe"
@@ -281,4 +282,12 @@ it.effect('Refuse an image before it can exhaust the device (spec/files/images.m
   assert.isFalse(pageSetAdmitted(Array.from({ length: 21 }, () => ({ type: "image/png", size: 10 }))))
   assert.deepEqual(fittedSize(4096, 2048), { width: 2048, height: 1024 })
   assert.deepEqual(fittedSize(40, 20), { width: 40, height: 20 })
+})
+
+it.effect('Downloads category includes files in Download subfolders (spec/files/requests.md, "Downloads is the Download folder with its folders, and a missing one is empty")', effect () => {
+  assert.isTrue(inCategory("downloads", { path: "Download/report.pdf", directory: false, mimeType: "application/pdf" }))
+  assert.isTrue(inCategory("downloads", { path: "Download/invoices/report.pdf", directory: false, mimeType: "application/pdf" }))
+  assert.isTrue(inCategory("downloads", { path: "Download/invoices/2026", directory: true, mimeType: "" }))
+  assert.isFalse(inCategory("downloads", { path: "Download", directory: true, mimeType: "" }))
+  assert.isFalse(inCategory("downloads", { path: "Download2/report.pdf", directory: false, mimeType: "application/pdf" }))
 })
