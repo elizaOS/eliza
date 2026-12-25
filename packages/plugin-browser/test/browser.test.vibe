@@ -1025,6 +1025,8 @@ it.effect(`Classify payment controls, report ticked or unclear opt-in boxes, gat
   const checkoutWithFlatReview = evaluateSavedCard("Order total: $249.99 Customer review: Outstanding delivery speed")
   const statementStillDue = evaluateSavedCard("Order total: $249.99 (still due)")
   const statementOutstanding = evaluateSavedCard("Outstanding order total: $249.99")
+  const statementStillDueSentence = evaluateSavedCard("Order total: $249.99. Still due.")
+  const statementStillDueLine = evaluateSavedCard("Order total: $249.99\nStill due")
   try Effect.try(() => {
     assert.strictEqual(askOptIn.consequence, "GuideMoney")
     assert.strictEqual(askOptIn.handoff, "AskAboutOptIns")
@@ -1043,8 +1045,8 @@ it.effect(`Classify payment controls, report ticked or unclear opt-in boxes, gat
       [["GuideMoney", "AskMoney", false], ["GuideMoney", "AskMoney", false], ["GuideMoney", "AskMoney", false], ["GuideMoney", "AskMoney", false], ["GuideMoney", "AskMoney", false]],
     )
     assert.deepStrictEqual(
-      [statementStillDue, statementOutstanding].map((d) => [d.consequence, d.handoff, d.agentMayPress]),
-      [["GuideNone", "PointForPerson", true], ["GuideNone", "PointForPerson", true]],
+      [statementStillDue, statementOutstanding, statementStillDueSentence, statementStillDueLine].map((d) => [d.consequence, d.handoff, d.agentMayPress]),
+      [["GuideNone", "PointForPerson", true], ["GuideNone", "PointForPerson", true], ["GuideNone", "PointForPerson", true], ["GuideNone", "PointForPerson", true]],
     )
   })
 })

@@ -49,6 +49,7 @@ const QUALIFYING_TOTAL_PATTERN = /\b(?:order\s+total|grand\s+total|total\s+price
 const EXCLUDED_TOTAL_MODIFIER_PATTERN = /\b(?:still\s+due|owed|outstanding)\b/iu
 const ADJACENT_EXCLUDED_MODIFIER_AFTER_PATTERN = /^\s*(?:[:;,/\\|•—–-]\s*)?(?:still\s+due|owed|outstanding)\b/iu
 const ADJACENT_EXCLUDED_MODIFIER_BEFORE_PATTERN = /\b(?:still\s+due|owed|outstanding)\s*(?:[:;,/\\|•—–-]\s*)?$/iu
+const ADJACENT_EXCLUDED_MODIFIER_AFTER_BREAK_PATTERN = /^\s*[.!?\r\n]\s*(?:still\s+due|owed|outstanding)\s*(?:[.!?;]|\r?\n|$)/iu
 const TOTAL_CLAUSE_BOUNDARY_PATTERN = /[\r\n\t;!?|•—–:\/]/u
 const OPT_IN_WORDS_PATTERN = /\b(?:subscribe|auto[-\s]?renew|recurring|save\s+card|marketing|newsletter|protect|insurance|warranty|add[-\s]?on|tip|donation|membership|terms|charge)\b/iu
 
@@ -123,6 +124,7 @@ function hasQualifyingPageTotal(pageText: string): boolean {
     const lineEndIndex = pageText.indexOf("\n", end)
     const lineEnd = lineEndIndex === -1 ? pageText.length : lineEndIndex
     const adjacentAfter = ADJACENT_EXCLUDED_MODIFIER_AFTER_PATTERN.test(pageText.slice(end, lineEnd))
+      || ADJACENT_EXCLUDED_MODIFIER_AFTER_BREAK_PATTERN.test(pageText.slice(end))
     const adjacentBefore = ADJACENT_EXCLUDED_MODIFIER_BEFORE_PATTERN.test(pageText.slice(lineStart, start))
     if (!EXCLUDED_TOTAL_MODIFIER_PATTERN.test(clause) && !adjacentAfter && !adjacentBefore) return true
   }
