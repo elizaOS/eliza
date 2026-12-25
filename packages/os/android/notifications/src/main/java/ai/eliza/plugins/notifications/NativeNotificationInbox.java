@@ -319,7 +319,7 @@ public final class NativeNotificationInbox {
         if (!epoch.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) throw new IllegalArgumentException("Invalid notification epoch");
         copy.put("nativeEpoch", epoch.toLowerCase(java.util.Locale.ROOT));
         NativeNotificationWire.sequence(copy, "nativeSequence", false);
-        String title = copy.getString("title"), body = copy.optString("body", "");
+        String title = copy.isNull("title") ? "" : copy.getString("title"), body = copy.isNull("body") ? "" : copy.optString("body", "");
         if (title.trim().isEmpty() || title.length() > 512 || title.indexOf('\0') >= 0 || body.length() > 4096 || body.indexOf('\0') >= 0) throw new IllegalArgumentException("Invalid notification text");
         if (!java.util.Arrays.asList("reminder", "task", "workflow", "agent", "approval", "message", "health", "system", "general").contains(copy.getString("category"))
                 || !java.util.Arrays.asList("low", "normal", "high", "urgent").contains(copy.getString("priority"))) throw new IllegalArgumentException("Invalid notification delivery category");
