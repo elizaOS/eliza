@@ -1,0 +1,49 @@
+// spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
+import { assert, describe, it } from "@effect/vitest"
+import type { AgentPlaceRef } from "@elizaos/plugin-maps-client"
+import { agentSaves, type AgentSavedPlaceStore } from "../src/saves.vibe"
+
+function memoryStore(): AgentSavedPlaceStore {
+  const documents = new Map<string, { readonly revision: number; readonly text: string }>()
+  return {
+    read: (owner) => sync(() => documents.get(owner)),
+    write: (owner, expected, text) => sync(() => {
+      const current = documents.get(owner)
+      if (current?.revision !== expected) return false
+      documents.set(owner, { revision: (current?.revision ?? 0) + 1, text })
+      return true
+    }),
+  }
+}
+
+const place: AgentPlaceRef = {
+  provider: "eliza-cloud",
+  providerPlaceId: "coit-tower",
+  name: "Coit Tower",
+  coordinates: { latitude: 37.8024, longitude: -122.4058 },
+  categories: ["landmark"],
+}
+// The same place with its properties written in another order, as a JSON
+// payload from another client would carry it.
+const reordered = JSON.parse(
+  '{"categories":["landmark"],"coordinates":{"longitude":-122.4058,"latitude":37.8024},"name":"Coit Tower","providerPlaceId":"coit-tower","provider":"eliza-cloud"}',
+) as AgentPlaceRef
+
+describe("Maps saved-place save digest (spec/maps/savedPlaces.md, \"A save under a known key repeats its first outcome, and only a new change writes\")", () => {
+  it.effect("Repeats the first outcome for the same save however its place properties are ordered (spec/maps/savedPlaces.md, \"A save under a known key repeats its first outcome, and only a new change writes\")", () => effect {
+    const keyed = agentSaves(memoryStore())
+    const first = try keyed.save("owner-1", place, "Office", "k1")
+    const replay = try keyed.save("owner-1", reordered, "Office", "k1")
+    const unkeyed = agentSaves(memoryStore())
+    const saved = try unkeyed.save("owner-1", place, "Office")
+    const repeated = try unkeyed.save("owner-1", reordered, "Office")
+    try Effect.try(() => {
+      assert.strictEqual(first.replayed, false)
+      assert.strictEqual(replay.replayed, true)
+      assert.strictEqual(replay.commitId, first.commitId)
+      assert.strictEqual(saved.replayed, false)
+      assert.strictEqual(repeated.replayed, true)
+      assert.strictEqual(repeated.commitId, saved.commitId)
+    })
+  })
+})
