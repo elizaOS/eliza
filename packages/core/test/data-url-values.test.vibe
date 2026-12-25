@@ -1,0 +1,153 @@
+import { assert, it } from "@effect/vitest"
+import {
+  hasDataUrlScheme,
+  normalizeBase64Value,
+  normalizeDataUrlValue,
+} from "../src/media/data-url.vibe"
+
+it("data urls read every spelling of the same bytes through one reader", () => {
+  for (const spelling of [
+    "data:image/png;base64,aGVsbG8=",
+    "DATA:IMAGE/PNG;BASE64,aGVsbG8=",
+    " data:image/png;base64,aGVsbG8= ",
+    "data:image/png;charset=binary;base64,aGVsbG8=",
+    "data:image/png; charset = binary ; base64 ,aGVsbG8=",
+    "data:image/png;base64,aGVs bG8=",
+    "data:image/png;base64,aGVsbG8",
+    "data:image/png;base64,aGVsbG8%3D",
+    "data:image/png;base64,%61GVsbG8=",
+    "ｄａｔａ：ｉｍａｇｅ／ｐｎｇ；ｂａｓｅ６４，ａＧＶｓｂＧ８＝",
+    "data:image/png;base64,aGVsbG8=#frag",
+    "data:image/png;foo=bar;foo=baz;base64,aGVsbG8=",
+  ]) {
+    const parsed = normalizeDataUrlValue(spelling)
+    assert.strictEqual(parsed?.mediaType, "image/png", JSON.stringify(spelling))
+    assert.strictEqual(parsed?.data, "aGVsbG8=", JSON.stringify(spelling))
+    assert.strictEqual(parsed?.decodedBytes, 5, JSON.stringify(spelling))
+    assert.isTrue(hasDataUrlScheme(spelling), JSON.stringify(spelling))
+  }
+  assert.strictEqual(
+    normalizeDataUrlValue("data:image/jpg;base64,aGVsbG8=")?.mediaType,
+    "image/jpeg",
+  )
+  assert.strictEqual(normalizeDataUrlValue("data:;base64,aGVsbG8=")?.mediaType, undefined)
+  assert.strictEqual(normalizeDataUrlValue("data:;base64,aGVsbG8=")?.data, "aGVsbG8=")
+  assert.deepStrictEqual(
+    normalizeDataUrlValue("data:image/png;charset=binary;base64,aGVsbG8=")?.parameters,
+    { charset: "binary" },
+  )
+})
+
+it("data urls keep a payload that is not base64 whole", () => {
+  const text = normalizeDataUrlValue("data:text/plain;charset=utf-8,hello%20world")
+  assert.strictEqual(text?.mediaType, "text/plain")
+  assert.strictEqual(text?.base64, false)
+  assert.strictEqual(text?.payload, "hello%20world")
+  assert.strictEqual(text?.data, undefined)
+  assert.strictEqual(normalizeDataUrlValue("data:,hello")?.payload, "hello")
+  assert.strictEqual(
+    normalizeDataUrlValue("data:text/plain,ｈｅｌｌｏ")?.payload,
+    "ｈｅｌｌｏ",
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("ｄａｔａ：ｔｅｘｔ／ｐｌａｉｎ，hello,world")?.payload,
+    "hello,world",
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("ｄａｔａ：ｔｅｘｔ／ｐｌａｉｎ，ｈｅｌｌｏ")?.payload,
+    "ｈｅｌｌｏ",
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("ｄａｔａ：ｔｅｘｔ／ｐｌａｉｎ，hello,world#frag")?.payload,
+    "hello,world",
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("ｄａｔａ：ｔｅｘｔ／ｐｌａｉｎ，hello")?.mediaType,
+    "text/plain",
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("data:text/plain，hello,world")?.payload,
+    "hello,world",
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("data:text/plain;foo=\"e\u0301\",hello,world")?.payload,
+    "hello,world",
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("data:text/plain,hello", { requireBase64: true }),
+    undefined,
+  )
+})
+
+it("data urls refuse spellings that name no bytes", () => {
+  for (const spelling of [
+    "",
+    "https://example.com/x.png",
+    "data:image/png;base64,",
+    "data:image/png;base64,a",
+    "data:image/png;base64,aGVsbG8===",
+    "data:image/png;base64,aGVs=bG8=",
+    "data:image/png;base64,aGVsbG9=",
+    "data:image/png;base64,aGVsbG8*",
+    "data:image/png;base64,aGVsbG8\u200b",
+    "data:image/png;base64;charset=x,aGVsbG8=",
+    "data:image/png;;base64,aGVsbG8=",
+    "data:image;base64,aGVsbG8=",
+    "data:/png;base64,aGVsbG8=",
+    "data:image/png/extra;base64,aGVsbG8=",
+    "data:image/png;base64 aGVsbG8=",
+    "data:image/png#x;base64,aGVsbG8=",
+    "data:image/png;base64,aGVsbG8%zz",
+    "data:image/png;foo,aGVsbG8=",
+    "data:image/png;base64,====",
+    "data:image/png;base64,AB==",
+    "data:image/png;base64,aGVsbG8=\u0007",
+  ]) {
+    assert.strictEqual(normalizeDataUrlValue(spelling), undefined, JSON.stringify(spelling))
+  }
+  assert.strictEqual(normalizeDataUrlValue(undefined), undefined)
+  assert.strictEqual(normalizeDataUrlValue(42), undefined)
+  assert.isFalse(hasDataUrlScheme("https://example.com/x.png"))
+  assert.isFalse(hasDataUrlScheme(undefined))
+})
+
+it("data urls honour the media types a caller admits", () => {
+  assert.strictEqual(
+    normalizeDataUrlValue("data:image/bmp;base64,aGVsbG8=", {
+      mediaTypes: ["image/png", "image/jpeg"],
+    }),
+    undefined,
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("data:image/jpg;base64,aGVsbG8=", {
+      mediaTypes: ["image/jpeg"],
+    })?.mediaType,
+    "image/jpeg",
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("data:application/pdf;base64,JVBERi0=", {
+      mediaTypePrefixes: ["image/"],
+    }),
+    undefined,
+  )
+  assert.strictEqual(
+    normalizeDataUrlValue("data:;base64,aGVsbG8=", { mediaTypePrefixes: ["image/"] }),
+    undefined,
+  )
+})
+
+it("base64 payloads read every spelling of the same bytes through one reader", () => {
+  for (const spelling of ["aGVsbG8=", "aGVsbG8", " aGVs\nbG8= ", "ａＧＶｓｂＧ８＝"]) {
+    assert.deepStrictEqual(
+      normalizeBase64Value(spelling),
+      { data: "aGVsbG8=", decodedBytes: 5 },
+      JSON.stringify(spelling),
+    )
+  }
+  assert.deepStrictEqual(normalizeBase64Value("AQ"), { data: "AQ==", decodedBytes: 1 })
+  assert.deepStrictEqual(normalizeBase64Value("AQI"), { data: "AQI=", decodedBytes: 2 })
+  for (const spelling of ["", "a", "AB==", "aGVsbG9=", "aGVsbG8*", "aGVsbG8\u200b", "===="]) {
+    assert.strictEqual(normalizeBase64Value(spelling), undefined, JSON.stringify(spelling))
+  }
+  assert.strictEqual(normalizeBase64Value(undefined), undefined)
+})

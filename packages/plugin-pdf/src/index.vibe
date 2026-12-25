@@ -1,5 +1,5 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
-import { ModelType, Service, ServiceType, type IAgentRuntime, type Plugin } from "@elizaos/core"
+import { ModelType, Service, ServiceType, normalizeDataUrlValue, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import { Machine, machine, normalizedPdfLast, validPdfWindow, type PdfRead, type PdfReadMode, type TextRun } from "../gen/pdf.effect.vibe"
 
 module node {
@@ -11,8 +11,8 @@ module node {
     return renderPageAsImage(pdf, pageNumber, { canvasImport: () => import("@napi-rs/canvas"), scale, toDataURL: true })
   }
 
-  export function pngBytes(dataUrl: string): Uint8Array {
-    return Uint8Array.from(Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64"))
+  export function pngBytes(base64: string): Uint8Array {
+    return Uint8Array.from(Buffer.from(base64, "base64"))
   }
 }
 import { openPdf, pngBytes, renderPdfPage } from node
@@ -175,12 +175,15 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
             try: () => renderPdfPage(document, pageNumber, scale),
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page rendering failed.", cause }),
           })
-          if (typeof image !== "string" || !image.startsWith("data:image/")) throw new PdfExtractionFailed({ reason: "Rendered PDF page was not an image." })
+          const rendered = typeof image === "string"
+            ? normalizeDataUrlValue(image, { mediaTypePrefixes: ["image/"], requireBase64: true })
+            : undefined
+          if (!rendered?.data) throw new PdfExtractionFailed({ reason: "Rendered PDF page was not an image." })
           try ensureCurrent(options)
           const ocrPage = options.ocrPage
           if (ocrPage !== undefined) {
             const recognized = try tryPromise({
-              try: () => ocrPage({ pageNumber, pngBytes: pngBytes(image) }),
+              try: () => ocrPage({ pageNumber, pngBytes: pngBytes(rendered.data) }),
               catch: (cause) => new PdfExtractionFailed({ reason: "PDF page OCR failed.", cause }),
             })
             ocrText = recognized.trim() || null

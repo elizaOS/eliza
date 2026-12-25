@@ -1,11 +1,14 @@
 // spec/core/models.md, "Admission checks the complete request without changing its source bytes"
-import type {
-  DecisionAnswer,
-  DecisionImage,
-  DecisionImageMediaType,
-  DecisionParams,
-  DecisionQuestion,
-  DecisionResult,
+import {
+  hasDataUrlScheme,
+  normalizeBase64Value,
+  normalizeDataUrlValue,
+  type DecisionAnswer,
+  type DecisionImage,
+  type DecisionImageMediaType,
+  type DecisionParams,
+  type DecisionQuestion,
+  type DecisionResult,
 } from "@elizaos/core"
 
 export type DecisionJsonValue = DecisionParams["state"]
@@ -22,8 +25,6 @@ export const MAX_CLEF_SMALL_IMAGES = 4
 export const MAX_CLEF_SMALL_IMAGE_BYTES = 8 * 1024 * 1024
 
 const QUESTION_ID_PATTERN = /^[A-Za-z0-9_.-]{1,100}$/
-const DATA_URL_PREFIX_PATTERN = /^data:image\/(?:png|jpeg|jpg|webp);base64,/i
-const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
 const ALLOWED_MEDIA_TYPES: ReadonlySet<string> = new Set([
   "image/png",
   "image/jpeg",
@@ -55,11 +56,6 @@ function hasNonEmptyInstructions(value: unknown): boolean {
   if (Array.isArray(value)) return value.length > 0
   if (typeof value === "object") return Object.keys(value).length > 0
   return true
-}
-
-function decodedBase64Length(base64: string): number {
-  const padding = base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0
-  return Math.max(0, Math.floor((base64.length * 3) / 4) - padding)
 }
 
 export effect function validateOriginUrl(rawUrl: string, provider: string) {
@@ -268,8 +264,10 @@ export effect function encodeDecisionImages(
       base64 = Base64.encode(img.data)
       decodedBytes = img.data.byteLength
     } else if (typeof img.data === "string") {
-      const stripped = img.data.trim().replace(DATA_URL_PREFIX_PATTERN, "").replace(/\s+/g, "")
-      if (stripped.length === 0 || stripped.length % 4 !== 0 || !BASE64_PATTERN.test(stripped)) {
+      const parsed = hasDataUrlScheme(img.data)
+        ? normalizeDataUrlValue(img.data, { mediaTypes: [img.mediaType], requireBase64: true })
+        : normalizeBase64Value(img.data)
+      if (!parsed?.data || parsed.decodedBytes === undefined) {
         throw new DecisionModelFailed({
           provider,
           stage: "validation",
@@ -278,8 +276,8 @@ export effect function encodeDecisionImages(
           retryable: false,
         })
       }
-      base64 = stripped
-      decodedBytes = decodedBase64Length(stripped)
+      base64 = parsed.data
+      decodedBytes = parsed.decodedBytes
     } else {
       throw new DecisionModelFailed({
         provider,
