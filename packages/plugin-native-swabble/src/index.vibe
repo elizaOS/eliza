@@ -172,7 +172,9 @@ export effect function observeWakeWord(lease: () => WakeLease, forward: EventCal
 }
 
 export effect function observeWakeTranscript(lease: () => WakeLease, forward: EventCallback<SwabbleTranscriptEvent>, port: SwabblePlugin = Swabble) {
-  const leaseId = lease().leaseId
+  const currentLease = lease()
+  const leaseId = currentLease.leaseId
+  if (!mayReportWakeObservation(currentLease, leaseId, "FinalWakeTranscript")) throw new SwabbleLeaseRefused()
   let retired = false
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("transcript", (raw) => {
