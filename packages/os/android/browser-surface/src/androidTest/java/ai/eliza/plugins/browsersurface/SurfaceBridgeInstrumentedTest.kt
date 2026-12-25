@@ -36,6 +36,7 @@ import com.getcapacitor.JSObject
 import com.getcapacitor.MessageHandler
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginResult
+import java.lang.ref.WeakReference
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
@@ -656,6 +657,24 @@ class SurfaceBridgeInstrumentedTest {
             call("destroySurface") { put("id", CHILD) }
         }
         assertTrue(quiet(closed))
+    }
+
+    // spec/os/browser/surface/lifecycle.md, "A page's window becomes a surface with its opener's whole policy, and only such a surface closes when its page closes itself"
+    @Test
+    fun aClosedOpenerIsLetGoWhileItsWindowStaysOpen() = SecureSites(instrumentation.context).use {
+        val asked = listen("windowRequested")
+        fun openAndTap(): WeakReference<WebView> {
+            opener("https://opener.site.test/files")
+            return WeakReference(pages().single().also { tap(it, 0.83f) })
+        }
+        val opener = openAndTap()
+        claim(reply(asked))
+        call("destroySurface") { put("id", SURFACE) }
+        awaitTrue("the window keeps its closed opener in memory") {
+            Runtime.getRuntime().gc()
+            opener.get() == null
+        }
+        assertTrue(call("getSurfaceState") { put("id", CHILD) }.getBoolean("exists"))
     }
 
     // spec/os/browser/surface/profiles.md, "Story: Sign the device out of websites"; spec/os/browser/surface/lifecycle.md, "A surface is created with an explicit process and storage policy the device honours, and each id and generation names one surface"

@@ -439,6 +439,7 @@ it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Keep a tapped win
     "SurfaceBridgeInstrumentedTest#aGuardedSurfacesWindowReachesAnotherSiteOnlyWhenApprovedAndHandsARefusedSignInBack",
     "SurfaceBridgeInstrumentedTest#aFileOpenedInANewWindowIsAskedForOnceAndLeavesNoEmptyWindow",
     "SurfaceBridgeInstrumentedTest#aClaimNeverRequestsAWindowsPageAgainAndAWindowOutlivesItsOpener",
+    "SurfaceBridgeInstrumentedTest#aClosedOpenerIsLetGoWhileItsWindowStaysOpen",
     "SurfaceBridgeInstrumentedTest#purgingAProfileClosesTheWindowsItsPagesOpened",
   ])
 }, 600_000)

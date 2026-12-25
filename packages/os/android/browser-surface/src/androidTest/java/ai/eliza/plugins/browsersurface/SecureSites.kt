@@ -111,7 +111,7 @@ internal class SecureSites(private val context: Context) : Closeable {
             else -> "200 OK" to "<!doctype html><meta name=viewport content=\"width=device-width\"><title>$host$path</title>" +
                 "<a href=\"$SIGN_IN\" style=\"position:fixed;inset:0\">sign in</a>"
         }
-        socket.getOutputStream().write(("HTTP/1.1 $status\r\nContent-Type: text/html\r\nContent-Length: ${body.length}\r\n" +
+        socket.getOutputStream().write(("HTTP/1.1 $status\r\nContent-Type: ${if (body.startsWith("%PDF")) "application/pdf" else "text/html"}\r\nContent-Length: ${body.length}\r\n" +
             "Connection: close\r\n\r\n$body").toByteArray())
     }
 
