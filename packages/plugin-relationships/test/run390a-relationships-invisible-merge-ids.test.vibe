@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { addGraphEntity, makeMemoryGraphStoreLayer, mergeEntities, readRelationships } from "../src/index.vibe"
+
+describe("mergeEntities invisible target and source identifiers", () => {
+  it.effect("refuses decorated merge ids, merges clean ids", effect () => {
+    provide makeMemoryGraphStoreLayer() {
+      try addGraphEntity("owner", "ada", "Ada Lovelace")
+      try addGraphEntity("owner", "ada-dup", "Ada L.")
+      let refused = false
+      try { try mergeEntities("owner", "a\u200bda\u2066\u2069\u206a\ufe0f", ["ada-dup"]) } catch { refused = true }
+      try { try mergeEntities("owner", "ada", ["ada\u2066-dup\u2069"]) } catch { refused = refused && true }
+      const merged = try mergeEntities("owner", "ada", ["ada-dup"])
+      const edges = try readRelationships("owner")
+      try Effect.try(() => {
+        assert.isTrue(refused)
+        assert.isTrue(merged)
+        assert.deepStrictEqual(edges, [])
+      })
+    }
+  })
+})
