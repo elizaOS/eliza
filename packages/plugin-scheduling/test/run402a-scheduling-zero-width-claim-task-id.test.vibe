@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { claimScheduledTask, makeMemoryScheduleAnchorsLayer } from "../src/index.vibe"
+import { initial as initialTask } from "../gen/agent__schedule__scheduledTasks.effect.vibe"
+
+describe("scheduling zero-width claim task id", () => {
+  it.effect("claims the scheduled task its zero-width characters hide", effect () => {
+    provide makeMemoryScheduleAnchorsLayer({
+      "task-1": { anchorTask: "task-1", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false },
+    }) {
+      const decision = try claimScheduledTask({
+        task: initialTask, taskId: "task-\u200b\u2066\u2069\u206a\ufe0f1",
+        taskRevision: initialTask.revision, anchorRevision: 1, manual: false,
+      })
+      const again = try claimScheduledTask({
+        task: initialTask, taskId: "task-1",
+        taskRevision: initialTask.revision, anchorRevision: 1, manual: false,
+      })
+      try Effect.try(() => {
+        assert.strictEqual(decision, "ClaimAnchor")
+        assert.strictEqual(again, "ClaimRaced")
+      })
+    }
+  })
+})
