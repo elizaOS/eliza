@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { AsyncContextUnavailableError, asyncContextStorageFactoryFor, asyncHostText, createAsyncContextStorage, registerAsyncContextStorageFactory } from "../src/utils/async-context-storage.vibe"
+
+it("Async context storage reads past its spelling", () => {
+  assert.strictEqual(asyncHostText(" Async\u2066LocalStorage "), "AsyncLocalStorage")
+  assert.strictEqual(asyncHostText("get\u2069Store"), "getStore")
+  assert.strictEqual(asyncHostText("r\u206aun"), "run")
+  class FakeStorage {
+    store: unknown
+    ["get\u2069Store"]() { return this.store }
+    ["r\u206aun"](store: unknown, fn: () => unknown) { this.store = store; return fn() }
+  }
+  const host = { ["pro\u2066cess"]: { ["getBuiltin\u200bModule"]: () => ({ ["Async\u2069LocalStorage"]: FakeStorage }) } }
+  registerAsyncContextStorageFactory(asyncContextStorageFactoryFor(host))
+  try {
+    const storage = createAsyncContextStorage<string>()
+    assert.strictEqual(storage.run("ctx-1", () => storage.getStore()), "ctx-1")
+  } finally {
+    registerAsyncContextStorageFactory(asyncContextStorageFactoryFor(globalThis))
+  }
+  const colliding = { process: { getBuiltinModule: () => ({ AsyncLocalStorage: FakeStorage }) }, "pro\u2066cess": {} }
+  const refusing = asyncContextStorageFactoryFor(colliding)<string>()
+  assert.strictEqual(refusing.getStore(), undefined)
+  assert.throws(() => refusing.run("ctx", () => 1), AsyncContextUnavailableError)
+})

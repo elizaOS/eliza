@@ -6,8 +6,54 @@ export interface AsyncContextStorage<T> {
 
 export type AsyncContextStorageFactory = <T>() => AsyncContextStorage<T>
 
+// eslint-disable-next-line no-control-regex
+export function asyncHostText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+const asyncHostHostCache = new WeakMap<object, unknown>()
+
+export function asyncHostHost(value: unknown): unknown {
+  if (typeof value === "object" && value !== null && asyncHostHostCache.has(value)) return asyncHostHostCache.get(value)
+  if (typeof value !== "object" || value === null) return value
+  const keys = Reflect.ownKeys(value)
+  const protos: object[] = []
+  let proto = Object.getPrototypeOf(value)
+  while (proto !== null && proto !== Object.prototype) { protos.push(proto); proto = Object.getPrototypeOf(proto) }
+  const decorated = (key: string | symbol) => typeof key === "string" && asyncHostText(key) !== key
+  if (!keys.some(decorated) && !protos.some((entry) => Reflect.ownKeys(entry).some(decorated))) return value
+  const cleaned = new Set<string>()
+  for (const key of keys) {
+    if (typeof key !== "string") continue
+    const clean = asyncHostText(key)
+    if (cleaned.has(clean)) { asyncHostHostCache.set(value, null); return null }
+    cleaned.add(clean)
+  }
+  const copy: Record<string, unknown> = Object.create(Object.getPrototypeOf(value))
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor !== undefined) Object.defineProperty(copy, typeof key === "string" ? asyncHostText(key) : key, typeof descriptor.value === "function" ? { ...descriptor, value: descriptor.value.bind(value) } : descriptor)
+  }
+  for (const entry of protos) {
+    for (const key of Reflect.ownKeys(entry)) {
+      if (typeof key !== "string") continue
+      const clean = asyncHostText(key)
+      if (clean === key || clean in copy) continue
+      const descriptor = Object.getOwnPropertyDescriptor(entry, key)
+      if (descriptor !== undefined && typeof descriptor.value === "function") {
+        Object.defineProperty(copy, clean, { ...descriptor, value: descriptor.value.bind(value) })
+      }
+    }
+  }
+  asyncHostHostCache.set(value, copy)
+  return copy
+}
+
+
+
 module platform {
-  import type { AsyncContextStorage, AsyncContextStorageFactory } from "./async-context-storage.vibe"
+  import { asyncHostHost, type AsyncContextStorage, type AsyncContextStorageFactory } from "./async-context-storage.vibe"
 
   export class AsyncContextUnavailableError extends Error {
     constructor() {
@@ -32,14 +78,14 @@ module platform {
 
   /** @throws {never} */
   export function asyncContextStorageFactoryFor(host: unknown): AsyncContextStorageFactory {
-    const runtime = (host as { process?: { getBuiltinModule?: (id: string) => unknown } } | null | undefined)?.process
+    const runtime = (asyncHostHost((asyncHostHost(host) as { process?: unknown } | null | undefined)?.process) as { getBuiltinModule?: (id: string) => unknown } | null | undefined)
     let hooks: unknown
     try {
       hooks = typeof runtime?.getBuiltinModule === "function" ? runtime.getBuiltinModule("node:async_hooks") : undefined
     } catch {
       hooks = undefined
     }
-    const Storage = (hooks as { AsyncLocalStorage?: new () => AsyncContextStorage<unknown> } | undefined)?.AsyncLocalStorage
+    const Storage = (asyncHostHost(hooks) as { AsyncLocalStorage?: new () => AsyncContextStorage<unknown> } | undefined)?.AsyncLocalStorage
     if (typeof Storage !== "function") return refusingStorage
     return <T,>() => new Storage() as AsyncContextStorage<T>
   }
@@ -80,10 +126,13 @@ export function createAsyncContextStorage<T>(): AsyncContextStorage<T> {
   }
   return {
     getStore(): T | undefined {
-      return current().getStore()
+      const storage = asyncHostHost(current()) as AsyncContextStorage<T> | null
+      return storage === null ? undefined : storage.getStore()
     },
     run<R>(store: T, fn: () => R): R {
-      return current().run(store, fn)
+      const storage = asyncHostHost(current()) as AsyncContextStorage<T> | null
+      if (storage === null) throw new AsyncContextUnavailableError()
+      return storage.run(store, fn)
     },
   }
 }
