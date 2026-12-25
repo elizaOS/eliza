@@ -43,7 +43,7 @@ public final class LocalRuntimeSocket {
       JSONObject next = frame(input, id);
       String kind = next.getString("stream");
       if (kind.equals("complete")) {
-        if (next.has("error")) throw new IOException("Agent stream failed");
+        if (failed(next)) throw new IOException("Agent stream failed");
         if (sse) {
           if (buffered.size() != 0 || event.length() != 0) throw new IOException("Agent ended an incomplete event");
         } else if (buffered.size() > 0) response.put("data", new JSONObject(new String(buffered.toByteArray(), StandardCharsets.UTF_8)));
@@ -73,6 +73,11 @@ public final class LocalRuntimeSocket {
         if (buffered.size() + event.length() > bodyLimit) throw new IOException("Agent event is too large");
       }
     }
+  }
+
+  /** A complete frame's failure: an explicit JSON null error names no failure, like an absent key. */
+  static boolean failed(JSONObject frame) {
+    return frame.has("error") && !frame.isNull("error");
   }
 
   private static String send(LocalSocket socket, Path path, String token, String method, String route, String body, int timeout, String mode) throws Exception {
