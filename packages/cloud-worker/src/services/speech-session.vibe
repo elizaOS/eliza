@@ -615,12 +615,17 @@ const observedDayKey = (cache: InferenceCache, user: string, day: number) => cac
 const pendingDailyUse = (cache: InferenceCache) => cache.prefix + 'speech:day:pending'
 const dueDailyUse = (cache: InferenceCache) => cache.prefix + 'speech:day:due'
 const closingSpeechDays = (cache: InferenceCache) => cache.prefix + 'speech:day:closing'
+export function speechDayWritten(value: string): boolean {
+  return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0
+}
+
+const WrittenId = Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(speechDayWritten))
 const decodeDailyUse = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({
-  id: Schema.NonEmptyString, userId: Schema.NonEmptyString, day: Schema.Int, activationNonce: Schema.NonEmptyString,
-  sequence: Schema.Int.check(Schema.isGreaterThan(0)), sessionId: Schema.NonEmptyString, window: Schema.Int.check(Schema.isGreaterThan(0)),
+  id: WrittenId, userId: WrittenId, day: Schema.Int, activationNonce: WrittenId,
+  sequence: Schema.Int.check(Schema.isGreaterThan(0)), sessionId: WrittenId, window: Schema.Int.check(Schema.isGreaterThan(0)),
   admittedAt: Schema.Int, complimentary: Schema.optionalKey(Schema.Boolean)
 })))
-const decodeFrozenDay = Schema.decodeUnknownEffect(Schema.Tuple([Schema.NonEmptyString, Schema.NonEmptyString, Schema.Int, Schema.NonEmptyString, Schema.Int, Schema.Int]))
+const decodeFrozenDay = Schema.decodeUnknownEffect(Schema.Tuple([WrittenId, WrittenId, Schema.Int, WrittenId, Schema.Int, Schema.Int]))
 const consentOwner = (caller: Signed, credential: Credential) => JSON.stringify([caller.userId, caller.organizationId, credential.kind, credential.ref])
 
 effect function cacheCommand(cache: InferenceCache, args: ReadonlyArray<string | number>) {
@@ -640,7 +645,7 @@ export effect function refreshSpeechDay(cache: InferenceCache, userId: string, d
       try releaseSpeechDay({ id: owner.id, userId, day, activationNonce: null, fenceThrough: 0, usedMs: owner.seedMs })
       throw refused("ServiceUnavailable", "NoReason", now + 1000)
     }
-    if (typeof prepared !== "string" || prepared === "") throw refused("ServiceUnavailable")
+    if (typeof prepared !== "string" || !speechDayWritten(prepared)) throw refused("ServiceUnavailable")
     const opened = try activateSpeechDay({ id: owner.id, userId, day, activationNonce: prepared })
     opened.activationNonce
   }
