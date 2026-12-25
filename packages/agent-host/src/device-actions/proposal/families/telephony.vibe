@@ -400,7 +400,7 @@ export function namedThreadRequest(turn: DeviceTurn): string | undefined {
       (channelType !== undefined && channelType !== "DM") || message.content.task !== undefined || message.content.inReplyTo !== undefined ||
       message.content.attachments?.length || observation?.view !== "home" || observation.sensitive !== false ||
       ownerText.length > 180 || /[\r\n\u2028\u2029]/u.test(ownerText) || phoneReadOutOfScope(ownerText)) return undefined
-  if (typeof metadata === "object" && metadata !== null && (Object.hasOwn(metadata, "pendingReviews") || Object.hasOwn(metadata, "replyToMessageId"))) return undefined
+  if (typeof metadata === "object" && metadata !== null && ("pendingReviews" in metadata || "replyToMessageId" in metadata)) return undefined
   const query = /^(?:(?:can|could|would|will) you )?(?:please )?open (?:my |the )?(?:messages|texts|text messages|sms) with (\p{L}[\p{L}\p{M}'’-]*(?: \p{L}[\p{L}\p{M}'’-]*){0,2})[.!?]?$/iu.exec(ownerText.trim())?.[1]
   if (!query || !query.split(" ").every(word => writesContactName(ownerText, word)) ||
       /\b(?:then|also|via|not|except|instead|only|last|latest|previous|sender|today|yesterday|again|read|reply|delete)\b/iu.test(query)) return undefined
@@ -418,7 +418,7 @@ export function namedThreadRequest(turn: DeviceTurn): string | undefined {
 }
 
 export function opensNamedThread(input: unknown, query: string): boolean {
-  if (typeof input !== "object" || input === null || Array.isArray(input) || (Object.hasOwn(input, "recipientKind") && (input as { recipientKind?: unknown }).recipientKind !== "named")) return false
+  if (typeof input !== "object" || input === null || Array.isArray(input) || ("recipientKind" in input && (input as { recipientKind?: unknown }).recipientKind !== "named")) return false
   const operation = readOperation(prepared(input))?.operation
   if (operation?.type !== "sms_compose" || !opensConversation(operation)) return false
   const target = smsComposeTarget(operation)

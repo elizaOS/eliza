@@ -21,7 +21,7 @@ it.effect("telephonyFamily.prepare leaves arrays intact instead of converting th
   })
 })
 
-it.effect("opensNamedThread ignores inherited recipientKind and rejects array inputs", effect () => {
+it.effect("opensNamedThread rejects inherited non-named recipientKind and array inputs", effect () => {
   const validWithInherited = Object.assign(
     Object.create({ recipientKind: "number" }) as Record<string, unknown>,
     {
@@ -38,7 +38,7 @@ it.effect("opensNamedThread ignores inherited recipientKind and rejects array in
   }
 
   try Effect.try(() => {
-    assert.isTrue(opensNamedThread(validWithInherited, "Sam"))
+    assert.isFalse(opensNamedThread(validWithInherited, "Sam"))
     assert.isFalse(opensNamedThread(ownWrongKind, "Sam"))
     assert.isFalse(opensNamedThread(["sms_compose"], "Sam"))
   })
