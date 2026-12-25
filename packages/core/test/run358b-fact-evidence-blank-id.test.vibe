@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { mergeStrongerFactMetadata } from "../src/runtime/fact-write-dedupe.vibe"
+
+it("No fact evidence merges under an id that names nothing", () => {
+  const merged = mergeStrongerFactMetadata({ metadata: { extractionEvidenceIds: ["e1"] } } as never, { metadata: { extractionEvidenceIds: ["  ", "e2"] } } as never)
+  assert.deepStrictEqual((merged as { extractionEvidenceIds?: string[] } | null)?.extractionEvidenceIds, ["e1", "e2"])
+  assert.strictEqual(mergeStrongerFactMetadata({ metadata: {} } as never, { metadata: { extractionEvidenceIds: [" "] } } as never), null)
+})
