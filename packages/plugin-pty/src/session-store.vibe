@@ -35,23 +35,40 @@ export function formatBoundedTail(
   text: string,
   maxChars = 16_000,
   maxLines = 250,
-): { readonly text: string; readonly truncated: boolean; readonly omittedChars: number } {
+  extraOmittedChars = 0,
+): { readonly text: string; readonly body: string; readonly truncated: boolean; readonly omittedChars: number } {
   const allowedChars = boundedOutputSlice(text.length, maxChars)
-  let sliced = allowedChars < text.length ? text.slice(text.length - allowedChars) : text
-  if (sliced.length > 0 && sliced.charCodeAt(0) >= 0xdc00 && sliced.charCodeAt(0) <= 0xdfff) sliced = sliced.slice(1)
-  const lines = sliced.split("\n")
-  if (maxLines > 0 && lines.length > maxLines) {
-    sliced = lines.slice(lines.length - maxLines).join("\n")
+  const extraOmitted = Number.isSafeInteger(extraOmittedChars) && extraOmittedChars > 0 ? extraOmittedChars : 0
+  const sliceTail = (budget: number, lineLimit: number): string => {
+    let sliced = budget < text.length ? text.slice(text.length - Math.max(0, budget)) : text
+    if (sliced.length > 0 && sliced.charCodeAt(0) >= 0xdc00 && sliced.charCodeAt(0) <= 0xdfff) sliced = sliced.slice(1)
+    if (lineLimit >= 0) {
+      const lines = sliced.split("\n")
+      if (lines.length > lineLimit) sliced = lineLimit === 0 ? "" : lines.slice(lines.length - lineLimit).join("\n")
+    }
+    return sliced
   }
-  const omittedChars = text.length - sliced.length
-  if (omittedChars <= 0) {
-    return { text: sliced, truncated: false, omittedChars: 0 }
+  const bodyLineLimit = maxLines > 0 ? maxLines : -1
+  const unprefixed = sliceTail(allowedChars, bodyLineLimit)
+  if (extraOmitted === 0 && unprefixed.length === text.length) {
+    return { text: unprefixed, body: unprefixed, truncated: false, omittedChars: 0 }
   }
-  return {
-    text: `[Truncated ${omittedChars} earlier chars]\n${sliced}`,
-    truncated: true,
-    omittedChars,
+  let budget = allowedChars
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const body = sliceTail(budget, maxLines > 0 ? Math.max(0, maxLines - 1) : -1)
+    const omittedChars = extraOmitted + text.length - body.length
+    const prefix = `[Truncated ${omittedChars} earlier chars]\n`
+    if (prefix.length > allowedChars) {
+      return { text: unprefixed, body: unprefixed, truncated: true, omittedChars: extraOmitted + text.length - unprefixed.length }
+    }
+    if (prefix.length + body.length <= allowedChars) {
+      return { text: `${prefix}${body}`, body, truncated: true, omittedChars }
+    }
+    budget = allowedChars - prefix.length
   }
+  const body = sliceTail(budget, maxLines > 0 ? Math.max(0, maxLines - 1) : -1)
+  const omittedChars = extraOmitted + text.length - body.length
+  return { text: `[Truncated ${omittedChars} earlier chars]\n${body}`, body, truncated: true, omittedChars }
 }
 
 module node {
@@ -545,13 +562,12 @@ module node {
       const clampedCursor = Math.max(0, Math.min(requestedCursor, session.totalOutputChars))
       const sliceIndex = Math.max(0, clampedCursor - session.bufferStartOffset)
       const delta = session.outputBuffer.slice(sliceIndex)
-      const bounded = formatBoundedTail(delta, opts.maxChars ?? 16_000, opts.maxLines ?? 250)
       const droppedFromScrollback = charsLostFromScrollback(clampedCursor, session.bufferStartOffset)
-      const omittedChars = bounded.omittedChars + droppedFromScrollback
-      const body = bounded.truncated ? bounded.text.slice(bounded.text.indexOf("\n") + 1) : bounded.text
+      const bounded = formatBoundedTail(delta, opts.maxChars ?? 16_000, opts.maxLines ?? 250, droppedFromScrollback)
+      const omittedChars = bounded.omittedChars
       return {
         sessionId,
-        output: omittedChars > 0 ? `[Truncated ${omittedChars} earlier chars]\n${body}` : body,
+        output: bounded.text,
         cursor: session.totalOutputChars,
         totalChars: session.totalOutputChars,
         truncated: omittedChars > 0,

@@ -449,8 +449,9 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     fake.ptys[1].emitData("x".repeat(250_000))
     const fromStart = store.readBoundedOutput(b.sessionId, { cursor: 0, maxChars: 1_000_000, maxLines: 0 })
     expect(fromStart?.truncated).toBe(true)
-    expect(fromStart?.omittedChars).toBe(250_006 - 200_000)
-    expect(fromStart?.output.startsWith(`[Truncated ${250_006 - 200_000} earlier chars]\n`)).toBe(true)
+    expect(fromStart?.omittedChars).toBe(250_006 - 200_000 + 32)
+    expect(fromStart?.output.length).toBeLessThanOrEqual(200_000)
+    expect(fromStart?.output.startsWith(`[Truncated ${250_006 - 200_000 + 32} earlier chars]\n`)).toBe(true)
     expect(store.getBufferedOutput(b.sessionId)?.bufferStartOffset).toBe(250_006 - 200_000)
     const exits: SessionExitEvent[] = []
     bridge.on("session_exit", (e) => exits.push(e as SessionExitEvent))
@@ -792,7 +793,10 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(astral.omittedChars).toBe(12)
     expect(bounded.truncated).toBe(true)
     expect(bounded.text.endsWith("TAIL_MARKER")).toBe(true)
-    expect(bounded.text.length).toBeLessThan(1_100)
+    expect(bounded.text.length).toBeLessThanOrEqual(1_000)
+    const lined = formatBoundedTail(Array.from({ length: 20 }, (_, index) => `line${index}`).join("\n"), 10_000, 3)
+    expect(lined.text.split("\n").length).toBeLessThanOrEqual(3)
+    expect(lined.text.endsWith("line19")).toBe(true)
 
     const firstRead = await ptySessionAction.handler(h.runtime, owner, undefined, {
       parameters: { action: "read", sessionId: info.sessionId, maxChars: 500 },
@@ -813,8 +817,9 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
       parameters: { action: "read", sessionId: info.sessionId, cursor: afterDelta, maxChars: 1e9 },
     })
     expect((clampedRead.promptData as { truncated: boolean }).truncated).toBe(true)
-    expect(clampedRead.text?.startsWith("[Truncated 10000 earlier chars]\n")).toBe(true)
-    expect(clampedRead.text?.endsWith("b".repeat(50_000))).toBe(true)
+    expect(clampedRead.text?.startsWith("[Truncated 10032 earlier chars]\n")).toBe(true)
+    expect(clampedRead.text?.length).toBeLessThanOrEqual(50_000)
+    expect(clampedRead.text?.endsWith("b".repeat(49_968))).toBe(true)
 
     const sendPromise = ptySessionAction.handler(h.runtime, owner, undefined, {
       parameters: { action: "send_wait", sessionId: info.sessionId, input: "echo hi\r", pattern: "DONE", waitMs: 500 },
