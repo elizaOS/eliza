@@ -60,7 +60,7 @@ export const PREPARE_MS = 3 * 60 * 60_000;
 /** A command that is not watched, listens on a port and has no client is a server nobody can reach: it gets this long to do something, when its stall window is longer. */
 export const LISTENER_MS = 10 * 60_000;
 /** The CPU time a job's processes must use within its stall window to count as working: 2% of one core, so the timers of a hung process never do. */
-export const stallCpuMs = (stallMs: number) => Math.max(1000, stallMs / 50);
+export const stallCpuMs = (stallMs: number) => Number.isFinite(stallMs) ? Math.max(1000, stallMs / 50) : 1000;
 
 const GO: Verdict = { kind: "go" };
 const stop = (reason: StopReason): Verdict => ({ kind: "stop", reason });
