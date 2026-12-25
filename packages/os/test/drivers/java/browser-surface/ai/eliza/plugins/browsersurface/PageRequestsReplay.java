@@ -1,4 +1,4 @@
-// spec/os/browser/surface/pageRequests.md, "Story: Answer what a page asks, once, only while it is mine"; spec/os/browser/surface/pageRequests.md, "Story: Let a site have the device, my files or a download only as I choose"; spec/os/browser/surface/pageRequests.md, "Story: Leave the page for another app or a full browser only when I choose"
+// spec/os/browser/surface/pageRequests.md, "Story: Answer what a page asks, once, only while it is mine"; spec/os/browser/surface/pageRequests.md, "Story: Let a site have the device, my files or a download only as I choose"; spec/os/browser/surface/pageRequests.md, "Story: Leave the page for another app or a full browser only when I choose"; spec/os/browser/surface/pageRequests.md, "Story: Open a window the page asks for, and come back from it"
 package ai.eliza.plugins.browsersurface;
 
 import java.io.BufferedReader;
@@ -28,20 +28,20 @@ public final class PageRequestsReplay {
     }
 
     private record Policy(String process, String storage, String key, String layer, boolean answersRequests, boolean interceptsNavigation,
-            boolean loginFields) {
+            boolean loginFields, boolean childWindows) {
         static Policy of(Object raw) {
             Map<?, ?> m = (Map<?, ?>) raw;
             Map<?, ?> storage = (Map<?, ?>) m.get("storage");
             return new Policy((String) m.get("process"), (String) storage.get("tag"), (String) storage.get("key"), (String) m.get("layer"),
                     (Boolean) m.get("answersRequests"), (Boolean) m.get("interceptsNavigation"),
-                    (Boolean) m.get("loginFields"));
+                    (Boolean) m.get("loginFields"), (Boolean) m.get("childWindows"));
         }
 
         String json() {
             String store = key == null ? "{\"tag\":" + quote(storage) + "}" : "{\"tag\":" + quote(storage) + ",\"key\":" + quote(key) + "}";
             return "{\"process\":" + quote(process) + ",\"storage\":" + store + ",\"layer\":" + quote(layer)
                     + ",\"answersRequests\":" + answersRequests + ",\"interceptsNavigation\":" + interceptsNavigation
-                    + ",\"loginFields\":" + loginFields + "}";
+                    + ",\"loginFields\":" + loginFields + ",\"childWindows\":" + childWindows + "}";
         }
     }
 
@@ -50,19 +50,21 @@ public final class PageRequestsReplay {
         final Realm realm;
         final long gen;
         final Policy policy;
+        final boolean fromWindow;
         boolean presented, paused;
         String href;
 
-        Surface(String id, Realm realm, long gen, Policy policy, String href) {
+        Surface(String id, Realm realm, long gen, Policy policy, boolean fromWindow, String href) {
             this.id = id;
             this.realm = realm;
             this.gen = gen;
             this.policy = policy;
+            this.fromWindow = fromWindow;
             this.href = href;
         }
 
         String json() {
-            return "{\"id\":" + quote(id) + ",\"realm\":" + realm.json() + ",\"gen\":" + gen + ",\"policy\":" + policy.json()
+            return "{\"id\":" + quote(id) + ",\"realm\":" + realm.json() + ",\"gen\":" + gen + ",\"policy\":" + policy.json() + ",\"fromWindow\":" + fromWindow
                     + ",\"presented\":" + presented + ",\"paused\":" + paused + ",\"hostRectsSet\":false"
                     + ",\"bounds\":{\"x\":0,\"y\":0,\"width\":0,\"height\":0}"
                     + ",\"clip\":{\"x\":0,\"y\":0,\"width\":0,\"height\":0,\"topLeft\":0,\"topRight\":0,\"bottomRight\":0,\"bottomLeft\":0}"
@@ -137,11 +139,11 @@ public final class PageRequestsReplay {
     }
 
     private static boolean shownOnly(String kind) {
-        return !kind.equals("OtherApp") && !kind.equals("BlockedSignIn");
+        return !kind.equals("OtherApp") && !kind.equals("BlockedSignIn") && !kind.equals("NewWindow");
     }
 
     private static boolean oneAtATime(String kind) {
-        return !kind.equals("Dialog") && !kind.equals("SitePermission");
+        return !kind.equals("Dialog") && !kind.equals("SitePermission") && !kind.equals("NewWindow");
     }
 
     private static String ended(String kind) {
@@ -149,7 +151,7 @@ public final class PageRequestsReplay {
             case "Dialog" -> "DialogCancelled";
             case "FileChoice" -> "NoFiles";
             case "SitePermission" -> "PermissionAnswered:Ended";
-            case "Download", "OtherApp", "BlockedSignIn" -> "Dismissed";
+            case "Download", "OtherApp", "BlockedSignIn", "NewWindow" -> "Dismissed";
             default -> throw new IllegalArgumentException("unknown request kind " + kind);
         };
     }
@@ -159,7 +161,7 @@ public final class PageRequestsReplay {
     }
 
     private static boolean allowedOn(Surface x, String kind) {
-        return x.policy.answersRequests() && (!shownOnly(kind) || x.presented) && (!kind.equals("Dialog") || !x.paused);
+        return (kind.equals("NewWindow") ? x.policy.childWindows() : x.policy.answersRequests()) && (!shownOnly(kind) || x.presented) && (!kind.equals("Dialog") || !x.paused);
     }
 
     private boolean mayHold(Request r) {
@@ -181,6 +183,7 @@ public final class PageRequestsReplay {
             case "Download" -> answers && x.presented && new BrowserPageHandoffs.Download(SITE + "/report.pdf", "report.pdf", "application/pdf", -1).url != null;
             case "OtherApp" -> answers && BrowserExternalLinkPolicy.decide(TAPPED_LINK, true, null, null, null, "ai.eliza.host", Set.of()) != BrowserExternalLinkPolicy.Handoff.REFUSE;
             case "BlockedSignIn" -> answers;
+            case "NewWindow" -> BrowserPageHandoffs.dialogMayWait(x.policy.childWindows(), foregrounded(x), waiting);
             default -> throw new IllegalArgumentException("unknown request kind " + kind);
         };
     }
@@ -203,8 +206,12 @@ public final class PageRequestsReplay {
     }
 
     private Request waitingOn(Map<?, ?> e, String kind) {
+        return waitingOn(e, "id", kind);
+    }
+
+    private Request waitingOn(Map<?, ?> e, String name, String kind) {
         Realm realm = Realm.of(e.get("realm"));
-        String id = (String) e.get("id");
+        String id = (String) e.get(name);
         long request = (Long) e.get("request");
         if (!owns(realm, id)) return null;
         for (Request r : requests)
@@ -260,10 +267,26 @@ public final class PageRequestsReplay {
                 Realm realm = Realm.of(e.get("realm"));
                 String id = (String) e.get("id");
                 Policy policy = Policy.of(e.get("policy"));
-                boolean validStorage = !(policy.storage().equals("KeyedProfile") && "".equals(policy.key()));
+                boolean validStorage = !(policy.storage().equals("KeyedProfile") && "".equals(policy.key()))
+                        && !(policy.childWindows() && policy.storage().equals("FreshProfile"));
                 if (!admits(realm) || id.isEmpty() || surface(id) != null || !honoured(policy) || !validStorage) return false;
-                surfaces.add(new Surface(id, realm, ++surfacesIssued, policy, (String) e.get("url")));
+                surfaces.add(new Surface(id, realm, ++surfacesIssued, policy, false, (String) e.get("url")));
                 endUnheld();
+            }
+            case "claimWindow" -> {
+                Realm realm = Realm.of(e.get("realm"));
+                String id = (String) e.get("id");
+                Request r = waitingOn(e, "opener", "NewWindow");
+                if (r == null || id.isEmpty() || surface(id) != null) return false;
+                Surface opener = surface(r.surface);
+                if (!opener.policy.equals(Policy.of(e.get("policy")))) return false;
+                r.status = "Claimed";
+                surfaces.add(new Surface(id, realm, ++surfacesIssued, opener.policy, true, ""));
+            }
+            case "windowExpired" -> {
+                Request r = withStatus((Long) e.get("request"), "Waiting");
+                if (r == null || !r.kind.equals("NewWindow")) return false;
+                r.status = "Dismissed";
             }
             case "presentSurface" -> {
                 Realm realm = Realm.of(e.get("realm"));
@@ -295,11 +318,13 @@ public final class PageRequestsReplay {
                 withdrawn(gone);
                 out.add("{\"tag\":\"Started\",\"surface\":" + quote(id) + ",\"href\":" + quote(href) + "}");
             }
-            case "pageAsks" -> {
+            case "pageAsks", "pageOpensWindow" -> {
+                boolean window = type.equals("pageOpensWindow");
                 String id = (String) e.get("id");
-                String kind = (String) e.get("kind");
+                String kind = window ? "NewWindow" : (String) e.get("kind");
                 Surface x = surface(id);
-                if (x == null) return false;
+                if (x == null || window != kind.equals("NewWindow")) return false;
+                if (window && !((Boolean) e.get("tapped") && x.policy.childWindows() && foregrounded(x))) return false;
                 int waiting = 0;
                 for (Request r : requests) if (r.gen == x.gen && r.kind.equals(kind) && active(r.status)) waiting++;
                 boolean held = holds(x, kind, waiting);

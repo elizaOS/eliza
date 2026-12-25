@@ -249,7 +249,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
     override fun handleOnDestroy() {
         keyboardListener?.let { activity.window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(it) }
         keyboardListener = null
-        surfaces.forEach { (id, surface) -> disposeSurface(id, surface) }
+        surfaces.toMap().forEach { (id, surface) -> disposeSurface(id, surface) }
         surfaces.clear()
         filePicker?.unregister()
         filePicker = null
@@ -369,6 +369,10 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         const val PROFILE_PREFS = "eliza_browser_surface_profiles"
         const val DOWNLOAD_PREFS = "eliza_browser_surface_downloads"
         const val SIDE_SHEET_BREAKPOINT_DP = 600
+        const val WINDOW_ADDRESS_MS = 1_000L
+        const val WINDOW_HELD_MS = 10_000L
+        val WINDOW_POLICY = listOf("process", "storage", "profileKey", "layer", "interceptNavigation", "answersRequests", "loginFields",
+            "childWindows", "purpose")
     }
 
     /** A page's file input, waiting for `answerFileChooser`. */
@@ -451,8 +455,21 @@ class ElizaSurfaceManagerPlugin : Plugin() {
          */
         val answersRequests: Boolean,
         val loginFields: Boolean,
+        val childWindows: Boolean,
         val manualSignIn: Boolean,
     )
+
+    private class SurfaceName(var id: String)
+
+    // spec/os/browser/surface/pageRequests.md, "Story: Open a window the page asks for, and come back from it"
+    private class OpenedWindow(val opener: Surface) {
+        @Volatile
+        var held = true
+        var reported = false
+        var asked: (() -> Unit)? = null
+    }
+
+    private class SurfaceRefusal(override val message: String, val code: String?, override val cause: Exception?) : Exception(message, cause)
 
     private class SiteLogin(val fields: BrowserLoginFields, var committedUrl: String? = null)
 
@@ -470,6 +487,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
     }
 
     private data class Surface(
+        val name: SurfaceName,
         val container: OccludingSurfaceLayout,
         val webView: WebView,
         val policy: SurfacePolicy,
@@ -477,9 +495,11 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         val session: String,
         val epoch: Long,
         val profileName: String?,
-        var foregrounded: Boolean,
+        val window: OpenedWindow? = null,
+        val effects: BrowserEffectWatch,
+        var foregrounded: Boolean = false,
         var control: SurfaceControlChannel? = null,
-        val login: SiteLogin? = null,
+        var login: SiteLogin? = null,
         var disposed: Boolean = false,
         var pageRevision: Long = 0,
         var historyObservation: HistoryObservation? = null,
@@ -667,7 +687,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         operation: String,
     ): Surface? {
         val surface = surfaces[id]
-        if (surface == null) {
+        if (surface == null || surface.window?.held == true) {
             call.reject("no surface $id")
             return null
         }
@@ -806,6 +826,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             surface.container.removeView(surface.webView)
             surface.webView.destroy()
             surface.disposed = true
+            mainHandler.removeCallbacksAndMessages(surface.name)
             surfaces.remove(id)
             if (surface.policy.layer == SurfaceLayer.BELOW_HOST) releaseUnusedRouter()
             if (live) notifyListeners("surfaceClosed", surfaceEvent(id, surface).apply { put("reason", "profile-purged") })
@@ -813,10 +834,12 @@ class ElizaSurfaceManagerPlugin : Plugin() {
     }
 
     private fun isLive(surface: Surface): Boolean =
-        !surface.disposed && activeOwners.isActive(NativeOwnerIdentity(surface.owner, surface.session, surface.epoch))
+        !surface.disposed && surface.window?.held != true &&
+            activeOwners.isActive(NativeOwnerIdentity(surface.owner, surface.session, surface.epoch))
 
-    private fun loginSnapshot(id: String, webView: WebView): BrowserFieldOrigin.TabSnapshot {
-        val surface = surfaces[id]?.takeIf { it.webView === webView && isLive(it) }
+    private fun loginSnapshot(page: Surface): BrowserFieldOrigin.TabSnapshot {
+        val webView = page.webView
+        val surface = page.takeIf { surfaces[it.name.id] === it && isLive(it) }
         val login = surface?.login
         val state = BrowserAutofillEligibility.TabState().apply {
             paused = surface?.paused != false || !activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -1137,6 +1160,19 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         userGesture: Boolean,
         from: String? = surface.askedUrl ?: shownUrl(surface),
     ): Boolean {
+        val window = surface.window ?: return tellHandOff(id, surface, target, userGesture, from)
+        val opener = window.opener
+        when (BrowserPageHandoffs.windowLoad(window.held, isLive(opener), target)) {
+            BrowserPageHandoffs.WindowLoad.LOAD -> return !window.held && tellHandOff(id, surface, target, userGesture, from)
+            BrowserPageHandoffs.WindowLoad.HAND_BACK ->
+                tellHandOff(opener.name.id, opener, target, userGesture || (window.held && !window.reported), shownUrl(opener))
+            BrowserPageHandoffs.WindowLoad.REFUSE -> Unit
+        }
+        closeWindow(surface, "handed-back")
+        return true
+    }
+
+    private fun tellHandOff(id: String, surface: Surface, target: String, userGesture: Boolean, from: String?): Boolean {
         BrowserPageHandoffs.identityProvider(target)?.let { provider ->
             val requestId = UUID.randomUUID().toString()
             val site = BrowserSurfaceRequests.openableAddress(from, null, false, bridge.webView.url)
@@ -1214,12 +1250,129 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         return true
     }
 
+    private fun requestNavigation(surface: Surface, url: String, redirect: Boolean, userGesture: Boolean, method: String) {
+        surface.window?.takeIf { it.held }?.let {
+            it.asked = { requestNavigation(surface, url, redirect, userGesture, method) }
+            reportWindow(surface, url)
+            return
+        }
+        if (!isLive(surface)) return
+        notifyListeners("navigationRequested", surfaceEvent(surface.name.id, surface).apply {
+            put("url", url)
+            put("redirect", redirect)
+            put("userGesture", userGesture)
+            // A held POST is not replayed: navigate() loads the address with GET.
+            put("method", method)
+        })
+    }
+
+    private fun holdWindow(opener: Surface, message: android.os.Message): Boolean {
+        val transport = message.obj as? WebView.WebViewTransport ?: return false
+        val waiting = surfaces.values.count { it.window?.held == true && it.window.opener === opener }
+        if (!hasListeners("windowRequested") ||
+            !BrowserPageHandoffs.dialogMayWait(isLive(opener), opener.foregrounded && !opener.paused, waiting)) return false
+        val name = SurfaceName(UUID.randomUUID().toString())
+        val surface = try {
+            openPage(name, opener.policy, NativeOwnerIdentity(opener.owner, opener.session, opener.epoch),
+                opener.webView.settings.textZoom, OpenedWindow(opener))
+        } catch (error: SurfaceRefusal) {
+            // error-policy:J1 A window this device cannot hold under the opener's policy is refused to the page.
+            Log.w(TAG, "Could not hold a page's new window", error)
+            return false
+        }
+        surfaces[name.id] = surface
+        transport.webView = surface.webView
+        message.sendToTarget()
+        // spec/os/browser/surface/lifecycle.md, "A page's window becomes a surface with its opener's whole policy, and only such a surface closes when its page closes itself"
+        mainHandler.post {
+            if (surface.disposed) return@post
+            try {
+                attachPage(surface)
+            } catch (error: Exception) {
+                // error-policy:J1 A window whose controls cannot be installed is never shown.
+                Log.w(TAG, "Could not install controls on a page's new window", error)
+                dropWindow(surface)
+            }
+        }
+        HandlerCompat.postDelayed(mainHandler, { reportWindow(surface, null) }, name, WINDOW_ADDRESS_MS)
+        HandlerCompat.postDelayed(mainHandler, { dropWindow(surface) }, name, WINDOW_HELD_MS)
+        return true
+    }
+
+    private fun reportWindow(surface: Surface, url: String?) {
+        val window = surface.window ?: return
+        if (!window.held || window.reported || surface.disposed) return
+        window.reported = true
+        if (isLive(window.opener)) notifyListeners("windowRequested", surfaceEvent(window.opener.name.id, window.opener).apply {
+            put("windowId", surface.name.id)
+            put("url", url ?: JSObject.NULL)
+        })
+    }
+
+    private fun claimWindow(call: PluginCall, id: String, windowId: String, url: String?, textZoom: Int?) {
+        if (WINDOW_POLICY.any(call.data::has)) {
+            call.reject("A page's own window keeps its opener's options", "INVALID_REQUEST")
+            return
+        }
+        activity.runOnUiThread {
+            val identity = requireActiveIdentity(call, "createSurface") ?: return@runOnUiThread
+            val surface = surfaces[windowId]?.takeIf {
+                it.window?.held == true && NativeOwnerIdentity(it.owner, it.session, it.epoch) == identity
+            }
+            val window = surface?.window ?: run {
+                call.reject("No window of a page waits under this id", "WINDOW_UNAVAILABLE")
+                return@runOnUiThread
+            }
+            if (id != windowId && surfaces.containsKey(id)) {
+                call.reject("surface $id already exists with different owner/session/policy")
+                return@runOnUiThread
+            }
+            surfaces.remove(windowId)
+            surface.name.id = id
+            surfaces[id] = surface
+            window.held = false
+            mainHandler.removeCallbacksAndMessages(surface.name)
+            textZoom?.let { surface.webView.settings.textZoom = it }
+            surface.requestedUrl = url
+            call.resolve(createdAnswer(surface))
+            val asked = window.asked
+            window.asked = null
+            if (url != null && (asked != null || !BrowserNavigationPolicy.sameAddress(url, surface.mainRequest.get()))) {
+                loadAsked(id, surface, url, false)
+            } else {
+                asked?.invoke()
+            }
+            if (isLive(surface) && shownUrl(surface) != null) notifyListeners("navigationChanged", surfaceState(id, surface))
+        }
+    }
+
+    private fun closeWindow(surface: Surface, reason: String) {
+        mainHandler.post {
+            val id = surface.name.id
+            if (surfaces[id] !== surface) return@post
+            val live = isLive(surface)
+            disposeSurface(id, surface)
+            surfaces.remove(id)
+            if (live) notifyListeners("surfaceClosed", surfaceEvent(id, surface).apply { put("reason", reason) })
+        }
+    }
+
+    private fun dropWindows(opener: Surface) {
+        surfaces.values.filter { it.window?.held == true && it.window.opener === opener }.forEach(::dropWindow)
+    }
+
+    private fun dropWindow(surface: Surface) {
+        disposeSurface(surface.name.id, surface)
+        surfaces.remove(surface.name.id)
+    }
+
     private fun stopHostSaves(surface: Surface) {
         surface.hostSaves.toList().forEach { it.run() }
         surface.hostSaves.clear()
     }
 
     private fun disposeSurface(id: String, surface: Surface) {
+        dropWindows(surface)
         closeRequests(id, surface)
         stopHostSaves(surface)
         surface.pendingExternalLink = null
@@ -1236,6 +1389,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             surface.container.removeView(surface.webView)
             surface.webView.destroy()
             surface.disposed = true
+            mainHandler.removeCallbacksAndMessages(surface.name)
             if (surface.policy.layer == SurfaceLayer.BELOW_HOST) releaseUnusedRouter()
         }
         releaseProfile(surface)
@@ -1247,6 +1401,14 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             call.reject("createSurface requires an id")
             return
         }
+        val url = call.getString("url")
+        val requestedZoom = call.data.opt("textZoom").takeUnless { it == JSONObject.NULL }
+        val textZoom = textZoom(requestedZoom)
+        if (requestedZoom != null && textZoom == null) {
+            call.reject("createSurface textZoom must be a whole percentage from 50 to 300", "INVALID_REQUEST")
+            return
+        }
+        call.getString("windowId")?.let { return claimWindow(call, id, it, url, textZoom) }
         val process = call.getString("process")
         if (process != "isolated" && process != "shared") {
             call.reject("createSurface requires an explicit process policy (isolated|shared)")
@@ -1257,15 +1419,8 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             call.reject("createSurface requires an explicit storage policy (isolated|shared)")
             return
         }
-        val url = call.getString("url")
         val interceptNavigation = call.getBoolean("interceptNavigation", false) ?: false
         val answersRequests = call.getBoolean("answersRequests", false) ?: false
-        val requestedZoom = call.data.opt("textZoom").takeUnless { it == JSONObject.NULL }
-        val textZoom = textZoom(requestedZoom)
-        if (requestedZoom != null && textZoom == null) {
-            call.reject("createSurface textZoom must be a whole percentage from 50 to 300", "INVALID_REQUEST")
-            return
-        }
         val profileKey = call.getString("profileKey")
         val purpose = call.data.opt("purpose")
         val manualSignIn = purpose == "manual-sign-in"
@@ -1274,8 +1429,13 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             return
         }
         val loginFields = call.getBoolean("loginFields", false) ?: false
+        val childWindows = call.getBoolean("childWindows", false) ?: false
+        if (childWindows && storage == "isolated" && profileKey == null) {
+            call.reject("childWindows needs a profileKey or shared storage", "INVALID_REQUEST")
+            return
+        }
         if (manualSignIn && (process != "isolated" || storage != "isolated" || profileKey != null ||
-                interceptNavigation || answersRequests || loginFields || (url != null && !admitsSignInAddress(url)))) {
+                interceptNavigation || answersRequests || loginFields || childWindows || (url != null && !admitsSignInAddress(url)))) {
             call.reject("Manual sign-in requires an isolated temporary HTTPS surface", "INVALID_REQUEST")
             return
         }
@@ -1291,7 +1451,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             call.reject("createSurface layer must be above-host or below-host")
             return
         }
-        val policy = SurfacePolicy(process, storage, profileKey, layer, interceptNavigation, answersRequests, loginFields, manualSignIn)
+        val policy = SurfacePolicy(process, storage, profileKey, layer, interceptNavigation, answersRequests, loginFields, childWindows, manualSignIn)
 
         activity.runOnUiThread {
             val identity = requireActiveIdentity(call, "createSurface") ?: return@runOnUiThread
@@ -1322,553 +1482,555 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                 call.resolve(createdAnswer(existing))
                 return@runOnUiThread
             }
-            val host = findNearestFrameLayoutAncestor(bridge.webView) ?: run {
-                call.reject("host webview has no FrameLayout ancestor to attach the surface to")
+            val surface = try {
+                openPage(SurfaceName(id), policy, identity, textZoom, null)
+            } catch (error: SurfaceRefusal) {
+                call.reject(error.message, error.code, error.cause)
                 return@runOnUiThread
             }
-
-            val branch = hostBranch(host, bridge.webView) ?: run {
-                call.reject("host webview is not inside its FrameLayout ancestor")
-                return@runOnUiThread
-            }
-            val container = OccludingSurfaceLayout(activity, layer)
-            val webView = if (manualSignIn || loginFields) AttestedLoginWebView(activity) else WebView(activity)
-            val gate = BrowserMainFrameGate()
-            // The latest main-frame address requested (any thread), which tells a page's own
-            // certificate error from a subresource's.
-            val mainRequest = AtomicReference<String?>()
-            // Every frame's requests after a task effect (SurfaceControlChannel arms it).
-            val effects = BrowserEffectWatch()
-            webView.webViewClient = object : WebViewClient() {
-                // loadUrl() (the host's navigate) never reaches this callback, so an approved
-                // address is not intercepted again. POST form submissions do not reach it either;
-                // shouldInterceptRequest holds those. A server redirect does: one that continues
-                // the host's approved navigation goes on; any other is decided like a link, and a
-                // held redirect ends that approval (BrowserMainFrameGate).
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val surface = surfaces[id]
-                    if (surface == null || surface.webView !== view) return false
-                    val target = request.url.toString()
-                    if (request.isForMainFrame && manualSignIn && !admitsSignInAddress(target)) return true
-                    val redirect = request.isRedirect && request.isForMainFrame
-                    val from = if (redirect) surface.askedUrl ?: shownUrl(surface) else shownUrl(surface)
-                    if (request.isForMainFrame && handOff(id, surface, target, request.hasGesture(), from)) {
-                        if (redirect) endAsked(surface)
-                        return true
-                    }
-                    if (request.isForMainFrame && request.hasGesture() && !redirect && surface.upgrading == null) surface.upgrades.asked()
-                    if (redirect) surface.upgrading = null
-                    val address = if (request.isForMainFrame) SecureUpgrades.secureVersion(target, ::cleartextPermitted) ?: target else target
-                    fun allow(): Boolean {
-                        if (request.isForMainFrame && !redirect) surface.askedUrl = null
-                        if (address == target) return false
-                        if (stopped(id, surface, target, surface.upgrades.next(target, ::cleartextPermitted))) return true
-                        loadAddress(id, surface, target, request.hasGesture(), false)
-                        return true
-                    }
-                    if (request.isForMainFrame) mainRequest.set(address)
-                    if (!surface.policy.interceptNavigation) return allow()
-                    if (redirect && surface.gate.redirect(target)) return allow()
-                    fun hold() {
-                        if (!redirect) return
-                        surface.gate.settle(null)
-                        endAsked(surface)
-                    }
-                    return when (BrowserNavigationPolicy.decide(view.url, address, request.isForMainFrame)) {
-                        BrowserNavigationPolicy.Decision.ALLOW -> allow()
-                        BrowserNavigationPolicy.Decision.BLOCK -> {
-                            hold()
-                            true
-                        }
-                        BrowserNavigationPolicy.Decision.REQUEST -> {
-                            hold()
-                            if (isLive(surface)) {
-                                notifyListeners("navigationRequested", surfaceEvent(id, surface).apply {
-                                    put("url", target)
-                                    put("redirect", request.isRedirect)
-                                    put("userGesture", request.hasGesture())
-                                    put("method", "GET")
-                                })
-                            }
-                            true
-                        }
-                    }
-                }
-
-                // Network thread. A main-frame request to an origin the host has not approved
-                // gets a local empty 204, which ends the navigation without sending anything.
-                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                    val now = System.currentTimeMillis()
-                    if (request.isForMainFrame && manualSignIn && !admitsSignInAddress(request.url.toString())) {
-                        return WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(),
-                            ByteArrayInputStream(ByteArray(0)))
-                    }
-                    if (request.isForMainFrame) mainRequest.set(request.url.toString())
-                    if (manualSignIn) return null
-                    if (!interceptNavigation || !request.isForMainFrame) {
-                        effects.observe(request.url.toString(), request.method, request.isForMainFrame, now,
-                            request.requestHeaders?.get("Accept"))
-                        return null
-                    }
-                    val target = request.url.toString()
-                    if (gate.admit(target)) {
-                        effects.observe(target, request.method, true, now)
-                        return null
-                    }
-                    val method = request.method ?: "GET"
-                    val gesture = request.hasGesture()
-                    view.post {
-                        val surface = surfaces[id]
-                        if (surface != null && surface.webView === view && isLive(surface)) {
-                            notifyListeners("navigationRequested", surfaceEvent(id, surface).apply {
-                                put("url", target)
-                                put("redirect", false)
-                                put("userGesture", gesture)
-                                // A held POST is not replayed: navigate() loads the address with GET.
-                                put("method", method.uppercase())
-                            })
-                        }
-                    }
-                    return WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(),
-                        ByteArrayInputStream(ByteArray(0)))
-                }
-
-                override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                    effects.close(System.currentTimeMillis())
-                    surfaces.values.firstOrNull { it.webView === view }?.let {
-                        it.control?.interrupt("The native page navigated", navigation = true)
-                        revokeLogin(it)
-                        it.login?.committedUrl = null
-                        it.historyObservation = null
-                        it.pageRevision += 1
-                        it.pageError = null
-                        it.failedUrl = null
-                        it.movedTooOften = null
-                        // The error page of a blocked address commits at that address.
-                        if (it.securityBlocked != url) {
-                            it.securityBlocked = null
-                            it.flaggedUnsafe = false
-                        }
-                        it.insecureOnly?.let { insecure ->
-                            if (url != insecure.address && url != insecure.secure) it.insecureOnly = null
-                        }
-                        it.askedUrl = null
-                        closeRequests(id, it)
-                        it.pendingExternalLink = null
-                        it.pendingIdentityProvider = null
-                        // A capture grant's autoplay lasts for its page only (finishSitePermission).
-                        view.settings.mediaPlaybackRequiresUserGesture = true
-                        // WebView starts pages for the main frame only. After closeRequests, so the
-                        // host hears every sitePermissionWithdrawn this start caused before it.
-                        val reportedUrl = surfaceAddress(it, url)
-                        if (reportedUrl != null && surfaces[id] === it && isLive(it)) {
-                            notifyListeners("pageStarted", surfaceEvent(id, it).apply { put("url", reportedUrl) })
-                        }
-                    }
-                    gate.commit(url)
-                }
-
-                override fun onPageCommitVisible(view: WebView, url: String) {
-                    val surface = surfaces[id]?.takeIf { it.webView === view && isLive(it) } ?: return
-                    if (surface.blockRetried && surface.securityBlocked == url && surface.pageError == null) {
-                        surface.securityBlocked = null
-                        surface.flaggedUnsafe = false
-                        notifyListeners("navigationChanged", surfaceState(id, surface))
-                    }
-                    val login = surface.login ?: return
-                    if (view.url == url && admitsSignInAddress(url) && pageFailure(surface) == null) {
-                        login.committedUrl = url
-                        login.fields.retry()
-                    }
-                }
-
-                // History traversal must never silently resubmit a payment/form POST.
-                override fun onFormResubmission(view: WebView, dontResend: android.os.Message, resend: android.os.Message) {
-                    dontResend.sendToTarget()
-                }
-
-                // A certificate error is never passed. The page's own is reported so the host can
-                // show a security block; a subresource's only fails that resource.
-                override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
-                    handler.cancel()
-                    val surface = surfaces[id] ?: return
-                    if (surface.webView !== view || error.url != mainRequest.get()) return
-                    surface.upgrading = null
-                    reportSecurityBlock(id, surface, error.url, false)
-                }
-
-                @androidx.annotation.RequiresApi(Build.VERSION_CODES.O_MR1)
-                override fun onSafeBrowsingHit(view: WebView, request: WebResourceRequest, threatType: Int, callback: SafeBrowsingResponse) {
-                    callback.backToSafety(false)
-                    val surface = surfaces[id]?.takeIf { it.webView === view } ?: return
-                    val flagged = request.url.toString()
-                    reportSecurityBlock(id, surface, if (request.isForMainFrame) flagged else view.url ?: flagged, true)
-                }
-
-                // A pinch changes the scale every frame, so the host hears once it settles.
-                override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
-                    val surface = surfaces[id] ?: return
-                    val scale = BrowserSurfaceRequests.pageScale(newScale, density())
-                    if (surface.webView !== view || scale == surface.pageScale) return
-                    surface.pageScale = scale
-                    mainHandler.removeCallbacksAndMessages(surface)
-                    HandlerCompat.postDelayed(mainHandler, {
-                        if (surfaces[id] === surface && isLive(surface)) notifyListeners("navigationChanged", surfaceState(id, surface))
-                    }, surface, 150)
-                }
-
-                // WebView follows a refused certificate with a generic error; pageFailure reports the certificate.
-                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                    if (!request.isForMainFrame) return
-                    val surface = surfaces.values.firstOrNull { it.webView === view } ?: return
-                    val reason = error.description.toString()
-                    val failed = request.url.toString()
-                    surface.pageError = reason
-                    surface.failedUrl = failed
-                    surface.movedTooOften = null
-                    surface.askedUrl = null
-                    revokeLogin(surface)
-                    surface.login?.committedUrl = null
-                    if (!surface.policy.manualSignIn && surface.securityBlocked == null) {
-                        SecureUpgrades.insecureOnly(failed, reason, surface.upgrading)?.let { reportInsecureOnly(id, surface, it, failed) }
-                    }
-                }
-
-                override fun onPageFinished(view: WebView, url: String) {
-                    if (BrowserNavigationPolicy.sameDocument(url, mainRequest.get())) gate.settle(url)
-                    val surface = surfaces[id] ?: return
-                    if (surface.webView !== view || surface.disposed) return
-                    if (url == mainRequest.get() || BrowserNavigationPolicy.sameAddress(url, surface.askedUrl)) endAsked(surface)
-                    if (view.url != url && surface.failedUrl != url) return
-                    if (url == mainRequest.get() && pageFailure(surface) == null) surface.upgrades.loaded()
-                    surface.upgrading = null
-                    if (!isLive(surface)) return
-                    surface.login?.fields?.retry()
-                    notifyListeners("navigationChanged", surfaceState(id, surface))
-                }
-
-                // Same-document moves (pushState, fragments) change the address and history
-                // without a page load; the host re-reads state as it does after a load.
-                override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-                    val surface = surfaces[id] ?: return
-                    if (surface.webView !== view) return
-                    surface.historyObservation = null
-                    surface.pageRevision += 1
-                    surface.login?.let { login ->
-                        val previous = login.committedUrl
-                        if (previous != null) {
-                            revokeLogin(surface)
-                            login.committedUrl = url?.takeIf {
-                                !isReload && view.progress == 100 && pageFailure(surface) == null &&
-                                    BrowserWebOrigin.sameOrigin(previous, it) && view.url == it
-                            }
-                        }
-                    }
-                    if (isReload || !isLive(surface) || view.progress < 100) return
-                    gate.commit(url)
-                    notifyListeners("navigationChanged", surfaceState(id, surface))
-                }
-
-                // Returning true keeps the host activity alive when this page's renderer crashes or
-                // Android reclaims it. The WebView is unusable afterwards, so only its surface closes.
-                // Android calls this only on API 26+, where RenderProcessGoneDetail exists.
-                @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
-                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                    val surface = surfaces[id]
-                    if (surface == null || surface.webView !== view) {
-                        (view.parent as? ViewGroup)?.removeView(view)
-                        view.destroy()
-                        return true
-                    }
-                    val url = view.url
-                    val live = isLive(surface)
-                    try {
-                        disposeSurface(id, surface)
-                    } catch (error: RuntimeException) {
-                        // error-policy:J1 A dead renderer must never take the host down with it.
-                        Log.w(TAG, "Could not release crashed Browser surface", error)
-                    }
-                    surfaces.remove(id)
-                    if (live) {
-                        notifyListeners("surfaceCrashed", surfaceEvent(id, surface).apply {
-                            put("didCrash", detail.didCrash())
-                            put("url", surfaceAddress(surface, url) ?: JSObject.NULL)
-                        })
-                    }
-                    return true
-                }
-            }
-            webView.webChromeClient = object : WebChromeClient() {
-                override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult) =
-                    holdDialog(id, view, BrowserPageHandoffs.DialogKind.ALERT, message, null, result)
-
-                override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult) =
-                    holdDialog(id, view, BrowserPageHandoffs.DialogKind.CONFIRM, message, null, result)
-
-                override fun onJsPrompt(view: WebView, url: String?, message: String?, defaultValue: String?, result: JsPromptResult) =
-                    holdDialog(id, view, BrowserPageHandoffs.DialogKind.PROMPT, message, defaultValue, result)
-
-                override fun onJsBeforeUnload(view: WebView, url: String?, message: String?, result: JsResult) =
-                    holdDialog(id, view, BrowserPageHandoffs.DialogKind.BEFORE_UNLOAD, message, null, result)
-
-                // A file input waits for the host; only its answer opens the system picker.
-                override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
-                    val surface = surfaces[id]
-                    if (surface == null || surface.webView !== view || !isLive(surface) || !surface.foregrounded ||
-                        surface.paused || params.mode == FileChooserParams.MODE_SAVE || !answers(surface, "fileChooserRequested")) {
-                        callback.onReceiveValue(null)
-                        return true
-                    }
-                    val held = HeldFileChooser(callback,
-                        BrowserSurfaceRequests.acceptTypes(params.acceptTypes), params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
-                    val (requestId, replaced) = surface.holds.holdFile(held)
-                    replaced?.callback?.onReceiveValue(null)
-                    notifyListeners("fileChooserRequested", surfaceEvent(id, surface).apply {
-                        put("requestId", requestId)
-                        put("acceptTypes", JSONArray(held.acceptTypes))
-                        put("multiple", held.multiple)
-                        put("capture", params.isCaptureEnabled)
-                    })
-                    return true
-                }
-
-                override fun onPermissionRequest(request: PermissionRequest) =
-                    holdSitePermission(id, webView, request, request.origin?.toString(), BrowserSurfaceRequests.mediaKinds(request.resources)) { granted ->
-                        val resources = BrowserSurfaceRequests.mediaResources(granted)
-                        try {
-                            if (resources.isEmpty()) request.deny() else request.grant(resources.toTypedArray())
-                        } catch (error: RuntimeException) {
-                            // error-policy:J1 The page already withdrew this request.
-                        }
-                    }
-
-                // Never retained: WebView asks again next time, and the host answers again.
-                override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback) =
-                    holdSitePermission(id, webView, callback, origin, listOf(BrowserSitePrompt.LOCATION)) { granted ->
-                        callback.invoke(origin, BrowserSitePrompt.LOCATION in granted, false)
-                    }
-
-                // The page withdrew its request (it navigated, or the frame went away), as the tab host hears too.
-                override fun onPermissionRequestCanceled(request: PermissionRequest) =
-                    withdrawSitePermissions(id, webView) { it.source === request }
-
-                override fun onGeolocationPermissionsHidePrompt() =
-                    withdrawSitePermissions(id, webView) { it.source is GeolocationPermissions.Callback }
-
-                override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-                    val surface = surfaces[id]
-                    if (surface == null || surface.webView !== webView || manualSignIn) callback.onCustomViewHidden()
-                    else enterFullscreen(id, surface, view, callback)
-                }
-
-                override fun onHideCustomView() {
-                    if (fullscreen?.surface?.webView === webView) exitFullscreen(tellPage = false)
-                }
-
-                // A new window never opens by itself. A tapped window's address is caught by a
-                // throwaway WebView that never loads it, then reported for the host to check.
-                override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean {
-                    val surface = surfaces[id] ?: return false
-                    if (surface.webView !== view || !isLive(surface) || manualSignIn || !isUserGesture) return false
-                    val catcher = WebView(activity)
-                    surface.profileName?.let { WebViewCompat.setProfile(catcher, it) }
-                    catcher.settings.javaScriptEnabled = false
-                    var settled = false
-                    fun settle(target: String?) {
-                        if (settled) return
-                        settled = true
-                        mainHandler.post { catcher.stopLoading(); catcher.destroy() }
-                        val current = surfaces[id]
-                        if (target == null || current !== surface || !isLive(surface)) return
-                        if (handOff(id, surface, target, true, shownUrl(surface))) return
-                        if (BrowserPageHandoffs.window(true, target) != BrowserPageHandoffs.WindowDecision.REQUEST) return
-                        if (surface.policy.interceptNavigation) {
-                            notifyListeners("navigationRequested", surfaceEvent(id, surface).apply {
-                                put("url", target)
-                                put("redirect", false)
-                                put("userGesture", true)
-                                put("method", "GET")
-                                put("newWindow", true)
-                            })
-                        } else {
-                            // Without interception a tapped window opened in place before, so it still does.
-                            loadAsked(id, surface, target, true)
-                        }
-                    }
-                    catcher.webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
-                            settle(request.url.toString())
-                            return true
-                        }
-
-                        override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? {
-                            if (!request.isForMainFrame) return null
-                            val target = request.url.toString()
-                            mainHandler.post { settle(target) }
-                            return WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(),
-                                ByteArrayInputStream(ByteArray(0)))
-                        }
-
-                        @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
-                        override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
-                            settle(null)
-                            return true
-                        }
-                    }
-                    // about:blank windows written by script never name an address; drop them.
-                    mainHandler.postDelayed({ settle(null) }, 3000)
-                    (resultMsg.obj as WebView.WebViewTransport).webView = catcher
-                    resultMsg.sendToTarget()
-                    return true
-                }
-            }
-            webView.setDownloadListener { downloadUrl, userAgent, contentDisposition, mimeType, contentLength ->
-                if (manualSignIn) return@setDownloadListener
-                val surface = surfaces[id]
-                if (surface == null || surface.webView !== webView || !isLive(surface)) return@setDownloadListener
-                surface.askedUrl = null
-                val download = BrowserPageHandoffs.Download(downloadUrl,
-                    URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType), mimeType, contentLength)
-                val requestId = surface.holds.holdDownload(
-                    HeldDownload(downloadUrl, download, userAgent, BrowserWebOrigin.of(webView.url)))
-                notifyListeners("downloadRequested", surfaceEvent(id, surface).apply {
-                    put("requestId", requestId)
-                    put("url", download.url ?: JSObject.NULL)
-                    put("fileName", download.fileName)
-                    put("mimeType", download.mimeType)
-                    put("contentLength", download.contentLength)
-                    put("pdf", download.pdf)
-                })
-            }
-            webView.settings.setSupportMultipleWindows(!manualSignIn)
-            if (manualSignIn || loginFields) webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            if (manualSignIn) {
-                webView.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            }
-            webView.settings.javaScriptCanOpenWindowsAutomatically = false
-            webView.settings.javaScriptEnabled = true
-            webView.settings.domStorageEnabled = true
-            webView.settings.databaseEnabled = true
-            // Pinch zoom and wide pages shown whole, as in a browser; no on-screen zoom buttons.
-            webView.settings.builtInZoomControls = true
-            webView.settings.displayZoomControls = false
-            webView.settings.useWideViewPort = true
-            webView.settings.loadWithOverviewMode = true
-            textZoom?.let { webView.settings.textZoom = it }
-            container.addView(
-                webView,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                ),
-            )
-
-            // Storage isolation via multi-profile. Fail-fast: no silent degrade
-            // to the shared default profile on an unsupported system WebView.
-            var profileName: String? = null
-            if (storage == "isolated") {
-                if (
-                    !supportsIsolatedStorage(
-                        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE),
-                    )
-                ) {
-                    webView.destroy()
-                    call.reject("isolated storage requires WebView multi-profile support; system WebView is too old")
-                    return@runOnUiThread
-                }
-                val profileId = if (manualSignIn) "$id:${UUID.randomUUID()}" else id
-                profileName = if (profileKey == null) profileName(owner, session, identity.epoch, profileId)
-                    else keyedProfileName(owner, profileKey).also {
-                        // A purge that could not delete it yet already cleared it; it starts a new life.
-                        retiredProfiles.remove(it)
-                        profilePrefs.edit().remove("purge:$it").apply()
-                        touchProfile(it)
-                    }
-                val profile = ProfileStore.getInstance().getOrCreateProfile(profileName)
-                WebViewCompat.setProfile(webView, profile.name)
-                // A keyed profile is the person's own browser, so embedded sign-ins may use
-                // third-party cookies there, as in the tab host's normal tabs.
-                if (profileKey != null) profile.cookieManager.setAcceptThirdPartyCookies(webView, true)
-            }
-            // shared storage ⇒ the default profile (host-scoped store).
-
-            val lp = FrameLayout.LayoutParams(0, 0)
-            host.addView(container, surfaceInsertIndex(layer, host.indexOfChild(branch)), lp)
-            container.visibility = View.GONE
-            if (layer == SurfaceLayer.BELOW_HOST) {
-                placeInputRouter(host, branch)
-                // TalkBack reads host chrome first, then the website.
-                if (bridge.webView.id != View.NO_ID) webView.accessibilityTraversalAfter = bridge.webView.id
-            }
-            val control = try {
-                if (!manualSignIn && SurfaceControlChannel.supported()) SurfaceControlChannel(webView, pageControl, effects) else null
-            } catch (error: Exception) {
-                host.removeView(container)
-                webView.destroy()
-                if (profileKey == null) profileName?.let(::retireProfile)
-                call.reject("Could not install isolated browser control", error)
-                return@runOnUiThread
-            }
-            val fields = if ((manualSignIn || loginFields) && attestsLoginFields())
-                BrowserLoginFields.install(webView, { loginSnapshot(id, webView) }, BrowserAutofillExtras.ELIZA_PASSWORDS) else null
-            if (manualSignIn && fields == null) {
-                host.removeView(container)
-                webView.destroy()
-                profileName?.let(::retireProfile)
-                if (layer == SurfaceLayer.BELOW_HOST) releaseUnusedRouter()
-                call.reject("Could not install origin-attested password fields", "UNSUPPORTED")
-                return@runOnUiThread
-            }
-            fields?.let { container.addView(it.anchor, FrameLayout.LayoutParams(-1, -1)) }
-            // The renderer handle proves separation from the app process, which
-            // is the strongest Android WebView guarantee. Android may reuse the
-            // sandboxed renderer between WebViews, so this does not claim a
-            // permanent per-tab crash boundary.
-            val rendererFeatureSupported =
-                WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_VIEW_RENDERER)
-            val rendererHandlePresent = rendererFeatureSupported &&
-                WebViewCompat.getWebViewRenderProcess(webView) != null
-            if (
-                process == "isolated" &&
-                !supportsIsolatedRenderer(
-                    Build.VERSION.SDK_INT,
-                    rendererFeatureSupported,
-                    rendererHandlePresent,
-                )
-            ) {
-                host.removeView(container)
-                fields?.close()
-                webView.destroy()
-                if (layer == SurfaceLayer.BELOW_HOST) releaseUnusedRouter()
-                try {
-                    if (profileKey == null) profileName?.let(::retireProfile)
-                    call.reject("isolated process policy requires an out-of-app WebView renderer, which is unavailable on this device")
-                } catch (error: RuntimeException) {
-                    call.reject("isolated renderer creation failed and its profile could not be released", error)
-                }
-                return@runOnUiThread
-            }
-
-            val surface = Surface(
-                container,
-                webView,
-                policy,
-                owner,
-                session,
-                identity.epoch,
-                profileName,
-                false,
-                control,
-                fields?.let(::SiteLogin),
-                gate = gate,
-                mainRequest = mainRequest,
-            )
             surfaces[id] = surface
             if (manualSignIn) protectedSurfaceGeneration += 1
             surface.requestedUrl = url
             if (url != null) loadAsked(id, surface, url, false)
             call.resolve(createdAnswer(surface))
         }
+    }
+
+    private fun openPage(name: SurfaceName, policy: SurfacePolicy, identity: NativeOwnerIdentity, textZoom: Int?, window: OpenedWindow?): Surface {
+        val id by name::id
+        val manualSignIn = policy.manualSignIn
+        val host = findNearestFrameLayoutAncestor(bridge.webView)
+            ?: throw SurfaceRefusal("host webview has no FrameLayout ancestor to attach the surface to", null, null)
+        val branch = hostBranch(host, bridge.webView)
+            ?: throw SurfaceRefusal("host webview is not inside its FrameLayout ancestor", null, null)
+        val container = OccludingSurfaceLayout(activity, policy.layer)
+        val webView = if (manualSignIn || policy.loginFields) AttestedLoginWebView(activity) else WebView(activity)
+        val gate = BrowserMainFrameGate()
+        window?.let { gate.commit(it.opener.webView.url) }
+        // The latest main-frame address requested (any thread), which tells a page's own
+        // certificate error from a subresource's.
+        val mainRequest = AtomicReference<String?>()
+        // Every frame's requests after a task effect (SurfaceControlChannel arms it).
+        val effects = BrowserEffectWatch()
+        fun noContent() = WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        webView.webViewClient = object : WebViewClient() {
+            // loadUrl() (the host's navigate) never reaches this callback, so an approved
+            // address is not intercepted again. POST form submissions do not reach it either;
+            // shouldInterceptRequest holds those. A server redirect does: one that continues
+            // the host's approved navigation goes on; any other is decided like a link, and a
+            // held redirect ends that approval (BrowserMainFrameGate).
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val surface = surfaces[id]
+                if (surface == null || surface.webView !== view) return false
+                val target = request.url.toString()
+                if (request.isForMainFrame && manualSignIn && !admitsSignInAddress(target)) return true
+                val redirect = request.isRedirect && request.isForMainFrame
+                val from = if (redirect) surface.askedUrl ?: shownUrl(surface) else shownUrl(surface)
+                if (request.isForMainFrame && handOff(id, surface, target, request.hasGesture(), from)) {
+                    if (redirect) endAsked(surface)
+                    return true
+                }
+                if (request.isForMainFrame && request.hasGesture() && !redirect && surface.upgrading == null) surface.upgrades.asked()
+                if (redirect) surface.upgrading = null
+                val address = if (request.isForMainFrame) SecureUpgrades.secureVersion(target, ::cleartextPermitted) ?: target else target
+                fun allow(): Boolean {
+                    if (request.isForMainFrame && !redirect) surface.askedUrl = null
+                    if (address == target) return false
+                    if (stopped(id, surface, target, surface.upgrades.next(target, ::cleartextPermitted))) return true
+                    loadAddress(id, surface, target, request.hasGesture(), false)
+                    return true
+                }
+                if (request.isForMainFrame) {
+                    mainRequest.set(address)
+                    if (!policy.interceptNavigation) reportWindow(surface, target)
+                }
+                if (!surface.policy.interceptNavigation) return allow()
+                if (redirect && surface.gate.redirect(target)) return allow()
+                fun hold() {
+                    if (!redirect) return
+                    surface.gate.settle(null)
+                    endAsked(surface)
+                }
+                return when (BrowserNavigationPolicy.decide(if (window == null) view.url else gate.committed(), address, request.isForMainFrame)) {
+                    BrowserNavigationPolicy.Decision.ALLOW -> allow()
+                    BrowserNavigationPolicy.Decision.BLOCK -> {
+                        hold()
+                        true
+                    }
+                    BrowserNavigationPolicy.Decision.REQUEST -> {
+                        hold()
+                        requestNavigation(surface, target, request.isRedirect, request.hasGesture(), "GET")
+                        true
+                    }
+                }
+            }
+
+            // Network thread. A main-frame request to an origin the host has not approved
+            // gets a local empty 204, which ends the navigation without sending anything.
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val now = System.currentTimeMillis()
+                if (request.isForMainFrame && manualSignIn && !admitsSignInAddress(request.url.toString())) {
+                    return noContent()
+                }
+                if (request.isForMainFrame && window?.held == true) {
+                    val target = request.url.toString()
+                    val loads = BrowserPageHandoffs.windowLoad(true, true, target) == BrowserPageHandoffs.WindowLoad.LOAD
+                    if (!loads || !policy.interceptNavigation) mainHandler.post {
+                        surfaces[id]?.takeIf { it.webView === view }?.let { if (loads) reportWindow(it, target) else handOff(id, it, target, true) }
+                    }
+                    if (!loads) return noContent()
+                }
+                if (request.isForMainFrame) mainRequest.set(request.url.toString())
+                if (manualSignIn) return null
+                if (!policy.interceptNavigation || !request.isForMainFrame) {
+                    effects.observe(request.url.toString(), request.method, request.isForMainFrame, now,
+                        request.requestHeaders?.get("Accept"))
+                    return null
+                }
+                val target = request.url.toString()
+                if (gate.admit(target)) {
+                    effects.observe(target, request.method, true, now)
+                    return null
+                }
+                val method = request.method ?: "GET"
+                val gesture = request.hasGesture()
+                view.post {
+                    surfaces[id]?.takeIf { it.webView === view }?.let { requestNavigation(it, target, false, gesture, method.uppercase()) }
+                }
+                return noContent()
+            }
+
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                effects.close(System.currentTimeMillis())
+                surfaces.values.firstOrNull { it.webView === view }?.let {
+                    it.control?.interrupt("The native page navigated", navigation = true)
+                    revokeLogin(it)
+                    it.login?.committedUrl = null
+                    it.historyObservation = null
+                    it.pageRevision += 1
+                    it.pageError = null
+                    it.failedUrl = null
+                    it.movedTooOften = null
+                    // The error page of a blocked address commits at that address.
+                    if (it.securityBlocked != url) {
+                        it.securityBlocked = null
+                        it.flaggedUnsafe = false
+                    }
+                    it.insecureOnly?.let { insecure ->
+                        if (url != insecure.address && url != insecure.secure) it.insecureOnly = null
+                    }
+                    it.askedUrl = null
+                    closeRequests(id, it)
+                    dropWindows(it)
+                    it.pendingExternalLink = null
+                    it.pendingIdentityProvider = null
+                    // A capture grant's autoplay lasts for its page only (finishSitePermission).
+                    view.settings.mediaPlaybackRequiresUserGesture = true
+                    // WebView starts pages for the main frame only. After closeRequests, so the
+                    // host hears every sitePermissionWithdrawn this start caused before it.
+                    val reportedUrl = surfaceAddress(it, url)
+                    if (reportedUrl != null && surfaces[id] === it && isLive(it)) {
+                        notifyListeners("pageStarted", surfaceEvent(id, it).apply { put("url", reportedUrl) })
+                    }
+                }
+                gate.commit(url)
+            }
+
+            override fun onPageCommitVisible(view: WebView, url: String) {
+                val surface = surfaces[id]?.takeIf { it.webView === view } ?: return
+                if (surface.blockRetried && surface.securityBlocked == url && surface.pageError == null) {
+                    surface.securityBlocked = null
+                    surface.flaggedUnsafe = false
+                    if (isLive(surface)) notifyListeners("navigationChanged", surfaceState(id, surface))
+                }
+                val login = surface.login ?: return
+                if (view.url == url && admitsSignInAddress(url) && pageFailure(surface) == null) {
+                    login.committedUrl = url
+                    login.fields.retry()
+                }
+            }
+
+            // History traversal must never silently resubmit a payment/form POST.
+            override fun onFormResubmission(view: WebView, dontResend: android.os.Message, resend: android.os.Message) {
+                dontResend.sendToTarget()
+            }
+
+            // A certificate error is never passed. The page's own is reported so the host can
+            // show a security block; a subresource's only fails that resource.
+            override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+                handler.cancel()
+                val surface = surfaces[id] ?: return
+                if (surface.webView !== view || error.url != mainRequest.get()) return
+                surface.upgrading = null
+                reportSecurityBlock(id, surface, error.url, false)
+            }
+
+            @androidx.annotation.RequiresApi(Build.VERSION_CODES.O_MR1)
+            override fun onSafeBrowsingHit(view: WebView, request: WebResourceRequest, threatType: Int, callback: SafeBrowsingResponse) {
+                callback.backToSafety(false)
+                val surface = surfaces[id]?.takeIf { it.webView === view } ?: return
+                val flagged = request.url.toString()
+                reportSecurityBlock(id, surface, if (request.isForMainFrame) flagged else view.url ?: flagged, true)
+            }
+
+            // A pinch changes the scale every frame, so the host hears once it settles.
+            override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
+                val surface = surfaces[id] ?: return
+                val scale = BrowserSurfaceRequests.pageScale(newScale, density())
+                if (surface.webView !== view || scale == surface.pageScale) return
+                surface.pageScale = scale
+                mainHandler.removeCallbacksAndMessages(surface)
+                HandlerCompat.postDelayed(mainHandler, {
+                    if (surfaces[id] === surface && isLive(surface)) notifyListeners("navigationChanged", surfaceState(id, surface))
+                }, surface, 150)
+            }
+
+            // WebView follows a refused certificate with a generic error; pageFailure reports the certificate.
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (!request.isForMainFrame) return
+                val surface = surfaces.values.firstOrNull { it.webView === view } ?: return
+                val reason = error.description.toString()
+                val failed = request.url.toString()
+                surface.pageError = reason
+                surface.failedUrl = failed
+                surface.movedTooOften = null
+                surface.askedUrl = null
+                revokeLogin(surface)
+                surface.login?.committedUrl = null
+                if (!surface.policy.manualSignIn && surface.securityBlocked == null) {
+                    SecureUpgrades.insecureOnly(failed, reason, surface.upgrading)?.let { reportInsecureOnly(id, surface, it, failed) }
+                }
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                if (BrowserNavigationPolicy.sameDocument(url, mainRequest.get())) gate.settle(url)
+                val surface = surfaces[id] ?: return
+                if (surface.webView !== view || surface.disposed) return
+                if (url == mainRequest.get() || BrowserNavigationPolicy.sameAddress(url, surface.askedUrl)) endAsked(surface)
+                if (view.url != url && surface.failedUrl != url) return
+                if (url == mainRequest.get() && pageFailure(surface) == null) surface.upgrades.loaded()
+                surface.upgrading = null
+                if (!isLive(surface)) return
+                surface.login?.fields?.retry()
+                notifyListeners("navigationChanged", surfaceState(id, surface))
+            }
+
+            // Same-document moves (pushState, fragments) change the address and history
+            // without a page load; the host re-reads state as it does after a load.
+            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                val surface = surfaces[id] ?: return
+                if (surface.webView !== view) return
+                surface.historyObservation = null
+                surface.pageRevision += 1
+                surface.login?.let { login ->
+                    val previous = login.committedUrl
+                    if (previous != null) {
+                        revokeLogin(surface)
+                        login.committedUrl = url?.takeIf {
+                            !isReload && view.progress == 100 && pageFailure(surface) == null &&
+                                BrowserWebOrigin.sameOrigin(previous, it) && view.url == it
+                        }
+                    }
+                }
+                if (isReload || !isLive(surface) || view.progress < 100) return
+                gate.commit(url)
+                notifyListeners("navigationChanged", surfaceState(id, surface))
+            }
+
+            // Returning true keeps the host activity alive when this page's renderer crashes or
+            // Android reclaims it. The WebView is unusable afterwards, so only its surface closes.
+            // Android calls this only on API 26+, where RenderProcessGoneDetail exists.
+            @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                val surface = surfaces[id]
+                if (surface == null || surface.webView !== view) {
+                    (view.parent as? ViewGroup)?.removeView(view)
+                    view.destroy()
+                    return true
+                }
+                val url = view.url
+                val live = isLive(surface)
+                try {
+                    disposeSurface(id, surface)
+                } catch (error: RuntimeException) {
+                    // error-policy:J1 A dead renderer must never take the host down with it.
+                    Log.w(TAG, "Could not release crashed Browser surface", error)
+                }
+                surfaces.remove(id)
+                if (live) {
+                    notifyListeners("surfaceCrashed", surfaceEvent(id, surface).apply {
+                        put("didCrash", detail.didCrash())
+                        put("url", surfaceAddress(surface, url) ?: JSObject.NULL)
+                    })
+                }
+                return true
+            }
+        }
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult) =
+                holdDialog(id, view, BrowserPageHandoffs.DialogKind.ALERT, message, null, result)
+
+            override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult) =
+                holdDialog(id, view, BrowserPageHandoffs.DialogKind.CONFIRM, message, null, result)
+
+            override fun onJsPrompt(view: WebView, url: String?, message: String?, defaultValue: String?, result: JsPromptResult) =
+                holdDialog(id, view, BrowserPageHandoffs.DialogKind.PROMPT, message, defaultValue, result)
+
+            override fun onJsBeforeUnload(view: WebView, url: String?, message: String?, result: JsResult) =
+                holdDialog(id, view, BrowserPageHandoffs.DialogKind.BEFORE_UNLOAD, message, null, result)
+
+            // A file input waits for the host; only its answer opens the system picker.
+            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                val surface = surfaces[id]
+                if (surface == null || surface.webView !== view || !isLive(surface) || !surface.foregrounded ||
+                    surface.paused || params.mode == FileChooserParams.MODE_SAVE || !answers(surface, "fileChooserRequested")) {
+                    callback.onReceiveValue(null)
+                    return true
+                }
+                val held = HeldFileChooser(callback,
+                    BrowserSurfaceRequests.acceptTypes(params.acceptTypes), params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                val (requestId, replaced) = surface.holds.holdFile(held)
+                replaced?.callback?.onReceiveValue(null)
+                notifyListeners("fileChooserRequested", surfaceEvent(id, surface).apply {
+                    put("requestId", requestId)
+                    put("acceptTypes", JSONArray(held.acceptTypes))
+                    put("multiple", held.multiple)
+                    put("capture", params.isCaptureEnabled)
+                })
+                return true
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest) =
+                holdSitePermission(id, webView, request, request.origin?.toString(), BrowserSurfaceRequests.mediaKinds(request.resources)) { granted ->
+                    val resources = BrowserSurfaceRequests.mediaResources(granted)
+                    try {
+                        if (resources.isEmpty()) request.deny() else request.grant(resources.toTypedArray())
+                    } catch (error: RuntimeException) {
+                        // error-policy:J1 The page already withdrew this request.
+                    }
+                }
+
+            // Never retained: WebView asks again next time, and the host answers again.
+            override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback) =
+                holdSitePermission(id, webView, callback, origin, listOf(BrowserSitePrompt.LOCATION)) { granted ->
+                    callback.invoke(origin, BrowserSitePrompt.LOCATION in granted, false)
+                }
+
+            // The page withdrew its request (it navigated, or the frame went away), as the tab host hears too.
+            override fun onPermissionRequestCanceled(request: PermissionRequest) =
+                withdrawSitePermissions(id, webView) { it.source === request }
+
+            override fun onGeolocationPermissionsHidePrompt() =
+                withdrawSitePermissions(id, webView) { it.source is GeolocationPermissions.Callback }
+
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                val surface = surfaces[id]
+                if (surface == null || surface.webView !== webView || manualSignIn) callback.onCustomViewHidden()
+                else enterFullscreen(id, surface, view, callback)
+            }
+
+            override fun onHideCustomView() {
+                if (fullscreen?.surface?.webView === webView) exitFullscreen(tellPage = false)
+            }
+
+            override fun onCloseWindow(closing: WebView) {
+                surfaces[id]?.takeIf { it.webView === closing && it.window != null }?.let { closeWindow(it, "page-closed") }
+            }
+
+            // A new window never opens by itself. A tapped window's address is caught by a
+            // throwaway WebView that never loads it, then reported for the host to check.
+            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean {
+                val surface = surfaces[id] ?: return false
+                if (surface.webView !== view || !isLive(surface) || manualSignIn || !isUserGesture) return false
+                if (policy.childWindows) return holdWindow(surface, resultMsg)
+                val catcher = WebView(activity)
+                surface.profileName?.let { WebViewCompat.setProfile(catcher, it) }
+                catcher.settings.javaScriptEnabled = false
+                var settled = false
+                fun settle(target: String?) {
+                    if (settled) return
+                    settled = true
+                    mainHandler.post { catcher.stopLoading(); catcher.destroy() }
+                    val current = surfaces[id]
+                    if (target == null || current !== surface || !isLive(surface)) return
+                    if (handOff(id, surface, target, true, shownUrl(surface))) return
+                    if (BrowserPageHandoffs.window(true, target) != BrowserPageHandoffs.WindowDecision.REQUEST) return
+                    if (surface.policy.interceptNavigation) {
+                        notifyListeners("navigationRequested", surfaceEvent(id, surface).apply {
+                            put("url", target)
+                            put("redirect", false)
+                            put("userGesture", true)
+                            put("method", "GET")
+                            put("newWindow", true)
+                        })
+                    } else {
+                        // Without interception a tapped window opened in place before, so it still does.
+                        loadAsked(id, surface, target, true)
+                    }
+                }
+                catcher.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+                        settle(request.url.toString())
+                        return true
+                    }
+
+                    override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? {
+                        if (!request.isForMainFrame) return null
+                        val target = request.url.toString()
+                        mainHandler.post { settle(target) }
+                        return WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(),
+                            ByteArrayInputStream(ByteArray(0)))
+                    }
+
+                    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
+                    override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        settle(null)
+                        return true
+                    }
+                }
+                // about:blank windows written by script never name an address; drop them.
+                mainHandler.postDelayed({ settle(null) }, 3000)
+                (resultMsg.obj as WebView.WebViewTransport).webView = catcher
+                resultMsg.sendToTarget()
+                return true
+            }
+        }
+        webView.setDownloadListener { downloadUrl, userAgent, contentDisposition, mimeType, contentLength ->
+            if (manualSignIn) return@setDownloadListener
+            val surface = surfaces[id]
+            if (surface == null || surface.webView !== webView || !isLive(surface)) return@setDownloadListener
+            surface.askedUrl = null
+            val download = BrowserPageHandoffs.Download(downloadUrl,
+                URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType), mimeType, contentLength)
+            val requestId = surface.holds.holdDownload(
+                HeldDownload(downloadUrl, download, userAgent, BrowserWebOrigin.of(webView.url)))
+            notifyListeners("downloadRequested", surfaceEvent(id, surface).apply {
+                put("requestId", requestId)
+                put("url", download.url ?: JSObject.NULL)
+                put("fileName", download.fileName)
+                put("mimeType", download.mimeType)
+                put("contentLength", download.contentLength)
+                put("pdf", download.pdf)
+            })
+        }
+        webView.settings.setSupportMultipleWindows(!manualSignIn)
+        if (manualSignIn || policy.loginFields) webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        if (manualSignIn) {
+            webView.settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        webView.settings.javaScriptCanOpenWindowsAutomatically = false
+        webView.settings.javaScriptEnabled = true
+        webView.settings.domStorageEnabled = true
+        webView.settings.databaseEnabled = true
+        // Pinch zoom and wide pages shown whole, as in a browser; no on-screen zoom buttons.
+        webView.settings.builtInZoomControls = true
+        webView.settings.displayZoomControls = false
+        webView.settings.useWideViewPort = true
+        webView.settings.loadWithOverviewMode = true
+        textZoom?.let { webView.settings.textZoom = it }
+        container.addView(
+            webView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+
+        // Storage isolation via multi-profile. Fail-fast: no silent degrade
+        // to the shared default profile on an unsupported system WebView.
+        var profileName: String? = null
+        fun refuse(message: String, code: String? = null, cause: Exception? = null): Nothing {
+            host.removeView(container)
+            webView.destroy()
+            if (policy.layer == SurfaceLayer.BELOW_HOST) releaseUnusedRouter()
+            if (policy.profileKey == null) profileName?.let(::retireProfile)
+            throw SurfaceRefusal(message, code, cause)
+        }
+        if (policy.storage == "isolated") {
+            if (
+                !supportsIsolatedStorage(
+                    WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE),
+                )
+            ) {
+                refuse("isolated storage requires WebView multi-profile support; system WebView is too old")
+            }
+            val profileId = if (manualSignIn) "$id:${UUID.randomUUID()}" else id
+            profileName = if (policy.profileKey == null) profileName(identity.owner, identity.session, identity.epoch, profileId)
+                else keyedProfileName(identity.owner, policy.profileKey).also {
+                    // A purge that could not delete it yet already cleared it; it starts a new life.
+                    retiredProfiles.remove(it)
+                    profilePrefs.edit().remove("purge:$it").apply()
+                    touchProfile(it)
+                }
+            val profile = ProfileStore.getInstance().getOrCreateProfile(profileName)
+            WebViewCompat.setProfile(webView, profile.name)
+            // A keyed profile is the person's own browser, so embedded sign-ins may use
+            // third-party cookies there, as in the tab host's normal tabs.
+            if (policy.profileKey != null) profile.cookieManager.setAcceptThirdPartyCookies(webView, true)
+        }
+        // shared storage ⇒ the default profile (host-scoped store).
+
+        val lp = FrameLayout.LayoutParams(0, 0)
+        host.addView(container, surfaceInsertIndex(policy.layer, host.indexOfChild(branch)), lp)
+        container.visibility = View.GONE
+        if (policy.layer == SurfaceLayer.BELOW_HOST) {
+            placeInputRouter(host, branch)
+            // TalkBack reads host chrome first, then the website.
+            if (bridge.webView.id != View.NO_ID) webView.accessibilityTraversalAfter = bridge.webView.id
+        }
+        // The renderer handle proves separation from the app process, which
+        // is the strongest Android WebView guarantee. Android may reuse the
+        // sandboxed renderer between WebViews, so this does not claim a
+        // permanent per-tab crash boundary.
+        val rendererFeatureSupported =
+            WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_VIEW_RENDERER)
+        val rendererHandlePresent = rendererFeatureSupported &&
+            WebViewCompat.getWebViewRenderProcess(webView) != null
+        if (
+            policy.process == "isolated" &&
+            !supportsIsolatedRenderer(
+                Build.VERSION.SDK_INT,
+                rendererFeatureSupported,
+                rendererHandlePresent,
+            )
+        ) {
+            refuse("isolated process policy requires an out-of-app WebView renderer, which is unavailable on this device")
+        }
+
+        val surface = Surface(
+            name,
+            container,
+            webView,
+            policy,
+            identity.owner,
+            identity.session,
+            identity.epoch,
+            profileName,
+            window,
+            effects,
+            gate = gate,
+            mainRequest = mainRequest,
+        )
+        if (window != null) return surface
+        val attached = try {
+            attachPage(surface)
+        } catch (error: Exception) {
+            refuse("Could not install isolated browser control", cause = error)
+        }
+        if (!attached) refuse("Could not install origin-attested password fields", "UNSUPPORTED")
+        return surface
+    }
+
+    private fun attachPage(surface: Surface): Boolean {
+        val policy = surface.policy
+        if (!policy.manualSignIn && SurfaceControlChannel.supported()) surface.control = SurfaceControlChannel(surface.webView, pageControl, surface.effects)
+        if ((policy.manualSignIn || policy.loginFields) && attestsLoginFields()) {
+            BrowserLoginFields.install(surface.webView, { loginSnapshot(surface) }, BrowserAutofillExtras.ELIZA_PASSWORDS)?.let {
+                surface.container.addView(it.anchor, FrameLayout.LayoutParams(-1, -1))
+                surface.login = SiteLogin(it)
+            }
+        }
+        return surface.login != null || !policy.manualSignIn
     }
 
     @PluginMethod
@@ -2902,7 +3064,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             val result = JSObject()
             val surface = surfaces[id]
             if (
-                surface == null || surface.owner != owner || surface.session != session ||
+                surface == null || surface.window?.held == true || surface.owner != owner || surface.session != session ||
                 surface.epoch != identity.epoch
             ) {
                 result.put("exists", false)
@@ -2940,7 +3102,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             val surfacesResult = com.getcapacitor.JSArray()
             for ((id, surface) in surfaces) {
                 if (
-                    surface.owner != owner || surface.session != session ||
+                    surface.window?.held == true || surface.owner != owner || surface.session != session ||
                     surface.epoch != identity.epoch
                 ) continue
                 surfacesResult.put(surfaceState(id, surface))
@@ -2998,7 +3160,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                     }
                     .map { it.key }
                 for (id in staleIds) {
-                    val surface = surfaces.getValue(id)
+                    val surface = surfaces[id] ?: continue
                     disposeSurface(id, surface)
                     surfaces.remove(id)
                 }

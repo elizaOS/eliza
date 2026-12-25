@@ -19,6 +19,11 @@ lemma RendererGoneBridge(s: SurfaceHost, id: string)
     SurfaceChange(s.(surfaces := ProofLib.Filter((x: NativeSurface) => (x.id != id), s.surfaces)), (var s_map := ProofLib.Filter((x: NativeSurface) => (x.id == id), s.surfaces); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var x := s_map[i_map]; SurfaceCrashed(x.id, x.realm))))
 {}
 
+lemma ClosedByPageBridge(s: SurfaceHost, id: string)
+  ensures closedByPage(s, id) ==
+    SurfaceChange(s.(surfaces := ProofLib.Filter((x: NativeSurface) => (x.id != id), s.surfaces)), (var s_map := ProofLib.Filter((x: NativeSurface) => (x.id == id), s.surfaces); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var x := s_map[i_map]; SurfaceClosed(x.id, x.realm))))
+{}
+
 lemma CloseOnPurgeBridge(gone: seq<NativeSurface>, s: SurfaceHost)
   ensures closeOnPurge(gone, s) ==
     SurfaceChange(s.(surfaces := ProofLib.Filter((x: NativeSurface) => !((x in gone)), s.surfaces)), seq(|gone|, i_map requires 0 <= i_map < |gone| => var x := gone[i_map]; SurfaceClosed(x.id, x.realm)))
@@ -195,6 +200,38 @@ lemma rendererGone_ensures(s: SurfaceHost, id: string)
   if inv(s) {
     RendererGoneBridge(s, id);
     var after := rendererGone(s, id);
+    var keep := (x: NativeSurface) => (x.id != id);
+    var drop := (x: NativeSurface) => (x.id == id);
+    FilterPartitionLength(keep, drop, s.surfaces);
+    forall x
+      ensures x in after.state.surfaces <==> x in s.surfaces && x.id != id
+      ensures x in ProofLib.Filter(drop, s.surfaces) <==> x in s.surfaces && x.id == id
+    {
+      ProofLib.FilterMember(keep, s.surfaces, x);
+      ProofLib.FilterMember(drop, s.surfaces, x);
+    }
+    NoKeyboardNotices(after.out);
+  }
+}
+
+lemma closedByPage_ensures(s: SurfaceHost, id: string)
+  ensures (inv(s) ==> canClosedByPage(s, id) ==> alwaysOneLeasePerOwner(closedByPage(s, id).state))
+  ensures (inv(s) ==> canClosedByPage(s, id) ==> alwaysSurfacesBelongToTheirOwnersLease(closedByPage(s, id).state))
+  ensures (inv(s) ==> canClosedByPage(s, id) ==> alwaysIsolationIsHonoured(closedByPage(s, id).state))
+  ensures (inv(s) ==> canClosedByPage(s, id) ==> alwaysIssuedOnce(closedByPage(s, id).state))
+  ensures (inv(s) ==> canClosedByPage(s, id) ==> alwaysOnePresentedPerOwner(closedByPage(s, id).state))
+  ensures (inv(s) ==> canClosedByPage(s, id) ==> alwaysHiddenKeyboardHasNoHeight(closedByPage(s, id).state))
+  ensures (inv(s) ==> canClosedByPage(s, id) ==> stepLeaseMovesOnlyToANewerEpoch(s, closedByPage(s, id).state))
+  ensures (inv(s) ==> canClosedByPage(s, id) ==> stepPresentingNeverResumes(s, "closedByPage", closedByPage(s, id).state))
+  ensures (inv(s) ==> canClosedByPage(s, id) ==> stepClosedSurfaceIsReportedOnceAfterItCloses(s, "closedByPage", closedByPage(s, id).state, closedByPage(s, id).out))
+  ensures (inv(s) ==> canClosedByPage(s, id) ==> stepNavigationReportsTheStateAsSent(s, "closedByPage", closedByPage(s, id).state, closedByPage(s, id).out))
+  ensures (inv(s) ==> canClosedByPage(s, id) ==> stepSecurityBlockEndsOnlyAtANewAddress(s, "closedByPage", closedByPage(s, id).state))
+  ensures (inv(s) ==> canClosedByPage(s, id) ==> stepAnInsecureOnlyPageIsNeverShown(s, "closedByPage", closedByPage(s, id).state))
+  ensures (inv(s) ==> canClosedByPage(s, id) ==> stepKeyboardReportedOncePerChange(s, "closedByPage", closedByPage(s, id).state, closedByPage(s, id).out))
+{
+  if inv(s) && canClosedByPage(s, id) {
+    ClosedByPageBridge(s, id);
+    var after := closedByPage(s, id);
     var keep := (x: NativeSurface) => (x.id != id);
     var drop := (x: NativeSurface) => (x.id == id);
     FilterPartitionLength(keep, drop, s.surfaces);

@@ -18,6 +18,7 @@ import android.os.SystemClock
 import android.util.SparseArray
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.autofill.AutofillValue
 import android.webkit.SafeBrowsingResponse
@@ -28,6 +29,7 @@ import androidx.browser.customtabs.CustomTabsService
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.webkit.WebViewFeature
 import com.getcapacitor.BridgeActivity
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
@@ -423,6 +425,184 @@ class SurfaceBridgeInstrumentedTest {
             assertTrue(message, SystemClock.uptimeMillis() < end)
             SystemClock.sleep(100)
         }
+    }
+
+    private fun opener(url: String = "https://opener.site.test/windows", intercept: Boolean = false, more: JSObject.() -> Unit = {}): String {
+        val loaded = listen("navigationChanged")
+        call("createSurface") {
+            policy("above-host", intercept, answers = true)
+            put("url", url).put("childWindows", true)
+            more()
+        }
+        place()
+        call("presentSurface") { put("id", SURFACE) }
+        navigationChanged(loaded, Uri.parse(url).path!!)
+        instrumentation.waitForIdleSync()
+        return loaded
+    }
+
+    private fun pages(): List<WebView> {
+        lateinit var pages: List<WebView>
+        onMain { pages = children(hostAndBranch().first).filterIsInstance<OccludingSurfaceLayout>().map { it.getChildAt(0) as WebView } }
+        return pages
+    }
+
+    private fun claim(window: JSONObject, id: String = CHILD, url: String? = null) = call("createSurface") {
+        put("id", id).put("windowId", window.getString("windowId"))
+        url?.let { put("url", it) }
+    }
+
+    private fun unavailable(window: JSONObject) =
+        assertTrue(refused("createSurface") { put("id", "late-window").put("windowId", window.getString("windowId")) }.contains("WINDOW_UNAVAILABLE"))
+
+    // spec/os/browser/surface/pageRequests.md, "A window waits for its host only after my tap on the shown, running page, is claimed at most once, and ends with its opener's page"; spec/os/browser/surface/lifecycle.md, "A page's window becomes a surface with its opener's whole policy, and only such a surface closes when its page closes itself"
+    @Test
+    fun aTappedWindowIsClaimedOnceReportsBackToItsOpenerAndClosesItself() = SecureSites(instrumentation.context).use { sites ->
+        val asked = listen("windowRequested")
+        val dialogs = listen("dialogRequested")
+        val closed = listen("surfaceClosed")
+        val loaded = opener()
+        val first = pages().single()
+        js(first, "window.typed='kept';window.open('https://login.site.test/window');window.close()")
+        assertTrue("a window without a tap is refused", quiet(asked))
+        assertEquals("no other surface closes itself", 1, pages().size)
+
+        tap(first, 0.125f)
+        val window = reply(asked)
+        assertEquals(SURFACE, window.getString("id"))
+        assertEquals("https://login.site.test/window", window.getString("url"))
+        assertTrue("a window is reported once", quiet(asked))
+        val waiting = window.getString("windowId")
+        assertFalse(call("getSurfaceState") { put("id", waiting) }.getBoolean("exists"))
+        assertTrue(refused("presentSurface") { put("id", waiting) }.isNotEmpty())
+        assertTrue(refused("createSurface") { put("id", CHILD).put("windowId", waiting).put("answersRequests", false) }.contains("INVALID_REQUEST"))
+        assertTrue(refused("createSurface") { put("id", SURFACE).put("windowId", waiting) }.contains("already exists"))
+        assertEquals(false, claim(window).getBoolean("loginFields"))
+        unavailable(window)
+
+        val child = pages().single { it !== first }
+        assertEquals("https://login.site.test/window", arrived(loaded) { it.getString("id") == CHILD && it.optInt("progress") == 100 }.getString("currentUrl"))
+        assertEquals("the page's first script was answered by the surface's own rules", "\"false null\"", js(child, "window.early"))
+        assertTrue("a waiting window asks nothing", quiet(dialogs))
+        call("presentSurface") { put("id", CHILD) }
+        val page = answer(send("controlPage") { put("id", CHILD).put("command", JSObject().put("subaction", "snapshot")) }).toString()
+        assertTrue(page, page.contains(if (SurfaceControlChannel.supported()) "Finish" else "UNSUPPORTED"))
+        assertEquals("true", js(child, "opener!==null"))
+        assertEquals("the opener's page stayed", "\"kept\"", js(first, "window.typed"))
+        js(child, "setTimeout(finish)")
+        val gone = reply(closed)
+        assertEquals(CHILD, gone.getString("id"))
+        assertEquals("page-closed", gone.getString("reason"))
+        assertTrue("a window closes once", quiet(closed))
+        assertEquals("\"signed in\"", js(first, "document.title"))
+        assertEquals(1, sites.requests.count { it == "login.site.test/window" })
+    }
+
+    // spec/os/browser/surface/pageRequests.md, "A window waits for its host only after my tap on the shown, running page, is claimed at most once, and ends with its opener's page"
+    @Test
+    fun aWindowWithoutAnOpenerOrAnAddressStillWaitsAndEndsWithItsOpenersPage() = SecureSites(instrumentation.context).use {
+        val asked = listen("windowRequested")
+        val closed = listen("surfaceClosed")
+        val loaded = opener()
+        val first = pages().single()
+        tap(first, 0.375f)
+        val apart = reply(asked)
+        claim(apart)
+        val child = pages().single { it !== first }
+        arrived(loaded) { it.getString("id") == CHILD && it.optInt("progress") == 100 }
+        assertEquals("true", js(child, "opener===null"))
+        call("destroySurface") { put("id", CHILD) }
+
+        tap(first, 0.625f)
+        val blank = reply(asked)
+        assertTrue(blank.isNull("url"))
+        claim(blank)
+        js(first, "blank.location='https://login.site.test/window'")
+        assertEquals("https://login.site.test/window", arrived(loaded) { it.getString("id") == CHILD && it.optInt("progress") == 100 }.getString("currentUrl"))
+        call("destroySurface") { put("id", CHILD) }
+
+        tap(first, 0.125f)
+        val unclaimed = reply(asked)
+        SystemClock.sleep(11_000)
+        unavailable(unclaimed)
+        assertEquals(1, pages().size)
+        repeat(BrowserPageHandoffs.MAX_PENDING_DIALOGS) {
+            tap(first, 0.125f)
+            reply(asked)
+            SystemClock.sleep(ViewConfiguration.getDoubleTapTimeout().toLong())
+        }
+        tap(first, 0.125f)
+        assertTrue("only so many windows wait", quiet(asked))
+        openPage("https://opener.site.test/page")
+        arrived(loaded) { it.optString("currentUrl").endsWith("/page") && it.optInt("progress") == 100 }
+        assertEquals("the opener's windows left with its page", 1, pages().size)
+        assertTrue(quiet(closed))
+    }
+
+    // spec/os/browser/surface/pageRequests.md, "A window waits for its host only after my tap on the shown, running page, is claimed at most once, and ends with its opener's page"; spec/os/browser/surface/pageRequests.md, "A window's page that needs another app or a refused sign-in is handed back to its opener"
+    @Test
+    fun aGuardedSurfacesWindowReachesAnotherSiteOnlyWhenApprovedAndHandsARefusedSignInBack() = SecureSites(instrumentation.context).use { sites ->
+        val asked = listen("windowRequested")
+        val requested = listen("navigationRequested")
+        val signIn = listen("identityProviderRequested")
+        val closed = listen("surfaceClosed")
+        val loaded = opener(intercept = true)
+        val first = pages().single()
+        tap(first, 0.125f)
+        claim(reply(asked))
+        val request = reply(requested)
+        assertEquals(CHILD, request.getString("id"))
+        assertEquals("https://login.site.test/window", request.getString("url"))
+        assertFalse("nothing is sent before the host approves", "login.site.test/window" in sites.requests)
+        call("navigate") { put("id", CHILD).put("url", request.getString("url")) }
+        val child = pages().single { it !== first }
+        awaitTrue("the approved page did not load") { js(child, "typeof finish") == "\"function\"" }
+        assertEquals("true", js(child, "opener!==null"))
+        js(child, "location.href='https://store.site.test/page'")
+        assertEquals("https://store.site.test/page", reply(requested).getString("url"))
+        js(child, "setTimeout(()=>{location.href='${SecureSites.SIGN_IN}'})")
+        val refused = reply(signIn)
+        assertEquals(SURFACE, refused.getString("id"))
+        assertEquals("https://opener.site.test/windows", refused.getString("openUrl"))
+        val gone = reply(closed)
+        assertEquals(CHILD, gone.getString("id"))
+        assertEquals("handed-back", gone.getString("reason"))
+
+        tap(first, 0.125f)
+        claim(reply(asked), url = "https://login.site.test/window")
+        assertEquals("https://login.site.test/window", arrived(loaded) { it.getString("id") == CHILD && it.optInt("progress") == 100 }.getString("currentUrl"))
+        assertTrue("an approved address is not asked for again", quiet(requested))
+        tap(first, 0.875f)
+        assertEquals(SURFACE, reply(signIn).getString("id"))
+        assertTrue("a window that never loaded is not offered", quiet(asked))
+        assertTrue(quiet(closed))
+        assertFalse(sites.requests.any { it.startsWith("accounts.") || it.contains(" accounts.") })
+    }
+
+    // spec/os/browser/surface/profiles.md, "Story: Sign the device out of websites"; spec/os/browser/surface/lifecycle.md, "A surface is created with an explicit process and storage policy the device honours, and each id and generation names one surface"
+    @Test
+    fun purgingAProfileClosesTheWindowsItsPagesOpened() {
+        assertTrue(refused("createSurface") {
+            policy("above-host")
+            put("storage", "isolated").put("childWindows", true)
+        }.contains("INVALID_REQUEST"))
+        assumeTrue(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+        val asked = listen("windowRequested")
+        val closed = listen("surfaceClosed")
+        opener("$origin/opener") { put("storage", "isolated").put("profileKey", "windows") }
+        val first = pages().single()
+        tap(first, 0.75f)
+        claim(reply(asked))
+        tap(first, 0.75f)
+        val waiting = reply(asked)
+        assertEquals(3, pages().size)
+        call("purgeProfiles") { put("profileKey", "windows") }
+        val ends = listOf(reply(closed), reply(closed))
+        assertEquals(setOf(SURFACE, CHILD), ends.map { it.getString("id") }.toSet())
+        assertEquals(setOf("profile-purged"), ends.map { it.getString("reason") }.toSet())
+        assertTrue(quiet(closed))
+        assertEquals(0, pages().size)
+        unavailable(waiting)
     }
 
     @Test
@@ -1096,6 +1276,7 @@ class SurfaceBridgeInstrumentedTest {
 
     private companion object {
         const val SURFACE = "bridge-surface"
+        const val CHILD = "child-surface"
         const val SAVED = "saved-secret-9"
         const val CODE = "482913"
         const val FLAGGED = "chrome://safe-browsing/match?type=malware"

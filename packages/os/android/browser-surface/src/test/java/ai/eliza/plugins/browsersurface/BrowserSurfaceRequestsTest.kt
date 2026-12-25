@@ -66,6 +66,22 @@ class BrowserSurfaceRequestsTest {
         assertEquals(1.0, BrowserSurfaceRequests.pageScale(0f, 2.625f), 0.0)
     }
 
+    // spec/os/browser/surface/pageRequests.md, "A window's page that needs another app or a refused sign-in is handed back to its opener"
+    @Test
+    fun aWaitingWindowLoadsOnlyWebPagesAndHandsTheRestToItsOpener() {
+        val signIn = "https://accounts.google.com/o/oauth2/v2/auth?client_id=test"
+        for ((held, live, target, load) in listOf(
+            listOf(true, true, "https://a.test/", BrowserPageHandoffs.WindowLoad.LOAD),
+            listOf(true, true, "about:blank", BrowserPageHandoffs.WindowLoad.LOAD),
+            listOf(true, true, "tel:+15550100", BrowserPageHandoffs.WindowLoad.HAND_BACK),
+            listOf(true, true, "javascript:alert(1)", BrowserPageHandoffs.WindowLoad.REFUSE),
+            listOf(true, false, signIn, BrowserPageHandoffs.WindowLoad.HAND_BACK),
+            listOf(false, true, signIn, BrowserPageHandoffs.WindowLoad.HAND_BACK),
+            listOf(false, false, signIn, BrowserPageHandoffs.WindowLoad.LOAD),
+            listOf(false, true, "tel:+15550100", BrowserPageHandoffs.WindowLoad.LOAD),
+        )) assertEquals("$held $live $target", load, BrowserPageHandoffs.windowLoad(held as Boolean, live as Boolean, target as String))
+    }
+
     @Test
     fun aSignInPageOpensInABrowserOtherThanThisApp() {
         val own = "com.example.consumer"

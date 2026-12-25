@@ -22,7 +22,8 @@ held. A dialog, a file request and a site permission need the page shown
 and running; a download needs it shown; a tapped other-app link and a
 refused sign-in page need neither. At most
 `maxWaiting` dialogs and `maxWaiting` site permissions wait per page; more
-are dismissed. A file request, a download, a link and a sign-in page wait
+are dismissed. A new window waits under its own option (the last story).
+A file request, a download, a link and a sign-in page wait
 one at a time per page: a newer one ends the older. Request ids come from
 one counter, so a stale or repeated answer finds nothing. Only a held
 request is reported (`dialogRequested`, `fileChooserRequested`,
@@ -31,10 +32,10 @@ request is reported (`dialogRequested`, `fileChooserRequested`,
 
 ```quint
 import lifecycle as L from "./lifecycle"
-type RequestKind = Dialog | FileChoice | SitePermission | Download | OtherApp | BlockedSignIn
+type RequestKind = Dialog | FileChoice | SitePermission | Download | OtherApp | BlockedSignIn | NewWindow
 type PermissionAnswer = Granted | Denied | AndroidRefused | Ended
 type RequestStatus = Waiting | PickerOpen | AskingAndroid | Saving | DialogAccepted | DialogCancelled | FilesGiven | NoFiles
-  | PermissionAnswered({ answer: PermissionAnswer }) | Saved | SaveFailed | Dispatched | NoHandler | Dismissed
+  | PermissionAnswered({ answer: PermissionAnswer }) | Saved | SaveFailed | Dispatched | NoHandler | Claimed | Dismissed
 type PageRequest = { id: int, surface: str, gen: int, kind: RequestKind, status: RequestStatus }
 type Picker = PickerIdle | PickerFor({ request: int })
 type OpenBrowser = { surface: str, gen: int }
@@ -47,16 +48,16 @@ type PageChange = { state: PageRequests, out: List[PageNotice] }
 pure val initial: PageRequests = { host: L::initial, requests: List(), issued: 0, picker: PickerIdle, browsers: List() }
 pure val maxWaiting = 4
 pure def active(st: RequestStatus): bool = st == Waiting or st == PickerOpen or st == AskingAndroid
-pure def shownOnly(kind: RequestKind): bool = kind != OtherApp and kind != BlockedSignIn
-pure def pauseRefuses(kind: RequestKind): bool = kind == Dialog or kind == FileChoice or kind == SitePermission
-pure def oneAtATime(kind: RequestKind): bool = kind != Dialog and kind != SitePermission
+pure def shownOnly(kind: RequestKind): bool = kind != OtherApp and kind != BlockedSignIn and kind != NewWindow
+pure def pauseRefuses(kind: RequestKind): bool = kind == Dialog or kind == FileChoice or kind == SitePermission or kind == NewWindow
+pure def oneAtATime(kind: RequestKind): bool = kind != Dialog and kind != SitePermission and kind != NewWindow
 pure def ended(kind: RequestKind): RequestStatus =
   if (kind == Dialog) DialogCancelled else if (kind == FileChoice) NoFiles
   else if (kind == SitePermission) PermissionAnswered({ answer: Ended }) else Dismissed
 pure def allowedOn(x: L::NativeSurface, kind: RequestKind): bool =
-  x.policy.answersRequests and (shownOnly(kind) implies x.presented) and (kind == Dialog implies not(x.paused))
+  (if (kind == NewWindow) x.policy.childWindows else x.policy.answersRequests) and (shownOnly(kind) implies x.presented) and (kind == Dialog implies not(x.paused))
 pure def mayHold(host: L::SurfaceHost, r: PageRequest): bool = host.surfaces.some(x => x.id == r.surface and x.gen == r.gen and allowedOn(x, r.kind))
-pure def canPageAsks(s: PageRequests, id: str, kind: RequestKind): bool = L::hasSurface(s.host, id)
+pure def canPageAsks(s: PageRequests, id: str, kind: RequestKind): bool = kind != NewWindow and L::hasSurface(s.host, id)
 pure def pageAsks(s: PageRequests, id: str, kind: RequestKind): PageChange = {
   val gen = genOf(s.host, id)
   val waiting = s.requests.select(r => r.gen == gen and r.kind == kind and active(r.status)).length()
@@ -114,10 +115,11 @@ pure def answerStep(via: str, kind: RequestKind, was: RequestStatus, now: Reques
   (via == "saveDownload" and kind == Download and was == Waiting and now == Saving) or
   (via == "downloadFinished" and kind == Download and was == Saving and (now == Saved or now == SaveFailed)) or
   (via == "openExternalLink" and kind == OtherApp and was == Waiting and (now == Dispatched or now == NoHandler)) or
-  (via == "openIdentityProvider" and kind == BlockedSignIn and was == Waiting and (now == Dispatched or now == NoHandler))
+  (via == "openIdentityProvider" and kind == BlockedSignIn and was == Waiting and (now == Dispatched or now == NoHandler)) or
+  (via == "claimWindow" and kind == NewWindow and was == Waiting and now == Claimed)
 pure def stepEveryOutcomeIsItsAnswerOrAnEnding(before: PageRequests, via: str, after: PageRequests): bool =
   after.requests.every(r => before.requests.includes(r) or
-    (via == "pageAsks" and r.id == after.issued and (r.status == Waiting or r.status == ended(r.kind))) or
+    ((via == "pageAsks" or via == "pageOpensWindow") and r.id == after.issued and (r.status == Waiting or r.status == ended(r.kind))) or
     before.requests.some(b => b.id == r.id and b.surface == r.surface and b.gen == r.gen and b.kind == r.kind and
       (answerStep(via, r.kind, b.status, r.status) or ((active(b.status) or saveStops(after.host, b)) and r.status == ended(r.kind)))))
 pure def stepRequestsAreNeverForgotten(before: PageRequests, after: PageRequests): bool =
@@ -223,7 +225,7 @@ pure def fitsKind(kind: RequestKind, st: RequestStatus): bool = match st {
   | PickerOpen => kind == FileChoice | FilesGiven => kind == FileChoice | NoFiles => kind == FileChoice
   | AskingAndroid => kind == SitePermission | PermissionAnswered(a) => kind == SitePermission
   | Saving => kind == Download | Saved => kind == Download | SaveFailed => kind == Download
-  | Dispatched => not(shownOnly(kind)) | NoHandler => not(shownOnly(kind)) | Dismissed => kind == Download or not(shownOnly(kind))
+  | Dispatched => kind == OtherApp or kind == BlockedSignIn | NoHandler => kind == OtherApp or kind == BlockedSignIn | Claimed => kind == NewWindow | Dismissed => kind == Download or not(shownOnly(kind))
 }
 pure def alwaysOutcomeFitsItsKind(s: PageRequests): bool = s.requests.every(r => fitsKind(r.kind, r.status))
 pure def stepGrantFollowsMyGrantAndAndroid(before: PageRequests, via: str, after: PageRequests): bool =
@@ -403,4 +405,71 @@ pure def stepOnlyABrowserThatReportsItsClosingIsWaitedFor(before: PageRequests, 
         (if (o.reportsClosing) before.browsers.append({ surface: o.surface, gen: genOf(before.host, o.surface) }) else before.browsers)
     | _ => true
   }) and (after.browsers.length() > before.browsers.length() implies out.some(n => match n { | BrowserOpened(o) => o.reportsClosing | _ => false }))
+```
+
+## Story: Open a window the page asks for, and come back from it
+
+> As the person, I want a window a website opens when I tap to stay connected
+> to that website, so that signing in there finishes where I started.
+
+### A window waits for its host only after my tap on the shown, running page, is claimed at most once, and ends with its opener's page
+
+A surface created with `childWindows` holds a window its page opens by a tap
+as a live page in its own profile, with its link to its opener, not shown
+and not driven. Without a tap, on a hidden or paused page, with `maxWaiting`
+windows waiting, or when the host does not listen, the page gets no window.
+It is reported once on the opener as `windowRequested`, with a `windowId` and
+its address, or no address when the page names none within one second.
+`createSurface` with that `windowId` claims it once
+([Surface lifecycle](./lifecycle.md)); a claim that finds no window waiting is
+refused (`WINDOW_UNAVAILABLE`). An unclaimed window is destroyed without a
+word after ten seconds, and when its opener starts another page, closes,
+crashes or loses its profile; hiding or pausing the opener keeps it. On a
+surface that intercepts navigation the waiting window loads nothing from
+another site: the claim names the approved address, or the request follows
+as `navigationRequested` on the new surface. Without `childWindows` a tapped
+window's address opens in the page itself.
+
+```quint
+pure def windowWaits(surface: L::NativeSurface, tapped: bool): bool =
+  tapped and surface.policy.childWindows and surface.presented and not(surface.paused)
+pure def lawNoWindowWaitsWithoutMyTapOnTheShownPage(surface: L::NativeSurface, tapped: bool): bool =
+  windowWaits(surface, tapped) implies (tapped and surface.presented and not(surface.paused) and allowedOn(surface, NewWindow))
+pure def canPageOpensWindow(s: PageRequests, id: str, tapped: bool): bool = s.host.surfaces.some(x => x.id == id and windowWaits(x, tapped))
+pure def pageOpensWindow(s: PageRequests, id: str, tapped: bool): PageChange = pageAsks(s, id, NewWindow)
+pure def canClaimWindow(s: PageRequests, realm: L::Realm, opener: str, request: int, id: str, policy: L::SurfacePolicy): bool =
+  waitingOn(s, realm, opener, request, NewWindow) and L::canOpenWindow(s.host, realm, opener, id, policy)
+pure def claimWindow(s: PageRequests, realm: L::Realm, opener: str, request: int, id: str, policy: L::SurfacePolicy): PageRequests =
+  { ...setStatus(request, s, Claimed), host: L::openWindow(s.host, realm, opener, id, policy) }
+pure def canWindowExpired(s: PageRequests, request: int): bool = s.requests.some(r => r.id == request and r.kind == NewWindow and r.status == Waiting)
+pure def windowExpired(s: PageRequests, request: int): PageRequests = setStatus(request, s, Dismissed)
+pure val surfaceValues = L::surfaceValues
+pure val openerValues = Set("t1", "t2")
+pure def sometimesWindowClaimed(s: PageRequests): bool = s.requests.some(r => r.status == Claimed) and s.host.surfaces.some(x => x.fromWindow)
+pure def sometimesWindowKeptWhileItsOpenerIsHidden(s: PageRequests): bool =
+  s.requests.some(r => r.kind == NewWindow and r.status == Waiting and s.host.surfaces.some(x => x.gen == r.gen and not(x.presented)))
+```
+
+### A window's page that needs another app or a refused sign-in is handed back to its opener
+
+A window opened from a page and led to a sign-in page that refuses embedded
+WebViews cannot finish there. A waiting window, and a claimed one whose
+opener is still open, reports `identityProviderRequested` on the opener with
+the opener's own page as `openUrl`, and closes: a claimed one is reported as
+`surfaceClosed` with reason `handed-back`. A waiting window whose address
+belongs to another app reports `externalLinkRequested` on the opener the same
+way, and one with an address that is neither is destroyed without a word. A
+claimed window's own links to other apps, and a refused sign-in once its
+opener is gone, are its own requests.
+
+```quint
+type WindowTarget = WebPage | RefusedSignIn | OtherAppLink | UnknownAddress
+type WindowLoad = LoadHere | HandBack | RefuseWindow
+pure def windowLoad(held: bool, openerLive: bool, target: WindowTarget): WindowLoad =
+  if (target == RefusedSignIn) (if (held or openerLive) HandBack else LoadHere)
+  else if (not(held) or target == WebPage) LoadHere
+  else if (target == OtherAppLink) HandBack else RefuseWindow
+pure def lawAWaitingWindowLoadsOnlyWebPages(held: bool, openerLive: bool, target: WindowTarget): bool =
+  ((held and windowLoad(held, openerLive, target) == LoadHere) implies target == WebPage) and
+  ((target == RefusedSignIn and openerLive) implies windowLoad(held, openerLive, target) == HandBack)
 ```

@@ -123,6 +123,17 @@ public final class BrowserPageHandoffs {
     return BrowserWebOrigin.of(target) == null ? WindowDecision.BLOCK : WindowDecision.REQUEST;
   }
 
+  public enum WindowLoad { LOAD, HAND_BACK, REFUSE }
+
+  // spec/os/browser/surface/pageRequests.md, "A window's page that needs another app or a refused sign-in is handed back to its opener"
+  public static WindowLoad windowLoad(boolean held, boolean openerLive, String target) {
+    if (identityProvider(target) != null)
+      return held || openerLive ? WindowLoad.HAND_BACK : WindowLoad.LOAD;
+    if (!held || BrowserWebOrigin.of(target) != null || "about:blank".equals(target))
+      return WindowLoad.LOAD;
+    return BrowserExternalLinkPolicy.external(target) ? WindowLoad.HAND_BACK : WindowLoad.REFUSE;
+  }
+
   /**
    * The identity provider whose sign-in refuses embedded WebViews ({@code disallowed_useragent}),
    * or null. Google refuses every embedded sign-in page on accounts.google.com; Facebook refuses

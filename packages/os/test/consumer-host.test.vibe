@@ -232,6 +232,7 @@ const nativeSuites: readonly { name: string; tests: Readonly<Record<string, read
       "ai.eliza.plugins.browsersurface.BrowserSurfaceRequestsTest": [
         "theOtherBrowserIsTheDefaultThenOneThatOpensBesideTheAppAndNeverAWebViewShell", "onlyAnUnblockedPageOutsideTheAppOpensInAnotherBrowser",
         "aFlaggedPageAndAnInsecureSiteSayWhyTheyStopped", "onlyTheSignInPagesThatRefuseThisBrowserAreHandedOver",
+        "aWaitingWindowLoadsOnlyWebPagesAndHandsTheRestToItsOpener",
       ],
     },
   },
@@ -270,7 +271,7 @@ const nativeSuites: readonly { name: string; tests: Readonly<Record<string, read
   },
 ]
 
-it.effect.skipIf(nativeTools.kind === "missing")(`Reject retired call updates and contact lookups and offer only live controls, reminders, message actions and photo receipts in a consumer host with page recovery, dock sizing, visible page input and independent inference contexts (spec/os/agentService/inference.md, "One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used"; spec/os/browser/surface/dock.md, "Story: Open a website in the owned browser beside my app"; spec/os/browser/surface/lifecycle.md, "Story: Let the page take input only where and when I can see it"; spec/os/android/bridge.md, "Story: Keep my app's page alive and honest through its Activity's life"; spec/os/android/phone.md, "Story: Show my calls truthfully"; spec/os/android/phone.md, "Story: Control a call only with what it can do"; spec/os/android/contacts.md, "Story: See who is calling from my contacts"; spec/os/android/deepLinks.md, "Story: Receive an alert for the current reminder occurrence"; spec/os/android/reminderAlarms.md, "Story: Finish or put off a reminder without losing track of it"; spec/os/android/messages.md, "Story: Keep every message I receive"; spec/os/android/media/albums.md, "Story: Keep album members I can no longer see"; spec/os/android/media/catalog.md, "Story: Stop reads when my photo access changes"; spec/os/android/media/editCopy.md, "Story: Recover the same copy after an interruption"; spec/os/android/media/photoReplace.md, "Story: Get my photo back after an interrupted write")`, effect () => {
+it.effect.skipIf(nativeTools.kind === "missing")(`Reject retired call updates and contact lookups and offer only live controls, reminders, message actions and photo receipts in a consumer host with page recovery, dock sizing, visible page input and independent inference contexts (spec/os/agentService/inference.md, "One pass runs at a time on its own context, nothing is freed under it, and a failed pass drops the context it used"; spec/os/browser/surface/dock.md, "Story: Open a website in the owned browser beside my app"; spec/os/browser/surface/lifecycle.md, "Story: Let the page take input only where and when I can see it"; spec/os/android/bridge.md, "Story: Keep my app's page alive and honest through its Activity's life"; spec/os/android/phone.md, "Story: Show my calls truthfully"; spec/os/android/phone.md, "Story: Control a call only with what it can do"; spec/os/android/contacts.md, "Story: See who is calling from my contacts"; spec/os/android/deepLinks.md, "Story: Receive an alert for the current reminder occurrence"; spec/os/android/reminderAlarms.md, "Story: Finish or put off a reminder without losing track of it"; spec/os/android/messages.md, "Story: Keep every message I receive"; spec/os/android/media/albums.md, "Story: Keep album members I can no longer see"; spec/os/android/media/catalog.md, "Story: Stop reads when my photo access changes"; spec/os/android/media/editCopy.md, "Story: Recover the same copy after an interruption"; spec/os/android/media/photoReplace.md, "Story: Get my photo back after an interrupted write"; spec/os/browser/surface/pageRequests.md, "Story: Open a window the page asks for, and come back from it")`, effect () => {
   provide NodeServices.layer {
     const files = try FileSystem.FileSystem
     const path = try Path.Path
@@ -430,6 +431,15 @@ it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Reopen sealed boo
     "SurfaceBridgeInstrumentedTest#aSavedLoginIsFilledOnlyOnThePageISeeAndNeverReadBackOrSubmitted",
   ])
 }, 1_200_000)
+
+it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Keep a tapped window connected to the page that opened it, under the same guards, until it closes itself or its profile is cleared (spec/os/browser/surface/pageRequests.md, "Story: Open a window the page asks for, and come back from it"; spec/os/browser/surface/lifecycle.md, "Story: Keep the window a page opened as a page of its own"; spec/os/browser/surface/profiles.md, "Story: Sign the device out of websites")', effect () => {
+  try instrument("browser-surface", "ai.eliza.plugins.browsersurface", [
+    "SurfaceBridgeInstrumentedTest#aTappedWindowIsClaimedOnceReportsBackToItsOpenerAndClosesItself",
+    "SurfaceBridgeInstrumentedTest#aWindowWithoutAnOpenerOrAnAddressStillWaitsAndEndsWithItsOpenersPage",
+    "SurfaceBridgeInstrumentedTest#aGuardedSurfacesWindowReachesAnotherSiteOnlyWhenApprovedAndHandsARefusedSignInBack",
+    "SurfaceBridgeInstrumentedTest#purgingAProfileClosesTheWindowsItsPagesOpened",
+  ])
+}, 600_000)
 
 it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Open a page in another browser, stop at a site without a secure version, and set its text and full screen (spec/os/browser/surface/pageRequests.md, "Story: Leave the page for another app or a full browser only when I choose"; spec/os/browser/surface/pageRequests.md, "The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported"; spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"; spec/os/browser/surface/commands.md, "A page keeps the text size it was created with or last given, its sound changes only as the app asks, and leaving full screen is reported once")', effect () => {
   try instrument("browser-surface", "ai.eliza.plugins.browsersurface", [

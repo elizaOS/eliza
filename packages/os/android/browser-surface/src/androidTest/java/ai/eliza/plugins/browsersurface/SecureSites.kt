@@ -100,6 +100,8 @@ internal class SecureSites(private val context: Context) : Closeable {
             "/leave" -> "302 Found\r\nLocation: $SIGN_IN" to ""
             "/insecure" -> "302 Found\r\nLocation: http://$host/insecure" to ""
             "/login" -> "200 OK" to LOGIN
+            "/windows" -> "200 OK" to WINDOWS
+            "/window" -> "200 OK" to WINDOW
             "/again" -> "200 OK" to "<!doctype html><script>onload=()=>setTimeout(()=>location.href='http://$host/again',200)</script>"
             else -> "200 OK" to "<!doctype html><meta name=viewport content=\"width=device-width\"><title>$host$path</title>" +
                 "<a href=\"$SIGN_IN\" style=\"position:fixed;inset:0\">sign in</a>"
@@ -115,6 +117,15 @@ internal class SecureSites(private val context: Context) : Closeable {
             "<form onsubmit=\"submitted++;return false\" oninput=\"copy()\"><input name=username autocomplete=username style=\"top:0\">" +
             "<input name=password type=password autocomplete=current-password style=\"top:30%\">" +
             "<input name=code autocomplete=one-time-code style=\"top:60%\"></form>"
+        private const val WINDOWS = "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Windows</title>" +
+            "<style>a,button{position:fixed;left:0;width:100%;height:25%}</style><script>onmessage=e=>{document.title=e.data}</script>" +
+            "<button style=\"top:0\" onclick=\"window.open('https://login.site.test/window')\">sign in</button>" +
+            "<a style=\"top:25%\" target=_blank rel=noopener href=\"https://login.site.test/window\">apart</a>" +
+            "<button style=\"top:50%\" onclick=\"blank=window.open()\">blank</button>" +
+            "<button style=\"top:75%\" onclick=\"window.open('https://accounts.google.com/o/oauth2/v2/auth?client_id=test')\">provider</button>"
+        private const val WINDOW = "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Window</title>" +
+            "<script>var early=confirm('early')+' '+window.open('/early');function finish(){opener.postMessage('signed in','*');close()}</script>" +
+            "<button onclick=\"finish()\">Finish</button>"
         const val SIGN_IN = "https://accounts.google.com/o/oauth2/v2/auth?client_id=test"
     }
 }

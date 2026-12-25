@@ -29,6 +29,9 @@ with a new name.
 
 ### Two surfaces share a profile only when it is the keyed profile of their owner and key
 
+A window a page opened (`lifecycle.md`) is one more surface with its
+opener's key, waiting or claimed, so a purge closes it too; a surface
+without a key opens none.
 Creating a surface with a key reuses the owner's live profile for that
 key, marked as used now, or starts one; without a key it starts a fresh
 profile. Closing a surface deletes a fresh profile and keeps a keyed one,
