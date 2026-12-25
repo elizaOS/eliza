@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { AppBlockSelectionRefused, applyAppBlock } from "../src/index.vibe"
+
+describe("applyAppBlock fractional duration", () => {
+  it.effect("starts no timed block by a fraction of a minute", effect () => {
+    let blocks = 0
+    const port = {
+      getStatus: async () => ({
+        available: true, active: false, status: "inactive", platform: "android",
+        engine: "usage-stats-overlay", permissionStatus: "granted",
+        capabilities: {
+          canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true,
+          canUnblockEarly: true, requiresFamilyControls: false,
+          requiresUsageAccess: true, requiresOverlay: true,
+        },
+        blockedCount: 0, blockedPackageNames: [], endsAt: null,
+        canRequest: false, canOpenSettings: false, settingsTarget: null,
+      }),
+      blockApps: async () => { blocks += 1; return { success: true, endsAt: null, blockedCount: 1 } },
+    }
+    const refused = applyAppBlock({ packageNames: ["com.example.social"], durationMinutes: 0.5 }, port as never) catch (error) =>
+      error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(blocks, 0)
+    })
+  })
+})
