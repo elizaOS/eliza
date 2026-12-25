@@ -133,11 +133,23 @@ export interface TelegramUserApi {
   listen(receive: (update: AccountUpdate) => void): Promise<() => void>
 }
 
+// A flood wait is clamped to one day (the same 86_400-second bound the
+// account routes accept for a duration): a merely safe-integer wait would
+// otherwise park retries for millennia, and an overflowing one must fail
+// safe to the cap rather than collapse to 0 and retry immediately.
+// FLOOD_WAIT_0 and a missing seconds field both read as 0, intentionally:
+// neither names a wait, and the service floor applies its minimum.
+const maxFloodWaitSeconds = 86_400
+function floodWaitSeconds(value: number): number {
+  if (Number.isNaN(value) || value <= 0) return 0
+  return Math.min(Math.ceil(value), maxFloodWaitSeconds)
+}
+
 export function troubleOf(cause: unknown): TelegramTrouble {
   if (typeof cause === "object" && cause !== null && "text" in cause && typeof cause.text === "string") {
-    const seconds = "seconds" in cause && typeof cause.seconds === "number" ? cause.seconds : 0
+    const seconds = "seconds" in cause && typeof cause.seconds === "number" ? floodWaitSeconds(cause.seconds) : 0
     const flood = /^FLOOD_WAIT_(\d+)$/.exec(cause.text)
-    if (flood !== null) return { code: "FLOOD_WAIT", seconds: Number(flood[1]) }
+    if (flood !== null) return { code: "FLOOD_WAIT", seconds: floodWaitSeconds(Number(flood[1])) }
     if (cause.text === "FLOOD_WAIT_%d") return { code: "FLOOD_WAIT", seconds }
     if (cause.text === "TIMEOUT") return { code: "UNREACHABLE", seconds: 0 }
     return { code: cause.text, seconds: 0 }
