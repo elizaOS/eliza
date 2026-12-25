@@ -1111,6 +1111,63 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
     )
   })
 
+  it.live(
+    'A cache failure after X confirms a post or like does not report the confirmed write as failed (spec/x/engagement.md, "Pagination tracks seen cursors and refuses cycles while engagement barriers prevent duplicate writes")',
+    () =>
+      effect {
+        let likeCalls = 0
+        const server = try promise(() =>
+          startLoopbackXServer((req: RecordedXRequest) => {
+            if (req.path === "/2/users/me") {
+              return { body: { data: { id: "77", username: "builder", name: "Builder" } } }
+            }
+            if (req.method === "POST" && req.path === "/2/tweets") {
+              return { body: { data: { id: "tw-cache", text: "cache failure post" } } }
+            }
+            if (req.method === "POST" && req.path === "/2/users/77/likes") {
+              likeCalls += 1
+              return { body: { data: { liked: true } } }
+            }
+            return { status: 404, body: { error: "not found" } }
+          }),
+        )
+        try ensuring(
+          effect {
+            const { runtime } = makeRuntime({
+              TWITTER_AUTH_MODE: "env", TWITTER_API_KEY: "k", TWITTER_API_SECRET_KEY: "s",
+              TWITTER_ACCESS_TOKEN: "t", TWITTER_ACCESS_TOKEN_SECRET: "ts",
+              TWITTER_ENABLE_ACTIONS: "true", TWITTER_ENABLE_POST: "true", TWITTER_API_BASE_URL: server.baseUrl,
+            })
+            const storeCache = runtime.setCache.bind(runtime)
+            runtime.setCache = async (key: string, value: unknown) => {
+              if (key.includes("/recent_posts") || key.includes("/engage_barrier/")) {
+                throw new Error("cache store unavailable")
+              }
+              return storeCache(key, value)
+            }
+            const service = new XService(runtime, { allowLoopback: true })
+            runtime.registerServiceInstance(XService.serviceType, service)
+            const post = try promise(() =>
+              service.createPostForAccount(undefined, { text: "cache failure post" }),
+            )
+            const liked = try promise(() =>
+              service.engageTweetForAccount(undefined, { verb: "like", targetId: "1234567890" }),
+            )
+            const again = try promise(() =>
+              service.engageTweetForAccount(undefined, { verb: "like", targetId: "1234567890" }),
+            )
+            try Effect.try(() => {
+              assert.strictEqual(post.id, "tw-cache")
+              assert.deepStrictEqual(liked, { ok: true })
+              assert.deepStrictEqual(again, { ok: true, alreadyEngaged: true })
+              assert.strictEqual(likeCalls, 1)
+            })
+          },
+          promise(() => server.close()),
+        )
+      },
+  )
+
   it.effect('Respects stored dry-run and write policy values (spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates")', effect () => {
     const runtime = try Effect.try(() => new AgentRuntime({ character: {
       name: "X policy test",

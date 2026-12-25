@@ -1091,14 +1091,23 @@ export class XService extends Service {
       }
       if (isIdempotentEngage) {
         this.engageBarriers.set(barrierKey, "engaged")
-        await this.runtime.setCache(cacheBarrierKey, "engaged")
+        try {
+          const saved = await this.runtime.setCache(cacheBarrierKey, "engaged")
+          if (!saved) logger.warn({ src: "plugin:x", accountId: handle.accountId }, "X engage barrier was not stored after a confirmed engagement")
+        } catch {
+          logger.warn({ src: "plugin:x", accountId: handle.accountId }, "X engage barrier store failed after a confirmed engagement")
+        }
         this.engagementMachine.step(engageKey, { type: "engageAccepted", tweetId: seqId })
       }
       return { ok: true }
     } catch (error) {
       if (isIdempotentEngage) {
         this.engageBarriers.set(barrierKey, "indeterminate")
-        await this.runtime.setCache(cacheBarrierKey, "indeterminate")
+        try {
+          await this.runtime.setCache(cacheBarrierKey, "indeterminate")
+        } catch {
+          logger.warn({ src: "plugin:x", accountId: handle.accountId }, "X engage barrier store failed after an indeterminate engagement")
+        }
         this.engagementMachine.step(engageKey, { type: "engageIndeterminate", tweetId: seqId })
       }
       throw error
