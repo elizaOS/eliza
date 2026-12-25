@@ -932,11 +932,16 @@ async function addWorktree(cwd: string, name: string, purpose: string, base?: st
   return made;
 }
 
+export function cleanDaysOf(raw: string | undefined): number {
+  if (raw === undefined) return IDLE_DAYS;
+  return /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : Number.NaN;
+}
+
 /** `vibestack clean [--json] [--apply] [--idle] [--orphans] [--machine] [--days N]`: what stale worktrees and agent leftovers take, and with `--apply` their removal. */
 export async function cleanCommand(cwd: string, args: string[]): Promise<number> {
   const { flags, rest } = readFlags(args, { "--json": "flag", "--apply": "flag", "--idle": "flag", "--orphans": "flag", "--machine": "flag", "--days": "value" });
   if (rest.length) throw new Error("usage: vibestack clean [--json] [--apply] [--idle] [--orphans] [--machine] [--days N]");
-  const days = flags["--days"] === undefined ? IDLE_DAYS : Number(flags["--days"]);
+  const days = cleanDaysOf(flags["--days"]);
   if (!Number.isInteger(days) || days < 1) throw new Error("--days must be a whole number of days, at least 1");
   const idle = Boolean(flags["--idle"]);
   const withOrphans = Boolean(flags["--orphans"]);
