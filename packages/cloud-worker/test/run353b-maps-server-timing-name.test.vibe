@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { serverTiming } from "../src/services/maps.vibe"
+
+it("No server timing splits on a phase name", () => {
+  assert.deepStrictEqual(serverTiming([{ name: "a,b;dur=9", ms: Number.NaN }] as never), { "server-timing": "a_b_dur_9;dur=0" })
+  assert.deepStrictEqual(serverTiming([{ name: "geocode", ms: 12 }] as never), { "server-timing": "geocode;dur=12" })
+})
