@@ -1,0 +1,49 @@
+import { assert, it } from "@effect/vitest"
+import { isMessageContentSourceDescriptor } from "../src/runtime/message-content-segments.vibe"
+
+it("A segment descriptor is consistent with the source it names", () => {
+  const hash = "a".repeat(64)
+  const other = "b".repeat(64)
+  const valid = {
+    kind: "message-text",
+    storage: "segments",
+    version: 1,
+    revision: `rev:${hash}`,
+    sha256: hash,
+    byteLength: 70000,
+    segmentCount: 2,
+  }
+  assert.strictEqual(isMessageContentSourceDescriptor(valid), true)
+  assert.strictEqual(
+    isMessageContentSourceDescriptor({ ...valid, sha256: other }),
+    false,
+  )
+  assert.strictEqual(
+    isMessageContentSourceDescriptor({ ...valid, segmentCount: 1 }),
+    false,
+  )
+  assert.strictEqual(
+    isMessageContentSourceDescriptor({
+      ...valid,
+      byteLength: 65537,
+      segmentCount: 999999,
+    }),
+    false,
+  )
+  assert.strictEqual(
+    isMessageContentSourceDescriptor({ ...valid, attachmentIdHash: other }),
+    false,
+  )
+  assert.strictEqual(
+    isMessageContentSourceDescriptor({
+      ...valid,
+      kind: "attachment-text",
+      attachmentIdHash: other,
+    }),
+    true,
+  )
+  assert.strictEqual(
+    isMessageContentSourceDescriptor({ ...valid, kind: "attachment-text" }),
+    false,
+  )
+})
