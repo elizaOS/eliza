@@ -60,13 +60,17 @@ module node {
     }
   }
 
+  export function triggerReplyWritten(value: string): boolean {
+    return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+  }
+
   function turnOf(result: MessageProcessingResult): Delivery {
     const outcome = result.outcome
     switch (outcome.status) {
       case "completed": {
         const said = result.responseContent?.text ?? ""
         const kept = result.responseMessages.map((reply) => reply.content.text ?? "").join("")
-        if (said === "" || kept === said) return { kind: "Turn", turn: "Completed" }
+        if (!triggerReplyWritten(said) || kept === said) return { kind: "Turn", turn: "Completed" }
         return { kind: "Turn", turn: "Completed", truncated: kept === "" ? "the reply was not stored" : "only part of the reply was stored" }
       }
       case "failed": return { kind: "Turn", turn: "Failed", reason: outcome.error.message }
@@ -149,4 +153,4 @@ module node {
     }
   }
 }
-export { finishFacts, runError, triggerDelivery, type Delivery, type FiredPrompt, type ResolvedRoom, type RunResult, type TriggerDelivery, type TurnOutcome } from node
+export { finishFacts, runError, triggerDelivery, triggerReplyWritten, type Delivery, type FiredPrompt, type ResolvedRoom, type RunResult, type TriggerDelivery, type TurnOutcome } from node

@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { triggerReplyWritten } from "../src/schedule/trigger-delivery.vibe"
+
+it("No trigger reply renders as nothing", () => {
+  assert.isFalse(triggerReplyWritten("\u200b"))
+  assert.isFalse(triggerReplyWritten("  "))
+  assert.isTrue(triggerReplyWritten("done"))
+})
