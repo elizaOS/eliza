@@ -53,6 +53,7 @@ import {
   parseContactsOutput,
   parseIMessageContactId,
   parseMessagesFromAppleScript,
+  resolveOutboundMedia,
   resolveBackfillRows,
   resolveHeartbeatIntervalMs,
   resolveIMessageAccount,
@@ -66,6 +67,7 @@ import {
   type NativeContactsBridge,
   type NativeMessagesExecutor,
 } from "../src/index.vibe"
+import { readBoundedRegularFile } from "../src/delivery.vibe"
 
 module node {
   import { Buffer } from "node:buffer"
@@ -878,4 +880,64 @@ it.live(
 it.live(
   'Optimized actions, providers, setup/data/local routes, contacts CRUD, accounts, and adapters (spec/imessage/context.md, "Story: Keep iMessage provider context windows bounded and deduplicated"; spec/imessage/context.md, "Story: Enforce fail-closed setup status, pagination bounds, and contact identifier safety")',
   () => tryPromise(() => runActionsProvidersRoutesJourney()),
+)
+
+it.live("regression: stages a local attachment when the allowed media root is the filesystem root", () =>
+  tryPromise(async () => {
+    const dir = createTempDir("eliza-imessage-root-")
+    try {
+      const filePath = writeTempFile(dir, "note.txt", "hello")
+      const staged = await resolveOutboundMedia({} as never, filePath, { allowedLocalRoot: "/" })
+      try {
+        assert.strictEqual(staged.byteLength, 5)
+      } finally {
+        await staged.cleanup()
+      }
+    } finally {
+      removeTempDir(dir)
+    }
+  }),
+)
+
+it.live("fails attachment reads when the file shrinks or grows after the initial stat", () =>
+  tryPromise(async () => {
+    const dir = createTempDir("eliza-imessage-size-change-")
+    try {
+      const shrinkPath = writeTempFile(dir, "shrink.txt", "hello world")
+      let shrinkError: unknown = null
+      try {
+        await readBoundedRegularFile(shrinkPath, 1024, dir, {
+          afterInitialStat: () => {
+            writeTempFile(dir, "shrink.txt", "hello")
+          },
+        })
+      } catch (error) {
+        shrinkError = error
+      }
+      assert.instanceOf(shrinkError, Error)
+      assert.strictEqual(
+        (shrinkError as Error).message,
+        "attachment file changed size while it was being read",
+      )
+
+      const growPath = writeTempFile(dir, "grow.txt", "hello")
+      let growError: unknown = null
+      try {
+        await readBoundedRegularFile(growPath, 1024, dir, {
+          afterInitialStat: () => {
+            writeTempFile(dir, "grow.txt", "hello!")
+          },
+        })
+      } catch (error) {
+        growError = error
+      }
+      assert.instanceOf(growError, Error)
+      assert.strictEqual(
+        (growError as Error).message,
+        "attachment file changed size while it was being read",
+      )
+    } finally {
+      removeTempDir(dir)
+    }
+  }),
 )
