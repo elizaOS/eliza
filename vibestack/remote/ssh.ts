@@ -60,6 +60,8 @@ export interface ImageStore {
   list(): Promise<string[]>;
 }
 
+const validPort = (port: number | null): number | null => (port !== null && Number.isSafeInteger(port) && port >= 1 && port <= 65535 ? port : null);
+
 export function sshOptions(target: SshTarget): string[] {
   ensureDir(controlDir());
   const options = [
@@ -75,7 +77,8 @@ export function sshOptions(target: SshTarget): string[] {
     "-o", "BatchMode=yes",
     "-o", "StrictHostKeyChecking=accept-new",
   ];
-  if (target.port) options.push("-p", String(target.port));
+  const port = validPort(target.port);
+  if (port) options.push("-p", String(port));
   if (target.identityFile) options.push("-i", target.identityFile, "-o", "IdentitiesOnly=yes");
   if (target.hostKeyAlias) options.push("-o", `HostKeyAlias=${target.hostKeyAlias}`);
   if (target.knownHostsFile) options.push("-o", `UserKnownHostsFile=${target.knownHostsFile}`);
@@ -92,7 +95,8 @@ export const gitSshCommand = (target: SshTarget) => shellQuote(["ssh", ...sshOpt
 
 export function repoUrl(target: SshTarget, repoKey: string): string {
   const host = target.host.includes(":") ? `[${target.host}]` : target.host;
-  return `ssh://${target.user ? `${target.user}@` : ""}${host}${target.port ? `:${target.port}` : ""}/~/.vibestack/repos/${repoKey}.git`;
+  const port = validPort(target.port);
+  return `ssh://${target.user ? `${target.user}@` : ""}${host}${port ? `:${port}` : ""}/~/.vibestack/repos/${repoKey}.git`;
 }
 
 /** Runs one command on the box over the shared connection. */
