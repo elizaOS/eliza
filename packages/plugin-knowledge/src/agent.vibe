@@ -101,7 +101,8 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const service = serviceOf(runtime, knowledgeServiceKey)
       if (service === null) return refused("Knowledge service is not available.")
       const viewerId = String(message.entityId)
-      const hits = await service.searchDocuments(viewerId, input.query, { limit: maybeInt(input.limit) })
+      const hits = await service.searchDocuments(viewerId, input.query, { limit: maybeInt(input.limit) }).catch(() => undefined)
+      if (hits === undefined) return refused("Knowledge service is not available.")
       const text = hits.length === 0
         ? "No matching indexed knowledge documents found."
         : hits.map((hit) => `- [${hit.doc.docId}] ${hit.doc.title}: ${truncateWellFormed(hit.chunk.text, 160)}`).join("\n")
@@ -111,7 +112,8 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const service = serviceOf(runtime, knowledgeServiceKey)
       if (service === null) return refused("Knowledge service is not available.")
       const viewerId = String(message.entityId)
-      const docs = await service.listDocuments(viewerId, maybeFlag(input.indexedOnly))
+      const docs = await service.listDocuments(viewerId, maybeFlag(input.indexedOnly)).catch(() => undefined)
+      if (docs === undefined) return refused("Knowledge service is not available.")
       const text = docs.length === 0
         ? "No accessible knowledge documents."
         : docs.map((doc) => `- [${doc.docId}] ${doc.title} (${doc.documentState}, ${doc.documentScope})`).join("\n")
@@ -121,7 +123,8 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const service = serviceOf(runtime, knowledgeServiceKey)
       if (service === null) return refused("Knowledge service is not available.")
       const viewerId = String(message.entityId)
-      const detail = await service.readDocument(viewerId, input.docId.trim())
+      const detail = await service.readDocument(viewerId, input.docId.trim()).catch(() => null)
+      if (detail === null) return refused("Knowledge service is not available.")
       if (detail === undefined) return refused(`Document "${input.docId}" was not found or is not accessible.`)
       return {
         text: `${detail.doc.title} (${detail.doc.documentState}):\n${detail.content}`,
@@ -182,10 +185,13 @@ export const knowledgeContextProvider: Provider = defineProvider(knowledgeContex
     const service = serviceOf(runtime, knowledgeServiceKey)
     if (service === null) return { text: "", values: {}, data: {} }
     const viewerId = String(message.entityId)
-    const visible = await service.listDocuments(viewerId, false)
-    const ready = await service.listDocuments(viewerId, true)
+    const visible = await service.listDocuments(viewerId, false).catch(() => undefined)
+    const ready = visible === undefined ? undefined : await service.listDocuments(viewerId, true).catch(() => undefined)
     const query = (message.content.text ?? "").trim()
-    const hits = query === "" ? [] : await service.searchDocuments(viewerId, query, { limit: 5 })
+    const hits = visible === undefined || ready === undefined || query === "" ? [] : await service.searchDocuments(viewerId, query, { limit: 5 }).catch(() => undefined)
+    if (visible === undefined || ready === undefined || hits === undefined) {
+      return { text: "", values: { knowledgeDocumentCount: 0, readyKnowledgeCount: 0, knowledgeHitCount: 0 }, data: { documents: [], hits: [] } }
+    }
     if (visible.length === 0) {
       return {
         text: "",
