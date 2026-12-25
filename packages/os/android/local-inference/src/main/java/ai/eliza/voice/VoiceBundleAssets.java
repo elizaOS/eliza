@@ -78,6 +78,11 @@ public final class VoiceBundleAssets {
 
     }
 
+    /** The manifest espeak dir: an explicit JSON null is no dir, not a dir named "null". */
+    static String espeakOf(JSONObject manifest) {
+        return manifest.isNull("espeakDir") ? "" : manifest.optString("espeakDir", "");
+    }
+
     private VoiceBundleAssets() {}
 
     /** Product storage identity. */
@@ -181,7 +186,7 @@ public final class VoiceBundleAssets {
             try (OutputStream out = new FileOutputStream(stamp)) {
                 out.write(manifestBytes);
             }
-            String espeak = manifest.optString("espeakDir", "");
+            String espeak = espeakOf(manifest);
             java.util.Map<String, File> voices = new java.util.TreeMap<>();
             for (java.util.Map.Entry<String, String> voice : voices(manifest).entrySet()) {
                 voices.put(voice.getKey(), resolve(root, voice.getValue()));
