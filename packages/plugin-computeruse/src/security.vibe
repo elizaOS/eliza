@@ -158,8 +158,9 @@ function lexicalPath(path: string): string {
   const absolute = rest.startsWith("/")
   const segments: string[] = []
   for (const rawSegment of rest.split("/")) {
-    const stripped = rawSegment.replace(/[. ]+$/, "")
-    const segment = stripped === "" && rawSegment.includes("..") ? ".." : stripped
+    const named = rawSegment.split(":")[0] ?? ""
+    const stripped = named.replace(/[. ]+$/, "")
+    const segment = stripped === "" && named.includes("..") ? ".." : stripped
     if (segment === "" || segment === ".") continue
     if (segment === "..") {
       if (segments.length > 0 && segments[segments.length - 1] !== "..") segments.pop()
