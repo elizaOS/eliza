@@ -161,10 +161,10 @@ interface ProcStatus { ppid: number; rss: number; swap: number }
 
 /** Pure. Parse the parent PID, resident bytes and swapped bytes from `/proc/<pid>/status`. */
 export function parseProcStatus(status: string): ProcStatus | undefined {
-  const ppidMatch = /^PPid:\s+(\d+)/m.exec(status);
+  const ppidMatch = /^PPid:\s+(\d+)\s*$/m.exec(status);
   if (!ppidMatch) return undefined;
-  const rss = Number(/^VmRSS:\s+(\d+)\s+kB/m.exec(status)?.[1] ?? 0) * 1024;
-  const swap = Number(/^VmSwap:\s+(\d+)\s+kB/m.exec(status)?.[1] ?? 0) * 1024;
+  const rss = Number(/^VmRSS:\s+(\d+)\s+kB\s*$/m.exec(status)?.[1] ?? 0) * 1024;
+  const swap = Number(/^VmSwap:\s+(\d+)\s+kB\s*$/m.exec(status)?.[1] ?? 0) * 1024;
   return { ppid: Number(ppidMatch[1]), rss, swap };
 }
 
