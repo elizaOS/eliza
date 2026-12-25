@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { firstPropertySource } from "../src/image/signing-record.vibe"
+
+it("The fingerprint source reads as its padding names it", () => {
+  assert.strictEqual(firstPropertySource(" product,vendor"), "product")
+  assert.strictEqual(firstPropertySource(" ,product"), "product")
+  assert.strictEqual(firstPropertySource(undefined), "product")
+})
