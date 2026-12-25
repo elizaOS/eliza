@@ -69,6 +69,12 @@ public final class OwnedCapturesTest {
     check(OwnedMediaSelection.shareType("image/png", "image/jpeg").equals("image/*"));
     check(OwnedMediaSelection.shareType("video/mp4", "video/webm").equals("video/*"));
     check(OwnedMediaSelection.shareType("image/*", "video/mp4").equals("*/*"));
+    check(OwnedMediaSelection.folderAlbum("Pictures/Screenshots/").equals("screenshots"));
+    check(OwnedMediaSelection.folderAlbum("Screenshots/").equals("screenshots"));
+    check(OwnedMediaSelection.folderAlbum("Pictures/MyScreenshots/").isEmpty());
+    check(OwnedMediaSelection.folderAlbum("DCIM/TelegramScreenshots/").isEmpty());
+    check(OwnedMediaSelection.folderSelection("screenshots")
+            .contains("relative_path LIKE '%/Screenshots/%'"));
     check(OwnedMediaSelection.albumName("  Trip  ").equals("Trip"));
     rejects(() -> OwnedMediaSelection.albumName("   "));
     rejects(() -> OwnedMediaSelection.albumName(null));
