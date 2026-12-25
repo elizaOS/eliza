@@ -1229,6 +1229,21 @@ it.live('A failed Maps coverage call cannot release an unsupported reply (spec/m
   })
 })
 
+it.effect('Coverage lists each mode, region and recipient once however often Cloud names it (spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports")', effect () => {
+  const recipient = { role: "gateway", name: "Eliza Cloud", operator: "Eliza Labs" }
+  const { link } = linkFake({
+    ...offer,
+    regions: [{ name: "World" }, { name: "World" }, { name: "Europe" }],
+    disclosure: { recipients: [recipient, recipient] },
+    capabilities: { ...offer.capabilities, modes: ["drive", "drive", "walk"] },
+  })
+  const offered = try mapsService(link).offer()
+  try Effect.try(() => assert.deepStrictEqual(
+    { modes: offered?.modes, regions: offered?.regions, recipients: offered?.recipients },
+    { modes: ["drive", "walk"], regions: ["World", "Europe"], recipients: [recipient] },
+  ))
+})
+
 it.effect('A direct question about where Maps works needs this turn’s coverage receipt (spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports")', effect () => {
   const coverage = mapsPlugin.actions?.find(({ name }) => name === "MAPS_COVERAGE")
   if (coverage === undefined) return try die("Missing coverage action")
