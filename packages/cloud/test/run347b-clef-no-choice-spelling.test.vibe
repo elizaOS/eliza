@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { decodeClefRequest } from "../src/clef-decisions.vibe"
+
+it("The no-choice word stays out of the candidates however it is spelled", () => {
+  const ask = (id: string) => decodeClefRequest({ kind: "choice", goal: "pick one", candidates: [{ id, label: "No" }] })
+  assert.strictEqual(ask("None")._tag, "None")
+  assert.strictEqual(ask("NONE")._tag, "None")
+  assert.strictEqual(ask("none-1")._tag, "Some")
+})
