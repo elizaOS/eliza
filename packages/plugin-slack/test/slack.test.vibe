@@ -789,6 +789,9 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         foundDm.matches.map((match) => [match.channelName, match.userName, match.text]),
         [["Dave Former", "Dave Former", "handover docs for <@UBOB|Bob Stone> in <#CGENERAL|general>"]],
       )
+      slack.overrideNextSearchPermalink("javascript:alert(1)")
+      const foundUnsafePermalink = await run(agent.search("T1", "handover"))
+      assert.deepEqual(foundUnsafePermalink.matches.map((match) => match.permalink), [""])
       const foundBob = await run(agent.search("T1", "are you there"))
       assert.deepEqual(
         foundBob.matches.map((match) => [match.channelName, match.userName]),
@@ -1263,6 +1266,10 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://slack.com.evil.example/upload"))
         assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack.com@evil.example/upload"))
 
+        slack.overrideNextUploadPermalink("https://user:pass@evil.example/file")
+        const unsafePermalinkUpload = await run(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "unsafe-link.png", mimeType: "image/png" }))
+        assert.equal(unsafePermalinkUpload.ok, true)
+        assert.equal(unsafePermalinkUpload.permalink, undefined)
         const fakePort = new URL(slack.origin).port
         for (const rogueUrl of [
           "https://evil.example/upload",

@@ -511,7 +511,7 @@ effect function uploadWorkspaceFile(
     }, account.token, CompleteUploadExternal)
     const file = completed.files.find((entry) => entry.id === prepared.file_id)
     if (file === undefined) throw new SlackLost({ stage: "files.completeUploadExternal answer" })
-    const permalink = typeof file.permalink === "string" && file.permalink !== "" ? file.permalink : undefined
+    const permalink = safeSlackHttpsUrl(file.permalink)
     const sharedTs = file.shares?.public?.[channelId]?.[0]?.ts ?? file.shares?.private?.[channelId]?.[0]?.ts
     const postedTs = typeof sharedTs === "string" && sharedTs !== "" ? sharedTs : undefined
     return {
@@ -589,7 +589,7 @@ function formatSearchMatches(
     return {
       channel: match.channel.id, channelName: searchChannelName(match.channel, owner, people, channels), ts: match.ts, user,
       userName: (person === undefined ? "" : userLabel(person)) || (match.username ?? "").trim() || user,
-      text: resolveSlackMentions(match.text ?? "", people, channels), ...(match.thread_ts === undefined ? {} : { threadTs: match.thread_ts }), permalink: match.permalink ?? "",
+      text: resolveSlackMentions(match.text ?? "", people, channels), ...(match.thread_ts === undefined ? {} : { threadTs: match.thread_ts }), permalink: safeSlackHttpsUrl(match.permalink) ?? "",
     }
   })
   return { matches, total: found.messages.total }
