@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+describe("normalizeCaptionText brace entities", () => {
+  it.effect("reads a brace caption entity as the brace it shows", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(normalizeCaptionText("a &lcub;b&rcub; c"), "a {b} c")
+      assert.strictEqual(normalizeCaptionText("fish &amp;lcub; chips"), "fish &lcub; chips")
+    })
+  })
+})
