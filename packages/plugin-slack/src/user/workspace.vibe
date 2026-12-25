@@ -281,6 +281,10 @@ function resolveConversationTitle(conversation: SlackConversation, owner: Accoun
   return conversation.name
 }
 
+function slackLookupText(value: string): string {
+  return value.trim().toLowerCase().replace(/^[#@](?=.)/, "")
+}
+
 function cleanLabel(label: string): string {
   return label.replace(/[<>|]/g, "").trim()
 }
@@ -452,8 +456,8 @@ function conversationSelector(
     if (owner.userId !== userId) return { kind: "unresolved" }
     const inventory = try listed(accountId, userId)
     if (inventory.userId !== userId || (try currentAccount(accountId)).userId !== userId) return { kind: "unresolved" }
-    const lower = destination.toLowerCase()
-    const exactId = inventory.value.find((row) => row.id === destination)
+    const lower = slackLookupText(destination)
+    const exactId = inventory.value.find((row) => row.id === destination.trim())
     const byName = exactId === undefined ? inventory.value.filter((row) => row.name.toLowerCase() === lower) : []
     if (byName.length > 1) return { kind: "ambiguous" }
     if (exactId === undefined && !inventory.complete) return { kind: "unresolved" }
@@ -854,7 +858,7 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       const { value: list } = try listed(accountId)
       const owner = try safeOwner(accountId)
       const people = try safeDirectory(accountId)
-      const wanted = query.trim().toLowerCase()
+      const wanted = slackLookupText(query)
       const views: SlackConversationView[] = []
       for (const conversation of sorted(cache, list)) {
         const view = try viewOf(accountId, cache, conversation, owner, people)
