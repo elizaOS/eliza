@@ -185,6 +185,7 @@ public final class PasswordPolicyCheck {
     check("a portless entry does not match a ported origin", !PasswordMatching.matches(List.of("https://example.com"), portedTarget, null));
     check("the ported entry matches", PasswordMatching.matches(List.of("https://example.com:8443"), portedTarget, null));
     check("the default port is dropped", fill(HOST, true, root(topped("https://example.com:443", login("example.com")))).webOrigin.equals("https://example.com"));
+    rejects("a top-level origin at port zero", "Top-level origin unavailable", () -> fill(HOST, true, root(topped("https://example.com:0", login("example.com")))));
     rejects("a subdomain under its parent's top-level origin", "Cross-origin frame", () -> fill(HOST, true, root(topped("https://example.com", login("accounts.example.com")))));
     rejects("an HTTP top-level origin", "Top-level origin unavailable", () -> fill(HOST, true, root(topped("http://example.com", login("example.com")))));
     rejects("no top-level origin", "Top-level origin unavailable", () -> fill(HOST, true, root(login("example.com"))));
