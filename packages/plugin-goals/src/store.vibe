@@ -53,8 +53,18 @@ export function createMemoryGoalCache(): GoalCache {
   }
 }
 
+const cacheSemaphores = new WeakMap<GoalCache, Semaphore.Semaphore>()
+
+function semaphoreFor(cache: GoalCache): Semaphore.Semaphore {
+  const held = cacheSemaphores.get(cache)
+  if (held !== undefined) return held
+  const created = Semaphore.makeUnsafe(1)
+  cacheSemaphores.set(cache, created)
+  return created
+}
+
 export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirectory!! {
-  const serialize = (try Semaphore.make(1)).withPermits(1)
+  const serialize = semaphoreFor(cache).withPermits(1)
 
   effect function readRows(ownerId: string): GoalViewRow[]!GoalDirectoryFailed {
     const raw = try tryPromise({
