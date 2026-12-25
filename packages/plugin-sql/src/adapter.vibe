@@ -537,6 +537,7 @@ module node {
     }
 
     async createAgents(agents: Partial<Agent>[]): Promise<UUID[]> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.createAgents(agents))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const agent of agents) {
@@ -553,6 +554,7 @@ module node {
     }
 
     async updateAgents(updates: Array<{ agentId: UUID; agent: Partial<Agent> }>): Promise<boolean> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.updateAgents(updates))
       const client = this.requireOpen()
       let updated = false
       for (const entry of updates) {
@@ -570,6 +572,7 @@ module node {
     }
 
     async upsertAgents(agents: Partial<Agent>[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.upsertAgents(agents))
       const client = this.requireOpen()
       for (const agent of agents) {
         const id = this.own(agent.id)
@@ -606,6 +609,7 @@ module node {
     }
 
     async createEntities(entities: Entity[]): Promise<UUID[]> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.createEntities(entities))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const entity of entities) {
@@ -621,6 +625,7 @@ module node {
     }
 
     async upsertEntities(entities: Entity[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.upsertEntities(entities))
       const client = this.requireOpen()
       for (const entity of entities) {
         const agentId = this.own(entity.agentId)
@@ -644,6 +649,7 @@ module node {
     }
 
     async updateEntities(entities: Entity[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.updateEntities(entities))
       const client = this.requireOpen()
       for (const entity of entities) {
         if (!entity.id) continue
@@ -741,6 +747,7 @@ module node {
     }
 
     async createComponents(components: Component[]): Promise<UUID[]> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.createComponents(components))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const comp of components) {
@@ -798,6 +805,7 @@ module node {
     }
 
     async updateComponents(components: Component[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.updateComponents(components))
       const client = this.requireOpen()
       for (const comp of components) {
         const agentId = this.own(comp.agentId)
@@ -809,6 +817,7 @@ module node {
     }
 
     async upsertComponents(components: Component[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.upsertComponents(components))
       const client = this.requireOpen()
       for (const comp of components) {
         const agentId = this.own(comp.agentId)
@@ -859,6 +868,7 @@ module node {
     }
 
     async createWorlds(worlds: World[]): Promise<UUID[]> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.createWorlds(worlds))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const world of worlds) {
@@ -873,6 +883,7 @@ module node {
     }
 
     async upsertWorlds(worlds: World[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.upsertWorlds(worlds))
       const client = this.requireOpen()
       for (const world of worlds) {
         const agentId = this.own(world.agentId)
@@ -886,6 +897,7 @@ module node {
     }
 
     async updateWorlds(worlds: World[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.updateWorlds(worlds))
       const client = this.requireOpen()
       for (const world of worlds) {
         const agentId = this.own(world.agentId)
@@ -923,6 +935,7 @@ module node {
     }
 
     async createRooms(rooms: Room[]): Promise<UUID[]> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.createRooms(rooms))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const room of rooms) {
@@ -937,6 +950,7 @@ module node {
     }
 
     async upsertRooms(rooms: Room[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.upsertRooms(rooms))
       const client = this.requireOpen()
       for (const room of rooms) {
         const agentId = this.own(room.agentId)
@@ -950,6 +964,7 @@ module node {
     }
 
     async updateRooms(rooms: Room[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.updateRooms(rooms))
       const client = this.requireOpen()
       for (const room of rooms) {
         const agentId = this.own(room.agentId)
@@ -977,6 +992,7 @@ module node {
     }
 
     async createRoomParticipants(entityIds: UUID[], roomId: UUID): Promise<UUID[]> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.createRoomParticipants(entityIds, roomId))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const entityId of entityIds) {
@@ -996,6 +1012,7 @@ module node {
     }
 
     async deleteParticipants(participants: Array<{ entityId: UUID; roomId: UUID }>): Promise<boolean> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.deleteParticipants(participants))
       const client = this.requireOpen()
       let deleted = false
       for (const p of participants) {
@@ -1011,6 +1028,7 @@ module node {
     async updateParticipants(
       participants: Array<{ entityId: UUID; roomId: UUID; updates: Parameters<IDatabaseAdapter["updateParticipants"]>[0][number]["updates"] }>,
     ): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.updateParticipants(participants))
       const client = this.requireOpen()
       for (const p of participants) {
         await client.query(
@@ -1097,6 +1115,7 @@ module node {
     async updateParticipantUserStates(
       updates: Array<{ roomId: UUID; entityId: UUID; state: ParticipantUserState }>,
     ): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.updateParticipantUserStates(updates))
       const client = this.requireOpen()
       for (const u of updates) {
         await client.query(
@@ -1144,6 +1163,7 @@ module node {
     }
 
     async createMemories(memories: Array<{ memory: Memory; tableName: string; unique?: boolean }>): Promise<UUID[]> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.createMemories(memories))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const item of memories) {
@@ -1159,6 +1179,7 @@ module node {
     }
 
     async upsertMemories(memories: Array<{ memory: Memory; tableName: string }>): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.upsertMemories(memories))
       const client = this.requireOpen()
       for (const item of memories) {
         const { values } = this.memoryRowParams(item)
@@ -1453,6 +1474,7 @@ module node {
     }
 
     async clearEmbeddingsOutsideActiveDimension(): Promise<UUID[]> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.clearEmbeddingsOutsideActiveDimension())
       if (this.embeddingDimension === undefined) return []
       const client = this.requireOpen()
       const res = await client.query<ScopedDataRow<Memory> & { id: UUID; embedding: number[] }>(
@@ -1475,6 +1497,7 @@ module node {
     async createRelationships(
       relationships: Array<{ sourceEntityId: UUID; targetEntityId: UUID; tags?: string[]; metadata?: Relationship["metadata"] }>,
     ): Promise<UUID[]> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.createRelationships(relationships))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const rel of relationships) {
@@ -1536,6 +1559,7 @@ module node {
     }
 
     async updateRelationships(relationships: Relationship[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.updateRelationships(relationships))
       const client = this.requireOpen()
       for (const rel of relationships) {
         const agentId = this.own(rel.agentId)
@@ -1555,6 +1579,7 @@ module node {
     }
 
     async createTasks(tasks: Task[]): Promise<UUID[]> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.createTasks(tasks))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const task of tasks) {
@@ -1628,6 +1653,7 @@ module node {
     }
 
     async createLogs(params: Parameters<IDatabaseAdapter["createLogs"]>[0]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.createLogs(params))
       const client = this.requireOpen()
       for (const entry of params) {
         const id = randomUUID() as UUID
@@ -1673,6 +1699,7 @@ module node {
     }
 
     async updateLogs(logs: Array<{ id: UUID; updates: Partial<Log> }>): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.updateLogs(logs))
       const client = this.requireOpen()
       for (const item of logs) {
         const [existing] = await this.getLogsByIds([item.id])
@@ -1709,6 +1736,7 @@ module node {
     }
 
     async setCaches<T>(entries: Array<{ key: string; value: T }>): Promise<boolean> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.setCaches(entries))
       const client = this.requireOpen()
       const now = Date.now()
       for (const entry of entries) {
@@ -1802,6 +1830,7 @@ module node {
       rows: readonly T[],
       encode: (item: T, agentId: UUID) => string,
     ): Promise<UUID[]> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.insertPairingRows(table, rows, encode))
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const item of rows) {
@@ -1823,6 +1852,7 @@ module node {
     }
 
     async updatePairingRequests(requests: PairingRequest[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.updatePairingRequests(requests))
       const client = this.requireOpen()
       for (const req of requests) {
         const agentId = this.own(req.agentId)
@@ -1848,6 +1878,7 @@ module node {
     }
 
     async updatePairingAllowlistEntries(entries: PairingAllowlistEntry[]): Promise<void> {
+      if (this.txDepth === 0) return this.transaction((tx) => tx.updatePairingAllowlistEntries(entries))
       const client = this.requireOpen()
       for (const entry of entries) {
         const agentId = this.own(entry.agentId)
