@@ -1,7 +1,7 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
 import { assert, describe, it } from "@effect/vitest"
 import { AgentRuntime, ModelType } from "@elizaos/core"
-import { PdfExtractionFailed, PdfReadSession, PdfService, plugin, type PdfReadPage } from "../src/index.vibe"
+import { decodeRenderedPng, PdfExtractionFailed, PdfReadSession, PdfService, plugin, type PdfReadPage } from "../src/index.vibe"
 
 module node {
   interface PdfFixtureSpec {
@@ -150,6 +150,18 @@ describe('Read text and metadata from a PDF (spec/pdf/index.md, "Story: Read tex
       await service.stop()
       await runtime.stop()
     }
+  })
+})
+
+describe('Decode a rendered page image (spec/pdf/index.md, "Story: Extract a complete document while my request is active")', () => {
+  it('accepts only a PNG data URL carrying valid base64 (spec/pdf/index.md, "Complete extraction visits every selected page in order")', () => {
+    const png = decodeRenderedPng("data:image/png;base64,iVBORw0KGgo=")
+    assert.deepStrictEqual([...(png ?? [])], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    assert.isUndefined(decodeRenderedPng("data:image/png;base64"))
+    assert.isUndefined(decodeRenderedPng("data:image/jpeg;base64,/9j/4AAQ"))
+    assert.isUndefined(decodeRenderedPng("data:image/png;base64,!!!not-base64!!!"))
+    assert.isUndefined(decodeRenderedPng("data:image/png;base64,"))
+    assert.isUndefined(decodeRenderedPng(undefined))
   })
 })
 
