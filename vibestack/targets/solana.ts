@@ -112,7 +112,13 @@ function discoverIdlFiles(ownerDir: string): string[] {
   return [...new Set(found)];
 }
 
-function discoverCodamaSdkDirs(ownerDir: string): string[] {
+export function sdkDirText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const dir = value.trim();
+  return dir.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().length > 0 ? dir : undefined;
+}
+
+export function discoverCodamaSdkDirs(ownerDir: string): string[] {
   const codamaCfg = path.join(ownerDir, "codama.json");
   if (!fs.existsSync(codamaCfg)) return [];
   let parsed: Record<string, unknown>;
@@ -122,8 +128,9 @@ function discoverCodamaSdkDirs(ownerDir: string): string[] {
     return [];
   }
   const found: string[] = [];
-  if (typeof parsed.sdkDir === "string" && parsed.sdkDir.trim()) {
-    found.push(path.resolve(ownerDir, parsed.sdkDir.trim()));
+  const sdkDir = sdkDirText(parsed.sdkDir);
+  if (sdkDir !== undefined) {
+    found.push(path.resolve(ownerDir, sdkDir));
   }
   const scripts = parsed.scripts;
   if (scripts && typeof scripts === "object" && !Array.isArray(scripts)) {

@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { discoverCodamaSdkDirs, sdkDirText } from "../../targets/solana.ts"
+import { mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+it("No Solana SDK directory renders as nothing", () => {
+  assert.strictEqual(sdkDirText("\u2066"), undefined)
+  assert.strictEqual(sdkDirText("\ufe0f"), undefined)
+  assert.strictEqual(sdkDirText("sdk\u2069"), "sdk\u2069")
+  assert.strictEqual(sdkDirText(" sdk "), "sdk")
+  assert.strictEqual(sdkDirText("sdk"), "sdk")
+  const owner = mkdtempSync(join(tmpdir(), "codama-sdk-"))
+  writeFileSync(join(owner, "codama.json"), JSON.stringify({ sdkDir: "\u2066" }))
+  assert.deepEqual(discoverCodamaSdkDirs(owner), [])
+})
