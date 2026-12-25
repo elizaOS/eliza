@@ -3,7 +3,7 @@ import { calendarChallengerWins, calendarMergeGroup, calendarMergeOutput, canoni
   type PortableCalendarOccurrence, type RankedCalendarRow } from "../../gen/calendar__aggregateMerge.effect.vibe"
 import { managedAggregateState } from "../../gen/calendar__managedFeed.effect.vibe"
 import type { LinkedCalendarEventRecord, LinkedCalendarOperation, LinkedCalendarState } from "../linked-sync/linked.vibe"
-import type { CalendarEvent, CalendarFeed, CalendarFeedState, CalendarProvider, CalendarSummary } from "../model.vibe"
+import { readCalendarEventStatus, type CalendarEvent, type CalendarFeed, type CalendarFeedState, type CalendarProvider, type CalendarSummary } from "../model.vibe"
 
 export type CalendarLinkState = LinkedCalendarState
 
@@ -184,7 +184,8 @@ export function mergeFeedEvents(components: readonly FeedComponent[], links: rea
     const output = calendarMergeOutput(group.length, linkedLocal.has(winner.event.id), pairing?.pendingUpdate === true)
     if (!output.recordSources) return winner.event
     const conflictingFields = output.recordConflicts
-      ? comparedFields.filter((field) => new Set(group.map(({ event }) => String(event[field]))).size > 1) : []
+      ? comparedFields.filter((field) => new Set(group.map(({ event }) => field === "status"
+        ? readCalendarEventStatus(event.status) ?? String(event.status) : String(event[field]))).size > 1) : []
     return {
       ...winner.event,
       metadata: {

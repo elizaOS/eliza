@@ -114,3 +114,46 @@ export function sameSourceKey(left: CalendarSourceKey, right: CalendarSourceKey)
   return left.provider === right.provider && left.side === right.side && left.grantId === right.grantId
     && left.connectorAccountId === right.connectorAccountId && left.calendarId === right.calendarId
 }
+
+export type CalendarEventStatus = "confirmed" | "tentative" | "cancelled"
+
+export type CalendarTransparency = "opaque" | "transparent"
+
+const eventStatusAliases: Readonly<Record<string, CalendarEventStatus>> = {
+  confirmed: "confirmed", confirm: "confirmed",
+  tentative: "tentative", provisional: "tentative",
+  cancelled: "cancelled", canceled: "cancelled", cancel: "cancelled",
+}
+
+const transparencyAliases: Readonly<Record<string, CalendarTransparency>> = {
+  opaque: "opaque", busy: "opaque", occupied: "opaque",
+  tentative: "opaque", oof: "opaque", outofoffice: "opaque",
+  workingelsewhere: "opaque",
+  transparent: "transparent", free: "transparent", available: "transparent",
+}
+
+function foldEventWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return value.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+    .trim().toLowerCase().replace(/[-_\s']+/g, "")
+}
+
+export function readCalendarEventStatus(value: unknown): CalendarEventStatus | undefined {
+  const folded = foldEventWord(value)
+  return folded !== undefined && Object.hasOwn(eventStatusAliases, folded)
+    ? eventStatusAliases[folded] : undefined
+}
+
+export function calendarEventCancelled(value: unknown): boolean {
+  return readCalendarEventStatus(value) === "cancelled"
+}
+
+export function readCalendarTransparency(value: unknown): CalendarTransparency | undefined {
+  const folded = foldEventWord(value)
+  return folded !== undefined && Object.hasOwn(transparencyAliases, folded)
+    ? transparencyAliases[folded] : undefined
+}
+
+export function calendarEventMarkedFree(value: unknown): boolean {
+  return readCalendarTransparency(value) === "transparent"
+}
