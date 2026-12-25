@@ -35,7 +35,18 @@ import { Refused, refused } from "../../http/refusal.vibe"
 export type GoogleApiService = "drive" | "docs" | "sheets" | "slides"
 
 const driveIdPattern = /^[A-Za-z0-9_-]{1,256}$/
-const isoTimestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
+const isoTimestampPattern = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2}))$/
+
+function realIsoTimestamp(value: string): boolean {
+  const match = isoTimestampPattern.exec(value)
+  if (!match) return false
+  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number)
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
+  if (days === undefined || day < 1 || day > days) return false
+  if (hour > 23 || minute > 59 || second > 59) return false
+  return match[7] === undefined || Number(match[8]) * 60 + Number(match[9]) <= 14 * 60
+}
 const colorHexPattern = /^#[0-9a-fA-F]{6}$/
 const rangeHeaderPattern = /^bytes=(\d+)-(\d+)$/
 const a1CellPattern = /^\$?([A-Za-z]{1,4})\$?(\d{1,7})$/
@@ -201,11 +212,11 @@ export effect function buildDriveQuery(filters: StructuredListFilters): string!R
     clauses.push("sharedWithMe = true")
   }
   if (filters.modifiedAfter !== undefined) {
-    if (!isoTimestampPattern.test(filters.modifiedAfter)) throw refused("InvalidRequest")
+    if (!realIsoTimestamp(filters.modifiedAfter)) throw refused("InvalidRequest")
     clauses.push(`modifiedTime > '${escapeDriveQueryValue(filters.modifiedAfter)}'`)
   }
   if (filters.modifiedBefore !== undefined) {
-    if (!isoTimestampPattern.test(filters.modifiedBefore)) throw refused("InvalidRequest")
+    if (!realIsoTimestamp(filters.modifiedBefore)) throw refused("InvalidRequest")
     clauses.push(`modifiedTime < '${escapeDriveQueryValue(filters.modifiedBefore)}'`)
   }
   if (filters.ownerEmail !== undefined) {
