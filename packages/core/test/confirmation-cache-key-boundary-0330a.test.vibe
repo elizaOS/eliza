@@ -1,0 +1,41 @@
+// spec/core/confirmation.md, "Story: Settle an explicit confirmation from the user's reply"
+import { assert, it } from "@effect/vitest"
+import { requireConfirmationPromise } from "../src/utils/confirmation.vibe"
+
+it("keeps confirmations apart when a colon moves between action and pending key (spec/core/confirmation.md, \"Story: Settle an explicit confirmation from the user's reply\")", async () => {
+  const cache = new Map<string, unknown>()
+  const runtime = {
+    getCache: async (key: string) => cache.get(key),
+    setCache: async (key: string, value: unknown) => {
+      cache.set(key, value)
+    },
+    deleteCache: async (key: string) => {
+      cache.delete(key)
+    },
+  }
+  const message = (id: string) => ({
+    id,
+    roomId: "room1",
+    entityId: "user1",
+    content: { text: "yes", source: "test" },
+  })
+  const first = await requireConfirmationPromise({
+    runtime,
+    message: message("m1"),
+    actionName: "pay:now",
+    pendingKey: "k",
+    prompt: "Pay now?",
+    metadata: { scope: "first" },
+  } as never)
+  assert.strictEqual(first.status, "pending")
+  const second = await requireConfirmationPromise({
+    runtime,
+    message: message("m2"),
+    actionName: "pay",
+    pendingKey: "now:k",
+    prompt: "Pay later?",
+    metadata: { scope: "second" },
+  } as never)
+  assert.strictEqual(second.status, "pending")
+  assert.strictEqual(cache.size, 2)
+})
