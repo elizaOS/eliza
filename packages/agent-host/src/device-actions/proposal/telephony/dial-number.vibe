@@ -5,9 +5,9 @@ const dialNumberShape = /^\+?[0-9]{2,}$/
 const internationalCallPrefix = /^(?:011|00)(?=\d)/
 const writtenDialNumber = /^(?:\+\d{1,3}[ .-]\d(?=[ .-]\d{2})|\+?(?:\(\d+\)|\d+))(?:[ .-]?(?:\(\d{2,}\)|\d{2,}))*$/
 const writtenNanpNumber = /^(?:\+?1[ .-]?)?(?:\(\d{3}\)[ .-]?|\d{3}[ .-])\d{3}[ .-]?\d{4}$/
-const writtenNumber = /(?<![\p{L}\p{N}+])\+?(?:\(\d+\)|\d)[\d ().-]*\d(?![\p{L}\p{N}])/gu
-const typedNumber = /\+?[\d(][\d ().-]*\d/g
-const numberShaped = /(?<![\p{L}\p{N}+])\+?[\d(][\d\s()./-]*\d(?![\p{L}\p{N}])/gu
+const writtenNumber = /(?<![\p{L}\p{N}+_])\+?(?:\(\d+\)|\d)[\d ().-]*\d(?![\p{L}\p{N}_])/gu
+const typedNumber = /(?<![\p{L}\p{N}+_])\+?[\d(][\d ().-]*\d(?![\p{L}\p{N}_])/gu
+const numberShaped = /(?<![\p{L}\p{N}+_])\+?[\d(][\d\s()./-]*\d(?![\p{L}\p{N}_])/gu
 const shortestNumber = 3
 
 function withoutTrunk(written: string): string {
