@@ -1,0 +1,34 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { snapshotFromResponse } from "../src/client/views.vibe"
+
+const snapshot = (periodStart: number, periodEnd: number) => ({
+  data: {
+    schemaVersion: 3,
+    observedAt: 3000,
+    account: { status: "active" },
+    balance: { usdMicros: 0, revision: 0 },
+    plan: { key: "plus_monthly", source: "subscription", effectiveUntil: null },
+    subscription: {
+      id: "sub1",
+      planKey: "plus_monthly",
+      status: "active",
+      periodStart,
+      periodEnd,
+      cancelAtPeriodEnd: false,
+      pendingPlanKey: null,
+      dunningEndsAt: null,
+      revision: 0,
+      control: { action: "cancel", eligible: true, expectedSubscriptionRevision: 0 },
+    },
+    grant: null,
+    allowance: null,
+    funding: { inference: "creditsOnly", speech: "creditsOnly", maps: "creditsOnly" },
+  },
+})
+
+it("A billing snapshot reads no subscription period that ends before it starts", () => {
+  assert.strictEqual(Effect.runSyncExit(snapshotFromResponse(snapshot(2000, 1000)))._tag, "Failure")
+  assert.strictEqual(Effect.runSyncExit(snapshotFromResponse(snapshot(1000, 1000)))._tag, "Failure")
+  assert.strictEqual(Effect.runSyncExit(snapshotFromResponse(snapshot(1000, 2000)))._tag, "Success")
+})
