@@ -1,0 +1,62 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoServiceRowsId, todoServiceRowsText, todoServiceRowsRows } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoServiceRowsText("\u200b"), undefined)
+  assert.strictEqual(todoServiceRowsText("\u2800"), undefined)
+  assert.strictEqual(todoServiceRowsText("\uFFFC"), undefined)
+  assert.strictEqual(todoServiceRowsText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoServiceRowsText("\u11A7"), undefined)
+  assert.strictEqual(todoServiceRowsText("\u11FF"), undefined)
+  assert.strictEqual(todoServiceRowsText("\u0301"), undefined)
+  assert.strictEqual(todoServiceRowsText("\uFFFF"), undefined)
+  assert.strictEqual(todoServiceRowsText("\uD800"), undefined)
+  assert.strictEqual(todoServiceRowsText("\uE000"), undefined)
+  assert.strictEqual(todoServiceRowsText("\u0378"), undefined)
+  assert.strictEqual(todoServiceRowsText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoServiceRowsText("report\u200b"), "report")
+  assert.strictEqual(todoServiceRowsText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoServiceRowsText("status"), "status")
+  assert.strictEqual(todoServiceRowsText("class"), "class")
+  assert.strictEqual(todoServiceRowsText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoServiceRowsText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoServiceRowsText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no to-do service list or find rows with blank-rendering edges", () => {
+  assert.strictEqual(todoServiceRowsText("Ship it"), "Ship it")
+  assert.strictEqual(todoServiceRowsText("\u200b"), undefined)
+  assert.strictEqual(todoServiceRowsId("owner-1"), "owner-1")
+  const rows = todoServiceRowsRows([
+    { listOwner: "owner-1", value: { todoId: 1, content: "\u200bShip it\u2800", todoStatus: "\u200bTodoPending" } },
+    { listOwner: "\u200bowner-1", value: { todoId: 2, content: "Hidden", todoStatus: "TodoPending" } },
+    { listOwner: "owner-1", value: { todoId: 3, content: "Later", todoStatus: "Todo\u200bPending" } },
+  ] as never)
+  assert.deepStrictEqual(rows.map((row) => [row.value.content, row.value.todoStatus]), [["Ship it", "TodoPending"]])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoServiceRowsText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoServiceRowsText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoServiceRowsText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoServiceRowsText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoServiceRowsText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoServiceRowsText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoServiceRowsText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(todoServiceRowsText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoServiceRowsText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(todoServiceRowsText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(todoServiceRowsText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(todoServiceRowsText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(todoServiceRowsText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(todoServiceRowsText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(todoServiceRowsText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(todoServiceRowsText("\u180B"), undefined)
+  assert.strictEqual(todoServiceRowsText("\u034F"), undefined)
+  assert.strictEqual(todoServiceRowsText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(todoServiceRowsText("\u2764 \u0301\uFE0F"), "\u2764")
+  assert.strictEqual(todoServiceRowsText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(todoServiceRowsText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(todoServiceRowsText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
