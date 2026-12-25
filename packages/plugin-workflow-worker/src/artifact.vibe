@@ -171,6 +171,7 @@ module node {
     for (let directory = dirname(path); ; directory = dirname(directory)) {
       if (await exists(join(directory, "package.json"))) {
         const manifest = JSON.parse(await readFile(join(directory, "package.json"), "utf8")) as { name?: unknown; version?: unknown }
+        if (typeof manifest.name === "string" && manifest.name.replace(/[\s\u200b-\u200d\ufeff\u2060\u00ad\u2061-\u2064\u034f]/gu, "") === "") return undefined
         if (typeof manifest.name === "string") return { root: directory, name: manifest.name, version: typeof manifest.version === "string" ? manifest.version : "0.0.0" }
       }
       if (dirname(directory) === directory) return undefined
