@@ -105,6 +105,12 @@ const SECRET_VALUE_PATTERNS: readonly SecretPattern[] = [
     regex: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g,
   },
   { name: "bearer-token", regex: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi },
+  {
+    // A secret header written out in a log or error string (Authorization: Token …, Cookie: …, a JSON
+    // x-api-key field): the header-object path redacts these by name, the string path must too.
+    name: "secret-header-line",
+    regex: /\b(?:(?:authorization|proxy-authorization)["\']?\s*:\s*["']?(?!(?:[A-Za-z][A-Za-z0-9_-]*\s+)?\[REDACTED\])(?:[A-Za-z][A-Za-z0-9_-]*\s+)?[^\s;"']+|(?:cookie|set-cookie)["\']?\s*:\s*["']?(?!\[REDACTED\])[^\r\n"']+|(?:x-api-key|api-key|x-auth-token|x-access-token|x-refresh-token|x-csrf-token|x-xsrf-token|x-secret-key|x-webhook-secret|x-signature|stripe-signature|x-slack-signature|x-hub-signature(?:-256)?|x-goog-api-key|anthropic-api-key|openai-api-key|x-cartesia-api-key|x-helius-api-key|x-alchemy-token)["\']?\s*:\s*["']?(?!\[REDACTED\])[^\s;"']+)/gi,
+  },
   { name: "basic-auth", regex: /\bBasic\s+[A-Za-z0-9+/=]{6,}/gi },
   {
     name: "url-userinfo",

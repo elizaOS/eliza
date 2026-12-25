@@ -73,6 +73,23 @@ describe("redact.ts secret leak and DAG fixes", () => {
     expect(findSecrets(scrubbed)).toEqual([]);
   });
 
+  it("redacts secret headers written out in a log string, not only header objects", () => {
+    const logged = [
+      "request failed",
+      "Authorization: Token tok_live_123456",
+      "x-api-key: key_123456",
+      "Cookie: session=abc123; theme=dark",
+    ].join("\n");
+    const scrubbed = redactStringSecrets(logged);
+    expect(scrubbed).not.toContain("tok_live_123456");
+    expect(scrubbed).not.toContain("key_123456");
+    expect(scrubbed).not.toContain("session=abc123");
+    expect(findSecrets(logged).length).toBeGreaterThanOrEqual(1);
+    expect(findSecrets(scrubbed)).toEqual([]);
+    expect(redactStringSecrets('{"x-api-key": "key_123456"}')).not.toContain("key_123456");
+    expect(findSecrets(redactStringSecrets("Authorization: Bearer abc123456"))).toEqual([]);
+  });
+
   it("handles shared DAG objects without marking them circular and scans shared nodes under both safe and secret keys", () => {
     const shared = { info: "hello", token: "ghp_1234567890abcdef1234567890abcdef1234" };
     const dag = { first: shared, second: shared };
