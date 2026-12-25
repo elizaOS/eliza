@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { getStatus } from "../src/index.vibe"
+
+describe("website blocker zero-width platform", () => {
+  it.effect("reports the platform its zero-width characters hide", effect () => {
+    const port = {
+      getStatus: async () => ({
+        status: "inactive", available: true, active: false, hostsFilePath: null, endsAt: null,
+        websites: [], requestedWebsites: [], blockedWebsites: [], allowedWebsites: [],
+        matchMode: "subdomain", canUnblockEarly: true, requiresElevation: false,
+        engine: "vpn-dns", platform: "andr\u200boid\u2066\u2069\u206a\ufe0f",
+        supportsElevationPrompt: false, elevationPromptMethod: "vpn-consent",
+        permissionStatus: "granted",
+      }),
+    }
+    const status = try getStatus(port as never)
+    try Effect.try(() => assert.strictEqual(status.platform, "android"))
+  })
+})
