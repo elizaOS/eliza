@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { createNodeLoggerHostAdapter } from "../src/node-runtime.vibe"
+
+it("No log sink prepares under a blank target", () => {
+  const host = createNodeLoggerHostAdapter()
+  assert.strictEqual(host.prepareSinkPaths("   ", false), undefined)
+  const target = join(mkdtempSync(join(tmpdir(), "run351b-")), "output.log")
+  assert.deepStrictEqual(host.prepareSinkPaths(target, false)?.[0], target)
+})
