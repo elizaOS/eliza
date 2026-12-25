@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { rustEvidenceName, rustEvidenceText, rustOracleIssues } from "../../testing/rust-evidence.ts"
+
+it("A Rust oracle path reads past its spelling", () => {
+  assert.strictEqual(rustEvidenceText("gen\u2066::model"), "gen::model")
+  assert.strictEqual(rustEvidenceName(" app_gen\u2069 "), "app_gen")
+  assert.deepStrictEqual(rustOracleIssues(["use gen\u206a::model::Thing;"]), ["1: imports oracle from gen::model::Thing"])
+  assert.deepStrictEqual(rustOracleIssues(["use gen::_conformance::Thing\ufe0f;"]), [])
+})
