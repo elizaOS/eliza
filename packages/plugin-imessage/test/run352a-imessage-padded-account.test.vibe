@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { listIMessageAccountIds, resolveIMessageAccount } from "../src/accounts.vibe"
+
+describe("iMessage padded account identifier", () => {
+  it.effect("reads the account configuration its padded identifier names", effect () => {
+    const runtime = {
+      character: { settings: { imessage: { accounts: { " work ": { name: "Work", dbPath: "/tmp/work.db" } } } } },
+      getSetting: () => undefined,
+    } as unknown as IAgentRuntime
+    try Effect.try(() => {
+      assert.deepStrictEqual(listIMessageAccountIds(runtime), ["work"])
+      assert.strictEqual(resolveIMessageAccount(runtime, "work").name, "Work")
+      assert.strictEqual(resolveIMessageAccount(runtime, " work ").dbPath, "/tmp/work.db")
+    })
+  })
+})
