@@ -182,7 +182,7 @@ export function isEmail(input: string): boolean {
 export function isValidIMessageTarget(target: string): boolean {
   const trimmed = target.trim()
   if (!trimmed || hasC0Control(trimmed)) return false
-  if (trimmed.startsWith("chat_id:")) {
+  if (trimmed.toLowerCase().startsWith("chat_id:")) {
     return trimmed.slice("chat_id:".length).trim().length > 0
   }
   return isPhoneNumber(trimmed) || isEmail(trimmed)
@@ -191,7 +191,10 @@ export function isValidIMessageTarget(target: string): boolean {
 export function normalizeIMessageTarget(target: string): string | null {
   const trimmed = target.trim()
   if (!trimmed || hasC0Control(trimmed)) return null
-  if (trimmed.startsWith("chat_id:")) return trimmed
+  if (trimmed.toLowerCase().startsWith("chat_id:")) {
+    const rest = trimmed.slice("chat_id:".length).trim()
+    return rest ? `chat_id:${rest}` : null
+  }
   if (trimmed.toLowerCase().startsWith("imessage:")) {
     const rest = trimmed.slice(9).trim()
     return rest || null
