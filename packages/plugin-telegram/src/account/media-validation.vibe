@@ -97,11 +97,12 @@ export function decodeValidatedProfilePhoto(mime: TelegramProfilePhotoMime, base
 }
 
 const unsafeUploadFileNameChars = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u
+const reservedUploadFileName = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\s*(?:\.|$)/iu
 
 export function sanitizeUploadFileName(fileName: string | undefined): string | undefined {
   if (fileName === undefined) return undefined
   const trimmed = fileName.trim()
-  if (trimmed === "" || trimmed.length > 255 || trimmed.includes("/") || trimmed.includes("\\") || unsafeUploadFileNameChars.test(trimmed) || trimmed === "." || trimmed === "..") return undefined
+  if (trimmed === "" || new TextEncoder().encode(trimmed).length > 255 || trimmed.includes("/") || trimmed.includes("\\") || unsafeUploadFileNameChars.test(trimmed) || trimmed === "." || trimmed === ".." || trimmed.endsWith(".") || reservedUploadFileName.test(trimmed)) return undefined
   return trimmed
 }
 
