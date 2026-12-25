@@ -1,0 +1,91 @@
+// spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph"
+import { assert, it } from "@effect/vitest"
+import { formDefinitionId, formDefinitionText, evaluateFormVisibility, formDefinitionAnswer, formDefinitionAnswers, formDefinitionPaths } from "../src/definition.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(formDefinitionText("\u200b"), undefined)
+  assert.strictEqual(formDefinitionText("\u2800"), undefined)
+  assert.strictEqual(formDefinitionText("\uFFFC"), undefined)
+  assert.strictEqual(formDefinitionText("\u{16FE4}"), undefined)
+  assert.strictEqual(formDefinitionText("\u11A7"), undefined)
+  assert.strictEqual(formDefinitionText("\u11FF"), undefined)
+  assert.strictEqual(formDefinitionText("\u0301"), undefined)
+  assert.strictEqual(formDefinitionText("\uFFFF"), undefined)
+  assert.strictEqual(formDefinitionText("\uD800"), undefined)
+  assert.strictEqual(formDefinitionText("\uE000"), undefined)
+  assert.strictEqual(formDefinitionText("\u0378"), undefined)
+  assert.strictEqual(formDefinitionText("e\u0301"), "e\u0301")
+  assert.strictEqual(formDefinitionText("report\u200b"), "report")
+  assert.strictEqual(formDefinitionText("Ana \u0301"), "Ana")
+  assert.strictEqual(formDefinitionText("status"), "status")
+  assert.strictEqual(formDefinitionText("class"), "class")
+  assert.strictEqual(formDefinitionText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(formDefinitionText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(formDefinitionText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("show no form field for a blank-rendering visibility answer", () => {
+  assert.deepStrictEqual(formDefinitionAnswer({ question: "name", answerText: "Ana" } as never), { question: "name", answerText: "Ana" })
+  assert.strictEqual(formDefinitionAnswer({ question: "name", answerText: "\u200b" } as never), undefined)
+  assert.strictEqual(formDefinitionAnswer({ question: "\u200bname", answerText: "Ana" } as never), undefined)
+  assert.deepStrictEqual(formDefinitionAnswers([
+    { question: "name", answerText: "\u200b" },
+    { question: "name", answerText: "Ana" },
+    { question: "city", answerText: "Jakarta" },
+  ] as never), [{ question: "city", answerText: "Jakarta" }])
+  const definition = {
+    formId: "intake", title: "Intake", description: "", ttlMs: 3600000,
+    fields: [], order: ["name", "detail", "\u200bghost"], edges: [], ranks: {},
+    fieldMap: new Map([
+      ["name", { path: "name", segments: ["name"], parentPath: undefined, label: "Name", required: true, requiresConfirmation: false, dependsOn: [] }],
+      ["detail", { path: "detail", segments: ["detail"], parentPath: undefined, label: "Detail", required: false, requiresConfirmation: false, dependsOn: ["name"] }],
+    ]),
+  }
+  assert.deepStrictEqual(formDefinitionPaths(definition as never), ["name", "detail"])
+  assert.deepStrictEqual(evaluateFormVisibility(definition as never, [{ question: "name", answerText: "\u200b" }] as never).visible, ["name"])
+  assert.deepStrictEqual(evaluateFormVisibility(definition as never, [{ question: "name", answerText: "Ana" }] as never).visible, ["name", "detail"])
+  assert.deepStrictEqual(evaluateFormVisibility(definition as never, [{ question: "name", answerText: "Ana" }] as never).required, ["name"])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(formDefinitionText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(formDefinitionText("hello \u{E0100}"), "hello")
+  assert.strictEqual(formDefinitionText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(formDefinitionText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(formDefinitionText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(formDefinitionText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(formDefinitionText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(formDefinitionText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(formDefinitionText("1\u20E3\u0301"), "1\u20E3")
+  assert.strictEqual(formDefinitionText("#\u20E3\u0301"), "#\u20E3")
+  assert.strictEqual(formDefinitionText("*\u20E3\u0301"), "*\u20E3")
+  assert.strictEqual(formDefinitionText("x1\u20E3\u0301"), "x1\u20E3")
+  assert.strictEqual(formDefinitionText("1\u20E3"), "1\u20E3")
+  assert.strictEqual(formDefinitionText("1\u20E3\u20E3"), "1\u20E3")
+  assert.strictEqual(formDefinitionText("#\u20E3\u20E3"), "#\u20E3")
+  assert.strictEqual(formDefinitionText("x1\u20E3\u20E3"), "x1\u20E3")
+  assert.strictEqual(formDefinitionText("1\u20E3\u0301\u20E3"), "1\u20E3")
+  assert.strictEqual(formDefinitionText("1\uFE0F\uFE0F\u20E3"), "1\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(formDefinitionText("#\uFE0F\uFE0F\u20E3"), "#\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(formDefinitionText("1\uFE0E\u20E3"), "1\uFE0E\u20E3")
+  assert.strictEqual(formDefinitionText("1\u{E0100}\u20E3"), "1\u{E0100}\u20E3")
+  assert.strictEqual(formDefinitionText("1\u034F\u20E3"), "1\u034F\u20E3")
+  assert.strictEqual(formDefinitionText("1\u20E3\u20DD"), "1\u20E3\u20DD")
+  assert.strictEqual(formDefinitionText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
+  assert.strictEqual(formDefinitionText("1\uFE0F\u20E3\u20DD"), "1\uFE0F\u20E3\u20DD")
+  assert.strictEqual(formDefinitionText("1\u20E3\u20DD\u0301"), "1\u20E3\u20DD\u0301")
+  assert.strictEqual(formDefinitionText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(formDefinitionText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(formDefinitionText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(formDefinitionText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(formDefinitionText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(formDefinitionText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(formDefinitionText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(formDefinitionText("\u180B"), undefined)
+  assert.strictEqual(formDefinitionText("\u034F"), undefined)
+  assert.strictEqual(formDefinitionText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(formDefinitionText("\u2764 \u0301\uFE0F"), "\u2764")
+  assert.strictEqual(formDefinitionText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(formDefinitionText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(formDefinitionText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
