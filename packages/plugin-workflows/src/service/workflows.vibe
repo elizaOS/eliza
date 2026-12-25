@@ -66,6 +66,15 @@ export effect function body(value: unknown, allowed: readonly string[]): Bag!Wor
   return value as Bag
 }
 
+function canonicalInputKey(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map((item) => item === undefined ? "null" : canonicalInputKey(item)).join(",")}]`
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.entries(value).filter(([, item]) => item !== undefined).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalInputKey(item)}`).join(",")}}`
+  }
+  return JSON.stringify(value) ?? "null"
+}
+
 function iso(ms: number): string {
   return new Date(ms).toISOString()
 }
@@ -1041,7 +1050,7 @@ function workflowRuns(
   launch: LaunchWorkflow,
 ) {
   effect function submit(definitionId: string, submissionId: string, expected: number, input: Bag, extra: { readonly occurrence?: RunRow["occurrence"]; readonly hostedDigest?: Bag } = {}) {
-    const inputKey = JSON.stringify(input)
+    const inputKey = canonicalInputKey(input)
     return try lock(effect {
       const current = try definitionOf(definitionId)
       if (current.row.lifecycleState.removed) return try refuse(409, "Removed workflows do not run", { code: "WORKFLOW_VERSION_NOT_ADMITTED", workflowId: definitionId, submissionId, expectedVersionId: versionId(expected) })
