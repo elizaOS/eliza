@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { getBooleanSetting } from "../src/config.vibe"
+
+describe("getBooleanSetting unreadable value", () => {
+  it.effect("falls back on a boolean setting that cannot be read", effect () => {
+    const runtime = (value: string) => ({ getSetting: () => value }) as never
+    try Effect.try(() => {
+      assert.isTrue(getBooleanSetting(runtime("maybe"), "OPENAI_FLAG", true))
+      assert.isFalse(getBooleanSetting(runtime("off"), "OPENAI_FLAG", true))
+      assert.isTrue(getBooleanSetting(runtime("yes"), "OPENAI_FLAG", false))
+      assert.isTrue(getBooleanSetting(runtime("on"), "OPENAI_FLAG", false))
+      assert.isTrue(getBooleanSetting(runtime("y"), "OPENAI_FLAG", false))
+      assert.isFalse(getBooleanSetting(runtime("n"), "OPENAI_FLAG", true))
+    })
+  })
+})
