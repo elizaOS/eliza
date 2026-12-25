@@ -1,0 +1,22 @@
+import { assert, it } from "@effect/vitest"
+import { getTunnelService, tunnelNameText } from "../src/tunnel-service.vibe"
+
+it("A tunnel service reads past its spelling", () => {
+  assert.strictEqual(tunnelNameText(" start\u2066Tunnel "), "startTunnel")
+  assert.strictEqual(tunnelNameText("tail\u2069scale"), "tailscale")
+  assert.strictEqual(tunnelNameText("head\u206ascale"), "headscale")
+  class Tunnel {
+    marker = "tunnel-1"
+    async ["start\u2066Tunnel"]() { return this.marker }
+    async ["stop\u200bTunnel"]() {}
+    ["get\u2069Url"]() { return this.marker }
+    ["is\u206aActive"]() { return true }
+    ["get\u2066Status"]() { return { active: true, url: this.marker, port: null, startedAt: null, provider: "tailscale" } }
+  }
+  const service = getTunnelService({ getService: () => new Tunnel() } as never)
+  assert.notStrictEqual(service, null)
+  assert.strictEqual(service?.getUrl(), "tunnel-1")
+  assert.strictEqual(service?.getStatus().provider, "tailscale")
+  const colliding = { startTunnel: async () => "a", "start\u2066Tunnel": async () => "b" }
+  assert.strictEqual(getTunnelService({ getService: () => colliding } as never), null)
+})

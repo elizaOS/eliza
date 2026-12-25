@@ -26,10 +26,56 @@ export interface ITunnelService {
   getStatus(): TunnelStatus
 }
 
+// eslint-disable-next-line no-control-regex
+export function tunnelNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+const tunnelNameHostCache = new WeakMap<object, unknown>()
+
+export function tunnelNameHost(value: unknown): unknown {
+  if (typeof value === "object" && value !== null && tunnelNameHostCache.has(value)) return tunnelNameHostCache.get(value)
+  if (typeof value !== "object" || value === null) return value
+  const keys = Reflect.ownKeys(value)
+  const protos: object[] = []
+  let proto = Object.getPrototypeOf(value)
+  while (proto !== null && proto !== Object.prototype) { protos.push(proto); proto = Object.getPrototypeOf(proto) }
+  const decorated = (key: string | symbol) => typeof key === "string" && tunnelNameText(key) !== key
+  if (!keys.some(decorated) && !protos.some((entry) => Reflect.ownKeys(entry).some(decorated))) return value
+  const cleaned = new Set<string>()
+  for (const key of keys) {
+    if (typeof key !== "string") continue
+    const clean = tunnelNameText(key)
+    if (cleaned.has(clean)) { tunnelNameHostCache.set(value, null); return null }
+    cleaned.add(clean)
+  }
+  const copy: Record<string, unknown> = Object.create(Object.getPrototypeOf(value))
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor !== undefined) Object.defineProperty(copy, typeof key === "string" ? tunnelNameText(key) : key, typeof descriptor.value === "function" ? { ...descriptor, value: descriptor.value.bind(value) } : descriptor)
+  }
+  for (const entry of protos) {
+    for (const key of Reflect.ownKeys(entry)) {
+      if (typeof key !== "string") continue
+      const clean = tunnelNameText(key)
+      if (clean === key || clean in copy) continue
+      const descriptor = Object.getOwnPropertyDescriptor(entry, key)
+      if (descriptor !== undefined && typeof descriptor.value === "function") {
+        Object.defineProperty(copy, clean, { ...descriptor, value: descriptor.value.bind(value) })
+      }
+    }
+  }
+  tunnelNameHostCache.set(value, copy)
+  return copy
+}
+
+
+
 const tunnelServiceKey = serviceContractKey(
   ServiceType.TUNNEL,
   (found): found is Service & ITunnelService =>
-    typeof found === "object" && found !== null && typeof (found as Partial<ITunnelService>).startTunnel === "function",
+    typeof found === "object" && found !== null && typeof (tunnelNameHost(found) as Partial<ITunnelService> | null)?.startTunnel === "function",
 )
 
 const anyTunnelSlotKey = serviceContractKey(
@@ -40,7 +86,8 @@ const anyTunnelSlotKey = serviceContractKey(
 export function getTunnelService(
   runtime: TunnelRuntime,
 ): ITunnelService | null {
-  return serviceOf(runtime, tunnelServiceKey)
+  const service = serviceOf(runtime, tunnelServiceKey)
+  return service === null ? null : tunnelNameHost(service) as ITunnelService | null
 }
 
 export function tunnelSlotIsFree(runtime: TunnelRuntime): boolean {
