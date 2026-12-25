@@ -9,6 +9,15 @@ import android.annotation.TargetApi
 @TargetApi(Build.VERSION_CODES.Q)
 internal object WiFiConnectionRequests {
     /**
+     * The exact network name a join targets, or null when none was given. An SSID is an
+     * exact byte name and may begin or end with spaces (a scan reports it that way), so it
+     * is never trimmed: trimming would aim the join, and the approval tracker that matches
+     * the connected network by name, at a different network that happens to share the
+     * trimmed spelling. Pure and Android-free, so JVM tests cover it.
+     */
+    fun requestedSsid(raw: String?): String? = raw?.takeIf { it.isNotEmpty() }
+
+    /**
      * The security to join with. Without a [requested] security the network is WPA2 when a
      * [password] is given and open otherwise, as before. Pure and Android-free, so JVM tests
      * cover it.
