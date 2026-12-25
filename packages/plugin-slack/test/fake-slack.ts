@@ -371,8 +371,9 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
           const oldest = fields.oldest ?? "0";
           const top = channel.messages.filter((message) => (message.thread_ts === undefined || message.thread_ts === message.ts) && compare(message.ts, oldest) > 0).sort((a, b) => compare(b.ts, a.ts));
           const size = Number(fields.limit ?? "100");
+          const offset = Number(fields.cursor ?? "0") || 0;
           await waitForReply(method, fields.channel);
-          return answer({ messages: top.slice(0, size), has_more: top.length > size });
+          return answer({ messages: top.slice(offset, offset + size), has_more: top.length > offset + size, response_metadata: { next_cursor: top.length > offset + size ? String(offset + size) : "" } });
         }
         case "conversations.replies": {
           if (!member) return reply(response, { ok: false, error: "channel_not_found" });
