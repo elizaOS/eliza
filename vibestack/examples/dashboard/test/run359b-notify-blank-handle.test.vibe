@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { messages } from "../src/notify.vibe"
+
+it("No note sends to a handle that renders as nothing", () => {
+  const notes = [{ kind: "Update", task: 1, to: "ana", version: 1 }, { kind: "Update", task: 2, to: "ben", version: 1 }] as never
+  assert.deepStrictEqual(messages(notes, { ana: "   ", ben: " @ben " }), [{ to: "ben", handle: "@ben", text: "✎ #2 changed" }])
+})
