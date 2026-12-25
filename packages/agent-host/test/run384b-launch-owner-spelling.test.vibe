@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { holder, launchId, launchText, modelOwner, taskOwner } from "../src/tasks/launch-owner.auth.vibe"
+
+it("A launch owner reads past its spelling", () => {
+  assert.strictEqual(launchText(" Owner\u2066 "), "Owner")
+  assert.strictEqual(launchId(" org-1\u2069 "), "org-1")
+  const context = { launch: { account: { organizationId: " org-1\u2066 ", userId: "user-1\u2069" }, callerRole: " owner\u206a " }, runtime: { agentId: "agent-1" }, ownerEntityId: "owner-1\ufe0f" }
+  const owner = taskOwner(context as never)
+  assert.isDefined(owner)
+  const plain = taskOwner({ launch: { account: { organizationId: "org-1", userId: "user-1" }, callerRole: "owner" }, runtime: { agentId: "agent-1" }, ownerEntityId: "owner-1" } as never)
+  assert.deepStrictEqual(owner, plain)
+  assert.strictEqual(modelOwner(owner!).connector, modelOwner(plain!).connector)
+  assert.isUndefined(taskOwner({ launch: { account: { organizationId: "\u2066", userId: "user-1" }, callerRole: "owner" }, runtime: { agentId: "agent-1" }, ownerEntityId: "owner-1" } as never))
+  assert.isUndefined(taskOwner({ launch: { account: { organizationId: "org-1", userId: "user-1" }, callerRole: "Owner" }, runtime: { agentId: "agent-1" }, ownerEntityId: "owner-1" } as never))
+  assert.isUndefined(taskOwner({ launch: { account: { organizationId: "org-1", userId: "user-1" }, callerRole: "owner" }, runtime: { agentId: "\u2066" }, ownerEntityId: "owner-1" } as never))
+  assert.isUndefined(taskOwner({ launch: { account: { organizationId: "org-1", userId: "user-1" }, callerRole: "owner" }, runtime: { agentId: "agent-1" }, ownerEntityId: "\u2069" } as never))
+  assert.strictEqual(holder({ owner: { agentId: "agent-1", actorId: "owner-1", connector: "Device" } } as never).connector, "device")
+  assert.strictEqual(launchId("123E4567E89B12D3A45642661417400"), "123E4567E89B12D3A45642661417400")
+  assert.strictEqual(launchId("{org-1"), "{org-1}")
+})

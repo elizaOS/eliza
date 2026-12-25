@@ -4,18 +4,33 @@ import { stringToUuid, type TaskOwner } from "@elizaos/core"
 import type { Owner } from "../../gen/core__interactiveTask.effect.vibe"
 import type { ModuleContext } from "../host/module.vibe"
 
+export function launchText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export function launchId(value: string): string {
+  const stripped = launchText(value)
+  const plain = stripped.startsWith("{") && stripped.endsWith("}") ? stripped.slice(1, -1) : stripped
+  return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : stripped
+}
+
 export function taskOwner(context: ModuleContext): TaskOwner | undefined {
   const { account, callerRole } = context.launch
-  if (account === undefined || callerRole !== "owner") return undefined
+  if (account === undefined || launchText(callerRole) !== "owner") return undefined
+  const organizationId = launchId(account.organizationId)
+  const userId = launchId(account.userId)
+  const agentId = launchId(context.runtime.agentId)
+  const actorId = launchId(context.ownerEntityId)
+  if (!organizationId || !userId || !agentId || !actorId) return undefined
   return {
-    agentId: context.runtime.agentId,
-    actorId: context.ownerEntityId,
-    connector: { source: "device", accountId: stringToUuid(JSON.stringify(["task-account", account.organizationId, account.userId])) },
+    agentId: agentId as typeof context.runtime.agentId,
+    actorId: actorId as typeof context.ownerEntityId,
+    connector: { source: "device", accountId: stringToUuid(JSON.stringify(["task-account", organizationId, userId])) },
   }
 }
 
 export function modelOwner(owner: TaskOwner): Owner {
-  return { agentId: owner.agentId, actorId: owner.actorId, connector: `${owner.connector.source}:${owner.connector.accountId}` }
+  return { agentId: launchId(owner.agentId) as typeof owner.agentId, actorId: launchId(owner.actorId) as typeof owner.actorId, connector: `${launchText(owner.connector.source).toLowerCase()}:${launchId(owner.connector.accountId)}` }
 }
 
 export function launchedBy(owner: TaskOwner): Sender<Owner> {
@@ -23,11 +38,13 @@ export function launchedBy(owner: TaskOwner): Sender<Owner> {
 }
 
 export function holder(custody: { readonly owner: Owner }): Sender<Owner> {
-  return authenticated(custody.owner)
+  const connector = launchText(custody.owner.connector)
+  const split = connector.indexOf(":")
+  return authenticated({ agentId: launchId(custody.owner.agentId) as typeof custody.owner.agentId, actorId: launchId(custody.owner.actorId) as typeof custody.owner.actorId, connector: split < 0 ? connector.toLowerCase() : `${connector.slice(0, split).toLowerCase()}:${launchId(connector.slice(split + 1))}` })
 }
 
 export function launchAccount(owner: TaskOwner): Sender<string> {
-  return authenticated(owner.connector.accountId)
+  return authenticated(launchId(owner.connector.accountId))
 }
 
 export const noAccount: Sender<string> = authenticated("")
