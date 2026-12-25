@@ -429,10 +429,18 @@ export function reviewMms(
   if (drafts.length > MMS_MAX_ATTACHMENTS) return { problem: "too-many-attachments" };
   const attachments: MmsReview["attachments"] = [];
   for (const one of drafts) {
-    if (!oneOf(MMS_ATTACHMENT_TYPES, one.contentType)) return { problem: "attachment-type" };
-    if (!MMS_NAME.test(one.name) || attachments.some((other) => other.name === one.name)) return { problem: "attachment-name" };
+    // Clean before validating, so the reviewed, confirmed, sent and
+    // evidenced attachments are the same object: a spelling-variant
+    // type/name is normalised here and then held to the same
+    // type/name/duplicate checks as a plainly spelled draft.
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    const contentType = typeof one.contentType === "string" ? one.contentType.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() : one.contentType;
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    const name = typeof one.name === "string" ? one.name.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() : one.name;
+    if (!oneOf(MMS_ATTACHMENT_TYPES, contentType)) return { problem: "attachment-type" };
+    if (!MMS_NAME.test(name) || attachments.some((other) => other.name === name)) return { problem: "attachment-name" };
     if (!(one.bytes instanceof Uint8Array) || one.bytes.length === 0) return { problem: "attachment-empty" };
-    attachments.push({ contentType: one.contentType, name: one.name, bytes: one.bytes });
+    attachments.push({ contentType, name, bytes: one.bytes });
   }
   if (attachments.reduce((total, one) => total + one.bytes.length, 0) > MMS_MAX_TOTAL_BYTES) return { problem: "too-large" };
   if (body.trim() === "" && attachments.length === 0) return { problem: "empty-message" };
