@@ -33,10 +33,11 @@ module node {
 
   /** @throws {never} */
   export function readJson(path: string): Effect.Effect<unknown, Foreign> {
-    return Effect.try({ try: (): unknown => JSON.parse(readFileSync(path, "utf-8")), catch: (cause) => new Foreign({ cause }) })
+    return Effect.try({ try: (): unknown => JSON.parse(readFileSync(path, "utf-8").replace(/^\uFEFF+/, "")), catch: (cause) => new Foreign({ cause }) })
   }
 }
 import { generatedPath, isPresent, readJson } from node
+export { readJson }
 
 const RUNTIME_ENTRIES_KEY = Symbol.for(
   "elizaos.first-party-registry.runtime-entries",
