@@ -12,8 +12,14 @@ module platform {
 }
 import { sha1 } from platform
 
+export function stringToUuidText(target: string | number): string | number {
+  // Opaque names hash exactly: a decorated spelling is a different name
+  // and must never collide with the clean one.
+  return target
+}
+
 export effect function stringToUuid(target: string | number) {
-  return try uuidFromString(target, sha1)
+  return try uuidFromString(stringToUuidText(target), sha1)
 }
 
 export const stringToUuidOrThrow = thrown(failingAs(TypeError, stringToUuid))
