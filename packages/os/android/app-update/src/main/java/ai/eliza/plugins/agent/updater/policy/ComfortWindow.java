@@ -2,6 +2,7 @@ package ai.eliza.plugins.agent.updater.policy;
 
 import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZonedDateTime;
 
@@ -33,8 +34,15 @@ public final class ComfortWindow {
    :minute>=policy.windowStartMinute||minute<policy.windowEndMinute;
  }
 
- private static ZonedDateTime at(LocalDate date,int minute,ZonedDateTime zone){
-  return ZonedDateTime.of(date,LocalTime.of(minute/60,minute%60),zone.getZone());
+ /** Every instant a local minute names on a date: two in a daylight-saving overlap (the
+  * repeated hour), one otherwise; a gap minute moves forward, as ZonedDateTime.of resolves it. */
+ private static java.util.List<ZonedDateTime> at(LocalDate date,int minute,ZonedDateTime zone){
+  LocalDateTime local=LocalDateTime.of(date,LocalTime.of(minute/60,minute%60));
+  java.util.List<java.time.ZoneOffset> offsets=zone.getZone().getRules().getValidOffsets(local);
+  if(offsets.isEmpty())return java.util.List.of(ZonedDateTime.of(local,zone.getZone()));
+  java.util.List<ZonedDateTime> instants=new java.util.ArrayList<>();
+  for(java.time.ZoneOffset offset:offsets)instants.add(ZonedDateTime.ofLocal(local,zone.getZone(),offset));
+  return instants;
  }
 
  /** How many windows ended in (from, to], capped at cap. Zero if the local clock went backwards. */
@@ -45,8 +53,8 @@ public final class ComfortWindow {
   if(Duration.between(from,to).toDays()>cap+1L)return cap;
   int count=0;
   for(LocalDate day=from.toLocalDate().minusDays(1);!day.isAfter(to.toLocalDate().plusDays(1));day=day.plusDays(1)){
-   ZonedDateTime end=at(day,policy.windowEndMinute,from);
-   if(end.isAfter(from)&&!end.isAfter(to))count++;
+   for(ZonedDateTime end:at(day,policy.windowEndMinute,from))
+    if(end.isAfter(from)&&!end.isAfter(to))count++;
   }
   return Math.min(count,cap);
  }
@@ -54,8 +62,10 @@ public final class ComfortWindow {
  /** Time until the window next opens; zero while it is open. */
  public static Duration untilOpen(OtaPolicy policy,ZonedDateTime now){
   if(inWindow(policy,now.toLocalTime()))return Duration.ZERO;
-  ZonedDateTime start=at(now.toLocalDate(),policy.windowStartMinute,now);
-  if(!start.isAfter(now))start=at(now.toLocalDate().plusDays(1),policy.windowStartMinute,now);
-  return Duration.between(now,start);
+  ZonedDateTime next=null;
+  for(int day=0;day<=1;day++)
+   for(ZonedDateTime start:at(now.toLocalDate().plusDays(day),policy.windowStartMinute,now))
+    if(start.isAfter(now)&&(next==null||start.isBefore(next)))next=start;
+  return Duration.between(now,next);
  }
 }
