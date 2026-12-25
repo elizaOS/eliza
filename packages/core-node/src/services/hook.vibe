@@ -370,9 +370,9 @@ export class HookService extends Service implements IHookService {
       }
     }
 
-    if (requirements.config && requirements.config.length > 0 && config) {
+    if (requirements.config && requirements.config.length > 0) {
       for (const configPath of requirements.config) {
-        const value = this.resolveConfigPath(config, configPath)
+        const value = this.resolveConfigPath(config ?? {}, configPath)
         if (!this.isTruthy(value)) {
           reasons.push(`Required config path '${configPath}' is not truthy`)
         }

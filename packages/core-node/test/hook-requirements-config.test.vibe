@@ -1,0 +1,17 @@
+// spec/core/hookService.md, "Eligibility returns every failure in source order and caches successful binary probes"
+import { assert, it } from "@effect/vitest"
+import { HookService } from "../src/services/hook.vibe"
+
+it('a hook config requirement fails when no config is supplied at all (spec/core/hookService.md, "Eligibility returns every failure in source order and caches successful binary probes")', () => {
+  const hooks = new HookService({ logger: { debug: () => undefined } } as never)
+  const withoutConfig = hooks.checkRequirements({ config: ["feature.enabled"] })
+  assert.isFalse(withoutConfig.eligible)
+  assert.deepStrictEqual(withoutConfig.reasons, [
+    "Required config path 'feature.enabled' is not truthy",
+  ])
+  const withConfig = hooks.checkRequirements(
+    { config: ["feature.enabled"] },
+    { feature: { enabled: true } },
+  )
+  assert.isTrue(withConfig.eligible)
+})
