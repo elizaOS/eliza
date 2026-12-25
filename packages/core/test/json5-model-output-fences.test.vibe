@@ -63,6 +63,61 @@ it.effect("extractAndParseJSONObjectFromTextOrThrow handles triple backticks emb
   )
 })
 
+it.effect("parseJSONObjectFromText repairs Python-style literals in model JSON (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  assert.deepStrictEqual(
+    {
+      trueLiteral: parseJSONObjectFromText("{\"ok\":True}"),
+      falseAndNone: parseJSONObjectFromText("{\"a\":False,\"b\":None}"),
+      unquotedKey: parseJSONObjectFromText("{ok: True}"),
+      singleQuotedKey: parseJSONObjectFromText("{'a': None}"),
+      nested: parseJSONObjectFromText("{\"a\":[True,None,{\"b\":False}]}"),
+      literalKeyAndValue: parseJSONObjectFromText("{True: True}"),
+      noneKeyAndValue: parseJSONObjectFromText("{None: False, x: None}"),
+      trailingComma: parseJSONObjectFromText("{\"a\":True,}"),
+      commentBeforeValue: parseJSONObjectFromText("{\"a\": /* flag */ True}"),
+      literalInComment: parseJSONObjectFromText("{\"a\":True /* True */}"),
+      literalInString: parseJSONObjectFromText("{\"a\":\"True\",\"b\":False}"),
+      literalInSingleQuotedString: parseJSONObjectFromText("{\"a\":'None',\"b\":None}"),
+      escapedQuoteString: parseJSONObjectFromText("{\"a\":\"b\\\"True\",\"c\":True}"),
+      fencedJson: parseJSONObjectFromText("```json\n{\"ok\":True}\n```"),
+      fencedJson5: parseJSONObjectFromText("```json5\n{a: None}\n```"),
+      keyOnlyLiteral: parseJSONObjectFromText("{True:1}"),
+      quotedLiteralKey: parseJSONObjectFromText("{\"True\":1}"),
+      suffixedLiteral: parseJSONObjectFromText("{\"a\":Truex}"),
+      prefixedLiteral: parseJSONObjectFromText("{\"a\":xTrue}"),
+      uppercaseLiteral: parseJSONObjectFromText("{\"a\":TRUE}"),
+      partialLiteral: parseJSONObjectFromText("{\"a\":tru}"),
+      undefinedLiteral: parseJSONObjectFromText("{\"a\":undefined}"),
+      missingValue: parseJSONObjectFromText("{\"a\":}"),
+    },
+    {
+      trueLiteral: { ok: true },
+      falseAndNone: { a: false, b: null },
+      unquotedKey: { ok: true },
+      singleQuotedKey: { a: null },
+      nested: { a: [true, null, { b: false }] },
+      literalKeyAndValue: { True: true },
+      noneKeyAndValue: { None: false, x: null },
+      trailingComma: { a: true },
+      commentBeforeValue: { a: true },
+      literalInComment: { a: true },
+      literalInString: { a: "True", b: false },
+      literalInSingleQuotedString: { a: "None", b: null },
+      escapedQuoteString: { a: "b\"True", c: true },
+      fencedJson: { ok: true },
+      fencedJson5: { a: null },
+      keyOnlyLiteral: { True: 1 },
+      quotedLiteralKey: { True: 1 },
+      suffixedLiteral: null,
+      prefixedLiteral: null,
+      uppercaseLiteral: null,
+      partialLiteral: null,
+      undefinedLiteral: null,
+      missingValue: null,
+    },
+  )
+})
+
 it.effect("parseJSONObjectFromText parses tilde-fenced JSON and json info strings with attributes (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
   const tildeJson = [
     "Here is the summary:",
