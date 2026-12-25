@@ -1,0 +1,24 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeCharacterMessageExamples } from "../src/utils/character-message-examples.vibe"
+
+it("a blank example field does not shadow the field that carries the text or speaker (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(
+    normalizeCharacterMessageExamples([
+      [
+        { name: "", user: "user", content: { text: "  " }, text: "hello there" },
+        { name: "  ", speaker: "assistant", text: "", message: "general reply" },
+        { name: "user", content: { text: "kept as-is" } },
+      ],
+    ], "Agent"),
+    [
+      {
+        examples: [
+          { name: "{{user1}}", content: { text: "hello there" } },
+          { name: "Agent", content: { text: "general reply" } },
+          { name: "{{user1}}", content: { text: "kept as-is" } },
+        ],
+      },
+    ],
+  )
+})
