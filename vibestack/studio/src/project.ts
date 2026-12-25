@@ -280,6 +280,11 @@ export function watchSpecTree(root: string, onChange: () => void): SpecTreeWatch
 
 const readJson = <T>(file: string): T | undefined => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined);
 
+export function projectNameText(value: string | undefined): string | undefined {
+  const name = (value ?? "").trim();
+  return name.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().length > 0 ? name : undefined;
+}
+
 function parseTomlSectionName(file: string, section: string): string | undefined {
   if (!fs.existsSync(file)) return undefined;
   let text: string;
@@ -295,7 +300,7 @@ function parseTomlSectionName(file: string, section: string): string | undefined
     if (!inSection) continue;
     const match = /^name\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(line);
     if (match) {
-      const name = (match[1] ?? match[2] ?? "").trim();
+      const name = projectNameText(match[1] ?? match[2]);
       if (name) return name;
     }
   }
@@ -306,7 +311,7 @@ export { parseCommandString, type ParsedCommand };
 
 /** The project's name in `package.json`, `Cargo.toml`, `pyproject.toml`, `foundry.toml`, or its directory's. A trusted call. */
 export const projectName = trusted((root: string) => {
-  const pkgName = readJson<{ name?: string }>(path.join(root, "package.json"))?.name?.trim();
+  const pkgName = projectNameText(readJson<{ name?: string }>(path.join(root, "package.json"))?.name);
   if (pkgName) return pkgName;
   const cargoName = parseTomlSectionName(path.join(root, "Cargo.toml"), "package")
     ?? parseTomlSectionName(path.join(root, "Cargo.toml"), "workspace.package");
