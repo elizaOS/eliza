@@ -369,3 +369,24 @@ it.live("The renderer hears only that nothing was reset (spec/os/android/reset.m
     },
   ))
 })
+
+it.live("Confirm no journal entry belonging to another scope, proposal or operation (spec/os/android/deferredDeletion.md, \"Story: Keep one winner between Undo and the provider\")", () => effect {
+  const phone = device()
+  const target = { scope, proposalId: "proposal-1" }
+  const reservation = { ...target, operationId: "op-1", operationHash: hash, record: { title: "Standup" } }
+  const foreign = { scope: "c".repeat(64), proposalId: "proposal-9", operationId: "op-9", operationHash: hash, record: {}, createdAt: 1, phase: "reserved" }
+  const other = createActionJournalClient({
+    ...androidJournal(phone),
+    reserve: async () => ({ created: true, entry: foreign }),
+    get: async () => ({ entry: foreign }),
+    list: async () => ({ entries: [foreign] }),
+  })
+  const refusedReserve = try refusal(() => other.reserve(reservation))
+  const refusedGet = try refusal(() => other.get(target))
+  const refusedList = try refusal(() => other.list(scope))
+  const honest = try promise(() => createActionJournalClient(androidJournal(phone)).reserve(reservation))
+  try Effect.try(() => assert.deepStrictEqual(
+    { refusedReserve, refusedGet, refusedList, honest: [honest.created, honest.entry.proposalId, nextStep(honest.entry).kind] },
+    { refusedReserve: "malformed reserve", refusedGet: "malformed get", refusedList: "malformed list", honest: [true, "proposal-1", "dispatch"] },
+  ))
+})
