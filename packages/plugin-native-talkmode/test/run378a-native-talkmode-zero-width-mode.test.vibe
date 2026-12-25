@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { startTalkMode } from "../src/index.vibe"
+
+describe("startTalkMode zero-width mode", () => {
+  it.effect("starts talk mode in the mode its zero-width characters hide", effect () => {
+    const session = {
+      conversationId: "talk-1", ownerSession: true, active: true,
+      captureLease: true, outputFocus: true, onCall: false,
+    }
+    const started: unknown[] = []
+    const port = {
+      start: async (options: unknown) => { started.push(options); return { started: true } },
+    }
+    try startTalkMode(session, { config: { mode: "hands\u200b-free\u2066\u2069\u206a\ufe0f" } } as never, port as never)
+    try Effect.try(() => assert.deepStrictEqual(started, [{ config: { mode: "hands-free" } }]))
+  })
+})
