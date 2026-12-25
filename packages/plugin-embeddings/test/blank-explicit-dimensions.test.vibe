@@ -1,0 +1,56 @@
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingExplicitDimensionsId, embeddingExplicitDimensionsText, embeddingExplicitDimensionsValue } from "../src/config.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingExplicitDimensionsText("\u200b"), undefined)
+  assert.strictEqual(embeddingExplicitDimensionsText("\u2800"), undefined)
+  assert.strictEqual(embeddingExplicitDimensionsText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingExplicitDimensionsText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingExplicitDimensionsText("\u11A7"), undefined)
+  assert.strictEqual(embeddingExplicitDimensionsText("\u11FF"), undefined)
+  assert.strictEqual(embeddingExplicitDimensionsText("\u0301"), undefined)
+  assert.strictEqual(embeddingExplicitDimensionsText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingExplicitDimensionsText("\uD800"), undefined)
+  assert.strictEqual(embeddingExplicitDimensionsText("\uE000"), undefined)
+  assert.strictEqual(embeddingExplicitDimensionsText("\u0378"), undefined)
+  assert.strictEqual(embeddingExplicitDimensionsText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingExplicitDimensionsText("report\u200b"), "report")
+  assert.strictEqual(embeddingExplicitDimensionsText("Ana \u0301"), "Ana")
+  assert.strictEqual(embeddingExplicitDimensionsText("status"), "status")
+  assert.strictEqual(embeddingExplicitDimensionsText("class"), "class")
+  assert.strictEqual(embeddingExplicitDimensionsText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(embeddingExplicitDimensionsText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingExplicitDimensionsText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("count no blank-rendering embedding dimensions setting as explicit", () => {
+  assert.strictEqual(embeddingExplicitDimensionsText("1536"), "1536")
+  assert.strictEqual(embeddingExplicitDimensionsText("\u200b"), undefined)
+  assert.strictEqual(embeddingExplicitDimensionsId("1536"), "1536")
+  assert.strictEqual(embeddingExplicitDimensionsValue("1536"), true)
+  assert.strictEqual(embeddingExplicitDimensionsValue("\u200b1536\u200b"), false)
+  assert.strictEqual(embeddingExplicitDimensionsValue("\u2800"), false)
+  assert.strictEqual(embeddingExplicitDimensionsValue(""), false)
+  assert.strictEqual(embeddingExplicitDimensionsValue(undefined), false)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(embeddingExplicitDimensionsText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(embeddingExplicitDimensionsText("hello \u{E0100}"), "hello")
+  assert.strictEqual(embeddingExplicitDimensionsText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingExplicitDimensionsText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(embeddingExplicitDimensionsText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingExplicitDimensionsText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(embeddingExplicitDimensionsText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(embeddingExplicitDimensionsText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(embeddingExplicitDimensionsText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(embeddingExplicitDimensionsText("\u180B"), undefined)
+  assert.strictEqual(embeddingExplicitDimensionsText("\u034F"), undefined)
+})
+
+it("a dimensions setting with an interior blank-rendering character is not explicit", () => {
+  assert.strictEqual(embeddingExplicitDimensionsValue("15\u200b36"), false)
+  assert.strictEqual(embeddingExplicitDimensionsValue("1536"), true)
+  assert.strictEqual(embeddingExplicitDimensionsValue(" 1536 "), true)
+})
