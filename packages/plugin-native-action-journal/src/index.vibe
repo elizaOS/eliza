@@ -37,6 +37,10 @@ export effect function reserveJournalEntry(
   client?: ActionJournalClient,
   record: Readonly<Record<string, unknown>> = {},
 ) {
+  if (held.operationHash.replace(/[\s\u200b\ufeff\u2060]/gu, "") === "" ||
+      held.recordDigest.replace(/[\s\u200b\ufeff\u2060]/gu, "") === "") {
+    throw new ActionJournalRefused({ reason: "Cannot reserve under a digest that renders as nothing." })
+  }
   const journal = try Machine
   const next = journal.send({ type: "reserve", held }) catch effect (error) => {
     throw new ActionJournalRefused({
