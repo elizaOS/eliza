@@ -8,7 +8,7 @@ export const MAX_CHAT_MEDIA_BASE64_BYTES = 15 * 1_048_576
 export const MAX_CHAT_ATTACHMENT_NAME_LENGTH = 255
 
 export function maxRawBytesForBase64(base64Cap: number): number {
-  return Math.floor(base64Cap / 4) * 3
+  return Number.isNaN(base64Cap) ? 0 : Math.max(0, Math.floor(base64Cap / 4) * 3)
 }
 
 export const MAX_CHAT_IMAGE_RAW_BYTES = maxRawBytesForBase64(
