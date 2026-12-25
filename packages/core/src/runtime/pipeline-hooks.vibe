@@ -25,6 +25,7 @@ import { DEFAULT_UUID, type UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { isUnavailableLocalModel, TEXT_GENERATION_MODEL_KEYS } from "./model-policy.vibe"
 import { formatError } from "../utils/errors.vibe"
+import { validateUuid } from "../utils/uuid.vibe"
 
 const PIPELINE_HOOK_LOG_LABELS: Readonly<Record<PipelineHookPhase, string>> = {
   incoming_before_compose: "Incoming pipeline hook",
@@ -61,8 +62,8 @@ effect function validatePipelineHookSpec(spec: PipelineHookSpec) {
       code: "INVALID_PIPELINE_HOOK",
     })
   }
-  if (typeof spec.id !== "string" || spec.id.trim().length === 0) {
-    throw new ElizaError("Pipeline hook id must be a non-empty string", {
+  if (typeof spec.id !== "string" || spec.id.trim().length === 0 || spec.id !== spec.id.trim()) {
+    throw new ElizaError("Pipeline hook id must be a non-empty string without surrounding whitespace", {
       code: "INVALID_PIPELINE_HOOK",
     })
   }
@@ -107,8 +108,8 @@ effect function normalizeResolvedPipelineHook(entry: ResolvedPipelineHook) {
       code: "INVALID_PIPELINE_HOOK",
     })
   }
-  if (typeof entry.id !== "string" || entry.id.trim().length === 0) {
-    throw new ElizaError("Pipeline hook id must be a non-empty string", {
+  if (typeof entry.id !== "string" || entry.id.trim().length === 0 || entry.id !== entry.id.trim()) {
+    throw new ElizaError("Pipeline hook id must be a non-empty string without surrounding whitespace", {
       code: "INVALID_PIPELINE_HOOK",
     })
   }
@@ -175,17 +176,12 @@ function skipFlagMetadata(ctx: PipelineHookContext): unknown {
 
 function safeMetricRoomId(ctx: PipelineHookContext): UUID {
   if (ctx.phase === "compose_state_providers") {
-    return isRecord(ctx.message) && typeof ctx.message.roomId === "string" && ctx.message.roomId.length > 0
-      ? (ctx.message.roomId as UUID)
-      : DEFAULT_UUID
+    return (isRecord(ctx.message) ? validateUuid(ctx.message.roomId) : null) ?? DEFAULT_UUID
   }
   if (ctx.phase === "after_memory_persisted") {
-    return isRecord(ctx.memory) && typeof ctx.memory.roomId === "string" && ctx.memory.roomId.length > 0
-      ? (ctx.memory.roomId as UUID)
-      : DEFAULT_UUID
+    return (isRecord(ctx.memory) ? validateUuid(ctx.memory.roomId) : null) ?? DEFAULT_UUID
   }
-  const roomId = pipelineHookMetricRoomId(ctx)
-  return typeof roomId === "string" && roomId.length > 0 ? roomId : DEFAULT_UUID
+  return validateUuid(pipelineHookMetricRoomId(ctx)) ?? DEFAULT_UUID
 }
 
 function safeDiagnosticText(value: unknown): string {
@@ -410,7 +406,8 @@ effect function invokeHooks(
   for (const entry of hooks.filter((h) => h.mutatesPrimary)) {
     try run(entry)
   }
-  for (const entry of hooks.filter((h) => !h.mutatesPrimary && h.schedule !== "concurrent")) {
+  // Validators guarantee schedule is strictly "serial" or "concurrent".
+  for (const entry of hooks.filter((h) => !h.mutatesPrimary && h.schedule === "serial")) {
     try run(entry)
   }
   try runTogether(hooks.filter((h) => !h.mutatesPrimary && h.schedule === "concurrent"))

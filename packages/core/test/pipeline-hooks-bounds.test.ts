@@ -5,7 +5,7 @@ import { RuntimePipelineHooks } from "../src/runtime/pipeline-hooks.vibe"
 import { ENVELOPE_LEAK_NOTICE } from "../src/security/outbound-envelope-guard.vibe"
 import type { Memory } from "../src/types/memory.vibe"
 import type { PipelineHookContext, ResolvedPipelineHook } from "../src/types/pipeline-hooks.vibe"
-import type { Media, UUID } from "../src/types/primitives.vibe"
+import { DEFAULT_UUID, type Media, type UUID } from "../src/types/primitives.vibe"
 import type { IAgentRuntime } from "../src/types/runtime.vibe"
 
 const ROOM_ID = "00000000-0000-0000-0000-000000000011" as UUID
@@ -118,6 +118,23 @@ describe('RuntimePipelineHooks fail-closed bounds (spec/core/hooks.md, "Each pha
         handler: () => {},
       }),
     ).toThrow()
+    expect(() =>
+      hooks.registerPipelineHook({
+        id: " padded-id ",
+        phase: "pre_model",
+        handler: () => {},
+      }),
+    ).toThrow(/surrounding whitespace/i)
+    expect(() =>
+      hooks.upsertPipelineHook({
+        id: " padded-entry ",
+        phase: "pre_model",
+        position: 0,
+        schedule: "serial",
+        mutatesPrimary: false,
+        handler: () => {},
+      }),
+    ).toThrow(/surrounding whitespace/i)
     expect(() =>
       hooks.registerPipelineHook({
         id: "bad-phase",
@@ -360,5 +377,35 @@ describe('RuntimePipelineHooks fail-closed bounds (spec/core/hooks.md, "Each pha
     ).rejects.toThrow(/Unknown pipeline hook phase/i)
 
     expect(ran).toEqual([])
+  })
+
+  it('buckets malformed non-UUID roomId values to DEFAULT_UUID in PIPELINE_HOOK_METRIC events (spec/core/hooks.md, "Each phase dispatch captures the current handler identities")', async () => {
+    const { runtime, events } = makeMockRuntime()
+    const hooks = new RuntimePipelineHooks(runtime)
+    hooks.registerPipelineHook({
+      id: "metric-room-check",
+      phase: "incoming_before_compose",
+      handler: () => {},
+    })
+
+    await hooks.applyPipelineHooks("incoming_before_compose", {
+      phase: "incoming_before_compose",
+      roomId: "not-a-uuid" as UUID,
+      responseId: RESP_ID,
+      runId: RUN_ID,
+      message: { id: MSG_ID, roomId: "not-a-uuid" as UUID, content: { text: "hi" } } as unknown as Memory,
+    }, true)
+
+    await hooks.applyPipelineHooks("incoming_before_compose", {
+      phase: "incoming_before_compose",
+      roomId: ROOM_ID,
+      responseId: RESP_ID,
+      runId: RUN_ID,
+      message: { id: MSG_ID, roomId: ROOM_ID, content: { text: "hi" } } as unknown as Memory,
+    }, true)
+
+    expect(events).toHaveLength(2)
+    expect((events[0].payload as { roomId: UUID }).roomId).toBe(DEFAULT_UUID)
+    expect((events[1].payload as { roomId: UUID }).roomId).toBe(ROOM_ID)
   })
 })
