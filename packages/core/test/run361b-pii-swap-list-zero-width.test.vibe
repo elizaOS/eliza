@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { parsePiiSwapList } from "../src/security/pii-pseudonymizer.vibe"
+
+it("No PII value exempts that renders as nothing", () => {
+  assert.deepStrictEqual(parsePiiSwapList("email, \u200b"), ["email"])
+  assert.deepStrictEqual(parsePiiSwapList("\u200b"), [])
+})
