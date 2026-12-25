@@ -124,7 +124,7 @@ export function normalizeDiscordAllowList(
       ids.add(maybeId)
       continue
     }
-    const prefix = prefixes.find((p) => text.startsWith(p))
+    const prefix = prefixes.find((p) => text.toLowerCase().startsWith(p.toLowerCase()))
     if (prefix) {
       const candidate = text.slice(prefix.length).trim()
       if (candidate) {

@@ -379,6 +379,10 @@ describe("Route Discord messages and commands through the account that received 
     const matchPrefixedMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "444444444444444444" }) : { allowed: false }
     const matchPrefixedBangMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "555555555555555555" }) : { allowed: false }
     const matchPrefixedPkMention = prefixedMentionList ? resolveDiscordAllowListMatch(prefixedMentionList, { id: "666666666666666666" }) : { allowed: false }
+    const casedPrefixList = normalizeDiscordAllowList(["Discord:<@!777777777777777777>", "USER:888888888888888888", "Pk:999999999999999999"])
+    const matchCasedDiscordPrefix = casedPrefixList ? resolveDiscordAllowListMatch(casedPrefixList, { id: "777777777777777777" }) : { allowed: false }
+    const matchCasedUserPrefix = casedPrefixList ? resolveDiscordAllowListMatch(casedPrefixList, { id: "888888888888888888" }) : { allowed: false }
+    const matchCasedPkPrefix = casedPrefixList ? resolveDiscordAllowListMatch(casedPrefixList, { id: "999999999999999999" }) : { allowed: false }
     const channelCfg = resolveDiscordChannelConfig(
       { channels: { "general": { allow: true, requireMention: false } } },
       { id: "555555555555555555", name: "general" },
@@ -447,6 +451,9 @@ describe("Route Discord messages and commands through the account that received 
       assert.isTrue(matchPrefixedMention.allowed && matchPrefixedMention.matchSource === "id")
       assert.isTrue(matchPrefixedBangMention.allowed && matchPrefixedBangMention.matchSource === "id")
       assert.isTrue(matchPrefixedPkMention.allowed && matchPrefixedPkMention.matchSource === "id")
+      assert.isTrue(matchCasedDiscordPrefix.allowed && matchCasedDiscordPrefix.matchSource === "id")
+      assert.isTrue(matchCasedUserPrefix.allowed && matchCasedUserPrefix.matchSource === "id")
+      assert.isTrue(matchCasedPkPrefix.allowed && matchCasedPkPrefix.matchSource === "id")
       assert.isTrue(channelCfg?.allowed === true && channelCfg.requireMention === false)
       for (const protoName of ["constructor", "toString", "valueOf", "hasOwnProperty"]) {
         assert.isNull(resolveDiscordChannelConfig({ channels: { "123456": { allow: true } } }, { id: "999999", name: protoName }))
