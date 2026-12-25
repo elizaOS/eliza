@@ -36,6 +36,10 @@ export effect function splitterSettings(fields?: RecursiveCharacterTextSplitterP
   }
 }
 
+const graphemeSegmenter = new Intl.Segmenter("en", {
+  granularity: "grapheme",
+})
+
 function splitOnSeparator(text: string, separator: string, keepSeparator: boolean): string[] {
   let splits: string[]
   if (separator) {
@@ -46,7 +50,7 @@ function splitOnSeparator(text: string, separator: string, keepSeparator: boolea
       splits = text.split(separator)
     }
   } else {
-    splits = Array.from(text)
+    splits = Array.from(graphemeSegmenter.segment(text), ({ segment }) => segment)
   }
   return splits.filter((s) => s !== "")
 }
