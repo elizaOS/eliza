@@ -52,6 +52,11 @@ final class ClockAlerts {
         ownership = ClockOwnership.of(this.context);
     }
 
+    /** An explicit JSON null remoteId is no remote id: fall back like an absent one, not the word "null". */
+    static String remoteIdOf(JSONObject value, String kind, long id) {
+        return value.isNull("remoteId") ? kind + "-" + id : value.optString("remoteId", kind + "-" + id);
+    }
+
     private record Alert(String kind, String remoteId, long id, long at, boolean ringing, String title, boolean vibrate,
                          int hour, int minute, int daysMask, boolean snoozed, String zone) {
         String key() { return kind + "/" + id; }
@@ -62,7 +67,7 @@ final class ClockAlerts {
             boolean alarm = "alarm".equals(kind);
             if (!alarm && !"timer".equals(kind)) throw new JSONException("Invalid Clock alert kind");
             long id = integer(value, "id", 1, 9_007_199_254_740_991L);
-            String remoteId = value.optString("remoteId", kind + "-" + id);
+            String remoteId = remoteIdOf(value, kind, id);
             if (remoteId.isEmpty()) throw new JSONException("Missing Clock record identity");
             return new Alert(kind, remoteId, id,
                 integer(value, "at", 1, 8_640_000_000_000_000L), value.getBoolean("ringing"),

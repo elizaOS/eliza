@@ -7,6 +7,7 @@ android {
 }
 dependencies {
  testImplementation 'junit:junit:4.13.2'
+ testImplementation 'org.json:json:20250517'
  implementation project(':capacitor-android')
  implementation project(':eliza-secure-store')
  implementation 'androidx.appcompat:appcompat:1.7.1'
