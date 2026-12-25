@@ -174,9 +174,20 @@ function coordinatesOf(params: Params): Coordinate | undefined {
   return typeof latitude === "number" && typeof longitude === "number" && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 ? { latitude, longitude } : undefined
 }
 
+const streetSuffixes = new Set(["st", "street", "ave", "avenue", "rd", "road", "blvd", "boulevard", "ln", "lane", "dr", "drive", "ct", "court", "pl", "place", "sq", "square", "str", "strasse", "straße", "platz", "rue", "via", "calle"])
+
+function postalCity(part: string): boolean {
+  const words = part.split(/\s+/u)
+  const rest = words.slice(1)
+  return /^\d{4,5}(?:-\d{3,4})?$/u.test(words[0] ?? "") && rest.length > 0
+    && rest.every((word) => !/\d/u.test(word) && !streetSuffixes.has(word.toLowerCase().replace(/\.$/u, "")))
+}
+
 export function addressArea(address: string | undefined): string | undefined {
   const parts = (address ?? "").split(",").map((part) => part.trim()).filter(Boolean)
-  const street = parts.length > 1 && (parts.length >= 3 || /\d/.test(parts[0] ?? ""))
+  const postalFirst = postalCity(parts[0] ?? "")
+    && !parts.slice(1).some((part) => /^(?:[A-Z]{2}(?: \d{5}(?:-\d{4})?)?|USA|United States)$/u.test(part))
+  const street = parts.length > 1 && (parts.length >= 3 || /\d/.test(parts[0] ?? "")) && !postalFirst
   const area = (street ? parts.slice(1) : parts).map((part) => part.split(/\s+/).filter((word) => !/\d/.test(word)).join(" ")).filter(Boolean).slice(-3)
   return area.length === 0 ? undefined : area.join(", ")
 }
