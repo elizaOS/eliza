@@ -1,0 +1,33 @@
+import { assert, describe, it } from "@effect/vitest"
+import { getStatus } from "../src/index.vibe"
+
+describe("getStatus blocked count mismatch", () => {
+  it.effect("reports no blocked count its package list does not name", effect () => {
+    const port = {
+      getStatus: async () => ({
+        available: true, active: false, status: "inactive", platform: "android",
+        engine: "usage-stats-overlay", permissionStatus: "granted",
+        capabilities: {
+          canSelectApps: true, canBlockApps: true, canScheduleTimedBlocks: true,
+          canUnblockEarly: true, requiresFamilyControls: false,
+          requiresUsageAccess: true, requiresOverlay: true,
+        },
+        blockedCount: 5, blockedPackageNames: ["com.example.social"], endsAt: null,
+        canRequest: false, canOpenSettings: false, settingsTarget: null,
+      }),
+    }
+    const status = try getStatus(port as never)
+    const activePort = {
+      getStatus: async () => ({
+        ...(await port.getStatus()), active: true, status: "active",
+        endsAt: new Date(Date.now() + 3_600_000).toISOString(),
+        blockedCount: 9, blockedPackageNames: ["com.example.social", "com.example.social", "\u200b", "  "],
+      }),
+    }
+    const active = try getStatus(activePort as never)
+    try Effect.try(() => {
+      assert.strictEqual(status.blockedCount, 1)
+      assert.strictEqual(active.blockedCount, 1)
+    })
+  })
+})
