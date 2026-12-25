@@ -65,6 +65,18 @@ const lockedAppIds = new Set([
   "logonui.exe",
   "screenlock",
   "keyguard",
+  "sddm-greeter",
+  "sddm_greeter",
+  "sddm-greeter-qt6",
+  "sddm_greeter_qt6",
+  "sddm-greeter-qt5",
+  "sddm_greeter_qt5",
+  "lightdm-gtk-greeter",
+  "lightdm_gtk_greeter",
+  "slick-greeter",
+  "slick_greeter",
+  "tuigreet",
+  "gtkgreet",
 ])
 
 const blankScreenAppIds = new Set([
