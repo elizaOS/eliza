@@ -1096,6 +1096,19 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     const capRes = try promise(() => discordCapabilitiesProvider.get(runtime, makeMemory("hi"), {} as State))
     const chRes = try promise(() => discordChannelStateProvider.get(runtime, makeMemory("hi", { channelId: "800000000000000001" }), {} as State))
     const accRes = try promise(() => discordAccountsProvider.get(runtime, makeMemory("hi"), {} as State))
+    const seededService = new DiscordService()
+    seededService.fetchConnectorMessages = (async () => Array.from({ length: 17 }, (_, i) => ({
+      id: String(1000 + i),
+      channelId: "800000000000000001",
+      authorId: String(2000 + i),
+      authorName: `user-${i}`,
+      content: "x".repeat(240),
+      createdTimestamp: i,
+      attachments: [],
+    }))) as never
+    const seededRuntime = try makeRuntime({}, { discord: seededService })
+    const seededChRes = try promise(() => discordChannelStateProvider.get(seededRuntime, makeMemory("hi", { channelId: "800000000000000001" }), {} as State))
+    const seededData = seededChRes.data as { participants: string[]; recentMessages: string[] }
     const evalShouldRun = try promise(() => discordDeliveryGuardEvaluator.shouldRun({ runtime, message: makeMemory("hi"), options: {} }))
     const evalOut = discordDeliveryGuardEvaluator.resolveOutput?.({ runtime, message: makeMemory("hi"), state: {} as State, prepared: undefined, options: {} })
     const setupRes = try promise(() => discordSetupAction.handler(runtime, makeMemory("setup"), {} as State, { parameters: { op: "list_presets" } }))
@@ -1176,6 +1189,9 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.isTrue(discordCapabilitiesProvider.cacheStable === true)
       assert.include(capRes.discoveryText ?? "", "2000 chars")
       assert.isDefined(chRes.discoveryText)
+      assert.strictEqual(seededData.recentMessages.length, 16)
+      assert.strictEqual(seededData.participants.length, 16)
+      assert.isFalse(seededData.participants.includes("user-16"))
       assert.isDefined(accRes.discoveryText)
       assert.isTrue(evalShouldRun)
       assert.isDefined(evalOut)
