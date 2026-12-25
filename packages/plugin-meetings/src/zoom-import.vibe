@@ -601,7 +601,8 @@ export function parseWebVtt(value: string): VttCue[] {
     const cueText = lines.slice(timingIndex + 1).join(" ")
     const voice = /<v\s+([^>]+)>/.exec(cueText)?.[1]?.trim()
     const decodedVoice = voice ? decodeEntities(voice) : undefined
-    const voiceLabel = decodedVoice && decodedVoice.length <= 120 ? decodedVoice : undefined
+    const cleanVoice = decodedVoice?.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim()
+    const voiceLabel = cleanVoice && cleanVoice.length <= 120 ? cleanVoice : undefined
     const rawText = decodeEntities(cueText.replace(/<[^>]+>/g, "")).trim()
     if (!rawText) continue
     const speaker = /^([^:]{1,120}):\s+(.+)$/.exec(rawText)
