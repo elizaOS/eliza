@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { hasPythonDirective, pythonContract, pythonSource, pythonText } from "../../python-contracts.ts"
+
+it("A Python contract reads past its spelling", () => {
+  assert.strictEqual(pythonText(" contracts.py\u2066 "), "contracts.py")
+  assert.strictEqual(pythonSource("\ufeff#\u2069@ ensures True"), "#@ ensures True")
+  assert.isTrue(hasPythonDirective(Buffer.from("#\u206a@ requires True")))
+  assert.isTrue(hasPythonDirective(Buffer.from("# @\ufe0f ensures True")))
+  assert.isFalse(hasPythonDirective(Buffer.from("# plain comment\u2066")))
+  assert.isFalse(hasPythonDirective(Buffer.from('label = "#@ keep\u200dme"')))
+  assert.strictEqual(pythonSource('label = "#@ keep\u200dme"'), 'label = "#@ keep\u200dme"')
+  assert.strictEqual(pythonSource("label = \"keep\u200dme\"\n#\u206a@ requires True"), "label = \"keep\u200dme\"\n#@ requires True")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zwnj\u200cdir-"))
+  assert.throws(() => pythonContract(dir, dir, "my\tcontracts.py", "def broken(:"), /my\tcontracts\.py/)
+})

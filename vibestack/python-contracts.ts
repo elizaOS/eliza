@@ -11,8 +11,28 @@ export interface PythonContract {
   clauses: [number, number, boolean][];
 }
 
+// eslint-disable-next-line no-control-regex
+export function pythonText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function pythonSource(value: string): string {
+  // Directive-line scoped: only a line whose cleaned form carries a #@
+  // directive is spelling-normalised; string literals on other lines
+  // (ZWJ, variation selectors) keep their exact bytes.
+  return value.split("\n").map((line) => {
+    const cleaned = line.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^H\u000b\^L\^N-\^_\u007f-\^_]/gu, "")
+    const trimmed = cleaned.trimStart()
+    return trimmed.startsWith("#@") || trimmed.startsWith("# @") ? cleaned : line
+  }).join("\n")
+}
+
 export function hasPythonDirective(bytes: Buffer): boolean {
-  return bytes.includes("#@") || bytes.includes("# @");
+  return pythonSource(bytes.toString("utf8")).split("\n").some((line) => {
+    const trimmed = line.trimStart();
+    return trimmed.startsWith("#@") || trimmed.startsWith("# @");
+  });
 }
 
 const lower = String.raw`
@@ -184,6 +204,9 @@ print(json.dumps(dict(dfy="\n".join(out), lines=lines, requires=required, crossh
 `;
 
 export function pythonContract(root: string, owner: string, file: string, code: string): PythonContract | undefined {
+  // Paths are not directive text: root/owner/file reach path.resolve and
+  // cwd byte-for-byte (a ZWNJ, tab or trailing space can be a real name).
+  code = pythonSource(code);
   const win = process.platform === "win32";
   const local = [owner, root].flatMap((dir) => ["python3", "python"].map((name) =>
     path.join(dir, ".venv", win ? "Scripts" : "bin", win ? `${name}.exe` : name)));
@@ -201,5 +224,5 @@ export function pythonContract(root: string, owner: string, file: string, code: 
       || !data.clauses.every((c) => Array.isArray(c) && Number.isInteger(c[0]) && Number.isInteger(c[1]) && typeof c[2] === "boolean")) {
     throw new Error(`${file}: invalid Python contract translation`);
   }
-  return { dfy: data.dfy, lines: data.lines, requires: data.requires, crosshair: data.crosshair, clauses: data.clauses };
+  return { dfy: pythonSource(data.dfy), lines: data.lines.map((line) => pythonText(line)), requires: data.requires, crosshair: pythonSource(data.crosshair), clauses: data.clauses };
 }
