@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isWebUrl } from "../browser/src/commands.mjs"
+
+it("A web address reads past its slashes", () => {
+  assert.isTrue(isWebUrl("https:example.com/path"))
+  assert.isTrue(isWebUrl(" https://example.com/path "))
+  assert.isTrue(isWebUrl("https://exa\u2066mple.com/path"))
+  assert.isTrue(isWebUrl("http:example\u2069.com"))
+  assert.isFalse(isWebUrl("chrome://settings"))
+  assert.isFalse(isWebUrl("about:blank"))
+})
