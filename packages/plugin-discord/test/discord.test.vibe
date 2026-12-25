@@ -708,6 +708,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
   it.effect("Enforces guild management gates, Admin rejection, templates, slash commands, and pairing rate limits (spec/discord/guildManagement.md, \"Structural guild writes fail closed and Administrator permission is never granted\")", () => effect {
     resetPairRateLimitStateForTesting()
     const createdChannels: string[] = []
+    const createdInvites: string[] = []
     const backend: ManageableGuildBackend = {
       id: "900000000000000001",
       name: "Test Guild",
@@ -721,7 +722,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       editPermissions: async () => undefined,
       assignRole: async () => undefined,
       removeRole: async () => undefined,
-      createInvite: async () => ({ code: "abc", url: "https://discord.gg/abc" }),
+      createInvite: async (channelId, maxAgeSeconds, maxUses) => { createdInvites.push(`${channelId}:${maxAgeSeconds}:${maxUses}`); return { code: "abc", url: "https://discord.gg/abc" } },
       kickMember: async () => undefined,
       banMember: async () => undefined,
       unbanMember: async () => undefined,
@@ -762,6 +763,27 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       name: "ops-alerts",
       auditReason: "Requested by server owner",
     }))
+    const inviteBase = {
+      accountId: "default",
+      guildId: backend.id,
+      requesterId: "admin-1",
+      grant: { ...grant, operation: "DiscordManageInvites" as const },
+      providerAllows: true,
+      gates: resolveGuildManagementGates({ invites: true }),
+      operation: "create_invite" as const,
+      channelId: "222222222222222222",
+      auditReason: "Requested by server owner",
+    }
+    const invalidInvites = [
+      try promise(() => executeGuildManagement(backend, { ...inviteBase, maxAgeSeconds: -1 })),
+      try promise(() => executeGuildManagement(backend, { ...inviteBase, maxAgeSeconds: 604801 })),
+      try promise(() => executeGuildManagement(backend, { ...inviteBase, maxAgeSeconds: 3600.5 })),
+      try promise(() => executeGuildManagement(backend, { ...inviteBase, maxUses: -1 })),
+      try promise(() => executeGuildManagement(backend, { ...inviteBase, maxUses: 101 })),
+      try promise(() => executeGuildManagement(backend, { ...inviteBase, maxUses: 1.5 })),
+    ]
+    const allowedInvite = try promise(() => executeGuildManagement(backend, { ...inviteBase, maxAgeSeconds: 604800, maxUses: 100 }))
+    const defaultInvite = try promise(() => executeGuildManagement(backend, inviteBase))
     const tplValid = BUILT_IN_GUILD_TEMPLATES.every((t) => validateGuildTemplate(t).valid)
     const permCheck = normalizePermissionList(["SendMessages", "Administrator"])
 
@@ -936,6 +958,10 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.isTrue(permCheck.rejectedAdmin)
       assert.isTrue(allowedCreate.ok)
       assert.deepStrictEqual(createdChannels, ["ops-alerts"])
+      assert.isTrue(invalidInvites.every((result) => !result.ok && result.error === "DISCORD_INVALID_INVITE"))
+      assert.isTrue(allowedInvite.ok)
+      assert.isTrue(defaultInvite.ok)
+      assert.deepStrictEqual(createdInvites, ["222222222222222222:604800:100", "222222222222222222:86400:0"])
       assert.isTrue(tplValid)
       assert.strictEqual(dest.serverId, backend.id)
       assert.strictEqual(operationToManagementKind("create_role"), "DiscordManageRoles")

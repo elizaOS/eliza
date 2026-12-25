@@ -541,7 +541,12 @@ export async function executeGuildManagement(
     }
     case "create_invite": {
       if (!input.channelId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "channelId is required.", error: "DISCORD_MISSING_CHANNEL_ID" }
-      const invite = await backend.createInvite(input.channelId, input.maxAgeSeconds ?? 86400, input.maxUses ?? 0, reason)
+      const maxAgeSeconds = input.maxAgeSeconds ?? 86400
+      const maxUses = input.maxUses ?? 0
+      if (!Number.isSafeInteger(maxAgeSeconds) || maxAgeSeconds < 0 || maxAgeSeconds > 604800 || !Number.isSafeInteger(maxUses) || maxUses < 0 || maxUses > 100) {
+        return { ok: false, operation: input.operation, guildId: input.guildId, summary: "Invite maxAgeSeconds must be an integer from 0 to 604800 and maxUses an integer from 0 to 100.", error: "DISCORD_INVALID_INVITE" }
+      }
+      const invite = await backend.createInvite(input.channelId, maxAgeSeconds, maxUses, reason)
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Created invite ${invite.url}.`, data: { ...invite } }
     }
     case "kick": {
