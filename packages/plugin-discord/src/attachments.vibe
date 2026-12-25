@@ -3,6 +3,7 @@ import {
   assertPublicHttpsEndpoint,
   ElizaError,
   ModelType,
+  sanitizeAttachmentFileName,
   truncateWellFormed,
   type IAgentRuntime,
   type Media,
@@ -164,7 +165,7 @@ export class AttachmentManager {
       media = {
         id: attachment.id,
         url: attachment.url,
-        title: attachment.name ?? "attachment",
+        title: sanitizeAttachmentFileName(attachment.name) ?? "attachment",
         source: "discord",
         description: `Attachment (${mime || "binary"}, ${attachment.size ?? 0} bytes)`,
         contentType: contentTypeForMime(mime),
@@ -186,7 +187,7 @@ export class AttachmentManager {
       return {
         id: attachment.id,
         url: attachment.url,
-        title: described?.title || attachment.name || "image",
+        title: sanitizeAttachmentFileName(described?.title) || sanitizeAttachmentFileName(attachment.name) || "image",
         source: "discord",
         description: described?.description || `Image attachment (${mime})`,
         contentType: contentTypeForMime(mime),
@@ -196,7 +197,7 @@ export class AttachmentManager {
       return {
         id: attachment.id,
         url: attachment.url,
-        title: attachment.name ?? "image",
+        title: sanitizeAttachmentFileName(attachment.name) ?? "image",
         source: "discord",
         description: `Image attachment (${mime})`,
         contentType: contentTypeForMime(mime),
@@ -213,7 +214,7 @@ export class AttachmentManager {
       return {
         id: attachment.id,
         url: attachment.url,
-        title: attachment.name ?? "audio",
+        title: sanitizeAttachmentFileName(attachment.name) ?? "audio",
         source: "discord",
         description: text ? `Audio transcript: ${text}` : `Audio attachment (${mime})`,
         text: text || undefined,
@@ -224,7 +225,7 @@ export class AttachmentManager {
       return {
         id: attachment.id,
         url: attachment.url,
-        title: attachment.name ?? "audio",
+        title: sanitizeAttachmentFileName(attachment.name) ?? "audio",
         source: "discord",
         description: `Audio attachment (${mime})`,
         contentType: contentTypeForMime(mime),
@@ -240,7 +241,7 @@ export class AttachmentManager {
       return {
         id: attachment.id,
         url: attachment.url,
-        title: attachment.name ?? "document",
+        title: sanitizeAttachmentFileName(attachment.name) ?? "document",
         source: "discord",
         description: `Text attachment (${mime})`,
         text: preview,
@@ -251,7 +252,7 @@ export class AttachmentManager {
       return {
         id: attachment.id,
         url: attachment.url,
-        title: attachment.name ?? "document",
+        title: sanitizeAttachmentFileName(attachment.name) ?? "document",
         source: "discord",
         description: `Text attachment (${mime})`,
         contentType: contentTypeForMime(mime),
@@ -277,7 +278,7 @@ export async function prepareDiscordOutboundAttachments(
     const resolved = await resolveOutboundAttachmentBytes(attachment.url, { maxBytes })
     payloads.push({
       attachment: resolved.buffer,
-      name: resolved.fileName ?? attachment.title ?? "attachment",
+      name: sanitizeAttachmentFileName(resolved.fileName) ?? sanitizeAttachmentFileName(attachment.title) ?? "attachment",
     })
   }
   return payloads

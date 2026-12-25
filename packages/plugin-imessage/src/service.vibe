@@ -9,6 +9,7 @@ import {
   logger,
   MemoryType,
   requireConfirmedSendHandlerDelivery,
+  sanitizeAttachmentFileName,
   Service,
   serviceKey,
   type Content,
@@ -753,7 +754,7 @@ export effect function connectIMessageAccount(runtime: IAgentRuntime, config: IM
         }
         const attachments: Media[] = inbound.attachments.map((att, index) => ({
           id: `${inbound.messageId}-${index}`,
-          title: att.name ?? "Blooio attachment",
+          title: sanitizeAttachmentFileName(att.name) ?? "Blooio attachment",
           url: att.url,
           source: "imessage",
         }))
@@ -842,7 +843,7 @@ export effect function connectIMessageAccount(runtime: IAgentRuntime, config: IM
           attachments: row.attachments.map((att) => ({
             id: att.guid,
             url: att.path ?? att.filename ?? att.guid,
-            title: att.filename ?? undefined,
+            title: sanitizeAttachmentFileName(att.filename),
             contentType: mimeToContentType(att.mimeType, att.uti),
           })),
         }),
@@ -1541,8 +1542,8 @@ export class IMessageService extends Service implements IIMessageService {
             id: `${inbound.messageId}-${index}`,
             url,
             source: "imessage",
-            title: name ?? "Blooio attachment",
-            ...(name ? { filename: name } : {}),
+            title: sanitizeAttachmentFileName(name) ?? "Blooio attachment",
+            ...(sanitizeAttachmentFileName(name) ? { filename: sanitizeAttachmentFileName(name) } : {}),
             ...(mimeType ? { mimeType } : {}),
             contentType: mimeToContentType(mimeType ?? null, null),
           }

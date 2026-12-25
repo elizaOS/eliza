@@ -2541,6 +2541,7 @@ export {
   deepToWellFormedUnicodeOrThrow as deepToWellFormedUnicode,
   MAX_WELL_FORMED_DEPTH,
   MAX_WELL_FORMED_VISITS,
+  sanitizeAttachmentFileName,
   tailWellFormed,
   toWellFormedUnicode,
   truncateWellFormed,
