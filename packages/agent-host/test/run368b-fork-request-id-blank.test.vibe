@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { forkIdWritten } from "../src/conversation/fork.vibe"
+
+it("No fork message or request id renders as nothing", () => {
+  assert.isFalse(forkIdWritten("\u200b"))
+  assert.isFalse(forkIdWritten("\u0007"))
+  assert.isFalse(forkIdWritten("\u0301"))
+  assert.isFalse(forkIdWritten("\u2060"))
+  assert.isFalse(forkIdWritten("\u00ad"))
+  assert.isFalse(forkIdWritten("\u0600"))
+  assert.isFalse(forkIdWritten("  "))
+  assert.isTrue(forkIdWritten("msg-1"))
+})

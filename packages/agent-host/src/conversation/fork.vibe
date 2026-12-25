@@ -42,9 +42,12 @@ module node {
     boundaryAt: Count, textDigest: Schema.String, copies: Count,
   })
   const Kept = Schema.Struct({ forks: Schema.Array(StoredFork) })
+  export function forkIdWritten(value: string): boolean {
+    return value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0
+  }
   const Request = Schema.Struct({
-    messageId: Schema.String.check(Schema.isMinLength(1)),
-    requestId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200)),
+    messageId: Schema.String.check(Schema.isMinLength(1), Schema.makeFilter(forkIdWritten)),
+    requestId: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(200), Schema.makeFilter(forkIdWritten)),
     expectedText: Schema.String,
   })
   const kept = Schema.decodeUnknownOption(Kept)
@@ -205,4 +208,4 @@ module node {
     }]
   }
 }
-export { conversationModel, forkRecords, forkRoutes, forkService, forkTitle, modelIdOf, placedMessages, textDigest, type ForkRecord, type ForkRequest, type Placed, type StoredMessage } from node
+export { conversationModel, forkIdWritten, forkRecords, forkRoutes, forkService, forkTitle, modelIdOf, placedMessages, textDigest, type ForkRecord, type ForkRequest, type Placed, type StoredMessage } from node
