@@ -112,7 +112,14 @@ export effect function showNativeNotificationShade(
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "ShowNotificationShade")
-  const result = try tryPromise(() => device.openNotificationShade())
+  const asked = try tryPromise(() => device.openNotificationShade())
+  const rawStatus = (asked as { status?: unknown } | null | undefined)?.status
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleaned = typeof rawStatus === "string" ? rawStatus.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() : ""
+  const result = {
+    ...asked,
+    status: (["opened", "standalone", "permission-missing", "unsupported", "not-in-front"].includes(cleaned) ? cleaned : "unsupported") as typeof asked.status,
+  }
   return { result, handoff: isSystemHandoff("ShowNotificationShade") }
 }
 
