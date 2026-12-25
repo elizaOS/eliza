@@ -86,9 +86,9 @@ function textOf(result: unknown): string {
   return typeof result === "object" && result !== null && "text" in result && typeof result.text === "string" ? result.text : ""
 }
 
-function heardOf(result: unknown): Heard {
+export function heardOf(result: unknown): Heard {
   if (result === undefined) return unheard
-  const text = textOf(result)
+  const text = textOf(result).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "")
   return text.trim() === "" ? { kind: "blank" } : { kind: "words", text }
 }
 
