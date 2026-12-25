@@ -51,7 +51,14 @@ module node {
       }
       if (ts.isImportEqualsDeclaration(node) || ts.isImportTypeNode(node) || (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)) rejected.push("Dynamic and type-only module loaders are not supported")
       if (ts.isMetaProperty(node)) rejected.push("import.meta is not supported")
-      if (ts.isIdentifier(node) && hostGlobals.has(node.text) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) rejected.push(`The host global ${node.text} is not available to workflows`)
+      const parent = node.parent
+      const nameOnly = (ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(parent)
+        || ts.isGetAccessorDeclaration(parent) || ts.isSetAccessorDeclaration(parent) || ts.isPropertyDeclaration(parent)
+        || ts.isPropertySignature(parent) || ts.isMethodSignature(parent) || ts.isEnumMember(parent)) && parent.name === node
+        || (ts.isBindingElement(parent) && parent.propertyName === node)
+        || (ts.isQualifiedName(parent) && parent.right === node)
+        || ((ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) && (parent.name === node || parent.propertyName === node))
+      if (ts.isIdentifier(node) && hostGlobals.has(node.text) && !nameOnly) rejected.push(`The host global ${node.text} is not available to workflows`)
       if ((ts.isPropertyAccessExpression(node) && (node.name.text === "constructor" || node.name.text === "__proto__" || node.name.text === "prototype"))
         || (ts.isElementAccessExpression(node) && !ts.isNumericLiteral(node.argumentExpression) && !ts.isIdentifier(node.argumentExpression))
         || (ts.isElementAccessExpression(node) && ts.isIdentifier(node.argumentExpression) && reflectiveKeys.has(node.argumentExpression.text))) {
