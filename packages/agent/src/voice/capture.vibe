@@ -122,11 +122,14 @@ export effect function encodeMonoPcm16WavChunks(chunks: readonly Float32Array[],
 
 export effect function encodeMonoPcm16BytesWav(chunks: readonly Uint8Array[], sampleRate: number): Uint8Array!WavRateRefused {
   if (!Number.isInteger(sampleRate) || !wavRateAccepted(sampleRate)) throw new WavRateRefused({ rate: sampleRate })
-  const bytes = wavHeaded(chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0) / 2, sampleRate)
+  const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0)
+  const whole = total - (total % 2)
+  const bytes = wavHeaded(whole / 2, sampleRate)
   let offset = wavHeaderBytes
   for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
+    const part = chunk.subarray(0, Math.max(0, Math.min(chunk.byteLength, whole - (offset - wavHeaderBytes))))
+    bytes.set(part, offset)
+    offset += part.byteLength
   }
   return bytes
 }
