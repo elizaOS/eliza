@@ -371,6 +371,14 @@ describe("Keyless search and public article fetch transport", () => {
     })
     expect(unicode?.text).toBe(`${"x".repeat(19)}🤖${"y".repeat(20)}`)
 
+    const suffixedJson = await searchKeylessWeb("suffixed", {
+      fetchImpl: async () =>
+        httpResponse(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "json-ok" }] } }), {
+          headers: { "Content-Type": "application/vnd.api+json; charset=utf-8" },
+        }),
+    })
+    expect(suffixedJson?.text).toBe("json-ok")
+
     const envelope = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "sse-ok" }] } })
     const conflicting = envelope.replace("sse-ok", "sse-diff")
     const sseOk = await fetchKeylessWeb(["https://publisher.example/a"], {
