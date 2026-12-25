@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { studioCommandWritten } from "../src/preview.ts"
+
+it("No studio command renders as nothing", () => {
+  assert.isFalse(studioCommandWritten("\u200b"))
+  assert.isFalse(studioCommandWritten("  "))
+  assert.isTrue(studioCommandWritten("pnpm dev"))
+})
