@@ -859,8 +859,9 @@ public final class CloudDeviceAccount {
   }
  }
 
- private static boolean canonical(JSONObject credential) {
-  return !credential.optString("credentialId", "").isEmpty();
+ /** An explicit JSON null credentialId is no credential, not a credential named "null". */
+ static boolean canonical(JSONObject credential) {
+  return !credential.isNull("credentialId") && !credential.optString("credentialId", "").isEmpty();
  }
 
  private static String newest(JSONObject lease) throws Exception {
