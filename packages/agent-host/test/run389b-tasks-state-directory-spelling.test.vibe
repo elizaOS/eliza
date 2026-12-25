@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { taskText, tasksModuleName, tasksStateDirectory } from "../src/tasks/module.vibe"
+
+it("A task store reads past its spelling", () => {
+  assert.strictEqual(taskText(" /state\u2066 "), "/state")
+  assert.strictEqual(tasksStateDirectory("/state\u2069"), undefined)
+  assert.strictEqual(tasksStateDirectory(" /state "), "/state/tasks")
+  assert.strictEqual(tasksModuleName, "@elizaos/agent/tasks")
+  assert.strictEqual(taskText("tasks\ufe0f"), "tasks")
+  assert.strictEqual(tasksStateDirectory("/state/my dir"), "/state/my dir/tasks")
+  assert.strictEqual(tasksStateDirectory("/sta\u2066te"), undefined)
+  assert.strictEqual(tasksStateDirectory("\u2066\u2069 "), undefined)
+})
