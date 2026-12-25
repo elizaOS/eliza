@@ -63,6 +63,49 @@ it.effect("extractAndParseJSONObjectFromTextOrThrow handles triple backticks emb
   )
 })
 
+it.effect("parseJSONObjectFromText reads compact tilde fences like compact backtick fences (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  const containsBacktickLiteral = "~~~json {s:'```json {\"a\":1} ```'} ~~~"
+  const compactThenFormalTilde = '~~~json {"a":1} ~~~\n~~~json\n{"b":2}\n~~~'
+  const backtickAfterCompactTilde = '~~~json {"a":1} ~~~\n```json {"b":2} ```'
+  const compactTildeAfterAttributed = '```json title="x"\n{"a":1}\n```\n~~~json {"b":2} ~~~'
+
+  assert.deepStrictEqual({
+    compact: parseJSONObjectFromText('~~~json {"ok":true} ~~~'),
+    prose: parseJSONObjectFromText('Result: ~~~json {"a":1} ~~~ done'),
+    attached: parseJSONObjectFromText('~~~json{"ok":true}~~~'),
+    json5TrailingComma: parseJSONObjectFromText('~~~json5 {a:1,} ~~~'),
+    multilineBody: parseJSONObjectFromText('~~~json {\n"ok":true\n} ~~~'),
+    payloadOnOpener: parseJSONObjectFromText('~~~json {"ok":true}\n~~~'),
+    array: extractAndParseJSONObjectFromTextOrThrow('~~~json [1,2] ~~~'),
+    containsBacktickLiteral: parseJSONObjectFromText(containsBacktickLiteral),
+    compactThenFormalTilde: parseJSONObjectFromText(compactThenFormalTilde),
+    backtickAfterCompactTilde: parseJSONObjectFromText(backtickAfterCompactTilde),
+    compactTildeAfterAttributed: parseJSONObjectFromText(compactTildeAfterAttributed),
+    tsLabel: parseJSONObjectFromText('~~~ts {"a":1} ~~~'),
+    jsonlLabel: parseJSONObjectFromText('~~~jsonl {"a":1} ~~~'),
+    unlabeled: parseJSONObjectFromText('~~~ {"a":1} ~~~'),
+    unclosed: parseJSONObjectFromText('~~~json {"a":1}'),
+    insideMarkdownLiteral: parseJSONObjectFromText('~~~markdown\n~~~json {"a":1} ~~~\n~~~'),
+  }, {
+    compact: { ok: true },
+    prose: { a: 1 },
+    attached: { ok: true },
+    json5TrailingComma: { a: 1 },
+    multilineBody: { ok: true },
+    payloadOnOpener: { ok: true },
+    array: [1, 2],
+    containsBacktickLiteral: { s: '```json {"a":1} ```' },
+    compactThenFormalTilde: { a: 1 },
+    backtickAfterCompactTilde: { b: 2 },
+    compactTildeAfterAttributed: { a: 1 },
+    tsLabel: null,
+    jsonlLabel: null,
+    unlabeled: null,
+    unclosed: null,
+    insideMarkdownLiteral: null,
+  })
+})
+
 it.effect("parseJSONObjectFromText parses tilde-fenced JSON and json info strings with attributes (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
   const tildeJson = [
     "Here is the summary:",
