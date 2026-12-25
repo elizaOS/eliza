@@ -62,6 +62,22 @@ it.effect(`Stale and mismatched leases are refused after fencing (spec/sqlite/in
 
       const currentReopen = try openSqlite(databasePath, "agent-a", lease2, [])
       try Effect.try(() => currentReopen.close())
+
+      const fractionalFence = try exit(fenceSqliteLease(databasePath, { processKey: "host-3", leaseGeneration: 2.5 }))
+      try Effect.try(() => assert.isTrue(Exit.isFailure(fractionalFence)))
+
+      const infiniteFence = try exit(fenceSqliteLease(databasePath, { processKey: "host-3", leaseGeneration: Number.POSITIVE_INFINITY }))
+      try Effect.try(() => assert.isTrue(Exit.isFailure(infiniteFence)))
+
+      const stillCurrent = try openSqlite(databasePath, "agent-a", lease2, [])
+      try Effect.try(() => stillCurrent.close())
+
+      const freshPath = try tempDbPath("fractional.sqlite")
+      const fractionalOpen = try exit(openSqlite(freshPath, "agent-a", { processKey: "host-1", leaseGeneration: 1.5 }, []))
+      try Effect.try(() => assert.isTrue(Exit.isFailure(fractionalOpen)))
+
+      const freshOpen = try openSqlite(freshPath, "agent-a", lease1, [])
+      try Effect.try(() => freshOpen.close())
     })
   }
 })
