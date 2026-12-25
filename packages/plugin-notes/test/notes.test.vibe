@@ -261,6 +261,10 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
   const afterFoldered = try notes.snapshot()
   assert.deepEqual([afterFoldered.notes.filter((note) => foldered.includes(note.id)).length, afterFoldered.trash?.filter((entry) => foldered.includes(entry.note.id)).length], [0, 2])
   assert.isUndefined(readNoteFolders({ notesFolders: [{ id: "a", name: "Work" }, { id: "b", name: "work" }] }))
+  assert.isUndefined(readNoteFolders({ notesFolders: [{ id: "a", name: "ΟΔΟΣ" }, { id: "b", name: "οδος" }] }))
+  assert.isUndefined(readNoteFolders({ notesFolders: [{ id: "a", name: "Straße" }, { id: "b", name: "STRASSE" }] }))
+  assert.equal(findNoteFolder([{ id: "folder-road", name: "ΟΔΟΣ" }], "οδος")?.id, "folder-road")
+  assert.equal(findNoteFolder([{ id: "folder-street", name: "Straße" }], "strasse")?.id, "folder-street")
 
   const listed = try action(plugin, "NOTES_LIST")(message("latest note"), { latestBy: "createdAt" })
   const none = try action(notesPlugin(notesOver(fixture())), "NOTES_LIST")(message("list my notes"), {})

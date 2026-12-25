@@ -85,7 +85,7 @@ export function notesFolderName(value: unknown): string | undefined {
   return folderNameAdmitted(name.length, name.includes("\0")) ? name : undefined
 }
 
-const folderKey = (name: string) => name.normalize("NFKC").toLowerCase()
+const folderKey = (name: string) => name.normalize("NFKC").toLowerCase().replaceAll("ß", "ss").replaceAll("ς", "σ")
 const folderIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 
 export function readNoteFolders(metadata: unknown): NoteFolder[] | undefined {
