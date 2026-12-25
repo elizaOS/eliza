@@ -108,14 +108,16 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
     if (arg.includes("\0")) return "stdio arguments must not contain null bytes"
   }
   const normalized = normalizeMcpCommand(command)
+  const separator = args.findIndex((arg) => arg.trim() === "--")
+  const scanned = separator === -1 ? args : args.slice(0, separator)
   const blockedFlags = BLOCKED_FLAGS_BY_COMMAND[normalized]
   if (blockedFlags !== undefined) {
-    const matched = findBlockedFlag(args, blockedFlags)
+    const matched = findBlockedFlag(scanned, blockedFlags)
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
   }
   const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
   if (blockedPositional !== undefined) {
-    const first = firstPositionalArg(args)
+    const first = firstPositionalArg(scanned)
     if (first !== undefined && blockedPositional.has(first)) return `stdio subcommand "${first}" is blocked for "${normalized}"`
   }
   return undefined

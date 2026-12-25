@@ -17,6 +17,7 @@ import defaultMcpPlugin, {
   mcpToolParameters,
   projectMcpSchema,
   validateMcpHttpUrl,
+  validateStdioArgs,
 } from "../src/index.vibe"
 
 module node {
@@ -487,6 +488,10 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.deepStrictEqual(nat64Meta, { reason: "private or metadata MCP HTTP hosts are blocked" })
     assert.deepStrictEqual(nat64Loopback, { reason: "private or metadata MCP HTTP hosts are blocked" })
     assert.deepStrictEqual(nat64LocalUse, { reason: "private or metadata MCP HTTP hosts are blocked" })
+    assert.strictEqual(validateStdioArgs("node", ["server.js", "--", "--eval"]), undefined)
+    assert.strictEqual(validateStdioArgs("python3", ["server.py", "--", "-c"]), undefined)
+    assert.ok(validateStdioArgs("node", ["-e", "process.exit(0)"]) !== undefined)
+    assert.ok(validateStdioArgs("node", ["--eval=process.exit(0)", "--", "server.js"]) !== undefined)
   })
 })
 
