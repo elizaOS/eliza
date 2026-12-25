@@ -109,7 +109,7 @@ effect function acquire(lane: Lane, opts: RunExclusiveOptions) {
     )
   }
   const enqueuedAtMs = lane.now()
-  const waitMs = priority === "background" && opts.waitMs !== undefined ? Math.max(0, opts.waitMs) : undefined
+  const waitMs = priority === "background" && opts.waitMs !== undefined && Number.isFinite(opts.waitMs) ? Math.max(0, opts.waitMs) : undefined
   const waiter: GateWaiter = {
     priority,
     label,
@@ -146,7 +146,12 @@ effect function release(lane: Lane) {
 
 effect function runExclusive<T>(lane: Lane, opts: RunExclusiveOptions, fn: () => Promise<T>) {
   try acquire(lane, opts)
-  return try ensuring(foreign(() => Promise.resolve().then(fn)), release(lane))
+  return try ensuring(effect {
+    if (opts.signal?.aborted) {
+      throw new InferenceAcquireAborted({ message: `[InferencePriorityGate] ${opts.priority} ${opts.label ?? "generate"} aborted before acquiring the local model lane` })
+    }
+    return try foreign(() => Promise.resolve().then(fn))
+  }, release(lane))
 }
 
 export class InferencePriorityGate {
