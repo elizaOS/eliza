@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { specName } from "../../parse.ts"
+
+it("A spec path reads past its spelling", () => {
+  assert.strictEqual(specName("./spec/order.md"), "order")
+  assert.strictEqual(specName("spec//order.MD"), "order")
+  assert.strictEqual(specName("spec\\nested\\index.md"), "nested")
+  assert.strictEqual(specName("spec/order.md"), "order")
+})
