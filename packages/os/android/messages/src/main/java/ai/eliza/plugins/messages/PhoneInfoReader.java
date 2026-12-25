@@ -104,8 +104,9 @@ public final class PhoneInfoReader {
  }
  public static int signalLevel(int level) { return Math.max(0, Math.min(4, level)); }
  public static String name(CharSequence value) {
-  String text = value == null ? "" : value.toString();
-  return text.length() > MAX_NAME ? text.substring(0, MAX_NAME) : text;
+  // SmsRecords.clip, not substring: a name whose 64th UTF-16 unit is the high half of a
+  // surrogate pair (an emoji in a SIM or carrier name) must not be cut into a lone surrogate.
+  return SmsRecords.clip(value == null ? "" : value.toString(), MAX_NAME);
  }
 
  // ---- The read ---------------------------------------------------------------------------------
