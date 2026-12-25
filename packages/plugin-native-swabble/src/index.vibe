@@ -143,7 +143,7 @@ export effect function stopWakeListening(lease: WakeLease, port: SwabblePlugin =
 export effect function setWakeAudioDevice(lease: WakeLease, deviceId: string, nextLeaseId: string, port: SwabblePlugin = Swabble): WakeLease!(SwabbleLeaseRefused | SwabbleBridgeError) {
   const trimmedDevice = deviceId.trim()
   const trimmedNext = nextLeaseId.trim()
-  if (trimmedDevice === "" || trimmedNext === "" || trimmedNext === lease.leaseId || !mayReportWakeObservation(lease, lease.leaseId, "WakeMicState")) {
+  if (trimmedDevice.replace(/[\s\u200b-\u200d\ufeff\u2060\u00ad\u2061-\u2064\u034f]/gu, "") === "" || trimmedNext.replace(/[\s\u200b-\u200d\ufeff\u2060\u00ad\u2061-\u2064\u034f]/gu, "") === "" || trimmedNext === lease.leaseId || !mayReportWakeObservation(lease, lease.leaseId, "WakeMicState")) {
     throw new SwabbleLeaseRefused()
   }
   try tryPromise({
