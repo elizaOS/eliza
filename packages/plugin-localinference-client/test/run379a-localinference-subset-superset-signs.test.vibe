@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { spokenForm } from "../src/screen/speech-text.vibe"
+
+describe("spokenForm subset and superset signs", () => {
+  it.effect("says a subset or superset sign in words", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(spokenForm("a ⊂ b."), "a is a subset of b.")
+      assert.strictEqual(spokenForm("c ⊃ d"), "c is a superset of d")
+      assert.strictEqual(spokenForm("e ⊆ f"), "e is a subset of or equal to f")
+      assert.strictEqual(spokenForm("g ⊇ h"), "g is a superset of or equal to h")
+    })
+  })
+})
