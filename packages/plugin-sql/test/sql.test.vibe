@@ -245,3 +245,38 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Replace published content when the expected content matches in any key order (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    const created = await adapter.publishMessageContentSegments({
+      mode: "create",
+      parent: { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "hello", source: "cli" }, createdAt: 10 },
+      segments: [],
+    })
+    assert.strictEqual(created.status, "created")
+
+    const replaced = await adapter.publishMessageContentSegments({
+      mode: "replace",
+      messageId: MEM_1,
+      agentId: AGENT_A,
+      expectedContent: { source: "cli", text: "hello" },
+      replacementContent: { text: "updated", source: "cli" },
+      segments: [],
+      removeSegmentIds: [],
+    })
+    assert.strictEqual(replaced.status, "updated")
+    assert.strictEqual(replaced.status === "updated" ? replaced.parent.content.text : undefined, "updated")
+
+    const conflict = await adapter.publishMessageContentSegments({
+      mode: "replace",
+      messageId: MEM_1,
+      agentId: AGENT_A,
+      expectedContent: { text: "other", source: "cli" },
+      replacementContent: { text: "again", source: "cli" },
+      segments: [],
+      removeSegmentIds: [],
+    })
+    assert.strictEqual(conflict.status, "conflict")
+  }), orDie(tryPromise(() => adapter.close())))
+})
