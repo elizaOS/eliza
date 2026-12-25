@@ -556,13 +556,13 @@ effect function targetGrounding(operation: DeviceOperation, turn: DeviceTurn, as
     : stepGrounding(target.operation, turn.ownerText, asked)
 }
 
-function prepared(operation: unknown): unknown {
+export function prepared(operation: unknown): unknown {
   const dialed = withDialNumber(operation)
   if (typeof dialed !== "object" || dialed === null) return dialed
   const compose = "type" in dialed && dialed.type === "sms_compose"
   const unsent = compose && "draft" in dialed && dialed.draft === false
-  const blank = compose && "body" in dialed && typeof dialed.body === "string" && dialed.body.trim() === ""
-  const everyone = "type" in dialed && dialed.type === "messages_read_recent" && "person" in dialed && typeof dialed.person === "string" && dialed.person.trim() === ""
+  const blank = compose && "body" in dialed && typeof dialed.body === "string" && dialed.body.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === ""
+  const everyone = "type" in dialed && dialed.type === "messages_read_recent" && "person" in dialed && typeof dialed.person === "string" && dialed.person.replace(/[\u200b-\u200d\ufeff]/g, "").trim() === ""
   return Object.fromEntries(Object.entries(dialed).filter(([key]) =>
     !askedKeys.has(key) && !(unsent && key === "draft") && !(blank && key === "body") && !(everyone && key === "person")))
 }
