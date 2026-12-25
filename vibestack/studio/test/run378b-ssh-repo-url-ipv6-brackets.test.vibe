@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { repoUrl } from "../../remote/ssh.ts"
+
+it("An IPv6 host reads with one pair of brackets", () => {
+  const target = { host: "[::1]", port: 2222, user: "dev", identityFile: null, hostKeyAlias: null, knownHostsFile: null }
+  assert.strictEqual(repoUrl(target, "repo"), "ssh://dev@[::1]:2222/~/.vibestack/repos/repo.git")
+  assert.strictEqual(repoUrl({ ...target, host: "::1" }, "repo"), "ssh://dev@[::1]:2222/~/.vibestack/repos/repo.git")
+  assert.strictEqual(repoUrl({ ...target, host: "box\u2066.example", port: null }, "repo"), "ssh://dev@box.example/~/.vibestack/repos/repo.git")
+})
