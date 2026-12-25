@@ -12,7 +12,7 @@ import { webAddress } from browser
 const controlCharacters = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/
 
 export function boundedText(value: unknown, limit: number): value is string {
-  return typeof value === "string" && value.trim().length > 0 && value.length <= limit && !controlCharacters.test(value)
+  return typeof value === "string" && value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc]/gu, "").trim().length > 0 && value.length <= limit && !controlCharacters.test(value)
 }
 
 // eslint-disable-next-line no-control-regex -- the same listed C0 controls, around at least one non-space character.
