@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { analyzeActiveSafariTab } from "../src/index.vibe"
+
+describe("analyzeActiveSafariTab blank-rendering question", () => {
+  it.effect("analyzes the active Safari tab by no question that renders as nothing", effect () => {
+    const asked: unknown[] = []
+    const port = {
+      analyzeActiveTab: async (input?: { question: string }) => {
+        asked.push(input)
+        return { ok: true, answer: "a ferry", engine: "test" }
+      },
+    }
+    try analyzeActiveSafariTab("\u200b", port as never)
+    try analyzeActiveSafariTab(" what is this? ", port as never)
+    try analyzeActiveSafariTab("a\u200cb", port as never)
+    try Effect.try(() => assert.deepStrictEqual(asked, [undefined, { question: "what is this?" }, { question: "a\u200cb" }]))
+  })
+})
