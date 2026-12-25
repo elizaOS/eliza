@@ -1,0 +1,50 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoOwnerSettingId, todoOwnerSettingText, todoOwnerSettingValue } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoOwnerSettingText("\u200b"), undefined)
+  assert.strictEqual(todoOwnerSettingText("\u2800"), undefined)
+  assert.strictEqual(todoOwnerSettingText("\uFFFC"), undefined)
+  assert.strictEqual(todoOwnerSettingText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoOwnerSettingText("\u11A7"), undefined)
+  assert.strictEqual(todoOwnerSettingText("\u11FF"), undefined)
+  assert.strictEqual(todoOwnerSettingText("\u0301"), undefined)
+  assert.strictEqual(todoOwnerSettingText("\uFFFF"), undefined)
+  assert.strictEqual(todoOwnerSettingText("\uD800"), undefined)
+  assert.strictEqual(todoOwnerSettingText("\uE000"), undefined)
+  assert.strictEqual(todoOwnerSettingText("\u0378"), undefined)
+  assert.strictEqual(todoOwnerSettingText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoOwnerSettingText("report\u200b"), "report")
+  assert.strictEqual(todoOwnerSettingText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoOwnerSettingText("status"), "status")
+  assert.strictEqual(todoOwnerSettingText("class"), "class")
+  assert.strictEqual(todoOwnerSettingText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoOwnerSettingText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoOwnerSettingText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("scope no to-dos by an owner setting with blank-rendering edges", () => {
+  assert.strictEqual(todoOwnerSettingText("owner-1"), "owner-1")
+  assert.strictEqual(todoOwnerSettingText("\u200b"), undefined)
+  assert.strictEqual(todoOwnerSettingId("owner-1"), "owner-1")
+  assert.strictEqual(todoOwnerSettingValue("\u200bowner-1\u200b", "agent-1"), "owner-1")
+  assert.strictEqual(todoOwnerSettingValue("\u2800", "agent-1"), "agent-1")
+  assert.strictEqual(todoOwnerSettingValue("owner\u200b-1", "agent-1"), "agent-1")
+  assert.strictEqual(todoOwnerSettingValue(undefined, "agent-1"), "agent-1")
+  assert.strictEqual(todoOwnerSettingValue(" owner-1 ", "agent-1"), "owner-1")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoOwnerSettingText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoOwnerSettingText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoOwnerSettingText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoOwnerSettingText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoOwnerSettingText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoOwnerSettingText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoOwnerSettingText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(todoOwnerSettingText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoOwnerSettingText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(todoOwnerSettingText("\u180B"), undefined)
+  assert.strictEqual(todoOwnerSettingText("\u034F"), undefined)
+})
