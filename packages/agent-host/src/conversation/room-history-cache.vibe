@@ -79,13 +79,22 @@ export class AdapterRoomHistoryCache {
       if (memory.id === undefined) continue
       const roomKey = memory.roomId === undefined ? undefined : String(memory.roomId)
       if (roomKey !== undefined) {
+        // An update may move the memory to another room; any other room
+        // still holding it would keep serving it in that room's history.
+        for (const [key, other] of this.rooms) {
+          if (key !== roomKey && other.recent.some((existing) => existing.id === memory.id)) {
+            this.rooms.delete(key)
+          }
+        }
         const entry = this.rooms.get(roomKey)
         if (entry === undefined) continue
         const at = entry.recent.findIndex((existing) => existing.id === memory.id)
-        if (at >= 0) {
+        if (at >= 0 && (entry.recent[at]?.createdAt ?? 0) === (memory.createdAt ?? 0)) {
           entry.recent[at] = memory
           entry.recent.sort(compareDesc)
         } else {
+          // Not in the window, or its createdAt moved it across the window
+          // bound: the cached window may no longer be the newest memories.
           this.rooms.delete(roomKey)
         }
         continue
