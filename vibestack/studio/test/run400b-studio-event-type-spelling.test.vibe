@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { readable, studioEvText, studioEvValue } from "../src/server.vibe"
+
+it("A studio event reads past its spelling", () => {
+  assert.strictEqual(studioEvText(" assist\u2066ant "), "assistant")
+  assert.strictEqual(readable(JSON.stringify({ type: "assist\u2069ant", message: { content: [{ type: "te\u206axt", text: " keep\u200cme\u2066 " }] } })), " keep\u200cme\u2066 ")
+  assert.strictEqual(readable(JSON.stringify({ type: "res\ufe0fult", is_error: false, total_cost_usd: 1 })), "✓ done · $1.00")
+  assert.strictEqual(readable(JSON.stringify({ type: "item.completed", item: { type: "agent_\u2066message", text: "hi" } })), "hi")
+  assert.deepStrictEqual(studioEvValue({ type: "a\u2066", note: " keep\u200cme\u2069 " }), { type: "a", note: " keep\u200cme\u2069 " })
+})
