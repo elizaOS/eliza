@@ -339,6 +339,32 @@ it.live("Change volume, mute or brightness and see what Android applied (spec/os
   ))
 })
 
+it.live("Send Android no volume or brightness level it cannot hold (spec/os/android/system.md, \"Story: Change volume, mute or brightness and see what Android applied\"; spec/os/android/system.md, \"A volume, mute or brightness change reports only the value Android read back\")", () => effect {
+  const phone = device({ canWriteSettings: true })
+  const { name, plugin } = androidSystem(phone)
+  const system = systemClient(plugin, name)
+
+  const fractional = try promise(() => system.setVolume({ stream: "music", volume: 2.5 }))
+  const notANumber = try promise(() => system.setVolume({ stream: "music", volume: Number.NaN }))
+  const overBright = try promise(() => system.setScreenBrightness({ brightness: 2 }))
+  const brightBefore = phone.brightness
+  const unmeasured = try promise(() => system.setScreenBrightness({ brightness: Number.NaN }))
+
+  try Effect.try(() => assert.deepStrictEqual(
+    { fractional, notANumber, overBright, brightBefore, unmeasured, brightnessAfter: phone.brightness, music: phone.volumes.music.current, calls: phone.calls },
+    {
+      fractional: { stream: "music", reading: { kind: "failed" }, muted: "unknown" },
+      notANumber: { stream: "music", reading: { kind: "failed" }, muted: "unknown" },
+      overBright: { reading: { kind: "reported", level: 255 } },
+      brightBefore: 1,
+      unmeasured: { reading: { kind: "failed" } },
+      brightnessAfter: 1,
+      music: 4,
+      calls: ["setScreenBrightness"],
+    },
+  ))
+})
+
 it.live("Ask for a default role (spec/os/android/system.md, \"Story: Ask for a default role\"; spec/os/android/system.md, \"A role is asked through Android's role request and reported held only from Android's readback\")", () => effect {
   const phone = device()
   const { name, plugin } = androidSystem(phone)
