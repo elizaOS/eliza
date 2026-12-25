@@ -670,6 +670,11 @@ export effect function observeVision(
     return try existing.observeEffect(source, purpose, includeImage, prompt)
   }
   const ephemeral = new VisionService(runtime)
+  // The constructor registers the service as the runtime's active one, but an
+  // ephemeral service is stopped (and its machine runtime disposed) when this
+  // call finishes. Unregister it so a concurrent call does not adopt it as the
+  // existing service and then run on a disposed runtime.
+  if (activeVisionServices.get(runtime) === ephemeral) activeVisionServices.delete(runtime)
   return try ensuring(
     ephemeral.observeEffect(source, purpose, includeImage, prompt),
     effect {
