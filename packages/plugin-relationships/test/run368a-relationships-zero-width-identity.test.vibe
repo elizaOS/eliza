@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { addGraphEntity, makeMemoryGraphStoreLayer, recordGraphIdentity, resolveIdentity } from "../src/index.vibe"
+
+describe("recordGraphIdentity zero-width source and value", () => {
+  it.effect("records an identity claim under the source and value their zero-width characters hide", effect () => {
+    provide makeMemoryGraphStoreLayer() {
+      try addGraphEntity("owner", "ada", "Ada Lovelace")
+      try recordGraphIdentity({ tenant: "owner", entity: "ada", identitySource: "em\u200cail", identityValue: "ada@exa\u200bmple.com" })
+      let refused = 0
+      refused += try recordGraphIdentity({ tenant: "owner", entity: "ada", identitySource: "\u200b\u200c", identityValue: "ada@example.com" }) catch effect () => 1
+      refused += try recordGraphIdentity({ tenant: "owner", entity: "ada", identitySource: "email", identityValue: "\u2060" }) catch effect () => 1
+      const resolved = try resolveIdentity("owner", "email", "ada@example.com")
+      try Effect.try(() => {
+        assert.strictEqual(resolved, "ada")
+        assert.strictEqual(refused, 2)
+      })
+    }
+  })
+})

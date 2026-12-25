@@ -167,7 +167,13 @@ export effect function addGraphRelationship(edge: GraphEdge) {
 
 export effect function recordGraphIdentity(claim: GraphIdentity) {
   const store = try GraphStore
-  return try store.mutate({ type: "recordIdentity", claim })
+  const scoped = {
+    ...claim,
+    identitySource: claim.identitySource.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "").trim(),
+    identityValue: claim.identityValue.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "").trim(),
+  }
+  if (scoped.identitySource === "" || scoped.identityValue === "") throw new RelationshipStoreFailure({ reason: "An identity claim needs a source and a value that render as something" })
+  return try store.mutate({ type: "recordIdentity", claim: scoped })
 }
 
 export effect function mergeEntities(tenant: string, targetId: string, sourceIds: readonly string[]) {
