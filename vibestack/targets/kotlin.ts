@@ -48,6 +48,56 @@ import type {
   TypecheckRequest,
 } from "./types.ts";
 
+// eslint-disable-next-line no-control-regex
+export function kotlinNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function kotlinNameSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const kotlinNameValueIdFields = new Set(["name", "file", "kind", "type", "source"])
+const kotlinNameValueSourceFields = new Set([])
+export function kotlinNameValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (kotlinNameValueIdFields.has(field)) return kotlinNameText(value)
+    if (kotlinNameValueSourceFields.has(field)) return kotlinNameSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(kotlinNameValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = kotlinNameText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (kotlinNameValueIdFields.has(field) || kotlinNameValueSourceFields.has(field)) ? field : clean
+      const cleaned = kotlinNameValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function kotlinNameName(value: unknown): string {
+  return typeof value === "string" ? kotlinNameText(value) : ""
+}
+
 const KOTLIN_KEYWORDS = new Set([
   "as", "break", "class", "continue", "do", "else", "false", "for", "fun", "if", "in",
   "interface", "is", "null", "object", "package", "return", "super", "this", "throw",
@@ -55,7 +105,7 @@ const KOTLIN_KEYWORDS = new Set([
 ]);
 
 function ktIdent(name: string): string {
-  const clean = name.replace(/[^A-Za-z0-9_]/g, "_");
+  const clean = kotlinNameText(name).replace(/[^A-Za-z0-9_]/g, "_");
   const safe = /^[0-9]/.test(clean) ? `_${clean}` : clean || "_item";
   return KOTLIN_KEYWORDS.has(safe) ? `\`${safe}\`` : safe;
 }
@@ -607,11 +657,11 @@ const KOTLIN_IGNORE_DIRS = [".gradle", "build"] as const;
 const KOTLIN_SKIP_DIRS = new Set([".gradle", "build", ".git", "node_modules", ".spec-cache", ".turbo"]);
 
 const isKotlinFile = (name: string): boolean =>
-  name.endsWith(".kt")
-  || name.endsWith(".kts")
-  || name === "build.gradle"
-  || name === "settings.gradle"
-  || name === "gradle.lockfile";
+  kotlinNameText(name).endsWith(".kt")
+  || kotlinNameText(name).endsWith(".kts")
+  || kotlinNameText(name) === "build.gradle"
+  || kotlinNameText(name) === "settings.gradle"
+  || kotlinNameText(name) === "gradle.lockfile";
 
 function collectKotlinFiles(dir: string): string[] {
   return collectOwnerFiles(dir, KOTLIN_SKIP_DIRS, isKotlinFile);
@@ -673,7 +723,7 @@ function ensureKotlinSerializableStub(root: string): string {
 }
 
 function isKotlinTestPath(relPosixPath: string): boolean {
-  return /(?:^|\/)(?:test|androidTest)\/.*\.kt$/.test(relPosixPath) || /Test\.kt$/.test(relPosixPath);
+  return /(?:^|\/)(?:test|androidTest)\/.*\.kt$/.test(kotlinNameText(relPosixPath)) || /Test\.kt$/.test(kotlinNameText(relPosixPath));
 }
 
 function cleanStaleGradleJunitXml(ownerDir: string): void {
@@ -700,7 +750,7 @@ async function typecheckKotlinOwner(req: TypecheckRequest): Promise<StageOutcome
   const hasGradleManifest = KOTLIN_MANIFESTS.some((m) => fs.existsSync(path.join(req.ownerDir, m)));
   const genDir = path.join(req.ownerDir, "gen");
   const bridgeFiles = fs.existsSync(genDir)
-    ? fs.readdirSync(genDir).filter((f) => f.endsWith("Bridge.kt")).sort().map((f) => path.join(genDir, f))
+    ? fs.readdirSync(genDir).filter((f) => kotlinNameText(f).endsWith("Bridge.kt")).sort().map((f) => path.join(genDir, f))
     : [];
   const allKotlinFiles = collectKotlinFiles(req.ownerDir);
   const userKtFiles = collectUserNativeFiles(req.ownerDir, allKotlinFiles, ".kt", isKotlinTestPath);
