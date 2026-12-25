@@ -45,6 +45,7 @@ interface SurfaceCreateBase extends SurfaceOwnerOptions {
   storage: SurfaceStorageSharing;
   interceptNavigation?: boolean;
   answersRequests?: boolean;
+  loginFields?: boolean;
   profileKey?: string;
   layer?: SurfaceLayer;
   textZoom?: number;
@@ -60,8 +61,13 @@ export type CreateSurfaceOptions = SurfaceCreateBase &
         profileKey?: never;
         interceptNavigation?: false;
         answersRequests?: false;
+        loginFields?: false;
       }
   );
+
+export interface CreatedSurface {
+  loginFields: boolean;
+}
 
 export interface NavigationRequestedEvent extends SurfaceIdOptions {
   url: string;
@@ -306,7 +312,7 @@ export interface ElizaSurfaceManagerPlugin {
     engine: "chromium";
     surface: "custom-tab";
   }>;
-  createSurface(options: CreateSurfaceOptions): Promise<void>;
+  createSurface(options: CreateSurfaceOptions): Promise<CreatedSurface>;
   setBounds(options: SetBoundsOptions): Promise<void>;
   setOcclusionRects(options: SetOcclusionRectsOptions): Promise<void>;
   navigate(options: NavigateOptions): Promise<void>;

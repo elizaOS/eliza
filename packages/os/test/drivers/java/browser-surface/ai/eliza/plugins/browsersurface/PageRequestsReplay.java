@@ -27,18 +27,21 @@ public final class PageRequestsReplay {
         }
     }
 
-    private record Policy(String process, String storage, String key, String layer, boolean answersRequests, boolean interceptsNavigation) {
+    private record Policy(String process, String storage, String key, String layer, boolean answersRequests, boolean interceptsNavigation,
+            boolean loginFields) {
         static Policy of(Object raw) {
             Map<?, ?> m = (Map<?, ?>) raw;
             Map<?, ?> storage = (Map<?, ?>) m.get("storage");
             return new Policy((String) m.get("process"), (String) storage.get("tag"), (String) storage.get("key"), (String) m.get("layer"),
-                    (Boolean) m.get("answersRequests"), (Boolean) m.get("interceptsNavigation"));
+                    (Boolean) m.get("answersRequests"), (Boolean) m.get("interceptsNavigation"),
+                    (Boolean) m.get("loginFields"));
         }
 
         String json() {
             String store = key == null ? "{\"tag\":" + quote(storage) + "}" : "{\"tag\":" + quote(storage) + ",\"key\":" + quote(key) + "}";
             return "{\"process\":" + quote(process) + ",\"storage\":" + store + ",\"layer\":" + quote(layer)
-                    + ",\"answersRequests\":" + answersRequests + ",\"interceptsNavigation\":" + interceptsNavigation + "}";
+                    + ",\"answersRequests\":" + answersRequests + ",\"interceptsNavigation\":" + interceptsNavigation
+                    + ",\"loginFields\":" + loginFields + "}";
         }
     }
 

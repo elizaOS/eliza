@@ -29,7 +29,8 @@ type Realm = { owner: str, session: str, epoch: int }
 type ProcessPolicy = IsolatedProcess | SharedProcess
 type SurfaceStorage = HostStorage | FreshProfile | KeyedProfile({ key: str })
 type SurfaceLayer = AboveHost | BelowHost
-type SurfacePolicy = { process: ProcessPolicy, storage: SurfaceStorage, layer: SurfaceLayer, answersRequests: bool, interceptsNavigation: bool }
+type SurfacePolicy = { process: ProcessPolicy, storage: SurfaceStorage, layer: SurfaceLayer, answersRequests: bool, interceptsNavigation: bool,
+  loginFields: bool }
 type HostRect = { x: int, y: int, width: int, height: int }
 type OuterClip = { x: int, y: int, width: int, height: int, topLeft: int, topRight: int, bottomRight: int, bottomLeft: int }
 type HostChrome = { x: int, y: int, width: int, height: int, cornerRadius: int }
@@ -100,9 +101,10 @@ pure def createSurface(s: SurfaceHost, realm: Realm, id: str, policy: SurfacePol
 pure def alwaysIsolationIsHonoured(s: SurfaceHost): bool = s.surfaces.every(x => honoured(s.support, x.policy) and validStorage(x.policy))
 pure def alwaysIssuedOnce(s: SurfaceHost): bool =
   s.issued >= 0 and s.surfaces.every(a => a.gen >= 1 and a.gen <= s.issued and s.surfaces.every(b => (a.id == b.id or a.gen == b.gen) implies a == b))
-pure val keyedPolicy: SurfacePolicy = { process: IsolatedProcess, storage: KeyedProfile({ key: "account1" }), layer: BelowHost, answersRequests: true, interceptsNavigation: false }
+pure val keyedPolicy: SurfacePolicy = { process: IsolatedProcess, storage: KeyedProfile({ key: "account1" }), layer: BelowHost, answersRequests: true, interceptsNavigation: false,
+  loginFields: true }
 pure val policyValues: Set[SurfacePolicy] = List(keyedPolicy, { ...keyedPolicy, storage: FreshProfile, layer: AboveHost },
-  { ...keyedPolicy, process: SharedProcess, storage: HostStorage, answersRequests: false, interceptsNavigation: true },
+  { ...keyedPolicy, process: SharedProcess, storage: HostStorage, answersRequests: false, interceptsNavigation: true, loginFields: false },
   { ...keyedPolicy, storage: KeyedProfile({ key: "" }) }).foldl(Set(), (acc, p) => acc.union(Set(p)))
 pure val urlValues = Set("", "https://example.test/")
 pure def sometimesIsolatedKeyedSurface(s: SurfaceHost): bool = s.surfaces.some(x => x.policy == keyedPolicy)
@@ -191,6 +193,42 @@ pure val clipValues: Set[OuterClip] = List(shownSurface.clip, { ...shownSurface.
 pure val rectsValues: Set[List[HostChrome]] = Set(List(), shownSurface.hostRects)
 pure def sometimesPageTakesInput(s: SurfaceHost): bool = s.surfaces.some(x => takesInput(x))
 pure def sometimesShownPageAwaitsHostRects(s: SurfaceHost): bool = s.surfaces.some(x => x.presented and not(x.paused) and not(x.hostRectsSet))
+```
+
+## Story: Use my saved login on the page I can see
+
+> As the person, I want my password app to offer the login I saved for the
+> website in front of me, so that I sign in without typing, and no page I
+> cannot see is ever offered one.
+
+### A saved login is offered only on the shown, running page the engine committed over https
+
+A surface created with `loginFields` reports the focused username and
+password fields of its page to Android's password provider; without it
+nothing is reported. The option is fixed for the surface's life like its
+other flags, and it needs a WebView that attests each field's origin:
+on any other device the surface is created without saved logins, the answer
+of `createSurface` says so (`loginFields: false`), and nothing is ever
+filled. The page's WebView never reports the same fields itself, so a field
+is offered once. A login is offered only while the surface is live, shown,
+running and outside fullscreen, its page is loaded without error, and the
+address the engine committed is a secure web address of the field's own
+attested origin (`../../android/passwords/autofill.md` owns which fields and
+which origins). A page start, a move within the page, hiding, pausing,
+fullscreen, a failed or blocked load, a crash and closing each end the offer.
+A fill sets the fields' values and reports the input; it never submits,
+presses or opens anything. The temporary sign-in page keeps its own stricter
+rules (`../../index.md`) on the same path.
+
+```quint
+pure def offersLogin(surface: NativeSurface, address: WebAddress, attested: bool, fullscreen: bool): bool =
+  surface.policy.loginFields and attested and not(fullscreen) and surface.presented and not(surface.paused) and
+    surface.page == { href: address.href, result: PageLoaded } and isSecureWebAddress(address)
+pure def lawALoginIsOfferedOnlyOnTheShownPageCommittedOverHttps(surface: NativeSurface, address: WebAddress, attested: bool, fullscreen: bool): bool =
+  (offersLogin(surface, address, attested, fullscreen) implies
+    (surface.policy.loginFields and attested and surface.presented and address.scheme == HttpsScheme and not(address.userInfo))) and
+  ((fullscreen or surface.paused or surface.page.result != PageLoaded or surface.page.href != address.href) implies
+    not(offersLogin(surface, address, attested, fullscreen)))
 ```
 
 ## Story: Hear once when a page closed by itself, and what it shows

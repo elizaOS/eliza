@@ -99,6 +99,7 @@ internal class SecureSites(private val context: Context) : Closeable {
             "/nothing" -> "204 No Content" to ""
             "/leave" -> "302 Found\r\nLocation: $SIGN_IN" to ""
             "/insecure" -> "302 Found\r\nLocation: http://$host/insecure" to ""
+            "/login" -> "200 OK" to LOGIN
             "/again" -> "200 OK" to "<!doctype html><script>onload=()=>setTimeout(()=>location.href='http://$host/again',200)</script>"
             else -> "200 OK" to "<!doctype html><meta name=viewport content=\"width=device-width\"><title>$host$path</title>" +
                 "<a href=\"$SIGN_IN\" style=\"position:fixed;inset:0\">sign in</a>"
@@ -108,6 +109,12 @@ internal class SecureSites(private val context: Context) : Closeable {
     }
 
     companion object {
+        private const val LOGIN = "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Log in</title>" +
+            "<script>var submitted=0;function copy(){document.title=document.querySelector('p').textContent=[...document.forms[0].elements].map(e=>e.value).join(' ')}</script>" +
+            "<style>input{position:fixed;left:0;width:100%;height:30%}</style><p>Log in</p>" +
+            "<form onsubmit=\"submitted++;return false\" oninput=\"copy()\"><input name=username autocomplete=username style=\"top:0\">" +
+            "<input name=password type=password autocomplete=current-password style=\"top:30%\">" +
+            "<input name=code autocomplete=one-time-code style=\"top:60%\"></form>"
         const val SIGN_IN = "https://accounts.google.com/o/oauth2/v2/auth?client_id=test"
     }
 }

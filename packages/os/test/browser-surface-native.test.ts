@@ -46,7 +46,7 @@ it('Answer current page requests only once, reject stale answers and respect the
   const key = "surfaces";
   const realm = { owner: "profile", session: "tab", epoch: 1 };
   const id = "t1";
-  const policy = { process: "IsolatedProcess", storage: { tag: "KeyedProfile", key: "account1" }, layer: "BelowHost", answersRequests: true, interceptsNavigation: false } as const;
+  const policy = { process: "IsolatedProcess", storage: { tag: "KeyedProfile", key: "account1" }, layer: "BelowHost", answersRequests: true, interceptsNavigation: false, loginFields: true } as const;
   await page.dispatch(key, { type: "learnSupport", isolatedRenderer: true, multiProfile: true });
   await page.dispatch(key, { type: "reconcileOwner", realm, desiredIds: [] });
   await page.dispatch(key, { type: "createSurface", realm, id, policy, url: "https://example.test" });

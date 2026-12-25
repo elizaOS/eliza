@@ -15,9 +15,11 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.util.SparseArray
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.autofill.AutofillValue
 import android.webkit.SafeBrowsingResponse
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -184,9 +186,13 @@ class SurfaceBridgeInstrumentedTest {
 
     private fun create(layer: String, intercept: Boolean = false, answers: Boolean = false, path: String = "/page", url: String = "$origin$path",
         textZoom: Int? = null) = call("createSurface") {
-        put("id", SURFACE)
         put("url", url)
         textZoom?.let { put("textZoom", it) }
+        policy(layer, intercept, answers)
+    }
+
+    private fun JSObject.policy(layer: String, intercept: Boolean = false, answers: Boolean = false) {
+        put("id", SURFACE)
         put("process", "shared")
         put("storage", "shared")
         put("layer", layer)
@@ -334,6 +340,89 @@ class SurfaceBridgeInstrumentedTest {
             put("storage", "isolated")
         })
         assertTrue(changedPurpose.optString("error").contains("already exists"))
+    }
+
+    // spec/os/browser/surface/lifecycle.md, "A saved login is offered only on the shown, running page the engine committed over https"; spec/os/browser/surface/commands.md, "Reading needs the shown, loaded page, and a paused page is never driven or observed"
+    @Test
+    fun aSavedLoginIsFilledOnlyOnThePageISeeAndNeverReadBackOrSubmitted() = SecureSites(instrumentation.context).use {
+        val loaded = listen("navigationChanged")
+        fun JSObject.saved(offered: Boolean) = policy("above-host").also { put("url", "https://login.site.test/login").put("loginFields", offered) }
+        assertEquals(false, call("createSurface") { policy("above-host") }.getBoolean("loginFields"))
+        assertTrue(refused("createSurface") { saved(true) }.contains("already exists"))
+        call("destroySurface") { put("id", SURFACE) }
+
+        val attests = BrowserLoginFields.supported()
+        assertEquals(attests, call("createSurface") { saved(true) }.getBoolean("loginFields"))
+        assertEquals("the same options keep the surface", attests, call("createSurface") { saved(true) }.getBoolean("loginFields"))
+        assertTrue(refused("createSurface") { saved(false) }.contains("already exists"))
+        place()
+        navigationChanged(loaded, "/login")
+        val frame = children(hostAndBranch().first).single { it is OccludingSurfaceLayout } as ViewGroup
+        val site = frame.getChildAt(0) as WebView
+        onMain { assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS, site.importantForAutofill) }
+        assertEquals(if (attests) 2 else 1, frame.childCount)
+        if (!attests) return@use
+
+        val anchor = frame.getChildAt(1) as BrowserLoginFields.Anchor
+        fun offered(): Boolean {
+            var offered = false
+            onMain { offered = anchor.importantForAutofill == View.IMPORTANT_FOR_AUTOFILL_YES }
+            return offered
+        }
+        fun fill(password: String) = onMain {
+            anchor.autofill(SparseArray<AutofillValue>().apply {
+                for (binding in 4..400 step 4) {
+                    put(binding + 1, AutofillValue.forText("person"))
+                    put(binding + 2, AutofillValue.forText(password))
+                }
+            })
+        }
+        fun field(name: String) = js(site, "document.forms[0].elements['$name'].value").trim('"')
+        fun focus() {
+            call("presentSurface") { put("id", SURFACE) }
+            js(site, "document.activeElement.blur()")
+            tap(site, 0.45f)
+            awaitTrue("the focused login was not offered", ::offered)
+        }
+        fun read(): String {
+            val text = call("readPage") { put("id", SURFACE) }.toString()
+            return text + call("controlPage") { put("id", SURFACE).put("command", JSObject().put("subaction", "snapshot")) }
+        }
+        assertFalse("a hidden page is offered no login", offered())
+        focus()
+        assertFalse(read().contains("[hidden]"))
+        fill(SAVED)
+        awaitTrue("the login was not filled") { field("password") == SAVED }
+        assertEquals("person", field("username"))
+        js(site, "document.forms[0].elements['code'].value='$CODE';copy()")
+        val after = read()
+        assertFalse("a filled password was read back", after.contains(SAVED))
+        assertFalse("a typed code was read back", after.contains(CODE))
+        assertTrue(after.contains("[hidden]"))
+        assertEquals("a fill submits nothing", "0", js(site, "window.submitted"))
+
+        for ((leave, back) in listOf("pauseSurface" to "resumeSurface", "presentSurface" to "presentSurface")) {
+            focus()
+            call(leave) { if (leave == "pauseSurface") put("id", SURFACE) }
+            assertFalse("$leave left the login offered", offered())
+            fill("late-$SAVED")
+            assertEquals(SAVED, field("password"))
+            call(back) { put("id", SURFACE) }
+        }
+        focus()
+        js(site, "history.pushState(0,'','/login?step=2')")
+        awaitTrue("a move within the page left the login offered") { !offered() }
+        openPage("https://login.site.test/page")
+        navigationChanged(loaded, "/page")
+        assertFalse("another page was offered the login", offered())
+    }
+
+    private fun awaitTrue(message: String, holds: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + 10_000
+        while (!holds()) {
+            assertTrue(message, SystemClock.uptimeMillis() < end)
+            SystemClock.sleep(100)
+        }
     }
 
     @Test
@@ -1007,6 +1096,8 @@ class SurfaceBridgeInstrumentedTest {
 
     private companion object {
         const val SURFACE = "bridge-surface"
+        const val SAVED = "saved-secret-9"
+        const val CODE = "482913"
         const val FLAGGED = "chrome://safe-browsing/match?type=malware"
         const val FILM = "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Page film</title>" +
             "<button onclick=\"document.documentElement.requestFullscreen()\" style=\"position:fixed;inset:0;width:100%;height:100%\">film</button>"

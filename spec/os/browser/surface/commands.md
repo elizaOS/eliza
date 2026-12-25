@@ -141,7 +141,10 @@ pure def sometimesDialogWaitsOnAnObservedPage(s: SurfaceCommands): bool = s.cont
 host's, and needs it shown and loaded without error; a paused page still
 reads. `controlPage` and `observeHistory` need the page shown, running and
 loaded. A read or command whose page changed before it answered is
-discarded (shell).
+discarded (shell). No answer carries what a password or one-time-code field
+holds, typed or filled: a field is reported only as sensitive, and where the
+page copies such a value of four or more characters into its text, title or
+a control's name, the answer has `[hidden]` in its place (shell).
 
 ```quint
 pure def canReadPage(s: SurfaceCommands, realm: L::Realm, id: str): bool =

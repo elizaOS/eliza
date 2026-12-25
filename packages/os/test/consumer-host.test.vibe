@@ -423,10 +423,11 @@ it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Isolate the revie
   ])
 }, 1_200_000)
 
-it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Reopen sealed bookmarks and protect a temporary sign-in in the native browser (spec/os/browser/tabHost/storage.md, "Story: Keep my bookmarks whole"; spec/os/index.md, "Protected sign-in opens in a new temporary browser profile")', effect () => {
+it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Reopen sealed bookmarks, protect a temporary sign-in and offer a saved login only on the page shown (spec/os/browser/tabHost/storage.md, "Story: Keep my bookmarks whole"; spec/os/index.md, "Protected sign-in opens in a new temporary browser profile"; spec/os/browser/surface/lifecycle.md, "Story: Use my saved login on the page I can see"; spec/os/browser/surface/commands.md, "Reading needs the shown, loaded page, and a paused page is never driven or observed")', effect () => {
   try instrument("browser-surface", "ai.eliza.plugins.browsersurface", [
     "BrowserSurfaceIsolationInstrumentedTest#sealedBookmarkTitlesSurviveReopenAndReadPlainUrlEntries",
     "SurfaceBridgeInstrumentedTest#manualSignInKeepsTheBrowserToolsOutsideTheTemporaryProfile",
+    "SurfaceBridgeInstrumentedTest#aSavedLoginIsFilledOnlyOnThePageISeeAndNeverReadBackOrSubmitted",
   ])
 }, 1_200_000)
 
