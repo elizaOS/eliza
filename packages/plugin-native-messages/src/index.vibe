@@ -26,6 +26,12 @@ export function classifyNativeSendParts(parts: MessageParts): NativeSendStatus {
 }
 
 function smsPartsSummary(result: SmsSendResult): MessageParts {
+  const indexes = new Set(result.parts.map((part) => part.index))
+  const wellFormed = indexes.size === result.parts.length
+    && result.parts.every((part) => Number.isSafeInteger(part.index) && part.index >= 0 && part.index < result.parts.length)
+  if (!wellFormed) {
+    return { expectedParts: result.parts.length, appliedParts: 0, rejectedParts: 0, providerAccepted: false }
+  }
   const notDispatched = result.status === "cancelled" || result.status === "denied"
   const expectedParts = notDispatched ? Math.max(1, result.parts.length) : result.parts.length
   const appliedParts = result.parts.filter((part) => part.sent === "success").length
