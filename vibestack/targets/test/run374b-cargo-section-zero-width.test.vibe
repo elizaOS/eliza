@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { cargoSectionName } from "../../lint-polyglot.ts"
+
+it("A cargo lint section reads through characters that render as nothing", () => {
+  assert.strictEqual(cargoSectionName("\u200blints.rust\u200b"), "lints.rust")
+  assert.strictEqual(cargoSectionName(" lints.clippy "), "lints.clippy")
+  assert.strictEqual(cargoSectionName("\u200b"), "")
+})
