@@ -196,6 +196,11 @@ const checkSystem = /^(?:(?:check|look) for (?:(?:any|an?|new) )?(?:android(?: s
 const explainUpdate = /^(?:(?:how|where) (?:do i|can i|to) (?:install|download|check for) (?:an? |the |this |that )?(?:latest |new )?(?:alpha )?updates?|(?:what(?:'s| is) new|what changed) in (?:the |this )?(?:alpha )?(?:update|release)|(?:show|read|give)(?: me)? (?:the )?release notes)$/u
 const explainOffer = /^(?:how|where) (?:do i|can i|to) (?:install|download) (?:it|this|that)$/u
 
+export function updateRequestWords(ownerText: string): string {
+  return ownerText.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8]/gu, "").trim().toLowerCase().replace(/’/gu, "'").replace(/\s+/gu, " ").replace(/[?.!]+$/u, "")
+    .replace(/^(?:(?:can|could|would|will) you )?(?:please )?/u, "").replace(/(?:,? please| now)$/u, "")
+}
+
 export function alphaUpdateRequest(turn: DeviceTurn): UpdateRequest | undefined {
   const { message, observation, ownerText, runtime } = turn
   if (familyOf(runtime, "system_volume") !== alphaSystemFamily || turn.negotiation.tag !== "Negotiated" ||
@@ -209,8 +214,7 @@ export function alphaUpdateRequest(turn: DeviceTurn): UpdateRequest | undefined 
       !voiceUi.uiViews?.includes("updates") || screen?.controls.some(control => control.answers === true) || reviewedEmail || browserPage) return undefined
   const owner = evaluateOwnerExclusiveDisclosure(message)
   if (!owner.allowed || owner.basis !== OWNER_PRIVATE_DESTINATION_DISCLOSURE_BASIS || !trustedDeliveryAudienceIsBoundToRuntime(message, runtime)) return undefined
-  const words = ownerText.trim().toLowerCase().replace(/’/gu, "'").replace(/\s+/gu, " ").replace(/[?.!]+$/u, "")
-    .replace(/^(?:(?:can|could|would|will) you )?(?:please )?/u, "").replace(/(?:,? please| now)$/u, "")
+  const words = updateRequestWords(ownerText)
   if (checkSystem.test(words)) return "system"
   const app = readPhoneStatus(message.content.metadata)?.app
   if (app === undefined) return undefined
