@@ -54,6 +54,15 @@ public final class CalendarBridgeContract {
   PluginCall list=call(new JSObject().put("begin",0).put("end",100));plugin.list(list);status(list,"ready");require(list.result.getBoolean("truncated")&&list.result.getJSONArray("events").length()==2000,"Host bound not applied");
   PluginCall invalid=call(new JSObject().put("begin",100).put("end",100));int before=host.provider.reads;plugin.list(invalid);require(invalid.error!=null&&host.provider.reads==before,"Invalid range reached provider");
   JSObject event=new JSObject().put("title","Owned fixture").put("begin",86400000L).put("end",172800000L).put("allDay",true).put("timeZone","UTC").put("rrule","FREQ=DAILY;COUNT=2");
+  // An all-day UNTIL naming a day that does not exist (Feb 30, or Feb 29 in a non-leap year) is
+  // refused, not rolled to Feb 28 while the impossible rule is stored unchanged.
+  for(String impossible:new String[]{"20260230","20260229","20260431"}){
+   JSObject badUntil=new JSObject().put("title","Impossible until").put("begin",1767225600000L).put("end",1767312000000L).put("allDay",true).put("timeZone","UTC").put("rrule","FREQ=DAILY;UNTIL="+impossible);
+   boolean refused=false;try{ai.eliza.plugins.calendar.write.CalendarEventOptions.parse(badUntil);}catch(IllegalArgumentException expected){refused=true;}
+   require(refused,"All-day UNTIL="+impossible+" was admitted");
+  }
+  JSObject leapUntil=new JSObject().put("title","Leap until").put("begin",1767225600000L).put("end",1767312000000L).put("allDay",true).put("timeZone","UTC").put("rrule","FREQ=DAILY;UNTIL=20280229");
+  require("FREQ=DAILY;UNTIL=20280229".equals(ai.eliza.plugins.calendar.write.CalendarEventOptions.parse(leapUntil).rrule),"Valid leap-day UNTIL was refused");
   String id="afc732b3-416e-4dd3-98ce-0bd854106c46";
   host.provider.readback=false;PluginCall save=call(new JSObject().put("event",event).put("calendarId","1").put("creationId",id));dispatch(plugin,"saveOptions",save);status(save,"unknown");require(host.provider.inserts==1,"One dispatched creation");require(host.provider.lastPrefix.equals(prefix+"options/"+id),"Installed option URI changed");require(host.stores.containsKey(journal+"-options"),"Installed options journal changed");
   Map<String,Map<String,String>> beforeCross=snapshot(host);
