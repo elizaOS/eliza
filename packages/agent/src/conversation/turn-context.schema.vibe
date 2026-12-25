@@ -60,7 +60,10 @@ function webPageAddress(value: string): boolean {
 const PageAddress = Schema.String.check(Schema.makeFilter(webPageAddress, {
   arbitraryConstraint: { minLength: 32, patterns: [{ source: /^https:\/\/(?:[a-z][a-z0-9.-]*\.[a-z]{2,8}|127\.0\.0\.1|\[::1\])(?::[1-9][0-9]{3})?\/[a-zA-Z0-9_/?=&-]*$/.source, flags: "" }] },
 }))
-const PageLink = Schema.Struct({ text: line(120).check(Schema.makeFilter((value: string) => value.trim() !== "")), url: PageAddress })
+export function writtenLine(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim() !== ""
+}
+const PageLink = Schema.Struct({ text: line(120).check(Schema.makeFilter(writtenLine)), url: PageAddress })
 const pageFields = {
   tabId: Token,
   revision: Token,
@@ -90,7 +93,7 @@ export type ReviewedEmail = typeof ReviewedEmail.Type
 
 const ScreenControl = Schema.Struct({
   role: Schema.Literals(["button", "field", "toggle", "tab", "link", "option"]),
-  label: line(120).check(Schema.makeFilter((value: string) => value.trim() !== "")),
+  label: line(120).check(Schema.makeFilter(writtenLine)),
   value: Schema.optionalKey(line(200)),
   disabled: Schema.optionalKey(Schema.Literal(true)),
   consequence: Schema.optionalKey(Schema.Literals(["outward", "destructive"])),
