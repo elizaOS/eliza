@@ -53,6 +53,8 @@ const Claims = Schema.Struct({
   iss: Schema.optionalKey(Schema.String),
   aud: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
   exp: Schema.optionalKey(Schema.Number),
+  iat: Schema.optionalKey(Schema.Number),
+  nbf: Schema.optionalKey(Schema.Number),
   sub: Schema.optionalKey(Schema.String),
   nonce: Schema.optionalKey(Schema.String),
   email: Schema.optionalKey(Schema.String),
@@ -81,10 +83,13 @@ function reading(google: GoogleProfile, raw: unknown, now: number, audience: "br
   if (claims === undefined) return unread
   const audiences = typeof claims.aud === "string" ? [claims.aud] : claims.aud ?? []
   const email = named(claims.email)?.toLowerCase()
-  const expiresAt = claims.exp === undefined || !Number.isSafeInteger(claims.exp * 1000) ? undefined : claims.exp * 1000
+  const expiresAt = claims.exp === undefined || !Number.isSafeInteger(claims.exp) || !Number.isSafeInteger(claims.exp * 1000) ? undefined : claims.exp * 1000
+  const issuedAt = claims.iat === undefined || !Number.isSafeInteger(claims.iat) || !Number.isSafeInteger(claims.iat * 1000) ? undefined : claims.iat * 1000
+  const notBefore = claims.nbf === undefined ? undefined : Number.isSafeInteger(claims.nbf) && Number.isSafeInteger(claims.nbf * 1000) ? claims.nbf * 1000 : Number.NaN
+  const timingOk = expiresAt !== undefined && issuedAt !== undefined && expiresAt > issuedAt && issuedAt <= now + 60_000 && (notBefore === undefined || notBefore <= now + 60_000)
   return {
     expiresAt,
-    signatureOk: expiresAt !== undefined && expiresAt > now,
+    signatureOk: timingOk && expiresAt > now,
     issuerOk: claims.iss !== undefined && google.issuers.includes(claims.iss),
     audienceOk: audiences.length === 1 && audiences[0] === (audience === "native" ? google.serverClientId : google.clientId),
     nonce: claims.nonce,
