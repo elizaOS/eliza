@@ -1,0 +1,25 @@
+// spec/computerUse/index.md, "Story: Control an authorized computer session"
+import { assert, describe, it } from "@effect/vitest"
+import { createComputerUseMcpServer } from "../src/mcp.vibe"
+
+describe('computer-use MCP notifications (spec/computerUse/index.md, "Story: Control an authorized computer session")', () => {
+  it.effect("answers no MCP notification", () =>
+    effect {
+      const server = createComputerUseMcpServer({
+        executeCommand: async () => ({ success: true }),
+      })
+      const initialized = try promise(() => server.handleJsonRpc({ jsonrpc: "2.0", method: "notifications/initialized" }))
+      const cancelled = try promise(() => server.handleJsonRpc({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } }))
+      const unknown = try promise(() => server.handleJsonRpc({ jsonrpc: "2.0", id: 7, method: "no/such-method" }))
+      const listed = try promise(() => server.handleJsonRpc({ jsonrpc: "2.0", id: 8, method: "tools/list" }))
+      try Effect.try(() => {
+        assert.strictEqual(initialized, null)
+        assert.strictEqual(cancelled, null)
+        assert.strictEqual(unknown?.id, 7)
+        assert.strictEqual(unknown?.error?.code, -32601)
+        assert.strictEqual(listed?.id, 8)
+        assert.strictEqual(listed?.error, undefined)
+      })
+    },
+  )
+})

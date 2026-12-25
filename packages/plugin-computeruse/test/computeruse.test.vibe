@@ -877,7 +877,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const listResp = try promise(() => mcpServer.handleJsonRpc({ jsonrpc: "2.0", id: 1, method: "tools/list" }))
       const mcpBatch = try promise(() => dispatchComputerUseMcpTool(service, "computer_get_cursor_position", {}))
       try Effect.try(() => {
-        const tools = (listResp.result as { readonly tools: unknown[] }).tools
+        const tools = (listResp?.result as { readonly tools: unknown[] }).tools
         assert.ok(tools.length >= 25)
         assert.strictEqual(mcpBatch.success, true)
       })
