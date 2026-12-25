@@ -8,6 +8,7 @@ export type BooleanParseOptions = {
 }
 
 const normalize = (text: string): string => text.trim().toLowerCase()
+const vocabulary = (words: string[]): string[] => words.map(normalize).filter((word) => word !== "")
 
 export function parseBooleanValue(
   value: unknown,
@@ -17,8 +18,8 @@ export function parseBooleanValue(
   if (typeof value !== "string") return undefined
   const result = parseNormalizedBoolean(
     normalize(value),
-    options.truthy?.map(normalize) ?? defaultTruthy,
-    options.falsy?.map(normalize) ?? defaultFalsy,
+    options.truthy === undefined ? defaultTruthy : vocabulary(options.truthy),
+    options.falsy === undefined ? defaultFalsy : vocabulary(options.falsy),
   )
   return result === "BooleanAbsent" ? undefined : result === "BooleanTrue"
 }
