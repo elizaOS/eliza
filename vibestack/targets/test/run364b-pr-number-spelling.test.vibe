@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { resolveStage } from "../../alchemy.ts"
+
+it("No preview stages for a pull request number its spelling does not name", () => {
+  const stage = resolveStage({ cwd: "/tmp/project", env: { GITHUB_EVENT_NAME: "pull_request", PR_NUMBER: "0x10", USER: "ada" } })
+  assert.notStrictEqual(stage.kind, "preview")
+  const named = resolveStage({ cwd: "/tmp/project", env: { GITHUB_EVENT_NAME: "pull_request", PR_NUMBER: "42", USER: "ada" } })
+  assert.deepStrictEqual(named, { kind: "preview", stage: "pr-42", pr: 42 })
+})
