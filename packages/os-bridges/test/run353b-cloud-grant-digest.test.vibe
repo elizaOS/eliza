@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { cloudClient } from "../src/bridges/cloud.vibe"
+
+const client = (sha256: string) => cloudClient({
+  request: async () => ({ status: 200, grant: { id: "g1", size: 3, sha256 } }),
+  readGrant: async () => ({ data: "YWJj", done: true }),
+} as never)
+
+it("No granted cloud body returns whose digest differs", async () => {
+  let refused = false
+  try { await client("0".repeat(64)).request({ method: "GET", path: "/x" } as never) } catch { refused = true }
+  assert.strictEqual(refused, true)
+  const reply = await client("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad").request({ method: "GET", path: "/x" } as never)
+  assert.deepStrictEqual(Array.from(reply.body), [97, 98, 99])
+})
