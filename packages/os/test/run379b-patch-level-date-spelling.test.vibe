@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { patchLevel } from "../src/image/ota-records.vibe"
+
+it("A patch level reads past its date spelling", () => {
+  assert.strictEqual(patchLevel("2026/1/5"), 20260105)
+  assert.strictEqual(patchLevel(" 2026.01.05 "), 20260105)
+  assert.strictEqual(patchLevel("2026-\u206601-05"), 20260105)
+  assert.strictEqual(patchLevel("2026-\u206901-05"), 20260105)
+  assert.strictEqual(patchLevel("2026-02-30"), 0)
+})
