@@ -776,13 +776,17 @@ public final class VideoCopyEdits {
             != 1)
       throw new IOException("Pending video cleanup could not be confirmed");
     files(token);
-    String status = record.optString("binding").isEmpty() ? "not-started" : "failed";
+    String status = unsettledStatus(record);
     record.remove("pendingId")
     ;
     record.put("status", status)
     ;
     write(token, record);
     return receipt(token, status, null);
+  }
+  /** An explicit JSON null binding is no binding (not-started), not the word "null" optString returns. */
+  static String unsettledStatus(JSONObject record) {
+    return record.isNull("binding") || record.optString("binding").isEmpty() ? "not-started" : "failed";
   }
   private void retainSpace() throws Exception {
     if (directory.getUsableSpace() < VideoEditSpec.MAX_BYTES * 4)
