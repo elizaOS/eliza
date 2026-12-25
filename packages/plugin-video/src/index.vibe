@@ -80,6 +80,16 @@ module node {
     return { sourceRef: resolved, bytes }
   }
 
+  export async function localSourceVersion(path: string): Promise<string> {
+    try {
+      const resolved = await realpath(path)
+      const info = await stat(resolved)
+      return JSON.stringify([resolved, info.size, info.mtimeMs])
+    } catch {
+      return path
+    }
+  }
+
   /** @throws {never} */
   export function artifactCacheKey(sourceRef: string, job: string, formatName: string): string {
     return createHash("sha256").update(JSON.stringify([sourceRef, job, formatName])).digest("hex")
@@ -167,6 +177,7 @@ import {
   createTempCacheDir,
   ensureDir,
   inspect,
+  localSourceVersion,
   parseLocalVideoPath,
   readCachedBytes,
   readLocalFileChecked,
@@ -485,8 +496,9 @@ export class VideoService extends Service {
     formatName: string,
     produce: () => Uint8Array!unknown!never,
     signal?: AbortSignal,
+    cacheVersion?: string,
   ): Promise<Uint8Array> {
-    const key = artifactCacheKey(sourceRef, job, formatName)
+    const key = artifactCacheKey(cacheVersion === undefined ? sourceRef : `${sourceRef}\0${cacheVersion}`, job, formatName)
     const inMemory = this.#committedBytes.get(key)
     if (inMemory !== undefined) return Uint8Array.from(inMemory)
 
@@ -582,6 +594,7 @@ export class VideoService extends Service {
       "binary",
       () => map(readLocalVideo(source, this.#allowedLocalRoot), (loaded) => loaded.bytes),
       signal,
+      await localSourceVersion(localPath),
     )
   }
 
@@ -593,6 +606,7 @@ export class VideoService extends Service {
     }
     const sourceRef = url !== undefined ? url.href : localPath!
     const limit = requestedDownloadLimit(url !== undefined ? "DirectVideo" : "LocalVideo")
+    const version = url === undefined ? await localSourceVersion(localPath!) : undefined
     return this.#runCachedBytes(
       sourceRef,
       "ConvertMedia",
@@ -609,6 +623,7 @@ export class VideoService extends Service {
         return converted
       },
       signal,
+      version,
     )
   }
 
@@ -619,6 +634,7 @@ export class VideoService extends Service {
       throw new VideoFailure({ reason: "A video URL must use HTTPS." })
     }
     const sourceRef = url !== undefined ? url.href : localPath!
+    const version = url === undefined ? await localSourceVersion(localPath!) : undefined
     const bytes = await this.#runCachedBytes(
       sourceRef,
       "BuildTranscript",
@@ -628,12 +644,17 @@ export class VideoService extends Service {
         return new TextEncoder().encode(text)
       },
       signal,
+      version,
     )
     return new TextDecoder().decode(bytes)
   }
 
   async getRunState(source: string, job: VideoJob, formatName: string): Promise<VideoRun | undefined> {
-    const key = artifactCacheKey(canonicalSourceKey(source), job, formatName)
+    const sourceRef = canonicalSourceKey(source)
+    const version = approvedVideoSource(source) === undefined && parseLocalVideoPath(source) !== undefined
+      ? await localSourceVersion(sourceRef)
+      : undefined
+    const key = artifactCacheKey(version === undefined ? sourceRef : `${sourceRef}\0${version}`, job, formatName)
     const session = this.#sessions.get(key)
     return session === undefined ? undefined : session.state()
   }

@@ -63,6 +63,7 @@ module node {
     readonly ffmpegCalls: () => Promise<number>
     readonly setFfmpegFail: (shouldFail: boolean) => Promise<void>
     readonly listCacheEntries: () => Promise<readonly string[]>
+    readonly rewriteLocalClip: (contents: string) => Promise<void>
   }
 
   export async function withFakeFfmpegAndLocalClip(run: (env: LocalToolEnv) => Promise<void>): Promise<void> {
@@ -112,6 +113,9 @@ module node {
           } catch {
             return []
           }
+        },
+        rewriteLocalClip: async (contents: string) => {
+          await writeFile(localClip, Buffer.from(contents))
         },
       })
     } finally {
@@ -273,6 +277,15 @@ describe('Transcribe a video and reuse only completed work (spec/video/index.md,
         } finally {
           await secondService.stop()
         }
+
+        await env.rewriteLocalClip("fake-mp4-payload-bytes-v2-longer")
+        const redownloaded = await service.downloadVideo(env.localClip)
+        assert.strictEqual(new TextDecoder().decode(redownloaded), "fake-mp4-payload-bytes-v2-longer")
+        const reconverted = await service.convertMedia(env.localClip, "wav")
+        assert.strictEqual(new TextDecoder().decode(reconverted), "RIFFfake-mp4-payload-bytes-v2-longer")
+        const retranscript = await service.transcribe(env.localClip)
+        assert.strictEqual(retranscript, "Local clip spoken transcript")
+        assert.strictEqual(modelCalls, 2)
 
         const outsideRefused = await service.downloadVideo("/etc/hosts").catch((err: unknown) => err)
         assert.ok(outsideRefused instanceof VideoFailure)
