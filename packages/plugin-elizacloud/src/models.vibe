@@ -188,6 +188,7 @@ effect function executeAuthorizedPost<A>(
   fetchFn: typeof globalThis.fetch | undefined,
   acceptJson: boolean,
   read: (response: HttpClientResponse.HttpClientResponse) => A!CloudModelFailed,
+  timeoutMs: number = 60_000,
 ): A!CloudModelFailed {
   const layer = fetchFn === undefined
     ? Layer.merge(FetchHttpClient.layer, Layer.succeed(FetchHttpClient.RequestInit, { redirect: "error" }))
@@ -202,29 +203,38 @@ effect function executeAuthorizedPost<A>(
     const request = multipart
       ? HttpClientRequest.bodyFormData(accepted, body as FormData)
       : accepted.pipe(HttpClientRequest.bodyText(JSON.stringify(body), "application/json"))
-    const response = timeout(HttpClient.execute(request), "60 seconds") catch effect () => {
-      throw new CloudModelFailed({ stage, status: 0, detail: `Cloud ${stage} request failed.` })
+    // The bound covers reading the body, not just receiving the response
+    // head: a reply whose chunks stall after the headers would otherwise
+    // hold the caller past the timeout indefinitely.
+    const work = effect {
+      const response = try HttpClient.execute(request)
+      if (response.status < 200 || response.status >= 300) {
+        throw new CloudModelFailed({ stage, status: response.status, detail: `Cloud ${stage} returned HTTP ${response.status}.` })
+      }
+      return try read(response)
     }
-    if (response.status < 200 || response.status >= 300) {
-      throw new CloudModelFailed({ stage, status: response.status, detail: `Cloud ${stage} returned HTTP ${response.status}.` })
+    return timeout(work, timeoutMs) catch effect (failure) => {
+      throw failure instanceof CloudModelFailed
+        ? failure
+        : new CloudModelFailed({ stage, status: 0, detail: `Cloud ${stage} request failed.` })
     }
-    return try read(response)
   }
 }
 
-effect function executeAuthorizedJson(
+export effect function executeAuthorizedJson(
   url: string,
   key: Redacted.Redacted<SecretElizaCloudKey>,
   body: object | FormData,
   multipart: boolean,
   stage: string,
   fetchFn: typeof globalThis.fetch | undefined,
+  timeoutMs: number = 60_000,
 ): unknown!CloudModelFailed {
   return try executeAuthorizedPost(url, key, body, multipart, stage, fetchFn, true, (response) => effect {
     return response.json catch effect () => {
       throw new CloudModelFailed({ stage, status: response.status, detail: `Cloud ${stage} returned invalid JSON.` })
     }
-  })
+  }, timeoutMs)
 }
 
 effect function executeAuthorizedBinary(
