@@ -1,0 +1,77 @@
+// spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
+import { assert, it } from "@effect/vitest"
+import { todoServiceStateId, todoServiceStateText, todoServiceStateValue } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(todoServiceStateText("\u200b"), undefined)
+  assert.strictEqual(todoServiceStateText("\u2800"), undefined)
+  assert.strictEqual(todoServiceStateText("\uFFFC"), undefined)
+  assert.strictEqual(todoServiceStateText("\u{16FE4}"), undefined)
+  assert.strictEqual(todoServiceStateText("\u11A7"), undefined)
+  assert.strictEqual(todoServiceStateText("\u11FF"), undefined)
+  assert.strictEqual(todoServiceStateText("\u0301"), undefined)
+  assert.strictEqual(todoServiceStateText("\uFFFF"), undefined)
+  assert.strictEqual(todoServiceStateText("\uD800"), undefined)
+  assert.strictEqual(todoServiceStateText("\uE000"), undefined)
+  assert.strictEqual(todoServiceStateText("\u0378"), undefined)
+  assert.strictEqual(todoServiceStateText("e\u0301"), "e\u0301")
+  assert.strictEqual(todoServiceStateText("report\u200b"), "report")
+  assert.strictEqual(todoServiceStateText("Ana \u0301"), "Ana")
+  assert.strictEqual(todoServiceStateText("status"), "status")
+  assert.strictEqual(todoServiceStateText("class"), "class")
+  assert.strictEqual(todoServiceStateText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(todoServiceStateText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoServiceStateText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("return no to-do service state with blank-rendering edges", () => {
+  assert.strictEqual(todoServiceStateText("Ship it"), "Ship it")
+  assert.strictEqual(todoServiceStateText("\u200b"), undefined)
+  assert.strictEqual(todoServiceStateId("Ship it"), "Ship it")
+  const state = todoServiceStateValue({
+    todos: [
+      { todoId: 1, content: "\u200bShip it\u2800", todoStatus: "\u200bTodoPending" },
+      { todoId: 2, content: "\u2800", todoStatus: "TodoPending" },
+    ],
+    lastOutcome: "\u200bApplied",
+    previewIds: [1, 2],
+    clearPreviewed: true,
+  } as never)
+  assert.deepStrictEqual(state.todos.map((todo) => [todo.content, todo.todoStatus]), [["Ship it", "TodoPending"]])
+  assert.strictEqual(state.lastOutcome, "Applied")
+  assert.deepStrictEqual(state.previewIds, [1])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(todoServiceStateText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(todoServiceStateText("hello \u{E0100}"), "hello")
+  assert.strictEqual(todoServiceStateText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(todoServiceStateText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(todoServiceStateText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(todoServiceStateText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(todoServiceStateText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(todoServiceStateText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(todoServiceStateText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(todoServiceStateText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(todoServiceStateText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(todoServiceStateText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(todoServiceStateText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(todoServiceStateText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(todoServiceStateText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(todoServiceStateText("\u180B"), undefined)
+  assert.strictEqual(todoServiceStateText("\u034F"), undefined)
+})
+
+it("a dangling mark does not anchor a selector or extender", () => {
+  assert.strictEqual(todoServiceStateText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(todoServiceStateText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(todoServiceStateText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(todoServiceStateText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+
+it("a blank-only last outcome reads as unset", () => {
+  const state = todoServiceStateValue({ todos: [{ todoId: 1, content: "Ship it", todoStatus: "TodoPending" }], lastOutcome: "\u200b", previewIds: [1] } as never)
+  assert.strictEqual(state.lastOutcome, undefined)
+  const interior = todoServiceStateValue({ todos: [{ todoId: 1, content: "Ship it", todoStatus: "Todo\u200bPending" }], lastOutcome: "Applied", previewIds: [1] } as never)
+  assert.deepStrictEqual(interior.todos, [])
+})
