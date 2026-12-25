@@ -1,6 +1,7 @@
 // spec/calendar/actions.md, "Story: Ask when I am free and get openings from my real calendar"; spec/calendar/actions.md, "A free-time question reads exactly the asked window and answers only from a complete read"; spec/calendar/actions.md, "A morning-only question reads only that morning, from midnight to noon"; spec/calendar/actions.md, "A free-time question refuses only as before the window notes, and a note never changes the window read"; spec/calendar/actions.md, "A period is free only when no blocking event overlaps it"; spec/calendar/actions.md, "Openings are at most two quarter-hour starts of the asked length inside the window"
 import { alignedStart, eventBlocks, nextSearchStart, quarterHour, slotOffered } from "../../gen/calendar__actions.effect.vibe"
 import type { TimeWindow } from "../../gen/calendar__availability.effect.vibe"
+import { normalizeTimeZoneValue } from "@elizaos/core"
 import { addDaysToLocalDate, buildUtcDateFromLocalParts, getZonedDateParts, startOfCivilDay, type LocalDate, type CalendarEvent } from "@elizaos/plugin-calendar-client"
 
 export const dayMs = 86_400_000
@@ -87,10 +88,12 @@ export function openings(window: TimeWindow, durationMs: number, busy: TimeWindo
 }
 
 export function openingText(span: TimeWindow, timeZone: string): string {
+  const zone = normalizeTimeZoneValue(timeZone)
+  if (zone === undefined) return spanText(span, timeZone)
   try {
-    const day = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long", month: "long", day: "numeric" })
-    const clock = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" })
-    const zoneName = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "long" }).formatToParts(new Date(span.begin)).find((part) => part.type === "timeZoneName")?.value
+    const day = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "long", month: "long", day: "numeric" })
+    const clock = new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", minute: "2-digit" })
+    const zoneName = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "long" }).formatToParts(new Date(span.begin)).find((part) => part.type === "timeZoneName")?.value
     const [startDay, endDay] = [day.format(new Date(span.begin)), day.format(new Date(span.finish))]
     const end = `${endDay === startDay ? "" : `${endDay}, `}${clock.format(new Date(span.finish))}`
     return `${startDay}, from ${clock.format(new Date(span.begin))} to ${end}${zoneName === undefined ? "" : ` ${zoneName}`}`
@@ -100,8 +103,10 @@ export function openingText(span: TimeWindow, timeZone: string): string {
 }
 
 export function spanText(span: TimeWindow, timeZone: string): string {
+  const zone = normalizeTimeZoneValue(timeZone)
+  if (zone === undefined) return `${new Date(span.begin).toISOString()} to ${new Date(span.finish).toISOString()}`
   try {
-    return new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" })
+    return new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" })
       .formatRange(new Date(span.begin), new Date(span.finish))
   } catch {
     return `${new Date(span.begin).toISOString()} to ${new Date(span.finish).toISOString()}`
