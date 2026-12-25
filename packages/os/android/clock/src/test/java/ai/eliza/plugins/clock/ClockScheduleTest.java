@@ -42,6 +42,9 @@ public class ClockScheduleTest {
 
     @Test public void anAlarmTenMinutesPastItsTimeIsMissedAndATimerAlwaysRings() {
         long due = at("2026-12-01T12:00:00Z");
+        assertFalse(ClockSchedule.audible("alarm", due, due - 3_600_000));
+        assertFalse(ClockSchedule.audible("alarm", due, due - 1));
+        assertTrue(ClockSchedule.audible("alarm", due, due));
         assertTrue(ClockSchedule.audible("alarm", due, due + ClockSchedule.MISSED_AFTER_MS - 1));
         assertFalse(ClockSchedule.audible("alarm", due, due + ClockSchedule.MISSED_AFTER_MS));
         assertTrue(ClockSchedule.audible("timer", due, due + 3_600_000));
