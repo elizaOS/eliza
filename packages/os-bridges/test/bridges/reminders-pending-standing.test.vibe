@@ -1,0 +1,54 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import {
+  reminderStanding,
+  remindersClient,
+  type AndroidReminderRecord,
+  type AndroidRemindersPlugin,
+} from "../../src/bridges/reminders.vibe"
+
+const pending: AndroidReminderRecord = {
+  id: "reminder-1",
+  title: "Water the plants",
+  body: "",
+  occurrenceId: "occurrence-1",
+  target: {
+    sourceId: "source-1",
+    sourceRevision: "source-revision-1",
+    reminderId: "reminder-1",
+    occurrenceId: "occurrence-1",
+    revision: "revision-1",
+  },
+  createdAt: 1765000000000,
+  at: 1765100000000,
+  dueAt: 1765100000000,
+  alertMinutes: null,
+  status: "pending",
+  mode: "inexact",
+  history: [],
+}
+
+it.effect('A dated reminder the device still holds as pending stands as stored and scheduled, so it can be rescheduled (spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot")', () => effect {
+  let scheduled = 0
+  const plugin = {
+    listReminders: async () => ({ reminders: [pending], notificationsEnabled: true }),
+    scheduleReminder: async (input: { id: string; at: number }) => {
+      scheduled += 1
+      return { id: input.id, status: "scheduled" as const, at: input.at, mode: "inexact" as const, message: "Scheduled" }
+    },
+  } as unknown as AndroidRemindersPlugin
+
+  const result = try promise(() =>
+    remindersClient({ plugin }).schedule({ id: "reminder-1", title: "Water the plants", at: 1765200000000 }),
+  )
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(reminderStanding(pending), {
+      kind: "Stored",
+      status: "StoredScheduled",
+      deletion: "NotDeleting",
+    })
+    assert.deepStrictEqual(result.status, "scheduled")
+    assert.deepStrictEqual(scheduled, 1)
+  })
+})
