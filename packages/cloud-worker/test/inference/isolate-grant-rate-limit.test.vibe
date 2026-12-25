@@ -334,4 +334,58 @@ describe("readOnlyInferenceGrant isolate cache shared rate-limit budget", () => 
     await drain()
     assert.strictEqual(reopened.kind, "allowed")
   })
+
+  it("preserves in-flight pending accounting when rotating more than 4096 counters", async () => {
+    for (const drainDuringRotation of [true, false]) {
+      const now = Date.now()
+      const fake = makeFakeInferenceCache()
+      const digest = drainDuringRotation ? "cred-lru-idle-rotate" : "cred-lru-pending-rotate"
+      const hotIp = drainDuringRotation ? "203.0.113.200" : "203.0.113.201"
+      fake.seedSessionGrant(digest, "user-lru", "org-lru", now, "ProMonthly")
+
+      const hotDeferred: Array<() => Promise<void>> = []
+      const callHot = () =>
+        readOnlyInferenceGrant({
+          cache: fake.cache,
+          credential: { kind: "session", digest },
+          now,
+          rate: { ingress: { subject: hotIp, limit: 3 } },
+          waitUntil: (start) => { hotDeferred.push(start) },
+          refresh: neverRefresh,
+        })
+
+      // Queue two unlanded increments for hotIp (limit = 3 -> pending = 2)
+      assert.strictEqual((await callHot()).kind, "allowed")
+      assert.strictEqual((await callHot()).kind, "allowed")
+
+      // Rotate > isolateCounterMaxEntries (4096) distinct ingress counters before hotDeferred settles
+      const rotateDeferred: Array<() => Promise<void>> = []
+      for (let i = 0; i < 4100; i++) {
+        const res = await readOnlyInferenceGrant({
+          cache: fake.cache,
+          credential: { kind: "session", digest },
+          now,
+          rate: { ingress: { subject: `10.${(i >> 8) & 255}.${i & 255}.1`, limit: 10 } },
+          waitUntil: (start) => { rotateDeferred.push(start) },
+          refresh: neverRefresh,
+        })
+        assert.strictEqual(res.kind, "allowed")
+        if (drainDuringRotation) {
+          await Promise.all(rotateDeferred.splice(0).map((fn) => fn()))
+        }
+      }
+
+      // Re-admitting hotIp while its two increments are still pending must compute
+      // observedRem = 3 - 1 - 2 = 0 and must NOT cache extra isolate hits
+      const third = await callHot()
+      assert.strictEqual(third.kind, "allowed")
+      const evalsBeforeFourth = fake.readEvalCalls
+      await callHot()
+      assert.isAbove(fake.readEvalCalls, evalsBeforeFourth)
+
+      await Promise.all([...hotDeferred.splice(0), ...rotateDeferred.splice(0)].map((fn) => fn()))
+      const denied = await callHot()
+      assert.strictEqual(denied.kind, "denied")
+    }
+  })
 })

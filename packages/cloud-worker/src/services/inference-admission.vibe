@@ -452,6 +452,12 @@ interface IsolateCounterBudget {
   lastGrantSeq: number
 }
 
+interface IsolateCounterRef {
+  readonly map: Map<string, IsolateCounterBudget>
+  readonly slot: string
+  readonly budget: IsolateCounterBudget
+}
+
 let isolateCounterSeq = 0
 const scopedIsolateGrants = new Map<string, Map<string, IsolateGrantEntry>>()
 const unScopedIsolateGrants = new WeakMap<InferenceCache, Map<string, Map<string, IsolateGrantEntry>>>()
@@ -468,36 +474,53 @@ function isolateCounterStore(cache: InferenceCache, counterKey: string): { reado
   return { map, slot: counterKey }
 }
 
-function getIsolateCounter(cache: InferenceCache, counterKey: string): IsolateCounterBudget | undefined {
+function getIsolateCounterRef(cache: InferenceCache, counterKey: string): IsolateCounterRef | undefined {
   const { map, slot } = isolateCounterStore(cache, counterKey)
   const budget = map.get(slot)
   if (budget !== undefined) {
     map.delete(slot)
     map.set(slot, budget)
+    return { map, slot, budget }
   }
-  return budget
+  return undefined
 }
 
-function upsertIsolateCounter(cache: InferenceCache, counterKey: string): IsolateCounterBudget {
+function evictIdleIsolateCounters(map: Map<string, IsolateCounterBudget>): void {
+  if (map.size < isolateCounterMaxEntries) return
+  // Never evict budgets with in-flight pending increments; releaseIsolateCounter
+  // trims any temporary burst overflow once pending drops back to 0.
+  for (const [key, entry] of map) {
+    if (entry.pending === 0) {
+      map.delete(key)
+      if (map.size < isolateCounterMaxEntries) return
+    }
+  }
+}
+
+function releaseIsolateCounter(ref: IsolateCounterRef): void {
+  ref.budget.pending = Math.max(0, ref.budget.pending - 1)
+  if (ref.budget.pending === 0 && ref.map.size > isolateCounterMaxEntries && ref.map.get(ref.slot) === ref.budget) {
+    ref.map.delete(ref.slot)
+  }
+}
+
+function upsertIsolateCounter(cache: InferenceCache, counterKey: string): IsolateCounterRef {
   const { map, slot } = isolateCounterStore(cache, counterKey)
   let budget = map.get(slot)
   if (budget !== undefined) {
     map.delete(slot)
     map.set(slot, budget)
-    return budget
+    return { map, slot, budget }
   }
-  if (map.size >= isolateCounterMaxEntries) {
-    const oldest = map.keys().next().value
-    if (oldest !== undefined) map.delete(oldest)
-  }
+  evictIdleIsolateCounters(map)
   budget = { remaining: 0, pending: 0, lastGrantSeq: 0 }
   map.set(slot, budget)
-  return budget
+  return { map, slot, budget }
 }
 
 function exhaustIsolateCounter(cache: InferenceCache, counterKey: string): void {
-  const budget = getIsolateCounter(cache, counterKey)
-  if (budget !== undefined) budget.remaining = 0
+  const ref = getIsolateCounterRef(cache, counterKey)
+  if (ref !== undefined) ref.budget.remaining = 0
 }
 
 function isolateGrantStore(cache: InferenceCache, key: string): { readonly map: Map<string, Map<string, IsolateGrantEntry>>; readonly slot: string } {
@@ -614,30 +637,30 @@ async function observedDecision(input: ReadOnlyGrant, revalidated: boolean): Pro
         if (rate !== undefined && (!input.rate?.complimentaryComputeRoute || hit.grant.complimentaryCompute !== true)) {
           hitCounters.push(planPrefix + hit.grant.caller.organizationId)
         }
-        const hitBudgets: IsolateCounterBudget[] = []
+        const hitRefs: IsolateCounterRef[] = []
         let countersAllowHit = true
         for (const counterKey of hitCounters) {
-          const budget = getIsolateCounter(input.cache, counterKey)
-          if (budget === undefined || budget.remaining <= 0) {
+          const ref = getIsolateCounterRef(input.cache, counterKey)
+          if (ref === undefined || ref.budget.remaining <= 0) {
             countersAllowHit = false
             break
           }
-          hitBudgets.push(budget)
+          hitRefs.push(ref)
         }
         if (countersAllowHit) {
           hit.localHits += 1
           if (hitCounters.length > 0) {
             const seq = ++isolateCounterSeq
-            for (const budget of hitBudgets) {
-              budget.remaining -= 1
-              budget.pending += 1
-              budget.lastGrantSeq = seq
+            for (const ref of hitRefs) {
+              ref.budget.remaining -= 1
+              ref.budget.pending += 1
+              ref.budget.lastGrantSeq = seq
             }
             input.waitUntil(async () => {
               try {
                 await input.cache.command(["EVAL", countObservedRates, hitCounters.length, ...hitCounters, minute])
               } finally {
-                for (const budget of hitBudgets) budget.pending = Math.max(0, budget.pending - 1)
+                for (const ref of hitRefs) releaseIsolateCounter(ref)
               }
             })
           }
@@ -703,26 +726,26 @@ async function observedDecision(input: ReadOnlyGrant, revalidated: boolean): Pro
   if (rate !== undefined && usable && (!input.rate?.complimentaryComputeRoute || grant.complimentaryCompute !== true) && limited === 0) counters.push(planPrefix + grant.caller.organizationId)
   let sharedRemaining = rawHeadroom < 0 ? isolateGrantMaxLocalHits : Math.max(0, rawHeadroom - 1)
   if (counters.length > 0) {
-    const missBudgets: IsolateCounterBudget[] = []
+    const missRefs: IsolateCounterRef[] = []
     const seq = ++isolateCounterSeq
     for (const counterKey of counters) {
-      const budget = upsertIsolateCounter(input.cache, counterKey)
+      const ref = upsertIsolateCounter(input.cache, counterKey)
       if (limited === 0 && usable) {
-        const observedRem = rawHeadroom < 0 ? isolateGrantMaxLocalHits : Math.max(0, rawHeadroom - 1 - budget.pending)
-        budget.remaining = budget.lastGrantSeq > preEvalSeq ? Math.min(budget.remaining, observedRem) : observedRem
-        if (budget.remaining < sharedRemaining) sharedRemaining = budget.remaining
+        const observedRem = rawHeadroom < 0 ? isolateGrantMaxLocalHits : Math.max(0, rawHeadroom - 1 - ref.budget.pending)
+        ref.budget.remaining = ref.budget.lastGrantSeq > preEvalSeq ? Math.min(ref.budget.remaining, observedRem) : observedRem
+        if (ref.budget.remaining < sharedRemaining) sharedRemaining = ref.budget.remaining
       } else {
-        budget.remaining = Math.max(0, budget.remaining - 1)
+        ref.budget.remaining = Math.max(0, ref.budget.remaining - 1)
       }
-      budget.pending += 1
-      budget.lastGrantSeq = seq
-      missBudgets.push(budget)
+      ref.budget.pending += 1
+      ref.budget.lastGrantSeq = seq
+      missRefs.push(ref)
     }
     input.waitUntil(async () => {
       try {
         await input.cache.command(["EVAL", countObservedRates, counters.length, ...counters, minute])
       } finally {
-        for (const budget of missBudgets) budget.pending = Math.max(0, budget.pending - 1)
+        for (const ref of missRefs) releaseIsolateCounter(ref)
       }
     })
   }
