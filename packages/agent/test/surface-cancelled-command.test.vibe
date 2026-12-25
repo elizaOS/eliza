@@ -1,0 +1,45 @@
+// spec/agent/surfaceChannel.md, "Story: Retire delivered page commands without repeating a possible effect"
+import { assert, it } from "@effect/vitest"
+import { createSurfaceClient } from "../src/client/surface-client.vibe"
+
+it("runs no command a pull cancels in the same reply that hands it over", async () => {
+  const handled: unknown[] = []
+  const replies: unknown[] = []
+  let pulls = 0
+  const client = await createSurfaceClient({
+    clientId: "test-client",
+    epoch: 1,
+    handleCommand: async (input) => {
+      handled.push(input)
+      return { done: true }
+    },
+    request: async (path, body) => {
+      if (path === "/api/surface/connect") return { connectionId: "connection-1" }
+      if (path === "/api/surface/pull") {
+        pulls += 1
+        if (pulls === 1) {
+          return {
+            command: { id: "command-1", sequence: 1, effect: true, expiresAt: Date.now() + 1_000, input: { open: "notes" } },
+            cancellations: ["command-1"],
+          }
+        }
+        return new Promise(() => undefined)
+      }
+      if (path === "/api/surface/reply") {
+        replies.push(body)
+        return {}
+      }
+      return {}
+    },
+  })
+  for (let attempt = 0; attempt < 100 && replies.length === 0; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  await client.close()
+  assert.deepStrictEqual(handled, [])
+  assert.deepStrictEqual(replies, [{
+    connectionId: "connection-1",
+    id: "command-1",
+    error: { code: "STALE_REF", message: "Surface command cancelled before dispatch" },
+  }])
+})

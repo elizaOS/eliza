@@ -83,9 +83,10 @@ effect function perform(options: SurfaceClientOptions, command: Command, remaini
   return Option.getOrElse(answered, () => failed(command.effect ? "UNCERTAIN_OUTCOME" : "STALE_REF", "Surface command context ended"))
 }
 
-effect function execute(options: SurfaceClientOptions, connection: Connection, command: Command): void!SurfaceTransport {
+effect function execute(options: SurfaceClientOptions, connection: Connection, command: Command, cancelled = false): void!SurfaceTransport {
   const remaining = command.expiresAt - (try Clock.currentTimeMillis)
-  const reply = remaining <= 0 ? failed("STALE_REF", "Surface command expired before dispatch") : try perform(options, command, remaining)
+  const reply = cancelled ? failed("STALE_REF", "Surface command cancelled before dispatch")
+    : remaining <= 0 ? failed("STALE_REF", "Surface command expired before dispatch") : try perform(options, command, remaining)
   try callTolerant(options.request, "/api/surface/reply", { ...connection, id: command.id, ...reply })
 }
 
@@ -109,7 +110,7 @@ effect function pullLoop(
     sequence = command.sequence
     const cancel = Deferred.makeUnsafe<void>()
     active.set(command.id, cancel)
-    const run = Effect.catch(raceFirst(execute(options, connection, command), Deferred.await(cancel)), (error) => Deferred.fail(ended, error))
+    const run = Effect.catch(raceFirst(execute(options, connection, command, pulled.cancellations.includes(command.id)), Deferred.await(cancel)), (error) => Deferred.fail(ended, error))
     fork ensuring(run, sync(() => active.delete(command.id)))
   }
 }
