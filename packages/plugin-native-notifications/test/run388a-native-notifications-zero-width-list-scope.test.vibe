@@ -1,0 +1,28 @@
+import { assert, describe, it } from "@effect/vitest"
+import { listMirroredNotifications, mirroredScope } from "../src/index.vibe"
+
+describe("listMirroredNotifications zero-width scope", () => {
+  it.effect("lists mirrored notices under the scope its zero-width characters hide", effect () => {
+    const device = {
+      mirrorStatus: async () => ({
+        revision: "mirror-rev-1", enabled: true, accessGranted: true, connected: true,
+        paused: false, history: true, historyUnavailable: false, apps: [],
+      }),
+      list: async () => ({ items: [], scope: "own\u200ber\u2066\u2069\u206a\ufe0f" }),
+    }
+    const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, device as never)
+    const rows = { ...device, list: async () => ({ items: [{ id: "n1", revision: "r1", source: "own", appLabel: "Mail", title: "hi", text: "body", redacted: false }], scope: "own\u200ber\u2066" }) }
+    const withRows = try listMirroredNotifications({ unlocked: true, foreground: true }, rows as never)
+    const blank = { ...device, list: async () => ({ items: [], scope: "\u200b\u2066\u2069" }) }
+    const blankListed = try listMirroredNotifications({ unlocked: true, foreground: true }, blank as never)
+    try Effect.try(() => {
+      assert.strictEqual(listed.scope, "")
+      assert.strictEqual(withRows.scope, "")
+      assert.strictEqual(mirroredScope("owner"), "owner")
+      assert.strictEqual(withRows.items.length, 1)
+      assert.strictEqual(withRows.totalRows, 1)
+      assert.strictEqual(blankListed.scope, "")
+      assert.strictEqual(mirroredScope("\u200b"), "")
+    })
+  })
+})
