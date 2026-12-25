@@ -22,7 +22,7 @@ export const QUIET_ERROR_CODES: ReadonlySet<string> = new Set([
   "TURN_ABORTED",
 ])
 
-const PROVIDER_THROTTLE_PATTERN = /too many requests|rate[ _-]?limit|tokens? per minute|requests? per minute|\b429\b/i
+const PROVIDER_THROTTLE_PATTERN = /too[ _-]many[ _-]requests|rate[ _-]?limit|tokens? per minute|requests? per minute|\b429\b/i
 
 export function isProviderThrottleReport(
   entry: Pick<ReportedError, "message" | "context">,
@@ -32,7 +32,7 @@ export function isProviderThrottleReport(
   if (!context) return false
   const status = (context as { status?: unknown }).status
     ?? (context as { providerError?: { status?: unknown } }).providerError?.status
-  return status === 429
+  return status === 429 || status === "429"
 }
 
 function emptyResult(): ProviderResult {
