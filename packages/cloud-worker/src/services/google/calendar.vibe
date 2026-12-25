@@ -398,16 +398,26 @@ effect function eventBody(fields: Fields): EventBody!Refused {
   return body
 }
 
+function calendarStampValid(stamp: string, allDay: boolean): boolean {
+  if (!(allDay ? /^\d{8}$/ : /^\d{8}T\d{6}Z$/).test(stamp)) return false
+  const year = Number(stamp.slice(0, 4))
+  const month = Number(stamp.slice(4, 6))
+  const day = Number(stamp.slice(6, 8))
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
+  if (days === undefined || day < 1 || day > days) return false
+  return allDay || (Number(stamp.slice(9, 11)) <= 23 && Number(stamp.slice(11, 13)) <= 59 && Number(stamp.slice(13, 15)) <= 60)
+}
+
 function recurrenceLines(body: typeof CreateBody.Type): readonly string[] | null | undefined {
   if (body.recurrence === undefined) return undefined
   const [rule, ...exceptions] = body.recurrence
   const parts = rule === undefined ? null : reviewedRule.exec(rule)
   const allDay = body.allDay === true
-  const calendarStamp = allDay ? /^\d{8}$/ : /^\d{8}T\d{6}Z$/
-  if (rule === undefined || parts === null || (parts[1] !== undefined && !calendarStamp.test(parts[1])) ||
+  if (rule === undefined || parts === null || (parts[1] !== undefined && !calendarStampValid(parts[1], allDay)) ||
     (!allDay && body.timeZone === undefined) || exceptions.some((line) => {
       const match = reviewedException.exec(line)
-      return match === null || (match[1] !== undefined) !== allDay || !calendarStamp.test(match[2] ?? "")
+      return match === null || (match[1] !== undefined) !== allDay || !calendarStampValid(match[2] ?? "", allDay)
     })) return null
   return [rule, ...[...new Set(exceptions)].sort()]
 }

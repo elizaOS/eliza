@@ -4559,6 +4559,8 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
     const unzoned = try create("calendar-series-02", timed)
     google.switches.dropNextChangeReply = true
     const recovered = try create("calendar-series-02", { ...timed, timeZone: "Europe/Berlin" })
+    const impossibleUntil = try create("calendar-series-03", { ...day, recurrence: ["RRULE:FREQ=DAILY;UNTIL=20260230"] })
+    const impossibleException = try create("calendar-series-04", { ...timed, timeZone: "Europe/Berlin", recurrence: ["RRULE:FREQ=WEEKLY;UNTIL=20261231T246060Z", "EXDATE:20261301T090000Z"] })
     const written = (reply: typeof made) => (reply.body as { readonly event: { readonly externalId: string; readonly recurrence: readonly string[]; readonly etag: string } }).event
     const patch = try cloud.call(`${calendarBase}/events/${written(made).externalId}`, {
       method: "PATCH", headers: { ...headers, "if-match": written(made).etag }, json: { recurrence: ["RRULE:FREQ=WEEKLY"] },
@@ -4575,6 +4577,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
       conflict: [conflict.status, calendarRefusal(conflict.body)],
       unzoned: [unzoned.status, calendarRefusal(unzoned.body)],
       recovered: [recovered.status, written(recovered).recurrence],
+      impossible: [impossibleUntil.status, calendarRefusal(impossibleUntil.body), impossibleException.status, calendarRefusal(impossibleException.body)],
       patches: google.calls.filter((call) => call.method === "PATCH").length,
       inserts: google.calls.filter((call) => call.method === "POST" && call.path.endsWith("/events")).length,
       patch: patch.status,
@@ -4586,6 +4589,7 @@ describe("WP8 Managed Google: calendar (spec/cloud/services/google/calendar.md)"
       conflict: [409, ["idempotency_conflict", undefined, "not_accepted"]],
       unzoned: [400, ["invalid_request", "unsupported_field", "not_accepted"]],
       recovered: [201, timed.recurrence],
+      impossible: [400, ["invalid_request", "unsupported_field", "not_accepted"], 400, ["invalid_request", "unsupported_field", "not_accepted"]],
       patches: 0,
       inserts: 2,
       patch: 400,
