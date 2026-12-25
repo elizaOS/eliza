@@ -1,26 +1,103 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
-function isValidEmailDomain(domain: string): boolean {
-  if (domain.length < 3 || domain.startsWith(".") || domain.endsWith(".")) return false
+
+// Blank-rendering, format and control characters are refused, never
+// stripped: an address is an identity, so removing a character that
+// renders as nothing would silently retarget it at a different mailbox.
+const BLANK_RENDERING_EMAIL_CHARACTERS =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u180E\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Cc}]/u
+const ORPHAN_EMAIL_MARK = /(?<![\p{L}\p{N}])\p{M}/u
+// An internationalised local part is preserved exactly as written: the
+// atom punctuation plus Unicode letters, numbers and their marks. The
+// domain is the same without the atom punctuation, plus the hyphen.
+const EMAIL_LOCAL_ATOM = /^(?:[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]|[\p{L}\p{N}\p{M}])+$/u
+const EMAIL_DOMAIN_LABEL = /^(?:[A-Za-z0-9-]|[\p{L}\p{N}\p{M}])+$/u
+
+function codePointLength(value: string): number {
+  return [...value].length
+}
+
+/**
+ * Read one email address through one reader, without retargeting it.
+ * Surrounding ASCII-whitespace padding is trimmed and the ASCII
+ * letters of the domain
+ * are lower-cased, because a domain is case-insensitive. Everything
+ * else is preserved exactly as written: the local part keeps its case
+ * and a valid internationalised address (Unicode letters, numbers and
+ * marks in the local part or the domain) reads back as itself.
+ *
+ * Compatibility and fullwidth spellings are refused, never folded: a
+ * ligature, a circled digit, a small or fullwidth commercial at, a
+ * superscript or a fullwidth letter names a different string from the
+ * ASCII address it would fold to, so folding it would silently
+ * retarget the address at another mailbox. A single character that
+ * canonicalises to a different single character (the Kelvin sign for
+ * K, for example) is refused for the same reason; a canonically
+ * decomposed spelling such as a letter plus its combining mark is
+ * preserved as written.
+ *
+ * Returns undefined when the value names no address: blank or
+ * blank-rendering, a local part over 64 characters or holding a
+ * character an atom cannot hold, a leading, trailing or doubled dot, a
+ * domain that is not at least two hyphen-safe labels of at most 63
+ * characters, a final label under two characters or holding no letter,
+ * or a whole address over 254 characters, so each caller keeps its own
+ * fallback.
+ */
+export function normalizeEmailAddressValue(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  // Only ASCII whitespace counts as padding: a byte-order mark or a
+  // no-break space touching the address is refused below, not trimmed
+  // away as if it were padding.
+  const plain = value.replace(/^[ \t\n\r\f\v]+/, "").replace(/[ \t\n\r\f\v]+$/, "")
+  if (plain.length === 0 || codePointLength(plain) > 254) return undefined
+  if (BLANK_RENDERING_EMAIL_CHARACTERS.test(plain) || ORPHAN_EMAIL_MARK.test(plain)) {
+    return undefined
+  }
+  // Refuse compatibility spellings instead of folding them into a
+  // different address: NFKC differing from NFC means some character
+  // only reaches its ASCII reading through compatibility folding.
+  if (plain.normalize("NFKC") !== plain.normalize("NFC")) return undefined
+  for (const char of plain) {
+    const canonical = char.normalize("NFC")
+    if (canonical !== char && codePointLength(canonical) === 1) return undefined
+  }
+  const at = plain.indexOf("@")
+  if (at <= 0 || at !== plain.lastIndexOf("@")) return undefined
+  const local = plain.slice(0, at)
+  const domain = plain.slice(at + 1)
+  if (
+    codePointLength(local) > 64
+    || local.startsWith(".")
+    || local.endsWith(".")
+    || local.includes("..")
+    || !EMAIL_LOCAL_ATOM.test(local)
+  ) {
+    return undefined
+  }
+  if (codePointLength(domain) < 4 || codePointLength(domain) > 253) return undefined
   const labels = domain.split(".")
-  if (labels.length < 2) return false
+  if (labels.length < 2) return undefined
   for (const label of labels) {
-    if (label.length === 0 || label.startsWith("-") || label.endsWith("-")) return false
-    for (let i = 0; i < label.length; i += 1) {
-      const code = label.charCodeAt(i)
-      if (!isDomainChar(code) || code === 46) return false
+    if (
+      label.length === 0
+      || codePointLength(label) > 63
+      || label.startsWith("-")
+      || label.endsWith("-")
+      || !EMAIL_DOMAIN_LABEL.test(label)
+    ) {
+      return undefined
     }
   }
-  return true
+  const finalLabel = labels[labels.length - 1] ?? ""
+  if (codePointLength(finalLabel) < 2 || !/\p{L}/u.test(finalLabel)) return undefined
+  // Only the domain is case-folded, and only its ASCII letters: the
+  // local part and any internationalised domain letters keep the exact
+  // spelling they were written with.
+  return `${local}@${domain.replace(/[A-Z]/g, (letter) => letter.toLowerCase())}`
 }
 
 export function basicEmailValid(value: string): boolean {
-  const at = value.indexOf("@")
-  if (at <= 0 || at !== value.lastIndexOf("@")) return false
-  if (containsAsciiWhitespace(value)) return false
-  const local = value.slice(0, at)
-  if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) return false
-  const domain = value.slice(at + 1)
-  return isValidEmailDomain(domain)
+  return normalizeEmailAddressValue(value) !== undefined
 }
 
 export function findBasicEmailSpans(
@@ -90,23 +167,6 @@ function afterUriScheme(text: string, start: number): boolean {
   }
   const initial = text.charCodeAt(schemeStart + 1)
   return (initial >= 65 && initial <= 90) || (initial >= 97 && initial <= 122)
-}
-
-function containsAsciiWhitespace(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i)
-    if (
-      code === 9
-      || code === 10
-      || code === 11
-      || code === 12
-      || code === 13
-      || code === 32
-    ) {
-      return true
-    }
-  }
-  return false
 }
 
 function isEmailAtomChar(code: number): boolean {

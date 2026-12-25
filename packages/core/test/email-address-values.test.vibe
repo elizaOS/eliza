@@ -1,0 +1,122 @@
+import { assert, it } from "@effect/vitest"
+import { basicEmailValid, normalizeEmailAddressValue } from "../src/security/basic-email.vibe"
+
+it("email addresses read through one reader without retargeting the local part", () => {
+  for (const spelling of [
+    "ana@example.com",
+    " ana@example.com ",
+    "\tana@example.com\n",
+  ]) {
+    assert.strictEqual(normalizeEmailAddressValue(spelling), "ana@example.com", JSON.stringify(spelling))
+  }
+  // Only the domain is case-folded: the local part keeps its case.
+  assert.strictEqual(normalizeEmailAddressValue("ANA@Example.COM"), "ANA@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("Ana.Lee@Example.COM"), "Ana.Lee@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("ana+tag@sub-1.example.co.uk"), "ana+tag@sub-1.example.co.uk")
+  assert.strictEqual(normalizeEmailAddressValue("o'brien@example.com"), "o'brien@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("/billing//west@example.test"), "/billing//west@example.test")
+  assert.strictEqual(normalizeEmailAddressValue("ana@xn--nxasmq6b.example"), "ana@xn--nxasmq6b.example")
+  assert.strictEqual(normalizeEmailAddressValue("a@b.co"), "a@b.co")
+})
+
+it("valid internationalised addresses are preserved exactly as written", () => {
+  assert.strictEqual(normalizeEmailAddressValue("áná@example.com"), "áná@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("ÁNÁ@Example.COM"), "ÁNÁ@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("ana@exámple.com"), "ana@exámple.com")
+  assert.strictEqual(normalizeEmailAddressValue("用户@example.com"), "用户@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("ana@例子.中国"), "ana@例子.中国")
+  // A canonically decomposed spelling stays decomposed, never rewritten.
+  assert.strictEqual(
+    normalizeEmailAddressValue("a\u0301na\u0301@example.com"),
+    "a\u0301na\u0301@example.com",
+  )
+  assert.isTrue(basicEmailValid("áná@example.com"))
+  assert.isTrue(basicEmailValid("ana@exámple.com"))
+})
+
+it("email addresses refuse spellings that name no address", () => {
+  for (const spelling of [
+    "",
+    "   ",
+    "ana.example.com",
+    "ana@@example.com",
+    "@example.com",
+    "ana@",
+    "ana@example",
+    "ana@example.c",
+    "ana@example.123",
+    "ana@example.\u0661\u0662\u0663",
+    "ana@127.0.0.1",
+    ".ana@example.com",
+    "ana.@example.com",
+    "ana..lee@example.com",
+    "ana@.example.com",
+    "ana@example.com.",
+    "ana@a..b",
+    "ana@-example.com",
+    "ana@example-.com",
+    "ana@example.com/path",
+    "ana lee@example.com",
+    "ana@exam ple.com",
+    "ana\u200b@example.com",
+    "\ufeffana@example.com",
+    "\u00A0ana@example.com",
+    "\u200bana@example.com",
+    "ana@example\u200b.com",
+    "\u0301ana@example.com",
+    "ana@\u0301example.com",
+    '"ana"@example.com',
+    "ana@[127.0.0.1]",
+    "a".repeat(65) + "@example.com",
+    "ana@" + "a".repeat(64) + ".com",
+    "ana@example.com\r\nBcc: x@y.zz",
+    "ana\u0007@example.com",
+    "ana@exam_ple.com",
+    "\u{1F600}@example.com",
+    "ana@\u{1F600}.com",
+  ]) {
+    assert.strictEqual(normalizeEmailAddressValue(spelling), undefined, JSON.stringify(spelling))
+    assert.isFalse(basicEmailValid(spelling), JSON.stringify(spelling))
+  }
+  assert.strictEqual(normalizeEmailAddressValue(undefined), undefined)
+  assert.strictEqual(normalizeEmailAddressValue(null), undefined)
+  assert.strictEqual(normalizeEmailAddressValue(42), undefined)
+})
+
+it("basicEmailValid keeps ordinary addresses valid", () => {
+  assert.isTrue(basicEmailValid("alice@example.com"))
+  assert.isTrue(basicEmailValid("alice+tag@sub-1.example.co.uk"))
+  assert.isTrue(basicEmailValid("/billing//west@example.test"))
+})
+
+it("basicEmailValid accepts padded spellings but refuses fullwidth ones", () => {
+  assert.isTrue(basicEmailValid(" ana@example.com "))
+  assert.isTrue(basicEmailValid("\tana@example.com\n"))
+  assert.isFalse(basicEmailValid("ａｎａ＠example.com"))
+  assert.isFalse(basicEmailValid("ana lee@example.com"))
+})
+
+it("compatibility and fullwidth spellings are refused, never folded into another address", () => {
+  for (const spelling of [
+    "\uFB01@example.com",
+    "\uFB00@example.com",
+    "\u2460@example.com",
+    "\u212A@example.com",
+    "ana\uFE6Bexample.com",
+    "ana\u00B2@example.com",
+    "\u00BD@example.com",
+    "ａｎａ＠example.com",
+    "ａｎａ@example.com",
+    "ana＠example.com",
+    "ana@ｅｘａｍｐｌｅ.com",
+    "ana@example．com",
+  ]) {
+    assert.strictEqual(normalizeEmailAddressValue(spelling), undefined, JSON.stringify(spelling))
+    assert.isFalse(basicEmailValid(spelling), JSON.stringify(spelling))
+  }
+  // The ASCII addresses those spellings would have folded to stay valid
+  // and distinct: refusing the folded spelling does not refuse them.
+  assert.strictEqual(normalizeEmailAddressValue("fi@example.com"), "fi@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("1@example.com"), "1@example.com")
+  assert.strictEqual(normalizeEmailAddressValue("ana@example.com"), "ana@example.com")
+})

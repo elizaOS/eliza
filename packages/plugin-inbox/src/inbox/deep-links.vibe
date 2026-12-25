@@ -1,4 +1,5 @@
 // spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { normalizeEmailAddressValue } from "@elizaos/core"
 
 function str(value: unknown): string | null {
   if (typeof value === "string" && value.length > 0) return value
@@ -11,10 +12,6 @@ function telegramChatIdFromChannelId(channelId: unknown): string | null {
   if (!value) return null
   const match = value.match(/^-100\d+/)
   return match ? match[0] : null
-}
-
-function isImessageEmail(value: string): boolean {
-  return /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(value)
 }
 
 function isImessagePhone(value: string): boolean {
@@ -30,7 +27,8 @@ function imessageDirectAddress(value: unknown): string | null {
     if (parts[1] !== "-") return null
     candidate = parts.slice(2).join(";")
   }
-  return isImessageEmail(candidate) || isImessagePhone(candidate) ? candidate : null
+  const email = normalizeEmailAddressValue(candidate)
+  return email ?? (isImessagePhone(candidate) ? candidate : null)
 }
 
 function dottedSlackTs(messageId: string): string {

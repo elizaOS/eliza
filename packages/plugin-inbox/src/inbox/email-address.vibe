@@ -1,4 +1,6 @@
 // spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { normalizeEmailAddressValue } from "@elizaos/core"
+import { hasAsciiControlChar } from "@elizaos/plugin-inbox-client"
 
 function isAsciiLetter(code: number): boolean {
   return (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
@@ -8,10 +10,14 @@ function isAsciiDigit(code: number): boolean {
   return code >= 48 && code <= 57
 }
 
+// The scan walks the whole atom a local part may hold, so an address like
+// o'brien@example.com is read whole instead of truncated at the apostrophe
+// to a different mailbox. A URL naming an address after its scheme keeps
+// the scheme out of the local part, as in core's span finder.
 function isAsciiLocalChar(char: string): boolean {
   if (char.length === 0) return false
   const code = char.charCodeAt(0)
-  return isAsciiLetter(code) || isAsciiDigit(code) || "._%+-".includes(char)
+  return isAsciiLetter(code) || isAsciiDigit(code) || ".!#$%&'*+-/=?^_`{|}~".includes(char)
 }
 
 function isAsciiDomainChar(char: string): boolean {
@@ -20,14 +26,31 @@ function isAsciiDomainChar(char: string): boolean {
   return isAsciiLetter(code) || isAsciiDigit(code) || char === "." || char === "-"
 }
 
-function isValidDomain(domain: string): boolean {
-  if (domain.length < 3 || domain.length > 253) return false
-  if (domain.startsWith(".") || domain.endsWith(".") || domain.includes("..")) return false
-  const labels = domain.split(".")
-  if (labels.length < 2) return false
-  const tld = labels[labels.length - 1] ?? ""
-  if (tld.length < 2 || tld.length > 63) return false
-  return labels.every((label) => label.length >= 1 && label.length <= 63 && !label.startsWith("-") && !label.endsWith("-"))
+// A letter, number or mark touching the scanned token means the token is
+// only part of a longer address: an internationalised or compatibility
+// character the ASCII scan cannot walk would otherwise be dropped and
+// the remainder extracted as a different mailbox. Such a token is
+// refused whole instead of truncated. The loose scan already walks
+// those characters, so for it the neighbour is a separator and this
+// guard does not fire.
+function isAddressNeighbour(char: string): boolean {
+  if (char.length === 0) return false
+  if (/[\p{L}\p{N}\p{M}]/u.test(char)) return true
+  const folded = char.normalize("NFKC")
+  return folded !== char.normalize("NFC") && /[A-Za-z0-9@.!#$%&'*+/=?^_`{|}~-]/.test(folded)
+}
+
+function charBefore(value: string, index: number): string {
+  if (index <= 0) return ""
+  const unit = value.charCodeAt(index - 1)
+  const start = unit >= 0xdc00 && unit <= 0xdfff && index >= 2 ? index - 2 : index - 1
+  return value.slice(start, index)
+}
+
+function charAt(value: string, index: number): string {
+  if (index >= value.length) return ""
+  const code = value.codePointAt(index)
+  return code === undefined ? "" : String.fromCodePoint(code)
 }
 
 function extractAddress(value: string, extractor: (slice: string) => string | null): string | null {
@@ -48,7 +71,6 @@ function scanEmailToken(
   value: string,
   isLocalChar: (char: string) => boolean,
   isDomainChar: (char: string) => boolean,
-  validate: (local: string, domain: string) => boolean,
 ): string | null {
   let searchFrom = 0
   while (searchFrom < value.length) {
@@ -56,38 +78,45 @@ function scanEmailToken(
     if (at < 0) return null
     let start = at
     while (start > 0 && isLocalChar(value[start - 1] ?? "")) start -= 1
+    const scheme = value.slice(start, at).lastIndexOf("://")
+    if (scheme >= 0) start += scheme + 3
+    else if (value.startsWith("//", start) && value[start - 1] === ":") start += 2
+    while (start < at && value[start] === "'") start += 1
     let end = at + 1
     while (end < value.length && isDomainChar(value[end] ?? "")) end += 1
-    const local = value.slice(start, at)
-    const domain = value.slice(at + 1, end)
-    if (validate(local, domain)) return `${local}@${domain}`.toLowerCase()
+    // A sentence-ending dot or hyphen, or a closing quote, after the
+    // address is punctuation around it, not part of its final label.
+    while (end > at + 1 && (value[end - 1] === "." || value[end - 1] === "-" || value[end - 1] === "'")) end -= 1
+    const address = normalizeEmailAddressValue(value.slice(start, end))
+    if (
+      address !== undefined
+      && !isAddressNeighbour(charBefore(value, start))
+      && !isAddressNeighbour(charAt(value, end))
+    ) {
+      return address
+    }
     searchFrom = at + 1
   }
   return null
 }
 
 function extractAsciiToken(value: string): string | null {
-  return scanEmailToken(
-    value,
-    isAsciiLocalChar,
-    isAsciiDomainChar,
-    (local, domain) => local.length > 0 && local.length <= 64 && !local.startsWith(".") && !local.endsWith(".") && !local.includes("..") && isValidDomain(domain),
-  )
+  return scanEmailToken(value, isAsciiLocalChar, isAsciiDomainChar)
 }
 
 function isLooseAddressCharacter(char: string): boolean {
-  return char !== "@" && !"<>()\"';,".includes(char) && char.trim() !== ""
+  return char !== "@" && !"<>()\";,".includes(char) && char.trim() !== ""
 }
 
 function extractLooseToken(value: string): string | null {
-  return scanEmailToken(
-    value,
-    isLooseAddressCharacter,
-    isLooseAddressCharacter,
-    (local, domain) => local.length > 0 && domain.includes(".") && !domain.startsWith(".") && !domain.endsWith("."),
-  )
+  return scanEmailToken(value, isLooseAddressCharacter, isLooseAddressCharacter)
 }
 
+// Neither extractor folds the value first: a compatibility or
+// fullwidth spelling is refused by the shared reader, never folded
+// into a different address. The ASCII extractor also refuses an
+// internationalised address whole rather than truncating it; the loose
+// extractor walks it and returns it exactly as written.
 export function extractAsciiEmailAddress(value: string): string | null {
   return extractAddress(value, extractAsciiToken)
 }
@@ -96,11 +125,16 @@ export function extractLooseEmailAddress(value: string): string | null {
   return extractAddress(value, extractLooseToken)
 }
 
-import { hasAsciiControlChar } from "@elizaos/plugin-inbox-client"
-
 export function isSafeHeaderEmailAddress(value: string): boolean {
-  const trimmed = value.trim()
+  const trimmed = value.replace(/^[ \t\n\r\f\v]+/, "").replace(/[ \t\n\r\f\v]+$/, "")
   if (trimmed.length === 0 || trimmed.length > 254 || hasAsciiControlChar(trimmed)) return false
-  const extracted = extractAsciiToken(trimmed)
-  return extracted !== null && extracted === trimmed.toLowerCase()
+  // Header-safe stays the exact ASCII spelling, modulo padding and the
+  // case of the domain only: an internationalised, fullwidth or
+  // compatibility spelling is never written into a header as-is, and
+  // the local part keeps its case.
+  if (/[^\x00-\x7F]/.test(trimmed)) return false
+  const at = trimmed.indexOf("@")
+  if (at <= 0) return false
+  const exact = `${trimmed.slice(0, at + 1)}${trimmed.slice(at + 1).toLowerCase()}`
+  return normalizeEmailAddressValue(trimmed) === exact
 }
