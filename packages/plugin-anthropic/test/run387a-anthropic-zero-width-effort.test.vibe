@@ -1,0 +1,9 @@
+import { assert, describe, it } from "@effect/vitest"
+import { getAnthropicEffort } from "../src/config.vibe"
+
+describe("anthropic zero-width effort", () => {
+  it.effect("reads the effort its zero-width characters hide", effect () => {
+    const runtime = { getSetting: (key: string) => key === "ANTHROPIC_EFFORT" ? "hi\u200bgh\u2066\u2069\u206a\ufe0f" : null }
+    try Effect.try(() => assert.strictEqual(getAnthropicEffort(runtime as never, "large"), "high"))
+  })
+})
