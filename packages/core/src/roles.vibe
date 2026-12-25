@@ -193,6 +193,12 @@ export function getUnresolvedSenderRoleFloor(message: Memory): RoleName {
   return "GUEST"
 }
 
+export function writtenConnectorId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const cleaned = value.replace(/[\u200b-\u200d\ufeff]/g, "").trim()
+  return cleaned.length > 0 ? cleaned : undefined
+}
+
 function hasConnectorStableIdentity(
   metadata: Record<string, unknown> | null | undefined,
 ): boolean {
@@ -208,7 +214,7 @@ function hasConnectorStableIdentity(
 
     for (const field of CONNECTOR_STABLE_ID_FIELDS) {
       const value = connector[field]
-      if (typeof value === "string" && value.trim().length > 0) {
+      if (writtenConnectorId(value)) {
         return true
       }
     }
@@ -239,8 +245,8 @@ export function getLiveEntityMetadataFromMessage(
     return undefined
   }
 
-  const userId = memoryMetadata?.[mapping.userIdField]
-  if (typeof userId !== "string" || userId.trim().length === 0) {
+  const userId = writtenConnectorId(memoryMetadata?.[mapping.userIdField])
+  if (!userId) {
     return undefined
   }
 
