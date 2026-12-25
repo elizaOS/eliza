@@ -67,7 +67,7 @@ const mailMessageSchema = Schema.Struct({
   bodyHtml: optionalText,
   bodyHtmlStatus: Schema.Literals(["available", "none", "too_large"]),
   attachments: Schema.Array(Schema.Struct({
-    partId: Schema.String, name: Schema.String, mimeType: Schema.String, size: Schema.Number, supported: Schema.Boolean
+    partId: Schema.String, name: Schema.String, mimeType: Schema.String, size: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), supported: Schema.Boolean
   })),
   authenticationResults: Schema.optionalKey(optionalText)
 })
