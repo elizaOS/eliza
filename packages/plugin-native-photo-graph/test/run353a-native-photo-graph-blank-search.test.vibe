@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { searchPhotoGraph } from "../src/index.vibe"
+
+describe("searchPhotoGraph blank-rendering query", () => {
+  it.effect("searches the photo graph by no query that renders as nothing", effect () => {
+    let asked: unknown
+    const port = {
+      searchMemory: async (options: unknown) => { asked = options; return { records: [] } },
+    }
+    try searchPhotoGraph("\u200b", 5, port as never)
+    try Effect.try(() => assert.deepStrictEqual(asked, { query: "", limit: 5 }))
+    try searchPhotoGraph("\u2060", 5, port as never)
+    try Effect.try(() => assert.deepStrictEqual(asked, { query: "", limit: 5 }))
+    try searchPhotoGraph("\u180e", 5, port as never)
+    try Effect.try(() => assert.deepStrictEqual(asked, { query: "", limit: 5 }))
+    try searchPhotoGraph("a\u200cb", 5, port as never)
+    try Effect.try(() => assert.deepStrictEqual(asked, { query: "a\u200cb", limit: 5 }))
+  })
+})
