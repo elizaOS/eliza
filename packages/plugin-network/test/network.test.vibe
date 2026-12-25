@@ -101,6 +101,13 @@ describe(`Network calendar dates (spec/network/index.md, "A stated weekday or da
     try equal(win, { begins: -1, ends: -2 })
   })
 
+  it.effect(`refuses a timezone-less datetime instead of reading it in the host's zone (spec/network/index.md, "Availability uses the member's own evidence and calendar window")`, effect () => {
+    try equal(["2026-12-20T01:00:00", "2026-12-20T23:30:00", "2026-12-20T12:00:00"].map(on), [-2, -2, -2])
+    const zoned = ["2026-12-20", "2026-12-20T00:00:00Z", "2026-12-20T00:00:00+07:00", "2024-02-29T24:00:00Z"]
+    try equal(zoned.map((value) => new Date(on(value) * 86_400_000).toISOString().slice(0, 10)),
+      ["2026-12-20", "2026-12-20", "2026-12-19", "2024-03-01"])
+  })
+
   it.effect(`A weekday placed in next week, in any of its wordings or letter cases, ends on that weekday of the next calendar week, and a bare weekday on its next occurrence (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar")`, effect () => {
     const wednesday = "2026-10-14"
     const texts = [
