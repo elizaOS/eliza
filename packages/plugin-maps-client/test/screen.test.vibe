@@ -4,6 +4,7 @@ import { NOT_DISPATCHED } from "@elizaos/agent"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import { savedPlaces } from "../src/client/saved-places.vibe"
+import { routeProgress } from "../src/client/route-distance.vibe"
 import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
   Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
@@ -751,4 +752,16 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
       accountReset: ["Stopped", 0, 0],
     })
   }
+})
+
+it.live('A route whose geometry has no length does not report its final maneuver as reached (spec/maps/guidanceRecovery.md, "A maneuver is passed only on a nearby position or two clearing fixes")', effect () => {
+  const progress = routeProgress(start, {
+    geometry: [start, start],
+    steps: [
+      { instruction: "Depart", coordinate: start, distanceMeters: 0 },
+      { instruction: "Arrive at the Ferry Building", coordinate: ferry, distanceMeters: 0 },
+    ],
+    durationSeconds: 600,
+  })
+  try checked([progress.stepIndex, progress.next?.index, progress.remainingMeters], [0, 1, 0])
 })
