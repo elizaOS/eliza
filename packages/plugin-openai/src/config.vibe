@@ -1,5 +1,5 @@
 // spec/openai/index.md, "Confidential and capability requirements are routing constraints"; spec/openai/index.md, "An API key leaves only in the Authorization header of the endpoint it was configured for"
-import { logger, processEnv, type IAgentRuntime } from "@elizaos/core"
+import { logger, parseIntegerSettingValue, processEnv, type IAgentRuntime } from "@elizaos/core"
 import { cerebrasApiKey, credentialMayAuthorizeOrigin, evoLinkApiKey, instances, openAiApiKey, openAiBaseUrlAllowedForProvider, openAiEmbeddingApiKey, openAiImageDescriptionApiKey, openAiModelId, openRouterApiKey, Schemas, type OpenAiProviderMode, type SecretOpenAiKey } from "../gen/openai.effect.vibe"
 
 export const DEFAULT_CEREBRAS_TEXT_MODEL = "qwen-3.8-27b"
@@ -72,11 +72,9 @@ export function hasNonEmptySetting(runtime: IAgentRuntime, key: string): boolean
 }
 
 export function getNumericSetting(runtime: IAgentRuntime, key: string, defaultValue: number): number | undefined {
-  const value = getSetting(runtime, key)
-  if (value === undefined || value.trim() === "") return defaultValue
-  const parsed = Number(value)
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) return undefined
-  return parsed
+  const parsed = parseIntegerSettingValue(getSetting(runtime, key))
+  if (parsed === undefined) return defaultValue
+  return parsed === "invalid" ? undefined : parsed
 }
 
 export function getBooleanSetting(runtime: IAgentRuntime, key: string, defaultValue: boolean): boolean {

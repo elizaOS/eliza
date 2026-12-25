@@ -173,3 +173,43 @@ export function parseClampedInteger(
   const max = options.max ?? Infinity
   return Math.max(min, Math.min(max, parsed))
 }
+
+// One shared grammar for integer *settings*. The readers each kept a
+// divergent copy: OpenAI getNumericSetting and the SQLite lease generation
+// used Number(value), so "0x2a", "0b101010", "4.2e1", "+42" and "42.0" all
+// read as 42; embeddings, Anthropic and the agent-backup budget required
+// /^\d+$/, so the same spellings were refused there. A blank-rendering
+// value (only zero-width characters) was absent in one place, invalid in
+// another and a thrown error in a third, and fullwidth digits read nowhere.
+// parseIntegerSettingValue is the single reader: blank or blank-rendering
+// input is undefined (absent, caller keeps its default), a decimal digit
+// string -- NFKC-folded, invisible characters dropped, padding and leading
+// zeros allowed -- is its value, and everything else is "invalid" so each
+// caller keeps its own refusal (throw, undefined, or fallback). Zero is
+// invalid unless allowZero, matching the positive readers; Anthropic's
+// CoT budget is the allowZero caller. The float helpers above keep their
+// JavaScript finite-number behaviour per spec/core/numbers.md.
+export interface ParseIntegerSettingOptions {
+  allowZero?: boolean
+}
+
+export type IntegerSettingResult = number | undefined | "invalid"
+
+const INVISIBLE_SETTING_CHARACTERS = /\p{Default_Ignorable_Code_Point}/gu
+
+export function parseIntegerSettingValue(
+  value: string | null | undefined,
+  options: ParseIntegerSettingOptions = {},
+): IntegerSettingResult {
+  if (value == null) return undefined
+  const cleaned = value
+    .normalize("NFKC")
+    .replace(INVISIBLE_SETTING_CHARACTERS, "")
+    .trim()
+  if (!cleaned) return undefined
+  if (!/^\d+$/.test(cleaned)) return "invalid"
+  const parsed = Number(cleaned)
+  if (!Number.isSafeInteger(parsed)) return "invalid"
+  if (parsed === 0 && options.allowZero !== true) return "invalid"
+  return parsed
+}
