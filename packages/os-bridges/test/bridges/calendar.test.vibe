@@ -2,6 +2,7 @@
 import { assert, it } from "@effect/vitest"
 import { CalendarNotAllowed, CalendarRefused, InvalidCalendarFields, InvalidCalendarRange, calendarClient } from "../../src/bridges/calendar.vibe"
 import { ReminderNotAllowed, reminderStanding, remindersClient } from "../../src/bridges/reminders.vibe"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
 import type { DeletionClock } from "../../src/bridges/deletion-window.vibe"
 
 module android {
@@ -469,5 +470,26 @@ it.live("Arm one alarm per dated reminder and change none that is being deleted 
       closed: { kind: "Stored", status: "StoredClosed", deletion: "NotDeleting" },
       writes: ["schedule fresh", "schedule posted", "cancel todo"],
     },
+  ))
+})
+
+it.live("Confirm no reminder reply naming another reminder (spec/os/android/reminderAlarms.md, \"Story: Get my reminder at its time, even after a reboot\")", () => effect {
+  const records = new Map([["todo", reminderRecord("todo", { undated: true, status: "todo", mode: "none", history: [] } as never)]])
+  const writes: string[] = []
+  const other = remindersClient({ plugin: {
+    ...androidReminders(records, writes),
+    scheduleReminder: async ({ at }) => ({ id: "other", status: "scheduled", at, mode: "inexact", message: "Reminder scheduled" }),
+    cancelReminder: async () => ({ id: "other", status: "cancelled", mode: "inexact", message: "Reminder cancelled" }),
+  } })
+  const refusedSchedule = try refusal(() => other.schedule({ id: "fresh", title: "Stretch", at: T0 + DAY }))
+  const refusedCancel = try refusal(() => other.cancel({ id: "todo", target: reminderRecord("todo").target, operationId: "op-todo", bindingHash: "hash" }))
+  const honest = try promise(() => remindersClient({ plugin: androidReminders(records, writes) }).schedule({ id: "fresh", title: "Stretch", at: T0 + DAY }))
+  try Effect.try(() => assert.deepStrictEqual(
+    {
+      refusedSchedule: refusedSchedule instanceof MalformedReply ? refusedSchedule.method : refusedSchedule,
+      refusedCancel: refusedCancel instanceof MalformedReply ? refusedCancel.method : refusedCancel,
+      honest: [honest.id, honest.status],
+    },
+    { refusedSchedule: "scheduleReminder", refusedCancel: "cancelReminder", honest: ["fresh", "scheduled"] },
   ))
 })
