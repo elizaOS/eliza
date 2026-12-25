@@ -156,8 +156,12 @@ export function splitTranscriptList(value: string | undefined): string[] {
   if (!trimmed) return []
   const lowered = trimmed.toLowerCase()
   if (lowered === "none" || lowered === "n/a" || lowered === "[]") return []
-  return trimmed
+  const unbracketed = trimmed.startsWith("[") && trimmed.endsWith("]")
+    ? trimmed.slice(1, -1).trim()
+    : trimmed
+  if (!unbracketed) return []
+  return unbracketed
     .split(/[\n,]/)
-    .map((item) => item.trim())
+    .map((item) => item.trim().replace(/^"([^"]*)"$|^'([^']*)'$/, "$1$2").trim())
     .filter(Boolean)
 }
