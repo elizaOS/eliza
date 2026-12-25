@@ -142,7 +142,14 @@ export function makeDatabaseGraphStoreLayer(adapter: GraphCacheAdapter, cacheKey
   return Layer.succeed(GraphStore, makeDatabaseGraphStore(adapter, cacheKey))
 }
 
-export effect function resolveIdentity(tenant: string, source: string, identity: string) {
+function identityText(value: string): string {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
+export effect function resolveIdentity(tenant: string, rawSource: string, rawIdentity: string) {
+  const source = identityText(rawSource)
+  const identity = identityText(rawIdentity)
   if (tenant === "" || source === "" || identity === "") return undefined
   const graph = try (try GraphStore).snapshot(tenant)
   const matching = findIdentity(graph.identities, tenant, source, identity)
@@ -167,7 +174,10 @@ export effect function addGraphRelationship(edge: GraphEdge) {
 
 export effect function recordGraphIdentity(claim: GraphIdentity) {
   const store = try GraphStore
-  return try store.mutate({ type: "recordIdentity", claim })
+  const identitySource = identityText(claim.identitySource)
+  const identityValue = identityText(claim.identityValue)
+  if (identitySource === "" || identityValue === "") throw new RelationshipStoreFailure({ reason: "Identity claim source and value must not be blank." })
+  return try store.mutate({ type: "recordIdentity", claim: { ...claim, identitySource, identityValue } })
 }
 
 export effect function mergeEntities(tenant: string, targetId: string, sourceIds: readonly string[]) {
