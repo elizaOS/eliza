@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { isMediaType } from "../src/password-backup.vibe"
+
+it("A backup snapshot is accepted however its content type is cased", () => {
+  assert.isTrue(isMediaType("Application/Octet-Stream", "application/octet-stream"))
+  assert.isTrue(isMediaType("application/json ; charset=utf-8", "application/json"))
+  assert.isFalse(isMediaType("text/plain", "application/octet-stream"))
+})
