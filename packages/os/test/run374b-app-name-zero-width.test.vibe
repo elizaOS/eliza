@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { appNameWritten } from "../android/consumer-host.mjs"
+
+it("No Android app name renders as nothing", () => {
+  assert.isFalse(appNameWritten("\u200b"))
+  assert.isFalse(appNameWritten("  "))
+  assert.isTrue(appNameWritten("Eliza"))
+})
