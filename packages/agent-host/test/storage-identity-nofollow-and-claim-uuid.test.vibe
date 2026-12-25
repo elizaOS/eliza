@@ -88,6 +88,14 @@ module node {
       const claimed = await claimDeviceState(cleanDir, false)
       const stored = (await readFile(join(cleanDir, "agent-id"), "utf8")).trim()
 
+      // 7. Symlinked state directory still initializes and fsyncs cleanly (identity file itself remains O_NOFOLLOW)
+      const realStateDir = join(root, "real-linked-state")
+      await mkdir(realStateDir, { mode: 0o700 })
+      const linkStateDir = join(root, "link-state")
+      await symlink(realStateDir, linkStateDir)
+      const linkedClaimed = await claimDeviceState(linkStateDir, false)
+      const linkedStored = (await readFile(join(realStateDir, "agent-id"), "utf8")).trim()
+
       return {
         symFault,
         symStillLink,
@@ -98,6 +106,7 @@ module node {
         badClaimError,
         malformedStillPresent,
         cleanMatched: claimed.agentId === stored,
+        linkedStateMatched: linkedClaimed.agentId === linkedStored,
       }
     } finally {
       await rm(root, { recursive: true, force: true })
@@ -118,5 +127,6 @@ it.effect('claimDeviceState rejects symlinked, hardlinked, FIFO, and oversized i
     assert.strictEqual(res.badClaimError, "Invalid storage owner claim")
     assert.isTrue(res.malformedStillPresent)
     assert.isTrue(res.cleanMatched)
+    assert.isTrue(res.linkedStateMatched)
   })
 })

@@ -93,7 +93,7 @@ module node {
         await handle.close()
       }
       await rename(temporary, file)
-      const parent = await open(directory, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW)
+      const parent = await open(directory, fsConstants.O_RDONLY)
       try {
         await parent.sync()
       } finally {
