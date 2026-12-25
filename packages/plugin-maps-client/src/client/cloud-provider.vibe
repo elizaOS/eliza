@@ -77,7 +77,9 @@ export function describeMapsDisclosure(disclosure: CloudMapsDisclosure | undefin
 }
 
 export function insideCloudCoverage(coverage: Pick<CloudMapsCoverage, "regions">, point: Coordinate): boolean {
-  return coverage.regions.some(({ bounds: [west, south, east, north] }) => point.longitude >= west && point.longitude <= east && point.latitude >= south && point.latitude <= north)
+  return coverage.regions.some(({ bounds: [west, south, east, north] }) =>
+    (west <= east ? point.longitude >= west && point.longitude <= east : point.longitude >= west || point.longitude <= east) &&
+    point.latitude >= south && point.latitude <= north)
 }
 
 const dayMs = 86_400_000
