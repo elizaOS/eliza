@@ -273,7 +273,7 @@ export function tapSignature(tap: Partial<PendingNoticeTap>, identifiers: readon
 
 /** @throws {never} */
 export function identifiersPresent(tap: Partial<PendingNoticeTap>, identifiers: readonly string[]): boolean {
-  return identifiers.every((key) => typeof tap[key] === "string");
+  return identifiers.every((key) => typeof tap[key] === "string" && tap[key].trim() !== "");
 }
 
 /** @throws {never} */
