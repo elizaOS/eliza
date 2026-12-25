@@ -248,3 +248,21 @@ it('guardOutboundEnvelopeText and createOutboundEnvelopeStreamLatch safely handl
   assert.strictEqual(revokedLatch("clean follow-up"), true)
   assert.deepStrictEqual(reports, ["connector.send", "connector.send", "stream.reply", "stream.revoked"])
 })
+
+
+it('guardOutboundEnvelopeAttachments lazily bounds flat arrays of strings and fails closed past the node budget (spec/core/security.md, "Outbound text carrying the content envelope is blocked")', () => {
+  const reports: string[] = []
+  const runtime = {
+    reportError(_source: string, _error: unknown, details?: Record<string, unknown>) {
+      reports.push(String(details?.seam ?? ""))
+    },
+  }
+  const hugeStrings = Array.from({ length: 20_000 }, () => "ok")
+  const kept = guardOutboundEnvelopeAttachments(
+    runtime,
+    [{ id: "att-huge", url: "https://example.com/a.png", metadata: hugeStrings } as unknown as Media],
+    "connector.huge-array",
+  )
+  assert.deepStrictEqual(kept, [])
+  assert.deepStrictEqual(reports, ["connector.huge-array"])
+})

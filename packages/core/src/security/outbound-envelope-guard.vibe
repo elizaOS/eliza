@@ -107,31 +107,108 @@ const ATTACHMENT_ENVELOPE_FIELDS = [
   "checksum",
 ] as const
 
+type ScanFrame =
+  | { kind: "value"; value: unknown; depth: number }
+  | { kind: "array"; array: unknown[]; index: number; depth: number }
+  | { kind: "map"; iterator: IterableIterator<[unknown, unknown]>; depth: number }
+  | { kind: "set"; iterator: IterableIterator<unknown>; depth: number }
+  | {
+    kind: "keys"
+    record: Record<string, unknown>
+    keys: readonly string[]
+    index: number
+    depth: number
+    seenKeys: Set<string> | undefined
+  }
+
 function findLeakedAttachmentField(attachment: Media | null | undefined): string | null {
   if (attachment === null || attachment === undefined) {
     return null
   }
-  const stack: Array<{ value: unknown; depth: number }> = [{ value: attachment, depth: 0 }]
+  const stack: ScanFrame[] = [{ kind: "value", value: attachment, depth: 0 }]
   const visited = new WeakSet<object>()
   let scannedNodes = 0
 
+  const consumeBudget = (depth: number): boolean => {
+    scannedNodes += 1
+    return depth > MAX_ATTACHMENT_SCAN_DEPTH || scannedNodes > MAX_ATTACHMENT_SCAN_NODES
+  }
+
   while (stack.length > 0) {
-    const entry = stack.pop()
-    if (!entry) {
-      continue
-    }
-    const { value, depth } = entry
-    if (typeof value === "string") {
-      if (value.length > 0 && containsExternalEnvelopeMaterial(value)) {
-        return value
-      }
-      continue
-    }
-    if (value === null || value === undefined || typeof value !== "object") {
+    const frame = stack.pop()
+    if (!frame) {
       continue
     }
     try {
+      let value: unknown
+      let depth: number
+      if (frame.kind === "array") {
+        if (frame.index >= frame.array.length) {
+          continue
+        }
+        const index = frame.index
+        frame.index += 1
+        stack.push(frame)
+        value = frame.array[index]
+        depth = frame.depth
+      } else if (frame.kind === "map") {
+        const next = frame.iterator.next()
+        if (next.done) {
+          continue
+        }
+        stack.push(frame)
+        const [k, v] = next.value
+        if (consumeBudget(frame.depth)) {
+          return UNREADABLE_ENVELOPE_PREVIEW
+        }
+        stack.push({ kind: "value", value: v, depth: frame.depth })
+        stack.push({ kind: "value", value: k, depth: frame.depth })
+        continue
+      } else if (frame.kind === "set") {
+        const next = frame.iterator.next()
+        if (next.done) {
+          continue
+        }
+        stack.push(frame)
+        value = next.value
+        depth = frame.depth
+      } else if (frame.kind === "keys") {
+        if (frame.index >= frame.keys.length) {
+          continue
+        }
+        const key = frame.keys[frame.index]
+        frame.index += 1
+        stack.push(frame)
+        if (key === undefined || (frame.seenKeys && frame.seenKeys.has(key))) {
+          continue
+        }
+        frame.seenKeys?.add(key)
+        value = frame.record[key]
+        depth = frame.depth
+      } else {
+        value = frame.value
+        depth = frame.depth
+      }
+
+      if (typeof value === "string") {
+        if (consumeBudget(depth)) {
+          return UNREADABLE_ENVELOPE_PREVIEW
+        }
+        if (value.length > 0 && containsExternalEnvelopeMaterial(value)) {
+          return value
+        }
+        continue
+      }
+      if (value === null || value === undefined || typeof value !== "object") {
+        if (consumeBudget(depth)) {
+          return UNREADABLE_ENVELOPE_PREVIEW
+        }
+        continue
+      }
       if (value instanceof String) {
+        if (consumeBudget(depth)) {
+          return UNREADABLE_ENVELOPE_PREVIEW
+        }
         const raw = String.prototype.valueOf.call(value)
         if (raw.length > 0 && containsExternalEnvelopeMaterial(raw)) {
           return raw
@@ -150,47 +227,34 @@ function findLeakedAttachmentField(attachment: Media | null | undefined): string
         continue
       }
       visited.add(value)
-      scannedNodes += 1
-      if (depth > MAX_ATTACHMENT_SCAN_DEPTH || scannedNodes > MAX_ATTACHMENT_SCAN_NODES) {
+      if (consumeBudget(depth)) {
         return UNREADABLE_ENVELOPE_PREVIEW
       }
 
       const nextDepth = depth + 1
       if (Array.isArray(value)) {
-        for (let i = value.length - 1; i >= 0; i -= 1) {
-          stack.push({ value: value[i], depth: nextDepth })
+        if (value.length > 0) {
+          stack.push({ kind: "array", array: value, index: 0, depth: nextDepth })
         }
         continue
       }
       if (value instanceof Map) {
-        for (const [k, v] of value.entries()) {
-          stack.push({ value: v, depth: nextDepth })
-          stack.push({ value: k, depth: nextDepth })
-        }
+        stack.push({ kind: "map", iterator: value.entries(), depth: nextDepth })
         continue
       }
       if (value instanceof Set) {
-        for (const item of value.values()) {
-          stack.push({ value: item, depth: nextDepth })
-        }
+        stack.push({ kind: "set", iterator: value.values(), depth: nextDepth })
         continue
       }
 
       const record = value as Record<string, unknown>
       const seenKeys = depth === 0 ? new Set<string>() : undefined
-      if (seenKeys) {
-        for (const field of ATTACHMENT_ENVELOPE_FIELDS) {
-          seenKeys.add(field)
-          stack.push({ value: record[field], depth: nextDepth })
-        }
-      }
       const ownKeys = Object.keys(record)
-      for (let i = ownKeys.length - 1; i >= 0; i -= 1) {
-        const key = ownKeys[i]
-        if (key === undefined || (seenKeys && seenKeys.has(key))) {
-          continue
-        }
-        stack.push({ value: record[key], depth: nextDepth })
+      if (ownKeys.length > 0) {
+        stack.push({ kind: "keys", record, keys: ownKeys, index: 0, depth: nextDepth, seenKeys })
+      }
+      if (seenKeys) {
+        stack.push({ kind: "keys", record, keys: ATTACHMENT_ENVELOPE_FIELDS, index: 0, depth: nextDepth, seenKeys })
       }
     } catch {
       return UNREADABLE_ENVELOPE_PREVIEW
