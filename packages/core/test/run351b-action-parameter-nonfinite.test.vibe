@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { parseActionParamsOrThrow } from "../src/action-parameter-value.vibe"
+
+it("No action parameter keeps a number that is not a number", () => {
+  const parsed = parseActionParamsOrThrow({ ACTION: { count: Number.NaN, ratio: Number.POSITIVE_INFINITY, ok: 2 } })
+  assert.deepStrictEqual(parsed.get("ACTION"), { count: null, ratio: null, ok: 2 })
+})

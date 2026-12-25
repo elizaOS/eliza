@@ -232,7 +232,7 @@ module walk {
     }
     if (typeof value === "number" || typeof value === "boolean") {
       if (!visitAlreadyReserved) reserve(ctx, 1)
-      return value
+      return typeof value === "number" && !Number.isFinite(value) ? null : value
     }
     if (typeof value !== "object") {
       if (!visitAlreadyReserved) reserve(ctx, 1)
