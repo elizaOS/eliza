@@ -189,10 +189,10 @@ export function parseTweetPayload(tweetV2: RawTweetV2, includes?: RawIncludesV2)
         ? parseIsoTimestampSec(tweetV2.created_at)
         : Date.now() / 1000,
     permanentUrl: `https://twitter.com/i/status/${tweetV2.id}`,
-    hashtags: tweetV2.entities?.hashtags?.map((h) => h.tag) ?? [],
+    hashtags: tweetV2.entities?.hashtags?.map((h) => h.tag.replace(/[\u200b\ufeff\u2060]/gu, "")) ?? [],
     mentions: (tweetV2.entities?.mentions ?? []).map((m) => ({
       id: m.id ?? "",
-      ...(m.username ? { username: m.username } : {}),
+      ...(m.username ? { username: m.username.replace(/[\u200b\ufeff\u2060]/gu, "") } : {}),
     })),
     urls: (tweetV2.entities?.urls ?? [])
       .map((u) => u.expanded_url ?? u.url ?? "")
