@@ -158,8 +158,10 @@ public final class BrowserDownloads {
         // Drop any private or running row from the persisted store.
         if (id == 0 || item.optBoolean("private", false) || item.optBoolean("running", false))
           continue;
-        saved.add(new BrowserDownloadPolicy.Entry(id, item.optString("name"), item.optString("origin"),
-            false, null, item.has("uri") ? item.optString("uri") : null, false,
+        saved.add(new BrowserDownloadPolicy.Entry(id,
+            BrowserDownloadPolicy.persistedText(item, "name"),
+            BrowserDownloadPolicy.persistedText(item, "origin"),
+            false, null, BrowserDownloadPolicy.persistedText(item, "uri"), false,
             item.optBoolean("failed", false)));
       }
     } catch (Exception corrupt) {
