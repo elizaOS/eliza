@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { readManifest } from "../src/bundle/manifest.schema.vibe"
+
+const digest = "a".repeat(64)
+const manifest = (version: string) => JSON.stringify({
+  schema: 1, bundleSha256: digest, sourceCommit: "b".repeat(40), node: "26", schemaVersion: 1,
+  packages: [
+    { name: "@x/a", version: "1.0.0", sha256: digest },
+    { name: "@x/a", version, sha256: "c".repeat(64) },
+  ],
+  plugins: [], localInference: false, actions: [],
+})
+
+it("No bundle manifest lists a package twice", () => {
+  assert.throws(() => readManifest(manifest("2.0.0")))
+})
