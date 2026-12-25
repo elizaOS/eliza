@@ -113,9 +113,10 @@ before the page check; a grant already spent, or one that does not match,
 is refused. In the WebView the page's own channel is that peer: it spends a
 grant once for the life of its document and admits a fill or select only
 when the text hashes to the grant's value hash. The page itself refuses to
-press a commit control (a submit button, or a control whose words commit,
-such as pay, confirm, send, sign in, sign on, log in or log on) without the
-grant it carries, which the peer reports as `Unknown`.
+press a commit control (a button that sends a form, a control whose words
+commit, such as pay, confirm, send, sign in, sign on, log in or log on, or one
+the next rule leaves to the person) without the grant it carries, which the
+peer reports as `Unknown`.
 
 ```quint
 pure def stepSpentGrantsAreKept(before: SurfaceReceiver, after: SurfaceReceiver): bool = before.spentGrants.every(g => after.spentGrants.includes(g))
@@ -126,6 +127,67 @@ pure def sometimesGrantSpentThenStale(s: SurfaceReceiver): bool =
   refusedWith(s.reply, RefusedStale) and s.spentGrants.includes(s.request.grantId) and not(s.spent.includes(s.request.requestId))
 pure def sometimesSpentGrantRefused(s: SurfaceReceiver): bool =
   refusedWith(s.reply, RefusedPolicy) and s.request.requestId == "r7" and s.spentGrants.includes("g1") and s.binding.status == Live
+```
+
+### A control is pressed without a grant beside a price only when it is plainly routine, and never beside a card box
+
+A button sends a form when it is a submit button that belongs to one, by
+nesting or by its `form` attribute, or when it is the inside of a component
+that says it submits. A button with no type outside every form sends nothing
+by itself, so its missing type is no sign of a final action, but it is pressed
+only when its effect is plain: a routine control, or one that only closes
+something on the screen, such as Close, Dismiss or an X. Decline, Reject,
+Skip, Not now, Maybe later and No thanks can answer an invitation or change an
+order, and a cookie choice such as Necessary cookies only records an answer
+about privacy, so on such a button they are left to the person.
+
+Routine controls are a short list: add to a cart or bag, quantity up and down,
+playback and volume, and search. The whole name must say so and name no second
+action, such as "and reorder" or "rent". Every other word the control shows,
+the text of its pictures included, must be a run of whole words from that name
+or name the same effect. Everything else is unknown, and the person presses it.
+
+A price anywhere in the page's text leaves only the routine controls and those
+whose effect the browser itself defines, such as a link to another address or
+a checkbox. A playback control there also needs its own player: an audio or
+video element it names with `aria-controls` or shares a player box with. That
+box shows no price, is not the page, its main part or a form, and holds none
+of the page's headers, footers, menus or forms. A muted video that loops is
+decoration, not a player.
+
+A card or bank box on the page leaves only the controls the browser defines.
+A visible frame from another site cannot be read. One whose title, name or
+address speaks of a card, a payment, a bank or a checkout counts as a card
+box. One with no title at all is unknown, and beside a price it leaves the
+routine controls to the person too. Commit words, the host's own commit words
+and a button that sends a form always need the grant, whatever else the
+control says.
+
+```quint
+type ControlEffect = CartEffect | PlaybackEffect | SearchEffect | CloseEffect | UnknownEffect
+type ButtonForm = SendsForm | UntypedAlone | OrdinaryControl
+type MoneyShown = NoMoney | PriceShown | CardBoxShown
+type ControlFacts = { commitWords: bool, buttonForm: ButtonForm, effect: ControlEffect, browserDefines: bool, ownPlayer: bool, unknownFrame: bool, money: MoneyShown }
+pure def isRoutine(c: ControlFacts): bool = c.effect == CartEffect or c.effect == PlaybackEffect or c.effect == SearchEffect
+pure def lockedByMoney(c: ControlFacts): bool =
+  not(c.browserDefines) and (c.money == CardBoxShown or
+    (c.money == PriceShown and (not(isRoutine(c)) or c.unknownFrame or (c.effect == PlaybackEffect and not(c.ownPlayer)))))
+pure def needsGrant(c: ControlFacts): bool =
+  c.commitWords or c.buttonForm == SendsForm or lockedByMoney(c) or
+    (c.buttonForm == UntypedAlone and not(isRoutine(c)) and c.effect != CloseEffect)
+pure val controlValues: Set[ControlFacts] = tuples(Set(true, false), Set(SendsForm, UntypedAlone, OrdinaryControl),
+    Set(CartEffect, PlaybackEffect, SearchEffect, CloseEffect, UnknownEffect), Set(true, false), Set(true, false), Set(true, false), Set(NoMoney, PriceShown, CardBoxShown))
+  .map(c => { commitWords: c._1, buttonForm: c._2, effect: c._3, browserDefines: c._4, ownPlayer: c._5, unknownFrame: c._6, money: c._7 })
+pure def lawCommitWordsAndFormsAlwaysNeedAGrant(control: ControlFacts): bool =
+  (control.commitWords or control.buttonForm == SendsForm) implies needsGrant(control)
+pure def lawUnknownEffectBesideMoneyNeedsAGrant(control: ControlFacts): bool =
+  (control.effect == UnknownEffect and control.money != NoMoney and not(control.browserDefines)) implies needsGrant(control)
+pure def lawNothingActiveIsPressedBesideACardBox(control: ControlFacts): bool =
+  (control.money == CardBoxShown and not(control.browserDefines)) implies needsGrant(control)
+pure def lawPlayBesideAPriceNeedsItsOwnPlayer(control: ControlFacts): bool =
+  (control.effect == PlaybackEffect and control.money == PriceShown and not(control.browserDefines) and not(needsGrant(control))) implies control.ownPlayer
+pure def lawAMissingTypeAloneNeedsNoGrant(control: ControlFacts): bool =
+  (control.buttonForm == UntypedAlone and control.effect == CartEffect and not(control.commitWords) and control.money != CardBoxShown and not(control.unknownFrame)) implies not(needsGrant(control))
 ```
 
 ### A binding is replaced only by a newer revision, and a task's epoch never goes back
@@ -363,4 +425,106 @@ pure def currentPageReport(selected: bool, leaseCurrent: bool, address: WebAddre
 pure def lawReportedPageIsSecure(selected: bool, leaseCurrent: bool, address: WebAddress): bool =
   currentPageReport(selected, leaseCurrent, address) != NoCurrentPage and currentPageReport(selected, leaseCurrent, address) != StaleCurrentPage
     implies (selected and leaseCurrent and isSecureWebAddress(address))
+```
+
+## Story: See where to tap while the page keeps changing
+
+> As a person being shown where to tap, I want the ring to stay on its button
+> while the rest of the page changes, and to go when the button does, so that
+> I never lose the place and never tap the wrong thing.
+
+### A guide that only shows the way follows its control until the control changes, goes or is covered
+
+A guide with no action and no answers only shows. It can be drawn from an
+observation the page has moved past, as long as the document, its page and the
+control are the ones observed. After any change on the page, or inside the
+control, it looks again at its own control: the same element, still on the
+page, with the same tag, role, name, hint text, link and form, and not newly
+disabled. Then it stays and follows the control as it moves. An address that
+changes only after its `?` or `#` in the same document is still the same page.
+
+A guide that only shows ends for one of five reasons. `changed`: the control
+is no longer the one observed. `gone`: the control left the page. `moved`: the
+document went to another page. `removed`: the page took the guide's drawing
+out. `covered`: something came to lie over the middle of a control that had
+not moved, or lay there from the start, and stayed a quarter of a second. A
+covered control hides the guide at once. A control that is hidden, scrolled
+away or moved under something else, such as a header that stays in place, only
+hides the guide until it is back. The words of a control the page hides cannot
+be read, so a change made meanwhile is looked for when the control is shown
+again, before the guide is drawn: if it differs then, the guide ends as
+`changed`. An ended guide is never drawn again; the host observes the page and
+shows a new one.
+
+```quint
+type GuideDuty = OnlyShows | ActsOrAsks
+type GuidePlace = SameAddress | SamePage | OtherPage
+type ControlCover = Uncovered | MovedUnder | CoveredAtRest
+type ControlView = InView | OutOfView | HiddenByPage
+type ControlSight = { pageChanged: bool, place: GuidePlace, drawingKept: bool, present: bool, unchanged: bool, view: ControlView, cover: ControlCover }
+type GuideState = Drawn | Hidden | EndedMoved | EndedRemoved | EndedGone | EndedChanged | EndedCovered | EndedStale
+pure def guideState(duty: GuideDuty, sight: ControlSight): GuideState =
+  if (duty == ActsOrAsks and (sight.pageChanged or sight.place != SameAddress)) EndedStale
+  else if (sight.place == OtherPage) EndedMoved
+  else if (not(sight.drawingKept)) EndedRemoved
+  else if (not(sight.present)) EndedGone
+  else if (sight.view == HiddenByPage) Hidden
+  else if (not(sight.unchanged)) EndedChanged
+  else if (sight.view == OutOfView) Hidden
+  else if (duty == ActsOrAsks or sight.cover == Uncovered) Drawn
+  else if (sight.cover == MovedUnder) Hidden
+  else EndedCovered
+pure val sightValues: Set[ControlSight] = tuples(Set(true, false), Set(SameAddress, SamePage, OtherPage), Set(true, false), Set(true, false), Set(true, false), Set(InView, OutOfView, HiddenByPage), Set(Uncovered, MovedUnder, CoveredAtRest))
+  .map(c => { pageChanged: c._1, place: c._2, drawingKept: c._3, present: c._4, unchanged: c._5, view: c._6, cover: c._7 })
+pure def lawPageChangesAloneNeverEndAShownGuide(sight: ControlSight): bool =
+  sight.place != OtherPage implies guideState(OnlyShows, sight) == guideState(OnlyShows, { ...sight, pageChanged: false, place: SameAddress })
+pure def lawADrawnGuideMarksItsOwnOpenControl(sight: ControlSight): bool =
+  guideState(OnlyShows, sight) == Drawn implies (sight.present and sight.unchanged and sight.view == InView and sight.cover == Uncovered)
+pure def lawGoneMeansTheControlLeft(sight: ControlSight): bool =
+  guideState(OnlyShows, sight) == EndedGone implies (not(sight.present) and sight.place != OtherPage and sight.drawingKept)
+pure def lawAControlThatMovedAwayOnlyHidesItsGuide(sight: ControlSight): bool =
+  (sight.present and sight.unchanged and sight.drawingKept and sight.place != OtherPage and (sight.view != InView or sight.cover == MovedUnder)) implies
+    guideState(OnlyShows, sight) == Hidden
+pure def lawAControlChangedWhileHiddenEndsItsGuideOnceShown(sight: ControlSight): bool =
+  (sight.present and not(sight.unchanged) and sight.drawingKept and sight.place != OtherPage) implies
+    (guideState(OnlyShows, { ...sight, view: HiddenByPage }) == Hidden and guideState(OnlyShows, { ...sight, view: InView }) == EndedChanged)
+```
+
+### A guide that acts or asks ends on any change to the page
+
+A guide that announces an action or offers answers keeps the strict check: it
+is drawn only from the current observation, and any change to the page outside
+the guide, any input and any other address ends it.
+
+```quint
+pure def lawAnActionGuideNeverOutlivesAPageChange(sight: ControlSight): bool =
+  (sight.pageChanged or sight.place != SameAddress) implies (guideState(ActsOrAsks, sight) != Drawn and guideState(ActsOrAsks, sight) != Hidden)
+```
+
+### A guide without words is a ring alone, spoken to a screen reader
+
+A guide that only shows can come without words. It then draws the ring with
+no label, and tells a screen reader once which control it marks. Words are
+required for an action, for answers and beside a detail line.
+
+When the page refuses a request, a guide that only shows stays where it was,
+and the person can still dismiss it. A guide that acts or asks is removed.
+When the page gives no answer, or the guide's document or the task's binding
+is gone, nothing is left.
+
+```quint
+type GuideWords = { title: bool, detail: bool }
+type GuideOnPage = NoGuide | RingShown | ActingShown
+type ShowAnswer = PageAccepted | PageRefused | NoAnswer
+pure def wordsAdmitted(duty: GuideDuty, words: GuideWords): bool = words.title or (duty == OnlyShows and not(words.detail))
+pure def guideAfterShow(standing: GuideOnPage, duty: GuideDuty, answer: ShowAnswer): GuideOnPage =
+  if (answer == PageAccepted) { if (duty == OnlyShows) RingShown else ActingShown }
+  else if (answer == PageRefused and standing == RingShown) RingShown
+  else NoGuide
+pure val wordsValues: Set[GuideWords] = tuples(Set(true, false), Set(true, false)).map(w => { title: w._1, detail: w._2 })
+pure def lawAnActionOrADetailAlwaysHasWords(duty: GuideDuty, words: GuideWords): bool =
+  (not(words.title) and (duty == ActsOrAsks or words.detail)) implies not(wordsAdmitted(duty, words))
+pure def lawOnlyAnAcceptedRequestLeavesAGuideThatActsOrAsks(standing: GuideOnPage, duty: GuideDuty, answer: ShowAnswer): bool =
+  guideAfterShow(standing, duty, answer) == ActingShown implies (answer == PageAccepted and duty == ActsOrAsks)
+pure def lawARefusedRequestNeverRemovesARing(duty: GuideDuty): bool = guideAfterShow(RingShown, duty, PageRefused) == RingShown
 ```

@@ -98,6 +98,7 @@ public final class PageRequestsReplay {
     private final List<Request> requests = new ArrayList<>();
     private long issued;
     private long picker;
+    private final List<Surface> browsers = new ArrayList<>();
     private final BrowserDownloadPolicy.History downloads = new BrowserDownloadPolicy.History();
     private final List<String> out = new ArrayList<>();
 
@@ -110,6 +111,7 @@ public final class PageRequestsReplay {
         requests.clear();
         issued = 0;
         picker = 0;
+        browsers.clear();
         downloads.clear();
     }
 
@@ -220,6 +222,13 @@ public final class PageRequestsReplay {
     private static String sitePermissionOutcome(boolean missing, boolean androidAnswered) {
         if (!missing) return "Granted";
         return androidAnswered ? "AndroidRefused" : "Ended";
+    }
+
+    private void openInBrowser(Surface x, String browser) {
+        if (browser.equals("NoOtherBrowser")) return;
+        boolean beside = browser.equals("OpensBesideTheApp");
+        if (beside) browsers.add(x);
+        out.add("{\"tag\":\"BrowserOpened\",\"surface\":" + quote(x.id) + ",\"href\":" + quote(x.href) + ",\"reportsClosing\":" + beside + "}");
     }
 
     private boolean apply(Map<?, ?> e) {
@@ -355,7 +364,21 @@ public final class PageRequestsReplay {
             case "openExternalLink", "openIdentityProvider" -> {
                 Request r = waitingOn(e, type.equals("openExternalLink") ? "OtherApp" : "BlockedSignIn");
                 if (r == null) return false;
-                r.status = (Boolean) e.get("found") ? "Dispatched" : "NoHandler";
+                String browser = (String) e.get("browser");
+                boolean found = browser == null ? (Boolean) e.get("found") : !browser.equals("NoOtherBrowser");
+                r.status = found ? "Dispatched" : "NoHandler";
+                if (r.kind.equals("BlockedSignIn")) openInBrowser(surface(r.surface), browser);
+            }
+            case "openPageInBrowser" -> {
+                String id = (String) e.get("id");
+                if (!owns(Realm.of(e.get("realm")), id)) return false;
+                openInBrowser(surface(id), (String) e.get("browser"));
+            }
+            case "browserClosed" -> {
+                long position = (Long) e.get("position");
+                if (position < 0 || position >= browsers.size()) return false;
+                Surface opener = browsers.remove((int) position);
+                if (surfaces.contains(opener)) out.add("{\"tag\":\"BrowserClosed\",\"surface\":" + quote(opener.id) + "}");
             }
             default -> throw new IllegalArgumentException("unknown event " + type);
         }
@@ -370,9 +393,11 @@ public final class PageRequestsReplay {
         for (Surface x : surfaces) shown.add(x.json());
         for (Request r : requests) held.add(r.json());
         String pick = picker == 0 ? "{\"tag\":\"PickerIdle\"}" : "{\"tag\":\"PickerFor\",\"request\":" + picker + "}";
+        List<String> open = new ArrayList<>();
+        for (Surface x : browsers) open.add("{\"surface\":" + quote(x.id) + ",\"gen\":" + x.gen + "}");
         return "{\"host\":{\"support\":" + support + ",\"leases\":[" + String.join(",", realms) + "],\"surfaces\":[" + String.join(",", shown)
                 + "],\"issued\":" + surfacesIssued + ",\"keyboard\":{\"visible\":false,\"height\":0}},\"requests\":[" + String.join(",", held)
-                + "],\"issued\":" + issued + ",\"picker\":" + pick + "}";
+                + "],\"issued\":" + issued + ",\"picker\":" + pick + ",\"browsers\":[" + String.join(",", open) + "]}";
     }
 
     private String answer(String line) {

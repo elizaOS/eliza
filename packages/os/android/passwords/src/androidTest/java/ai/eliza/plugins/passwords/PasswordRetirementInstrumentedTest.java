@@ -1,5 +1,6 @@
 package ai.eliza.plugins.passwords;
 
+import ai.eliza.plugins.securestore.nativeonly.PaymentCardVaultStore;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -43,6 +44,37 @@ public final class PasswordRetirementInstrumentedTest {
       } catch (PasswordVaultAccess.Locked expected) {}
       assertEquals(1, writes.get());
     } finally { access.lock(); }
+  }
+
+  // spec/os/android/passwords/vault.md, "A card security code is kept, asked for and filled only when the host opts in"
+  @Test public void anOlderCardFileThatMayHoldCodesIsDeletedOnlyAfterItsMove() throws Exception {
+    var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    var custody = context.getSharedPreferences("eliza.passwords.custody-test", android.content.Context.MODE_PRIVATE);
+    String alias = "eliza.older-cards-test." + java.util.UUID.randomUUID();
+    var root = new java.io.File(context.getNoBackupFilesDir(), alias);
+    var older = new PaymentCardVaultStore(root, alias, new byte[]{1}, null, true);
+    try {
+      older.saveCard(null, new PaymentCardVaultStore.CardInput("Synthetic", "4532148803436464", "", 5, 2099, "",
+        "737", null, null, null, null, null, null, null, null, null));
+      PasswordVaultAccess.retireOlderCards(custody, alias, false, older);
+      assertTrue("Cards still waiting to move stay", older.exists());
+      assertTrue(custody.edit().putBoolean(alias, true).commit());
+      PasswordVaultAccess.retireOlderCards(custody, alias, true, older);
+      assertTrue("A host that keeps codes keeps the file", older.exists());
+      assertTrue(custody.edit().putBoolean(alias + PasswordVaultAccess.CARDS_MOVED_WITHOUT_CODES, true).commit());
+      PasswordVaultAccess.retireOlderCards(custody, alias, false, older);
+      assertTrue("A file rewritten before its move stays", older.exists());
+      assertTrue(custody.edit().remove(alias + PasswordVaultAccess.CARDS_MOVED_WITHOUT_CODES).commit());
+      PasswordVaultAccess.retireOlderCards(custody, alias, false, older);
+      assertFalse(older.exists());
+      var keys = java.security.KeyStore.getInstance("AndroidKeyStore");
+      keys.load(null);
+      assertFalse(keys.containsAlias(alias + ".cards"));
+    } finally {
+      older.destroy();
+      custody.edit().clear().commit();
+      root.delete();
+    }
   }
 
   // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"

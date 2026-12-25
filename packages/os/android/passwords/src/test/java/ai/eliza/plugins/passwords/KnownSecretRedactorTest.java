@@ -169,6 +169,62 @@ public final class KnownSecretRedactorTest {
     assertFalse(cache.isCached());
   }
 
+  private static String own(KnownSecretRedactor redactor, String text) {
+    return redactor.redactPassage(new KnownSecretRedactor.Passage(text, true)).redacted();
+  }
+
+  // spec/os/android/passwords/vault.md, "Page text matches a saved secret exactly, and my own words also match it loosely near a password cue"
+  @Test public void ownWordsMatchLooselyNearACueAndPagesOnlyExactly() {
+    KnownSecretRedactor redactor = KnownSecretRedactor.compile(List.of("Sunshine", "Rex-1943!", "482913", "Sam12"));
+    String mark = KnownSecretRedactor.DEFAULT_PLACEHOLDER;
+
+    assertEquals("my password is " + mark, own(redactor, "my password is sunshine"));
+    assertEquals("the password is " + mark + ".", own(redactor, "the password is S u n s h i n e."));
+    assertEquals("Passcode: " + mark + " okay", own(redactor, "Passcode: S-U-N-S-H-I-N-E okay"));
+    assertEquals(mark + " is what I use to log in", own(redactor, "sun shine is what I use to log in"));
+    assertEquals("My sign-in is " + mark, own(redactor, "My sign-in is rex 1943"));
+    assertEquals("the PIN is " + mark, own(redactor, "the PIN is 48 29 13"));
+    assertEquals("It is " + mark, own(redactor, "It is Sunshine"));
+
+    for (String unchanged : List.of(
+        "sunshine all week, they say",
+        "my password is not working",
+        "my password is sunshines",
+        "my password is sam 12",
+        "my password is lost so please call the front desk at the new sunshine pharmacy",
+        "spinning in the sunshine")) assertEquals(unchanged, own(redactor, unchanged));
+
+    KnownSecretRedactor underscored = KnownSecretRedactor.compile(List.of("_hunter2_", "secret1_", "_pass123"));
+    assertEquals("my password is _" + mark + "_", own(underscored, "my password is _HUNTER2_"));
+    assertEquals("my password is " + mark + "_", own(underscored, "my password is SECRET 1_"));
+    assertEquals("my password is _" + mark, own(underscored, "my password is _PASS 123"));
+    assertEquals("my password is HUNTER22", own(underscored, "my password is HUNTER22"));
+
+    String page = "Forgot your password? Visit SUNSHINE Pharmacy, 482 913 Main Street, to sign in.";
+    assertEquals(page, redactor.redactPassage(new KnownSecretRedactor.Passage(page, false)).redacted());
+    assertEquals(page, redactor.redact(page).redacted());
+    assertEquals("Open " + mark + " now", redactor.redactPassage(new KnownSecretRedactor.Passage("Open Sunshine now", false)).redacted());
+  }
+
+  // spec/os/android/passwords/vault.md, "Page text matches a saved secret exactly, and my own words also match it loosely near a password cue"
+  @Test public void ownWordsKeepCardDigitsMarksAndTheWordPasswordItself() {
+    String mark = KnownSecretRedactor.DEFAULT_PLACEHOLDER;
+    KnownSecretRedactor card = KnownSecretRedactor.compile(List.of("4532148803436464", "ELIZA_SECRET_1"));
+    for (boolean ownWords : new boolean[]{true, false})
+      assertEquals("card " + mark + " 12/29",
+          card.redactPassage(new KnownSecretRedactor.Passage("card 4532 1488 0343 6464 12/29", ownWords)).redacted());
+    assertEquals("password __ELIZA_SECRET_1__", own(card, "password __ELIZA_SECRET_1__"));
+
+    KnownSecretRedactor marked = KnownSecretRedactor.compile(List.of("REDACTED", "Redacted Secret", "737"));
+    for (boolean ownWords : new boolean[]{true, false})
+      assertEquals("password is " + mark + " and " + mark + ", code 737",
+          marked.redactPassage(new KnownSecretRedactor.Passage("password is " + mark + " and REDACTED, code 737", ownWords)).redacted());
+
+    KnownSecretRedactor weak = KnownSecretRedactor.compile(List.of("MyPassword"));
+    assertEquals("I forgot my password", own(weak, "I forgot my password"));
+    assertEquals("the password is " + mark, own(weak, "the password is my password"));
+  }
+
   @Test
   public void preservesElizaPlaceholdersAndEnforcesDigitBoundaries() {
     KnownSecretRedactor redactor = KnownSecretRedactor.compile(List.of(

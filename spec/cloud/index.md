@@ -337,13 +337,15 @@ pure def canOpenCloudSpeech(credentialMatches: bool, windowOpen: bool, alreadyOp
 A window checks both directional quotes at the reviewed provider rates.
 Reservation-backed deployments hold the funds at admission. Read-only Workers
 check observed funding at admission and record usage after the window ends. A window allows at most sixty seconds of 16 kHz mono
-PCM16, 4,096 text characters and eight MiB of generated audio. The relay
+PCM16, 4,096 text characters and eight MiB of generated audio. The first
+window also allows twenty seconds of audio the device recorded while it
+connected, and its quote covers them. The relay
 records the PCM and text attempted with the providers. The metering owner
 settles a confirmed outcome as measured and an uncertain one at its quote.
 
 ```quint
-pure def cloudSpeechUsageFits(pcmBytes: int, textCharacters: int, outputBytes: int): bool =
-  pcmBytes >= 0 and pcmBytes <= 1920000 and textCharacters >= 0 and textCharacters <= 4096 and outputBytes >= 0 and outputBytes <= 8388608
+pure def cloudSpeechUsageFits(firstWindow: bool, pcmBytes: int, textCharacters: int, outputBytes: int): bool =
+  pcmBytes >= 0 and pcmBytes <= (if (firstWindow) 2560000 else 1920000) and textCharacters >= 0 and textCharacters <= 4096 and outputBytes >= 0 and outputBytes <= 8388608
 ```
 
 ## Story: Transcribe a recording

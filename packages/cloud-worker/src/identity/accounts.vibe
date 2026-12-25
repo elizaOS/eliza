@@ -36,7 +36,7 @@ function normalEmail(text: string | undefined): string | undefined {
   return email === undefined || email === "" ? undefined : email
 }
 
-export function domainOfEmail(email: string | undefined): string {
+function domainOfEmail(email: string | undefined): string {
   return email !== undefined && email.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(email) ? email.split("@")[1] : ""
 }
 
@@ -57,6 +57,10 @@ function displayName(identity: Identity, email: string | undefined, givenName: s
 
 effect function lock(tx: Tx, names: ReadonlyArray<string>): void!StoreFailure {
   for (const name of [...names].sort()) try tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [name])
+}
+
+export effect function lockIdentity(tx: Tx, identity: Identity): void!StoreFailure {
+  try lock(tx, [`subject:${providers[identity.method]}:${identity.subject}`])
 }
 
 effect function subjectOwner(tx: Tx, identity: Identity): Owner!StoreFailure {
@@ -91,9 +95,16 @@ effect function landed(tx: Tx, userId: string, created: boolean): Landed!(StoreF
   return { userId, organizationId: toText(row.organization_id) ?? "", email: toText(row.email) ?? null, created }
 }
 
-interface DomainProOffer {
+export interface DomainProOffer {
   readonly emailDomain: string
   readonly googleHostedDomain?: string | undefined
+}
+
+export function provenGoogleEmail(verifiedEmail: string | undefined, offer: DomainProOffer | undefined): string | undefined {
+  const email = normalEmail(verifiedEmail)
+  const domain = domainOfEmail(email)
+  const protectedDomain = eligibleForDomainPro(domain, offer?.emailDomain ?? "", true)
+  return protectedDomain && offer?.googleHostedDomain !== domain ? undefined : email
 }
 
 export effect function landAccount(tx: Tx, given: Identity, verifiedEmail: string | undefined, now: number, givenName?: string, offer?: DomainProOffer): Landed!AccountFailure {
@@ -103,11 +114,8 @@ export effect function landAccount(tx: Tx, given: Identity, verifiedEmail: strin
   const emailDomain = domainOfEmail(observedEmail)
   const domainProof = identity.method === "EmailSignIn" ||
     (identity.method === "GoogleSignIn" && offer?.googleHostedDomain === emailDomain)
-  const configuredDomain = offer?.emailDomain ?? ""
-  const pro = eligibleForDomainPro(emailDomain, configuredDomain, domainProof)
-  const protectedDomain = eligibleForDomainPro(emailDomain, configuredDomain, true)
-  const verified = normalizedEmail !== undefined && (!protectedDomain || domainProof)
-  const proven = emailProven(identity, verified)
+  const pro = eligibleForDomainPro(emailDomain, offer?.emailDomain ?? "", domainProof)
+  const proven = emailProven(identity, provenGoogleEmail(verifiedEmail, offer) !== undefined)
   const email = proven ? observedEmail : undefined
   try lock(tx, [`subject:${providers[identity.method]}:${identity.subject}`, ...(email === undefined ? [] : [`email:${email}`])])
   if (pro) try tx.query(
