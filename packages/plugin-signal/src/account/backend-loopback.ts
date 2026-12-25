@@ -316,12 +316,29 @@ function decodeBridgeMessage(raw: unknown, fallbackWireChat: string, state: Loop
     if (decoded !== undefined) attachments.push(decoded)
   }
   const rawReactions = Array.isArray(rec.reactions) ? rec.reactions : []
-  const reactions = rawReactions.flatMap((item) => {
+  const reactionsByEmoji = new Map<string, { emoji: string; count: number; chosen: boolean }>()
+  for (const item of rawReactions) {
     const r = asRecord(item)
     const emoji = readStr(r, "emoji")?.trim()
-    if (emoji === undefined || emoji === "") return []
-    return [{ emoji, count: Math.max(1, Math.trunc(readNum(r, "count") ?? 1)), chosen: readBool(r, "chosen") === true }]
-  })
+    if (emoji === undefined || emoji === "") continue
+    const count = Math.max(1, Math.trunc(readNum(r, "count") ?? 1))
+    const chosen = readBool(r, "chosen") === true
+    const existing = reactionsByEmoji.get(emoji)
+    if (existing === undefined) reactionsByEmoji.set(emoji, { emoji, count, chosen })
+    else reactionsByEmoji.set(emoji, { emoji, count: existing.count + count, chosen: existing.chosen || chosen })
+  }
+  const reactions = [...reactionsByEmoji.values()]
+  const quoteRec = asRecord(rec.quote)
+  const quoteAuthorRaw = readStr(quoteRec, "author")?.trim()
+  const quoteText = readStr(quoteRec, "text")
+  const quote = quoteAuthorRaw !== undefined && quoteAuthorRaw !== "" && quoteText !== undefined
+    ? {
+        id: numericMessageId(quoteRec.id ?? quoteRec.messageId, readNum(quoteRec, "timestamp") ?? timestamp, state),
+        author: BARE_UUID_RE.test(quoteAuthorRaw) ? `aci:${quoteAuthorRaw.toLowerCase()}` : quoteAuthorRaw,
+        text: quoteText,
+      }
+    : undefined
+  const expiresInSeconds = asDisappearingTimer(readNum(rec, "expiresInSeconds"))
   const replyTo = readNum(rec, "replyTo")
   const editCount = readNum(rec, "editCount")
   const editedAt = readNum(rec, "editedAt")
@@ -341,10 +358,12 @@ function decodeBridgeMessage(raw: unknown, fallbackWireChat: string, state: Loop
     text,
     out,
     ...(replyTo !== undefined && replyTo > 0 ? { replyTo: Math.trunc(replyTo) } : {}),
+    ...(quote === undefined ? {} : { quote }),
     ...(editCount !== undefined && editCount > 0 ? { editCount: Math.trunc(editCount) } : {}),
     ...(editedAt !== undefined && editedAt > 0 ? { editedAt: Math.trunc(editedAt) } : {}),
     reactions,
     ...(attachments.length > 0 ? { attachments } : {}),
+    ...(expiresInSeconds > 0 ? { expiresInSeconds } : {}),
     ...(receiptStatus === undefined ? {} : { receiptStatus }),
     ...(deletedForMe === true ? { deletedForMe: true } : {}),
     ...(deletedForEveryone === true ? { deletedForEveryone: true } : {}),
