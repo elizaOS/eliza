@@ -40,6 +40,11 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairJsonSingleQuotedValues(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairJsonSingleQuotedValues(repairJsonStringEscapes(text)),
+        extent,
+      )
   )
 }
 
@@ -48,6 +53,209 @@ function parseFirstObjectRegion<T extends object>(text: string): T | null {
     const parsed = parseObjectCandidateWithRepairs<T>(text.slice(start, end))
     if (parsed) {
       return parsed
+    }
+  }
+  return null
+}
+
+function repairJsonSingleQuotedValues(raw: string): string {
+  let output = ""
+  let changed = false
+  const stack: Array<{
+    kind: "object" | "array"
+    state: "key" | "colon" | "value" | "after"
+  }> = []
+
+  let index = 0
+  while (index < raw.length) {
+    const char = raw[index] ?? ""
+    const frame = stack[stack.length - 1]
+
+    if (char === "\"") {
+      let cursor = index + 1
+      let escaped = false
+      while (cursor < raw.length) {
+        const inner = raw[cursor] ?? ""
+        if (escaped) {
+          escaped = false
+        } else if (inner === "\\") {
+          escaped = true
+        } else if (inner === "\"") {
+          cursor++
+          break
+        }
+        cursor++
+      }
+      output += raw.slice(index, cursor)
+      index = cursor
+      if (frame?.kind === "object" && frame.state === "key") {
+        frame.state = "colon"
+      } else if (frame?.state === "value") {
+        frame.state = "after"
+      }
+      continue
+    }
+
+    if (char === "'") {
+      if (frame?.state === "value") {
+        const parsed = readSingleQuotedValueString(raw, index)
+        if (!parsed) return raw
+        const next = raw[skipValueWhitespace(raw, parsed.end)]
+        if (
+          next !== undefined && next !== "," && next !== "}" && next !== "]"
+        ) {
+          return raw
+        }
+        output += JSON.stringify(parsed.value)
+        index = parsed.end
+        frame.state = "after"
+        changed = true
+        continue
+      }
+      const span = readSingleQuotedValueString(raw, index)
+      if (span) {
+        output += raw.slice(index, span.end)
+        index = span.end
+        if (frame?.kind === "object" && frame.state === "key") {
+          frame.state = "colon"
+        }
+        continue
+      }
+      output += char
+      index++
+      continue
+    }
+
+    if (char === "{") {
+      stack.push({ kind: "object", state: "key" })
+      output += char
+      index++
+      continue
+    }
+    if (char === "[") {
+      stack.push({ kind: "array", state: "value" })
+      output += char
+      index++
+      continue
+    }
+    if (char === "}") {
+      if (frame?.kind === "object") stack.pop()
+      const parent = stack[stack.length - 1]
+      if (parent?.state === "value") parent.state = "after"
+      output += char
+      index++
+      continue
+    }
+    if (char === "]") {
+      if (frame?.kind === "array") stack.pop()
+      const parent = stack[stack.length - 1]
+      if (parent?.state === "value") parent.state = "after"
+      output += char
+      index++
+      continue
+    }
+    if (char === ":") {
+      if (frame?.kind === "object" && frame.state === "colon") {
+        frame.state = "value"
+      }
+      output += char
+      index++
+      continue
+    }
+    if (char === ",") {
+      if (frame?.kind === "object") frame.state = "key"
+      else if (frame?.kind === "array") frame.state = "value"
+      output += char
+      index++
+      continue
+    }
+
+    if (frame?.state === "value" && !isValueWhitespace(char)) {
+      frame.state = "after"
+    }
+    output += char
+    index++
+  }
+
+  return changed ? output : raw
+}
+
+function isValueWhitespace(char: string): boolean {
+  return char === " " || char === "\t" || char === "\n" || char === "\r"
+}
+
+function skipValueWhitespace(raw: string, from: number): number {
+  let cursor = from
+  while (cursor < raw.length && isValueWhitespace(raw[cursor] ?? "")) {
+    cursor++
+  }
+  return cursor
+}
+
+function readSingleQuotedValueString(
+  raw: string,
+  start: number,
+): { value: string; end: number } | null {
+  let value = ""
+  let index = start + 1
+  while (index < raw.length) {
+    const char = raw[index] ?? ""
+    if (char === "'") {
+      return { value, end: index + 1 }
+    }
+    if (char === "\n" || char === "\r") {
+      return null
+    }
+    if (char !== "\\") {
+      value += char
+      index++
+      continue
+    }
+    const next = raw[index + 1]
+    if (next === undefined) return null
+    switch (next) {
+      case "n":
+        value += "\n"
+        index += 2
+        break
+      case "r":
+        value += "\r"
+        index += 2
+        break
+      case "t":
+        value += "\t"
+        index += 2
+        break
+      case "b":
+        value += "\b"
+        index += 2
+        break
+      case "f":
+        value += "\f"
+        index += 2
+        break
+      case "v":
+        value += "\v"
+        index += 2
+        break
+      case "\n":
+      case "\r":
+        return null
+      case "0":
+        value += "\0"
+        index += 2
+        break
+      case "u": {
+        const hex = raw.slice(index + 2, index + 6)
+        if (!/^[0-9a-fA-F]{4}$/.test(hex)) return null
+        value += String.fromCharCode(parseInt(hex, 16))
+        index += 6
+        break
+      }
+      default:
+        value += next
+        index += 2
+        break
     }
   }
   return null
