@@ -124,3 +124,46 @@ it.effect("screenFamily refuses bare retractions (no/nope/stop/forget it/scratch
     assert.strictEqual(cleanDismiss.kind, "Grounded")
   })
 })
+
+it.effect("screenFamily exempts guarded words inside the matched control label and accepts polite please-question forms", effect () => {
+  const controls = [
+    { role: "button" as const, label: "Do Not Disturb" },
+    { role: "button" as const, label: "What's new" },
+    { role: "button" as const, label: "Never" },
+    { role: "button" as const, label: "Wait…" },
+    { role: "button" as const, label: "Settings" },
+  ]
+  const dndOp = readOperation({ type: "screen_press", label: "Do Not Disturb" })!
+  const whatsNewOp = readOperation({ type: "screen_press", label: "What's new" })!
+  const neverOp = readOperation({ type: "screen_press", label: "Never" })!
+  const waitOp = readOperation({ type: "screen_press", label: "Wait…" })!
+  const settingsOp = readOperation({ type: "screen_press", label: "Settings" })!
+
+  const pressDnd = try screenFamily.ground(dndOp, makeScreenTurn("Press Do Not Disturb", controls))
+  const pressDndBtn = try screenFamily.ground(dndOp, makeScreenTurn("Press the Do Not Disturb button", controls))
+  const dontPressDnd = try screenFamily.ground(dndOp, makeScreenTurn("Don't press Do Not Disturb", controls))
+  const hedgeAfterDnd = try screenFamily.ground(dndOp, makeScreenTurn("Press Do Not Disturb, wait no", controls))
+  const pressWhatsNew = try screenFamily.ground(whatsNewOp, makeScreenTurn("Press What's new", controls))
+  const pressNever = try screenFamily.ground(neverOp, makeScreenTurn("Press Never", controls))
+  const pressWait = try screenFamily.ground(waitOp, makeScreenTurn("Press Wait…", controls))
+  const pleaseLeadingQ = try screenFamily.ground(settingsOp, makeScreenTurn("Please press Settings?", controls))
+  const pleaseTrailingQ = try screenFamily.ground(settingsOp, makeScreenTurn("Press Settings, please?", controls))
+  const pleaseDndQ = try screenFamily.ground(dndOp, makeScreenTurn("Press Do Not Disturb, please?", controls))
+  const doubleQuestion = try screenFamily.ground(settingsOp, makeScreenTurn("Press Settings? Please?", controls))
+  const infoQuestionPlease = try screenFamily.ground(settingsOp, makeScreenTurn("Is Settings enabled, please?", controls))
+
+  try Effect.try(() => {
+    assert.strictEqual(pressDnd.kind, "Grounded")
+    assert.strictEqual(pressDndBtn.kind, "Grounded")
+    assert.strictEqual(dontPressDnd.kind, "Refused")
+    assert.strictEqual(hedgeAfterDnd.kind, "Refused")
+    assert.strictEqual(pressWhatsNew.kind, "Grounded")
+    assert.strictEqual(pressNever.kind, "Grounded")
+    assert.strictEqual(pressWait.kind, "Grounded")
+    assert.strictEqual(pleaseLeadingQ.kind, "Grounded")
+    assert.strictEqual(pleaseTrailingQ.kind, "Grounded")
+    assert.strictEqual(pleaseDndQ.kind, "Grounded")
+    assert.strictEqual(doubleQuestion.kind, "Refused")
+    assert.strictEqual(infoQuestionPlease.kind, "Refused")
+  })
+})
