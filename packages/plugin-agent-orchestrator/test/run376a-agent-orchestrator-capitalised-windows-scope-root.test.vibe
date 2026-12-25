@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { extractScopePaths, scopeSetsOverlap } from "../src/routing.vibe"
+
+describe("extractScopePaths capitalised Windows root", () => {
+  it.effect("scopes a lane to the path its capitalised Windows root names", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(extractScopePaths("Refactor Packages\\foo\\src\\x.ts"), ["packages/foo/src/x.ts"])
+      assert.isTrue(scopeSetsOverlap(extractScopePaths("Refactor Packages\\foo\\src\\x.ts"), ["packages/foo/src"]))
+      assert.deepStrictEqual(extractScopePaths("Refactor Packages\\Foo\\Bar.ts"), ["packages/foo/bar.ts"])
+      assert.isTrue(scopeSetsOverlap(extractScopePaths("Refactor Packages\\Foo\\Bar.ts"), ["packages/foo"]))
+      assert.deepStrictEqual(extractScopePaths("Refactor packages/foo/src/x.ts"), ["packages/foo/src/x.ts"])
+    })
+  })
+})
