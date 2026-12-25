@@ -528,8 +528,6 @@ effect function validateScrubResult(
       }
       if (verdict.span === trimmedSpan) {
         exactSafeTrimmed.add(trimmedSpan)
-      } else {
-        uniqueCoveredSpans.add(verdict.span)
       }
     } else {
       throw new PiiScrubFabricationError(

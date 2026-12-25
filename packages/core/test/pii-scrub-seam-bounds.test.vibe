@@ -306,15 +306,47 @@ it.effect("does not let a whitespace-padded safe verdict satisfy an uncovered oc
   )
   assertFabricationError(uncovered, "received no verdict")
 
+  const paddedSafe = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [{ kind: "safe", span: " Alice " }],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Only  Alice  appeared here.",
+        requiredSpans: ["Alice"],
+      },
+    ),
+  )
+  assertFabricationError(paddedSafe, "received no verdict")
+
+  const largerSafe = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [{ kind: "safe", span: "contact ana@example.com today" }],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Please contact ana@example.com today.",
+        requiredSpans: ["ana@example.com"],
+      },
+    ),
+  )
+  assertFabricationError(largerSafe, "received no verdict")
+
   try assertValidScrubResult(
     {
       modelId: "test-scrub-model",
       rulesetVersion: RULESET_VERSION,
-      verdicts: [{ kind: "safe", span: " Alice " }],
+      verdicts: [{ kind: "safe", span: "Alice" }],
     },
     {
       rulesetVersion: RULESET_VERSION,
-      text: "Only  Alice  appeared here.",
+      text: "Only Alice appeared here.",
       requiredSpans: ["Alice"],
     },
   )
