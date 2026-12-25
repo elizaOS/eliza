@@ -99,7 +99,7 @@ export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan
     label: (evm ? evmLabels[chainId] : solanaLabels[chainId]) ?? (evm ? `Chain ${chainId}` : "Solana cluster"),
     nativeSymbol: evm ? "ETH" : "SOL",
     nativeDecimals: evm ? 18 : 9,
-    tokens: evm ? [...(listedTokens[chainId] ?? []), ...listed(setting("WALLET_EVM_TOKENS"))] : [],
+    tokens: evm ? [...(listedTokens[chainId] ?? []), ...listed(setting("WALLET_EVM_TOKENS")).map((entry) => entry.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "")).filter((entry) => entry !== "")] : [],
     feeCap: feeCap === "" ? (evm ? "20000000000000000" : "1000000") : feeCap,
   }
 }
