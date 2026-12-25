@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { storyFlowTextWritten } from "../../qa/evidence.ts"
+
+it("No story flow id renders as nothing", () => {
+  assert.isFalse(storyFlowTextWritten("\u200b"))
+  assert.isFalse(storyFlowTextWritten("\u2060"))
+  assert.isFalse(storyFlowTextWritten("\u00ad"))
+  assert.isFalse(storyFlowTextWritten("  "))
+  assert.isTrue(storyFlowTextWritten("checkout"))
+})
