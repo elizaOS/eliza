@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { admitTaskChoiceResponseOrThrow } from "../src/messaging/task-widgets.vibe"
+
+const widget = { schemaVersion: 1, taskId: "task-1", epoch: 0, contextKey: "a".repeat(64), callbackData: `is1:${"a".repeat(32)}`, expiresAt: "2030-01-01T00:00:00.000Z", state: "pending", block: { kind: "choice", id: "b1", scope: "s1", options: [{ value: "yes", label: "Yes" }] } }
+
+it("No task choice response names one widget twice", () => {
+  assert.strictEqual(admitTaskChoiceResponseOrThrow([widget], { taskId: "task-1", epoch: 0 }, 5).length, 1)
+  assert.throws(() => admitTaskChoiceResponseOrThrow([widget, widget], { taskId: "task-1", epoch: 0 }, 5))
+})
