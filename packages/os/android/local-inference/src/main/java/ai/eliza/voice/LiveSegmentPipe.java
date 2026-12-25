@@ -114,6 +114,8 @@ public final class LiveSegmentPipe implements LiveCaptureController.Pipe {
   if(!projected.has("levelDbfs")||!Double.isFinite(heardMs)||heardMs<0||heardMs>=3600000)throw new IllegalStateException("Invalid transcript");
   return projected.put("heardMs",(long)heardMs);
  }
+ /** A final's mode: an explicit JSON null is no mode, not the word "null" optString returns. */
+ static String modeOf(JSONObject value){return value.isNull("mode")?"unknown":value.optString("mode","unknown");}
  private void reply(JSONObject response,boolean asked)throws Exception{
   if(asked)synchronized(this){soFarWaiting=false;}
   int status=response.getInt("status");JSONObject value=new JSONObject(response.getString("body"));
@@ -123,7 +125,7 @@ public final class LiveSegmentPipe implements LiveCaptureController.Pipe {
   JSONObject soFarValue=value.optJSONObject("soFar"),finalValue=value.optJSONObject("final");
   JSONObject soFar=soFarValue==null?null:soFarOf(soFarValue),projected=finalValue==null?null:heard(finalValue);
   if(projected!=null){
-   projected.put("mode",finalValue.optString("mode","unknown"));
+   projected.put("mode",modeOf(finalValue));
    double latency=finalValue.optDouble("asrFinalFromSpeechEndMs",Double.NaN);
    if(Double.isFinite(latency)&&latency>=0&&latency<3600000)projected.put("asrFinalFromSpeechEndMs",latency);
   }

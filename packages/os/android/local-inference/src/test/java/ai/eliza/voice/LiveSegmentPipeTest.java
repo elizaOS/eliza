@@ -102,4 +102,9 @@ public final class LiveSegmentPipeTest {
     assertEquals(List.of("0", "1", "close"), agent.shapes());
     assertEquals(List.of(), heard.events);
   }
+  @Test public void anExplicitNullModeIsUnknownNotTheWordNull() throws Exception {
+    assertEquals("unknown", LiveSegmentPipe.modeOf(new JSONObject("{\"mode\":null}")));
+    assertEquals("unknown", LiveSegmentPipe.modeOf(new JSONObject("{}")));
+    assertEquals("batch", LiveSegmentPipe.modeOf(new JSONObject().put("mode", "batch")));
+  }
 }
