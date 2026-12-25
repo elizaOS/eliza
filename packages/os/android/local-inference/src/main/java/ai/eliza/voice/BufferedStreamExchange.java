@@ -35,7 +35,7 @@ public final class BufferedStreamExchange {
     switch(event.optString("type")){
      case "response":status[0]=event.getInt("status");break;
      case "chunk":byte[] bytes=Base64.getDecoder().decode(event.getString("dataBase64"));if(body.size()+bytes.length>128*1024)throw new IllegalStateException("Voice response too large");body.write(bytes,0,bytes.length);break;
-     case "complete":if(event.has("error"))throw new IllegalStateException("Voice transport interrupted");complete[0]=true;break;
+     case "complete":if(event.has("error")&&!event.isNull("error"))throw new IllegalStateException("Voice transport interrupted");complete[0]=true;break;
      default:throw new IllegalStateException("Unexpected voice response");
     }
    }catch(Exception error){failed.compareAndSet(null,error);handle.cancel();}},handle);
