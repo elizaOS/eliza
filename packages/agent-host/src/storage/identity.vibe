@@ -41,11 +41,15 @@ module node {
     }
   }
 
+  export function identityText(text: string): string {
+    return text.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().replace(/^\{/, "").replace(/\}$/, "").toLowerCase()
+  }
+
   async function publishedIdentity(file: string): Promise<UUID | undefined> {
     try {
       const status = await lstat(file)
-      if (status.isFile() && status.nlink === 1 && (status.mode & 0o077) === 0 && status.uid === processOwnerUid() && status.size <= 38) {
-        const id = validateUuid((await readFile(file, "utf8")).trim())
+      if (status.isFile() && status.nlink === 1 && (status.mode & 0o077) === 0 && status.uid === processOwnerUid() && status.size <= 64) {
+        const id = validateUuid(identityText(await readFile(file, "utf8")))
         if (id !== null) return id
       }
     } catch (error) {
@@ -111,4 +115,4 @@ module node {
     }
   }
 }
-export { claimDeviceState, privateDirectory } from node
+export { claimDeviceState, identityText, privateDirectory } from node

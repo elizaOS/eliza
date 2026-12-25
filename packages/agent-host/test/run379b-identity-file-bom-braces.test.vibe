@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { identityText } from "../src/storage/identity.vibe"
+
+it("An agent identity reads past its spelling", () => {
+  const id = "123e4567-e89b-12d3-a456-426614174000"
+  assert.strictEqual(identityText("\ufeff{" + id.toUpperCase() + "}\n"), id)
+  assert.strictEqual(identityText("123e\u20664567-e89b-12d3-a456-426614174000"), id)
+  assert.strictEqual(identityText("123e\u20694567-e89b-12d3-a456-426614174000"), id)
+  assert.strictEqual(identityText("123e\u206a4567-e89b-12d3-a456-426614174000"), id)
+  assert.strictEqual(identityText(id), id)
+})
