@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../src/bridges/files.vibe"
+
+it("No file entry lists by a size below zero", async () => {
+  const entry = { path: "Docs/a.txt", name: "a.txt", directory: false, mimeType: "text/plain", size: 3, modified: 1 }
+  const listing = (overrides: Record<string, number>) => filesClient({ storageList: async () => ({ status: "ready", entries: [{ ...entry, ...overrides }] }) } as never)
+  for (const overrides of [{ size: -1 }, { modified: -1 }, { children: -1 }, { children: 1.5 }]) {
+    let refused = false
+    try { await listing(overrides).storageList({ path: "Docs" }) } catch { refused = true }
+    assert.strictEqual(refused, true)
+  }
+  assert.strictEqual((await listing({}).storageList({ path: "Docs" })).entries?.[0]?.size, 3)
+  assert.strictEqual((await listing({ children: 2 }).storageList({ path: "Docs" })).entries?.[0]?.children, 2)
+})
