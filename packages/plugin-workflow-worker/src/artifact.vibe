@@ -104,6 +104,15 @@ module node {
       if (!compiler.typescript || !compiler.engine) return refuse("The worker's compiler assets are missing or not bound to its manifest")
       const manifestHash = sha256(manifestBytes)
       files.push(["manifest.json", manifestHash])
+      if (present.includes("files.sha256")) {
+        const indexInfo = await lstat(join(root, "files.sha256"))
+        if (!indexInfo.isFile() || indexInfo.size > 1024 * 1024) return refuse("Invalid worker extraction index")
+        const indexBytes = await readFile(join(root, "files.sha256"))
+        const expectedIndex = files.map(([path, hash]) => `${hash}\t${path}\n`).join("")
+        if (indexBytes.toString("utf8") !== expectedIndex) return refuse("Worker extraction index does not match its manifest")
+        total += indexBytes.byteLength
+        if (total > 64 * 1024 * 1024) return refuse("Worker artifact exceeds 64 MiB")
+      }
       return { ok: true, value: { manifest, files, manifestHash, bytes: total } }
     } catch {
       return refuse("The worker artifact is unreadable")
