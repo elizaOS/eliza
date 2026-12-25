@@ -39,35 +39,37 @@ export function createMessageMemory(params: {
 export function isDocumentMetadata(
   metadata: MemoryMetadata,
 ): metadata is DocumentMetadata {
-  return metadata.type === MemoryType.DOCUMENT
+  return metadata != null && metadata.type === MemoryType.DOCUMENT
 }
 
 export function isFragmentMetadata(
   metadata: MemoryMetadata,
 ): metadata is FragmentMetadata {
-  return metadata.type === MemoryType.FRAGMENT
+  return metadata != null && metadata.type === MemoryType.FRAGMENT
 }
 
 export function isMessageMetadata(
   metadata: MemoryMetadata,
 ): metadata is MessageMetadata {
-  return metadata.type === MemoryType.MESSAGE
+  return metadata != null && metadata.type === MemoryType.MESSAGE
 }
 
 export function isDescriptionMetadata(
   metadata: MemoryMetadata,
 ): metadata is DescriptionMetadata {
-  return metadata.type === MemoryType.DESCRIPTION
+  return metadata != null && metadata.type === MemoryType.DESCRIPTION
 }
 
 export function isCustomMetadata(
   metadata: MemoryMetadata,
 ): metadata is CustomMetadata {
   return (
-    metadata.type !== MemoryType.DOCUMENT
+    metadata != null
+    && metadata.type !== MemoryType.DOCUMENT
     && metadata.type !== MemoryType.FRAGMENT
     && metadata.type !== MemoryType.MESSAGE
     && metadata.type !== MemoryType.DESCRIPTION
+    && metadata.type !== "message-content-segment"
   )
 }
 
@@ -75,7 +77,7 @@ export function isDocumentMemory(
   memory: Memory,
 ): memory is Memory & { metadata: DocumentMetadata } {
   return (
-    memory.metadata !== undefined
+    memory.metadata != null
     && memory.metadata.type === MemoryType.DOCUMENT
   )
 }
@@ -84,13 +86,14 @@ export function isFragmentMemory(
   memory: Memory,
 ): memory is Memory & { metadata: FragmentMetadata } {
   return (
-    memory.metadata !== undefined
+    memory.metadata != null
     && memory.metadata.type === MemoryType.FRAGMENT
   )
 }
 
 export function getMemoryText(memory: Memory, defaultValue = ""): string {
-  return memory.content.text ?? defaultValue
+  const text = memory?.content?.text
+  return typeof text === "string" ? text : defaultValue
 }
 
 export effect function stampAppConversationProvenance<T extends Memory>(
@@ -145,18 +148,17 @@ import { stampAppConversationProvenanceOrThrow } from edge
 export { stampAppConversationProvenanceOrThrow }
 
 export function shouldSkipResponseMemoryPersistence(memory: Memory): boolean {
-  const content = memory.content
-  const metadata = memory.metadata
+  const content: Content = memory?.content ?? {}
+  const metadata = memory?.metadata
+  const metadataRecord = metadata != null && typeof metadata === "object"
+    ? metadata
+    : undefined
   return (
     content.doNotPersist === true
     || content.skipMemory === true
     || content.transient === true
-    || (metadata != null
-      && "doNotPersist" in metadata
-      && metadata.doNotPersist === true)
-    || (metadata != null
-      && "skipMemory" in metadata
-      && metadata.skipMemory === true)
-    || (metadata != null && "transient" in metadata && metadata.transient === true)
+    || metadataRecord?.doNotPersist === true
+    || metadataRecord?.skipMemory === true
+    || metadataRecord?.transient === true
   )
 }

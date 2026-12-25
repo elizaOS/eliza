@@ -1,0 +1,49 @@
+import { assert, it } from "@effect/vitest"
+import {
+  getMemoryText,
+  isCustomMetadata,
+  isDocumentMemory,
+  isDocumentMetadata,
+  isFragmentMemory,
+  shouldSkipResponseMemoryPersistence,
+} from "../src/memory.vibe"
+
+it("Memory readers tolerate missing content and metadata", () => {
+  assert.strictEqual(
+    isCustomMetadata({ type: "message-content-segment" } as never),
+    false,
+  )
+  assert.strictEqual(isCustomMetadata({ type: "custom" } as never), true)
+  assert.strictEqual(isDocumentMetadata(null as never), false)
+  assert.strictEqual(isDocumentMemory({ metadata: null } as never), false)
+  assert.strictEqual(isFragmentMemory({ metadata: null } as never), false)
+  assert.strictEqual(
+    isDocumentMemory({ metadata: { type: "document" } } as never),
+    true,
+  )
+  assert.strictEqual(getMemoryText({ content: { text: "hi" } } as never), "hi")
+  assert.strictEqual(
+    getMemoryText({ content: { text: 42 } } as never, "fallback"),
+    "fallback",
+  )
+  assert.strictEqual(
+    getMemoryText({ content: null } as never, "fallback"),
+    "fallback",
+  )
+  assert.strictEqual(
+    shouldSkipResponseMemoryPersistence({
+      metadata: { doNotPersist: true },
+    } as never),
+    true,
+  )
+  assert.strictEqual(
+    shouldSkipResponseMemoryPersistence({ content: {}, metadata: "x" } as never),
+    false,
+  )
+  assert.strictEqual(
+    shouldSkipResponseMemoryPersistence({
+      content: { transient: true },
+    } as never),
+    true,
+  )
+})
