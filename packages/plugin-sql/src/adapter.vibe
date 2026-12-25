@@ -1666,10 +1666,26 @@ module node {
     }
 
     async getLogInventory(params: { excludeTypes?: readonly string[] }) {
-      const excluded = new Set(params.excludeTypes ?? [])
-      return (await this.getLogs({}))
-        .filter((log) => !excluded.has(log.type))
-        .map(({ id, roomId, createdAt }) => ({ id, roomId, createdAt }))
+      const excluded = params.excludeTypes?.length ? [...params.excludeTypes] : null
+      const res = await this.requireOpen().query<{
+        tenant_id: string
+        agent_id: string
+        id: UUID | null
+        room_id: UUID | null
+        created_at: string | null
+      }>(
+        `SELECT tenant_id, agent_id, data->>'id' AS id, data->>'roomId' AS room_id, data->>'createdAt' AS created_at
+         FROM eliza_logs
+         WHERE tenant_id = $1 AND agent_id = $2
+           AND ($3::text[] IS NULL OR data->>'type' IS NULL OR data->>'type' <> ALL($3::text[]))
+         ORDER BY eliza_logs.created_at DESC, eliza_logs.id DESC`,
+        [this.actor.tenantId, this.actor.agentId, excluded],
+      )
+      return this.filterVisible(res.rows.map((row) => ({
+        tenant_id: row.tenant_id,
+        agent_id: row.agent_id,
+        data: { id: row.id ?? undefined, roomId: row.room_id ?? undefined, createdAt: new Date(row.created_at ?? "") },
+      })))
     }
 
     async updateLogs(logs: Array<{ id: UUID; updates: Partial<Log> }>): Promise<void> {
