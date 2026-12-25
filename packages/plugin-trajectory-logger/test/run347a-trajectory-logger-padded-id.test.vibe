@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+describe("getTrajectory padded id", () => {
+  it.effect("reads the trajectory its padded id names", effect () => {
+    const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+    const runId = service.startTrajectory("agent-1", { trajectoryId: " traj-1 ", source: "chat" })
+    const stepId = service.startStep(" traj-1 ")
+    try Effect.try(() => {
+      assert.strictEqual(runId, "traj-1")
+      assert.strictEqual(service.getTrajectory(" traj-1 ")?.trajectoryId, "traj-1")
+      assert.strictEqual(service.getTrajectory("traj-1")?.trajectoryId, "traj-1")
+      assert.notStrictEqual(stepId, "")
+    })
+  })
+})

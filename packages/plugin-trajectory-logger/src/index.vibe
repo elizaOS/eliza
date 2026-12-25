@@ -275,7 +275,8 @@ export class TrajectoryLoggerService extends Service {
     return trajectoryId
   }
 
-  startStep(trajectoryId: string, envState?: { readonly timestamp?: number; readonly parentStepId?: string }): string {
+  startStep(rawTrajectoryId: string, envState?: { readonly timestamp?: number; readonly parentStepId?: string }): string {
+    const trajectoryId = rawTrajectoryId.trim()
     const target = this.activeMap.get(trajectoryId)
     if (!target) return ""
     this.seq += 1
@@ -297,6 +298,7 @@ export class TrajectoryLoggerService extends Service {
     patch: (record: TrajectoryRecord) => TrajectoryRecord,
   ): MutableTrajectory | undefined {
     if (!trajectoryId) return undefined
+    trajectoryId = trajectoryId.trim()
     const target = this.activeMap.get(trajectoryId)
     if (!target || !this.applySync({ type: "recordTrace", runId: trajectoryId, kind })) return undefined
     const lastIdx = target.records.length - 1
@@ -415,8 +417,9 @@ export class TrajectoryLoggerService extends Service {
     }
   }
 
-  applyReward(trajectoryId: string, reward: number): void {
+  applyReward(rawTrajectoryId: string, reward: number): void {
     if (!Number.isFinite(reward)) return
+    const trajectoryId = rawTrajectoryId.trim()
     const active = this.activeMap.get(trajectoryId)
     if (active) {
       active.reward += reward
@@ -426,7 +429,8 @@ export class TrajectoryLoggerService extends Service {
     if (completed) completed.reward += reward
   }
 
-  private finishInternal(trajectoryId: string, status: TrajectoryFinalStatus): void {
+  private finishInternal(rawTrajectoryId: string, status: TrajectoryFinalStatus): void {
+    const trajectoryId = rawTrajectoryId.trim()
     const target = this.activeMap.get(trajectoryId)
     if (!target) return
     const errored = status === "error" || status === "timeout"
@@ -437,7 +441,8 @@ export class TrajectoryLoggerService extends Service {
     }
   }
 
-  endTrajectory(trajectoryId: string, status: TrajectoryFinalStatus = "completed", finalMetrics?: Record<string, unknown>): Promise<void> {
+  endTrajectory(rawTrajectoryId: string, status: TrajectoryFinalStatus = "completed", finalMetrics?: Record<string, unknown>): Promise<void> {
+    const trajectoryId = rawTrajectoryId.trim()
     const target = this.activeMap.get(trajectoryId)
     if (target && finalMetrics) {
       target.metadata = { ...target.metadata, finalMetrics }
@@ -450,7 +455,8 @@ export class TrajectoryLoggerService extends Service {
     return Promise.resolve()
   }
 
-  releaseTrajectoryOwnership(trajectoryId: string): void {
+  releaseTrajectoryOwnership(rawTrajectoryId: string): void {
+    const trajectoryId = rawTrajectoryId.trim()
     if (this.activeMap.has(trajectoryId)) {
       this.finishInternal(trajectoryId, "terminated")
     }
@@ -461,7 +467,8 @@ export class TrajectoryLoggerService extends Service {
   }
 
   getTrajectory(trajectoryId: string): CapturedTrajectory | undefined {
-    const found = this.activeMap.get(trajectoryId) ?? this.completedList.findLast((item) => item.trajectoryId === trajectoryId)
+    const wanted = trajectoryId.trim()
+    const found = this.activeMap.get(wanted) ?? this.completedList.findLast((item) => item.trajectoryId === wanted)
     return found ? { ...found, records: [...found.records], steps: [...found.steps], metadata: { ...found.metadata } } : undefined
   }
 
