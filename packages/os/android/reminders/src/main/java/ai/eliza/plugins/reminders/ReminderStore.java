@@ -172,7 +172,13 @@ final class ReminderStore {
   JSONObject row=new JSONObject(value);
   // One-off records without a revision derive a stable identity without changing
   // their ID or deadline; an untagged alarm is accepted until mutation.
-  if(!row.has("occurrenceId")&&!row.has("recurrence")){
+  deriveOccurrence(row,id);
+  return row;
+ }
+ /** An explicit JSON null occurrenceId is no occurrence: derive the stable identity like an absent one,
+     instead of keeping the word "null" as the occurrence identity. */
+ static JSONObject deriveOccurrence(JSONObject row,String id)throws JSONException{
+  if(row.isNull("occurrenceId")&&!row.has("recurrence")){
    String seed=id+":"+row.optLong("createdAt")+":"+row.getLong("at");
    row.put("occurrenceId","derived_"+UUID.nameUUIDFromBytes(seed.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
     .put("dueAt",row.getLong("at")).put("untaggedAlarm",true);
