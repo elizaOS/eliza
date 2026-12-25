@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { NativeLocationRejected, readCurrentDeviceLocation } from "../src/index.vibe"
+
+describe("readCurrentDeviceLocation capitalised cached source", () => {
+  it.effect("reads a cached fix by the source its capitalisation names", effect () => {
+    const nowMs = try Clock.currentTimeMillis
+    const client = {
+      checkPermissions: async () => ({ location: "granted", accuracy: "precise" }),
+      getCurrentPosition: async () => ({
+        kind: "fix", source: "Cached", precise: true,
+        coords: { latitude: 1, longitude: 2, accuracy: 8, timestamp: nowMs },
+      }),
+    }
+    const refused = readCurrentDeviceLocation(client as never, { maxAge: 0 }) catch (error) =>
+      error instanceof NativeLocationRejected ? "rejected-cache" : "other"
+    try Effect.try(() => assert.strictEqual(refused, "rejected-cache"))
+  })
+})
