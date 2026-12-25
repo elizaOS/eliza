@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { readHttpStatus } from "../src/utils/model-errors.vibe"
+
+it("No HTTP status reads from a spelling that is not one", () => {
+  assert.strictEqual(readHttpStatus({ status: "0x1f4" }), undefined)
+  assert.strictEqual(readHttpStatus({ status: "5e2" }), undefined)
+  assert.strictEqual(readHttpStatus({ status: " 500 " }), 500)
+  assert.strictEqual(readHttpStatus({ status: "999999" }), undefined)
+  assert.strictEqual(readHttpStatus({ status: "42" }), undefined)
+  assert.strictEqual(readHttpStatus({ status: 42 }), undefined)
+  assert.strictEqual(readHttpStatus({ status: 999999 }), undefined)
+  assert.strictEqual(readHttpStatus({ status: 500.5 }), undefined)
+  assert.strictEqual(readHttpStatus({ status: 500 }), 500)
+})

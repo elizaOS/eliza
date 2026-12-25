@@ -208,13 +208,13 @@ function* modelErrorChain(error: unknown, limit = 12): Generator<object> {
 
 function httpStatusValue(raw: unknown): number | undefined {
   if (typeof raw === "number") {
-    return Number.isInteger(raw) && raw > 0 ? raw : undefined
+    return Number.isSafeInteger(raw) && raw >= 100 && raw <= 599 ? raw : undefined
   }
   if (typeof raw !== "string") return undefined
   const trimmed = raw.trim()
-  if (!trimmed) return undefined
+  if (!/^\d+$/.test(trimmed)) return undefined
   const parsed = Number(trimmed)
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined
+  return Number.isSafeInteger(parsed) && parsed >= 100 && parsed <= 599 ? parsed : undefined
 }
 
 export function readHttpStatus(node: object): number | undefined {
