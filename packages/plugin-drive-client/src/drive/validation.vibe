@@ -305,3 +305,28 @@ export function isPermissionTargetValid(input: {
     ownerConfirmed: true,
   })
 }
+
+export interface PermissionShareInput {
+  readonly type: DrivePermissionType
+  readonly role: DrivePermissionRole
+  readonly emailAddress?: string
+  readonly domain?: string
+  readonly externalRecipient?: boolean
+  readonly ownerConfirmed?: boolean
+}
+
+export function isPermissionShareAllowed(input: PermissionShareInput): boolean {
+  if (!isPermissionTargetValid(input)) return false
+  const externalRecipient = input.externalRecipient ?? (input.type === "user" || input.type === "group")
+  const highRiskShare = input.type === "anyone" || externalRecipient
+  return !highRiskShare || input.ownerConfirmed === true
+}
+
+export effect function assertPermissionShareAllowed(input: PermissionShareInput): void!DriveValidationFailed {
+  if (!isPermissionTargetValid(input)) {
+    throw new DriveValidationFailed({ field: "permission", detail: "Permission target fields do not match permission type and role" })
+  }
+  if (!isPermissionShareAllowed(input)) {
+    throw new DriveValidationFailed({ field: "ownerConfirmed", detail: "Public or external shares require explicit owner confirmation" })
+  }
+}

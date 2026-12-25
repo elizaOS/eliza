@@ -35,6 +35,7 @@ import {
   isByteRangeValid,
   isExportPairSupported,
   isExternalImageUrlSafe,
+  isPermissionShareAllowed,
   isPermissionTargetValid,
   isResumableChunkValid,
   isValidDriveId,
@@ -199,6 +200,14 @@ it.effect(`Drive ID validation, single query escaper, export pairs, SSRF checks,
   assert.isFalse(isPermissionTargetValid({ type: "user", role: "owner", emailAddress: "a@b.com" }))
   assert.isFalse(isPermissionTargetValid({ type: "group", role: "owner", emailAddress: "group@b.com" }))
   assert.isFalse(isPermissionTargetValid({ type: "domain", role: "owner", domain: "b.com" }))
+
+  assert.isFalse(isPermissionShareAllowed({ type: "anyone", role: "reader" }))
+  assert.isTrue(isPermissionShareAllowed({ type: "anyone", role: "reader", ownerConfirmed: true }))
+  assert.isFalse(isPermissionShareAllowed({ type: "user", role: "writer", emailAddress: "a@b.com", externalRecipient: true }))
+  assert.isFalse(isPermissionShareAllowed({ type: "user", role: "writer", emailAddress: "a@b.com" }))
+  assert.isTrue(isPermissionShareAllowed({ type: "user", role: "reader", emailAddress: "a@b.com", externalRecipient: false }))
+  assert.isTrue(isPermissionShareAllowed({ type: "domain", role: "reader", domain: "b.com" }))
+  assert.isFalse(isPermissionShareAllowed({ type: "user", role: "owner", emailAddress: "a@b.com", ownerConfirmed: true }))
 })
 
 it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes, validates inputs, and falls back from 413 export to files.download (${story.exportCap})`, effect () => {
@@ -261,6 +270,9 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
       if (path === "/api/v1/eliza/google/drive/files" && method === "POST") {
         return { file: { ...sampleFile, id: "shortcut_1", mimeType: DRIVE_MIME_TYPES.shortcut, shortcutDetails: { targetId: "file_123", targetMimeType: null } } }
       }
+      if (path.includes("/permissions") && (method === "POST" || method === "PATCH")) {
+        return { permission: { id: "perm_123", type: "user", role: "writer", emailAddress: "a@b.com" } }
+      }
       return { ok: true }
     },
   }
@@ -318,4 +330,22 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   assert.equal(badPage?._tag, "DriveValidationFailed")
   const unconfirmedDelete = Effect.flip(client.deleteFilePermanently("file_123", { ownerConfirmed: false })) catch () => null
   assert.equal(unconfirmedDelete?._tag, "DriveValidationFailed")
+  const unconfirmedPublicShare = Effect.flip(client.createPermission("file_123", { type: "anyone", role: "reader" })) catch () => null
+  assert.equal(unconfirmedPublicShare?._tag, "DriveValidationFailed")
+  const unconfirmedExternalShare = Effect.flip(client.createPermission("file_123", { type: "user", role: "writer", emailAddress: "a@b.com", externalRecipient: true })) catch () => null
+  assert.equal(unconfirmedExternalShare?._tag, "DriveValidationFailed")
+  const ownerTransfer = Effect.flip(client.updatePermission("file_123", "perm_123", { role: "owner", ownerConfirmed: true })) catch () => null
+  assert.equal(ownerTransfer?._tag, "DriveValidationFailed")
+  const unconfirmedProposalAccept = Effect.flip(client.resolveAccessProposal("file_123", "proposal_123", { action: "ACCEPT", role: "reader" })) catch () => null
+  assert.equal(unconfirmedProposalAccept?._tag, "DriveValidationFailed")
+  // A type-less update carrying a recipient field goes through the same share gate:
+  // the PATCH body spreads the whole input, so it must not sidestep create-time checks.
+  const typelessExternalUpdate = Effect.flip(client.updatePermission("file_123", "perm_123", { role: "writer", emailAddress: "outsider@example.com" })) catch () => null
+  assert.equal(typelessExternalUpdate?._tag, "DriveValidationFailed")
+  const typelessEscalation = Effect.flip(client.updatePermission("file_123", "perm_123", { role: "writer" })) catch () => null
+  assert.equal(typelessEscalation?._tag, "DriveValidationFailed")
+  const confirmedTypelessUpdate = try client.updatePermission("file_123", "perm_123", { role: "writer", emailAddress: "outsider@example.com", ownerConfirmed: true })
+  assert.equal(confirmedTypelessUpdate.id, "perm_123")
+  const typelessDowngrade = try client.updatePermission("file_123", "perm_123", { role: "reader" })
+  assert.equal(typelessDowngrade.id, "perm_123")
 })
