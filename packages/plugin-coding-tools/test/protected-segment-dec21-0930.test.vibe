@@ -1,0 +1,10 @@
+// spec/codingTools/index.md, "Sandbox path policy blocks sensitive locations, pseudo-descriptors, and escapes outside configured roots"
+import { assert, it } from "@effect/vitest"
+import { isProtectedSegment } from "../src/lib/security.vibe"
+
+it.effect("isProtectedSegment reads a protected name through Windows trailing-space and stream spellings", effect () => {
+  const protectedNames = [".env", ".env.local", ".env ", ".env::$DATA", ".git ", ".git::$DATA", ".ssh ", ".ssh::$DATA"]
+  const ordinaryNames = ["notes.txt", ".environment", ".gitignore", "env", "src"]
+  assert.deepStrictEqual(protectedNames.map(isProtectedSegment), [true, true, true, true, true, true, true, true])
+  assert.deepStrictEqual(ordinaryNames.map(isProtectedSegment), [false, false, false, false, false])
+})
