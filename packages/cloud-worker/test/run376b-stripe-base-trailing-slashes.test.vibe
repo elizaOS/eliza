@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { stripeBasePath } from "../src/billing/stripe-observation.vibe"
+
+it("A Stripe base path reads past its trailing slashes", () => {
+  assert.strictEqual(stripeBasePath("/proxy//"), "/proxy")
+  assert.strictEqual(stripeBasePath("/"), "")
+  assert.strictEqual(stripeBasePath("/proxy"), "/proxy")
+})
