@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { Redacted } from "effect"
+import { storageKeySource } from "../src/tasks/store.vibe"
+
+it("A task storage key reads past its padding", () => {
+  const scope = { account: "owner", namespace: "tasks" }
+  assert.strictEqual(storageKeySource(Redacted.make("__________________________________________8=")).take(scope).kind, "KeyOk")
+  assert.strictEqual(storageKeySource(Redacted.make("//////////////////////////////////////////8")).take(scope).kind, "KeyOk")
+  assert.strictEqual(storageKeySource(Redacted.make("AAAA\u2066AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")).take(scope).kind, "KeyOk")
+  assert.strictEqual(storageKeySource(Redacted.make("AAAA\u2069AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")).take(scope).kind, "KeyOk")
+})
