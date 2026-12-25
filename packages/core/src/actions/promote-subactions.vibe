@@ -262,7 +262,7 @@ function mergeOptionsWithSubaction(
   }
 }
 
-function pinContradiction(
+export function pinContradiction(
   parent: Action,
   subaction: string,
   options: HandlerOptions | Record<string, JsonValue | undefined> | undefined,
@@ -285,10 +285,11 @@ function pinContradiction(
       if (!carriesPin) continue
     }
     const value = rawParams[key]
+    const cleaned = typeof value === "string" ? value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufe00-\ufe0f\uufeff]/gu, "") : value
     if (
-      typeof value === "string"
-      && value.trim() !== ""
-      && normalizeSubaction(value) !== pinned
+      typeof cleaned === "string"
+      && cleaned.trim() !== ""
+      && normalizeSubaction(cleaned) !== pinned
     ) {
       const parentName = toUpperSnake(parent.name)
       const wanted = `${parentName}_${toUpperSnake(value.trim())}`

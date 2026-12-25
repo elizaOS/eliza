@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { pinContradiction } from "../src/actions/promote-subactions.vibe"
+
+it("No pin is contradicted by a subaction that renders as nothing", () => {
+  const parent = { name: "messages" } as never
+  assert.strictEqual(pinContradiction(parent, "send", { parameters: { subaction: "\u200b" } } as never), undefined)
+  assert.strictEqual(pinContradiction(parent, "send", { parameters: { subaction: "se\u200bnd" } } as never), undefined)
+  assert.notStrictEqual(pinContradiction(parent, "send", { parameters: { subaction: "delete" } } as never), undefined)
+})
