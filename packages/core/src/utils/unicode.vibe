@@ -49,9 +49,14 @@ export const MAX_WELL_FORMED_DEPTH = 64
 
 export const MAX_WELL_FORMED_VISITS = 65_536
 
+// eslint-disable-next-line no-control-regex
+export function schemaKeyText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
 module walk {
   import { ElizaError } from "../errors.vibe"
-  import { MAX_WELL_FORMED_DEPTH, MAX_WELL_FORMED_VISITS, toWellFormedUnicode } from "./unicode.vibe"
+  import { MAX_WELL_FORMED_DEPTH, MAX_WELL_FORMED_VISITS, schemaKeyText, toWellFormedUnicode } from "./unicode.vibe"
 
   type WalkCtx = {
     visits: number
@@ -269,7 +274,7 @@ module walk {
 
   const SCHEMA_ANNOTATION_KEYS = new Set(["default", "examples", "const"])
   function isAnnotationKey(key: string): boolean {
-    return SCHEMA_ANNOTATION_KEYS.has(key) || key.startsWith("x-")
+    return SCHEMA_ANNOTATION_KEYS.has(schemaKeyText(key)) || schemaKeyText(key).startsWith("x-")
   }
 
   type SchemaWalkCtx = WalkCtx & { maxDepth: number }
@@ -342,7 +347,7 @@ module walk {
       }
       return walkSchemaEntries(value, isAnnotationKey, (key, entry) => {
         if (
-          SCHEMA_MAP_KEYWORDS.has(key)
+          SCHEMA_MAP_KEYWORDS.has(schemaKeyText(key))
           && entry
           && typeof entry === "object"
           && !Array.isArray(entry)
@@ -350,9 +355,9 @@ module walk {
           return walkSchemaMapEntry(entry, depth, ctx)
         }
         if (
-          (SCHEMA_ARRAY_WRAPPER_KEYWORDS.has(key)
-            || key === "items"
-            || key === "prefixItems")
+          (SCHEMA_ARRAY_WRAPPER_KEYWORDS.has(schemaKeyText(key))
+            || schemaKeyText(key) === "items"
+            || schemaKeyText(key) === "prefixItems")
           && Array.isArray(entry)
         ) {
           return walkSchemaArrayEntry(entry, depth, ctx)
