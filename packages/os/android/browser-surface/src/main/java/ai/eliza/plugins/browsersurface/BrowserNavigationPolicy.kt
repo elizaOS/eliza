@@ -104,7 +104,7 @@ class SecureUpgrades {
         val secure = secureVersion(url, cleartextPermitted)
         return when {
             secure == null -> HttpLoad.AsWritten
-            secure in tried -> HttpLoad.StopInsecure
+            tried.any { BrowserNavigationPolicy.sameAddress(it, secure) } -> HttpLoad.StopInsecure
             sinceLoaded >= MOST -> HttpLoad.StopMoving(secure)
             else -> HttpLoad.Securely(secure)
         }

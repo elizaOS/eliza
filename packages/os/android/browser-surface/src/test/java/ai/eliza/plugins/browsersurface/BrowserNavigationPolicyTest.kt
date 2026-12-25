@@ -107,6 +107,12 @@ class BrowserNavigationPolicyTest {
         upgrades.loaded()
         assertEquals(HttpLoad.Securely("https://b.test/"), next("http://b.test/"))
         assertEquals(HttpLoad.StopInsecure, next("http://a.test/0"))
+        upgrades.asked()
+        upgrades.started(next("http://a.test") as HttpLoad.Securely)
+        for (same in listOf("http://a.test/", "http://A.TEST/", "HTTP://a.test")) assertEquals(HttpLoad.StopInsecure, next(same))
+        assertEquals(HttpLoad.Securely("https://a.test/EN"), next("http://a.test/EN"))
+        upgrades.started(HttpLoad.Securely("https://a.test/EN"))
+        assertEquals(HttpLoad.Securely("https://a.test/en"), next("http://a.test/en"))
     }
 
     @Test
