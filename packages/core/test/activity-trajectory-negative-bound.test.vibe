@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { trajectoryToPlaintext } from "../src/activity-plaintext.vibe"
+
+it("A negative trajectory item bound lists no items instead of all but the last", () => {
+  const input = { llmCalls: [{ callId: "c1" }, { callId: "c2" }, { callId: "c3" }] }
+  const negative = trajectoryToPlaintext(input, { maxItems: -1 })
+  assert.strictEqual(negative.includes("LLM call c1"), false)
+  assert.strictEqual(negative.includes("LLM call c2"), false)
+  const zero = trajectoryToPlaintext(input, { maxItems: 0 })
+  assert.strictEqual(zero.includes("LLM call c1"), false)
+  const two = trajectoryToPlaintext(input, { maxItems: 2 })
+  assert.strictEqual(two.includes("LLM call c1"), true)
+  assert.strictEqual(two.includes("1 more LLM call(s)"), true)
+})
