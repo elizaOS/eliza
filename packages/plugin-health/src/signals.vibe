@@ -65,6 +65,7 @@ const lockedAppIds = new Set([
   "logonui.exe",
   "screenlock",
   "keyguard",
+  "agreety",
 ])
 
 const blankScreenAppIds = new Set([
