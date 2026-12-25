@@ -1,0 +1,70 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeEnvValue, normalizeTextSettingValue } from "../src/index.vibe"
+
+describe('Shared text-setting reader (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  it("keeps visible settings as written, apart from padding", () => {
+    for (const [value, expected] of [
+      ["gpt-5", "gpt-5"],
+      ["  https://api.example.com/v1  ", "https://api.example.com/v1"],
+      ["claude-sonnet-5", "claude-sonnet-5"],
+      ["https://api.example.com/v1?x=1&y=2", "https://api.example.com/v1?x=1&y=2"],
+      ["my model", "my model"],
+      ["café-model", "café-model"],
+    ] as const) {
+      assert.strictEqual(normalizeTextSettingValue(value), expected, `${JSON.stringify(value)} must read as ${expected}`)
+    }
+  })
+
+  it("treats blank and blank-rendering input as absent", () => {
+    for (const value of [
+      undefined,
+      null,
+      "",
+      "   ",
+      "\u200b",
+      "\ufeff\u200b",
+      "\u2800",
+      "\u3164",
+      "\u0301",
+      "\uE000",
+      "\u0378",
+      "\uD800",
+      " \u200b ",
+    ]) {
+      assert.strictEqual(normalizeTextSettingValue(value), undefined, `${JSON.stringify(value)} must be absent`)
+    }
+  })
+
+  it("reads a value past characters that render as nothing", () => {
+    for (const [value, expected] of [
+      ["\u200bgpt-5", "gpt-5"],
+      ["gpt-\u200b5", "gpt-5"],
+      ["gpt-5\u200b", "gpt-5"],
+      ["\u200bhttps://api.example.com/v1", "https://api.example.com/v1"],
+      ["https://api.example.com/v1\u200b", "https://api.example.com/v1"],
+      ["\u00adgpt-5", "gpt-5"],
+      ["nova\ufe0f", "nova"],
+      ["\u115fgpt-5", "gpt-5"],
+      ["Ana \u0301", "Ana"],
+    ] as const) {
+      assert.strictEqual(normalizeTextSettingValue(value), expected, `${JSON.stringify(value)} must read as ${expected}`)
+    }
+  })
+
+  it("folds compatibility spellings and keeps attached marks", () => {
+    assert.strictEqual(normalizeTextSettingValue("ｇｐｔ-５"), "gpt-5")
+    assert.strictEqual(
+      normalizeTextSettingValue("ｈｔｔｐｓ：／／api.example.com/v1"),
+      "https://api.example.com/v1",
+    )
+    assert.strictEqual(normalizeTextSettingValue("e\u0301-model"), "é-model")
+  })
+
+  it("leaves normalizeEnvValue trim-only, so secret values are not rewritten", () => {
+    assert.strictEqual(normalizeEnvValue(" gpt-5 "), "gpt-5")
+    assert.strictEqual(normalizeEnvValue("salt\u200bvalue"), "salt\u200bvalue")
+    assert.strictEqual(normalizeEnvValue("ｓａｌｔ"), "ｓａｌｔ")
+    assert.strictEqual(normalizeEnvValue("   "), undefined)
+  })
+})
