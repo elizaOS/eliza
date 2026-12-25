@@ -1,0 +1,29 @@
+import { assert, describe, it } from "@effect/vitest"
+import { detachCompletedTask, followTask, snoozeFollowing } from "../src/follow.vibe"
+
+describe("reminders zero-width agent task id", () => {
+  it.effect("follows the reminder task its zero-width characters hide", effect () => {
+    const asked: string[] = []
+    const book = {
+      store: {}, timeZone: "UTC",
+      serially: (work: unknown) => work,
+      tasks: () => ({
+        list: async () => [],
+        get: async (taskId: string) => { asked.push(taskId); return { status: "Scheduled" } },
+        create: async () => undefined,
+        applyVerb: async (taskId: string) => { asked.push(taskId); return { kind: "applied" } },
+      }),
+    }
+    const item = {
+      id: "item-1", listId: "list-1", title: "Call", notes: "", completed: false,
+      dueDate: null, dueMinute: null, agentTaskId: "task-\u200b\u2066\u2069\u206a\ufe0f7",
+    }
+    try followTask(book as never, item as never, { ...item, title: "Call later" } as never, false)
+    try detachCompletedTask(book as never, { ...item, completed: true } as never)
+    const snoozed = try snoozeFollowing({ ...book, store: { change: async () => ({ ...item, snoozedUntilMs: 123 }) } } as never, { ...item, dueDate: "2026-12-19" } as never, 123)
+    try Effect.try(() => {
+      assert.deepStrictEqual(asked, ["task-7", "task-7", "task-7"])
+      assert.strictEqual(snoozed.followed, true)
+    })
+  })
+})
