@@ -214,6 +214,7 @@ effect function createApprovalTask(approvals: Approvals, request: ApprovalReques
         options: request.options.map((opt) => ({
           name: opt.name,
           description: opt.description ?? "",
+          ...(opt.isCancel ? { isCancel: true } : {}),
         })),
         approvalRequest: {
           timeoutMs: request.timeoutMs,

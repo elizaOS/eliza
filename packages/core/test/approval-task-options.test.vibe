@@ -1,0 +1,38 @@
+// spec/core/approvals.md, "Claiming removes pending ownership before a callback starts"
+import { assert, it } from "@effect/vitest"
+import { ApprovalService } from "../src/services/approval.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { Task } from "../src/types/task.vibe"
+
+const ROOM_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const TASK_ID = "22222222-2222-4222-8222-222222222222" as UUID
+
+it("persists the cancel flag on approval task options so the stored task keeps which option cancels", async () => {
+  const created: Task[] = []
+  const runtime = {
+    agentId: ROOM_ID,
+    registerTaskWorker: () => {},
+    createTask: async (task: Task): Promise<UUID> => {
+      created.push(task)
+      return TASK_ID
+    },
+    deleteTask: async () => {},
+  } as unknown as IAgentRuntime
+  const service = new ApprovalService(runtime)
+  const taskId = await service.requestApprovalAsync({
+    name: "CONFIRM_TRANSFER",
+    description: "Confirm the transfer",
+    roomId: ROOM_ID,
+    options: [
+      { name: "confirm", description: "Confirm and proceed" },
+      { name: "cancel", description: "Cancel the operation", isCancel: true },
+    ],
+  })
+  assert.strictEqual(taskId, TASK_ID)
+  assert.deepStrictEqual(created[0]?.metadata?.options, [
+    { name: "confirm", description: "Confirm and proceed" },
+    { name: "cancel", description: "Cancel the operation", isCancel: true },
+  ])
+  await service.stop()
+})
