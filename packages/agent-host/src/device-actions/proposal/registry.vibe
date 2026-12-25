@@ -12,6 +12,13 @@ export {
 
 export error FamilyConflict { family: string; type: string }
 
+// Registry keys are spelling-normalised: a family claiming a type under
+// an invisible-spelled name claims the same type as the plain spelling.
+// eslint-disable-next-line no-control-regex -- C0/C1 controls and invisible format characters
+export function familyTypeText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
 const registries = new WeakMap<IAgentRuntime, Map<DeviceOperationType, DeviceProposalFamily>>()
 
 function registryOf(runtime: IAgentRuntime): Map<DeviceOperationType, DeviceProposalFamily> {
@@ -24,16 +31,16 @@ function registryOf(runtime: IAgentRuntime): Map<DeviceOperationType, DeviceProp
 
 export effect function registerDeviceProposalFamily(runtime: IAgentRuntime, family: DeviceProposalFamily): void!FamilyConflict {
   const registry = registryOf(runtime)
-  const claimed = family.types.find((type) => { const owner = registry.get(type); return owner !== undefined && owner !== family })
-  const foreign = family.forms.flatMap(({ types }) => types).find((type) => !family.types.includes(type))
+  const claimed = family.types.find((type) => { const owner = registry.get(familyTypeText(type) as DeviceOperationType); return owner !== undefined && owner !== family })
+  const foreign = family.forms.flatMap(({ types }) => types).find((type) => !family.types.some((own) => familyTypeText(own) === familyTypeText(type)))
   if (!registrationAdmitted(claimed !== undefined, foreign === undefined)) {
     throw new FamilyConflict({ family: family.name, type: claimed ?? foreign ?? "" })
   }
-  for (const type of family.types) registry.set(type, family)
+  for (const type of family.types) registry.set(familyTypeText(type) as DeviceOperationType, family)
 }
 
 export function familyOf(runtime: IAgentRuntime, type: DeviceOperationType): DeviceProposalFamily | undefined {
-  return registries.get(runtime)?.get(type)
+  return registries.get(runtime)?.get(familyTypeText(type) as DeviceOperationType)
 }
 
 export function registeredFamilies(runtime: IAgentRuntime): readonly DeviceProposalFamily[] {
