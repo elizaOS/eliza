@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { hasAtLeastRole, isAdminRank, normalizeGateRole } from "../src/access-control/role-primitives.vibe"
+
+it("A gate role reads past padding and invisible characters", () => {
+  assert.strictEqual(hasAtLeastRole(" admin ", "ADMIN"), true)
+  assert.strictEqual(isAdminRank("adm\u2066in"), true)
+  assert.strictEqual(isAdminRank("adm\u2069in"), true)
+  assert.strictEqual(isAdminRank("adm\u206ain"), true)
+  assert.strictEqual(isAdminRank("adm\ufe0fin"), true)
+  assert.strictEqual(normalizeGateRole(" admin " as never), "ADMIN")
+  assert.strictEqual(hasAtLeastRole("guest", "ADMIN"), false)
+})
