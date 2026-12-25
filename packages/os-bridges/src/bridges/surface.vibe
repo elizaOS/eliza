@@ -1,5 +1,5 @@
 // spec/os/browser/surface/pageRequests.md, "The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported"; spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"; spec/os/browser/surface/lifecycle.md, "A command applies only with the owner's current session and epoch, and reconciling an owner destroys every surface it does not list"; spec/os/browser/surface/lifecycle.md, "A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm"; spec/os/browser/surface/lifecycle.md, "A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model"; spec/os/browser/surface/lifecycle.md, "Each time the keyboard opens or closes it is reported once, with its height in host pixels"; spec/os/browser/surface/dock.md, "Each helper event fires once for the change it reports"
-import { nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, nativeReply, settled } from "./bridge.vibe"
 import type { BrowserDockState, BrowserClosedEvent, ElizaSurfaceManagerPlugin, KeyboardChangedEvent, NavigationChangedEvent, SurfaceClosedEvent, SurfaceCrashedEvent, SurfaceEngineState, SurfaceOwnerOptions, SurfaceState, SurfaceStateList } from "./definitions/surface.ts"
 
 export type * from "./definitions/surface.ts"
@@ -148,7 +148,7 @@ schema HelperReturned { presentation: "full-screen" }
 schema HelperReturnFailed { code: string }
 schema HelperWindowClosed { reason: "website-opened" | "permission-revoked" }
 
-function sameRealm(realm: SurfaceOwnerOptions, event: SurfaceOwnerOptions): boolean {
+function sameRealm(realm: SurfaceOwnerOptions, event: { readonly owner: string | null; readonly session: string | null; readonly epoch: number | null }): boolean {
   return event.owner === realm.owner && event.session === realm.session && event.epoch === realm.epoch
 }
 
@@ -164,12 +164,22 @@ async function listening(handles: Promise<SurfaceListeners>[]): Promise<SurfaceL
   return { remove: async () => { await Promise.all(held.map((handle) => handle.remove())) } }
 }
 
-export function surfaceState(realm: SurfaceOwnerOptions, id: string, plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceState> {
-  return settled(nativeReply(PLUGIN, "getSurfaceState", State, () => plugin.getSurfaceState({ ...realm, id })))
+export async function surfaceState(realm: SurfaceOwnerOptions, id: string, plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceState> {
+  const state = await settled(nativeReply(PLUGIN, "getSurfaceState", State, () => plugin.getSurfaceState({ ...realm, id })))
+  // Events are already held to the asking realm; a direct reply was not.
+  // An existing surface naming another owner, session or epoch is not the
+  // asking screen's surface, and its url and title must not be shown as
+  // such. A surface that does not exist names no realm and stays as is.
+  if (state.exists && !sameRealm(realm, state))
+    throw new MalformedReply({ plugin: PLUGIN, method: "getSurfaceState", issue: "The reply names a surface of another owner, session or epoch" })
+  return state
 }
 
-export function surfaceStates(realm: SurfaceOwnerOptions, plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceStateList> {
-  return settled(nativeReply(PLUGIN, "listSurfaceStates", StateList, () => plugin.listSurfaceStates(realm)))
+export async function surfaceStates(realm: SurfaceOwnerOptions, plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceStateList> {
+  const listed = await settled(nativeReply(PLUGIN, "listSurfaceStates", StateList, () => plugin.listSurfaceStates(realm)))
+  if (listed.surfaces.some((state) => state.exists && !sameRealm(realm, state)))
+    throw new MalformedReply({ plugin: PLUGIN, method: "listSurfaceStates", issue: "The reply lists a surface of another owner, session or epoch" })
+  return listed
 }
 
 export function engineState(plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceEngineState> {
