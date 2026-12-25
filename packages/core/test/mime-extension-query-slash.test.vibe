@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { getFileExtension } from "../src/media/mime.vibe"
+
+it("A file extension is read from the path, past a query or fragment that contains a slash", () => {
+  assert.strictEqual(getFileExtension("photo.png?next=/albums/2026"), ".png")
+  assert.strictEqual(getFileExtension("photos/photo.png#gallery/3"), ".png")
+  assert.strictEqual(getFileExtension("photo.png?size=large"), ".png")
+  assert.strictEqual(getFileExtension("download?file=/photo.png"), undefined)
+})
