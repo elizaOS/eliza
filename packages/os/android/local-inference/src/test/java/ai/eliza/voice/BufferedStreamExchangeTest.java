@@ -44,6 +44,8 @@ public final class BufferedStreamExchangeTest {
         // A chunk before any response has no status to belong to.
         new String[] {"{\"type\":\"chunk\",\"dataBase64\":\"ZWFybHk=\"}",
             "{\"type\":\"response\",\"status\":200}", "{\"type\":\"complete\"}"},
+        // A bare complete has no response whose answer it could finish.
+        new String[] {"{\"type\":\"complete\"}"},
         // Complete is terminal.
         new String[] {"{\"type\":\"response\",\"status\":200}",
             "{\"type\":\"complete\"}", "{\"type\":\"complete\"}"});
