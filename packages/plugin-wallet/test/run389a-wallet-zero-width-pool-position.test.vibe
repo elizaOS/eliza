@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import { walletCommitmentText, walletOperationCommitment } from "../src/operations.vibe"
+
+describe("walletOperationCommitment zero-width pool and position", () => {
+  it.effect("refuses decorated commitment identifiers, binds clean ones", effect () => {
+    const terms = {
+      family: "EvmWallet", chainId: "31337", backend: "Chain", operation: "TokenSwap",
+      intentMode: "WalletSimulation", account: "0xabc", recipient: "0xdef",
+      asset: "native", atomicUnits: "1000",
+    }
+    try Effect.try(() => {
+      assert.throws(() => walletOperationCommitment({ ...terms, poolId: "po\u200bol-1\u2066", positionId: "pos-2" } as never))
+      assert.throws(() => walletOperationCommitment({ ...terms, poolId: "pool-1", positionId: "pos\u2069-2\u206a\ufe0f" } as never))
+      assert.throws(() => walletOperationCommitment({ ...terms, account: "0xab\u200bc" } as never))
+      assert.throws(() => walletOperationCommitment({ ...terms, recipient: "0xde\u2066f" } as never))
+      assert.throws(() => walletOperationCommitment({ ...terms, venueId: "ven\u2069ue-1" } as never))
+      assert.throws(() => walletCommitmentText("\u2066"))
+      assert.strictEqual(walletCommitmentText(" pool-1 "), "pool-1")
+      assert.notStrictEqual(
+        walletOperationCommitment({ ...terms, poolId: "pool-2", positionId: "pos-2" } as never),
+        walletOperationCommitment({ ...terms, poolId: "pool-1", positionId: "pos-2" } as never),
+      )
+    })
+  })
+})
