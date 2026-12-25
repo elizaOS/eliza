@@ -173,14 +173,18 @@ module node {
       if (targetPlatform === "linux") {
         const tool = overrides?.linuxScreenTool ?? resolveLinuxScreenTool()
         if (tool === undefined) throw new Error("No supported Linux screen capture tool (grim, scrot, import) is available.")
-        return { bin: tool.bin, args: tool.args(file) }
+        const linuxBin = tool.bin.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim()
+        if (linuxBin === "" || linuxBin !== tool.bin.trim()) throw new Error("No supported Linux screen capture tool (grim, scrot, import) is available.")
+        return { bin: linuxBin, args: tool.args(file) }
       }
       if (targetPlatform === "win32") {
         const tool = overrides?.windowsScreenTool ?? resolveWindowsScreenTool()
         if (tool === undefined) {
           return { bin: "ffmpeg", args: ["-nostdin", "-f", "gdigrab", "-i", "desktop", "-frames:v", "1", file] }
         }
-        return { bin: tool.bin, args: tool.args(file) }
+        const windowsBin = tool.bin.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").trim()
+        if (windowsBin === "" || windowsBin !== tool.bin.trim()) throw new Error("No supported Windows screen capture tool is available.")
+        return { bin: windowsBin, args: tool.args(file) }
       }
       throw new Error("Desktop screen capture is not supported on this platform.")
     }
