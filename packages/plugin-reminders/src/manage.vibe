@@ -83,6 +83,12 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
   const relative: Readonly<Record<string, string>> = { today, tomorrow: addCivilDays(today, 1), "next week": addCivilDays(today, 7) }
   const named = own(relative, raw.toLowerCase())
   if (named !== undefined) return named
+  const inDays = /^in\s+(\d{1,4}|a|an)\s+(day|days|week|weeks)$/i.exec(raw)
+  if (inDays !== null) {
+    const count = /^\d+$/.test(inDays[1]) ? Number(inDays[1]) : 1
+    const days = count * (inDays[2].toLowerCase().startsWith("week") ? 7 : 1)
+    return days <= 3660 ? addCivilDays(today, days) : "invalid"
+  }
   if (parseCivilDate(raw) !== undefined) return raw
   const dateOnly = dateOnlyOf(raw)
   if (dateOnly !== undefined) return dateOnly

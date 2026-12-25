@@ -1,0 +1,14 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { dueDateOf } from "../src/manage.vibe"
+
+it("a reminder due in a counted number of days or weeks lands on that civil day (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => {
+  const now = Date.UTC(2026, 11, 17, 12)
+  assert.strictEqual(dueDateOf({ dueDate: "in 1 day" }, now, "UTC"), "2026-12-18")
+  assert.strictEqual(dueDateOf({ dueDate: "in 3 days" }, now, "UTC"), "2026-12-20")
+  assert.strictEqual(dueDateOf({ dueDate: "in a week" }, now, "UTC"), "2026-12-24")
+  assert.strictEqual(dueDateOf({ dueDate: "in 2 weeks" }, now, "UTC"), "2026-12-31")
+  assert.strictEqual(dueDateOf({ dueDate: "tomorrow" }, now, "UTC"), "2026-12-18")
+  assert.strictEqual(dueDateOf({ dueDate: "in 9999 days" }, now, "UTC"), "invalid")
+  assert.strictEqual(dueDateOf({ dueDate: "in 3 months" }, now, "UTC"), "invalid")
+})
