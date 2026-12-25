@@ -4,6 +4,7 @@ import { ModelType } from "@elizaos/core"
 import {
   cooldownErrorForModel,
   emitModelUsageEvent,
+  extractErrorBodyMessage,
   isModelCoolingDown,
   isTransientProviderError,
   noteRateLimitCooldown,
@@ -72,4 +73,19 @@ it("OpenAI error helpers honor explicit retryAfterMs, handle NaN statusCode fall
   )
   assert.strictEqual(reported.length, 1)
   assert.strictEqual(reported[0]?.source, "OpenAIModelUsage.emitEvent")
+})
+
+it("OpenAI error helper reads a detail field from a provider error body (spec/openai/index.md, \"Story: Use an OpenAI-compatible model for the requested capability\")", () => {
+  assert.strictEqual(
+    extractErrorBodyMessage(JSON.stringify({ detail: "model 'x' does not exist" })),
+    "model 'x' does not exist",
+  )
+  assert.strictEqual(
+    extractErrorBodyMessage(JSON.stringify({ error: { detail: "quota exceeded for org" } })),
+    "quota exceeded for org",
+  )
+  assert.strictEqual(
+    extractErrorBodyMessage(JSON.stringify({ error: { message: "bad request", detail: "ignored" } })),
+    "bad request",
+  )
 })
