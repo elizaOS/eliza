@@ -68,7 +68,7 @@ export function syncDoc(doc: string, tokens: Tokens): string {
   const [from, to] = [doc.indexOf(start), doc.indexOf(end)]
   if (from < 0 || to < from) throw new Error(`design.md needs ${start} and ${end}`)
   const { color, motion, ...rest } = tokens
-  const flat = leaves({ ...rest, ...motion }).map(([path, value]) => [`\`${path}\``, String(value)])
+  const flat = leaves(rest).concat(leaves({ motion })).map(([path, value]) => [`\`${path}\``, String(value)])
   const tables = [
     table(["Color", "Light", "Dark"], Object.keys(color.light).map((name) => [`\`${name}\``, color.light[name]!, color.dark[name] ?? "—"])),
     table(["Token", "Value"], flat),
