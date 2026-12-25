@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { serverPath, serverRoutes, serverSweepMs, serverSweeps, serverText } from "../src/http/server.vibe"
+
+it("Server areas read past their spelling", () => {
+  assert.strictEqual(serverText(" GET\u2066 "), "GET")
+  assert.strictEqual(serverPath("api/health/\u2069"), "/api/health")
+  assert.strictEqual(serverSweepMs(" 60_000\u206a "), 60000)
+  const routes = serverRoutes([{ method: "get", path: "api/health/\ufe0f" }, { method: "GET", path: "/api/health" }] as never)
+  assert.strictEqual(routes.length, 1)
+  const sweeps = serverSweeps([{ routes: [], sweeps: [{ name: " Holds\u2066 ", everyMs: "60_000", run: undefined }, { name: "holds", everyMs: 60000, run: undefined }] }] as never)
+  assert.strictEqual(sweeps.length, 1)
+  assert.strictEqual(sweeps[0]?.everyMs, 60000)
+  assert.strictEqual(serverSweepMs(0.001), 1000)
+  assert.strictEqual(serverSweepMs(null), 60000)
+  assert.strictEqual(serverSweepMs(true), 60000)
+  assert.throws(() => serverRoutes([{ method: "get", path: "api/health", handler: 1 }, { method: "GET", path: "/api/health", handler: 2 }] as never))
+  assert.throws(() => serverSweeps([{ routes: [], sweeps: [{ name: "hold-expiry", everyMs: 60000, run: 1 }, { name: "hold_expiry", everyMs: 60000, run: 2 }] }] as never))
+})
