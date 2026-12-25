@@ -1,6 +1,6 @@
 // spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
 import { assert, it } from "@effect/vitest"
-import { parseAnthropicHttpError } from "../src/errors.vibe"
+import { parseAnthropicHttpError, toAnthropicStreamError } from "../src/errors.vibe"
 import { rateLimitedResponse } from node
 
 module node {
@@ -91,4 +91,14 @@ it.effect("parseAnthropicHttpError reads RFC 850 two-digit years under the RFC 9
 
   const midMonthLeap = try failureOf({ "retry-after": "Mon, 15 Jun 2099 23:59:60 GMT" })
   assert.strictEqual(midMonthLeap.retryAfterMs, undefined, `expected no retryAfterMs for a leap second outside month end`)
+})
+
+it.effect("toAnthropicStreamError reads no status from an inherited error-type name", effect () => {
+  for (const type of ["constructor", "toString", "hasOwnProperty", "__proto__"]) {
+    const err = toAnthropicStreamError({ type, message: "stream failed" }) as unknown as Record<string, unknown>
+    assert.strictEqual(err.status, undefined, `expected no status for inherited type name: ${type}`)
+    assert.strictEqual(err.statusCode, undefined, `expected no statusCode for inherited type name: ${type}`)
+  }
+  const limited = toAnthropicStreamError({ type: "rate_limit_error", message: "rate limited" }) as unknown as Record<string, unknown>
+  assert.strictEqual(limited.status, 429)
 })

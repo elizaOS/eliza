@@ -294,7 +294,7 @@ export function toAnthropicStreamError(error: unknown): AnthropicFailed | Error 
       ? body.message.trim()
       : "Anthropic stream error"
   const statusCode =
-    typeof body?.type === "string" ? ANTHROPIC_ERROR_TYPE_STATUS[body.type] : undefined
+    typeof body?.type === "string" && Object.hasOwn(ANTHROPIC_ERROR_TYPE_STATUS, body.type) ? ANTHROPIC_ERROR_TYPE_STATUS[body.type] : undefined
   const data = { type: "error", error: body ?? error }
   const responseBody = JSON.stringify(data)
   return new AnthropicFailed({
