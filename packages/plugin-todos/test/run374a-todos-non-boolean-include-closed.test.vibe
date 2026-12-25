@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { renderTodos } from "../src/index.vibe"
+
+describe("renderTodos non-boolean include closed", () => {
+  it.effect("renders no closed to-do on an include-closed flag that is not a boolean", effect () => {
+    const todos = [
+      { todoId: 1, content: "Buy milk", todoStatus: "TodoPending" },
+      { todoId: 2, content: "Done thing", todoStatus: "TodoCompleted" },
+    ]
+    try Effect.try(() => {
+      assert.strictEqual(renderTodos(todos as never, "false" as never), "# Current todos\n- [ ] Buy milk (t-1)")
+      assert.isTrue(renderTodos(todos as never, true).includes("Done thing"))
+    })
+  })
+})
