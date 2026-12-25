@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { addressOf } from "../../remote/boat.ts"
+
+it("A boat ssh address reads past its spelling", () => {
+  assert.deepStrictEqual(addressOf({ sshEndpoint: "ssh://box.example:2222" }), { host: "box.example", port: 2222 })
+  assert.deepStrictEqual(addressOf({ sshEndpoint: " user@box.example:2222 " }), { host: "box.example", port: 2222 })
+  assert.deepStrictEqual(addressOf({ sshEndpoint: "[::1]:2222" }), { host: "::1", port: 2222 })
+  assert.deepStrictEqual(addressOf({ sshEndpoint: "box\u2066.example:2222" }), { host: "box.example", port: 2222 })
+  assert.deepStrictEqual(addressOf({ ip: " [::1] " }), { host: "::1", port: null })
+})
