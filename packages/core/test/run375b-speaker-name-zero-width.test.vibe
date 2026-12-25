@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { speakerNameWritten } from "../src/speaker-name-inference.vibe"
+
+it("No speaker name renders as nothing", () => {
+  assert.isFalse(speakerNameWritten("\u200b"))
+  assert.isFalse(speakerNameWritten("  "))
+  assert.isTrue(speakerNameWritten("Ada"))
+  assert.isTrue(speakerNameWritten("Re\u200cza"))
+})
