@@ -64,17 +64,19 @@ public final class BrowserMainFrameGate {
    */
   public synchronized void approve(String url) {
     String origin = BrowserWebOrigin.of(url);
-    if (origin == null)
-      return;
     approved.clear();
-    approved.add(origin);
+    if (origin != null)
+      approved.add(origin);
   }
 
-  /** A main-frame document started for {@code url}; its origin becomes the page's own. */
+  /**
+   * A main-frame document started for {@code url}; its origin becomes the page's own. A document
+   * with no web origin (a blank or data page) leaves the page with no origin of its own, so the
+   * previous page's origin stops being admitted.
+   */
   public synchronized void commit(String url) {
-    String origin = BrowserWebOrigin.of(url);
-    if (origin != null)
-      committed = origin;
+    if (url != null)
+      committed = BrowserWebOrigin.of(url);
   }
 
   /** Whether a main-frame redirect to {@code url} continues the host's in-flight navigation. */

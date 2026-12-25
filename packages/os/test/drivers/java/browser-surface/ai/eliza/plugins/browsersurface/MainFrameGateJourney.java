@@ -41,6 +41,16 @@ public final class MainFrameGateJourney {
     gate.settle(null);
     equal(gate.admit("https://third.test/replaced"), false);
     equal(gate.admit("https://example.test/still-committed"), true);
+
+    // A host load with no web origin supersedes an approval like any other host load, and once
+    // that document commits the previous page's origin is no longer the page's own.
+    gate.approve("https://other.test/again");
+    equal(gate.admit("https://other.test/again"), true);
+    gate.approve("about:blank");
+    equal(gate.admit("https://other.test/again"), false);
+    equal(gate.admit("https://example.test/still-committed"), true);
+    gate.commit("about:blank");
+    equal(gate.admit("https://example.test/still-committed"), false);
     System.out.println("MainFrameGateJourney checks: " + checks);
   }
 }
