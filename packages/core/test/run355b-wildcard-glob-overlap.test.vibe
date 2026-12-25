@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { matchActionWildcardParts } from "../src/runtime/action-wildcard-glob.vibe"
+
+it("An action wildcard matches a name its ends share", () => {
+  assert.strictEqual(matchActionWildcardParts(["a", "a"], "a"), true)
+  assert.strictEqual(matchActionWildcardParts(["ab", "bc"], "abc"), true)
+  assert.strictEqual(matchActionWildcardParts(["ab", "bc"], "ab"), false)
+  assert.strictEqual(matchActionWildcardParts(["send", "message"], "send_message"), true)
+  assert.strictEqual(matchActionWildcardParts(["a", "b", "ab"], "ab"), false)
+  assert.strictEqual(matchActionWildcardParts(["a", "b", "b"], "ab"), false)
+  assert.strictEqual(matchActionWildcardParts(["send", "_", "message"], "send_message"), true)
+})
