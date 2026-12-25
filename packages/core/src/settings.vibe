@@ -13,6 +13,7 @@ import type { Setting, SetupConfig, WorldSettings } from "./types/settings.vibe"
 import { BufferUtils } from "./utils/buffer.vibe"
 import { installedSecretCipher } from "./utils/crypto-primitives.vibe"
 import { getEnv, getEnvironment } from "./utils/environment.vibe"
+import { parseEnumSettingValue } from "./utils/env.vibe"
 
 export function createSettingFromConfig(
   configSetting: Omit<Setting, "value">,
@@ -81,7 +82,10 @@ export effect function getSalt() {
 
   getEnvironment().clearCache()
   const envSalt = getEnv("SECRET_SALT", "") || ""
-  const production = (getEnv("NODE_ENV", "") || "").toLowerCase() === "production"
+  const production =
+    parseEnumSettingValue(getEnv("NODE_ENV", ""), ["production"], {
+      prod: "production",
+    }) === "production"
   const kind = saltKind(envSalt)
   const configured = try orDie(saltKeys.step(
     { type: "configure", production, kind, keyId: kind === "PrivateSalt" ? PRIVATE_KEY : 0 },
