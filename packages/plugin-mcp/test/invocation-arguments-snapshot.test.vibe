@@ -1,0 +1,31 @@
+// spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments"
+import { assert, it } from "@effect/vitest"
+import { createMcpInvocationSession } from "../src/index.vibe"
+
+it.effect('An invocation sends the arguments its schema accepted, not a later mutation of them (spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments")', effect () => {
+  const candidate = { nested: { count: 1 }, tags: ["a"] }
+  const session = try createMcpInvocationSession("peer", {
+    type: "object",
+    properties: {
+      nested: {
+        type: "object",
+        properties: { count: { type: "integer", maximum: 10 } },
+        required: ["count"],
+        additionalProperties: false,
+      },
+      tags: { type: "array", items: { type: "string" } },
+    },
+    required: ["nested", "tags"],
+    additionalProperties: false,
+  }, effect (args) => args)
+
+  const submitted = try session.submitArguments(candidate)
+  candidate.nested.count = 999
+  candidate.tags.push("b")
+  const sent = try session.authorizeAndInvoke()
+
+  try Effect.try(() => {
+    assert.strictEqual(submitted.phase, "ReadyToInvoke")
+    assert.deepStrictEqual(sent, { nested: { count: 1 }, tags: ["a"] })
+  })
+})
