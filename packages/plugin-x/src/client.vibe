@@ -251,8 +251,14 @@ function mapTweetPage(
 ): QueryTweetsResponse {
   const list = Array.isArray(rawList) ? (rawList as RawTweetV2[]) : []
   const tweets = list.map((t) => parseTweetPayload(t, includes as RawIncludesV2 | undefined))
+  const boundedLimit =
+    limit === undefined
+      ? undefined
+      : limit === Number.POSITIVE_INFINITY
+        ? tweets.length
+        : Math.max(0, Math.floor(limit) || 0)
   return {
-    tweets: limit !== undefined ? tweets.slice(0, limit) : tweets,
+    tweets: boundedLimit !== undefined ? tweets.slice(0, boundedLimit) : tweets,
     ...(typeof nextToken === "string" ? { next: nextToken } : {}),
   }
 }
