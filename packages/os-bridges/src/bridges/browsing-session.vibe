@@ -68,7 +68,9 @@ function list(value: unknown): readonly unknown[] {
 }
 
 function savedTitle(value: unknown): string {
-  return text(value).replace(CONTROLS, " ").slice(0, DEFAULT_BROWSING_LIMITS.title).trim()
+  const cut = text(value).replace(CONTROLS, " ").slice(0, DEFAULT_BROWSING_LIMITS.title)
+  const last = cut.charCodeAt(cut.length - 1)
+  return (last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut).trim()
 }
 
 function titledRow(id: string, url: string, title: unknown, privateTab: boolean): TitledRow {
