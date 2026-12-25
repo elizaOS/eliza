@@ -207,7 +207,7 @@ it.live("A reviewed deletion keeps Undo for ten seconds on its review clock, and
         null,
       ],
       shown: ["a", "b", "c", "d", "e", "untitled"],
-      signature: "calendar,a,Queued|calendar,b,Queued",
+      signature: JSON.stringify([["calendar", "a", "Queued", "WindowOpen", "NotHeld", 1_800_000_010_000, "Event a", null], ["calendar", "b", "Queued", "WindowExpired", "NotHeld", 1_800_000_010_000, "Event b", null]]),
       refusals: [
         "This item changed. Review it again before deleting.",
         "Deletion was not queued. Nothing changed; review it again if you still want to delete it.",
@@ -368,4 +368,14 @@ it.live("The renderer hears only that nothing was reset (spec/os/android/reset.m
       rejected: { notice: "ShellUnavailable", message: DATA_RESET_UNCONFIRMED },
     },
   ))
+})
+
+it("A deletion notice signature changes when the window closes under the same phase", () => {
+  const entry = { kind: "CalendarEvent" as const, id: "a", phase: "Queued" as const, hold: "NotHeld" as const, expiresAt: 1_800_000_010_000, title: "Event a", record: null }
+  const open = { ...entry, window: "WindowOpen" as const }
+  const expired = { ...entry, window: "WindowExpired" as const }
+  assert.strictEqual(deletionNoticeOf(open)?.canUndo, true)
+  assert.strictEqual(deletionNoticeOf(expired)?.canUndo, false)
+  assert.notStrictEqual(deletionNoticeSignature([open]), deletionNoticeSignature([expired]))
+  assert.notStrictEqual(deletionNoticeSignature([open]), deletionNoticeSignature([{ ...open, title: "Renamed" }]))
 })
