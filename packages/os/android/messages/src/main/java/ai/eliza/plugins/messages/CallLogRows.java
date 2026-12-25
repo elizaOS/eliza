@@ -33,6 +33,7 @@ public final class CallLogRows {
  public static String number(String raw) {
   if (raw == null) return "";
   String trimmed = raw.trim();
+  if (trimmed.startsWith("-")) return "";
   StringBuilder digits = new StringBuilder(trimmed.length());
   for (int i = 0; i < trimmed.length(); i++) {
    char c = trimmed.charAt(i);

@@ -19,6 +19,7 @@ public final class CallLogRowsTest {
   require(CallLogRows.number(null).isEmpty(), "withheld");
   require(CallLogRows.number("").isEmpty(), "empty");
   require(CallLogRows.number("-1").isEmpty(), "private-number marker");
+  require(CallLogRows.number("-5550100").isEmpty(), "leading minus is never dialable");
   require(CallLogRows.number("*#06#").isEmpty(), "MMI is never dialable");
   require(CallLogRows.number("555,123").isEmpty(), "pause is never dialable");
   require(CallLogRows.number("1+555").isEmpty(), "inner plus");
