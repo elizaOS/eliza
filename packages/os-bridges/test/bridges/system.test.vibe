@@ -24,6 +24,7 @@ module android {
     grant: LocationGrant
     accuracy: LocationGrantAccuracy
     fixAgeMs: number | undefined
+    clockAction: string | undefined
     calls: string[]
   }
 
@@ -49,6 +50,7 @@ module android {
       grant: "granted",
       accuracy: "approximate",
       fixAgeMs: undefined,
+      clockAction: undefined,
       calls: [],
       ...changes,
     }
@@ -143,7 +145,7 @@ module android {
       },
       openClock: async (request: { action: string }) => {
         phone.calls.push(`openClock:${request.action}`)
-        return { action: request.action, status: "opened", message: "Clock opened" }
+        return { action: phone.clockAction ?? request.action, status: "opened", message: "Clock opened" }
       },
       crashLog: async () => ({ entries: [], exitHistory: true }),
     }
@@ -250,6 +252,20 @@ it.live("Hand me to Android's own screens and apps (spec/os/android/system.md, \
       ],
     },
   ))
+})
+
+it.live("Report no Clock handoff from a reply to a different request (spec/os/android/system.md, \"Story: Hand me to Android's own screens and apps\"; spec/os/android/system.md, \"A clock handoff sends one reviewed request and never reports an alarm change\")", () => effect {
+  const phone = device({ clockAction: "show" })
+  const { name, plugin } = androidSystem(phone)
+  const system = systemClient(plugin, name)
+
+  const alarm = try promise(() => system.openClock({ action: "set", hour: 7, minute: 30, label: "Wake", days: [2, 4] }))
+
+  try Effect.try(() => assert.deepStrictEqual(alarm, {
+    outcome: "Refused",
+    status: "unknown",
+    message: "Android answered a different Clock request.",
+  }))
 })
 
 it.live("Report device facts honestly (spec/os/android/system.md, \"Story: Report device facts honestly\"; spec/os/android/system.md, \"A fact is reported only as Android answered it, and unknown is never off\"; spec/os/android/system.md, \"A location fix needs a grant at the time of the read, and a cached fix is never older than asked\"; spec/os/android/bridge.md, \"A call is admitted only when the plugin is registered and every fact the operation needs holds\")", () => effect {
