@@ -40,7 +40,7 @@ function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
     sameUser: true,
     signerMatches: true,
     ownPostingUid: true,
-    secretNotice: row.redacted === true,
+    secretNotice: row.redacted === true || (row.redacted !== undefined && row.redacted !== false),
   }
 }
 
