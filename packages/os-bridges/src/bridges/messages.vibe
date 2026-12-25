@@ -19,8 +19,14 @@ import { hiddenRecords, parseStagedDeletion } from "./deletion-window.vibe"
 import type { ActionJournalPlugin, StagedRecordKind } from "./definitions/action-journal.ts"
 import { parseTelephonyStatus, type TelephonyHandoffResult, type TelephonyStatus } from "./definitions/phone.ts"
 import {
+  MMS_MAX_ATTACHMENTS,
+  MMS_MAX_BODY,
+  MMS_MAX_RECIPIENTS,
+  MMS_MAX_TOTAL_BYTES,
   SMS_DIRECT_MAX_BODY,
   SMS_DIRECT_MAX_RECIPIENTS,
+  SMS_MAX_BODY,
+  SMS_MAX_RECIPIENTS,
   messageCursorOf,
   operationIdOf,
   parseMessageDeleteReference,
@@ -259,7 +265,7 @@ effect function notAttempted(operationId: OperationId, raw: unknown) {
 
 effect function sendSms(reviews: Reviews, plugin: MessagesNativePlugin, review: DirectSmsReview, operationId: OperationId) {
   const id = try requestId(operationId)
-  if (!Number.isSafeInteger(review.subscriptionId) || review.recipients.length > SMS_DIRECT_MAX_RECIPIENTS || review.body.length > SMS_DIRECT_MAX_BODY) try refuse("review-out-of-bounds")
+  if (!Number.isSafeInteger(review.subscriptionId) || review.subscriptionId < 0 || review.recipients.length === 0 || review.recipients.length > SMS_DIRECT_MAX_RECIPIENTS || review.body.trim() === "" || review.body.length > SMS_DIRECT_MAX_BODY) try refuse("review-out-of-bounds")
   const hash = try promise(() => smsBindingHash(review))
   const entry = try begin(reviews, id, try readStatus(plugin), "TextMessage")
   return try ensuring(effect {
@@ -273,6 +279,8 @@ effect function sendSms(reviews: Reviews, plugin: MessagesNativePlugin, review: 
 
 effect function sendMms(reviews: Reviews, plugin: MessagesNativePlugin, review: MmsReview, operationId: OperationId) {
   const id = try requestId(operationId)
+  const attachmentBytes = review.attachments.reduce((total, one) => total + one.bytes.length, 0)
+  if (!Number.isSafeInteger(review.subscriptionId) || review.subscriptionId < 0 || review.recipients.length === 0 || review.recipients.length > MMS_MAX_RECIPIENTS || review.body.length > MMS_MAX_BODY || review.attachments.length > MMS_MAX_ATTACHMENTS || attachmentBytes > MMS_MAX_TOTAL_BYTES || (review.body.trim() === "" && review.attachments.length === 0)) try refuse("review-out-of-bounds")
   const { binding, hash } = try promise(() => mmsBinding(review))
   const entry = try begin(reviews, id, try readStatus(plugin), "MultimediaMessage")
   return try ensuring(effect {
@@ -307,6 +315,7 @@ effect function mmsSendResult(plugin: MessagesNativePlugin, review: MmsReview, o
 
 effect function composeSms(plugin: MessagesNativePlugin, review: SmsReview) {
   if (review.subscriptionId !== null) try refuse("sim-not-selectable")
+  if (review.recipients.length === 0 || review.recipients.length > SMS_MAX_RECIPIENTS || review.body.trim() === "" || review.body.length > SMS_MAX_BODY) try refuse("review-out-of-bounds")
   const raw = try nativeCall(PLUGIN, "composeSms", () => plugin.composeSms({ recipients: review.recipients, body: review.body }))
   const handoff = try checked("composeSms", parseHandoff, raw)
   const outcome: HandoffOutcome = handoff.status === "handed-off" ? "Opened" : "Refused"

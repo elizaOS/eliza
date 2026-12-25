@@ -415,6 +415,11 @@ it.live("Send only what I reviewed, once: a repeated operation answers its recor
   phone.roleHeld = true
   const mms = try promise(() => client.sendMms(picture, op("mms-3")))
   const mmsAgain = try promise(() => client.mmsSendResult(picture, op("mms-3")))
+  const mmsTooManyRecipients = try refusal(() => client.sendMms({ ...picture, recipients: Array.from({ length: 11 }, () => review.recipients[0]!) }, op("mms-4")))
+  const mmsTooManyAttachments = try refusal(() => client.sendMms({ ...picture, attachments: Array.from({ length: 6 }, (_, at) => ({ contentType: "image/png" as const, name: `map-${at}.png`, bytes: new Uint8Array([1]) })) }, op("mms-5")))
+  const mmsEmpty = try refusal(() => client.sendMms({ ...picture, body: "", attachments: [] }, op("mms-6")))
+  const smsNoRecipient = try refusal(() => client.sendSms({ ...review, recipients: [] }, op("op-13")))
+  const composeTooLong = try refusal(() => client.composeSms({ recipients: review.recipients, body: "x".repeat(5001), subscriptionId: null }))
 
   const recorded = try promise(() => client.smsSendResult(review, op("op-1")))
   const history = try promise(() => client.smsSendHistory())
@@ -425,7 +430,7 @@ it.live("Send only what I reviewed, once: a repeated operation answers its recor
       review, checks, sent: brief(sent), again: again.createdAt === sent.createdAt && brief(again) === brief(sent), reused, expired, tooManyParts: brief(tooManyParts),
       pending, cancel, cancelled: brief(cancelled), refusedCancel, submitted: brief(submitted), otherCancel,
       interrupted: brief(interrupted), failedPart: brief(failedPart), delivered: brief(delivered), overclaimed, busy, ungranted, noSms, locked, badId,
-      mmsDenied, mmsWithoutRole, mms: mms.status, mmsAgain: mmsAgain.status, recorded: brief(recorded),
+      mmsDenied, mmsWithoutRole, mms: mms.status, mmsAgain: mmsAgain.status, mmsTooManyRecipients, mmsTooManyAttachments, mmsEmpty, smsNoRecipient, composeTooLong, recorded: brief(recorded),
       history: history.map((one) => `${one.operationId} ${one.status}`), handed: { outcome: handed.outcome, receipt: handed.receipt.receiptKind },
       dispatched: phone.dispatched, composed: phone.composed,
     },
@@ -463,6 +468,11 @@ it.live("Send only what I reviewed, once: a repeated operation answers its recor
       mmsWithoutRole: "malformed sendMms",
       mms: "submitted",
       mmsAgain: "submitted",
+      mmsTooManyRecipients: "request refused review-out-of-bounds",
+      mmsTooManyAttachments: "request refused review-out-of-bounds",
+      mmsEmpty: "request refused review-out-of-bounds",
+      smsNoRecipient: "request refused review-out-of-bounds",
+      composeTooLong: "request refused review-out-of-bounds",
       recorded: "sent success/unknown,success/unknown",
       history: ["op-1 sent", "op-long denied", "op-2 cancelled", "op-3 submitted", "op-4 unknown", "op-5 failed", "op-6 delivered", "op-7 submitted"],
       handed: { outcome: "Opened", receipt: "Preview" },
