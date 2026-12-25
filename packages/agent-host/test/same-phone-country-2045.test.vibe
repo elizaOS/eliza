@@ -1,0 +1,10 @@
+// spec/agent/deviceActions/telephony.md, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send"
+import { assert, it } from "@effect/vitest"
+import { samePhoneNumber } from "../src/device-actions/proposal/telephony/dial-number.vibe"
+
+it('samePhoneNumber keeps two international numbers in different countries apart (spec/agent/deviceActions/telephony.md, "A proposed number is the owner\'s own, written or spoken in this message and not only inside the text to send")', () => {
+  assert.strictEqual(samePhoneNumber("+442079460958", "+12079460958"), false)
+  assert.strictEqual(samePhoneNumber("+442079460958", "+442079460958"), true)
+  assert.strictEqual(samePhoneNumber("+442079460958", "02079460958"), true)
+  assert.strictEqual(samePhoneNumber("+12079460958", "2079460958"), true)
+})

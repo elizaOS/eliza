@@ -45,7 +45,11 @@ export function writtenPhoneNumbers(text: string): string[] {
 
 export function samePhoneNumber(a: string, b: string): boolean {
   const x = a.replace("+", ""), y = b.replace("+", "")
-  return x === y || (x.length >= 10 && y.length >= 10 && x.slice(-10) === y.slice(-10))
+  if (x === y) return true
+  // Two numbers written in full international form name their country codes,
+  // so a shared last ten digits across different codes is a different line.
+  if (a.startsWith("+") && b.startsWith("+")) return false
+  return x.length >= 10 && y.length >= 10 && x.slice(-10) === y.slice(-10)
 }
 
 export function writesUnreadableNumber(text: string, number: string): boolean {
