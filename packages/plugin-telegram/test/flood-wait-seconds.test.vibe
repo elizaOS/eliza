@@ -4,12 +4,15 @@ import { troubleOf } from "../src/account/api.vibe"
 
 it.effect("a flood wait names a bounded whole number of seconds (spec/telegram/index.md, \"Outbound Bot API sends obey bounded 429 retry-after cooldowns and drain in-flight work before stopping\")", () => effect {
   assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_60" }), { code: "FLOOD_WAIT", seconds: 60 })
-  assert.deepStrictEqual(troubleOf({ text: `FLOOD_WAIT_${"9".repeat(400)}` }), { code: "FLOOD_WAIT", seconds: 0 })
-  assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_9007199254740993" }), { code: "FLOOD_WAIT", seconds: 0 })
+  assert.deepStrictEqual(troubleOf({ text: `FLOOD_WAIT_${"9".repeat(400)}` }), { code: "FLOOD_WAIT", seconds: 86_400 })
+  assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_9007199254740993" }), { code: "FLOOD_WAIT", seconds: 86_400 })
+  assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_9007199254740991" }), { code: "FLOOD_WAIT", seconds: 86_400 })
+  assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_86400" }), { code: "FLOOD_WAIT", seconds: 86_400 })
+  assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_86401" }), { code: "FLOOD_WAIT", seconds: 86_400 })
   assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_%d", seconds: 45 }), { code: "FLOOD_WAIT", seconds: 45 })
   assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_%d", seconds: 44.2 }), { code: "FLOOD_WAIT", seconds: 45 })
   assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_%d", seconds: Number.NaN }), { code: "FLOOD_WAIT", seconds: 0 })
-  assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_%d", seconds: Number.POSITIVE_INFINITY }), { code: "FLOOD_WAIT", seconds: 0 })
+  assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_%d", seconds: Number.POSITIVE_INFINITY }), { code: "FLOOD_WAIT", seconds: 86_400 })
   assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_%d", seconds: -30 }), { code: "FLOOD_WAIT", seconds: 0 })
   assert.deepStrictEqual(troubleOf({ text: "TIMEOUT" }), { code: "UNREACHABLE", seconds: 0 })
 })
