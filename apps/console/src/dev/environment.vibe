@@ -70,8 +70,9 @@ module node {
     return seen
   }
 
-  function fetchSite(header: string | string[] | undefined): FetchSite {
-    switch (header) {
+  // An array (duplicated) or unrecognized header is not trusted: it reads as no fetch metadata.
+  export function fetchSite(header: string | string[] | undefined): FetchSite {
+    switch (typeof header === "string" ? header.trim().toLowerCase() : header) {
       case "same-origin": return "SameOrigin"
       case "same-site": return "SameSite"
       case "cross-site": return "CrossSite"
@@ -341,4 +342,4 @@ module node {
   }
 }
 
-export { serveConsole, type ConsoleOptions, type ConsoleServer } from node
+export { fetchSite, serveConsole, type ConsoleOptions, type ConsoleServer } from node
