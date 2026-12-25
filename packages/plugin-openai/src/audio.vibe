@@ -41,6 +41,40 @@ const TRANSCRIPTION_AUDIO_MAX_REDIRECTS = 5
 const AUDIO_SNIFF_BYTES = 64
 const AUDIO_TRANSCRIPTION_TIMEOUT_MS = 120000
 const AUDIO_TTS_TIMEOUT_MS = 60000
+const SPEECH_AUDIO_MAX_BYTES = 64 * 1024 * 1024
+
+export async function readBoundedSpeechAudio(
+  response: Response,
+  maxBytes: number = SPEECH_AUDIO_MAX_BYTES,
+): Promise<ArrayBuffer> {
+  const reader = response.body?.getReader()
+  if (reader === undefined) {
+    throw new OpenAiFailure({ reason: "OpenAI speech audio response could not be read within the size bound.", retryable: false })
+  }
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      total += chunk.value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined)
+        throw new OpenAiFailure({ reason: "OpenAI speech audio response exceeds the size bound.", retryable: false })
+      }
+      chunks.push(chunk.value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const combined = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    combined.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return combined.buffer
+}
 const MIN_DETECTION_BUFFER_SIZE = 12
 
 const WAV_HEADER = [0x52, 0x49, 0x46, 0x46] as const
@@ -349,7 +383,7 @@ export function handleTextToSpeech(
       allowKeyless: resolveAllowKeyless(runtime, baseURL),
     })
     const buffer = try tryPromise({
-      try: () => response.arrayBuffer(),
+      try: () => readBoundedSpeechAudio(response),
       catch: (cause) => new OpenAiFailure({ reason: "OpenAI speech audio response could not be read.", retryable: false, cause }),
     })
     if (buffer.byteLength === 0) {
