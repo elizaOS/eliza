@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { admitAgentBytes } from "../src/build/agent-config.vibe"
+
+const host = { schema: 1, service: "app.example.AgentService", notification: { channel: "Agent", title: "Agent", text: "Your agent is running", failure: { channel: "Agent alerts", title: "Agent stopped", text: "Open the app to check your agent" } }, routes: [{ method: "GET", path: "/api/status" }, { method: "POST", path: "/api/conversations/{id}/messages" }, { method: "POST", path: "/api/conversations/{id}/messages/stream", stream: true }], model: { backend: "none" } }
+const character = { name: "Agent", system: "Answer briefly." }
+const bytes = (policy: object) => ({ host: new TextEncoder().encode(JSON.stringify(host)), character: new TextEncoder().encode(JSON.stringify(character)), policy: new TextEncoder().encode(JSON.stringify(policy)) })
+
+it.effect("No agent policy allows and refuses one action however it is cased", () => effect {
+  const refused = try Effect.flip(admitAgentBytes(bytes({ schema: 1, actions: { allowed: ["REPLY"], refused: { reply: true } }, plugins: { load: ["inbox"] } })))
+  const admitted = try admitAgentBytes(bytes({ schema: 1, actions: { allowed: ["REPLY"], refused: { DELETE: true } }, plugins: { load: ["inbox"] } }))
+  const kelvin = try Effect.flip(admitAgentBytes(bytes({ schema: 1, actions: { allowed: ["\u212aICK"], refused: { kick: true } }, plugins: { load: ["inbox"] } })))
+  try Effect.try(() => {
+    assert.ok(refused)
+    assert.ok(kelvin)
+    assert.strictEqual(admitted.service, "app.example.AgentService")
+  })
+})
