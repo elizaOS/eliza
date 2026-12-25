@@ -66,6 +66,10 @@ function toCurationCandidate(message: InboundMessage): EmailCurationCandidate {
   }
 }
 
+export function boundedInboxDigestLimit(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) ? value : 50
+}
+
 export class InboxService extends Service {
   static override serviceType = "inbox"
   override capabilityDescription = "Cross-channel inbox triage queue, email curation, and owner feedback"
@@ -188,8 +192,8 @@ export class InboxService extends Service {
     return this.repository.snoozeUntil(id, snoozedUntil)
   }
 
-  digest(sinceIso: string, limit = 50): TriageEntry[] {
-    return this.repository.getRecentForDigest(sinceIso, limit)
+  digest(sinceIso: string, limit?: number): TriageEntry[] {
+    return this.repository.getRecentForDigest(sinceIso, boundedInboxDigestLimit(limit))
   }
 
   resolve(id: string, opts?: { readonly draftResponse?: string; readonly autoReplied?: boolean }): boolean {

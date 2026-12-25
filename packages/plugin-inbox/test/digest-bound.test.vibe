@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedInboxDigestLimit } from "../src/inbox/service.vibe"
+
+it("NaN digest limit falls back to the default", () => {
+  assert.strictEqual(boundedInboxDigestLimit(Number.NaN), 50)
+  assert.strictEqual(boundedInboxDigestLimit(Number.POSITIVE_INFINITY), 50)
+  assert.strictEqual(boundedInboxDigestLimit(undefined), 50)
+  assert.strictEqual(boundedInboxDigestLimit(5), 5)
+})
