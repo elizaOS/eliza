@@ -417,6 +417,11 @@ class SurfaceBridgeInstrumentedTest {
         openPage("https://login.site.test/page")
         navigationChanged(loaded, "/page")
         assertFalse("another page was offered the login", offered())
+        openPage("https://login.site.test/moving-login")
+        navigationChanged(loaded, "/moved-login")
+        focus()
+        fill(SAVED)
+        awaitTrue("a page that moved while it loaded was not filled") { field("password") == SAVED }
     }
 
     private fun awaitTrue(message: String, holds: () -> Boolean) {
@@ -522,6 +527,16 @@ class SurfaceBridgeInstrumentedTest {
         call("destroySurface") { put("id", CHILD) }
 
         tap(first, 0.125f)
+        val reconciled = reply(asked)
+        call("reconcileOwner") { put("desiredIds", JSArray().put(SURFACE)) }
+        claim(reconciled)
+        val alone = pages().single { it !== first }
+        call("reconcileOwner") { put("desiredIds", JSArray().put(SURFACE)) }
+        assertEquals("a claimed window is kept only by its own name", 1, pages().size)
+        assertFalse(alone.isAttachedToWindow)
+        call("presentSurface") { put("id", SURFACE) }
+
+        tap(first, 0.125f)
         val unclaimed = reply(asked)
         SystemClock.sleep(11_000)
         unavailable(unclaimed)
@@ -577,6 +592,70 @@ class SurfaceBridgeInstrumentedTest {
         assertTrue("a window that never loaded is not offered", quiet(asked))
         assertTrue(quiet(closed))
         assertFalse(sites.requests.any { it.startsWith("accounts.") || it.contains(" accounts.") })
+    }
+
+    // spec/os/browser/surface/pageRequests.md, "A file a waiting window gets is asked for on its opener, or on the window once it is claimed"
+    @Test
+    fun aFileOpenedInANewWindowIsAskedForOnceAndLeavesNoEmptyWindow() = SecureSites(instrumentation.context).use { sites ->
+        val asked = listen("windowRequested")
+        val files = listen("downloadRequested")
+        val closed = listen("surfaceClosed")
+        for (guarded in listOf(false, true)) {
+            opener("https://opener.site.test/files", guarded)
+            val first = pages().single()
+            tap(first, 0.165f)
+            val file = reply(files)
+            assertEquals(SURFACE, file.getString("id"))
+            assertEquals("https://opener.site.test/statement", file.getString("url"))
+            assertEquals("statement.pdf", file.getString("fileName"))
+            assertTrue("a file is asked for once", quiet(files))
+            unavailable(reply(asked))
+            assertEquals("the empty window left", 1, pages().size)
+            assertEquals("https://opener.site.test/files", call("getSurfaceState") { put("id", SURFACE) }.getString("currentUrl"))
+
+            tap(first, 0.5f)
+            val ready = reply(asked)
+            assertEquals("https://opener.site.test/ready", ready.getString("url"))
+            assertTrue("a waiting window's file waits with it", quiet(files))
+            claim(ready)
+            assertEquals(CHILD, reply(files).getString("id"))
+            call("destroySurface") { put("id", CHILD) }
+            call("destroySurface") { put("id", SURFACE) }
+        }
+        assertTrue(quiet(closed))
+        assertEquals(4, sites.requests.count { it == "opener.site.test/statement" })
+    }
+
+    // spec/os/browser/surface/pageRequests.md, "A window waits for its host only after my tap on the shown, running page, is claimed at most once, and ends with its opener's page"; spec/os/browser/surface/pageRequests.md, "A window's page that needs another app or a refused sign-in is handed back to its opener"
+    @Test
+    fun aClaimNeverRequestsAWindowsPageAgainAndAWindowOutlivesItsOpener() = SecureSites(instrumentation.context).use { sites ->
+        val asked = listen("windowRequested")
+        val signIn = listen("identityProviderRequested")
+        val closed = listen("surfaceClosed")
+        for (guarded in listOf(false, true)) for ((address, shown) in listOf(
+            "https://opener.site.test/start" to "https://opener.site.test/window", "http://opener.site.test/page" to "https://opener.site.test/page",
+        )) {
+            sites.requests.clear()
+            opener("https://opener.site.test/files", guarded)
+            val first = pages().single()
+            js(first, "window.next='$address'")
+            tap(first, 0.83f)
+            val window = reply(asked)
+            assertEquals(address, window.getString("url"))
+            val child = pages().single { it !== first }
+            awaitTrue("the window did not load $shown") { js(child, "document.readyState+location.href") == "\"complete$shown\"" }
+            claim(window, url = address)
+            assertTrue(quiet(asked))
+            assertEquals("\"$shown\"", js(child, "location.href"))
+            for (sent in listOf(address, shown)) assertEquals(sent, 1, sites.requests.count { it == sent.substringAfter("://") })
+
+            call("destroySurface") { put("id", SURFACE) }
+            js(child, "setTimeout(()=>{location.href='${SecureSites.SIGN_IN}'})")
+            assertEquals("a window without its opener asks for itself", CHILD, reply(signIn).getString("id"))
+            assertEquals(1, pages().size)
+            call("destroySurface") { put("id", CHILD) }
+        }
+        assertTrue(quiet(closed))
     }
 
     // spec/os/browser/surface/profiles.md, "Story: Sign the device out of websites"; spec/os/browser/surface/lifecycle.md, "A surface is created with an explicit process and storage policy the device honours, and each id and generation names one surface"

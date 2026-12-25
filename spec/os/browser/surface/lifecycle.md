@@ -217,6 +217,9 @@ address the engine committed is a secure web address of the field's own
 attested origin (`../../android/passwords/autofill.md` owns which fields and
 which origins). A page start, a move within the page, hiding, pausing,
 fullscreen, a failed or blocked load, a crash and closing each end the offer.
+A page that changes its own address, while it loads or later, stays the
+committed page at its new address on the same origin, so its fields can be
+offered again.
 A fill sets the fields' values and reports the input; it never submits,
 presses or opens anything. The temporary sign-in page keeps its own stricter
 rules (`../../index.md`) on the same path.
@@ -243,8 +246,8 @@ pure def lawALoginIsOfferedOnlyOnTheShownPageCommittedOverHttps(surface: NativeS
 `createSurface` with the `windowId` of a window that waits
 (`pageRequests.md`) makes that window, with its live link to its opener, a
 surface of its own. It takes the opener's policy whole, so the call may name
-none of its options: the same profile, layer, navigation guard, saved logins
-and windows of its own. It is hidden until it is presented, like any other.
+none of its options: the same profile, never a fresh one, and the same layer,
+navigation guard, saved logins and windows of its own. It is hidden until it is presented, like any other.
 Every client, setting and refusal of an ordinary surface is on the window
 before it takes the page's contents, and its page control and login fields
 are installed before the engine shows its first document. A window may leave
@@ -262,15 +265,17 @@ pure def openWindow(s: SurfaceHost, realm: Realm, opener: str, id: str, policy: 
     presented: false, paused: false, hostRectsSet: false, bounds: { x: 0, y: 0, width: 0, height: 0 },
     clip: { x: 0, y: 0, width: 0, height: 0, topLeft: 0, topRight: 0, bottomRight: 0, bottomLeft: 0 },
     hostRects: List(), page: { href: "", result: PageLoading } }) }
-pure def closesItself(surface: NativeSurface): bool = surface.fromWindow and surface.policy.childWindows
-pure def canClosedByPage(s: SurfaceHost, id: str): bool = s.surfaces.some(x => x.id == id and closesItself(x))
+pure def canClosedByPage(s: SurfaceHost, id: str): bool = s.surfaces.some(x => x.id == id and x.fromWindow)
 pure def closedByPage(s: SurfaceHost, id: str): SurfaceChange =
   { state: { ...s, surfaces: s.surfaces.select(x => x.id != id) },
     out: s.surfaces.select(x => x.id == id).listMap(x => SurfaceClosed({ id: x.id, realm: x.realm })) }
 pure def lawAWindowSharesItsOpenersKeptProfile(surface: NativeSurface, realm: Realm, policy: SurfacePolicy): bool =
   (mayOpenAs(surface, realm, policy) and validStorage(policy)) implies
     (surface.policy.childWindows and policy.storage == surface.policy.storage and policy.storage != FreshProfile and surface.realm == realm)
-pure def lawOnlyAWindowAPageOpenedClosesItself(surface: NativeSurface): bool = closesItself(surface) implies surface.fromWindow
+pure def alwaysAWindowIsOnAKeptProfile(s: SurfaceHost): bool =
+  s.surfaces.every(x => x.fromWindow implies (x.policy.childWindows and x.policy.storage != FreshProfile))
+pure def stepOnlyAWindowAPageOpenedClosesItself(before: SurfaceHost, via: str, after: SurfaceHost): bool =
+  via == "closedByPage" implies before.surfaces.every(x => x.fromWindow or after.surfaces.includes(x))
 pure val openerValues = Set("t1", "t2")
 pure def sometimesWindowOpened(s: SurfaceHost): bool = s.surfaces.some(x => x.fromWindow and s.surfaces.some(y => not(y.fromWindow) and y.policy == x.policy))
 ```

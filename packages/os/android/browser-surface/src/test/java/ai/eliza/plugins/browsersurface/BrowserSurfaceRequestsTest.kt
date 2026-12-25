@@ -82,6 +82,17 @@ class BrowserSurfaceRequestsTest {
         )) assertEquals("$held $live $target", load, BrowserPageHandoffs.windowLoad(held as Boolean, live as Boolean, target as String))
     }
 
+    // spec/os/browser/surface/pageRequests.md, "A file a waiting window gets is asked for on its opener, or on the window once it is claimed"
+    @Test
+    fun aWaitingWindowsFileIsAskedForOnAShownOpenerOrKeptForTheClaim() {
+        for ((held, opener, started, file) in listOf(
+            listOf(true, true, false, BrowserPageHandoffs.WindowFile.ASK_OPENER),
+            listOf(true, false, false, BrowserPageHandoffs.WindowFile.ASK_ONCE_CLAIMED),
+            listOf(true, true, true, BrowserPageHandoffs.WindowFile.ASK_ONCE_CLAIMED),
+            listOf(false, true, false, BrowserPageHandoffs.WindowFile.ASK_HERE),
+        )) assertEquals("$held $opener $started", file, BrowserPageHandoffs.windowFile(held as Boolean, opener as Boolean, started as Boolean))
+    }
+
     @Test
     fun aSignInPageOpensInABrowserOtherThanThisApp() {
         val own = "com.example.consumer"

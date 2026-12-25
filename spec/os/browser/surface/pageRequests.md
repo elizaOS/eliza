@@ -419,16 +419,20 @@ as a live page in its own profile, with its link to its opener, not shown
 and not driven. Without a tap, on a hidden or paused page, with `maxWaiting`
 windows waiting, or when the host does not listen, the page gets no window.
 It is reported once on the opener as `windowRequested`, with a `windowId` and
-its address, or no address when the page names none within one second.
+its address as soon as the page names one, whether it loads at once or waits
+for approval, or no address when the page names none within one second.
 `createSurface` with that `windowId` claims it once
 ([Surface lifecycle](./lifecycle.md)); a claim that finds no window waiting is
 refused (`WINDOW_UNAVAILABLE`). An unclaimed window is destroyed without a
 word after ten seconds, and when its opener starts another page, closes,
-crashes or loses its profile; hiding or pausing the opener keeps it. On a
-surface that intercepts navigation the waiting window loads nothing from
-another site: the claim names the approved address, or the request follows
-as `navigationRequested` on the new surface. Without `childWindows` a tapped
-window's address opens in the page itself.
+crashes or loses its profile; hiding or pausing the opener, or reconciling
+its owner with the opener listed, keeps it. On a surface that intercepts
+navigation the waiting window loads nothing from another site: the claim
+names the approved address, or the request follows as `navigationRequested`
+on the new surface. An address in a claim is loaded only to approve one that
+waits or to fill a window that asked for none; the page a window already
+loads is never requested again, wherever it was redirected. Without
+`childWindows` a tapped window's address opens in the page itself.
 
 ```quint
 pure def windowWaits(surface: L::NativeSurface, tapped: bool): bool =
@@ -472,4 +476,24 @@ pure def windowLoad(held: bool, openerLive: bool, target: WindowTarget): WindowL
 pure def lawAWaitingWindowLoadsOnlyWebPages(held: bool, openerLive: bool, target: WindowTarget): bool =
   ((held and windowLoad(held, openerLive, target) == LoadHere) implies target == WebPage) and
   ((target == RefusedSignIn and openerLive) implies windowLoad(held, openerLive, target) == HandBack)
+```
+
+### A file a waiting window gets is asked for on its opener, or on the window once it is claimed
+
+A link that opens a window may lead to a file instead of a page, and the
+answer can come before or after the claim. When a waiting window gets a file
+before it started any page, and its opener is shown, `downloadRequested` is
+reported on the opener and the empty window ends, as if the page had asked
+for the file itself. Otherwise the window keeps the file until it starts
+another page or ends, and `downloadRequested` follows the claim on the new
+surface. A claimed window's files are its own requests, also when it has
+shown no page yet.
+
+```quint
+type WindowFile = AskHere | AskOpener | AskOnceClaimed
+pure def windowFile(held: bool, openerShown: bool, started: bool): WindowFile =
+  if (not(held)) AskHere else if (openerShown and not(started)) AskOpener else AskOnceClaimed
+pure def lawAWaitingWindowsFileIsNeverAskedForWhereTheHostHasNoPage(held: bool, openerShown: bool, started: bool): bool =
+  (windowFile(held, openerShown, started) == AskHere iff not(held)) and
+  (windowFile(held, openerShown, started) == AskOpener implies (openerShown and not(started)))
 ```

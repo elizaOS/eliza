@@ -134,6 +134,15 @@ public final class BrowserPageHandoffs {
     return BrowserExternalLinkPolicy.external(target) ? WindowLoad.HAND_BACK : WindowLoad.REFUSE;
   }
 
+  public enum WindowFile { ASK_HERE, ASK_OPENER, ASK_ONCE_CLAIMED }
+
+  // spec/os/browser/surface/pageRequests.md, "A file a waiting window gets is asked for on its opener, or on the window once it is claimed"
+  public static WindowFile windowFile(boolean held, boolean openerShown, boolean started) {
+    if (!held)
+      return WindowFile.ASK_HERE;
+    return openerShown && !started ? WindowFile.ASK_OPENER : WindowFile.ASK_ONCE_CLAIMED;
+  }
+
   /**
    * The identity provider whose sign-in refuses embedded WebViews ({@code disallowed_useragent}),
    * or null. Google refuses every embedded sign-in page on accounts.google.com; Facebook refuses

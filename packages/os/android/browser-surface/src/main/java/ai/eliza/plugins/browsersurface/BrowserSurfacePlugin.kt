@@ -462,11 +462,14 @@ class ElizaSurfaceManagerPlugin : Plugin() {
     private class SurfaceName(var id: String)
 
     // spec/os/browser/surface/pageRequests.md, "Story: Open a window the page asks for, and come back from it"
-    private class OpenedWindow(val opener: Surface) {
+    private class OpenedWindow(var opener: Surface?) {
         @Volatile
         var held = true
         var reported = false
+        var loading: String? = null
         var asked: (() -> Unit)? = null
+        var started = false
+        var file: (() -> Unit)? = null
     }
 
     private class SurfaceRefusal(override val message: String, val code: String?, override val cause: Exception?) : Exception(message, cause)
@@ -814,21 +817,8 @@ class ElizaSurfaceManagerPlugin : Plugin() {
     private fun closeProfileSurfaces(name: String) {
         for ((id, surface) in surfaces.entries.filter { it.value.profileName == name }) {
             val live = isLive(surface)
-            closeRequests(id, surface)
-            stopHostSaves(surface)
-            surface.control?.interrupt("The website sign-ins were removed", navigation = true)
-            revokeLogin(surface)
-            surface.login?.fields?.close()
-            surface.container.visibility = View.GONE
-            surface.foregrounded = false
-            surface.webView.stopLoading()
-            (surface.container.parent as? ViewGroup)?.removeView(surface.container)
-            surface.container.removeView(surface.webView)
-            surface.webView.destroy()
-            surface.disposed = true
-            mainHandler.removeCallbacksAndMessages(surface.name)
+            closePage(id, surface, "The website sign-ins were removed")
             surfaces.remove(id)
-            if (surface.policy.layer == SurfaceLayer.BELOW_HOST) releaseUnusedRouter()
             if (live) notifyListeners("surfaceClosed", surfaceEvent(id, surface).apply { put("reason", "profile-purged") })
         }
     }
@@ -864,6 +854,12 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         val login = surface.login ?: return
         login.fields.revoke(true)
         if (surface.foregrounded) activity.getSystemService(AutofillManager::class.java)?.cancel()
+    }
+
+    private fun commitLogin(surface: Surface, committed: String) {
+        surface.login?.committedUrl = surface.webView.url?.takeIf {
+            admitsSignInAddress(committed) && admitsSignInAddress(it) && BrowserWebOrigin.sameOrigin(committed, it) && pageFailure(surface) == null
+        }
     }
 
     @androidx.annotation.ChecksSdkIntAtLeast(api = Build.VERSION_CODES.O)
@@ -1161,11 +1157,12 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         from: String? = surface.askedUrl ?: shownUrl(surface),
     ): Boolean {
         val window = surface.window ?: return tellHandOff(id, surface, target, userGesture, from)
-        val opener = window.opener
-        when (BrowserPageHandoffs.windowLoad(window.held, isLive(opener), target)) {
+        val opener = window.opener?.takeIf(::isLive)
+        when (BrowserPageHandoffs.windowLoad(window.held, opener != null, target)) {
             BrowserPageHandoffs.WindowLoad.LOAD -> return !window.held && tellHandOff(id, surface, target, userGesture, from)
-            BrowserPageHandoffs.WindowLoad.HAND_BACK ->
-                tellHandOff(opener.name.id, opener, target, userGesture || (window.held && !window.reported), shownUrl(opener))
+            BrowserPageHandoffs.WindowLoad.HAND_BACK -> opener?.let {
+                tellHandOff(it.name.id, it, target, userGesture || (window.held && !window.reported), shownUrl(it))
+            }
             BrowserPageHandoffs.WindowLoad.REFUSE -> Unit
         }
         closeWindow(surface, "handed-back")
@@ -1218,6 +1215,19 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             })
         }
         return true
+    }
+
+    private fun askDownload(surface: Surface, url: String, download: BrowserPageHandoffs.Download, userAgent: String?) {
+        if (!isLive(surface)) return
+        val requestId = surface.holds.holdDownload(HeldDownload(url, download, userAgent, BrowserWebOrigin.of(surface.webView.url)))
+        notifyListeners("downloadRequested", surfaceEvent(surface.name.id, surface).apply {
+            put("requestId", requestId)
+            put("url", download.url ?: JSObject.NULL)
+            put("fileName", download.fileName)
+            put("mimeType", download.mimeType)
+            put("contentLength", download.contentLength)
+            put("pdf", download.pdf)
+        })
     }
 
     /** Holds a page dialog for the host's answer, or dismisses it when nobody can answer. */
@@ -1303,10 +1313,13 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         val window = surface.window ?: return
         if (!window.held || window.reported || surface.disposed) return
         window.reported = true
-        if (isLive(window.opener)) notifyListeners("windowRequested", surfaceEvent(window.opener.name.id, window.opener).apply {
-            put("windowId", surface.name.id)
-            put("url", url ?: JSObject.NULL)
-        })
+        window.loading = url.takeIf { window.asked == null }
+        window.opener?.takeIf(::isLive)?.let { opener ->
+            notifyListeners("windowRequested", surfaceEvent(opener.name.id, opener).apply {
+                put("windowId", surface.name.id)
+                put("url", url ?: JSObject.NULL)
+            })
+        }
     }
 
     private fun claimWindow(call: PluginCall, id: String, windowId: String, url: String?, textZoom: Int?) {
@@ -1337,11 +1350,14 @@ class ElizaSurfaceManagerPlugin : Plugin() {
             call.resolve(createdAnswer(surface))
             val asked = window.asked
             window.asked = null
-            if (url != null && (asked != null || !BrowserNavigationPolicy.sameAddress(url, surface.mainRequest.get()))) {
+            if (url != null && (asked != null || surface.mainRequest.get() == null) &&
+                !BrowserNavigationPolicy.sameAddress(url, window.loading)) {
                 loadAsked(id, surface, url, false)
             } else {
                 asked?.invoke()
             }
+            window.file?.invoke()
+            window.file = null
             if (isLive(surface) && shownUrl(surface) != null) notifyListeners("navigationChanged", surfaceState(id, surface))
         }
     }
@@ -1371,27 +1387,31 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         surface.hostSaves.clear()
     }
 
-    private fun disposeSurface(id: String, surface: Surface) {
-        dropWindows(surface)
+    private fun closePage(id: String, surface: Surface, reason: String) {
         closeRequests(id, surface)
         stopHostSaves(surface)
         surface.pendingExternalLink = null
         surface.pendingIdentityProvider = null
-        if (!surface.disposed) {
-            surface.historyObservation = null
-            surface.control?.interrupt("The native page was closed", navigation = true)
-            revokeLogin(surface)
-            surface.login?.fields?.close()
-            surface.container.visibility = View.GONE
-            surface.foregrounded = false
-            surface.webView.stopLoading()
-            (surface.container.parent as? ViewGroup)?.removeView(surface.container)
-            surface.container.removeView(surface.webView)
-            surface.webView.destroy()
-            surface.disposed = true
-            mainHandler.removeCallbacksAndMessages(surface.name)
-            if (surface.policy.layer == SurfaceLayer.BELOW_HOST) releaseUnusedRouter()
-        }
+        surfaces.values.forEach { if (it.window?.opener === surface) it.window.opener = null }
+        if (surface.disposed) return
+        surface.historyObservation = null
+        surface.control?.interrupt(reason, navigation = true)
+        revokeLogin(surface)
+        surface.login?.fields?.close()
+        surface.container.visibility = View.GONE
+        surface.foregrounded = false
+        surface.webView.stopLoading()
+        (surface.container.parent as? ViewGroup)?.removeView(surface.container)
+        surface.container.removeView(surface.webView)
+        surface.webView.destroy()
+        surface.disposed = true
+        mainHandler.removeCallbacksAndMessages(surface.name)
+        if (surface.policy.layer == SurfaceLayer.BELOW_HOST) releaseUnusedRouter()
+    }
+
+    private fun disposeSurface(id: String, surface: Surface) {
+        dropWindows(surface)
+        closePage(id, surface, "The native page was closed")
         releaseProfile(surface)
     }
 
@@ -1506,7 +1526,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         val container = OccludingSurfaceLayout(activity, policy.layer)
         val webView = if (manualSignIn || policy.loginFields) AttestedLoginWebView(activity) else WebView(activity)
         val gate = BrowserMainFrameGate()
-        window?.let { gate.commit(it.opener.webView.url) }
+        window?.opener?.let { gate.commit(it.webView.url) }
         // The latest main-frame address requested (any thread), which tells a page's own
         // certificate error from a subresource's.
         val mainRequest = AtomicReference<String?>()
@@ -1534,16 +1554,17 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                 if (redirect) surface.upgrading = null
                 val address = if (request.isForMainFrame) SecureUpgrades.secureVersion(target, ::cleartextPermitted) ?: target else target
                 fun allow(): Boolean {
-                    if (request.isForMainFrame && !redirect) surface.askedUrl = null
+                    if (request.isForMainFrame) {
+                        if (!redirect) surface.askedUrl = null
+                        window?.asked = null
+                        reportWindow(surface, target)
+                    }
                     if (address == target) return false
                     if (stopped(id, surface, target, surface.upgrades.next(target, ::cleartextPermitted))) return true
                     loadAddress(id, surface, target, request.hasGesture(), false)
                     return true
                 }
-                if (request.isForMainFrame) {
-                    mainRequest.set(address)
-                    if (!policy.interceptNavigation) reportWindow(surface, target)
-                }
+                if (request.isForMainFrame) mainRequest.set(address)
                 if (!surface.policy.interceptNavigation) return allow()
                 if (redirect && surface.gate.redirect(target)) return allow()
                 fun hold() {
@@ -1575,7 +1596,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                 if (request.isForMainFrame && window?.held == true) {
                     val target = request.url.toString()
                     val loads = BrowserPageHandoffs.windowLoad(true, true, target) == BrowserPageHandoffs.WindowLoad.LOAD
-                    if (!loads || !policy.interceptNavigation) mainHandler.post {
+                    if (!loads || !policy.interceptNavigation || gate.admit(target)) mainHandler.post {
                         surfaces[id]?.takeIf { it.webView === view }?.let { if (loads) reportWindow(it, target) else handOff(id, it, target, true) }
                     }
                     if (!loads) return noContent()
@@ -1622,6 +1643,8 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                     it.askedUrl = null
                     closeRequests(id, it)
                     dropWindows(it)
+                    if (url != "about:blank") window?.started = true
+                    window?.file = null
                     it.pendingExternalLink = null
                     it.pendingIdentityProvider = null
                     // A capture grant's autoplay lasts for its page only (finishSitePermission).
@@ -1643,11 +1666,8 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                     surface.flaggedUnsafe = false
                     if (isLive(surface)) notifyListeners("navigationChanged", surfaceState(id, surface))
                 }
-                val login = surface.login ?: return
-                if (view.url == url && admitsSignInAddress(url) && pageFailure(surface) == null) {
-                    login.committedUrl = url
-                    login.fields.retry()
-                }
+                commitLogin(surface, url)
+                surface.login?.fields?.retry()
             }
 
             // History traversal must never silently resubmit a payment/form POST.
@@ -1722,15 +1742,9 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                 if (surface.webView !== view) return
                 surface.historyObservation = null
                 surface.pageRevision += 1
-                surface.login?.let { login ->
-                    val previous = login.committedUrl
-                    if (previous != null) {
-                        revokeLogin(surface)
-                        login.committedUrl = url?.takeIf {
-                            !isReload && view.progress == 100 && pageFailure(surface) == null &&
-                                BrowserWebOrigin.sameOrigin(previous, it) && view.url == it
-                        }
-                    }
+                surface.login?.committedUrl?.let {
+                    revokeLogin(surface)
+                    commitLogin(surface, it)
                 }
                 if (isReload || !isLive(surface) || view.progress < 100) return
                 gate.commit(url)
@@ -1897,21 +1911,19 @@ class ElizaSurfaceManagerPlugin : Plugin() {
         }
         webView.setDownloadListener { downloadUrl, userAgent, contentDisposition, mimeType, contentLength ->
             if (manualSignIn) return@setDownloadListener
-            val surface = surfaces[id]
-            if (surface == null || surface.webView !== webView || !isLive(surface)) return@setDownloadListener
+            val surface = surfaces[id]?.takeIf { it.webView === webView && !it.disposed } ?: return@setDownloadListener
             surface.askedUrl = null
             val download = BrowserPageHandoffs.Download(downloadUrl,
                 URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType), mimeType, contentLength)
-            val requestId = surface.holds.holdDownload(
-                HeldDownload(downloadUrl, download, userAgent, BrowserWebOrigin.of(webView.url)))
-            notifyListeners("downloadRequested", surfaceEvent(id, surface).apply {
-                put("requestId", requestId)
-                put("url", download.url ?: JSObject.NULL)
-                put("fileName", download.fileName)
-                put("mimeType", download.mimeType)
-                put("contentLength", download.contentLength)
-                put("pdf", download.pdf)
-            })
+            val opener = window?.opener?.takeIf { isLive(it) && it.foregrounded }
+            when (BrowserPageHandoffs.windowFile(window?.held == true, opener != null, window?.started == true)) {
+                BrowserPageHandoffs.WindowFile.ASK_HERE -> askDownload(surface, downloadUrl, download, userAgent)
+                BrowserPageHandoffs.WindowFile.ASK_ONCE_CLAIMED -> window?.file = { askDownload(surface, downloadUrl, download, userAgent) }
+                BrowserPageHandoffs.WindowFile.ASK_OPENER -> opener?.let {
+                    askDownload(it, downloadUrl, download, userAgent)
+                    closeWindow(surface, "handed-back")
+                }
+            }
         }
         webView.settings.setSupportMultipleWindows(!manualSignIn)
         if (manualSignIn || policy.loginFields) webView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -3156,7 +3168,7 @@ class ElizaSurfaceManagerPlugin : Plugin() {
                         surface.owner == owner &&
                             (surface.session != session ||
                                 surface.epoch != identity.epoch ||
-                                !desiredIds.contains(entry.key))
+                                !desiredIds.contains(surface.window?.takeIf { it.held }?.opener?.name?.id ?: entry.key))
                     }
                     .map { it.key }
                 for (id in staleIds) {

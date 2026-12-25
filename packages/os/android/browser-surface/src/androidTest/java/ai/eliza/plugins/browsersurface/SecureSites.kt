@@ -100,8 +100,13 @@ internal class SecureSites(private val context: Context) : Closeable {
             "/leave" -> "302 Found\r\nLocation: $SIGN_IN" to ""
             "/insecure" -> "302 Found\r\nLocation: http://$host/insecure" to ""
             "/login" -> "200 OK" to LOGIN
+            "/moving-login" -> "200 OK" to "$LOGIN<script>history.replaceState(null,'','/moved-login')</script>"
             "/windows" -> "200 OK" to WINDOWS
             "/window" -> "200 OK" to WINDOW
+            "/files" -> "200 OK" to FILES
+            "/statement" -> "200 OK\r\nContent-Disposition: attachment; filename=\"statement.pdf\"" to "%PDF-1.4"
+            "/ready" -> "200 OK" to "<!doctype html><title>Ready</title><script>onload=()=>setTimeout(()=>{location.href='/statement'},100)</script>"
+            "/start" -> "302 Found\r\nLocation: https://$host/window" to ""
             "/again" -> "200 OK" to "<!doctype html><script>onload=()=>setTimeout(()=>location.href='http://$host/again',200)</script>"
             else -> "200 OK" to "<!doctype html><meta name=viewport content=\"width=device-width\"><title>$host$path</title>" +
                 "<a href=\"$SIGN_IN\" style=\"position:fixed;inset:0\">sign in</a>"
@@ -123,6 +128,11 @@ internal class SecureSites(private val context: Context) : Closeable {
             "<a style=\"top:25%\" target=_blank rel=noopener href=\"https://login.site.test/window\">apart</a>" +
             "<button style=\"top:50%\" onclick=\"blank=window.open()\">blank</button>" +
             "<button style=\"top:75%\" onclick=\"window.open('https://accounts.google.com/o/oauth2/v2/auth?client_id=test')\">provider</button>"
+        private const val FILES = "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Files</title>" +
+            "<style>a,button{position:fixed;left:0;width:100%;height:33%}</style>" +
+            "<a style=\"top:0\" target=_blank href=\"/statement\">statement</a>" +
+            "<a style=\"top:33%\" target=_blank href=\"/ready\">ready</a>" +
+            "<button style=\"top:66%\" onclick=\"window.open(window.next||'/start')\">start</button>"
         private const val WINDOW = "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Window</title>" +
             "<script>var early=confirm('early')+' '+window.open('/early');function finish(){opener.postMessage('signed in','*');close()}</script>" +
             "<button onclick=\"finish()\">Finish</button>"

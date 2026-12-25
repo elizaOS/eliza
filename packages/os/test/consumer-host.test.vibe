@@ -232,7 +232,7 @@ const nativeSuites: readonly { name: string; tests: Readonly<Record<string, read
       "ai.eliza.plugins.browsersurface.BrowserSurfaceRequestsTest": [
         "theOtherBrowserIsTheDefaultThenOneThatOpensBesideTheAppAndNeverAWebViewShell", "onlyAnUnblockedPageOutsideTheAppOpensInAnotherBrowser",
         "aFlaggedPageAndAnInsecureSiteSayWhyTheyStopped", "onlyTheSignInPagesThatRefuseThisBrowserAreHandedOver",
-        "aWaitingWindowLoadsOnlyWebPagesAndHandsTheRestToItsOpener",
+        "aWaitingWindowLoadsOnlyWebPagesAndHandsTheRestToItsOpener", "aWaitingWindowsFileIsAskedForOnAShownOpenerOrKeptForTheClaim",
       ],
     },
   },
@@ -437,6 +437,8 @@ it.effect.skipIf(!emulator || nativeTools.kind === "missing")('Keep a tapped win
     "SurfaceBridgeInstrumentedTest#aTappedWindowIsClaimedOnceReportsBackToItsOpenerAndClosesItself",
     "SurfaceBridgeInstrumentedTest#aWindowWithoutAnOpenerOrAnAddressStillWaitsAndEndsWithItsOpenersPage",
     "SurfaceBridgeInstrumentedTest#aGuardedSurfacesWindowReachesAnotherSiteOnlyWhenApprovedAndHandsARefusedSignInBack",
+    "SurfaceBridgeInstrumentedTest#aFileOpenedInANewWindowIsAskedForOnceAndLeavesNoEmptyWindow",
+    "SurfaceBridgeInstrumentedTest#aClaimNeverRequestsAWindowsPageAgainAndAWindowOutlivesItsOpener",
     "SurfaceBridgeInstrumentedTest#purgingAProfileClosesTheWindowsItsPagesOpened",
   ])
 }, 600_000)
