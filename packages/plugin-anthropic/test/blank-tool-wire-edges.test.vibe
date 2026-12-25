@@ -1,0 +1,86 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, it } from "@effect/vitest"
+import { anthropicToolWireId, anthropicToolWireText, anthropicToolWireName, anthropicToolWireTool, readToolChoice, serializeToolsForWire } from "../src/tools.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(anthropicToolWireText("\u200b"), undefined)
+  assert.strictEqual(anthropicToolWireText("\u2800"), undefined)
+  assert.strictEqual(anthropicToolWireText("\uFFFC"), undefined)
+  assert.strictEqual(anthropicToolWireText("\u{16FE4}"), undefined)
+  assert.strictEqual(anthropicToolWireText("\u11A7"), undefined)
+  assert.strictEqual(anthropicToolWireText("\u11FF"), undefined)
+  assert.strictEqual(anthropicToolWireText("\u0301"), undefined)
+  assert.strictEqual(anthropicToolWireText("\uFFFF"), undefined)
+  assert.strictEqual(anthropicToolWireText("\uD800"), undefined)
+  assert.strictEqual(anthropicToolWireText("\uE000"), undefined)
+  assert.strictEqual(anthropicToolWireText("\u0378"), undefined)
+  assert.strictEqual(anthropicToolWireText("e\u0301"), "e\u0301")
+  assert.strictEqual(anthropicToolWireText("report\u200b"), "report")
+  assert.strictEqual(anthropicToolWireText("Ana \u0301"), "Ana")
+  assert.strictEqual(anthropicToolWireText("status"), "status")
+  assert.strictEqual(anthropicToolWireText("class"), "class")
+  assert.strictEqual(anthropicToolWireText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(anthropicToolWireText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(anthropicToolWireText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("serialize no tool or tool choice with blank-rendering edges", () => {
+  assert.strictEqual(anthropicToolWireText("Search"), "Search")
+  assert.strictEqual(anthropicToolWireText("\u200b"), undefined)
+  assert.strictEqual(anthropicToolWireId("search"), "search")
+  assert.deepStrictEqual(readToolChoice({ type: "tool", name: "search" } as never), { type: "tool", name: "search" })
+  assert.strictEqual(readToolChoice({ type: "tool", name: "\u200bsearch" } as never), undefined)
+  assert.strictEqual(readToolChoice({ type: "\u200btool", name: "search" } as never), undefined)
+  assert.strictEqual(readToolChoice({ type: "function", function: { name: "\u200b" } } as never), undefined)
+  const tools = [
+    { name: "search", description: "\u200bFind things\u200b", inputSchema: { type: "object" } },
+    { name: "\u200bhidden", description: "Hidden", inputSchema: { type: "object" } },
+    { name: "search", description: "Duplicate", inputSchema: { type: "object" } },
+    { name: "plain", description: "\u200b", inputSchema: { type: "object" } },
+  ]
+  assert.deepStrictEqual(serializeToolsForWire(tools as never, undefined).map((tool) => [tool.name, tool.description]), [["search", "Find things"], ["plain", "Tool plain"]])
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(anthropicToolWireText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(anthropicToolWireText("hello \u{E0100}"), "hello")
+  assert.strictEqual(anthropicToolWireText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(anthropicToolWireText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(anthropicToolWireText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(anthropicToolWireText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(anthropicToolWireText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(anthropicToolWireText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(anthropicToolWireText("1\u20E3\u0301"), "1\u20E3")
+  assert.strictEqual(anthropicToolWireText("#\u20E3\u0301"), "#\u20E3")
+  assert.strictEqual(anthropicToolWireText("*\u20E3\u0301"), "*\u20E3")
+  assert.strictEqual(anthropicToolWireText("x1\u20E3\u0301"), "x1\u20E3")
+  assert.strictEqual(anthropicToolWireText("1\u20E3"), "1\u20E3")
+  assert.strictEqual(anthropicToolWireText("1\u20E3\u20E3"), "1\u20E3")
+  assert.strictEqual(anthropicToolWireText("#\u20E3\u20E3"), "#\u20E3")
+  assert.strictEqual(anthropicToolWireText("x1\u20E3\u20E3"), "x1\u20E3")
+  assert.strictEqual(anthropicToolWireText("1\u20E3\u0301\u20E3"), "1\u20E3")
+  assert.strictEqual(anthropicToolWireText("1\uFE0F\uFE0F\u20E3"), "1\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(anthropicToolWireText("#\uFE0F\uFE0F\u20E3"), "#\uFE0F\uFE0F\u20E3")
+  assert.strictEqual(anthropicToolWireText("1\uFE0E\u20E3"), "1\uFE0E\u20E3")
+  assert.strictEqual(anthropicToolWireText("1\u{E0100}\u20E3"), "1\u{E0100}\u20E3")
+  assert.strictEqual(anthropicToolWireText("1\u034F\u20E3"), "1\u034F\u20E3")
+  assert.strictEqual(anthropicToolWireText("1\u20E3\u20DD"), "1\u20E3\u20DD")
+  assert.strictEqual(anthropicToolWireText("x1\u20E3\u20DD"), "x1\u20E3\u20DD")
+  assert.strictEqual(anthropicToolWireText("1\uFE0F\u20E3\u20DD"), "1\uFE0F\u20E3\u20DD")
+  assert.strictEqual(anthropicToolWireText("1\u20E3\u20DD\u0301"), "1\u20E3\u20DD\u0301")
+  assert.strictEqual(anthropicToolWireText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(anthropicToolWireText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(anthropicToolWireText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(anthropicToolWireText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(anthropicToolWireText("x1\uFE0F\u20E3"), "x1\uFE0F\u20E3")
+  assert.strictEqual(anthropicToolWireText("hello 1\uFE0F\u20E3"), "hello 1\uFE0F\u20E3")
+  assert.strictEqual(anthropicToolWireText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
+  assert.strictEqual(anthropicToolWireText("\u180B"), undefined)
+  assert.strictEqual(anthropicToolWireText("\u034F"), undefined)
+  assert.strictEqual(anthropicToolWireText("Buy milk \u0301\uFE0F"), "Buy milk")
+  assert.strictEqual(anthropicToolWireText("\u2764 \u0301\uFE0F"), "\u2764")
+  assert.strictEqual(anthropicToolWireText("a\u200B\u0301\u034F"), "a")
+  assert.strictEqual(anthropicToolWireText("a\uFE0F\u0301\u034F"), "a\uFE0F")
+  assert.strictEqual(anthropicToolWireText("e\u0301\uFE0F"), "e\u0301\uFE0F")
+})
+anthropicToolWireName, anthropicToolWireTool, readToolChoice, serializeToolsForWire
