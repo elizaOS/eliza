@@ -270,7 +270,12 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     deleteChat: (chat) => call(SignalChangeWire, "DELETE", `/chats/${encoded(chat)}`),
     pinMessage: (chat, message, pinnedUntil) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin-message`, { message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) }),
     respondRequest: (chat, decision) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/request`, { decision }),
-    setDisappearing: (chat, seconds) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/disappearing`, { seconds }),
+    effect setDisappearing(chat, seconds) {
+      if (!Number.isSafeInteger(seconds) || seconds < 0) {
+        throw new SignalAccountInvalid({ path: `/chats/${encoded(chat)}/disappearing` })
+      }
+      return try call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/disappearing`, { seconds })
+    },
     history: (chat, cursor, limit) => call(SignalMessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
     search: (text, chat, cursor, limit) => call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
     send: (chat, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/send", { chat, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
