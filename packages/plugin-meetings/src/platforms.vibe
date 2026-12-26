@@ -1169,6 +1169,7 @@ export class TeamsCaptionRouter {
     if (this.isBot(trimmedSpeaker)) return
     this.captionSeen = true
     const nowMs = this.now()
+    this.pruneStaleQueue(nowMs)
     if (trimmedSpeaker !== this.lastCaptionSpeaker) {
       this.lastFlushedTextLength = 0
       const cutoff = nowMs - this.lookbackMs
@@ -1189,6 +1190,7 @@ export class TeamsCaptionRouter {
 
   onVoiceActivity(participantName: string, speaking: boolean): void {
     if (this.captionSeen) return
+    this.pruneStaleQueue(this.now())
     const name = participantName.trim()
     if (!name || this.isBot(name)) return
     if (speaking) {
@@ -1210,12 +1212,19 @@ export class TeamsCaptionRouter {
   }
 
   finalize(): void {
+    this.pruneStaleQueue(this.now())
     const speaker = this.currentSpeaker
     if (speaker) {
       this.flushQueueTo(speaker)
       this.sink.flushSpeaker(speaker)
     } else {
       this.queue.length = 0
+    }
+  }
+
+  private pruneStaleQueue(nowMs: number): void {
+    while (this.queue.length > 0 && nowMs - (this.queue[0]?.timestamp ?? nowMs) > this.maxQueueAgeMs) {
+      this.queue.shift()
     }
   }
 

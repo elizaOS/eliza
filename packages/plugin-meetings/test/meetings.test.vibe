@@ -380,6 +380,25 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       teamsRouter.finalize()
       try Effect.try(() => assert.ok(routed.some((r) => r.speaker === "Bob")))
 
+      let staleNowMs = 0
+      const staleRouted: string[] = []
+      const staleRouter = new TeamsCaptionRouter({
+        botName: "Eliza Bot",
+        sink: {
+          pushSpeakerAudio: (speaker) => staleRouted.push(speaker),
+          setSpeakerName: () => undefined,
+          flushSpeaker: () => undefined,
+          participantJoined: () => undefined,
+          participantLeft: () => undefined,
+        },
+        now: () => staleNowMs,
+      })
+      staleRouter.onCaption("Bob", "Starting the quarterly sync now")
+      staleRouter.onAudioChunk(new Float32Array(128), 0)
+      staleNowMs = 11_000
+      staleRouter.onCaption("Bob", "Starting the quarterly sync now with the budget")
+      try Effect.try(() => assert.strictEqual(staleRouted.length, 0))
+
       const zoomAttr = new ZoomSpeakerAttributor({
         sink: {
           pushSpeakerAudio: () => undefined,
