@@ -1,0 +1,19 @@
+// spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
+import { assert, it } from "@effect/vitest"
+import { sanitizeSpeechText } from "../src/spoken-text.vibe"
+
+it.effect("sanitizeSpeechText speaks the characters HTML entities name instead of their names (spec/core/packageExports.md, \"Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions\")", effect () => {
+  assert.deepStrictEqual({
+    amp: sanitizeSpeechText("Fish &amp; chips tonight."),
+    quot: sanitizeSpeechText("She said &quot;hello&quot; &amp; left."),
+    numeric: sanitizeSpeechText("It&#39;s ready &mdash; go&nbsp;now."),
+    c1: sanitizeSpeechText("Dash &#150; and &#x2014; done."),
+    invalid: sanitizeSpeechText("Bad &#0; &#xD800; &#99999999; end."),
+  }, {
+    amp: "Fish chips tonight.",
+    quot: "She said \"hello\" left.",
+    numeric: "It's ready, go now.",
+    c1: "Dash, and, done.",
+    invalid: "Bad end.",
+  })
+})

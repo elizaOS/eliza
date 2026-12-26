@@ -14,6 +14,36 @@ const INCOMPLETE_NON_SPEECH_TAG = new RegExp(
   "gi",
 )
 
+const NAMED_HTML_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " ",
+  mdash: "\u2014", ndash: "\u2013", hellip: "\u2026",
+  lsquo: "\u2018", rsquo: "\u2019", ldquo: "\u201C", rdquo: "\u201D",
+  laquo: "\u00AB", raquo: "\u00BB", copy: "\u00A9", reg: "\u00AE",
+  trade: "\u2122", deg: "\u00B0", middot: "\u00B7", bull: "\u2022",
+  times: "\u00D7", divide: "\u00F7", plusmn: "\u00B1",
+  frac12: "\u00BD", frac14: "\u00BC", frac34: "\u00BE",
+  cent: "\u00A2", pound: "\u00A3", yen: "\u00A5", euro: "\u20AC",
+}
+
+const C1_HTML_ENTITY_REMAP: Readonly<Record<number, number>> = {
+  0x80: 0x20ac, 0x82: 0x201a, 0x83: 0x0192, 0x84: 0x201e, 0x85: 0x2026,
+  0x86: 0x2020, 0x87: 0x2021, 0x88: 0x02c6, 0x89: 0x2030, 0x8a: 0x0160,
+  0x8b: 0x2039, 0x8c: 0x0152, 0x8e: 0x017d, 0x91: 0x2018, 0x92: 0x2019,
+  0x93: 0x201c, 0x94: 0x201d, 0x95: 0x2022, 0x96: 0x2013, 0x97: 0x2014,
+  0x98: 0x02dc, 0x99: 0x2122, 0x9a: 0x0161, 0x9b: 0x203a, 0x9c: 0x0153,
+  0x9e: 0x017e, 0x9f: 0x0178,
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input.replace(/&(#(?:x[0-9a-fA-F]+|\d+)|[A-Za-z][A-Za-z0-9]+);/g, (match, body: string) => {
+    if (!body.startsWith("#")) return NAMED_HTML_ENTITIES[body] ?? match
+    const hex = body[1] === "x" || body[1] === "X"
+    const code = Number.parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10)
+    if (!Number.isSafeInteger(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return " "
+    return String.fromCodePoint(C1_HTML_ENTITY_REMAP[code] ?? code)
+  })
+}
+
 function collapseWhitespace(input: string): string {
   return input.replace(/\s+/g, " ").trim()
 }
@@ -276,7 +306,7 @@ function normalizeCompatibilityPreservingNumero(input: string): string {
 
 export function sanitizeSpeechText(input: string): string {
   const normalized = normalizeCompatibilityPreservingNumero(input)
-  const stripped = stripThinkingAndMarkup(normalized)
+  const stripped = stripThinkingAndMarkup(decodeHtmlEntities(normalized))
   const withoutDirections = stripNonSpeechDirections(stripped)
   return collapseWhitespace(sanitizeSpeechPunctuation(withoutDirections))
 }
