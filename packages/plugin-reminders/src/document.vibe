@@ -140,7 +140,9 @@ function dueInstant(item: ReminderItem | undefined, timeZone: string): number | 
 }
 
 export function alertInstant(item: ReminderItem | undefined, timeZone: string): number | null {
-  if (item === undefined || item.alertMinutes === null) return null
+  if (item === undefined) return null
+  if (item.snoozedUntilMs !== null) return item.snoozedUntilMs
+  if (item.alertMinutes === null) return null
   const due = dueInstant(item, timeZone)
   return due === null ? null : due - item.alertMinutes * 60_000
 }
@@ -444,7 +446,12 @@ export function reconcileAgentTasks(document: RemindersSnapshot, now: number, ta
   }
   for (const task of tasks) {
     if (task.kind !== reminderTaskKind) continue
-    const kept = current.items.find((item) => item.agentTaskId === task.taskId)
+    let kept = current.items.find((item) => item.agentTaskId === task.taskId)
+    if (kept === undefined && !tombstones.has(task.taskId)) {
+      const named = metadataText(task, "reminderId")
+      const orphan = named === undefined ? undefined : current.items.find((item) => item.id === named && item.agentTaskId === null)
+      if (orphan !== undefined) kept = apply(updateItem(current, now, orphan.id, { agentTaskId: task.taskId })) ?? orphan
+    }
     const dueMs = onceDue(task)
     const completed = task.status === "Completed"
     if (dueMs === undefined) {
@@ -457,7 +464,7 @@ export function reconcileAgentTasks(document: RemindersSnapshot, now: number, ta
       advanced.push(kept.id)
     } else if (kept !== undefined) {
       if (kept.completed === completed) continue
-      apply({ next: saved(current, now, { items: current.items.map((item) => item === kept ? { ...kept, completed, completedAtMs: completed ? now : null, revision: kept.revision + 1, updatedAtMs: now } : item) }), value: undefined })
+      apply({ next: saved(current, now, { items: current.items.map((item) => item === kept ? { ...kept, completed, completedAtMs: completed ? now : null, snoozedUntilMs: completed ? kept.snoozedUntilMs : null, notifiedAtMs: completed ? kept.notifiedAtMs : null, revision: kept.revision + 1, updatedAtMs: now } : item) }), value: undefined })
     } else if (!tombstones.has(task.taskId)) {
       apply({ next: saved(current, now, { items: [...current.items, itemOfTask(task, dueMs, now, timeZone)] }), value: undefined })
     }
