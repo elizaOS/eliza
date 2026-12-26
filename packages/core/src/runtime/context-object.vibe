@@ -171,6 +171,26 @@ interface CreateContextObjectOptions {
   events?: readonly ContextEvent[]
 }
 
+function isEventObject(value: unknown): value is ContextEvent {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function copyEvents(
+  events: readonly ContextEvent[] | undefined,
+): readonly ContextEvent[] {
+  if (!Array.isArray(events)) {
+    return Object.freeze([])
+  }
+  const copied: ContextEvent[] = []
+  for (let i = 0; i < events.length; i++) {
+    if (!(i in events)) continue
+    const entry = events[i]
+    if (!isEventObject(entry)) continue
+    copied.push(entry)
+  }
+  return Object.freeze(copied)
+}
+
 export function createContextObject({
   id,
   createdAt,
@@ -192,7 +212,7 @@ export function createContextObject({
     plannedQueue,
     metrics,
     limits,
-    events: [...events],
+    events: copyEvents(events),
   }
 }
 
@@ -200,8 +220,16 @@ export function appendContextEvent(
   context: ContextObject,
   event: ContextEvent,
 ): ContextObject {
+  const validEvent = isEventObject(event)
+  if (!context || typeof context !== "object" || Array.isArray(context)) {
+    return createContextObject({
+      id: "",
+      events: validEvent ? [event] : [],
+    })
+  }
+  const existing = copyEvents(context.events)
   return {
     ...context,
-    events: [...context.events, event],
+    events: validEvent ? Object.freeze([...existing, event]) : existing,
   }
 }
