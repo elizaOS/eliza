@@ -58,8 +58,8 @@ module node {
       args: [],
       cwd,
       env: {
-        ...(codexHome ? { CODEX_HOME: codexHome } : {}),
         ...(opts.extraEnv ?? {}),
+        ...(codexHome ? { CODEX_HOME: codexHome } : {}),
       },
       label: "codex · interactive",
       kind: "codex",
