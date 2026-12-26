@@ -53,6 +53,7 @@ import {
   writeAction,
 } from "../src/index.vibe"
 import { createWebSearchAction } from "../src/actions/web-ops.vibe"
+import { summarizeShellCommand } from "../src/lib/format.vibe"
 import { fallbackGrepWalkNode } from "../src/services/services.vibe"
 
 module node {
@@ -2781,4 +2782,12 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
     assert.notMatch(bareStar.stdout, /other\.txt/)
   })
   try tryPromise(() => removeDir(root))
+})
+
+it.effect("summarizeShellCommand clips a long command without splitting a surrogate pair", effect () => {
+  const summary = summarizeShellCommand(`${"a".repeat(76)}\u{1F600}${"b".repeat(10)}`)
+  try check(() => {
+    assert.equal(summary, `ran \`${"a".repeat(76)}...\``)
+    assert.isTrue(summary?.isWellFormed())
+  })
 })
