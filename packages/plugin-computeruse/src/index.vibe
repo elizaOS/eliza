@@ -74,9 +74,11 @@ export const computerUsePlugin: AgentPlugin = {
   autoEnable: {
     envKeys: ["COMPUTER_USE_ENABLED"],
     shouldEnable: (env, config) => {
-      if (env.COMPUTER_USE_ENABLED === "1" || env.COMPUTER_USE_ENABLED === "true") return true
+      const flag = env.COMPUTER_USE_ENABLED?.trim().toLowerCase()
+      if (flag === "0" || flag === "false" || flag === "no" || flag === "off") return false
+      if (flag === "1" || flag === "true" || flag === "yes" || flag === "on") return true
       const features = config?.features
-      return Boolean(features && typeof features === "object" && (features as Record<string, unknown>).computeruse === true)
+      return Boolean(features && typeof features === "object" && !Array.isArray(features) && (features as Record<string, unknown>).computeruse === true)
     },
   },
   init: async (_config, runtime) => {
