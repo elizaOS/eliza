@@ -1090,6 +1090,9 @@ it.effect(`Ask about, delete or change a phone note only as the owner said it (s
   ])
   const erase = { type: "notes_query", query: { kind: "title", text: "groceries" }, intent: "erase" }
   assert.deepEqual([family.prepare?.(erase), phoneTurn(model.runtime, "erase my groceries note", home).admit(family.prepare?.(erase) ?? erase)], [erase, undefined])
+  const inherited = ["constructor", "toString", "__proto__"].map((intent) => ({ type: "notes_query", query: { kind: "title", text: "groceries" }, intent }))
+  assert.deepEqual(inherited.map((call) => [family.prepare?.(call), phoneTurn(model.runtime, "pull up my groceries note", home).admit(family.prepare?.(call) ?? call)]),
+    inherited.map((call) => [call, undefined]))
   const unkept: IAgentRuntime = { ...model.runtime, setCache: async () => { throw new Error("cache unavailable") } } as never
   const unkeptFamily = notesDeviceFamily(unkept)
   const unkeptGrounding = (words: string, call: unknown) => {
