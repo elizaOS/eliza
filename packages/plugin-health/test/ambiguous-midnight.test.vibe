@@ -1,0 +1,43 @@
+// spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, describe, it } from "@effect/vitest"
+import type { HealthObservation } from "../gen/health.effect.vibe"
+import { localDayOfInstant, localDayWindow, splitObservationByLocalDay } from "../src/index.vibe"
+
+describe("Local day boundaries when fall-back repeats midnight (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => {
+  it.effect("Starts a repeated-midnight day at its first midnight and keeps the previous day whole", () => effect {
+    const amman = localDayWindow("2021-10-29", "Asia/Amman")
+    const ammanBefore = localDayWindow("2021-10-28", "Asia/Amman")
+    const casey = localDayWindow("2020-03-08", "Antarctica/Casey")
+    const caseyBefore = localDayWindow("2020-03-07", "Antarctica/Casey")
+    const skippedMidnight = localDayWindow("2024-09-08", "America/Santiago")
+    const observation: HealthObservation = {
+      subjectId: "00000000-0000-4000-8000-0000000000aa",
+      sourceId: "apple-health:watch",
+      kind: "SleepInterval",
+      span: { fromMs: Date.UTC(2020, 2, 7, 13, 30, 0), untilMs: Date.UTC(2020, 2, 7, 17, 30, 0) },
+    }
+    const slices = splitObservationByLocalDay(observation, "Antarctica/Casey")
+    const totalSliceMs = slices.reduce((sum, slice) => sum + (slice.observation.span.untilMs - slice.observation.span.fromMs), 0)
+    try Effect.try(() => {
+      assert.ok(amman !== undefined)
+      assert.ok(ammanBefore !== undefined)
+      assert.ok(casey !== undefined)
+      assert.ok(caseyBefore !== undefined)
+      assert.ok(skippedMidnight !== undefined)
+      assert.strictEqual(amman.fromMs, Date.UTC(2021, 9, 28, 21, 0, 0))
+      assert.strictEqual(amman.untilMs - amman.fromMs, 25 * 3_600_000)
+      assert.strictEqual(ammanBefore.untilMs, amman.fromMs)
+      assert.strictEqual(ammanBefore.untilMs - ammanBefore.fromMs, 24 * 3_600_000)
+      assert.strictEqual(localDayOfInstant(amman.fromMs, "Asia/Amman"), "2021-10-29")
+      assert.strictEqual(localDayOfInstant(amman.fromMs - 1, "Asia/Amman"), "2021-10-28")
+      assert.strictEqual(casey.fromMs, Date.UTC(2020, 2, 7, 13, 0, 0))
+      assert.strictEqual(casey.untilMs - casey.fromMs, 27 * 3_600_000)
+      assert.strictEqual(caseyBefore.untilMs, casey.fromMs)
+      assert.strictEqual(caseyBefore.untilMs - caseyBefore.fromMs, 24 * 3_600_000)
+      assert.deepStrictEqual(slices.map((slice) => slice.day), ["2020-03-08"])
+      assert.strictEqual(totalSliceMs, 4 * 3_600_000)
+      assert.strictEqual(skippedMidnight.fromMs, Date.UTC(2024, 8, 8, 4, 0, 0))
+      assert.strictEqual(skippedMidnight.untilMs - skippedMidnight.fromMs, 23 * 3_600_000)
+    })
+  })
+})

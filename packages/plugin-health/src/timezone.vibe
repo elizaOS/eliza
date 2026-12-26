@@ -95,6 +95,12 @@ function zoneOffsetMs(instantMs: number, timeZone: string): number | undefined {
   return asUtc - truncated
 }
 
+function isLocalMidnight(instantMs: number, year: number, month: number, day: number, timeZone: string): boolean {
+  const parts = civilPartsAt(instantMs, timeZone)
+  return parts !== undefined && parts.year === year && parts.month === month && parts.day === day
+    && parts.hour === 0 && parts.minute === 0 && parts.second === 0
+}
+
 function localMidnightUtcMs(year: number, month: number, day: number, timeZone: string): number | undefined {
   const wallUtc = Date.UTC(year, month - 1, day, 0, 0, 0, 0)
   const firstOffset = zoneOffsetMs(wallUtc, timeZone)
@@ -106,9 +112,19 @@ function localMidnightUtcMs(year: number, month: number, day: number, timeZone: 
     if (offset === undefined) return undefined
     const refined = wallUtc - offset
     if (refined === candidate) break
-    if (seen.has(refined)) return Math.max(candidate, refined)
+    if (seen.has(refined)) {
+      candidate = Math.max(candidate, refined)
+      break
+    }
     seen.add(refined)
     candidate = refined
+  }
+  for (let step = 0; step < 3; step += 1) {
+    const offsetBefore = zoneOffsetMs(candidate - 1, timeZone)
+    if (offsetBefore === undefined) return undefined
+    const earlier = wallUtc - offsetBefore
+    if (earlier >= candidate || !isLocalMidnight(earlier, year, month, day, timeZone)) break
+    candidate = earlier
   }
   return candidate
 }
