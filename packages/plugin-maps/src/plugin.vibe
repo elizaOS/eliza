@@ -155,7 +155,7 @@ effect function reportedPosition(message: Memory) {
   const now = try Clock.currentTimeMillis
   const position: PhonePosition = reported === undefined
     ? { present: false, age: 0, hasAccuracy: false, accuracy: 0 }
-    : { present: true, age: now - reported.capturedAt, hasAccuracy: reported.accuracyMeters !== undefined, accuracy: Math.round(reported.accuracyMeters ?? 0) }
+    : { present: true, age: now - reported.capturedAt, hasAccuracy: reported.accuracyMeters !== undefined, accuracy: Math.ceil(reported.accuracyMeters ?? 0) }
   const point: Coordinate | undefined = reported === undefined || !nearbyPositionUsable(position) ? undefined : { latitude: reported.latitude, longitude: reported.longitude }
   return { reported, position, point, now }
 }
