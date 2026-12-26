@@ -555,13 +555,15 @@ export function parseSseStream(text: string): readonly ParsedSseFrame[] {
   let dataLines: string[] = [];
 
   const flush = (): void => {
-    if (dataLines.length === 0 && currentEvent === undefined && currentId === undefined) return;
-    const rawData = dataLines.join("\n");
-    frames.push({
-      ...(currentId !== undefined ? { id: currentId } : {}),
-      ...(currentEvent !== undefined ? { event: currentEvent } : {}),
-      data: parseSseDataValue(rawData),
-    });
+    // A block with no data line dispatches nothing: an event name or id alone is not a frame
+    // carrying empty data, and it does not carry over to the next block's data either.
+    if (dataLines.length > 0) {
+      frames.push({
+        ...(currentId !== undefined ? { id: currentId } : {}),
+        ...(currentEvent !== undefined ? { event: currentEvent } : {}),
+        data: parseSseDataValue(dataLines.join("\n")),
+      });
+    }
     currentId = undefined;
     currentEvent = undefined;
     dataLines = [];
