@@ -164,8 +164,58 @@ async function ensureOwnerReadAccess(
   return { ok: true, client, account: reviewed ?? requested }
 }
 
+function foldDriveWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'.!?]+/gu, "")
+}
+
+export type DriveTab = "home" | "starred" | "shared" | "files" | "recent" | "trash" | "storage"
+
+// One table for every word a caller names a Drive tab with: the seven
+// canonical tabs the action advertises (home, starred, shared, files,
+// recent, trash, storage) and the plain names for each (favourites,
+// shared with me, my drive, bin, quota). A word that names no tab reads
+// as nothing and keeps the home fallback below.
+const DRIVE_TAB_WORDS: Readonly<Record<string, DriveTab>> = {
+  home: "home", start: "home", main: "home",
+  starred: "starred", star: "starred", stars: "starred",
+  favorite: "starred", favorites: "starred",
+  favourite: "starred", favourites: "starred",
+  shared: "shared", sharedwithme: "shared", sharedwith: "shared",
+  files: "files", allfiles: "files", mydrive: "files", drive: "files",
+  recent: "recent", recents: "recent", recentlyused: "recent",
+  trash: "trash", bin: "trash", recyclebin: "trash", deleted: "trash",
+  storage: "storage", quota: "storage", usage: "storage",
+}
+
+export function readDriveTab(raw?: string | null): DriveTab | undefined {
+  if (!raw) return undefined
+  const folded = foldDriveWord(raw)
+  return folded.length > 0 && Object.hasOwn(DRIVE_TAB_WORDS, folded)
+    ? DRIVE_TAB_WORDS[folded]
+    : undefined
+}
+
+// One table for every word a caller names a Drive corpus with: the three
+// canonical corpora the action advertises (user, drive, allDrives) and
+// the plain names for each (my drive, shared drive, all drives). A word
+// that names no corpus reads as nothing and keeps the default corpus.
+const DRIVE_CORPORA_WORDS: Readonly<Record<string, NonNullable<DriveListFilter["corpora"]>>> = {
+  user: "user", mine: "user", mydrive: "user", personal: "user",
+  drive: "drive", shareddrive: "drive", shareddrives: "drive",
+  alldrives: "allDrives", all: "allDrives", everydrive: "allDrives",
+  everywhere: "allDrives",
+}
+
+export function readDriveCorpora(raw?: string | null): DriveListFilter["corpora"] {
+  if (!raw) return undefined
+  const folded = foldDriveWord(raw)
+  return folded.length > 0 && Object.hasOwn(DRIVE_CORPORA_WORDS, folded)
+    ? DRIVE_CORPORA_WORDS[folded]
+    : undefined
+}
+
 function parseCorpora(value: string | undefined): DriveListFilter["corpora"] {
-  return value === "user" || value === "drive" || value === "allDrives" ? value : undefined
+  return readDriveCorpora(value)
 }
 
 function isReadableTextMime(mimeType: string): boolean {
@@ -273,7 +323,7 @@ export const driveReadAction = defineAction(driveRead, {
       if (!access.ok) return access.refusal
       const fileId = givenText(asked.fileId)
       const folderId = givenText(asked.folderId)
-      const tab = givenText(asked.tab) ?? "home"
+      const tab = readDriveTab(givenText(asked.tab)) ?? "home"
       const accountId = givenText(asked.accountId)
       return {
         text: "Prepared a Google Drive destination for the host.",
