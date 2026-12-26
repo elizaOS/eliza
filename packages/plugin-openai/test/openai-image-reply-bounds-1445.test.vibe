@@ -1,0 +1,60 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, readSecretSetting, type IAgentRuntime, type SecretSettingInput, type SettingInstance } from "@elizaos/core"
+import { handleImageGeneration, OpenAiFailure } from "../src/index.vibe"
+
+module node {
+  import { createServer } from "node:http"
+
+  export async function startImageServer(): Promise<{ readonly endpoint: string; stop(): Promise<void> }> {
+    const server = createServer((incoming, outgoing) => {
+      incoming.resume()
+      incoming.on("end", () => {
+        outgoing.writeHead(200, { "content-type": "application/json" })
+        if (incoming.url?.includes("bad-format")) {
+          outgoing.end(JSON.stringify({ output_format: "png;base64,evil", data: [{ b64_json: "AQID" }] }))
+        } else {
+          outgoing.end(JSON.stringify({ output_format: "webp", data: [{ b64_json: "AQID" }, { b64_json: "BAUG" }] }))
+        }
+      })
+    })
+    server.listen(0, "127.0.0.1")
+    await new Promise<void>((ready) => { server.once("listening", ready) })
+    const address = server.address()
+    const port = address && typeof address === "object" ? address.port : 0
+    return {
+      endpoint: `http://127.0.0.1:${port}/v1`,
+      stop: async () => { await new Promise<void>((closed) => { server.close(() => closed()) }) },
+    }
+  }
+}
+import { startImageServer } from node
+
+function runtimeFor(endpoint: string): IAgentRuntime {
+  const settings: Record<string, string> = {
+    ELIZA_PROVIDER: "",
+    OPENAI_API_KEY: "test-key",
+    OPENAI_BASE_URL: endpoint,
+  }
+  const runtime = new AgentRuntime({ enableAutonomy: false, character: { name: "Ada", bio: [] }, logLevel: "fatal" })
+  runtime.getSetting = (key: string) => settings[key] ?? null
+  runtime.getSecret = <S,>(setting: SettingInstance, input: SecretSettingInput<S>) => readSecretSetting(input, settings[setting.key])
+  return runtime
+}
+
+it('Image generation returns no more than the requested count and refuses a malformed output format (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability")', async () => {
+  const server = await startImageServer()
+  try {
+    const images = await handleImageGeneration(runtimeFor(server.endpoint), { prompt: "a cat", count: 1 })
+    assert.deepStrictEqual(images, [{ url: "data:image/webp;base64,AQID" }])
+    let failure: unknown
+    try {
+      await handleImageGeneration(runtimeFor(`${server.endpoint}/bad-format`), { prompt: "a cat", count: 1 })
+    } catch (error) {
+      failure = error
+    }
+    assert.ok(failure instanceof OpenAiFailure)
+  } finally {
+    await server.stop()
+  }
+})
