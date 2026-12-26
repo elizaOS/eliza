@@ -120,6 +120,7 @@ effect function modelRegistered(embedding: Embedding, payload: ModelRegisteredEv
   if (
     embedding.stopped
     || !embedding.isDisabled
+    || (payload.runtime !== undefined && payload.runtime !== embedding.runtime)
     || (payload.modelType !== ModelType.TEXT_EMBEDDING && payload.modelType !== ModelType.TEXT_EMBEDDING_BATCH)
   ) {
     return
@@ -148,19 +149,27 @@ effect function startEmbedding(embedding: Embedding) {
 }
 
 effect function activate(embedding: Embedding) {
-  if (embedding.stopped || embedding.isDisabled) return
-  const existing = embedding.initialization
-  if (existing) return try Deferred.await(existing)
-  const initialization = try Deferred.make<void, ActivationFailure>()
-  embedding.initialization = initialization
-  Effect.catchDefect(initializeQueue(embedding), (cause) => Effect.fail(new Foreign({ cause }))) catch effect (failure) => {
-    try yieldNow
-    embedding.initialization = null
-    unregisterWork(embedding)
-    try Deferred.fail(initialization, failure)
-    throw failure
-  }
-  try Deferred.succeed(initialization, undefined)
+  return try uninterruptibleMask((restore) => effect {
+    if (embedding.stopped || embedding.isDisabled) return
+    const existing = embedding.initialization
+    if (existing) return try restore(Deferred.await(existing))
+    const initialization = try Deferred.make<void, ActivationFailure>()
+    embedding.initialization = initialization
+    const outcome = try exit(
+      restore(
+        Effect.catchDefect(initializeQueue(embedding), (cause) => Effect.fail(new Foreign({ cause }))),
+      ),
+    )
+    if (Exit.isFailure(outcome)) {
+      try yieldNow
+      embedding.batchQueue = null
+      embedding.initialization = null
+      unregisterWork(embedding)
+      try Deferred.done(initialization, outcome)
+      return try outcome
+    }
+    try Deferred.succeed(initialization, undefined)
+  })
 }
 
 effect function initializeQueue(embedding: Embedding) {
@@ -220,7 +229,7 @@ effect function reportExhausted(embedding: Embedding, item: EmbeddingQueueItem, 
 
 effect function handleEmbeddingRequest(embedding: Embedding, payload: EmbeddingGenerationPayload) {
   const { runtime } = embedding
-  if (embedding.stopped) return
+  if (embedding.stopped || (payload.runtime !== undefined && payload.runtime !== runtime)) return
   if (embedding.initialization) try Deferred.await(embedding.initialization)
   if (embedding.stopped) return
   const queue = embedding.batchQueue
@@ -232,6 +241,13 @@ effect function handleEmbeddingRequest(embedding: Embedding, payload: EmbeddingG
     return
   }
   const { memory, priority = "normal", runId } = payload
+  if (memory.agentId !== undefined && memory.agentId !== runtime.agentId) {
+    runtime.logger.debug(
+      { src: SRC, agentId: runtime.agentId, memoryAgentId: memory.agentId, memoryId: memory.id },
+      "Skipping embedding request belonging to another agent",
+    )
+    return
+  }
   if (Array.isArray(memory.embedding) && memory.embedding.length > 0) {
     runtime.logger.debug(
       { src: SRC, agentId: runtime.agentId, memoryId: memory.id },
@@ -292,9 +308,9 @@ effect function persistEmbedding(embedding: Embedding, item: EmbeddingQueueItem,
   const { memory } = item
   const id = memory.id
   if (!id) return
-  if (!Array.isArray(vector) || vector.length === 0) {
+  if (!Array.isArray(vector) || vector.length === 0 || !vector.every((value) => typeof value === "number" && Number.isFinite(value))) {
     throw new EmptyEmbedding({
-      message: `[EmbeddingGenerationService] refusing to persist an empty embedding for memory ${id}; the embedding model returned no vector`,
+      message: `[EmbeddingGenerationService] refusing to persist an empty or non-finite embedding for memory ${id}; the embedding model returned an invalid vector`,
     })
   }
   const written = try foreign(() =>
