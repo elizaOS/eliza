@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { PromptRun } from "../src/screen/routes.vibe"
+
+it("a prompt run that finished before it started is not read", () => {
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(PromptRun)({ startedAt: 2_000, finishedAt: 1_000, status: "done" })))
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(PromptRun)({ startedAt: -1, finishedAt: 1_000, status: "done" })))
+  assert.isTrue(Option.isSome(Schema.decodeUnknownOption(PromptRun)({ startedAt: 1_000, finishedAt: 1_000, status: "done" })))
+})
