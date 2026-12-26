@@ -25,6 +25,7 @@ export error MissingFormIdentity { field: "owner" | "session" }
 export error MismatchedFormOwner { sessionId: string }
 export error FormStorageUnavailable { reason: string; cause?: unknown }
 export error FormCallbackInvalid { reason: string }
+export error FormSessionAlreadyActive { ownerId: string; sessionId: string }
 
 export interface FormReference {
   readonly ownerId: string
@@ -303,6 +304,17 @@ export class FormService extends Service {
     return runPromise(this.readSessionEffect(ref))
   }
 
+  private effect assertNoOtherWorkingForm(ref: FormReference, now: number) {
+    const entries = try this.readIndex()
+    for (const entry of entries) {
+      if (entry.ownerId !== ref.ownerId || entry.sessionId === ref.sessionId) continue
+      const session = this.readStoredSession(entry) catch () => undefined
+      if (session !== undefined && session.formPhase === "WorkingForm" && session.expiresAt > now) {
+        throw new FormSessionAlreadyActive({ ownerId: ref.ownerId, sessionId: entry.sessionId })
+      }
+    }
+  }
+
   effect listSessionsEffect(ownerId: string): readonly FormSessionRecord[]!FormStorageUnavailable {
     return try this.serial(effect {
       const entries = try this.readIndex()
@@ -343,6 +355,7 @@ export class FormService extends Service {
     return try this.serial(effect {
       const definition = this.definitions.get(params.formId)
       const now = try this.host.now
+      try this.assertNoOtherWorkingForm(ref, now)
       const initialVisibility = definition !== undefined ? evaluateFormVisibility(definition, []) : undefined
       const visible = [...new Set(params.visible ?? initialVisibility?.visible ?? [])]
       const required = [...new Set(params.required ?? initialVisibility?.required ?? [])]
@@ -493,7 +506,10 @@ export class FormService extends Service {
   }
 
   effect resumeSessionEffect(ref: FormReference, params?: SessionStepParams) {
-    return try this.serial(this.runSimpleTransition("resumeForm", ref, params))
+    return try this.serial(effect {
+      try this.assertNoOtherWorkingForm(ref, try this.host.now)
+      return try this.runSimpleTransition("resumeForm", ref, params)
+    })
   }
 
   resumeSession(ref: FormReference, params?: SessionStepParams) {
@@ -526,6 +542,9 @@ export class FormService extends Service {
       const event = try decodeEvent(input)
       const ownerId = knownOwner ?? (event.type === "startForm" && event.ownerId !== "" ? event.ownerId : "unstarted")
       const ref: FormReference = { ownerId, sessionId }
+      if ((event.type === "startForm" || event.type === "resumeForm") && ownerId !== "unstarted") {
+        try this.assertNoOtherWorkingForm(ref, try this.host.now)
+      }
       const machine = try this.machineFor(ref)
       const accepted = try machine.send(event)
       if (accepted.formPhase === "SubmittedForm") {

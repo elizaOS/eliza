@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { FormService } from "../src/service.vibe"
+
+it("a second working form for the same owner is refused instead of stranding it unseen", async () => {
+  const service = new FormService()
+  await service.startSession({ ownerId: "owner-1", sessionId: "s-a" }, { formId: "intake" })
+  let refused = false
+  try {
+    await service.startSession({ ownerId: "owner-1", sessionId: "s-b" }, { formId: "survey" })
+  } catch {
+    refused = true
+  }
+  assert.strictEqual(refused, true)
+  const sessions = await service.listSessions("owner-1")
+  assert.deepStrictEqual(sessions.map((record) => record.sessionId), ["s-a"])
+  await service.startSession({ ownerId: "owner-2", sessionId: "s-b" }, { formId: "survey" })
+  await service.stashSession({ ownerId: "owner-1", sessionId: "s-a" })
+  await service.startSession({ ownerId: "owner-1", sessionId: "s-b" }, { formId: "survey" })
+})
