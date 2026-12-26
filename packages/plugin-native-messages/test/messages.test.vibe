@@ -165,6 +165,16 @@ it.effect('Confirmed SMS and MMS sends succeed only with provider authority and 
   })
   const cancelledStatus = try inspectSmsSendStatus({ review: smsReview, operationId: operationIdOf("op-sms-cancelled")! }, cancelledBridge.client)
 
+  const cancelledPartialBridge = createFakeMessagesBridge({
+    status: makeTelephonyStatus({ ownsSmsRole: true }),
+    smsStatus: "cancelled",
+    smsParts: [
+      { index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" },
+      { index: 1, recipientIndex: 0, partIndex: 1, sent: "unknown", delivery: "unknown" },
+    ],
+  })
+  const cancelledPartialStatus = try inspectSmsSendStatus({ review: smsReview, operationId: operationIdOf("op-sms-cancelled-partial")! }, cancelledPartialBridge.client)
+
   const deniedBridge = createFakeMessagesBridge({
     status: makeTelephonyStatus({ ownsSmsRole: true }),
     smsStatus: "denied",
@@ -182,6 +192,7 @@ it.effect('Confirmed SMS and MMS sends succeed only with provider authority and 
     mmsStatus: mmsSent.sendStatus,
     partialStatus: partialStatus.sendStatus,
     cancelledStatus: cancelledStatus.sendStatus,
+    cancelledPartialStatus: cancelledPartialStatus.sendStatus,
     deniedStatus: deniedStatus.sendStatus,
     sending,
     unknown,
@@ -193,6 +204,7 @@ it.effect('Confirmed SMS and MMS sends succeed only with provider authority and 
     mmsStatus: "MessageSent",
     partialStatus: "MessagePartiallySent",
     cancelledStatus: "MessageNotSent",
+    cancelledPartialStatus: "MessagePartiallySent",
     deniedStatus: "MessageNotSent",
     sending: "MessageSending",
     unknown: "MessageUnknown",
