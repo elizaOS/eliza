@@ -123,6 +123,33 @@ describe("Composite controls and dependency graph (spec/form/index.md, \"Composi
       required: ["name", "billing.country", "billing.address.city", "billing.address.zip"],
     }))
 
+    const inherited = try resolveFormDefinition({
+      formId: "inherited-requirements",
+      controls: [
+        {
+          name: "billing",
+          required: true,
+          requiresConfirmation: true,
+          children: [{ name: "country" }, { name: "zip", required: false }],
+        },
+        { name: "note" },
+      ],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        inherited.fields.map((field) => [field.path, field.required, field.requiresConfirmation]),
+        [
+          ["billing.country", true, true],
+          ["billing.zip", true, true],
+          ["note", false, false],
+        ],
+      )
+      assert.deepStrictEqual(evaluateFormVisibility(inherited, []), {
+        visible: ["billing.country", "billing.zip", "note"],
+        required: ["billing.country", "billing.zip"],
+      })
+    })
+
     const cyclic = try exit(resolveFormDefinition({
       formId: "broken",
       controls: [
