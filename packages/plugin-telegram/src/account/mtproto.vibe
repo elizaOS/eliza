@@ -21,7 +21,7 @@ module mtproto {
   import type { SecretTelegramApiHash } from "../../gen/telegram__account.effect.vibe"
   import { exportLoginToken, mtprotoClient } from "./mtproto.egress.vibe"
   import {
-    decodeValidatedMedia, decodeValidatedProfilePhoto, defaultUploadFileName, detectImageMediaMime, isAllowedMediaMime, isJpegBytes, isMimeAllowedForKind, sanitizeUploadFileName, validMediaPayloadBytes,
+    allowedDownloadMediaMime, decodeValidatedMedia, decodeValidatedProfilePhoto, defaultUploadFileName, detectImageMediaMime, isJpegBytes, isMimeAllowedForKind, sanitizeUploadFileName, validMediaPayloadBytes,
   } from "./media-validation.vibe"
   import {
     extractBotCommands, extractEntities, extractReplyMarkup, extractWebPage, validateHttpsUrl, validateSafeLinkUrl,
@@ -302,9 +302,10 @@ module mtproto {
       const name = fileAttr?.fileName.trim() || undefined
       const dims = doc.attributes.find((attr): attr is tl.RawDocumentAttributeImageSize | tl.RawDocumentAttributeVideo =>
         attr._ === "documentAttributeImageSize" || attr._ === "documentAttributeVideo")
-      if (isAllowedMediaMime(mime) && doc.size > 0 && doc.size <= telegramMediaMaxBytes) {
+      const downloadMime = allowedDownloadMediaMime(mime)
+      if (downloadMime !== undefined && doc.size > 0 && doc.size <= telegramMediaMaxBytes) {
         rememberMedia(kept, chat, raw.id, {
-          id, mime, size: doc.size, ...(name === undefined ? {} : { name }), dcId: doc.dcId,
+          id, mime: downloadMime, size: doc.size, ...(name === undefined ? {} : { name }), dcId: doc.dcId,
           location: { _: "inputDocumentFileLocation", id: doc.id, accessHash: doc.accessHash, fileReference: doc.fileReference, thumbSize: "" },
         })
       }
