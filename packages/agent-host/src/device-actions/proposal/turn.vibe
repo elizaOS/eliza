@@ -42,6 +42,10 @@ module node {
   const bound = new AsyncLocalStorage<DeviceTurn>()
   const live = new WeakSet<DeviceTurn>()
 
+  export function boundedEarlierLimit(limit: number): number {
+    return Number.isFinite(limit) ? limit : 50
+  }
+
   export function ownerWords(message: Memory): string {
     return extractUserText(unwrapUserMessageText(message))
   }
@@ -107,7 +111,7 @@ module node {
           ...(profile === undefined ? {} : { viewProfile: profile }),
           admit: (operation) => validate(operation, negotiated, "NoBinding"),
           earlier: (types, limit) => Effect.map(earlierRequests(runtime.adapter, by, conversationId),
-            (applied) => applied.filter(({ operation }) => types.includes(operation.type)).slice(0, limit)),
+            (applied) => applied.filter(({ operation }) => types.includes(operation.type)).slice(0, boundedEarlierLimit(limit))),
         }
         live.add(turn)
         const described = !isRefused(negotiated) && offeredForms(runtime, turn).length > 0
@@ -128,4 +132,4 @@ module node {
   }
 }
 
-export { completedActionRenderer, deviceTurnFor, deviceTurnPort, ownerWords, turnLive, type DeviceTurnOptions, type DeviceTurnPort, type DeviceTurnSession, type DeviceTurnStart, type TurnOffer } from node
+export { boundedEarlierLimit, completedActionRenderer, deviceTurnFor, deviceTurnPort, ownerWords, turnLive, type DeviceTurnOptions, type DeviceTurnPort, type DeviceTurnSession, type DeviceTurnStart, type TurnOffer } from node
