@@ -199,7 +199,7 @@ it.effect(`chatListScreen enforces single-use cursors, mute confirmation, stale 
           return { status: 409, body: { error: { code: "TELEGRAM_SIGNED_OUT", message: "revoked" } } }
         }
         if (path.includes("cursor=p1")) {
-          const second: ChatPage = { chats: [chatFamily], folders: [{ id: 2, title: "Work" }], cursor: "p1", found: 1, unread: 3, mentions: 1, now: 200 }
+          const second: ChatPage = { chats: [chatBo, chatFamily], folders: [{ id: 2, title: "Work" }], cursor: "p1", found: 2, unread: 3, mentions: 1, now: 200 }
           return { status: 200, body: second }
         }
         const first: ChatPage = { chats: [chatBo], folders: [{ id: 2, title: "Work" }], cursor: "p1", found: 1, unread: 3, mentions: 1, now: 100 }
@@ -282,7 +282,7 @@ it.effect(`conversationScreen marks read only when visible, gates deletes behind
       }
       if (path.includes("/history")) {
         if (path.includes("cursor=older")) {
-          return { status: 200, body: { messages: [msgOlder], cursor: "", unread: 0, readUpTo: 0 } }
+          return { status: 200, body: { messages: [msgOne, msgOlder], cursor: "", unread: 0, readUpTo: 0 } }
         }
         return { status: 200, body: { messages: [msgOne], cursor: "older", unread: 2, readUpTo: 10 } }
       }
