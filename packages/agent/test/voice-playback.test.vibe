@@ -77,8 +77,25 @@ module node {
       },
     }
   }
+
+  export async function ownedRateMismatch() {
+    const opened: FakeAudioContext[] = []
+    const base = fakeCaptureAudio()
+    const audio = { ...base, open: (_sampleRate: number) => { const context = new FakeAudioContext(48_000); opened.push(context); return context } }
+    try {
+      const capture = await Effect.runPromise(startCumulativeMicrophoneCapture({
+        audio, stream: new FakeMicrophone(), sampleRate: 16_000, maxSeconds: 1, minimumNewSamples: 1, previewIntervalMs: 60_000, speechThreshold: 0.01,
+        onPreview: async () => undefined,
+      }))
+      capture.close()
+      return { refused: false, closed: opened.map(({ closed }) => closed) }
+    } catch (error) {
+      return { refused: String(error).includes("48000"), closed: opened.map(({ closed }) => closed) }
+    }
+  }
 }
-import { recordThenSpeak } from node
+
+import { ownedRateMismatch, recordThenSpeak } from node
 
 it.live('Record and play speech in the screen without losing a segment (spec/agent/voice/clientAudio.md, "Story: Record and play speech in the screen without losing a segment"; spec/agent/voice/clientAudio.md, "The capture keeps a bounded prefix in arrival order while the meter keeps counting"; spec/agent/voice/clientAudio.md, "Segments play in order once each, and Stop silences the reply at once"; spec/agent/voice/clientAudio.md, "The progressive attachment is ready at its first appended frame, or at the end without streaming")', () => effect {
   assert.deepStrictEqual(try host("record a turn, then speak a reply and stop it", () => recordThenSpeak()), {
@@ -89,4 +106,8 @@ it.live('Record and play speech in the screen without losing a segment (spec/age
       created: ["blob:speech-1", "blob:speech-2"], revoked: ["blob:speech-1", "blob:speech-2"],
     },
   })
+})
+
+it.live('Refuse a capture context opened at the wrong sample rate (spec/agent/voice/clientAudio.md, "Story: Record and play speech in the screen without losing a segment")', () => effect {
+  assert.deepStrictEqual(try host("refuse an owned capture context at the wrong rate", () => ownedRateMismatch()), { refused: true, closed: [true] })
 })
