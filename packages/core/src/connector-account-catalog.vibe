@@ -155,8 +155,9 @@ export function normalizeConnectorCatalogId(connectorId: string): string {
   const normalized = connectorId
     .trim()
     .toLowerCase()
-    .replace(/^@elizaos\/plugin-/, "")
+    .replace(/^@elizaos\//, "")
     .replace(/^plugin-/, "")
+    .replace(/_/g, "-")
   return normalized === "twitter" ? "x" : normalized
 }
 
