@@ -183,7 +183,7 @@ export function filterChatsPage(
   const unread = all.reduce((sum, c) => sum + (c.archived || c.muted ? 0 : c.unread), 0)
   const requests = all.filter((c) => c.requestState === "PendingRequest").length
   const page = paginateSlice(filtered, query.cursor ?? "", query.limit)
-  return { chats: page.items, cursor: page.cursor, found: page.items.length, unread, requests, now: Date.now() }
+  return { chats: page.items, cursor: page.cursor, found: filtered.length, unread, requests, now: Date.now() }
 }
 
 export function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
