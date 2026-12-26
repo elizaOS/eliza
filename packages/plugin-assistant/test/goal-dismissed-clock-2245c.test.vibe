@@ -1,0 +1,22 @@
+// spec/assistant/goals.md, "A check-in the owner dismissed never comes back for the same slot"
+import { assert, it } from "@effect/vitest"
+import { followOwnerClock } from "../src/checkin.vibe"
+import { changeGoal, goalCheckinKind } from "../src/goals.vibe"
+import { stateOwnerZone } from "../src/timezone.vibe"
+import { ports, portsLayer, rowsOf } from "./support/ports.vibe"
+
+it.effect("Following the owner clock leaves a dismissed goal check-in where it was", effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    try changeGoal({ op: "create", title: "Read more", cadence: "weekly" }, "g1")
+    const [row] = rowsOf(seen, goalCheckinKind)
+    assert.ok(row)
+    seen.tasks.set(row.taskId, { ...row, status: "Dismissed" })
+    try stateOwnerZone("pacific time")
+    try followOwnerClock("g2")
+    const after = seen.tasks.get(row.taskId)
+    assert.strictEqual(after?.status, "Dismissed")
+    assert.strictEqual(after?.revision, row.revision)
+    assert.deepStrictEqual(after?.trigger, row.trigger)
+  }
+})
