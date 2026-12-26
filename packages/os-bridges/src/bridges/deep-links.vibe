@@ -66,6 +66,8 @@ effect function begin(session: Session, before: DeepLinks, after: DeepLinks) {
 }
 
 effect function deliver(session: Session, link: FollowedLink) {
+  const held = session.urls.get(link.receipt)
+  if (held !== undefined && held !== link.url) return
   session.urls.set(link.receipt, link.url)
   let before = try session.links.get()
   while (before.captured < link.receipt) before = try orDie(session.links.send({ type: "capture" }))
