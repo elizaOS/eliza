@@ -36,15 +36,16 @@ export function fromAgent(message: unknown): FromAgent | undefined {
 }
 
 function isPluginModule(value: unknown): value is PluginModule {
-  return typeof value === "object" && value !== null && "name" in value && typeof value.name === "string" && "id" in value && typeof value.id === "string"
+  return typeof value === "object" && value !== null && "name" in value && typeof value.name === "string" && value.name.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u11a7\u11ff\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\p{Mn}\p{Me}\p{Cf}\p{Co}\p{Cn}\p{Cs}]+/gu, "") !== "" && "id" in value && typeof value.id === "string" && value.id.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u11a7\u11ff\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufffc\p{Mn}\p{Me}\p{Cf}\p{Co}\p{Cn}\p{Cs}]+/gu, "") !== ""
 }
 
 export function toAgent(message: unknown): ToAgent | undefined {
   if (typeof message !== "object" || message === null || !("kind" in message)) return undefined
   if (message.kind === "invoked" && "id" in message && typeof message.id === "string" && "answer" in message) return { kind: "invoked", id: message.id, answer: message.answer }
   if (!("plugins" in message)) return undefined
-  const plugins = message.plugins
-  if (!Array.isArray(plugins) || !plugins.every(isPluginModule)) return undefined
+  const listed = message.plugins
+  if (!Array.isArray(listed) || !listed.every(isPluginModule)) return undefined
+  const plugins = listed.map((plugin) => ({ name: plugin.name.trim(), id: plugin.id.trim() }))
   if (message.kind === "start") return { kind: "start", plugins }
   if (message.kind !== "swap" || !("invalidate" in message)) return undefined
   const invalidate = message.invalidate
