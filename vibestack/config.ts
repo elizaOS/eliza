@@ -883,8 +883,8 @@ export function ownerConfigsFor(root: string, dirs: readonly string[]): Map<stri
 }
 
 function normalizeOwnerPrefix(dirPrefix: string): string {
-  const raw = dirPrefix.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
-  return raw === "." ? "" : raw;
+  const segments = dirPrefix.replaceAll("\\", "/").split("/").filter((segment) => segment !== "" && segment !== ".");
+  return segments.join("/");
 }
 
 export function ownerConfigFor(root: string, dirPrefix: string): ResolvedOwnerConfig {
