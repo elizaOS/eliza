@@ -1,0 +1,100 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import {
+    createTrajectoryJsonBudget,
+    sanitizeTrajectoryJsonValue,
+    sanitizeTrajectoryJsonValueInBudget,
+  } from "../src/services/trajectory-json.vibe"
+
+  /** @throws {never} */
+  export function sanitizeMapWithSymbolAndNullProtoKeys() {
+    const nullProtoKey = Object.create(null)
+    const map = new Map<unknown, unknown>([
+      [Symbol("secret"), 1],
+      [nullProtoKey, 2],
+    ])
+    return sanitizeTrajectoryJsonValue(map)
+  }
+
+  /** @throws {never} */
+  export function sanitizeNullProtoTypedArray() {
+    const bytes = new Uint8Array(4)
+    Object.setPrototypeOf(bytes, null)
+    return sanitizeTrajectoryJsonValue(bytes)
+  }
+
+  /** @throws {never} */
+  export function sanitizeCustomEmptyThrowingToString() {
+    class Broken {
+      toString(): string {
+        throw new Error("boom")
+      }
+    }
+    return sanitizeTrajectoryJsonValue(new Broken())
+  }
+
+  /** @throws {never} */
+  export function sanitizeSeenCleanupAfterThrow() {
+    const budget = createTrajectoryJsonBudget()
+    let shouldThrow = true
+    const holder: Record<string, unknown> = {}
+    Object.defineProperty(holder, "val", {
+      enumerable: true,
+      get() {
+        if (shouldThrow) throw new Error("getter failed")
+        return "ok"
+      },
+    })
+    let threw = false
+    try {
+      sanitizeTrajectoryJsonValueInBudget(holder, budget)
+    } catch {
+      threw = true
+    }
+    shouldThrow = false
+    const second = sanitizeTrajectoryJsonValueInBudget(holder, budget)
+    return { threw, second }
+  }
+
+  /** @throws {never} */
+  export function sanitizeLoneSurrogateObjectKey() {
+    const obj: Record<string, string> = {}
+    obj["bad\uD800key"] = "v"
+    const res = sanitizeTrajectoryJsonValue(obj) as Record<string, unknown>
+    return Object.keys(res)
+  }
+}
+
+import {
+  sanitizeCustomEmptyThrowingToString,
+  sanitizeLoneSurrogateObjectKey,
+  sanitizeMapWithSymbolAndNullProtoKeys,
+  sanitizeNullProtoTypedArray,
+  sanitizeSeenCleanupAfterThrow,
+} from node
+
+it.live("sanitizeTrajectoryJsonValue handles Map Symbol and null-prototype keys without throwing TypeError", () => effect {
+  const res = sanitizeMapWithSymbolAndNullProtoKeys() as Record<string, unknown>
+  assert.strictEqual(res["Symbol(secret)"], 1)
+  assert.strictEqual(res["[Unstringifiable]"], 2)
+})
+
+it.live("sanitizeTrajectoryJsonValue handles null-prototype ArrayBufferView and throwing empty custom objects", () => effect {
+  assert.deepStrictEqual(sanitizeNullProtoTypedArray(), {
+    type: "ArrayBufferView",
+  })
+  assert.strictEqual(sanitizeCustomEmptyThrowingToString(), "[Unstringifiable]")
+})
+
+it.live("sanitizeTrajectoryJsonValueInBudget cleans up seen set in finally after a throwing getter", () => effect {
+  const res = sanitizeSeenCleanupAfterThrow()
+  assert.strictEqual(res.threw, true)
+  assert.deepStrictEqual(res.second, { val: "ok" })
+})
+
+it.live("sanitizeTrajectoryJsonValue normalizes lone surrogates in object keys", () => effect {
+  const keys = sanitizeLoneSurrogateObjectKey()
+  assert.deepStrictEqual(keys, ["bad\uFFFDkey"])
+})
