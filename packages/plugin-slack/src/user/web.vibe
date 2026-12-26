@@ -189,8 +189,10 @@ export function slackTsOf(micros: number): string {
 }
 
 export function slackTsMicros(ts: string): number {
+  if (!/^\d+(?:\.\d+)?$/.test(ts)) return 0
   const [seconds = "0", fraction = ""] = ts.split(".")
   const whole = Number(seconds)
   const part = Number(fraction.padEnd(6, "0").slice(0, 6))
-  return Number.isSafeInteger(whole) && Number.isSafeInteger(part) ? whole * 1_000_000 + part : 0
+  const micros = whole * 1_000_000 + part
+  return Number.isSafeInteger(whole) && Number.isSafeInteger(part) && Number.isSafeInteger(micros) ? micros : 0
 }
