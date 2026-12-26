@@ -356,4 +356,31 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       assert.strictEqual(formPlugin.evaluators?.length, 1)
     })
   })
+
+  it.effect("A submission callback may read the form service it was called from (spec/form/index.md, \"External submission callbacks fire only for active registrations matching a submitted form\")", () => effect {
+    const { formService } = formRuntime(() => 2_000)
+    const ownerId = "00000000-0000-4000-8000-0000000000ac"
+    const ref = { ownerId, sessionId: "s-reentrant" }
+    try formService.registerDefinitionEffect({
+      formId: "reentrant",
+      ttlMs: 10_000,
+      controls: [{ name: "name", required: true }],
+    })
+    const seen: string[] = []
+    try formService.registerSubmissionCallbackEffect("cb-reentrant", "reentrant", async ({ sessionId }) => {
+      const read = await formService.readSession({ ownerId, sessionId })
+      seen.push(read.formPhase)
+    })
+    try formService.startSessionEffect(ref, { formId: "reentrant" })
+    try formService.recordAnswerEffect(ref, { question: "name", answerText: "Ada", confirmed: true })
+    const submitted = try Effect.timeout(formService.submitSessionEffect(ref), "5 seconds")
+    try Effect.try(() => {
+      assert.strictEqual(submitted._tag, "Some")
+      assert.deepStrictEqual(seen, ["SubmittedForm"])
+      assert.deepStrictEqual(
+        submitted._tag === "Some" ? submitted.value.callbacks?.map((cb) => [cb.callbackId, cb.ok]) : [],
+        [["cb-reentrant", true]],
+      )
+    })
+  })
 })
