@@ -25,7 +25,7 @@ function routineCrons(when: RoutineWhen): readonly string[] | undefined {
   const exact = (when.times ?? []).map(minuteOf)
   const minutes = [...(when.windows ?? []).map((window) => windowHours[window] * 60), ...exact.filter((minute) => minute !== undefined)]
   if (minutes.length === 0 || exact.includes(undefined)) return undefined
-  const days = when.days === undefined ? "*" : [...new Set(when.days.map((day) => weekdayNumbers[day]))].sort((a, b) => a - b).join(",")
+  const days = when.days === undefined || when.days.length === 0 ? "*" : [...new Set(when.days.map((day) => weekdayNumbers[day]))].sort((a, b) => a - b).join(",")
   const hours = new Map<number, readonly number[]>()
   for (const minute of minutes) hours.set(minute % 60, [...new Set([...(hours.get(minute % 60) ?? []), Math.floor(minute / 60)])].sort((a, b) => a - b))
   return [...hours].sort(([a], [b]) => a - b).map(([minute, at]) => `${minute} ${at.join(",")} * * ${days}`)
