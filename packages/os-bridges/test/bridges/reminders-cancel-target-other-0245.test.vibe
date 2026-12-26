@@ -1,0 +1,22 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+const target = { sourceId: "s-1", sourceRevision: "sr-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1" }
+
+it.live("no reminder is cancelled under a target naming another reminder", () => effect {
+  const asked: string[] = []
+  const row = { id: "r-1", title: "Tea", body: "", occurrenceId: "o-1", target, createdAt: 1_700_000_000_000, undated: true, status: "todo", mode: "none", history: [] }
+  const plugin = {
+    listReminders: async () => { asked.push("list"); return { reminders: [row], notificationsEnabled: true } },
+    cancelReminder: async (input: { id: string }) => { asked.push("cancel"); return { id: input.id, status: "cancelled", mode: "inexact", message: "ok" } },
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+
+  assert.strictEqual(try promise(() => failureOf(reminders.cancel({ id: "r-1", target: { ...target, reminderId: "r-2" }, operationId: "op-1", bindingHash: "hash-1" }))), "MalformedReply")
+  assert.deepStrictEqual(asked, [])
+
+  assert.strictEqual((try promise(() => reminders.cancel({ id: "r-1", target, operationId: "op-1", bindingHash: "hash-1" }))).status, "cancelled")
+})
