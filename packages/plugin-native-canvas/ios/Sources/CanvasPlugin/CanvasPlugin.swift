@@ -187,7 +187,10 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
 
         DispatchQueue.main.async {
             canvas.size = CGSize(width: width, height: height)
-            canvas.view.frame.size = canvas.size
+            canvas.view.resize(to: canvas.size)
+            for layer in canvas.layers.values {
+                layer.view.resize(to: canvas.size)
+            }
             canvas.webView?.frame.size = canvas.size
             call.resolve()
         }
@@ -1705,6 +1708,17 @@ extension ElizaCanvasPlugin {
 
         func setImage(_ image: UIImage?) {
             drawingImage = image
+            setNeedsDisplay()
+        }
+
+        func resize(to newSize: CGSize) {
+            if let currentImage = drawingImage, currentImage.size != newSize, newSize.width > 0, newSize.height > 0 {
+                UIGraphicsBeginImageContextWithOptions(newSize, false, 1.0)
+                currentImage.draw(at: .zero)
+                drawingImage = UIGraphicsGetImageFromCurrentImageContext()
+                UIGraphicsEndImageContext()
+            }
+            frame.size = newSize
             setNeedsDisplay()
         }
 
