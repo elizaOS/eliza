@@ -3,6 +3,10 @@ import { ModelType, parseJsonModelRecord, runWithTrajectoryPurpose, type IAgentR
 import { compactMailSnippet } from "@elizaos/plugin-inbox-client"
 import { parseFlagsEffect } from "./priority-flags.vibe"
 
+export function boundedPriorityConcurrency(concurrency: number | undefined): number {
+  return concurrency === undefined || !Number.isFinite(concurrency) ? DEFAULT_CONCURRENCY : Math.max(1, Math.min(Math.floor(concurrency), 8))
+}
+
 export type PriorityCategory = "important" | "planning" | "casual"
 
 export interface PriorityScore {
@@ -161,7 +165,7 @@ export effect function scoreInboxMessages(
   for (let i = 0; i < uncached.length; i += BATCH_SIZE) {
     batches.push(uncached.slice(i, i + BATCH_SIZE))
   }
-  const concurrency = Math.max(1, Math.min(8, Math.floor(opts.concurrency ?? DEFAULT_CONCURRENCY)))
+  const concurrency = boundedPriorityConcurrency(opts.concurrency)
   const scoredBatches = try Effect.forEach(batches, (batch) => scoreBatch(runtime, batch, modelId, opts), { concurrency })
   for (const map of scoredBatches) {
     for (const [id, score] of map) results.set(id, score)
