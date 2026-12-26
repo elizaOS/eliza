@@ -556,6 +556,7 @@ interface AdmittedHandler {
 interface ActionRun {
   readonly result: ActionResult
   readonly worldId: UUID!Foreign
+  readonly runId: string | undefined
   readonly startedDispatch: Fiber.Fiber<void, Foreign> | undefined
 }
 
@@ -932,6 +933,9 @@ effect function runPlannedAction(
   const { validation } = admittedArguments
   const messageId = executorCtx.message.id
   const roomId = executorCtx.message.roomId
+  const runId = typeof runtime.getCurrentRunId === "function"
+    ? runtime.getCurrentRunId()
+    : undefined
   const worldId = try cached(resolveActionEventWorldId(
     runtime,
     executorCtx.message,
@@ -952,6 +956,7 @@ effect function runPlannedAction(
           actions: [action.name],
           actionStatus: "executing" as const,
           source: executorCtx.message.content.source,
+          ...(runId ? { runId } : {}),
         },
       }).catch((err: unknown) => reportEmitEventFailure(runtime, action, EventType.ACTION_STARTED, err))
     )
@@ -986,7 +991,7 @@ effect function runPlannedAction(
         projectResult: thrown((settled: ActionResult) => projectSettledResultForObserver(action, settled)),
       })))
   )
-  return { result, worldId, startedDispatch } satisfies ActionRun
+  return { result, worldId, runId, startedDispatch } satisfies ActionRun
 }
 
 effect function withOwnerDisclosure(
@@ -1039,6 +1044,7 @@ effect function completePlannedToolCall(
             },
           ),
           source: executorCtx.message.content.source,
+          ...(actionRun.runId ? { runId: actionRun.runId } : {}),
           error: typeof resultForEvent.error === "string"
             ? redactDiagnosticText(resultForEvent.error)
             : undefined,
