@@ -55,6 +55,20 @@ module node {
     }
   }
 
+  export async function withFakeYtDlpMetadata(body: string, run: () => Promise<void>): Promise<void> {
+    const directory = await mkdtemp(join(tmpdir(), "eliza-video-metadata-"))
+    const { PATH: previousPath } = process.env
+    try {
+      await writeFile(join(directory, "yt-dlp"), `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(body)});\n`, { mode: 0o700 })
+      process.env.PATH = `${directory}${delimiter}${previousPath ?? ""}`
+      await run()
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+      await rm(directory, { recursive: true, force: true })
+    }
+  }
+
   export interface LocalToolEnv {
     readonly dir: string
     readonly cacheDir: string
@@ -121,7 +135,7 @@ module node {
     }
   }
 }
-import { usingOversizedAudio, withFakeFfmpegAndLocalClip } from node
+import { usingOversizedAudio, withFakeFfmpegAndLocalClip, withFakeYtDlpMetadata } from node
 
 const timedText = (language: string, ext: string) => ({ ext, url: `https://www.youtube.com/api/timedtext?lang=${language}&fmt=${ext}` })
 const asrUrl = "https://www.youtube.com/api/timedtext?kind=asr&lang=en&fmt=json3"
@@ -201,6 +215,24 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
         const result = await service.transcribe(url).catch((failure: unknown) => failure)
         assert.deepStrictEqual([requests, result instanceof VideoFailure && result.reason], [["/clip"], "Video media could not be downloaded."])
         const runState = await service.getRunState(url, "BuildTranscript", "text")
+        assert.strictEqual(runState?.phase, "VideoJobFailed")
+        assert.strictEqual(runState?.artifactRef, "")
+      } finally {
+        await service.stop()
+        await runtime.stop()
+      }
+    })
+  })
+
+  it('Refuses extractor metadata that is not the metadata shape with a VideoFailure (spec/video/index.md, "Story: Read metadata and captions from a video")', async () => {
+    await withFakeYtDlpMetadata(JSON.stringify({ id: "fixture" }), async () => {
+      const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+      const service = await VideoService.start(runtime)
+      try {
+        const url = "https://www.youtube.com/watch?v=fixture"
+        const result = await service.getVideoInfo(url).catch((failure: unknown) => failure)
+        assert.strictEqual(result instanceof VideoFailure && result.reason, "Video site metadata could not be read.")
+        const runState = await service.getRunState(url, "InspectMetadata", "json")
         assert.strictEqual(runState?.phase, "VideoJobFailed")
         assert.strictEqual(runState?.artifactRef, "")
       } finally {
