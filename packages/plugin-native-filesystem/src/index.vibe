@@ -56,7 +56,8 @@ function filesStatusToEffect(status: FilesStatus): FileEffect {
 
 function outcomeRowsToEffect(status: FilesStatus, outcomes: readonly FileOutcomeRow[] | undefined): FileEffect {
   if (status !== "ready") return filesStatusToEffect(status)
-  if (outcomes === undefined || outcomes.length === 0) return "FileApplied"
+  if (outcomes === undefined) return "FileApplied"
+  if (outcomes.length === 0) return "FileUncertain"
   if (outcomes.some((row) => row.status === "missing")) return "FileMissing"
   if (outcomes.some((row) => row.status === "invalid")) return "FileDenied"
   if (outcomes.some((row) => row.status === "failed" || row.status === "changed" || row.status === "unchanged")) return "FileUncertain"

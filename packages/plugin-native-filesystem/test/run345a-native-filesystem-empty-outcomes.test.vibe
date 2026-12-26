@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { moveDeviceFiles } from "../src/index.vibe"
+
+describe("moveDeviceFiles empty outcomes", () => {
+  it.effect("confirms no batch file change from an answer that names no file", effect () => {
+    const device = {
+      storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
+      storageTransfer: async () => ({ status: "ready", outcomes: [] }),
+    }
+    const moved = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], dest: "/Documents/reports" }, device as never)
+    try Effect.try(() => assert.strictEqual(moved.outcome, "FileUncertain"))
+  })
+})
