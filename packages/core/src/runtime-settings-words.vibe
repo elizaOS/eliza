@@ -1,0 +1,143 @@
+// spec/core/settings.md, "Resolution preserves precedence and valid false zero and empty values"
+//
+// One shared reader for the runtime setting words
+// flattenRuntimeSettings lands for a database adapter: the
+// setting keys and scalar values a character's settings, its
+// settings.extra bag and its secrets declare, over the process
+// environment.
+//
+// A setting key is an identifier a reader later looks up by its
+// canonical spelling, so it reads trimmed, keeping case, while
+// a key that renders as nothing or carries whitespace, control,
+// bidi or invisible characters inside it is refused, not
+// stripped or rewritten into a different setting. A setting
+// value is text the adapter consumes exactly, so a string reads
+// exactly as written -- empty included, it is a valid value
+// that outranks the environment -- and the boolean and finite
+// number scalars the character types declare read as their
+// canonical text. Anything else (an object or array bag, a
+// function, a symbol, a bigint, a Date, NaN or Infinity) is not
+// a scalar setting value and reads as no value at all, rather
+// than as placeholder text like "[object Object]".
+//
+// Records read from their own data fields only, once each: an
+// inherited, accessor or unreadable field is not a setting the
+// character declared, and a junk record reads as no settings
+// instead of crashing the flatten. A key like "__proto__" is a
+// setting name like any other and lands as its own entry.
+//
+// Each site used to read these words bare. settings.extra
+// scalars never landed while the extra bag itself landed as
+// "[object Object]", object and array values landed as
+// placeholder text, a "__proto__" setting was swallowed, blank,
+// padded and invisible keys landed unreachable, settings or
+// secrets given as arrays landed under index keys, inherited
+// settings and secrets were believed, and a throwing field, a
+// null character or a null environment crashed the flatten.
+
+const SETTING_KEY_MAX_CHARS = 1024
+
+// A word must show something: a word made only of marks, format
+// characters or invisible fillers renders as nothing.
+const SETTING_WORD_INVISIBLE_ONLY =
+  /^[\p{M}\p{C}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]*$/u
+const SETTING_KEY_FORBIDDEN =
+  /[\s\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]/u
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/** A record's own data field, or undefined when absent, inherited or unreadable. */
+export function readRuntimeSettingOwnField(
+  record: unknown,
+  key: string,
+): unknown {
+  if (!isRecord(record)) return undefined
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key)
+    if (!descriptor || !("value" in descriptor)) return undefined
+    return descriptor.value
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A setting key word, trimmed and keeping case, or undefined
+ * when it renders as nothing or carries characters no canonical
+ * lookup could name.
+ */
+export function readRuntimeSettingKeyWord(
+  value: unknown,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || trimmed.length > SETTING_KEY_MAX_CHARS
+    || SETTING_WORD_INVISIBLE_ONLY.test(trimmed)
+    || SETTING_KEY_FORBIDDEN.test(trimmed)
+  ) {
+    return undefined
+  }
+  return trimmed
+}
+
+/**
+ * A scalar setting value as its canonical text, or undefined.
+ * Strings read exactly, empty included; booleans and finite
+ * numbers read as their canonical spelling.
+ */
+export function readRuntimeSettingValueWord(
+  value: unknown,
+): string | undefined {
+  if (typeof value === "string") return value
+  if (typeof value === "boolean") return value ? "true" : "false"
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value)
+  }
+  return undefined
+}
+
+/**
+ * The readable setting entries of one record, in declaration
+ * order: own data fields only, each key and value read through
+ * the shared readers. A junk record reads as no entries.
+ */
+export function readRuntimeSettingEntries(
+  record: unknown,
+): Array<readonly [string, string]> {
+  if (!isRecord(record)) return []
+  let keys: string[]
+  try {
+    keys = Object.keys(record)
+  } catch {
+    return []
+  }
+  const entries: Array<readonly [string, string]> = []
+  for (const rawKey of keys) {
+    const key = readRuntimeSettingKeyWord(rawKey)
+    if (key === undefined) continue
+    const value = readRuntimeSettingValueWord(
+      readRuntimeSettingOwnField(record, rawKey),
+    )
+    if (value === undefined) continue
+    entries.push([key, value] as const)
+  }
+  return entries
+}
+
+/** Land one setting as its own entry, "__proto__" included. */
+export function writeRuntimeSetting(
+  out: Record<string, string>,
+  key: string,
+  value: string,
+): void {
+  Object.defineProperty(out, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  })
+}

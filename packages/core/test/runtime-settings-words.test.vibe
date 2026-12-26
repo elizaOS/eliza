@@ -1,0 +1,171 @@
+// spec/core/settings.md, "Resolution preserves precedence and valid false zero and empty values"
+import { assert, describe, it } from "@effect/vitest"
+import { flattenRuntimeSettings } from "../src/runtime-settings.vibe"
+import {
+  readRuntimeSettingEntries,
+  readRuntimeSettingKeyWord,
+  readRuntimeSettingValueWord,
+} from "../src/runtime-settings-words.vibe"
+
+const character = (overrides: Record<string, unknown> = {}) =>
+  ({ name: "agent", ...overrides }) as never
+
+describe("runtime setting words", () => {
+  it("reads clean settings with precedence exactly as before", () => {
+    assert.deepStrictEqual(
+      flattenRuntimeSettings(
+        character({
+          settings: { A: "settings", B: "settings", secrets: { B: "nested" } },
+          secrets: { B: "top", C: "top" },
+        }),
+        { A: "env", D: "env" },
+      ),
+      { A: "settings", B: "top", C: "top", D: "env" },
+    )
+    assert.strictEqual(readRuntimeSettingKeyWord("FOO_BAR"), "FOO_BAR")
+    assert.strictEqual(readRuntimeSettingValueWord(" text "), " text ")
+  })
+
+  it("keeps valid false, zero and empty values over the environment", () => {
+    assert.deepStrictEqual(
+      flattenRuntimeSettings(
+        character({ settings: { A: false, B: 0, C: "", D: true, E: 1.5 } }),
+        { A: "env", B: "env", C: "env" },
+      ),
+      { A: "false", B: "0", C: "", D: "true", E: "1.5" },
+    )
+  })
+
+  it("lands settings.extra scalars under settings, never the bag", () => {
+    assert.deepStrictEqual(
+      flattenRuntimeSettings(
+        character({
+          settings: {
+            A: "settings",
+            extra: { A: "extra", FOO: "bar", NESTED: { x: 1 } },
+          },
+        }),
+        { FOO: "env" },
+      ),
+      { A: "settings", FOO: "bar" },
+    )
+  })
+
+  it("refuses placeholder values instead of stringifying bags and junk", () => {
+    const out = flattenRuntimeSettings(
+      character({
+        settings: {
+          A: { x: 1 },
+          B: [1, 2],
+          C: () => 1,
+          D: Symbol("x"),
+          E: 10n,
+          F: new Date(0),
+          G: Number.NaN,
+          H: Number.POSITIVE_INFINITY,
+          I: null,
+          J: undefined,
+          secrets: "plain",
+          extra: "plain",
+        },
+        secrets: { K: { x: 1 } },
+      }),
+      {},
+    )
+    assert.deepStrictEqual(out, {})
+    assert.strictEqual(readRuntimeSettingValueWord({}), undefined)
+  })
+
+  it("reads keys trimmed keeping case and refuses respelled keys", () => {
+    assert.deepStrictEqual(
+      flattenRuntimeSettings(
+        character({
+          settings: { " FOO ": "v", Foo: "mixed" },
+          secrets: { " KEY ": "secret" },
+        }),
+        { " BAR ": "env" },
+      ),
+      { FOO: "v", Foo: "mixed", KEY: "secret", BAR: "env" },
+    )
+    for (
+      const key of [
+        "",
+        "   ",
+        "FOO BAR",
+        "FOO\u200bBAR",
+        "FOO\u202eBAR",
+        "FOO\u0007BAR",
+        "\u200b",
+        "x".repeat(1025),
+        42,
+        null,
+      ]
+    ) {
+      assert.strictEqual(readRuntimeSettingKeyWord(key), undefined)
+    }
+  })
+
+  it("lands __proto__ and constructor as their own entries", () => {
+    const out = flattenRuntimeSettings(
+      character({
+        settings: JSON.parse('{"__proto__":"p","constructor":"c"}'),
+      }),
+      {},
+    )
+    assert.strictEqual(Object.hasOwn(out, "__proto__"), true)
+    assert.strictEqual(out["__proto__"], "p")
+    assert.strictEqual(out.constructor, "c")
+    assert.strictEqual(Object.getPrototypeOf(out), Object.prototype)
+  })
+
+  it("reads own data fields only and never crashes on junk", () => {
+    const inherited = Object.create({
+      settings: { A: "inherited" },
+      secrets: { B: "inherited" },
+    })
+    assert.deepStrictEqual(flattenRuntimeSettings(inherited, {}), {})
+    assert.deepStrictEqual(
+      flattenRuntimeSettings(
+        character({ settings: ["a"], secrets: ["s"] }),
+        {},
+      ),
+      {},
+    )
+    assert.deepStrictEqual(
+      flattenRuntimeSettings(null as never, null as never),
+      {},
+    )
+    const throwing = {}
+    Object.defineProperty(throwing, "settings", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.deepStrictEqual(
+      flattenRuntimeSettings(throwing as never, { A: "env" }),
+      { A: "env" },
+    )
+    const accessor = {}
+    Object.defineProperty(accessor, "A", {
+      enumerable: true,
+      get: () => "accessor",
+    })
+    assert.deepStrictEqual(readRuntimeSettingEntries(accessor), [])
+    assert.deepStrictEqual(readRuntimeSettingEntries("junk"), [])
+    assert.deepStrictEqual(readRuntimeSettingEntries(null), [])
+  })
+
+  it("reads environment scalars through the same value reader", () => {
+    assert.deepStrictEqual(
+      flattenRuntimeSettings(character(), {
+        A: "env",
+        B: 42,
+        C: true,
+        D: { x: 1 },
+        E: undefined,
+      } as never),
+      { A: "env", B: "42", C: "true" },
+    )
+  })
+})

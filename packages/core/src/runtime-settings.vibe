@@ -1,32 +1,36 @@
 // spec/core/runtime.md, "Story: Initialize an explicit host composition"
+// spec/core/settings.md, "Resolution preserves precedence and valid false zero and empty values"
 import type { Character } from "./types/agent.vibe"
 import { processEnv } from "./utils/environment.vibe"
+import {
+  readRuntimeSettingEntries,
+  readRuntimeSettingOwnField,
+  writeRuntimeSetting,
+} from "./runtime-settings-words.vibe"
 
 export function flattenRuntimeSettings(
   character: Character,
   env: NodeJS.ProcessEnv = processEnv(),
 ): Record<string, string> {
   const out: Record<string, string> = {}
-
-  for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined && key) out[key] = value
-  }
-
-  const settings = character.settings && typeof character.settings === "object"
-    ? character.settings
-    : {}
-  for (const [key, value] of Object.entries(settings)) {
-    if (value === undefined || value === null) continue
-    if (key === "secrets" && typeof value === "object") continue
-    out[key] = String(value)
-  }
-
-  for (const secrets of [settings.secrets, character.secrets]) {
-    if (!secrets || typeof secrets !== "object") continue
-    for (const [key, value] of Object.entries(secrets)) {
-      if (value !== undefined && value !== null) out[key] = String(value)
+  const land = (record: unknown, skipContainers = false): void => {
+    for (const [key, value] of readRuntimeSettingEntries(record)) {
+      // The extra and secrets bags are containers read below,
+      // never scalar settings of their own.
+      if (skipContainers && (key === "extra" || key === "secrets")) continue
+      writeRuntimeSetting(out, key, value)
     }
   }
+
+  // Precedence, lowest first: environment, settings.extra,
+  // settings, settings.secrets, character secrets. The extra
+  // bag the settings reader already honours lands here too.
+  land(env)
+  const settings = readRuntimeSettingOwnField(character, "settings")
+  land(readRuntimeSettingOwnField(settings, "extra"))
+  land(settings, true)
+  land(readRuntimeSettingOwnField(settings, "secrets"))
+  land(readRuntimeSettingOwnField(character, "secrets"))
 
   return out
 }
