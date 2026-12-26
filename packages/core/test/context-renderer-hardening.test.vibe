@@ -1,0 +1,140 @@
+import { assert, it } from "@effect/vitest"
+import {
+  renderContextObject,
+  stampedMessage,
+  stampYear,
+} from "../src/runtime/context-renderer.vibe"
+import type { ContextObject } from "../src/runtime/context-object.vibe"
+
+it.effect("stampYear rejects fractional and non-safe-integer timestamps consistent with messageStamp", () => effect {
+  assert.strictEqual(stampYear(1_700_000_000_000.5, "UTC"), undefined)
+  assert.strictEqual(stampYear(Number.MAX_SAFE_INTEGER + 1024, "UTC"), undefined)
+  assert.strictEqual(stampYear(Number.POSITIVE_INFINITY, "UTC"), undefined)
+  assert.strictEqual(stampYear(Number.NaN, "UTC"), undefined)
+  assert.strictEqual(stampYear(Date.UTC(2026, 11, 21, 6, 0, 0), "UTC"), "2026")
+})
+
+it.effect("renderContextObject refuses dialogue shortcut when __responseContext or injectionRisk are non-plain, empty, or negative", () => effect {
+  const withDateMetadata: ContextObject = {
+    id: "ctx-dialogue-1",
+    events: [
+      {
+        id: "msg-1",
+        type: "message",
+        message: {
+          id: "m-1",
+          role: "user",
+          metadata: { renderAsDialogue: true, speakerName: "Alice" },
+          content: {
+            text: "hello",
+            metadata: {
+              __responseContext: new Date() as unknown as never,
+            },
+          } as unknown as never,
+        },
+      },
+    ],
+  }
+  const renderedDate = renderContextObject(withDateMetadata)
+  assert.notStrictEqual(renderedDate.promptSegments[0].content, "Alice: hello")
+
+  const withNegativeRisk: ContextObject = {
+    id: "ctx-dialogue-2",
+    events: [
+      {
+        id: "msg-2",
+        type: "message",
+        message: {
+          id: "m-2",
+          role: "user",
+          metadata: { renderAsDialogue: true, speakerName: "Alice" },
+          content: {
+            text: "hello",
+            metadata: {
+              injectionRisk: { score: -5, hiddenCharCount: -1 },
+            },
+          } as unknown as never,
+        },
+      },
+    ],
+  }
+  const renderedNeg = renderContextObject(withNegativeRisk)
+  assert.notStrictEqual(renderedNeg.promptSegments[0].content, "Alice: hello")
+
+  const withEmptyResponseCtx: ContextObject = {
+    id: "ctx-dialogue-3",
+    events: [
+      {
+        id: "msg-3",
+        type: "message",
+        message: {
+          id: "m-3",
+          role: "user",
+          metadata: { renderAsDialogue: true, speakerName: "Alice" },
+          content: {
+            text: "hello",
+            metadata: {
+              __responseContext: {},
+            },
+          } as unknown as never,
+        },
+      },
+    ],
+  }
+  const renderedEmpty = renderContextObject(withEmptyResponseCtx)
+  assert.notStrictEqual(renderedEmpty.promptSegments[0].content, "Alice: hello")
+})
+
+it.effect("renderContextObject refuses dialogue shortcut when chatIdempotency has blank string fields", () => effect {
+  const ctx: ContextObject = {
+    id: "ctx-idem",
+    events: [
+      {
+        id: "msg-idem",
+        type: "message",
+        message: {
+          id: "m-idem",
+          role: "user",
+          metadata: { renderAsDialogue: true, speakerName: "Bob" },
+          content: {
+            text: "ping",
+            chatIdempotency: {
+              version: 1,
+              scope: "   ",
+              clientMessageId: "",
+              fingerprint: "fp-1",
+            },
+          } as unknown as never,
+        },
+      },
+    ],
+  }
+  const rendered = renderContextObject(ctx)
+  assert.notStrictEqual(rendered.promptSegments[0].content, "Bob: ping")
+})
+
+it.effect("renderContextObject handles circular payloads and BigInt values without throwing, and trims displayTimeZone", () => effect {
+  const cyclic: Record<string, unknown> = { label: "loop", count: 42n }
+  cyclic.self = cyclic
+  const ctx: ContextObject = {
+    id: "ctx-cyclic",
+    events: [
+      {
+        id: "ev-cyclic",
+        type: "custom_event",
+        payload: cyclic,
+      },
+    ],
+  }
+  const rendered = renderContextObject(ctx)
+  assert.strictEqual(rendered.promptSegments.length, 1)
+  assert.isTrue(rendered.promptSegments[0].content.includes("[Circular]"))
+  assert.isTrue(rendered.promptSegments[0].content.includes("42"))
+
+  // Trimmed zone should match untrimmed zone identically
+  const ts = Date.UTC(2026, 6, 15, 14, 30, 0)
+  assert.strictEqual(
+    stampedMessage("hi", ts, "  America/New_York  ", "2026"),
+    stampedMessage("hi", ts, "America/New_York", "2026"),
+  )
+})
