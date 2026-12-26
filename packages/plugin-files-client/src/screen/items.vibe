@@ -25,8 +25,12 @@ export function itemKindOf(entry: { readonly directory: boolean; readonly mimeTy
   return "Other"
 }
 
+export function boundedItemChildren(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0
+}
+
 export function itemChildrenOf(entry: { readonly directory: boolean; readonly children?: number }): number {
-  return entry.directory ? Math.max(0, Math.trunc(entry.children ?? 0)) : 0
+  return entry.directory ? Math.max(0, Math.trunc(boundedItemChildren(entry.children))) : 0
 }
 
 export function previewKindOf(mimeType: string): PreviewKind {

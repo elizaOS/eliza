@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedItemChildren } from "../src/screen/items.vibe"
+
+it("NaN folder child count falls back to the default", () => {
+  assert.strictEqual(boundedItemChildren(Number.NaN), 0)
+  assert.strictEqual(boundedItemChildren(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedItemChildren(undefined), 0)
+  assert.strictEqual(boundedItemChildren(7), 7)
+})
