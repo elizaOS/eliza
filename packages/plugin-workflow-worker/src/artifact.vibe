@@ -195,6 +195,10 @@ module node {
     const dist = join(root, "dist")
     const start = await file(join(dist, executable))
     if (start === undefined) return refuse("The built worker program is missing")
+    const insideDist = (path: string): boolean => {
+      const rel = relative(dist, path).split("\\").join("/")
+      return rel !== "" && rel !== ".." && !rel.startsWith("../") && !isAbsolute(rel)
+    }
     const pending = [start]
     const seen = new Set<string>()
     const entries: { path: string; from: string }[] = []
@@ -251,6 +255,10 @@ module node {
           if (next === undefined) {
             if (optional) continue
             return refuse(`A worker module is missing: ${specifier}`)
+          }
+          if (insideDist(current) && !insideDist(next)) {
+            if (optional) continue
+            return refuse(`A worker module resolves outside the built output: ${specifier}`)
           }
           pending.push(next)
           continue
