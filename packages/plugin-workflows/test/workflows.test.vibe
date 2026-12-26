@@ -2180,6 +2180,7 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
     expectedVersionId: dagReceipt.versionId,
   })
   const overDone = try waitForWorker(overBudget.execution.id)
+  const overStored = try rig.service.runOf(overDone.id)
   const callsAfterRefusals = seenCalls.length
 
   const batchGenSource = `import type { WorkflowContext } from "eliza-workflow"
@@ -2236,6 +2237,7 @@ export default async function (ctx: WorkflowContext) {
     compactUsesLargeTier: bigDraftCall?.modelClass === "TEXT_LARGE",
     compactBounded: (bigDraftCall?.prompt.length ?? 999999) < 13_500 && bigDraftCall?.prompt.includes("compactedFromChars") === true,
     overBudgetFailed: overDone.status === "failed" && (overDone.error ?? "").includes("budget"),
+    overBudgetUnspent: [overStored.budget?.modelCallsUsed, overStored.budget?.tokensUsed, overStored.budget?.phase],
     genDone: [genDone.status, genDone.output?.includes('"packedLen":120')],
     staticPrefixesMatch: prefixA === prefixB && prefixA.length > 400,
     compactedHelper: [compactedCheck.compacted, compactedCheck.retainedChars <= 200],
@@ -2263,6 +2265,7 @@ export default async function (ctx: WorkflowContext) {
     compactUsesLargeTier: true,
     compactBounded: true,
     overBudgetFailed: true,
+    overBudgetUnspent: [0, 0, "BudgetExhausted"],
     genDone: ["finished", true],
     staticPrefixesMatch: true,
     compactedHelper: [true, true],

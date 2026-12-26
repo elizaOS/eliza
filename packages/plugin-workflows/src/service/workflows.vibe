@@ -825,7 +825,8 @@ function workflowModelDrafts(host: WorkflowHost, { lock, persist, runOf }: Pick<
 
   const admit = (runId: string, requests: readonly DraftRequest[]) => lock(effect {
     const row = try runOf(runId)
-    let budget = row.budget ?? B.initial
+    const initialBudget = row.budget ?? B.initial
+    let budget = initialBudget
     const caps: (number | undefined)[] = []
     for (const request of requests) {
       const promptTokens = estimateWorkflowTokens(request.prompt.length)
@@ -834,11 +835,19 @@ function workflowModelDrafts(host: WorkflowHost, { lock, persist, runOf }: Pick<
       const tokens = promptTokens + (output.tag === "NoOutputRoom" ? 1 : maxTokens ?? 0)
       const micros = estimateWorkflowCostMicros(tokens, request.tier)
       if (output.tag === "NoOutputRoom" || !B.canAdmitModelCall(budget, tokens, micros)) {
-        if (B.canRefuseOverBudget(budget, tokens, micros)) budget = B.refuseOverBudget(budget, tokens, micros)
-        try persist({ ...row, budget })
-        const failure = B.awaitingModelUsage(budget) || budget.phase === "BudgetUsageUnknown" ? unknownUsage :
-          budget.phase === "BudgetUsageOverage" ? overage : budgetError
-        return { failure, caps, modelCall: budget.modelCallsUsed }
+        // Admission is all-or-nothing for a batch: draftRequests dispatches
+        // none of it when one request is refused, so the earlier simulated
+        // admissions must not spend model-call, token, or cost budget. Keep
+        // only the refusal itself (an exhausted phase stays exhausted).
+        const refused = B.canRefuseOverBudget(budget, tokens, micros)
+          ? B.refuseOverBudget(initialBudget, tokens, micros)
+          : budget.phase === "BudgetExhausted" && initialBudget.phase === "BudgetOpen"
+            ? { ...initialBudget, phase: budget.phase }
+            : initialBudget
+        try persist({ ...row, budget: refused })
+        const failure = B.awaitingModelUsage(refused) || refused.phase === "BudgetUsageUnknown" ? unknownUsage :
+          refused.phase === "BudgetUsageOverage" ? overage : budgetError
+        return { failure, caps: [], modelCall: refused.modelCallsUsed }
       }
       budget = B.admitModelCall(budget, tokens, micros)
       caps.push(maxTokens)
