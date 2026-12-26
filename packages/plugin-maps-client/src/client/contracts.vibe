@@ -173,7 +173,15 @@ export effect function place(value: unknown, expectedProvider?: string): Place!M
 }
 
 export effect function transitDetails(value: unknown): TransitDetails!MapsFailure {
-  const ride = try mapError(Schema.decodeUnknownEffect(TransitDetails)(value), () => invalid("A transit ride is invalid."))
+  const asked = typeof value === "object" && value !== null ? value as Record<string, unknown> : undefined
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const colour = typeof asked?.color === "string" ? asked.color.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0600-\u0605\u06dd\u070f\u08e2\u{13430}-\u{13438}\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}]/gu, "").trim() : undefined
+  // A colour with no visible content is no colour: omit it (the schema makes it optional)
+  // instead of decoding "" against the hex pattern and refusing the whole ride.
+  const input = asked === undefined || colour === undefined ? value
+    : colour === "" ? Object.fromEntries(Object.entries(asked).filter(([key]) => key !== "color"))
+    : { ...asked, color: colour }
+  const ride = try mapError(Schema.decodeUnknownEffect(TransitDetails)(input), () => invalid("A transit ride is invalid."))
   return ride.color === undefined ? ride : { ...ride, color: ride.color.toLowerCase() }
 }
 

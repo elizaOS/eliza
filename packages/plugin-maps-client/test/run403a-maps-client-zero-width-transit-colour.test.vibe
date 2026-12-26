@@ -1,0 +1,31 @@
+import { assert, describe, it } from "@effect/vitest"
+import { transitDetails } from "../src/client/contracts.vibe"
+
+describe("maps zero-width transit colour", () => {
+  it.effect("keeps the transit ride colour its zero-width characters hide", effect () => {
+    const musical = try transitDetails({
+      line: "N", vehicle: "tram", departureStop: "Ferry Building", arrivalStop: "Civic Center",
+      color: "#A1\u{1D173}B2C3",
+    })
+    const shorthand = try transitDetails({
+      line: "N", vehicle: "tram", departureStop: "Ferry Building", arrivalStop: "Civic Center",
+      color: "#A1\u{1BCA0}\u0600B2C3",
+    })
+    const ride = try transitDetails({
+      line: "N", vehicle: "tram", departureStop: "Ferry Building", arrivalStop: "Civic Center",
+      color: "#A1\u200b\u2066\u2069\u206a\ufe0fB2C3",
+    })
+    const colourless = try transitDetails({
+      line: "N", vehicle: "tram", departureStop: "Ferry Building", arrivalStop: "Civic Center",
+      color: "\u200b\u2066",
+    })
+    try Effect.try(() => {
+      assert.strictEqual(colourless.color, undefined)
+      assert.strictEqual(colourless.line, "N")
+      assert.strictEqual(ride.color, "#a1b2c3")
+      assert.strictEqual(musical.color, "#a1b2c3")
+      assert.strictEqual(shorthand.color, "#a1b2c3")
+      assert.strictEqual(ride.line, "N")
+    })
+  })
+})
