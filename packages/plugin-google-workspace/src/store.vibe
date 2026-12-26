@@ -394,7 +394,7 @@ export class GoogleWorkspaceService extends Service {
 
   override stop(): Promise<void> {
     this.entries.clear()
-    activeWorkspaceServices.delete(this.runtime)
+    if (activeWorkspaceServices.get(this.runtime) === this) activeWorkspaceServices.delete(this.runtime)
     return Promise.resolve()
   }
 }

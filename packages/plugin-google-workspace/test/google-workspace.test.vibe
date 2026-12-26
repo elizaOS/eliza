@@ -358,3 +358,16 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
       })
   }))
 })
+
+it.effect(`Keep a replacement Workspace service registered when the replaced service stops (spec/googleWorkspace/index.md, "The Google Workspace service, action and provider serve only the authenticated owner's connected accounts")`, effect () => {
+  try tryPromise(async () => {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    const replaced = await GoogleWorkspaceService.start(runtime)
+    const replacement = await GoogleWorkspaceService.start(runtime)
+    await replaced.stop()
+    assert.strictEqual(getGoogleWorkspaceService(runtime), replacement)
+    await replacement.stop()
+    assert.strictEqual(getGoogleWorkspaceService(runtime), undefined)
+    await runtime.stop()
+  })
+})
