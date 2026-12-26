@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { spokenForm } from "../src/screen/speech-text.vibe"
+
+describe("spokenForm impossible date", () => {
+  it.effect("says no day the named month does not have", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(spokenForm("Due February 31."), "Due February 31.")
+      assert.strictEqual(spokenForm("Due April 31."), "Due April 31.")
+      assert.strictEqual(spokenForm("Due February 29."), "Due February twenty-ninth.")
+    })
+  })
+})
