@@ -1,0 +1,33 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderScheduleInput, AndroidReminderTarget, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+
+it.live("no reminder is scheduled under a blank or whitespace-carrying id or with a blank title", () => effect {
+  const asked: string[] = []
+  const plugin = {
+    listReminders: async () => { asked.push("list"); return { reminders: [], notificationsEnabled: true } },
+    scheduleReminder: async (input: AndroidReminderScheduleInput) => { asked.push("schedule"); return { id: input.id, status: "scheduled", at: input.at, mode: "inexact", message: "ok" } },
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+  const base = { id: "r-1", title: "Tea", at: 1_700_000_000_000, dueAt: 1_700_000_000_000, alertMinutes: 10 }
+
+  for (const input of [
+    { ...base, id: "" },
+    { ...base, id: " r-1" },
+    { ...base, id: "r 1" },
+    { ...base, title: "" },
+    { ...base, title: "   " },
+    { ...base, title: "\t" },
+  ]) {
+    assert.strictEqual(try promise(() => failureOf(reminders.schedule(input as AndroidReminderScheduleInput))), "MalformedReply")
+  }
+  assert.deepStrictEqual(asked, [])
+
+  const plain = { ...base, title: "Tea time" } as AndroidReminderScheduleInput
+  assert.deepStrictEqual(try promise(() => reminders.schedule(plain)), { id: "r-1", status: "scheduled", at: base.at, mode: "inexact", message: "ok" })
+  assert.deepStrictEqual(asked, ["list", "schedule"])
+})

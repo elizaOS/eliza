@@ -1,7 +1,7 @@
 // spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
 import type { StoredStatus } from "../../gen/os__android__reminderAlarms.ts"
 import { canChangeReminder, initial } from "../../gen/os__android__reminderAlarms.effect.vibe"
-import { nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, nativeReply, settled } from "./bridge.vibe"
 import type {
   AndroidReminderBoundOperation,
   AndroidReminderCancelInput,
@@ -166,6 +166,12 @@ effect function guarded<A, E>(plugin: AndroidRemindersPlugin, name: string, acti
   return try write
 }
 
+effect function scheduleChecked(plugin: AndroidRemindersPlugin, name: string, input: AndroidReminderScheduleInput) {
+  if (input.id === "" || /[\s\u0000-\u001f\u007f]/.test(input.id) || input.title.trim() === "")
+    throw new MalformedReply({ plugin: name, method: "scheduleReminder", issue: "A reminder must be scheduled under an exact id with a title that says something." })
+  return try guarded(plugin, name, "schedule", input.id, nativeReply(name, "scheduleReminder", Scheduled, () => plugin.scheduleReminder(input)))
+}
+
 export function remindersClient(options: RemindersClientOptions = {}): RemindersClient {
   const { name = "ElizaReminders", plugin = remindersPlugin(name) } = options
   const bound = (method: "operateReminder" | "reminderOperationReceipt", operation: AndroidReminderBoundOperation) =>
@@ -173,8 +179,7 @@ export function remindersClient(options: RemindersClientOptions = {}): Reminders
   const tap = (method: "consumeReminderTap" | "releaseReminderQuestion" | "dismissReminderTap", token: string) =>
     settled(nativeReply(name, method, Done, () => plugin[method]({ token })))
   return {
-    schedule: (input: AndroidReminderScheduleInput) =>
-      settled(guarded(plugin, name, "schedule", input.id, nativeReply(name, "scheduleReminder", Scheduled, () => plugin.scheduleReminder(input)))),
+    schedule: (input: AndroidReminderScheduleInput) => settled(scheduleChecked(plugin, name, input)),
     list: () => settled(nativeReply(name, "listReminders", Listing, () => plugin.listReminders())),
     selected: (id) => settled(nativeReply(name, "selectedReminder", Target, () => plugin.selectedReminder({ id }))),
     operate: (operation) => bound("operateReminder", operation),
