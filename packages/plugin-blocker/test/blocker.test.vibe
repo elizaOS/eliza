@@ -305,3 +305,18 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     assert.strictEqual(statusAfter.values?.websitePhase, "BlockIdle")
   })
 })
+
+it.effect('A website target naming a non-web scheme blocks no bogus domain (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
+  const asked: string[] = []
+  const backend: FocusBackend.Shape = {
+    effect apply(block) { asked.push(`apply:${block.targets.join(",")}`); return true },
+    effect read() { return true },
+    effect clear() { return true },
+    effect installedApps() { asked.push("installedApps"); return [] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const block = try enableFocus({ ownerId: owner("owner-1"), blockKind: "WebsiteBlock", targets: ["chrome://extensions", "about:blank", "mailto:foo@example.com", "tel:+123", "https://Social.Example/path"], deadline: 30 * 60_000 })
+    const port = try enableFocus({ ownerId: owner("owner-2"), blockKind: "WebsiteBlock", targets: ["social.example:8080", "https:News.Example/story"], deadline: 30 * 60_000 })
+    try equal({ phase: block.phase, targets: block.targets, portTargets: port.targets, asked }, { phase: "Blocking", targets: ["social.example"], portTargets: ["social.example", "news.example"], asked: ["apply:social.example", "apply:social.example,news.example"] })
+  }
+})
