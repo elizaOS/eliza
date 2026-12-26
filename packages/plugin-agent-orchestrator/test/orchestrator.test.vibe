@@ -234,6 +234,7 @@ import {
   activeSubAgentsProvider,
   activeWorkspaceContextProvider,
   agentOrchestratorPlugin,
+  applyModelGatewayEnv,
   assertSafeGitRef,
   assertSafeGitRemote,
   assertSubscriptionCodingAdapterReady,
@@ -271,6 +272,7 @@ import {
   registerBuiltApp,
   resolveCodingBackend,
   resolveFastEvalTarget,
+  resolveModelGatewayConfig,
   reviewDiff,
   runFastCodeEval,
   sanitizeCompletionRelay,
@@ -2160,5 +2162,21 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok((detail.text ?? "").includes("criteria ("), "detail lookup by taskId shows the archived task criteria instead of reporting no match")
     assert.ok((sessionDetail.text ?? "").includes("goal: Migrate auth service and pass unit tests"), "detail lookup by sessionId shows the archived task goal")
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
+  })
+})
+
+it.effect('A model gateway url spelled with the OpenAI /v1 suffix yields one version segment in each provider base (spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result")', effect () => {
+  const fromEnv = resolveModelGatewayConfig({ ELIZA_MODEL_GATEWAY_URL: "https://gw.example/v1/", ELIZA_MODEL_GATEWAY_TOKEN: "gateway-token" })
+  const applied = applyModelGatewayEnv({}, fromEnv)
+  const prefixed = applyModelGatewayEnv({}, { url: "https://gw.example/gateway/v1", token: "gateway-token" })
+  const plain = applyModelGatewayEnv({}, { url: "https://gw.example", token: "gateway-token" })
+  const query = resolveModelGatewayConfig({ ELIZA_MODEL_GATEWAY_URL: "https://gw.example?key=1", ELIZA_MODEL_GATEWAY_TOKEN: "gateway-token" })
+  const userinfo = resolveModelGatewayConfig({ ELIZA_MODEL_GATEWAY_URL: "https://user:pw@gw.example", ELIZA_MODEL_GATEWAY_TOKEN: "gateway-token" })
+  const unusable = applyModelGatewayEnv({ KEEP: "1" }, { url: "ftp://gw.example", token: "gateway-token" })
+  try Effect.try(() => {
+    assert.deepStrictEqual([fromEnv?.url, applied.OPENAI_BASE_URL, applied.ANTHROPIC_BASE_URL], ["https://gw.example", "https://gw.example/v1", "https://gw.example"])
+    assert.deepStrictEqual([prefixed.OPENAI_BASE_URL, prefixed.ANTHROPIC_BASE_URL], ["https://gw.example/gateway/v1", "https://gw.example/gateway"])
+    assert.deepStrictEqual([plain.OPENAI_BASE_URL, plain.ANTHROPIC_BASE_URL], ["https://gw.example/v1", "https://gw.example"])
+    assert.deepStrictEqual([query, userinfo, unusable], [undefined, undefined, { KEEP: "1" }])
   })
 })

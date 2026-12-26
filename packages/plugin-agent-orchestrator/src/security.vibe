@@ -216,13 +216,26 @@ export interface ModelGatewayConfig {
   readonly token: string
 }
 
+function normalizeModelGatewayBase(raw: string): string | undefined {
+  let parsed: URL
+  try {
+    parsed = new URL(raw.trim())
+  } catch {
+    return undefined
+  }
+  if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username || parsed.password || parsed.search || parsed.hash) return undefined
+  const path = parsed.pathname.replace(/\/+$/u, "").replace(/\/v1$/u, "")
+  return `${parsed.origin}${path}`
+}
+
 export function resolveModelGatewayConfig(
   env: Readonly<Record<string, string | undefined>> = readEnvMap(),
 ): ModelGatewayConfig | undefined {
   const url = env[MODEL_GATEWAY_URL_KEY]?.trim()
   const token = env[MODEL_GATEWAY_TOKEN_KEY]?.trim()
   if (!url || !token) return undefined
-  return { url: url.replace(/\/+$/u, ""), token }
+  const base = normalizeModelGatewayBase(url)
+  return base ? { url: base, token } : undefined
 }
 
 export function applyModelGatewayEnv(
@@ -230,13 +243,15 @@ export function applyModelGatewayEnv(
   config: ModelGatewayConfig | undefined,
 ): Record<string, string> {
   if (!config) return env
+  const base = normalizeModelGatewayBase(config.url)
+  if (!base) return env
   const next: Record<string, string> = { ...env }
   for (const key of MODEL_GATEWAY_EXCLUDED_PROVIDER_KEYS) {
     delete next[key]
   }
-  next.OPENAI_BASE_URL = `${config.url}/v1`
+  next.OPENAI_BASE_URL = `${base}/v1`
   next.OPENAI_API_KEY = config.token
-  next.ANTHROPIC_BASE_URL = config.url
+  next.ANTHROPIC_BASE_URL = base
   next.ANTHROPIC_API_KEY = config.token
   return next
 }
