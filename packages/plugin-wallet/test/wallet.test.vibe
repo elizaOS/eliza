@@ -699,6 +699,19 @@ it.live('Confirm imported accounts from native, keep them across a restart, reco
     foreignSurviving: 401, primaryExport: 409, refusedPreview: 409,
     receipts: ["added", "alreadyHeld"].map((kind) => ({ status: 200, noStore: true, value: { ...healthy, kind } })),
   }))
+  const importedAsk = try promise(() => restored.call(walletPaths.requests, {
+    family: healthy.family, account: healthy.address, recipient: solanaRecipient, amount: "0.1",
+  }))
+  const importedRequest = try Effect.try(() => Schema.decodeUnknownSync(WalletRequestRow)(importedAsk.value))
+  const importedReviewAnswer = try promise(() => restored.call(`${walletPaths.requests}/${importedRequest.id}/review`, {}))
+  const importedReview = try Effect.try(() => Schema.decodeUnknownSync(WalletReview)(importedReviewAnswer.value))
+  const importedDecided = try promise(() => restored.call(`${walletPaths.requests}/${importedRequest.id}/decide`, {
+    decision: "approve", intentId: importedReview.intentId, commitment: importedReview.commitment,
+  }))
+  try Effect.try(() => assert.deepStrictEqual(
+    [importedAsk.status, importedReview.account, importedDecided.status, solana.sent.length],
+    [200, healthy.address, 200, 2],
+  ))
 }, 300_000)
 
 function sent(decided: Answer<WalletDecided>, signed: string) {
