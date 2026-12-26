@@ -1,0 +1,83 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { ElizaError } from "../src/errors.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import {
+  assertMemoriesInProjectOrThrow,
+  projectWorldIdOrThrow,
+  scopeMemoryFilterToProjectOrThrow,
+  scopeMemoryToProjectOrThrow,
+} from "../src/utils/project-memory-scope.vibe"
+
+const AGENT_ID = "550e8400-e29b-41d4-a716-446655440000" as UUID
+
+it.live(
+  "project-memory-scope rejects non-string projectId, accepts case-equivalent UUIDs, ignores prototype worldId, and rejects sparse memories",
+  () =>
+    Effect.promise(async () => {
+      const worldId = projectWorldIdOrThrow(AGENT_ID, "proj-alpha")
+
+      // 1. Non-string projectId fails closed with ElizaError instead of TypeError
+      let caughtNonString: unknown
+      try {
+        scopeMemoryFilterToProjectOrThrow(
+          { roomId: "r1" },
+          { agentId: AGENT_ID, projectId: 123 as unknown as string },
+        )
+      } catch (err) {
+        caughtNonString = err
+      }
+      assert.isTrue(caughtNonString instanceof ElizaError)
+      assert.strictEqual(
+        (caughtNonString as ElizaError).code,
+        "PROJECT_MEMORY_SCOPE_INVALID_PROJECT_ID",
+      )
+
+      // 2. Case-equivalent / padded UUID matches active project world and canonicalizes
+      const upper = worldId.toUpperCase() as UUID
+      const scopedFilter = scopeMemoryFilterToProjectOrThrow(
+        { worldId: ` ${upper} ` as UUID },
+        { agentId: AGENT_ID, projectId: "proj-alpha" },
+      )
+      assert.strictEqual(scopedFilter.worldId, worldId)
+
+      const scopedMemory = scopeMemoryToProjectOrThrow(
+        { worldId: upper },
+        { agentId: AGENT_ID, projectId: "proj-alpha" },
+      )
+      assert.strictEqual(scopedMemory.worldId, worldId)
+
+      const checked = assertMemoriesInProjectOrThrow(
+        [{ worldId: upper }],
+        { agentId: AGENT_ID, projectId: "proj-alpha" },
+      )
+      assert.strictEqual(checked.length, 1)
+
+      // 3. Inherited prototype worldId does not trigger spurious conflict
+      const proto = { worldId: "00000000-0000-0000-0000-000000000000" as UUID }
+      const inheritedFilter = Object.create(proto) as { worldId?: UUID }
+      const resolvedInherited = scopeMemoryFilterToProjectOrThrow(
+        inheritedFilter,
+        { agentId: AGENT_ID, projectId: "proj-alpha" },
+      )
+      assert.strictEqual(resolvedInherited.worldId, worldId)
+
+      // 4. Sparse arrays / nullish entries in assertMemoriesInProject fail closed with ElizaError
+      const sparse = new Array<{ worldId?: UUID | null }>(2)
+      sparse[0] = { worldId }
+      let caughtSparse: unknown
+      try {
+        assertMemoriesInProjectOrThrow(sparse, {
+          agentId: AGENT_ID,
+          projectId: "proj-alpha",
+        })
+      } catch (err) {
+        caughtSparse = err
+      }
+      assert.isTrue(caughtSparse instanceof ElizaError)
+      assert.strictEqual(
+        (caughtSparse as ElizaError).code,
+        "PROJECT_MEMORY_SCOPE_RETRIEVED_WORLD_CONFLICT",
+      )
+    }),
+)
