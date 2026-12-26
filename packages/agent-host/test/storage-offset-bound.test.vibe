@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedStorageOffset } from "../src/storage/index.vibe"
+
+it("NaN storage page offset falls back to the first page", () => {
+  assert.strictEqual(boundedStorageOffset(Number.NaN, 0), 0)
+  assert.strictEqual(boundedStorageOffset(Number.POSITIVE_INFINITY, 0), 0)
+  assert.strictEqual(boundedStorageOffset(undefined, 0), 0)
+  assert.strictEqual(boundedStorageOffset(5, 0), 5)
+})
