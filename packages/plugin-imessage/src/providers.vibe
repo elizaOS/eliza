@@ -92,7 +92,7 @@ export const imessageContextProvider: Provider = defineProvider(imessageContext,
       readonly text: string
       readonly timestamp: number
     }> = []
-    for (let i = recentRaw.length - 1; i >= 0; i -= 1) {
+    for (let i = 0; i < recentRaw.length; i += 1) {
       const msg = recentRaw[i]
       if (!msg.id || seenMessages.has(msg.id)) continue
       seenMessages.add(msg.id)
