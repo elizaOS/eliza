@@ -74,6 +74,10 @@ export interface FormServiceHost {
 
 const indexCacheKey = "form:sessions:index"
 
+function snapshotRef(ref: FormReference): FormReference {
+  return { ownerId: ref.ownerId, sessionId: ref.sessionId }
+}
+
 effect function sessionKey(ref: FormReference) {
   if (ref.ownerId === "") throw new MissingFormIdentity({ field: "owner" })
   if (ref.sessionId === "") throw new MissingFormIdentity({ field: "session" })
@@ -86,7 +90,8 @@ effect function verifyOwner(ref: FormReference, session: FormSession) {
   }
 }
 
-export effect function readForm(ref: FormReference) {
+export effect function readForm(input: FormReference) {
+  const ref = snapshotRef(input)
   const key = try sessionKey(ref)
   provide stored(key) {
     const session = try (try Machine).get()
@@ -95,26 +100,35 @@ export effect function readForm(ref: FormReference) {
   }
 }
 
-export effect function startFormSession(ref: FormReference, definition: {
+export effect function startFormSession(input: FormReference, definition: {
   readonly formId: string
   readonly fields: readonly string[]
   readonly required: readonly string[]
   readonly deadline: number
 }) {
+  const ref = snapshotRef(input)
+  const formId = definition.formId
+  const fields = [...definition.fields]
+  const required = [...definition.required]
+  const deadline = definition.deadline
   const key = try sessionKey(ref)
   provide stored(key) {
     return try (try Machine).receive({
       type: "startForm",
       ownerId: ref.ownerId,
-      formId: definition.formId,
-      visible: [...new Set(definition.fields)],
-      required: [...new Set(definition.required)],
-      deadline: definition.deadline,
+      formId,
+      visible: [...new Set(fields)],
+      required: [...new Set(required)],
+      deadline,
     })
   }
 }
 
-export effect function editForm(ref: FormReference, version: number, edit: FormEdit) {
+export effect function editForm(input: FormReference, version: number, inputEdit: FormEdit) {
+  const ref = snapshotRef(input)
+  const edit: FormEdit = inputEdit.type === "recordAnswer"
+    ? { ...inputEdit, visible: [...inputEdit.visible], required: [...inputEdit.required] }
+    : { ...inputEdit }
   const key = try sessionKey(ref)
   const at = try Clock.currentTimeMillis
   provide stored(key) {
@@ -124,7 +138,8 @@ export effect function editForm(ref: FormReference, version: number, edit: FormE
   }
 }
 
-export effect function expireFormSession(ref: FormReference) {
+export effect function expireFormSession(input: FormReference) {
+  const ref = snapshotRef(input)
   const key = try sessionKey(ref)
   const at = try Clock.currentTimeMillis
   provide stored(key) {
