@@ -4,6 +4,17 @@ import { ElizaError } from "../errors.vibe"
 import type { TokenUsage } from "../types/model.vibe"
 import { formatError } from "./errors.vibe"
 
+module node {
+  /** @throws {never} */
+  export function ownProp(record: object, key: string): unknown {
+    return Object.hasOwn(record, key)
+      ? (record as Record<string, unknown>)[key]
+      : undefined
+  }
+}
+
+import { ownProp } from node
+
 const TRANSIENT_MODEL_ERROR_PATTERNS = [
   "service temporarily unavailable",
   "temporarily unavailable",
@@ -106,14 +117,20 @@ export function modelOutputIncompleteEvidence(error: unknown):
       continue
     }
     const usage: Partial<TokenUsage> = {}
-    if (c.usage && typeof c.usage === "object") {
+    if (c.usage && typeof c.usage === "object" && !Array.isArray(c.usage)) {
       for (const key of TOKEN_USAGE_KEYS) {
-        const count = (c.usage as Record<string, unknown>)[key]
+        const count = ownProp(c.usage, key)
         if (typeof count === "number" && Number.isFinite(count) && count >= 0) {
           usage[key] = count
         }
       }
     }
+    const provider = typeof c.provider === "string" && c.provider.trim().length > 0
+      ? c.provider
+      : undefined
+    const model = typeof c.model === "string" && c.model.trim().length > 0
+      ? c.model
+      : undefined
     return {
       finishReason: c.finishReason,
       ...(typeof c.emptyVisibleOutput === "boolean"
@@ -122,8 +139,8 @@ export function modelOutputIncompleteEvidence(error: unknown):
       ...(c.finishReasonSource === "cloud-chat-completions"
         ? { finishReasonSource: c.finishReasonSource }
         : {}),
-      ...(typeof c.provider === "string" ? { provider: c.provider } : {}),
-      ...(typeof c.model === "string" ? { model: c.model } : {}),
+      ...(provider !== undefined ? { provider } : {}),
+      ...(model !== undefined ? { model } : {}),
       ...(c.maxTokens === null
           || (typeof c.maxTokens === "number"
             && Number.isFinite(c.maxTokens)
@@ -268,13 +285,15 @@ function providerMessageFromBody(body: string): string | undefined {
       error?: { message?: unknown } | string
       detail?: unknown
     }
-    if (typeof parsed !== "object" || parsed === null) return undefined
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined
     const candidates = [
-      parsed.message,
-      typeof parsed.error === "object" && parsed.error !== null
-        ? parsed.error.message
-        : parsed.error,
-      parsed.detail,
+      ownProp(parsed, "message"),
+      typeof ownProp(parsed, "error") === "object"
+        && ownProp(parsed, "error") !== null
+        && !Array.isArray(ownProp(parsed, "error"))
+        ? ownProp(ownProp(parsed, "error") as object, "message")
+        : ownProp(parsed, "error"),
+      ownProp(parsed, "detail"),
     ]
     for (const candidate of candidates) {
       if (typeof candidate === "string" && candidate.trim().length > 0) {
@@ -310,7 +329,7 @@ export function modelProviderErrorDetail(
     }
     if (url === undefined) {
       const rawUrl = (node as { url?: unknown }).url
-      if (typeof rawUrl === "string" && rawUrl.length > 0) url = rawUrl
+      if (typeof rawUrl === "string" && rawUrl.trim().length > 0) url = rawUrl.trim()
     }
   }
   if (
@@ -427,8 +446,10 @@ export function isProviderContextOverflowError(error: unknown): boolean {
 }
 
 export function isProviderContextOverflowFailure(error: unknown): boolean {
-  return (
-    (error instanceof ElizaError && error.code === PROVIDER_CONTEXT_OVERFLOW)
-    || isProviderContextOverflowError(error)
-  )
+  for (const node of modelErrorChain(error, Number.POSITIVE_INFINITY)) {
+    if ((node as { code?: unknown }).code === PROVIDER_CONTEXT_OVERFLOW) {
+      return true
+    }
+  }
+  return isProviderContextOverflowError(error)
 }
