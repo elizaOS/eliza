@@ -1,0 +1,19 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { getProvidedApiToken, tokenMatches } from "../src/security/request-token.vibe"
+
+it("getProvidedApiToken refuses C1 controls and tokenMatches matches no empty expected token (spec/core/privacy.md, \"Story: Publish scrub completion only after durable privacy work\")", () => {
+  assert.deepStrictEqual(
+    [
+      getProvidedApiToken({ headers: { "x-api-key": "abc\u0085def" } }),
+      getProvidedApiToken({ headers: { "x-api-key": "abc\u009fdef" } }),
+      getProvidedApiToken({ headers: { authorization: "Bearer abc\u0080def" } }),
+      getProvidedApiToken({ headers: { "x-api-key": "plain-token_123" } }),
+      tokenMatches("", ""),
+      tokenMatches("", "provided"),
+      tokenMatches("secret-123", "secret-123"),
+      tokenMatches("secret-123", ""),
+    ],
+    [null, null, null, "plain-token_123", false, false, true, false],
+  )
+})
