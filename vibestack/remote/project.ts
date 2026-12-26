@@ -280,7 +280,8 @@ export function admitsRun(o: { held: number; total: number; bytes: number; runni
  * they all sit in holds, setups and what no reservation names included.
  */
 export function heldByRuns(runs: readonly { readonly reserved: number; readonly holds: number }[], sliceHolds: number): number {
-  return Math.max(sliceHolds, runs.reduce((sum, run) => sum + Math.max(run.reserved, run.holds), 0));
+  const held = (bytes: number) => Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  return Math.max(held(sliceHolds), runs.reduce((sum, run) => sum + Math.max(held(run.reserved), held(run.holds)), 0));
 }
 
 export const SHIMMED = ["pnpm", "npx", "pnpx", "vsr"] as const;
