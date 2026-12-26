@@ -1,0 +1,33 @@
+// spec/cloud/shared/types.md, "Story: Speak one refusal language"; spec/cloud/shared/types.md, "Retry-After never sends a client back before its retry time"
+import { assert, it } from "@effect/vitest"
+import { refused, refusalResponse } from "../src/http/refusal.vibe"
+
+it.effect("refused and refusalResponse handle non-integer, non-finite, and overflowing retry timestamps without RangeError", effect () => {
+  // Fractional retryAt and now must not throw RangeError in exact_cloud__shared__types
+  const fractional = refused("RateLimited", "NoReason", 1_700_000_001_500.4)
+  const fractionalResp = refusalResponse(fractional.refusal, 1_700_000_000_000.2)
+  assert.strictEqual(fractionalResp.status, 429)
+  assert.strictEqual(fractionalResp.headers["retry-after"], "2")
+
+  // Non-finite retryAt (Infinity / NaN) must fail safely to NoWait instead of crashing refusalResponse
+  const inf = refused("ServiceUnavailable", "NoReason", Number.POSITIVE_INFINITY)
+  assert.strictEqual(inf.refusal.wait.tag, "NoWait")
+  const infResp = refusalResponse(inf.refusal, 1_700_000_000_000)
+  assert.strictEqual(infResp.status, 503)
+  assert.isUndefined(infResp.headers["retry-after"])
+
+  // Near-MAX_SAFE_INTEGER retryAt must not throw RangeError when computing retryAfterSeconds
+  const hugeResp = refusalResponse(
+    { code: "RateLimited", reason: "NoReason", wait: { tag: "RetryAt", retryAtMs: Number.MAX_SAFE_INTEGER } },
+    0,
+  )
+  assert.strictEqual(hugeResp.status, 429)
+  assert.strictEqual(hugeResp.headers["retry-after"], String(Math.ceil(Number.MAX_SAFE_INTEGER / 1000)))
+
+  // AllowanceExhausted with non-finite or negative resetsAt normalizes to a safe non-negative integer
+  const badReset = refused("AllowanceExhausted", "NoReason", Number.NaN)
+  assert.strictEqual(badReset.refusal.wait.tag, "ResetsAt")
+  if (badReset.refusal.wait.tag === "ResetsAt") {
+    assert.strictEqual(badReset.refusal.wait.resetsAtMs, 0)
+  }
+})

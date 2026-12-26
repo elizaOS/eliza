@@ -18,9 +18,32 @@ export function wireName(name: string): string {
   return name.replace(/(?<=[a-z0-9])(?=[A-Z])/g, "_").toLowerCase()
 }
 
+function safeCeilMillis(value: number): number | undefined {
+  if (!Number.isFinite(value)) return undefined
+  const rounded = Math.ceil(value)
+  if (rounded <= 0) return undefined
+  return Math.min(rounded, Number.MAX_SAFE_INTEGER)
+}
+
+function safeFloorMillis(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0
+  return Math.min(Math.floor(value), Number.MAX_SAFE_INTEGER)
+}
+
+function safeRetryAfterSeconds(retryAtMs: number, now: number): number | undefined {
+  const at = safeCeilMillis(retryAtMs)
+  if (at === undefined) return undefined
+  const current = safeFloorMillis(now)
+  if (at <= current) return 1
+  const delta = at - current
+  if (delta > Number.MAX_SAFE_INTEGER - 1000) return Math.ceil(delta / 1000)
+  return retryAfterSeconds(at, current)
+}
+
 export function refused(code: RefusalCode, reason: RefusalReason = "NoReason", retryAt = 0): Refused {
-  const refusal = code === "AllowanceExhausted" ? refuseAllowance(retryAt)
-    : retryAt > 0 ? refuseUntilFor(code, reason, retryAt)
+  const safeAt = safeCeilMillis(retryAt)
+  const refusal = code === "AllowanceExhausted" ? refuseAllowance(safeAt ?? 0)
+    : safeAt !== undefined ? refuseUntilFor(code, reason, safeAt)
     : reason === "NoReason" ? refuse(code) : refuseFor(code, reason)
   return new Refused({ refusal })
 }
@@ -41,8 +64,9 @@ export function refusalBody(value: Refusal): RefusalBody {
 
 export function refusalResponse(value: Refusal, now: number): HttpServerResponse.HttpServerResponse {
   const status = statusOf(value.code)
-  const retryAfter = value.wait.tag === "RetryAt" && (status === 429 || status === 503)
-    ? String(retryAfterSeconds(value.wait.retryAtMs, now)) : undefined
+  const seconds = value.wait.tag === "RetryAt" && (status === 429 || status === 503)
+    ? safeRetryAfterSeconds(value.wait.retryAtMs, now) : undefined
+  const retryAfter = seconds === undefined ? undefined : String(seconds)
   return HttpServerResponse.jsonUnsafe(refusalBody(value), {
     status,
     headers: {
