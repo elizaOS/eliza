@@ -1670,3 +1670,31 @@ it.live(`Hear Maps answer in its own words and isolate navigation relays per run
     isolated: [200, 409],
   }))
 })
+
+it.effect('A slow earlier Maps capabilities answer cannot overwrite the offer a later refresh cached (spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports")', effect () => {
+  const gate = try Deferred.make<void>()
+  let calls = 0
+  const body = (region: string) => ({
+    available: true, providerId: "google", attribution: "Google Maps Platform via Eliza Cloud",
+    regions: [{ name: region }],
+    capabilities: { modes: ["walk"], alternatives: true, traffic: "none" },
+  })
+  const link: MapsCloudLink = {
+    async request() {
+      const call = ++calls
+      if (call === 1) await runPromise(Deferred.await(gate))
+      return { kind: "answered" as const, status: 200, body: body(call === 1 ? "Old Region" : "New Region") }
+    },
+  }
+  const service = mapsService(link)
+  const slow = fork service.offer()
+  try sleep("10 millis")
+  const fresh = try service.offer(true)
+  try Deferred.succeed(gate, undefined)
+  const late = try join slow
+  const cached = try service.offer()
+  try Effect.try(() => assert.deepStrictEqual(
+    { fresh: fresh?.regions, late: late?.regions, cached: cached?.regions, calls },
+    { fresh: ["New Region"], late: ["Old Region"], cached: ["New Region"], calls: 2 },
+  ))
+})
