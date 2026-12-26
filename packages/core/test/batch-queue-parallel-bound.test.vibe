@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedBatchQueueParallel } from "../src/utils/batch-queue.vibe"
+
+it("NaN batch queue parallelism bound falls back to the default", () => {
+  assert.strictEqual(boundedBatchQueueParallel(Number.NaN, 10), 10)
+  assert.strictEqual(boundedBatchQueueParallel(Number.POSITIVE_INFINITY, 10), 10)
+  assert.strictEqual(boundedBatchQueueParallel(undefined, 10), 10)
+  assert.strictEqual(boundedBatchQueueParallel(4, 10), 4)
+})
