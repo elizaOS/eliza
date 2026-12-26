@@ -1,5 +1,5 @@
 // spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
-import { decoded, nativeCall, nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, decoded, nativeCall, nativeReply, settled } from "./bridge.vibe"
 import type { ClockAlertsAccess, ClockAlertsClient, ClockAlertsPlugin, ClockAlertTap } from "./definitions/clock-alerts.ts"
 
 export type * from "./definitions/clock-alerts.ts"
@@ -33,11 +33,17 @@ effect function openAccess(name: string, plugin: ClockAlertsPlugin, access: Cloc
   return try nativeCall(name, "requestPermissions", () => plugin.requestPermissions({ permissions: ["notifications"] }))
 }
 
+effect function consumeTap(name: string, plugin: ClockAlertsPlugin, token: string) {
+  if (/[\s\u0000-\u001f\u007f]/.test(token))
+    throw new MalformedReply({ plugin: name, method: "consumeTap", issue: "A clock alert tap token must name the tapped notice exactly." })
+  return try nativeCall(name, "consumeTap", () => plugin.consumeTap({ token }))
+}
+
 export function clockAlertsClient(plugin: ClockAlertsPlugin = clockAlertsPlugin(), name = "ElizaClockAlerts"): ClockAlertsClient {
   return {
     reconcile: (projection) => settled(nativeReply(name, "reconcile", Delivery, () => plugin.reconcile(projection))),
     pendingTap: () => settled(pendingTap(name, plugin)),
-    consumeTap: (token) => settled(nativeCall(name, "consumeTap", () => plugin.consumeTap({ token }))).then(() => undefined),
+    consumeTap: (token) => settled(consumeTap(name, plugin, token)).then(() => undefined),
     openAccess: (access) => settled(openAccess(name, plugin, access)).then(() => undefined),
     onOpen: (listener) => plugin.addListener("clockAlertOpen", listener),
   }
