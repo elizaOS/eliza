@@ -151,11 +151,16 @@ function recapAnswer(pages: readonly { readonly account: string; readonly page: 
   const messages: RecapLetter[] = []
   let chars = 2
   for (const letter of candidates) {
-    chars += JSON.stringify(letter).length + 1
-    if (chars > recapEvidenceLimit || messages.length === limit) {
+    if (messages.length === limit) {
       omitted = true
       break
     }
+    const size = JSON.stringify(letter).length + 1
+    if (chars + size > recapEvidenceLimit) {
+      omitted = true
+      continue
+    }
+    chars += size
     messages.push(letter)
   }
   return { kind: "recap", messages, complete: recapPageComplete(hasNextPage, omitted) }

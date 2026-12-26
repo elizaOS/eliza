@@ -975,6 +975,10 @@ it.effect(`Read managed mail through the device's broker when the host names one
   const shortened = try managedInboxRead(client, range)
   assert.deepEqual(shortened.kind === "recap" && [shortened.complete, shortened.messages.map(({ id, snippet }) => [id, snippet.length])],
     [false, [["sent", 500], ["archived", "About archived".length]]])
+  cloud.state.pages.set("", { messages: [{ ...outgoing, from: `${"Long Sender ".repeat(400)}<ana@example.com>` }, incoming], next: null, history: "41" })
+  const afterOversized = try managedInboxRead(client, range)
+  assert.deepEqual(afterOversized.kind === "recap" && [afterOversized.complete, afterOversized.messages.map(({ id }) => id)], [false, ["archived"]],
+    "a recap letter too large for the evidence limit omits only itself, not every later letter")
   const asked = fake.sent.length
   const changeRes = try Effect.result(brokerTransport(endpoint, heldBearer, fake.layer).request("/api/v1/eliza/google/disconnect", { body: { connectionId: "grant-a" } }))
   assert.deepEqual(Result.isFailure(changeRes) ? changeRes.failure : undefined, new MailProtocolFailed({ code: "http", status: 403, reason: "changes_off" }))
