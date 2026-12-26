@@ -331,4 +331,92 @@ describe("WP1 Identity: second factor", () => {
       }
     ))
   }))
+
+  it.live("Public MFA SMS send throttles unknown and TOTP-only challenges per IP without spending destination or global SMS budget on dead challenges (spec/cloud/identity/codeChallenges.md, \"Sending is limited per client address and per destination, and SMS by a deployment-wide hourly budget\")", () => scoped(effect {
+    const cloud = try testCloud({
+      edit: (profile) => ({
+        ...profile,
+        environments: {
+          ...profile.environments,
+          staging: {
+            ...profile.environments.staging,
+            signIn: { ...profile.environments.staging.signIn, smsHourlyBudget: 4 }
+          }
+        }
+      })
+    })
+    const probeStatuses: Array<string> = []
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      probeStatuses.push(refusal(try cloud.call("/api/v1/auth/mfa/sms/send", { json: { challengeId: `unknown-${attempt}` } })))
+    }
+    try cloud.store.transaction((tx) => tx.query("DELETE FROM rate_windows WHERE key LIKE 'codeSmsSendPerIp|%'"))
+
+    const phone = "+15555550201"
+    const first = try signedIn(cloud, "budget-victim@example.com")
+    const token = first.accessToken
+    try asOwner(cloud, token, "/api/v1/auth/mfa/sms/enroll", { phone })
+    const setupCode = try latestCode(cloud, phone)
+    try asOwner(cloud, token, "/api/v1/auth/mfa/sms/confirm", { code: setupCode })
+
+    const c1 = (try signInAgain(cloud, "budget-victim@example.com")) as Challenge
+    const sent1 = try cloud.call("/api/v1/auth/mfa/sms/send", { json: { challengeId: c1.challengeId } })
+    const code1 = try latestCode(cloud, phone)
+    const completed1 = try cloud.call("/api/v1/auth/mfa/complete", { json: { challengeId: c1.challengeId, method: "sms", code: code1 } })
+    const storedAfterComplete = (try cloud.store.transaction((tx) => tx.query("SELECT challenge_id FROM second_factors WHERE sms_phone = $1", [phone])))[0]?.challenge_id ?? null
+
+    try cloud.store.transaction((tx) => tx.query("DELETE FROM rate_windows WHERE key LIKE 'codeSmsSendPerIp|%'"))
+    const replayCompleted = refusal(try cloud.call("/api/v1/auth/mfa/sms/send", { json: { challengeId: c1.challengeId } }))
+
+    const c2 = (try signInAgain(cloud, "budget-victim@example.com")) as Challenge
+    const sent2 = try cloud.call("/api/v1/auth/mfa/sms/send", { json: { challengeId: c2.challengeId } })
+    const code2 = try latestCode(cloud, phone)
+    const wrong2 = code2 === "000000" ? "111111" : "000000"
+    let lockResponse = ""
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      lockResponse = refusal(try cloud.call("/api/v1/auth/mfa/complete", { json: { challengeId: c2.challengeId, method: "sms", code: wrong2 } }))
+    }
+    try cloud.store.transaction((tx) => tx.query("DELETE FROM rate_windows WHERE key LIKE 'codeSmsSendPerIp|%'"))
+    const lockedReplays: Array<string> = []
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      lockedReplays.push(refusal(try cloud.call("/api/v1/auth/mfa/sms/send", { json: { challengeId: c2.challengeId } })))
+    }
+    const rejectedEnroll = refusal(try asOwner(cloud, token, "/api/v1/auth/mfa/sms/enroll", { phone: "+15555550202" }))
+
+    try cloud.store.transaction((tx) => tx.query("DELETE FROM rate_windows WHERE key LIKE 'codeSmsSendPerIp|%'"))
+    const c3 = (try signInAgain(cloud, "budget-victim@example.com")) as Challenge
+    const legitimateAfterReplays = try cloud.call("/api/v1/auth/mfa/sms/send", { json: { challengeId: c3.challengeId } })
+    const budgetExhaustedOnFifth = refusal(try cloud.call("/api/v1/auth/mfa/sms/send", { json: { challengeId: c3.challengeId } }))
+
+    try check(() => assert.deepStrictEqual(
+      {
+        probeStatuses,
+        sent1: sent1.status,
+        completed1: completed1.status,
+        storedAfterComplete,
+        replayCompleted,
+        sent2: sent2.status,
+        lockResponse,
+        lockedReplays,
+        rejectedEnroll,
+        legitimateAfterReplays: legitimateAfterReplays.status,
+        budgetExhaustedOnFifth
+      },
+      {
+        probeStatuses: [
+          ...Array(5).fill("401 authentication_required credential_unknown"),
+          "429 rate_limited cloud_gate_rate_limited"
+        ],
+        sent1: 200,
+        completed1: 200,
+        storedAfterComplete: null,
+        replayCompleted: "401 authentication_required credential_unknown",
+        sent2: 200,
+        lockResponse: "403 access_denied challenge_locked",
+        lockedReplays: Array(3).fill("403 access_denied challenge_locked"),
+        rejectedEnroll: "428 fresh_session_required",
+        legitimateAfterReplays: 200,
+        budgetExhaustedOnFifth: "503 service_unavailable"
+      }
+    ))
+  }))
 })
