@@ -14,6 +14,17 @@ export const FFI_EXPORTS_VERSION_SCRIPT =
  * @param {string[]} argv
  * @returns {{abi: string, out: string, espeakDir: string, ffiExportsOnly: boolean}}
  */
+export function buildFlagText(value) {
+  return String(value).replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim();
+}
+
+export function abiText(value) {
+  const plain = buildFlagText(value).toLowerCase();
+  if (plain === "arm64_v8a" || plain === "arm64-v8a") return "arm64-v8a";
+  if (plain === "x86_64" || plain === "x86-64") return "x86_64";
+  return plain;
+}
+
 export function parseStageElizaVoiceArgs(argv) {
   const out = {
     abi: "arm64-v8a",
@@ -22,11 +33,20 @@ export function parseStageElizaVoiceArgs(argv) {
     ffiExportsOnly: false,
   };
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--abi") out.abi = argv[++i];
-    else if (argv[i] === "--out") out.out = path.resolve(argv[++i]);
-    else if (argv[i] === "--espeak-dir")
-      out.espeakDir = path.resolve(argv[++i]);
-    else if (argv[i] === "--ffi-exports-only") out.ffiExportsOnly = true;
+    const raw = buildFlagText(argv[i]);
+    const eq = raw.indexOf("=");
+    const flag = (eq === -1 ? raw : raw.slice(0, eq)).toLowerCase().replace(/_/g, "-");
+    const inline = eq === -1 ? undefined : raw.slice(eq + 1);
+    const value = () => {
+      const plain = buildFlagText(inline ?? argv[++i] ?? "");
+      if (!plain) throw new Error(`missing value for ${flag}`);
+      return plain;
+    };
+    if (flag === "--abi") out.abi = abiText(value());
+    else if (flag === "--out") out.out = path.resolve(value());
+    else if (flag === "--espeak-dir")
+      out.espeakDir = path.resolve(value());
+    else if (flag === "--ffi-exports-only") out.ffiExportsOnly = inline === undefined || buildFlagText(inline).toLowerCase() !== "false";
     else throw new Error(`unknown argument ${argv[i]}`);
   }
   return out;
@@ -42,12 +62,14 @@ export function parseStageElizaVoiceArgs(argv) {
  * @returns {{buildDir: string, versionScript: string | null, configureFlags: string[]}}
  */
 export function elizaVoiceBuildFlags({
-  abi,
-  ffiExportsOnly,
+  abi: rawAbi,
+  ffiExportsOnly: rawFfiExportsOnly,
   cacheRoot,
 }) {
+  const abi = abiText(rawAbi);
+  const ffiExportsOnly = rawFfiExportsOnly === true || buildFlagText(rawFfiExportsOnly).toLowerCase() === "true";
   const buildDir = path.join(
-    cacheRoot,
+    buildFlagText(cacheRoot),
     ffiExportsOnly ? `${abi}-ffi-exports` : abi,
   );
   const linker = ["-Wl,-z,max-page-size=16384"];
