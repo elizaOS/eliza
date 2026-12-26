@@ -1,0 +1,22 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  getConnectorAccountCatalogEntry,
+  normalizeConnectorCatalogId,
+} from "../src/connector-account-catalog.vibe"
+
+describe("getConnectorAccountCatalogEntry", () => {
+  it("reads an underscored connector id as the catalog entry it names", () => {
+    assert.strictEqual(normalizeConnectorCatalogId("google_workspace"), "google-workspace")
+    assert.strictEqual(
+      getConnectorAccountCatalogEntry("google_workspace")?.connectorId,
+      "google",
+    )
+    assert.strictEqual(
+      getConnectorAccountCatalogEntry("plugin_google")?.connectorId,
+      "google",
+    )
+    assert.strictEqual(getConnectorAccountCatalogEntry("google-workspace")?.connectorId, "google")
+    assert.strictEqual(getConnectorAccountCatalogEntry("unknown_connector"), null)
+  })
+})
