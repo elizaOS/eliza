@@ -1,0 +1,13 @@
+// spec/signal/conversation.md, "A conversation holds its kind, membership, request and safety states, read state, disappearing timer, reply target, delete review and change attempt"
+import { assert, it } from "@effect/vitest"
+import { SignalGroupMemberWire } from "../src/wire.schema.vibe"
+
+it("no Signal group member is listed carrying a present name or phone of blanks", () => {
+  const member = { aci: "aci-123", role: "member" }
+  const decode = Schema.decodeUnknownOption(SignalGroupMemberWire)
+  assert.isTrue(Option.isNone(decode({ ...member, name: "" })))
+  assert.isTrue(Option.isNone(decode({ ...member, phone: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...member, name: "\t", phone: "+15551234567" })))
+  assert.isTrue(Option.isSome(decode(member)))
+  assert.isTrue(Option.isSome(decode({ ...member, name: "Ada", phone: "+15551234567", role: "admin" })))
+})
