@@ -1347,7 +1347,7 @@ export class IMessageService extends Service implements IIMessageService {
         runtime: this.runtime,
         transport: this.settings.transport,
         blooioApiKey: this.settings.blooioApiKey,
-        blooioFrom: this.settings.blooioChannelId ?? this.settings.blooioFromNumber,
+        blooioFrom: this.settings.blooioFromNumber ?? this.settings.blooioChannelId,
         blooioApiBaseUrl: this.blooioApiBaseUrl,
         nativeExecutor: this.nativeExecutor,
         tracker: this.deliveryTracker,
