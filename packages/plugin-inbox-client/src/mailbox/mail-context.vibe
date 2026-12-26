@@ -61,7 +61,7 @@ export effect function reviewMailContext(source: MailContextSource, destination:
   const copy = structuredClone({ source, destination })
   const admitted = handoffReviewable({
     sourceNamed: source.accountId !== "" && source.messageId !== "" && source.revision !== "",
-    destinationNamed: destination.sessionId !== "" && destination.agentId !== "",
+    destinationNamed: destination.ownerId !== "" && destination.agentId !== "" && destination.sessionId !== "" && destination.origin !== "",
     sourceBytes: utf8Length(JSON.stringify(copy.source)),
   })
   if (!admitted) throw new MailContextRefused({ reason: utf8Length(JSON.stringify(copy.source)) > handoffMaxBytes ? "too-large" : "unselected" })
