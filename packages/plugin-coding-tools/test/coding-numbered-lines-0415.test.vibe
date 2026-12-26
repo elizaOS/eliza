@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { formatNumberedLines } from "../src/lib/format.vibe"
+
+it("numbered lines carry no carriage return or phantom final line", () => {
+  assert.strictEqual(formatNumberedLines("alpha\r\nbeta\r\n", 1), "1|alpha\n2|beta")
+  assert.strictEqual(formatNumberedLines("alpha\n\n", 5), "5|alpha\n6|")
+  assert.strictEqual(formatNumberedLines("", 1), "1|")
+})

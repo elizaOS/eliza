@@ -294,7 +294,8 @@ export function finalLineEnding(text: string): "crlf" | "lf" | "none" {
 
 export function formatNumberedLines(text: string, startLineOneBased: number): string {
   const lines = text.split("\n")
-  return lines.map((line, idx) => `${startLineOneBased + idx}|${line}`).join("\n")
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop()
+  return lines.map((line, idx) => `${startLineOneBased + idx}|${line.endsWith("\r") ? line.slice(0, -1) : line}`).join("\n")
 }
 
 export function formatCompactEditDiff(
