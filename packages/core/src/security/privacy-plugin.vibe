@@ -4,13 +4,64 @@ import { LOCAL_PII_REDACTION_ENABLED_SETTING } from "./entity-recognizer.vibe"
 import { PII_SWAP_ENABLED_SETTING } from "./pii-pseudonymizer.vibe"
 import { SECRET_SWAP_ENABLED_SETTING } from "./secret-swap.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function privacyModeText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function privacyModeSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const privacyModeValueIdFields = new Set(["kind", "mode", "type", "source"])
+const privacyModeValueSourceFields = new Set([])
+export function privacyModeValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (privacyModeValueIdFields.has(field)) return privacyModeText(value)
+    if (privacyModeValueSourceFields.has(field)) return privacyModeSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(privacyModeValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = privacyModeText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (privacyModeValueIdFields.has(field) || privacyModeValueSourceFields.has(field)) ? field : clean
+      const cleaned = privacyModeValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function privacyModeName(value: unknown): string {
+  return typeof value === "string" ? privacyModeText(value) : ""
+}
+
 export interface PrivacyMode {
   readonly secretSwap: boolean
   readonly piiSwap: boolean
   readonly localPiiRedaction?: boolean
 }
 
-export function privacyPlugin(mode: PrivacyMode): Plugin {
+export function privacyPlugin(rawMode: PrivacyMode): Plugin {
+  const mode = privacyModeValue(rawMode) as PrivacyMode
   return {
     name: "@elizaos/core/privacy",
     description: "Swap credentials, contacts and names out of model input in the launch's mode",
@@ -20,7 +71,7 @@ export function privacyPlugin(mode: PrivacyMode): Plugin {
       ...(mode.localPiiRedaction === undefined ? {} : { [LOCAL_PII_REDACTION_ENABLED_SETTING]: mode.localPiiRedaction }),
     },
     init: (config, runtime) => {
-      for (const [key, value] of Object.entries(config)) runtime.setSetting(key, value)
+      for (const [key, value] of Object.entries(privacyModeValue(config) as Record<string, unknown>)) (privacyModeValue(runtime) as typeof runtime).setSetting(key, value)
     },
   }
 }
