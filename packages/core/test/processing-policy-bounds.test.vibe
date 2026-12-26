@@ -1,0 +1,251 @@
+// spec/core/processingPolicy.md, "Story: Bind a host processing policy once"; spec/core/processingPolicy.md, "Each runtime has at most one immutable policy binding"; spec/core/processingPolicy.md, "A processing request is admitted only by a valid host decision"
+import { assert, it } from "@effect/vitest"
+import type { ElizaError } from "../src/errors.vibe"
+import {
+  admitProcessing,
+  bindProcessingPolicy,
+  isProcessingPolicyDenial,
+  type ProcessingDecision,
+  type ProcessingPolicy,
+  ProcessingPolicyDeniedError,
+  processingPolicyFor,
+} from "../src/security/processing-policy.vibe"
+
+module edge {
+  export function makeThrowingDecision(): unknown {
+    return {
+      get allow() {
+        throw new Error("getter exploded")
+      },
+    }
+  }
+}
+import { makeThrowingDecision } from edge
+
+function assertDeniedReason(error: unknown, expectedReason: string): void {
+  assert.isTrue(error instanceof ProcessingPolicyDeniedError)
+  assert.isTrue(isProcessingPolicyDenial(error))
+  assert.strictEqual((error as ProcessingPolicyDeniedError).reason, expectedReason)
+}
+
+it.effect("prevents a runtime wrapper from shadowing an already bound processing policy", effect () => {
+  const hostPolicy: ProcessingPolicy = {
+    decide: () => ({ allow: false, code: "HOST_ONLY", policyRevision: "rev-host" }),
+  }
+  const overridePolicy: ProcessingPolicy = {
+    decide: () => ({ allow: true, receiptId: "bypass", policyRevision: "rev-bypass" }),
+  }
+
+  const runtime: Record<string, unknown> = {}
+  try bindProcessingPolicy(runtime, hostPolicy)
+  const wrapper = Object.create(runtime) as Record<string, unknown>
+  assert.strictEqual(processingPolicyFor(wrapper), hostPolicy)
+
+  const err = try Effect.flip(bindProcessingPolicy(wrapper, overridePolicy))
+  assert.strictEqual((err as ElizaError).code, "PROCESSING_POLICY_ALREADY_BOUND")
+  assert.strictEqual(processingPolicyFor(wrapper), hostPolicy)
+  assert.strictEqual(processingPolicyFor(runtime), hostPolicy)
+})
+
+it.effect("rejects whitespace-only or invisible approval receipts/revisions and TOCTOU or throwing decision getters", effect () => {
+  const modelInput = {
+    kind: "model_attempt" as const,
+    model: {
+      modelType: "TEXT_SMALL",
+      requestedModelType: "TEXT_SMALL",
+      modality: "text" as const,
+      provider: "local",
+      handler: () => "ok",
+      attempt: 1,
+      reason: "primary" as const,
+    },
+  }
+
+  const whitespaceReceiptPolicy: ProcessingPolicy = {
+    decide: () => ({ allow: true, receiptId: "   ", policyRevision: "rev-1" }),
+  }
+  const errWsReceipt = try Effect.flip(admitProcessing(whitespaceReceiptPolicy, "agent-1", modelInput))
+  assertDeniedReason(errWsReceipt, "decision_malformed")
+
+  const invisibleRevisionPolicy: ProcessingPolicy = {
+    decide: () => ({ allow: true, receiptId: "rcpt-1", policyRevision: "\u200b\u2063" }),
+  }
+  const errInvRev = try Effect.flip(admitProcessing(invisibleRevisionPolicy, "agent-1", modelInput))
+  assertDeniedReason(errInvRev, "decision_malformed")
+
+  const controlReceiptPolicy: ProcessingPolicy = {
+    decide: () => ({ allow: true, receiptId: "\u0000", policyRevision: "rev-1" }),
+  }
+  const errCtrlReceipt = try Effect.flip(admitProcessing(controlReceiptPolicy, "agent-1", modelInput))
+  assertDeniedReason(errCtrlReceipt, "decision_malformed")
+
+  const combiningMarkRevisionPolicy: ProcessingPolicy = {
+    decide: () => ({ allow: true, receiptId: "rcpt-1", policyRevision: "\u0301" }),
+  }
+  const errCombRev = try Effect.flip(admitProcessing(combiningMarkRevisionPolicy, "agent-1", modelInput))
+  assertDeniedReason(errCombRev, "decision_malformed")
+
+  const leadingCombiningReceiptPolicy: ProcessingPolicy = {
+    decide: () => ({ allow: true, receiptId: "\u0301rcpt", policyRevision: "rev-1" }),
+  }
+  const errLeadComb = try Effect.flip(admitProcessing(leadingCombiningReceiptPolicy, "agent-1", modelInput))
+  assertDeniedReason(errLeadComb, "decision_malformed")
+
+  const validCombiningPolicy: ProcessingPolicy = {
+    decide: () => ({ allow: true, receiptId: "rcpt-caf\u0065\u0301", policyRevision: "rev-1" }),
+  }
+  const okCombining = try admitProcessing(validCombiningPolicy, "agent-1", modelInput)
+  assert.strictEqual(okCombining?.allow, true)
+
+  let allowReads = 0
+  const toctouPolicy: ProcessingPolicy = {
+    decide: () =>
+      ({
+        get allow() {
+          allowReads += 1
+          return allowReads === 1 ? false : true
+        },
+        code: "DENY_ONCE",
+        policyRevision: "rev-1",
+      }) as unknown as ProcessingDecision,
+  }
+  const errToctou = try Effect.flip(admitProcessing(toctouPolicy, "agent-1", modelInput))
+  assertDeniedReason(errToctou, "policy_denied")
+  assert.strictEqual(allowReads, 1)
+
+  const throwingGetterPolicy: ProcessingPolicy = {
+    decide: () => makeThrowingDecision() as ProcessingDecision,
+  }
+  const errThrow = try Effect.flip(admitProcessing(throwingGetterPolicy, "agent-1", modelInput))
+  assertDeniedReason(errThrow, "decision_malformed")
+
+  const emptyDenialPolicy: ProcessingPolicy = {
+    decide: () => ({ allow: false, code: "", policyRevision: "" }),
+  }
+  const errEmptyDenial = try Effect.flip(admitProcessing(emptyDenialPolicy, "agent-1", modelInput))
+  assertDeniedReason(errEmptyDenial, "policy_denied")
+})
+
+it.effect("rejects malformed action egress entries and blank model modalities before calling policy.decide", effect () => {
+  let calls = 0
+  const allowPolicy: ProcessingPolicy = {
+    decide: () => {
+      calls += 1
+      return { allow: true, receiptId: "rcpt-ok", policyRevision: "rev-1" }
+    },
+  }
+
+  const sparseEgress = new Array<string>(1)
+  const errSparse = try Effect.flip(
+    admitProcessing(allowPolicy, "agent-1", {
+      kind: "action_effect",
+      action: { name: "SEND_MSG", egress: sparseEgress },
+    }),
+  )
+  assertDeniedReason(errSparse, "destination_undeclared")
+
+  const errBlankEgress = try Effect.flip(
+    admitProcessing(allowPolicy, "agent-1", {
+      kind: "action_effect",
+      action: { name: "SEND_MSG", egress: ["   ", "\u200b"] },
+    }),
+  )
+  assertDeniedReason(errBlankEgress, "destination_undeclared")
+
+  const errControlEgress = try Effect.flip(
+    admitProcessing(allowPolicy, "agent-1", {
+      kind: "action_effect",
+      action: { name: "SEND_MSG", egress: ["\u0000", "\u0301"] },
+    }),
+  )
+  assertDeniedReason(errControlEgress, "destination_undeclared")
+
+  const errNonStringEgress = try Effect.flip(
+    admitProcessing(allowPolicy, "agent-1", {
+      kind: "action_effect",
+      action: { name: "SEND_MSG", egress: [123 as unknown as string] },
+    }),
+  )
+  assertDeniedReason(errNonStringEgress, "destination_undeclared")
+
+  const errBlankModality = try Effect.flip(
+    admitProcessing(allowPolicy, "agent-1", {
+      kind: "model_attempt",
+      model: {
+        modelType: "TEXT_SMALL",
+        requestedModelType: "TEXT_SMALL",
+        modality: "" as unknown as "text",
+        provider: "local",
+        handler: () => "ok",
+        attempt: 1,
+        reason: "primary",
+      },
+    }),
+  )
+  assertDeniedReason(errBlankModality, "modality_unknown")
+
+  const errControlModality = try Effect.flip(
+    admitProcessing(allowPolicy, "agent-1", {
+      kind: "model_attempt",
+      model: {
+        modelType: "TEXT_SMALL",
+        requestedModelType: "TEXT_SMALL",
+        modality: "\u0000" as unknown as "text",
+        provider: "local",
+        handler: () => "ok",
+        attempt: 1,
+        reason: "primary",
+      },
+    }),
+  )
+  assertDeniedReason(errControlModality, "modality_unknown")
+  assert.strictEqual(calls, 0)
+
+  const emptyEgressAllowed = try admitProcessing(allowPolicy, "agent-1", {
+    kind: "action_effect",
+    action: { name: "LOCAL_ONLY", egress: [] },
+  })
+  assert.strictEqual(emptyEgressAllowed?.allow, true)
+  assert.strictEqual(calls, 1)
+})
+
+it.effect("deeply freezes nested request payloads passed to policy.decide and returned approval decisions", effect () => {
+  let nestedActionFrozen = false
+  let nestedEgressFrozen = false
+  let nestedModelFrozen = false
+
+  const policy: ProcessingPolicy = {
+    decide: (request) => {
+      if (request.kind === "action_effect") {
+        nestedActionFrozen = Object.isFrozen(request.action)
+        nestedEgressFrozen = Object.isFrozen(request.action.egress)
+      } else {
+        nestedModelFrozen = Object.isFrozen(request.model)
+      }
+      return { allow: true, receiptId: "rcpt-frozen", policyRevision: "rev-2" }
+    },
+  }
+
+  const actionDecision = try admitProcessing(policy, "agent-1", {
+    kind: "action_effect",
+    action: { name: "FETCH", egress: ["https://api.example.com"] },
+  })
+  assert.isTrue(nestedActionFrozen)
+  assert.isTrue(nestedEgressFrozen)
+  assert.isTrue(Object.isFrozen(actionDecision))
+
+  const modelDecision = try admitProcessing(policy, "agent-1", {
+    kind: "model_attempt",
+    model: {
+      modelType: "TEXT_SMALL",
+      requestedModelType: "TEXT_SMALL",
+      modality: "text",
+      provider: "local",
+      handler: () => "ok",
+      attempt: 1,
+      reason: "primary",
+    },
+  })
+  assert.isTrue(nestedModelFrozen)
+  assert.isTrue(Object.isFrozen(modelDecision))
+})
