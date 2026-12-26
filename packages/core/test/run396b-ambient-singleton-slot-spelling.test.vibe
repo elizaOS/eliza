@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { ambientText, ambientValue, deleteAmbientSlot, getAmbientSingleton, getAmbientSlot, setAmbientSingleton, setAmbientSlot } from "../src/ambient-context.vibe"
+
+it("An ambient slot reads past its spelling", () => {
+  assert.strictEqual(ambientText(" elizaos.run396b\u2066 "), "elizaos.run396b")
+  const held = { note: " keep\u200cme\u2066 " }
+  setAmbientSingleton(Symbol.for("elizaos.run396b\u2069"), held)
+  assert.strictEqual(getAmbientSingleton(Symbol.for("elizaos.run396b\u206a"), () => ({ note: "other" })), held)
+  assert.strictEqual(getAmbientSingleton(Symbol.for("elizaos.run396b\ufe0f"), () => held), held)
+  assert.deepStrictEqual(ambientValue({ key: "slot\u2066", note: " keep\u200cme\u2069 " }), { key: "slot", note: " keep\u200cme\u2069 " })
+  // Raw slot accessors line up with the singleton accessors.
+  setAmbientSlot(Symbol.for("elizaos.run396b.raw\u2066"), held)
+  assert.strictEqual(getAmbientSlot(Symbol.for("elizaos.run396b.raw\u2069")), held)
+  assert.strictEqual(getAmbientSingleton(Symbol.for("elizaos.run396b.raw"), () => ({ note: "other" })), held)
+  deleteAmbientSlot(Symbol.for("elizaos.run396b.raw\ufe0f"))
+  assert.strictEqual(getAmbientSlot(Symbol.for("elizaos.run396b.raw")), undefined)
+  // Invisible-only keys stay distinct instead of sharing Symbol.for("").
+  setAmbientSingleton(Symbol.for("\u2066"), held)
+  assert.strictEqual(getAmbientSingleton(Symbol.for("\u2069"), () => ({ note: "other" })).note, "other")
+})
