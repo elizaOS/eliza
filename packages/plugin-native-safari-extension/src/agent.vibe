@@ -37,6 +37,15 @@ function failureMessage(error: unknown): string {
   return "Safari extension bridge is unavailable on this device."
 }
 
+function oneLine(value: string): string {
+  return value.replace(/\s+/gu, " ").trim()
+}
+
+function formatPageLine(page: { readonly kind: string; readonly title: string; readonly domain: string; readonly amountText: string | null; readonly summary: string }): string {
+  const amount = page.amountText !== null && oneLine(page.amountText) !== "" ? `, ${oneLine(page.amountText)}` : ""
+  return `- [${oneLine(page.kind)}] ${oneLine(page.title)} (${oneLine(page.domain)}${amount}): ${oneLine(page.summary)}`
+}
+
 export function createSafariMemoryProvider(port: SafariExtensionPlugin = SafariExtension): Provider {
   return defineProvider(safariMemoryProvider, {
     description: "Active Safari tab and recent on-device captured Safari pages from the owner's local memory graph.",
@@ -51,7 +60,7 @@ export function createSafariMemoryProvider(port: SafariExtensionPlugin = SafariE
         ...(status.activeTabUrl !== null
           ? [`Active Safari tab: ${status.activeTabTitle ?? status.activeTabUrl} (${status.activeTabUrl})`]
           : []),
-        ...recent.pages.map((page) => `- [${page.kind}] ${page.title} (${page.domain}${page.amountText !== null ? `, ${page.amountText}` : ""}): ${page.summary}`),
+        ...recent.pages.map(formatPageLine),
       ]
       return {
         text: lines.join("\n"),
@@ -101,7 +110,7 @@ export function createSafariExtensionActions(
             ? [`No captured Safari pages matched "${query}".`]
             : [
                 `Found ${result.pages.length} captured Safari page${result.pages.length === 1 ? "" : "s"}:`,
-                ...result.pages.map((page) => `- ${page.title} (${page.domain}${page.amountText !== null ? ` · ${page.amountText}` : ""}): ${page.summary}`),
+                ...result.pages.map(formatPageLine),
               ]
           return answered(lines.join("\n"), {
             actionName: "SAFARI_MEMORY_SEARCH",
