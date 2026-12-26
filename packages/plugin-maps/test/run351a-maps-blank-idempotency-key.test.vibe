@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { agentSaves } from "../src/saves.vibe"
+
+describe("agentSaves blank-rendering idempotency key", () => {
+  it.effect("saves no place under an idempotency key that renders as nothing", effect () => {
+    const store = {
+      effect read() { return undefined },
+      effect write() { return true },
+    }
+    const saves = agentSaves(store as never)
+    const place = {
+      provider: "eliza-cloud", providerPlaceId: "ferry", name: "Ferry Building",
+      coordinates: { latitude: 37.7955, longitude: -122.3937 }, categories: [],
+    }
+    const refused = saves.save("owner-1", place as never, "Ferry Building", "\u200b") catch () => "refused"
+    const formatOnly = saves.save("owner-1", place as never, "Ferry Building", "\u200e\u00ad\u034f\ufe0f") catch () => "refused"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(formatOnly, "refused")
+    })
+  })
+})
