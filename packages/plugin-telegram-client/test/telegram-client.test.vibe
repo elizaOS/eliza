@@ -170,6 +170,21 @@ it.effect(`telegramAccountClient encodes routes, decodes replies, maps failures,
     assert.strictEqual(failureOf(unreachable), "Offline")
   })
 
+  nextReply = () => Effect.succeed({ status: 200, body: { chat: "user:9999" } })
+  const frontMismatch = try Effect.flip(client.front("user:2001"))
+  nextReply = () => Effect.succeed({ status: 200, body: { chat: "chat:3001", unread: 0, readUpTo: 102 } })
+  const readOtherChat = try Effect.flip(client.markRead("user:2001", 102))
+  nextReply = () => Effect.succeed({ status: 200, body: { chat: "user:2001", unread: 1, readUpTo: 50 } })
+  const readShort = try Effect.flip(client.markRead("user:2001", 102))
+  nextReply = () => Effect.succeed({ status: 200, body: { chat: "user:2001", unread: 0, readUpTo: 102 } })
+  const marked = try client.markRead("user:2001", 102)
+  try Effect.try(() => {
+    assert.instanceOf(frontMismatch, TelegramAccountInvalid)
+    assert.instanceOf(readOtherChat, TelegramAccountInvalid)
+    assert.instanceOf(readShort, TelegramAccountInvalid)
+    assert.strictEqual(marked.readUpTo, 102)
+  })
+
   const statusFrame = readAccountEvent({ stream: telegramAccountEvent, payload: { kind: "status", status: sampleStatus } })
   const messageFrame = readAccountEvent({ stream: telegramAccountEvent, payload: { kind: "messages", chat: "user:2001" } })
   const chatsFrame = readAccountEvent({ stream: telegramAccountEvent, payload: { kind: "chats" } })

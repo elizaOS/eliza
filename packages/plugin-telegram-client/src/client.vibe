@@ -159,13 +159,20 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     botCallback: (input) => call(BotCallbackAnswerWire, "POST", "/bot-callback", input),
     botCommands: (chat) => call(BotCommandsWire, "GET", `/bot-commands${query({ chat })}`),
     requestWebApp: (input) => call(WebAppWire, "POST", "/web-app", input),
-    markRead: (chat, upTo) => call(ReadWire, "POST", "/read", { chat, upTo }),
+    effect markRead(chat, upTo) {
+      const marked = try call(ReadWire, "POST", "/read", { chat, upTo })
+      if (marked.chat !== chat || marked.readUpTo < upTo) throw new TelegramAccountInvalid({ path: "/read" })
+      return marked
+    },
     mute: (chat, muted) => call(MuteWire, "POST", "/mute", { chat, muted }),
     profile: (chat, offset, limit) => call(PeerProfileWire, "GET", `/profile${query({ chat, offset, limit })}`),
     updateMeProfile: (input) => call(MeProfileWire, "POST", "/me/profile", input),
     resolve: (name) => call(PersonWire, "GET", `/resolve${query({ name })}`),
     contacts: () => call(Schema.Array(PersonWire), "GET", "/contacts"),
-    effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },
+    effect front(chat) {
+      const reply = try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat })
+      if (reply.chat !== chat) throw new TelegramAccountInvalid({ path: "/front" })
+    },
     proposals: () => call(ProposalsWire, "GET", "/proposals"),
     approve: (id, revision) => call(DecisionWire, "POST", "/proposals/approve", { id, revision }),
     decline: (id) => call(DecisionWire, "POST", "/proposals/decline", { id }),
