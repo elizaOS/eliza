@@ -193,14 +193,15 @@ export interface DiscordTargetEnumeration {
 }
 
 export function formatDiscordEnumerationAsFacts(enumeration: DiscordTargetEnumeration): string[] {
+  const oneLine = (value: string) => value.replace(/\s+/g, " ").trim()
   const facts: string[] = []
   for (const guild of enumeration.guilds.slice(0, 25)) {
     const chans = enumeration.channels
       .filter((c) => c.guildId === guild.id)
       .slice(0, 20)
-      .map((c) => `#${c.name}(${c.id})`)
+      .map((c) => `#${oneLine(c.name) || "unnamed"}(${oneLine(c.id)})`)
       .join(", ")
-    facts.push(`Discord server ${guild.name} (${guild.id}): ${chans || "no cached channels"}`)
+    facts.push(`Discord server ${oneLine(guild.name) || "unnamed"} (${oneLine(guild.id)}): ${chans || "no cached channels"}`)
   }
   return facts
 }
