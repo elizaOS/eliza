@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { PdfReadSession, pdfReadKind } from "../src/index.vibe"
+
+describe("pdf zero-width session kind", () => {
+  it.effect("begins the PDF read in the kind its zero-width characters hide", effect () => {
+    const session = new PdfReadSession()
+    const begun = try tryPromise(() => session.begin({
+      kind: "Complete\u200b\u2066\u2069\u206a\ufe0fDocument", document: "doc-1",
+      first: 1, lastPage: 1, pageCount: 1, authorized: true,
+    } as never))
+    try Effect.try(() => assert.strictEqual(pdfReadKind("Complete\u200b\u2066\u2069\u206a\ufe0fDocument"), "CompleteDocument"))
+    try Effect.try(() => assert.strictEqual(pdfReadKind("Native\u200bText"), "NativeText"))
+    try Effect.try(() => assert.strictEqual(pdfReadKind("SomethingElse"), "SomethingElse"))
+    try Effect.try(() => assert.strictEqual((begun as { phase?: string }).phase, "ReadingPdf"))
+    try tryPromise(() => session.dispose())
+  })
+})
