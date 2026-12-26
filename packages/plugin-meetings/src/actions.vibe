@@ -153,11 +153,48 @@ export function resolveTargetSession(
   return sessions.length === 0 ? null : "ambiguous"
 }
 
-function normalizeMeetingOp(options: unknown, message?: Memory): MeetingOp {
-  const raw = (optionString(options, "action") ?? optionString(options, "subaction") ?? "").toLowerCase()
-  if (raw === "join" || raw === "leave" || raw === "transcript" || raw === "status" || raw === "import_zoom") {
-    return raw
-  }
+function foldMeetingOpWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'.!?]+/gu, "")
+}
+
+// One table for every word a model names a meeting operation with: the five
+// canonical operations, the promoted action names and similes this plugin
+// already advertises (JOIN_MEETING, EXIT_MEETING, MEETING_NOTES,
+// LIST_MEETINGS, IMPORT_ZOOM_MEETING), and the plain synonyms the message
+// text inference below already recognises (exit, stop, notes, list).
+// A word that names no operation still falls through to that inference.
+const MEETING_OP_WORDS: Readonly<Record<string, MeetingOp>> = {
+  join: "join", joinmeeting: "join", joincall: "join", attend: "join",
+  attendmeeting: "join", enter: "join", entermeeting: "join",
+  invitetomeeting: "join", sendnotetaker: "join",
+  leave: "leave", leavemeeting: "leave", exit: "leave", exitmeeting: "leave",
+  quit: "leave", quitmeeting: "leave", stop: "leave", stopmeeting: "leave",
+  stopmeetingtranscription: "leave", end: "leave", endmeeting: "leave",
+  drop: "leave", hangup: "leave", disconnect: "leave",
+  transcript: "transcript", transcripts: "transcript", notes: "transcript",
+  meetingnotes: "transcript", gettranscript: "transcript",
+  getmeetingtranscript: "transcript", showtranscript: "transcript",
+  showmeetingtranscript: "transcript", readtranscript: "transcript",
+  summary: "transcript", minutes: "transcript", meetingminutes: "transcript",
+  whatwassaid: "transcript",
+  status: "status", meetingstatus: "status", list: "status",
+  listmeetings: "status", listsessions: "status", sessions: "status",
+  active: "status", activemeetings: "status", showstatus: "status",
+  checkstatus: "status",
+  importzoom: "import_zoom", importzoommeeting: "import_zoom",
+  zoomimport: "import_zoom", import: "import_zoom",
+  importmeeting: "import_zoom", importrecording: "import_zoom",
+}
+
+export function readMeetingOp(value: string | null | undefined): MeetingOp | undefined {
+  if (!value) return undefined
+  const folded = foldMeetingOpWord(value)
+  return folded.length > 0 && Object.hasOwn(MEETING_OP_WORDS, folded) ? MEETING_OP_WORDS[folded] : undefined
+}
+
+export function normalizeMeetingOp(options: unknown, message?: Memory): MeetingOp {
+  const named = readMeetingOp(optionString(options, "action") ?? optionString(options, "subaction"))
+  if (named) return named
   if (optionString(options, "meetingId")) return "import_zoom"
   const text = message ? messageText(message) : ""
   if (/\b(leave|exit|stop|end|drop)\b/i.test(text)) return "leave"
