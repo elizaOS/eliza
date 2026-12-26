@@ -40,8 +40,12 @@ function comingDays(localDate: string, zone: string): string {
 export function turnClock(message: Memory, launchZone: string | undefined, owner: boolean, instant: number): TurnClock {
   const context = readTurnContext(message)
   const said = context.voiceUi?.uiTimeZone
-  const phone = knownZone(said) ? said : context.observation?.timeZone ?? ""
-  const source = clockSource(phone, launchZone ?? "", Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", owner)
+  const observed = context.observation?.timeZone
+  const phone = knownZone(said) ? said : knownZone(observed) ? observed : ""
+  const launch = knownZone(launchZone) ? launchZone : ""
+  const resolvedHost = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const host = knownZone(resolvedHost) ? resolvedHost : "UTC"
+  const source = clockSource(phone, launch, host, owner)
   const zone = source.clockZone
   const minute = Math.floor(instant / 60_000) * 60_000
   const minuteInstant = `${new Date(minute).toISOString().slice(0, 16)}Z`
