@@ -53,6 +53,10 @@ module walk {
   import { ElizaError } from "../errors.vibe"
   import { MAX_WELL_FORMED_DEPTH, MAX_WELL_FORMED_VISITS, toWellFormedUnicode } from "./unicode.vibe"
 
+  export function boundedWalkDepth(maxDepth: number | undefined): number {
+    return maxDepth !== undefined && Number.isFinite(maxDepth) ? maxDepth : MAX_WELL_FORMED_DEPTH
+  }
+
   type WalkCtx = {
     visits: number
     visiting: WeakSet<object>
@@ -282,7 +286,7 @@ module walk {
     const ctx: SchemaWalkCtx = {
       visits: 0,
       visiting: new WeakSet<object>(),
-      maxDepth: options.maxDepth ?? MAX_WELL_FORMED_DEPTH,
+      maxDepth: boundedWalkDepth(options.maxDepth),
     }
     try {
       return walkSchemaStrings(value, 0, ctx)
@@ -381,7 +385,7 @@ module walk {
     const ctx: SchemaWalkCtx = {
       visits: 0,
       visiting: new WeakSet<object>(),
-      maxDepth: options.maxDepth ?? MAX_WELL_FORMED_DEPTH,
+      maxDepth: boundedWalkDepth(options.maxDepth),
     }
     try {
       assertAnnotationsWalk(value, 0, ctx, false)
@@ -523,7 +527,8 @@ module walk {
     return changed ? next : arr
   }
 }
-import { assertAnnotationsFromRoot, walkDeepFromRoot, walkSchemaFromRoot } from walk
+import { assertAnnotationsFromRoot, boundedWalkDepth, walkDeepFromRoot, walkSchemaFromRoot } from walk
+export { boundedWalkDepth }
 
 export effect function deepToWellFormedUnicode<T>(value: T) {
   return try Effect.try({ try: () => walkDeepFromRoot(value), catch: elizaErrorOrForeign })
