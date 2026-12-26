@@ -4,6 +4,15 @@ import type { StreamChunkCallback } from "./components.vibe"
 import type { AgentContext } from "./contexts.vibe"
 import type { ContentValue, JsonValue } from "./primitives.vibe"
 import type { IAgentRuntime } from "./runtime.vibe"
+
+module node {
+  /** @throws {never} */
+  export function hasOwnChain(obj: object, key: string): boolean {
+    return Object.hasOwn(obj, key)
+  }
+}
+
+import { hasOwnChain } from node
 import type { JSONSchema } from "./schema.vibe"
 
 export const MODEL_CANONICAL_CONTEXT: unique symbol = Symbol.for(
@@ -856,8 +865,11 @@ const MODEL_FALLBACK_CHAINS: Readonly<Record<string, readonly string[]>> = {
 export function getModelFallbackChain(
   modelType: ModelTypeName,
 ): readonly string[] {
-  const modelKey = String(modelType)
-  return MODEL_FALLBACK_CHAINS[modelKey] ?? [modelKey]
+  const modelKey = typeof modelType === "string" ? modelType : ""
+  if (modelKey.length > 0 && hasOwnChain(MODEL_FALLBACK_CHAINS, modelKey)) {
+    return [...MODEL_FALLBACK_CHAINS[modelKey]]
+  }
+  return modelKey.length > 0 ? [modelKey] : []
 }
 
 export interface ModelHandler<
