@@ -59,6 +59,10 @@ export interface TrajectoryPlaintextInput {
   steps?: readonly TrajectoryStepRecord[]
 }
 
+export function boundedActivityBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 const DEFAULT_ACTIVITY_MAX_LENGTH = 120
 const DEFAULT_TRAJECTORY_MAX_ITEMS = 6
 const DEFAULT_TRAJECTORY_FIELD_LENGTH = 180
@@ -677,7 +681,7 @@ export function activityEventToPlaintext(
   options: ActivityPlaintextOptions = {},
 ): ActivityPlaintextSummary | null {
   if (!isRecord(event)) return null
-  const maxLength = options.maxLength ?? DEFAULT_ACTIVITY_MAX_LENGTH
+  const maxLength = boundedActivityBound(options.maxLength, DEFAULT_ACTIVITY_MAX_LENGTH)
   if (event.type === "agent_event" || typeof event.stream === "string") {
     const agentSummary = summarizeAgentEvent(event, maxLength, options)
     if (agentSummary) return agentSummary
@@ -799,7 +803,7 @@ export function trajectoryEventToPlaintext(
   event: TrajectoryPlaintextEvent,
   options: TrajectoryPlaintextOptions = {},
 ): string {
-  const maxFieldLength = options.maxFieldLength ?? DEFAULT_TRAJECTORY_FIELD_LENGTH
+  const maxFieldLength = boundedActivityBound(options.maxFieldLength, DEFAULT_TRAJECTORY_FIELD_LENGTH)
   const type = readString(event.type) ?? "event"
   const label = firstString(event, [
     "actionName",
@@ -856,8 +860,8 @@ export function trajectoryToPlaintext(
 ): string {
   if (!isRecord(input)) return "Trajectory unavailable"
 
-  const maxItems = options.maxItems ?? DEFAULT_TRAJECTORY_MAX_ITEMS
-  const maxFieldLength = options.maxFieldLength ?? DEFAULT_TRAJECTORY_FIELD_LENGTH
+  const maxItems = boundedActivityBound(options.maxItems, DEFAULT_TRAJECTORY_MAX_ITEMS)
+  const maxFieldLength = boundedActivityBound(options.maxFieldLength, DEFAULT_TRAJECTORY_FIELD_LENGTH)
   const trajectory = trajectoryRecordFromInput(input)
   const id = readString(trajectory.id)
     ?? readString(trajectory.trajectoryId)
