@@ -188,6 +188,12 @@ const editTargets = {
   "link-clip": { kind: "link", key: "clips", check: false },
 } as const
 
+function boundedEdit(next: NoteFormat): NoteFormat {
+  const parsed = parseNoteFormat(next)
+  if (parsed === undefined) throw new AuthoredEditRefused({ reason: "Authored note edit exceeds the bounded format; nothing was edited." })
+  return parsed
+}
+
 export effect function editAuthoredNoteFormat(format: NoteFormat | undefined, edit: AuthoredNoteEdit): NoteFormat!AuthoredEditRefused {
   if (edit.action === "append") {
     if (format === undefined || format.kind !== "list" || !Array.isArray(format.data.items)) {
@@ -197,7 +203,7 @@ export effect function editAuthoredNoteFormat(format: NoteFormat | undefined, ed
     const next = structuredClone(format)
     const items = next.data.items
     if (Array.isArray(items)) items.push({ t: edit.text, done: false })
-    return next
+    return boundedEdit(next)
   }
   if (edit.action === "remove") {
     if (format === undefined || format.kind !== "list" || !Array.isArray(format.data.items)) {
@@ -212,7 +218,7 @@ export effect function editAuthoredNoteFormat(format: NoteFormat | undefined, ed
     const text = typeof item === "string" ? item : isJsonObject(item) ? item.t : undefined
     if (typeof text !== "string" || text !== edit.expectedText) throw new AuthoredEditRefused({ reason: "Checklist item text changed; nothing was removed." })
     items.splice(edit.index, 1)
-    return next
+    return boundedEdit(next)
   }
   const target = editTargets[edit.field]
   if (format === undefined || format.kind !== target.kind) throw new AuthoredEditRefused({ reason: "Rich note format changed; re-read before editing." })
@@ -231,7 +237,7 @@ export effect function editAuthoredNoteFormat(format: NoteFormat | undefined, ed
     if (edit.text !== undefined) item.t = edit.text
     if (edit.done !== undefined) item.done = edit.done
   }
-  return next
+  return boundedEdit(next)
 }
 
 function checklist(rows: readonly AuthoredNotePart[]): string {
