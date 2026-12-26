@@ -1,0 +1,81 @@
+// spec/agent/views.md, "The agent prepares a navigation only for the renderer bound to its turn and one view its name resolves to"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { Effect } from "effect"
+  import { stringToUuid, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
+  import type { DeclaredView, ViewHost as ViewHostState } from "../gen/agent__views.effect.vibe"
+  import type { ViewHost } from "../src/views/host.vibe"
+  import { viewsShowAction } from "../src/views/show-action.vibe"
+
+  const notesView: DeclaredView = { viewId: "notes", label: "Notes", path: "/notes", aliases: ["jottings"], installationId: "inst-1" }
+  const chatView: DeclaredView = { viewId: "chat", label: "Chat", path: "/chat", aliases: [], installationId: "inst-1" }
+
+  export async function runViewsShowBindingTest() {
+    const abandoned: string[] = []
+    let currentCalls = 0
+    const views = {
+      current: () => Effect.sync((): ViewHostState => {
+        currentCalls += 1
+        return {
+          phase: "Serving",
+          views: currentCalls === 1 ? [notesView] : [notesView, chatView],
+          requestIds: [],
+          pending: [],
+          claims: [],
+          results: [],
+          now: 1,
+        } as unknown as ViewHostState
+      }),
+      show: (requestId: string, clientId: string, _target: string) => Effect.succeed({
+        binding: { requestId, clientId, viewId: "chat", viewType: "gui" as const, installationId: "inst-1" },
+      }),
+      showSavedNote: () => Effect.succeed(undefined),
+      abandon: (requestId: string) => Effect.sync(() => { abandoned.push(requestId) }),
+    } as unknown as ViewHost.Shape
+
+    const agentId = stringToUuid("views-hardening-agent") as UUID
+    const runtime = {
+      agentId,
+      getService: () => null,
+    } as unknown as IAgentRuntime
+
+    const action = viewsShowAction(views, new Map([["notes", "Notes"], ["chat", "Chat"]]), [notesView, chatView])
+    const message: Memory = {
+      id: stringToUuid("views-hardening-msg") as UUID,
+      entityId: stringToUuid("views-hardening-owner") as UUID,
+      agentId,
+      roomId: stringToUuid("views-hardening-room") as UUID,
+      content: {
+        text: "Open chat",
+        metadata: {
+          viewDelivery: "completed-action",
+          viewClientId: "renderer-1",
+          voiceUi: {
+            viewDelivery: "completed-action",
+            uiClientId: "renderer-1",
+            uiViews: ["notes"],
+          },
+        },
+      },
+    }
+    const result = await action.handler(runtime, message, undefined, { parameters: { view: "chat" } } as never)
+    return {
+      abandonedCount: abandoned.length,
+      success: result !== undefined && typeof result === "object" && "success" in result && result.success === true,
+      navigationPrepared: result !== undefined && typeof result === "object" && "values" in result
+        ? (result as { values?: { navigationPrepared?: boolean } }).values?.navigationPrepared
+        : undefined,
+    }
+  }
+}
+import { runViewsShowBindingTest } from node
+
+it.effect("viewsShowAction re-validates screenShows and declared view identity after views.show() and abandons disallowed bindings", effect () => {
+  const res = try Effect.promise(() => runViewsShowBindingTest())
+  try Effect.try(() => {
+    assert.strictEqual(res.abandonedCount, 1)
+    assert.isFalse(res.success)
+    assert.isUndefined(res.navigationPrepared)
+  })
+})
