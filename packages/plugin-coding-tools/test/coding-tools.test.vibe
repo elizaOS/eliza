@@ -2782,3 +2782,39 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
   })
   try tryPromise(() => removeDir(root))
 })
+
+it.effect('A ripgrep fallback multiline search matches across lines like ripgrep -U (spec/codingTools/fileSession.md, "READ, WRITE, EDIT and FILE work on workspace files for an admin")', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("coding-tools-grep-multiline-"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "a.txt"), "alpha start\nbeta end\ngamma\nalpha start\nbeta end\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "b.txt"), "alpha start\ngamma\nbeta end\n"))
+  const admit = async (_filePath: string) => true
+  const search = (mode: "content" | "count" | "files_with_matches") => tryPromise(() => fallbackGrepWalkNode({
+    root,
+    admit,
+    regex: /alpha start\nbeta end/s,
+    multiline: true,
+    mode,
+    showLineNumbers: true,
+    contextBefore: 0,
+    contextAfter: 0,
+    headLimit: 500,
+    maxOutputBytes: 65536,
+    deadline: Date.now() + 30_000,
+  }))
+  const content = try search("content")
+  const count = try search("count")
+  const files = try search("files_with_matches")
+  try check(() => {
+    assert.match(content.stdout, /a\.txt:1:alpha start/)
+    assert.match(content.stdout, /a\.txt:2:beta end/)
+    assert.match(content.stdout, /a\.txt:4:alpha start/)
+    assert.match(content.stdout, /a\.txt:5:beta end/)
+    assert.notMatch(content.stdout, /b\.txt/)
+    assert.equal(content.matchCount, 2)
+    assert.match(count.stdout, /a\.txt:2/)
+    assert.notMatch(count.stdout, /b\.txt/)
+    assert.match(files.stdout, /a\.txt/)
+    assert.notMatch(files.stdout, /b\.txt/)
+  })
+  try tryPromise(() => removeDir(root))
+})

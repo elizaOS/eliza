@@ -323,6 +323,7 @@ module node {
     readonly root: string
     readonly admit: (filePath: string) => Promise<boolean>
     readonly regex: RegExp
+    readonly multiline?: boolean
     readonly glob?: string
     readonly mode: "content" | "files_with_matches" | "count"
     readonly showLineNumbers: boolean
@@ -356,18 +357,51 @@ module node {
       const text = bytes.toString("utf8")
       const fileLines = text.split("\n")
       const hitIndices: number[] = []
-      for (let i = 0; i < fileLines.length && !stopped(); i += 1) {
-        params.regex.lastIndex = 0
-        if (params.regex.test(fileLines[i])) hitIndices.push(i)
+      let fileMatchCount: number | undefined
+      if (params.multiline) {
+        const flags = new Set(params.regex.flags.split(""))
+        flags.add("g")
+        flags.add("m")
+        flags.add("s")
+        const whole = new RegExp(params.regex.source, [...flags].join(""))
+        const seen = new Set<number>()
+        let matches = 0
+        let scanned = 0
+        let scannedLine = 0
+        const lineOf = (index: number) => {
+          while (scanned < index) {
+            if (text[scanned] === "\n") scannedLine += 1
+            scanned += 1
+          }
+          return scannedLine
+        }
+        for (let match = whole.exec(text); match !== null && !stopped(); match = whole.exec(text)) {
+          matches += 1
+          const firstLine = lineOf(match.index)
+          const lastLine = lineOf(Math.max(match.index, match.index + match[0].length - 1))
+          for (let line = firstLine; line <= lastLine; line += 1) {
+            if (!seen.has(line)) {
+              seen.add(line)
+              hitIndices.push(line)
+            }
+          }
+          if (match[0].length === 0) whole.lastIndex += 1
+        }
+        fileMatchCount = matches
+      } else {
+        for (let i = 0; i < fileLines.length && !stopped(); i += 1) {
+          params.regex.lastIndex = 0
+          if (params.regex.test(fileLines[i])) hitIndices.push(i)
+        }
       }
       if (hitIndices.length === 0) return
-      matchCount += hitIndices.length
+      matchCount += fileMatchCount ?? hitIndices.length
       if (params.mode === "files_with_matches") {
         emit(filePath)
         return
       }
       if (params.mode === "count") {
-        emit(`${filePath}:${hitIndices.length}`)
+        emit(`${filePath}:${fileMatchCount ?? hitIndices.length}`)
         return
       }
       const emitted = new Set<number>()
@@ -1002,6 +1036,7 @@ export class RipgrepService extends Service {
       root: options.path,
       admit: sandbox.admit,
       regex,
+      multiline: options.multiline ?? false,
       glob: options.glob,
       mode,
       showLineNumbers: options.showLineNumbers !== false,
