@@ -1,0 +1,158 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+//
+// One shared reader for the identity cluster id words: the
+// entity whose cluster is asked for, the agent it is asked
+// under, the member and primary ids a relationships resolver
+// answers with, and the agent, canonical and principal ids a
+// principal authority's verified cluster carries.
+//
+// An id word is an identifier, so it reads trimmed, keeping
+// case, while an id that renders as nothing or carries
+// whitespace, control, bidi or invisible characters inside it
+// is refused, not stripped or rewritten into a different id.
+// That refusal is what keeps a respelled claim from granting
+// another identity's rooms: only a readable id, spelled the
+// same on both sides, can match. A verified cluster's fields
+// read from its own fields only, so an inherited or unreadable
+// cluster is not believed and cannot crash the read, and every
+// principal id in it must read, or the whole cluster is
+// refused. A resolver's member list is read leniently instead:
+// unreadable entries are dropped, never carried as identities.
+//
+// Each site used to compare these words bare. A padded entity,
+// agent, canonical or principal id was refused by a verified
+// cluster that named it, and padded members were carried as
+// different people. A blank or invisible entity was returned
+// as its own verified identity, junk resolver members were
+// carried into the verified set, and an invisible canonical
+// principal was accepted. A cluster whose principal ids were
+// one string passed the membership checks by substring and
+// spread into single-character verified ids, while a null
+// principal list, a string cluster or a throwing getter
+// crashed with no error code instead of the coded refusal. A
+// string resolver answer spread into characters, a blank or
+// null primary id was returned as the primary identity, and
+// inherited cluster fields were believed.
+
+const CLUSTER_ID_MAX_CHARS = 256
+const CLUSTER_ID_MAX_ENTRIES = 10000
+
+// A word must show something: an id made only of marks, format
+// characters or invisible fillers renders as nothing.
+const CLUSTER_ID_INVISIBLE_ONLY =
+  /^[\p{M}\p{C}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]*$/u
+const CLUSTER_ID_FORBIDDEN =
+  /[\s\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]/u
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/** A record's own field, or undefined when absent, inherited or unreadable. */
+export function readClusterOwnField(
+  record: unknown,
+  key: string,
+): unknown {
+  if (!isRecord(record)) return undefined
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key)
+    if (!descriptor || !("value" in descriptor)) return undefined
+    return descriptor.value
+  } catch {
+    return undefined
+  }
+}
+
+/** A cluster id word, trimmed and keeping case, or undefined. */
+export function readClusterIdWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || trimmed.length > CLUSTER_ID_MAX_CHARS
+    || CLUSTER_ID_INVISIBLE_ONLY.test(trimmed)
+    || CLUSTER_ID_FORBIDDEN.test(trimmed)
+  ) {
+    return undefined
+  }
+  return trimmed
+}
+
+function readClusterListEntries(value: unknown): unknown[] | undefined {
+  if (!Array.isArray(value) || value.length > CLUSTER_ID_MAX_ENTRIES) {
+    return undefined
+  }
+  const entries: unknown[] = []
+  try {
+    for (let index = 0; index < value.length; index++) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, index)
+      entries.push(
+        descriptor && "value" in descriptor ? descriptor.value : undefined,
+      )
+    }
+  } catch {
+    return undefined
+  }
+  return entries
+}
+
+/**
+ * The readable id words a resolver's member list carries, or
+ * undefined when the answer is not a list at all. Unreadable
+ * entries are dropped, never carried as identities.
+ */
+export function readClusterIdList(value: unknown): string[] | undefined {
+  const entries = readClusterListEntries(value)
+  if (!entries) return undefined
+  const ids: string[] = []
+  for (const entry of entries) {
+    const id = readClusterIdWord(entry)
+    if (id) ids.push(id)
+  }
+  return ids
+}
+
+/**
+ * The id words a verified cluster's principal list carries, or
+ * undefined when it is not a list or any entry is unreadable:
+ * a granting list is refused whole, never silently trimmed
+ * down to the entries that happened to read.
+ */
+export function readStrictClusterIdList(
+  value: unknown,
+): string[] | undefined {
+  const entries = readClusterListEntries(value)
+  if (!entries) return undefined
+  const ids: string[] = []
+  for (const entry of entries) {
+    const id = readClusterIdWord(entry)
+    if (!id) return undefined
+    ids.push(id)
+  }
+  return ids
+}
+
+/**
+ * A service method read once and bound, or undefined when it is
+ * absent, not callable or unreadable. Methods may live on the
+ * prototype, unlike a cluster's data fields.
+ */
+export function readClusterMethod(
+  service: unknown,
+  name: string,
+): ((...args: never[]) => unknown) | undefined {
+  if (
+    (typeof service !== "object" && typeof service !== "function")
+    || service === null
+  ) {
+    return undefined
+  }
+  try {
+    const method = (service as Record<string, unknown>)[name]
+    return typeof method === "function"
+      ? (method as (...args: never[]) => unknown).bind(service)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
