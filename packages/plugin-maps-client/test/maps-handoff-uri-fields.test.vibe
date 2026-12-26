@@ -1,0 +1,39 @@
+// spec/maps/navigation.md, "Story: Navigate"
+import { assert, describe, it } from "@effect/vitest"
+import { recognizedMapsCards } from "../src/cards.vibe"
+
+const place = {
+  name: "Ferry Building",
+  latitude: 37.7955,
+  longitude: -122.3937,
+  provider: "openstreetmap",
+  providerPlaceId: "node/1",
+  categories: [],
+}
+
+const cardText = (geoUri: string, appleMapsUri: string, webUri: string) =>
+  `[MAPSCARD]\n${JSON.stringify({ kind: "handoff", handoffKind: "navigate", place, geoUri, appleMapsUri, webUri, attribution: null })}\n[/MAPSCARD]`
+
+describe("maps handoff uri fields", () => {
+  it.effect("recognizes a handoff only when each uri field holds its own kind of link", effect () => {
+    const valid = recognizedMapsCards(cardText(
+      "geo:37.7955,-122.3937?q=37.7955,-122.3937",
+      "https://maps.apple.com/?daddr=37.7955,-122.3937",
+      "https://www.openstreetmap.org/directions?to=37.7955%2C-122.3937",
+    ))
+    const swapped = recognizedMapsCards(cardText(
+      "https://maps.apple.com/?ll=37.7955,-122.3937",
+      "geo:37.7955,-122.3937",
+      "geo:37.7955,-122.3937",
+    ))
+    const crossedWeb = recognizedMapsCards(cardText(
+      "geo:37.7955,-122.3937",
+      "https://www.openstreetmap.org/?mlat=37.7955&mlon=-122.3937",
+      "https://maps.apple.com/?ll=37.7955,-122.3937",
+    ))
+    try Effect.try(() => assert.deepStrictEqual(
+      { valid: valid.length, swapped: swapped.length, crossedWeb: crossedWeb.length },
+      { valid: 1, swapped: 0, crossedWeb: 0 },
+    ))
+  })
+})
