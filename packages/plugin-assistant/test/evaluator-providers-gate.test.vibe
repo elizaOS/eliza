@@ -1,0 +1,39 @@
+// spec/assistant/evaluatorRunner.md, "Gates finish before provider composition and preparation finishes before inference"
+import { assert, it } from "@effect/vitest"
+import type { Memory, RegisteredEvaluator, UUID } from "@elizaos/core"
+import { runEvaluators } from "../src/evaluators/runner.vibe"
+import { ports, portsLayer } from "./support/ports.vibe"
+
+it.effect('Provider composition reads only the providers of evaluators whose gate accepted them (spec/assistant/evaluatorRunner.md, "Gates finish before provider composition and preparation finishes before inference")', effect () => {
+  const composed: string[][] = []
+  const runtime = {
+    agentId: "agent-1",
+    composeState: async (_message: Memory, providers: string[]) => {
+      composed.push([...providers])
+      return { values: {}, data: {}, text: "" }
+    },
+    useModel: async () => "{}",
+  } as never
+  const message = { id: "m-1" as UUID, entityId: "owner-1" as UUID, roomId: "room-1" as UUID, content: { text: "I moved" }, createdAt: 3 } satisfies Memory
+  const evaluators: RegisteredEvaluator[] = [
+    {
+      name: "accepted", description: "accepted", schema: { type: "object" }, providers: ["accepted-provider"],
+      shouldRun: async () => true, prompt: () => "", resolveOutputWhen: () => true, resolveOutput: () => ({ ok: true }),
+    },
+    {
+      name: "declined", description: "declined", schema: { type: "object" }, providers: ["declined-provider"],
+      shouldRun: async () => false, prompt: () => "",
+    },
+    {
+      name: "broken", description: "broken", schema: { type: "object" }, providers: ["broken-provider"],
+      shouldRun: async () => { throw new Error("gate refused") }, prompt: () => "",
+    },
+  ]
+  provide portsLayer(ports()) {
+    const answered = try runEvaluators({ runtime, message, options: {}, evaluators, postTurn: false })
+    try Effect.try(() => {
+      assert.deepStrictEqual(composed, [["accepted-provider"]])
+      assert.deepStrictEqual(answered.processedEvaluators, ["accepted"])
+    })
+  }
+})

@@ -83,7 +83,7 @@ effect function runBatch(run: EvaluatorRun, route: EvaluatorInput, evaluators: r
     }
     state = try send({ type: "closeGates" })
     if (state.phase === "FinishedBatch") return { lanes: state.lanes, results }
-    const providers = [...new Set(entries.flatMap((entry) => entry.evaluator.providers ?? []))]
+    const providers = [...new Set(entries.flatMap((entry, position) => laneAt(state, position).phase === "PreparePending" ? entry.evaluator.providers ?? [] : []))]
     const composed = run.state ?? (tryPromise({ try: () => run.runtime.composeState(run.message, providers), catch: reason }) catch () => undefined)
     state = try send({ type: "completeComposition", ok: composed !== undefined })
     if (composed === undefined) return { lanes: state.lanes, results }
