@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { observeTalkTranscript, type TalkSession } from "../src/index.vibe"
+
+describe("observeTalkTranscript confidence", () => {
+  it.effect("forwards no talk transcript by a confidence outside [0, 1]", effect () => {
+    const session: TalkSession = {
+      conversationId: "talk-1", ownerSession: true, active: true,
+      captureLease: true, outputFocus: true, onCall: false,
+    }
+    const seen: string[] = []
+    let handler: ((event: unknown) => void) | undefined
+    const port = {
+      addListener: async (_name: string, listener: (event: unknown) => void) => {
+        handler = listener
+        return { remove: async () => {} }
+      },
+    }
+    try scoped(effect {
+      try observeTalkTranscript(() => session, (event) => { seen.push(event.transcript) }, port as never)
+      handler?.({ transcript: "over", isFinal: true, confidence: 1.5 })
+      handler?.({ transcript: "under", isFinal: true, confidence: -0.1 })
+      handler?.({ transcript: "exact", isFinal: true, confidence: 0.9 })
+    })
+    try Effect.try(() => assert.deepStrictEqual(seen, ["exact"]))
+  })
+})
