@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { isSafeExecutableValue } from "../src/utils/exec-safety.vibe"
+
+it("No executable path is safe while it names an environment variable", () => {
+  assert.strictEqual(isSafeExecutableValue("/opt/%PATH%/bin"), false)
+  assert.strictEqual(isSafeExecutableValue("C:\\tools\\%HOME%\\app.exe"), false)
+  assert.strictEqual(isSafeExecutableValue("/opt/app/bin"), true)
+  assert.strictEqual(isSafeExecutableValue("node"), true)
+})
