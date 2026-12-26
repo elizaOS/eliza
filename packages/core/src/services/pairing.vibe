@@ -72,7 +72,18 @@ function isExpiredAt(pairing: Pairing, request: PairingRequest, now: number): bo
   const createdAt = request.createdAt instanceof Date
     ? request.createdAt.getTime()
     : new Date(request.createdAt).getTime()
+  if (!Number.isFinite(createdAt)) return true
   return now - createdAt > pairing.config.requestTtlMs
+}
+
+function matchesScope(
+  row: { channel: PairingChannel; agentId?: PairingRequest["agentId"] },
+  runtime: IAgentRuntime,
+  channel: PairingChannel,
+): boolean {
+  if (row.channel !== channel) return false
+  if (row.agentId !== undefined && row.agentId !== runtime.agentId) return false
+  return true
 }
 
 effect function cleanupExpiredRequests(runtime: IAgentRuntime, pairing: Pairing, requests: PairingRequest[]) {
@@ -84,11 +95,31 @@ effect function cleanupExpiredRequests(runtime: IAgentRuntime, pairing: Pairing,
     else validRequests.push(request)
   }
   if (expiredIds.length > 0) {
-    const deletions = try foreignSync(() => expiredIds.map((id) => runtime.deletePairingRequest(id)))
     const cleanup = effect {
-      forEach(deletions, (deletion) => foreign(() => deletion), { concurrency: "unbounded", discard: true }) catch ({ cause }) => {
-        runtime.reportError("PairingService.expiredCleanup", cause, { requestCount: expiredIds.length })
-        runtime.logger.warn({ src: "service:pairing", error: cause }, "Failed to clean up expired pairing requests")
+      let failedCount = 0
+      let firstCause: unknown
+      try forEach(
+        expiredIds,
+        (id) =>
+          Effect.catchCause(
+            foreign(() => runtime.deletePairingRequest(id)),
+            (cause) =>
+              sync(() => {
+                failedCount += 1
+                if (firstCause === undefined) firstCause = cause
+              }),
+          ),
+        { concurrency: "unbounded", discard: true },
+      )
+      if (failedCount > 0) {
+        runtime.reportError("PairingService.expiredCleanup", firstCause, {
+          requestCount: expiredIds.length,
+          failedCount,
+        })
+        runtime.logger.warn(
+          { src: "service:pairing", error: firstCause, failedCount },
+          "Failed to clean up expired pairing requests",
+        )
       }
     }
     try forkDetach(Effect.catchCause(cleanup, (cause) => sync(() => {
@@ -117,8 +148,12 @@ function localPage<T extends { createdAt: Date; id: PairingRequest["id"] }>(
 
 effect function listPendingRequests(runtime: IAgentRuntime, pairing: Pairing, channel: PairingChannel) {
   const [result] = try foreign(() => runtime.getPairingRequests([{ channel, agentId: runtime.agentId }]))
-  const validRequests = try cleanupExpiredRequests(runtime, pairing, result.requests)
-  return validRequests.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+  const scopedRequests = (result?.requests ?? []).filter((request) => matchesScope(request, runtime, channel))
+  const validRequests = try cleanupExpiredRequests(runtime, pairing, scopedRequests)
+  return validRequests.sort((a, b) => {
+    const timeDifference = new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    return timeDifference !== 0 ? timeDifference : compareMemoryIds(a.id, b.id)
+  })
 }
 
 effect function listPendingRequestsPage(
@@ -139,7 +174,9 @@ effect function listPendingRequestsPage(
       createdAfter: new Date(now - pairing.config.requestTtlMs),
     }])
   )
-  const validRequests = (result?.requests ?? []).filter((request) => !isExpiredAt(pairing, request, now))
+  const validRequests = (result?.requests ?? []).filter(
+    (request) => matchesScope(request, runtime, channel) && !isExpiredAt(pairing, request, now),
+  )
   if (result?.pageInfo) return { items: newestFirst(validRequests), ...result.pageInfo }
   return localPage(validRequests, limit, offset)
 }
@@ -206,7 +243,7 @@ effect function approveCode(runtime: IAgentRuntime, pairing: Pairing, params: Ap
 
 effect function getAllowlist(runtime: IAgentRuntime, channel: PairingChannel) {
   const [result] = try foreign(() => runtime.getPairingAllowlists([{ channel, agentId: runtime.agentId }]))
-  return result.entries
+  return (result?.entries ?? []).filter((entry) => matchesScope(entry, runtime, channel))
 }
 
 effect function getAllowlistPage(runtime: IAgentRuntime, channel: PairingChannel, options: PairingPageOptions) {
@@ -214,8 +251,9 @@ effect function getAllowlistPage(runtime: IAgentRuntime, channel: PairingChannel
   const [result] = try foreign(() =>
     runtime.getPairingAllowlists([{ channel, agentId: runtime.agentId, limit, offset, order: "newest" }])
   )
-  if (result?.pageInfo) return { items: newestFirst(result.entries), ...result.pageInfo }
-  return localPage(result?.entries ?? [], limit, offset)
+  const scopedEntries = (result?.entries ?? []).filter((entry) => matchesScope(entry, runtime, channel))
+  if (result?.pageInfo) return { items: newestFirst(scopedEntries), ...result.pageInfo }
+  return localPage(scopedEntries, limit, offset)
 }
 
 effect function isAllowed(runtime: IAgentRuntime, channel: PairingChannel, senderId: string) {
