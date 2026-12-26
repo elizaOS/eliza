@@ -108,6 +108,7 @@ export function classifyMobileSignal(signal: MobileSignalsSignal): MobileSignal 
   }
   if (signal.state === "locked" || signal.idleState === "locked") return "DeviceLock"
   if (signal.onBattery !== null) return "DeviceBattery"
+  if (signal.state === "idle" || signal.state === "background") return "HealthSignal"
   return "DeviceWake"
 }
 
