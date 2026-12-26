@@ -1,0 +1,17 @@
+// spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
+import { assert, it } from "@effect/vitest"
+import { sanitizeSpeechText } from "../src/spoken-text.vibe"
+
+it.effect("sanitizeSpeechText keeps the text of a reference-style markdown link and drops its definition (spec/core/packageExports.md, \"Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions\")", effect () => {
+  assert.deepStrictEqual({
+    full: sanitizeSpeechText("Read [the guide][1] now.\n\n[1]: https://example.com/guide"),
+    collapsed: sanitizeSpeechText("Read [the guide][] now.\n\n[the guide]: https://example.com/guide"),
+    image: sanitizeSpeechText("See ![diagram][img] below.\n\n[img]: https://x.io/a.png \"Diagram\""),
+    inline: sanitizeSpeechText("Read [the guide](https://x.io/g) now."),
+  }, {
+    full: "Read the guide now.",
+    collapsed: "Read the guide now.",
+    image: "See diagram below.",
+    inline: "Read the guide now.",
+  })
+})
