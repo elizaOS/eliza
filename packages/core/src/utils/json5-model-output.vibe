@@ -15,8 +15,201 @@ function unparsable(cause: unknown): UnparsableModelJson {
 }
 
 function parseJson5(source: string) {
-  return Effect.try({ try: (): unknown => JSON5.parse(source.trim()), catch: unparsable })
+  return Effect.try({ try: (): unknown => parseJson5WithRepairs(source.trim()), catch: unparsable })
 }
+
+// Models emitting typographic quotes sometimes delimit strings
+// with curly quotes ({a:“x”}, {a:‘don’t’}), and JSON5 rejects
+// those delimiters outright, so parseJSONObjectFromText returned
+// null for payloads whose only defect is a curly-quoted string.
+// The runtime parser already salvages typographic quotes for
+// parseJsonObject; this gives the JSON5 path the same treatment.
+// A curly-quoted string is converted to a double-quoted string
+// preserving its cooked value under JSON5 string escape rules:
+// \" and \\ escapes are re-escaped for double quotes, an escaped
+// curly delimiter cooks to the literal character, \uXXXX and
+// \xXX escapes are validated and kept, line continuations drop
+// out, and any other escape cooks to the escaped character
+// itself. A U+2019 flanked by word characters inside a
+// single-curly string is an apostrophe (don’t), not the closer;
+// a U+2019 before a delimiter, whitespace, or the end of the
+// source closes the string. The repair runs only after the raw
+// parse fails, so any source JSON5 already accepts keeps its
+// exact value. Curly quotes inside strings and comments are
+// content and are preserved. An unterminated curly string
+// refuses, so truncated output keeps the truncation repairs'
+// treatment; a raw line terminator inside any string refuses,
+// keeping this firing partition disjoint from the sibling raw
+// line terminator repair; and a backtick outside strings and
+// comments refuses, keeping it disjoint from the sibling
+// backtick repair. A payload carrying any other defect (missing
+// commas, alternate separators, a Python literal) still fails
+// to parse after conversion and stays null.
+function parseJson5WithRepairs(source: string): unknown {
+  try {
+    return JSON5.parse(source)
+  } catch (error) {
+    for (const candidate of repairedJson5Sources(source)) {
+      try {
+        return JSON5.parse(candidate)
+      } catch {
+        // fall through to the next repair candidate
+      }
+    }
+    throw error
+  }
+}
+
+function repairedJson5Sources(source: string): string[] {
+  const candidates: string[] = []
+  const curlyQuoteStrings = repairJson5CurlyQuoteStrings(source)
+  if (curlyQuoteStrings !== source) candidates.push(curlyQuoteStrings)
+  return candidates
+}
+
+function isJson5HexDigit(char: string): boolean {
+  return char !== "" && /^[0-9A-Fa-f]$/.test(char)
+}
+
+function isCurlyWordChar(char: string): boolean {
+  return char !== "" && char !== "“" && char !== "”" && char !== "‘" && char !== "’" && (/^[0-9A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+}
+
+function isJson5LineTerminator(char: string): boolean {
+  return char === "\n" || char === "\r" || char === " " || char === " "
+}
+
+function repairJson5CurlyQuoteStrings(raw: string): string {
+  let output = ""
+  let changed = false
+  let index = 0
+
+  while (index < raw.length) {
+    const char = raw[index] ?? ""
+
+    if (char === '"' || char === "'") {
+      let end = index + 1
+      let closed = false
+      while (end < raw.length) {
+        const inner = raw[end] ?? ""
+        if (inner === "\\") {
+          if (end + 1 >= raw.length) return raw
+          end += 2
+          continue
+        }
+        if (isJson5LineTerminator(inner)) return raw
+        if (inner === char) {
+          closed = true
+          end++
+          break
+        }
+        end++
+      }
+      if (!closed) return raw
+      output += raw.slice(index, end)
+      index = end
+      continue
+    }
+
+    if (char === "/" && raw[index + 1] === "/") {
+      let end = index
+      while (end < raw.length && !isJson5LineTerminator(raw[end] ?? "")) end++
+      output += raw.slice(index, end)
+      index = end
+      continue
+    }
+    if (char === "/" && raw[index + 1] === "*") {
+      const close = raw.indexOf("*/", index + 2)
+      if (close === -1) return raw
+      output += raw.slice(index, close + 2)
+      index = close + 2
+      continue
+    }
+
+    if (char === "`") return raw
+
+    if (char === "“" || char === "‘") {
+      const single = char === "‘"
+      const close = single ? "’" : "”"
+      let converted = '"'
+      let end = index + 1
+      let closed = false
+      while (end < raw.length) {
+        const inner = raw[end] ?? ""
+        if (inner === close) {
+          if (single && isCurlyWordChar(raw[end - 1] ?? "") && isCurlyWordChar(raw[end + 1] ?? "")) {
+            converted += "’"
+            end++
+            continue
+          }
+          converted += '"'
+          end++
+          closed = true
+          break
+        }
+        if (inner === '"') {
+          converted += '\\"'
+          end++
+          continue
+        }
+        if (isJson5LineTerminator(inner)) return raw
+        if (inner === "\\") {
+          const escaped = raw[end + 1] ?? ""
+          if (escaped === "") return raw
+          if (escaped === close || escaped === char) { converted += escaped; end += 2; continue }
+          if (escaped === '"') { converted += '\\"'; end += 2; continue }
+          if (escaped === "'") { converted += "'"; end += 2; continue }
+          if (escaped === "\\") { converted += "\\\\"; end += 2; continue }
+          if (escaped === "n") { converted += "\\n"; end += 2; continue }
+          if (escaped === "r") { converted += "\\r"; end += 2; continue }
+          if (escaped === "t") { converted += "\\t"; end += 2; continue }
+          if (escaped === "b") { converted += "\\b"; end += 2; continue }
+          if (escaped === "f") { converted += "\\f"; end += 2; continue }
+          if (escaped === "v") { converted += "\\v"; end += 2; continue }
+          if (escaped === "0") {
+            const afterZero = raw[end + 2] ?? ""
+            if (afterZero >= "0" && afterZero <= "9") return raw
+            converted += "\\0"
+            end += 2
+            continue
+          }
+          if (escaped >= "1" && escaped <= "9") return raw
+          if (escaped === "x") {
+            if (!isJson5HexDigit(raw[end + 2] ?? "") || !isJson5HexDigit(raw[end + 3] ?? "")) return raw
+            converted += "\\x" + raw.slice(end + 2, end + 4)
+            end += 4
+            continue
+          }
+          if (escaped === "u") {
+            if (!isJson5HexDigit(raw[end + 2] ?? "") || !isJson5HexDigit(raw[end + 3] ?? "") || !isJson5HexDigit(raw[end + 4] ?? "") || !isJson5HexDigit(raw[end + 5] ?? "")) return raw
+            converted += "\\u" + raw.slice(end + 2, end + 6)
+            end += 6
+            continue
+          }
+          if (escaped === "\n") { end += 2; continue }
+          if (escaped === "\r") { end += raw[end + 2] === "\n" ? 3 : 2; continue }
+          if (escaped === " " || escaped === " ") { end += 2; continue }
+          converted += escaped
+          end += 2
+          continue
+        }
+        converted += inner
+        end++
+      }
+      if (!closed) return raw
+      output += converted
+      changed = true
+      index = end
+      continue
+    }
+
+    output += char
+    index++
+  }
+
+  return changed ? output : raw
+}
+
 
 function isContainer(value: unknown, allowArray: boolean): value is JsonContainer {
   return value !== null && typeof value === "object" && (allowArray || !Array.isArray(value))
