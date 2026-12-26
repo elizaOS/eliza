@@ -335,10 +335,13 @@ function directProviderStatus(error: unknown): number | undefined {
   if (!rec) return undefined
   const data = asRecord(rec.data)
   const response = asRecord(rec.response)
-  const candidate = data?.status ?? response?.status ?? rec.status ?? rec.code
-  if (typeof candidate === "number" && Number.isInteger(candidate)) return candidate
-  if (typeof candidate === "string" && /^[1-5]\d{2}$/u.test(candidate)) {
-    return Number(candidate)
+  for (const candidate of [data?.status, response?.status, rec.status, rec.code]) {
+    if (typeof candidate === "number" && Number.isInteger(candidate) && candidate >= 100 && candidate <= 599) {
+      return candidate
+    }
+    if (typeof candidate === "string" && /^[1-5]\d{2}$/u.test(candidate)) {
+      return Number(candidate)
+    }
   }
   return undefined
 }
