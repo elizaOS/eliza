@@ -1,0 +1,12 @@
+// spec/calendar/reviewedReads.md, "A named read opens Share for the owner's existing selected event"
+import { describe, expect, it } from "@effect/vitest"
+import { foldedIncludes } from "../src/screen/executor.vibe"
+
+describe("foldedIncludes whitespace", () => {
+  it("matches a name across repeated or tabbed title spacing", () => {
+    expect(foldedIncludes("Team  Lunch", "Team Lunch")).toBe(true)
+    expect(foldedIncludes("Team\tLunch", "Team Lunch")).toBe(true)
+    expect(foldedIncludes("Team Lunch", "Team  Lunch")).toBe(true)
+    expect(foldedIncludes("Team Lunch", "Team Dinner")).toBe(false)
+  })
+})
