@@ -43,3 +43,19 @@ it("stripAssistantStageDirections still closes the gap a removed stage direction
     ellipsis: "Well... fine",
   })
 })
+
+it("extractAssistantReplyText reads a reply payload the model wrapped in a whole code fence (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual({
+    fencedReplyText: extractAssistantReplyText("```json\n{\"shouldRespond\":\"RESPOND\",\"replyText\":\"Hello there\"}\n```"),
+    fencedReply: extractAssistantReplyText("```json\n{\"reply\":\"Hi\"}\n```"),
+    unlabelledFence: extractAssistantReplyText("```\n{\"reply\":\"Hi\"}\n```"),
+    bareReplyText: extractAssistantReplyText("{\"shouldRespond\":\"RESPOND\",\"replyText\":\"Hello there\"}"),
+    fencedProse: extractAssistantReplyText("```json\nnot a payload\n```"),
+  }, {
+    fencedReplyText: "Hello there",
+    fencedReply: "Hi",
+    unlabelledFence: "Hi",
+    bareReplyText: "Hello there",
+    fencedProse: null,
+  })
+})
