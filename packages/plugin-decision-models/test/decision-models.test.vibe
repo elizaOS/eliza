@@ -526,6 +526,33 @@ describe("TypeSafe AI Jev adapter", () => {
     const sentState = call.bodyJson.state as Record<string, unknown>
     assert.deepStrictEqual(sentState._decision_images, ["eliza-decision-img-1"])
   })
+
+  it.live("keeps image references the state already lists when attaching unreferenced Jev assets", () => effect {
+    const { calls, fetchFn } = captureFetch(() =>
+      makeJsonResponse({
+        model: "jev-2",
+        answers: { q1: { type: "noul", noul: 0.9 } },
+      }),
+    )
+    const betaJev = createTypeSafeJevAdapter({
+      apiKey: "test",
+      allowBetaImages: true,
+      fetchFn,
+    })
+    try runAsync(() =>
+      betaJev.decide({
+        state: { _decision_images: ["shot_a"] },
+        questions: { q1: { type: "noul", instructions: "Are both images clear?" } },
+        images: [
+          { mediaType: "image/png", data: PNG_BYTES, refId: "shot_a" },
+          { mediaType: "image/jpeg", data: ONE_PIXEL_PNG_BASE64 },
+        ],
+      }),
+    )
+    assert.strictEqual(calls.length, 1)
+    const sentState = calls[0]!.bodyJson.state as Record<string, unknown>
+    assert.deepStrictEqual(sentState._decision_images, ["shot_a", "eliza-decision-img-1"])
+  })
 })
 
 describe("Validation, fail-open, origin safety, and calibrated mock", () => {
