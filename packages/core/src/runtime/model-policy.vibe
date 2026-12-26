@@ -16,6 +16,7 @@ import type { ModelLogUsage } from "../types/database.vibe"
 import type { JsonValue } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { assertModelOutputComplete } from "../utils/model-errors.vibe"
+import { settingWordIs } from "../utils/setting-words.vibe"
 import { isPlainObject } from "../utils/type-guards.vibe"
 
 export function isUnavailableLocalModel(error: unknown): boolean {
@@ -244,5 +245,5 @@ export function isCanonicalModelCapabilityDisabled(
     : modelType === ModelType.TEXT_EMBEDDING
     ? runtime.getSetting(CANONICAL_EMBEDDING_CAPABILITY_SETTING)
     : undefined
-  return setting === false || String(setting).trim().toLowerCase() === "false"
+  return setting === false || settingWordIs(setting, "false")
 }

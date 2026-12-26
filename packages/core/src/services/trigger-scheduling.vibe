@@ -1,6 +1,7 @@
 // spec/core/services.md, "Story: Acquire a declared service"
 import { failingAs, thrown } from "../edge.vibe"
 import { processEnv } from "../utils/environment.vibe"
+import { settingWordIs } from "../utils/setting-words.vibe"
 import type { TriggerConfig } from "../types/trigger.vibe"
 
 export const MIN_TRIGGER_INTERVAL_MS = 60_000
@@ -449,7 +450,7 @@ export function recordsMissedScheduledOccurrences(
   const value = typeof configured === "string"
     ? configured
     : (processEnv() as NodeJS.ProcessEnv | undefined)?.[MISSED_SCHEDULED_OCCURRENCES_SETTING]
-  return value === "record"
+  return settingWordIs(value, "record")
 }
 
 module node {
