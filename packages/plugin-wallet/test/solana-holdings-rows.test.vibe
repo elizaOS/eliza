@@ -1,0 +1,77 @@
+// spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
+import { assert, it } from "@effect/vitest"
+import type { WalletNetwork } from "../src/chain.vibe"
+import { openSolanaAccount } from "../src/solana.vibe"
+
+module node {
+  import { createServer } from "node:http"
+  import type { AddressInfo } from "node:net"
+
+  export async function holdingsRpc(rows: string): Promise<{ readonly url: string; close(): Promise<void> }> {
+    const server = createServer((request, response) => {
+      let body = ""
+      request.on("data", (chunk: Buffer) => { body += chunk.toString("utf8") })
+      request.on("end", () => {
+        const call = JSON.parse(body) as { readonly id: unknown; readonly method: string; readonly params: readonly unknown[] }
+        const filter = call.params[1]
+        const standard = typeof filter === "object" && filter !== null && "programId" in filter && filter.programId === "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        const result = call.method === "getGenesisHash"
+          ? "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"
+          : { context: { slot: 1 }, value: standard ? JSON.parse(rows) as unknown : [] }
+        response.setHeader("content-type", "application/json")
+        response.end(JSON.stringify({ jsonrpc: "2.0", id: call.id, result }))
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    return {
+      url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      close: () => {
+        server.closeAllConnections()
+        return new Promise((resolve) => server.close(() => resolve()))
+      },
+    }
+  }
+}
+import { holdingsRpc } from node
+
+const OWNER = "11111111111111111111111111111111"
+const MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+
+function row(pubkey: string, amount: string, decimals: number) {
+  return {
+    pubkey,
+    account: { data: { parsed: { type: "account", info: { mint: MINT, owner: OWNER, tokenAmount: { amount, decimals } } } } },
+  }
+}
+
+effect function outcome(run: () => Promise<unknown>) {
+  return tryPromise({
+    try: async () => {
+      return JSON.stringify(await run())
+    },
+    catch: (cause) => cause instanceof Error ? cause.message : String(cause),
+  }) catch (refusal) => refusal
+}
+
+effect function holdings(rows: readonly object[]) {
+  const rpc = try acquireRelease(promise(() => holdingsRpc(JSON.stringify(rows))), (started) => promise(() => started.close()))
+  const network: WalletNetwork = { family: "SolanaWallet", chainId: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d", rpc: rpc.url }
+  const account = try promise(() => openSolanaAccount(network, OWNER))
+  return try outcome(() => account.tokenHoldings([]))
+}
+
+it.live('Count no Solana token account twice and sum no mint under two decimals counts (spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"; spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope")', () => effect {
+  const first = row("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "7000000", 6)
+  const second = row("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", "500000", 6)
+  const relabelled = row("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", "500000", 9)
+  const read = {
+    duplicated: try holdings([first, first]),
+    twoDecimals: try holdings([first, relabelled]),
+    distinct: try holdings([first, second]),
+  }
+  try Effect.try(() => assert.deepStrictEqual(read, {
+    duplicated: "The wallet RPC listed the same token account twice",
+    twoDecimals: "The wallet RPC listed one mint with two decimals counts",
+    distinct: JSON.stringify([{ address: MINT, symbol: "EPjF…Dt1v", decimals: 6, atomicUnits: "7500000" }]),
+  }))
+})
