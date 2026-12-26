@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { activityEventToPlaintext } from "../src/activity-plaintext.vibe"
+
+it("an urgent notification surfaces however its priority is spelled", () => {
+  const event = (priority: string) => ({ stream: "notification", payload: { title: "Approve this", priority } })
+  assert.strictEqual(activityEventToPlaintext(event(" Urgent "))?.eventType, "approval")
+  assert.strictEqual(activityEventToPlaintext(event("HIGH"))?.eventType, "approval")
+  assert.strictEqual(activityEventToPlaintext(event("high"))?.eventType, "approval")
+  assert.strictEqual(activityEventToPlaintext(event("low"))?.eventType, "message")
+})
