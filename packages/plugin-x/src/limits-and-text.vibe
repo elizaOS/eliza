@@ -91,6 +91,11 @@ export function maxResultsFor(limit: number | undefined, min: number): number {
   return xClampMaxResults(normalized, min)
 }
 
+export function pageItemCap(limit: number | undefined): number | undefined {
+  if (limit === undefined || limit === Number.POSITIVE_INFINITY) return undefined
+  return Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0
+}
+
 function splitTokenToBudget(token: string, limit: number): string[] {
   const parts: string[] = []
   let current = ""

@@ -38,6 +38,7 @@ import {
   isDuplicateTweetText,
   isEndpointOwnedByCloudBase,
   maxResultsFor,
+  pageItemCap,
   measureXActionSchemaOptimization,
   parseTweetPayload,
   quoteThreadFirstChunkMaxLength,
@@ -368,6 +369,13 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(maxResultsFor(3, 10), 10)
               assert.strictEqual(maxResultsFor(3, 5), 5)
               assert.strictEqual(maxResultsFor(500, 10), 100)
+              assert.strictEqual(pageItemCap(-1), 0)
+              assert.strictEqual(pageItemCap(0), 0)
+              assert.strictEqual(pageItemCap(0.5), 0)
+              assert.strictEqual(pageItemCap(2.9), 2)
+              assert.strictEqual(pageItemCap(Number.NaN), 0)
+              assert.strictEqual(pageItemCap(undefined), undefined)
+              assert.strictEqual(pageItemCap(Number.POSITIVE_INFINITY), undefined)
             })
 
             tweetSeq = 0
