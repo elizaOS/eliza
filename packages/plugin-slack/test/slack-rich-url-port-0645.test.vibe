@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { safeSlackHttpsUrl } from "../src/user/rich.vibe"
+
+it("no rich link is kept to a port its scheme does not name", () => {
+  assert.strictEqual(safeSlackHttpsUrl("https://example.com:8443/x"), undefined)
+  assert.strictEqual(safeSlackHttpsUrl("https://example.com/x"), "https://example.com/x")
+  assert.strictEqual(safeSlackHttpsUrl("https://example.com:443/x"), "https://example.com/x")
+  assert.strictEqual(safeSlackHttpsUrl("https://user:pass@example.com/x"), undefined)
+})

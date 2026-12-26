@@ -112,6 +112,8 @@ export function safeSlackHttpsUrl(raw: string | null | undefined): string | unde
     : parsed.protocol === "http:" ? "SlackHttpLink"
     : "SlackUnsafeLink"
   const hasCredentials = parsed.username !== "" || parsed.password !== ""
+  const defaultPort = parsed.protocol === "https:" ? "443" : "80"
+  if (parsed.port !== "" && parsed.port !== defaultPort) return undefined
   return slackRichUrlAllowed(scheme, hasCredentials) ? parsed.href : undefined
 }
 
