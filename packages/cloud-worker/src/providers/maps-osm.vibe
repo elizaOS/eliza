@@ -111,13 +111,17 @@ function candidateOf(value: unknown, detail: boolean): Parsed<Candidate | undefi
   }
 }
 
-function candidatesOf(json: unknown, detail: boolean): Parsed<ReadonlyArray<Candidate>> {
+export function candidatesOf(json: unknown, detail: boolean): Parsed<ReadonlyArray<Candidate>> {
   if (!Array.isArray(json)) return { kind: "invalid" }
   const found: Candidate[] = []
+  const seen = new Set<string>()
   for (const entry of json) {
     const parsed = candidateOf(entry, detail)
     if (parsed.kind === "invalid") return parsed
-    if (parsed.value !== undefined) found.push(parsed.value)
+    if (parsed.value !== undefined && !seen.has(parsed.value.id)) {
+      seen.add(parsed.value.id)
+      found.push(parsed.value)
+    }
   }
   return { kind: "value", value: found }
 }

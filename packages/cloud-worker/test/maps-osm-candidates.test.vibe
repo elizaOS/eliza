@@ -1,0 +1,14 @@
+// spec/cloud/services/maps.md, "A request reaches the provider only under the standing that admitted it, for at most 10 seconds and 2 MiB"
+import { assert, it } from "@effect/vitest"
+import { candidatesOf } from "../src/providers/maps-osm.vibe"
+
+it('an OSM answer lists each place once, however often the provider repeats it (spec/cloud/services/maps.md, "A request reaches the provider only under the standing that admitted it, for at most 10 seconds and 2 MiB")', () => {
+  const cafe = { osm_type: "node", osm_id: 1, lat: "1.5", lon: "2.5", name: "Cafe", display_name: "Cafe, Town" }
+  const park = { osm_type: "way", osm_id: 2, lat: "3.5", lon: "4.5", name: "Park", display_name: "Park, Town" }
+  const parsed = candidatesOf([cafe, cafe, park, { ...cafe, name: "Cafe again" }], false)
+  assert.strictEqual(parsed.kind, "value")
+  if (parsed.kind === "value") {
+    assert.deepStrictEqual(parsed.value.map((place) => place.id), ["N1", "W2"])
+    assert.strictEqual(parsed.value[0]?.name, "Cafe")
+  }
+})
