@@ -166,3 +166,26 @@ it.effect(`Mirror withholds rows when paused or locked and refuses partial outpu
     atLimitReturnedRows: 100,
   })
 })
+
+it.effect('Mirror withholds the preview of a notice stamped in the future (spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current")', effect () => {
+  const rows: readonly NoticeRow[] = [
+    makeRow(1, { title: "Current alert", text: "Current text" }),
+    makeRow(2, { title: "Future alert", text: "Future secret", at: 4102444800000 }),
+  ]
+  const { client } = createFakeNotificationsBridge({ rows })
+  const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, client)
+
+  try equal({
+    outcome: listed.outcome,
+    titles: listed.items.map((item) => item.title),
+    texts: listed.items.map((item) => item.text),
+    redactedFlags: listed.items.map((item) => item.redacted === true),
+    totalRows: listed.totalRows,
+  }, {
+    outcome: "MirrorRows",
+    titles: ["Current alert", ""],
+    texts: ["Current text", ""],
+    redactedFlags: [false, true],
+    totalRows: 2,
+  })
+})
