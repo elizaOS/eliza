@@ -316,31 +316,33 @@ export effect function synthesize(settings: SpeechSettings, synthesis: Synthesis
 }
 
 export function timedFrames(source: Stream.Stream<Uint8Array, SpeechFailure>): Stream.Stream<TimedFrame, SpeechFailure> {
-  const decoder = new TextDecoder()
-  let partial = ""
-  let lineBytes = 0
-  const lines = Stream.flatMap(source, (chunk) => {
-    const complete: Array<string | null> = []
-    let start = 0
-    while (start < chunk.byteLength) {
-      const newline = chunk.indexOf(10, start)
-      const end = newline < 0 ? chunk.byteLength : newline
-      lineBytes += end - start
-      if (lineBytes > maxTimedLineBytes) { complete.push(null); break }
-      partial += decoder.decode(chunk.subarray(start, end), { stream: newline < 0 })
-      if (newline < 0) break
-      complete.push(partial)
-      partial = ""
-      lineBytes = 0
-      start = newline + 1
-    }
-    return Stream.fromIterable(complete)
-  })
-  return Stream.flatMap(Stream.concat(lines, Stream.suspend(() => Stream.succeed(partial + decoder.decode()))), (line) => {
-    if (line === null) return Stream.fail(new ProviderInvalidResponse())
-    if (line.trim() === "") return Stream.empty
-    const frame = timedFrameOf(line)
-    return frame === undefined ? Stream.fail(new ProviderInvalidResponse()) : Stream.succeed(frame)
+  return Stream.suspend(() => {
+    const decoder = new TextDecoder()
+    let partial = ""
+    let lineBytes = 0
+    const lines = Stream.flatMap(source, (chunk) => {
+      const complete: Array<string | null> = []
+      let start = 0
+      while (start < chunk.byteLength) {
+        const newline = chunk.indexOf(10, start)
+        const end = newline < 0 ? chunk.byteLength : newline
+        lineBytes += end - start
+        if (lineBytes > maxTimedLineBytes) { complete.push(null); break }
+        partial += decoder.decode(chunk.subarray(start, end), { stream: newline < 0 })
+        if (newline < 0) break
+        complete.push(partial)
+        partial = ""
+        lineBytes = 0
+        start = newline + 1
+      }
+      return Stream.fromIterable(complete)
+    })
+    return Stream.flatMap(Stream.concat(lines, Stream.suspend(() => Stream.succeed(partial + decoder.decode()))), (line) => {
+      if (line === null) return Stream.fail(new ProviderInvalidResponse())
+      if (line.trim() === "") return Stream.empty
+      const frame = timedFrameOf(line)
+      return frame === undefined ? Stream.fail(new ProviderInvalidResponse()) : Stream.succeed(frame)
+    })
   })
 }
 
