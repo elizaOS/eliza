@@ -1,0 +1,19 @@
+// spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../../src/bridges/files.vibe"
+import type { ElizaFilesPlugin } from "../../src/bridges/definitions/files.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no file outcome is reported for a blank path", () => effect {
+  let reply: unknown
+  const files = filesClient({ storageRestore: async () => reply } as unknown as ElizaFilesPlugin)
+  for (const path of ["", "   "]) {
+    reply = { status: "ready", outcomes: [{ path, status: "missing" }] }
+    assert.strictEqual(try promise(() => failureOf(files.storageRestore({ ids: ["t-1"] }))), "MalformedReply")
+  }
+  reply = { status: "ready", outcomes: [{ path: "/trash/a.txt", status: "restored", to: "/docs/a.txt" }] }
+  assert.strictEqual((try promise(() => files.storageRestore({ ids: ["t-1"] }))).outcomes?.[0]?.path, "/trash/a.txt")
+  reply = { status: "ready", outcomes: [] }
+  assert.strictEqual((try promise(() => files.storageRestore({ ids: ["t-1"] }))).status, "ready")
+})
