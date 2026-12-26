@@ -285,6 +285,16 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     })
     expect(outageCb).toHaveBeenCalledWith({ text: "Web search is temporarily unavailable.", transcriptVisibility: "internal" })
 
+    // An overflowing Retry-After delay-seconds value is omitted, not reported as Infinity.
+    setGlobalFetch(vi.fn(async () => httpResponse("unavailable", { status: 429, headers: { "Retry-After": `4${"0".repeat(400)}` } })) as typeof fetch)
+    const overflowed = await runWebSearchEdge("overflow")
+    expect(overflowed).toMatchObject({
+      success: false,
+      text: "Web search is temporarily unavailable.",
+      data: { actionName: "WEB_SEARCH", query: "overflow", unavailable: true, reason: "rate_limited", status: 429 },
+    })
+    expect(overflowed).not.toHaveProperty("data.retryAfterMs")
+
     setGlobalFetch(vi.fn(async () => mcpResponse(JSON.stringify({ search_id: "s1", results: [] }))) as typeof fetch)
     expect(await runWebSearchEdge("empty")).toMatchObject({
       success: true,
