@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { openNativeWifiPanel } from "../src/index.vibe"
+
+describe("openNativeWifiPanel capitalised panel outcome", () => {
+  it.effect("awaits approval by the panel outcome its capitalisation names", effect () => {
+    const opened = try openNativeWifiPanel("HomeWifi", { openInternetPanel: async () => " opened " } as never)
+    const refused = try openNativeWifiPanel("HomeWifi", { openInternetPanel: async () => "Refused" } as never)
+    try Effect.try(() => {
+      assert.strictEqual(opened.report, "WifiApprovalPending")
+      assert.notStrictEqual(refused.report, "WifiApprovalPending")
+    })
+  })
+})
