@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { resolverServers } from "../src/host/mobile-dns.vibe"
+
+it("Mobile resolvers read past a blank entry", () => {
+  assert.deepStrictEqual(resolverServers("1.1.1.1, 8.8.8.8,"), ["1.1.1.1", "8.8.8.8"])
+  assert.deepStrictEqual(resolverServers("   "), [])
+})

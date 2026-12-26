@@ -43,7 +43,7 @@ module node {
   export function configureResolvers(): string | undefined {
     if (configured || resolverHost() !== "OtherMobile") return undefined
     const listed = process.env.ELIZA_MOBILE_DNS_SERVERS
-    const servers = listed === undefined ? publicResolvers : listed.split(",").map((server) => server.trim())
+    const servers = listed === undefined ? publicResolvers : resolverServers(listed)
     if (!resolverListAdmitted(servers.length, servers.every((server) => isIP(server) !== 0))) return listed ?? ""
     configured = true
     const unique = [...new Set(servers)]
@@ -68,6 +68,10 @@ module node {
   }
 }
 import { configureResolvers } from node
+
+export function resolverServers(listed: string): string[] {
+  return listed.split(",").map((server) => server.trim()).filter((server) => server !== "")
+}
 
 error MobileDnsRefused { servers: string }
 
