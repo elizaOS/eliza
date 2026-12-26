@@ -124,6 +124,12 @@ interface DrainState {
 /** @public */
 export error TaskDrainMisconfigured { message: string }
 
+const DEFAULT_DRAIN_INTERVAL_MS = 1_000
+
+function normalizeDrainIntervalMs(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback
+}
+
 function matchesTask(state: DrainState, t: Task, agentId: string): boolean {
   if (t.agentId == null || String(t.agentId) !== agentId) return false
   const tags = Array.isArray(t.tags) ? t.tags : []
@@ -187,7 +193,7 @@ effect function ensureTask(drain: TaskDrain, runtime: IAgentRuntime) {
 
 export effect function updateTaskDrainInterval(drain: TaskDrain, runtime: IAgentRuntime, newIntervalMs: number) {
   const state = drain.state
-  state.intervalMs = newIntervalMs
+  state.intervalMs = normalizeDrainIntervalMs(newIntervalMs, state.intervalMs)
   const taskId = state.taskId
   if (!taskId || typeof runtime.getTask !== "function" || typeof runtime.updateTask !== "function") return
   const task = try foreign(() => runtime.getTask(taskId))
@@ -196,9 +202,9 @@ export effect function updateTaskDrainInterval(drain: TaskDrain, runtime: IAgent
     return
   }
   const current = (task.metadata as Record<string, unknown> | undefined)?.updateInterval
-  if (current === newIntervalMs && task.metadata?.baseInterval === newIntervalMs) return
+  if (current === state.intervalMs && task.metadata?.baseInterval === state.intervalMs) return
   try foreign(() => runtime.updateTask(taskId, {
-    metadata: { ...task.metadata, updateInterval: newIntervalMs, baseInterval: newIntervalMs },
+    metadata: { ...task.metadata, updateInterval: state.intervalMs, baseInterval: state.intervalMs },
   }))
 }
 
@@ -223,14 +229,15 @@ export class TaskDrain {
   readonly state: DrainState
 
   constructor(options: TaskDrainOptions, initialIntervalMs?: number) {
+    const intervalMs = normalizeDrainIntervalMs(initialIntervalMs ?? options.intervalMs, DEFAULT_DRAIN_INTERVAL_MS)
     this.state = {
       taskName: options.taskName,
       description: options.description ?? `Repeat drain: ${options.taskName}`,
       taskMetadata: { ...(options.taskMetadata ?? {}) },
       skipRegisterWorker: options.skipRegisterWorker ?? false,
       onDrain: options.onDrain,
-      idleIntervalMs: options.idleIntervalMs,
-      intervalMs: initialIntervalMs ?? options.intervalMs,
+      idleIntervalMs: options.idleIntervalMs === undefined ? undefined : normalizeDrainIntervalMs(options.idleIntervalMs, Math.max(5_000, intervalMs * 5)),
+      intervalMs,
       taskId: null,
       disposed: false,
     }

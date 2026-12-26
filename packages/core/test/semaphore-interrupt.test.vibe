@@ -76,4 +76,22 @@ describe("Semaphore fiber interruption and TaskDrain disposal (spec/core/semapho
       assert.strictEqual(reported[0].taskId, taskId)
     })
   })
+
+  it("keeps a TaskDrain on a finite positive interval when its configured or updated interval cannot hold one (spec/core/taskDrain.md, \"Story: Reconcile a reusable drain and retire its persisted task\")", async () => {
+    const drain = new TaskDrain({
+      taskName: "INVALID_INTERVAL_DRAIN",
+      intervalMs: Number.NaN,
+      idleIntervalMs: Number.POSITIVE_INFINITY,
+      onDrain: async () => undefined,
+    })
+    assert.strictEqual(drain.getIntervalMs(), 1_000)
+    assert.strictEqual(drain.state.idleIntervalMs, 5_000)
+
+    await drain.updateInterval({} as never, -250)
+    assert.strictEqual(drain.getIntervalMs(), 1_000)
+    await drain.updateInterval({} as never, Number.NaN)
+    assert.strictEqual(drain.getIntervalMs(), 1_000)
+    await drain.updateInterval({} as never, 250)
+    assert.strictEqual(drain.getIntervalMs(), 250)
+  })
 })
