@@ -465,3 +465,21 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
 })
+
+journey(`An imported ringing timer starts ringing no later than its import (${stories.timers})`, async (dir) => {
+  const snapshotFile = keep(dir, "clock-import.json", JSON.stringify({
+    version: 7, updatedAtMs: morning,
+    alarms: [],
+    timers: [
+      { id: "timer-late", label: "Kettle", durationMs: 3 * minute, remainingMs: 0, status: "ringing", startedAtMs: null, endAtMs: morning - minute, ringStartedAtMs: morning + 60 * minute, revision: 1, updatedAtMs: morning },
+      { id: "timer-end", label: "Bread", durationMs: 3 * minute, remainingMs: 0, status: "ringing", startedAtMs: null, endAtMs: morning + 30 * minute, ringStartedAtMs: null, revision: 1, updatedAtMs: morning },
+    ],
+    world: [], deletedAlarmIds: [], deletedTimerIds: [],
+  }))
+  const agent = await startAgent(dir, snapshotFile)
+  try {
+    const snapshot = await run(agent.phone.snapshot())
+    assert.deepStrictEqual(snapshot.timers.items.map((timer) => [timer.label, timer.status, timer.ringStartedAt]), [["Kettle", "Ringing", morning], ["Bread", "Ringing", morning]])
+    assert.deepStrictEqual(agent.posted, ["clock:timer:1", "clock:timer:2"])
+  } finally { await agent.stop() }
+})
