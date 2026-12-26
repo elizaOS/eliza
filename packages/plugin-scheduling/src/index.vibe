@@ -232,6 +232,11 @@ export interface TickSummary {
   readonly hooksExecuted: number
 }
 
+// One canonicalisation for every registry id, so registration and lookup
+// cannot drift apart.
+// eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+const registryId = (value: string) => value.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+
 export class SchedulingService extends Service {
   static override serviceType = "scheduling"
   capabilityDescription = "Storage-agnostic scheduling spine with trigger evaluation, CAS anchors, registries, and exclusive tick-hook runner"
@@ -281,8 +286,12 @@ export class SchedulingService extends Service {
   }
 
   registerGate(gate: ScheduleGate): boolean {
+    const id = registryId(gate.id)
+    // Empty-after-cleaning and colliding canonical ids are refused, never
+    // silently overwritten; the stored object's own id is the clean form.
+    if (id === "" || this.gates.has(id)) return false
     if (!this.stepSync({ type: "registerPort", registry: "GateRegistry" })) return false
-    this.gates.set(gate.id, gate)
+    this.gates.set(id, { ...gate, id })
     return true
   }
 
@@ -293,8 +302,10 @@ export class SchedulingService extends Service {
   }
 
   registerEscalationLadder(ladder: EscalationLadder): boolean {
+    const id = registryId(ladder.id)
+    if (id === "" || this.escalationLadders.has(id)) return false
     if (!this.stepSync({ type: "registerPort", registry: "EscalationLadderRegistry" })) return false
-    this.escalationLadders.set(ladder.id, ladder)
+    this.escalationLadders.set(id, { ...ladder, id })
     return true
   }
 
@@ -311,8 +322,10 @@ export class SchedulingService extends Service {
   }
 
   registerTickHook(hook: TickHook): boolean {
+    const id = registryId(hook.id)
+    if (id === "" || this.tickHooks.has(id)) return false
     if (!this.stepSync({ type: "registerTickHook" })) return false
-    this.tickHooks.set(hook.id, hook)
+    this.tickHooks.set(id, { ...hook, id })
     return true
   }
 
@@ -331,7 +344,8 @@ export class SchedulingService extends Service {
   }
 
   resolveEscalationDelayMs(ladderId: string, followups: number): number | null {
-    const ladder = this.escalationLadders.get(ladderId)
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    const ladder = this.escalationLadders.get(registryId(ladderId))
     if (!ladder || followups >= ladder.maxSteps || ladder.delaysMs.length === 0) return null
     const index = Math.min(Math.max(0, followups), ladder.delaysMs.length - 1)
     return ladder.delaysMs[index]
