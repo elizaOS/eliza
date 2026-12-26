@@ -22,7 +22,7 @@ export const MAX_CLEF_SMALL_IMAGES = 4
 export const MAX_CLEF_SMALL_IMAGE_BYTES = 8 * 1024 * 1024
 
 const QUESTION_ID_PATTERN = /^[A-Za-z0-9_.-]{1,100}$/
-const DATA_URL_PREFIX_PATTERN = /^data:image\/(?:png|jpeg|jpg|webp);base64,/i
+const DATA_URL_PREFIX_PATTERN = /^data:image\/(png|jpeg|jpg|webp);base64,/i
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
 const ALLOWED_MEDIA_TYPES: ReadonlySet<string> = new Set([
   "image/png",
@@ -268,7 +268,19 @@ export effect function encodeDecisionImages(
       base64 = Base64.encode(img.data)
       decodedBytes = img.data.byteLength
     } else if (typeof img.data === "string") {
-      const stripped = img.data.trim().replace(DATA_URL_PREFIX_PATTERN, "").replace(/\s+/g, "")
+      const trimmed = img.data.trim()
+      const prefix = DATA_URL_PREFIX_PATTERN.exec(trimmed)
+      const named = prefix?.[1]?.toLowerCase()
+      if (named !== undefined && `image/${named === "jpg" ? "jpeg" : named}` !== img.mediaType) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "validation",
+          status: 400,
+          detail: `Image at index ${idx} data URL media type does not match its declared mediaType.`,
+          retryable: false,
+        })
+      }
+      const stripped = trimmed.replace(DATA_URL_PREFIX_PATTERN, "").replace(/\s+/g, "")
       if (stripped.length === 0 || stripped.length % 4 !== 0 || !BASE64_PATTERN.test(stripped)) {
         throw new DecisionModelFailed({
           provider,
