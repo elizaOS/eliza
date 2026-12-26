@@ -119,7 +119,7 @@ module pure {
       case "NoonWord": return "noon"
       case "MidnightWord": return "midnight"
       case "HourAndMinutes": return `${numberWords(twelveHour(hour))} ${minute < 10 ? "oh " : ""}${numberWords(minute)}${suffix}`
-      case "HourOClock": return `${numberWords(twelveHour(hour))} o'clock`
+      case "HourOClock": return `${numberWords(twelveHour(hour))} o'clock${suffix}`
       case "HourAlone": return `${numberWords(twelveHour(hour))}${suffix}`
     }
   }
