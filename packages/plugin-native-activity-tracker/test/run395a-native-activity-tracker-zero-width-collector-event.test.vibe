@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector, stopActivityCollector } from "../src/index.vibe"
+
+describe("activity zero-width collector event", () => {
+  it.effect("publishes the collector event its zero-width characters hide", effect () => {
+    provide activityCollectorMachine() {
+      const started = try startActivityCollector("MacCollector", true)
+      const idle = try parseCollectorLine(
+        '{"ts":1714000020000,"event":"hid_\u200bidle\u2066\u2069\u206a\ufe0f","idleSeconds":1.25}',
+        started.generation,
+      )
+      try stopActivityCollector()
+      try Effect.try(() => {
+        assert.strictEqual(Option.isSome(idle), true)
+        assert.strictEqual(Option.getOrUndefined(idle)?.event, "hid_idle")
+      })
+    }
+  })
+})
