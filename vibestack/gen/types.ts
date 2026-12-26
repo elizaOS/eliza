@@ -349,6 +349,7 @@ interface SpellingOps {
   readonly sealed: boolean;
   readonly isSecret: (t: Json | undefined) => boolean;
   readonly isWideInt: (t: Json | undefined) => boolean;
+  readonly numericKind: (t: Json | undefined) => NumericKind | undefined;
   readonly fields: (t: Json) => Json[];
   readonly typedef: (n: string) => Json;
   readonly resolve: (t: Json) => Json;
@@ -360,7 +361,7 @@ interface SpellingOps {
 }
 
 function buildTypeSpellings(ops: SpellingOps) {
-  const { module, prefix, sealed, isSecret, isWideInt, fields, typedef, resolve, payload, tagged, setElem, keyOf, named } = ops;
+  const { module, prefix, sealed, isSecret, isWideInt, numericKind, fields, typedef, resolve, payload, tagged, setElem, keyOf, named } = ops;
   const typeName = (d: Json): string => (d.module === module ? prefix + d.name : `${d.module}_${d.base}`);
   const mapKeyTsType = (t: Json): string => (isWideInt(t.arg) ? "string" : tsType(keyOf(t)));
   const tsType = (t: Json): string => {
@@ -403,7 +404,13 @@ function buildTypeSpellings(ops: SpellingOps) {
     if (t.kind === "sum") return `export type ${prefix}${d.name} = ${literals()};`;
     if (t.kind === "rec") return `export interface ${prefix}${d.name} ${record()}`;
     // An integer or a string under a name of its own is told from every other, and still takes and gives a bare one.
-    if (marked && (selfWide || t.kind === "int" || t.kind === "str")) return `export type ${d.name} = ${selfWide ? "bigint" : PRIMITIVE[t.kind]} & { readonly ${FLAVOR}?: ${JSON.stringify(`${d.module}.${d.name}`)} };`;
+    if (marked && (selfWide || t.kind === "int" || t.kind === "str")) {
+      // A wide alias keeps its own name and the bounds it aliases (`ledger.Amount:num.U256`), so the Schema read off
+      // this declaration (gen/effect-ts.ts) rejects what `parseState` rejects, not every bigint.
+      const kind = selfWide ? numericKind({ kind: "const", name: d.name }) : undefined;
+      const flavor = kind && kind !== "BigInt" ? `${d.module}.${d.name}:num.${kind}` : `${d.module}.${d.name}`;
+      return `export type ${d.name} = ${selfWide ? "bigint" : PRIMITIVE[t.kind]} & { readonly ${FLAVOR}?: ${JSON.stringify(flavor)} };`;
+    }
     if (selfWide) return `export type ${prefix}${d.name} = bigint;`;
     return `export type ${prefix}${d.name} = ${spelled(t)};`;
   };
@@ -675,7 +682,7 @@ export function typeWalks(typedefs: Json[], module: string, prefix = "", sealed 
 
   // --- spellings -------------------------------------------------------------
   const { typeName, mapKeyTsType, tsType, declared, declaration, qType, comparison } = buildTypeSpellings({
-    module, prefix, sealed, isSecret, isWideInt, fields, typedef, resolve, payload, tagged, setElem, keyOf, named,
+    module, prefix, sealed, isSecret, isWideInt, numericKind, fields, typedef, resolve, payload, tagged, setElem, keyOf, named,
   });
 
   // --- untrusted values --------------------------------------------------------
