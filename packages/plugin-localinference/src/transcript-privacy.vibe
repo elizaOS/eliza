@@ -134,11 +134,11 @@ export effect function openTranscriptPrivacy(original: OriginalTranscript, ports
 
   return {
     original: frozen,
-    state: () => privacy.get(),
-    variant: () => sync(() => linkedVariant === undefined ? undefined : {
+    state: () => lock.withPermits(1)(privacy.get()),
+    variant: () => lock.withPermits(1)(sync(() => linkedVariant === undefined ? undefined : {
       ...linkedVariant,
       ...(linkedVariant.audio === undefined ? {} : { audio: new Uint8Array(linkedVariant.audio) }),
-    }),
+    })),
     recordConsent: (consent) => lock.withPermits(1)(send({ type: "recordConsent", consent })),
     redact: (requester, targetId) => lock.withPermits(1)(effect {
       try ensureOriginal(targetId)
@@ -170,11 +170,11 @@ export effect function openTranscriptPrivacy(original: OriginalTranscript, ports
       updateVariant(next.variant, evaluated.text, evaluated.redactedAudio)
       return next
     }),
-    effect disclosedTo(grantee) {
+    disclosedTo: (grantee) => lock.withPermits(1)(effect {
       const state = try privacy.get()
       const matching = state.grants.filter((grant) => grant.grantee === grantee)
       if (matching.length === 0) return undefined
       return payloadFor(matching.some((grant) => grant.mode === "FullShare") ? "FullShare" : "RedactedShare")
-    },
+    }),
   } satisfies TranscriptPrivacyApi
 }
