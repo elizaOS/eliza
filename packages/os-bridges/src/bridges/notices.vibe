@@ -195,10 +195,11 @@ schema MirrorApp { packageName: string; label: string; preview: boolean; availab
 schema Mirror { revision: string; enabled: boolean; accessGranted: boolean; connected: boolean; paused: boolean; history: boolean; historyUnavailable: boolean; apps: MirrorApp[] }
 schema Choice { packageName: string; label: string }
 schema Choices { apps: Choice[] }
-schema HistoryRow { id: string; appLabel: string; at: number; state: string }
-schema History { items: HistoryRow[] }
-schema Row { id: string; revision: string; source: "own" | "external"; kind?: string; appLabel: string; title: string; text: string; at: number; clearable: boolean; canOpen: boolean; redacted?: boolean }
-schema Rows { items: Row[]; scope: string }
+const WholeMoment = Schema.Number.check(Schema.makeFilter((value: number) => Number.isSafeInteger(value) && value >= 0))
+const HistoryRow = Schema.Struct({ id: Schema.String, appLabel: Schema.String, at: WholeMoment, state: Schema.String })
+const History = Schema.Struct({ items: Schema.Array(HistoryRow) })
+const Row = Schema.Struct({ id: Schema.String, revision: Schema.String, source: Schema.Literals(["own", "external"]), kind: Schema.optionalKey(Schema.String), appLabel: Schema.String, title: Schema.String, text: Schema.String, at: WholeMoment, clearable: Schema.Boolean, canOpen: Schema.Boolean, redacted: Schema.optionalKey(Schema.Boolean) })
+const Rows = Schema.Struct({ items: Schema.Array(Row), scope: Schema.String })
 schema Outcome { id: string; status: "requested" | "unavailable" }
 schema Outcomes { outcomes: Outcome[] }
 const Done = Schema.Unknown

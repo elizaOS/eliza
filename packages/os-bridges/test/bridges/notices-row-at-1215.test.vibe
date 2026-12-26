@@ -1,0 +1,25 @@
+// spec/os/android/notificationMirror.md, "Story: Act on exactly the notice I see"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+import type { NotificationsNativePlugin } from "../../src/bridges/definitions/notices.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no notice row is read stamped before the epoch or between moments", () => effect {
+  let history: unknown
+  let rows: unknown
+  const notices = noticesClient({ plugin: { notificationHistory: async () => history, list: async () => rows } as unknown as NotificationsNativePlugin })
+  const seen = { id: "n-1", appLabel: "Mail", at: 1_700_000_010_000, state: "seen" }
+  const row = { id: "n-1", revision: "r1", source: "own", appLabel: "Mail", title: "Hi", text: "Body", at: 1_700_000_010_000, clearable: true, canOpen: true }
+
+  for (const at of [-1, 1_700_000_010_000.5]) {
+    history = { items: [{ ...seen, at }] }
+    assert.strictEqual(try promise(() => failureOf(notices.mirrorHistory())), "MalformedReply")
+    rows = { items: [{ ...row, at }], scope: "s" }
+    assert.strictEqual(try promise(() => failureOf(notices.list())), "MalformedReply")
+  }
+  history = { items: [seen] }
+  assert.strictEqual((try promise(() => notices.mirrorHistory())).length, 1)
+  rows = { items: [row], scope: "s" }
+  assert.strictEqual((try promise(() => notices.list())).items.length, 1)
+})
