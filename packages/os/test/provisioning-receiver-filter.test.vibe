@@ -1,0 +1,42 @@
+// spec/os/image/provisioning.md, "Story: Make my launcher Home on first boot"; spec/os/image/provisioning.md, "First-boot defaults name only components the APK declares once and exports, the assistant only when the product takes it, and only once the product's requirements hold"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+
+interface PathProvisioning {
+  readonly provisioningComponents: (dump: string, packageName: string, product?: { readonly assistant: boolean }) => { readonly home: string; readonly assistant: string | null; readonly autofill: string | null }
+}
+
+const PACKAGE = "example.launcher"
+const element = (indent: number, tag: string, attrs: Readonly<Record<string, string>> = {}) => [
+  `${" ".repeat(indent)}E: ${tag} (line=1)`,
+  ...Object.entries(attrs).map(([key, value]) => `${" ".repeat(indent + 2)}A: android:${key}(0x01010003)=${value.startsWith("(") ? value : `"${value}" (Raw: "${value}")`}`),
+]
+const exported = { exported: "(type 0x12)0xffffffff" }
+const filter = (action: string, categories: readonly string[] = []) => [
+  ...element(8, "intent-filter"),
+  ...element(10, "action", { name: action }),
+  ...categories.flatMap((name) => element(10, "category", { name })),
+]
+const dump = [
+  "  E: manifest (line=2)",
+  "    E: application (line=3)",
+  ...element(6, "activity", { name: `${PACKAGE}.HomeActivity`, ...exported }),
+  ...filter("android.intent.action.MAIN", ["android.intent.category.HOME", "android.intent.category.DEFAULT"]),
+  ...element(6, "activity", { name: `${PACKAGE}.AssistActivity`, ...exported }),
+  ...filter("android.intent.action.ASSIST", ["android.intent.category.DEFAULT"]),
+  // A receiver after the assist activity, carrying a MAIN/HOME filter of its
+  // own: that filter must not turn the assist activity into a second HOME.
+  ...element(6, "receiver", { name: `${PACKAGE}.BootReceiver`, ...exported }),
+  ...filter("android.intent.action.MAIN", ["android.intent.category.HOME", "android.intent.category.DEFAULT"]),
+].join("\n")
+
+it.effect('A receiver intent filter is not attributed to the activity before it (spec/os/image/provisioning.md, "Story: Make my launcher Home on first boot")', () => effect {
+  provide NodeServices.layer
+  const path = try Path.Path
+  const helper: PathProvisioning = try Effect.promise(() => import(path.join(import.meta.dirname, "../aosp/launcher-provisioning.mjs")))
+  assert.deepStrictEqual(try Effect.try(() => helper.provisioningComponents(dump, PACKAGE)), {
+    home: `${PACKAGE}.HomeActivity`,
+    assistant: `${PACKAGE}.AssistActivity`,
+    autofill: null,
+  })
+})

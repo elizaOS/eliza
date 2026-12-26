@@ -32,7 +32,7 @@ export function manifestComponents(xmltree) {
   const elements = [];
   for (let index = 0; index < lines.length; index++) {
     const match =
-      /^(\s*)E: (activity|activity-alias|service|intent-filter|action|category) /.exec(
+      /^(\s*)E: (activity|activity-alias|service|receiver|provider|intent-filter|action|category) /.exec(
         lines[index],
       );
     if (!match) continue;
@@ -55,7 +55,12 @@ export function manifestComponents(xmltree) {
   let current = null,
     filter = null;
   for (const element of elements) {
-    if (["activity", "activity-alias", "service"].includes(element.tag)) {
+    if (["receiver", "provider"].includes(element.tag)) {
+      // A sibling receiver/provider ends the previous component: its
+      // intent filters are its own, never the activity/service before it.
+      current = null;
+      filter = null;
+    } else if (["activity", "activity-alias", "service"].includes(element.tag)) {
       current = {
         tag: element.tag,
         depth: element.depth,
