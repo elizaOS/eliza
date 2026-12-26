@@ -35,8 +35,9 @@ export interface CloudflareClefAdapterOptions {
 }
 
 effect function normalizeClefModelSelector(raw: string | undefined) {
-  const trimmed = (raw ?? DEFAULT_CLOUDFLARE_CLEF_MODEL).trim()
-  const withoutPrefix = trimmed.startsWith("@cf/cloudflare/") ? trimmed.slice("@cf/cloudflare/".length) : trimmed
+  const trimmed = (raw ?? DEFAULT_CLOUDFLARE_CLEF_MODEL).trim() || DEFAULT_CLOUDFLARE_CLEF_MODEL
+  const lowered = trimmed.toLowerCase()
+  const withoutPrefix = lowered.startsWith("@cf/cloudflare/") ? lowered.slice("@cf/cloudflare/".length) : lowered
   if (withoutPrefix === "clef-2" || withoutPrefix === "clef-flash" || withoutPrefix === "clef-omni") {
     return withoutPrefix as CloudflareClefModelSelector
   }
@@ -66,17 +67,29 @@ effect function unwrapCloudflareEnvelope(parsed: unknown) {
   const obj = parsed as Record<string, unknown>
   if ("success" in obj) {
     if (obj.success !== true) {
+      const messages = Array.isArray(obj.errors)
+        ? obj.errors.map((entry) => typeof entry === "object" && entry !== null && "message" in entry && typeof entry.message === "string" ? entry.message : "").filter((message) => message !== "")
+        : []
       throw new DecisionModelFailed({
         provider: CLOUDFLARE_DECISION_PROVIDER,
         stage: "provider_error",
         status: 502,
-        detail: "Invalid model payload or provider error (Cloudflare Workers AI returned success=false).",
+        detail: messages.length > 0
+          ? `Cloudflare Workers AI returned success=false: ${messages.join("; ")}`
+          : "Invalid model payload or provider error (Cloudflare Workers AI returned success=false).",
         retryable: false,
       })
     }
-    if ("result" in obj && typeof obj.result === "object" && obj.result !== null) {
+    if ("result" in obj && typeof obj.result === "object" && obj.result !== null && !Array.isArray(obj.result)) {
       return obj.result
     }
+    throw new DecisionModelFailed({
+      provider: CLOUDFLARE_DECISION_PROVIDER,
+      stage: "provider_error",
+      status: 502,
+      detail: "Cloudflare Workers AI returned success=true without an object result.",
+      retryable: false,
+    })
   }
   return parsed
 }
@@ -113,7 +126,7 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
     const baseUrl = try validateOriginUrl(rawBaseUrl, CLOUDFLARE_DECISION_PROVIDER)
     const defaultModel = try normalizeClefModelSelector(rawDefaultModel)
     try validateDecisionParams(params, CLOUDFLARE_DECISION_PROVIDER)
-    const selector = try normalizeClefModelSelector(params.model ?? defaultModel)
+    const selector = try normalizeClefModelSelector(params.model !== undefined && params.model.trim() !== "" ? params.model : defaultModel)
     const maxImages = selector === "clef-2" ? MAX_CLEF2_IMAGES : MAX_CLEF_SMALL_IMAGES
     const maxBytes = selector === "clef-2" ? MAX_CLEF2_IMAGE_BYTES : MAX_CLEF_SMALL_IMAGE_BYTES
     const encodedImages = try encodeDecisionImages(params.images, CLOUDFLARE_DECISION_PROVIDER, maxImages, maxBytes)
