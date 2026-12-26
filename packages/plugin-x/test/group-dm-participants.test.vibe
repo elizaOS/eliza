@@ -1,0 +1,53 @@
+// spec/x/index.md, "Story: Respect the X account's direct-message and autonomous publishing policy"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, type UUID } from "@elizaos/core"
+import { XService } from "../src/index.vibe"
+import { startLoopbackXServer, type RecordedXRequest } from "./support/x-loopback.ts"
+
+it.live('A group DM with duplicate or blank participants is refused before any request (spec/x/index.md, "Story: Respect the X account\'s direct-message and autonomous publishing policy")', () => effect {
+  const requests: RecordedXRequest[] = []
+  const server = try promise(() => startLoopbackXServer((req: RecordedXRequest) => {
+    requests.push(req)
+    if (req.path === "/2/users/me") {
+      return { body: { data: { id: "500", username: "agent_x", name: "Agent X" } } }
+    }
+    if (req.path === "/2/dm_conversations") {
+      return { body: { data: { dm_conversation_id: "42-43-500", dm_event_id: "dm-1" } } }
+    }
+    return { status: 404, body: {} }
+  }))
+  try ensuring(effect {
+    const settings = {
+      TWITTER_AUTH_MODE: "env", TWITTER_API_KEY: "k", TWITTER_API_SECRET_KEY: "s",
+      TWITTER_ACCESS_TOKEN: "a", TWITTER_ACCESS_TOKEN_SECRET: "as",
+      TWITTER_ENABLE_DMS: "true", TWITTER_API_BASE_URL: server.baseUrl,
+    }
+    const runtime = new AgentRuntime({
+      agentId: "00000000-0000-0000-0000-000000000001" as UUID,
+      character: { name: "ElizaX", bio: [], settings: { secrets: settings } },
+      settings,
+    })
+    const service = new XService(runtime, { allowLoopback: true })
+    const duplicateErr = try promise(() => service.createDirectMessageGroupForAccount(undefined, {
+      participantIds: ["42", " 42 "], text: "hello",
+    }).catch((e: unknown) => e))
+    const blankErr = try promise(() => service.createDirectMessageGroupForAccount(undefined, {
+      participantIds: ["42", " "], text: "hello",
+    }).catch((e: unknown) => e))
+    const emptyTextErr = try promise(() => service.createDirectMessageGroupForAccount(undefined, {
+      participantIds: ["42", "43"], text: "  ",
+    }).catch((e: unknown) => e))
+    const createsBefore = requests.filter((req) => req.path === "/2/dm_conversations").length
+    const created = try promise(() => service.createDirectMessageGroupForAccount(undefined, {
+      participantIds: ["42", "43"], text: "hello",
+    }))
+    try Effect.try(() => {
+      assert.strictEqual((duplicateErr as { code?: string }).code, "X_DM_GROUP_INVALID")
+      assert.strictEqual((blankErr as { code?: string }).code, "X_DM_GROUP_INVALID")
+      assert.strictEqual((emptyTextErr as { code?: string }).code, "X_DM_GROUP_INVALID")
+      assert.strictEqual(createsBefore, 0)
+      assert.strictEqual(created.conversationId, "42-43-500")
+      assert.strictEqual(created.messageId, "dm-1")
+    })
+  }, promise(() => server.close()))
+})
