@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTotalMessages } from "../src/conversation/message-service.vibe"
+
+it("NaN total message count falls back to the recent count", () => {
+  assert.strictEqual(boundedTotalMessages(Number.NaN, 20), 20)
+  assert.strictEqual(boundedTotalMessages(Number.POSITIVE_INFINITY, 20), 20)
+  assert.strictEqual(boundedTotalMessages(undefined, 20), 20)
+  assert.strictEqual(boundedTotalMessages(55, 20), 55)
+})
