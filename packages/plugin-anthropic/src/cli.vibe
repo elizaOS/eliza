@@ -245,12 +245,17 @@ module node {
                 modelUsage?: Record<string, { inputTokens?: number; outputTokens?: number }>
               }
               completed = rec.subtype === "success" && rec.is_error !== true
-              const usageEntry = rec.modelUsage ? Object.values(rec.modelUsage)[0] : undefined
-              if (!usageEntry || typeof usageEntry.inputTokens !== "number" || typeof usageEntry.outputTokens !== "number") continue
+              const usageEntries = rec.modelUsage
+                ? Object.values(rec.modelUsage).filter((entry) => Number.isFinite(entry.inputTokens) && Number.isFinite(entry.outputTokens))
+                : []
+              if (usageEntries.length === 0) continue
               data = {
                 type: "message_delta",
                 delta: { stop_reason: typeof rec.stop_reason === "string" ? rec.stop_reason : "end_turn" },
-                usage: { input_tokens: usageEntry.inputTokens, output_tokens: usageEntry.outputTokens },
+                usage: {
+                  input_tokens: usageEntries.reduce((total, entry) => total + (entry.inputTokens ?? 0), 0),
+                  output_tokens: usageEntries.reduce((total, entry) => total + (entry.outputTokens ?? 0), 0),
+                },
               }
             } else {
               if (value.type !== "stream_event") continue
@@ -294,14 +299,16 @@ import { buildCliArgs, runClaudeCliWhole, spawnClaudeCliSseResponse } from node
 function parseCliUsage(
   modelUsage: Record<string, ClaudeCliModelUsage> | undefined,
 ): TokenUsage | undefined {
-  const entry = modelUsage ? Object.values(modelUsage)[0] : undefined
-  if (!entry || typeof entry.inputTokens !== "number" || typeof entry.outputTokens !== "number") {
-    return undefined
-  }
+  const entries = modelUsage
+    ? Object.values(modelUsage).filter((entry) => Number.isFinite(entry.inputTokens) && Number.isFinite(entry.outputTokens))
+    : []
+  if (entries.length === 0) return undefined
+  const promptTokens = entries.reduce((total, entry) => total + entry.inputTokens, 0)
+  const completionTokens = entries.reduce((total, entry) => total + entry.outputTokens, 0)
   return {
-    promptTokens: entry.inputTokens,
-    completionTokens: entry.outputTokens,
-    totalTokens: entry.inputTokens + entry.outputTokens,
+    promptTokens,
+    completionTokens,
+    totalTokens: promptTokens + completionTokens,
   }
 }
 
