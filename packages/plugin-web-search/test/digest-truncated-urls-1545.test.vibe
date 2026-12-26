@@ -1,0 +1,55 @@
+// spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
+import { describe, expect, it } from "@effect/vitest"
+import { compactWebSearchDigest } from "../src/index.vibe"
+
+describe("compact web search digest truncation", () => {
+  it('reports a digest that shows fewer URLs than it found as truncated (spec/webSearch/edge.md, "prompt projections stay bounded")', () => {
+    const cappedUrls = compactWebSearchDigest(
+      "q",
+      "parallel",
+      "plain",
+      {
+        sources: [],
+        sourceUrls: [
+          "https://example.com/a",
+          "https://example.com/b",
+          "https://example.com/c",
+        ],
+      },
+      2,
+    )
+    expect(cappedUrls.count).toBe(2)
+    expect(cappedUrls.totalUrls).toBe(3)
+    expect(cappedUrls.truncated).toBe(true)
+
+    const extraUrls = compactWebSearchDigest("q", "parallel", "plain", {
+      sources: [
+        {
+          url: "https://example.com/a",
+          text: JSON.stringify({ title: "A", text: "alpha" }),
+        },
+      ],
+      sourceUrls: [
+        "https://example.com/a",
+        "https://example.com/b",
+        "https://example.com/c",
+      ],
+    })
+    expect(extraUrls.count).toBe(1)
+    expect(extraUrls.totalUrls).toBe(3)
+    expect(extraUrls.truncated).toBe(true)
+
+    const complete = compactWebSearchDigest("q", "parallel", "plain", {
+      sources: [
+        {
+          url: "https://example.com/a",
+          text: JSON.stringify({ title: "A", text: "alpha" }),
+        },
+      ],
+      sourceUrls: ["https://example.com/a"],
+    })
+    expect(complete.count).toBe(1)
+    expect(complete.totalUrls).toBe(1)
+    expect(complete.truncated).toBe(false)
+  })
+})

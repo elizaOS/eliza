@@ -253,7 +253,10 @@ module node {
       query,
       count: results.length,
       totalUrls: evidence.sourceUrls.length,
-      truncated: ordered.length > cap || text.length > MAX_SNIPPET_CHARS * Math.max(1, results.length),
+      truncated:
+        evidence.sourceUrls.length > results.length ||
+        ordered.length > cap ||
+        text.length > MAX_SNIPPET_CHARS * Math.max(1, results.length),
       results,
     }
   }
