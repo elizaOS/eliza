@@ -25,14 +25,31 @@ it.effect(`Capture a full turn across HANDLE, PLAN, ACTION, and EVALUATE phases 
   service.logLlmCall({
     stepId,
     model: "gpt-5",
+    modelVersion: "2026-01",
+    modelType: "TEXT_LARGE",
+    provider: "openai",
     systemPrompt: "sys",
     userPrompt: "plan",
     response: "act",
+    toolCalls: [{ name: "TODO" }],
+    finishReason: "tool_calls",
+    reasoning: "because",
+    temperature: 0.2,
+    maxTokens: 512,
     purpose: "reasoning",
+    actionType: "runtime.useModel",
     promptTokens: 120,
     completionTokens: 40,
+    cacheReadInputTokens: 30,
+    cacheCreationInputTokens: 5,
+    reasoningTokens: 12,
     latencyMs: 85,
+    modelSlot: "large",
     runId,
+    roomId: "room-1",
+    messageId: "msg-1",
+    executionTraceId: "trace-1",
+    providerOrder: ["openai"],
   })
 
   const midTurn = handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories/current" })
@@ -54,7 +71,30 @@ it.effect(`Capture a full turn across HANDLE, PLAN, ACTION, and EVALUATE phases 
   const detailResp = handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories/turn-1" })
   try Effect.try(() => {
     assert.strictEqual(detailResp.status, 200)
-    const payload = detailResp.body as { inspection: TrajectoryInspection }
+    const payload = detailResp.body as {
+      inspection: TrajectoryInspection
+      detail: { steps: Array<{ llmCalls?: Array<Record<string, unknown>> }> }
+    }
+    const llmCall = payload.detail.steps[0].llmCalls?.[0] ?? {}
+    assert.strictEqual(llmCall.systemPrompt, "sys")
+    assert.strictEqual(llmCall.userPrompt, "plan")
+    assert.strictEqual(llmCall.modelVersion, "2026-01")
+    assert.strictEqual(llmCall.modelType, "TEXT_LARGE")
+    assert.strictEqual(llmCall.finishReason, "tool_calls")
+    assert.deepStrictEqual(llmCall.toolCalls, [{ name: "TODO" }])
+    assert.strictEqual(llmCall.reasoning, "because")
+    assert.strictEqual(llmCall.temperature, 0.2)
+    assert.strictEqual(llmCall.maxTokens, 512)
+    assert.strictEqual(llmCall.actionType, "runtime.useModel")
+    assert.strictEqual(llmCall.cacheReadInputTokens, 30)
+    assert.strictEqual(llmCall.cacheCreationInputTokens, 5)
+    assert.strictEqual(llmCall.reasoningTokens, 12)
+    assert.strictEqual(llmCall.modelSlot, "large")
+    assert.strictEqual(llmCall.runId, runId)
+    assert.strictEqual(llmCall.roomId, "room-1")
+    assert.strictEqual(llmCall.messageId, "msg-1")
+    assert.strictEqual(llmCall.executionTraceId, "trace-1")
+    assert.deepStrictEqual(llmCall.providerOrder, ["openai"])
     assert.strictEqual(payload.inspection.status.handling, "PhaseDone")
     assert.strictEqual(payload.inspection.status.planning, "PhaseDone")
     assert.strictEqual(payload.inspection.status.acting, "PhaseDone")
