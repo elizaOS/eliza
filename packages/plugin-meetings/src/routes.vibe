@@ -11,7 +11,7 @@ import {
 import { DisclosureAuditTracker, selectSessionForViewer } from "./disclosure.vibe"
 import { MeetingJoinError, ZoomCloudImportError } from "./platform-native.vibe"
 import type { MeetingService } from "./service.vibe"
-import type { CreateMeetingRequest, ImportZoomMeetingRequest } from "./types.vibe"
+import { redactMeetingUrl, type CreateMeetingRequest, type ImportZoomMeetingRequest } from "./types.vibe"
 
 export type MeetingsRouteTarget = () => MeetingService | undefined
 
@@ -47,13 +47,14 @@ function runtimeOf(service: MeetingService): Pick<IAgentRuntime, "agentId" | "ge
   return service.getRuntime()
 }
 
-function sessionForViewer(
+async function sessionForViewer(
   service: MeetingService,
   input: RouteInput,
   session: MeetingSession,
   audit: DisclosureAuditTracker,
 ): Promise<MeetingSession> {
-  return selectSessionForViewer(runtimeOf(service), accessContextOf(input), session, audit)
+  const view = await selectSessionForViewer(runtimeOf(service), accessContextOf(input), session, audit)
+  return { ...view, meetingUrl: redactMeetingUrl(view.meetingUrl) }
 }
 
 function routeOver(target: MeetingsRouteTarget) {
