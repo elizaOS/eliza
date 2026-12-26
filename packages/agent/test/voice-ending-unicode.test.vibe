@@ -1,0 +1,9 @@
+// spec/agent/voice/session.md, "Without a scorer, how an utterance ends says how likely it is finished"
+import { assert, it } from "@effect/vitest"
+import { scoreEndOfTurnHeuristic } from "../src/voice/heuristics.vibe"
+
+it("a non-Latin utterance ends as a spoken turn (spec/agent/voice/session.md, 'Without a scorer, how an utterance ends says how likely it is finished')", () => {
+    assert.strictEqual(scoreEndOfTurnHeuristic("") < scoreEndOfTurnHeuristic("我需要帮助 请打电话给医生"), true)
+    assert.strictEqual(scoreEndOfTurnHeuristic("أحتاج مساعدة اتصل بالطبيب من فضلك"), scoreEndOfTurnHeuristic("please call the doctor for me"))
+    assert.strictEqual(scoreEndOfTurnHeuristic("please call the doctor and"), scoreEndOfTurnHeuristic("please call the doctor and"))
+})
