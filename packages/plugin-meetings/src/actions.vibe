@@ -160,7 +160,10 @@ function normalizeMeetingOp(options: unknown, message?: Memory): MeetingOp {
   }
   if (optionString(options, "meetingId")) return "import_zoom"
   const text = message ? messageText(message) : ""
-  if (/\b(leave|exit|stop|end|drop)\b/i.test(text)) return "leave"
+  const unnegated = text
+    .replace(/\b(?:don't|do not|never|not)\s+(?:\w+\s+){0,2}?(?:leave|exit|stop|end|drop)\b/giu, " ")
+    .replace(/\b(?:at the end|end of)\b/giu, " ")
+  if (/\b(leave|exit|stop|end|drop)\b/i.test(unnegated)) return "leave"
   if (/\b(transcript|notes|summary|what was said)\b/i.test(text)) return "transcript"
   if (/\b(status|active|list)\b/i.test(text) && !findMeetingUrlInText(text)) return "status"
   return "join"
