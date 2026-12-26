@@ -82,7 +82,11 @@ export interface NotesRecordingCleanupHost {
 }
 
 export function notesRecordingCleanupHost(runtime: IAgentRuntime): NotesRecordingCleanupHost | undefined {
-  return serviceOf(runtime, notesServiceKey) ?? undefined
+  try {
+    return serviceOf(runtime, notesServiceKey) ?? undefined
+  } catch {
+    return undefined
+  }
 }
 
 export interface NoteSourceReference {

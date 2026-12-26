@@ -1,0 +1,8 @@
+// spec/notes/trash.md, "A recording's cleanup is acknowledged only with the device's proof that the audio is gone"
+import { assert, it } from "@effect/vitest"
+import { notesRecordingCleanupHost } from "../src/service.vibe"
+
+it("a runtime that cannot answer reads as no notes cleanup host", () => {
+  assert.strictEqual(notesRecordingCleanupHost({ getService: () => { throw new Error("down") } } as never), undefined)
+  assert.strictEqual(notesRecordingCleanupHost({ getService: () => null } as never), undefined)
+})
