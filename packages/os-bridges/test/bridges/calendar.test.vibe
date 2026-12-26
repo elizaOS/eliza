@@ -217,6 +217,13 @@ it.live("Read a bounded range and open Android's editor without taking it for a 
   const year = try promise(() => calendar.list({ begin: T0, end: T0 + MAX_SPAN }))
   const handoff = try promise(() => calendar.insertHandoff({ title: "Dentist", begin: T0, end: T0 + 3600000, allDay: false, alerts: [10] }))
   const refusedHandoff = try promise(() => calendar.insertHandoff({ title: " ", begin: T0, end: T0 + 3600000, allDay: false }))
+  const invalidHandoffs = [
+    try promise(() => calendar.insertHandoff({ title: "x".repeat(501), begin: T0, end: T0 + 3600000, allDay: false })),
+    try promise(() => calendar.insertHandoff({ title: "Dentist", begin: T0 + 3600000, end: T0, allDay: false })),
+    try promise(() => calendar.insertHandoff({ title: "Dentist", begin: T0 + 0.5, end: T0 + 3600000, allDay: false })),
+    try promise(() => calendar.insertHandoff({ title: "Dentist", begin: T0, end: T0 + 3600000, allDay: false, alerts: [-5] })),
+    try promise(() => calendar.insertHandoff({ title: "Dentist", begin: T0, end: T0 + 3600000, allDay: false, attendees: [" "], timeZone: " ", rrule: "" })),
+  ]
 
   const review = try Effect.try(() => calendar.review(pick(phone, "1")))
   const before = try promise(() => review.state())
@@ -227,7 +234,7 @@ it.live("Read a bounded range and open Android's editor without taking it for a 
     {
       empty, reversed, negative, tooLong, unsafe, queriedBeforeGrant, ungranted, access,
       listed: year.status === "ready" ? year.events.map((event) => event.id) : year.status,
-      handoff, refusedHandoff, opened, openedOnDevice: phone.opened,
+      handoff, refusedHandoff, invalidHandoffs, opened, openedOnDevice: phone.opened,
       unchanged: { row: after.row, review: after.review, deletion: after.deletion, gate: after.gate },
       lastResult: after.lastResult,
     },
@@ -243,6 +250,13 @@ it.live("Read a bounded range and open Android's editor without taking it for a 
       listed: ["1", "2", "3"],
       handoff: { outcome: "Opened", reply: { status: "opened", alertsPrefilled: true } },
       refusedHandoff: { outcome: "Refused", reply: { status: "invalid" } },
+      invalidHandoffs: [
+        { outcome: "Refused", reply: { status: "invalid" } },
+        { outcome: "Refused", reply: { status: "invalid" } },
+        { outcome: "Refused", reply: { status: "invalid" } },
+        { outcome: "Refused", reply: { status: "invalid" } },
+        { outcome: "Refused", reply: { status: "invalid" } },
+      ],
       opened: "Opened",
       openedOnDevice: ["1"],
       unchanged: { row: before.row, review: before.review, deletion: before.deletion, gate: before.gate },

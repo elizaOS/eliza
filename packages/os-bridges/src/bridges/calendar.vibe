@@ -34,6 +34,7 @@ import type {
   AndroidCalendarDeletionTarget,
   AndroidCalendarEditorFields,
   AndroidCalendarExpected,
+  AndroidCalendarHandoffEvent,
   AndroidCalendarPlugin,
   AndroidCalendarRecurrence,
   CalendarClient,
@@ -197,6 +198,18 @@ export function calendarFieldsProblem(fields: AndroidCalendarEditorFields): Cale
   if ((fields.body ?? "").length > CALENDAR_BODY_MAX) return "body-too-long"
   if ((fields.location ?? "").length > CALENDAR_LOCATION_MAX) return "location-too-long"
   return rangeAllowed(fields) ? null : "invalid-range"
+}
+
+function handoffProblem(event: AndroidCalendarHandoffEvent): boolean {
+  if (event.title.trim() === "" || event.title.length > CALENDAR_TITLE_MAX) return true
+  if ((event.body ?? "").length > CALENDAR_BODY_MAX) return true
+  if ((event.location ?? "").length > CALENDAR_LOCATION_MAX) return true
+  if (!Number.isSafeInteger(event.begin) || !Number.isSafeInteger(event.end) || event.begin < 0 || event.end <= event.begin) return true
+  if ((event.alerts ?? []).some((alert) => !Number.isSafeInteger(alert) || alert < 0)) return true
+  if ((event.attendees ?? []).some((attendee) => attendee.trim() === "")) return true
+  if (event.timeZone !== undefined && event.timeZone.trim() === "") return true
+  if (event.rrule !== undefined && event.rrule.trim() === "") return true
+  return false
 }
 
 function rangeAllowed(range: CalendarRange): boolean {
@@ -482,6 +495,7 @@ export function calendarClient(options: CalendarClientOptions = {}): CalendarCli
     list: (range) => settled(list(plugin, name, range)),
     insertHandoff: (event) =>
       settled(effect {
+        if (handoffProblem(event)) return { outcome: "Refused", reply: { status: "invalid" } }
         const reply = try nativeReply(name, "insertHandoff", Inserted, () => plugin.insertHandoff({ event }))
         return { outcome: reply.status === "opened" ? "Opened" : "Refused", reply }
       }),
