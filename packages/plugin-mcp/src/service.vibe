@@ -245,11 +245,12 @@ export const mcpProvider: Provider = defineProvider(mcpServersProvider, {
     if (servers.length === 0) {
       return { text: "", values: { mcpServerCount: 0, mcpToolCount: 0 }, data: { servers: [], tools: [] } }
     }
+    const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim()
     const lines = [
       "# MCP Servers",
       ...servers.map((entry) => {
-        const summary = entry.tools.length === 0 ? "no tools" : entry.tools.map((tool) => tool.name).join(", ")
-        return `- ${entry.server.serverId} (${entry.status}, epoch ${entry.server.serverEpoch}): ${summary}`
+        const summary = entry.tools.length === 0 ? "no tools" : entry.tools.map((tool) => oneLine(tool.name)).join(", ")
+        return `- ${oneLine(entry.server.serverId)} (${entry.status}, epoch ${entry.server.serverEpoch}): ${summary}`
       }),
     ]
     return {
