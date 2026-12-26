@@ -9,6 +9,7 @@ import {
   goalsOverviewProvider,
   goalsPlugin,
   importGoal,
+  inMemoryGoalDirectory,
   inMemoryGoalDirectoryLayer,
   listGoalHistory,
   listGoals,
@@ -243,6 +244,48 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(routeArchived.status, 200)
       assert.strictEqual(routeBadFilter.status, 400)
       assert.strictEqual(routeHistory.status, 200)
+    })
+  })
+
+  it.effect("Records no check-in for a goal the owner does not hold (spec/goals/index.md, \"A goal's history is scoped to the exact owner and goal identifier\")", () => effect {
+    const directory = try inMemoryGoalDirectory()
+    const orphan = try directory.recordCheckin({
+      reviewOwner: ownerId,
+      reviewGoal: "goal-piano",
+      recordedAt: 1000,
+      reviewText: "Entry recorded before the goal existed",
+    })
+    const imported = try directory.insertMissing({
+      ownerId,
+      goalId: "goal-piano",
+      title: "Practice piano",
+      goalStatus: "GoalActive",
+      goalReview: "OnTrack",
+    })
+    const historyAfterImport = try directory.checkinsForOwner(ownerId, "goal-piano")
+    const recorded = try directory.recordCheckin({
+      reviewOwner: ownerId,
+      reviewGoal: "goal-piano",
+      recordedAt: 2000,
+      reviewText: "Played scales cleanly",
+    })
+    const historyAfterCheckin = try directory.checkinsForOwner(ownerId, "goal-piano")
+    const deletedDirectory = try inMemoryGoalDirectory({
+      goals: [{ ownerId, goalId: "goal-old", title: "Old draft", goalStatus: "GoalDeleted", goalReview: "ReviewIdle" }],
+    })
+    const deletedCheckin = try deletedDirectory.recordCheckin({
+      reviewOwner: ownerId,
+      reviewGoal: "goal-old",
+      recordedAt: 3000,
+      reviewText: "Entry for a deleted goal",
+    })
+    try Effect.try(() => {
+      assert.strictEqual(orphan, false)
+      assert.strictEqual(imported, true)
+      assert.deepStrictEqual(historyAfterImport, [])
+      assert.strictEqual(recorded, true)
+      assert.deepStrictEqual(historyAfterCheckin.map((entry) => entry.reviewText), ["Played scales cleanly"])
+      assert.strictEqual(deletedCheckin, false)
     })
   })
 
