@@ -1,0 +1,86 @@
+import { readSecretSetting, type IAgentRuntime, type SecretSettingInput, type SettingInstance } from "@elizaos/core"
+import { assert, it } from "@effect/vitest"
+import { handleImageDescription } from "../src/index.vibe"
+import { makeBaseRuntime, startServer } from node
+
+module node {
+  import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+  import { AgentRuntime as CoreAgentRuntime, type IAgentRuntime as CoreIAgentRuntime } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeBaseRuntime(): CoreIAgentRuntime {
+    return new CoreAgentRuntime({ character: { name: "Ada", bio: [] as string[] }, logLevel: "fatal" })
+  }
+
+  export interface CapturedServer {
+    readonly baseUrl: string
+    close(): Promise<void>
+  }
+
+  /** @throws {unknown} */
+  export async function startServer(
+    respond: (res: ServerResponse) => void,
+  ): Promise<CapturedServer> {
+    const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
+      const parts: Buffer[] = []
+      req.on("data", (part: Buffer) => { parts.push(part) })
+      req.on("end", () => {
+        if (req.method === "GET") {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ max_tokens: 128_000 }))
+          return
+        }
+        respond(res)
+      })
+    })
+    await new Promise<void>((ready) => { srv.listen(0, "127.0.0.1", ready) })
+    const bound = srv.address()
+    const port = bound && typeof bound === "object" ? bound.port : 0
+    return {
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      close: () => new Promise<void>((done) => { srv.close(() => done()) }),
+    }
+  }
+}
+
+function makeRuntime(baseUrl: string): IAgentRuntime {
+  const settings: Record<string, string> = {
+    ANTHROPIC_API_KEY: "test-anthropic-key",
+    ANTHROPIC_AUTH_MODE: "apikey",
+    ANTHROPIC_BASE_URL: baseUrl,
+  }
+  const runtime = makeBaseRuntime()
+  runtime.getSetting = (key: string) => settings[key] ?? null
+  runtime.getSecret = <S,>(setting: SettingInstance, input: SecretSettingInput<S>) =>
+    readSecretSetting(input, settings[setting.key])
+  runtime.emitEvent = async () => undefined
+  runtime.reportError = () => undefined
+  return runtime
+}
+
+it("reads no image title from the description line when the title label is empty", async () => {
+  let replyText = ""
+  const server = await startServer((res) => {
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({ content: [{ type: "text", text: replyText }], stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 } }))
+  })
+  try {
+    const runtime = makeRuntime(server.baseUrl)
+    const cases: Array<[string, { title: string; description: string }]> = [
+      ["Title: Golden Bridge\nDescription: A photo of a bridge.", { title: "Golden Bridge", description: "A photo of a bridge." }],
+      ["Title:\nDescription: A red bridge over water.", { title: "A red bridge over water.", description: "A red bridge over water." }],
+      ["Title:   \nDescription: A red bridge.", { title: "A red bridge.", description: "A red bridge." }],
+      ["Description:\nA red bridge.", { title: "A red bridge.", description: "A red bridge." }],
+      ["Title: Bridge\nDescription:\nA red bridge.", { title: "Bridge", description: "A red bridge." }],
+    ]
+    for (const [text, expected] of cases) {
+      replyText = text
+      assert.deepStrictEqual(
+        await handleImageDescription(runtime, { imageUrl: "https://example.com/bridge.png" }),
+        expected,
+      )
+    }
+  } finally {
+    await server.close()
+  }
+})
