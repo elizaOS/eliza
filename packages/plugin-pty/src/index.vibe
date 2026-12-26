@@ -59,6 +59,7 @@ export {
   type PtyTimerHandle,
 } from "./session-store.vibe"
 export { ptyLocalRoutes, ptyRoutes } from "./routes.vibe"
+export { flagStateOf, isStoreBuildVariant, modelTierOf, ptyModelTiers, ptySpawnKinds, spawnKindOf, spawnKindTagOf, type PtyModelTierName, type PtySpawnKindName } from "./spawn-words.vibe"
 export { ptySessionAction } from "./action.vibe"
 export type {
   BoundedOutputOptions,

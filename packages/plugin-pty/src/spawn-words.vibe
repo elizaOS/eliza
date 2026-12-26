@@ -1,0 +1,51 @@
+// spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"; spec/pty/policy.md, "Store sessions belong to the operator, not to a self-reported client"
+
+export const ptySpawnKinds = ["eliza-code", "claude", "codex"] as const
+export type PtySpawnKindName = typeof ptySpawnKinds[number]
+
+export const ptyModelTiers = ["fast", "smart"] as const
+export type PtyModelTierName = typeof ptyModelTiers[number]
+
+const invisible = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u
+
+// Which CLI a spawn request launches is an authorisation word: the vendor
+// kinds run a real CLI on the operator's own subscription, so a kind counts
+// only as the exact shipped literal. A respelled, cased or padded kind stays
+// unsupported instead of being folded into a spawn.
+export function spawnKindOf(value: unknown): PtySpawnKindName | undefined {
+  return (ptySpawnKinds as readonly unknown[]).includes(value) ? value as PtySpawnKindName : undefined
+}
+
+export function spawnKindTagOf(value: unknown): "KindElizaCode" | "KindClaude" | "KindCodex" | "KindUnsupported" {
+  const kind = spawnKindOf(value)
+  return kind === "eliza-code" ? "KindElizaCode" : kind === "claude" ? "KindClaude" : kind === "codex" ? "KindCodex" : "KindUnsupported"
+}
+
+// The model tier is a descriptive route-body word, so it is read trimmed and
+// case-folded and returned in its canonical spelling; a word carrying
+// invisible characters is refused rather than cleaned into a tier.
+export function modelTierOf(value: unknown): PtyModelTierName | undefined {
+  if (typeof value !== "string") return undefined
+  if (invisible.test(value)) return undefined
+  const word = value.trim().toLowerCase()
+  return (ptyModelTiers as readonly string[]).includes(word) ? word as PtyModelTierName : undefined
+}
+
+// An enable flag grants interactive or vendor-CLI spawning, so its true
+// words keep the trim and case fold config values already had, but a word
+// carrying invisible characters is refused before trimming instead of being
+// cleaned into a grant.
+export function flagStateOf(raw: unknown): "FlagUnset" | "FlagTrue" | "FlagOther" {
+  if (typeof raw !== "string") return "FlagUnset"
+  if (invisible.test(raw)) return "FlagOther"
+  const value = raw.trim().toLowerCase()
+  if (value === "") return "FlagUnset"
+  if (value === "true" || value === "1" || value === "on" || value === "yes") return "FlagTrue"
+  return "FlagOther"
+}
+
+// A store build disables interactive spawning, so this protective word keeps
+// folding case and padding: reading it more often only ever refuses a spawn.
+export function isStoreBuildVariant(raw: unknown): boolean {
+  return typeof raw === "string" && raw.trim().toLowerCase() === "store"
+}
