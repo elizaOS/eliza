@@ -243,13 +243,19 @@ function mergeCachedMessages(existing: readonly SignalMessage[], incoming: reado
   return [...byId.values()].sort((a, b) => b.timestamp - a.timestamp).slice(0, MAX_CACHED_MESSAGES_PER_CHAT)
 }
 
+function positiveTrunc(raw: number | undefined): number | undefined {
+  if (raw === undefined) return undefined
+  const truncated = Math.trunc(raw)
+  return truncated > 0 ? truncated : undefined
+}
+
 function decodeOverlayRecord(raw: unknown): LoopbackChatOverlay {
   const rec = asRecord(raw)
   const req = readStr(rec, "requestState")
   const safety = readStr(rec, "safetyState")
   const timer = readNum(rec, "disappearingSeconds")
   const mutedUntil = readNum(rec, "mutedUntil")
-  const pinnedMessageId = readNum(rec, "pinnedMessageId")
+  const pinnedMessageId = positiveTrunc(readNum(rec, "pinnedMessageId"))
   const pinnedUntil = readNum(rec, "pinnedUntil")
   const unreadBaseline = readNum(rec, "unreadBaseline")
   return {
@@ -261,7 +267,7 @@ function decodeOverlayRecord(raw: unknown): LoopbackChatOverlay {
     ...(req === "Accepted" || req === "PendingRequest" || req === "Blocked" ? { requestState: req } : {}),
     ...(safety === "Unverified" || safety === "Verified" || safety === "Changed" ? { safetyState: safety } : {}),
     ...(timer !== undefined ? { disappearingSeconds: asDisappearingTimer(timer) } : {}),
-    ...(pinnedMessageId !== undefined && pinnedMessageId > 0 ? { pinnedMessageId: Math.trunc(pinnedMessageId) } : {}),
+    ...(pinnedMessageId !== undefined ? { pinnedMessageId } : {}),
     ...(pinnedUntil !== undefined && pinnedUntil >= 0 ? { pinnedUntil: Math.trunc(pinnedUntil) } : {}),
     ...(unreadBaseline !== undefined && unreadBaseline >= 0 ? { unreadBaseline: Math.trunc(unreadBaseline) } : {}),
   }
@@ -274,9 +280,9 @@ function decodeBridgeAttachment(raw: unknown): SignalAttachment | undefined {
   const mime = normalizeAttachmentMime(readStr(rec, "contentType") ?? readStr(rec, "mime"))
   const size = Math.max(0, Math.trunc(readNum(rec, "size") ?? 0))
   const fileName = readStr(rec, "fileName")?.trim()
-  const width = readNum(rec, "width")
-  const height = readNum(rec, "height")
-  const duration = readNum(rec, "duration")
+  const width = positiveTrunc(readNum(rec, "width"))
+  const height = positiveTrunc(readNum(rec, "height"))
+  const duration = positiveTrunc(readNum(rec, "duration"))
   const voiceNote = readBool(rec, "voiceNote")
   const caption = readStr(rec, "caption")?.trim()
   return {
@@ -284,9 +290,9 @@ function decodeBridgeAttachment(raw: unknown): SignalAttachment | undefined {
     mime,
     size,
     ...(fileName !== undefined && fileName !== "" ? { fileName } : {}),
-    ...(width !== undefined && width > 0 ? { width: Math.trunc(width) } : {}),
-    ...(height !== undefined && height > 0 ? { height: Math.trunc(height) } : {}),
-    ...(duration !== undefined && duration > 0 ? { duration: Math.trunc(duration) } : {}),
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+    ...(duration !== undefined ? { duration } : {}),
     ...(voiceNote === true ? { voiceNote: true } : {}),
     ...(caption !== undefined && caption !== "" ? { caption } : {}),
   }
@@ -322,9 +328,9 @@ function decodeBridgeMessage(raw: unknown, fallbackWireChat: string, state: Loop
     if (emoji === undefined || emoji === "") return []
     return [{ emoji, count: Math.max(1, Math.trunc(readNum(r, "count") ?? 1)), chosen: readBool(r, "chosen") === true }]
   })
-  const replyTo = readNum(rec, "replyTo")
-  const editCount = readNum(rec, "editCount")
-  const editedAt = readNum(rec, "editedAt")
+  const replyTo = positiveTrunc(readNum(rec, "replyTo"))
+  const editCount = positiveTrunc(readNum(rec, "editCount"))
+  const editedAt = positiveTrunc(readNum(rec, "editedAt"))
   const deletedForEveryone = readBool(rec, "deletedForEveryone")
   const deletedForMe = readBool(rec, "deletedForMe")
   const forwarded = readBool(rec, "forwarded")
@@ -340,9 +346,9 @@ function decodeBridgeMessage(raw: unknown, fallbackWireChat: string, state: Loop
     timestamp,
     text,
     out,
-    ...(replyTo !== undefined && replyTo > 0 ? { replyTo: Math.trunc(replyTo) } : {}),
-    ...(editCount !== undefined && editCount > 0 ? { editCount: Math.trunc(editCount) } : {}),
-    ...(editedAt !== undefined && editedAt > 0 ? { editedAt: Math.trunc(editedAt) } : {}),
+    ...(replyTo !== undefined ? { replyTo } : {}),
+    ...(editCount !== undefined ? { editCount } : {}),
+    ...(editedAt !== undefined ? { editedAt } : {}),
     reactions,
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(receiptStatus === undefined ? {} : { receiptStatus }),
