@@ -1,0 +1,74 @@
+// spec/files/requests.md, "Story: Open the file I asked for, and only from what I was shown"; spec/files/reviewPin.md, "The review pins the identity it displayed, and a stale completion changes nothing"; spec/files/library.md, "Story: Keep my browser files and change each only as I last saw it"
+import { assert, it } from "@effect/vitest"
+import {
+  filesIdentifierWordsValid, readFilesBindingWord, readFilesDescriptiveWord, readFilesIdentifierWord,
+} from "../src/index.vibe"
+import { childrenOf, deletePlan, insertPlan, placePlan, subtreeOf, type LibraryRow } from "../src/storage/library.vibe"
+import { checkErase, listShown, listUnreadable, unrestorable, type TrashRecord } from "../src/storage/trash-journal.vibe"
+import { recordingSourceOf } from "../src/documents/source-links.vibe"
+
+it.effect('Files identifier words read exact-literal through one shared reader (spec/files/reviewPin.md, "The review pins the identity it displayed, and a stale completion changes nothing")', effect () => {
+  // Positive controls: the shipped spellings.
+  for (const word of ["proposal-1", "primary", "root", "11111111-1111-4111-8111-111111111111", "a".repeat(64), "note-1", "op_1-2"]) {
+    assert.strictEqual(readFilesIdentifierWord(word), word)
+  }
+  assert.strictEqual(readFilesDescriptiveWord(" lease.pdf "), "lease.pdf")
+  assert.strictEqual(readFilesBindingWord('["lease final.pdf","application/pdf","abc"]'), '["lease final.pdf","application/pdf","abc"]')
+  assert.strictEqual(filesIdentifierWordsValid([["proposal-1"], [undefined]]), true)
+  // Padded, blank, invisible or respelled words refuse.
+  for (const word of [" proposal-1", "proposal-1 ", "\tproposal-1\n", "", " ", "proposal\u200b-1", "\u00a0proposal-1", "proposal-1\u202e", "\ufeffproposal-1", "proposal 1", "ｐroposal-1"]) {
+    assert.isUndefined(readFilesIdentifierWord(word))
+  }
+  for (const word of ["", "   ", "\u00a0lease.pdf", "lease\u200b.pdf", "ｌease.pdf"]) {
+    assert.isUndefined(readFilesDescriptiveWord(word))
+  }
+  for (const word of ["", " ", ' ["lease.pdf"]', '["lease.pdf"] ', '["lease\u200b.pdf"]']) {
+    assert.isUndefined(readFilesBindingWord(word))
+  }
+  assert.strictEqual(filesIdentifierWordsValid([[" proposal-1"]]), false)
+  assert.isUndefined(readFilesIdentifierWord("x".repeat(129), 128))
+
+  // Library plans bind only exact row, parent, destination and revision words.
+  const row: LibraryRow = { id: "row-1", parentId: "root", name: "lease.pdf", mimeType: "application/pdf", directory: false,
+    size: 3, revision: "b".repeat(64), createdAt: 1, modifiedAt: 1 }
+  assert.deepStrictEqual(childrenOf([row], "root"), [row])
+  assert.deepStrictEqual(childrenOf([row], " root "), [])
+  assert.deepStrictEqual(subtreeOf([row], "row-1"), ["row-1"])
+  assert.deepStrictEqual(subtreeOf([row], " row-1 "), [])
+  const inserted = insertPlan({ id: "row-2", parentId: "root", name: "notes.txt", mimeType: "text/plain", directory: false, size: 1 }, 2)([row])
+  assert.strictEqual(typeof inserted === "object" && inserted.put.length, 1)
+  assert.strictEqual(insertPlan({ id: " row-2 ", parentId: "root", name: "notes.txt", mimeType: "text/plain", directory: false, size: 1 }, 2)([row]), "LibraryNoFolder")
+  assert.strictEqual(insertPlan({ id: "row-2", parentId: " root ", name: "notes.txt", mimeType: "text/plain", directory: false, size: 1 }, 2)([row]), "LibraryNoFolder")
+  const placed = placePlan({ id: "row-1", expectedRevision: row.revision, destinationId: "root", name: "lease-2.pdf" }, 2)([row])
+  assert.strictEqual(typeof placed === "object" && placed.put.length, 1)
+  assert.strictEqual(typeof placePlan({ id: " row-1 ", expectedRevision: row.revision, destinationId: "root", name: "lease-2.pdf" }, 2)([row]), "string")
+  assert.strictEqual(typeof placePlan({ id: "row-1", expectedRevision: ` ${row.revision} `, destinationId: "root", name: "lease-2.pdf" }, 2)([row]), "string")
+  assert.strictEqual(typeof placePlan({ id: "row-1", expectedRevision: row.revision, destinationId: " root ", name: "lease-2.pdf" }, 2)([row]), "string")
+  assert.deepStrictEqual(deletePlan([{ id: "row-1", expectedRevision: row.revision }], true)([row]), { put: [], remove: ["row-1"] })
+  assert.strictEqual(deletePlan([{ id: "row-1", expectedRevision: ` ${row.revision} ` }], true)([row]), "LibraryBatchRefused")
+
+  // Trash words list, restore and erase only exact.
+  const kept = { name: "lease.pdf", origin: "Download/lease.pdf", directory: false, size: 3, mimeType: "application/pdf",
+    row: { phase: "InTrash", journal: true, resident: true, deletedAt: 2 } } as unknown as typeof TrashRecord.Type
+  const shown: unknown[] = []
+  listShown(shown as never, "trash-1", kept, 2)
+  assert.strictEqual(shown.length, 1)
+  listShown(shown as never, " trash-1 ", kept, 2)
+  assert.strictEqual(shown.length, 1)
+  assert.strictEqual(listUnreadable(shown as never, " trash-1 ", "RecordUnreadable", true), true)
+  assert.strictEqual(shown.length, 1)
+  assert.isUndefined(unrestorable("trash-1", "RecordRead", true))
+  assert.deepStrictEqual(unrestorable(" trash-1 ", "RecordRead", true), { path: " trash-1 ", status: "failed" })
+  try checkErase(["trash-1"], true, "Invalid name or path.")
+  const refusedErase = try Effect.flip(checkErase([" trash-1 "], true, "Invalid name or path."))
+  assert.ok(refusedErase)
+  const blankErase = try Effect.flip(checkErase([""], true, "Invalid name or path."))
+  assert.ok(blankErase)
+
+  // Recording note words bind only exact.
+  const recording = { kind: "recording", version: 1, name: "Lease call", noteId: "note-1", revision: "c".repeat(64) }
+  assert.strictEqual(recordingSourceOf(recording)?.noteId, "note-1")
+  assert.isUndefined(recordingSourceOf({ ...recording, noteId: " note-1 " }))
+  assert.isUndefined(recordingSourceOf({ ...recording, noteId: "note\u200b-1" }))
+  assert.isUndefined(recordingSourceOf({ ...recording, noteId: "ｎote-1" }))
+})

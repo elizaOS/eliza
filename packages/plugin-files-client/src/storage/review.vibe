@@ -1,6 +1,7 @@
 // spec/files/reviewPin.md, "Story: Change only the file I reviewed"; spec/files/reviewPin.md, "The review pins the identity it displayed, and a stale completion changes nothing"; spec/files/reviewPin.md, "One dispatch changes the reviewed object or nothing"; spec/files/shownTargets.md, "A card for shown positions exists only when every position resolved to one path, and it executes those paths"; spec/files/shownTargets.md, "A move or trash binds the identity of each reviewed file, and a share binds none"
 import { initial, machineOver, type FilesReview, type Machine as ReviewPinMachine } from "../../gen/files__reviewPin.effect.vibe"
 import { cardShown, identitiesReady } from "../../gen/files__shownTargets.effect.vibe"
+import { readFilesIdentifierWord } from "../identifier-words.vibe"
 import { decodeFilesOperation, describeFilesOperation, filesForm, filesNeedsIdentity, filesOperationAdmitted, filesShownTarget,
   type FilesAgentOperation, type FilesAgentRunner, type FilesIdentity, type FilesPathOperation } from "../contract.vibe"
 
@@ -53,6 +54,7 @@ export effect function filesReviews(runner: FilesAgentRunner, capabilities: read
     }
     const { title } = describeFilesOperation(op)
     const notice = { proposalId, kind: "notice", notice: `${title}: These files are not in Files.` } as const
+    if (readFilesIdentifierWord(proposalId) === undefined || readFilesIdentifierWord(digest, 512) === undefined) return notice
     const entry = try entryFor(proposalId)
     const existing = try Ref.get(entry.pinned)
     if (existing !== undefined && existing.digest !== digest) return notice
@@ -75,6 +77,7 @@ export effect function filesReviews(runner: FilesAgentRunner, capabilities: read
   }
 
   effect function approved(proposalId: string, digest: string): (FilesPathOperation | undefined)!! {
+    if (readFilesIdentifierWord(proposalId) === undefined || readFilesIdentifierWord(digest, 512) === undefined) return undefined
     const entry = (try Ref.get(entries)).get(proposalId)
     if (entry === undefined) return undefined
     const pinned = try Ref.get(entry.pinned)
@@ -84,7 +87,7 @@ export effect function filesReviews(runner: FilesAgentRunner, capabilities: read
   }
 
   effect function retain(pending: readonly string[]): void!! {
-    const keep = new Set(pending)
+    const keep = new Set(pending.filter((id) => readFilesIdentifierWord(id) !== undefined))
     try Ref.update(entries, (current) => new Map([...current].filter(([id]) => keep.has(id))))
   }
 

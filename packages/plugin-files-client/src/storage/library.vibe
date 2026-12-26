@@ -84,6 +84,7 @@ module browser {
   }
 }
 import { commitRows, newId, newRevision, readRows, type LibraryPlan, type LibraryRow } from browser
+import { readFilesIdentifierWord } from "../identifier-words.vibe"
 import { batchCommits, libraryAnswer, type AttachmentAnswer, type LibraryAnswer } from "../../gen/files__library.effect.vibe"
 
 export { newId, newRevision, type LibraryPlan, type LibraryRow }
@@ -121,7 +122,7 @@ export function indexedLibrary(databaseName: string) {
 }
 
 export function childrenOf(rows: readonly LibraryRow[], folderId: string): LibraryRow[] {
-  return rows.filter((row) => row.parentId === folderId)
+  return readFilesIdentifierWord(folderId) === undefined ? [] : rows.filter((row) => row.parentId === folderId)
 }
 
 function insideOf(rows: readonly LibraryRow[], folderId: string, rowId: string): boolean {
@@ -140,6 +141,7 @@ const nameUsed = (rows: readonly LibraryRow[], folderId: string, name: string, e
 
 export function insertPlan(entry: Omit<LibraryRow, "revision" | "createdAt" | "modifiedAt">, now: number) {
   return (rows: readonly LibraryRow[]): LibraryPlan | LibraryAnswer => {
+    if (readFilesIdentifierWord(entry.id) === undefined || readFilesIdentifierWord(entry.parentId) === undefined) return "LibraryNoFolder"
     const answer = libraryAnswer({ present: true, revisionMatches: true, nameTaken: nameUsed(rows, entry.parentId, entry.name),
       intoItself: false, destinationIsFolder: isFolder(rows, entry.parentId) })
     return answer !== "LibraryApplied" ? answer : { put: [{ ...entry, revision: newRevision(), createdAt: now, modifiedAt: now }], remove: [] }
@@ -148,11 +150,12 @@ export function insertPlan(entry: Omit<LibraryRow, "revision" | "createdAt" | "m
 
 export function placePlan(change: { readonly id: string; readonly expectedRevision: string; readonly destinationId: string; readonly name: string }, now: number) {
   return (rows: readonly LibraryRow[]): LibraryPlan | LibraryAnswer => {
-    const row = rows.find((candidate) => candidate.id === change.id)
+    const row = readFilesIdentifierWord(change.id) === undefined ? undefined : rows.find((candidate) => candidate.id === change.id)
     const answer = libraryAnswer({
-      present: row !== undefined, revisionMatches: row?.revision === change.expectedRevision,
+      present: row !== undefined, revisionMatches: readFilesIdentifierWord(change.expectedRevision) !== undefined && row?.revision === change.expectedRevision,
       nameTaken: nameUsed(rows, change.destinationId, change.name, change.id),
-      intoItself: row?.directory === true && insideOf(rows, change.destinationId, change.id), destinationIsFolder: isFolder(rows, change.destinationId),
+      intoItself: row?.directory === true && readFilesIdentifierWord(change.destinationId) !== undefined && insideOf(rows, change.destinationId, change.id),
+      destinationIsFolder: readFilesIdentifierWord(change.destinationId) !== undefined && isFolder(rows, change.destinationId),
     })
     return answer !== "LibraryApplied" || row === undefined ? answer
       : { put: [{ ...row, parentId: change.destinationId, name: change.name, revision: newRevision(), modifiedAt: now }], remove: [] }
@@ -160,6 +163,7 @@ export function placePlan(change: { readonly id: string; readonly expectedRevisi
 }
 
 export function subtreeOf(rows: readonly LibraryRow[], id: string): string[] {
+  if (readFilesIdentifierWord(id) === undefined) return []
   const out = [id]
   for (let index = 0; index < out.length; index++) out.push(...childrenOf(rows, out[index]).map((row) => row.id))
   return out
@@ -167,7 +171,7 @@ export function subtreeOf(rows: readonly LibraryRow[], id: string): string[] {
 
 export function deletePlan(items: readonly { readonly id: string; readonly expectedRevision: string }[], confirmed: boolean, subtrees = false) {
   return (rows: readonly LibraryRow[]): LibraryPlan | "LibraryBatchRefused" => {
-    const found = items.map((item) => rows.find((row) => row.id === item.id && row.revision === item.expectedRevision))
+    const found = items.map((item) => readFilesIdentifierWord(item.id) === undefined || readFilesIdentifierWord(item.expectedRevision) === undefined ? undefined : rows.find((row) => row.id === item.id && row.revision === item.expectedRevision))
     const commits = batchCommits({
       rows: new Set(items.map((item) => item.id)).size === items.length ? items.length : 0,
       rowsApplicable: found.filter((row) => row !== undefined).length,

@@ -64,6 +64,7 @@ import { blobOf, pageSetAdmitted, readBytes, type ImageRefused } from "./images.
 import { admittedTextLayer, copyScanTextLayers, type TextLayerRefused, type ScanTextLine } from "./scan-text-layer.vibe"
 import { field } from "./record-field.vibe"
 import { freshRevision, mutateRow, readRow, type TxOutcome } from browser
+import { readFilesIdentifierWord } from "../identifier-words.vibe"
 
 
 export interface ScanDraft {
@@ -96,7 +97,7 @@ type Decoded = { readonly draft?: ScanDraft; readonly decodable: boolean; readon
 function decodeRow(raw: unknown): Decoded {
   if (raw === undefined) return { present: false, decodable: false }
   const revision = field(raw, "revision"), updated = field(raw, "updated"), stored = field(raw, "pages"), layers = field(raw, "textLayers")
-  const envelopeValid = field(raw, "id") === "document" && typeof revision === "string" && revision !== "" && typeof updated === "number"
+  const envelopeValid = field(raw, "id") === "document" && readFilesIdentifierWord(revision) !== undefined && typeof updated === "number"
     && Number.isFinite(updated) && field(raw, "format") === 2 && Array.isArray(stored)
   const items: readonly unknown[] = Array.isArray(stored) ? stored : []
   const representationMatches = items.every((page) => field(page, "bytes") instanceof ArrayBuffer && typeof field(page, "type") === "string")
@@ -107,7 +108,7 @@ function decodeRow(raw: unknown): Decoded {
     pagesAdmitted: pageSetAdmitted(pages), layersPresent: layers !== undefined, layerCount: copied?.length ?? 0,
     layersAdmitted: copied !== undefined && copied.every((lines) => lines !== undefined),
   })
-  const known = typeof revision === "string" ? { revision } : {}
+  const known = readFilesIdentifierWord(revision) !== undefined ? { revision: revision as string } : {}
   if (outcome !== "DraftRestored") return { present: true, decodable: false, ...known }
   return {
     present: true, decodable: true, ...known,
@@ -165,7 +166,7 @@ export function createScanDraftStore(databaseName: string) {
       const old = decodeRow(raw)
       return {
         facts: { snapshotAdmitted: true, bytesComplete: true, signalAborted: false, rowPresent: old.present, rowDecodable: old.decodable,
-          expectsAbsence: expected === undefined, revisionMatches: old.revision !== undefined && old.revision === expected },
+          expectsAbsence: expected === undefined, revisionMatches: readFilesIdentifierWord(expected) !== undefined && old.revision !== undefined && old.revision === expected },
         put: { id: draft.id, revision: draft.revision, updated: draft.updated, format: 2, pages: stored, ...(layers === undefined ? {} : { textLayers: layers }) },
       }
     })
@@ -177,7 +178,7 @@ export function createScanDraftStore(databaseName: string) {
       const revision = field(raw, "revision")
       return {
         facts: { snapshotAdmitted: true, bytesComplete: true, signalAborted: false, rowPresent: raw !== undefined, rowDecodable: true,
-          expectsAbsence: false, revisionMatches: typeof revision === "string" && revision === expected },
+          expectsAbsence: false, revisionMatches: readFilesIdentifierWord(expected) !== undefined && readFilesIdentifierWord(revision) !== undefined && revision === expected },
       }
     })
   }
