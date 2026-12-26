@@ -46,6 +46,7 @@ schema EmbeddingRowWire {
 
 schema EmbeddingReplyWire {
   readonly data: readonly EmbeddingRowWire[]
+  readonly model?: string
   readonly usage?: EmbeddingUsageWire | null
 }
 
@@ -211,6 +212,18 @@ effect function requestEndpoint(
       reason: `${endpoint.role} embedding reply had an invalid response shape.`,
       url,
       cause,
+    })
+  }
+  const replyModel = decoded.model?.trim() ?? ""
+  if (
+    replyModel !== "" &&
+    replyModel !== endpoint.model &&
+    !replyModel.startsWith(`${endpoint.model}:`) &&
+    !endpoint.model.startsWith(`${replyModel}:`)
+  ) {
+    throw providerFailure({
+      reason: `${endpoint.role} embedding API returned vectors for model ${replyModel}, expected ${endpoint.model}`,
+      url,
     })
   }
   if (decoded.data.length !== expectedCount) {
