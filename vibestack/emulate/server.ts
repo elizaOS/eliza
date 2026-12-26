@@ -313,7 +313,10 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
     if (eq <= 0) continue;
     const key = part.slice(0, eq).trim();
     if (!key || FORBIDDEN_KEYS.has(key)) continue;
-    const rawValue = part.slice(eq + 1).trim();
+    let rawValue = part.slice(eq + 1).trim();
+    if (rawValue.length >= 2 && rawValue.startsWith('"') && rawValue.endsWith('"')) {
+      rawValue = rawValue.slice(1, -1);
+    }
     try {
       cookies[key] = decodeURIComponent(rawValue);
     } catch {
