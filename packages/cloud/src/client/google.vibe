@@ -1,5 +1,5 @@
 // spec/cloud/services/google/mailOperations.md, "Story: Change or send from my mailbox once, as I reviewed it"; spec/cloud/services/google/connection.md, "Story: See my Google connection as the cloud holds it"; spec/cloud/services/google/connection.md, "Story: Disconnect it"; spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; spec/cloud/services/google/calendar.md, "Story: Read my calendar for a window"
-import { answerOf, queryOf, type CallOptions } from "./answer.vibe"
+import { answerOf, queryOf, unreadable, type CallOptions } from "./answer.vibe"
 import type { CloudTransport } from "./client.vibe"
 import { routesByName } from "./routes.vibe"
 
@@ -222,6 +222,11 @@ schema EventAnswer {
 }
 
 type GrantChoice = { readonly grantId?: string }
+
+function named<T>(answer: T, matches: boolean, what: string): T {
+  if (!matches) throw unreadable(`the ${what} answer names a different ${what} than the one asked for`)
+  return answer
+}
 type CalendarTarget = GrantChoice & { readonly calendarId?: string }
 
 export function googleCalls(transport: CloudTransport) {
@@ -239,32 +244,38 @@ export function googleCalls(transport: CloudTransport) {
       return answerOf(await transport.call(routesByName.gmailSearch, { query: queryOf(request), signal: options.signal }), mailSearchSchema)
     },
     async gmailRead(request: GrantChoice & { readonly messageId: string }, options: CallOptions = {}): Promise<MailMessage> {
-      return answerOf(await transport.call(routesByName.gmailRead, { query: queryOf(request), signal: options.signal }), mailMessageSchema)
+      const answer = await answerOf(await transport.call(routesByName.gmailRead, { query: queryOf(request), signal: options.signal }), mailMessageSchema)
+      return named(answer, answer.message.id === request.messageId, "message")
     },
     async gmailCapabilities(choice: GrantChoice = {}, options: CallOptions = {}): Promise<MailCapabilities> {
       return answerOf(await transport.call(routesByName.inboxCapabilities, { query: queryOf({ grantId: choice.grantId }), signal: options.signal }), mailCapabilitiesSchema)
     },
     async gmailPrepare(request: { readonly grantId: string; readonly requestId: string; readonly proposal: MailProposal }, options: CallOptions = {}): Promise<MailOperation> {
-      return answerOf(await transport.call(routesByName.inboxOperationPrepare, { json: request, signal: options.signal }), mailOperationSchema)
+      const answer = await answerOf(await transport.call(routesByName.inboxOperationPrepare, { json: request, signal: options.signal }), mailOperationSchema)
+      return named(answer, answer.receipt.requestId === request.requestId && answer.receipt.kind === request.proposal.kind, "mail operation")
     },
     async gmailDispatch(request: { readonly grantId: string; readonly requestId: string; readonly reviewDigest: string; readonly proposal: MailProposal }, options: CallOptions = {}): Promise<MailOperation> {
       const { requestId, ...json } = request
-      return answerOf(await transport.call(routesByName.inboxOperationDispatch, { params: { requestId }, json, signal: options.signal }), mailOperationSchema)
+      const answer = await answerOf(await transport.call(routesByName.inboxOperationDispatch, { params: { requestId }, json, signal: options.signal }), mailOperationSchema)
+      return named(answer, answer.receipt.requestId === requestId && answer.receipt.kind === request.proposal.kind && answer.receipt.reviewDigest === request.reviewDigest, "mail operation")
     },
     async gmailReceipt(request: { readonly grantId: string; readonly requestId: string }, options: CallOptions = {}): Promise<MailOperation> {
-      return answerOf(await transport.call(routesByName.inboxOperation, {
+      const answer = await answerOf(await transport.call(routesByName.inboxOperation, {
         params: { requestId: request.requestId }, query: queryOf({ grantId: request.grantId }), signal: options.signal
       }), mailOperationSchema)
+      return named(answer, answer.receipt.requestId === request.requestId, "mail operation")
     },
     async calendarCalendars(choice: GrantChoice = {}, options: CallOptions = {}): Promise<ReadonlyArray<CalendarRow>> {
       return answerOf(await transport.call(routesByName.calendars, { query: queryOf({ grantId: choice.grantId }), signal: options.signal }), Schema.Array(calendarRowSchema))
     },
     async calendarFeed(request: CalendarTarget & { readonly timeMin: string; readonly timeMax: string; readonly timeZone?: string }, options: CallOptions = {}): Promise<CalendarFeed> {
-      return answerOf(await transport.call(routesByName.calendarFeed, { query: queryOf(request), signal: options.signal }), CalendarFeedSchema)
+      const answer = await answerOf(await transport.call(routesByName.calendarFeed, { query: queryOf(request), signal: options.signal }), CalendarFeedSchema)
+      return named(answer, request.calendarId === undefined || answer.calendarId === request.calendarId, "calendar")
     },
     async calendarEvent(request: CalendarTarget & { readonly eventId: string }, options: CallOptions = {}): Promise<CalendarEvent> {
       const { eventId, ...target } = request
-      return (await answerOf(await transport.call(routesByName.calendarEvent, { params: { eventId }, query: queryOf(target), signal: options.signal }), EventAnswer)).event
+      const answer = await answerOf(await transport.call(routesByName.calendarEvent, { params: { eventId }, query: queryOf(target), signal: options.signal }), EventAnswer)
+      return named(answer.event, answer.event.externalId === eventId && (request.calendarId === undefined || answer.event.calendarId === request.calendarId), "calendar event")
     }
   }
 }
