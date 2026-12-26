@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDiscordConnectorLimit } from "../src/service.vibe"
+
+it("NaN connector limits fall back to defaults", () => {
+  assert.strictEqual(boundedDiscordConnectorLimit(Number.NaN, 20, 50), 20)
+  assert.strictEqual(boundedDiscordConnectorLimit(Number.NaN, 10, 25), 10)
+  assert.strictEqual(boundedDiscordConnectorLimit(undefined, 20, 50), 20)
+  assert.strictEqual(boundedDiscordConnectorLimit(99, 20, 50), 50)
+  assert.strictEqual(boundedDiscordConnectorLimit(0, 10, 25), 1)
+})
