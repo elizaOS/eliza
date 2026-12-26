@@ -1,4 +1,4 @@
-// spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities"; spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"; spec/workflow/admission.md, "Activation commits against the exact reviewed version and names the version it produced"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"; spec/workflow/approvals.md, "One caller at a time holds the execution lock, and only the canonical decision is reported"; spec/workflow/authoring.md, "A save receipt identifies the reviewed bytes and compiler"
+// spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities"; spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"; spec/workflow/admission.md, "Activation commits against the exact reviewed version and names the version it produced"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"; spec/workflow/approvals.md, "One caller at a time holds the execution lock, and only the canonical decision is reported"; spec/workflow/authoring.md, "A save receipt identifies the reviewed bytes and compiler"; spec/workflow/screen/runs.md, "Story: Stop a run"; spec/workflow/screen/runs.md, "The agent's answer to a stop says whether it took it; a stop refused or lost can be asked again"
 import {
   assertPhoneWorkflowCapabilities, parsePhoneScheduledOccurrence, parsePhoneWorkflowCatalog, parsePhoneWorkflowSaveReceipt, phoneWorkflowBytes,
   validatePhoneWorkflowSpec, workflowSha, workflowUuid, type PhoneWorkflowSpecError,
@@ -34,6 +34,7 @@ export interface WorkflowRun {
   readonly finished: boolean
   readonly versionId: string
   readonly stoppedAt?: string
+  readonly cancellationRequestedAt?: string
   readonly error?: string
   readonly output?: string
   readonly reconciliation?: WorkflowRunReconciliation
@@ -253,6 +254,7 @@ export effect function parseWorkflowRun(value: unknown): WorkflowRun!WorkflowCli
   return {
     id, workflowId, status: try str(p.status), startedAt: try str(p.startedAt), finished: p.finished, versionId: try str(p.workflowVersionId),
     ...(typeof p.stoppedAt === "string" ? { stoppedAt: p.stoppedAt } : {}),
+    ...(typeof p.cancellationRequestedAt === "string" && Number.isFinite(Date.parse(p.cancellationRequestedAt)) ? { cancellationRequestedAt: p.cancellationRequestedAt } : {}),
     ...(typeof error?.message === "string" ? { error: error.message.slice(0, 2000) } : {}),
     ...(p.output === undefined ? {} : { output: workflowOutput(p.output, id, hostedDigestInput(p.input)) }),
     ...(settled === undefined ? {} : { reconciliation: settled }),
@@ -761,6 +763,9 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
     const data = try obj(try request(path("executions", id, "cancel"), {}))
     const found = try parseWorkflowRun(data.execution)
     if (found.id !== id || found.workflowId !== workflowId) return try invalid("Cancellation identity mismatch")
+    if (!found.finished && found.status !== "cancelled" && found.cancellationRequestedAt === undefined) {
+      return try invalid("Cancellation was not confirmed")
+    }
     return found
   }
 
