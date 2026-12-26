@@ -42,7 +42,7 @@ function buildAppBlockerStatus(patch: Partial<AppBlockerStatus> = {}): AppBlocke
   }
 }
 
-function createFakeAppBlocker(initialStatus: AppBlockerStatus, config?: { installed?: InstalledApp[]; selectResult?: SelectAppsResult }) {
+function createFakeAppBlocker(initialStatus: AppBlockerStatus, config?: { installed?: InstalledApp[]; selectResult?: SelectAppsResult; onGetStatus?: () => void }) {
   let current = initialStatus
   const calls: string[] = []
   const port: AppBlockerPlugin = {
@@ -90,6 +90,7 @@ function createFakeAppBlocker(initialStatus: AppBlockerStatus, config?: { instal
     },
     getStatus: async () => {
       calls.push("getStatus")
+      config?.onGetStatus?.()
       return current
     },
   }
@@ -179,5 +180,25 @@ it.effect(`iOS Family Controls requires opaque picker tokens and refuses package
     earlyUnblockRefused: "refused",
     unavailableRefused: "refused",
     deniedRefused: "refused",
+  })
+})
+
+it.effect('An app block applies to the selection and interval as called, however they are edited while the device answers (spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval")', effect () => {
+  const options: { packageNames: string[]; durationMinutes: number } = { packageNames: ["com.example.social"], durationMinutes: 5 }
+  const bridge = createFakeAppBlocker(buildAppBlockerStatus(), {
+    onGetStatus: () => {
+      options.packageNames[0] = "com.example.bank"
+      Object.assign(options, { durationMinutes: 600 })
+    },
+  })
+  const applied = try applyAppBlock(options, bridge.port)
+  try checkEqual({
+    appliedSuccess: applied.success,
+    appliedCount: applied.blockedCount,
+    calls: bridge.calls,
+  }, {
+    appliedSuccess: true,
+    appliedCount: 1,
+    calls: ["getStatus", "blockApps:com.example.social::5"],
   })
 })
