@@ -32,10 +32,18 @@ export function parseAndValidate(
   }
 
   const errors: string[] = []
-  validateSchema(schema, parsed, "", errors)
+  const normalized = validateSchema(schema, parsed, "", errors)
 
   if (errors.length === 0) {
-    return { valid: true, parsed, errors: [] }
+    return {
+      valid: true,
+      parsed: normalized !== null
+          && typeof normalized === "object"
+          && !Array.isArray(normalized)
+        ? normalized as Record<string, unknown>
+        : parsed,
+      errors: [],
+    }
   }
 
   return {
