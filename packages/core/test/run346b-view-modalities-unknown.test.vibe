@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { getViewModalities } from "../src/views/declarations.vibe"
+
+it("A view whose listed modalities name none keeps its view type", () => {
+  assert.deepStrictEqual(getViewModalities({ modalities: ["hologram"] } as never), ["gui"])
+  assert.deepStrictEqual(getViewModalities({ modalities: ["hologram"], viewType: "xr" } as never), ["xr"])
+  assert.deepStrictEqual(getViewModalities({ modalities: ["hologram"], viewType: "hologram" } as never), ["gui"])
+  assert.deepStrictEqual(getViewModalities({ modalities: ["hologram"], viewType: "" } as never), ["gui"])
+  assert.deepStrictEqual(getViewModalities({ modalities: ["tui", "gui"] }), ["gui", "tui"])
+})
