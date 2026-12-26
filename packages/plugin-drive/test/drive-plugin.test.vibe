@@ -499,6 +499,14 @@ it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitiz
   assert.isTrue(sheetRead?.success)
   assert.include(sheetRead?.text ?? "", "Drive\t10")
 
+  const callsBeforeOversizedRange = server.state.calls.length
+  for (const range of ["Sheet1!A1:ZZ1000", "Sheet1!A:A"]) {
+    const oversized = try promise(() => Promise.resolve(driveReadAction.handler(runtime, plainMsg, {} as State, { parameters: { action: "read_file", fileId: "file_2", range } })))
+    assert.isFalse(oversized?.success)
+    assert.include(JSON.stringify(oversized), "1300 cells")
+  }
+  assert.equal(server.state.calls.length, callsBeforeOversizedRange)
+
   const slideRead = try promise(() => Promise.resolve(driveReadAction.handler(runtime, plainMsg, {} as State, { parameters: { action: "read_file", fileId: "file_3" } })))
   assert.isTrue(slideRead?.success)
   assert.include(slideRead?.text ?? "", "Speaker notes: Talk track")

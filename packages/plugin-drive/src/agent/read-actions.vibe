@@ -104,6 +104,28 @@ function clampLimit(requested: number | undefined, fallback = 25): number {
   return Math.max(1, Math.min(DRIVE_MAX_LIST_ITEMS, requested))
 }
 
+const MAX_SHEET_RANGE_CELLS = 1300
+
+function boundedSheetRange(range: string): boolean {
+  const cells = range.slice(range.lastIndexOf("!") + 1).trim()
+  const matched = /^\$?([A-Za-z]+)\$?([0-9]+)(?::\$?([A-Za-z]+)\$?([0-9]+))?$/.exec(cells)
+  if (matched === null) return false
+  const column = (letters: string): number => {
+    let value = 0
+    for (const letter of letters.toUpperCase()) {
+      value = value * 26 + (letter.charCodeAt(0) - 64)
+      if (value > MAX_SHEET_RANGE_CELLS) return value
+    }
+    return value
+  }
+  const firstRow = Number.parseInt(matched[2] ?? "0", 10)
+  const lastRow = Number.parseInt(matched[4] ?? matched[2] ?? "0", 10)
+  if (firstRow < 1 || lastRow < 1) return false
+  const width = Math.abs(column(matched[3] ?? matched[1] ?? "") - column(matched[1] ?? "")) + 1
+  const height = Math.abs(lastRow - firstRow) + 1
+  return width * height <= MAX_SHEET_RANGE_CELLS
+}
+
 function formatFileLine(file: DriveFile): string {
   const flags = [
     file.starred ? "starred" : "",
@@ -183,6 +205,10 @@ async function handleReadFileBody(
   requestedMaxBytes: number | undefined,
   accountId: string | ReadableDriveAccount | undefined,
 ): Promise<DriveOutcome> {
+  if (requestedRange !== undefined && !boundedSheetRange(requestedRange)) {
+    const text = "That sheet range is too large to read at once. Ask for an explicit A1 range of at most 1300 cells, for example Sheet1!A1:Z50."
+    return { refused: text, ...toldOwner(text), data: { failure: "range-too-large" } }
+  }
   const maxBytes = Math.max(256, Math.min(DRIVE_MAX_TEXT_BYTES, requestedMaxBytes ?? DRIVE_MAX_TEXT_BYTES))
   const outcome = await runPromise(withVerifiedDriveGrant(client, accountId, false, effect (scope) => {
     const file = try client.getFile(fileId, scope)
