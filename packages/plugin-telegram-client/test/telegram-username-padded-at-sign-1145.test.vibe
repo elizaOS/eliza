@@ -1,0 +1,17 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { MessageWire, PersonWire } from "../src/wire.schema.vibe"
+
+it("no Telegram username is shown carrying surrounding whitespace or a leading at sign", () => {
+  const decodePerson = Schema.decodeUnknownOption(PersonWire)
+  const decodeMessage = Schema.decodeUnknownOption(MessageWire)
+  const message = { id: 7, chat: "user:123", date: 1735689600, text: "hello", out: false, mentioned: false, reactions: [] }
+  assert.isTrue(Option.isNone(decodePerson({ id: 123, firstName: "Ada", username: " ada_lovelace" })))
+  assert.isTrue(Option.isNone(decodePerson({ id: 123, firstName: "Ada", username: "ada_lovelace " })))
+  assert.isTrue(Option.isNone(decodePerson({ id: 123, firstName: "Ada", username: "@ada_lovelace" })))
+  assert.isTrue(Option.isNone(decodeMessage({ ...message, fromUsername: " ada_lovelace" })))
+  assert.isTrue(Option.isNone(decodeMessage({ ...message, fromUsername: "@ada_lovelace" })))
+  assert.isTrue(Option.isSome(decodePerson({ id: 123, firstName: "Ada", username: "ada_lovelace" })))
+  assert.isTrue(Option.isSome(decodePerson({ id: 123, firstName: "Ada" })))
+  assert.isTrue(Option.isSome(decodeMessage({ ...message, fromUsername: "ada_lovelace" })))
+})
