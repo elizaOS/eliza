@@ -10,10 +10,12 @@ import { capabilityEnabled, Deployment } from "@elizaos/cloud"
 import { googleSubjectPattern, readIdToken } from "../../providers/google-identity.vibe"
 import { googleJson, tokenForm, type GoogleProfile } from "../../providers/google.vibe"
 import { Store, toText, type Tx } from "../../store/connection.vibe"
-import { capabilitiesOf, holds, issueManagedGrant, type GoogleCapability, type ManagedLanding, type Owner } from "./grant-access.vibe"
+import { capabilitiesOf, holds, issueManagedGrant, scopeName, type GoogleCapability, type ManagedLanding, type Owner } from "./grant-access.vibe"
 
 export const ServerAuthCode = Schema.String.check(Schema.isMinLength(10), Schema.isMaxLength(2048), Schema.isPattern(/^[A-Za-z0-9/_.~-]+$/))
 export const GoogleSubject = Schema.String.check(Schema.isPattern(googleSubjectPattern))
+const nativeIdentityScopes = new Set(["openid", "email", "profile"])
+const calendarListReadScope = scopeName("ScopeCalendarListReadonly")
 schema ServerCodeReply { access_token: string; expires_in: number; refresh_token?: string; scope?: string; id_token?: string }
 const UserInfo = Schema.Struct({ id: GoogleSubject, email: Schema.optionalKey(Schema.String), verified_email: Schema.optionalKey(Schema.Boolean), name: Schema.optionalKey(Schema.String) })
 
@@ -132,23 +134,37 @@ effect function linkNativeGoogle(owner: Owner, code: string, authority: LinkAuth
     return { connected: true, ...stored, displayName: landing.displayName ?? null, scopes: landing.grantedScopes } as const
   }
   const granted = landing.grantedScopes
+  const hasTrashMail = holds(granted, "google.gmail.manage")
+  const hasReadMail = granted.some((scope) => {
+    const capabilities = capabilitiesOf([scope])
+    return capabilities.includes("google.gmail.triage") && (!capabilities.includes("google.gmail.drafts") || hasTrashMail)
+  })
   const consent = nativeConnectStores(authority.subject, landing.subject, landing.tokens.refreshToken !== "", everyNativeGoogleScope, {
-    readMail: holds(granted, "google.gmail.triage"),
+    readMail: hasReadMail,
     sendMail: holds(granted, "google.gmail.send"),
-    trashMail: holds(granted, "google.gmail.manage"),
+    trashMail: hasTrashMail,
     readCalendar: holds(granted, "google.calendar.read"),
     writeCalendar: holds(granted, "google.calendar.write"),
   })
   if (!nativeConnectStoresAny(consent)) return unlinked("google_reconnect_required")
-  const allowed: Partial<Record<GoogleCapability, boolean>> = {
+  const allowed: Readonly<Record<GoogleCapability, boolean>> = {
+    "google.basic_identity": true,
     "google.gmail.triage": consent.readMail,
     "google.gmail.send": consent.sendMail,
     "google.gmail.manage": consent.trashMail,
+    "google.gmail.drafts": consent.trashMail,
     "google.gmail.mailbox": consent.trashMail,
     "google.calendar.read": consent.readCalendar,
     "google.calendar.write": consent.writeCalendar,
+    "google.drive.read": false,
+    "google.drive.write": false,
   }
-  const scopes = granted.filter((scope) => capabilitiesOf([scope]).every((capability) => allowed[capability] !== false))
+  const scopes = granted.filter((scope) => {
+    if (nativeIdentityScopes.has(scope)) return true
+    if (scope === calendarListReadScope) return consent.readCalendar
+    const capabilities = capabilitiesOf([scope])
+    return capabilities.length > 0 && capabilities.every((capability) => allowed[capability])
+  })
   const { environment } = try Deployment
   return try store.transaction(effect (tx: Tx) => {
     if (authority.grantKey !== undefined && !(try nativeRegistration(tx, owner, authority.grantKey, environment, try Clock.currentTimeMillis))) {
