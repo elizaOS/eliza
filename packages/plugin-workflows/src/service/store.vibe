@@ -224,17 +224,22 @@ module node {
     })
   }
 
-  export function runRecords(sql: WorkflowSql, filter: { workflowId?: string; unfinished?: boolean; owner: string }) {
+  export function runRecords(sql: WorkflowSql, filter: { workflowId?: string; unfinished?: boolean; owner: string; latest?: number }) {
     return sql.transaction(async (q) => {
+      const latest = filter.latest === undefined ? undefined : Math.max(1, Math.min(100, Math.trunc(filter.latest)))
       const found = await q.query<{ id: string; data: unknown }>(
-        `SELECT id, data FROM workflow_runs WHERE owner = $1 AND ($2::text IS NULL OR workflow_id = $2) AND ($3::boolean IS NULL OR finished = NOT $3) ORDER BY created_at, id`,
-        [filter.owner, filter.workflowId ?? null, filter.unfinished ?? null],
+        latest === undefined
+          ? `SELECT id, data FROM workflow_runs WHERE owner = $1 AND ($2::text IS NULL OR workflow_id = $2) AND ($3::boolean IS NULL OR finished = NOT $3) ORDER BY created_at, id`
+          : `SELECT id, data FROM workflow_runs WHERE owner = $1 AND ($2::text IS NULL OR workflow_id = $2) AND ($3::boolean IS NULL OR finished = NOT $3) ORDER BY created_at DESC, id DESC LIMIT $4`,
+        latest === undefined
+          ? [filter.owner, filter.workflowId ?? null, filter.unfinished ?? null]
+          : [filter.owner, filter.workflowId ?? null, filter.unfinished ?? null, latest],
       )
-      return found.rows
+      return latest === undefined ? found.rows : found.rows.toReversed()
     })
   }
 
-  export async function runs<A>(sql: WorkflowSql, filter: { workflowId?: string; unfinished?: boolean; owner: string }): Promise<A[]> {
+  export async function runs<A>(sql: WorkflowSql, filter: { workflowId?: string; unfinished?: boolean; owner: string; latest?: number }): Promise<A[]> {
     return (await runRecords(sql, filter)).map((row) => parsed<A>(row.data))
   }
 
@@ -408,7 +413,7 @@ export function workflowStore(sql: WorkflowSql) {
     writeDefinition: (id: string, owner: string, read: number, next: DefinitionRow, mutation?: ReceiptRow) =>
       stored("write a workflow", () => writeDefinition(sql, id, owner, read, next, mutation)),
     receipt: (mutationId: string) => stored("read a receipt", () => receipt<Readonly<Record<string, unknown>>>(sql, mutationId)),
-    runs: (filter: { readonly owner: string; readonly workflowId?: string; readonly unfinished?: boolean }) => stored("list runs", () => runs<RunRow>(sql, filter)),
+    runs: (filter: { readonly owner: string; readonly workflowId?: string; readonly unfinished?: boolean; readonly latest?: number }) => stored("list runs", () => runs<RunRow>(sql, filter)),
     run: (id: string) => stored("read a run", () => run<RunRow>(sql, id)),
     recoveryRuns: (owner: string) => map(stored("list unfinished runs", () => runRecords(sql, { owner, unfinished: true })), (rows) =>
       rows.map(({ id, data }) => ({ id, read: stored("decode an unfinished run", () => readRecoveryRow<RunRow>(id, owner, data)) }))),

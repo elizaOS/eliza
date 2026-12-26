@@ -19,6 +19,7 @@ import { workflowOwner } from "../src/owner.auth.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { IMPORTED_RUN_STOPPED_TEXT } from "../src/service/import.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
+import { workflowStore } from "../src/service/store.vibe"
 import type { ManagedGoogleReads } from "../src/service/google.vibe"
 
 module node {
@@ -2302,4 +2303,21 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
   }))
+})
+
+it.effect('Listing the latest workflow runs asks the store for only those runs (spec/workflow/execution.md, "A stored run keeps its newest 200 progress events and every timer and approval event, and counts the ones it dropped")', effect () => {
+  const queries: { readonly text: string; readonly params: readonly unknown[] }[] = []
+  const sql = {
+    transaction: async (work: (query: { query: (text: string, params: readonly unknown[]) => Promise<{ rows: readonly { id: string; data: unknown }[]; affectedRows: number }> }) => Promise<unknown>) =>
+      work({
+        query: async (text: string, params: readonly unknown[]) => {
+          queries.push({ text, params })
+          return { rows: [{ id: "run476-r2", data: { id: "run476-r2" } }, { id: "run476-r1", data: { id: "run476-r1" } }], affectedRows: 0 }
+        },
+      }),
+  }
+  const rows = try workflowStore(sql as never).runs({ owner: "run476-owner", workflowId: "run476-workflow", latest: 2 })
+  assert.deepEqual(rows.map((row) => row.id), ["run476-r1", "run476-r2"])
+  assert.include(queries[0]?.text ?? "", "ORDER BY created_at DESC, id DESC LIMIT $4")
+  assert.deepEqual(queries[0]?.params, ["run476-owner", "run476-workflow", null, 2])
 })
