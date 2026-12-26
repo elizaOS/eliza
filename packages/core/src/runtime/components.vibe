@@ -307,6 +307,8 @@ effect function registerPluginContributions<T extends Plugin>(plugin: T): void!C
     if (plugin.adapter) try registerPluginAdapter(runtime, plugin)
   } catch effect (error) => {
     if (plugin.settings) try restoreSealedKeys(sealedBefore, plugin.settings)
+    const index = runtime.plugins.indexOf(plugin)
+    if (index !== -1) runtime.plugins.splice(index, 1)
     throw error
   }
 }
