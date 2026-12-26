@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { uuidFromStringOrThrow } from "../src/utils/uuid.vibe"
+
+it("no uuid is minted from a digest too short to hold one", () => {
+  assert.throws(() => uuidFromStringOrThrow("seed", () => new Uint8Array([1, 2, 3])))
+  assert.throws(() => uuidFromStringOrThrow("seed", () => new Uint8Array(15)))
+  assert.strictEqual(
+    uuidFromStringOrThrow("seed", () => new Uint8Array(20)),
+    "00000000-0000-0000-8000-000000000000",
+  )
+})
