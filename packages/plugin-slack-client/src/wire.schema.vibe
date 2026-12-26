@@ -180,8 +180,9 @@ export const SlackDraftsWire = Schema.Struct({ drafts: Schema.Array(SlackDraftWi
 export const SlackReviseWire = Schema.Struct({ text: Text })
 export const SlackApproveWire = Schema.Struct({ revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)) })
 
+const ActivityText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackActivityWire = Schema.Struct({
-  sequence: Count, kind: Schema.Literals(["message", "accounts", "counts", "draft"]), accountId: Text,
+  sequence: Count, kind: Schema.Literals(["message", "accounts", "counts", "draft"]), accountId: ActivityText,
   channel: Schema.optionalKey(Text), ts: Schema.optionalKey(Text), notice: Schema.optionalKey(Schema.Literals(["direct", "mention", "thread"])),
 })
 export const SlackActivityPageWire = Schema.Struct({ events: Schema.Array(SlackActivityWire), sequence: Count })
