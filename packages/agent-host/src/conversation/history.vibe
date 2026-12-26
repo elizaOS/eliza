@@ -144,7 +144,7 @@ module node {
             const hits = []
             for (const memory of messages) {
               const view = await messageView(runtime, memory)
-              if (view.text !== privateNotice && view.text.toLowerCase().includes(needle)) hits.push({ record, memory, view })
+              if (view.text !== privateNotice && view.text.replace(/\s+/gu, " ").toLowerCase().includes(needle)) hits.push({ record, memory, view })
             }
             return hits
           }))
