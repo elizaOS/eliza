@@ -103,6 +103,12 @@ function parseFlags(args: readonly string[]): ParsedFlags {
 
   const pushValue = (key: string, val: string): void => {
     const list = values.get(key) ?? [];
+    // Only --header/--ignore-key collect multiple values (getAllFlags);
+    // every other flag is read once via getFlag, so a repeat would
+    // silently discard the earlier value instead of naming one target.
+    if (list.length > 0 && key !== "header" && key !== "ignore-key") {
+      throw new CliUsageError(`option --${key} may only be given once`);
+    }
     list.push(val);
     values.set(key, list);
   };
