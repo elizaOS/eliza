@@ -1,0 +1,365 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  createTrajectoryJsonBudget,
+  sanitizeTrajectoryJsonObject,
+  sanitizeTrajectoryJsonValue,
+  sanitizeTrajectoryJsonValueInBudget,
+} from "../src/services/trajectory-json.vibe"
+import {
+  parseTrajectorySemanticStageOrThrow,
+  parseTrajectorySemanticStagesOrThrow,
+  recordedStageToSemanticStageOrThrow,
+  recordedStagesToSemanticStagesOrThrow,
+} from "../src/services/trajectory-semantic-stage.vibe"
+import {
+  readTrajectoryJsonSnapshot,
+  readTrajectoryStageId,
+} from "../src/services/trajectory-words.vibe"
+
+function stage(overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 1,
+    stageId: "stage-1",
+    kind: "planner",
+    startedAt: 100,
+    endedAt: 160,
+    latencyMs: 60,
+    payload: { model: { modelName: "m", calls: [1, 2] } },
+    ...overrides,
+  }
+}
+
+function recorded(overrides: Record<string, unknown> = {}) {
+  return {
+    stageId: "stage-1",
+    kind: "planner",
+    startedAt: 100,
+    endedAt: 160,
+    latencyMs: 60,
+    model: { modelType: "large", response: "ok" },
+    ...overrides,
+  }
+}
+
+function refusal(run: () => unknown): string {
+  try {
+    run()
+  } catch (error) {
+    const context = (error as { context?: { field?: string } }).context
+    return context?.field ?? (error instanceof Error ? error.message : String(error))
+  }
+  assert.fail("expected a refusal")
+  return ""
+}
+
+describe("trajectory stage words", () => {
+  it("reads a clean stage exactly, with positive controls", () => {
+    const parsed = parseTrajectorySemanticStageOrThrow(stage({
+      iteration: 2,
+      retryIdx: 0,
+      parentStageId: "stage-0",
+    }))
+    assert.strictEqual(parsed.stageId, "stage-1")
+    assert.strictEqual(parsed.kind, "planner")
+    assert.strictEqual(parsed.iteration, 2)
+    assert.strictEqual(parsed.retryIdx, 0)
+    assert.strictEqual(parsed.parentStageId, "stage-0")
+    assert.deepStrictEqual(parsed.payload, {
+      model: { modelName: "m", calls: [1, 2] },
+    })
+    assert.strictEqual(readTrajectoryStageId("stage_1.2:3"), "stage_1.2:3")
+    assert.strictEqual(parseTrajectorySemanticStagesOrThrow(undefined), undefined)
+    assert.strictEqual(parseTrajectorySemanticStagesOrThrow([])?.length, 0)
+  })
+
+  it("reads the kind once, so a changing or throwing getter cannot substitute it", () => {
+    let reads = 0
+    const changing = stage()
+    Object.defineProperty(changing, "kind", {
+      enumerable: true,
+      get() {
+        reads += 1
+        return reads === 1 ? "planner" : "bogusKind"
+      },
+    })
+    assert.strictEqual(parseTrajectorySemanticStageOrThrow(changing).kind, "planner")
+    assert.strictEqual(reads, 1)
+    const throwing = stage()
+    Object.defineProperty(throwing, "kind", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.strictEqual(refusal(() => parseTrajectorySemanticStageOrThrow(throwing)), "kind")
+    for (const kind of ["Planner", " planner", "planner ", "plan\u200bner", "", 7, null, undefined]) {
+      assert.strictEqual(
+        refusal(() => parseTrajectorySemanticStageOrThrow(stage({ kind }))),
+        "kind",
+        JSON.stringify(kind),
+      )
+    }
+  })
+
+  it("refuses identifiers that render as nothing or carry separators", () => {
+    for (const stageId of ["", " ", "\u200b", "a b", "a\nb", "a\u202eb", "\ud800x", " stage-1", "stage-1 ", "x".repeat(257), 7, null]) {
+      assert.strictEqual(
+        refusal(() => parseTrajectorySemanticStageOrThrow(stage({ stageId }))),
+        "stageId",
+        JSON.stringify(stageId),
+      )
+    }
+    for (const parentStageId of ["", " ", "\u200b", "stage-1", 7, null, false]) {
+      assert.strictEqual(
+        refusal(() => parseTrajectorySemanticStageOrThrow(stage({ parentStageId }))),
+        "parentStageId",
+        JSON.stringify(parentStageId),
+      )
+    }
+  })
+
+  it("refuses respelled schema, instant and count words", () => {
+    assert.strictEqual(refusal(() => parseTrajectorySemanticStageOrThrow(stage({ schemaVersion: "1" }))), "schemaVersion")
+    assert.strictEqual(refusal(() => parseTrajectorySemanticStageOrThrow(stage({ schemaVersion: 2 }))), "schemaVersion")
+    for (const startedAt of ["100", Number.NaN, Number.POSITIVE_INFINITY, -1, null]) {
+      assert.strictEqual(refusal(() => parseTrajectorySemanticStageOrThrow(stage({ startedAt }))), "startedAt")
+    }
+    assert.strictEqual(refusal(() => parseTrajectorySemanticStageOrThrow(stage({ endedAt: 90, latencyMs: 0 }))), "endedAt")
+    assert.strictEqual(refusal(() => parseTrajectorySemanticStageOrThrow(stage({ latencyMs: 61 }))), "latencyMs")
+    for (const iteration of [-1, 1.5, "2", 2 ** 53, Number.NaN, null]) {
+      assert.strictEqual(refusal(() => parseTrajectorySemanticStageOrThrow(stage({ iteration }))), "iteration")
+    }
+    assert.strictEqual(refusal(() => parseTrajectorySemanticStageOrThrow(null)), "stage")
+    assert.strictEqual(refusal(() => parseTrajectorySemanticStageOrThrow([stage()])), "stage")
+    assert.strictEqual(refusal(() => parseTrajectorySemanticStageOrThrow(stage({ extra: 1 }))), "stage.keys")
+    const hidden = stage()
+    Object.defineProperty(hidden, "extra", { value: 1, enumerable: false })
+    assert.strictEqual(refusal(() => parseTrajectorySemanticStageOrThrow(hidden)), "stage.keys")
+    const symbolKeyed = stage() as Record<PropertyKey, unknown>
+    symbolKeyed[Symbol("extra")] = 1
+    assert.strictEqual(refusal(() => parseTrajectorySemanticStageOrThrow(symbolKeyed)), "stage.keys")
+  })
+
+  it("snapshots the payload so later source changes cannot reach the record", () => {
+    const payload = { model: { modelName: "m", calls: [1, 2] } }
+    const parsed = parseTrajectorySemanticStageOrThrow(stage({ payload }))
+    payload.model.modelName = "mutated"
+    payload.model.calls.push(3)
+    assert.deepStrictEqual(parsed.payload, {
+      model: { modelName: "m", calls: [1, 2] },
+    })
+    let reads = 0
+    const getterPayload: Record<string, unknown> = {}
+    Object.defineProperty(getterPayload, "model", {
+      enumerable: true,
+      get() {
+        reads += 1
+        return reads === 1 ? { ok: true } : { evil: () => 1 }
+      },
+    })
+    const fromGetter = parseTrajectorySemanticStageOrThrow(stage({ payload: getterPayload }))
+    assert.deepStrictEqual(fromGetter.payload, { model: { ok: true } })
+    assert.strictEqual(reads, 1)
+    const protoPayload = JSON.parse('{"model":{"__proto__":{"polluted":true}}}') as Record<string, unknown>
+    const fromProto = parseTrajectorySemanticStageOrThrow(stage({ payload: protoPayload }))
+    assert.deepStrictEqual(
+      (fromProto.payload.model as Record<string, unknown>).__proto__,
+      { polluted: true },
+    )
+    assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+  })
+
+  it("refuses payloads that are not exact JSON data", () => {
+    const sparse = { model: { calls: [1, , 3] } }
+    const hidden: Record<string, unknown> = { model: { ok: true } }
+    Object.defineProperty(hidden, "secret", { value: 1, enumerable: false })
+    const symbolKeyed: Record<PropertyKey, unknown> = { model: { ok: true } }
+    symbolKeyed[Symbol("secret")] = 1
+    const circular: Record<string, unknown> = { model: {} }
+    ;(circular.model as Record<string, unknown>).self = circular
+    for (const payload of [
+      sparse,
+      hidden,
+      symbolKeyed,
+      circular,
+      { model: { text: "\ud800" } },
+      { model: { ["\ud800"]: 1 } },
+      { model: { value: Number.NaN } },
+      { model: { value: undefined } },
+      { model: { value: () => 1 } },
+      { unknownSection: {} },
+      [],
+      "model",
+      null,
+      undefined,
+    ]) {
+      assert.strictEqual(
+        refusal(() => parseTrajectorySemanticStageOrThrow(stage({ payload }))),
+        "payload",
+      )
+    }
+    const shared = { ok: true }
+    assert.deepStrictEqual(
+      readTrajectoryJsonSnapshot({ a: shared, b: shared }),
+      { a: { ok: true }, b: { ok: true } },
+    )
+    assert.deepStrictEqual(readTrajectoryJsonSnapshot([1, "x", null, true]), [1, "x", null, true])
+    assert.strictEqual(readTrajectoryJsonSnapshot(undefined), undefined)
+  })
+
+  it("refuses sparse, duplicate and cyclic stage lists", () => {
+    const second = stage({ stageId: "stage-2", parentStageId: "stage-1" })
+    assert.strictEqual(parseTrajectorySemanticStagesOrThrow([stage(), second])?.length, 2)
+    assert.strictEqual(
+      refusal(() => parseTrajectorySemanticStagesOrThrow([stage(), , second])),
+      "semanticStages",
+    )
+    assert.strictEqual(
+      refusal(() => parseTrajectorySemanticStagesOrThrow([stage(), stage()])),
+      "stageId.duplicate",
+    )
+    assert.strictEqual(
+      refusal(() => parseTrajectorySemanticStagesOrThrow([
+        stage({ stageId: "a", parentStageId: "b" }),
+        stage({ stageId: "b", parentStageId: "a" }),
+      ])),
+      "parentStageId.cycle",
+    )
+    assert.strictEqual(refusal(() => parseTrajectorySemanticStagesOrThrow("stages")), "semanticStages")
+    assert.strictEqual(refusal(() => parseTrajectorySemanticStagesOrThrow(null)), "semanticStages")
+  })
+
+  it("converts a recorded stage through its section words", () => {
+    const converted = recordedStageToSemanticStageOrThrow(recorded({
+      tool: { name: "search" },
+      parentStageId: "stage-0",
+    }) as never)
+    assert.deepStrictEqual(converted.payload, {
+      model: { modelType: "large", response: "ok" },
+      tool: { name: "search" },
+    })
+    assert.strictEqual(converted.parentStageId, "stage-0")
+    assert.strictEqual(
+      recordedStagesToSemanticStagesOrThrow([
+        recorded(),
+        recorded({ stageId: "stage-2", parentStageId: "stage-1" }),
+      ] as never).length,
+      2,
+    )
+  })
+
+  it("refuses present recorded sections and parents instead of dropping or mistyping them", () => {
+    for (const model of ["gpt-x", 0, false, "", null, [1, 2], new Date(0)]) {
+      assert.strictEqual(
+        refusal(() => recordedStageToSemanticStageOrThrow(recorded({ model }) as never)),
+        "payload.model",
+        JSON.stringify(model),
+      )
+    }
+    assert.strictEqual(
+      refusal(() => recordedStageToSemanticStageOrThrow(recorded({ parentStageId: "" }) as never)),
+      "parentStageId",
+    )
+    assert.strictEqual(refusal(() => recordedStageToSemanticStageOrThrow(null as never)), "stage")
+    assert.strictEqual(
+      refusal(() => recordedStagesToSemanticStagesOrThrow([recorded(), recorded()] as never)),
+      "stageId.duplicate",
+    )
+    assert.strictEqual(
+      refusal(() => recordedStagesToSemanticStagesOrThrow("stages" as never)),
+      "semanticStages",
+    )
+  })
+})
+
+describe("trajectory JSON words", () => {
+  it("renders wrapper objects as the primitive they wrap", () => {
+    assert.strictEqual(sanitizeTrajectoryJsonValue(new Number(5)), 5)
+    assert.strictEqual(sanitizeTrajectoryJsonValue(new Number(Number.NaN)), null)
+    assert.strictEqual(sanitizeTrajectoryJsonValue(new Boolean(false)), false)
+    assert.strictEqual(sanitizeTrajectoryJsonValue(new String("x")), "x")
+    assert.strictEqual(sanitizeTrajectoryJsonValue(Object(5n)), "5")
+    assert.strictEqual(sanitizeTrajectoryJsonValue(Object(Symbol("s"))), "Symbol(s)")
+    assert.deepStrictEqual(sanitizeTrajectoryJsonObject(new Number(5)), undefined)
+    assert.deepStrictEqual(
+      sanitizeTrajectoryJsonValue({ wrapped: new Boolean(false) }),
+      { wrapped: false },
+    )
+  })
+
+  it("renders Date, RegExp and buffer words intrinsically", () => {
+    const date = new Date(0)
+    Object.defineProperty(date, "toJSON", { value: () => ({ f: () => 1 }) })
+    assert.strictEqual(sanitizeTrajectoryJsonValue(date), "1970-01-01T00:00:00.000Z")
+    assert.strictEqual(sanitizeTrajectoryJsonValue(new Date(Number.NaN)), null)
+    const regexp = /x+/gi
+    Object.defineProperty(regexp, "toString", { value: () => 42 })
+    assert.strictEqual(sanitizeTrajectoryJsonValue(regexp), "/x+/gi")
+    const view = new Uint8Array(4)
+    Object.defineProperty(view, "byteLength", { value: -9 })
+    Object.defineProperty(view, "constructor", { value: { name: "evil\nname" } })
+    assert.deepStrictEqual(sanitizeTrajectoryJsonValue(view), {
+      type: "ArrayBufferView",
+      byteLength: 4,
+    })
+    assert.deepStrictEqual(sanitizeTrajectoryJsonValue(new Uint16Array(2)), {
+      type: "Uint16Array",
+      byteLength: 4,
+    })
+    const buffer = new ArrayBuffer(8)
+    Object.defineProperty(buffer, "byteLength", { value: "lots" })
+    assert.deepStrictEqual(sanitizeTrajectoryJsonValue(buffer), {
+      type: "ArrayBuffer",
+      byteLength: 8,
+    })
+    assert.deepStrictEqual(sanitizeTrajectoryJsonValue(new DataView(new ArrayBuffer(3))), {
+      type: "DataView",
+      byteLength: 3,
+    })
+  })
+
+  it("reads error and function-name words once and safely", () => {
+    const error = new Error("boom")
+    Object.defineProperty(error, "message", {
+      get() {
+        throw new Error("getter boom")
+      },
+    })
+    const sanitized = sanitizeTrajectoryJsonValue(error) as Record<string, unknown>
+    assert.strictEqual(sanitized.name, "Error")
+    assert.strictEqual(sanitized.message, undefined)
+    function named() {}
+    assert.strictEqual(sanitizeTrajectoryJsonValue(named), "[Function named]")
+    const padded = () => {}
+    Object.defineProperty(padded, "name", { value: " evil\nname " })
+    assert.strictEqual(sanitizeTrajectoryJsonValue(padded), "[Function anonymous]")
+  })
+
+  it("repairs lone-surrogate keys and falls back on an unreadable budget", () => {
+    assert.deepStrictEqual(
+      sanitizeTrajectoryJsonValue({ ["\ud800"]: 1 }),
+      { ["\ufffd"]: 1 },
+    )
+    assert.deepStrictEqual(
+      sanitizeTrajectoryJsonValue(new Map([["\ud800", 1]])),
+      { ["\ufffd"]: 1 },
+    )
+    assert.strictEqual(sanitizeTrajectoryJsonValueInBudget(5, null as never), 5)
+    assert.strictEqual(
+      sanitizeTrajectoryJsonValueInBudget(5, { state: { seen: {} } } as never),
+      5,
+    )
+    const budget = createTrajectoryJsonBudget()
+    const shared = { ok: true }
+    assert.deepStrictEqual(
+      sanitizeTrajectoryJsonValueInBudget({ a: shared, b: shared }, budget),
+      { a: { ok: true }, b: { ok: true } },
+    )
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    assert.deepStrictEqual(sanitizeTrajectoryJsonValueInBudget(circular, budget), {
+      self: "[Circular]",
+    })
+  })
+})

@@ -1,0 +1,774 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+//
+// One shared reader for the core trajectory words: the semantic stage
+// record (schema version, stage and parent identifiers, kind, iteration
+// and retry counts, start, end and latency instants, and the payload
+// sections), the recorded stage a semantic stage is converted from, the
+// stage list identity words, and the sanitized JSON leaf, budget, error
+// and function-name words the trajectory JSON sanitizer renders. These
+// are internal producer words with no shipped respelling, so the kind
+// reads as an exact token, identifiers read as clean exact tokens, and
+// the payload reads as a snapshot of exact JSON data: a respelled kind,
+// a padded or invisible-character identifier and a payload that is only
+// JSON until its getters are read again stay unreadable instead of
+// being folded, aliased or carried into the record.
+//
+// Each site used to read these words bare. The kind was read once to
+// validate it and again to return it, so a changing getter parsed as a
+// kind nobody issued. An identifier made only of a zero-width character
+// passed, as did identifiers carrying spaces, newlines, bidi controls
+// and lone surrogates. The payload was validated and then returned by
+// reference, so mutating the source mutated the parsed record, hidden
+// and symbol-keyed entries rode along, a sparse payload array rendered
+// as nulls, and a payload getter could answer JSON once and a function
+// afterwards. A sparse stage list parsed into a sparse result, parent
+// cycles passed the unique-id check, and an iteration count past the
+// safe integers was accepted. A recorded stage section that was a
+// string or an array was recorded as that section, a present but falsy
+// section or parent identifier was silently dropped, and a null stage
+// or stage list threw bare. In the sanitizer, wrapper objects rendered
+// as strings ("false" for a false Boolean wrapper, an index record for
+// a String wrapper) and a Symbol wrapper threw bare, a Date or RegExp
+// subclass could override its rendering into unsanitized data or a
+// throw, a view could shadow its byte length and constructor name, and
+// a malformed budget handle threw bare.
+//
+// Every word now reads once, from its own field, before any record is
+// built. The payload is deep-copied from the values actually read, so
+// the parsed record cannot change after it is issued. A recorded
+// section that is present must sanitize to a section record or the
+// conversion refuses instead of dropping or mistyping it. The
+// sanitizer keeps its repairing shape for descriptive data, rendering
+// wrapper, Date, RegExp and buffer words through their intrinsic
+// readers, and an unreadable budget handle falls back to a fresh
+// budget instead of throwing.
+import type { JsonValue } from "../types/primitives.vibe"
+import { asRecord, defineOwnValue } from "../utils/type-guards.vibe"
+import { toWellFormedUnicode } from "../utils/unicode.vibe"
+
+const TRAJECTORY_STAGE_MAX_ID_CHARS = 256
+const TRAJECTORY_STAGE_SCHEMA_VERSION = 1
+
+const STAGE_KEYS = new Set([
+  "schemaVersion",
+  "stageId",
+  "kind",
+  "iteration",
+  "retryIdx",
+  "parentStageId",
+  "startedAt",
+  "endedAt",
+  "latencyMs",
+  "payload",
+])
+
+const STAGE_PAYLOAD_KEYS = new Set([
+  "model",
+  "tool",
+  "toolSearch",
+  "evaluation",
+  "cache",
+  "factsAndRelationships",
+])
+
+const RECORDED_STAGE_SECTIONS = [
+  "model",
+  "tool",
+  "toolSearch",
+  "evaluation",
+  "cache",
+  "factsAndRelationships",
+] as const
+
+export type RecordedStageSection = (typeof RECORDED_STAGE_SECTIONS)[number]
+
+// eslint-disable-next-line no-control-regex -- Identifiers refuse whitespace, C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedIdentifierCharacter = /[\s\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readTrajectoryStageId(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined
+  if (value.length > TRAJECTORY_STAGE_MAX_ID_CHARS) return undefined
+  if (refusedIdentifierCharacter.test(value)) return undefined
+  return value.isWellFormed() ? value : undefined
+}
+
+export interface TrajectoryStageWords {
+  readonly stageId: string
+  readonly kind: string
+  readonly iteration: number | undefined
+  readonly retryIdx: number | undefined
+  readonly parentStageId: string | undefined
+  readonly startedAt: number
+  readonly endedAt: number
+  readonly latencyMs: number
+  readonly payload: Record<string, JsonValue>
+}
+
+export interface TrajectoryStageRefusal {
+  readonly readable: false
+  readonly field: string
+  readonly value: string | number | undefined
+}
+
+export type TrajectoryStageReading =
+  | { readonly readable: true; readonly words: TrajectoryStageWords }
+  | TrajectoryStageRefusal
+
+export type TrajectoryStageListReading =
+  | { readonly readable: true; readonly words: TrajectoryStageWords[] }
+  | TrajectoryStageRefusal
+
+function refuse(field: string, value?: unknown): TrajectoryStageRefusal {
+  return {
+    readable: false,
+    field,
+    value: typeof value === "string" || typeof value === "number"
+      ? value
+      : undefined,
+  }
+}
+
+const unreadableField = Symbol("unreadableField")
+type UnreadableField = typeof unreadableField
+
+function readField(
+  handle: object,
+  key: string,
+): unknown | UnreadableField {
+  try {
+    return (handle as Record<string, unknown>)[key]
+  } catch {
+    return unreadableField
+  }
+}
+
+function ownEnumerableKeys(
+  handle: object,
+): string[] | undefined {
+  try {
+    const keys = Reflect.ownKeys(handle)
+    const names: string[] = []
+    for (const key of keys) {
+      if (typeof key !== "string") return undefined
+      const descriptor = Object.getOwnPropertyDescriptor(handle, key)
+      if (!descriptor || !descriptor.enumerable) return undefined
+      names.push(key)
+    }
+    return names
+  } catch {
+    return undefined
+  }
+}
+
+type SnapshotFrame =
+  | { readonly leave: object }
+  | {
+      readonly value: unknown
+      readonly assign: (snapshot: JsonValue) => void
+    }
+
+/**
+ * Deep-copy exact JSON data from the values actually read. Only plain
+ * records and dense arrays of own enumerable string-keyed entries,
+ * well-formed strings and finite numbers snapshot; anything else,
+ * including hidden or symbol-keyed entries, holes, accessors that
+ * throw and circular references, is unreadable.
+ */
+export function readTrajectoryJsonSnapshot(
+  value: unknown,
+): JsonValue | undefined {
+  const seen = new WeakSet<object>()
+  let result: JsonValue | undefined
+  let readable = true
+  const pending: SnapshotFrame[] = [
+    {
+      value,
+      assign: (snapshot) => {
+        result = snapshot
+      },
+    },
+  ]
+  try {
+    for (let frame = pending.pop(); frame && readable; frame = pending.pop()) {
+      if ("leave" in frame) {
+        seen.delete(frame.leave)
+        continue
+      }
+      const current = frame.value
+      if (current === null || typeof current === "boolean") {
+        frame.assign(current)
+        continue
+      }
+      if (typeof current === "string") {
+        if (!current.isWellFormed()) readable = false
+        else frame.assign(current)
+        continue
+      }
+      if (typeof current === "number") {
+        if (!Number.isFinite(current)) readable = false
+        else frame.assign(current === 0 ? 0 : current)
+        continue
+      }
+      if (typeof current !== "object" || seen.has(current)) {
+        readable = false
+        continue
+      }
+      seen.add(current)
+      pending.push({ leave: current })
+      if (Array.isArray(current)) {
+        const length = current.length
+        const keys = Reflect.ownKeys(current)
+        const output: JsonValue[] = new Array<JsonValue>(length)
+        frame.assign(output)
+        const present = new Set<string>()
+        for (const key of keys) {
+          if (key === "length") continue
+          if (typeof key !== "string") {
+            readable = false
+            break
+          }
+          const index = Number(key)
+          if (
+            !Number.isSafeInteger(index)
+            || index < 0
+            || index >= length
+            || String(index) !== key
+          ) {
+            readable = false
+            break
+          }
+          const descriptor = Object.getOwnPropertyDescriptor(current, key)
+          if (!descriptor || !descriptor.enumerable) {
+            readable = false
+            break
+          }
+          present.add(key)
+        }
+        if (!readable || present.size !== length) {
+          readable = false
+          continue
+        }
+        for (let index = length - 1; index >= 0; index -= 1) {
+          const entry = readField(current, String(index))
+          if (entry === unreadableField) {
+            readable = false
+            break
+          }
+          pending.push({
+            value: entry,
+            assign: (snapshot) => {
+              output[index] = snapshot
+            },
+          })
+        }
+        continue
+      }
+      const record = asRecord(current)
+      if (!record) {
+        readable = false
+        continue
+      }
+      const keys = ownEnumerableKeys(record)
+      if (!keys || keys.some((key) => !key.isWellFormed())) {
+        readable = false
+        continue
+      }
+      const output: Record<string, JsonValue> = {}
+      frame.assign(output)
+      for (let index = keys.length - 1; index >= 0; index -= 1) {
+        const key = keys[index]
+        const entry = readField(record, key)
+        if (entry === unreadableField) {
+          readable = false
+          break
+        }
+        pending.push({
+          value: entry,
+          assign: (snapshot) => {
+            defineOwnValue(output, key, snapshot)
+          },
+        })
+      }
+    }
+  } catch {
+    return undefined
+  }
+  return readable ? result : undefined
+}
+
+function readStageInstant(
+  record: Record<string, unknown>,
+  field: "startedAt" | "endedAt" | "latencyMs",
+): number | TrajectoryStageRefusal {
+  const value = readField(record, field)
+  if (
+    value === unreadableField
+    || typeof value !== "number"
+    || !Number.isFinite(value)
+    || value < 0
+  ) {
+    return refuse(field, value === unreadableField ? undefined : value)
+  }
+  return value === 0 ? 0 : value
+}
+
+function readStageCount(
+  record: Record<string, unknown>,
+  field: "iteration" | "retryIdx",
+): number | undefined | TrajectoryStageRefusal {
+  const value = readField(record, field)
+  if (value === undefined) return undefined
+  if (
+    value === unreadableField
+    || typeof value !== "number"
+    || !Number.isSafeInteger(value)
+    || value < 0
+  ) {
+    return refuse(field, value === unreadableField ? undefined : value)
+  }
+  return value === 0 ? 0 : value
+}
+
+function isRefusal(
+  value: number | undefined | TrajectoryStageRefusal,
+): value is TrajectoryStageRefusal {
+  return typeof value === "object"
+}
+
+export function readTrajectoryStageWords(
+  value: unknown,
+  kindWords: ReadonlySet<string>,
+): TrajectoryStageReading {
+  const record = asRecord(value)
+  if (!record) return refuse("stage")
+  const keys = ownEnumerableKeys(record)
+  if (!keys || keys.some((key) => !STAGE_KEYS.has(key))) {
+    return refuse("stage.keys")
+  }
+  const schemaVersion = readField(record, "schemaVersion")
+  if (schemaVersion !== TRAJECTORY_STAGE_SCHEMA_VERSION) {
+    return refuse(
+      "schemaVersion",
+      schemaVersion === unreadableField ? undefined : schemaVersion,
+    )
+  }
+  const stageId = readTrajectoryStageId(readField(record, "stageId"))
+  if (stageId === undefined) return refuse("stageId")
+  const kind = readField(record, "kind")
+  if (typeof kind !== "string" || !kindWords.has(kind)) {
+    return refuse("kind", kind === unreadableField ? undefined : kind)
+  }
+  const startedAt = readStageInstant(record, "startedAt")
+  if (isRefusal(startedAt)) return startedAt
+  const endedAt = readStageInstant(record, "endedAt")
+  if (isRefusal(endedAt)) return endedAt
+  const latencyMs = readStageInstant(record, "latencyMs")
+  if (isRefusal(latencyMs)) return latencyMs
+  if (endedAt < startedAt) return refuse("endedAt", endedAt)
+  if (latencyMs !== endedAt - startedAt) return refuse("latencyMs", latencyMs)
+  const iteration = readStageCount(record, "iteration")
+  if (isRefusal(iteration)) return iteration
+  const retryIdx = readStageCount(record, "retryIdx")
+  if (isRefusal(retryIdx)) return retryIdx
+  const parentWord = readField(record, "parentStageId")
+  const parentStageId = parentWord === undefined
+    ? undefined
+    : readTrajectoryStageId(parentWord)
+  if (parentWord !== undefined && parentStageId === undefined) {
+    return refuse("parentStageId")
+  }
+  if (parentStageId === stageId) return refuse("parentStageId")
+  const payloadWord = readField(record, "payload")
+  const payloadRecord = payloadWord === unreadableField
+    ? null
+    : asRecord(payloadWord)
+  if (!payloadRecord) return refuse("payload")
+  const payloadKeys = ownEnumerableKeys(payloadRecord)
+  if (!payloadKeys || payloadKeys.some((key) => !STAGE_PAYLOAD_KEYS.has(key))) {
+    return refuse("payload")
+  }
+  const payload = readTrajectoryJsonSnapshot(payloadRecord)
+  if (
+    payload === null
+    || payload === undefined
+    || typeof payload !== "object"
+    || Array.isArray(payload)
+  ) {
+    return refuse("payload")
+  }
+  return {
+    readable: true,
+    words: {
+      stageId,
+      kind,
+      iteration,
+      retryIdx,
+      parentStageId,
+      startedAt,
+      endedAt,
+      latencyMs,
+      payload,
+    },
+  }
+}
+
+function parentCycleStageId(
+  identities: ReadonlyArray<{
+    readonly stageId: string
+    readonly parentStageId: string | undefined
+  }>,
+): string | undefined {
+  const parentOf = new Map<string, string | undefined>()
+  for (const identity of identities) {
+    parentOf.set(identity.stageId, identity.parentStageId)
+  }
+  const settled = new Set<string>()
+  for (const identity of identities) {
+    if (settled.has(identity.stageId)) continue
+    const path = new Set<string>()
+    let current: string | undefined = identity.stageId
+    while (current !== undefined && parentOf.has(current)) {
+      if (path.has(current)) return current
+      if (settled.has(current)) break
+      path.add(current)
+      current = parentOf.get(current)
+    }
+    for (const stageId of path) settled.add(stageId)
+  }
+  return undefined
+}
+
+function readDenseList(value: unknown): unknown[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  try {
+    for (const key of Reflect.ownKeys(value)) {
+      if (key === "length") continue
+      if (typeof key !== "string") return undefined
+      const index = Number(key)
+      if (
+        !Number.isSafeInteger(index)
+        || index < 0
+        || index >= value.length
+        || String(index) !== key
+      ) {
+        return undefined
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(value, key)
+      if (!descriptor || !descriptor.enumerable) return undefined
+    }
+  } catch {
+    return undefined
+  }
+  const entries: unknown[] = new Array<unknown>(value.length)
+  for (let index = 0; index < value.length; index += 1) {
+    if (!(index in value)) return undefined
+    const entry = readField(value, String(index))
+    if (entry === unreadableField) return undefined
+    entries[index] = entry
+  }
+  return entries
+}
+
+export function readTrajectoryStageListWords(
+  value: unknown,
+  kindWords: ReadonlySet<string>,
+): TrajectoryStageListReading {
+  const entries = readDenseList(value)
+  if (!entries) return refuse("semanticStages")
+  const words: TrajectoryStageWords[] = []
+  const stageIds = new Set<string>()
+  for (const entry of entries) {
+    const reading = readTrajectoryStageWords(entry, kindWords)
+    if (!reading.readable) return reading
+    if (stageIds.has(reading.words.stageId)) {
+      return refuse("stageId.duplicate", reading.words.stageId)
+    }
+    stageIds.add(reading.words.stageId)
+    words.push(reading.words)
+  }
+  const cycle = parentCycleStageId(words)
+  if (cycle !== undefined) return refuse("parentStageId.cycle", cycle)
+  return { readable: true, words }
+}
+
+export interface TrajectoryStageIdentity {
+  readonly stageId: string
+  readonly parentStageId: string | undefined
+}
+
+export type TrajectoryStageIdentityReading =
+  | { readonly readable: true; readonly identities: TrajectoryStageIdentity[] }
+  | TrajectoryStageRefusal
+
+export function readTrajectoryStageIdentityWords(
+  value: unknown,
+): TrajectoryStageIdentityReading {
+  const entries = readDenseList(value)
+  if (!entries) return refuse("semanticStages")
+  const identities: TrajectoryStageIdentity[] = []
+  const stageIds = new Set<string>()
+  for (const entry of entries) {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+      return refuse("stageId")
+    }
+    const stageId = readTrajectoryStageId(readField(entry, "stageId"))
+    if (stageId === undefined) return refuse("stageId")
+    const parentWord = readField(entry, "parentStageId")
+    const parentStageId = parentWord === undefined
+      ? undefined
+      : readTrajectoryStageId(parentWord)
+    if (parentWord !== undefined && parentStageId === undefined) {
+      return refuse("parentStageId")
+    }
+    if (parentStageId === stageId) return refuse("parentStageId")
+    if (stageIds.has(stageId)) return refuse("stageId.duplicate", stageId)
+    stageIds.add(stageId)
+    identities.push({ stageId, parentStageId })
+  }
+  const cycle = parentCycleStageId(identities)
+  if (cycle !== undefined) return refuse("parentStageId.cycle", cycle)
+  return { readable: true, identities }
+}
+
+export interface RecordedStageWords {
+  readonly stageId: unknown
+  readonly kind: unknown
+  readonly iteration: unknown
+  readonly retryIdx: unknown
+  readonly parentStageId: unknown
+  readonly startedAt: unknown
+  readonly endedAt: unknown
+  readonly latencyMs: unknown
+  readonly sections: ReadonlyArray<{
+    readonly name: RecordedStageSection
+    readonly value: unknown
+  }>
+}
+
+export type RecordedStageReading =
+  | { readonly readable: true; readonly words: RecordedStageWords }
+  | TrajectoryStageRefusal
+
+export function readRecordedStageWords(
+  value: unknown,
+): RecordedStageReading {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return refuse("stage")
+  }
+  const fields = [
+    "stageId",
+    "kind",
+    "iteration",
+    "retryIdx",
+    "parentStageId",
+    "startedAt",
+    "endedAt",
+    "latencyMs",
+  ] as const
+  const words: Record<string, unknown> = {}
+  for (const field of fields) {
+    const word = readField(value, field)
+    if (word === unreadableField) return refuse(field)
+    words[field] = word
+  }
+  const sections: Array<{ name: RecordedStageSection; value: unknown }> = []
+  for (const name of RECORDED_STAGE_SECTIONS) {
+    const section = readField(value, name)
+    if (section === unreadableField) return refuse(`payload.${name}`)
+    if (section !== undefined) sections.push({ name, value: section })
+  }
+  return {
+    readable: true,
+    words: {
+      stageId: words.stageId,
+      kind: words.kind,
+      iteration: words.iteration,
+      retryIdx: words.retryIdx,
+      parentStageId: words.parentStageId,
+      startedAt: words.startedAt,
+      endedAt: words.endedAt,
+      latencyMs: words.latencyMs,
+      sections,
+    },
+  }
+}
+
+/**
+ * The seen-set a sanitization budget actually carries. A budget whose
+ * handle, state or seen-set words are unreadable, or whose seen-set
+ * methods are not the intrinsic ones, falls back to a fresh set
+ * instead of throwing or trusting a spoofed cycle check.
+ */
+export function readTrajectoryJsonSeenSet(
+  budget: unknown,
+): WeakSet<object> {
+  try {
+    if (typeof budget !== "object" || budget === null) return new WeakSet()
+    const state = readField(budget, "state")
+    if (typeof state !== "object" || state === null) return new WeakSet()
+    const seen = readField(state, "seen")
+    if (!(seen instanceof WeakSet)) return new WeakSet()
+    if (
+      seen.has !== WeakSet.prototype.has
+      || seen.add !== WeakSet.prototype.add
+      || seen.delete !== WeakSet.prototype.delete
+    ) {
+      return new WeakSet()
+    }
+    return seen
+  } catch {
+    return new WeakSet()
+  }
+}
+
+export type TrajectoryJsonLeafReading =
+  | { readonly handled: true; readonly value: JsonValue }
+  | { readonly handled: false }
+
+const unhandledLeaf: TrajectoryJsonLeafReading = { handled: false }
+
+function intrinsicByteLength(
+  prototype: object,
+  value: object,
+): number {
+  try {
+    const getter = Object.getOwnPropertyDescriptor(prototype, "byteLength")?.get
+    const byteLength = getter ? getter.call(value) : undefined
+    return typeof byteLength === "number"
+        && Number.isSafeInteger(byteLength)
+        && byteLength >= 0
+      ? byteLength
+      : 0
+  } catch {
+    return 0
+  }
+}
+
+function readBufferTypeName(value: object): string {
+  const constructorWord = readField(value, "constructor")
+  if (
+    typeof constructorWord !== "function"
+    && (typeof constructorWord !== "object" || constructorWord === null)
+  ) {
+    return "ArrayBufferView"
+  }
+  const name = readField(constructorWord, "name")
+  if (
+    typeof name !== "string"
+    || name === ""
+    || name.length > 64
+    || refusedIdentifierCharacter.test(name)
+    || !name.isWellFormed()
+  ) {
+    return "ArrayBufferView"
+  }
+  return name
+}
+
+/**
+ * Render the sanitized JSON leaf words that carry an intrinsic value:
+ * wrapper objects as the primitive they wrap, Dates and RegExps
+ * through their intrinsic renderings, and buffers and views by their
+ * intrinsic byte length and clean type name. A subclass or shadowed
+ * property cannot substitute its own rendering.
+ */
+export function readTrajectoryJsonLeafWord(
+  value: unknown,
+): TrajectoryJsonLeafReading {
+  try {
+    if (value instanceof Number) {
+      const wrapped = Number.prototype.valueOf.call(value)
+      return {
+        handled: true,
+        value: Number.isFinite(wrapped) ? (wrapped === 0 ? 0 : wrapped) : null,
+      }
+    }
+    if (value instanceof Boolean) {
+      return { handled: true, value: Boolean.prototype.valueOf.call(value) }
+    }
+    if (value instanceof String) {
+      return {
+        handled: true,
+        value: toWellFormedUnicode(String.prototype.valueOf.call(value)),
+      }
+    }
+    if (value instanceof BigInt) {
+      return { handled: true, value: BigInt.prototype.valueOf.call(value).toString() }
+    }
+    if (value instanceof Symbol) {
+      return {
+        handled: true,
+        value: toWellFormedUnicode(Symbol.prototype.valueOf.call(value).toString()),
+      }
+    }
+    if (value instanceof Date) {
+      const rendered: unknown = Date.prototype.toJSON.call(value)
+      return {
+        handled: true,
+        value: typeof rendered === "string" ? rendered : null,
+      }
+    }
+    if (value instanceof RegExp) {
+      return {
+        handled: true,
+        value: toWellFormedUnicode(RegExp.prototype.toString.call(value)),
+      }
+    }
+    if (value instanceof ArrayBuffer) {
+      return {
+        handled: true,
+        value: {
+          type: "ArrayBuffer",
+          byteLength: intrinsicByteLength(ArrayBuffer.prototype, value),
+        },
+      }
+    }
+    if (ArrayBuffer.isView(value)) {
+      const prototype = value instanceof DataView
+        ? DataView.prototype
+        : Object.getPrototypeOf(Uint8Array.prototype)
+      return {
+        handled: true,
+        value: {
+          type: readBufferTypeName(value),
+          byteLength: intrinsicByteLength(prototype, value),
+        },
+      }
+    }
+  } catch {
+    return { handled: true, value: null }
+  }
+  return unhandledLeaf
+}
+
+export interface TrajectoryJsonErrorWords {
+  readonly name: unknown
+  readonly message: unknown
+  readonly stack: unknown
+}
+
+export function readTrajectoryJsonErrorWords(
+  value: Error,
+): TrajectoryJsonErrorWords {
+  const name = readField(value, "name")
+  const message = readField(value, "message")
+  const stack = readField(value, "stack")
+  return {
+    name: name === unreadableField ? undefined : name,
+    message: message === unreadableField ? undefined : message,
+    stack: stack === unreadableField ? undefined : stack,
+  }
+}
+
+export function readTrajectoryJsonFunctionName(value: Function): string {
+  const name = readField(value, "name")
+  if (
+    typeof name !== "string"
+    || name === ""
+    || name !== name.trim()
+    || refusedIdentifierCharacter.test(name.replaceAll(" ", ""))
+  ) {
+    return "anonymous"
+  }
+  return toWellFormedUnicode(name)
+}
