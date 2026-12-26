@@ -1,0 +1,51 @@
+// spec/github/deviceFlow.md, "A slow-down response delays the same flow by another five seconds"; spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current"
+import { assert, describe, it } from "@effect/vitest"
+import { readGitHubConfirmationStatus, readGitHubDeviceProviderError } from "../src/words.vibe"
+
+describe("One reader for GitHub device provider-error and confirmation words", () => {
+  it("reads a device provider error however it is written", () => {
+    for (const [value, expected] of [
+      ["authorization_pending", "authorization_pending"],
+      ["Authorization_Pending", "authorization_pending"],
+      ["authorization-pending", "authorization_pending"],
+      ["authorizationPending", "authorization_pending"],
+      [" authorization_pending ", "authorization_pending"],
+      ["AUTHORIZATION_PENDING", "authorization_pending"],
+      ["slow_down", "slow_down"],
+      ["Slow_Down", "slow_down"],
+      ["slow-down", "slow_down"],
+      ["slowDown", "slow_down"],
+      ["slow down", "slow_down"],
+      ["slow​_down", "slow_down"],
+      ["access_denied", "access_denied"],
+      ["Access_Denied", "access_denied"],
+      ["access-denied", "access_denied"],
+      ["accessDenied", "access_denied"],
+      ["\"access_denied\"", "access_denied"],
+      ["expired_token", "expired_token"],
+      ["Expired_Token", "expired_token"],
+      ["expired-token", "expired_token"],
+      ["expiredToken", "expired_token"],
+      ["expired_token.", "expired_token"],
+      ["ｅｘｐｉｒｅｄ＿ｔｏｋｅｎ", "expired_token"],
+    ] as const) {
+      assert.strictEqual(readGitHubDeviceProviderError(value), expected, value)
+    }
+    // No synonym or plural is widened in and a negated or
+    // unknown error still names nothing, so it still reads as
+    // the invalid observation exactly as before.
+    for (const value of ["pending", "denied", "expired", "slow_downs", "not-slow-down", "incorrect_device_code", "unsupported_grant_type", "constructor", "", " ", undefined, null, 3]) {
+      assert.strictEqual(readGitHubDeviceProviderError(value), null, String(value))
+    }
+  })
+
+  it("reads the owner confirmation status exact only", () => {
+    assert.strictEqual(readGitHubConfirmationStatus("confirmed"), "confirmed")
+    assert.strictEqual(readGitHubConfirmationStatus("cancelled"), "cancelled")
+    // The consent word is never folded: a mangled spelling
+    // still confirms nothing, exactly as before.
+    for (const value of ["Confirmed", "CONFIRMED", " confirmed ", "confirm", "canceled", "Cancelled", "not-confirmed", "", undefined, null]) {
+      assert.strictEqual(readGitHubConfirmationStatus(value), null, String(value))
+    }
+  })
+})
