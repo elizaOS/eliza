@@ -73,7 +73,12 @@ export effect function conversationScreen(client: TelegramAccountClient): Conver
           if (map(client.markRead(effect.chat, effect.upTo), () => true) catch () => false) fileReceipt("telegram__conversation", effect.tag, moved)
           break
         default: {
-          const answer = change(effect) catch (failure) => failedChange(failure)
+          const answered = change(effect) catch (failure) => failedChange(failure)
+          const answer: Change = answered.outcome === "delivered" && answered.message !== undefined &&
+            (answered.message.chat !== effect.chat ||
+              ((effect.tag === "EditMessage" || effect.tag === "ReactMessage") && answered.message.id !== effect.msg))
+            ? { outcome: "unknown" }
+            : answered
           if (answer.outcome === "delivered") fileReceipt("telegram__conversation", effect.tag, moved)
           const taken = machine.send({ type: "changeAnswered", id: effect.id, ok: answer.outcome === "delivered", known: answer.outcome !== "unknown" }) catch () => undefined
           if (taken === undefined) break
