@@ -49,7 +49,7 @@ export function resolveUserPath(input: string, getHome: () => string = homedir):
 }
 
 export function getElizaNamespace(env: NodeJS.ProcessEnv = processEnv()): string {
-  const raw = readEnv("ELIZA_NAMESPACE", { env })
+  const raw = readEnv("ELIZA_NAMESPACE", { env })?.trim()
   return raw && isSafeNamespace(raw) ? raw : "eliza"
 }
 
