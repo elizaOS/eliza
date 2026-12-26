@@ -1,0 +1,111 @@
+// spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route"; spec/localInference/speechRoute.md, "A network route that fails before audio hands its turn to this device once and holds its key off the network"; spec/localInference/speechRoute.md, "Once audio started, or when the person cancels, the turn ends on its route and holds nothing"
+//
+// One reader for the words a speech provider answer names. The
+// service-limit kind was matched exactly against "rate-limited",
+// and the failure code exactly against "speech-cleanup-unconfirmed",
+// "no-speech" and "sign-in" in scattered comparisons plus the
+// seven connect-failure words in their own set -- so a provider
+// answer naming "Rate_Limited" read as no limit at all, one
+// naming "No_Speech" or "sign in" fell through to a plain
+// request refusal, and one naming "Connection_Lost" never read
+// as offline, so the turn never handed itself to this device.
+// Those words are folded for case, camel-case humps, padding,
+// separators, trailing stops, quotes and fullwidth spellings
+// before the table lookup; invisible characters neither hide a
+// word nor invent one. Only a spelling of a word already named
+// reads as that word: no synonym or plural is widened in
+// ("limited", "silent", "login" and "connections-lost" still
+// name nothing) and a negated or unknown word still names
+// nothing, so it still reads exactly as before. Folding a
+// limit or failure word only ever holds a key off the network,
+// reports no speech, asks for sign-in or hands the turn to
+// this device; it never admits a route, speaks, or stores a
+// key, and the HTTP status codes are read exactly as before.
+//
+// "AbortError" is the cancellation word -- the only name that
+// ends a turn as the person's own cancel, holding nothing --
+// so it is read exact-only through the same reader: a mangled
+// spelling still cancels nothing, exactly as before.
+
+export const SPEECH_LIMIT_KINDS = ["rate-limited"] as const
+
+export type SpeechLimitKind = (typeof SPEECH_LIMIT_KINDS)[number]
+
+export const SPEECH_FAILURE_CODES = [
+  "speech-cleanup-unconfirmed",
+  "no-speech",
+  "sign-in",
+  "voice-stt-connect",
+  "voice-tts-connect",
+  "voice-stt-upload",
+  "connect",
+  "connection-lost",
+  "startup-timeout",
+  "unavailable",
+] as const
+
+export type SpeechFailureCode = (typeof SPEECH_FAILURE_CODES)[number]
+
+export const SPEECH_CONNECT_FAILURE_CODES = [
+  "voice-stt-connect",
+  "voice-tts-connect",
+  "voice-stt-upload",
+  "connect",
+  "connection-lost",
+  "startup-timeout",
+  "unavailable",
+] as const
+
+export type SpeechConnectFailureCode = (typeof SPEECH_CONNECT_FAILURE_CODES)[number]
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldSpeechWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+function tableOf<T extends string>(words: readonly T[]): ReadonlyMap<string, T> {
+  return new Map(words.map((word) => [foldSpeechWord(word), word] as const))
+}
+
+const limitKinds = tableOf(SPEECH_LIMIT_KINDS)
+const failureCodes = tableOf(SPEECH_FAILURE_CODES)
+const connectFailureCodes: ReadonlySet<string> = new Set(SPEECH_CONNECT_FAILURE_CODES)
+
+export function readSpeechLimitKind(value: unknown): SpeechLimitKind | null {
+  return limitKinds.get(foldSpeechWord(value)) ?? null
+}
+
+export function readSpeechFailureCode(value: unknown): SpeechFailureCode | null {
+  return failureCodes.get(foldSpeechWord(value)) ?? null
+}
+
+export function isSpeechConnectFailureCode(value: SpeechFailureCode | null): value is SpeechConnectFailureCode {
+  return value !== null && connectFailureCodes.has(value)
+}
+
+// Cancellation is the person's own word: only the canonical
+// name reads as an abort, and a mangled spelling still
+// cancels nothing, exactly as before.
+export function readSpeechAbortName(value: unknown): "AbortError" | null {
+  return value === "AbortError" ? "AbortError" : null
+}

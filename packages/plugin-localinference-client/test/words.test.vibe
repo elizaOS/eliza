@@ -1,0 +1,123 @@
+// spec/localInference/speechRoute.md, "Story: Hear a reply on the admitted speech route"; spec/localInference/speechRoute.md, "A network route that fails before audio hands its turn to this device once and holds its key off the network"; spec/localInference/speechRoute.md, "Once audio started, or when the person cancels, the turn ends on its route and holds nothing"
+import { assert, describe, it } from "@effect/vitest"
+import { isSpeechConnectFailureCode, readSpeechAbortName, readSpeechFailureCode, readSpeechLimitKind } from "../src/words.vibe"
+
+describe("One reader for speech limit, failure and abort words", () => {
+  it("reads the service-limit kind however it is written", () => {
+    for (const value of [
+      "rate-limited",
+      "Rate_Limited",
+      "rate limited",
+      "rateLimited",
+      " rate-limited ",
+      "RATE-LIMITED.",
+      "ｒａｔｅ-ｌｉｍｉｔｅｄ",
+      "rate​-limited",
+    ]) {
+      assert.strictEqual(readSpeechLimitKind(value), "rate-limited", value)
+    }
+    // No synonym is widened in and a negated or unknown kind
+    // still names no limit, exactly as before.
+    for (const value of ["limited", "rate-limit", "not-rate-limited", "quota", "constructor", "", " ", undefined, null, 3]) {
+      assert.strictEqual(readSpeechLimitKind(value), null, String(value))
+    }
+  })
+
+  it("reads a speech failure code however it is written", () => {
+    for (const [value, expected] of [
+      ["speech-cleanup-unconfirmed", "speech-cleanup-unconfirmed"],
+      ["Speech_Cleanup_Unconfirmed", "speech-cleanup-unconfirmed"],
+      ["speech cleanup unconfirmed", "speech-cleanup-unconfirmed"],
+      [" speech-cleanup-unconfirmed ", "speech-cleanup-unconfirmed"],
+      ["no-speech", "no-speech"],
+      ["No_Speech", "no-speech"],
+      ["no speech", "no-speech"],
+      ["NO-SPEECH.", "no-speech"],
+      ["ｎｏ-ｓｐｅｅｃｈ", "no-speech"],
+      ["sign-in", "sign-in"],
+      ["Sign_In", "sign-in"],
+      ["sign in", "sign-in"],
+      [" sign-in ", "sign-in"],
+      ["\"sign-in\"", "sign-in"],
+      ["voice-stt-connect", "voice-stt-connect"],
+      ["Voice_Stt_Connect", "voice-stt-connect"],
+      ["voiceSttConnect", "voice-stt-connect"],
+      ["voice stt connect", "voice-stt-connect"],
+      ["voice-tts-connect", "voice-tts-connect"],
+      ["Voice_Tts_Connect", "voice-tts-connect"],
+      ["voiceTtsConnect", "voice-tts-connect"],
+      ["voice-stt-upload", "voice-stt-upload"],
+      ["Voice_Stt_Upload", "voice-stt-upload"],
+      ["voice stt upload", "voice-stt-upload"],
+      ["connect", "connect"],
+      ["Connect", "connect"],
+      ["CONNECT", "connect"],
+      [" connect ", "connect"],
+      ["connect.", "connect"],
+      ["connection-lost", "connection-lost"],
+      ["Connection_Lost", "connection-lost"],
+      ["connection lost", "connection-lost"],
+      ["connectionLost", "connection-lost"],
+      ["connec​tion-lost", "connection-lost"],
+      ["startup-timeout", "startup-timeout"],
+      ["Startup_Timeout", "startup-timeout"],
+      ["startup timeout", "startup-timeout"],
+      ["startupTimeout", "startup-timeout"],
+      ["unavailable", "unavailable"],
+      ["Unavailable", "unavailable"],
+      ["UNAVAILABLE", "unavailable"],
+      [" unavailable ", "unavailable"],
+    ] as const) {
+      assert.strictEqual(readSpeechFailureCode(value), expected, value)
+    }
+    // No synonym or plural is widened in and a negated or
+    // unknown code still names nothing, so it still reads as a
+    // plain request refusal exactly as before. The HTTP status
+    // codes are not failure words and stay exact elsewhere.
+    for (const value of [
+      "limited",
+      "silent",
+      "login",
+      "connections-lost",
+      "not-no-speech",
+      "non-sign-in",
+      "speech",
+      "cleanup-unconfirmed",
+      "voice-http-429",
+      "constructor",
+      "",
+      " ",
+      undefined,
+      null,
+      3,
+    ]) {
+      assert.strictEqual(readSpeechFailureCode(value), null, String(value))
+    }
+  })
+
+  it("names only the connect failures as connect failures", () => {
+    for (const value of [
+      "voice-stt-connect",
+      "voice-tts-connect",
+      "voice-stt-upload",
+      "connect",
+      "connection-lost",
+      "startup-timeout",
+      "unavailable",
+    ] as const) {
+      assert.strictEqual(isSpeechConnectFailureCode(value), true, value)
+    }
+    for (const value of ["speech-cleanup-unconfirmed", "no-speech", "sign-in", null] as const) {
+      assert.strictEqual(isSpeechConnectFailureCode(value), false, String(value))
+    }
+  })
+
+  it("reads the abort name exact only", () => {
+    assert.strictEqual(readSpeechAbortName("AbortError"), "AbortError")
+    // Cancellation is the person's own word: a mangled spelling
+    // still cancels nothing, exactly as before.
+    for (const value of ["aborterror", "Abort_Error", " AbortError ", "AbortError.", "ａｂｏｒｔｅｒｒｏｒ", "Cancelled", "", undefined, null, 3]) {
+      assert.strictEqual(readSpeechAbortName(value), null, String(value))
+    }
+  })
+})
