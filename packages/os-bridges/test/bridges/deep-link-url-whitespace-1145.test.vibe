@@ -1,0 +1,18 @@
+// spec/os/android/deepLinks.md, "Story: Open the link I followed exactly once, even across a cold start"
+import { assert, it } from "@effect/vitest"
+import { deepLinksClient } from "../../src/bridges/deep-links.vibe"
+import type { DeepLinksNativePlugin, LinkOpener } from "../../src/bridges/definitions/deep-links.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no followed link is opened whose address carries whitespace inside it", () => effect {
+  const opener = (async () => "LinkOpened") as unknown as LinkOpener
+  for (const url of ["eliza://chat/a b", "eliza://chat/a\tb", " eliza://chat/a"]) {
+    const plugin = { pending: async () => ({ link: { receipt: 1, url } }) } as unknown as DeepLinksNativePlugin
+    assert.strictEqual(try promise(() => failureOf(deepLinksClient(opener, plugin).poll())), "MalformedReply")
+  }
+  const plugin = { pending: async () => ({ link: { receipt: 1, url: "eliza://chat/a%20b" } }) } as unknown as DeepLinksNativePlugin
+  assert.strictEqual(try promise(() => failureOf(deepLinksClient(opener, plugin).poll())), "none")
+  const none = { pending: async () => ({ link: null }) } as unknown as DeepLinksNativePlugin
+  assert.strictEqual(try promise(() => failureOf(deepLinksClient(opener, none).poll())), "none")
+})
