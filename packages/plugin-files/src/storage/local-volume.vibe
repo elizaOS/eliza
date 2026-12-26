@@ -41,6 +41,12 @@ function journalIds(files: readonly string[]): string[] {
   return files.filter((file) => file.endsWith(".json")).map((file) => file.slice(0, -".json".length)).filter((id) => localTrashId.test(id))
 }
 
+const reservedName = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
+
+function nameNamesItself(name: string): boolean {
+  return !reservedName.test(name) && !/[. ]$/.test(name) && !/[\u0000-\u001f\u007f-\u009f]/.test(name)
+}
+
 function nonTrashPath(raw: string): string | undefined {
   const path = validPath(raw)
   return path !== undefined && path.split("/")[0] !== TRASH ? path : undefined
@@ -286,10 +292,13 @@ export function localVolume(root: string, name = "Internal storage") {
         return count
       }),
       createFolder: (parent, folderName) => namespace(effect {
-        if (parent === DOWNLOAD_FOLDER) try mapError(fs.makeDirectory(at(DOWNLOAD_FOLDER), { recursive: true }), () => refused("failed", "The folder was not created"))
+        if (parent === DOWNLOAD_FOLDER) {
+          if (try escaped(DOWNLOAD_FOLDER)) throw refused("invalid", "Invalid folder")
+          try mapError(fs.makeDirectory(at(DOWNLOAD_FOLDER), { recursive: true }), () => refused("failed", "The folder was not created"))
+        }
         const folder = try folderPath(parent)
         const valid = validName(folderName)
-        if (valid === undefined || valid.startsWith(".")) throw refused("invalid", "Invalid name")
+        if (valid === undefined || valid.startsWith(".") || !nameNamesItself(valid)) throw refused("invalid", "Invalid name")
         const target = joinPath(folder, valid)
         if (try exists(at(target))) throw refused("exists", "A file with that name is already there")
         try mapError(fs.makeDirectory(at(target)), () => refused("failed", "The folder was not created"))
@@ -305,7 +314,7 @@ export function localVolume(root: string, name = "Internal storage") {
         const targetExists = target !== undefined && (try exists(at(target)))
         const sourceIdentity = sourceFound ? try identity(source) : undefined
         const targetSameFile = targetExists && sourceIdentity !== undefined && target !== undefined && sourceIdentity === (try identity(target))
-        const facts = { nameValid: source !== undefined && !sourceLinked && valid !== undefined && !valid.startsWith("."), sourceFound, targetIsLink, targetExists, targetSameFile, renamed: false }
+        const facts = { nameValid: source !== undefined && !sourceLinked && valid !== undefined && !valid.startsWith(".") && nameNamesItself(valid), sourceFound, targetIsLink, targetExists, targetSameFile, renamed: false }
         if (renameOutcome({ ...facts, renamed: true }) !== "Renamed" || source === undefined || target === undefined) throw renameRefused(renameOutcome(facts))
         const renamed = try succeeded(fs.rename(at(source), at(target)))
         if (renameOutcome({ ...facts, renamed }) !== "Renamed") throw refused("failed", "The file was not renamed")

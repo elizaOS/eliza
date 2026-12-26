@@ -74,6 +74,17 @@ export type DirectoryEntry = { readonly name: string; readonly type: "file" | "d
 
 export error WorkspaceRefused { path: string; reason: "invalid_path" | "outside_workspace" | "not_found" | "failed" }
 
+const reservedSegment = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i
+
+function segmentNamesItself(segment: string): boolean {
+  let bytes = 0
+  for (const char of segment) {
+    const code = char.codePointAt(0) ?? 0
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
+  }
+  return bytes <= 255 && !reservedSegment.test(segment) && !/[. ]$/.test(segment) && !/[\u0000-\u001f\u007f-\u009f]/.test(segment)
+}
+
 export function normalizeWorkspacePath(input: string, folderCall = false): string | undefined {
   const unified = input.replace(/\\/g, "/")
   const segments = unified.split("/").filter((segment) => segment !== "" && segment !== ".")
@@ -83,7 +94,7 @@ export function normalizeWorkspacePath(input: string, folderCall = false): strin
     nul: input.includes("\0"),
     namesRoot: segments.length === 0,
   }, folderCall)
-  return admitted ? segments.join("/") : undefined
+  return admitted && segments.every(segmentNamesItself) ? segments.join("/") : undefined
 }
 
 effect function admitted(input: string, call: WorkspaceCall): string!WorkspaceRefused {
