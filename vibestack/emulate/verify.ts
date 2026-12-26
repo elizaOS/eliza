@@ -567,7 +567,8 @@ export function parseSseStream(text: string): readonly ParsedSseFrame[] {
     dataLines = [];
   };
 
-  for (const rawLine of text.split(/\r?\n/)) {
+  const normalized = text.startsWith("\uFEFF") ? text.slice(1) : text;
+  for (const rawLine of normalized.split(/\r?\n/)) {
     if (rawLine === "") {
       flush();
       continue;
