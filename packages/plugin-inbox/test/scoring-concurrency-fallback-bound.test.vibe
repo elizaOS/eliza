@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedScoringConcurrency } from "../src/inbox/priority-scoring.vibe"
+
+it("NaN concurrency falls back to the default", () => {
+  assert.strictEqual(boundedScoringConcurrency(Number.NaN), 4)
+  assert.strictEqual(boundedScoringConcurrency(Number.POSITIVE_INFINITY), 4)
+  assert.strictEqual(boundedScoringConcurrency(undefined), 4)
+  assert.strictEqual(boundedScoringConcurrency(0), 1)
+  assert.strictEqual(boundedScoringConcurrency(99), 8)
+  assert.strictEqual(boundedScoringConcurrency(2.9), 2)
+})
