@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDelayMs, boundedPeriodicIntervalMs } from "../src/timing.vibe"
+
+it("a NaN meeting delay resolves at once and a NaN period reads as the floor", () => {
+  assert.strictEqual(boundedDelayMs(Number.NaN), 0)
+  assert.strictEqual(boundedDelayMs(undefined), 0)
+  assert.strictEqual(boundedDelayMs(250), 250)
+  assert.strictEqual(boundedPeriodicIntervalMs(Number.NaN), 1)
+  assert.strictEqual(boundedPeriodicIntervalMs(1000), 1000)
+})

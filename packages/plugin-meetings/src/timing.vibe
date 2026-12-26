@@ -5,16 +5,24 @@ export interface CancelableHandle {
   cancel(): void
 }
 
+export function boundedDelayMs(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 0 : value
+}
+
+export function boundedPeriodicIntervalMs(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 1 : value
+}
+
 export function delayMs(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0 || signal?.aborted) return Promise.resolve()
-  const program = Effect.sleep(Duration.millis(Math.max(0, Math.floor(ms))))
+  if (boundedDelayMs(ms) <= 0 || signal?.aborted) return Promise.resolve()
+  const program = Effect.sleep(Duration.millis(Math.max(0, Math.floor(boundedDelayMs(ms)))))
   return Effect.runPromise(program, signal ? { signal } : undefined).catch(() => undefined)
 }
 
 export function scheduleOnce(ms: number, callback: () => void): CancelableHandle {
   const fiber = Effect.runFork(
     Effect.andThen(
-      Effect.sleep(Duration.millis(Math.max(0, Math.floor(ms)))),
+      Effect.sleep(Duration.millis(Math.max(0, Math.floor(boundedDelayMs(ms))))),
       Effect.sync(callback),
     ),
   )
@@ -26,7 +34,7 @@ export function scheduleOnce(ms: number, callback: () => void): CancelableHandle
 }
 
 export function schedulePeriodic(ms: number, callback: () => void): CancelableHandle {
-  const interval = Math.max(1, Math.floor(ms))
+  const interval = Math.max(1, Math.floor(boundedPeriodicIntervalMs(ms)))
   const fiber = Effect.runFork(
     Effect.repeat(
       Effect.andThen(
