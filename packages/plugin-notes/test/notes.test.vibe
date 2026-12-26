@@ -1249,3 +1249,52 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
 })
+
+it.effect('Refuse mixed content edit forms so no edit bypasses its revision check or is silently dropped (spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at")', effect () => {
+  const notes = notesOver(fixture())
+  const shopping = try notes.create({ content: "Shopping", checklist: ["milk"] })
+  const listId = shopping.value.note.id
+  const mixed = { textEdit: { field: "title", oldText: "Shopping", newText: "Groceries" }, authoredEdit: { action: "append", field: "checklist", text: "bread" } } as const
+  const refusedMixed = try code(notes.update({ id: listId }, mixed))
+  const refusedMixedAgain = try code(notes.update({ id: listId }, mixed))
+  const refusedMixedReviewed = try code(notes.update({ id: listId }, mixed, shopping.snapshot.revision))
+  const refusedMixedStale = try code(notes.update({ id: listId }, mixed, 0))
+  const afterMixed = try notes.snapshot()
+  const appendAlone = try code(notes.update({ id: listId }, { authoredEdit: { action: "append", field: "checklist", text: "bread" } }))
+  const appended = try notes.update({ id: listId }, { authoredEdit: { action: "append", field: "checklist", text: "bread" } }, afterMixed.revision)
+  const renamed = try notes.update({ id: listId }, { textEdit: { field: "title", oldText: "Shopping", newText: "Groceries" } })
+  const plain = try notes.create({ content: "Errands\n- milk" })
+  const plainId = plain.value.note.id
+  const revision = plain.snapshot.revision
+  const mixedForms = [
+    { textEdit: { field: "body", oldText: "milk", newText: "oat milk" }, content: "Errands\n- oat milk" },
+    { textEdit: { field: "body", oldText: "milk", newText: "oat milk" }, title: "Chores" },
+    { textEdit: { action: "append", field: "item", text: "eggs" }, authoredEdit: { action: "append", field: "checklist", text: "bread" } },
+    { authoredEdit: { action: "append", field: "checklist", text: "bread" }, content: "Shopping" },
+    { content: "Errands\n- oat milk", title: "Chores" },
+    { content: "Errands\n- oat milk", body: "- oat milk" },
+    { textEdit: { field: "body", oldText: "milk", newText: "oat milk" }, format: { kind: "text", data: {} } },
+    { authoredEdit: { field: "checklist", index: 0, expectedText: "milk", done: true }, format: { kind: "list", data: { items: [{ t: "milk", done: true }] } } },
+  ] as const
+  const refusedForms: string[] = []
+  for (const patch of mixedForms) refusedForms.push(try code(notes.update({ id: plainId }, patch, revision)))
+  const titled = try notes.update({ id: plainId }, { title: "Chores", body: "- oat milk" }, revision)
+  const replaced = try notes.update({ id: plainId }, { content: "Chores\n- oat milk\n- eggs", format: { kind: "text", data: { source: "editor" } }, color: "green" }, titled.snapshot.revision)
+  assert.deepEqual([
+    refusedMixed, refusedMixedAgain, refusedMixedReviewed, refusedMixedStale,
+    [afterMixed.revision, afterMixed.notes[0]?.title, afterMixed.notes[0]?.format?.data.items],
+    appendAlone,
+    [appended.value.format?.data.items, renamed.value.title],
+    refusedForms,
+    [titled.value.title, titled.value.body],
+    [replaced.value.title, replaced.value.body, replaced.value.format?.data.source, replaced.value.color],
+  ], [
+    "NOTES_VALIDATION_FAILED", "NOTES_VALIDATION_FAILED", "NOTES_VALIDATION_FAILED", "NOTES_EDIT_CONFLICT",
+    [shopping.snapshot.revision, "Shopping", [{ t: "milk", done: false }]],
+    "NOTES_EDIT_REVISION_REQUIRED",
+    [[{ t: "milk", done: false }, { t: "bread", done: false }], "Groceries"],
+    mixedForms.map(() => "NOTES_VALIDATION_FAILED"),
+    ["Chores", "\n- oat milk"],
+    ["Chores", "\n- oat milk\n- eggs", "editor", "green"],
+  ])
+})
