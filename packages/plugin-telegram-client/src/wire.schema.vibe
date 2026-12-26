@@ -35,6 +35,7 @@ const MediaBase64 = Schema.String.check(
   Schema.isTrimmed(),
   Schema.makeFilter((data) => base64Bytes(data) <= telegramMediaMaxBytes),
 )
+const MediaNameText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const MessageMediaWire = Schema.Struct({
   kind: MediaKindWire,
   id: PhotoVersionWire,
@@ -42,12 +43,12 @@ export const MessageMediaWire = Schema.Struct({
   size: Schema.optionalKey(Count),
   width: Schema.optionalKey(Count),
   height: Schema.optionalKey(Count),
-  name: Schema.optionalKey(Text),
+  name: Schema.optionalKey(MediaNameText),
 })
 export const MessageMediaDataWire = Schema.Struct({
   mime: MediaMimeWire,
   base64: MediaBase64,
-  name: Schema.optionalKey(Text),
+  name: Schema.optionalKey(MediaNameText),
 })
 export const MessageMediaReplyWire = Schema.Struct({ media: Schema.optionalKey(MessageMediaDataWire) })
 
