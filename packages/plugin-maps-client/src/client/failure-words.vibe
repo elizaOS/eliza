@@ -1,0 +1,72 @@
+// spec/maps/cloudConnection.md, "Maps requests and tiles retain the captured account through completion"; spec/maps/navigation.md, "Story: Plan directions and keep me in control of guidance"; spec/maps/navigationService.md, "Location events require the live watch attempt and cleanup preserves failures"
+//
+// One reader for the failure words the Maps client
+// classifies by: the Cloud failure tags and CloudRefused
+// codes cloudMapsFailure and pauseOf switch on, the
+// MapsFailure codes deviceNavigationFailure switches on,
+// and the platform PERMISSION_DENIED code the location
+// watch compares against. Each site read those words
+// exactly as written, so a failure whose tag was spelled
+// "cloud-network", "CLOUD_NETWORK" or " CloudNetwork "
+// reached the classifier under a name it does not know
+// and read as a plain unavailable Maps instead of the
+// offline one it named, and a respelled refusal code or
+// Maps code likewise fell through to the default. Those
+// words are now read once, here, folded for case,
+// camel-case humps, padding and separators before any
+// comparison. The Cloud "RateLimited" code and the Maps
+// "rate-limited" code are one word here, as are the
+// platform "PERMISSION_DENIED" and the Maps
+// "permission-denied", each read as the Maps spelling.
+// Only a spelling of a word the client already knows
+// reads as that word: an unknown tag or code is returned
+// trimmed but otherwise exactly as written, no synonym
+// is widened in, and the message travelling with the
+// words stays exact.
+
+const mapsFailureWords: ReadonlyMap<string, string> = new Map([
+  ["cloud_credential_invalid", "CloudCredentialInvalid"],
+  ["cloud_insufficient_credits", "CloudInsufficientCredits"],
+  ["cloud_consent_required", "CloudConsentRequired"],
+  ["cloud_allowance_exhausted", "CloudAllowanceExhausted"],
+  ["cloud_rate_limited", "CloudRateLimited"],
+  ["cloud_unavailable", "CloudUnavailable"],
+  ["cloud_provider_issue", "CloudProviderIssue"],
+  ["cloud_network", "CloudNetwork"],
+  ["cloud_refused", "CloudRefused"],
+  ["no_route", "NoRoute"],
+  ["unsupported_mode", "UnsupportedMode"],
+  ["unsupported_region", "UnsupportedRegion"],
+  ["capability_unavailable", "CapabilityUnavailable"],
+  ["not_found", "NotFound"],
+  ["access_denied", "AccessDenied"],
+  ["idempotency_conflict", "IdempotencyConflict"],
+  ["already_dispatched", "AlreadyDispatched"],
+  ["billing_state_conflict", "BillingStateConflict"],
+  ["provider_invalid_response", "ProviderInvalidResponse"],
+  ["invalid_request", "InvalidRequest"],
+  ["unconfigured", "unconfigured"],
+  ["unavailable", "unavailable"],
+  ["permission_denied", "permission-denied"],
+  ["timeout", "timeout"],
+  ["cancelled", "cancelled"],
+  ["offline", "offline"],
+  ["rate_limited", "rate-limited"],
+  ["unauthorized", "unauthorized"],
+  ["invalid_response", "invalid-response"],
+  ["unsupported", "unsupported"],
+  ["storage", "storage"],
+])
+
+export function readMapsFailureWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return mapsFailureWords.get(folded) ?? trimmed
+}

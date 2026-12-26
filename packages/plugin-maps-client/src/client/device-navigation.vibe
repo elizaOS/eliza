@@ -5,6 +5,7 @@ import { initial as noGuidance, machineOver as navigationOver, type Event as Nav
 import { boundedText, Coordinate, type MapsFailure, place as validPlace, TravelMode, type Place, type ProviderConfig, type ResultState, type Route } from "./contracts.vibe"
 import type { Position } from "./location.vibe"
 import { navigationFix } from "./navigation-fix.vibe"
+import { readMapsFailureWord } from "./failure-words.vibe"
 
 module browser {
   /** @throws {never} */
@@ -66,7 +67,7 @@ const cancelledOnPhone = () => unavailable("The Maps request was cancelled on th
 
 export function deviceNavigationFailure(error: MapsFailure): DeviceNavigationFailure {
   const coded = (code: DeviceNavigationMapsCode) => new DeviceNavigationFailure({ code, message: error.message })
-  switch (error.code) {
+  switch (readMapsFailureWord(error.code)) {
     case "cancelled": return cancelledOnPhone()
     case "unauthorized": return coded(/subscription|balance|choose a plan/i.test(error.message) ? "MAPS_NOT_ENTITLED"
       : /account changed/i.test(error.message) ? "MAPS_PROVIDER_CHANGED" : /refused/i.test(error.message) ? "MAPS_PROVIDER_REJECTED" : "MAPS_AUTH_EXPIRED")
