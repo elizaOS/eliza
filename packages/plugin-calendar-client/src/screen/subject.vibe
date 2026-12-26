@@ -39,6 +39,7 @@ export function createInspections(): Inspections {
   const kept = new Map<number, CalendarObject>()
   return {
     keep(ticket, object) {
+      for (const newer of kept.keys()) if (newer > ticket) return
       kept.set(ticket, object)
       for (const older of kept.keys()) if (older < ticket) kept.delete(older)
     },
