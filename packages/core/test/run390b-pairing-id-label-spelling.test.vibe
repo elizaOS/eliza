@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { getPairingIdLabel, normalizePairingPageOptionsOrThrow, pairingText } from "../src/types/pairing.vibe"
+
+it("A pairing channel reads past its spelling", () => {
+  assert.strictEqual(pairingText(" WhatsApp\u2066 "), "whatsapp")
+  assert.strictEqual(getPairingIdLabel("whatsapp\u2069" as never), "phoneNumber")
+  assert.strictEqual(getPairingIdLabel("googlechat\u206a" as never), "email")
+  assert.deepStrictEqual(normalizePairingPageOptionsOrThrow({ ["limit\ufe0f"]: 5, ["offset\u2066"]: 2 } as never), { limit: 5, offset: 2 })
+})
