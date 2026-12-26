@@ -303,7 +303,12 @@ export class ComputerUseApprovalManager {
 
   subscribe(listener: ApprovalListener): () => void {
     this.listeners.add(listener)
-    listener(this.getSnapshot())
+    try {
+      listener(this.getSnapshot())
+    } catch (error) {
+      this.listeners.delete(listener)
+      throw error
+    }
     return () => {
       this.listeners.delete(listener)
     }
@@ -311,8 +316,12 @@ export class ComputerUseApprovalManager {
 
   private emit(): void {
     const snapshot = this.getSnapshot()
-    for (const listener of this.listeners) {
-      listener(snapshot)
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(snapshot)
+      } catch {
+        // A broken snapshot observer must not break approval flow or starve other listeners.
+      }
     }
   }
 }

@@ -1,0 +1,34 @@
+// spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"
+import { assert, it } from "@effect/vitest"
+import { ComputerUseApprovalManager } from "../src/approvals.vibe"
+
+it.effect("a throwing approval snapshot listener breaks neither approval flow nor other listeners", effect () => {
+  const manager = new ComputerUseApprovalManager()
+  let subscribeThrew = false
+  try {
+    manager.subscribe(() => {
+      throw new Error("snapshot observer failed")
+    })
+  } catch {
+    subscribeThrew = true
+  }
+  assert.strictEqual(subscribeThrew, true)
+
+  const seen: number[] = []
+  manager.subscribe((snapshot) => {
+    if (snapshot.pendingCount > 0) throw new Error("pending observer failed")
+  })
+  manager.subscribe((snapshot) => {
+    seen.push(snapshot.pendingCount)
+  })
+
+  const pending = manager.requestApproval("kill_app", {})
+  assert.strictEqual(manager.getSnapshot().pendingCount, 1)
+  const [entry] = manager.getSnapshot().pendingApprovals
+  assert.ok(entry !== undefined)
+  const resolution = manager.resolveApproval(entry.id, true)
+  assert.strictEqual(resolution?.approved, true)
+  const awaited = try promise(() => pending)
+  assert.strictEqual(awaited.approved, true)
+  assert.deepStrictEqual(seen, [0, 1, 0])
+})
