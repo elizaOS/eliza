@@ -41,9 +41,11 @@ schema GitHubIdentity {
 }
 
 const activeFlows = new Map<string, GitHubDeviceFlowPublicStatus>()
+const latestFlowIds = new Map<string, string>()
 
 export function getGitHubDeviceFlowStatus(agentKey: string): GitHubDeviceFlowPublicStatus | undefined {
-  return activeFlows.get(agentKey)
+  const status = activeFlows.get(agentKey)
+  return status === undefined ? undefined : { ...status }
 }
 
 function verificationPage(uri: string): boolean {
@@ -76,7 +78,9 @@ export effect function openGitHubDeviceFlow() {
   }
 }
 
-function recordPublicFlow(agentKey: string, userCode: string, verificationUri: string, state: GithubDeviceFlow): void {
+function recordPublicFlow(agentKey: string, userCode: string, verificationUri: string, state: GithubDeviceFlow, supersede = false): void {
+  if (supersede) latestFlowIds.set(agentKey, state.binding.flowId)
+  else if (latestFlowIds.get(agentKey) !== state.binding.flowId) return
   if (state.phase === "GitHubDevicePending" || state.phase === "GitHubDevicePolling") {
     activeFlows.set(agentKey, {
       flowId: state.binding.flowId,
@@ -103,7 +107,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
   const model = try openGitHubDeviceFlow()
   const now = try Clock.currentTimeMillis
   const started = try model.start(binding, now, now + challenge.expires_in * 1000, challenge.interval, From.deviceHost)
-  recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, started.state)
+  recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, started.state, true)
   return {
     flowId: binding.flowId,
     userCode: challenge.user_code,
