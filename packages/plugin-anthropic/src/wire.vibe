@@ -266,6 +266,19 @@ function normalizeContentPartForWire(part: unknown): AnthropicWireContentBlock |
   if (part.type === "text" && typeof part.text === "string") {
     return part.text.trim() === "" ? undefined : { type: "text", text: part.text }
   }
+  if ((part.type === "input_text" || part.type === "output_text") && typeof part.text === "string") {
+    return { type: "text", text: part.text }
+  }
+  if (part.type === "image_url" || part.type === "input_image") {
+    const raw = part.image_url ?? part.image
+    const url = typeof raw === "string" ? raw : isRecord(raw) && typeof raw.url === "string" ? raw.url : undefined
+    if (url !== undefined) {
+      return {
+        type: "image",
+        source: imageSourceForWire(url, typeof part.mediaType === "string" ? part.mediaType : undefined),
+      }
+    }
+  }
   if (part.type === "image" && "image" in part) {
     const image = part.image
     if (typeof image === "string" || image instanceof URL || image instanceof Uint8Array) {
