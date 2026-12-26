@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedResponseMaxBytes } from "../src/delivery.vibe"
+
+it("NaN attachment cap admits nothing", () => {
+  assert.strictEqual(boundedResponseMaxBytes(Number.NaN), 0)
+  assert.strictEqual(boundedResponseMaxBytes(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedResponseMaxBytes(undefined), 0)
+  assert.strictEqual(boundedResponseMaxBytes(1024), 1024)
+})

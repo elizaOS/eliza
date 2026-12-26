@@ -260,7 +260,12 @@ end run`
     return readBoundedResponse(response, maxBytes)
   }
 
-  export async function readBoundedResponse(response: globalThis.Response, maxBytes: number): Promise<Uint8Array> {
+  export function boundedResponseMaxBytes(value: number | undefined): number {
+    return typeof value === "number" && Number.isFinite(value) ? value : 0
+  }
+
+  export async function readBoundedResponse(response: globalThis.Response, maxBytesOption: number): Promise<Uint8Array> {
+    const maxBytes = boundedResponseMaxBytes(maxBytesOption)
     const contentLength = Number(response.headers.get("content-length"))
     if (Number.isFinite(contentLength) && contentLength > maxBytes) {
       throw new Error(`iMessage attachment exceeds maxBytes ${maxBytes}`)
@@ -377,6 +382,7 @@ import {
   execAppleScriptSendAttachment,
   execAppleScriptSendText,
   fetchBoundedMedia,
+  boundedResponseMaxBytes,
   fetchPinnedPublicHttps,
   hasPathTraversalSegment,
   isDarwin,
@@ -387,7 +393,7 @@ import {
   stageTemporaryAttachment,
 } from node
 
-export { isDarwin }
+export { boundedResponseMaxBytes, isDarwin }
 
 export class DeliveryJobTracker {
   private readonly jobs = new Map<string, DeliveryJob>()
