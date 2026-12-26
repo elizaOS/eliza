@@ -273,6 +273,12 @@ effect function readLocalVideo(source: string, allowedLocalRoot?: string) {
   return loaded
 }
 
+function stripNonSpeechAnnotations(text: string): string {
+  return text
+    .replace(/[[(](?:background music|music playing|music|applause|applauding|laughter|laughing|laughs|cheering|cheers|inaudible|silence|silent)[\])]/gi, "")
+    .replace(/[ \t]{2,}/g, " ")
+}
+
 export function normalizeCaptionText(text: string): string {
   const blocks: string[][] = []
   let block: string[] = []
@@ -305,8 +311,8 @@ export function normalizeCaptionText(text: string): string {
         .replace(/&quot;/g, "\"")
         .replace(/&(?:apos|#39);/g, "'")
         .replace(/&amp;/g, "&")
-        .trim()
-      if (clean !== "") spoken.push(clean)
+      const spokenLine = stripNonSpeechAnnotations(clean).trim()
+      if (spokenLine !== "") spoken.push(spokenLine)
     }
   }
   return spoken.join(" ")
@@ -320,7 +326,7 @@ effect function extractCaption(metadata: typeof videoMetadata.Type) {
   if (selected.formatKind === "JsonCaptions" || text.trimStart().startsWith("{")) {
     const raw = try Effect.try((): unknown => JSON.parse(text))
     const reply = try Schema.decodeUnknownEffect(autoCaptions)(raw)
-    return reply.events.flatMap((entry) => entry.segs?.map((segment) => segment.utf8 ?? "") ?? []).join("").replace(/\r\n?|\n/g, " ").trim()
+    return stripNonSpeechAnnotations(reply.events.flatMap((entry) => entry.segs?.map((segment) => segment.utf8 ?? "") ?? []).join("").replace(/\r\n?|\n/g, " ")).trim()
   }
   return normalizeCaptionText(text)
 }
