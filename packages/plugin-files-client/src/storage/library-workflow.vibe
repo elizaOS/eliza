@@ -154,9 +154,9 @@ export effect function importLibraryFolder(folderName: string, files: readonly I
     let parentId = top.id
     let path = ""
     for (const part of names.slice(0, -1)) {
-      path = path === "" ? part : `${path}/${part}`
+      path = path === "" ? part.toLowerCase() : `${path}/${part.toLowerCase()}`
       const known = folders.get(path)
-      if (known === undefined && places.has(`${parentId}/${part}`)) duplicateEntry = true
+      if (known === undefined && places.has(`${parentId}/${part.toLowerCase()}`)) duplicateEntry = true
       if (known === undefined) {
         const created = folderRow(parentId, part, now)
         folders.set(path, created.id)
@@ -165,13 +165,13 @@ export effect function importLibraryFolder(folderName: string, files: readonly I
       } else parentId = known
     }
     const leaf = names[names.length - 1]
-    const place = `${parentId}/${leaf}`
-    if (places.has(place) || folders.has(names.join("/"))) duplicateEntry = true
+    const place = `${parentId}/${leaf.toLowerCase()}`
+    if (places.has(place) || folders.has(names.join("/").toLowerCase())) duplicateEntry = true
     places.add(place)
     rows.push({ id: try mapError(allocateLibraryId, unavailable), parentId, name: leaf, mimeType: file.mimeType || "application/octet-stream", directory: false, size: file.bytes.byteLength,
       revision: try mapError(allocateLibraryRevision, unavailable), createdAt: now, modifiedAt: now, bytes: file.bytes })
   }
-  try mapError(library.commit((all) => folderImported({ nameTaken: childrenOf(all, LIBRARY_ROOT).some((row) => row.name === top.name), duplicateEntry, namesValid })
+  try mapError(library.commit((all) => folderImported({ nameTaken: childrenOf(all, LIBRARY_ROOT).some((row) => row.name.toLowerCase() === top.name.toLowerCase()), duplicateEntry, namesValid })
     ? { put: rows, remove: [] } : "FolderImportRefused"), (failure) => failure._tag === "LibraryRefused"
     ? refused(namesValid && !duplicateEntry ? "exists" : "invalid", namesValid && !duplicateEntry ? failure.message : "Choose valid, distinct file names.") : unavailable(failure))
   return top.name
