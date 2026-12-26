@@ -80,6 +80,26 @@ export function parseMcpServersSetting(raw: unknown): Record<string, McpServerCo
   return servers
 }
 
+function sameServerConfig(left: McpServerConfig | undefined, right: McpServerConfig): boolean {
+  if (left === undefined || left.transport !== right.transport) return false
+  if ((left.enabled !== false) !== (right.enabled !== false)) return false
+  if (left.transport === "StdioTransport" && right.transport === "StdioTransport") {
+    const leftArgs = left.args ?? []
+    const rightArgs = right.args ?? []
+    const leftEnv = left.env ?? {}
+    const rightEnv = right.env ?? {}
+    return left.command === right.command
+      && leftArgs.length === rightArgs.length
+      && leftArgs.every((arg, index) => arg === rightArgs[index])
+      && Object.keys(leftEnv).length === Object.keys(rightEnv).length
+      && Object.entries(leftEnv).every(([key, value]) => Object.hasOwn(rightEnv, key) && rightEnv[key] === value)
+  }
+  if (left.transport === "HttpTransport" && right.transport === "HttpTransport") {
+    return left.url === right.url && left.fetch === right.fetch
+  }
+  return false
+}
+
 export class McpService extends Service {
   static override readonly serviceType = "mcp" as const
   static override readonly allowsMultiple = false as const
@@ -113,6 +133,7 @@ export class McpService extends Service {
   }
 
   configure(servers: Readonly<Record<string, McpServerConfig>>, options?: Omit<McpConnectionPolicyOptions, "servers">): void {
+    const previousConfig = this.serversConfig
     this.serversConfig = { ...servers }
     if (options !== undefined) this.policyOptions = { ...this.policyOptions, ...options }
     for (const existingId of [...this.entries.keys()]) {
@@ -120,6 +141,7 @@ export class McpService extends Service {
     }
     for (const [serverId, config] of Object.entries(this.serversConfig)) {
       const prior = this.entries.get(serverId)
+      if (prior !== undefined && sameServerConfig(Object.hasOwn(previousConfig, serverId) ? previousConfig[serverId] : undefined, config)) continue
       const nextEpoch = prior === undefined ? (config.serverEpoch ?? 1) : prior.server.serverEpoch + 1
       this.entries.set(serverId, {
         server: { serverId, serverEpoch: nextEpoch, transport: config.transport, enabled: config.enabled !== false },
