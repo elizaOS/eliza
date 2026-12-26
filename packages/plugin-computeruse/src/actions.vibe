@@ -645,6 +645,11 @@ function serviceAsComputerInterface(service: ComputerUseService, signal?: AbortS
   }
 }
 
+export function boundedAgentLoopSteps(maxSteps: number | undefined): number {
+  const requested = maxSteps === undefined || Number.isNaN(maxSteps) ? 10 : maxSteps
+  return Math.max(1, Math.min(30, requested))
+}
+
 export async function runComputerUseAgentLoop(
   runtime: IAgentRuntime,
   params: ComputerUseAgentParams,
@@ -653,7 +658,7 @@ export async function runComputerUseAgentLoop(
 ): Promise<ComputerUseAgentReport> {
   const now = deps.now ?? (() => Date.now())
   const startedAt = now()
-  const maxSteps = Math.max(1, Math.min(30, params.maxSteps ?? 10))
+  const maxSteps = boundedAgentLoopSteps(params.maxSteps)
   const brain = deps.brain ?? new Brain({ runtime, imagePolicy: params.imagePolicy ?? service.getConfig().brainImagePolicy })
   const cascade = new Cascade({ brain, actor: getRegisteredActor(runtime) })
   const iface = deps.computerInterface ?? serviceAsComputerInterface(service, params.signal)

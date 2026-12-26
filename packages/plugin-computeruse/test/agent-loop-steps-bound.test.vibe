@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedAgentLoopSteps } from "../src/actions.vibe"
+
+it("boundedAgentLoopSteps reads a NaN step bound as the default instead of running no steps", () => {
+  assert.strictEqual(boundedAgentLoopSteps(Number.NaN), 10)
+  assert.strictEqual(boundedAgentLoopSteps(undefined), 10)
+  assert.strictEqual(boundedAgentLoopSteps(999), 30)
+  assert.strictEqual(boundedAgentLoopSteps(0), 1)
+})
