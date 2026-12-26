@@ -25,7 +25,7 @@ module node {
         } catch {
           return done({ status: 502, headers: {}, body: "" })
         }
-        const result = frame.ok === true ? frame.result : undefined
+        const result = typeof frame === "object" && frame !== null && frame.ok === true && typeof frame.result === "object" && frame.result !== null ? frame.result : undefined
         if (result === undefined) return done({ status: 502, headers: {}, body: "" })
         const body = typeof result.bodyBase64 === "string" ? Buffer.from(result.bodyBase64, "base64").toString("utf8") : typeof result.body === "string" ? result.body : ""
         const headers = Object.fromEntries(Object.entries(result.headers ?? {}).filter(([name]) => name.toLowerCase() === "content-type").map(([name, value]) => [name, String(value)]))
