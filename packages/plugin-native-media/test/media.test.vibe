@@ -23,12 +23,16 @@ const mediaRevision = Brand.nominal<MediaRevision>()
 const editSessionId = Brand.nominal<EditSessionId>()
 const editOperationId = Brand.nominal<EditOperationId>()
 
-function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images: "full", videos: "full" }) {
+function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images: "full", videos: "full" }, hooks: { readonly onLibraryAccess?: () => void } = {}) {
   const calls = { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 }
   const replaceFlags: boolean[] = []
+  const savedRotations: number[] = []
 
   const plugin: PhotosPlugin = {
-    libraryAccess: async () => access,
+    libraryAccess: async () => {
+      hooks.onLibraryAccess?.()
+      return access
+    },
     watchLibrary: async ({ active }) => ({ active }),
     openLibrarySettings: async () => undefined,
     requestLibraryAccess: async () => access,
@@ -71,6 +75,7 @@ function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images:
     saveEdit: async (edit) => {
       calls.saveEdit += 1
       replaceFlags.push(edit.replace === true)
+      savedRotations.push(edit.rotation)
       return {
         status: "saved",
         operationId: edit.sessionId,
@@ -131,7 +136,7 @@ function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images:
     changeAlbum: async () => ({ status: "saved", id: "alb-1", revision: "arev-1" }),
   }
 
-  return { client: photosClient(plugin), calls, replaceFlags }
+  return { client: photosClient(plugin), calls, replaceFlags, savedRotations }
 }
 
 const reviewedFence: MediaFence = {
@@ -230,5 +235,35 @@ it.effect('Provider revision drift, user scope mismatch, missing owner review, o
     deniedTrash: "TrashMedia",
     calls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
     deniedCalls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
+  })
+})
+
+it.effect('Media reads and edits use the fence and edit as called, however they are edited while the device answers (spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review")', effect () => {
+  const id = mediaId("photo42")
+  const observed: MediaFence = { ...reviewedFence, providerRevision: 4 }
+  const edit = { sessionId: editSessionId("op-edit-snapshot"), rotation: 90, filter: "vivid" }
+  let armed = true
+  const bridge = createFakePhotosBridge({ scope: "full", images: "full", videos: "full" }, {
+    onLibraryAccess: () => {
+      if (!armed) return
+      Object.assign(observed, { providerRevision: reviewedFence.providerRevision })
+      Object.assign(edit, { rotation: 180 })
+    },
+  })
+  const staleRead = readReviewedMedia({ id, reviewed: reviewedFence, observed }, bridge.client) catch (error) =>
+    error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+  Object.assign(observed, { providerRevision: reviewedFence.providerRevision })
+  Object.assign(edit, { rotation: 90 })
+  const receipt = try saveReviewedEdit({ reviewed: reviewedFence, observed, edit, replaceOriginal: false }, bridge.client)
+  try equal({
+    staleRead,
+    receiptStatus: receipt.status,
+    savedRotations: bridge.savedRotations,
+    calls: bridge.calls,
+  }, {
+    staleRead: "ReadMediaBytes",
+    receiptStatus: "saved",
+    savedRotations: [90],
+    calls: { readPermitted: 0, saveEdit: 1, setTrashed: 0, deletePermittedTrash: 0 },
   })
 })

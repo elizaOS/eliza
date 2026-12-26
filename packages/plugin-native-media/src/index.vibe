@@ -45,18 +45,24 @@ export effect function readReviewedMedia(
   device: PermittedPhotosClient = permittedPhotosClient(),
 ): MediaItem!(MediaSelectionRefused | Cause.UnknownError) {
   const operation: MediaOperation = input.operation ?? "ReadMediaBytes"
+  const reviewed = { ...input.reviewed }
+  const observed = { ...input.observed }
+  const id = input.id
+  const revision = input.revision
+  const pixels = input.pixels
+  const edge = input.edge
   const access = try tryPromise(() => device.libraryAccess())
-  const stillPermitted = input.reviewed.itemId === input.id && libraryPermits(access)
-  try requireMediaFence(input.reviewed, input.observed, operation, stillPermitted, false)
+  const stillPermitted = reviewed.itemId === id && libraryPermits(access)
+  try requireMediaFence(reviewed, observed, operation, stillPermitted, false)
   const item = try tryPromise(() =>
     device.readPermitted({
-      id: input.id,
-      ...(input.revision === undefined ? {} : { revision: input.revision }),
-      ...(input.pixels === undefined ? {} : { pixels: input.pixels }),
-      ...(input.edge === undefined ? {} : { edge: input.edge }),
+      id,
+      ...(revision === undefined ? {} : { revision }),
+      ...(pixels === undefined ? {} : { pixels }),
+      ...(edge === undefined ? {} : { edge }),
     }),
   )
-  try requireMediaFence(input.reviewed, input.observed, operation, item.id === input.id && libraryPermits(access, item.kind), false)
+  try requireMediaFence(reviewed, observed, operation, item.id === id && libraryPermits(access, item.kind), false)
   return item
 }
 
@@ -70,10 +76,15 @@ export effect function saveReviewedEdit(
   },
   device: PhotosClient = photosClient(),
 ): EditReceipt!(MediaSelectionRefused | Cause.UnknownError) {
-  const operation: MediaOperation = input.replaceOriginal === true ? "ReplaceOriginal" : "SaveEditCopy"
+  const replaceOriginal = input.replaceOriginal === true
+  const operation: MediaOperation = replaceOriginal ? "ReplaceOriginal" : "SaveEditCopy"
+  const reviewed = { ...input.reviewed }
+  const observed = { ...input.observed }
+  const edit = { ...input.edit, ...(input.edit.cropRect === undefined ? {} : { cropRect: { ...input.edit.cropRect } }) }
+  const ownerReviewed = input.ownerReviewed === true
   const access = try tryPromise(() => device.libraryAccess())
-  try requireMediaFence(input.reviewed, input.observed, operation, libraryPermits(access), input.ownerReviewed === true)
-  return try tryPromise(() => device.saveEdit({ ...input.edit, replace: input.replaceOriginal === true }))
+  try requireMediaFence(reviewed, observed, operation, libraryPermits(access), ownerReviewed)
+  return try tryPromise(() => device.saveEdit({ ...edit, replace: replaceOriginal }))
 }
 
 export effect function trashReviewedMedia(
@@ -84,10 +95,13 @@ export effect function trashReviewedMedia(
   },
   device: PhotosClient = photosClient(),
 ): ChangedItem!(MediaSelectionRefused | Cause.UnknownError) {
+  const reviewed = { ...input.reviewed }
+  const observed = { ...input.observed }
+  const item = { ...input.item }
   const access = try tryPromise(() => device.libraryAccess())
-  const stillPermitted = input.item.id === input.reviewed.itemId && libraryPermits(access)
-  try requireMediaFence(input.reviewed, input.observed, "TrashMedia", stillPermitted, false)
-  return try tryPromise(() => device.setTrashed(input.item, true))
+  const stillPermitted = item.id === reviewed.itemId && libraryPermits(access)
+  try requireMediaFence(reviewed, observed, "TrashMedia", stillPermitted, false)
+  return try tryPromise(() => device.setTrashed(item, true))
 }
 
 export effect function permanentlyDeleteReviewedMedia(
@@ -99,8 +113,12 @@ export effect function permanentlyDeleteReviewedMedia(
   },
   device: PhotosClient = photosClient(),
 ): BatchReport!(MediaSelectionRefused | Cause.UnknownError) {
+  const reviewed = { ...input.reviewed }
+  const observed = { ...input.observed }
+  const item = { ...input.item }
+  const ownerReviewed = input.ownerReviewed
   const access = try tryPromise(() => device.libraryAccess())
-  const stillPermitted = input.item.id === input.reviewed.itemId && libraryPermits(access)
-  try requireMediaFence(input.reviewed, input.observed, "PermanentlyDeleteMedia", stillPermitted, input.ownerReviewed)
-  return try tryPromise(() => device.deletePermittedTrash([input.item]))
+  const stillPermitted = item.id === reviewed.itemId && libraryPermits(access)
+  try requireMediaFence(reviewed, observed, "PermanentlyDeleteMedia", stillPermitted, ownerReviewed)
+  return try tryPromise(() => device.deletePermittedTrash([item]))
 }
