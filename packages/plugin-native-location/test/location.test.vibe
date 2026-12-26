@@ -19,6 +19,7 @@ function makeFakeLocationClient(config: {
   permission: LocationPermissionStatus
   reading: LocationReading
   watchId?: string
+  failListener?: boolean
 }) {
   let listener: ((location: LocationResult) => void) | undefined
   let clearedIds: string[] = []
@@ -40,6 +41,7 @@ function makeFakeLocationClient(config: {
       clearedIds.push(options.watchId)
     },
     async onLocation(fn) {
+      if (config.failListener) throw new Error("listener unavailable")
       listener = fn
       return {
         remove: async () => {
@@ -178,6 +180,44 @@ it.effect('A watch the machine refuses is cleared natively instead of leaking (s
         refused: "refused",
         currentWatchId: "watch-first",
         secondClearedIds: ["watch-second"],
+      })
+    })
+  }
+})
+
+it.effect('A watch whose listener cannot be installed is cleared natively and in the machine, so the same scope can watch again (spec/nativeLocation/index.md, "An active watch keeps its identity until cleared")', effect () => {
+  const broken = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+    watchId: "watch-broken",
+    failListener: true,
+  })
+  const working = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+    watchId: "watch-working",
+  })
+
+  provide locationWatchMachine() {
+    try Effect.scoped(effect {
+      const refused = watchDeviceLocation(broken.client, () => undefined) catch () => "listener-failed"
+      const afterFailure = try currentLocationWatch()
+      const handle = try watchDeviceLocation(working.client, () => undefined)
+      const current = try currentLocationWatch()
+      try equal({
+        refused,
+        watchingAfterFailure: afterFailure.watching,
+        brokenClearedIds: broken.getClearedIds(),
+        activeWatchId: handle.watchId,
+        currentWatchId: current.watchId,
+        currentWatching: current.watching,
+      }, {
+        refused: "listener-failed",
+        watchingAfterFailure: false,
+        brokenClearedIds: ["watch-broken"],
+        activeWatchId: "watch-working",
+        currentWatchId: "watch-working",
+        currentWatching: true,
       })
     })
   }

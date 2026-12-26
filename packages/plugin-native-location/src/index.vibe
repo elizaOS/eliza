@@ -134,7 +134,7 @@ export effect function watchDeviceLocation(
     },
   )
   const watchId = started.watchId
-  const listener = try acquireRelease(
+  const listener = acquireRelease(
     Effect.uninterruptible(tryPromise(() => client.onLocation((update) => {
       const current = runSync(watch.get())
       const nowMs = runSync(Clock.currentTimeMillis)
@@ -148,7 +148,11 @@ export effect function watchDeviceLocation(
     (handle) => effect {
       tryPromise(() => handle.remove()) catch () => undefined
     },
-  )
+  ) catch effect (error) => {
+    watch.send({ type: "clearWatch", watchId }) catch () => undefined
+    tryPromise(() => client.clearWatch({ watchId })) catch () => undefined
+    throw error
+  }
   return {
     watchId,
     effect clear() {
