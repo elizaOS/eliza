@@ -1,0 +1,43 @@
+// spec/agent/conversation/replyStream.md, "Story: See a reply as it is written"; spec/agent/conversation/replyStream.md, "Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written"
+import { assert, describe, it } from "@effect/vitest"
+import { identifierWordPattern, labelOrEmptyWordPattern, labelWordPattern, readIdentifierWord, readLabelWord } from "../src/client/frame-words.vibe"
+
+describe("reply frame words", () => {
+  it("reads shipped action, tool, step, message, failure, kind and error identifiers exactly, case preserved", () => {
+    for (const value of ["VIEWS", "PROPOSE_DEVICE_ACTION", "NOTES_CREATE", "msg-1", "user_ABC123", "00000000-0000-0000-0000-000000000301", "rate_limited", "insufficient_credits", "open-app", "café-1"]) {
+      assert.strictEqual(readIdentifierWord(value), value)
+      assert.isTrue(identifierWordPattern.test(value), value)
+    }
+  })
+
+  it("refuses respelled frame identifiers instead of reading them as another action, message or error", () => {
+    for (const value of ["\u200b", " VIEWS", "VIEWS ", "VIEWS APP", "\u00a0msg-1", "msg-1\ufeff", "\u2003msg_1", "msg_1\u3000", "NOTES\u200b_CREATE", "msg\u202e1", "a\u0085b", "a\u0001b", "a\u007fb", "", " ", "\u00a0"]) {
+      assert.strictEqual(readIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(identifierWordPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readIdentifierWord(42), undefined)
+    assert.strictEqual(readIdentifierWord(null), undefined)
+    assert.strictEqual(readIdentifierWord(undefined), undefined)
+  })
+
+  it("keeps descriptive activity, tool and step labels and agent names with their spaces", () => {
+    for (const value of ["Using Calendar", "Searching the web", "Check your notes", "Ajuk", "My Agent", "café run"]) {
+      assert.strictEqual(readLabelWord(value), value)
+      assert.isTrue(labelWordPattern.test(value), value)
+      assert.isTrue(labelOrEmptyWordPattern.test(value), value)
+    }
+    assert.isTrue(labelOrEmptyWordPattern.test(""))
+  })
+
+  it("refuses labels that render as nothing or carry invisible or control characters", () => {
+    for (const value of ["\u200b", " ", "\u00a0", "\ufeff", "Using\u200b Calendar", "Using \u202eCalendar", "a\u0085b", "a\u0001b", ""]) {
+      assert.strictEqual(readLabelWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(labelWordPattern.test(value), JSON.stringify(value))
+    }
+    for (const value of ["\u200b", " ", "\u00a0", "Using\u200b Calendar"]) {
+      assert.isFalse(labelOrEmptyWordPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readLabelWord(42), undefined)
+    assert.strictEqual(readLabelWord(null), undefined)
+  })
+})
