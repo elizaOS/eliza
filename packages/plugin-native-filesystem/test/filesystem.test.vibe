@@ -20,8 +20,9 @@ function createFakeFilesBridge(options: {
   readonly stateStatus?: FilesStatus
   readonly missingPaths?: readonly string[]
   readonly failTransfer?: boolean
+  readonly listedEntries?: readonly StorageEntry[]
 } = {}) {
-  const entries: readonly StorageEntry[] = [
+  const entries: readonly StorageEntry[] = options.listedEntries ?? [
     { path: "/Documents/notes.txt", name: "notes.txt", directory: false, mimeType: "text/plain", size: 42, modified: 1700000000000 },
   ]
   const missing = new Set(options.missingPaths ?? [])
@@ -162,4 +163,15 @@ it.effect('Escaped paths, link traversal, read-only roots, and ungranted storage
     calls: { list: 1, select: 0, createFolder: 0, transfer: 0, trash: 0 },
     deniedCalls: { list: 0, select: 0, createFolder: 0, transfer: 0, trash: 0 },
   })
+})
+
+it.effect('A listing that names an entry outside the listed directory is uncertain and hands over no entries (spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant")', effect () => {
+  const { client } = createFakeFilesBridge({
+    listedEntries: [
+      { path: "/Documents/notes.txt", name: "notes.txt", directory: false, mimeType: "text/plain", size: 42, modified: 1700000000000 },
+      { path: "/Secrets/keys.txt", name: "keys.txt", directory: false, mimeType: "text/plain", size: 7, modified: 1700000000000 },
+    ],
+  })
+  const listed = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, client)
+  try equal({ outcome: listed.outcome, count: listed.entries.length }, { outcome: "FileUncertain", count: 0 })
 })
