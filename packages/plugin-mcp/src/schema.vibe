@@ -61,8 +61,8 @@ function parameterShape(node: unknown, depth: number, inUnion = false, unionDept
   if (!isSchemaNode(node)) return anyValue(depth)
   const typed = isTypedSchema(node, unionDepth)
   const shape = projectShape(declaredFacets(node), typed, depth)
-  if (shape.anyValue) return anyValue(depth)
   const description = (depth > 0 || inUnion) && typeof node.description === "string" ? { description: node.description } : {}
+  if (shape.anyValue) return { ...anyValue(depth), ...description }
   const union = unionBranches(node)
   if (union !== undefined) {
     const branches: ActionParameterSchema[] = []

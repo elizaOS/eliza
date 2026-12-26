@@ -1,0 +1,25 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"
+import { assert, it } from "@effect/vitest"
+import { mcpToolParameters } from "../src/index.vibe"
+
+it.effect('a nested untyped parameter keeps its description in the projected shape (spec/mcp/index.md, "A tool\'s parameters keep the nested shape of its input schema down to a fixed depth")', effect () => {
+  const [parent, note] = mcpToolParameters({
+    type: "object",
+    properties: {
+      parent: {
+        type: "object",
+        properties: {
+          note: { description: "Only words" },
+          label: { type: "string", description: "Short label" },
+        },
+        required: ["note"],
+      },
+      note: { description: "Top level note" },
+    },
+    required: ["parent"],
+  })
+  assert.strictEqual(parent?.schema.properties?.note?.description, "Only words")
+  assert.ok(parent?.schema.properties?.note?.anyOf !== undefined)
+  assert.strictEqual(parent?.schema.properties?.label?.description, "Short label")
+  assert.strictEqual(note?.description, "Top level note")
+})
