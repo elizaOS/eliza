@@ -86,6 +86,10 @@ export class MeetingEventEmitter {
       logger.debug({ type: event.type }, "[MeetingService] connector-setup service unavailable — WS event dropped")
       return
     }
-    setup.broadcastWs(event)
+    try {
+      setup.broadcastWs(event)
+    } catch {
+      logger.debug({ type: event.type }, "[MeetingService] connector-setup broadcast failed — WS event dropped")
+    }
   }
 }
