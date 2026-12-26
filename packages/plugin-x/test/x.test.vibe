@@ -19,6 +19,7 @@ import {
   OAuth2PKCEAuthProvider,
   RETRY_TRANSIENT_X_READ,
   RequestQueue,
+  TwitterMessageService,
   RuntimeCacheTokenStore,
   XApiClient,
   XDmAdapter,
@@ -1048,6 +1049,39 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
         )
       },
   )
+
+  it('Routes a numeric group conversation id to the conversation endpoint, not the participant endpoint (spec/x/index.md, "Story: Read recent X direct messages without replaying old messages on first connection")', async () => {
+    const routes: string[] = []
+    const handle = {
+      profile: { id: "600" },
+      api: {
+        queue: { add: (fn: () => Promise<unknown>) => fn() },
+        sendDmInConversation: async (id: string) => {
+          routes.push(`conversation:${id}`)
+          return { dm_event_id: "ev-1" }
+        },
+        sendDmToParticipant: async (id: string) => {
+          routes.push(`participant:${id}`)
+          return { dm_event_id: "ev-2" }
+        },
+      },
+    }
+    const service = new TwitterMessageService({} as never, handle as never)
+    const base = {
+      agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+      roomId: "00000000-0000-4000-8000-000000000002" as UUID,
+      text: "hello",
+      type: MessageType.DIRECT_MESSAGE,
+    }
+    await service.sendMessage({ ...base, metadata: { conversationId: "1582103724607971328" } })
+    await service.sendMessage({ ...base, metadata: { conversationId: "700-600" } })
+    await service.sendMessage({ ...base, metadata: { participantId: "700" } })
+    assert.deepStrictEqual(routes, [
+      "conversation:1582103724607971328",
+      "conversation:700-600",
+      "participant:700",
+    ])
+  })
 
   it('Classifies provider DM refusals between recipient permanent, app transient, and unknown (spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted")', () => {
     const recipient = "about:blank"

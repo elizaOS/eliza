@@ -503,18 +503,17 @@ export class TwitterMessageService implements IMessageService {
   async sendMessage(options: SendMessageOptions): Promise<Message> {
     const profile = await ensureHandleProfile(this.handle)
     if (options.type === MessageType.DIRECT_MESSAGE) {
-      const recipient =
-        typeof options.metadata?.participantId === "string"
-          ? options.metadata.participantId
-          : typeof options.metadata?.conversationId === "string"
-            ? options.metadata.conversationId
-            : ""
+      const participantId =
+        typeof options.metadata?.participantId === "string" ? options.metadata.participantId : ""
+      const conversationId =
+        typeof options.metadata?.conversationId === "string" ? options.metadata.conversationId : ""
+      const recipient = participantId || conversationId
       if (!recipient) {
         throw new ElizaError("Direct message send requires participantId or conversationId", {
           code: "X_DM_TARGET_MISSING",
         })
       }
-      const res = recipient.includes("-")
+      const res = participantId === ""
         ? await this.handle.api.queue.add(
             () => this.handle.api.sendDmInConversation(recipient, options.text),
             NO_REQUEST_RETRY,
