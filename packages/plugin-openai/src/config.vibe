@@ -430,6 +430,7 @@ export function warnWhenApiKeyIsMissing(runtime: IAgentRuntime): void {
 export function buildPluginConfig(): Record<string, string | null> {
   const env = processEnv()
   const keys = [
+    "ELIZA_PROVIDER",
     "OPENAI_BASE_URL",
     "CEREBRAS_BASE_URL",
     "CEREBRAS_MODEL",
@@ -438,6 +439,7 @@ export function buildPluginConfig(): Record<string, string | null> {
     "CEREBRAS_FALLBACK_MODEL",
     "OPENROUTER_FALLBACK_MODEL",
     "OPENROUTER_BASE_URL",
+    "OPENROUTER_CONFIDENTIAL",
     "EVOLINK_BASE_URL",
     "EVOLINK_MODEL",
     "OPENAI_MODEL",
@@ -460,6 +462,8 @@ export function buildPluginConfig(): Record<string, string | null> {
     "MEGA_MODEL",
     "RESPONSE_HANDLER_MODEL",
     "ACTION_PLANNER_MODEL",
+    "REASONING_SMALL_MODEL",
+    "REASONING_LARGE_MODEL",
     "OPENAI_EMBEDDING_MODEL",
     "OPENAI_EMBEDDING_URL",
     "OPENAI_EMBEDDING_DIMENSIONS",

@@ -464,6 +464,10 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
   assert.strictEqual(shouldEnable({ OPENAI_API_KEY: "  " }), false)
   assert.strictEqual(shouldEnable({ CEREBRAS_API_KEY: "csk-1" }), true)
   assert.strictEqual(shouldEnable({ EVOLINK_API_KEY: "ev-1" }), true)
+  assert.deepStrictEqual(
+    ["ELIZA_PROVIDER", "REASONING_SMALL_MODEL", "REASONING_LARGE_MODEL", "OPENROUTER_CONFIDENTIAL"].map((key) => key in (plugin.config ?? {})),
+    [true, true, true, true],
+  )
 
   assert.strictEqual(
     resolveOpenAIBaseURL((k) => ({ ELIZA_PROVIDER: "cerebras", OPENAI_BASE_URL: "https://api.openai.com/v1" }[k]), () => false),
