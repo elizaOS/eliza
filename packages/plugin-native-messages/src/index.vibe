@@ -44,13 +44,14 @@ function mmsPartsSummary(result: MmsSendResult): MessageParts {
 effect function sendAuthorizedMessage<R>(
   kind: NativeMessageKind,
   confirmedExactContent: boolean,
+  recipients: readonly string[],
   device: MessagesClient,
   dispatch: () => Promise<R>,
   summarize: (result: R) => MessageParts,
 ) {
   const status = try tryPromise(() => device.status())
   const authority = messageAuthorityFromStatus(status, confirmedExactContent)
-  if (!maySendNativeMessage(authority, kind)) {
+  if (!maySendNativeMessage(authority, kind) || new Set(recipients).size !== recipients.length) {
     throw new NativeMessageSendRefused({ kind, authority })
   }
   const result = try tryPromise(dispatch)
@@ -62,14 +63,14 @@ export effect function sendNativeSms(
   input: { readonly review: DirectSmsReview; readonly operationId: OperationId; readonly confirmedExactContent: boolean },
   device: MessagesClient = messagesClient(),
 ) {
-  return try sendAuthorizedMessage("NativeSms", input.confirmedExactContent, device, () => device.sendSms(input.review, input.operationId), smsPartsSummary)
+  return try sendAuthorizedMessage("NativeSms", input.confirmedExactContent, input.review.recipients, device, () => device.sendSms(input.review, input.operationId), smsPartsSummary)
 }
 
 export effect function sendNativeMms(
   input: { readonly review: MmsReview; readonly operationId: OperationId; readonly confirmedExactContent: boolean },
   device: MessagesClient = messagesClient(),
 ) {
-  return try sendAuthorizedMessage("NativeMms", input.confirmedExactContent, device, () => device.sendMms(input.review, input.operationId), mmsPartsSummary)
+  return try sendAuthorizedMessage("NativeMms", input.confirmedExactContent, input.review.recipients, device, () => device.sendMms(input.review, input.operationId), mmsPartsSummary)
 }
 
 export effect function inspectSmsSendStatus(
