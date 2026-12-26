@@ -1,0 +1,88 @@
+// spec/agent/conversation/conversations.md, "Story: Create and find my conversations"; spec/agent/conversation/conversations.md, "Creating a conversation gives it a fresh id and room, and a default title when blank"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { stringToUuid, type AgentRuntime, type Room, type UUID } from "@elizaos/core"
+  import { conversationRecordRoutes, conversationStore } from "../src/conversation/conversations.vibe"
+
+  function fakeRuntime() {
+    const rooms = new Map<UUID, Room>()
+    const runtime = {
+      getRooms: async (worldId: UUID) => [...rooms.values()].filter((room) => room.worldId === worldId),
+      adapter: {
+        getRoomsByIds: async (ids: UUID[]) => ids.flatMap((id) => {
+          const room = rooms.get(id)
+          return room === undefined ? [] : [room]
+        }),
+      },
+      ensureConnection: async (input: { roomId: UUID; roomName: string; worldId: UUID; source: string; type: Room["type"]; channelId: string }) => {
+        rooms.set(input.roomId, {
+          id: input.roomId,
+          name: input.roomName,
+          worldId: input.worldId,
+          source: input.source,
+          type: input.type,
+          channelId: input.channelId,
+          metadata: {},
+        })
+      },
+      updateRooms: async (updates: Room[]) => {
+        for (const room of updates) rooms.set(room.id, room)
+      },
+    } as unknown as AgentRuntime
+    return { runtime }
+  }
+
+  export async function runIsolationCheck() {
+    const { runtime } = fakeRuntime()
+    const ownerA = { user: stringToUuid("user-a"), world: stringToUuid("world-a") }
+    const ownerB = { user: stringToUuid("user-b"), world: stringToUuid("world-b") }
+
+    const storeA = conversationStore(runtime, ownerA)
+    const storeB = conversationStore(runtime, ownerB)
+    const distinctStores = storeA !== storeB
+
+    const convA = await storeA.create("Owner A Chat")
+    const listBCount = (await storeB.list()).length
+    const foundInB = await storeB.find(convA.id)
+
+    const bumped = convA.updatedAt + 60_000
+    await storeB.touch(convA.roomId, bumped)
+    const afterForeignTouch = (await storeA.find(convA.id))?.updatedAt
+
+    await storeA.touch(convA.roomId, bumped)
+    const afterOwnTouch = (await storeA.find(convA.id))?.updatedAt
+
+    const postRoute = conversationRecordRoutes(storeA).find((route) => route.method === "POST" && route.path === "/api/conversations")!
+    const signal = new AbortController().signal
+    const nullAnswer = await postRoute.handler({
+      parameters: new Map(), query: new Map(), headers: new Map(), body: null, rawBodyBytes: 4, signal,
+    })
+    const emptyAnswer = await postRoute.handler({
+      parameters: new Map(), query: new Map(), headers: new Map(), body: undefined, rawBodyBytes: 0, signal,
+    })
+    return {
+      distinctStores,
+      listBCount,
+      foundInB,
+      initialUpdatedAt: convA.updatedAt,
+      bumped,
+      afterForeignTouch,
+      afterOwnTouch,
+      nullStatus: "status" in nullAnswer ? nullAnswer.status : 0,
+      emptyStatus: "status" in emptyAnswer ? emptyAnswer.status : 0,
+    }
+  }
+}
+import { runIsolationCheck } from node
+
+it.effect("conversationStore isolates owners per world, scopes touch() to own world, and rejects explicit JSON null create bodies", effect () => {
+  const res = try Effect.promise(() => runIsolationCheck())
+  assert.strictEqual(res.distinctStores, true)
+  assert.strictEqual(res.listBCount, 0)
+  assert.strictEqual(res.foundInB, undefined)
+  assert.strictEqual(res.afterForeignTouch, res.initialUpdatedAt)
+  assert.strictEqual(res.afterOwnTouch, res.bumped)
+  assert.strictEqual(res.nullStatus, 400)
+  assert.strictEqual(res.emptyStatus, 201)
+})

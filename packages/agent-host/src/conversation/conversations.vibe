@@ -61,10 +61,16 @@ module node {
   const listingOrder = (a: ConversationRecord, b: ConversationRecord) =>
     listedBefore(modelOf(a), modelOf(b)) ? -1 : listedBefore(modelOf(b), modelOf(a)) ? 1 : 0
 
-  const stores = new WeakMap<AgentRuntime, ConversationStore>()
+  const stores = new WeakMap<AgentRuntime, Map<string, ConversationStore>>()
 
   export function conversationStore(runtime: AgentRuntime, owner: ConversationOwner): ConversationStore {
-    const known = stores.get(runtime)
+    let byOwner = stores.get(runtime)
+    if (byOwner === undefined) {
+      byOwner = new Map()
+      stores.set(runtime, byOwner)
+    }
+    const ownerKey = JSON.stringify([owner.world, owner.user])
+    const known = byOwner.get(ownerKey)
     if (known !== undefined) return known
     let queue: Promise<unknown> = Promise.resolve()
     const exclusive = <A>(work: () => Promise<A>): Promise<A> => {
@@ -120,12 +126,12 @@ module node {
       },
       touch: (roomId, at) => exclusive(async () => {
         const room = await roomOf(roomId)
-        const record = room === undefined ? undefined : recordOf(room)
+        const record = room === undefined || room.worldId !== owner.world ? undefined : recordOf(room)
         if (room === undefined || record?.publication !== "Published" || at <= record.updatedAt) return
         await keep(room, { ...record, updatedAt: at })
       }),
     }
-    stores.set(runtime, store)
+    byOwner.set(ownerKey, store)
     return store
   }
 
@@ -136,7 +142,7 @@ module node {
       {
         method: "POST", path: "/api/conversations",
         handler: async ({ body }) => {
-          const payload = createBody(body ?? {})
+          const payload = createBody(body === undefined ? {} : body)
           if (payload._tag !== "Some") return failure(400, "invalid_conversation")
           const title = payload.value.title?.trim() ?? ""
           if (!canCreate(initial, title, title.length)) return failure(400, "invalid_title")
