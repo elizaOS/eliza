@@ -404,9 +404,10 @@ export function parseSwayOutputs(jsonText: string): DisplayDescriptor[] {
   const out: DisplayDescriptor[] = []
   let idx = 0
   for (const raw of parsed) {
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) continue
     const item = raw as Record<string, unknown>
     if (item.active === false) continue
-    const rect = (item.rect ?? {}) as Record<string, unknown>
+    const rect = (item.rect !== null && typeof item.rect === "object" && !Array.isArray(item.rect) ? item.rect : {}) as Record<string, unknown>
     out.push({
       id: idx,
       name: typeof item.name === "string" ? item.name : `sway-${idx}`,
