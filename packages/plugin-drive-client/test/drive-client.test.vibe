@@ -32,6 +32,7 @@ import {
   extractDocPlainText,
   extractSlideTextAndNotes,
   formatSheetValuesAsText,
+  hasDriveLink,
   isByteRangeValid,
   isExportPairSupported,
   isExternalImageUrlSafe,
@@ -40,6 +41,7 @@ import {
   isValidDriveId,
   managedDriveClient,
   parseBoundedSheetRange,
+  sameDriveLink,
   supportedExportMimesFor,
   type DriveAccount,
   type ManagedDriveTransport,
@@ -94,6 +96,12 @@ it.effect(`Drive incremental consent preserves held capabilities and scopes cach
   assert.isNull(driveCacheKey("", readAccount))
   assert.isNull(driveCacheKey("sess-1", { ...readAccount, linkedAt: "invalid" }))
   assert.isNull(driveCacheKey("sess-1", { ...readAccount, googleAccountId: null }))
+  const offsetAccount = { ...readAccount, linkedAt: "2026-12-10T19:00:00.000+07:00" }
+  assert.equal(driveCacheKey("sess-1", offsetAccount), driveCacheKey("sess-1", readAccount))
+  assert.isTrue(hasDriveLink(offsetAccount))
+  assert.isTrue(sameDriveLink(offsetAccount, readAccount))
+  assert.isNull(driveCacheKey("sess-1", { ...readAccount, linkedAt: "2026-02-30T19:00:00.000+07:00" }))
+  assert.isNull(driveCacheKey("sess-1", { ...readAccount, linkedAt: "2026-12-10T12:00:00.000" }))
   for (const changed of [
     { ...readAccount, googleAccountId: "other" },
     { ...readAccount, linkedAt: "2026-12-10T12:00:00.001Z" },

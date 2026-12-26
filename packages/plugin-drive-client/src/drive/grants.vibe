@@ -81,13 +81,29 @@ export function driveAccountGrantTier(account: DriveAccount | null | undefined):
   return tierNames[driveGrantTier(grantOf(account))]
 }
 
+const linkedAtPattern = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2}))$/
+
+function normalizedLinkedAt(value: string): string {
+  const matched = linkedAtPattern.exec(value)
+  if (matched === null) return ""
+  const year = Number(matched[1])
+  const month = Number(matched[2])
+  const day = Number(matched[3])
+  const check = new Date(0)
+  check.setUTCHours(0, 0, 0, 0)
+  check.setUTCFullYear(year, month - 1, day)
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return ""
+  if (Number(matched[4]) > 23 || Number(matched[5]) > 59 || Number(matched[6]) > 59) return ""
+  if (matched[7] !== undefined && (Number(matched[8]) > 14 || Number(matched[9]) > 59 || (Number(matched[8]) === 14 && Number(matched[9]) !== 0))) return ""
+  const instant = Date.parse(value)
+  return Number.isFinite(instant) ? new Date(instant).toISOString() : ""
+}
+
 function linkOf(account: DriveAccount | null | undefined): DriveLink {
-  const linkedAt = account?.linkedAt ?? ""
-  const instant = Date.parse(linkedAt)
   return {
     grantId: account?.connectionId ?? "",
     subject: account?.googleAccountId ?? "",
-    linkedAt: Number.isFinite(instant) && new Date(instant).toISOString() === linkedAt ? linkedAt : "",
+    linkedAt: normalizedLinkedAt(account?.linkedAt ?? ""),
   }
 }
 
