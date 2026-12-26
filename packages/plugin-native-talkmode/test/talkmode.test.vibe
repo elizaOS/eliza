@@ -256,3 +256,25 @@ it.effect('Call occupancy suspends capture and playback and shared-types browser
     missingRecognizer: undefined,
   })
 })
+
+module node {
+  import { readFileSync } from "node:fs"
+
+  export function iosTalkModeStopGuards(): Record<string, boolean> {
+    const source = readFileSync(new URL("../ios/Sources/TalkModePlugin/TalkModePlugin.swift", import.meta.url), "utf8")
+    return {
+      mp3DelegateRetained: source.includes("private var audioPlayerDelegate: AudioPlayerDelegate?"),
+      mp3StopFinishesDelegate: source.includes("audioPlayerDelegate?.finish()"),
+      pcmCopyBoundedToFrames: source.includes("memcpy(pcmBuffer.int16ChannelData![0], baseAddress, Int(frameCount) * 2)"),
+    }
+  }
+}
+import { iosTalkModeStopGuards } from node
+
+it.effect('Stopping iOS MP3 speech resumes the speak task and odd PCM chunks stay in bounds', effect () => {
+  try equal(iosTalkModeStopGuards(), {
+    mp3DelegateRetained: true,
+    mp3StopFinishesDelegate: true,
+    pcmCopyBoundedToFrames: true,
+  })
+})

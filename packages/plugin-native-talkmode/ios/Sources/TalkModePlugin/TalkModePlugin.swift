@@ -76,6 +76,7 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
     // MARK: - MP3 Playback
 
     private var audioPlayer: AVAudioPlayer?
+    private var audioPlayerDelegate: AudioPlayerDelegate?
     private var mp3PlaybackStartTime: Date?
 
     // MARK: - Active Tasks
@@ -1334,7 +1335,7 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
         pcmBuffer.frameLength = frameCount
         data.withUnsafeBytes { bytes in
             guard let baseAddress = bytes.baseAddress else { return }
-            memcpy(pcmBuffer.int16ChannelData![0], baseAddress, data.count)
+            memcpy(pcmBuffer.int16ChannelData![0], baseAddress, Int(frameCount) * 2)
         }
 
         let frameIdx = playbackFrameIndex
@@ -1362,17 +1363,24 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
         audioPlayer = player
         player.prepareToPlay()
 
+        var delegate: AudioPlayerDelegate?
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let delegate = AudioPlayerDelegate {
+            let playerDelegate = AudioPlayerDelegate {
                 continuation.resume()
             }
-            objc_setAssociatedObject(player, "delegate", delegate, .OBJC_ASSOCIATION_RETAIN)
-            player.delegate = delegate
+            delegate = playerDelegate
+            audioPlayerDelegate = playerDelegate
+            player.delegate = playerDelegate
             player.play()
         }
 
-        audioPlayer = nil
-        mp3PlaybackStartTime = nil
+        if audioPlayerDelegate === delegate {
+            audioPlayerDelegate = nil
+        }
+        if audioPlayer === player {
+            audioPlayer = nil
+            mp3PlaybackStartTime = nil
+        }
     }
 
     /// Download a full audio response (MP3 etc.) and play it with AVAudioPlayer.
@@ -1463,6 +1471,8 @@ public class TalkModePlugin: CAPPlugin, CAPBridgedPlugin {
         // Stop MP3 player
         audioPlayer?.stop()
         audioPlayer = nil
+        audioPlayerDelegate?.finish()
+        audioPlayerDelegate = nil
         mp3PlaybackStartTime = nil
 
         // Stop system TTS
@@ -1725,13 +1735,16 @@ private class AudioPlayerDelegate: NSObject, AVAudioPlayerDelegate {
         super.init()
     }
 
-    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+    func finish() {
         onComplete?()
         onComplete = nil
     }
 
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        finish()
+    }
+
     func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
-        onComplete?()
-        onComplete = nil
+        finish()
     }
 }
