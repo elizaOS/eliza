@@ -66,11 +66,12 @@ function safeMarkdownDeepLink(value: string | null): string | null {
 
 function formatTriageLine(entry: TriageEntry): string {
   const sender = escapeMarkdownText(entry.senderName ?? entry.channelName)
+  const source = escapeMarkdownText(entry.source)
   const channel = escapeMarkdownText(entry.channelName)
   const snippet = escapeMarkdownText(entry.snippet)
   const safeLink = safeMarkdownDeepLink(entry.deepLink)
   const link = safeLink ? ` [open](${safeLink})` : ""
-  return `- [${entry.id}] ${sender} (${entry.source}/${channel}): "${snippet}"${link}`
+  return `- [${entry.id}] ${sender} (${source}/${channel}): "${snippet}"${link}`
 }
 
 function formatCrossChannelLine(entry: TriageEntry): string {
