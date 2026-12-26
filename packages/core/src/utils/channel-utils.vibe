@@ -4,14 +4,14 @@ import { type Foreign, foreign, runDetached } from "../edge.vibe"
 export type NormalizedChatType = "direct" | "group" | "channel"
 
 export function normalizeChatType(raw?: string): NormalizedChatType {
-  const lower = raw?.toLowerCase().trim()
+  const lower = raw?.toLowerCase().trim().replace(/[-\s]+/g, "_")
   if (!lower) {
     return "direct"
   }
   if (lower === "direct" || lower === "dm" || lower === "private") {
     return "direct"
   }
-  if (lower === "group" || lower === "supergroup" || lower === "room") {
+  if (lower === "group" || lower === "supergroup" || lower === "super_group" || lower === "groupchat" || lower === "room" || lower === "group_dm" || lower === "group_chat" || lower === "guild" || lower === "server" || lower === "community") {
     return "group"
   }
   if (lower === "channel" || lower === "feed" || lower === "broadcast") {
