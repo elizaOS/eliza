@@ -189,9 +189,10 @@ export const SlackActivityPageWire = Schema.Struct({ events: Schema.Array(SlackA
 export const SlackCommandName = Schema.Literals(["me", "shrug", "topic", "leave", "mute", "unmute"])
 export const SlackCommandCatalogEntryWire = Schema.Struct({ name: SlackCommandName, usage: Text, description: Text })
 export const SlackCommandsWire = Schema.Struct({ commands: Schema.Array(SlackCommandCatalogEntryWire) })
+const RunCommandText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const SlackRunCommandWire = Schema.Struct({
-  channel: Text,
-  command: Text,
+  channel: RunCommandText,
+  command: RunCommandText,
   text: Schema.optionalKey(Text),
   threadTs: Schema.optionalKey(Text),
 })

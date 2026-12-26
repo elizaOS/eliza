@@ -1,0 +1,14 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { SlackRunCommandWire } from "../src/wire.schema.vibe"
+
+it("no Slack command is run in a blank channel under a blank name", () => {
+  const run = { channel: "C1", command: "shrug" }
+  const decode = Schema.decodeUnknownOption(SlackRunCommandWire)
+  assert.isTrue(Option.isNone(decode({ ...run, channel: "" })))
+  assert.isTrue(Option.isNone(decode({ ...run, channel: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...run, command: "" })))
+  assert.isTrue(Option.isNone(decode({ ...run, command: "\t" })))
+  assert.isTrue(Option.isSome(decode(run)))
+  assert.isTrue(Option.isSome(decode({ ...run, text: "" })))
+})
