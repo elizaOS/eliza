@@ -1,0 +1,33 @@
+// spec/core/ingressSnapshots.md, "Reuse requires exact redacted content and every projected stored segment"
+import { assert, it } from "@effect/vitest"
+import { canonicalAttachmentText } from "../src/runtime/message-content-segments.vibe"
+
+it("states identical attachment text and description once (spec/core/ingressSnapshots.md, \"Reuse requires exact redacted content and every projected stored segment\")", () => {
+  assert.strictEqual(
+    canonicalAttachmentText({
+      id: "a1",
+      url: "https://example.com/report.pdf",
+      text: "Quarterly revenue rose.",
+      description: "Quarterly revenue rose.",
+    }),
+    "Quarterly revenue rose.",
+  )
+  assert.strictEqual(
+    canonicalAttachmentText({
+      id: "a2",
+      url: "https://example.com/report.pdf",
+      text: "Quarterly revenue rose.",
+      description: "  Quarterly revenue rose.  ",
+    }),
+    "Quarterly revenue rose.",
+  )
+  assert.strictEqual(
+    canonicalAttachmentText({
+      id: "a3",
+      url: "https://example.com/report.pdf",
+      text: "Quarterly revenue rose.",
+      description: "A chart of quarterly revenue.",
+    }),
+    "Quarterly revenue rose.\n\nA chart of quarterly revenue.",
+  )
+})
