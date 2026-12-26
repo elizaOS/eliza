@@ -1,0 +1,25 @@
+// spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"
+import { assert, it } from "@effect/vitest"
+import { generatedWorkflows } from "../src/service/generated.vibe"
+import { openDriverService } from "./support/service.ts"
+
+const source = `import type { WorkflowContext } from "eliza-workflow"
+export default async function (ctx: WorkflowContext) {
+  return await ctx.generate("draft", { prompt: "Summarize my week" })
+}
+`
+
+it.live('A generated save identity reused with the same source but a different name or trigger conflicts instead of replaying (spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes")', effect () => {
+  const opened = try promise(() => openDriverService())
+  const generated = generatedWorkflows(opened.service)
+  const save = { name: "Summary", description: "Drafts a summary", source, mutationId: "12121212-1212-4121-8121-121212121213" }
+  const created = try generated.save(save)
+  const replay = try generated.save(save)
+  const renamed = try Effect.flip(generated.save({ ...save, name: "Renamed" }))
+  const retriggered = try Effect.flip(generated.save({ ...save, trigger: { kind: "time", timeZone: "UTC", localTime: "06:00", days: [1] } }))
+  try promise(() => opened.close())
+  assert.deepStrictEqual(
+    [replay, renamed.status, renamed.code, retriggered.status, retriggered.code],
+    [created, 409, "WORKFLOW_GENERATED_NOT_APPLIED", 409, "WORKFLOW_GENERATED_NOT_APPLIED"],
+  )
+})
