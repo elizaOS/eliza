@@ -3449,6 +3449,56 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     ]);
     expect(candOut.action).toMatchObject({ kind: "fill", ref: "e1", text: "2026-10-20" });
 
+    // A goal date that is not a real calendar day must not be offered as an
+    // ISO value for a date input (page-command rejects it as invalid), while
+    // a leap day in a leap year still is.
+    const dateQuestionsFor = async (instruction: string) => {
+      let captured: Record<string, { criteria: Record<string, string> }> = {};
+      const planner = createClefWalkthroughPlanner({
+        modelId: "@cf/cloudflare/clef",
+        runModel: (_m, payload) => Promise.resolve().then(() => {
+          captured = payload.questions as typeof captured;
+          return {
+            model: "@cf/cloudflare/clef",
+            answers: {
+              goal_completed: { type: "noul", noul: 0.05 },
+              next_action: { type: "choice", choice: "meta_scroll_down", confidence: 0.9, probabilities: { meta_scroll_down: 0.9 } },
+            },
+            usage: { input_tokens: 100, output_tokens: 0 },
+          };
+        }),
+      });
+      await planner.plan({
+        goal: { instruction, constraints: [] },
+        stepIndex: 0,
+        maxSteps: 10,
+        observation: {
+          urlOriginPath: "https://portal.example/form",
+          title: "Form",
+          pageHeading: "Details",
+          blockers: [],
+          darkPatterns: [],
+          controls: [
+            { ref: "e0", tag: "input", type: "date", label: "Payment Date", hasInput: true, consequence: "stage" },
+            { ref: "e1", tag: "button", label: "Continue", consequence: "navigate" },
+          ],
+          textExcerpt: "Details",
+        },
+        history: [],
+        warnings: [],
+        userAnswers: [],
+      });
+      return captured;
+    };
+    const invalidDateQuestions = await dateQuestionsFor("Set the payment date to Feb 31, 2027");
+    expect(invalidDateQuestions.next_action.criteria.fill_e0).toBeUndefined();
+    expect(invalidDateQuestions.fill_e0).toBeUndefined();
+    const leapDateQuestions = await dateQuestionsFor("Set the payment date to Feb 29, 2028");
+    expect(Object.values(leapDateQuestions.fill_e0.criteria)).toEqual([
+      "2028-02-29",
+      "Do not fill this field",
+    ]);
+
     let fallbackCalls = 0;
     const noDatePlanner = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef",

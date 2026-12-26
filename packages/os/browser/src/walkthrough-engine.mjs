@@ -2181,6 +2181,9 @@ const formatIsoDate = (year, month, day) => {
   if (!Number.isInteger(y) || y < 1900 || y > 2100) return null;
   if (!Number.isInteger(m) || m < 1 || m > 12) return null;
   if (!Number.isInteger(d) || d < 1 || d > 31) return null;
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+  if (d > daysInMonth) return null;
   return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 };
 
