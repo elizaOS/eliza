@@ -90,8 +90,11 @@ effect function collectControls(
 ): void!InvalidFormDefinition {
   for (const control of controls) {
     const rawParts = splitPathParts(control.name)
-    const segments = [...prefix, ...rawParts]
-    const path = try normalizeControlPath(segments)
+    const path = try normalizeControlPath([...prefix, ...rawParts])
+    // The stored segments are the normalized path's own segments, so a
+    // padded name (" contact . email ") does not leave padded segments
+    // behind a trimmed path.
+    const segments = path.split(".")
     if (seen.has(path)) {
       throw new InvalidFormDefinition({ reason: `Duplicate normalized field path "${path}".`, fieldPath: path })
     }
