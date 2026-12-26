@@ -24,6 +24,7 @@ import {
   isTemperatureLockedModel,
   supportsExtendedEffort,
 } from "../src/config.vibe"
+import { readProviderOptions } from "../src/provider-options.vibe"
 import {
   AnthropicFailed,
   AnthropicVisionProvider,
@@ -928,6 +929,9 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
         providerOptions: cyclicOpts as never,
       }).then(() => undefined, (e: unknown) => e)
       assert.strictEqual((cyclicErr as { code?: string })?.code, "ANTHROPIC_PROVIDER_OPTIONS_UNBOUNDED")
+      assert.strictEqual(readProviderOptions({ anthropic: { thinking: new Date(0) } }), undefined)
+      assert.strictEqual(readProviderOptions({ anthropic: { effort: new Map([["level", "high"]]) } }), undefined)
+      assert.deepStrictEqual(readProviderOptions({ anthropic: { effort: "high" } }), { anthropic: { effort: "high" } })
     } finally {
       await server.close()
     }

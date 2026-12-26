@@ -139,6 +139,8 @@ effect function readProviderOptionValue(
         }
         return out
       }
+      const prototype = try inspectRecord("getPrototypeOf", () => Object.getPrototypeOf(value))
+      if (prototype !== Object.prototype && prototype !== null) return undefined
       const keys = try inspectRecord("ownKeys", () => Reflect.ownKeys(value))
       try reserve(ctx, keys.length)
       const record: { [key: string]: ProviderOptionValue | undefined } = {}
