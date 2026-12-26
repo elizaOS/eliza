@@ -42,7 +42,7 @@ module node {
     shutdown: Promise<boolean> | undefined
 
     constructor(command: string, cwd: string, env: Record<string, string>, readonly handlers: AcpClientHandlers) {
-      const parts = command.trim().split(/\s+/u).filter(Boolean)
+      const parts = parseAdapterCommand(command)
       const bin = parts[0] ?? command
       this.child = spawn(bin, parts.slice(1), { cwd, env, stdio: "pipe", detached: ownProcessGroup, windowsHide: true })
       this.child.on("error", (error: Error) => this.fail(`could not run ${bin}: ${error.message}`))
@@ -270,6 +270,7 @@ import {
   isPiProviderRouteId,
   isSubscriptionCodingAdapter,
   normalizeTaskAgentAdapter,
+  parseAdapterCommand,
   preparePiProviderRoute,
   probeAvailableAdapters,
   resolveAdapterCommand,
@@ -769,7 +770,7 @@ export class AcpService extends Service {
     }
     const env = adapterEnvironment(this.runtime)
     if (this.transport instanceof NativeStdioAcpTransport && !adapterInstalled(agentType, env)) {
-      const name = resolveAdapterCommand(agentType, env).split(/\s+/u)[0]
+      const name = parseAdapterCommand(resolveAdapterCommand(agentType, env))[0]
       throw new SubscriptionCodingAdapterError({ adapterId: agentType, code: "ADAPTER_NOT_INSTALLED", reason: `Install ${name} or configure the ${agentType} ACP command. Use direct coding tools for work without a subagent.` })
     }
     return agentType

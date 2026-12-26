@@ -265,6 +265,7 @@ import {
   looksLikePersonalAssistantTask,
   mineCandidatePaths,
   orderAdmissionQueue,
+  parseAdapterCommand,
   parseCompletionEnvelope,
   preparePiProviderRoute,
   readOutputArtifactSlice,
@@ -356,6 +357,15 @@ function makeMessage(text: string, extra?: Partial<Memory>): Memory {
     ...(extra ?? {}),
   } as Memory
 }
+
+it.effect('A quoted ACP adapter command keeps its executable path and arguments intact (spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits")', effect () => {
+  try Effect.try(() => {
+    assert.deepStrictEqual(parseAdapterCommand('"/opt/My Agents/claude-acp" --flag "two words"'), ["/opt/My Agents/claude-acp", "--flag", "two words"])
+    assert.deepStrictEqual(parseAdapterCommand("claude-agent-acp --flag"), ["claude-agent-acp", "--flag"])
+    assert.deepStrictEqual(parseAdapterCommand("'/opt/My Agents/codex-acp'"), ["/opt/My Agents/codex-acp"])
+    assert.deepStrictEqual(parseAdapterCommand('"C:\\Program Files\\agent.exe" --flag'), ["C:\\Program Files\\agent.exe", "--flag"])
+  })
+})
 
 it.effect('Stop or direct only the subagents a message names or @-mentions, and every subagent for a mention none of them answers to (spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/index.md, "A named target receives the directive without affecting other subagents"; spec/agentOrchestrator/index.md, "An @-mention of a subagent addresses only the subagents it mentions")', effect () => {
   const asked: ReadonlyArray<readonly [string, PeerDirective, string]> = [

@@ -592,9 +592,38 @@ export function resolveAdapterCommand(
   }
 }
 
+export function parseAdapterCommand(command: string): string[] {
+  const parts: string[] = []
+  let current = ""
+  let started = false
+  let quote: string | undefined
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!
+    if (quote !== undefined) {
+      if (ch === quote) quote = undefined
+      else if (ch === "\\" && quote === '"' && (command[i + 1] === '"' || command[i + 1] === "\\")) { current += command[i + 1]; i += 1 }
+      else current += ch
+    } else if (ch === '"' || ch === "'") {
+      quote = ch
+      started = true
+    } else if (/\s/u.test(ch)) {
+      if (started || current !== "") { parts.push(current); current = ""; started = false }
+    } else if (ch === "\\" && i + 1 < command.length && /[\s"']/u.test(command[i + 1]!)) {
+      current += command[i + 1]
+      i += 1
+      started = true
+    } else {
+      current += ch
+      started = true
+    }
+  }
+  if (started || current !== "") parts.push(current)
+  return parts
+}
+
 export function adapterInstalled(adapter: KnownAdapterId, env: Readonly<Record<string, string | undefined>> = readHostEnv()): boolean {
   const command = resolveAdapterCommand(adapter, env)
-  return executableExists(command.split(/\s+/u)[0] ?? command, env)
+  return executableExists(parseAdapterCommand(command)[0] ?? command, env)
 }
 
 export function probeAvailableAdapters(
