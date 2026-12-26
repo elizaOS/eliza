@@ -1,0 +1,59 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  resolveActionArgs,
+  type SubactionsMap,
+} from "../src/actions/resolve-action-args.vibe"
+import type { HandlerOptions } from "../src/types/components.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+describe("resolveActionArgs planner fast path", () => {
+  it.effect("hands the handler only the params the subaction declares", effect () => {
+    let modelCalls = 0
+    const runtime = {
+      useModel: () => {
+        modelCalls++
+        return Promise.reject(new Error("fast path must not call the model"))
+      },
+      logger: {
+        warn: () => {},
+        info: () => {},
+        debug: () => {},
+        error: () => {},
+      },
+      reportError: () => {},
+    } as unknown as IAgentRuntime
+    const subactions: SubactionsMap<"create"> = {
+      create: {
+        description: "Create a thing",
+        descriptionCompressed: "create thing",
+        required: ["name"],
+        optional: ["note"],
+      },
+    }
+
+    const resolved = try resolveActionArgs<"create">({
+      runtime,
+      message: { content: { text: "create x" } } as unknown as Memory,
+      options: {
+        parameters: {
+          action: "create",
+          name: "x",
+          note: "hi",
+          admin: true,
+          deleteAll: true,
+        },
+      } as unknown as HandlerOptions,
+      actionName: "THING",
+      subactions,
+    })
+
+    assert.strictEqual(modelCalls, 0)
+    assert.deepStrictEqual(resolved, {
+      ok: true,
+      subaction: "create",
+      params: { name: "x", note: "hi" },
+    })
+  })
+})
