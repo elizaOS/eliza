@@ -65,6 +65,9 @@ export effect function openVaultEditor(
   options: { readonly appOwner: boolean; readonly input?: PasswordEditorInput },
   device: PasswordsClient = createPasswordsClient(),
 ): PasswordEditorResult!(VaultOperationRefused | Cause.UnknownError) {
+  if (options.input !== undefined && (!Number.isSafeInteger(options.input.expectedRevision) || options.input.expectedRevision < 0)) {
+    throw new VaultOperationRefused({ operation: "OpenVaultEditor", reason: "authority" })
+  }
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "OpenVaultEditor")
   const result = try tryPromise(() => device.openEditor(options.input))
