@@ -76,6 +76,7 @@ const blankScreenAppIds = new Set([
   "scrnsave.scr",
   "screensaver",
   "display_sleep",
+  "com.samsung.android.app.aodservice",
 ])
 
 const inactivityAppIds = new Set([
@@ -96,7 +97,7 @@ const inactivityAppIds = new Set([
 ])
 
 const lockedLabels = new Set(["locked", "device_locked", "keyguard", "lockscreen", "lock_screen"])
-const blankLabels = new Set(["screen_off", "screen_blank", "display_off", "display_sleep", "screensaver", "asleep"])
+const blankLabels = new Set(["screen_off", "screen_blank", "display_off", "display_sleep", "screensaver", "asleep", "always_on_display"])
 const inactivityLabels = new Set(["idle", "inactivity", "inactivity_placeholder", "placeholder", "passive", "background", "system_idle"])
 const foregroundLabels = new Set(["foreground", "foreground_use", "active", "active_use", "interactive"])
 

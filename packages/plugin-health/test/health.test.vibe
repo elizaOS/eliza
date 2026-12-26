@@ -250,6 +250,8 @@ describe("Health connectors, interval summaries, and screen-time classification 
       androidLauncher: classifyScreenSignal({ platform: "android", appId: "com.android.launcher" }),
       unconfirmed: classifyScreenSignal({ platform: "ios", appId: "com.example.notes" }),
       foreground: classifyScreenSignal({ platform: "ios", appId: "com.example.notes", foreground: true }),
+      samsungAod: classifyScreenSignal({ platform: "android", appId: "com.samsung.android.app.aodservice", foreground: true }),
+      aodLabel: classifyScreenSignal({ platform: "android", classification: "always_on_display", foreground: true }),
     }
     const breakdown = screenBreakdown(ownerId, window, [
       { subjectId: ownerId, sourceId: "ios", fromMs: 1000, untilMs: 4000, appId: "com.example.notes", foreground: true },
@@ -271,6 +273,8 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.strictEqual(classified.androidLauncher, "InactivityPlaceholder")
       assert.strictEqual(classified.unconfirmed, "UnconfirmedUse")
       assert.strictEqual(classified.foreground, "ForegroundUse")
+      assert.strictEqual(classified.samsungAod, "ScreenBlank")
+      assert.strictEqual(classified.aodLabel, "ScreenBlank")
       assert.strictEqual(screenSignalIsActive("ForegroundUse"), true)
       assert.strictEqual(screenSignalIsActive("DeviceLocked"), false)
       assert.strictEqual(screenSignalIsActive("ScreenBlank"), false)
