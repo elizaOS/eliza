@@ -1,0 +1,14 @@
+// spec/codingTools/shellSession.md, "Destructive commands require a bound, unexpired, single-use confirmation challenge"; spec/codingTools/shellSession.md, "Background stdin reaches a command interpreter only through the command policy"
+import { assert, it } from "@effect/vitest"
+import { classifyDestructiveCommand, isForbiddenCommand } from "../src/index.vibe"
+
+it("a nested PowerShell command is inspected in its own dialect (spec/codingTools/shellSession.md, \"Destructive commands require a bound, unexpired, single-use confirmation challenge\")", () => {
+  const encoded = "UgBlAG0AbwB2AGUALQBJAHQAZQBtACAALQBSAGUAYwB1AHIAcwBlACAALQBGAG8AcgBjAGUAIABDADoAXABkAGEAdABhAA=="
+  assert.equal(classifyDestructiveCommand('pwsh -Command "Remove-Item -Recurse -Force C:\\data"').destructive, true)
+  assert.equal(classifyDestructiveCommand("powershell -NoProfile -c Remove-Item -Recurse -Force C:\\data").destructive, true)
+  assert.equal(classifyDestructiveCommand(`pwsh -EncodedCommand ${encoded}`).destructive, true)
+  assert.equal(classifyDestructiveCommand("pwsh -EncodedCommand !!!not-base64!!!").destructive, true)
+  assert.equal(classifyDestructiveCommand('pwsh -Command "Get-Date"').destructive, false)
+  assert.equal(classifyDestructiveCommand("bash -c 'rm -rf /tmp/x'").destructive, true)
+  assert.notEqual(isForbiddenCommand('pwsh -Command "shutdown"', [], "powershell"), undefined)
+})
