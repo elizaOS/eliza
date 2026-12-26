@@ -9,8 +9,8 @@ import {
 import { agentDriveClient, driveChangesAdmitted, observeDriveGrants, withVerifiedDriveGrant } from "./cloud.vibe"
 import { DRIVE_RECENT_MAX_ITEMS, formatStorageBytes, isOwnerAloneTurn, sanitizeDriveLabel, wrapUntrustedDriveData } from "./safety.vibe"
 
-const EMPTY_ACCESS: ProviderResult = { text: "", values: { driveTier: "none" }, data: {} }
-const EMPTY_RECENT: ProviderResult = { text: "", values: { driveRecentCount: 0 }, data: {} }
+const emptyAccess = (): ProviderResult => ({ text: "", values: { driveTier: "none" }, data: {} })
+const emptyRecent = (): ProviderResult => ({ text: "", values: { driveRecentCount: 0 }, data: {} })
 
 const tierSummary = {
   none: "Google Drive is not connected with read access; connect Google Drive in Settings first.",
@@ -40,7 +40,7 @@ export effect function readDriveAccessContext(runtime: IAgentRuntime): ProviderR
   if (firstGrant !== undefined) {
     const current = observeDriveGrants(client) catch () => null
     if (!current || !observation.grants.every(before => current.grants.some(after =>
-      sameDriveLink(before, after) && driveAccountGrantTier(before) === driveAccountGrantTier(after)))) return EMPTY_ACCESS
+      sameDriveLink(before, after) && driveAccountGrantTier(before) === driveAccountGrantTier(after)))) return emptyAccess()
   }
   const quotaText = about === null
     ? ""
@@ -69,14 +69,14 @@ export effect function readDriveAccessContext(runtime: IAgentRuntime): ProviderR
 
 export effect function readDriveRecentContext(runtime: IAgentRuntime): ProviderResult!! {
   const client = agentDriveClient(runtime)
-  if (client === undefined) return EMPTY_RECENT
+  if (client === undefined) return emptyRecent()
   const outcome = try withVerifiedDriveGrant(client, undefined, false, scope => client.listFiles(
     { trashed: false, excludeFolders: true, orderBy: "viewedByMeTime desc", pageSize: DRIVE_RECENT_MAX_ITEMS },
     scope,
   ))
-  if (outcome.kind !== "ok") return EMPTY_RECENT
+  if (outcome.kind !== "ok") return emptyRecent()
   const bounded = outcome.value.files.slice(0, DRIVE_RECENT_MAX_ITEMS)
-  if (!driveProviderPayloadValid(bounded.length, false)) return EMPTY_RECENT
+  if (!driveProviderPayloadValid(bounded.length, false)) return emptyRecent()
   if (bounded.length === 0) {
     return {
       text: "Recent Google Drive files (metadata only): none.",
@@ -109,7 +109,7 @@ export const driveAccessProvider = defineProvider(driveAccessSpec, {
   cacheStable: false,
   cacheScope: "turn",
   get: async (runtime: IAgentRuntime, message: Memory, state) => {
-    if (!(await hasRoleAccess(runtime, message, "OWNER")) || !isOwnerAloneTurn(message, state)) return EMPTY_ACCESS
+    if (!(await hasRoleAccess(runtime, message, "OWNER")) || !isOwnerAloneTurn(message, state)) return emptyAccess()
     return runPromise(readDriveAccessContext(runtime))
   },
 })
@@ -121,7 +121,7 @@ export const driveRecentContextProvider = defineProvider(driveRecentContextSpec,
   cacheStable: false,
   cacheScope: "turn",
   get: async (runtime: IAgentRuntime, message: Memory, state) => {
-    if (!(await hasRoleAccess(runtime, message, "OWNER")) || !isOwnerAloneTurn(message, state)) return EMPTY_RECENT
+    if (!(await hasRoleAccess(runtime, message, "OWNER")) || !isOwnerAloneTurn(message, state)) return emptyRecent()
     return runPromise(readDriveRecentContext(runtime))
   },
 })
