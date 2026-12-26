@@ -171,3 +171,26 @@ it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseSched
     assert.include(malformedErr.reason, "malformed")
   })
 })
+
+it.effect(`Claim an anchor automatically only inside an active tick (spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries")`, effect () => {
+  const service = new SchedulingService()
+  const request = {
+    task: initialTask,
+    taskId: "dossier",
+    taskRevision: initialTask.revision,
+    anchorRevision: 1,
+  }
+  let insideTick: unknown = "unset"
+  service.registerTickHook({
+    id: "claimant",
+    onTick: async () => {
+      insideTick = await service.claim({ ...request, manual: false })
+    },
+  })
+  try tryPromise(async () => {
+    assert.strictEqual(await service.claim({ ...request, manual: true }), "RunManually")
+    assert.strictEqual(await service.claim({ ...request, manual: false }), "AnchorIneligible")
+    assert.deepStrictEqual(await service.runTick(15_000), { epoch: 1, hooksExecuted: 1 })
+    assert.strictEqual(insideTick, "ClaimAnchor")
+  })
+})
