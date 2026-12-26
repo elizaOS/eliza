@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { resourceNameText, resources } from "../src/host/resources.vibe"
+
+it("A resource name reads past its spelling", async () => {
+  assert.strictEqual(resourceNameText(" Store\u2066 "), "store")
+  assert.strictEqual(resourceNameText("LOOPBACK\u2069"), "loopback")
+  assert.strictEqual(resourceNameText("a_b"), "a_b")
+  assert.notStrictEqual(resourceNameText("a_b"), resourceNameText("a-b"))
+  const held = resources()
+  const released: string[] = []
+  held.acquire(" Store\u206a " as never, async () => { released.push("store") })
+  held.acquire("store\ufe0f" as never, async () => { released.push("again") })
+  await held.close()
+  assert.deepStrictEqual(released, ["store"])
+})
