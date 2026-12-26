@@ -283,9 +283,9 @@ effect function dispatchJournaledDm(
       const parsed =
         Schema.decodeUnknownEffect(DmReceiptPayload)(outcome.value) catch () => undefined
       journal =
-        parsed === undefined
+        parsed === undefined || parsed.dm_event_id.trim() === ""
           ? xObserveDmPart({ tag: "XDmOutcomeUnknown" }, journal)
-          : xObserveDmPart({ tag: "XDmAccepted", receiptId: parsed.dm_event_id }, journal)
+          : xObserveDmPart({ tag: "XDmAccepted", receiptId: parsed.dm_event_id.trim() }, journal)
     } else {
       const reason = Cause.findErrorOption(outcome.cause)
       const issue =

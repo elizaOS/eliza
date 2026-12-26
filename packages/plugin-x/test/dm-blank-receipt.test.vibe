@@ -1,0 +1,89 @@
+// spec/x/index.md, "The X direct-message journal retries only a confirmed transient refusal before any part was accepted"; spec/x/index.md, "Story: Do not repeat an X direct message that may already have reached the recipient"
+import { assert, it } from "@effect/vitest"
+import { connectXAccount, sealXCredential } from "../src/index.vibe"
+import { startLoopbackXServer, type RecordedXRequest } from "./support/x-loopback.ts"
+
+function mustSeal(raw: string) {
+  const sealed = sealXCredential(raw)
+  if (!sealed) {
+    return sealXCredential("fallback")!
+  }
+  return sealed
+}
+
+it.live(
+  "a DM send answered without a dm_event_id is delivery-unknown, never delivered",
+  () =>
+    effect {
+      let sentCount = 0
+      const server = try promise(() =>
+        startLoopbackXServer((req: RecordedXRequest) => {
+          if (req.path === "/2/users/me") {
+            return { body: { data: { id: "900", username: "eliza_x", name: "Eliza X" } } }
+          }
+          if (req.method === "POST" && req.path.includes("/2/dm_conversations/")) {
+            sentCount += 1
+            return { body: { data: {} } }
+          }
+          return { status: 404, body: { error: "not found" } }
+        }),
+      )
+
+      try ensuring(
+        effect {
+          const cache = new Map<string, unknown>()
+          const runtime = {
+            agentId: "00000000-0000-0000-0000-000000000001",
+            getCache: async (key: string) => cache.get(key),
+            setCache: async (key: string, value: unknown) => {
+              cache.set(key, value)
+              return true
+            },
+            deleteCache: async (key: string) => {
+              cache.delete(key)
+              return true
+            },
+            registerMessageConnector: () => undefined,
+          } as never
+          const conn = try connectXAccount(
+            runtime,
+            {
+              binding: { accountId: "acct-1", epoch: 1, auth: "XOauth" },
+              credentials: { kind: "oauth2", accessToken: mustSeal("tok-dm") },
+              policy: {
+                dryRun: false,
+                postsEnabled: true,
+                repliesEnabled: true,
+                directEnabled: true,
+                timelineActionsEnabled: true,
+              },
+              dmMode: "XDmAllowlist",
+              allowedSenders: new Set(["42"]),
+              pollSeconds: 60,
+              apiBaseUrl: server.baseUrl,
+            },
+            { allowLoopback: true, autoStartPoller: false },
+          )
+
+          let failed = false
+          conn.send({ source: "twitter", channelId: "42" }, { text: "hello" }, "dm-journal-blank") catch effect () => {
+            failed = true
+          }
+          try Effect.try(() => {
+            assert.strictEqual(failed, true)
+            assert.strictEqual(sentCount, 1)
+            assert.strictEqual(cache.get("dm-journal-blank"), "XIndeterminateWrite")
+          })
+
+          const replay = try conn.send({ source: "twitter", channelId: "42" }, { text: "hello" }, "dm-journal-blank")
+          try Effect.try(() => {
+            assert.strictEqual(replay.kind, "duplicate")
+            assert.strictEqual(sentCount, 1)
+          })
+
+          try conn.stop()
+        },
+        promise(() => server.close()),
+      )
+    },
+)
