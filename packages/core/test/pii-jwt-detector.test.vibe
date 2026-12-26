@@ -1,0 +1,43 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { detectPii } from "../src/index.vibe"
+
+it.effect('detectPii spans a JWT whose signature is empty, short, or padded (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', effect () => {
+  assert.deepStrictEqual(
+    detectPii("token eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsImVtYWlsIjoiYUBleGFtcGxlLmNvbSJ9.ZmFrZS1zaWduYXR1cmUtYnl0ZXMtMDEyMzQ1Njc4OQ end"),
+    [
+      {
+        kind: "jwt",
+        value: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsImVtYWlsIjoiYUBleGFtcGxlLmNvbSJ9.ZmFrZS1zaWduYXR1cmUtYnl0ZXMtMDEyMzQ1Njc4OQ",
+        start: 6,
+        end: 142,
+      },
+    ],
+  )
+  assert.deepStrictEqual(
+    detectPii("token eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyLTEyMyIsImVtYWlsIjoiYUBleGFtcGxlLmNvbSJ9. end"),
+    [
+      {
+        kind: "jwt",
+        value: "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ1c2VyLTEyMyIsImVtYWlsIjoiYUBleGFtcGxlLmNvbSJ9.",
+        start: 6,
+        end: 99,
+      },
+    ],
+  )
+  assert.deepStrictEqual(
+    detectPii("token eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyIn0=.ZmFrZS1zaWduYXR1cmUtYnl0ZXMtMDEyMzQ1Njc4OQ== end"),
+    [
+      {
+        kind: "jwt",
+        value: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyIn0=.ZmFrZS1zaWduYXR1cmUtYnl0ZXMtMDEyMzQ1Njc4OQ==",
+        start: 6,
+        end: 112,
+      },
+    ],
+  )
+  assert.deepStrictEqual(
+    detectPii("token eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTEyMyIsImVtYWlsIjoiYUBleGFtcGxlLmNvbSJ9 end"),
+    [],
+  )
+})
