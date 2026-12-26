@@ -1,0 +1,27 @@
+// spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
+import { assert, it } from "@effect/vitest"
+import { graphEntityNameId, graphEntityNameText } from "../src/index.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(graphEntityNameText("\u200b"), undefined)
+  assert.strictEqual(graphEntityNameText("\u2800"), undefined)
+  assert.strictEqual(graphEntityNameText("\uFFFC"), undefined)
+  assert.strictEqual(graphEntityNameText("\u{16FE4}"), undefined)
+  assert.strictEqual(graphEntityNameText("\u11A7"), undefined)
+  assert.strictEqual(graphEntityNameText("\u11FF"), undefined)
+  assert.strictEqual(graphEntityNameText("\u0301"), undefined)
+  assert.strictEqual(graphEntityNameText("\uFFFF"), undefined)
+  assert.strictEqual(graphEntityNameText("\uD800"), undefined)
+  assert.strictEqual(graphEntityNameText("\uE000"), undefined)
+  assert.strictEqual(graphEntityNameText("\u0378"), undefined)
+  assert.strictEqual(graphEntityNameText("e\u0301"), "e\u0301")
+  assert.strictEqual(graphEntityNameText("report\u200b"), "report")
+  assert.strictEqual(graphEntityNameText("Ana \u0301"), "Ana")
+})
+
+it("add no graph entity under a blank-rendering name", () => {
+  assert.strictEqual(graphEntityNameText("Ada Lovelace"), "Ada Lovelace")
+  assert.strictEqual(graphEntityNameText("\u200b"), undefined)
+  assert.strictEqual(graphEntityNameText("\u0301"), undefined)
+  assert.strictEqual(graphEntityNameId("entity-1"), "entity-1")
+})
