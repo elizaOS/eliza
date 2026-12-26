@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { savedNoteIdWritten } from "../src/views/host.vibe"
+
+it("No saved note id renders as nothing", () => {
+  assert.isFalse(savedNoteIdWritten("\u200b"))
+  assert.isTrue(savedNoteIdWritten("note-1"))
+})
