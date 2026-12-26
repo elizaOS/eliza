@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay, statedNetworkWindow } from "../src/dates.vibe"
+
+it.effect("a day of the month stated with the wrong ordinal suffix is not read as that day", effect () => {
+  const today = isoEpochDay("2026-10-14")
+  assert.strictEqual(statedNetworkWindow("away from 14st", today).begins, -1)
+  assert.strictEqual(statedNetworkWindow("away from 1th", today).begins, -1)
+  assert.strictEqual(statedNetworkWindow("away from 11st", today).begins, -1)
+  assert.strictEqual(statedNetworkWindow("away from 21th", today).begins, -1)
+  assert.strictEqual(statedNetworkWindow("away from 14th", today).begins, statedNetworkWindow("away from the 14th", today).begins)
+  assert.strictEqual(statedNetworkWindow("away from 1st", today).begins >= 0, true)
+  assert.strictEqual(statedNetworkWindow("away from 11th", today).begins >= 0, true)
+  assert.strictEqual(statedNetworkWindow("away from 21st", today).begins >= 0, true)
+  assert.strictEqual(statedNetworkWindow("away from 23rd", today).begins >= 0, true)
+  assert.strictEqual(statedNetworkWindow("away from the 14", today).begins, statedNetworkWindow("away from 14th", today).begins)
+})
