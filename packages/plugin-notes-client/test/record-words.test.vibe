@@ -1,0 +1,94 @@
+// spec/notes/read.md, "Story: Search private notes and share only what I select"; spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"; spec/notes/client.md, "Story: Read and save a note under the current connection"
+import { assert, it } from "@effect/vitest"
+import { createNotesClient, decodeDocument, noteOriginKey, readNotesDocumentWords, readNotesOperationWords, readNotesRequestWords, readNotesSnapshotWords, readNotesWord } from "../src/index.vibe"
+
+it.effect("One reader for the words a Notes read and record carry", effect () => {
+  for (const [written, word] of [
+    ["Notes Query", "notes_query"],
+    ["NOTES-READ-SELECTED", "notes_read_selected"],
+    ["TITLE", "title"],
+    ["LATEST", "latest"],
+    ["CREATED", "created"],
+    ["UPDATED", "updated"],
+    ["TEXT", "text"],
+    ["LIST", "list"],
+    ["VOICE", "voice"],
+    ["LINK", "link"],
+    ["YELLOW", "yellow"],
+    ["GREEN", "green"],
+    ["ROSE", "rose"],
+    ["SLATE", "slate"],
+    ["REPLACE", "replace"],
+    ["APPEND", "append"],
+    ["BODY", "body"],
+    ["ITEM", "item"],
+    ["CHECKLIST", "checklist"],
+    ["VoiceLine", "voice-line"],
+    ["VOICE SUMMARY", "voice-summary"],
+    ["Voice_Action", "voice-action"],
+    ["LINK CLIP", "link-clip"],
+    ["NotesState", "notes-state"],
+    ["EVENT", "event"],
+    ["REMINDER", "reminder"],
+  ]) assert.strictEqual(readNotesWord(written), word)
+  for (const word of ["rainbow", "remove", "all", "entry", "home", "notes", "sensitive", "no-match", "title-match", "invalid_request", "not_current", "get-notes", "delete-note", ""]) assert.strictEqual(readNotesWord(word), word)
+  for (const word of ["notes_query", "notes_read_selected", "title", "latest", "created", "updated", "text", "list", "voice", "link", "yellow", "green", "rose", "slate", "replace", "append", "body", "item", "checklist", "voice-line", "voice-summary", "voice-action", "link-clip", "notes-state", "event", "reminder"]) assert.strictEqual(readNotesWord(word), word)
+  assert.strictEqual(readNotesWord(undefined), "")
+  assert.strictEqual(readNotesWord(503), "")
+  assert.strictEqual(noteOriginKey("EVENT" as never, "occ-1:occ:-2"), "event:occ-1")
+  assert.deepStrictEqual(readNotesOperationWords({
+    type: "Notes Query", query: { kind: "TITLE", text: "LATEST" },
+  }), { type: "notes_query", query: { kind: "title", text: "LATEST" } })
+  assert.deepStrictEqual(readNotesOperationWords({
+    type: "notes-read-selected", target: { sourceId: "TITLE", noteId: "LATEST" },
+  }), { type: "notes_read_selected", target: { sourceId: "TITLE", noteId: "LATEST" } })
+  assert.deepStrictEqual(readNotesSnapshotWords({
+    notes: [{ id: "note-1", title: "YELLOW", body: "VOICE", color: "Yellow",
+      format: { kind: "VOICE", data: { kind: "TEXT", action: "APPEND", lines: [{ s: "speaker", t: "LINK" }] } } }],
+    trash: [{ note: { id: "note-2", title: "ROSE", color: "ROSE" }, deletedAt: "2026-12-01T00:00:00.000Z" }],
+    creations: { YELLOW: "note-1" },
+  }), {
+    notes: [{ id: "note-1", title: "YELLOW", body: "VOICE", color: "yellow",
+      format: { kind: "voice", data: { kind: "TEXT", action: "APPEND", lines: [{ s: "speaker", t: "LINK" }] } } }],
+    trash: [{ note: { id: "note-2", title: "ROSE", color: "rose" }, deletedAt: "2026-12-01T00:00:00.000Z" }],
+    creations: { YELLOW: "note-1" },
+  })
+  assert.deepStrictEqual(readNotesDocumentWords({
+    records: [{ id: "note-1", kind: "LIST", title: "TEXT", mood: "YELLOW", properties: { kind: "VOICE" } }],
+    imported: { source: "NotesState" },
+  }), {
+    records: [{ id: "note-1", kind: "list", title: "TEXT", mood: "YELLOW", properties: { kind: "VOICE" } }],
+    imported: { source: "notes-state" },
+  })
+  assert.deepStrictEqual(readNotesRequestWords({
+    title: "YELLOW", color: "SLATE", format: { kind: "LINK", data: { clips: ["TEXT"] } },
+    textEdit: { action: "REPLACE", field: "BODY", oldText: "APPEND", newText: "TITLE" },
+    authoredEdit: { action: "Append", field: "Voice Line", text: "CHECKLIST" },
+  }), {
+    title: "YELLOW", color: "slate", format: { kind: "link", data: { clips: ["TEXT"] } },
+    textEdit: { action: "replace", field: "body", oldText: "APPEND", newText: "TITLE" },
+    authoredEdit: { action: "append", field: "voice-line", text: "CHECKLIST" },
+  })
+  assert.deepStrictEqual(readNotesRequestWords({ authoredEdit: { action: "REMOVE", field: "CHECKLIST", index: 0, expectedText: "TEXT" } }),
+    { authoredEdit: { action: "REMOVE", field: "checklist", index: 0, expectedText: "TEXT" } })
+
+  const document = try decodeDocument(JSON.stringify({
+    version: 2, collectionId: "123e4567-e89b-42d3-a456-426614174000",
+    records: [{ id: "note-1", kind: "VOICE", title: "TEXT", mood: "YELLOW" }], deleted: [],
+  }))
+  assert.strictEqual(document.records[0]?.kind, "voice")
+  assert.strictEqual(document.records[0]?.title, "TEXT")
+
+  const client = createNotesClient({
+    fetch: async () => ({ success: true, data: {
+      notes: [{ id: "note-1", title: "YELLOW", body: "VOICE", color: "GREEN",
+        format: { kind: "LIST", data: { items: [{ t: "TEXT", done: false }] } },
+        createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" }],
+      revision: 1,
+    } }),
+  } as never)
+  const state = try tryPromise(() => client.readState())
+  assert.strictEqual(state.notes[0]?.color, "green")
+  assert.strictEqual(state.notes[0]?.format?.kind, "list")
+  assert.strictEqual(state.notes[0]?.title, "YELLOW")
+})

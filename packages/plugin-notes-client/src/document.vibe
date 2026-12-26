@@ -1,4 +1,5 @@
 // spec/notes/read.md, "Local title and chronology selection is distinct from sharing"
+import { readNotesDocumentWords } from "./record-words.vibe"
 const Records = Schema.Array(Schema.StructWithRest(
   Schema.Struct({
     id: Schema.String.check(Schema.isMinLength(1)),
@@ -16,7 +17,15 @@ const Document = Schema.Struct({
   deleted: Schema.Array(Schema.Unknown),
 })
 
-export const decodeDocument = Schema.decodeUnknownEffect(Schema.fromJsonString(Document))
+const decodeDocumentValue = Schema.decodeUnknownEffect(Document)
+
+export function decodeDocument(text: string) {
+  try {
+    return decodeDocumentValue(readNotesDocumentWords(JSON.parse(text) as unknown))
+  } catch {
+    return decodeDocumentValue(undefined)
+  }
+}
 export type Note = typeof Records.Type[number]
 
 module browser {
