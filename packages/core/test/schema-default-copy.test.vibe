@@ -1,0 +1,30 @@
+// spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked"
+import { assert, it } from "@effect/vitest"
+import { validateSchema, type JsonSchema } from "../src/actions/validate-tool-args.vibe"
+
+it("hands each caller its own copy of a schema default", () => {
+  const schema: JsonSchema = {
+    type: "object",
+    properties: {
+      tags: { type: "array", items: { type: "string" }, default: ["a"] },
+      opts: {
+        type: "object",
+        properties: { n: { type: "integer" } },
+        default: { n: 1 },
+      },
+    },
+    required: [],
+  }
+  const first = validateSchema(schema, {}, "", []) as {
+    tags: string[]
+    opts: { n: number }
+  }
+  first.tags.push("mutated")
+  first.opts.n = 99
+  const second = validateSchema(schema, {}, "", []) as {
+    tags: string[]
+    opts: { n: number }
+  }
+  assert.deepStrictEqual(second, { tags: ["a"], opts: { n: 1 } })
+  assert.deepStrictEqual(schema.properties?.tags?.default, ["a"])
+})
