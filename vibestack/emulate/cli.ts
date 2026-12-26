@@ -170,7 +170,8 @@ function parseHeaderFlags(rawHeaders: readonly string[]): Record<string, string>
 }
 
 function parseBodyFlag(raw: string | undefined): unknown {
-  if (raw === undefined || raw.trim() === "") return undefined;
+  if (raw === undefined) return undefined;
+  if (raw.trim() === "") throw new CliUsageError("--body must not be blank");
   return tryParseJsonHeuristic(raw, { primitives: true });
 }
 
