@@ -1,0 +1,13 @@
+// spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
+import { assert, it } from "@effect/vitest"
+import { parseJudgeResponse } from "../src/verification.vibe"
+
+it.effect('reads a judge verdict fenced as JSON in any case (spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly")', effect () => {
+  const verdict = '{"passed":true,"summary":"evidence holds","satisfied":["criterion"],"missing":[]}'
+  const upper = try parseJudgeResponse("```JSON\n" + verdict + "\n```")
+  const mixed = try parseJudgeResponse("```Json\n" + verdict + "\n```")
+  const lower = try parseJudgeResponse("```json\n" + verdict + "\n```")
+  assert.strictEqual(upper.passed, true)
+  assert.strictEqual(mixed.summary, "evidence holds")
+  assert.strictEqual(lower.passed, true)
+})
