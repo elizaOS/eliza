@@ -469,14 +469,18 @@ export class VideoService extends Service {
   }
 
   async #resolveCacheDir(): Promise<string> {
-    if (this.#configuredCacheDir !== undefined) {
-      await ensureDir(this.#configuredCacheDir)
-      return this.#configuredCacheDir
+    try {
+      if (this.#configuredCacheDir !== undefined) {
+        await ensureDir(this.#configuredCacheDir)
+        return this.#configuredCacheDir
+      }
+      if (this.#ephemeralCacheDir === undefined) {
+        this.#ephemeralCacheDir = await createTempCacheDir()
+      }
+      return this.#ephemeralCacheDir
+    } catch (cause) {
+      throw new VideoFailure({ reason: "Video cache directory could not be prepared.", cause })
     }
-    if (this.#ephemeralCacheDir === undefined) {
-      this.#ephemeralCacheDir = await createTempCacheDir()
-    }
-    return this.#ephemeralCacheDir
   }
 
   async #runCachedBytes(
