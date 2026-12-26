@@ -15,6 +15,11 @@ const SHARED_THRESHOLD = 4096;
 /** A file a tool reads: its text, and what of the text decides the run, which is what the run is remembered under. */
 export interface Input { text: string; key: string; sharedKey?: string; binaryFrom?: string }
 
+/** A usable core cap: a positive whole number, otherwise 1 (Math.max(1, NaN) is NaN, which would request NaN slots). */
+export function actionMaxCores(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) && value >= 1 ? Math.floor(value) : 1;
+}
+
 export interface ActOptions {
   maxCores?: number;
   /** Run the tool even where a kept run answers, and keep the new run in its place: for a kept run its reader found unreadable. */
@@ -213,7 +218,7 @@ export async function act(memory: Memory, tool: keyof typeof TOOLS, args: string
     const env = isolated ? isolatedEnv() : undefined;
     const priority = tool === "quint" || tool === "simulator" ? 0 : 2;
     const flags = isolated ? ["--no-global-search-paths"] : [];
-    const maxCores = tool === "dafny" && args[0] === "verify" ? Math.max(1, options?.maxCores ?? 1) : 1;
+    const maxCores = tool === "dafny" && args[0] === "verify" ? actionMaxCores(options?.maxCores) : 1;
     const coresIdx = maxCores > 1 ? args.indexOf("--cores") : -1;
     const execArgs = selected
       ? [...flags, selected, ...args]
