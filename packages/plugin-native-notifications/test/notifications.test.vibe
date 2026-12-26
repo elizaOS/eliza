@@ -29,6 +29,7 @@ function makeRow(index: number, overrides: Partial<NoticeRow> = {}): NoticeRow {
 
 function createFakeNotificationsBridge(options: {
   readonly mirror?: Partial<MirrorStatus>
+  readonly mirrorUnavailable?: boolean
   readonly rows?: readonly NoticeRow[]
 } = {}) {
   const calls = { list: 0, open: 0, dismiss: 0 }
@@ -59,7 +60,10 @@ function createFakeNotificationsBridge(options: {
     withdrawWorkflowApproval: async () => ({}),
     status: async () => ({ appEnabled: true, permissionGranted: true, interruption: "all", channels: [], scope: "owner" }),
     openChannelSettings: async () => ({}),
-    crossAppStatus: async () => mirrorStatus,
+    crossAppStatus: async () => {
+      if (options.mirrorUnavailable) throw new Error("No notification access on this host")
+      return mirrorStatus
+    },
     notificationApps: async () => ({ apps: [{ packageName: "com.chat", label: "ChatApp" }] }),
     setNotificationPolicy: async () => mirrorStatus,
     resumeCrossApp: async () => mirrorStatus,
@@ -156,7 +160,7 @@ it.effect(`Mirror withholds rows when paused or locked and refuses partial outpu
     atLimitReturnedRows: atLimitResult.items.length,
   }, {
     pausedOutcome: "MirrorWithheld",
-    pausedListCalls: 0,
+    pausedListCalls: 1,
     lockedOutcome: "MirrorWithheld",
     lockedListCalls: 0,
     lockedAction: "open",
@@ -164,5 +168,60 @@ it.effect(`Mirror withholds rows when paused or locked and refuses partial outpu
     overLimitReturnedRows: 0,
     atLimitOutcome: "MirrorRows",
     atLimitReturnedRows: 100,
+  })
+})
+
+it.effect('Own notices stay listable and actionable while the cross-app mirror is paused or unavailable, and external rows stay withheld (spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current")', effect () => {
+  const own = makeRow(1, { source: "own", appLabel: "Eliza", title: "Agent done", text: "Your task finished" })
+  const external = makeRow(2, { appLabel: "ChatApp", title: "Message 2", text: "Private text 2" })
+
+  const paused = createFakeNotificationsBridge({ mirror: { paused: true }, rows: [own, external] })
+  const pausedListed = try listMirroredNotifications({ unlocked: true, foreground: true }, paused.client)
+  const pausedOwnDismissed = try actOnMirroredNotification({ row: own, action: "dismiss", context: { unlocked: true, foreground: true } }, paused.client)
+  const pausedExternalRefused = actOnMirroredNotification({ row: external, action: "open", context: { unlocked: true, foreground: true } }, paused.client) catch (error) =>
+    error instanceof MirrorActionRefused ? error.action : "unexpected"
+
+  const unavailable = createFakeNotificationsBridge({ mirrorUnavailable: true, rows: [own, external] })
+  const unavailableListed = try listMirroredNotifications({ unlocked: true, foreground: true }, unavailable.client)
+  const unavailableOwnOpened = try actOnMirroredNotification({ row: own, action: "open", context: { unlocked: true, foreground: true } }, unavailable.client)
+  const lockedListed = try listMirroredNotifications({ unlocked: false, foreground: true }, unavailable.client)
+
+  const healthyOverLimit = createFakeNotificationsBridge({ rows: [own, ...Array.from({ length: 100 }, (_, idx) => makeRow(idx + 2))] })
+  const healthyOverLimitListed = try listMirroredNotifications({ unlocked: true, foreground: true }, healthyOverLimit.client)
+
+  try equal({
+    pausedOutcome: pausedListed.outcome,
+    pausedTitles: pausedListed.items.map((item) => item.title),
+    pausedTotalRows: pausedListed.totalRows,
+    pausedOwnDismissed: pausedOwnDismissed.action,
+    pausedExternalRefused,
+    pausedCalls: paused.calls,
+    unavailableOutcome: unavailableListed.outcome,
+    unavailableTitles: unavailableListed.items.map((item) => item.title),
+    unavailableTotalRows: unavailableListed.totalRows,
+    unavailableOwnOpened: unavailableOwnOpened.action,
+    lockedOutcome: lockedListed.outcome,
+    lockedItems: lockedListed.items.length,
+    unavailableCalls: unavailable.calls,
+    healthyOverLimitOutcome: healthyOverLimitListed.outcome,
+    healthyOverLimitTitles: healthyOverLimitListed.items.map((item) => item.title),
+    healthyOverLimitTotalRows: healthyOverLimitListed.totalRows,
+  }, {
+    pausedOutcome: "MirrorRows",
+    pausedTitles: ["Agent done"],
+    pausedTotalRows: 1,
+    pausedOwnDismissed: "dismiss",
+    pausedExternalRefused: "open",
+    pausedCalls: { list: 1, open: 0, dismiss: 1 },
+    unavailableOutcome: "MirrorRows",
+    unavailableTitles: ["Agent done"],
+    unavailableTotalRows: 1,
+    unavailableOwnOpened: "open",
+    lockedOutcome: "MirrorWithheld",
+    lockedItems: 0,
+    unavailableCalls: { list: 1, open: 1, dismiss: 0 },
+    healthyOverLimitOutcome: "MirrorRows",
+    healthyOverLimitTitles: ["Agent done"],
+    healthyOverLimitTotalRows: 1,
   })
 })

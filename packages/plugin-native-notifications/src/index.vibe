@@ -60,21 +60,37 @@ export effect function listMirroredNotifications(
   context: MirrorDisplayContext,
   device: NoticesClient = noticesClient(),
 ): MirroredNotificationsResult!Cause.UnknownError {
-  const status = try tryPromise(() => device.mirrorStatus())
-  const fence = noticeFenceFromStatus(status, context)
-  if (mirrorListOutcome(fence, 0) !== "MirrorRows") {
+  if (!context.unlocked || !context.foreground) {
     return { outcome: "MirrorWithheld", items: [], scope: "", totalRows: 0 }
   }
+  const status = tryPromise(() => device.mirrorStatus()) catch () => undefined
   const listed = try tryPromise(() => device.list())
-  const outcome = mirrorListOutcome(fence, listed.items.length)
+  const previewsEnabled = context.previewsEnabled !== false
+  const project = (row: NoticeRow, preview: boolean) => {
+    const access = context.rowAccess === undefined ? defaultRowAccess(row) : context.rowAccess(row)
+    return projectNoticePreview(row, access, preview)
+  }
+  if (status === undefined || mirrorListOutcome(noticeFenceFromStatus(status, context), 0) !== "MirrorRows") {
+    const own = listed.items.filter((row) => row.source === "own")
+    if (own.length === 0) {
+      return { outcome: "MirrorWithheld", items: [], scope: "", totalRows: 0 }
+    }
+    if (own.length > 100) {
+      return { outcome: "MirrorOverLimit", items: [], scope: listed.scope, totalRows: own.length }
+    }
+    return { outcome: "MirrorRows", items: own.map((row) => project(row, previewsEnabled)), scope: listed.scope, totalRows: own.length }
+  }
+  const outcome = mirrorListOutcome(noticeFenceFromStatus(status, context), listed.items.length)
+  if (outcome === "MirrorOverLimit") {
+    const own = listed.items.filter((row) => row.source === "own")
+    if (own.length > 0 && own.length <= 100) {
+      return { outcome: "MirrorRows", items: own.map((row) => project(row, previewsEnabled)), scope: listed.scope, totalRows: own.length }
+    }
+  }
   if (outcome !== "MirrorRows") {
     return { outcome, items: [], scope: listed.scope, totalRows: listed.items.length }
   }
-  const previewsEnabled = context.previewsEnabled !== false
-  const items = listed.items.map((row) => {
-    const access = context.rowAccess === undefined ? defaultRowAccess(row) : context.rowAccess(row)
-    return projectNoticePreview(row, access, appAllowsPreview(status, row, previewsEnabled))
-  })
+  const items = listed.items.map((row) => project(row, appAllowsPreview(status, row, previewsEnabled)))
   return { outcome, items, scope: listed.scope, totalRows: listed.items.length }
 }
 
@@ -82,10 +98,16 @@ export effect function actOnMirroredNotification(
   input: { readonly row: NoticeRow; readonly action: "open" | "dismiss"; readonly context: MirrorDisplayContext },
   device: NoticesClient = noticesClient(),
 ) {
-  const status = try tryPromise(() => device.mirrorStatus())
-  const fence = noticeFenceFromStatus(status, input.context)
-  if (mirrorListOutcome(fence, 1) !== "MirrorRows") {
-    throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
+  if (input.row.source === "own") {
+    if (!input.context.unlocked || !input.context.foreground) {
+      throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
+    }
+  } else {
+    const status = try tryPromise(() => device.mirrorStatus())
+    const fence = noticeFenceFromStatus(status, input.context)
+    if (mirrorListOutcome(fence, 1) !== "MirrorRows") {
+      throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
+    }
   }
   const ref = { id: input.row.id, revision: input.row.revision, source: input.row.source }
   if (input.action === "open") {
