@@ -939,6 +939,10 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(iosFeatureCheck(runtime).intentCount >= 4, true)
         assert.strictEqual(findIosAppIntent("com.apple.shortcuts.run")?.bundleId, "com.apple.shortcuts")
         assert.strictEqual(selectOcrProvider(runtime), undefined)
+        const ocrScope = {}
+        registerOcrProvider({ name: "a-ocr-nan", priority: Number.NaN, isAvailable: () => true, recognize: async () => ({ provider: "a-ocr-nan", lines: [], text: "" }) }, ocrScope)
+        registerOcrProvider({ name: "z-ocr-high", priority: 100, isAvailable: () => true, recognize: async () => ({ provider: "z-ocr-high", lines: [], text: "" }) }, ocrScope)
+        assert.strictEqual(selectOcrProvider(ocrScope)?.name, "z-ocr-high")
         assert.strictEqual(axNode.label, "[REDACTED_SECURE_FIELD]")
         assert.strictEqual(capabilities.valid, true)
         assert.ok(capabilityMatrixSummary().have >= 20)
