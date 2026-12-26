@@ -436,7 +436,7 @@ effect function canExecuteApproval(approvals: Approvals, request: ApprovalReques
     const allowedRoles = (
       matchingTask.metadata?.approvalRequest as Record<string, unknown>
     )?.allowedRoles as string[] | undefined
-    if (!allowedRoles || allowedRoles.length === 0) return true
+    if (!Array.isArray(allowedRoles) || allowedRoles.length === 0) return false
     const room = try foreign(() => runtime.getRoom(message.roomId))
     if (!room?.worldId) return true
     const senderRole = try checkSenderRole(runtime, message)
