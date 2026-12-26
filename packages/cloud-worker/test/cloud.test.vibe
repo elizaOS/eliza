@@ -6781,8 +6781,123 @@ module node {
     }
   }
 
+  export async function googleMutationPostWriteUncertain() {
+    const fixture = await openBackupDatabase()
+    try {
+      const owner = await Effect.runPromise(Effect.provide(
+        signInWithProof(fixture.db, { provider: "email", subject: "uncertain-owner@example.test", email: "uncertain-owner@example.test" }),
+        SecureRandom.layerWebCrypto
+      ))
+      const web = "https://app.example.test"
+      const api = "https://api.example.test"
+      const key = "11".repeat(32)
+      const subject = "uncertain-google-subject"
+      const grant = "11223344-5566-4777-8888-99aabbccddee"
+      const nonce = Buffer.alloc(12)
+      const cipher = createCipheriv("aes-256-gcm", Buffer.from(key, "hex"), nonce)
+      cipher.setAAD(Buffer.from(JSON.stringify(["cloud-google-token-v1", api, owner.account.id, subject, true, true, "trash_mail", "write_calendar"])))
+      const encrypted = Buffer.concat([nonce, cipher.update("fixture-refresh"), cipher.final(), cipher.getAuthTag()]).toString("hex")
+      await fixture.db.query(
+        "INSERT INTO cloud_google_connections (account_id, id, subject, email, mail, calendar, send_mail, trash_mail, write_calendar, refresh_cipher) VALUES ($1, $2, $3, $4, true, true, false, true, true, $5)",
+        [owner.account.id, grant, subject, "uncertain-owner@example.test", encrypted]
+      )
+      const env = {
+        PUBLIC_API_ORIGIN: api,
+        WEB_ORIGIN: web,
+        GOOGLE_CLIENT_ID: "fixture-client",
+        GOOGLE_CLIENT_SECRET: "fixture-secret",
+        GOOGLE_CONNECT_TOKEN_KEY: key,
+      }
+      const trashOp = "a1000000-0000-4000-8000-000000000001"
+      const createNetOp = "a1000000-0000-4000-8000-000000000002"
+      const createJsonOp = "a1000000-0000-4000-8000-000000000003"
+      const deleteJsonOp = "a1000000-0000-4000-8000-000000000004"
+      const createOkOp = "a1000000-0000-4000-8000-000000000005"
+      const createNetId = createNetOp.replaceAll("-", "")
+      const createJsonId = createJsonOp.replaceAll("-", "")
+      const createOkId = createOkOp.replaceAll("-", "")
+      let deleteReads = 0
+      const providerFetch: typeof fetch = async (input, init) => {
+        const request = new Request(input, init)
+        const url = new URL(request.url)
+        if (url.href === "https://oauth2.googleapis.com/token") {
+          return Response.json({
+            access_token: "fixture-access",
+            scope: "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/calendar.events.owned",
+          })
+        }
+        if (url.pathname === "/gmail/v1/users/me/messages/selected-mail" && request.method === "GET") {
+          return Response.json({ id: "selected-mail", historyId: "789", labelIds: ["INBOX"] })
+        }
+        if (url.pathname === "/gmail/v1/users/me/messages/selected-mail/trash" && request.method === "POST") {
+          return new Response("not-json", { status: 200, headers: { "content-type": "application/json" } })
+        }
+        if (url.pathname === "/calendar/v3/calendars/primary/events" && request.method === "POST") {
+          return Response.json({ ok: true })
+        }
+        if (url.pathname === `/calendar/v3/calendars/primary/events/${createNetId}` && request.method === "GET") {
+          throw new TypeError("readback network failure")
+        }
+        if (url.pathname === `/calendar/v3/calendars/primary/events/${createJsonId}` && request.method === "GET") {
+          return new Response("not-json", { status: 200, headers: { "content-type": "application/json" } })
+        }
+        if (url.pathname === `/calendar/v3/calendars/primary/events/${createOkId}` && request.method === "GET") {
+          return Response.json({
+            id: createOkId, etag: '"v2"', status: "confirmed", eventType: "default", organizer: { self: true },
+            summary: "Dentist", location: "Clinic",
+            start: { dateTime: "2026-12-02T10:00:00.000Z" }, end: { dateTime: "2026-12-02T11:00:00.000Z" },
+          })
+        }
+        if (url.pathname === "/calendar/v3/calendars/primary/events/event-delete" && request.method === "GET") {
+          deleteReads += 1
+          if (deleteReads === 1) {
+            return Response.json({
+              id: "event-delete", etag: '"v1"', status: "confirmed", eventType: "default", organizer: { self: true },
+              summary: "Dentist", location: "Clinic",
+              start: { dateTime: "2026-12-02T10:00:00.000Z" }, end: { dateTime: "2026-12-02T11:00:00.000Z" },
+            })
+          }
+          return new Response("not-json", { status: 200, headers: { "content-type": "application/json" } })
+        }
+        if (url.pathname === "/calendar/v3/calendars/primary/events/event-delete" && request.method === "DELETE") {
+          return new Response(null, { status: 204 })
+        }
+        return Response.json({ error: "unexpected fixture request" }, { status: 500 })
+      }
+      const post = async (path: string, payload: object) => {
+        const response = await googleRequest(new Request(api + "/api/v1/eliza/google/" + path, {
+          method: "POST",
+          headers: { origin: web, "content-type": "application/json" },
+          body: JSON.stringify({ accountId: owner.account.id, grantId: grant, ...payload }),
+        }), env, fixture.db, owner.account.id, providerFetch)
+        return [response.status, await response.json()] as const
+      }
+      const appointment = { title: "Dentist", startAt: "2026-12-02T10:00:00.000Z", endAt: "2026-12-02T11:00:00.000Z", location: "Clinic" }
+      const trashInvalidJson = await post("gmail/trash", { operationId: trashOp, messageId: "selected-mail", version: "789" })
+      const createReadbackNetwork = await post("calendar/change", { operationId: createNetOp, action: "create", event: appointment })
+      const createReadbackInvalidJson = await post("calendar/change", { operationId: createJsonOp, action: "create", event: appointment })
+      const deleteReadbackInvalidJson = await post("calendar/change", { operationId: deleteJsonOp, action: "delete", id: "event-delete", version: '"v1"' })
+      const createOk = await post("calendar/change", { operationId: createOkOp, action: "create", event: appointment })
+      const recorded = await fixture.db.query<{ operation_id: string; provider_id: string | null }>(
+        "SELECT operation_id, provider_id FROM cloud_google_operations WHERE account_id = $1 ORDER BY operation_id",
+        [owner.account.id]
+      )
+      return {
+        trashInvalidJson,
+        createReadbackNetwork,
+        createReadbackInvalidJson,
+        deleteReadbackInvalidJson,
+        createOkStatus: createOk[0],
+        recorded: recorded.rows.map((row) => [row.operation_id, row.provider_id]),
+        expectedRecorded: [[trashOp, null], [createNetOp, null], [createJsonOp, null], [deleteJsonOp, null], [createOkOp, createOkId]],
+      }
+    } finally {
+      await fixture.close()
+    }
+  }
+
 }
-import { decideForSignedInAccount, forwardedHref, nativeGoogleFixture, openGoogleMountConnector, readMailThroughClient, readOnlyOutcome, readSelectedAttachment } from node
+import { decideForSignedInAccount, forwardedHref, googleMutationPostWriteUncertain, nativeGoogleFixture, openGoogleMountConnector, readMailThroughClient, readOnlyOutcome, readSelectedAttachment } from node
 
 it.live('A reviewed link decision stays within the current account and candidates (spec/cloud/index.md, "Story: Ask for a bounded decision about a browser page")', () => effect {
   const result = try tryPromise(() => decideForSignedInAccount())
@@ -6939,3 +7054,26 @@ it.live('Read complete mail text, open the selected named attachment, watch for 
     },
   ))
 }, 120_000)
+
+it.live('Report post-write response or readback failures on Trash and Calendar mutations as outcome unknown (spec/cloud/index.md, "Trash and calendar changes require their own permissions")', () => effect {
+  const got = try tryPromise(() => googleMutationPostWriteUncertain())
+  const uncertain = [409, { error: "google_action_outcome_unknown" }] as const
+  try check(() => assert.deepStrictEqual(
+    {
+      trashInvalidJson: got.trashInvalidJson,
+      createReadbackNetwork: got.createReadbackNetwork,
+      createReadbackInvalidJson: got.createReadbackInvalidJson,
+      deleteReadbackInvalidJson: got.deleteReadbackInvalidJson,
+      createOkStatus: got.createOkStatus,
+      recorded: got.recorded,
+    },
+    {
+      trashInvalidJson: uncertain,
+      createReadbackNetwork: uncertain,
+      createReadbackInvalidJson: uncertain,
+      deleteReadbackInvalidJson: uncertain,
+      createOkStatus: 200,
+      recorded: got.expectedRecorded,
+    }
+  ))
+}, 30_000)

@@ -539,7 +539,8 @@ effect function changeTrash(request: Request, env: GoogleEnv, db: Client, accoun
   if (!(try claim(db, account, action.grantId, action.operationId, kind, hash, action.undoOf))) throw new OperationUncertain()
   const response = http(endpoint + (action.undoOf ? "/untrash" : "/trash"), { access, method: "POST" }) catch effect () => { throw new OperationUncertain() }
   if (!ok(response.status)) throw new OperationUncertain()
-  const changed = Schema.decodeUnknownOption(TrashEvidence)(try timeout(response.json, "10 seconds"))
+  const changedRaw = timeout(response.json, "10 seconds") catch effect () => { throw new OperationUncertain() }
+  const changed = Schema.decodeUnknownOption(TrashEvidence)(changedRaw)
   if (Option.isNone(changed) || changed.value.id !== action.messageId || Boolean(changed.value.labelIds?.includes("TRASH")) === Boolean(action.undoOf)) throw new OperationUncertain()
   return try finish(db, account, action.operationId, action.messageId, changed.value.historyId)
 }
@@ -619,19 +620,21 @@ effect function changeCalendar(request: Request, env: GoogleEnv, db: Client, acc
   }) catch effect () => { throw new OperationUncertain() }
   if (response.status === 412) throw new ItemChanged()
   if (!ok(response.status)) throw new OperationUncertain()
-  const readback = try http(item, { access })
+  const readback = http(item, { access }) catch effect () => { throw new OperationUncertain() }
   if (deleting) {
     if (!eventId) throw new OperationUncertain()
     if (readback.status !== 404 && readback.status !== 410) {
       if (!ok(readback.status)) throw new OperationUncertain()
-      const deleted = Schema.decodeUnknownOption(CalendarTombstone)(try timeout(readback.json, "10 seconds"))
+      const deletedRaw = timeout(readback.json, "10 seconds") catch effect () => { throw new OperationUncertain() }
+      const deleted = Schema.decodeUnknownOption(CalendarTombstone)(deletedRaw)
       if (Option.isNone(deleted) || deleted.value.id !== eventId) throw new OperationUncertain()
     }
     try cancelChangedReminders(db, account, action.grantId, eventId, null, Boolean(action.seriesFor))
     return try finish(db, account, action.operationId, eventId)
   }
   if (!ok(readback.status)) throw new OperationUncertain()
-  const saved = Schema.decodeUnknownOption(CalendarEvidence)(try timeout(readback.json, "10 seconds"))
+  const savedRaw = timeout(readback.json, "10 seconds") catch effect () => { throw new OperationUncertain() }
+  const saved = Schema.decodeUnknownOption(CalendarEvidence)(savedRaw)
   if (Option.isNone(saved) || saved.value.id !== eventId || !draft || saved.value.status !== "confirmed" ||
       saved.value.summary !== draft.title || (saved.value.location ?? "") !== draft.location ||
       (seriesRules && JSON.stringify(seriesRules) !== JSON.stringify(saved.value.recurrence)) ||
