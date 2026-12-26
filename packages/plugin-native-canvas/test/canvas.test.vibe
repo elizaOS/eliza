@@ -205,3 +205,27 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
     wrongIdPush: "PushCanvasUi",
   })
 })
+
+module node {
+  import { readFileSync } from "node:fs"
+
+  export function canvasBaseAboveWebGuards(): Record<string, boolean> {
+    const ios = readFileSync(new URL("../ios/Sources/CanvasPlugin/CanvasPlugin.swift", import.meta.url), "utf8")
+    return {
+      baseImageIsSubview: ios.includes("imageView.image = image"),
+      baseImageIgnoresTouch: ios.includes("imageView.isUserInteractionEnabled = false"),
+      layersStayAboveBaseImage: ios.includes("let insertIdx = canvas.webView != nil ? index + 2 : index + 1"),
+      baseNotDrawnBelowSubviews: !ios.includes("drawingImage?.draw(in: bounds)"),
+    }
+  }
+}
+import { canvasBaseAboveWebGuards } from node
+
+it.effect('Canvas base drawing renders above the web view on iOS', effect () => {
+  try equal(canvasBaseAboveWebGuards(), {
+    baseImageIsSubview: true,
+    baseImageIgnoresTouch: true,
+    layersStayAboveBaseImage: true,
+    baseNotDrawnBelowSubviews: true,
+  })
+})

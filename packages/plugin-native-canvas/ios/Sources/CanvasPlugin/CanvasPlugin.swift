@@ -1535,8 +1535,7 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
     private func sortLayers(canvas: ManagedCanvas) {
         let sorted = canvas.layers.values.sorted { $0.zIndex < $1.zIndex }
         for (index, layer) in sorted.enumerated() {
-            // Offset by 1 if web view is at index 0.
-            let insertIdx = canvas.webView != nil ? index + 1 : index
+            let insertIdx = canvas.webView != nil ? index + 2 : index + 1
             canvas.view.insertSubview(layer.view, at: insertIdx)
         }
     }
@@ -1690,7 +1689,26 @@ extension ElizaCanvasPlugin {
 extension ElizaCanvasPlugin {
     class CanvasView: UIView {
         private var drawingImage: UIImage?
+        private let imageView = UIImageView()
         var touchHandler: ((String, [TouchInfo]) -> Void)?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            configureImageView()
+        }
+
+        required init?(coder: NSCoder) {
+            super.init(coder: coder)
+            configureImageView()
+        }
+
+        private func configureImageView() {
+            imageView.frame = bounds
+            imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            imageView.contentMode = .scaleToFill
+            imageView.isUserInteractionEnabled = false
+            addSubview(imageView)
+        }
 
         struct TouchInfo {
             let id: Int
@@ -1699,12 +1717,9 @@ extension ElizaCanvasPlugin {
             let force: CGFloat?
         }
 
-        override func draw(_ rect: CGRect) {
-            drawingImage?.draw(in: bounds)
-        }
-
         func setImage(_ image: UIImage?) {
             drawingImage = image
+            imageView.image = image
             setNeedsDisplay()
         }
 
@@ -1723,6 +1738,7 @@ extension ElizaCanvasPlugin {
         func commitContext() {
             drawingImage = UIGraphicsGetImageFromCurrentImageContext()
             UIGraphicsEndImageContext()
+            imageView.image = drawingImage
             setNeedsDisplay()
         }
 
