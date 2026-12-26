@@ -92,10 +92,22 @@ const RUST_CONFIG_FILES = new Set([
   "deny.toml",
 ]);
 
-const isRustFile = (name: string): boolean => name.endsWith(".rs") || RUST_CONFIG_FILES.has(name);
+// eslint-disable-next-line no-control-regex
+export function rustFileText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
 
-function isRustTestFile(relPosixPath: string): boolean {
-  return /(?:^|\/)tests\/.*\.rs$/.test(relPosixPath) || /_test\.rs$/.test(relPosixPath);
+// eslint-disable-next-line no-control-regex
+export function rustFileSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+
+export const isRustFile = (name: string): boolean => rustFileText(name).endsWith(".rs") || RUST_CONFIG_FILES.has(rustFileText(name));
+
+export function isRustTestFile(relPosixPath: string): boolean {
+  const plain = rustFileText(relPosixPath);
+  return /(?:^|\/)tests\/.*\.rs$/.test(plain) || /_test\.rs$/.test(plain);
 }
 
 function cargoExtraDirs(): string[] {
@@ -127,6 +139,31 @@ export function resolveUserCargoFmtArgs(ownerDir: string, ownerManifest: string)
   return ["fmt", "--check", ...pkgs.flatMap((pkg) => ["-p", pkg])];
 }
 
+// Detection and the written file read the same cleaned text: a key spelled
+// with invisible characters is written back under its real name, so the
+// merged clippy.toml actually parses as the key that was detected.
+export function clippyConfContent(userContent: string): string | undefined {
+  // Only detected key lines are spelling-normalised; string values and
+  // comments keep their exact bytes.
+  const keyLine = new RegExp(`^\\s*(?:${[...CLIPPY_TEST_ALLOW_KEYS, "too-many-lines-threshold"].join("|")})\\s*=`);
+  const cleaned = userContent.split("\n").map((line) => {
+    const plain = rustFileSource(line);
+    return keyLine.test(plain) ? plain : line;
+  }).join("\n");
+  for (const key of CLIPPY_TEST_ALLOW_KEYS) {
+    if (new RegExp(`^\\s*${key}\\s*=\\s*false\\b`, "m").test(cleaned)) return undefined;
+  }
+  const missingLines = CLIPPY_TEST_ALLOW_KEYS
+    .filter((key) => !new RegExp(`^\\s*${key}\\s*=`, "m").test(cleaned))
+    .map((key) => `${key} = true`);
+  if (!/^\s*too-many-lines-threshold\s*=/m.test(cleaned)) {
+    missingLines.push(`too-many-lines-threshold = ${CLIPPY_MAX_LINES_THRESHOLD}`);
+  }
+  return cleaned
+    ? `${cleaned.trimEnd()}\n${missingLines.length ? `${missingLines.join("\n")}\n` : ""}`
+    : `${missingLines.join("\n")}\n`;
+}
+
 export function ensureClippyConfDir(root: string, ownerDir: string): string | undefined {
   let userContent = "";
   for (const name of ["clippy.toml", ".clippy.toml"]) {
@@ -140,20 +177,8 @@ export function ensureClippyConfDir(root: string, ownerDir: string): string | un
       break;
     }
   }
-  for (const key of CLIPPY_TEST_ALLOW_KEYS) {
-    if (new RegExp(`^\\s*${key}\\s*=\\s*false\\b`, "m").test(userContent)) {
-      return undefined;
-    }
-  }
-  const missingLines = CLIPPY_TEST_ALLOW_KEYS
-    .filter((key) => !new RegExp(`^\\s*${key}\\s*=`, "m").test(userContent))
-    .map((key) => `${key} = true`);
-  if (!/^\s*too-many-lines-threshold\s*=/m.test(userContent)) {
-    missingLines.push(`too-many-lines-threshold = ${CLIPPY_MAX_LINES_THRESHOLD}`);
-  }
-  const merged = userContent
-    ? `${userContent.trimEnd()}\n${missingLines.length ? `${missingLines.join("\n")}\n` : ""}`
-    : `${missingLines.join("\n")}\n`;
+  const merged = clippyConfContent(userContent);
+  if (merged === undefined) return undefined;
   const confDir = path.join(cacheDirectory(root), "clippy", digest(merged));
   const confFile = path.join(confDir, "clippy.toml");
   const existing = fs.existsSync(confFile) ? fs.readFileSync(confFile, "utf8") : undefined;
@@ -164,7 +189,7 @@ export function ensureClippyConfDir(root: string, ownerDir: string): string | un
 export function workspaceHasDoctests(ownerDir: string, files = collectOwnerFiles(ownerDir, SKIP_DIRS, isRustFile)): boolean {
   const genPrefix = `${path.resolve(ownerDir, "gen")}${path.sep}`;
   for (const file of files) {
-    if (!file.endsWith(".rs")) continue;
+    if (!rustFileText(file).endsWith(".rs")) continue;
     const abs = path.resolve(file);
     if (abs.startsWith(genPrefix)) continue;
     const rel = path.relative(ownerDir, abs).replaceAll(path.sep, "/");

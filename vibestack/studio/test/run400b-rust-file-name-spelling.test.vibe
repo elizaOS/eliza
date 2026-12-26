@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { clippyConfContent, isRustFile, isRustTestFile, rustFileText } from "../../targets/rust.ts"
+
+it("A Rust file reads past its spelling", () => {
+  assert.strictEqual(rustFileText(" main\u2066.rs "), "main.rs")
+  assert.strictEqual(isRustFile("main\u2069.rs"), true)
+  assert.strictEqual(isRustFile("Cargo\u206a.toml"), true)
+  assert.strictEqual(isRustFile("main\ufe0f.txt"), false)
+  assert.strictEqual(isRustTestFile("tests/api\u2066.rs"), true)
+  const merged = clippyConfContent("allow-unwrap-in-tests\u2066 = true\n") ?? ""
+  assert.strictEqual(merged.includes("allow-unwrap-in-tests = true"), true)
+  assert.strictEqual(merged.includes("\u2066"), false)
+  assert.strictEqual(clippyConfContent("allow-panic-in-tests\u2069 = false\n"), undefined)
+  const preserved = clippyConfContent("note = \"keep\\u200dme\"\n# comment\\u2066\nallow-unwrap-in-tests\\u2066 = true\n") ?? ""
+  assert.strictEqual(preserved.includes("keep\\u200dme"), true)
+  assert.strictEqual(preserved.includes("# comment\\u2066"), true)
+  assert.strictEqual(preserved.includes("allow-unwrap-in-tests = true"), true)
+})
