@@ -1,0 +1,32 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { satisfiesContextGate } from "../src/runtime/context-gates.vibe"
+
+it('A required context alias is satisfied by any one of its expansions (spec/core/execution.md, "Story: Settle an action before publishing its callback")', () => {
+  assert.deepStrictEqual(
+    {
+      aliasByOneExpansion: satisfiesContextGate(["finance"], {
+        allOf: ["money"],
+      }),
+      aliasWithCanonical: satisfiesContextGate(["finance", "calendar"], {
+        allOf: ["money", "calendar"],
+      }),
+      aliasUnsatisfied: satisfiesContextGate(["calendar"], {
+        allOf: ["money", "calendar"],
+      }),
+      canonicalStillEach: satisfiesContextGate(["finance"], {
+        allOf: ["finance", "wallet"],
+      }),
+      anyOfAlias: satisfiesContextGate(["wallet"], { anyOf: ["money"] }),
+      noneOfAlias: satisfiesContextGate(["crypto"], { noneOf: ["money"] }),
+    },
+    {
+      aliasByOneExpansion: true,
+      aliasWithCanonical: true,
+      aliasUnsatisfied: false,
+      canonicalStillEach: false,
+      anyOfAlias: true,
+      noneOfAlias: false,
+    },
+  )
+})
