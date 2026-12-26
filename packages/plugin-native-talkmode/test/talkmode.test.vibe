@@ -140,7 +140,9 @@ it.effect('Active talk conversation runs start, audio frames, transcripts, playb
     try observeTalkAudio(() => session, (event) => { audioFrames.push(event) }, port)
     try observeTalkPlaybackFrames(() => session, (event) => { playbackFrames.push(event) }, port)
 
-    emitTranscript({ transcript: "what time is it", isFinal: true })
+    emitTranscript({ transcript: "what time is it", isFinal: true, confidence: 0.9 })
+    emitTranscript({ transcript: "overconfident", isFinal: true, confidence: 1.5 })
+    emitTranscript({ transcript: "unmeasured", isFinal: true, confidence: Number.NaN })
     emitAudio({ pcm16: "AAAA", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1000, frameIndex: 0 })
     emitPlayback({ provider: "elevenlabs", pcm16: "BBBB", sampleRate: 24000, channels: 1, samples: 480, timestamp: 1020, frameIndex: 0 })
 
