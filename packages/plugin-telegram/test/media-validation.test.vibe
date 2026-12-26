@@ -22,3 +22,18 @@ it.effect("upload file names with control or bidi format characters are refused 
   assert.isUndefined(sanitizeUploadFileName(".."))
   assert.isUndefined(sanitizeUploadFileName(undefined))
 })
+
+it.effect("upload file names with an unassigned Georgian Supplement code point are refused (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
+  assert.isUndefined(sanitizeUploadFileName("report\u2d26secret.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u2d28b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u2d29b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u2d2ab.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u2d2bb.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u2d2cb.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u2d2eb.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u2d2fb.pdf"))
+  assert.strictEqual(sanitizeUploadFileName("a\u2d25b.pdf"), "a\u2d25b.pdf")
+  assert.strictEqual(sanitizeUploadFileName("a\u2d27b.pdf"), "a\u2d27b.pdf")
+  assert.strictEqual(sanitizeUploadFileName("a\u2d2db.pdf"), "a\u2d2db.pdf")
+  assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
+})
