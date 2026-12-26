@@ -1,6 +1,25 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import type { Memory } from "../types/memory.vibe"
 
+module node {
+  /** @throws {never} */
+  export function hasOwnProp(record: object, key: string): boolean {
+    return Object.hasOwn(record, key)
+  }
+
+  /** @throws {never} */
+  export function ownProp(record: unknown, key: string): unknown {
+    if (!record || typeof record !== "object" || Array.isArray(record)) {
+      return undefined
+    }
+    return Object.hasOwn(record, key)
+      ? (record as Record<string, unknown>)[key]
+      : undefined
+  }
+}
+
+import { hasOwnProp, ownProp } from node
+
 const DOCUMENT_AUGMENTATION_PREFIX = "Answer the user request using the contextual documents"
 
 const USER_REQUEST_OPEN_TAG_RE = /<user_request>/gi
@@ -28,10 +47,19 @@ function lastUserRequestBounds(text: string): UserRequestBounds | null {
   }
 }
 
+function stripTrailingLanguageInstructions(text: string): string {
+  let current = text
+  while (LANGUAGE_INSTRUCTION_SUFFIX.test(current)) {
+    current = current.replace(LANGUAGE_INSTRUCTION_SUFFIX, "").trimEnd()
+  }
+  return current
+}
+
 export function extractUserText(raw: string): string {
+  if (typeof raw !== "string") return ""
   let text = raw
   if (hasDocumentAugmentationEnvelope(text)) {
-    const withoutLanguageSuffix = text.replace(LANGUAGE_INSTRUCTION_SUFFIX, "").trimEnd()
+    const withoutLanguageSuffix = stripTrailingLanguageInstructions(text)
     const bounds = lastUserRequestBounds(withoutLanguageSuffix)
     const captured = bounds
       ? withoutLanguageSuffix.slice(bounds.openEnd, bounds.closeStart).trim()
@@ -40,22 +68,21 @@ export function extractUserText(raw: string): string {
       text = captured
     }
   }
-  return text.replace(LANGUAGE_INSTRUCTION_SUFFIX, "").trim()
+  return stripTrailingLanguageInstructions(text).trim()
 }
 
 export function getUserMessageText(
   message: Pick<Memory, "content"> | null | undefined,
 ): string {
   const content = message?.content
-  const contentObject = content && typeof content === "object"
-    ? (content as { currentMessageText?: unknown; text?: unknown })
-    : null
+  const currentMessageText = ownProp(content, "currentMessageText")
+  const contentText = ownProp(content, "text")
   const raw = typeof content === "string"
     ? content
-    : typeof contentObject?.currentMessageText === "string"
-    ? contentObject.currentMessageText
-    : typeof contentObject?.text === "string"
-    ? contentObject.text
+    : typeof currentMessageText === "string"
+    ? currentMessageText
+    : typeof contentText === "string"
+    ? contentText
     : ""
   return extractUserText(raw)
 }
@@ -75,13 +102,15 @@ export function stripAugmentationForPersistence<
   T extends Pick<Memory, "content">,
 >(message: T): T {
   let content = message?.content
-  if (!content || typeof content !== "object") return message
+  if (!content || typeof content !== "object" || Array.isArray(content)) return message
 
   if (
-    content.metadata
+    hasOwnProp(content, "metadata")
+    && content.metadata
     && typeof content.metadata === "object"
     && !Array.isArray(content.metadata)
     && "viewClientId" in content.metadata
+    && hasOwnProp(content.metadata, "viewClientId")
   ) {
     const { viewClientId: _viewClientId, ...metadata } = content.metadata
     const { metadata: _metadata, ...durableContent } = content
@@ -91,7 +120,7 @@ export function stripAugmentationForPersistence<
     }
     message = { ...message, content }
   }
-  const rendered = (content as { text?: unknown }).text
+  const rendered = ownProp(content, "text")
   if (
     typeof rendered !== "string"
     || (!hasDocumentAugmentationEnvelope(rendered)
@@ -111,6 +140,7 @@ export function stripAugmentationForPersistence<
 }
 
 export function userRequestFromAugmentedText(text: string): string {
+  if (typeof text !== "string") return ""
   const trimmedEnd = text.trimEnd()
   const bounds = lastUserRequestBounds(trimmedEnd)
   if (!bounds || bounds.closeEnd !== trimmedEnd.length) return text
