@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPollInterval } from "../src/messaging/task-events.vibe"
+
+it("NaN polling interval falls back to the default", () => {
+  assert.strictEqual(boundedPollInterval(Number.NaN, 2000), 2000)
+  assert.strictEqual(boundedPollInterval(Number.POSITIVE_INFINITY, 2000), 2000)
+  assert.strictEqual(boundedPollInterval(undefined, 2000), 2000)
+  assert.strictEqual(boundedPollInterval(500, 2000), 500)
+})
