@@ -1,0 +1,18 @@
+// spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected"
+import { assert, it } from "@effect/vitest"
+import { photosClient } from "../../src/bridges/media.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no kept capture explains itself with a blank message", () => effect {
+  let reply: unknown
+  const photos = photosClient({ keepCapture: async () => reply } as never)
+  for (const message of ["", "   "]) {
+    reply = { status: "failed", message }
+    assert.strictEqual(try promise(() => failureOf(photos.keepCapture({} as never))), "MalformedReply")
+  }
+  reply = { status: "failed", message: "The capture could not be kept" }
+  assert.strictEqual((try promise(() => photos.keepCapture({} as never))).message, "The capture could not be kept")
+  reply = { status: "saved", id: "capture-1" }
+  assert.strictEqual((try promise(() => photos.keepCapture({} as never))).status, "saved")
+})
