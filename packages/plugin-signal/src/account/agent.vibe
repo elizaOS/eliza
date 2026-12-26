@@ -260,30 +260,40 @@ effect function dispatchOp(
   observe: (id: number) => void,
 ): ("delivered" | "not-delivered" | "unknown")!! {
   const key = `signal-proposal:${eff.id}`
+  const targetMsg = Number.isSafeInteger(eff.targetMsg) && eff.targetMsg >= 1 ? eff.targetMsg : undefined
   switch (eff.opKind) {
     case "SendText":
       return map(account.send(eff.chat, eff.text, key, [], observe), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "ReplyText":
-      return map(account.reply(eff.chat, Math.max(1, eff.targetMsg), eff.text, key, [], observe), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
+      return targetMsg === undefined ? "not-delivered" : map(account.reply(eff.chat, targetMsg, eff.text, key, [], observe), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "ForwardMsg":
-      return map(account.forward(eff.text, eff.chat, Math.max(1, eff.targetMsg)), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
+      return targetMsg === undefined ? "not-delivered" : map(account.forward(eff.text, eff.chat, targetMsg), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "React":
-      return map(account.react(eff.chat, Math.max(1, eff.targetMsg), eff.text), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
+      return targetMsg === undefined ? "not-delivered" : map(account.react(eff.chat, targetMsg, eff.text), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "EditMsg":
-      return map(account.edit(eff.chat, Math.max(1, eff.targetMsg), eff.text), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
+      return targetMsg === undefined ? "not-delivered" : map(account.edit(eff.chat, targetMsg, eff.text), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "DeleteMsg":
-      return map(account.remove(eff.chat, Math.max(1, eff.targetMsg), eff.text === "everyone"), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
+      return targetMsg === undefined || (eff.text !== "everyone" && eff.text !== "me")
+        ? "not-delivered"
+        : map(account.remove(eff.chat, targetMsg, eff.text === "everyone"), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "SetTimer": {
-      const secs = Number(eff.text)
-      const timer: SignalDisappearingTimer = secs === 30 || secs === 300 || secs === 3600 || secs === 86400 || secs === 604800 || secs === 2419200 ? secs : 0
-      return map(account.setDisappearing(eff.chat, timer), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
+      const timer: SignalDisappearingTimer | undefined =
+        eff.text === "0" ? 0
+        : eff.text === "30" ? 30
+        : eff.text === "300" ? 300
+        : eff.text === "3600" ? 3600
+        : eff.text === "86400" ? 86400
+        : eff.text === "604800" ? 604800
+        : eff.text === "2419200" ? 2419200
+        : undefined
+      return timer === undefined ? "not-delivered" : map(account.setDisappearing(eff.chat, timer), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     }
     case "VerifySafety":
       return map(account.verifySafetyNumber(eff.chat), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
     case "LinkCompanion":
-      return map(account.linkCompanion(eff.text, true), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      return eff.text.trim() === "" ? "not-delivered" : map(account.linkCompanion(eff.text, true), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
     case "UnlinkDevice":
-      return map(account.unlinkDevice(eff.targetMsg, true), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      return targetMsg === undefined || targetMsg <= 1 ? "not-delivered" : map(account.unlinkDevice(targetMsg, true), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
     case "ManageChat": {
       const sep = eff.text.indexOf(":")
       const op = sep < 0 ? eff.text : eff.text.slice(0, sep)
@@ -302,13 +312,16 @@ effect function dispatchOp(
     case "ManageGroup": {
       const cmd = parseGroupCommand(eff.text)
       if (cmd.op === "leave") return map(account.leaveGroup(eff.chat), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "rename") return map(account.updateGroup(eff.chat, { title: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "add") return map(account.addGroupMembers(eff.chat, cmd.members), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "remove") return map(account.removeGroupMember(eff.chat, cmd.target), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "promote") return map(account.updateGroup(eff.chat, { promoteAdmin: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "demote") return map(account.updateGroup(eff.chat, { demoteAdmin: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "admin-only") return map(account.updateGroup(eff.chat, { adminOnly: cmd.target === "true" || cmd.target === "1" }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "create") return map(account.createGroup(cmd.target || "New Group", cmd.members, 0, false), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      if (cmd.op === "rename") return cmd.target.trim() === "" ? "not-delivered" : map(account.updateGroup(eff.chat, { title: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      if (cmd.op === "add") return cmd.members.length === 0 ? "not-delivered" : map(account.addGroupMembers(eff.chat, cmd.members), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      if (cmd.op === "remove") return cmd.target.trim() === "" ? "not-delivered" : map(account.removeGroupMember(eff.chat, cmd.target), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      if (cmd.op === "promote") return cmd.target.trim() === "" ? "not-delivered" : map(account.updateGroup(eff.chat, { promoteAdmin: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      if (cmd.op === "demote") return cmd.target.trim() === "" ? "not-delivered" : map(account.updateGroup(eff.chat, { demoteAdmin: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      if (cmd.op === "admin-only") {
+        if (cmd.target !== "true" && cmd.target !== "false" && cmd.target !== "1" && cmd.target !== "0") return "not-delivered"
+        return map(account.updateGroup(eff.chat, { adminOnly: cmd.target === "true" || cmd.target === "1" }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      }
+      if (cmd.op === "create") return cmd.target.trim() === "" ? "not-delivered" : map(account.createGroup(cmd.target, cmd.members, 0, false), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
       return "not-delivered"
     }
     case "ChangePolicy": {
