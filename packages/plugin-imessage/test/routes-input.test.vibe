@@ -1,0 +1,25 @@
+// spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"
+import { assert, it } from "@effect/vitest"
+import { imessageSetupRoutes, type IMessageRouteResponse } from "../src/index.vibe"
+
+it("starts setup past a connectors value that is not a record", async () => {
+  const route = imessageSetupRoutes.find((entry) => entry.type === "POST" && entry.path === "/api/setup/imessage/start")
+  assert.isDefined(route)
+  const cfg: Record<string, unknown> = { connectors: "broken" }
+  const setup = {
+    getConfig: () => cfg,
+    updateConfig: (mutate: (config: Record<string, unknown>) => void) => mutate(cfg),
+  }
+  const runtime = { services: new Map([["connector-setup", [setup]]]) }
+  let status = 0
+  const res: IMessageRouteResponse = {
+    status(code: number) {
+      status = code
+      return res
+    },
+    json() {},
+  }
+  await route?.handler({}, res, runtime as never)
+  assert.equal(status, 200)
+  assert.deepEqual(cfg, { connectors: { imessage: { enabled: true } } })
+})

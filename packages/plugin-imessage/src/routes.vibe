@@ -183,8 +183,11 @@ function buildStatusResponse(runtime: IAgentRuntime): SetupStatusResponse<IMessa
 }
 
 function readHeader(req: IMessageRouteRequest, name: string): string | undefined {
-  const value = req.headers?.[name.toLowerCase()] ?? req.headers?.[name]
-  return Array.isArray(value) ? value[0] : value
+  const lower = name.toLowerCase()
+  for (const [key, value] of Object.entries(req.headers ?? {})) {
+    if (key.toLowerCase() === lower) return Array.isArray(value) ? value[0] : value
+  }
+  return undefined
 }
 
 function contactIdError(parsed: Exclude<ParsedContactId, { readonly ok: true }>): string {
@@ -194,7 +197,15 @@ function contactIdError(parsed: Exclude<ParsedContactId, { readonly ok: true }>)
 }
 
 function hasContactFields(body: NewContactInput): boolean {
-  return Boolean(body.firstName || body.lastName || body.phones?.length || body.emails?.length)
+  const named = (value: unknown): boolean => typeof value === "string" && value.trim().length > 0
+  const listed = (value: unknown): boolean => Array.isArray(value) && value.some(named)
+  return named(body.firstName) || named(body.lastName) || listed(body.phones) || listed(body.emails)
+}
+
+function plainRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
 }
 
 function parseSendBody(raw: unknown): { readonly ok: true; readonly data: ParsedSendBody } | { readonly ok: false; readonly error: string } {
@@ -291,10 +302,9 @@ export const imessageSetupRoutes: readonly IMessageRouteDefinition[] = [
         res,
         runtime,
         (cfg) => {
-          if (!cfg.connectors) cfg.connectors = {}
-          const connectors = cfg.connectors as Record<string, unknown>
-          const previous = (connectors.imessage as Record<string, unknown> | undefined) ?? {}
-          connectors.imessage = { ...previous, enabled: true }
+          const connectors = plainRecord(cfg.connectors)
+          cfg.connectors = connectors
+          connectors.imessage = { ...plainRecord(connectors.imessage), enabled: true }
         },
         () => buildStatusResponse(runtime),
       ),
@@ -308,7 +318,8 @@ export const imessageSetupRoutes: readonly IMessageRouteDefinition[] = [
         res,
         runtime,
         (cfg) => {
-          const connectors = (cfg.connectors ?? {}) as Record<string, unknown>
+          const connectors = plainRecord(cfg.connectors)
+          cfg.connectors = connectors
           delete connectors.imessage
         },
         () => ({ connector: "imessage", state: "idle" } satisfies SetupStatusResponse<undefined>),
