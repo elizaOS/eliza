@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDecisionBound } from "../src/conversation/decision-router.vibe"
+
+it("NaN decision bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedDecisionBound(Number.NaN, 5), 5)
+  assert.strictEqual(boundedDecisionBound(Number.POSITIVE_INFINITY, 0.35), 0.35)
+  assert.strictEqual(boundedDecisionBound(0.5, 0.35), 0.5)
+})
