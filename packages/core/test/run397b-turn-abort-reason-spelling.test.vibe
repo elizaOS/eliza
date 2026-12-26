@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { TurnAbortedError, turnAbortText, turnAbortValue } from "../src/runtime/turn-aborted-error.vibe"
+
+it("A turn abort reason reads past its spelling", () => {
+  assert.strictEqual(turnAbortText(" runtime\u2066-stop "), "runtime-stop")
+  assert.strictEqual(new TurnAbortedError("runtime\u2069-stop").reason, "runtime-stop")
+  assert.strictEqual(new TurnAbortedError("providers-total\u206a-timeout\ufe0f").message, "Turn aborted: providers-total-timeout")
+  assert.deepStrictEqual(turnAbortValue({ reason: "a\u2066", note: " keep\u200cme\u2069 " }), { reason: "a", note: " keep\u200cme\u2069 " })
+})
