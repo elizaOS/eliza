@@ -1,0 +1,35 @@
+// spec/cloud/services/inference.md, "A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported"
+import { assert, describe, it } from "@effect/vitest"
+import { meteredChatStream } from "../src/services/chat-stream.vibe"
+
+describe("meteredChatStream reported usage", () => {
+  it.effect("settles by the last usage the provider reported, not the first", effect () => {
+    const encoder = new TextEncoder()
+    const frame = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`)
+    const settlements: unknown[] = []
+    const stream = meteredChatStream({
+      upstream: Stream.fromIterable([
+        frame({ choices: [{ delta: { content: "hi" } }], usage: { prompt_tokens: 10, completion_tokens: 1 } }),
+        frame({ choices: [], usage: { prompt_tokens: 10, completion_tokens: 50 } }),
+        encoder.encode("data: [DONE]\n\n"),
+      ]),
+      publicModelId: "model-1",
+      quoted: { inputTokens: 10, cachedTokens: 0, outputTokens: 1 },
+      holdKey: "hold-1",
+      price: (counts) => effect {
+        return counts.inputTokens + counts.cachedTokens + counts.outputTokens
+      },
+      finishHold: (settlement) => effect {
+        settlements.push(settlement)
+      },
+      includeUsage: true,
+    })
+
+    const chunks = try Stream.runCollect(stream)
+    const text = Array.from(chunks, (bytes) => new TextDecoder().decode(bytes)).join("")
+
+    assert.deepStrictEqual(settlements, [{ kind: "known", actual: 60 }])
+    assert.strictEqual(text.includes('"completion_tokens":50'), true)
+    assert.strictEqual(text.includes('"completion_tokens":1'), false)
+  })
+})
