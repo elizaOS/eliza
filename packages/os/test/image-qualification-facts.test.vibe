@@ -1,0 +1,18 @@
+// spec/os/image/qualification.md, "Story: Qualify a device read-only"
+import { assert, it } from "@effect/vitest"
+import { deriveFacts } from "../src/image/device-qualification-facts.vibe"
+
+it('a commented-out MediaCodec entry is not a device codec, and a commented section close does not end the section (spec/os/image/qualification.md, "Story: Qualify a device read-only")', () => {
+  const facts = deriveFacts({
+    mediaCodecs: [
+      "<MediaCodecs><Decoders>",
+      '<MediaCodec name="OMX.google.h264.decoder"><Type name="video/avc"/></MediaCodec>',
+      '<!-- <MediaCodec name="OMX.vendor.hevc.decoder"><Type name="video/hevc"/></MediaCodec> -->',
+      "</Decoders><Encoders>",
+      "<!-- </Encoders> -->",
+      '<MediaCodec name="OMX.google.h264.encoder"><Type name="video/avc"/></MediaCodec>',
+      "</Encoders></MediaCodecs>",
+    ].join("\n"),
+  })
+  assert.deepStrictEqual(facts.codecs, { decoders: ["video/avc"], encoders: ["video/avc"] })
+})

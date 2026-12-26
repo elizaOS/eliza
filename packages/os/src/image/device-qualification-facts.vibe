@@ -166,7 +166,7 @@ function parseMediaCodecs(text = "") {
   const decoders = new Set<string>()
   const encoders = new Set<string>()
   let section: "Decoders" | "Encoders" | null = null
-  for (const token of text.matchAll(
+  for (const token of text.replace(/<!--[\s\S]*?-->/g, "").matchAll(
     /<(\/?)(Decoders|Encoders|MediaCodec|Type)\b([^>]*)>/g,
   )) {
     const [, closing, tag, attrs] = token
