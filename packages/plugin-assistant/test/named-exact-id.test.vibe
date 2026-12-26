@@ -1,0 +1,17 @@
+// spec/assistant/names.md, "A title that is the name wins, and otherwise the titles that hold the name's words are the candidates"
+import { assert, it } from "@effect/vitest"
+import { namedAmong } from "../src/reminders.vibe"
+
+it.effect('An exact id names its item even when another title spells that id (spec/assistant/names.md, "A title that is the name wins, and otherwise the titles that hold the name\'s words are the candidates")', effect () => {
+  const items = [
+    { id: "task-1", title: "Call mom" },
+    { id: "task-2", title: "task-1" },
+    { id: "task-3", title: "Call the dentist" },
+  ]
+  const named = (target: string) => namedAmong(items, target, (item) => item.id, (item) => item.title).map((item) => item.id)
+  try Effect.try(() => {
+    assert.deepStrictEqual(named("task-1"), ["task-1"])
+    assert.deepStrictEqual(named("call dentist"), ["task-3"])
+    assert.deepStrictEqual(named("call"), ["task-1", "task-3"])
+  })
+})
