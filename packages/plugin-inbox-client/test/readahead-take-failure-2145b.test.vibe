@@ -1,0 +1,10 @@
+// spec/inbox/display.md, "A page is read ahead once at a time, kept briefly, and never retried"
+import { assert, it } from "@effect/vitest"
+import { mailReadAhead } from "../src/mailbox/read-ahead.vibe"
+
+it.live("Lets a failed read-ahead fall back instead of failing the page", effect () => {
+  const ahead = try mailReadAhead<string, Error>()
+  try ahead.prepare("inbox", "cursor-1", Effect.sleep("20 millis").pipe(Effect.flatMap(() => Effect.fail(new Error("prefetch failed")))))
+  const taken = try ahead.take("inbox", "cursor-1")
+  assert.strictEqual(taken, undefined)
+})
