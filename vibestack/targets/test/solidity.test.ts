@@ -12,6 +12,7 @@ import {
   parseForgeTestJson,
   parseHalmosOutput,
   parseSlitherJson,
+  runSolidityStaticAudit,
   solidityTarget,
 } from "../solidity.ts";
 import {
@@ -1004,6 +1005,51 @@ pure def stepComplex(before: State, after: State): bool = after.items.foldl(0, (
       "utf8",
     );
     expect(checkWagmiAbiSync(root, contractsDir).ok).toBe(true);
+  });
+
+  it.concurrent("does not pass an Aderyn audit from a stale report when the run fails", async () => {
+    const root = makeTempDir("vs-sol-aderyn-stale-");
+    const contractsDir = path.join(root, "contracts");
+    const fakeBin = path.join(root, "fake-bin");
+    fs.mkdirSync(path.join(contractsDir, "src"), { recursive: true });
+    fs.mkdirSync(fakeBin, { recursive: true });
+    fs.writeFileSync(path.join(contractsDir, "foundry.toml"), '[profile.default]\nsrc = "src"\n', "utf8");
+    fs.writeFileSync(path.join(contractsDir, "src", "Vault.sol"), "pragma solidity ^0.8.28; contract Vault {}\n", "utf8");
+    const writeFakeAderyn = (body: string[]) => fs.writeFileSync(
+      path.join(fakeBin, "aderyn"),
+      ["#!/bin/sh", 'if [ "$1" = "--version" ]; then echo "aderyn 0.6.0"; exit 0; fi', ...body, ""].join("\n"),
+      { mode: 0o755 },
+    );
+    writeFakeAderyn([
+      'out=""',
+      'while [ $# -gt 0 ]; do',
+      '  if [ "$1" = "-o" ]; then out="$2"; shift 2; else shift; fi',
+      "done",
+      'printf \'{"high_issues":{"issues":[]}}\' > "$out"',
+      "exit 0",
+    ]);
+    const req = {
+      root,
+      ownerDir: contractsDir,
+      dirPrefix: "contracts",
+      owner: makeSolidityOwnerConfig(),
+      specs: [],
+      models: new Map(),
+      memory: makeMemory(root),
+    } as Parameters<typeof runSolidityStaticAudit>[0];
+    const prevPath = process.env.PATH ?? "";
+    try {
+      process.env.PATH = `${fakeBin}${path.delimiter}${prevPath}`;
+      const clean = await runSolidityStaticAudit(req, "aderyn");
+      expect(clean.ok, clean.detail).toBe(true);
+      fs.writeFileSync(path.join(contractsDir, "src", "Vault.sol"), "pragma solidity ^0.8.28; contract Vault { uint256 public x; }\n", "utf8");
+      writeFakeAderyn(['echo "compilation failed" >&2', "exit 1"]);
+      const failed = await runSolidityStaticAudit({ ...req, memory: makeMemory(root) }, "aderyn");
+      expect(failed.ok).toBe(false);
+      expect(failed.summary).toContain("Aderyn static audit failed");
+    } finally {
+      process.env.PATH = prevPath;
+    }
   });
 
   it.skipIf(!HAS_FORGE)("invokes the live user contract in Foundry replay and detects stateSnapshot divergence", async () => {
