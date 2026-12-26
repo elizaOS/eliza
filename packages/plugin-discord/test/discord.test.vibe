@@ -77,6 +77,7 @@ import {
   resolveDiscordShouldRequireMention,
   resolveGuildManagementGates,
   shouldEnable,
+  speakerLeaseId,
   transformCommandToDiscordApi,
   validateGuildTemplate,
   BUILT_IN_GUILD_TEMPLATES,
@@ -1247,4 +1248,9 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
     })
   })
+})
+
+it("keeps speaker leases apart when ids contain the separator", () => {
+  assert.isTrue(speakerLeaseId("a:b", "c", "d") !== speakerLeaseId("a", "b:c", "d"))
+  assert.strictEqual(speakerLeaseId("a", "b", "c"), speakerLeaseId("a", "b", "c"))
 })
