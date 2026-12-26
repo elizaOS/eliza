@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { serviceTypeText } from "../src/runtime/service-lifecycle.vibe"
+
+it("A service type reads past its spelling", () => {
+  assert.strictEqual(serviceTypeText(" tun\u2066nel "), "tunnel")
+  assert.strictEqual(serviceTypeText("web_\u2069search"), "web_search")
+  assert.strictEqual(serviceTypeText("em\u206aail"), "email")
+  assert.strictEqual(serviceTypeText("tun\u2066nel"), serviceTypeText("tunnel"))
+})
