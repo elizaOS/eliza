@@ -938,13 +938,31 @@ module node {
   export async function scrapeGoogleParticipants(
     page: PlaywrightPage,
     selectors: readonly string[],
+    botName: string,
   ): Promise<number | null> {
     try {
       return await page.evaluate(
-        (sels: string[]) => {
+        ({ sels, self }) => {
+          const selfLower = self.trim().toLowerCase()
+          const isSelfName = (value: string | null | undefined): boolean => {
+            if (!selfLower || !value) return false
+            const lower = value.trim().toLowerCase()
+            return lower === selfLower || lower.replace(/\s+\([^)]*\)$/, "").trim() === selfLower
+          }
+          const isSelfElement = (el: Element): boolean => {
+            if (!selfLower) return false
+            if (isSelfName(el.getAttribute("data-self-name"))) return true
+            if (el.getAttribute("data-self-name") !== null && isSelfName(el.textContent)) return true
+            const aria = (el.getAttribute("aria-label") || "").trim().toLowerCase()
+            if (aria === selfLower || aria.startsWith(`${selfLower},`) || aria.startsWith(`${selfLower} (`)) return true
+            if (el.querySelectorAll("[data-participant-id]").length > 1) return false
+            const label = el.querySelector("[data-self-name], span.notranslate")
+            return isSelfName(label?.getAttribute("data-self-name")) || isSelfName(label?.textContent)
+          }
           const ids = new Set<string>()
           for (const sel of sels) {
             for (const el of Array.from(document.querySelectorAll(sel))) {
+              if (isSelfElement(el)) continue
               const id =
                 el.getAttribute("data-participant-id") ??
                 el.getAttribute("data-self-name") ??
@@ -954,7 +972,7 @@ module node {
           }
           return ids.size
         },
-        [...selectors],
+        { sels: [...selectors], self: botName },
       )
     } catch {
       return null
