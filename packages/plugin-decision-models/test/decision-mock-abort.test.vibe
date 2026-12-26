@@ -1,0 +1,80 @@
+// spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"
+import { assert, describe, it } from "@effect/vitest"
+import { Foreign, type DecisionParams } from "@elizaos/core"
+import { createCalibratedMockDecisionModel } from "../src/index.vibe"
+import { expectRejects, makeAbortController } from node
+
+module node {
+  /** @throws {never} */
+  export function makeAbortController(): AbortController {
+    return new AbortController()
+  }
+
+  export async function expectRejects(fn: () => Promise<unknown>): Promise<string> {
+    try {
+      await fn()
+    } catch (err) {
+      if (typeof err === "object" && err !== null && "detail" in err && typeof (err as { detail: unknown }).detail === "string") {
+        return (err as { detail: string }).detail
+      }
+      return err instanceof Error ? err.message : String(err)
+    }
+    throw new Error("Expected promise to reject, but it resolved")
+  }
+}
+
+function runAsync<T>(fn: () => Promise<T>) {
+  return Effect.tryPromise({
+    try: fn,
+    catch: (cause) => new Foreign({ cause }),
+  })
+}
+
+describe("calibrated mock cancellation", () => {
+  it.live("settles as cancelled when the signal aborts during evaluation", () => effect {
+    const controller = makeAbortController()
+    const mock = createCalibratedMockDecisionModel({
+      resolver: (questionId) => {
+        if (questionId === "should_reply") controller.abort("caller cancelled")
+        return undefined
+      },
+    })
+    const params: DecisionParams = {
+      state: { message: "Please reply urgently right now" },
+      questions: {
+        should_reply: {
+          type: "noul",
+          instructions: "Should the agent reply?",
+          criteria: { true: "The user asked for a reply.", false: "No reply is needed." },
+        },
+        route: {
+          type: "choice",
+          instructions: "Pick the next routing decision.",
+          criteria: { reply: "Reply directly.", ignore: "Stay quiet." },
+        },
+      },
+      signal: controller.signal,
+    }
+    const detail = try runAsync(() => expectRejects(() => mock.decide(params)))
+    assert.isTrue(detail.includes("aborted during evaluation"))
+  })
+
+  it.live("still answers normally when the signal never aborts", () => effect {
+    const controller = makeAbortController()
+    const mock = createCalibratedMockDecisionModel()
+    const result = try runAsync(() =>
+      mock.decide({
+        state: { message: "Please reply urgently right now" },
+        questions: {
+          should_reply: {
+            type: "noul",
+            instructions: "Should the agent reply?",
+            criteria: { true: "The user asked for a reply.", false: "No reply is needed." },
+          },
+        },
+        signal: controller.signal,
+      }),
+    )
+    assert.strictEqual(result.answers.should_reply?.type, "noul")
+  })
+})

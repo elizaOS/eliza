@@ -152,21 +152,26 @@ export function createCalibratedMockDecisionModel(options: CalibratedMockOptions
   const temperature = options.temperature ?? 0.5
 
   const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
-    if (params.signal?.aborted) {
-      throw new DecisionModelFailed({
-        provider,
-        stage: "timeout",
-        status: 0,
-        detail: "Decision request was aborted before evaluation.",
-        retryable: true,
-      })
+    const throwIfAborted = (when: string) => {
+      if (params.signal?.aborted) {
+        throw new DecisionModelFailed({
+          provider,
+          stage: "timeout",
+          status: 0,
+          detail: `Decision request was aborted ${when} evaluation.`,
+          retryable: true,
+        })
+      }
     }
+    throwIfAborted("before")
     try validateDecisionParams(params, provider)
     const encodedImages = try encodeDecisionImages(params.images, provider, MAX_CLEF2_IMAGES, MAX_CLEF2_IMAGE_BYTES)
+    throwIfAborted("during")
     const stateTokens = new Set(tokenize(params.state))
     const answers: Record<string, DecisionAnswer> = Object.create(null)
     for (const [id, question] of Object.entries(params.questions)) {
       const custom = options.resolver?.(id, question, params)
+      throwIfAborted("during")
       if (custom !== undefined) {
         answers[id] = custom
         continue
@@ -179,6 +184,7 @@ export function createCalibratedMockDecisionModel(options: CalibratedMockOptions
         answers[id] = scoreRubric(stateTokens, question, temperature)
       }
     }
+    throwIfAborted("during")
     const serializedLen = JSON.stringify(params.state).length + JSON.stringify(params.questions).length
     const imageTokens = encodedImages.length * 256
     return {
