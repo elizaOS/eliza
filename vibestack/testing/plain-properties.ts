@@ -81,12 +81,26 @@ function wireValue(value: unknown): unknown {
   return out;
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
+export function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== typeof b || a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    return a.every((item, idx) => deepEqual(item, b[idx]));
+    if (!a.every((item, idx) => deepEqual(item, b[idx]))) return false;
+    const extra = (arr: unknown[]): (string | symbol)[] =>
+      Reflect.ownKeys(arr).filter(
+        (k) => Object.prototype.propertyIsEnumerable.call(arr, k) && (k === "length" ? false : typeof k === "symbol" || !/^(0|[1-9]\d*)$/.test(k) || Number(k) >= arr.length),
+      );
+    const extraA = extra(a);
+    const extraB = extra(b);
+    return (
+      extraA.length === extraB.length &&
+      extraA.every(
+        (k) =>
+          Object.prototype.propertyIsEnumerable.call(b, k) &&
+          deepEqual((a as unknown as Record<string | symbol, unknown>)[k], (b as unknown as Record<string | symbol, unknown>)[k]),
+      )
+    );
   }
   if (a instanceof Set || b instanceof Set) {
     if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false;
@@ -101,10 +115,16 @@ function deepEqual(a: unknown, b: unknown): boolean {
     }
     return true;
   }
-  const keysA = Object.keys(a).sort();
-  const keysB = Object.keys(b).sort();
+  const ownKeys = (obj: object): (string | symbol)[] =>
+    Reflect.ownKeys(obj).filter((k) => Object.prototype.propertyIsEnumerable.call(obj, k));
+  const keysA = ownKeys(a);
+  const keysB = ownKeys(b);
   if (keysA.length !== keysB.length) return false;
-  return keysA.every((k, i) => k === keysB[i] && deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+  return keysA.every(
+    (k) =>
+      Object.prototype.propertyIsEnumerable.call(b, k) &&
+      deepEqual((a as Record<string | symbol, unknown>)[k], (b as Record<string | symbol, unknown>)[k]),
+  );
 }
 
 function isStandardValid(schema: StandardSchemaLike, input: unknown): { ok: true; value: unknown } | { ok: false } {
