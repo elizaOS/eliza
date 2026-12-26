@@ -1,0 +1,17 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { sanitizeOutboundTextOrThrow } from "../src/security/outbound-sanitize.vibe"
+
+it('sanitizeOutboundText strips a reasoning block that mentions ``` inline before a fenced code reply (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', () => {
+  const reply = [
+    "<think>The user wants to know how to start a ```python block in Markdown.</think>Start the block with three backticks and the language name:",
+    "```python",
+    "print(\"hello\")",
+    "```",
+  ].join("\n")
+
+  assert.strictEqual(
+    sanitizeOutboundTextOrThrow(reply),
+    ["Start the block with three backticks and the language name:", "```python", "print(\"hello\")", "```"].join("\n"),
+  )
+})
