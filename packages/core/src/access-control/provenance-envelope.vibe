@@ -58,11 +58,21 @@ export type RecallDenyCode =
   | "scope_denied"
   | "cross_room_denied"
 
+function readOwn(
+  record: Record<string, unknown> | undefined,
+  key: string,
+): unknown {
+  if (!record || !Object.prototype.hasOwnProperty.call(record, key)) {
+    return undefined
+  }
+  return record[key]
+}
+
 function readString(
   record: Record<string, unknown> | undefined,
   key: string,
 ): string | undefined {
-  const value = record?.[key]
+  const value = readOwn(record, key)
   if (typeof value === "string") {
     const trimmed = value.trim()
     return trimmed.length > 0 ? trimmed : undefined
@@ -72,6 +82,30 @@ function readString(
     return String(value)
   }
   return undefined
+}
+
+function readNonEmptyId(value: unknown): UUID | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? (trimmed as UUID) : undefined
+}
+
+function readChatType(value: unknown): MessageChatType | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  switch (trimmed) {
+    case "dm":
+    case "private":
+    case "direct":
+    case "group":
+    case "supergroup":
+    case "channel":
+    case "thread":
+    case "forum":
+      return trimmed
+    default:
+      return undefined
+  }
 }
 
 function readScope(value: unknown): MemoryScope | undefined {
@@ -95,20 +129,25 @@ export function deriveCanonicalProvenance(
   memory: Memory,
   agentId: UUID,
 ): CanonicalProvenanceResult {
+  if (!memory || typeof memory !== "object") {
+    return {
+      valid: false,
+      code: "invalid_provenance",
+      reason: "stored memory is missing",
+    }
+  }
   const metadata = asObjectRecordOrUndefined(memory.metadata)
   const content = asObjectRecordOrUndefined(memory.content)
+  const baseMetadata = asObjectRecordOrUndefined(readOwn(metadata, "base"))
 
   const providerSource = readString(metadata, "provider")
   const contentSource = readString(content, "source")
-  const baseSource = readString(
-    asObjectRecordOrUndefined(metadata?.base),
-    "source",
-  )
+  const baseSource = readString(baseMetadata, "source")
   const sourceCandidates = [providerSource, contentSource, baseSource].filter(
     (value): value is string => value !== undefined,
   )
   const distinctRawSources = new Set(
-    sourceCandidates.map((value) => normalizeConnectorSource(value) ?? value),
+    sourceCandidates.map((value) => normalizeConnectorSource(value) || value),
   )
   if (distinctRawSources.size > 1) {
     return {
@@ -127,19 +166,39 @@ export function deriveCanonicalProvenance(
     }
   }
 
-  const nested = asObjectRecordOrUndefined(rawSource ? metadata?.[rawSource] : undefined)
-    ?? asObjectRecordOrUndefined(source ? metadata?.[source] : undefined)
+  const roomId = readNonEmptyId(memory.roomId)
+  if (!roomId) {
+    return {
+      valid: false,
+      code: "invalid_provenance",
+      source,
+      reason: "stored memory is missing a valid room id",
+    }
+  }
+  const senderId = readNonEmptyId(memory.entityId)
+  if (!senderId) {
+    return {
+      valid: false,
+      code: "invalid_provenance",
+      source,
+      reason: "stored memory is missing a valid sender id",
+    }
+  }
+
+  const nested = asObjectRecordOrUndefined(rawSource ? readOwn(metadata, rawSource) : undefined)
+    ?? asObjectRecordOrUndefined(source ? readOwn(metadata, source) : undefined)
 
   const senderPlatformId = readString(nested, "userId") ?? readString(nested, "id")
 
-  const sender = asObjectRecordOrUndefined(metadata?.sender)
+  const sender = asObjectRecordOrUndefined(readOwn(metadata, "sender"))
   const senderDisplayName = readString(sender, "name")
     ?? readString(sender, "username")
     ?? readString(nested, "name")
     ?? readString(nested, "username")
     ?? readString(metadata, "entityName")
 
-  const trust: CanonicalTrust = memory.entityId === agentId
+  const validAgentId = readNonEmptyId(agentId)
+  const trust: CanonicalTrust = validAgentId !== undefined && senderId === validAgentId
     ? "self"
     : senderPlatformId
     ? "sender-stamped"
@@ -210,8 +269,8 @@ export function deriveCanonicalProvenance(
     }
   }
 
-  const baseScope = readScope(asObjectRecordOrUndefined(metadata?.base)?.scope)
-  const metadataScope = readScope(metadata?.scope)
+  const baseScope = readScope(readOwn(baseMetadata, "scope"))
+  const metadataScope = readScope(readOwn(metadata, "scope"))
   if (baseScope && metadataScope && baseScope !== metadataScope) {
     return {
       valid: false,
@@ -236,14 +295,14 @@ export function deriveCanonicalProvenance(
       source,
       rawSource,
       accountId,
-      roomId: memory.roomId,
+      roomId,
       worldId: memory.worldId,
-      senderId: memory.entityId,
+      senderId,
       senderDisplayName,
       senderPlatformId,
       timestampMs,
       trust,
-      chatType: readString(metadata, "chatType") as MessageChatType | undefined,
+      chatType: readChatType(readOwn(metadata, "chatType")),
       platformMessageId,
       scope,
     },
@@ -279,9 +338,14 @@ export function selectBestRankedRecallItems(
   items: readonly RecalledItem[],
   count: number,
 ): RecalledItem[] {
+  if (typeof count !== "number" || Number.isNaN(count) || count <= 0) {
+    return []
+  }
+  const limit = Number.isFinite(count) ? Math.floor(count) : items.length
+  if (limit <= 0) return []
   return [...items]
     .sort((a, b) => a.rank - b.rank)
-    .slice(0, count)
+    .slice(0, limit)
     .sort((a, b) => a.provenance.timestampMs - b.provenance.timestampMs)
 }
 
@@ -560,13 +624,16 @@ effect function searchCanonicalConversationMemories(
     )
   }
   const initialCount = explicitCount ?? 200
-  const normalizedSource = input.source
+  const hasSourceFilter = input.source !== undefined
+  const normalizedSource = hasSourceFilter
     ? normalizeConnectorSource(input.source)
     : undefined
   const fromSource = (items: RecalledItem[]): RecalledItem[] =>
-    normalizedSource
+    !hasSourceFilter
+      ? items
+      : normalizedSource && isValidSourceKey(normalizedSource)
       ? items.filter((item) => item.provenance.source === normalizedSource)
-      : items
+      : []
   const evaluate = (candidates: Memory[]) =>
     evaluateCanonicalRecall({
       candidates,

@@ -1,0 +1,287 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+import { assert, it } from "@effect/vitest"
+import {
+  buildCanonicalRecall,
+  canonicalDedupeKey,
+  deriveCanonicalProvenance,
+  selectBestRankedRecallItems,
+  type RecalledItem,
+} from "../src/access-control/provenance-envelope.vibe"
+import {
+  attestDeliveryAudienceFromCanonicalRoom,
+  beginTrustedDeliveryAudienceTurn,
+  ChannelType,
+  searchCanonicalConversationMemories,
+  stringToUuid,
+  type AccessContext,
+  type Memory,
+  type UUID,
+} from "../src/index.vibe"
+import { host, kernel } from "./support/kernel.vibe"
+
+const AGENT_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const USER_ID = "22222222-2222-4222-8222-222222222222" as UUID
+const ROOM_ID = "33333333-3333-4333-8333-333333333333" as UUID
+const WORLD_ID = "44444444-4444-4444-8444-444444444444" as UUID
+
+function makeMemory(overrides: Partial<Memory> = {}): Memory {
+  return {
+    id: "55555555-5555-4555-8555-555555555555" as UUID,
+    agentId: AGENT_ID,
+    entityId: USER_ID,
+    roomId: ROOM_ID,
+    worldId: WORLD_ID,
+    createdAt: 1_700_000_000_000,
+    content: { text: "hello", source: "discord" },
+    metadata: {
+      type: "message",
+      provider: "discord",
+      accountId: "acct-1",
+      scope: "room",
+      platformMessageId: "msg-1",
+      chatType: "group",
+      discord: { userId: "u-1" },
+    } as Memory["metadata"],
+    ...overrides,
+  }
+}
+
+function makeRecalledItem(rank: number, timestampMs: number, suffix: string): RecalledItem {
+  const memory = makeMemory({
+    id: `55555555-5555-4555-8555-55555555550${suffix}` as UUID,
+    createdAt: timestampMs,
+    metadata: {
+      type: "message",
+      provider: "discord",
+      accountId: "acct-1",
+      scope: "room",
+      platformMessageId: `msg-${suffix}`,
+      discord: { userId: "u-1" },
+    } as Memory["metadata"],
+  })
+  const derived = deriveCanonicalProvenance(memory, AGENT_ID)
+  assert.strictEqual(derived.valid, true)
+  const provenance = (derived as Extract<typeof derived, { valid: true }>).provenance
+  return {
+    memory,
+    provenance,
+    dedupeKey: canonicalDedupeKey(provenance),
+    rank,
+  }
+}
+
+it.effect('selectBestRankedRecallItems returns empty for non-positive or NaN counts instead of slicing from end (spec/core/authorization.md, "Story: Read only the authorized records")', effect () => {
+  const items = [
+    makeRecalledItem(2, 1_700_000_003_000, "3"),
+    makeRecalledItem(0, 1_700_000_002_000, "2"),
+    makeRecalledItem(1, 1_700_000_001_000, "1"),
+  ]
+
+  assert.deepStrictEqual(selectBestRankedRecallItems(items, -1), [])
+  assert.deepStrictEqual(selectBestRankedRecallItems(items, -2), [])
+  assert.deepStrictEqual(selectBestRankedRecallItems(items, 0), [])
+  assert.deepStrictEqual(selectBestRankedRecallItems(items, Number.NaN), [])
+  assert.deepStrictEqual(selectBestRankedRecallItems(items, Number.NEGATIVE_INFINITY), [])
+
+  const topTwo = selectBestRankedRecallItems(items, 2)
+  assert.deepStrictEqual(
+    topTwo.map((item) => item.provenance.platformMessageId),
+    ["msg-1", "msg-2"],
+  )
+})
+
+it.effect('deriveCanonicalProvenance fails closed on missing or blank roomId, entityId, and nullish memory (spec/core/authorization.md, "Story: Read only the authorized records")', effect () => {
+  assert.strictEqual(deriveCanonicalProvenance(null as unknown as Memory, AGENT_ID).valid, false)
+  assert.strictEqual(
+    deriveCanonicalProvenance(makeMemory({ roomId: "   " as UUID }), AGENT_ID).valid,
+    false,
+  )
+  assert.strictEqual(
+    deriveCanonicalProvenance(makeMemory({ roomId: undefined as unknown as UUID }), AGENT_ID).valid,
+    false,
+  )
+  assert.strictEqual(
+    deriveCanonicalProvenance(makeMemory({ entityId: "" as UUID }), "" as UUID).valid,
+    false,
+  )
+  assert.strictEqual(
+    deriveCanonicalProvenance(
+      makeMemory({ entityId: undefined as unknown as UUID }),
+      undefined as unknown as UUID,
+    ).valid,
+    false,
+  )
+})
+
+it.effect('deriveCanonicalProvenance ignores prototype-inherited metadata fields and rejects non-canonical chatType (spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions")', effect () => {
+  const inheritedProto = {
+    provider: "discord",
+    accountId: "spoofed-account",
+    platformMessageId: "spoofed-msg",
+    scope: "room",
+    base: { scope: "shared", source: "discord" },
+  }
+  const inheritedMeta = Object.create(inheritedProto) as Memory["metadata"]
+  assert.strictEqual(
+    deriveCanonicalProvenance(
+      makeMemory({
+        content: { text: "hello" },
+        metadata: inheritedMeta,
+      }),
+      AGENT_ID,
+    ).valid,
+    false,
+  )
+
+  const numericChatType = deriveCanonicalProvenance(
+    makeMemory({
+      metadata: {
+        type: "message",
+        provider: "discord",
+        accountId: "acct-1",
+        scope: "room",
+        platformMessageId: "msg-chat",
+        chatType: 123 as unknown as string,
+      } as Memory["metadata"],
+    }),
+    AGENT_ID,
+  )
+  assert.strictEqual(numericChatType.valid, true)
+  if (numericChatType.valid) {
+    assert.strictEqual(numericChatType.provenance.chatType, undefined)
+  }
+
+  const unknownChatType = deriveCanonicalProvenance(
+    makeMemory({
+      metadata: {
+        type: "message",
+        provider: "discord",
+        accountId: "acct-1",
+        scope: "room",
+        platformMessageId: "msg-chat-2",
+        chatType: "admin-override" as unknown as string,
+      } as Memory["metadata"],
+    }),
+    AGENT_ID,
+  )
+  assert.strictEqual(unknownChatType.valid, true)
+  if (unknownChatType.valid) {
+    assert.strictEqual(unknownChatType.provenance.chatType, undefined)
+  }
+
+  const validChatType = deriveCanonicalProvenance(makeMemory(), AGENT_ID)
+  assert.strictEqual(validChatType.valid, true)
+  if (validChatType.valid) {
+    assert.strictEqual(validChatType.provenance.chatType, "group")
+  }
+})
+
+it.effect('buildCanonicalRecall withholds malformed candidates without throwing and preserves valid room records (spec/core/authorization.md, "Story: Read only the authorized records")', effect () => {
+  const requester: AccessContext = {
+    requesterEntityId: USER_ID,
+    role: "USER",
+    authorizedRoomIds: [ROOM_ID],
+    worldId: WORLD_ID,
+  }
+  const validMem = makeMemory()
+  const res = buildCanonicalRecall({
+    candidates: [null as unknown as Memory, validMem],
+    agentId: AGENT_ID,
+    requester,
+    destinationRoomId: ROOM_ID,
+  })
+
+  assert.deepStrictEqual(res.items.map((item) => item.memory.id), [validMem.id])
+  assert.strictEqual(res.withheld.some((entry) => entry.code === "invalid_provenance"), true)
+})
+
+it.live('searchCanonicalConversationMemories fails closed when an explicit source filter is blank or invalid (spec/core/authorization.md, "Story: Read only the authorized records")', () => scoped(effect {
+  const runtime = try kernel()
+  try host(async () => {
+    await runtime.adapter.ensureEmbeddingDimension(3)
+    const agentId = runtime.agentId
+    const now = Date.now()
+    const id = (part: string) => stringToUuid("provenance-source-filter-" + part)
+    const worldId = id("world")
+    const roomId = id("room")
+    const requester = id("requester")
+    const stored = id("stored")
+
+    await runtime.createWorld({ id: worldId, agentId })
+    await runtime.createRoom({ id: roomId, worldId, source: "discord", type: ChannelType.GROUP })
+    await runtime.createEntity({ id: requester, agentId, names: ["requester"] })
+    await runtime.addParticipant(requester, roomId)
+    await runtime.addParticipant(agentId, roomId)
+    await runtime.createMemory({
+      id: stored,
+      agentId,
+      roomId,
+      worldId,
+      entityId: requester,
+      createdAt: now,
+      content: { text: "Discord secret", source: "discord" },
+      metadata: {
+        type: "message",
+        provider: "discord",
+        accountId: "acct-discord",
+        scope: "room",
+        messageIdFull: "msg-discord-1",
+        discord: { userId: "u-discord" },
+      } as Memory["metadata"],
+      embedding: [1, 0, 0],
+    }, "messages")
+
+    const delivery: Memory = {
+      id: id("delivery"),
+      agentId,
+      roomId,
+      entityId: requester,
+      createdAt: now,
+      content: { text: "Recall", source: "discord" },
+    }
+    await attestDeliveryAudienceFromCanonicalRoom(runtime, delivery)
+    const end = beginTrustedDeliveryAudienceTurn(runtime, delivery)
+    try {
+      const unfiltered = await searchCanonicalConversationMemories({
+        runtime,
+        deliveryMessage: delivery,
+        embedding: [1, 0, 0],
+      })
+      assert.deepStrictEqual(unfiltered.items.map(({ memory }) => memory.id), [stored])
+
+      const matching = await searchCanonicalConversationMemories({
+        runtime,
+        deliveryMessage: delivery,
+        embedding: [1, 0, 0],
+        source: "discord",
+      })
+      assert.deepStrictEqual(matching.items.map(({ memory }) => memory.id), [stored])
+
+      const blankSource = await searchCanonicalConversationMemories({
+        runtime,
+        deliveryMessage: delivery,
+        embedding: [1, 0, 0],
+        source: "   ",
+      })
+      assert.deepStrictEqual(blankSource.items, [])
+
+      const emptySource = await searchCanonicalConversationMemories({
+        runtime,
+        deliveryMessage: delivery,
+        embedding: [1, 0, 0],
+        source: "",
+      })
+      assert.deepStrictEqual(emptySource.items, [])
+
+      const invalidSource = await searchCanonicalConversationMemories({
+        runtime,
+        deliveryMessage: delivery,
+        embedding: [1, 0, 0],
+        source: "bad source!",
+      })
+      assert.deepStrictEqual(invalidSource.items, [])
+    } finally {
+      end()
+    }
+  })
+}))
