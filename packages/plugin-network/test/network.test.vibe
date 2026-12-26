@@ -132,6 +132,21 @@ describe(`Network calendar dates (spec/network/index.md, "A stated weekday or da
     try equal(stated("I'm away from next week Tuesday until Friday", "2026-10-14"), ["I'm away from next week Tuesday until Friday", "2026-10-20", "2026-10-23"])
   })
 
+  it.effect(`A range a member states from a day to a day ends on the second day, and a to that starts no range ends nothing (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar")`, effect () => {
+    const monday = "2026-10-12"
+    const wednesday = "2026-10-14"
+    const texts = ["I'm away from Tuesday to Friday", "I'm away from the 14th to the 20th", "I'm away from 2026-10-14 to 2026-10-20"]
+    try equal(texts.map((text) => stated(text, monday)), [
+      ["I'm away from Tuesday to Friday", "2026-10-13", "2026-10-16"],
+      ["I'm away from the 14th to the 20th", "2026-10-14", "2026-10-20"],
+      ["I'm away from 2026-10-14 to 2026-10-20", "2026-10-14", "2026-10-20"],
+    ])
+    try equal([stated("I'm going to Lisbon until Friday", wednesday), stated("I'm away from Lisbon to Friday", wednesday)], [
+      ["I'm going to Lisbon until Friday", null, "2026-10-16"],
+      ["I'm away from Lisbon to Friday", null, null],
+    ])
+  })
+
   it.effect(`A day of the month that falls today keeps today, a passed one or one the month lacks moves to the next month that has it, a named month is its next occurrence, a day that month lacks states no date, and a range starting on it starts today (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"; spec/network/index.md, "Availability uses the member's own evidence and calendar window")`, effect () => {
     const wednesday = "2026-10-14"
     const texts = ["I'm in Lisbon until the 14th", "I'm in Lisbon until 14th", "I'm in Lisbon until the 14", "I'm in Lisbon until the 13th", "I'm in Lisbon until the 31st", "I'm in Lisbon from the 14th until the 20th", "I'm in Lisbon until 2026-10-20", "I'm in Lisbon until 14", "I'm in Lisbon until next week", "I'm in Lisbon until the 14th of next month", "I'm in Lisbon until the 20th of November", "I'm away from the 14th of next month until the 20th of next month", "I'm in Lisbon until the 14th of Sept", "I'm in Lisbon until the 20th of Sept", "I'm away from the 14th of Sept until the 20th of Sept", "I'm in Lisbon until the 14th of Sept.", "I'm in Lisbon until the 31st of Sept"]
