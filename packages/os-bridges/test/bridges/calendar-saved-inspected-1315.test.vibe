@@ -1,0 +1,25 @@
+// spec/os/android/calendar.md, "Story: Change exactly the event I reviewed"
+import { assert, it } from "@effect/vitest"
+import { calendarClient } from "../../src/bridges/calendar.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no calendar event is inspected under a blank revision", () => effect {
+  let reply: unknown
+  const begin = 1_700_000_000_000
+  const pick = {
+    calendar: { id: "cal-1", writable: true, local: false },
+    event: { id: "event-1", calendarId: "cal-1", title: "Meet", begin, end: begin + 3_600_000, allDay: false, recurring: false },
+  }
+  const review = () => calendarClient({ plugin: { inspect: async () => reply } } as unknown as Parameters<typeof calendarClient>[0]).review(pick as never)
+
+  for (const bad of [
+    { status: "ready", revision: "", sourceRevision: "src-1" },
+    { status: "ready", revision: "rev-1", sourceRevision: "  " },
+  ]) {
+    reply = bad
+    assert.strictEqual(try promise(() => failureOf(review().inspectUpdate())), "MalformedReply")
+  }
+  reply = { status: "ready", revision: "rev-1", sourceRevision: "src-1" }
+  assert.strictEqual((try promise(() => review().inspectUpdate())).kind, "ready")
+})
