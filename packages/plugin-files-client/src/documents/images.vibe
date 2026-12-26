@@ -65,6 +65,10 @@ export { blobOf, bytesOf, type Bitmap, type Raster }
 
 export const scanImageTypes: readonly string[] = ["image/jpeg", "image/png", "image/webp"]
 
+export function boundedFittedSizeBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export type ImageRefusal = "unsupported" | "no-dimensions" | "too-many-pixels" | "page-set" | "unavailable" | "conversion-failed"
 
 const imageText: Readonly<Record<ImageRefusal, string>> = {
@@ -102,10 +106,12 @@ export effect function decodedImage(image: Blob) {
 }
 
 export function fittedSize(width: number, height: number, bound: number = maxLongSide, minimum = 1) {
+  const boundedBound = boundedFittedSizeBound(bound, maxLongSide)
+  const boundedMinimum = boundedFittedSizeBound(minimum, 1)
   const long = longSide(width, height)
-  const target = bound === maxLongSide ? scaledLongSide(width, height) : Math.min(long, bound)
+  const target = boundedBound === maxLongSide ? scaledLongSide(width, height) : Math.min(long, boundedBound)
   const scale = target / long
-  return { width: Math.max(minimum, Math.round(width * scale)), height: Math.max(minimum, Math.round(height * scale)) }
+  return { width: Math.max(boundedMinimum, Math.round(width * scale)), height: Math.max(boundedMinimum, Math.round(height * scale)) }
 }
 
 export effect function rasterOf(bitmap: Bitmap | undefined, width: number, height: number): Raster!ImageRefused {
