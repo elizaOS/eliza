@@ -1,0 +1,95 @@
+// spec/os/android/media/catalog.md, "Story: Page my photos without repeats"; spec/os/android/media/trash.md, "Story: Trash or restore the exact items I selected"; spec/os/android/media/albums.md, "Story: Change an album only as listed"; spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected"
+//
+// One reader for the words a media bridge reply carries:
+// the library access scope and per-kind access words, the
+// media item kind, the row and validated-row statuses, and
+// the batch, trash, share, keep, album, edit and document
+// outcome statuses and selected-document action. Every
+// reply was decoded exactly as written, so a reply whose
+// scope was spelled "FULL", whose item kind was spelled
+// "Image", whose row status was spelled "DELETED", whose
+// edit status was spelled "not_started" or whose document
+// status was spelled "Too Large" failed its schema and
+// read as a malformed reply instead of the reply it named.
+// Those words are now read once, here, folded for case,
+// camel-case humps, padding and separators before any
+// decoding, and only under the keys that carry them: ids,
+// names, revisions, cursors, uris, mime types, filters,
+// versions and messages and document text travelling in
+// the same reply stay byte-for-byte exact, and no other
+// key is touched. The "images" and "videos" keys carry an
+// access word in a library-access reply and a boolean in
+// a library-scope reply; only a string under them is read,
+// so the boolean form is untouched. Only a spelling of a
+// word the bridge already knows reads as that word: an
+// unknown word is returned trimmed but otherwise exactly
+// as written, so it still fails its schema exactly as
+// before, and no synonym is widened in (a bare "granted",
+// "photo" or "done" stays exactly as written).
+
+const mediaWords: ReadonlyMap<string, string> = new Map([
+  ["full", "full"],
+  ["partial", "partial"],
+  ["selected", "selected"],
+  ["owned", "owned"],
+  ["denied", "denied"],
+  ["image", "image"],
+  ["video", "video"],
+  ["favorited", "favorited"],
+  ["unfavorited", "unfavorited"],
+  ["trashed", "trashed"],
+  ["restored", "restored"],
+  ["deleted", "deleted"],
+  ["unchanged", "unchanged"],
+  ["stale", "stale"],
+  ["unverified", "unverified"],
+  ["unsupported", "unsupported"],
+  ["current", "current"],
+  ["changed", "changed"],
+  ["missing", "missing"],
+  ["complete", "complete"],
+  ["opened", "opened"],
+  ["unavailable", "unavailable"],
+  ["failed", "failed"],
+  ["saved", "saved"],
+  ["not_started", "not-started"],
+  ["incomplete", "incomplete"],
+  ["unknown", "unknown"],
+  ["renamed_reselect", "renamed-reselect"],
+  ["rendered", "rendered"],
+  ["read", "read"],
+  ["too_large", "too-large"],
+  ["files", "files"],
+])
+
+const mediaWordKeys: ReadonlySet<string> = new Set([
+  "scope", "images", "videos", "imageAccess", "videoAccess", "kind", "status", "action",
+])
+
+export function readMediaWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return mediaWords.get(folded) ?? trimmed
+}
+
+// The same reply with its word-bearing keys read through
+// readMediaWord and every other value left exactly as it
+// arrived.
+export function readMediaReplyWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readMediaReplyWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const reply: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    reply[key] = mediaWordKeys.has(key) && typeof item === "string"
+      ? readMediaWord(item)
+      : readMediaReplyWords(item)
+  }
+  return reply
+}

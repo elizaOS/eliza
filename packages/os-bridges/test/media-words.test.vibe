@@ -1,0 +1,127 @@
+// spec/os/android/media/catalog.md, "Story: Page my photos without repeats"; spec/os/android/media/trash.md, "Story: Trash or restore the exact items I selected"; spec/os/android/files/documentGrants.md, "Story: Keep only the documents I selected"
+import { assert, it } from "@effect/vitest"
+import {
+  permittedPhotosClient, readMediaReplyWords, readMediaWord,
+} from "../src/bridges/media.vibe"
+
+module android {
+  import type { PermittedPhotosPlugin } from "../src/bridges/definitions/media.ts"
+
+  const unimplemented = () => Promise.reject(Object.assign(new Error("Not implemented"), { code: "UNIMPLEMENTED" }))
+
+  /** @throws {never} */
+  export function respelled(): PermittedPhotosPlugin {
+    return {
+      libraryAccess: async () => ({ scope: "FULL", images: "Selected", videos: " OWNED " }),
+      watchLibrary: unimplemented,
+      openLibrarySettings: unimplemented,
+      requestLibraryAccess: unimplemented,
+      listPermitted: async () => ({
+        items: [{ id: "m1", kind: "Image", width: 4, height: 3, date: 1000, size: 12, revision: "r1", name: "DELETED" }],
+        next: "",
+        access: { scope: "Partial", images: "DENIED", videos: "full" },
+      }),
+      readPermitted: unimplemented,
+      share: async () => ({ status: "OPENED", message: "FAILED" }),
+      addListener: unimplemented,
+    }
+  }
+}
+import { respelled } from android
+
+it.live('One reader for the words a media bridge reply carries (spec/os/android/media/catalog.md, "Story: Page my photos without repeats")', () => effect {
+  // A known reply word reads however it is written: case,
+  // camel-case humps, padding and separators all fold to the
+  // one canonical spelling the bridge knows.
+  for (const [written, word] of [
+    ["FULL", "full"],
+    ["Partial", "partial"],
+    ["SELECTED", "selected"],
+    [" Owned ", "owned"],
+    ["DENIED", "denied"],
+    ["Image", "image"],
+    ["VIDEO", "video"],
+    ["Favorited", "favorited"],
+    ["UNFAVORITED", "unfavorited"],
+    ["Trashed", "trashed"],
+    ["RESTORED", "restored"],
+    ["Deleted", "deleted"],
+    ["UNCHANGED", "unchanged"],
+    ["Stale", "stale"],
+    ["UNVERIFIED", "unverified"],
+    ["Unsupported", "unsupported"],
+    ["CURRENT", "current"],
+    ["Changed", "changed"],
+    ["MISSING", "missing"],
+    ["Complete", "complete"],
+    ["OPENED", "opened"],
+    ["Unavailable", "unavailable"],
+    ["FAILED", "failed"],
+    ["Saved", "saved"],
+    ["not_started", "not-started"],
+    ["notStarted", "not-started"],
+    ["NOT STARTED", "not-started"],
+    ["Incomplete", "incomplete"],
+    ["UNKNOWN", "unknown"],
+    ["renamed_reselect", "renamed-reselect"],
+    ["RenamedReselect", "renamed-reselect"],
+    ["RENDERED", "rendered"],
+    ["Read", "read"],
+    ["too_large", "too-large"],
+    ["Too Large", "too-large"],
+    ["FILES", "files"],
+  ] as const) {
+    assert.strictEqual(readMediaWord(written), word, written)
+  }
+  // Exact canonical spellings, unknown words and non-words are
+  // read exactly as before: no synonym is widened in.
+  for (const word of ["full", "partial", "selected", "owned", "denied", "image", "video", "favorited", "unfavorited", "trashed", "restored", "deleted", "unchanged", "stale", "unverified", "unsupported", "current", "changed", "missing", "complete", "opened", "unavailable", "failed", "saved", "not-started", "incomplete", "unknown", "renamed-reselect", "rendered", "read", "too-large", "files", "granted", "photo", "done", ""]) {
+    assert.strictEqual(readMediaWord(word), word, word)
+  }
+  assert.strictEqual(readMediaWord(undefined), "")
+  assert.strictEqual(readMediaWord(503), "")
+  assert.strictEqual(readMediaWord(null), "")
+
+  // Only the word-bearing keys are read: names, messages, ids,
+  // revisions, filters and the boolean images/videos form in
+  // the same reply stay exact.
+  assert.deepStrictEqual(
+    readMediaReplyWords({
+      scope: " FULL ",
+      images: true,
+      videos: false,
+      imageAccess: "Selected",
+      videoAccess: "DENIED",
+      items: [{ id: "m1", kind: "Image", name: "DELETED", revision: "r1", filter: "SAVED" }],
+      outcomes: [{ id: "m2", status: "not_started" }],
+      selected: { status: "Too Large", action: "FILES", message: "FAILED", name: "OPENED" },
+    }),
+    {
+      scope: "full",
+      images: true,
+      videos: false,
+      imageAccess: "selected",
+      videoAccess: "denied",
+      items: [{ id: "m1", kind: "image", name: "DELETED", revision: "r1", filter: "SAVED" }],
+      outcomes: [{ id: "m2", status: "not-started" }],
+      selected: { status: "too-large", action: "files", message: "FAILED", name: "OPENED" },
+    },
+  )
+
+  // A respelled reply decodes as the reply it names, exactly
+  // as its exact spelling does; a message and a name stay exact.
+  const library = permittedPhotosClient(respelled(), "DevicePhotos")
+  const access = try promise(() => library.libraryAccess())
+  const page = try promise(() => library.listPermitted())
+  const shared = try promise(() => library.share({ id: "m1" }))
+  assert.deepStrictEqual(
+    [access, page.items[0]?.kind, page.items[0]?.name, page.access, shared],
+    [
+      { scope: "full", images: "selected", videos: "owned" },
+      "image",
+      "DELETED",
+      { scope: "partial", images: "denied", videos: "full" },
+      { status: "opened", message: "FAILED" },
+    ],
+  )
+})
