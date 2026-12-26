@@ -1,5 +1,40 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/security.md, "A spawned process never inherits a blocked environment key"
-export const BLOCKED_SPAWN_ENV_KEYS: ReadonlySet<string> = new Set([
+function createReadonlySpawnEnvKeySet(
+  values: readonly string[],
+): ReadonlySet<string> {
+  const backing = new Set(values)
+  const view: ReadonlySet<string> = Object.freeze({
+    get size(): number {
+      return backing.size
+    },
+    has(value: string): boolean {
+      return backing.has(value)
+    },
+    forEach(
+      callbackfn: (value: string, value2: string, set: ReadonlySet<string>) => void,
+      thisArg?: unknown,
+    ): void {
+      for (const value of backing) {
+        callbackfn.call(thisArg, value, value, view)
+      }
+    },
+    entries(): SetIterator<[string, string]> {
+      return backing.entries()
+    },
+    keys(): SetIterator<string> {
+      return backing.keys()
+    },
+    values(): SetIterator<string> {
+      return backing.values()
+    },
+    [Symbol.iterator](): SetIterator<string> {
+      return backing[Symbol.iterator]()
+    },
+  })
+  return view
+}
+
+export const BLOCKED_SPAWN_ENV_KEYS: ReadonlySet<string> = createReadonlySpawnEnvKeySet([
   "LD_PRELOAD",
   "LD_LIBRARY_PATH",
   "LD_AUDIT",
@@ -80,7 +115,7 @@ export const BLOCKED_SPAWN_ENV_KEYS: ReadonlySet<string> = new Set([
   "SHELL",
 ])
 
-export const BLOCKED_SPAWN_ENV_PREFIXES = [
+export const BLOCKED_SPAWN_ENV_PREFIXES = Object.freeze([
   "LD_",
   "DYLD_",
   "NPM_CONFIG_",
@@ -97,7 +132,7 @@ export const BLOCKED_SPAWN_ENV_PREFIXES = [
   "BASH_FUNC_",
   "GIT_CONFIG_KEY_",
   "GIT_CONFIG_VALUE_",
-] as const
+] as const)
 
 export function isBlockedSpawnEnvKey(key: string): boolean {
   if (typeof key !== "string") {
@@ -114,11 +149,43 @@ export function isBlockedSpawnEnvKey(key: string): boolean {
   return BLOCKED_SPAWN_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))
 }
 
+function readOwnDataEnvEntries(
+  env: unknown,
+): [string, string | undefined][] {
+  let keys: string[]
+  try {
+    if (typeof env !== "object" || env === null || Array.isArray(env)) {
+      return []
+    }
+    keys = Object.keys(env)
+  } catch {
+    return []
+  }
+  const entries: [string, string | undefined][] = []
+  for (const key of keys) {
+    let descriptor: PropertyDescriptor | undefined
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(env, key)
+    } catch {
+      continue
+    }
+    if (!descriptor || !descriptor.enumerable || !("value" in descriptor)) {
+      continue
+    }
+    const value: unknown = descriptor.value
+    if (value !== undefined && typeof value !== "string") {
+      continue
+    }
+    entries.push([key, value])
+  }
+  return entries
+}
+
 export function sanitizeSpawnEnv(
   env: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = {}
-  for (const [key, value] of Object.entries(env)) {
+  for (const [key, value] of readOwnDataEnvEntries(env)) {
     if (isBlockedSpawnEnvKey(key)) {
       continue
     }
