@@ -1,0 +1,21 @@
+// spec/signal/index.md, "Loopback bridge and keystore secrets leave only to their named sinks"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { configuredSignalApi } from "../src/index.vibe"
+
+function runtimeWith(settings: Record<string, string>): IAgentRuntime {
+  return {
+    getSetting: (key: string) => settings[key],
+    getSecret: () => undefined,
+  } as unknown as IAgentRuntime
+}
+
+it("a named loopback bridge without its token configures no other Signal api", () => {
+  assert.strictEqual(configuredSignalApi(runtimeWith({ ALPHA_SIGNAL_BRIDGE_URL: "http://127.0.0.1:9999" })), undefined)
+  assert.strictEqual(
+    configuredSignalApi(runtimeWith({ ALPHA_SIGNAL_BRIDGE_URL: "http://127.0.0.1:9999", SIGNAL_SERVICE_URL: "https://example.invalid" })),
+    undefined,
+  )
+  assert.notStrictEqual(configuredSignalApi(runtimeWith({})), undefined)
+  assert.notStrictEqual(configuredSignalApi(runtimeWith({ SIGNAL_SERVICE_URL: "https://example.invalid" })), undefined)
+})

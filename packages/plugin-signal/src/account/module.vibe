@@ -45,8 +45,8 @@ function storeCipherFor(runtime: IAgentRuntime): SignalStoreCipher | undefined {
 export function configuredSignalApi(runtime: IAgentRuntime, storage?: SignalBackendStorage): SignalUserApi | undefined {
   const bridgeUrl = setting(runtime, "ALPHA_SIGNAL_BRIDGE_URL")
   const bridgeToken = runtime.getSecret(signalBridgeToken.instance, SignalSchemas.SecretSignalBridgeToken)
-  if (bridgeUrl !== "" && bridgeToken !== undefined) {
-    return androidLoopbackSignalApi(bridgeUrl, bridgeToken, undefined, storage)
+  if (bridgeUrl !== "") {
+    return bridgeToken === undefined ? undefined : androidLoopbackSignalApi(bridgeUrl, bridgeToken, undefined, storage)
   }
   const serviceUrl = setting(runtime, "SIGNAL_SERVICE_URL")
   if (serviceUrl !== "") {
