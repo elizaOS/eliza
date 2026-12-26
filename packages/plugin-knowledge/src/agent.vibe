@@ -52,6 +52,10 @@ function maybeAudience(value: MaybeAudience): string[] {
   return value.tag === "SomeAudience" ? [...value.given] : []
 }
 
+function oneLine(value: string): string {
+  return value.replace(/\s+/gu, " ").trim()
+}
+
 function refused(text: string): Refused {
   return { refused: text }
 }
@@ -87,7 +91,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       if (result === undefined) return refused("Document could not be ingested.")
       if (result.indexed === undefined) return refused("Document content produced no indexable chunks.")
       return {
-        text: `Ingested and indexed "${result.doc.title}" (${result.docId}, ${result.chunks.length} chunk${result.chunks.length === 1 ? "" : "s"}).`,
+        text: `Ingested and indexed "${oneLine(result.doc.title)}" (${result.docId}, ${result.chunks.length} chunk${result.chunks.length === 1 ? "" : "s"}).`,
         data: { docId: result.docId, doc: result.doc, chunkCount: result.chunks.length },
         resourceId: result.docId,
         resourceVersion: String(result.lifecycle.revision),
@@ -104,7 +108,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const hits = await service.searchDocuments(viewerId, input.query, { limit: maybeInt(input.limit) })
       const text = hits.length === 0
         ? "No matching indexed knowledge documents found."
-        : hits.map((hit) => `- [${hit.doc.docId}] ${hit.doc.title}: ${truncateWellFormed(hit.chunk.text, 160)}`).join("\n")
+        : hits.map((hit) => `- [${hit.doc.docId}] ${oneLine(hit.doc.title)}: ${truncateWellFormed(hit.chunk.text, 160)}`).join("\n")
       return { text, data: { hits }, filed: [] as const }
     },
     ListKnowledge: async (input, { runtime, message }) => {
@@ -114,7 +118,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const docs = await service.listDocuments(viewerId, maybeFlag(input.indexedOnly))
       const text = docs.length === 0
         ? "No accessible knowledge documents."
-        : docs.map((doc) => `- [${doc.docId}] ${doc.title} (${doc.documentState}, ${doc.documentScope})`).join("\n")
+        : docs.map((doc) => `- [${doc.docId}] ${oneLine(doc.title)} (${doc.documentState}, ${doc.documentScope})`).join("\n")
       return { text, data: { documents: docs }, filed: [] as const }
     },
     ReadKnowledge: async (input, { runtime, message }) => {
@@ -124,7 +128,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const detail = await service.readDocument(viewerId, input.docId.trim())
       if (detail === undefined) return refused(`Document "${input.docId}" was not found or is not accessible.`)
       return {
-        text: `${detail.doc.title} (${detail.doc.documentState}):\n${detail.content}`,
+        text: `${oneLine(detail.doc.title)} (${detail.doc.documentState}):\n${detail.content}`,
         data: { doc: detail.doc, pinned: detail.lifecycle.pinned, chunkCount: detail.chunks.length, content: detail.content },
         filed: [] as const,
       }
@@ -136,7 +140,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const updated = await service.pinDocument(actorId, input.docId.trim(), input.pinned).catch(() => undefined)
       if (updated === undefined) return refused(`Could not update pin state for "${input.docId}".`)
       return {
-        text: `${input.pinned ? "Pinned" : "Unpinned"} document "${updated.doc.title}" (${updated.docId}).`,
+        text: `${input.pinned ? "Pinned" : "Unpinned"} document "${oneLine(updated.doc.title)}" (${updated.docId}).`,
         data: { docId: updated.docId, pinned: updated.lifecycle.pinned, revision: updated.lifecycle.revision },
         resourceId: updated.docId,
         resourceVersion: String(updated.lifecycle.revision),
@@ -152,7 +156,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const updated = await service.shareDocument(actorId, input.docId.trim(), scope, audience).catch(() => undefined)
       if (updated === undefined) return refused(`Could not update sharing for "${input.docId}".`)
       return {
-        text: `Updated sharing for "${updated.doc.title}" (${updated.docId}) to ${updated.doc.documentScope}.`,
+        text: `Updated sharing for "${oneLine(updated.doc.title)}" (${updated.docId}) to ${updated.doc.documentScope}.`,
         data: { docId: updated.docId, scope: updated.doc.documentScope, audience: updated.doc.audience, revision: updated.lifecycle.revision },
         resourceId: updated.docId,
         resourceVersion: String(updated.lifecycle.revision),
@@ -166,7 +170,7 @@ export const knowledgeAction: Action = defineAction(knowledgeActionInstance, {
       const removed = await service.removeDocument(actorId, input.docId.trim()).catch(() => undefined)
       if (removed === undefined) return refused(`Could not remove document "${input.docId}".`)
       return {
-        text: `Removed document "${removed.doc.title}" (${removed.docId}).`,
+        text: `Removed document "${oneLine(removed.doc.title)}" (${removed.docId}).`,
         data: { docId: removed.docId, state: removed.doc.documentState, revision: removed.lifecycle.revision },
         resourceId: removed.docId,
         resourceVersion: String(removed.lifecycle.revision),
@@ -199,7 +203,7 @@ export const knowledgeContextProvider: Provider = defineProvider(knowledgeContex
     if (hits.length > 0) {
       lines.push("Relevant excerpts:")
       for (const hit of hits) {
-        lines.push(`- [${hit.doc.docId}] ${hit.doc.title}: ${truncateWellFormed(hit.chunk.text, 200)}`)
+        lines.push(`- [${hit.doc.docId}] ${oneLine(hit.doc.title)}: ${truncateWellFormed(hit.chunk.text, 200)}`)
       }
     }
     return {
