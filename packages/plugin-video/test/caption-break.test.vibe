@@ -1,0 +1,10 @@
+// spec/video/index.md, "Manual English captions outrank automatic English captions and audio"
+import { assert, it } from "@effect/vitest"
+import { normalizeCaptionText } from "../src/index.vibe"
+
+it("a caption line break separates the words it breaks between", () => {
+  const srt = ["1", "00:00:01,000 --> 00:00:03,000", "First<br>line", "", "2", "00:00:03,000 --> 00:00:05,000", "Second<BR />line", ""].join("\n")
+  assert.strictEqual(normalizeCaptionText(srt), "First line Second line")
+  assert.strictEqual(normalizeCaptionText("Hello<br/>world"), "Hello world")
+  assert.strictEqual(normalizeCaptionText("<i>First</i> line"), "First line")
+})
