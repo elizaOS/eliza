@@ -1,0 +1,85 @@
+// spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+import { assert, it } from "@effect/vitest"
+import {
+  queryDocumentsInMemoryOrThrow,
+  validateDocumentFragmentQueryParamsOrThrow,
+  validateDocumentListQueryParamsOrThrow,
+} from "../src/database/document-list-query.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
+const OWNER_ID = "00000000-0000-4000-8000-000000000002" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-000000000003" as UUID
+const DOCUMENT_ID = "00000000-0000-4000-8000-000000000004" as UUID
+
+function documentWithTimestamp(timestamp: number): Memory {
+  return {
+    id: DOCUMENT_ID,
+    agentId: AGENT_ID,
+    entityId: OWNER_ID,
+    roomId: ROOM_ID,
+    createdAt: 1000,
+    content: { text: "deploy checklist" },
+    metadata: { type: "document", scope: "global", timestamp },
+  } as Memory
+}
+
+const requester = {
+  agentId: AGENT_ID,
+  requesterEntityId: OWNER_ID,
+  requesterRoomIds: [ROOM_ID],
+  requesterRole: "OWNER" as const,
+}
+
+it("a document with a non-finite metadata timestamp is filtered by its creation time", () => {
+  for (const timestamp of [Number.NaN, Number.POSITIVE_INFINITY]) {
+    const result = queryDocumentsInMemoryOrThrow(
+      [documentWithTimestamp(timestamp)],
+      { ...requester, limit: 10, offset: 0, timeRangeStart: 2000, timeRangeEnd: 3000 },
+    )
+    assert.deepStrictEqual(result.documents, [])
+    assert.strictEqual(result.totalMatched, 0)
+  }
+  const inside = queryDocumentsInMemoryOrThrow(
+    [documentWithTimestamp(Number.NaN)],
+    { ...requester, limit: 10, offset: 0, timeRangeStart: 500, timeRangeEnd: 1500 },
+  )
+  assert.strictEqual(inside.documents.length, 1)
+})
+
+it("malformed document list query and tags are rejected instead of crashing", () => {
+  assert.throws(() =>
+    validateDocumentListQueryParamsOrThrow({
+      ...requester,
+      limit: 10,
+      offset: 0,
+      query: 42 as unknown as string,
+    })
+  )
+  assert.throws(() =>
+    validateDocumentListQueryParamsOrThrow({
+      ...requester,
+      limit: 10,
+      offset: 0,
+      tags: "alpha" as unknown as string[],
+    })
+  )
+})
+
+it("malformed document fragment room, world, and entity ids are rejected", () => {
+  for (const field of ["roomId", "worldId", "entityId"] as const) {
+    assert.throws(() =>
+      validateDocumentFragmentQueryParamsOrThrow({
+        ...requester,
+        limit: 10,
+        [field]: "not-a-uuid" as UUID,
+      })
+    )
+  }
+  validateDocumentFragmentQueryParamsOrThrow({
+    ...requester,
+    limit: 10,
+    roomId: ROOM_ID,
+  })
+})

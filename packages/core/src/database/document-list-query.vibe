@@ -177,6 +177,7 @@ module listing {
     if (params.addedBy && metadata.addedBy !== params.addedBy) return false
 
     const timestamp = typeof metadata.timestamp === "number"
+        && Number.isFinite(metadata.timestamp)
       ? metadata.timestamp
       : storedCreatedAt(memory)
     if (
@@ -1067,6 +1068,20 @@ effect function validateDocumentFragmentQueryParams(
       context: { documentId: params.documentId },
     })
   }
+  for (
+    const [name, value] of [
+      ["roomId", params.roomId],
+      ["worldId", params.worldId],
+      ["entityId", params.entityId],
+    ] as const
+  ) {
+    if (value !== undefined && !isUuid(value)) {
+      throw new ElizaError(`Document fragment ${name} is invalid`, {
+        code: "DOCUMENT_FRAGMENT_QUERY_INVALID",
+        context: { [name]: value },
+      })
+    }
+  }
   if (params.embedding === undefined) {
     if (params.matchThreshold !== undefined) {
       throw new ElizaError(
@@ -1145,7 +1160,11 @@ effect function validateDocumentListQueryParams(
       { offset: params.offset },
     )
   }
-  if ((params.query?.length ?? 0) > DOCUMENT_LIST_MAX_QUERY_LENGTH) {
+  if (
+    params.query !== undefined
+    && (typeof params.query !== "string"
+      || params.query.length > DOCUMENT_LIST_MAX_QUERY_LENGTH)
+  ) {
     throw paginationError(
       `Document list query cannot exceed ${DOCUMENT_LIST_MAX_QUERY_LENGTH} characters`,
       { queryLength: params.query?.length },
@@ -1192,7 +1211,8 @@ effect function validateDocumentListQueryParams(
     })
   }
   if (
-    (params.tags?.length ?? 0) > DOCUMENT_LIST_MAX_TAGS
+    (params.tags !== undefined && !Array.isArray(params.tags))
+    || (params.tags?.length ?? 0) > DOCUMENT_LIST_MAX_TAGS
     || params.tags?.some(
       (tag) =>
         typeof tag !== "string"
