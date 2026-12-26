@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { cloudImageResultUrl } from "../src/models.vibe"
+
+describe("Cloud generated image result", () => {
+  it("keeps an https image URL and a well-formed base64 image", () => {
+    assert.strictEqual(cloudImageResultUrl({ url: "https://cdn.example.com/a.png" }), "https://cdn.example.com/a.png")
+    assert.strictEqual(cloudImageResultUrl({ b64_json: "iVBORw0KGgo=" }), "data:image/png;base64,iVBORw0KGgo=")
+    assert.strictEqual(cloudImageResultUrl({ url: "  ", b64_json: "iVBORw0KGgo=" }), "data:image/png;base64,iVBORw0KGgo=")
+  })
+
+  it("returns no image under a URL that is not an image", () => {
+    assert.strictEqual(cloudImageResultUrl({ url: "javascript:alert(1)" }), undefined)
+    assert.strictEqual(cloudImageResultUrl({ url: "data:text/html;base64,PHNjcmlwdD4=" }), undefined)
+    assert.strictEqual(cloudImageResultUrl({ url: "https://user:pass@cdn.example.com/a.png" }), undefined)
+    assert.strictEqual(cloudImageResultUrl({ url: "http://cdn.example.com/a.png" }), undefined)
+    assert.strictEqual(cloudImageResultUrl({ b64_json: "not base64!" }), undefined)
+  })
+})
