@@ -124,13 +124,16 @@ function isOwnerMessage(runtime: IAgentRuntime, message: Memory): string | undef
   return owner !== undefined && message.entityId === owner ? owner : undefined
 }
 
-function formatDurationMs(ms: number): string {
-  const totalMinutes = Math.floor(Math.max(0, ms) / 60_000)
+export function formatDurationMs(ms: number): string {
+  const totalSeconds = Number.isFinite(ms) ? Math.floor(Math.max(0, ms) / 1000) : 0
+  const totalMinutes = Math.floor(totalSeconds / 60)
   const hours = Math.floor(totalMinutes / 60)
   const minutes = totalMinutes % 60
-  if (hours > 0) return `${hours}h ${minutes}m`
-  if (minutes > 0) return `${minutes}m`
-  return `${Math.floor(Math.max(0, ms) / 1000)}s`
+  const seconds = totalSeconds % 60
+  const remainder = seconds > 0 ? ` ${seconds}s` : ""
+  if (hours > 0) return `${hours}h ${minutes}m${remainder}`
+  if (minutes > 0) return `${minutes}m${remainder}`
+  return `${totalSeconds}s`
 }
 
 async function summarizeKinds(
