@@ -237,6 +237,59 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("Blank optional fields fall through to fallback identity and classification (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const googleFit = try decodeGoogleFitPayload(ownerId, {
+      dataset: [{
+        dataSourceId: "derived:com.google.sleep.segment:com.google.android.gms:estimated_sleep",
+        point: [
+          {
+            startTimeNanos: `${t0}000000`,
+            endTimeNanos: `${t0 + hour}000000`,
+            dataTypeName: "",
+            originDataSourceId: "  ",
+            value: [{ intVal: 1 }],
+          },
+          {
+            startTimeNanos: `${t0 + hour}000000`,
+            endTimeNanos: `${t0 + 2 * hour}000000`,
+            dataTypeName: " ",
+            value: [{ intVal: 2 }],
+          },
+        ],
+      }],
+    })
+    const apple = try decodeAppleHealthPayload(ownerId, {
+      samples: [
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "asleepDeep",
+          startDate: t0,
+          endDate: t0 + 2 * hour,
+          sourceId: "",
+          sourceRevision: { source: { bundleIdentifier: "com.example.one" } },
+        },
+        {
+          type: "HKCategoryTypeIdentifierSleepAnalysis",
+          value: "asleepDeep",
+          startDate: t0,
+          endDate: t0 + 2 * hour,
+          sourceId: "  ",
+          sourceRevision: { source: { bundleIdentifier: "com.example.two" } },
+        },
+      ],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(googleFit.observations.length, 1)
+      assert.strictEqual(googleFit.observations[0]?.kind, "SleepInterval")
+      assert.deepStrictEqual(
+        apple.observations.map((item) => item.sourceId).sort(),
+        ["apple-health:com.example.one", "apple-health:com.example.two"],
+      )
+    })
+  })
+
   it.effect("Classifies platform lock, screen-blank, inactivity placeholders, and unconfirmed signals as non-active use (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => effect {
     const window = { fromMs: 1000, untilMs: 10_000 }
     const classified = {
