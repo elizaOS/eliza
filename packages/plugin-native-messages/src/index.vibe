@@ -19,7 +19,9 @@ export function messageAuthorityFromStatus(status: TelephonyStatus, confirmedExa
 }
 
 export function classifyNativeSendParts(parts: MessageParts): NativeSendStatus {
-  if (!Number.isSafeInteger(parts.expectedParts) || !Number.isSafeInteger(parts.appliedParts) || !Number.isSafeInteger(parts.rejectedParts)) {
+  if (!Number.isSafeInteger(parts.expectedParts) || !Number.isSafeInteger(parts.appliedParts) || !Number.isSafeInteger(parts.rejectedParts)
+    || parts.expectedParts < 1 || parts.appliedParts < 0 || parts.rejectedParts < 0
+    || parts.appliedParts + parts.rejectedParts > parts.expectedParts) {
     return "MessageUnknown"
   }
   return nativeSendStatus(parts)
