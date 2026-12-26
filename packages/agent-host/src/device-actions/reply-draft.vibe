@@ -83,9 +83,107 @@ function userText(thread: ReadThread): string {
   ].join("\n\n")
 }
 
+const endsWordChar = /[\p{L}\p{N}\p{M}]$/u
+const startsWordChar = /^[\p{L}\p{N}]/u
+
+function isContractionApostrophe(text: string, index: number): boolean {
+  const ch = text[index]
+  if (ch !== "'" && ch !== "’") return false
+  return index > 0 && index + 1 < text.length
+    && endsWordChar.test(text.slice(Math.max(0, index - 2), index))
+    && startsWordChar.test(text.slice(index + 1, index + 3))
+}
+
+const sameQuoteChars: readonly string[] = ['"', "'", "`"]
+const distinctQuotePairs: readonly (readonly [string, string])[] = [["“", "”"], ["‘", "’"], ["«", "»"]]
+const whiteSpaceChar = /\s/
+
 function unquoted(text: string): string {
-  const pair = quotePairs.find(([open, close]) => text.length >= 2 && text.startsWith(open) && text.endsWith(close))
-  return pair === undefined ? text : unquoted(text.slice(1, -1).trim())
+  const len = text.length
+  if (len < 2) return text
+  const first = text[0]
+  const last = text[len - 1]
+  if (!quotePairs.some(([open, close]) => first === open && last === close)) return text
+
+  const samePos = new Map<string, number[]>()
+  for (const ch of sameQuoteChars) samePos.set(ch, [])
+  const distinctMatch = new Map<string, Int32Array>()
+  const distinctStacks = new Map<string, number[]>()
+  for (const [open] of distinctQuotePairs) distinctStacks.set(open, [])
+
+  for (let i = 0; i < len; i += 1) {
+    const ch = text[i]
+    const list = samePos.get(ch)
+    if (list !== undefined) {
+      if (!isContractionApostrophe(text, i)) list.push(i)
+      continue
+    }
+    const openStack = distinctStacks.get(ch)
+    if (openStack !== undefined) {
+      openStack.push(i)
+      continue
+    }
+    for (const [open, close] of distinctQuotePairs) {
+      if (ch === close) {
+        if (!isContractionApostrophe(text, i)) {
+          const stack = distinctStacks.get(open)
+          if (stack !== undefined && stack.length > 0) {
+            const matchedOpen = stack.pop()!
+            let table = distinctMatch.get(open)
+            if (table === undefined) {
+              table = new Int32Array(len).fill(-1)
+              distinctMatch.set(open, table)
+            }
+            table[matchedOpen] = i
+          }
+        }
+        break
+      }
+    }
+  }
+
+  const sameBounds = new Map<string, { left: number; right: number }>()
+  for (const ch of sameQuoteChars) {
+    sameBounds.set(ch, { left: 0, right: (samePos.get(ch)?.length ?? 0) - 1 })
+  }
+
+  let lo = 0
+  let hi = len
+  while (hi - lo >= 2) {
+    const open = text[lo]
+    const close = text[hi - 1]
+    const pair = quotePairs.find(([o, c]) => o === open && c === close)
+    if (pair === undefined) break
+
+    let wraps = false
+    if (open === close) {
+      const list = samePos.get(open)
+      const bounds = sameBounds.get(open)
+      if (list !== undefined && bounds !== undefined) {
+        while (bounds.left <= bounds.right && list[bounds.left] < lo) bounds.left += 1
+        while (bounds.right >= bounds.left && list[bounds.right] >= hi) bounds.right -= 1
+        const count = bounds.right - bounds.left + 1
+        if (count === 2 && list[bounds.left] === lo && list[bounds.right] === hi - 1) {
+          wraps = true
+        } else if (count >= 4 && count % 2 === 0 && list[bounds.left] === lo && list[bounds.right] === hi - 1) {
+          let lead = 1
+          while (bounds.left + lead <= bounds.right && list[bounds.left + lead] === lo + lead) lead += 1
+          let trail = 1
+          while (bounds.right - trail >= bounds.left && list[bounds.right - trail] === hi - 1 - trail) trail += 1
+          wraps = lead >= 2 && trail >= 2 && lead + trail <= count
+        }
+      }
+    } else {
+      wraps = distinctMatch.get(open)?.[lo] === hi - 1
+    }
+    if (!wraps) break
+
+    lo += 1
+    hi -= 1
+    while (lo < hi && whiteSpaceChar.test(text[lo])) lo += 1
+    while (hi > lo && whiteSpaceChar.test(text[hi - 1])) hi -= 1
+  }
+  return text.slice(lo, hi)
 }
 
 function cut(text: string, units: number): string {
