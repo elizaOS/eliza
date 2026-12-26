@@ -245,3 +245,35 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Removing a component field that is not there creates and destroys nothing (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-patch-remove", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    const componentId = "00000000-0000-0000-0000-000000000140" as UUID
+    await adapter.createComponents([{
+      id: componentId,
+      agentId: AGENT_A,
+      entityId: ENTITY_1,
+      roomId: ROOM_1,
+      worldId: WORLD_1,
+      sourceEntityId: ENTITY_1,
+      type: "profile",
+      createdAt: 1,
+      data: { keep: { nested: 1, sibling: 2 }, scalar: "x", list: [1, 2] },
+    }])
+    await adapter.patchComponents([{
+      componentId,
+      ops: [
+        { op: "remove", path: "missing.deep.leaf" },
+        { op: "remove", path: "scalar.child" },
+        { op: "remove", path: "list.child" },
+        { op: "remove", path: "keep.absent" },
+      ],
+    }])
+    const [unchanged] = await adapter.getComponentsByIds([componentId])
+    assert.deepStrictEqual(unchanged?.data, { keep: { nested: 1, sibling: 2 }, scalar: "x", list: [1, 2] })
+    await adapter.patchComponents([{ componentId, ops: [{ op: "remove", path: "keep.nested" }] }])
+    const [patched] = await adapter.getComponentsByIds([componentId])
+    assert.deepStrictEqual(patched?.data, { keep: { sibling: 2 }, scalar: "x", list: [1, 2] })
+  }), orDie(tryPromise(() => adapter.close())))
+})
