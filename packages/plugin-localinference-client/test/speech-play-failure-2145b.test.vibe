@@ -1,0 +1,16 @@
+// spec/localInference/speechOutput.md, "A prepared reply is published into the playback slot only if it may take it"
+import { assert, it } from "@effect/vitest"
+import { publishReply, speechOutput, type PlaybackSlot } from "../src/speech-output.vibe"
+
+it.effect("Reports a reply whose playback fails instead of leaving it published", effect () => {
+  let plays = 0
+  const slot: PlaybackSlot<string> = {
+    current: () => Effect.succeed("EmptyPlayback"),
+    play: () => Effect.sync(() => { plays += 1 }).pipe(Effect.flatMap(() => Effect.fail(new Error("speaker gone")))),
+  }
+  provide speechOutput() {
+    const outcome = try publishReply(slot, Effect.succeed("clip"), { replace: false })
+    assert.strictEqual(outcome, "cancelled")
+    assert.strictEqual(plays, 1)
+  }
+})

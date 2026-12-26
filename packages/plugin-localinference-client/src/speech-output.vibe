@@ -33,7 +33,11 @@ export effect function publishReply<C, E, R>(slot: PlaybackSlot<C>, prepare: C!E
       try Effect.ignore(output.send({ type: "changePlayback", kind: try slot.current() }))
       const after = (try orDie(output.send({ type: "publishSpeech" }))).publication
       if (after.publishPhase === "Published") {
-        try slot.play(clip)
+        const played = (map(slot.play(clip), () => true) catch () => false)
+        if (!played) {
+          try Effect.ignore(output.send({ type: "cancelSpeech" }))
+          return "cancelled" satisfies Publication
+        }
         return (after.interrupted ? "interrupted" : "played") satisfies Publication
       }
       return (after.publishPhase === "PublishBusy" ? "busy" : "cancelled") satisfies Publication
