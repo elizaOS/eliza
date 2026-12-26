@@ -34,7 +34,7 @@ function isSnoozedActive(entry: TriageEntry, nowIso: string): boolean {
 }
 
 function nameTokens(value: string): string[] {
-  return value.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+  return value.normalize("NFC").toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
 }
 
 function containsTokenRun(tokens: readonly string[], run: readonly string[]): boolean {

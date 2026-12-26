@@ -1,0 +1,14 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, describe, it } from "@effect/vitest"
+import { namesShareWholeTokens } from "../src/inbox/repository.vibe"
+
+describe("Sender names in another Unicode form", () => {
+  it("matches a composed sender name against its decomposed spelling", () => {
+    assert.isTrue(namesShareWholeTokens("Jos\u00e9 Garc\u00eda", "Jose\u0301 Garci\u0301a"))
+    assert.isTrue(namesShareWholeTokens("Jose\u0301", "Jos\u00e9 Garc\u00eda"))
+  })
+
+  it("still does not match a different name", () => {
+    assert.isFalse(namesShareWholeTokens("Jos\u00e9 Garc\u00eda", "Jose\u0301 Lo\u0301pez"))
+  })
+})
