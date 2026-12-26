@@ -73,12 +73,14 @@ function formatStatus(status: GoalViewRow["goalStatus"]): string {
   return status.replace(/^Goal/, "").toLowerCase()
 }
 
-function formatGoalLine(row: GoalViewRow): string {
-  return `- "${row.title}" [${row.goalId}] (${formatStatus(row.goalStatus)}, ${row.goalReview})`
+const singleLine = (value: string): string => value.replace(/\s+/gu, " ").trim()
+
+export function formatGoalLine(row: GoalViewRow): string {
+  return `- "${singleLine(row.title)}" [${singleLine(row.goalId)}] (${formatStatus(row.goalStatus)}, ${singleLine(row.goalReview)})`
 }
 
-function formatHistoryLine(entry: GoalReviewEntry): string {
-  return `- [${entry.recordedAt}] ${entry.reviewText}`
+export function formatHistoryLine(entry: GoalReviewEntry): string {
+  return `- [${entry.recordedAt}] ${singleLine(entry.reviewText)}`
 }
 
 const ownerRefused: Refused = { refused: "Only the configured owner may view or import goals." }
