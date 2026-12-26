@@ -8,8 +8,8 @@ import { getStreamingContext } from "../streaming-context.vibe"
 import { runWithTrajectoryPurpose } from "../trajectory-context.vibe"
 import { type GenerateTextParams, ModelType } from "../types/model.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
-import { modelProviderErrorStatus } from "../utils/model-errors.vibe"
-import { isPermanentQuotaError, modelAttemptCapture, providerRateLimitRetryAt, readProviderRateLimit } from "../utils/model-retry.vibe"
+import { modelProviderErrorStatus, readHttpStatus } from "../utils/model-errors.vibe"
+import { isPermanentQuotaError, modelAttemptCapture, providerRetryAfterMs, readProviderRateLimit } from "../utils/model-retry.vibe"
 import { sleepWithAbort } from "../utils/retry.vibe"
 
 type ModelTypeValue = (typeof ModelType)[keyof typeof ModelType]
@@ -47,38 +47,81 @@ effect function asString(value: unknown) {
   })
 }
 
+function firstExtractorRetryHintMs(error: unknown, now: number): number | undefined {
+  if (typeof error !== "object" || error === null || isPermanentQuotaError(error)) {
+    return undefined
+  }
+  const seen = new Set<unknown>()
+  const stack: unknown[] = [error]
+  while (stack.length > 0 && seen.size < 12) {
+    const node = stack.pop()
+    if (typeof node !== "object" || node === null || seen.has(node)) continue
+    seen.add(node)
+    if (readHttpStatus(node) === 429) {
+      const explicit = (node as { retryAfterMs?: unknown }).retryAfterMs
+      const delay = typeof explicit === "number" && Number.isFinite(explicit) && explicit >= 0
+        ? explicit
+        : providerRetryAfterMs(node, now)
+      if (delay !== undefined && Number.isFinite(delay) && delay >= 0) {
+        return delay
+      }
+    }
+    const wrapped = node as { cause?: unknown; lastError?: unknown; errors?: unknown }
+    const children: unknown[] = [wrapped.lastError, wrapped.cause]
+    if (Array.isArray(wrapped.errors)) {
+      for (let i = wrapped.errors.length - 1; i >= 0 && children.length < 12; i--) {
+        children.push(wrapped.errors[i])
+      }
+    }
+    for (let i = children.length - 1; i >= 0; i--) {
+      const child = children[i]
+      if (typeof child === "object" && child !== null && !seen.has(child)) {
+        stack.push(child)
+      }
+    }
+  }
+  return undefined
+}
+
 function extractorRefusalOf(error: unknown, now: number): ExtractorRefusal {
   const reported = readProviderRateLimit(error)
-  const retryAt = providerRateLimitRetryAt(error, now)
-  const hint = retryAt === undefined ? reported?.retryAfterMs : retryAt - now
+  const firstHint = firstExtractorRetryHintMs(error, now)
+  const rawHint = firstHint !== undefined
+    ? firstHint
+    : reported?.retryAfterMs
+  const hinted = typeof rawHint === "number" && Number.isFinite(rawHint)
   return {
     status: modelProviderErrorStatus(error) ?? 0,
-    hinted: hint !== undefined,
-    hintMs: hint === undefined ? 0 : Math.ceil(hint),
+    hinted,
+    hintMs: hinted ? Math.ceil(rawHint) : 0,
     spent: isInsufficientCreditsError(error) || isPermanentQuotaError(error),
     period: reported?.scope === "period",
   }
+}
+
+effect function bestEffort(action: () => void): void!! {
+  return foreignSync(action) catch effect (_ignored) => undefined
 }
 
 effect function generate(
   runtime: IAgentRuntime,
   modelType: ModelTypeValue,
   purpose: string,
-  params: () => GenerateTextParams,
+  params: GenerateTextParams,
 ) {
   const attempts = modelAttemptCapture()
   const send = (bind: (options: GenerateTextParams) => GenerateTextParams) =>
-    foreign(() => runWithTrajectoryPurpose(purpose, () => runtime.useModel(modelType, bind(params()))))
+    foreign(() => runWithTrajectoryPurpose(purpose, () => runtime.useModel(modelType, bind({ ...params }))))
   const sent = send(attempts.bind) catch effect (failure) => {
     const now = try Clock.currentTimeMillis
     const wait = extractorResendWait(extractorRefusalOf(thrownValue(failure), now), attempts.spent())
     if (wait < 0) throw failure
-    try foreignSync(() =>
-      runtime.logger.warn(
+    try bestEffort(() => {
+      runtime.logger?.warn?.(
         { src: "action-extractor:pipeline", purpose, delayMs: wait },
         "Extractor pipeline model call is rate limited; waiting before one re-send",
       )
-    )
+    })
     try sleepWithAbort(wait, getStreamingContext()?.abortSignal)
     return try send((options) => options)
   }
@@ -97,9 +140,9 @@ effect function extract<TParsed>(args: RunExtractorPipelineArgs<TParsed>, modelT
       : {}),
   }
 
-  const firstRaw = try generate(runtime, modelType, "action-extractor-first-pass", () => ({ prompt, ...callOptions }))
+  const firstRaw = try generate(runtime, modelType, "action-extractor-first-pass", { prompt, ...callOptions })
   const firstParsed = try foreignSync(() => parser(firstRaw))
-  if (firstParsed !== null) {
+  if (firstParsed !== null && firstParsed !== undefined) {
     return { parsed: firstParsed, raw: firstRaw, repaired: false } satisfies ExtractorPipelineResult<TParsed>
   }
 
@@ -107,12 +150,13 @@ effect function extract<TParsed>(args: RunExtractorPipelineArgs<TParsed>, modelT
     return { parsed: null, raw: firstRaw, repaired: false } satisfies ExtractorPipelineResult<TParsed>
   }
 
-  const repairRaw = try generate(runtime, modelType, "action-extractor-repair-pass", () => ({
-    prompt: buildRepairPrompt(firstRaw),
+  const repairPrompt = try foreignSync(() => buildRepairPrompt(firstRaw))
+  const repairRaw = try generate(runtime, modelType, "action-extractor-repair-pass", {
+    prompt: repairPrompt,
     ...callOptions,
-  }))
+  })
   const repairParsed = try foreignSync(() => parser(repairRaw))
-  return { parsed: repairParsed, raw: repairRaw, repaired: true } satisfies ExtractorPipelineResult<TParsed>
+  return { parsed: repairParsed ?? null, raw: repairRaw, repaired: true } satisfies ExtractorPipelineResult<TParsed>
 }
 
 export effect function runExtractorPipeline<TParsed>(
@@ -121,16 +165,18 @@ export effect function runExtractorPipeline<TParsed>(
   const modelType = args.modelType ?? ModelType.TEXT_LARGE
   return extract(args, modelType) catch effect (error) => {
     const thrown = thrownValue(error)
-    try foreignSync(() => args.runtime.reportError("ExtractorPipeline.model", thrown, { modelType }))
-    try foreignSync(() =>
-      args.runtime.logger.warn(
+    try bestEffort(() => {
+      args.runtime?.reportError?.("ExtractorPipeline.model", thrown, { modelType })
+    })
+    try bestEffort(() => {
+      args.runtime?.logger?.warn?.(
         {
           src: "action-extractor:pipeline",
           error: formatError(thrown),
         },
         "Extractor pipeline model call failed",
       )
-    )
+    })
     throw error
   }
 }
