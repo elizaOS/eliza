@@ -1,0 +1,128 @@
+// spec/agent/deviceActions/index.md, "Story: Complete the original request with the result I shared"; spec/agent/deviceActions/index.md, "Cancelling never undoes a delivered reply"; spec/agent/deviceActions/index.md, "A durable claim allows at most one inference, even after a lost outcome"
+import { assert, it } from "@effect/vitest"
+import { host, startCloudOwner } from "./support/kernel.vibe"
+
+module node {
+  import { createHash } from "node:crypto"
+  import { Effect } from "effect"
+  import type { Memory, UUID } from "@elizaos/core"
+  import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
+  import { readReplyId, readReplyKey } from "../src/device-actions/read-completion.vibe"
+  import { offerRequest, openRequest, type RequestTerms } from "../src/device-actions/store.vibe"
+  import type { RunningAgent } from "../src/host/process.vibe"
+  import { text, type CloudFake } from "./support/cloud-fake.ts"
+  import { request, type LocalRequest } from "./support/socket-client.ts"
+  import { httpRequest } from "./support/http-client.ts"
+  import type { Transport } from "./support/child.ts"
+
+  const capability = "calendar.agenda-read.v1"
+  const event = {
+    id: "event-1", calendarId: "calendar-1", title: "Dentist", start: "2026-11-18T09:00:00.000Z",
+    end: "2026-11-18T09:30:00.000Z", allDay: false,
+  }
+  const revision = createHash("sha256").update(JSON.stringify([event.id, event.calendarId, event.title, event.start, event.end, event.allDay])).digest("hex")
+  const providerReceipt = { outcome: "applied", operationId: "p-op", result: { kind: "calendar", events: [{ ...event, revision }] } }
+  const terms: RequestTerms = {
+    operation: {
+      type: "read_calendar_range", calendarIds: ["calendar-1"],
+      start: "2026-11-18T00:00:00.000Z", end: "2026-11-19T00:00:00.000Z", timeZone: "Etc/UTC", maximumEvents: 20,
+    },
+    binding: { kind: "AgendaBinding", sourceId: "calendar-1", sourceRevision: "c".repeat(64) },
+    boundProfile: { tag: "NoRevisionRead" },
+    need: { required: ["CalendarAgendaReadV1"], oneOf: [] },
+  }
+
+  async function sendLocal(transport: Transport, req: LocalRequest) {
+    const ans = transport.kind === "socket" ? await request(transport.path, req) : await httpRequest(transport.port, req)
+    if (!("status" in ans)) throw new Error(ans.refused)
+    return ans
+  }
+
+  export async function runReadCompletionHardening(running: RunningAgent, transport: Transport, token: string, cloud: CloudFake) {
+    const adapter = running.runtime.adapter
+    const by = deviceOwner(running.status.agentId, "owner-user")
+    const device = { "x-eliza-device-id": by.agentId, "x-eliza-device-key": "a".repeat(64), "x-eliza-device-capabilities": capability }
+    const post = (path: string, body: object) => sendLocal(transport, { method: "POST", path, token, body, headers: device })
+
+    const enrolled = await post("/api/client-devices/register", { capabilities: [capability], workflowProtocol: 1 })
+    if (enrolled.status !== 200) throw new Error(`Enroll failed: ${enrolled.text}`)
+
+    const opened = await post("/api/conversations", {})
+    const { conversation } = opened.json as { conversation: { id: string; roomId: UUID } }
+    cloud.script(text("Checking calendar."))
+    await post(`/api/conversations/${conversation.id}/messages`, { text: "What is on my calendar?" })
+    const messages = await running.runtime.getMemories({ tableName: "messages", roomId: conversation.roomId, count: 10 })
+    const asked = messages.find((m: Memory) => m.entityId !== running.runtime.agentId)
+    if (asked?.id === undefined) throw new Error("Original user message missing")
+
+    const origin = { requestId: "req-1", conversationId: conversation.id, inReplyTo: asked.id }
+    const makeAppliedRead = async (proposalId: string, digest: string) => {
+      await Effect.runPromise(offerRequest(adapter, {
+        type: "offer", proposalId, digest, capability, expiresAt: Date.now() + 600_000, readBack: true, origin,
+      }, by, terms))
+      const dec = await post(`/api/client-devices/proposals/${proposalId}/decision`, { digest, decision: "approve" })
+      if (dec.status !== 200) throw new Error(`Decision failed (${dec.status}): ${dec.text}`)
+      const clm = await post(`/api/client-devices/proposals/${proposalId}/claim`, { digest })
+      if (clm.status !== 200) throw new Error(`Claim failed (${clm.status}): ${clm.text}`)
+      const durable = await Effect.runPromise(openRequest(adapter, proposalId))
+      if (durable?.claim === undefined) throw new Error(`Claim missing for ${proposalId}`)
+      const rec = await post(`/api/client-devices/proposals/${proposalId}/receipt`, {
+        digest, attemptId: durable.claim.wireAttemptId, receipt: providerReceipt,
+      })
+      if (rec.status !== 200) throw new Error(`Receipt failed: ${rec.text}`)
+      return { proposalId, digest, attemptId: durable.claim.modelAttemptId, ...origin }
+    }
+
+    const hintReplay = await makeAppliedRead("p-replay", "1".repeat(64))
+    cloud.script(text("You have a dentist appointment at 9:00 AM."))
+    const first = await post("/api/client-devices/proposals/p-replay/read-completion", hintReplay)
+    const key = readReplyKey(readReplyId(running.runtime.agentId, hintReplay))
+    await running.runtime.deleteCache(key)
+    const inferencesBeforeReplay = cloud.calls.filter(({ path }) => path === "/api/v1/chat/completions").length
+    const replayedAfterEviction = await post("/api/client-devices/proposals/p-replay/read-completion", hintReplay)
+    const inferencesAfterReplay = cloud.calls.filter(({ path }) => path === "/api/v1/chat/completions").length
+
+    const hintClosed = await makeAppliedRead("p-closed", "2".repeat(64))
+    const queue = running.runtime.roomHandlerQueue
+    const origWithLease = queue.withLease.bind(queue)
+    let cancelOnce = true
+    queue.withLease = (async <A>(roomId: UUID, work: () => Promise<A>) => {
+      if (cancelOnce) {
+        cancelOnce = false
+        await post("/api/client-devices/proposals/p-closed/cancel-read-completion", { digest: hintClosed.digest })
+      }
+      return origWithLease(roomId, work)
+    }) as typeof queue.withLease
+    let closedAnswer: { readonly status: number; readonly json: unknown }
+    try {
+      cloud.script(text("Dentist at 9:00 AM."))
+      closedAnswer = await post("/api/client-devices/proposals/p-closed/read-completion", hintClosed)
+    } finally {
+      queue.withLease = origWithLease
+    }
+
+    return {
+      firstStatus: first.status,
+      firstJson: first.json,
+      replayStatus: replayedAfterEviction.status,
+      replayJson: replayedAfterEviction.json,
+      extraInferences: inferencesAfterReplay - inferencesBeforeReplay,
+      closedStatus: closedAnswer.status,
+      closedJson: closedAnswer.json,
+    }
+  }
+}
+
+import { runReadCompletionHardening } from node
+
+it.live('Delivered read completion replays after cache eviction and post-prepare CompletionClosed answers 409 completion_closed (spec/agent/deviceActions/index.md, "Cancelling never undoes a delivered reply"; spec/agent/deviceActions/index.md, "A durable claim allows at most one inference, even after a lost outcome")', effect () => {
+  const { cloud, agent } = try startCloudOwner({ persistMemory: true, hostContextRevision: 1 })
+  const res = try host("read-completion hardening", () => runReadCompletionHardening(agent.agent, agent.transport, agent.frame.token, cloud))
+  try Effect.try(() => {
+    assert.strictEqual(res.firstStatus, 200)
+    assert.deepStrictEqual([res.replayStatus, res.closedStatus], [200, 409])
+    assert.deepStrictEqual(res.replayJson, res.firstJson)
+    assert.strictEqual(res.extraInferences, 0)
+    assert.deepStrictEqual(res.closedJson, { error: "completion_closed" })
+  })
+}, 120_000)
