@@ -20,6 +20,8 @@ import {
   InMemoryTaskStore,
   buildOrchestratorWidgetSnapshot,
   buildResumePreamble,
+  readTaskDocumentWords,
+  readTaskWord,
   summarizeUsageRows,
   toTaskThread,
 } from "./tasks-service.vibe"
@@ -506,6 +508,8 @@ export {
   provisionWorkspaceAction,
   readCodingRouting,
   readOutputArtifactSlice,
+  readTaskDocumentWords,
+  readTaskWord,
   redactCodingMemoryText,
   registerBuiltApp,
   reopenCodingTaskAction,

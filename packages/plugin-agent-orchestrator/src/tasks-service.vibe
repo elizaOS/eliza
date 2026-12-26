@@ -23,7 +23,7 @@ module node {
     readonly docs = new Map<string, D>()
     onPersistFailure: (error: unknown, taskId: string) => void = () => undefined
 
-    constructor(readonly filePath: string, valid: (value: unknown) => value is D) {
+    constructor(readonly filePath: string, valid: (value: unknown) => value is D, normalize?: (value: unknown) => unknown) {
       let text: string | undefined
       try {
         text = readFileSync(filePath, "utf8")
@@ -33,7 +33,8 @@ module node {
       if (text === undefined) return
       const parsed: unknown = JSON.parse(text)
       if (!Array.isArray(parsed)) throw new Error(`Task store ${filePath} does not hold a JSON array`)
-      for (const doc of parsed) {
+      for (const raw of parsed) {
+        const doc = normalize ? normalize(raw) : raw
         if (!valid(doc) || this.docs.has(doc.task.id)) throw new Error(`Task store ${filePath} contains an invalid or duplicate task`)
         this.docs.set(doc.task.id, doc)
       }
@@ -128,6 +129,8 @@ import {
   type TaskMessageSenderKind,
   type UsageState,
 } from "./types.vibe"
+import { readTaskDocumentWords, readTaskWord } from "./task-words.vibe"
+export { readTaskDocumentWords, readTaskWord }
 import {
   detectTaskType,
   generateDefaultAcceptanceCriteria,
@@ -192,7 +195,7 @@ function validTaskDocument(value: unknown): value is OrchestratorTaskDocument {
 
 export class FileTaskStore extends JsonFileDocumentStore<OrchestratorTaskDocument> implements TaskStore {
   constructor(filePath: string) {
-    super(filePath, validTaskDocument)
+    super(filePath, validTaskDocument, readTaskDocumentWords)
   }
 }
 
