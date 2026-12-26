@@ -56,6 +56,23 @@ describe("Semaphore fiber interruption and TaskDrain disposal (spec/core/semapho
     })
   })
 
+  it.effect("refuses a permit granted just before its signal aborts and restores capacity", () => effect {
+    const sem = new Semaphore(1)
+    try acquirePermit(sem)
+    const controller = new AbortController()
+    const waiterFiber = try Effect.forkChild(acquirePermit(sem, controller.signal))
+    try Effect.yieldNow
+    try Effect.try(() => assert.strictEqual(sem.queueLength, 1))
+    sem.release()
+    controller.abort(new Error("caller gave up"))
+    const exit = try Fiber.await(waiterFiber)
+    try Effect.try(() => {
+      assert.isTrue(Exit.isFailure(exit))
+      assert.strictEqual(sem.availablePermits, 1)
+      assert.strictEqual(sem.queueLength, 0)
+    })
+  })
+
   it.effect("reports synchronous deleteTask throws and clears taskId during disposeTaskDrain", () => effect {
     const taskId = "00000000-0000-4000-8000-000000000099" as UUID
     const reported: Array<{ scope: string; error: unknown; taskId: unknown }> = []

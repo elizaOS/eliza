@@ -54,6 +54,10 @@ export effect function acquirePermit(semaphore: Semaphore, signal?: AbortSignal)
       }
     }),
   )
+  if (signal?.aborted) {
+    semaphore.release()
+    throw new Foreign({ cause: signal.reason })
+  }
 }
 
 export class Semaphore {
