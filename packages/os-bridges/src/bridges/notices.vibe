@@ -5,7 +5,8 @@ import type { Account, DeviceCredential } from "../../gen/os__signIn__credential
 import { accountOf } from "../../gen/os__signIn__credential.effect.vibe"
 import type { NoticeDecision, NoticeFence, NoticeReads, SuspendedNotice, TapResolution } from "../../gen/os__android__noticeRoutes.ts"
 import { approvalOffered, fenceFailed, freshFence, presentsWorkflowNotices, resolveTap, revalidateNotice, updateFence } from "../../gen/os__android__noticeRoutes.effect.vibe"
-import { nativeReply, settled } from "./bridge.vibe"
+import { decoded, nativeCall, settled, type BridgeFailure } from "./bridge.vibe"
+import { readUpdateNoticeReplyWords } from "./update-notice-words.vibe"
 import {
   PENDING_WORKFLOW_TAP_EVENT,
   bindingLive,
@@ -205,7 +206,9 @@ const Done = Schema.Unknown
 
 export function noticesClient(options: NoticesClientOptions = {}): NoticesClient {
   const { name = PLUGIN, plugin = notificationsPlugin(name) } = options
-  const call = <A>(method: string, shape: Schema.Codec<A>, run: () => Promise<unknown>) => nativeReply(name, method, shape, run)
+  effect function call<A>(method: string, shape: Schema.Codec<A>, run: () => Promise<unknown>): A!BridgeFailure {
+    return try decoded(name, method, shape, readUpdateNoticeReplyWords(try nativeCall(name, method, run)))
+  }
   const status = (method: string, run: () => Promise<unknown>) => settled(call(method, Status, run)).then((reply) => reply.status as never)
   const done = (method: string, run: () => Promise<unknown>) => settled(call(method, Done, run)).then(() => undefined)
   return {
