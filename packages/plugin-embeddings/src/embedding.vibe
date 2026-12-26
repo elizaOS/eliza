@@ -361,17 +361,16 @@ export function embeddingSessionEventId(value: string | undefined): string | und
 }
 
 export function embeddingSessionEventType(value: string): string | undefined {
-  return embeddingSessionEventText(value)
+  return value === "beginEmbedding" || value === "finishEmbedding" || value === "failEmbedding" || value === "cancelEmbedding" ? value : undefined
 }
 
-export function embeddingSessionEventAttempt(value: EmbeddingAttempt): EmbeddingAttempt {
-  const cleaned = embeddingSessionEventText(value)
-  return cleaned === "PrimaryAttempt" || cleaned === "FallbackAttempt" ? cleaned : value
+export function embeddingSessionEventAttempt(value: EmbeddingAttempt): EmbeddingAttempt | undefined {
+  return value === "PrimaryAttempt" || value === "FallbackAttempt" ? value : undefined
 }
 
 effect function stepEmbeddingRun(run: Machine.Shape, event: EmbeddingRunEvent) {
   const eventType = embeddingSessionEventType(event.type)
-  if (eventType === "beginEmbedding" && "inputCount" in event) {
+  if (eventType === "beginEmbedding" && "inputCount" in event && "width" in event && "hasFallback" in event) {
     return try run.send({
       type: "beginEmbedding",
       inputCount: event.inputCount,
@@ -379,21 +378,30 @@ effect function stepEmbeddingRun(run: Machine.Shape, event: EmbeddingRunEvent) {
       hasFallback: event.hasFallback,
     })
   }
-  if (eventType === "finishEmbedding" && "rows" in event) {
-    return try run.send({
-      type: "finishEmbedding",
-      attempt: embeddingSessionEventAttempt(event.attempt),
-      rows: [...event.rows],
-    })
+  if (eventType === "finishEmbedding" && "rows" in event && "attempt" in event) {
+    const attempt = embeddingSessionEventAttempt(event.attempt)
+    if (attempt !== undefined) {
+      return try run.send({
+        type: "finishEmbedding",
+        attempt,
+        rows: [...event.rows],
+      })
+    }
   }
-  if (eventType === "failEmbedding" && "allowFallback" in event) {
-    return try run.send({
-      type: "failEmbedding",
-      attempt: embeddingSessionEventAttempt(event.attempt),
-      allowFallback: event.allowFallback,
-    })
+  if (eventType === "failEmbedding" && "allowFallback" in event && "attempt" in event) {
+    const attempt = embeddingSessionEventAttempt(event.attempt)
+    if (attempt !== undefined) {
+      return try run.send({
+        type: "failEmbedding",
+        attempt,
+        allowFallback: event.allowFallback,
+      })
+    }
   }
-  return try run.send({ type: "cancelEmbedding" })
+  if (eventType === "cancelEmbedding") {
+    return try run.send({ type: "cancelEmbedding" })
+  }
+  return try run.get()
 }
 
 export function createEmbeddingSession(): EmbeddingRunSession {

@@ -1,6 +1,6 @@
 // spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import { assert, it } from "@effect/vitest"
-import { embeddingSessionEventId, embeddingSessionEventText, embeddingSessionEventType, embeddingSessionEventAttempt } from "../src/embedding.vibe"
+import { createEmbeddingSession, embeddingSessionEventId, embeddingSessionEventText, embeddingSessionEventType, embeddingSessionEventAttempt } from "../src/embedding.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(embeddingSessionEventText("\u200b"), undefined)
@@ -28,11 +28,12 @@ it("dispatch no embedding session event by a type with blank-rendering edges", (
   assert.strictEqual(embeddingSessionEventText("beginEmbedding"), "beginEmbedding")
   assert.strictEqual(embeddingSessionEventText("\u200b"), undefined)
   assert.strictEqual(embeddingSessionEventId("beginEmbedding"), "beginEmbedding")
-  assert.strictEqual(embeddingSessionEventType("\u200bbeginEmbedding\u200b"), "beginEmbedding")
-  assert.strictEqual(embeddingSessionEventType("finishEmbedding\u2800"), "finishEmbedding")
+  assert.strictEqual(embeddingSessionEventType("beginEmbedding"), "beginEmbedding")
+  assert.strictEqual(embeddingSessionEventType("\u200bbeginEmbedding\u200b"), undefined)
+  assert.strictEqual(embeddingSessionEventType("finishEmbedding\u2800"), undefined)
   assert.strictEqual(embeddingSessionEventType("\u200b"), undefined)
-  assert.strictEqual(embeddingSessionEventType("begin\u200bEmbedding"), "begin\u200bEmbedding")
-  assert.strictEqual(embeddingSessionEventAttempt("FallbackAttempt\u200b" as never), "FallbackAttempt")
+  assert.strictEqual(embeddingSessionEventType("begin\u200bEmbedding"), undefined)
+  assert.strictEqual(embeddingSessionEventAttempt("FallbackAttempt\u200b" as never), undefined)
   assert.strictEqual(embeddingSessionEventAttempt("PrimaryAttempt" as never), "PrimaryAttempt")
 })
 
@@ -54,4 +55,22 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingSessionEventText("Ship" + "\u200b\u0301".repeat(4000)), "Ship")
   assert.strictEqual(embeddingSessionEventText("\u180B"), undefined)
   assert.strictEqual(embeddingSessionEventText("\u034F"), undefined)
+})
+
+it("a blank-edged event type or attempt leaves the run unchanged", async () => {
+  const session = createEmbeddingSession()
+  try {
+    const before = await session.observe()
+    await session.dispatch({ type: "\u200bbeginEmbedding\u200b", inputCount: 1, width: 384, hasFallback: false } as never)
+    assert.deepStrictEqual(await session.observe(), before)
+    await session.dispatch({ type: "beginEmbedding", inputCount: 1, width: 384, hasFallback: false })
+    const begun = await session.observe()
+    assert.notStrictEqual(JSON.stringify(begun), JSON.stringify(before))
+    await session.dispatch({ type: "finishEmbedding", attempt: "\u200bPrimaryAttempt", rows: [] } as never)
+    assert.deepStrictEqual(await session.observe(), begun)
+    await session.dispatch({ type: "failEmbedding", attempt: "PrimaryAttempt\u2800", allowFallback: true } as never)
+    assert.deepStrictEqual(await session.observe(), begun)
+  } finally {
+    await session.dispose()
+  }
 })
