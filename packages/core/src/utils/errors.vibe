@@ -60,12 +60,13 @@ export const formatErrorWithStack = formatDiagnosticError
 export function isTimeoutError(error: unknown): boolean {
   const name = readDiagnosticProperty(error, "name")
   if (name === "TimeoutError" || name === "AbortError") return true
+  if (readDiagnosticProperty(error, "code") === "ETIMEDOUT") return true
   const message = typeof error === "string"
     ? error
     : readDiagnosticProperty(error, "message")
   if (typeof message !== "string") return false
   const normalized = message.toLowerCase()
-  return normalized.includes("timed out") || normalized.includes("timeout")
+  return normalized.includes("timed out") || normalized.includes("timeout") || normalized.includes("timedout")
 }
 
 export function isRedirectResponse(response: Response): boolean {
