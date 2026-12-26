@@ -92,7 +92,8 @@ module node {
         (terms.decision === "authorize" ? terms.grantExpiresAt > observedAt : terms.grantExpiresAt === 0) &&
         authentic(nativeMessagesReviewPreparePurpose, terms, proof, [], [])
         ? Object.freeze({ ...terms }) as VerifiedMessagesPreparation : undefined,
-      commit: (terms, proof, now) => current(terms, proof, now) && terms.grantExpiresAt > 0 &&
+      commit: (terms, proof, now) => current(terms, proof, now) &&
+        (terms.decision === "authorize" ? terms.grantExpiresAt > observedAt : terms.grantExpiresAt > 0) &&
         scopePart.test(terms.enrollmentId) && digestPattern.test(terms.digest) &&
         authentic(nativeMessagesReviewPurpose, terms, proof, [terms.enrollmentId], [terms.digest])
         ? Object.freeze({ ...terms }) as VerifiedMessagesReview : undefined,
@@ -102,9 +103,11 @@ module node {
   export function nativeWalletAuthorizations({ nativeWalletKey, epoch, userId, organizationId }: NativeWalletBinding): NativeWalletAuthorizations | undefined {
     const encoded = Redacted.value(nativeWalletKey)
     const key = Buffer.from(encoded, "base64url")
-    if (key.length !== 32 || key.toString("base64url") !== encoded || /[\r\n]/.test(userId) || /[\r\n]/.test(organizationId)) return undefined
+    if (key.length !== 32 || key.toString("base64url") !== encoded || !Number.isSafeInteger(epoch) || epoch <= 0 ||
+        userId === "" || organizationId === "" || /[\r\n]/.test(userId) || /[\r\n]/.test(organizationId)) return undefined
     let replay = initialNativeWalletReplay
     const verify = ({ requestId, expiresAt, proof }: Pick<NativeWalletImportPreviewClaim, "requestId" | "expiresAt" | "proof">, now: number, target: NativeWalletTarget): boolean => {
+      if (!Number.isSafeInteger(now) || now < 0) return false
       replay = observeNativeWalletTime(replay, now)
       const scope = { epoch, userId, organizationId, target, requestId, expiresAt }
       if ((target.family !== "evm" && target.family !== "solana") || !requestIdPattern.test(requestId) || !digestPattern.test(proof) ||
@@ -124,6 +127,7 @@ module node {
       exportKey: (claim, now) => validAddress(claim) && verify(claim, now, { tag: "ExportWalletAddress", family: claim.family, address: claim.address }),
       previewImport: (claim, now) => digestPattern.test(claim.keyDigest) && verify(claim, now, { tag: "PreviewWalletDigest", family: claim.family, keyDigest: claim.keyDigest }),
       finishImport: (claim, now) => validAddress(claim) && digestPattern.test(claim.keyDigest) && requestIdPattern.test(claim.previewId) &&
+        typeof claim.action === "string" && Object.hasOwn(finishAction, claim.action) &&
         verify(claim, now, { tag: "FinishWalletPreview", family: claim.family, address: claim.address, keyDigest: claim.keyDigest, previewId: claim.previewId, decision: finishAction[claim.action] }),
     }
   }
