@@ -5,6 +5,7 @@ import { admitRoute, turnNotes, type ModuleContext } from "@elizaos/agent-host"
 import { chatListScreen, conversationScreen, MessageMediaDataWire, telegramAccountClient, telegramAccountEvent, telegramMediaMaxBytes, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
 import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, mtcuteTelegram, telegramAccountModuleWith, verifyTelegramWebhookSecret } from "../src/index.vibe"
 import { host as telegramHostSender } from "../src/senders.auth.vibe"
+import { findChat } from "../src/account/agent.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 
@@ -1002,4 +1003,14 @@ it.effect('Bot API webhook secret verification, monotonic offset deduplication, 
   assert.isTrue(try registry.step("cred-1", { type: "terminateTelegramPoller", claim: firstClaim! }, telegramHostSender))
   const secondClaim = try registry.claim("cred-1", { instanceId: "p-2", ownerId: "owner", accountId: "bot", mode: "TelegramStandalone" }, telegramHostSender)
   try Effect.try(() => assert.strictEqual(secondClaim?.generation, 2))
+})
+
+it.effect(`Name ambiguous Telegram chats by peer key so the owner can pick one (spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing")`, effect () => {
+  const family = (chat: string) => ({ chat, title: "Family", kind: "GroupChat" as const, unread: 0, mentions: 0, pinned: false, archived: false, muteUntil: 0, canPost: true, readInboxMaxId: 0 })
+  const account = { chats: (query: { readonly filter: string }) => Effect.succeed({ chats: query.filter === "all" ? [family("chat:111"), family("chat:222")] : [], folders: [], cursor: "", found: 2, unread: 0, mentions: 0, now: 0 }) }
+  const found = try findChat(account as never, "Family")
+  try Effect.try(() => {
+    assert.strictEqual(found.kind, "several")
+    if (found.kind === "several") assert.deepStrictEqual(found.titles, ["Family [chat:111]", "Family [chat:222]"])
+  })
 })
