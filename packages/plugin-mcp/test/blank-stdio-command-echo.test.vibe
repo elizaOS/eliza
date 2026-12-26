@@ -1,0 +1,47 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { mcpStdioCommandEchoId, mcpStdioCommandEchoText, mcpStdioCommandEchoName } from "../src/policy.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpStdioCommandEchoText("\u200b"), undefined)
+  assert.strictEqual(mcpStdioCommandEchoText("\u2800"), undefined)
+  assert.strictEqual(mcpStdioCommandEchoText("\uFFFC"), undefined)
+  assert.strictEqual(mcpStdioCommandEchoText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpStdioCommandEchoText("\u11A7"), undefined)
+  assert.strictEqual(mcpStdioCommandEchoText("\u11FF"), undefined)
+  assert.strictEqual(mcpStdioCommandEchoText("\u0301"), undefined)
+  assert.strictEqual(mcpStdioCommandEchoText("\uFFFF"), undefined)
+  assert.strictEqual(mcpStdioCommandEchoText("\uD800"), undefined)
+  assert.strictEqual(mcpStdioCommandEchoText("\uE000"), undefined)
+  assert.strictEqual(mcpStdioCommandEchoText("\u0378"), undefined)
+  assert.strictEqual(mcpStdioCommandEchoText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpStdioCommandEchoText("report\u200b"), "report")
+  assert.strictEqual(mcpStdioCommandEchoText("Ana \u0301"), "Ana")
+  assert.strictEqual(mcpStdioCommandEchoText("status"), "status")
+  assert.strictEqual(mcpStdioCommandEchoText("class"), "class")
+  assert.strictEqual(mcpStdioCommandEchoText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(mcpStdioCommandEchoText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpStdioCommandEchoText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("echo no blank-rendering stdio command in a refusal", () => {
+  assert.strictEqual(mcpStdioCommandEchoText("node"), "node")
+  assert.strictEqual(mcpStdioCommandEchoText("\u200b"), undefined)
+  assert.strictEqual(mcpStdioCommandEchoId("srv-1"), "srv-1")
+  assert.strictEqual(mcpStdioCommandEchoName("\u2800"), "(blank)")
+  assert.strictEqual(mcpStdioCommandEchoName("\u200bnode\u200b"), "node")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(mcpStdioCommandEchoText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(mcpStdioCommandEchoText("hello \u{E0100}"), "hello")
+  assert.strictEqual(mcpStdioCommandEchoText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(mcpStdioCommandEchoText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(mcpStdioCommandEchoText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(mcpStdioCommandEchoText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(mcpStdioCommandEchoText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(mcpStdioCommandEchoText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(mcpStdioCommandEchoText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(mcpStdioCommandEchoText("\u180B"), undefined)
+  assert.strictEqual(mcpStdioCommandEchoText("\u034F"), undefined)
+})
