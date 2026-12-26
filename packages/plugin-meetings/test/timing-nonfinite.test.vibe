@@ -1,0 +1,26 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, describe, it } from "@effect/vitest"
+import { delayMs, scheduleOnce, schedulePeriodic } from "../src/timing.vibe"
+
+describe("Meeting timing helpers", () => {
+  it("treats non-finite delays as no wait and non-finite periods as a one-second cadence", async () => {
+    await delayMs(Number.NaN)
+    await delayMs(Number.POSITIVE_INFINITY)
+    let once = 0
+    scheduleOnce(Number.NaN, () => { once += 1 })
+    let periodic = 0
+    const handle = schedulePeriodic(Number.NaN, () => { periodic += 1 })
+    await delayMs(50)
+    handle.cancel()
+    assert.strictEqual(once, 1)
+    assert.strictEqual(periodic, 0)
+  })
+
+  it("keeps finite delays and periods unchanged", async () => {
+    let ticks = 0
+    const handle = schedulePeriodic(10, () => { ticks += 1 })
+    await delayMs(55)
+    handle.cancel()
+    assert.isTrue(ticks >= 3)
+  })
+})
