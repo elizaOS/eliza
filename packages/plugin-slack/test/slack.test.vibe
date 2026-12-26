@@ -1284,6 +1284,11 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "lost.png", mimeType: "image/png" })), { status: 502, code: "SlackLost" })
         assert.equal(slack.calls.filter((method) => method === "files.completeUploadExternal").length, completesBeforeLost + 1)
 
+        const completesBeforeRedirect = slack.calls.filter((method) => method === "files.completeUploadExternal").length
+        slack.redirectNextUpload()
+        assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "redirected.png", mimeType: "image/png" })), { status: 502, code: "SlackLost" })
+        assert.equal(slack.calls.filter((method) => method === "files.completeUploadExternal").length, completesBeforeRedirect)
+
         slack.revokeAll()
         assert.deepEqual(await refused(agent.uploadFile("T1", "CGENERAL", { base64: pngBase64, fileName: "revoked.png", mimeType: "image/png" })), { status: 401, code: "token_revoked" })
       } finally {
