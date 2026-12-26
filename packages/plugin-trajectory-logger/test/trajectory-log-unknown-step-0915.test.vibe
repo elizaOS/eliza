@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect("a model or provider call for a step the trajectory does not hold is recorded nowhere", effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+  const stepId = service.startStep(runId, { timestamp: 1000 })
+
+  service.logLlmCall({ stepId: "step-missing", model: "m", provider: "p", purpose: "reasoning", promptTokens: 10, completionTokens: 2, latencyMs: 5, response: "x", runId })
+  service.logProviderAccess({ stepId: "step-missing", providerName: "A", purpose: "read", durationMs: 3, tokenCount: 1, runId })
+
+  const afterMissing = service.getTrajectory(runId)
+  assert.strictEqual(afterMissing?.records.length, 0)
+  assert.strictEqual(afterMissing?.steps[0]?.llmCalls?.length, 0)
+  assert.strictEqual(afterMissing?.steps[0]?.providerAccesses?.length, 0)
+  assert.strictEqual(service.listSummaries().find((row) => row.id === runId)?.llmCallCount, 0)
+
+  service.logLlmCall({ stepId, model: "m", provider: "p", purpose: "reasoning", promptTokens: 10, completionTokens: 2, latencyMs: 5, response: "x", runId })
+  service.logProviderAccess({ stepId, providerName: "A", purpose: "read", durationMs: 3, tokenCount: 1, runId })
+  const afterValid = service.getTrajectory(runId)
+  assert.strictEqual(afterValid?.records.length, 2)
+  assert.strictEqual(afterValid?.steps[0]?.llmCalls?.length, 1)
+  assert.strictEqual(afterValid?.steps[0]?.providerAccesses?.length, 1)
+})
