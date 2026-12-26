@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { findStoppedUserTurn, type ClientMessageId } from "../src/client/stopped-turn.vibe"
+
+it("A user row cased as User is the stopped turn", () => {
+  const row = { role: "User", clientMessageId: "m1" }
+  assert.strictEqual(findStoppedUserTurn([row], "m1" as ClientMessageId), row)
+  assert.strictEqual(findStoppedUserTurn([{ role: "assistant", clientMessageId: "m1" }], "m1" as ClientMessageId), undefined)
+})
