@@ -31,10 +31,12 @@ type GatewaySubscription = {
   [K in keyof GatewayListenerMap]: [name: K, fn: (event: GatewayListenerMap[K]) => void]
 }[keyof GatewayListenerMap]
 
-function makeFakeGatewayPort() {
+function makeFakeGatewayPort(connectFailures = 0, refusedConnects = 0) {
   let activeUrl: string | null = null
   let activeSession: string | null = null
   let disconnects = 0
+  let failuresLeft = connectFailures
+  let refusalsLeft = refusedConnects
   let listener: ((event: GatewayEvent) => void) | undefined
   let listenerRemoved = 0
   const endpoint: GatewayEndpoint = {
@@ -67,6 +69,14 @@ function makeFakeGatewayPort() {
       return { gateways: [endpoint], status: "ready" }
     },
     async connect(options) {
+      if (failuresLeft > 0) {
+        failuresLeft -= 1
+        throw new Error("ECONNREFUSED: gateway unreachable")
+      }
+      if (refusalsLeft > 0) {
+        refusalsLeft -= 1
+        return { connected: false }
+      }
       activeUrl = options.url
       activeSession = `sess-${options.url}`
       return { connected: true, sessionId: activeSession }
@@ -172,6 +182,73 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       afterSecondGen: 2,
       disconnects: 1,
       listenerRemoved: 1,
+    })
+  }
+})
+
+it.effect('A failed gateway handshake rolls back to NoGateway so the owner can retry, including under concurrent opens (spec/nativeGateway/index.md, "Discovery does not create a connected gateway"; spec/nativeGateway/index.md, "Connection generation never decreases across gateway transitions")', effect () => {
+  const { port } = makeFakeGatewayPort(1)
+  const concurrent = makeFakeGatewayPort(1)
+  const refused = makeFakeGatewayPort(0, 1)
+
+  provide gatewayMachine() {
+    const first = Effect.scoped(openManagedGatewaySession({ url: "wss://gw-a.local" }, port)) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "connect-failed"
+    const afterFailure = try currentGatewayConnection()
+
+    let retryGeneration = 0
+    try Effect.scoped(effect {
+      const session = try openManagedGatewaySession({ url: "wss://gw-b.local" }, port)
+      retryGeneration = session.generation
+    })
+    const afterRetry = try currentGatewayConnection()
+
+    const outcomes = try Effect.all([
+      Effect.result(Effect.scoped(openManagedGatewaySession({ url: "wss://gw-c.local" }, concurrent.port))),
+      Effect.result(Effect.scoped(openManagedGatewaySession({ url: "wss://gw-d.local" }, concurrent.port))),
+    ], { concurrency: 2 })
+    const afterConcurrent = try currentGatewayConnection()
+
+    const refusedFirst = Effect.scoped(openManagedGatewaySession({ url: "wss://gw-e.local" }, refused.port)) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+    const afterRefused = try currentGatewayConnection()
+    let refusedRetryGeneration = 0
+    try Effect.scoped(effect {
+      const session = try openManagedGatewaySession({ url: "wss://gw-e.local" }, refused.port)
+      refusedRetryGeneration = session.generation
+    })
+    const afterRefusedRetry = try currentGatewayConnection()
+
+    try equal({
+      first,
+      afterFailurePhase: afterFailure.phase,
+      afterFailureGen: afterFailure.connectionGeneration,
+      retryGeneration,
+      afterRetryPhase: afterRetry.phase,
+      afterRetryGen: afterRetry.connectionGeneration,
+      concurrentOutcomes: outcomes.map((outcome) => outcome._tag === "Success" ? "opened" : "failed").sort(),
+      afterConcurrentPhase: afterConcurrent.phase,
+      afterConcurrentGen: afterConcurrent.connectionGeneration,
+      refusedFirst,
+      afterRefusedPhase: afterRefused.phase,
+      afterRefusedGen: afterRefused.connectionGeneration,
+      refusedRetryGeneration,
+      afterRefusedRetryPhase: afterRefusedRetry.phase,
+      afterRefusedRetryGen: afterRefusedRetry.connectionGeneration,
+    }, {
+      first: "connect-failed",
+      afterFailurePhase: "NoGateway",
+      afterFailureGen: 1,
+      retryGeneration: 2,
+      afterRetryPhase: "NoGateway",
+      afterRetryGen: 2,
+      concurrentOutcomes: ["failed", "opened"],
+      afterConcurrentPhase: "NoGateway",
+      afterConcurrentGen: 4,
+      refusedFirst: "refused",
+      afterRefusedPhase: "NoGateway",
+      afterRefusedGen: 5,
+      refusedRetryGeneration: 6,
+      afterRefusedRetryPhase: "NoGateway",
+      afterRefusedRetryGen: 6,
     })
   }
 })
