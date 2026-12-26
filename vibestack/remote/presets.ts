@@ -148,7 +148,7 @@ function readVibestackJson(root: string): Record<string, unknown> | undefined {
 
 function stageValues(config: Record<string, unknown> | undefined, owners: Record<string, unknown>, key: "types" | "verify"): Set<string> {
   const out = new Set<string>();
-  const add = (value: unknown) => { if (typeof value === "string" && value) out.add(value); };
+  const add = (value: unknown) => { if (typeof value === "string" && value.trim()) out.add(value.trim().toLowerCase()); };
   add(record(config?.stages)?.[key]);
   add(record(record(config?.defaults)?.stages)?.[key]);
   for (const entry of Object.values(owners)) {
