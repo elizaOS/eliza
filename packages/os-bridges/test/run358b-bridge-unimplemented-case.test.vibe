@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { rejectionCode } from "../src/bridges/bridge.vibe"
+
+it("An unimplemented bridge reads however its code is cased", () => {
+  assert.strictEqual(rejectionCode({ code: " unimplemented " }), "UNIMPLEMENTED")
+  assert.strictEqual(rejectionCode({ code: "  " }), undefined)
+  assert.strictEqual(rejectionCode({ code: " E_X " }), "E_X")
+})
