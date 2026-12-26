@@ -92,6 +92,10 @@ effect function enforcePlanRate(route: Route, caller: Caller, limit: PlanLimit, 
   }
 }
 
+export function boundedCloudTransportMaxBodyBytes(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions, requestId: string, now: number): HttpServerResponse.HttpServerResponse!Refused!(HttpServerRequest.HttpServerRequest | CloudContext | Scope.Scope) {
   const request = try HttpServerRequest.HttpServerRequest
   const deployment = try Deployment
@@ -103,7 +107,7 @@ effect function dispatch(routes: ReadonlyArray<Route>, options: TransportOptions
   const { route, params } = matched
   if (compute === undefined && route.ingressPerMinute !== undefined) try admit({ subject: Option.getOrElse(request.remoteAddress, () => "unknown"), scope: `ingress-${route.path}`, limit: route.ingressPerMinute, widthMs: minute })
   const offered = routeOffered(deployment.settings, route)
-  const limit = route.maxBodyBytes ?? defaultMaxBodyBytes
+  const limit = boundedCloudTransportMaxBodyBytes(route.maxBodyBytes, defaultMaxBodyBytes)
   const declared = Number(request.headers["content-length"] ?? "0")
   if (offered && (!Number.isSafeInteger(declared) || declared > limit)) throw refused("ContentTooLarge")
   const authorization = request.headers.authorization
