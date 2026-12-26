@@ -1137,6 +1137,10 @@ it.effect(`Verify website goal contracts, completion reviews, observed answers, 
   const boardHidden = try coordinator.listBoard("owner-1", taskMap, new Set(["task-42"]), baseClock + 100)
   const clientValidated = validateBoardAnswerList(boardBeforeExpiry, 2, 2, [])
   const clientStaleDrop = validateBoardAnswerList([], 1, 2, clientValidated)
+  const clientCleaned = validateBoardAnswerList([
+    { taskId: "task-42", cleanUrl: "https://shop.example/orders/42?token=secret#top", observedAt: baseClock, message: "Delivered" },
+    { taskId: "task-42", cleanUrl: "https://shop.example/orders/42", observedAt: baseClock, message: "Again" },
+  ], 2, 2, [])
   const expiredClock = baseClock + WEBSITE_RESULT_RETENTION_MS
   const expiredRoute = try coordinator.projectRoute("owner-1", "task-42", completedTask, "GET", "check", expiredClock)
   const expiredMutate = try coordinator.projectRoute("owner-1", "task-42", completedTask, "POST", "fill", expiredClock)
@@ -1158,6 +1162,7 @@ it.effect(`Verify website goal contracts, completion reviews, observed answers, 
     assert.strictEqual(boardHidden.length, 0)
     assert.strictEqual(clientValidated.length, 1)
     assert.strictEqual(clientStaleDrop.length, 1)
+    assert.deepStrictEqual(clientCleaned, [{ taskId: "task-42", cleanUrl: "https://shop.example/orders/42", observedAt: baseClock, message: "Delivered" }])
     assert.strictEqual(expiredRoute.branch, "retained-finished")
     assert.strictEqual(expiredRoute.saved, false)
     assert.isNull(expiredRoute.url)
