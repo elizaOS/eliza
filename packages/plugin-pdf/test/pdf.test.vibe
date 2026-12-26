@@ -212,6 +212,34 @@ describe('Extract a complete document while active (spec/pdf/index.md, "Story: E
     }
   })
 
+  it("treats a blank-page sentinel followed by an explanation as a blank page, and still refuses it against native evidence", async () => {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async () => ({ title: "Blank", description: "[BLANK PAGE]\nNo visible text." }),
+      "pdf-blank-note-test",
+    )
+    const service = await PdfService.start(runtime)
+    try {
+      const blank = await service.extractCompleteDocument(buildMinimalPdf({ pages: [[]] }), {
+        renderScale: 1,
+        ocrPage: async () => "",
+      })
+      assert.strictEqual(blank.pages[0]?.method, "blank")
+      assert.strictEqual(blank.pages[0]?.visionText, "[BLANK PAGE]")
+      assert.strictEqual(blank.text, "")
+      const refused = await service
+        .extractCompleteDocument(buildMinimalPdf({ pages: [["Invoice 101"]] }), { renderScale: 1 })
+        .catch((err: unknown) => err)
+      assert.ok(refused instanceof PdfExtractionFailed)
+      assert.strictEqual(refused.reason, "PDF page visual transcription lacked matching evidence.")
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
   it('transitions machine to PdfCancelled on abort and PdfRefused on authority or visual failure (spec/pdf/index.md, "Complete extraction visits every selected page in order"; spec/pdf/index.md, "Publication needs every page and current authority")', async () => {
     const pdf = buildMinimalPdf({
       pages: [["First"], ["Second"]],
