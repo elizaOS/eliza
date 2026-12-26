@@ -63,9 +63,21 @@ function createTrajectoryContextManager(): ITrajectoryContextManager {
   return new AsyncContextManager<TrajectoryContext | undefined>()
 }
 
+function isValidTrajectoryContextManager(
+  manager: unknown,
+): manager is ITrajectoryContextManager {
+  return (
+    typeof manager === "object"
+    && manager !== null
+    && typeof (manager as Partial<ITrajectoryContextManager>).run === "function"
+    && typeof (manager as Partial<ITrajectoryContextManager>).active === "function"
+  )
+}
+
 export function setTrajectoryContextManager(
   manager: ITrajectoryContextManager,
 ): void {
+  if (!isValidTrajectoryContextManager(manager)) return
   setAmbientSingleton(TRAJECTORY_CONTEXT_MANAGER_KEY, manager)
 }
 
@@ -96,11 +108,24 @@ module edge {
     work: () => Promise<T>,
   ): Promise<T> {
     const memo = getTrajectoryContext()?.turnMemo
-    if (!memo) return work()
+    if (!memo) {
+      try {
+        const raw = work()
+        return raw instanceof Promise ? raw : Promise.resolve(raw)
+      } catch (err) {
+        return Promise.reject(err)
+      }
+    }
     const cached = memo.get(key)
     if (cached) return cached as Promise<T>
 
-    const promise = work()
+    let raw: Promise<T>
+    try {
+      raw = work()
+    } catch (err) {
+      return Promise.reject(err)
+    }
+    const promise = raw instanceof Promise ? raw : Promise.resolve(raw)
     memo.set(key, promise)
 
     void promise.catch(() => {
@@ -117,9 +142,10 @@ export function invalidateTurnMemo(key: string): void {
 }
 
 export function invalidateTurnMemoPrefix(prefix: string): void {
+  if (typeof prefix !== "string") return
   const memo = getTrajectoryContext()?.turnMemo
   if (!memo) return
-  for (const key of memo.keys()) {
+  for (const key of Array.from(memo.keys())) {
     if (key.startsWith(prefix)) memo.delete(key)
   }
 }
