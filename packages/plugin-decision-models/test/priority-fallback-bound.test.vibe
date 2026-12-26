@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDecisionPriority } from "../src/index.vibe"
+
+it("NaN provider priority falls back to the default", () => {
+  assert.strictEqual(boundedDecisionPriority(Number.NaN, 100), 100)
+  assert.strictEqual(boundedDecisionPriority(Number.POSITIVE_INFINITY, 80), 80)
+  assert.strictEqual(boundedDecisionPriority(undefined, 10), 10)
+  assert.strictEqual(boundedDecisionPriority(0, 100), 0)
+  assert.strictEqual(boundedDecisionPriority(55, 100), 55)
+})
