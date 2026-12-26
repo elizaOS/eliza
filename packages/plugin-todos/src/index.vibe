@@ -39,6 +39,33 @@ export service TodoStore {
   mutate(ownerId: string, event: Event): Todos!(TodoStoreUnavailable | TodoMutationRejected)
 }
 
+const TODO_SERVICE_OWNER_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const TODO_SERVICE_OWNER_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u11A7\u11FF\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible. A lone mark
+// dangling after whitespace at the trailing edge is stripped with it.
+export function todoServiceOwnerText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(TODO_SERVICE_OWNER_BLANK_EDGE, "").replace(/\s[\p{M}\s]*$/u, "")
+  return cleaned.replace(TODO_SERVICE_OWNER_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+export function todoServiceOwnerId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (todoServiceOwnerText(trimmed) !== trimmed) return undefined
+  return trimmed.replace(TODO_SERVICE_OWNER_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
 const decodeTodos = Schema.decodeUnknownOption(Schemas.Todos)
 
 const statusMarks: Readonly<Record<TodoStatus, string>> = {
@@ -154,13 +181,13 @@ export function makeDatabaseTodoStoreLayer(adapter: TodoCacheAdapter, keyPrefix 
 }
 
 export effect function listTodos(ownerId: string, filter: TodoListFilter) {
-  if (ownerId === "") return []
+  if (todoServiceOwnerId(ownerId) !== ownerId) return []
   const store = try TodoStore
   return listOwnerTodos(try store.list(ownerId), ownerId, filter)
 }
 
 export effect function findTodo(ownerId: string, todoId: number) {
-  if (ownerId === "" || !Number.isSafeInteger(todoId) || todoId < 1) return undefined
+  if (todoServiceOwnerId(ownerId) !== ownerId || !Number.isSafeInteger(todoId) || todoId < 1) return undefined
   const store = try TodoStore
   const rows = findOwnerTodo(try store.find(ownerId, todoId), ownerId, todoId)
   if (rows.length > 1) throw new MultipleTodoRows({ ownerId, todoId })
@@ -168,31 +195,37 @@ export effect function findTodo(ownerId: string, todoId: number) {
 }
 
 export effect function createTodoItem(ownerId: string, key: string, content: string, affirmed = false) {
+  if (todoServiceOwnerId(ownerId) !== ownerId) throw new TodoMutationRejected({ ownerId, reason: "Todo mutation refused: blank-rendering owner id" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "createTodo", key, content: content.trim(), affirmed })
 }
 
 export effect function setTodoItemStatus(ownerId: string, key: string, target: string, todoId: number, status: TodoStatus, at = Date.now()) {
+  if (todoServiceOwnerId(ownerId) !== ownerId) throw new TodoMutationRejected({ ownerId, reason: "Todo mutation refused: blank-rendering owner id" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "setTodoStatus", key, content: target, todoId, status, at })
 }
 
 export effect function renameTodoItem(ownerId: string, key: string, target: string, todoId: number, renamed: string) {
+  if (todoServiceOwnerId(ownerId) !== ownerId) throw new TodoMutationRejected({ ownerId, reason: "Todo mutation refused: blank-rendering owner id" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "renameTodo", key, content: target, todoId, renamed: renamed.trim() })
 }
 
 export effect function deleteTodoItem(ownerId: string, key: string, target: string, todoId: number) {
+  if (todoServiceOwnerId(ownerId) !== ownerId) throw new TodoMutationRejected({ ownerId, reason: "Todo mutation refused: blank-rendering owner id" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "deleteTodo", key, content: target, todoId })
 }
 
 export effect function previewClearTodos(ownerId: string, key: string) {
+  if (todoServiceOwnerId(ownerId) !== ownerId) throw new TodoMutationRejected({ ownerId, reason: "Todo mutation refused: blank-rendering owner id" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "previewClear", key })
 }
 
 export effect function confirmClearTodos(ownerId: string, key: string, affirmed: boolean) {
+  if (todoServiceOwnerId(ownerId) !== ownerId) throw new TodoMutationRejected({ ownerId, reason: "Todo mutation refused: blank-rendering owner id" })
   const store = try TodoStore
   return try store.mutate(ownerId, { type: "confirmClear", key, affirmed })
 }
@@ -250,10 +283,12 @@ export class TodosService extends Service {
   }
 
   effect step(ownerId: string, event: Event) {
+    if (todoServiceOwnerId(ownerId) !== ownerId) throw new TodoMutationRejected({ ownerId, reason: "Todo step refused: blank-rendering owner id" })
     return try this.store.mutate(ownerId, event)
   }
 
   effect getState(ownerId: string) {
+    if (todoServiceOwnerId(ownerId) !== ownerId) return initial
     return try this.store.loadState(ownerId)
   }
 
