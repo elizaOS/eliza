@@ -43,7 +43,7 @@ module node {
   type DB = PGlite | Transaction
   type Collection = "agents" | "entities" | "worlds" | "rooms" | "participants" | "memories" | "logs" | "cache" | "relationships" | "tasks"
   type StoredParticipant = { id: UUID; entityId: UUID; roomId: UUID; userState: "FOLLOWED" | "MUTED" | null }
-  type Write = { key: string; data: unknown; createdAt: number; tableName: string | null }
+  type Write = { key: string; data: unknown; createdAt: number; tableName: string | null; createdAtFromData: boolean }
 
   class UnsupportedStorageOperation extends Error {
     constructor(operation: string) {
@@ -64,8 +64,10 @@ module node {
     ))
   }
 
-  function record(key: string, data: unknown, createdAt = Date.now(), tableName: string | null = null): Write {
-    return { key, data, createdAt, tableName }
+  function record(key: string, data: unknown, createdAt?: number, tableName: string | null = null): Write {
+    const stated = typeof data === "object" && data !== null && "createdAt" in data && typeof data.createdAt === "number" && Number.isFinite(data.createdAt)
+      ? data.createdAt : undefined
+    return { key, data, createdAt: createdAt ?? stated ?? Date.now(), tableName, createdAtFromData: createdAt !== undefined || stated !== undefined }
   }
 
   function participantKey(roomId: UUID, entityId: UUID): string {
@@ -163,13 +165,15 @@ module node {
     private async write(collection: Collection, rows: Write[], mode: "create" | "put" | "update"): Promise<UUID[]> {
       if (rows.length === 0) return []
       const sql = mode === "update"
-        ? `UPDATE device_records d SET data = item.data
-           FROM jsonb_to_recordset($2::jsonb) AS item(key text, data jsonb)
+        ? `UPDATE device_records d SET data = item.data, table_name = item."tableName",
+             created_at = CASE WHEN item."createdAtFromData" THEN item."createdAt" ELSE d.created_at END
+           FROM jsonb_to_recordset($2::jsonb) AS item(key text, data jsonb, "createdAt" bigint, "tableName" text, "createdAtFromData" boolean)
            WHERE d.collection = $1 AND d.key = item.key RETURNING d.key`
-        : `INSERT INTO device_records (collection,key,data,created_at,table_name)
-           SELECT $1,key,data,"createdAt","tableName"
-           FROM jsonb_to_recordset($2::jsonb) AS item(key text, data jsonb, "createdAt" bigint, "tableName" text)
-           ON CONFLICT (collection,key) ${mode === "create" ? "DO NOTHING" : "DO UPDATE SET data=EXCLUDED.data, table_name=EXCLUDED.table_name"}
+        : `WITH item AS (SELECT * FROM jsonb_to_recordset($2::jsonb) AS item(key text, data jsonb, "createdAt" bigint, "tableName" text, "createdAtFromData" boolean))
+           INSERT INTO device_records (collection,key,data,created_at,table_name)
+           SELECT $1,key,data,"createdAt","tableName" FROM item
+           ON CONFLICT (collection,key) ${mode === "create" ? "DO NOTHING" : `DO UPDATE SET data=EXCLUDED.data, table_name=EXCLUDED.table_name,
+             created_at = CASE WHEN (SELECT "createdAtFromData" FROM item WHERE item.key = device_records.key) THEN EXCLUDED.created_at ELSE device_records.created_at END`}
            RETURNING key`
       const serialized = JSON.stringify(rows)
       refuseUnkeepableText(serialized)
