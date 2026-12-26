@@ -1197,14 +1197,14 @@ export class ComputerUseService extends Service {
   }
 
   async executeFileAction(params: FileActionParams, signal?: AbortSignal): Promise<FileActionResult> {
-    const approvalError = await this.awaitApproval(`file_${params.action}`, params, signal)
-    if (approvalError) {
-      return { success: false, error: approvalError, errorCode: "approval_denied" }
-    }
     const rawPath = params.path?.trim() ?? ""
     const preCheck = validateFilePath(rawPath)
     if (!preCheck.allowed) {
       return { success: false, error: preCheck.reason ?? "Blocked file path", errorCode: "blocked_path" }
+    }
+    const approvalError = await this.awaitApproval(`file_${params.action}`, params, signal)
+    if (approvalError) {
+      return { success: false, error: approvalError, errorCode: "approval_denied" }
     }
     try {
       const canonical = await resolveCanonicalPath(rawPath)
@@ -1286,6 +1286,12 @@ export class ComputerUseService extends Service {
   }
 
   async executeTerminalAction(params: TerminalActionParams, signal?: AbortSignal): Promise<TerminalActionResult> {
+    if (params.action === "execute" || params.action === "type") {
+      const risk = checkDangerousCommand(params.command ?? params.text ?? "")
+      if (risk.blocked) {
+        return { success: false, error: risk.reason ?? "Dangerous command blocked", errorCode: "dangerous_command" }
+      }
+    }
     const approvalError = await this.awaitApproval(`terminal_${params.action}`, params, signal)
     if (approvalError) {
       return { success: false, error: approvalError, errorCode: "approval_denied" }
