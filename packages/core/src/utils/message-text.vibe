@@ -36,7 +36,7 @@ export function extractUserText(raw: string): string {
     const captured = bounds
       ? withoutLanguageSuffix.slice(bounds.openEnd, bounds.closeStart).trim()
       : ""
-    if (captured) {
+    if (bounds) {
       text = captured
     }
   }
