@@ -241,6 +241,7 @@ export interface EvalResult {
 export type SnapshotFormat = "png" | "jpeg" | "webp";
 
 export interface SnapshotOptions {
+  canvasId?: string;
   maxWidth?: number;
   quality?: number;
   format?: SnapshotFormat;
@@ -268,6 +269,7 @@ export interface A2UIPayload {
 }
 
 export interface A2UIPushOptions {
+  canvasId?: string;
   messages?: A2UIMessage[];
   jsonl?: string;
   payload?: A2UIPayload;
@@ -421,7 +423,7 @@ export interface CanvasPlugin {
 
   a2uiPush(options: A2UIPushOptions): Promise<void>;
 
-  a2uiReset(): Promise<void>;
+  a2uiReset(options?: { canvasId?: string }): Promise<void>;
 
   addListener(
     eventName: "touch",
