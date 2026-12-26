@@ -83,6 +83,22 @@ export function ssnValid(value: string): boolean {
   return true
 }
 
+export function itinValid(value: string): boolean {
+  const d = value.replace(/\D/g, "")
+  if (d.length !== 9) return false
+  const area = Number(d.slice(0, 3))
+  const group = Number(d.slice(3, 5))
+  if (area < 900) return false
+  // IRS ITIN groups (IRM 3.21.263); group 93 is an ATIN, also a taxpayer number.
+  return (
+    (group >= 50 && group <= 65)
+    || (group >= 70 && group <= 88)
+    || (group >= 90 && group <= 92)
+    || group === 93
+    || (group >= 94 && group <= 99)
+  )
+}
+
 export function ipv4Valid(value: string): boolean {
   const parts = value.split(".")
   if (parts.length !== 4) return false
@@ -286,7 +302,7 @@ function trimUrlCredentialSpan(raw: string): string {
   return end > atIndex + 1 ? raw.slice(0, end) : ""
 }
 
-const SSN_UNCUED_PATTERN = /\b\d{3}[ -]\d{2}[ -]\d{4}\b/g
+const SSN_UNCUED_PATTERN = /\b\d{3}[ .-]\d{2}[ .-]\d{4}\b/g
 const SSN_CUED_PATTERN =
   /\b(?:ssn|s\.s\.n\.|social\s+security(?:\s+(?:number|no\.?|#))?|itin|tax(?:payer)?\s*(?:id|identification)(?:\s+(?:number|no\.?|#))?)\s*(?:is\s+|[:=#-]\s*)(\d{3}[-. ]\d{2}[-. ]\d{4}|\d{9})\b/gi
 
@@ -295,7 +311,7 @@ function findSsnSpans(text: string): Array<{ value: string; start: number; end: 
   SSN_UNCUED_PATTERN.lastIndex = 0
   for (const match of text.matchAll(SSN_UNCUED_PATTERN)) {
     const value = match[0]
-    if (!ssnValid(value)) continue
+    if (!ssnValid(value) && !itinValid(value)) continue
     const start = match.index
     spans.push({ value, start, end: start + value.length })
   }
