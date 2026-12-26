@@ -130,19 +130,30 @@ function readJsonRecord(filePath: string): Record<string, unknown> | undefined {
   }
 }
 
-function readWorkspaceCatalogVibestack(root: string): string | undefined {
+function readWorkspaceCatalogVibestack(root: string, catalogName?: string): string | undefined {
   const wsFile = path.join(root, "pnpm-workspace.yaml");
   if (!fs.existsSync(wsFile)) return undefined;
   try {
     const lines = fs.readFileSync(wsFile, "utf8").split(/\r?\n/);
-    let inCatalog = false;
+    let section: "catalog" | "catalogs" | undefined;
+    let subsection: string | undefined;
     for (const raw of lines) {
       const line = raw.replace(/\s+#.*$/, "");
       if (/^[^\s#]/.test(line)) {
-        inCatalog = /^catalog:\s*$/.test(line);
+        section = /^catalog:\s*$/.test(line) ? "catalog" : /^catalogs:\s*$/.test(line) ? "catalogs" : undefined;
+        subsection = undefined;
         continue;
       }
-      if (!inCatalog) continue;
+      if (!section) continue;
+      if (section === "catalogs") {
+        const sub = /^\s+["']?([^"'\s:]+)["']?:\s*$/.exec(line);
+        if (sub?.[1]) {
+          subsection = sub[1];
+          continue;
+        }
+      }
+      const wanted = section === "catalog" ? catalogName === undefined : subsection === (catalogName ?? "default");
+      if (!wanted) continue;
       const match = /^\s+["']?vibestack["']?:\s*["']?([^"'\s]+)["']?\s*$/.exec(line);
       if (match?.[1]) return match[1];
     }
@@ -160,7 +171,8 @@ function readPackageVibestackSpecifier(root: string, pkg: Record<string, unknown
       const value = (group as Record<string, unknown>).vibestack;
       if (typeof value === "string" && value.trim()) {
         const trimmed = value.trim();
-        if (trimmed === "catalog:") return readWorkspaceCatalogVibestack(root) ?? trimmed;
+        const catalog = /^catalog:(.*)$/.exec(trimmed);
+        if (catalog) return readWorkspaceCatalogVibestack(root, catalog[1]?.trim() || undefined) ?? trimmed;
         return trimmed;
       }
     }
