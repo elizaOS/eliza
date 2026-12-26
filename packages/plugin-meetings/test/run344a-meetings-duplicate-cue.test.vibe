@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseWebVtt } from "../src/index.vibe"
+
+describe("parseWebVtt duplicate cue", () => {
+  it.effect("imports each WebVTT cue once however often its identifier is listed", effect () => {
+    const cues = parseWebVtt([
+      "WEBVTT", "",
+      "cue-1", "00:00:01.000 --> 00:00:02.000", "Dana: Hello", "",
+      "cue-1", "00:00:01.000 --> 00:00:02.000", "Dana: Hello", "",
+      "cue-2", "00:00:03.000 --> 00:00:04.000", "Dana: Again", "",
+    ].join("\n"))
+    const unnamedFirst = parseWebVtt([
+      "WEBVTT", "",
+      "00:00:01.000 --> 00:00:02.000", "Dana: Hello", "",
+      "cue-1", "00:00:03.000 --> 00:00:04.000", "Dana: Again", "",
+    ].join("\n"))
+    try Effect.try(() => {
+      assert.deepStrictEqual(cues.map((cue) => cue.id), ["cue-1", "cue-2"])
+      assert.deepStrictEqual(unnamedFirst.map((cue) => cue.id), ["cue-2", "cue-1"])
+    })
+  })
+})
