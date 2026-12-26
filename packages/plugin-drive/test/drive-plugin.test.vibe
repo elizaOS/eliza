@@ -283,7 +283,7 @@ function createFakeDriveServer() {
       return { kind: "answered", status: 200, body: { spreadsheetId: "file_2", range: "'Bob''s Sheet'!A1:B2", values: [["Item", "Cost"], ["Drive", 10]] } }
     }
     if (req.path.startsWith("/api/v1/eliza/google/drive/sheets/file_2")) {
-      return { kind: "answered", status: 200, body: { spreadsheet: { spreadsheetId: "file_2", properties: { title: "Bob's Sheet" }, sheets: [{ properties: { sheetId: 0, title: "Bob's Sheet", index: 0 } }] } } }
+      return { kind: "answered", status: 200, body: { spreadsheet: { spreadsheetId: "file_2", properties: { title: "Bob's Sheet" }, sheets: [{ properties: { sheetId: 0, title: "Bob's Sheet", index: 0 } }, { properties: { sheetId: 1, title: "Notes", index: 1 } }] } } }
     }
     if (req.path.startsWith("/api/v1/eliza/google/drive/slides/file_3/batch-update")) {
       return { kind: "answered", status: 200, body: { presentationId: "file_3", writeControl: { requiredRevisionId: "srev_2" }, replies: [{}] } }
@@ -498,6 +498,8 @@ it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitiz
   const sheetRead = try promise(() => Promise.resolve(driveReadAction.handler(runtime, plainMsg, {} as State, { parameters: { action: "read_file", fileId: "file_2" } })))
   assert.isTrue(sheetRead?.success)
   assert.include(sheetRead?.text ?? "", "Drive\t10")
+  assert.include(sheetRead?.text ?? "", "Only the first sheet tab was read")
+  assert.include(sheetRead?.text ?? "", "Notes")
 
   const slideRead = try promise(() => Promise.resolve(driveReadAction.handler(runtime, plainMsg, {} as State, { parameters: { action: "read_file", fileId: "file_3" } })))
   assert.isTrue(slideRead?.success)
