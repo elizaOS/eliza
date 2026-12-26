@@ -1,0 +1,12 @@
+// spec/os/android/contacts.md, "Story: Read my contacts only while I am looking at them"
+import { assert, it } from "@effect/vitest"
+import { parseContactDetail } from "../../src/bridges/contacts.vibe"
+
+it.live("no contact is read under a display name of only spaces", () => effect {
+  const detail = { id: "1", lookup: "lookup-1", displayName: "Ada Lovelace", givenName: "Ada", familyName: "Lovelace", starred: false, phoneNumbers: [], emailAddresses: [], version: "a".repeat(64) }
+  for (const displayName of ["   ", "\t"]) {
+    assert.strictEqual(Exit.isFailure(try Effect.exit(parseContactDetail({ ...detail, displayName }, "1" as never))), true)
+  }
+  assert.strictEqual((try parseContactDetail({ ...detail, displayName: "", givenName: "", familyName: "" }, "1" as never)).displayName, "")
+  assert.strictEqual((try parseContactDetail(detail, "1" as never)).displayName, "Ada Lovelace")
+})
