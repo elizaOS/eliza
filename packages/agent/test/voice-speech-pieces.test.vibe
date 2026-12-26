@@ -96,3 +96,17 @@ it.live("Cloud speech goes in pieces: Stop ends the reply and a failed piece nam
     assert.strictEqual(failed instanceof CloudSpeechFailed ? failed.piece : -1, 1)
   })
 })
+
+it.effect("Cloud speech goes in pieces: no piece ends at an abbreviation and closers stay with their sentence (spec/agent/voice/clientAudio.md, \"Cloud speech goes in pieces, a short first one and none larger than one request\")", () => effect {
+  let filler = ""
+  while (filler.length < 200) filler += "word "
+  const abbreviated = try planCloudSpeechChunks(`${filler}seen by Dr. ${"x".repeat(60)} and then the rest of the reply continues here with more words to speak aloud today.`)
+  const closed = try planCloudSpeechChunks(`She said the visit is done."') ${"word ".repeat(80)}`)
+  const dotted = try planCloudSpeechChunks(`We can meet at 3 p.m. tomorrow near the clinic entrance and then walk over together. ${"word ".repeat(60)}`)
+  try Effect.try(() => {
+    assert.isFalse(abbreviated[0]?.endsWith("Dr.") ?? true)
+    assert.strictEqual(abbreviated.join(" "), collapsed(`${filler}seen by Dr. ${"x".repeat(60)} and then the rest of the reply continues here with more words to speak aloud today.`))
+    assert.strictEqual(closed[0], `She said the visit is done."')`)
+    assert.strictEqual(dotted[0], "We can meet at 3 p.m. tomorrow near the clinic entrance and then walk over together.")
+  })
+})
