@@ -1,0 +1,139 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  CONNECTOR_ACCOUNT_CATALOG,
+  getConnectorAccountCatalogEntry,
+  hasConnectorAccountCatalogEntry,
+  normalizeConnectorCatalogId,
+} from "../src/connector-account-catalog.vibe"
+
+const posing = (value: unknown): never => value as never
+
+describe("connector account catalog grant table reader", () => {
+  it("resolves genuine ids, aliases and spellings as a positive control", () => {
+    assert.strictEqual(
+      getConnectorAccountCatalogEntry("google")?.defaultRole,
+      "OWNER",
+    )
+    assert.strictEqual(
+      getConnectorAccountCatalogEntry("gmail")?.connectorId,
+      "google",
+    )
+    assert.strictEqual(
+      getConnectorAccountCatalogEntry("google-workspace")?.connectorId,
+      "google",
+    )
+    assert.strictEqual(normalizeConnectorCatalogId(" Twitter "), "x")
+    assert.strictEqual(
+      getConnectorAccountCatalogEntry("@elizaos/plugin-slack")?.connectorId,
+      "slack",
+    )
+    assert.strictEqual(
+      getConnectorAccountCatalogEntry("plugin-whatsapp")?.defaultRole,
+      "AGENT",
+    )
+    assert.isTrue(hasConnectorAccountCatalogEntry("telegram"))
+    assert.strictEqual(getConnectorAccountCatalogEntry("nope"), null)
+    assert.strictEqual(getConnectorAccountCatalogEntry(null), null)
+    assert.strictEqual(getConnectorAccountCatalogEntry(undefined), null)
+    assert.isFalse(hasConnectorAccountCatalogEntry(""))
+    assert.deepEqual(
+      CONNECTOR_ACCOUNT_CATALOG.map((entry) => entry.connectorId),
+      ["telegram", "google", "x", "slack", "whatsapp"],
+    )
+  })
+
+  it("freezes the catalog whole so no fake entry can be pushed", () => {
+    assert.isTrue(Object.isFrozen(CONNECTOR_ACCOUNT_CATALOG))
+    try {
+      ;(CONNECTOR_ACCOUNT_CATALOG as unknown[]).push({
+        connectorId: "evil",
+        provider: "evil",
+        defaultRole: "OWNER",
+        defaultPurpose: ["messaging"],
+        supportsOAuth: true,
+      })
+    } catch {
+      // frozen in strict mode
+    }
+    assert.isFalse(
+      CONNECTOR_ACCOUNT_CATALOG.some((entry) => entry.connectorId === "evil"),
+    )
+    assert.strictEqual(getConnectorAccountCatalogEntry("evil"), null)
+  })
+
+  it("freezes every entry and nested grant list", () => {
+    for (const entry of CONNECTOR_ACCOUNT_CATALOG) {
+      assert.isTrue(Object.isFrozen(entry))
+      assert.isTrue(Object.isFrozen(entry.defaultPurpose))
+      if (entry.oauthCapabilities) {
+        assert.isTrue(Object.isFrozen(entry.oauthCapabilities))
+        for (const capability of entry.oauthCapabilities) {
+          assert.isTrue(Object.isFrozen(capability))
+        }
+      }
+      if (entry.aliases) assert.isTrue(Object.isFrozen(entry.aliases))
+    }
+    const telegram = getConnectorAccountCatalogEntry("telegram") as {
+      defaultRole: string
+      supportsOAuth: boolean
+      defaultPurpose: string[]
+    }
+    try {
+      telegram.defaultRole = "OWNER"
+    } catch {}
+    try {
+      telegram.supportsOAuth = true
+    } catch {}
+    try {
+      telegram.defaultPurpose.push("drive")
+    } catch {}
+    assert.strictEqual(
+      getConnectorAccountCatalogEntry("telegram")?.defaultRole,
+      "AGENT",
+    )
+    assert.isFalse(
+      getConnectorAccountCatalogEntry("telegram")?.supportsOAuth,
+    )
+    assert.deepEqual(
+      getConnectorAccountCatalogEntry("telegram")?.defaultPurpose,
+      ["messaging"],
+    )
+    const google = getConnectorAccountCatalogEntry("google") as {
+      oauthCapabilities: Array<{ id: string }>
+      aliases: string[]
+    }
+    try {
+      google.oauthCapabilities.push({ id: "gmail.send.all" })
+    } catch {}
+    try {
+      google.aliases.push("evil-alias")
+    } catch {}
+    assert.isFalse(
+      getConnectorAccountCatalogEntry("google")?.oauthCapabilities?.some(
+        (capability) => capability.id === "gmail.send.all",
+      ),
+    )
+    assert.strictEqual(getConnectorAccountCatalogEntry("evil-alias"), null)
+  })
+
+  it("reads a posing non-string id as no connector, never coerced", () => {
+    for (const bad of [42, true, {}, [], Symbol("google")]) {
+      assert.strictEqual(normalizeConnectorCatalogId(posing(bad)), "")
+      assert.strictEqual(getConnectorAccountCatalogEntry(posing(bad)), null)
+      assert.isFalse(hasConnectorAccountCatalogEntry(posing(bad)))
+    }
+    let hit = false
+    const coercible = {
+      toString() {
+        hit = true
+        return "google"
+      },
+    }
+    assert.strictEqual(
+      getConnectorAccountCatalogEntry(posing(coercible)),
+      null,
+    )
+    assert.isFalse(hit)
+  })
+})
