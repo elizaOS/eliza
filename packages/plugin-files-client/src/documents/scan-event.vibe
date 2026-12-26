@@ -236,10 +236,10 @@ module edge {
       const value = civilDate(Number(year), month, day)
       dates.push(value === undefined ? {} : { value })
     }
-    for (const match of text.matchAll(new RegExp(`\\b${monthPattern}[ \\t]+(\\d{1,2})(?:st|nd|rd|th)?(?:,?[ \\t]+(\\d{4}))?\\b`, "gi"))) {
+    for (const match of text.matchAll(new RegExp(`\\b${monthPattern}\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, "gi"))) {
       named(match[3], monthIndex(match[1] ?? ""), Number(match[2]), match[0])
     }
-    for (const match of text.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[ \\t]+${monthPattern}(?:,?[ \\t]+(\\d{4}))?\\b`, "gi"))) {
+    for (const match of text.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${monthPattern}(?:,?\\s+(\\d{4}))?\\b`, "gi"))) {
       named(match[3], monthIndex(match[2] ?? ""), Number(match[1]), match[0])
     }
     if (/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/.test(text)) {
