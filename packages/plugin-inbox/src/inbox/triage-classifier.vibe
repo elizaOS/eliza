@@ -116,8 +116,9 @@ export effect function parseTriageResults(raw: string, expectedCount: number): T
       throw new InboxTriageClassificationError({ message: "Inbox classification returned invalid structured fields." })
     }
     const rawSuggested = rec.suggestedResponse ?? rec.suggested_response
-    const suggested = typeof rawSuggested === "string" && rawSuggested.trim() !== "" && rawSuggested.trim().toLowerCase() !== "null"
-      ? rawSuggested.trim()
+    const suggestedText = typeof rawSuggested === "string" ? rawSuggested.trim() : ""
+    const suggested = suggestedText !== "" && !/^(?:null|none|n\/a|na|undefined|no (?:suggested )?response)\.?$/i.test(suggestedText)
+      ? suggestedText
       : undefined
     results.push({
       classification: cls,
