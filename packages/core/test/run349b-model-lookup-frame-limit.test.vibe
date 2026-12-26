@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { captureModelLookupCallerFromStack } from "../src/utils/model-lookup-caller.vibe"
+
+const stack = "Error: model lookup\n    at run (/repo/packages/agent/src/run.ts:1:1)"
+
+it("No model lookup caller captures past a frame limit of none", () => {
+  assert.strictEqual(captureModelLookupCallerFromStack(stack, 0), undefined)
+  assert.strictEqual(captureModelLookupCallerFromStack(stack, Number.NaN), undefined)
+  assert.strictEqual(captureModelLookupCallerFromStack(stack, 1)?.caller, "agent")
+})
