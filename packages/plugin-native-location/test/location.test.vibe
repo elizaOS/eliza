@@ -19,10 +19,12 @@ function makeFakeLocationClient(config: {
   permission: LocationPermissionStatus
   reading: LocationReading
   watchId?: string
+  failClearTimes?: number
 }) {
   let listener: ((location: LocationResult) => void) | undefined
   let clearedIds: string[] = []
   let removed = 0
+  let clearFailures = config.failClearTimes ?? 0
   const client: LocationClient = {
     async checkPermissions() {
       return config.permission
@@ -38,6 +40,10 @@ function makeFakeLocationClient(config: {
     },
     async clearWatch(options) {
       clearedIds.push(options.watchId)
+      if (clearFailures > 0) {
+        clearFailures -= 1
+        throw new Error("native clear failed")
+      }
     },
     async onLocation(fn) {
       listener = fn
@@ -179,6 +185,46 @@ it.effect('A watch the machine refuses is cleared natively instead of leaking (s
         currentWatchId: "watch-first",
         secondClearedIds: ["watch-second"],
       })
+    })
+  }
+})
+
+it.effect('Manual location watch clear removes its listener and can retry the native clear after a failure (spec/nativeLocation/index.md, "Story: Use a fresh device location and stop updates when I close the view")', effect () => {
+  const flaky = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+    watchId: "watch-flaky",
+    failClearTimes: 1,
+  })
+
+  provide locationWatchMachine() {
+    let firstClear = ""
+    let removedAfterFailure = 0
+    let clearedIdsAfterRetry: string[] = []
+    let removedAfterRetry = 0
+    try Effect.scoped(effect {
+      const handle = try watchDeviceLocation(flaky.client, () => undefined)
+      const first = handle.clear() catch () => "failed" as const
+      firstClear = typeof first === "string" ? first : "cleared"
+      removedAfterFailure = flaky.getRemoved()
+      try handle.clear()
+      clearedIdsAfterRetry = flaky.getClearedIds()
+      removedAfterRetry = flaky.getRemoved()
+    })
+    try equal({
+      firstClear,
+      removedAfterFailure,
+      clearedIdsAfterRetry,
+      removedAfterRetry,
+      clearedIdsAfterScope: flaky.getClearedIds(),
+      removedAfterScope: flaky.getRemoved(),
+    }, {
+      firstClear: "failed",
+      removedAfterFailure: 1,
+      clearedIdsAfterRetry: ["watch-flaky", "watch-flaky"],
+      removedAfterRetry: 1,
+      clearedIdsAfterScope: ["watch-flaky", "watch-flaky", "watch-flaky"],
+      removedAfterScope: 2,
     })
   }
 })
