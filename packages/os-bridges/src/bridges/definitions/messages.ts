@@ -407,7 +407,7 @@ export function reviewSms(
   const body = draft.body;
   if (typeof body !== "string" || body.trim() === "") return { problem: "empty-body" };
   if (body.length > (direct ? SMS_DIRECT_MAX_BODY : SMS_MAX_BODY)) return { problem: "body-too-long" };
-  if (direct && (body.includes("\0") || LONE_SURROGATE.test(body))) return { problem: "invalid-body" };
+  if (body.includes("\0") || LONE_SURROGATE.test(body)) return { problem: "invalid-body" };
   const chosen = draft.subscriptionId !== undefined && draft.subscriptionId !== null;
   if (!direct) return chosen ? { problem: "sim-not-selectable" } : { review: { recipients, body, subscriptionId: null } };
   const subscriptionId = simOf(draft.subscriptionId, status);
