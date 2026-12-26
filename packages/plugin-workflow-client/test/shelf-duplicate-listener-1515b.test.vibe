@@ -1,0 +1,20 @@
+// spec/workflow/screen/list.md, "Story: Find a workflow"
+import { assert, it } from "@effect/vitest"
+import { shelf } from "../src/screen/shelf.vibe"
+
+it("each subscription of the same listener ends only with its own unsubscribe (spec/workflow/screen/list.md, "Story: Find a workflow")", () => {
+  const box = shelf(0)
+  let calls = 0
+  const listener = () => { calls += 1 }
+  const first = box.subscribe(listener)
+  const second = box.subscribe(listener)
+  box.set(1)
+  assert.strictEqual(calls, 2)
+  first()
+  box.set(2)
+  assert.strictEqual(calls, 3)
+  second()
+  box.set(3)
+  assert.strictEqual(calls, 3)
+  assert.strictEqual(box.snapshot(), 3)
+})
