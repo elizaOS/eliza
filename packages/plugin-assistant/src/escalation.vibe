@@ -10,8 +10,26 @@ import { ownerClockAt } from "./timezone.vibe"
 export const escalationKind = "personal-assistant.reminder-escalation"
 
 const channels = { in_app: "InApp", push: "Push" } as const satisfies Record<string, ReminderChannel>
-type ChannelName = keyof typeof channels
-const isChannelName = (name: unknown): name is ChannelName => typeof name === "string" && Object.hasOwn(channels, name)
+export type ReminderChannelName = keyof typeof channels
+const isChannelName = (name: unknown): name is ReminderChannelName => typeof name === "string" && Object.hasOwn(channels, name)
+
+const channelAliases: Readonly<Record<string, ReminderChannelName>> = {
+  inapp: "in_app", app: "in_app", chat: "in_app", inchat: "in_app",
+  push: "push", pushnotification: "push", notification: "push",
+  phone: "push", device: "push", mobile: "push",
+}
+
+function foldEscalationWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  return value.normalize("NFKC").replace(/[\u200b-\u200d\ufeff]/g, "")
+    .trim().toLowerCase().replace(/[^a-z0-9]+/g, "")
+}
+
+export function readReminderChannel(value: unknown): ReminderChannelName | undefined {
+  const folded = foldEscalationWord(value)
+  return folded !== undefined && Object.hasOwn(channelAliases, folded)
+    ? channelAliases[folded] : undefined
+}
 
 const EscalationRecord = Schema.Struct({
   inAppAfter: Schema.Array(Schema.Number), pushAfter: Schema.Array(Schema.Number), quiet: Schemas.QuietHours,
@@ -39,7 +57,8 @@ effect function escalationOf(taskId: string) {
 export effect function changeEscalation(task: TaskRow, request: ReminderEscalation, messageId: string) {
   const title = task.promptInstructions
   const steps: ReadonlyArray<{ readonly channel: string; readonly afterMinutes: number }> =
-    request.steps ?? (request.afterMinutes === undefined ? [] : [{ channel: "push", afterMinutes: request.afterMinutes }])
+    (request.steps ?? (request.afterMinutes === undefined ? [] : [{ channel: "push", afterMinutes: request.afterMinutes }]))
+      .map((step) => ({ ...step, channel: readReminderChannel(step.channel) ?? step.channel }))
   const unreachable = [...new Set(steps.map((step) => step.channel).filter((channel) => !isChannelName(channel)))]
   if (unreachable.length > 0) {
     return {
@@ -81,7 +100,19 @@ const intensities = {
 } as const satisfies Record<string, ReminderIntensity>
 export type IntensityName = keyof typeof intensities
 const intensityWords: Readonly<Record<IntensityName, string>> = { minimal: "minimal", normal: "normal", persistent: "persistent", high_priority_only: "high priority only" }
-export const isIntensityName = (name: unknown): name is IntensityName => typeof name === "string" && Object.hasOwn(intensities, name)
+const intensityAliases: Readonly<Record<string, IntensityName>> = {
+  minimal: "minimal", minimum: "minimal",
+  normal: "normal", standard: "normal", usual: "normal", default: "normal",
+  persistent: "persistent", persistence: "persistent", nag: "persistent", nagging: "persistent",
+  highpriorityonly: "high_priority_only",
+  importantonly: "high_priority_only", onlyimportant: "high_priority_only",
+}
+
+export function readReminderIntensity(value: unknown): IntensityName | undefined {
+  const folded = foldEscalationWord(value)
+  return folded !== undefined && Object.hasOwn(intensityAliases, folded)
+    ? intensityAliases[folded] : undefined
+}
 const decodeIntensity = Schema.decodeUnknownOption(Schema.Struct({ intensity: Schema.Literals(["minimal", "normal", "persistent", "high_priority_only"]) }))
 const ownerIntensityKey = "reminder-intensity"
 const intensityKey = (taskId: string) => `reminder-intensity:${taskId}`

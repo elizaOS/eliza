@@ -1,0 +1,36 @@
+// spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"; spec/assistant/reminderEscalation.md, "Story: Chase me about my reminders only as hard as I asked"
+import { describe, expect, it } from "@effect/vitest"
+import { readReminderChannel, readReminderIntensity } from "../src/index.vibe"
+
+describe("One reader for a reminder escalation channel and intensity, however they are spelled", () => {
+  it("reads the canonical channels", () => {
+    expect(["in_app", "push"].map(readReminderChannel)).toEqual(["in_app", "push"])
+  })
+
+  it("reads the words a model writes for them", () => {
+    expect(["in-app", "in app", "chat", "In_App", "phone", "push notification", "notification", " PUSH "].map(readReminderChannel))
+      .toEqual(["in_app", "in_app", "in_app", "in_app", "push", "push", "push", "push"])
+    expect(readReminderChannel("push\u200b")).toBe("push")
+    expect(["push!", "`push`", "**push**", "(push)"].map(readReminderChannel))
+      .toEqual(["push", "push", "push", "push"])
+    expect(readReminderChannel("ｐｕｓｈ")).toBe("push")
+  })
+
+  it("reads the canonical intensities and their words", () => {
+    expect(["minimal", "normal", "persistent", "high_priority_only"].map(readReminderIntensity))
+      .toEqual(["minimal", "normal", "persistent", "high_priority_only"])
+    expect(["high priority only", "high-priority-only", "Persistent", "nagging", "standard"].map(readReminderIntensity))
+      .toEqual(["high_priority_only", "high_priority_only", "persistent", "persistent", "normal"])
+    expect(["persistent!", "**persistent**", "`persistent`", "\"persistent\"", "persistent,", "(persistent)", "High priority only!"].map(readReminderIntensity))
+      .toEqual(["persistent", "persistent", "persistent", "persistent", "persistent", "persistent", "high_priority_only"])
+  })
+
+  it("leaves an unread channel or intensity unread", () => {
+    expect(["", "  ", "sms", "email", "push chat"].map(readReminderChannel))
+      .toEqual([undefined, undefined, undefined, undefined, undefined])
+    expect(["", "none", "loud", "high", "high priority"].map(readReminderIntensity))
+      .toEqual([undefined, undefined, undefined, undefined, undefined])
+    expect(readReminderChannel(undefined)).toBeUndefined()
+    expect(readReminderIntensity(3)).toBeUndefined()
+  })
+})
