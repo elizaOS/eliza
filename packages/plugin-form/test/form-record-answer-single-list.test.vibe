@@ -1,0 +1,37 @@
+// spec/form/index.md, "Story: Complete a form across several turns"
+import { assert, it } from "@effect/vitest"
+import { FormService } from "../src/service.vibe"
+
+it.effect('recording an answer keeps the one visibility list the caller names and recomputes the other (spec/form/index.md, "Story: Complete a form across several turns")', effect () => {
+  const entries = new Map<string, unknown>()
+  const formService = new FormService(undefined, {
+    getCache: async (key: string) => entries.get(key),
+    setCache: async (key: string, value: unknown) => { entries.set(key, value); return true },
+    now: sync(() => 1_000),
+  })
+  try formService.registerDefinitionEffect({
+    formId: "intake",
+    ttlMs: 10_000,
+    controls: [
+      { name: "name", required: true },
+      { name: "contact.email", required: true, dependsOn: ["name"] },
+    ],
+  })
+  const ownerId = "owner-1"
+  try formService.startSessionEffect({ ownerId, sessionId: "s-required" }, { formId: "intake" })
+  const requiredOnly = try formService.recordAnswerEffect(
+    { ownerId, sessionId: "s-required" },
+    { question: "name", answerText: "Ada", confirmed: true, required: ["name"] },
+  )
+  try formService.startSessionEffect({ ownerId, sessionId: "s-visible" }, { formId: "intake" })
+  const visibleOnly = try formService.recordAnswerEffect(
+    { ownerId, sessionId: "s-visible" },
+    { question: "name", answerText: "Ada", confirmed: true, visible: ["name"] },
+  )
+  try Effect.try(() => {
+    assert.deepStrictEqual(requiredOnly.session.visibleFields, ["name", "contact.email"])
+    assert.deepStrictEqual(requiredOnly.session.requiredFields, ["name"])
+    assert.deepStrictEqual(visibleOnly.session.visibleFields, ["name"])
+    assert.deepStrictEqual(visibleOnly.session.requiredFields, ["name", "contact.email"])
+  })
+})
