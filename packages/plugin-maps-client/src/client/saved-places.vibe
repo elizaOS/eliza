@@ -80,20 +80,22 @@ export effect function savedPlaces(key: string) {
   }
 
   effect function save(input: SavedPlaceInput): SavedPlace!MapsFailure {
-    const identity = input.providerId === undefined && input.providerPlaceId === undefined
-      || Schema.is(Identity)({ providerId: input.providerId, providerPlaceId: input.providerPlaceId })
+    const providerId = input.providerId?.trim()
+    const providerPlaceId = input.providerPlaceId?.trim()
+    const identity = providerId === undefined && providerPlaceId === undefined
+      || Schema.is(Identity)({ providerId, providerPlaceId })
     if (!boundedText(input.label, 300) || !identity) {
       throw new MapsFailure({ code: "invalid-response", message: "A name and valid place identity are required." })
     }
     const at = try mapError(Schema.decodeUnknownEffect(Coordinate)(input.coordinate), () => new MapsFailure({ code: "invalid-response", message: "The coordinate is invalid." }))
     const items = try read()
-    const existing = items.find((saved) => samePlace(saved, input, at))
+    const existing = items.find((saved) => samePlace(saved, { ...input, providerId, providerPlaceId }, at))
     const item: SavedPlace = {
       id: existing?.id ?? freshId(),
       label: input.label.trim(),
       coordinate: at,
       savedAt: try Clock.currentTimeMillis,
-      ...(input.providerId !== undefined && input.providerPlaceId !== undefined ? { providerId: input.providerId, providerPlaceId: input.providerPlaceId } : {}),
+      ...(providerId !== undefined && providerPlaceId !== undefined ? { providerId, providerPlaceId } : {}),
     }
     try write(existing === undefined ? [...items, item] : items.map((saved) => saved.id === existing.id ? item : saved), existing !== undefined, items.length)
     return item
