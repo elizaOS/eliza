@@ -1,0 +1,24 @@
+// spec/os/android/notificationMirror.md, "Story: Mirror only the notifications I allowed"
+import { assert, it } from "@effect/vitest"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+import type { NotificationsNativePlugin } from "../../src/bridges/definitions/notices.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no app is mirrored named by a blank package", () => effect {
+  let choices: unknown
+  let status: unknown
+  const notices = noticesClient({ plugin: { notificationApps: async () => choices, crossAppStatus: async () => status } as unknown as NotificationsNativePlugin })
+  const mirror = { revision: "r1", enabled: true, accessGranted: true, connected: true, paused: false, history: true, historyUnavailable: false }
+
+  for (const packageName of ["", "   "]) {
+    choices = { apps: [{ packageName, label: "Mail" }] }
+    assert.strictEqual(try promise(() => failureOf(notices.mirrorChoices())), "MalformedReply")
+    status = { ...mirror, apps: [{ packageName, label: "Mail", preview: true, available: true }] }
+    assert.strictEqual(try promise(() => failureOf(notices.mirrorStatus())), "MalformedReply")
+  }
+  choices = { apps: [{ packageName: "com.example.mail", label: "Mail" }] }
+  assert.strictEqual((try promise(() => notices.mirrorChoices())).length, 1)
+  status = { ...mirror, apps: [{ packageName: "com.example.mail", label: "Mail", preview: true, available: true }] }
+  assert.strictEqual((try promise(() => notices.mirrorStatus())).apps.length, 1)
+})

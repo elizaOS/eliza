@@ -191,10 +191,11 @@ schema OwnerFence { withdrawn: number; suspended: Suspended[] }
 const Tap = Schema.Record(Schema.String, Schema.Unknown)
 schema Channel { id: string; name: string; importance: number; blocked: boolean; groupBlocked: boolean }
 schema Delivery { appEnabled: boolean; permissionGranted: boolean; interruption: "all" | "priority" | "alarms" | "none" | "unknown"; channels: Channel[]; scope: string }
-schema MirrorApp { packageName: string; label: string; preview: boolean; available: boolean }
-schema Mirror { revision: string; enabled: boolean; accessGranted: boolean; connected: boolean; paused: boolean; history: boolean; historyUnavailable: boolean; apps: MirrorApp[] }
-schema Choice { packageName: string; label: string }
-schema Choices { apps: Choice[] }
+const NamedPackage = Schema.String.check(Schema.makeFilter((value: string) => value.trim().length > 0))
+const MirrorApp = Schema.Struct({ packageName: NamedPackage, label: Schema.String, preview: Schema.Boolean, available: Schema.Boolean })
+const Mirror = Schema.Struct({ revision: Schema.String, enabled: Schema.Boolean, accessGranted: Schema.Boolean, connected: Schema.Boolean, paused: Schema.Boolean, history: Schema.Boolean, historyUnavailable: Schema.Boolean, apps: Schema.Array(MirrorApp) })
+const Choice = Schema.Struct({ packageName: NamedPackage, label: Schema.String })
+const Choices = Schema.Struct({ apps: Schema.Array(Choice) })
 schema HistoryRow { id: string; appLabel: string; at: number; state: string }
 schema History { items: HistoryRow[] }
 schema Row { id: string; revision: string; source: "own" | "external"; kind?: string; appLabel: string; title: string; text: string; at: number; clearable: boolean; canOpen: boolean; redacted?: boolean }
