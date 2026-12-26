@@ -17,13 +17,18 @@ function createFakeWifiBridge(options: {
   readonly joinStatus?: ApprovedJoinResult["status"]
   readonly connectivity?: ConnectivityResult
   readonly failPanel?: boolean
+  readonly onCapabilities?: () => void
 } = {}) {
   const calls = { addNetworkWithApproval: 0, openInternetPanel: 0, getConnectivity: 0 }
+  const joinedSsids: string[] = []
 
   const plugin: WiFiPlugin = {
     checkPermissions: async () => ({ location: "granted" }),
     requestPermissions: async () => ({ location: "granted" }),
-    getCapabilities: async () => options.capabilities ?? { sdk: 34, approvedJoin: true, internetPanel: true },
+    getCapabilities: async () => {
+      options.onCapabilities?.()
+      return options.capabilities ?? { sdk: 34, approvedJoin: true, internetPanel: true }
+    },
     openInternetPanel: async () => {
       calls.openInternetPanel += 1
       if (options.failPanel === true) throw new Error("UNSUPPORTED")
@@ -37,13 +42,14 @@ function createFakeWifiBridge(options: {
       calls.getConnectivity += 1
       return options.connectivity ?? { online: true, validated: true, captivePortal: false, ssid: "HomeWifi" }
     },
-    addNetworkWithApproval: async () => {
+    addNetworkWithApproval: async (input) => {
       calls.addNetworkWithApproval += 1
+      joinedSsids.push(input.ssid)
       return { status: options.joinStatus ?? "connected" }
     },
   }
 
-  return { client: wifiClient(plugin), calls }
+  return { client: wifiClient(plugin), calls, joinedSsids }
 }
 
 it.effect('Join reports approval pending on saved-network or panel handoff, verified join, captive portal, and not-joined honestly (spec/nativeWifi/index.md, "Story: See whether I joined the network I chose")', effect () => {
@@ -125,5 +131,26 @@ it.effect(`A connectivity read for a different network, withheld SSID, or failed
     withheld: "WifiNotJoined",
     unvalidated: "WifiJoinUnverified",
     failedPanel: "WifiJoinUnverified",
+  })
+})
+
+it.effect('A wifi join uses the network as called, however it is edited while the device answers (spec/nativeWifi/index.md, "Story: See whether I joined the network I chose")', effect () => {
+  const network = { ssid: "HomeWifi", password: "correct-horse-battery" }
+  const bridge = createFakeWifiBridge({
+    joinStatus: "connected",
+    connectivity: { online: true, validated: true, captivePortal: false, ssid: "HomeWifi" },
+    onCapabilities: () => {
+      Object.assign(network, { ssid: "NeighborWifi", password: "edited-password" })
+    },
+  })
+  const joined = try joinNativeWifi(network, bridge.client)
+  try equal({
+    report: joined.report,
+    joinedSsids: bridge.joinedSsids,
+    calls: bridge.calls,
+  }, {
+    report: "WifiJoined",
+    joinedSsids: ["HomeWifi"],
+    calls: { addNetworkWithApproval: 1, openInternetPanel: 0, getConnectivity: 1 },
   })
 })
