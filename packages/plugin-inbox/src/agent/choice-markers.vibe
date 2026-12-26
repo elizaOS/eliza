@@ -19,8 +19,12 @@ inbox archive ${id}=Archive
 [/CHOICE]`
 }
 
+export function boundedChoiceMaxEntries(maxEntries: number): number {
+  return Number.isFinite(maxEntries) ? maxEntries : 8
+}
+
 export function appendInboxTriageChoiceMarkers(text: string, entries: readonly TriageEntry[], maxEntries = 8): string {
-  const bounded = entries.slice(0, maxEntries)
+  const bounded = entries.slice(0, boundedChoiceMaxEntries(maxEntries))
   if (bounded.length === 0) return text
   const blocks = bounded.map((entry) => {
     const id = safeChoiceId(entry.id)
