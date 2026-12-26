@@ -15,6 +15,7 @@ import {
   windowAction,
 } from "./actions.vibe"
 import { computerCapabilitiesProvider, computerStateProvider, sceneProvider } from "./providers.vibe"
+import { readComputerIdentifierWord, readComputerWindowWord } from "./identifier-words.vibe"
 import { computerUseRoutes } from "./routes.vibe"
 import {
   ComputerUseService,
@@ -47,8 +48,16 @@ export service BoundComputerHost {
 
 export effect function useComputer(request: Omit<ComputerCommand, "operation">, operationId: string, input: ComputerInput) {
   const host = try BoundComputerHost
+  if (
+    readComputerIdentifierWord(request.forSession) === undefined
+    || readComputerIdentifierWord(request.callerId) === undefined
+    || readComputerIdentifierWord(operationId) === undefined
+    || (input.operation === "WindowControl" && readComputerWindowWord(input.windowId) === undefined)
+  ) {
+    throw new ComputerOperationRefused({ operationId })
+  }
   const session = try host.session(request.forSession)
-  if (session === undefined || operationId === "" || !computerCommandAllowed(session, { ...request, operation: input.operation })) {
+  if (session === undefined || !computerCommandAllowed(session, { ...request, operation: input.operation })) {
     throw new ComputerOperationRefused({ operationId })
   }
   if (input.operation === "ClickTarget" && (!Number.isSafeInteger(input.x) || !Number.isSafeInteger(input.y) || input.x < 0 || input.y < 0)) {
@@ -102,6 +111,7 @@ export * from "./approvals.vibe"
 export * from "./mcp.vibe"
 export * from "./mobile.vibe"
 export * from "./capabilities.vibe"
+export * from "./identifier-words.vibe"
 export { listNativeDirectory, resolveCanonicalPath, sendCdpCommand } from "./platform-native.vibe"
 export * from "./platform.vibe"
 export * from "./providers.vibe"

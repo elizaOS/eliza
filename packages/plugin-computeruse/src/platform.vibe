@@ -21,6 +21,7 @@ import {
   runNativeCommandSync,
   spawnDetachedApp,
 } from "./platform-native.vibe"
+import { readComputerDescriptiveWord, readComputerWindowWord } from "./identifier-words.vibe"
 import { escapeAppleScript, safeXdotoolKey, sanitizeChildEnv, validateKeypress } from "./security.vibe"
 import type {
   DisplayDescriptor,
@@ -578,12 +579,16 @@ export function findWindowsByQuery(
   windows: readonly WindowInfo[],
   query: { readonly windowId?: string; readonly windowTitle?: string; readonly appName?: string },
 ): WindowInfo[] {
-  if (query.windowId) {
-    const exact = windows.filter((w) => w.id === query.windowId)
-    if (exact.length > 0) return exact
+  if (query.windowId !== undefined) {
+    const windowId = readComputerWindowWord(query.windowId)
+    return windowId === undefined ? [] : windows.filter((w) => w.id === windowId)
   }
-  const titleNeedle = query.windowTitle?.trim().toLowerCase()
-  const appNeedle = query.appName?.trim().toLowerCase()
+  const titleWord = query.windowTitle === undefined ? undefined : readComputerDescriptiveWord(query.windowTitle)
+  const appWord = query.appName === undefined ? undefined : readComputerDescriptiveWord(query.appName)
+  if ((query.windowTitle !== undefined && titleWord === undefined)
+    || (query.appName !== undefined && appWord === undefined)) return []
+  const titleNeedle = titleWord?.toLowerCase()
+  const appNeedle = appWord?.toLowerCase()
   return windows.filter((w) => {
     const titleMatch = !titleNeedle || w.title.toLowerCase().includes(titleNeedle) || w.app.toLowerCase().includes(titleNeedle)
     const appMatch = !appNeedle || w.app.toLowerCase().includes(appNeedle)
@@ -1406,7 +1411,7 @@ export effect function openHostTarget(target: string): boolean!! {
 export error KillAppRefused { app: string; reason: string }
 
 export effect function killHostApp(app: string): boolean!KillAppRefused {
-  const name = app.trim()
+  const name = readComputerDescriptiveWord(app) ?? ""
   const own = try Effect.orDie(Effect.try({ try: () => ownProcessNames(), catch: (e) => e }))
   const patternLike = name.startsWith("-") || /[\\/*?[\]^$|()+{}]/u.test(name)
   const ownProcess = own.includes(name.toLowerCase().replace(/\.exe$/u, ""))

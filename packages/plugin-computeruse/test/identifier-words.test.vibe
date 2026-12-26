@@ -1,0 +1,114 @@
+// spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"
+import { assert, it } from "@effect/vitest"
+import {
+  AppControlCoordinator,
+  ComputerUseApprovalManager,
+  ComputerUseSessionManager,
+  buildApprovalPromptContent,
+  findWindowsByQuery,
+  normalizeBrowserTabId,
+  validateWindowId,
+} from "../src/index.vibe"
+import {
+  computerIdentifierWordsValid,
+  readComputerDescriptiveWord,
+  readComputerIdentifierWord,
+  readComputerWindowWord,
+} from "../src/identifier-words.vibe"
+
+it.effect("computer-use identifier words read exact-literal through one shared reader", () => effect {
+  // Positive controls: the shipped spellings.
+  assert.strictEqual(readComputerIdentifierWord("owner"), "owner")
+  assert.strictEqual(readComputerIdentifierWord("cus-abc123"), "cus-abc123")
+  assert.strictEqual(readComputerIdentifierWord("appr_1"), "appr_1")
+  assert.strictEqual(readComputerIdentifierWord("app-55-notes"), "app-55-notes")
+  assert.strictEqual(readComputerIdentifierWord("com.apple.Notes"), "com.apple.Notes")
+  assert.strictEqual(readComputerWindowWord("win-2"), "win-2")
+  assert.strictEqual(readComputerWindowWord("Notes:Doc"), "Notes:Doc")
+  assert.strictEqual(readComputerDescriptiveWord(" Google Chrome "), "Google Chrome")
+  assert.strictEqual(computerIdentifierWordsValid([["cus-1"], [undefined]]), true)
+  // Padded, blank, invisible or respelled words refuse.
+  for (const word of [" cus-1", "cus-1 ", "\tcus-1\n", "", " ", "cus\u200b-1", "\u00a0cus-1", "cus-1\u202e", "\ufeffcus-1", "cus 1", "cus!", "-cus-1"]) {
+    assert.isUndefined(readComputerIdentifierWord(word))
+  }
+  for (const word of [" win-2", "win-2 ", "win\u200b-2", "", "-win-2"]) {
+    assert.isUndefined(readComputerWindowWord(word))
+  }
+  for (const word of ["", "   ", "\u00a0Notes", "Notes\u200b", "Ｎotes"]) {
+    assert.isUndefined(readComputerDescriptiveWord(word))
+  }
+  assert.strictEqual(computerIdentifierWordsValid([[" cus-1"]]), false)
+  // Public operations: respelled words bind or grant nothing.
+  assert.strictEqual(validateWindowId("win-2"), "win-2")
+  assert.isUndefined(validateWindowId(" win-2 "))
+  const tabId = try normalizeBrowserTabId("tab-1")
+  assert.strictEqual(tabId, "tab-1")
+  const paddedTab = try Effect.flip(normalizeBrowserTabId(" tab-1 "))
+  assert.ok(paddedTab)
+  const windows = [
+    { id: "win-1", app: "Notes", title: "Doc", displayId: 0 },
+    { id: "win-2", app: "Mail", title: "Inbox", displayId: 0 },
+  ]
+  assert.deepStrictEqual(findWindowsByQuery(windows, { windowId: "win-2" }).map((w) => w.id), ["win-2"])
+  assert.deepStrictEqual(findWindowsByQuery(windows, { windowId: " win-2 ", windowTitle: "Doc" }), [])
+  assert.deepStrictEqual(findWindowsByQuery(windows, { windowTitle: "  " }), [])
+  assert.deepStrictEqual(findWindowsByQuery(windows, { windowTitle: " doc " }).map((w) => w.id), ["win-1"])
+  const sessions = new ComputerUseSessionManager()
+  const created = sessions.create({ ownerId: "owner-1", target: { kind: "host" } })
+  assert.strictEqual(sessions.get(created.id)?.ownerId, "owner-1")
+  assert.isUndefined(sessions.get(` ${created.id} `))
+  assert.deepStrictEqual(sessions.getEvents(` ${created.id} `), [])
+  let paddedOwnerRefused = false
+  try {
+    sessions.create({ ownerId: " owner ", target: { kind: "host" } })
+  } catch {
+    paddedOwnerRefused = true
+  }
+  assert.strictEqual(paddedOwnerRefused, true)
+  const approvals = new ComputerUseApprovalManager("smart_approve")
+  const pending = approvals.requestApproval("kill_app", { app: "Notes" })
+  const pendingId = approvals.getSnapshot().pendingApprovals[0]?.id ?? ""
+  assert.ok(pendingId.length > 0)
+  assert.strictEqual(approvals.resolveApproval(` ${pendingId} `, true), null)
+  assert.strictEqual(approvals.resolveApproval(pendingId, true)?.approved, true)
+  const resolution = try promise(() => pending)
+  assert.strictEqual(resolution.approved, true)
+  const prompt = buildApprovalPromptContent(
+    { id: "appr_9", command: "kill_app", parameters: {}, requestedAt: "2026-12-22T00:00:00.000Z" },
+    { ownerId: " owner " },
+  )
+  assert.ok(!(prompt.text ?? "").includes(":u owner"))
+  const coordinator = new AppControlCoordinator({
+    readiness: () => ({ accessibility: true, screenRecording: true }),
+    listApps: async () => [{ appId: "app-55-notes", name: "Notes", bundleId: "com.apple.Notes", pid: 55, windowCount: 1 }],
+    captureElements: async () => ({ elements: [], axText: "" }),
+    performAction: async () => ({ executionMode: "semantic_ax", physicalPointerMoved: false }),
+  })
+  const blankApp = try promise(() => coordinator.resolveApp("   "))
+  assert.isUndefined(blankApp)
+  const paddedAppId = try promise(() => coordinator.resolveApp(" app-55-notes "))
+  assert.isUndefined(paddedAppId)
+  const caseBundle = try promise(() => coordinator.resolveApp("com.apple.notes"))
+  assert.isUndefined(caseBundle)
+  const cleanApp = try promise(() => coordinator.resolveApp("app-55-notes"))
+  assert.strictEqual(cleanApp?.name, "Notes")
+  const descriptiveApp = try promise(() => coordinator.resolveApp(" notes "))
+  assert.strictEqual(descriptiveApp?.appId, "app-55-notes")
+  const state = try promise(() => coordinator.getAppState("Notes"))
+  let paddedStateRefused = false
+  try {
+    try promise(() => coordinator.executeAppAction({ app: "Notes", stateId: ` ${state.stateId} `, kind: "click" }))
+  } catch {
+    paddedStateRefused = true
+  }
+  assert.strictEqual(paddedStateRefused, true)
+  let mismatchedAppRefused = false
+  try {
+    try promise(() => coordinator.executeAppAction({ app: "Mail", stateId: state.stateId, kind: "click" }))
+  } catch {
+    mismatchedAppRefused = true
+  }
+  assert.strictEqual(mismatchedAppRefused, true)
+  const outcome = try promise(() => coordinator.executeAppAction({ app: "Notes", stateId: state.stateId, kind: "click" }))
+  assert.strictEqual(outcome.success, true)
+})

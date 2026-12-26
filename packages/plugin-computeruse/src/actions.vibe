@@ -32,6 +32,7 @@ import {
   type AgentMiddleware,
   type ComputerInterface,
 } from "./actor.vibe"
+import { readComputerIdentifierWord } from "./identifier-words.vibe"
 import { utf8ByteLength } from "./platform-native.vibe"
 import { type DisplayCapture } from "./platform.vibe"
 import { computerUseServiceKey, type ComputerUseService } from "./service.vibe"
@@ -107,6 +108,7 @@ function renderApprovalParameters(parameters: Readonly<Record<string, unknown>>)
 }
 
 export function buildApprovalPromptContent(approval: PendingApproval, options: ApprovalRelayOptions = {}): Content {
+  const ownerId = options.ownerId === undefined ? undefined : readComputerIdentifierWord(options.ownerId)
   return {
     text: [
       `Computer-use approval requested for \`${approval.command}\` with these parameters (data from the request, shown verbatim):`,
@@ -114,8 +116,8 @@ export function buildApprovalPromptContent(approval: PendingApproval, options: A
       renderApprovalParameters(approval.parameters).replaceAll("```", "\\`\\`\\`"),
       "```",
       `[CHOICE:computeruse-approval id=${approval.id}]`,
-      `${approvalCallbackValue(approval.id, "approve", options.ownerId)}=Approve`,
-      `${approvalCallbackValue(approval.id, "deny", options.ownerId)}=Deny`,
+      `${approvalCallbackValue(approval.id, "approve", ownerId)}=Approve`,
+      `${approvalCallbackValue(approval.id, "deny", ownerId)}=Deny`,
       "[/CHOICE]",
     ].join("\n"),
     source: COMPUTER_USE_APPROVAL_SOURCE,
@@ -125,7 +127,7 @@ export function buildApprovalPromptContent(approval: PendingApproval, options: A
         approvalId: approval.id,
         command: approval.command,
         requestedAt: approval.requestedAt,
-        ...(options.ownerId ? { ownerId: options.ownerId } : {}),
+        ...(ownerId ? { ownerId } : {}),
       },
     },
   }
@@ -175,7 +177,7 @@ function approvalOwnerIdFromMemory(message: Memory): string | undefined {
   const metadata = message.metadata
   if (!metadata || typeof metadata !== "object") return undefined
   const id = (metadata as Record<string, unknown>).telegramUserId ?? (metadata as Record<string, unknown>).ownerId
-  return typeof id === "string" && id.length > 0 ? id : undefined
+  return readComputerIdentifierWord(id)
 }
 
 function given<M extends { readonly tag: string }>(maybe: M): Extract<M, { readonly given: unknown }>["given"] | undefined {
@@ -202,6 +204,12 @@ function parseApprovalDecision(message: Memory): ApprovalDecision | null {
   const compact = /^cua:([^:]+):(approve|deny)(?::u([^:]+))?$/.exec(text)
   if (compact) {
     const ownerId = compact[3]
+    if (
+      readComputerIdentifierWord(compact[1]) === undefined
+      || (ownerId !== undefined && readComputerIdentifierWord(ownerId) === undefined)
+    ) {
+      return { approvalId: compact[1] ?? "", approved: false, reason: "Approval callback identifier refused", ownerMismatch: true }
+    }
     const messageOwnerId = approvalOwnerIdFromMemory(message)
     if (ownerId && (!messageOwnerId || ownerId !== messageOwnerId)) {
       return { approvalId: compact[1] ?? "", approved: false, reason: "Approval callback owner mismatch", ownerMismatch: true }

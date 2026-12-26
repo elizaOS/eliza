@@ -1,0 +1,64 @@
+// spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"
+//
+// One shared reader for the identifier words computer use binds:
+// owner, caller, session, action, observation, approval, target,
+// app, state, receipt, window, browser-tab and terminal-session
+// words. Each site used to trim or raw-compare these words on
+// its own, so a padded owner word cleaned into the host
+// principal, padded tab and window words read as the clean word,
+// a blank app query resolved the first running app, a refused
+// window word fell back to a title search that could act on a
+// different window, and a padded session or terminal word was a
+// separate namespace beside its clean twin. These are granting,
+// targeting or binding words, so they read exact-literal only
+// against the shipped spellings: never trimmed, folded or
+// cleaned into the word they resemble, and a refused word
+// targets, binds or grants nothing. Descriptive words — app and
+// process names, window titles, labels and message text — keep
+// their shipped ASCII-space trim and case fold through the
+// descriptive reader, which still refuses invisible, control
+// and fullwidth respellings and blank words instead of matching
+// everything.
+// eslint-disable-next-line no-control-regex -- Computer-use identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+// eslint-disable-next-line no-control-regex -- Descriptive computer-use words refuse the same characters except the ASCII space their shipped trim and fold already handle.
+const refusedDescriptiveCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+const identifierWord = /^[A-Za-z0-9][A-Za-z0-9._:@=-]*$/
+const windowWord = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/
+
+export function readComputerIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > limit) return undefined
+  if (refusedIdentifierCharacter.test(value)) return undefined
+  return identifierWord.test(value) ? value : undefined
+}
+
+// Window words keep the shipped separator spellings (the
+// app:title composite and path-like ids) up to the shipped
+// 128-character bound, read exact-literal.
+export function readComputerWindowWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (refusedIdentifierCharacter.test(value)) return undefined
+  return windowWord.test(value) ? value : undefined
+}
+
+export function hasComputerRefusedCharacter(value: unknown): boolean {
+  return typeof value !== "string" || refusedIdentifierCharacter.test(value)
+}
+
+// Descriptive name and title words keep their shipped handling:
+// ASCII-space trim plus case fold for search. A blank word or an
+// invisible/control/fullwidth respelling refuses instead of
+// cleaning into a search that matches every app or window.
+export function readComputerDescriptiveWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string" || value.length > limit) return undefined
+  if (refusedDescriptiveCharacter.test(value)) return undefined
+  const trimmed = value.replace(/^ +| +$/g, "")
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+export function computerIdentifierWordsValid(
+  words: ReadonlyArray<readonly [unknown, number?]>,
+): boolean {
+  return words.every(([word, limit]) => word === undefined || readComputerIdentifierWord(word, limit) !== undefined)
+}

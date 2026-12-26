@@ -15,6 +15,7 @@ import {
   type SessionStatus as SpecSessionStatus,
   type SessionTargetKind as SpecSessionTargetKind,
 } from "../gen/computerUse__sessions.effect.vibe"
+import { readComputerIdentifierWord } from "./identifier-words.vibe"
 import { nextUniqueId, sha256Hex } from "./platform-native.vibe"
 
 export const COMPUTER_USE_INTERACTION_CONTRACT_VERSION = "2.0.0"
@@ -346,10 +347,14 @@ export class ComputerUseSessionManager {
   }
 
   getMachineState(sessionId: string): SessionMachine | undefined {
+    if (readComputerIdentifierWord(sessionId) === undefined) return undefined
     return this.sessions.get(sessionId)?.machine
   }
 
   stepMachine(sessionId: string, event: SessionEvent): { readonly accepted: boolean; readonly state: SessionMachine } {
+    if (readComputerIdentifierWord(sessionId) === undefined) {
+      return { accepted: false, state: initialSessionMachine }
+    }
     let record = this.sessions.get(sessionId)
     if (!record) {
       const ts = new Date(this.now()).toISOString()
@@ -377,7 +382,16 @@ export class ComputerUseSessionManager {
 
   create(input: CreateComputerUseSessionInput, targetBound = false): ComputerUseSessionSnapshot {
     const id = nextUniqueId("cus")
-    const ownerId = (input.ownerId ?? LOCAL_HOST_PRINCIPAL).trim() || LOCAL_HOST_PRINCIPAL
+    const ownerId = input.ownerId === undefined ? LOCAL_HOST_PRINCIPAL : readComputerIdentifierWord(input.ownerId)
+    if (
+      ownerId === undefined
+      || (input.target.targetId !== undefined && readComputerIdentifierWord(input.target.targetId) === undefined)
+    ) {
+      throw new ComputerUseSessionError({
+        code: "invalid_input",
+        message: "ownerId and targetId must be exact identifier words",
+      })
+    }
     const nowMs = this.now()
     const ts = new Date(nowMs).toISOString()
     const clampedTtl = Math.max(5_000, Math.min(3_600_000, input.leaseTtlMs ?? this.defaultLeaseTtlMs))
@@ -413,6 +427,7 @@ export class ComputerUseSessionManager {
   }
 
   get(sessionId: string): ComputerUseSessionSnapshot | undefined {
+    if (readComputerIdentifierWord(sessionId) === undefined) return undefined
     const rec = this.sessions.get(sessionId)
     if (!rec) return undefined
     this.syncLeaseExpiry(rec)
@@ -420,6 +435,7 @@ export class ComputerUseSessionManager {
   }
 
   renewHostLease(sessionId: string, ttlMs?: number): ComputerUseSessionSnapshot | undefined {
+    if (readComputerIdentifierWord(sessionId) === undefined) return undefined
     const rec = this.sessions.get(sessionId)
     if (!rec) return undefined
     this.syncLeaseExpiry(rec)
@@ -441,6 +457,7 @@ export class ComputerUseSessionManager {
     eventType: ComputerUseSessionEventType,
     options: { readonly syncLease?: boolean; readonly clearActive?: boolean; readonly markClosed?: boolean } = {},
   ): ComputerUseSessionSnapshot | undefined {
+    if (readComputerIdentifierWord(sessionId) === undefined) return undefined
     const rec = this.sessions.get(sessionId)
     if (!rec) return undefined
     if (options.syncLease) this.syncLeaseExpiry(rec)
@@ -470,7 +487,7 @@ export class ComputerUseSessionManager {
   }
 
   private async requireSession(sessionId: string): Promise<ManagedSessionRecord> {
-    const rec = this.sessions.get(sessionId)
+    const rec = readComputerIdentifierWord(sessionId) === undefined ? undefined : this.sessions.get(sessionId)
     if (!rec) {
       throw new ComputerUseSessionError({ code: "session_not_found", message: `Session ${sessionId} not found` })
     }
@@ -522,6 +539,16 @@ export class ComputerUseSessionManager {
     executor: ComputerUseSessionExecutor,
     signal?: AbortSignal,
   ): Promise<{ readonly snapshot: ComputerUseSessionSnapshot; readonly result: ComputerUseSessionActionResult }> {
+    if (
+      readComputerIdentifierWord(action.actionId) === undefined
+      || readComputerIdentifierWord(action.callerId) === undefined
+      || (action.observationId !== undefined && readComputerIdentifierWord(action.observationId) === undefined)
+    ) {
+      throw new ComputerUseSessionError({
+        code: "unauthorized_command",
+        message: `Action, caller and observation words must be exact identifier words for session ${sessionId}`,
+      })
+    }
     const rec = await this.requireSession(sessionId)
     if (!authorizeSessionAction(rec, action)) {
       throw new ComputerUseSessionError({ code: "unauthorized_command", message: `Command ${action.command} not authorized for session ${sessionId}` })
@@ -595,6 +622,7 @@ export class ComputerUseSessionManager {
   }
 
   getEvents(sessionId?: string, limit = 100): ComputerUseSessionEvent[] {
+    if (sessionId !== undefined && readComputerIdentifierWord(sessionId) === undefined) return []
     const filtered = sessionId ? this.events.filter((e) => e.sessionId === sessionId) : this.events
     return filtered.slice(-Math.max(1, limit))
   }

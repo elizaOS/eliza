@@ -1,5 +1,11 @@
 // spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"; spec/computerUse/index.md, "A session grants only the operations its bound target can carry out, and each command is its own operation"; spec/computerUse/observation.md, "Change detection, image attachment policy, pixel budgets, and coordinate bounds obey pure safety laws"
 import { pointInDisplayBounds } from "../gen/computerUse__observation.effect.vibe"
+import {
+  hasComputerRefusedCharacter,
+  readComputerDescriptiveWord,
+  readComputerIdentifierWord,
+  readComputerWindowWord,
+} from "./identifier-words.vibe"
 
 export const BROWSER_EXECUTE_DISABLED_MESSAGE =
   "browser_execute is permanently disabled for security (GHSA-rcvr-766c-4phv). Use DOM, clickables, click, type, navigate, and screenshot instead."
@@ -78,8 +84,6 @@ const SYSTEM_DIR_PATTERNS_UNIX: readonly LabelledPattern[] = [
 ]
 
 const WINDOWS_DEVICE_NAME = /^(CON|PRN|AUX|NUL|COM\d|LPT\d)(\..+)?$/i
-const SAFE_TAB_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
-const SAFE_WINDOW_ID_PATTERN = /^[A-Za-z0-9._:/-]{1,128}$/
 const SAFE_KEYPRESS_PATTERN = /^[A-Za-z0-9+_.,: -]{1,128}$/
 
 const STRIP_EXACT_ENV = new Set<string>([
@@ -127,19 +131,19 @@ export effect function normalizeBrowserTabId(raw: unknown): string!InvalidBrowse
   if (typeof raw !== "string") {
     throw new InvalidBrowserTabIdError({ tabId: String(raw ?? ""), reason: INVALID_BROWSER_TAB_ID_MESSAGE })
   }
-  const trimmed = raw.trim()
-  if (!SAFE_TAB_ID_PATTERN.test(trimmed)) {
-    throw new InvalidBrowserTabIdError({ tabId: trimmed, reason: INVALID_BROWSER_TAB_ID_MESSAGE })
+  const tabId = readComputerIdentifierWord(raw, 128)
+  if (tabId === undefined) {
+    throw new InvalidBrowserTabIdError({ tabId: raw, reason: INVALID_BROWSER_TAB_ID_MESSAGE })
   }
-  return trimmed
+  return tabId
 }
 
 export effect function assertHttpBrowserUrl(rawUrl: unknown): string!BlockedBrowserUrlError {
   if (typeof rawUrl !== "string") {
     throw new BlockedBrowserUrlError({ url: String(rawUrl ?? ""), reason: BLOCKED_BROWSER_URL_SCHEME_MESSAGE })
   }
-  const trimmed = rawUrl.trim()
-  if (!trimmed) {
+  const trimmed = rawUrl
+  if (!trimmed || hasComputerRefusedCharacter(trimmed)) {
     throw new BlockedBrowserUrlError({ url: trimmed, reason: BLOCKED_BROWSER_URL_SCHEME_MESSAGE })
   }
   const parsed = try Effect.try({
@@ -227,6 +231,7 @@ export function sanitizeChildEnv(env: Record<string, string | undefined>): Recor
 
 export function validateOpenTarget(target: string): string | undefined {
   if (target.length === 0 || target.length > 4096) return "open target must be 1-4096 characters"
+  if (readComputerDescriptiveWord(target, 4096) === undefined) return "open target contains invisible or control characters"
   if ([...target].some((ch) => ch.charCodeAt(0) < 0x20) || /[&|<>^"%!`]/.test(target)) return "open target contains control or shell metacharacters"
   if (/^https?:\/\//i.test(target)) {
     try {
@@ -261,10 +266,7 @@ export function validateCoordinate(
 }
 
 export function validateWindowId(windowId: unknown): string | undefined {
-  if (typeof windowId !== "string") return undefined
-  const trimmed = windowId.trim()
-  if (!SAFE_WINDOW_ID_PATTERN.test(trimmed)) return undefined
-  return trimmed
+  return readComputerWindowWord(windowId)
 }
 
 export function validateText(text: unknown, maxLength = 16_384): string | undefined {
