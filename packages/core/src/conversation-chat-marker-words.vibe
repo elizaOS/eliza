@@ -1,0 +1,139 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+//
+// One shared reader for the durable conversation chat marker
+// words: the scope and client message id a send is keyed by,
+// the fingerprint that tells a retry from a conflict, and the
+// outcome and reply-recovery JSON a settled send replays.
+//
+// The client message id is an identifier, so it reads trimmed,
+// keeping case, while an id that renders as nothing or carries
+// whitespace, control, bidi or invisible characters inside it
+// is refused, not stripped or rewritten into a different key:
+// a respelled retry must not slip past the marker its clean
+// spelling stored. The stored scope, fingerprint and JSON
+// words are canonical store values, so they read exactly as
+// the producer wrote them -- a padded scope, an upper-case
+// fingerprint or outcome text that is not JSON is not the
+// value the store declared and reads as no marker at all,
+// rather than being folded into one. Marker fields read once,
+// from the record's own fields only.
+//
+// Each site used to read these words bare. A padded,
+// blank-rendering or bidi-carrying scope was believed, an
+// invisible or internally spaced client message id was
+// believed as its own key, non-JSON outcome and recovery text
+// was believed, inherited marker fields were believed, a
+// throwing field crashed the reader, and a NaN key-length cap
+// rejected every key.
+
+export const CHAT_IDEMPOTENCY_KEY_MAX_CHARS = 128
+
+const CHAT_MARKER_SCOPE_MAX_CHARS = 1024
+
+// A word must show something: a word made only of marks, format
+// characters or invisible fillers renders as nothing.
+const CHAT_WORD_INVISIBLE_ONLY =
+  /^[\p{M}\p{C}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]*$/u
+const CHAT_ID_FORBIDDEN =
+  /[\s\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]/u
+const CHAT_SCOPE_FORBIDDEN =
+  /[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]/u
+const CHAT_FINGERPRINT = /^[a-f0-9]{64}$/
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/** A record's own field, or undefined when absent, inherited or unreadable. */
+export function readChatMarkerOwnField(
+  record: unknown,
+  key: string,
+): unknown {
+  if (!isRecord(record)) return undefined
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key)
+    if (!descriptor || !("value" in descriptor)) return undefined
+    return descriptor.value
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A client message id word, trimmed and keeping case, or
+ * undefined. A junk length cap falls back to the default cap
+ * instead of rejecting every key.
+ */
+export function readChatIdempotencyKeyWord(
+  value: unknown,
+  maxKeyLength: unknown = CHAT_IDEMPOTENCY_KEY_MAX_CHARS,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const cap = typeof maxKeyLength === "number"
+      && Number.isSafeInteger(maxKeyLength)
+      && maxKeyLength > 0
+    ? maxKeyLength
+    : CHAT_IDEMPOTENCY_KEY_MAX_CHARS
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || trimmed.length > cap
+    || CHAT_WORD_INVISIBLE_ONLY.test(trimmed)
+    || CHAT_ID_FORBIDDEN.test(trimmed)
+  ) {
+    return undefined
+  }
+  return trimmed
+}
+
+/**
+ * A stored scope word exactly as written, or undefined when
+ * padded, blank-rendering, oversized or carrying control,
+ * bidi or invisible characters.
+ */
+export function readChatMarkerScopeWord(
+  value: unknown,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (
+    value.length === 0
+    || value.length > CHAT_MARKER_SCOPE_MAX_CHARS
+    || value !== value.trim()
+    || CHAT_WORD_INVISIBLE_ONLY.test(value)
+    || CHAT_SCOPE_FORBIDDEN.test(value)
+  ) {
+    return undefined
+  }
+  return value
+}
+
+/** A stored fingerprint word: canonical lower-case hex, exactly. */
+export function readChatMarkerFingerprintWord(
+  value: unknown,
+): string | undefined {
+  return typeof value === "string" && CHAT_FINGERPRINT.test(value)
+    ? value
+    : undefined
+}
+
+/**
+ * A stored outcome or reply-recovery word: JSON text exactly
+ * as written, or undefined when blank, padded or not JSON.
+ */
+export function readChatMarkerJsonWord(
+  value: unknown,
+): string | undefined {
+  if (
+    typeof value !== "string"
+    || value.length === 0
+    || value !== value.trim()
+  ) {
+    return undefined
+  }
+  try {
+    JSON.parse(value)
+  } catch {
+    return undefined
+  }
+  return value
+}

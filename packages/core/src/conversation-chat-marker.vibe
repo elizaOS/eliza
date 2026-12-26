@@ -1,4 +1,11 @@
 // spec/core/protocols.md, "A store holds only values of the version it declares"
+import {
+  readChatIdempotencyKeyWord,
+  readChatMarkerFingerprintWord,
+  readChatMarkerJsonWord,
+  readChatMarkerOwnField,
+  readChatMarkerScopeWord,
+} from "./conversation-chat-marker-words.vibe"
 import { failingAs, thrown } from "./edge.vibe"
 import type { UUID } from "./types/primitives.vibe"
 import { stringToUuid } from "./utils/string-to-uuid.vibe"
@@ -8,11 +15,7 @@ export function normalizeChatIdempotencyKey(
   value: unknown,
   maxKeyLength = 128,
 ): string | null {
-  if (typeof value !== "string") return null
-  const normalized = value.trim()
-  return normalized.length > 0 && normalized.length <= maxKeyLength
-    ? normalized
-    : null
+  return readChatIdempotencyKeyWord(value, maxKeyLength) ?? null
 }
 
 effect function conversationClientUserMemoryId(
@@ -38,33 +41,39 @@ export function readDurableConversationChatMarker(
   value: unknown,
 ): DurableConversationChatMarker | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null
-  const record = value as Record<string, unknown>
+  const version = readChatMarkerOwnField(value, "version")
+  const scope = readChatMarkerScopeWord(
+    readChatMarkerOwnField(value, "scope"),
+  )
+  const clientMessageId = readChatMarkerOwnField(value, "clientMessageId")
+  const fingerprint = readChatMarkerFingerprintWord(
+    readChatMarkerOwnField(value, "fingerprint"),
+  )
+  const outcome = readChatMarkerOwnField(value, "outcomeJson")
+  const replyRecovery = readChatMarkerOwnField(value, "replyRecoveryJson")
+  const outcomeJson = outcome === undefined
+    ? undefined
+    : readChatMarkerJsonWord(outcome)
+  const replyRecoveryJson = replyRecovery === undefined
+    ? undefined
+    : readChatMarkerJsonWord(replyRecovery)
   if (
-    record.version !== 1
-    || typeof record.scope !== "string"
-    || record.scope.length === 0
-    || typeof record.clientMessageId !== "string"
-    || normalizeChatIdempotencyKey(record.clientMessageId)
-      !== record.clientMessageId
-    || typeof record.fingerprint !== "string"
-    || !/^[a-f0-9]{64}$/.test(record.fingerprint)
-    || (record.outcomeJson !== undefined
-      && typeof record.outcomeJson !== "string")
-    || (record.replyRecoveryJson !== undefined
-      && typeof record.replyRecoveryJson !== "string")
+    version !== 1
+    || scope === undefined
+    || typeof clientMessageId !== "string"
+    || readChatIdempotencyKeyWord(clientMessageId) !== clientMessageId
+    || fingerprint === undefined
+    || (outcome !== undefined && outcomeJson === undefined)
+    || (replyRecovery !== undefined && replyRecoveryJson === undefined)
   ) {
     return null
   }
   return {
     version: 1,
-    scope: record.scope,
-    clientMessageId: record.clientMessageId,
-    fingerprint: record.fingerprint,
-    ...(typeof record.outcomeJson === "string"
-      ? { outcomeJson: record.outcomeJson }
-      : {}),
-    ...(typeof record.replyRecoveryJson === "string"
-      ? { replyRecoveryJson: record.replyRecoveryJson }
-      : {}),
+    scope,
+    clientMessageId,
+    fingerprint,
+    ...(outcomeJson !== undefined ? { outcomeJson } : {}),
+    ...(replyRecoveryJson !== undefined ? { replyRecoveryJson } : {}),
   }
 }
