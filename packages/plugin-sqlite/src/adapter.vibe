@@ -255,8 +255,8 @@ module node {
       if (this.txDepth > 0) {
         throw new Core.ElizaError("Cannot close SQLite database while a transaction is active", { code: "SQLITE_TX_ACTIVE" })
       }
-      this.closed = true
       this.db.close()
+      this.closed = true
     }
 
     async getConnection(): Promise<DatabaseSync> {
