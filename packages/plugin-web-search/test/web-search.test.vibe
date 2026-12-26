@@ -417,6 +417,7 @@ describe("Authorized browser-first web search", () => {
     const executed: unknown[] = []
     let resolvedTargets = 0
     let profileNow = "owner-profile"
+    let subframeReadyState = "complete"
     let snapshotLinks: Array<{ href: string; heading: string }> = [
       { href: "https://www.google.com/url?q=https%3A%2F%2Frail.example%2Fschedules", heading: "Rail Schedules" },
       { href: "https://google.com/url?url=https%3A%2F%2Frail.example%2Ffares", heading: "Rail Fares" },
@@ -462,6 +463,15 @@ describe("Authorized browser-first web search", () => {
                   readyState: "complete",
                   elements: snapshotLinks,
                 },
+                {
+                  complete: subframeReadyState === "complete",
+                  frameId: 1,
+                  url: "https://ads.example/frame",
+                  title: "ad",
+                  text: "",
+                  readyState: subframeReadyState,
+                  elements: [],
+                },
               ],
             },
           },
@@ -485,6 +495,14 @@ describe("Authorized browser-first web search", () => {
     expect(parsed.results).toHaveLength(2)
     expect(parsed.results[0]).toMatchObject({ url: "https://rail.example/schedules", title: "Rail Schedules" })
     expect(parsed.results[1]).toMatchObject({ url: "https://rail.example/fares", title: "Rail Fares" })
+    expect(keylessMock).not.toHaveBeenCalled()
+
+    subframeReadyState = "interactive"
+    const stuckSubframe = await searchBrowserFirstWeb(runtime, "train schedules")
+    subframeReadyState = "complete"
+    expect(stuckSubframe?.provider).toBe("browser")
+    const stuckParsed = JSON.parse(stuckSubframe!.text) as { results: Array<{ url: string }> }
+    expect(stuckParsed.results).toHaveLength(2)
     expect(keylessMock).not.toHaveBeenCalled()
 
     const browserActionResult = await webSearchAction.handler(runtime, {} as Memory, undefined, {
