@@ -26,6 +26,7 @@ import {
   persistDiscordAccountDisabled,
   readDiscordAccountPolicy,
   resolveDiscordAccount,
+  resolveDiscordDmPolicy,
 } from "./accounts.vibe"
 import { readEnvValue } from "./native.vibe"
 import { lookupDiscordService } from "./service.vibe"
@@ -65,7 +66,7 @@ export function createDiscordConnectorAccountProvider(
         const account = resolveDiscordAccount(runtime, id)
         if (isDiscordAccountDisabledByPolicy(policy, account)) continue
         const client = service?.getClient(account.accountId)
-        const dmPolicy = account.config.dm?.policy
+        const dmPolicy = resolveDiscordDmPolicy(account.config.dm?.policy ?? runtime.getSetting("DISCORD_DM_POLICY"))
         const connected = Boolean(account.enabled && client?.isReady())
         out.push({
           id: account.accountId,
@@ -73,7 +74,7 @@ export function createDiscordConnectorAccountProvider(
           label: account.name ?? account.accountId,
           role: dmPolicy === "pairing" ? "OWNER" : "AGENT",
           purpose: ["messaging"],
-          accessGate: dmPolicy === "disabled" ? "disabled" : dmPolicy === "pairing" ? "pairing" : "open",
+          accessGate: dmPolicy === "disabled" ? "disabled" : dmPolicy === "open" ? "open" : "pairing",
           status: connected ? "connected" : "disabled",
           createdAt: now,
           updatedAt: now,

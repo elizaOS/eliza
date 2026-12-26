@@ -1,0 +1,39 @@
+// spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"
+import { assert, it } from "@effect/vitest"
+import { createDiscordConnectorAccountProvider } from "../src/adapters.vibe"
+
+function runtimeWithDmPolicy(dmPolicy?: string, settingPolicy?: string) {
+  return {
+    character: {
+      settings: {
+        discord: {
+          accounts: { default: dmPolicy ? { dm: { policy: dmPolicy } } : {} },
+        },
+      },
+    },
+    services: new Map(),
+    getSetting: (key: string) => (key === "DISCORD_DM_POLICY" ? settingPolicy : undefined),
+    getCache: async () => undefined,
+  } as never
+}
+
+it("reports a fail-closed access gate unless the DM policy is open", async () => {
+  const cases: Array<[string | undefined, string | undefined, string]> = [
+    [undefined, undefined, "pairing"],
+    ["pairing", undefined, "pairing"],
+    ["allowlist", undefined, "pairing"],
+    ["open", undefined, "open"],
+    ["disabled", undefined, "disabled"],
+    [undefined, "allowlist", "pairing"],
+    [undefined, "open", "open"],
+  ]
+  for (const [dmPolicy, settingPolicy, expected] of cases) {
+    const provider = createDiscordConnectorAccountProvider(runtimeWithDmPolicy(dmPolicy, settingPolicy))
+    const accounts = await provider.listAccounts!({} as never)
+    assert.strictEqual(
+      accounts[0]?.accessGate,
+      expected,
+      `dmPolicy=${String(dmPolicy)} setting=${String(settingPolicy)}`,
+    )
+  }
+})
