@@ -213,7 +213,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
       }
       try ensureCurrent(options)
       try read.send({ type: "publishPdfRead", authorized: true })
-      return { pageCount, pages, text: pages.map((page) => page.text).join("\n\n"), metadata } satisfies PdfDocumentExtraction
+      return { pageCount, pages, text: pages.filter((page) => page.text !== "").map((page) => page.text).join("\n\n"), metadata } satisfies PdfDocumentExtraction
     }
     return try onExit(work, (outcome) => effect {
       if (Exit.isSuccess(outcome)) return

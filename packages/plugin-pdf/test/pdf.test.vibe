@@ -137,6 +137,10 @@ describe('Read text and metadata from a PDF (spec/pdf/index.md, "Story: Read tex
       const plainText = await service.convertPdfToText(pdf)
       assert.strictEqual(plainText, full.text)
 
+      const withBlankPage = await service.extractText(buildMinimalPdf({ pages: [["Alpha"], [], ["Delta"]] }))
+      assert.strictEqual(withBlankPage.pages[1]?.text, "")
+      assert.strictEqual(withBlankPage.text, `${withBlankPage.pages[0]?.text}\n\n${withBlankPage.pages[2]?.text}`)
+
       const refused = await service.extractText(utf8Bytes("not a pdf document")).catch((err: unknown) => err)
       assert.ok(refused instanceof PdfExtractionFailed)
       assert.strictEqual(refused.reason, "The input is not a PDF.")
