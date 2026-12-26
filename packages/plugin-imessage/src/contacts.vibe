@@ -227,7 +227,7 @@ function stringField(record: Record<string, unknown>, key: string): string {
 }
 
 function addContactEntry(map: ContactsMap, handle: string | undefined, name: string | undefined): void {
-  if (!handle || !name) return
+  if (!handle || !name || name.trim() === "") return
   const normalized = normalizeContactHandle(handle)
   if (normalized && !map.has(normalized)) map.set(normalized, { name: name.trim() })
 }
