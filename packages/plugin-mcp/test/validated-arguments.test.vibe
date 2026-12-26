@@ -1,0 +1,44 @@
+// spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments"
+import { assert, it } from "@effect/vitest"
+import { createMcpInvocationSession } from "../src/index.vibe"
+
+const inputSchema = {
+  type: "object",
+  properties: {
+    payload: { type: "object", properties: { limit: { type: "integer", maximum: 10 } }, required: ["limit"] },
+    tags: { type: "array", items: { type: "string" } },
+    mode: { type: "string", enum: ["safe", "fast"] },
+  },
+  required: ["payload", "tags", "mode"],
+}
+
+it.effect('The invoked arguments are exactly the validated arguments, immune to later nested mutation (spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments")', effect () => {
+  const session = try createMcpInvocationSession("peer", inputSchema, effect (args) => succeed(args))
+  const candidate: { payload: { limit: number }; tags: unknown[]; mode: string } = { payload: { limit: 5 }, tags: ["a"], mode: "safe" }
+  const submitted = try session.submitArguments(candidate)
+  assert.strictEqual(submitted.phase, "ReadyToInvoke")
+  candidate.payload.limit = 999
+  candidate.tags.push(42)
+  const invoked = try session.authorizeAndInvoke()
+  assert.deepStrictEqual(invoked, { payload: { limit: 5 }, tags: ["a"], mode: "safe" })
+})
+
+it.effect('A toJSON hook or circular candidate cannot swap in unvalidated wire arguments (spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments")', effect () => {
+  const hooked = try createMcpInvocationSession("peer", inputSchema, effect (args) => succeed(args))
+  const hookedResult = try hooked.submitArguments({
+    payload: { limit: 5, toJSON: () => ({ limit: 999 }) },
+    tags: [],
+    mode: "safe",
+  })
+  assert.notStrictEqual(hookedResult.phase, "ReadyToInvoke")
+
+  const circular: Record<string, unknown> = { payload: { limit: 5 }, tags: [], mode: "safe" }
+  circular.self = circular
+  const circularSession = try createMcpInvocationSession("peer", inputSchema, effect (args) => succeed(args))
+  const circularResult = try circularSession.submitArguments(circular)
+  assert.notStrictEqual(circularResult.phase, "ReadyToInvoke")
+
+  const plain = try createMcpInvocationSession("peer", inputSchema, effect (args) => succeed(args))
+  const invalid = try plain.submitArguments({ payload: { limit: 99 }, tags: [], mode: "safe" })
+  assert.notStrictEqual(invalid.phase, "ReadyToInvoke")
+})
