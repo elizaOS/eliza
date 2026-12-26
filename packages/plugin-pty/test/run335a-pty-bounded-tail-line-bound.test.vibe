@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { formatBoundedTail } from "../src/session-store.vibe"
+
+describe("formatBoundedTail line bound", () => {
+  it.effect("bounds a tail by a line count that can hold", effect () => {
+    const text = Array.from({ length: 300 }, (_, index) => `line${index}`).join("\n")
+    try Effect.try(() => {
+      assert.isTrue(formatBoundedTail(text, 100_000, Number.NaN).truncated)
+      assert.isFalse(formatBoundedTail(text, 100_000, Number.NaN).text.includes("line0\n"))
+      assert.isTrue(formatBoundedTail(text, 100_000, -5).truncated)
+      assert.isTrue(formatBoundedTail(text, 100_000, 0).truncated)
+      assert.isFalse(formatBoundedTail(text, 100_000, 0).text.includes("line0\n"))
+      assert.isTrue(formatBoundedTail(text, 100_000, 2.5).truncated)
+      assert.isFalse(formatBoundedTail(text, 100_000, 300).truncated)
+      const twoLines = formatBoundedTail(text, 100_000, 2.5).text
+      assert.isTrue(twoLines.includes("line298") && twoLines.includes("line299") && !twoLines.includes("line297"))
+      assert.isFalse(formatBoundedTail(text, 100_000, 0).text.includes("line299"))
+      assert.isFalse(formatBoundedTail(text, 100_000, Number.POSITIVE_INFINITY).text.includes("line0\n"))
+    })
+  })
+})
