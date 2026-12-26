@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { hasAtLeastRole } from "../src/access-control/role-primitives.vibe"
+
+it("A padded role keeps its rank", () => {
+  assert.strictEqual(hasAtLeastRole(" admin ", "ADMIN"), true)
+  assert.strictEqual(hasAtLeastRole(" guest ", "ADMIN"), false)
+})
