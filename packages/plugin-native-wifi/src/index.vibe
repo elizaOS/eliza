@@ -6,6 +6,18 @@ export type { WifiJoinReport, WifiRead } from "../gen/nativeWifi.effect.vibe"
 import { wifiClient, type ApprovedJoinResult, type ConnectOptions, type WiFiClient } from "@elizaos/os-bridges"
 import { wifiJoinReport, type WifiRead } from "../gen/nativeWifi.effect.vibe"
 
+export error NativeWifiRefused { ssid: string }
+
+function passphraseFits(network: ConnectOptions): boolean {
+  const password = network.password
+  const security = network.security ?? (password ? "wpa2" : "open")
+  if (security === "open" || security === "owe") return !password
+  if (security !== "wpa2" && security !== "wpa3") return false
+  if (password === undefined) return false
+  const printable = [...password].every((character) => character >= " " && character <= "~")
+  return printable && password.length <= 63 && password.length >= (security === "wpa2" ? 8 : 1)
+}
+
 export effect function openNativeWifiPanel(requestedNetworkId: string, device: WiFiClient = wifiClient()) {
   const panel = try tryPromise(() => device.openInternetPanel())
   const awaitingApproval = panel === "Opened"
@@ -13,6 +25,7 @@ export effect function openNativeWifiPanel(requestedNetworkId: string, device: W
 }
 
 export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient()) {
+  if (!passphraseFits(network)) throw new NativeWifiRefused({ ssid: network.ssid })
   const capabilities = tryPromise(() => device.getCapabilities()) catch () => undefined
   if (capabilities !== undefined && !capabilities.approvedJoin && capabilities.internetPanel) {
     const panel = try tryPromise(() => device.openInternetPanel())
