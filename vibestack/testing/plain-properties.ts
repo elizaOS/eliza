@@ -203,10 +203,14 @@ function discoverCandidateSenders(store: PlainStoreModule, sampleSenders?: reado
   return collectParsedUnique(candidates, (c) => store.parseSender!(c));
 }
 
-function unwrapNextState(store: PlainStoreModule, stepped: unknown): unknown {
+export function unwrapNextState(store: PlainStoreModule, stepped: unknown): unknown {
   if (stepped && typeof stepped === "object" && "state" in stepped && "out" in stepped) {
     const candidate = (stepped as { state: unknown }).state;
-    if (store.parseState(wireValue(candidate)) !== undefined) return candidate;
+    try {
+      if (store.parseState(wireValue(candidate)) !== undefined) return candidate;
+    } catch {
+      return stepped;
+    }
   }
   return stepped;
 }
