@@ -111,6 +111,15 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
   const verifiedEndpoints = Array.isArray(rec.verifiedEndpoints)
     ? rec.verifiedEndpoints.filter((ep): ep is string => typeof ep === "string")
     : undefined;
+  const optionalStrings: Record<string, string> = {};
+  for (const field of ["docsUrl", "verifiedAt", "capturesDir", "notes"] as const) {
+    const value = rec[field];
+    if (value === undefined) continue;
+    if (typeof value !== "string" || !value.trim()) {
+      throw new Error(`${source}: entries[${index}].${field} must be a non-empty string`);
+    }
+    optionalStrings[field] = field === "capturesDir" ? normalizeRelPosix(value.trim()) : value.trim();
+  }
   let startCommand: string | undefined;
   if (rec.startCommand !== undefined) {
     if (typeof rec.startCommand !== "string" || !rec.startCommand.trim()) {
@@ -139,14 +148,14 @@ function validateEntry(raw: unknown, index: number, source: string): EmulatorEnt
     kind: rec.kind as EmulatorKind,
     provider: rec.provider as EmulatorProvider,
     baseUrlEnv: rec.baseUrlEnv,
-    ...(typeof rec.docsUrl === "string" ? { docsUrl: rec.docsUrl } : {}),
+    ...(optionalStrings.docsUrl ? { docsUrl: optionalStrings.docsUrl } : {}),
     files: rec.files.map(normalizeRelPosix),
     status: rec.status as EmulatorVerificationStatus,
     contractHash: rec.contractHash,
-    ...(typeof rec.verifiedAt === "string" ? { verifiedAt: rec.verifiedAt } : {}),
+    ...(optionalStrings.verifiedAt ? { verifiedAt: optionalStrings.verifiedAt } : {}),
     ...(verifiedEndpoints ? { verifiedEndpoints } : {}),
-    ...(typeof rec.capturesDir === "string" ? { capturesDir: normalizeRelPosix(rec.capturesDir) } : {}),
-    ...(typeof rec.notes === "string" ? { notes: rec.notes } : {}),
+    ...(optionalStrings.capturesDir ? { capturesDir: optionalStrings.capturesDir } : {}),
+    ...(optionalStrings.notes ? { notes: optionalStrings.notes } : {}),
     ...(startCommand ? { startCommand } : {}),
     ...(port !== undefined ? { port } : {}),
     ...(healthPath ? { healthPath } : {}),
