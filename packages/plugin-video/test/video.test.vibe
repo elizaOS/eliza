@@ -63,6 +63,8 @@ module node {
     readonly ffmpegCalls: () => Promise<number>
     readonly setFfmpegFail: (shouldFail: boolean) => Promise<void>
     readonly listCacheEntries: () => Promise<readonly string[]>
+    readonly clearCacheEntries: () => Promise<void>
+    readonly rewriteLocalClip: (content: string) => Promise<void>
   }
 
   export async function withFakeFfmpegAndLocalClip(run: (env: LocalToolEnv) => Promise<void>): Promise<void> {
@@ -112,6 +114,14 @@ module node {
           } catch {
             return []
           }
+        },
+        clearCacheEntries: async () => {
+          for (const entry of await readdir(cacheDir).catch(() => [] as string[])) {
+            await rm(join(cacheDir, entry), { force: true })
+          }
+        },
+        rewriteLocalClip: async (content: string) => {
+          await writeFile(localClip, Buffer.from(content))
         },
       })
     } finally {
@@ -276,6 +286,28 @@ describe('Transcribe a video and reuse only completed work (spec/video/index.md,
 
         const outsideRefused = await service.downloadVideo("/etc/hosts").catch((err: unknown) => err)
         assert.ok(outsideRefused instanceof VideoFailure)
+      } finally {
+        await service.stop()
+        await runtime.stop()
+      }
+    })
+  })
+
+  it('keeps no committed artifact bytes in memory once the disk cache entry is gone (spec/video/index.md, "A stable source and format own the metadata download or conversion result")', async () => {
+    await withFakeFfmpegAndLocalClip(async (env) => {
+      const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+      runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+      const service = await VideoService.start(runtime, { cacheDir: env.cacheDir, allowedLocalRoot: env.dir })
+      try {
+        const first = await service.downloadVideo(env.localClip)
+        assert.strictEqual(new TextDecoder().decode(first), "fake-mp4-payload-bytes")
+        await env.clearCacheEntries()
+        await env.rewriteLocalClip("replacement-clip-bytes")
+        const second = await service.downloadVideo(env.localClip)
+        assert.strictEqual(new TextDecoder().decode(second), "replacement-clip-bytes")
+        await env.rewriteLocalClip("third-clip-bytes")
+        const cached = await service.downloadVideo(env.localClip)
+        assert.strictEqual(new TextDecoder().decode(cached), "replacement-clip-bytes")
       } finally {
         await service.stop()
         await runtime.stop()
