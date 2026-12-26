@@ -83,6 +83,7 @@ enum SwabbleWakeBridgeContract {
     static func textAfterTrigger(_ text: String, triggers: [String]) -> String {
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return "" }
+        var best: (start: Int, length: Int)?
         for trigger in triggers {
             let triggerWords = trigger.split(whereSeparator: \.isWhitespace)
                 .map { normalizeToken(String($0)) }.filter { !$0.isEmpty }
@@ -92,15 +93,17 @@ enum SwabbleWakeBridgeContract {
                     let word = normalizeToken(words[i + j])
                     return word == triggerWords[j] || fuzzyTokenMatch(word, triggerWords[j])
                 }
-                if matched {
-                    let afterIdx = i + triggerWords.count
-                    return afterIdx < words.count
-                        ? words[afterIdx...].joined(separator: " ").trimmingCharacters(in: wsPunct)
-                        : ""
+                if matched, best == nil || i < best!.start
+                    || (i == best!.start && triggerWords.count > best!.length) {
+                    best = (start: i, length: triggerWords.count)
                 }
             }
         }
-        return text
+        guard let best else { return text }
+        let afterIdx = best.start + best.length
+        return afterIdx < words.count
+            ? words[afterIdx...].joined(separator: " ").trimmingCharacters(in: wsPunct)
+            : ""
     }
 
     static func fuzzyTokenMatch(_ a: String, _ b: String) -> Bool {
