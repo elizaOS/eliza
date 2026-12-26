@@ -219,7 +219,7 @@ export function managedGmailClient(transport: ManagedGmailTransport) {
     effect gmailAttachment(grantId: string, messageId: string, partId: string, historyId: string): (ReviewedMailAttachment & { readonly dataBase64: string })!MailFailure {
       const value = try decoded(AttachmentWire, try call(`${inbox}/attachment?${query({ grantId, messageId, partId, historyId })}`))
       if (value.messageId !== messageId || value.partId !== partId || value.historyId !== historyId) throw invalid()
-      const checked = try transport.reviewAttachment({ name: try present(value.name), mimeType: value.mimeType, dataBase64: try present(value.dataBase64) })
+      const checked = try transport.reviewAttachment({ name: try present(value.name), mimeType: value.mimeType, dataBase64: value.dataBase64 })
       if (checked.sha256 !== value.sha256 || checked.size !== value.size) throw invalid()
       return { ...checked, dataBase64: value.dataBase64 }
     },

@@ -1,0 +1,20 @@
+// spec/inbox/screen/message.md, "An attachment is reviewed before it is opened or saved, and one use is in flight at a time"
+import { assert, describe, it } from "@effect/vitest"
+import { managedGmailClient, reviewOpaqueAttachment, type ManagedGmailTransport } from "../src/index.vibe"
+
+describe("zero-byte Gmail attachment", () => {
+  it.effect("reads an empty attachment through review instead of refusing its empty base64", effect () => {
+    const sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    const transport: ManagedGmailTransport = {
+      effect request() {
+        return {
+          version: 1, messageId: "m1", partId: "p1", historyId: "41", name: "empty.txt",
+          mimeType: "text/plain", size: 0, dataBase64: "", sha256, supported: true,
+        }
+      },
+      reviewAttachment: reviewOpaqueAttachment,
+    }
+    const attachment = try managedGmailClient(transport).gmailAttachment("grant-a", "m1", "p1", "41")
+    assert.deepStrictEqual([attachment.name, attachment.size, attachment.sha256, attachment.dataBase64], ["empty.txt", 0, sha256, ""])
+  })
+})
