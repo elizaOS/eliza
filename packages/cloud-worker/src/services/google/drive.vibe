@@ -288,12 +288,13 @@ function parseContentRangeTotal(contentRange: string | undefined, fallback: numb
       const start = Number(matched[1])
       const end = Number(matched[2])
       const total = matched[3] === "*" ? end + 1 : Number(matched[3])
-      if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && Number.isSafeInteger(total)) {
+      if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && Number.isSafeInteger(total)
+        && start <= end && end < total && end - start + 1 === fallback) {
         return { start, end, total }
       }
     }
   }
-  return { start: 0, end: Math.max(0, fallback - 1), total: fallback }
+  return { start: 0, end: fallback - 1, total: fallback }
 }
 
 effect function resolveGrant(

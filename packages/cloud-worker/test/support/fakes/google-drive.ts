@@ -19,6 +19,7 @@ export interface DriveFakeState {
   uploadLocation?: string;
   probeLocation?: string;
   abuseFileId: string | null;
+  contentRangeOverride?: string;
   onBeforeReply?: (request: FakeRequest) => void | Promise<void>;
   rateLimitOnce: boolean;
 }
@@ -265,7 +266,7 @@ export function mountGoogleDrive(state: DriveFakeState, originOf: () => string):
               const slice = rawBytes.slice(start, end + 1);
               return {
                 status: 206,
-                headers: { "content-type": fileMime, "content-range": `bytes ${start}-${end}/${rawBytes.byteLength}` },
+                headers: { "content-type": fileMime, "content-range": state.contentRangeOverride ?? `bytes ${start}-${end}/${rawBytes.byteLength}` },
                 body: new TextDecoder().decode(slice)
               };
             }
