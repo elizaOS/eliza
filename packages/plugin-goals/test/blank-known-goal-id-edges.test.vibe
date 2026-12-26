@@ -1,0 +1,53 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, it } from "@effect/vitest"
+import { goalDirectoryKnownId, goalDirectoryKnownText, goalDirectoryKnownGoalIds, goalDirectoryKnownRow } from "../src/store.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalDirectoryKnownText("\u200b"), undefined)
+  assert.strictEqual(goalDirectoryKnownText("\u2800"), undefined)
+  assert.strictEqual(goalDirectoryKnownText("\uFFFC"), undefined)
+  assert.strictEqual(goalDirectoryKnownText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalDirectoryKnownText("\u11A7"), undefined)
+  assert.strictEqual(goalDirectoryKnownText("\u11FF"), undefined)
+  assert.strictEqual(goalDirectoryKnownText("\u0301"), undefined)
+  assert.strictEqual(goalDirectoryKnownText("\uFFFF"), undefined)
+  assert.strictEqual(goalDirectoryKnownText("\uD800"), undefined)
+  assert.strictEqual(goalDirectoryKnownText("\uE000"), undefined)
+  assert.strictEqual(goalDirectoryKnownText("\u0378"), undefined)
+  assert.strictEqual(goalDirectoryKnownText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalDirectoryKnownText("report\u200b"), "report")
+  assert.strictEqual(goalDirectoryKnownText("Ana \u0301"), "Ana")
+  assert.strictEqual(goalDirectoryKnownText("status"), "status")
+  assert.strictEqual(goalDirectoryKnownText("class"), "class")
+  assert.strictEqual(goalDirectoryKnownText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(goalDirectoryKnownText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalDirectoryKnownText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("import no duplicate goal by a known goal id with blank-rendering edges", () => {
+  assert.strictEqual(goalDirectoryKnownText("goal-1"), "goal-1")
+  assert.strictEqual(goalDirectoryKnownText("\u200b"), undefined)
+  assert.strictEqual(goalDirectoryKnownId("goal-1"), "goal-1")
+  const rows = [{ goalId: "\u200bgoal-1" }, { goalId: "goal-1\u2800" }, { goalId: "goal-2" }, { goalId: "\u200b" }, { goalId: "goal\u200b-3" }] as never
+  assert.deepStrictEqual(goalDirectoryKnownGoalIds(rows), ["goal-1", "goal-2"])
+  const row = goalDirectoryKnownRow({ ownerId: "owner-1", goalId: "\u200bgoal-1\u200b", title: "Ship", goalStatus: "GoalActive", goalReview: "ReviewIdle" } as never)
+  assert.strictEqual(row.goalId, "goal-1")
+  assert.strictEqual(row.title, "Ship")
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(goalDirectoryKnownText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(goalDirectoryKnownText("hello \u{E0100}"), "hello")
+  assert.strictEqual(goalDirectoryKnownText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(goalDirectoryKnownText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(goalDirectoryKnownText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(goalDirectoryKnownText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(goalDirectoryKnownText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
+  assert.strictEqual(goalDirectoryKnownText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalDirectoryKnownText("Buy milk \uFE0F\u0301"), "Buy milk")
+  assert.strictEqual(goalDirectoryKnownText("\u2764\uFE0F\uFE0F"), "\u2764\uFE0F\uFE0F")
+  assert.strictEqual(goalDirectoryKnownText("x\u034F\u034F"), "x\u034F\u034F")
+  assert.strictEqual(goalDirectoryKnownText("1\uFE0F\u20E3\uFE0F"), "1\uFE0F\u20E3\uFE0F")
+  assert.strictEqual(goalDirectoryKnownText("\u180B"), undefined)
+  assert.strictEqual(goalDirectoryKnownText("\u034F"), undefined)
+})
