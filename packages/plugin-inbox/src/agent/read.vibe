@@ -183,7 +183,8 @@ export effect function managedInboxRead(client: ManagedGmailClient, request: Man
   const window = request.startAt === undefined && request.endAt === undefined ? undefined
     : { first: utcTime(request.startAt), until: utcTime(request.endAt) }
   const now = try Clock.currentTimeMillis
-  const today = window !== undefined || request.todayIn === undefined ? undefined : { first: localMidnight(now, request.todayIn), until: now + 1 }
+  const today = window !== undefined || request.todayIn === undefined ? undefined
+    : knownZone(request.todayIn) ? { first: localMidnight(now, request.todayIn), until: now + 1 } : { first: -1, until: -1 }
   const kind = kindOf(request, window, today, now)
   if (kind !== "BoundedRead") {
     const read = try managedReadSession()
@@ -272,7 +273,8 @@ export effect function managedInboxRead(client: ManagedGmailClient, request: Man
 function turnZone(message: Memory): string {
   const context = readTurnContext(message)
   const said = context.voiceUi?.uiTimeZone
-  return knownZone(said) ? said : context.observation?.timeZone ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")
+  const observed = context.observation?.timeZone
+  return knownZone(said) ? said : knownZone(observed) ? observed : (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")
 }
 
 const refusalText = {

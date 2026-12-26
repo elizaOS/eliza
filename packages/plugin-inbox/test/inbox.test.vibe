@@ -944,6 +944,8 @@ it.effect(`Read managed mail through the device's broker when the host names one
   assert.deepEqual(try managedInboxRead(client, { startAt: range.startAt, limit: 5 }), { kind: "refused", reason: "day-window" })
   assert.deepEqual(try managedInboxRead(client, { ...range, query: "in:inbox" }), { kind: "refused", reason: "day-window" })
   assert.deepEqual(fake.sent, [])
+  assert.deepEqual(try managedInboxRead(client, { limit: 5, todayIn: "Bogus/Zone" }), { kind: "refused", reason: "day-window" })
+  assert.deepEqual(fake.sent, [])
 
   const outgoing = { ...card("sent"), receivedAt: "2026-11-21T03:00:00.249Z", labels: ["SENT"], from: "Ana <ana@example.com>" }
   const incoming = { ...card("archived"), receivedAt: range.startAt, labels: [] }
