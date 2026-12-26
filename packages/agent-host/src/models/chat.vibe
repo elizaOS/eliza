@@ -380,11 +380,17 @@ module wireFormat {
     const tool = offered.get(named[1] ?? "")
     if (tool === undefined) return undefined
     const args: WrittenArguments = {}
+    const seen = new Set<string>()
+    let duplicate = false
     const rest = (named[2] ?? "").replace(writtenParameter, (_whole: string, key: string, raw: string) => {
-      args[key] = writtenValue(tool, key, raw)
+      if (seen.has(key)) duplicate = true
+      else {
+        seen.add(key)
+        args[key] = writtenValue(tool, key, raw)
+      }
       return ""
     })
-    return rest.trim() === "" ? { name: tool.name, arguments: args } : undefined
+    return !duplicate && rest.trim() === "" ? { name: tool.name, arguments: args } : undefined
   }
 
   /** @throws {never} */
@@ -414,6 +420,7 @@ module wireFormat {
   }
 }
 import { conversation, description, parsedArguments, responseFormatOf, titleOf, toolChoiceOf, toolsOf, writtenCalls } from wireFormat
+export { writtenCalls }
 
 function run<A>(program: A!unknown, signal: AbortSignal | undefined): Promise<A> {
   return runSquashed(program, { signal, message: "The model call was aborted" })
