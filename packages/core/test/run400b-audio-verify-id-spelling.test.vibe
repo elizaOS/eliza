@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { audioVerifyText, audioVerifyValue, findMissingSentinels, findResidualPii, judgeRedactedTranscriptOrThrow } from "../src/audio-redaction-verify.vibe"
+
+it("A redaction verifier reads past its spelling", () => {
+  assert.strictEqual(audioVerifyText(" whis\u2066per "), "whisper")
+  const finding = judgeRedactedTranscriptOrThrow("whis\u2069per", "hello sentinel", { piiTexts: ["secret"], sentinelTexts: ["sentinel"] })
+  assert.strictEqual(finding.verifierId, "whisper")
+  assert.strictEqual(finding.transcript, "hello sentinel")
+  assert.deepStrictEqual(findResidualPii("a sec\u206aret", ["secret"]), ["secret"])
+  assert.deepStrictEqual(findMissingSentinels("hello sentinel", ["sent\ufe0finel"]), [])
+  assert.deepStrictEqual(findMissingSentinels("hello sent\ufe0finel", ["sentinel"]), [])
+  assert.deepStrictEqual(findMissingSentinels("hello", ["sent\ufe0finel"]), ["sent\ufe0finel"])
+  assert.throws(() => judgeRedactedTranscriptOrThrow("\u2066\ufe0f", "hello sentinel", { piiTexts: ["secret"], sentinelTexts: ["sentinel"] }))
+  assert.deepStrictEqual(audioVerifyValue({ verifierId: "a\u2066", note: " keep\u200cme\u2069 " }), { verifierId: "a", note: " keep\u200cme\u2069 " })
+})
