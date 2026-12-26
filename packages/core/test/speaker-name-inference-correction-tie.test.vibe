@@ -1,0 +1,50 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { inferSpeakerNameOrThrow } from "../src/speaker-name-inference.vibe"
+
+it("inferSpeakerName does not confirm a name when the latest user corrections tie", () => {
+  for (const observedAt of ["2026-12-22T00:00:00.000Z", undefined] as const) {
+    const tied = inferSpeakerNameOrThrow({
+      speakerId: "speaker-1",
+      evidence: [
+        {
+          source: "user_correction",
+          name: "Alice",
+          confidence: 0.99,
+          ...(observedAt ? { observedAt } : {}),
+        },
+        {
+          source: "user_correction",
+          name: "Bob",
+          confidence: 0.8,
+          ...(observedAt ? { observedAt } : {}),
+        },
+      ],
+    })
+    assert.strictEqual(tied.resolution, "needs_confirmation")
+    assert.strictEqual(tied.displayName, undefined)
+    assert.include(tied.reasonCodes, "conflicting_name_evidence")
+    assert.strictEqual(tied.bindingPlan.action, "none")
+    assert.strictEqual(tied.requiresReview, true)
+  }
+
+  const latest = inferSpeakerNameOrThrow({
+    speakerId: "speaker-1",
+    evidence: [
+      {
+        source: "user_correction",
+        name: "Alice",
+        confidence: 0.99,
+        observedAt: "2026-12-22T00:00:00.000Z",
+      },
+      {
+        source: "user_correction",
+        name: "Bob",
+        confidence: 0.8,
+        observedAt: "2026-12-22T01:00:00.000Z",
+      },
+    ],
+  })
+  assert.strictEqual(latest.resolution, "confirmed")
+  assert.strictEqual(latest.displayName, "Bob")
+})

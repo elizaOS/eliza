@@ -239,14 +239,20 @@ effect function groupCandidates(
   )
 }
 
-function latestCorrection(candidates: SpeakerNameCandidate[]): SpeakerNameCandidate | undefined {
+function latestCorrection(candidates: SpeakerNameCandidate[]): {
+  candidate: SpeakerNameCandidate | undefined
+  tied: boolean
+} {
   const corrections = candidates.filter((candidate) => hasSource(candidate, "user_correction")).map((candidate) => ({
     candidate,
     at: Math.max(-Infinity, ...candidate.provenance.filter((item) => item.source === "user_correction").map((item) => Date.parse(item.observedAt ?? "")).filter(Number.isFinite)),
   }))
+  if (corrections.length === 0) return { candidate: undefined, tied: false }
   const at = Math.max(...corrections.map((correction) => correction.at))
   const latest = corrections.filter((correction) => correction.at === at)
-  return latest.length === 1 ? latest[0].candidate : undefined
+  return latest.length === 1
+    ? { candidate: latest[0].candidate, tied: false }
+    : { candidate: undefined, tied: true }
 }
 
 function hasSource(
@@ -401,7 +407,7 @@ effect function inferSpeakerName(
     candidates,
   )
   if (borrowedDeviceConflict) reasonCodes.push("borrowed_device_guardrail")
-  const correction = latestCorrection(candidates)
+  const { candidate: correction, tied: correctionTie } = latestCorrection(candidates)
   const chosen = correction
     ?? candidates.find(
       (candidate) => borrowedDeviceConflict && !hasSource(candidate, "platform_roster"),
@@ -410,9 +416,10 @@ effect function inferSpeakerName(
     ?? null
 
   const sameFirstNameAmbiguity = correction === undefined && detectSameFirstNameAmbiguity(candidates)
-  const unresolvedConflict = correction === undefined
-    && !borrowedDeviceConflict
-    && detectUnresolvedConflict(candidates)
+  const unresolvedConflict = correctionTie
+    || (correction === undefined
+      && !borrowedDeviceConflict
+      && detectUnresolvedConflict(candidates))
   if (sameFirstNameAmbiguity) reasonCodes.push("same_first_name_ambiguity")
   if (unresolvedConflict) reasonCodes.push("conflicting_name_evidence")
   if (input.sensitiveAttributeGuardrail) {
