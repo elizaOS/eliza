@@ -1,0 +1,33 @@
+// spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"
+import { assert, it } from "@effect/vitest"
+import type { CalendarEvent } from "@elizaos/plugin-calendar-client"
+import { calendarRoutes } from "../src/plugin/routes.vibe"
+
+it.effect('Next context names attendees by email when the display name is blank (spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account\'s events")', effect () => {
+  const start = new Date(Date.now() + 3_600_000)
+  const event: CalendarEvent = {
+    id: "evt-1", externalId: "evt-1", agentId: "agent", provider: "eliza", side: "owner", calendarId: "primary",
+    title: "Design sync", description: "", location: "   ", status: "confirmed",
+    startAt: start.toISOString(), endAt: new Date(start.getTime() + 1_800_000).toISOString(),
+    isAllDay: false, timezone: "UTC", htmlLink: null, organizer: null,
+    attendees: [
+      { email: "ada@example.com", displayName: "", responseStatus: null, self: false, organizer: false, optional: false },
+      { email: "bo@example.com", displayName: "   ", responseStatus: null, self: false, organizer: false, optional: false },
+      { email: null, displayName: null, responseStatus: null, self: false, organizer: false, optional: false },
+      { email: "cy@example.com", displayName: " Cy ", responseStatus: null, self: false, organizer: false, optional: false },
+    ],
+    metadata: { etag: "v1" }, syncedAt: "", updatedAt: "",
+  }
+  const host = {
+    search: () => succeed({
+      events: [event], complete: true, sources: [], unavailable: [],
+      timeMin: new Date().toISOString(), timeMax: new Date(Date.now() + 86_400_000).toISOString(),
+    }),
+  }
+  const route = calendarRoutes(async () => host as never).find(({ method, path }) => method === "GET" && path === "/api/calendar/next-context")!
+  const reply = try tryPromise(() => route.handler({ parameters: new Map(), query: new Map(), body: undefined }))
+  const body = reply.body as { readonly attendeeNames: readonly string[]; readonly location: string | null }
+  assert.strictEqual(reply.status, 200)
+  assert.deepStrictEqual(body.attendeeNames, ["ada@example.com", "bo@example.com", "Cy"])
+  assert.strictEqual(body.location, null)
+})
