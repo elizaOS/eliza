@@ -2,7 +2,7 @@
 module node {
   import { Effect } from "effect"
   import { defineAction, validateSchema, type Action, type ActionContext, type ActionResult, type EffectReceipt, type HandlerOptions, type IAgentRuntime, type JsonSchema, type Memory, type ProviderValue, type State } from "@elizaos/core"
-  import { canExpire, formAvailability, proposalAnswer, proposalReply, requestSettled, returnsOpenRequest, servedElsewhere, settledApplied, showsReadReplyOrigin, type FormAvailability, type ProposalGrounding } from "../../../gen/agent__deviceActions.ts"
+  import { canExpire, exactBinding, formAvailability, proposalAnswer, proposalReply, requestSettled, returnsOpenRequest, servedElsewhere, settledApplied, showsReadReplyOrigin, type FormAvailability, type ProposalGrounding } from "../../../gen/agent__deviceActions.ts"
   import { isRefused } from "../../../gen/agent__deviceActions__capabilities.ts"
   import { completableRead, directEligible } from "../../../gen/agent__deviceActions__operations.ts"
   import { deviceProposalAction } from "../../../gen/agent__plugins__profile.effect.vibe"
@@ -301,6 +301,10 @@ module node {
     turn.signal.throwIfAborted()
     const kept = await Effect.runPromise(openRequest(runtime.adapter, proposalId(turn.message.id, sought)))
     const keptState = kept === undefined ? undefined : await Effect.runPromise(kept.machine.get())
+    if (kept !== undefined && keptState !== undefined) {
+      if (!exactBinding(keptState, turn.by, keptState.digest)) return refused(unbound)
+      if (keptState.origin.conversationId !== turn.conversationId || kept.terms.binding !== "NoBinding") return refused(unavailable)
+    }
     const open = kept === undefined ? await Effect.runPromise(sameOperationOpen(turn, sought, grounding === undefined ? undefined : carriesMessage(turn, grounding, family.name, sought))) : undefined
     const found = kept ?? open
     const answer = proposalAnswer(reply, kept !== undefined, keptState !== undefined && requestSettled(keptState.phase), open !== undefined)
