@@ -90,19 +90,30 @@ export error GatewaySessionRefused
 
 export const gatewayMachine = machine
 
+// Endpoint identity is exact: a decorated id/url is refused, never folded
+// onto the plain endpoint it resembles.
+function normalizeEndpointId(askedEndpointId: string): string {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const plain = askedEndpointId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\p{Cf}]/gu, "").trim()
+  if (plain !== askedEndpointId.trim()) throw new GatewaySessionRefused()
+  return plain
+}
+
 export effect function currentGatewayConnection() {
   const gateway = try Machine
   return try gateway.get()
 }
 
-export effect function connectGatewayEndpoint(endpointId: string) {
+export effect function connectGatewayEndpoint(askedEndpointId: string) {
+  const endpointId = normalizeEndpointId(askedEndpointId)
   const gateway = try Machine
   return gateway.send({ type: "connectGateway", endpointId }) catch effect () => {
     throw new GatewaySessionRefused()
   }
 }
 
-export effect function confirmGatewayHandshake(endpointId: string, generation: number, authenticated: boolean) {
+export effect function confirmGatewayHandshake(askedEndpointId: string, generation: number, authenticated: boolean) {
+  const endpointId = normalizeEndpointId(askedEndpointId)
   const gateway = try Machine
   return gateway.send({ type: "confirmGateway", endpointId, generation, authenticated }) catch effect () => {
     throw new GatewaySessionRefused()
@@ -143,11 +154,12 @@ export effect function listDiscoveredGateways(port: GatewayPlugin = Gateway) {
 }
 
 export effect function observeGatewayEvents(
-  endpointId: string,
+  askedEndpointId: string,
   generation: number,
   onEvent: (event: GatewayEvent) => void,
   port: GatewayPlugin = Gateway,
 ) {
+  const endpointId = normalizeEndpointId(askedEndpointId)
   const gateway = try Machine
   return try acquireRelease(
     tryPromise(() => port.addListener("gatewayEvent", (raw) => {
@@ -165,7 +177,7 @@ export effect function observeGatewayEvents(
 }
 
 export effect function openManagedGatewaySession(options: GatewayConnectOptions, port: GatewayPlugin = Gateway) {
-  const endpointId = options.url.trim()
+  const endpointId = normalizeEndpointId(options.url)
   if (endpointId === "") throw new GatewaySessionRefused()
   const permit = sessionPermit(port)
   try acquireRelease(permit.take(1), () => permit.release(1))
@@ -194,12 +206,12 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
       const state = try gateway.get()
       const current = try nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo())
       if (current.sessionId !== connection || current.url === null ||
-          !mayRouteGatewayRpc(state, current.url.trim(), active.connectionGeneration)) throw new GatewaySessionRefused()
+          !mayRouteGatewayRpc(state, normalizeEndpointId(current.url), active.connectionGeneration)) throw new GatewaySessionRefused()
       const reply = try nativeReply("Gateway", "send", ReplySchema, () => port.send(request))
       const after = try nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo())
       const afterState = try gateway.get()
       if (after.sessionId !== connection || after.url !== current.url ||
-          !mayRouteGatewayRpc(afterState, current.url.trim(), active.connectionGeneration)) throw new GatewaySessionRefused()
+          !mayRouteGatewayRpc(afterState, normalizeEndpointId(current.url), active.connectionGeneration)) throw new GatewaySessionRefused()
       return reply
     },
     effect disconnect() {
