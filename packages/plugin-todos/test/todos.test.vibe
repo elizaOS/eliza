@@ -205,3 +205,31 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Refuse a rename onto text another open to-do already says (spec/assistant/todos.md, "An item is added unless an open item already says the same, unless the owner confirms the duplicate")`, effect () => {
+  const runtime = makeRuntime("owner-rename-clash")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000007${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+  try tryPromise(async () => {
+    await todosAction.handler(runtime, msg(10, "add milk"), undefined, { parameters: { action: "create", content: "Buy milk" } })
+    await todosAction.handler(runtime, msg(11, "add call"), undefined, { parameters: { action: "create", content: "Call mom" } })
+    const clash = await todosAction.handler(runtime, msg(12, "rename call"), undefined, {
+      parameters: { action: "rename", target: "Call mom", content: "buy milk." },
+    })
+    assert.isFalse(clash?.success)
+    assert.include(clash?.text ?? "", "already on your list")
+    const listed = await todosAction.handler(runtime, msg(13, "list"), undefined, { parameters: { action: "list_todos" } })
+    assert.include(listed?.text ?? "", "Call mom")
+    assert.notInclude(listed?.text ?? "", "buy milk.")
+    const selfRename = await todosAction.handler(runtime, msg(14, "rename milk"), undefined, {
+      parameters: { action: "rename", target: "Buy milk", content: "buy milk." },
+    })
+    assert.isTrue(selfRename?.success)
+  })
+})

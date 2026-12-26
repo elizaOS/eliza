@@ -323,11 +323,14 @@ async function runTodoTargetMutation(
   }) => Promise<Todos>,
   formatSuccess: (content: string) => string,
   suggestNearMiss = false,
+  validate?: (before: Todos, content: string, todoId: number) => string | undefined,
 ) {
   return withOwnerTodos(runtime, async (service, ownerId) => {
     const before = await runPromise(service.getState(ownerId))
     const { content, todoId } = parseTarget(target, before)
     const key = `${messageId ?? "msg"}:${actionTag}:${todoId || content}`
+    const refusal = before.mutations.some((record) => record.key === key) ? undefined : validate?.(before, content, todoId)
+    if (refusal) return { refused: refusal }
     const after = await mutate({ service, ownerId, before, content, todoId, key })
     if (after.lastOutcome === "Missed") {
       if (suggestNearMiss) {
@@ -412,6 +415,19 @@ export const todosAction = defineAction(todoActionInstance, {
         input.target,
         ({ service, ownerId, key, content, todoId }) => service.rename(ownerId, key, content, todoId, renamed),
         (content) => `Renamed "${content}" to "${renamed}".`,
+        false,
+        (before, content, todoId) => {
+          const renamedNormalized = normalizeTodoText(renamed)
+          if (renamedNormalized === "") return undefined
+          const targets = before.todos.filter((todo) => (todoId > 0 ? todo.todoId === todoId : todo.content === content))
+          const clash = before.todos.find(
+            (todo) =>
+              (todo.todoStatus === "TodoPending" || todo.todoStatus === "TodoInProgress") &&
+              normalizeTodoText(todo.content) === renamedNormalized &&
+              !(targets.length === 1 && todo.todoId === targets[0].todoId),
+          )
+          return clash ? `"${clash.content}" is already on your list.` : undefined
+        },
       )
     },
     Delete: (input, tools) =>
