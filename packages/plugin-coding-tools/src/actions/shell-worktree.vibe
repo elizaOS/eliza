@@ -586,8 +586,9 @@ export const shellAction: Action = gatedCodingAction(defineAction(shellTool, {
       if (!conversationId) return refusedBy(NO_ROOM)
       const shellSvc = historyOf(runtime)
       if (!shellSvc) return refusedBy(NO_HISTORY)
-      if ((given(view.limit) ?? 1) < 1) return { refused: "History limit must be positive." }
-      const entries = shellSvc.getHistory(conversationId, given(view.limit))
+      const historyLimit = given(view.limit)
+      if (historyLimit !== undefined && (!Number.isSafeInteger(historyLimit) || historyLimit < 1)) return { refused: "History limit must be positive." }
+      const entries = shellSvc.getHistory(conversationId, historyLimit)
       const lines = entries.length === 0
         ? "(no shell history)"
         : entries.map((e, i) => `${i + 1}. [exit ${e.exitCode}] ${e.command} (${e.cwd})`).join("\n")

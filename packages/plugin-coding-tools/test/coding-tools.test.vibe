@@ -2782,3 +2782,16 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
   })
   try tryPromise(() => removeDir(root))
 })
+
+it('Shell history honours only a positive whole-number limit (spec/codingTools/shellSession.md, "SHELL runs commands and manages background jobs and history for an admin")', async () => {
+  const svc = await ShellService.start(undefined as never)
+  for (const command of ["echo a", "echo b", "echo c"]) {
+    svc.recordHistory("room-history-limit", { command, cwd: "/tmp", exitCode: 0, timestamp: 1, stdoutPreview: "" })
+  }
+  assert.equal(svc.getHistory("room-history-limit").length, 3)
+  assert.equal(svc.getHistory("room-history-limit", 2).length, 2)
+  assert.equal(svc.getHistory("room-history-limit", 2.5).length, 2)
+  assert.equal(svc.getHistory("room-history-limit", 0.5).length, 0)
+  assert.equal(svc.getHistory("room-history-limit", Number.NaN).length, 0)
+  assert.equal(svc.getHistory("room-history-limit", Number.POSITIVE_INFINITY).length, 0)
+})
