@@ -1,0 +1,17 @@
+// spec/maps/screen/navigation.md, "A fix moves guidance only when it is precise, fresh and close: arrival within 25 meters, a turn passed within 40 meters or after two fixes beyond 60, the route left beyond 75"
+import { assert, it } from "@effect/vitest"
+import { creditedArea, normalizedView, viewWithin } from "../src/screen/geometry.vibe"
+
+it("orders the latitudes of a view and reads a non-finite one as the equator", () => {
+  assert.deepStrictEqual(
+    normalizedView({ north: 10, south: 20, east: 30, west: 0, zoom: 5 }),
+    { north: 20, south: 10, east: 30, west: 0, zoom: 5 },
+  )
+  assert.deepStrictEqual(
+    normalizedView({ north: Number.NaN, south: -10, east: 30, west: 0, zoom: 5 }),
+    { north: 0, south: -10, east: 30, west: 0, zoom: 5 },
+  )
+  const area = creditedArea({ north: 10, south: 20, east: 30, west: 0, zoom: 5 })
+  assert.isTrue(area.north >= area.south)
+  assert.isTrue(viewWithin({ north: 15, south: 12, east: 20, west: 10, zoom: 5 }, area))
+})

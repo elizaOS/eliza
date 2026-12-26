@@ -104,9 +104,12 @@ export interface MapView {
 }
 
 export function normalizedView(view: MapView): MapView {
+  const latitude = (value: number) => Math.max(-90, Math.min(90, Number.isFinite(value) ? value : 0))
+  const north = Math.max(latitude(view.north), latitude(view.south))
+  const south = Math.min(latitude(view.north), latitude(view.south))
   return {
-    north: Math.max(-90, Math.min(90, view.north)),
-    south: Math.max(-90, Math.min(90, view.south)),
+    north,
+    south,
     east: normalizeLng(view.east),
     west: normalizeLng(view.west),
     zoom: view.zoom,
