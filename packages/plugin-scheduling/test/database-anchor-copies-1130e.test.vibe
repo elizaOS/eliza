@@ -1,0 +1,51 @@
+// spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence"
+import { assert, it } from "@effect/vitest"
+import { makeDatabaseScheduleAnchors, type ScheduleAnchorCacheAdapter } from "../src/index.vibe"
+
+it.effect(`Database anchors cannot be rewritten through a written, read, or swapped reference (spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence")`, effect () => {
+  const cache = new Map<string, unknown>()
+  const adapter: ScheduleAnchorCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      const out = new Map<string, T>()
+      for (const k of keys) {
+        if (cache.has(k)) out.set(k, cache.get(k) as T)
+      }
+      return out
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      for (const e of entries) cache.set(e.key, e.value)
+      return true
+    },
+    async compareAndSetCache<T>(key: string, expected: unknown, replacement: T) {
+      if (JSON.stringify(cache.get(key)) !== JSON.stringify(expected)) return false
+      cache.set(key, replacement)
+      return true
+    },
+  }
+
+  const store = makeDatabaseScheduleAnchors(adapter, "sched:copies:")
+  const written = { anchorTask: "dossier", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false }
+  try store.write("dossier", written)
+  written.consumed = true
+  written.anchorRevision = 99
+  const afterWrite = try store.read("dossier")
+  if (afterWrite) {
+    ;(afterWrite as { consumed: boolean }).consumed = true
+    ;(afterWrite as { anchorRevision: number }).anchorRevision = 98
+  }
+  const afterReadMutation = try store.read("dossier")
+
+  const current = { anchorTask: "dossier", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false }
+  const replacement = { anchorTask: "dossier", anchorRevision: 2, anchorOccurrence: 1, eligible: true, consumed: true }
+  const swapped = try store.compareAndSwap("dossier", 1, current, replacement)
+  replacement.consumed = false
+  replacement.anchorRevision = 100
+  const afterSwap = try store.read("dossier")
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(afterWrite, { anchorTask: "dossier", anchorRevision: 98, anchorOccurrence: 1, eligible: true, consumed: true })
+    assert.deepStrictEqual(afterReadMutation, { anchorTask: "dossier", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false })
+    assert.strictEqual(swapped, true)
+    assert.deepStrictEqual(afterSwap, { anchorTask: "dossier", anchorRevision: 2, anchorOccurrence: 1, eligible: true, consumed: true })
+  })
+})
