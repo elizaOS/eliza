@@ -171,3 +171,40 @@ it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseSched
     assert.include(malformedErr.reason, "malformed")
   })
 })
+
+it.effect(`Keep database anchor keys apart however a prefix and task id split (spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries")`, effect () => {
+  const cache = new Map<string, unknown>()
+  const adapter: ScheduleAnchorCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      const out = new Map<string, T>()
+      for (const k of keys) {
+        if (cache.has(k)) out.set(k, cache.get(k) as T)
+      }
+      return out
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      for (const e of entries) cache.set(e.key, e.value)
+      return true
+    },
+    async compareAndSetCache<T>(key: string, expected: unknown, replacement: T) {
+      if (JSON.stringify(cache.get(key)) !== JSON.stringify(expected)) return false
+      cache.set(key, replacement)
+      return true
+    },
+  }
+
+  const colonTask = { anchorTask: "task:1", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false }
+  const plainTask = { anchorTask: "1", anchorRevision: 7, anchorOccurrence: 3, eligible: true, consumed: false }
+  const byColonTask = makeDatabaseScheduleAnchors(adapter)
+  const byPlainTask = makeDatabaseScheduleAnchors(adapter, "eliza:scheduling:anchor:task:")
+  try byColonTask.write("task:1", colonTask)
+  try byPlainTask.write("1", plainTask)
+
+  const readColon = try byColonTask.read("task:1")
+  const readPlain = try byPlainTask.read("1")
+  try Effect.try(() => {
+    assert.deepStrictEqual(readColon, colonTask)
+    assert.deepStrictEqual(readPlain, plainTask)
+    assert.deepStrictEqual([...cache.keys()].sort(), ["eliza:scheduling:anchor:task%3A1", "eliza:scheduling:anchor:task:1"])
+  })
+})
