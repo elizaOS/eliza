@@ -78,10 +78,14 @@ module node {
     const hash = field(found, "transactionHash")
     if (typeof hash !== "string" || hash.toLowerCase() !== operationRef.toLowerCase()) return "unresolved"
     const mined = quantity(field(found, "blockNumber"), "receipt block")
-    const finalized = await rpc("eth_getBlockByNumber", ["finalized", false])
-    if (finalized === null || finalized === undefined || quantity(field(finalized, "number"), "finalized block") < mined) return "unresolved"
-    const included = await rpc("eth_getBlockByNumber", [toQuantity(mined), false])
-    if (typeof field(included, "hash") !== "string" || field(included, "hash") !== field(found, "blockHash")) return "unresolved"
+    try {
+      const finalized = await rpc("eth_getBlockByNumber", ["finalized", false])
+      if (finalized === null || finalized === undefined || quantity(field(finalized, "number"), "finalized block") < mined) return "unresolved"
+      const included = await rpc("eth_getBlockByNumber", [toQuantity(mined), false])
+      if (typeof field(included, "hash") !== "string" || field(included, "hash") !== field(found, "blockHash")) return "unresolved"
+    } catch {
+      return "unresolved"
+    }
     const status = field(found, "status")
     return status === "0x1" ? "confirmed" : status === "0x0" ? "failed" : "unresolved"
   }
