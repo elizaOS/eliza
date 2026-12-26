@@ -7,7 +7,7 @@ import { cities, cityById, cityForZone, clockClient, deviceAlerts, findCity, sea
 import { clockAlarmActionName, clockContextProviderName, clockModuleWith, clockTimerActionName, clockWorldActionName } from "../src/index.vibe"
 
 module host {
-  import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+  import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
   /** @throws {never} */
@@ -26,9 +26,11 @@ module host {
   /** @throws {never} */
   export function present(file: string): boolean { return existsSync(file) }
   /** @throws {never} */
+  export function read(file: string): string { return readFileSync(file, "utf8") }
+  /** @throws {never} */
   export function forget(dir: string): void { rmSync(dir, { recursive: true, force: true }) }
 }
-import { forget, keep, keepIn, present, scratch } from host
+import { forget, keep, keepIn, present, read, scratch } from host
 
 const stories = {
   manage: 'spec/clock/alarms.md, "Story: Manage my alarms"',
@@ -464,4 +466,14 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   const again = await startAgent(dir)
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
+})
+
+journey(`Setting an unreadable kept Clock file aside never overwrites an earlier set-aside file (${stories.manage})`, async (dir) => {
+  const earlier = keepIn(dir, "clock", `alarms.json.unreadable-${morning}`, "earlier set-aside evidence")
+  const torn = keepIn(dir, "clock", "alarms.json", '{"issued": 2, "items": [')
+  const agent = await startAgent(dir)
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).alarms.items, [])
+  assert.strictEqual(read(earlier), "earlier set-aside evidence")
+  assert.strictEqual(read(`${torn}.unreadable-${morning}-2`), '{"issued": 2, "items": [')
+  await agent.stop()
 })

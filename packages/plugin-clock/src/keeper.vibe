@@ -77,7 +77,13 @@ effect function openKept<S>(file: string, decode: (input: unknown) => S!unknown,
   if (!present) return undefined
   const found = try readKept(file, decode)
   if (found === undefined) {
-    try ignore(fs.rename(file, `${file}.unreadable-${at}`))
+    let aside = `${file}.unreadable-${at}`
+    let suffix = 2
+    while (fs.exists(aside) catch () => false) {
+      aside = `${file}.unreadable-${at}-${suffix}`
+      suffix += 1
+    }
+    try ignore(fs.rename(file, aside))
     try annotateLogs(logWarning("a kept Clock file could not be read and was set aside"), { file })
   }
   return found
