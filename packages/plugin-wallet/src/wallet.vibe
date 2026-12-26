@@ -23,7 +23,7 @@ import { canonicalEvmAddress, evmAccountOf, evmSigns, newEvmKey, openEvmAccount,
 import { OperationOutcome, OperationReservation, OperationTerms, claimDispatch, listJournal, openJournal, readJournalRow, reserveWalletSigning, walletDigest, walletJournalDirectory, writeJournalRow, type JournalRows } from "./journal.vibe"
 import { newSolanaSeed, openKeystore, type Keystore, type WalletKeys } from "./keystore.vibe"
 import * as From from "./senders.auth.vibe"
-import { allowedRecipients, familyNames, largestAtomic, networkPlan, spendCaps, type NetworkPlan, type Setting } from "./networks.vibe"
+import { allowedRecipients, familyNames, largestAtomic, networkPlan, serviceBucket, spendCaps, type NetworkPlan, type Setting } from "./networks.vibe"
 import {
   buildWalletIntent, prepareWalletOperationRun,
   type RemoteSignerBackend, type WalletOperationPreview, type WalletOperationTerms, type WalletVenueAdapter,
@@ -126,7 +126,7 @@ const families: readonly WalletFamily[] = ["EvmWallet", "SolanaWallet"]
 const largest: Record<WalletFamily, string> = largestAtomic
 const closedReview = "This decision no longer matches an open review for the authenticated owner."
 const walletOff = "The wallet is off."
-const defaultService = "default"
+const defaultService = serviceBucket()
 
 function startOfUtcDay(now: number): number {
   return Math.floor(now / dayMs) * dayMs
@@ -598,7 +598,8 @@ function walletSpend(base: WalletCustody) {
 
   // spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"; spec/wallet/index.md, "The payment must fit each budget before it spends"
   effect function computeSpendRoom(state: Custody, net: NetworkPlan, asset: string, service: string, now: number): WalletSpendRoom!(WalletRefused | WalletUnreachable) {
-    const caps = spendCaps(host.setting, net.family, service)
+    const bucket = serviceBucket(service)
+    const caps = spendCaps(host.setting, net.family, bucket)
     if (caps === undefined) throw new WalletRefused({ reason: "The wallet spend limits are malformed." })
     const dayStart = startOfUtcDay(now)
     const rows = try readJournaledOperations(base, state)
@@ -613,14 +614,14 @@ function walletSpend(base: WalletCustody) {
       if (row.family !== net.name || row.chainId !== net.chainId || row.asset !== asset || row.status === "failed") continue
       const amount = try parseAtomic(row.atomicUnits, "A journaled spend amount could not be read.")
       globalUsed += amount
-      if ((row.service ?? defaultService) === service) {
+      if (serviceBucket(row.service) === bucket) {
         serviceUsed += amount
         if (row.status === "confirmed") spentToday += amount
         else reservedToday += amount
       }
     }
     return {
-      service,
+      service: bucket,
       family: net.name,
       chainId: net.chainId,
       asset,
@@ -647,14 +648,14 @@ function walletSpend(base: WalletCustody) {
   effect function spendRoom(input: { readonly family: WalletFamily; readonly asset?: string; readonly service?: string }): WalletSpendRoom!(WalletRefused | WalletUnreachable) {
     const state = try serving()
     const net = try planOf(input.family)
-    return try computeSpendRoom(state, net, input.asset ?? "native", input.service ?? defaultService, try Clock.currentTimeMillis)
+    return try computeSpendRoom(state, net, input.asset ?? "native", serviceBucket(input.service), try Clock.currentTimeMillis)
   }
 
   effect function admitAutonomousTrade(input: AutonomousTradeAdmission): boolean!(WalletRefused | WalletUnreachable) {
     const state = try serving()
     const net = try planOf(input.family)
     const now = try Clock.currentTimeMillis
-    const service = input.service ?? defaultService
+    const service = serviceBucket(input.service)
     const room = try computeSpendRoom(state, net, input.asset, service, now)
     return autonomousWalletTradeAllowed(room.autonomousTradesToday, input.policyAllows, input.quoteObservedAt, now) &&
       walletPaymentFits(digits(input.atomicUnits), remainingSpendLimits(room))
@@ -682,7 +683,7 @@ function walletOperations(
     if (terms.chainId !== net.chainId) throw new WalletRefused({ reason: "The operation chain does not match the configured wallet network." })
     if (terms.intentMode === "WalletExecution") throw new WalletRefused({ reason: "Use openOperationReview to prepare an execution operation." })
     const now = try Clock.currentTimeMillis
-    const service = terms.service ?? defaultService
+    const service = serviceBucket(terms.service)
     if (terms.atomicUnits !== "0") try ensureSpendFits(state, net, terms.asset, terms.atomicUnits, service, now)
     const intentId = try checked(() => walletDigest([host.agentId, host.ownerId, terms.operation, terms.intentMode, terms.chainId, terms.account, terms.recipient, terms.asset, terms.atomicUnits, String(now)]), "The operation has no identity.")
     const intent = buildWalletIntent(intentId, terms)
@@ -710,7 +711,7 @@ function walletOperations(
         throw new WalletRefused({ reason: "No remote signer backend is configured for this wallet." })
       }
       const now = try Clock.currentTimeMillis
-      const service = terms.service ?? defaultService
+      const service = serviceBucket(terms.service)
       try ensureSpendFits(state, net, terms.asset, terms.atomicUnits, service, now)
       const intentId = try checked(() => walletDigest([host.agentId, host.ownerId, terms.operation, terms.backend, terms.chainId, terms.account, terms.recipient, terms.asset, terms.atomicUnits, String(now)]), "The operation has no identity.")
       const intent = buildWalletIntent(intentId, terms)
@@ -814,7 +815,7 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
     const chain = try reader(net, address)
     return try ensuring(effect {
       const terms = try termsOf(net, chain, input.token, input.recipient, input.amount)
-      try ensureSpendFits(state, net, assetId(terms.facts.asset), terms.transfer.atomicUnits, input.service ?? defaultService, try Clock.currentTimeMillis)
+      try ensureSpendFits(state, net, assetId(terms.facts.asset), terms.transfer.atomicUnits, serviceBucket(input.service), try Clock.currentTimeMillis)
       return quoteOf(net, chain.account, terms, try priced(net, chain, terms))
     }, sync(() => chain.close()))
   }
@@ -831,7 +832,8 @@ function walletDesk(base: WalletCustody, { termsOf, policyAllows, quoteOf, price
     }), "The desk is full: decide the requests that wait first.")
     const kept = after.waiting.find((request) => request.id === after.issued)
     if (kept === undefined) throw new WalletRefused({ reason: "The wallet request could not be recorded." })
-    if (input.service !== undefined && input.service.trim() !== "") requestServices.set(kept.id, input.service.trim())
+    const service = serviceBucket(input.service)
+    if (service !== defaultService) requestServices.set(kept.id, service)
     return { request: rowOf(kept, state), accepted: after }
   }
 
