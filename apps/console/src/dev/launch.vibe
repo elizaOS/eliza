@@ -6,7 +6,8 @@ module node {
     const document: { policy?: { plugins?: { load?: unknown; product?: unknown } } } = JSON.parse(readFileSync(launch, "utf8"))
     const plugins = document.policy?.plugins
     const load = Array.isArray(plugins?.load) ? plugins.load.filter((name): name is string => typeof name === "string") : []
-    return typeof plugins?.product === "string" ? [...load, plugins.product] : load
+    const named = typeof plugins?.product === "string" ? [...load, plugins.product] : load
+    return [...new Set(named.map((name) => name.trim()).filter((name) => name.length > 0))]
   }
 }
 
