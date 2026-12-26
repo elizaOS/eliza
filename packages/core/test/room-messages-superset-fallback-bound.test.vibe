@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRoomMessagesSupersetLimit } from "../src/runtime/store.vibe"
+
+it("NaN conversation length falls back to the bounded window", () => {
+  assert.strictEqual(boundedRoomMessagesSupersetLimit(10, Number.NaN, 50), 50)
+  assert.strictEqual(boundedRoomMessagesSupersetLimit(100, Number.NaN, 50), 100)
+  assert.strictEqual(boundedRoomMessagesSupersetLimit(10, Number.POSITIVE_INFINITY, 50), 50)
+  assert.strictEqual(boundedRoomMessagesSupersetLimit(10, 200, 50), 200)
+  assert.strictEqual(boundedRoomMessagesSupersetLimit(10, 20, 50), 50)
+})
