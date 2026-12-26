@@ -46,7 +46,7 @@ export function clockHandoffDispatch(value: unknown): ClockHandoffOperation | un
 }
 
 export function describeClockDays(days: readonly number[]): string {
-  const sorted = ascending(days)
+  const sorted = ascending([...new Set(days.filter((day) => Number.isInteger(day) && day >= 1 && day <= 7))])
   if (sorted.length === 7) return "every day"
   if (sorted.join() === "2,3,4,5,6") return "weekdays"
   if (sorted.join() === "1,7") return "weekends"
