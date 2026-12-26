@@ -1,0 +1,95 @@
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "../src/runtime.vibe"
+import type { Action } from "../src/types/components.vibe"
+import type { EventPayload } from "../src/types/events.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const AGENT_ID = "00000000-0000-4000-8000-0000000000f1" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-0000000000f2" as UUID
+const MSG_ID = "00000000-0000-4000-8000-0000000000f3" as UUID
+
+it.live("emit() snapshots listeners so removing self during dispatch does not skip the next listener", () =>
+  Effect.promise(async () => {
+    const runtime = new AgentRuntime({ agentId: AGENT_ID })
+    const calls: string[] = []
+    const first = () => {
+      calls.push("first")
+      runtime.off("custom", first)
+    }
+    const second = () => {
+      calls.push("second")
+    }
+    runtime.on("custom", first)
+    runtime.on("custom", second)
+    runtime.emit("custom", { runtime, source: "test" } as EventPayload)
+    assert.deepStrictEqual(calls, ["first", "second"])
+  }))
+
+it.live("emitEvent() snapshots handlers, ignores prototype event names, and ignores array/inherited source params", () =>
+  Effect.promise(async () => {
+    const runtime = new AgentRuntime({ agentId: AGENT_ID })
+    const calls: string[] = []
+    let seenPayload: Record<string, unknown> | undefined
+    const first = async (payload: EventPayload) => {
+      calls.push("first")
+      seenPayload = payload as unknown as Record<string, unknown>
+      runtime.unregisterEvent("MY_EVT", first)
+    }
+    const second = async () => {
+      calls.push("second")
+    }
+    runtime.registerEvent("MY_EVT", first)
+    runtime.registerEvent("MY_EVT", second)
+
+    // Prototype event name must be ignored cleanly
+    await runtime.emitEvent("toString", { ok: true })
+    await runtime.emitEvent("constructor", { ok: true })
+
+    // Array params must not spread numeric indices; inherited source must not override "runtime"
+    await runtime.emitEvent("MY_EVT", ["elem0"] as unknown as object)
+    assert.deepStrictEqual(calls, ["first", "second"])
+    assert.strictEqual(seenPayload?.source, "runtime")
+    assert.isUndefined(seenPayload?.["0"])
+
+    const protoParams = Object.create({ source: "spoofed" }) as Record<string, unknown>
+    await runtime.emitEvent("MY_EVT", protoParams)
+    assert.strictEqual(seenPayload?.source, "runtime")
+  }))
+
+it.live("runActionsByMode admits CONTEXT_BEFORE actions declaring contexts via contextGate.anyOf", () =>
+  Effect.promise(async () => {
+    const runtime = new AgentRuntime({ agentId: AGENT_ID })
+    const executed: string[] = []
+    const ctxGateAction: Action = {
+      name: "CONTEXT_GATE_ONLY",
+      description: "Uses contextGate instead of legacy contexts array",
+      mode: "CONTEXT_BEFORE",
+      contextGate: { anyOf: ["payments"] },
+      validate: async () => true,
+      handler: async () => {
+        executed.push("CONTEXT_GATE_ONLY")
+        return { success: true }
+      },
+    }
+    runtime.registerAction(ctxGateAction)
+    const message: Memory = {
+      id: MSG_ID,
+      entityId: AGENT_ID,
+      agentId: AGENT_ID,
+      roomId: ROOM_ID,
+      content: { text: "check invoice" },
+    }
+    const emptyState = { values: {}, data: {}, text: "" }
+
+    const skipped = await runtime.runActionsByMode("CONTEXT_BEFORE", message, emptyState, {
+      selectedContexts: ["general"],
+    })
+    assert.deepStrictEqual(skipped.map((a) => a.name), [])
+
+    const ran = await runtime.runActionsByMode("CONTEXT_BEFORE", message, emptyState, {
+      selectedContexts: ["payments"],
+    })
+    assert.deepStrictEqual(ran.map((a) => a.name), ["CONTEXT_GATE_ONLY"])
+    assert.deepStrictEqual(executed, ["CONTEXT_GATE_ONLY"])
+  }))
