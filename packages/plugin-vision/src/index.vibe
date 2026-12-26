@@ -425,12 +425,15 @@ export class VisionService extends Service {
       const mode = visionMode(runtime)
       const camera = readSetting(runtime, "VISION_CAMERA_INPUT")
       const cameraConnected = camera !== ""
-      const protectedScreen = source === "ScreenSource" ? try screenIsProtected(runtime) : false
 
       const current = try tryPromise({
         try: () => machineRuntime.runPromise(effect { const m = try Machine; return try m.get() }),
         catch: () => new VisionRefused({ reason: "Vision state could not be read." }),
       })
+      // A camera capture does not recheck the screen surface, so it must
+      // keep the last known protection state instead of clearing it: the
+      // machine gates later screen requests on this flag.
+      const protectedScreen = source === "ScreenSource" ? try screenIsProtected(runtime) : current.protectedScreen
 
       let activeState = current
       const configChanged =
@@ -494,7 +497,7 @@ export class VisionService extends Service {
           mode: visionMode(runtime),
           cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
           screenConnected,
-          protectedScreen: latestProtected,
+          protectedScreen: source === "ScreenSource" ? latestProtected : activeState.protectedScreen,
           revision: revision + 1,
         }))) catch () => undefined
         throw new VisionRefused({ reason: "The capture authorization changed while the device was processing it." })
@@ -544,7 +547,7 @@ export class VisionService extends Service {
           mode: visionMode(runtime),
           cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
           screenConnected,
-          protectedScreen: postProtected,
+          protectedScreen: source === "ScreenSource" ? postProtected : activeState.protectedScreen,
           revision: revision + 1,
         }))) catch () => undefined
         throw new VisionRefused({ reason: "The capture authorization changed while its result was being prepared." })
@@ -568,7 +571,7 @@ export class VisionService extends Service {
             mode: visionMode(runtime),
             cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
             screenConnected,
-            protectedScreen: detectorProtected,
+            protectedScreen: source === "ScreenSource" ? detectorProtected : activeState.protectedScreen,
             revision: revision + 1,
           }))) catch () => undefined
           throw new VisionRefused({ reason: "The capture authorization changed while its subjects were being detected." })

@@ -136,6 +136,16 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
       assert.strictEqual((await service.state()).revision, 2)
       assert.strictEqual((await service.state()).phase, "NoCapture")
 
+      // A camera still succeeds while the screen is protected, and must
+      // not clear the known protection state the machine gates screen
+      // requests on.
+      const cameraWhileProtected = await service.observe("CameraSource", "CameraStill", false)
+      assert.strictEqual(cameraWhileProtected.image, SAMPLE_DATA_URL)
+      assert.strictEqual((await service.state()).protectedScreen, true)
+      const stillProtectedErr = await service.observe("ScreenSource", "ReadControls", false).catch((err: unknown) => err)
+      assert.ok(stillProtectedErr instanceof VisionRefused)
+      assert.strictEqual((await service.state()).protectedScreen, true)
+
       protection.protectedNow = false
       const guestResult = await visionAction.handler(runtime, makeMessage(GUEST_ID), undefined, {
         parameters: { action: "capture" },
