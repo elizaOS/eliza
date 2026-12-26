@@ -743,6 +743,8 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
     const createdId = await addContact({ firstName: "Bob", lastName: "Jones", phones: [{ value: "+15557654321" }] })
     assert.isNotNull(createdId)
     assert.strictEqual(await updateContact(createdId!, { firstName: "Robert" }), true)
+    assert.strictEqual(await updateContact(createdId!, {}), false)
+    assert.strictEqual(await updateContact("person-missing", {}), false)
     assert.strictEqual(await updateContact("a/b", { firstName: "Bad" }), false)
     assert.strictEqual(await deleteContact("a\\b"), false)
     assert.strictEqual(isValidIMessageContactId("."), false)
