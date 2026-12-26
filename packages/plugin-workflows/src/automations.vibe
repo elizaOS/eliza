@@ -99,14 +99,26 @@ function withoutFiller(spoken: string): string {
   return bare || spoken
 }
 
-export function namedAutomations(rows: readonly AutomationRow[], reference: string, whole = false): AutomationRow[] {
+function foldLatinMarks(value: string): string {
+  return value.normalize("NFKD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC")
+}
+
+function matchNamed(rows: readonly AutomationRow[], nameOf: (row: AutomationRow) => string, reference: string, whole: boolean): { readonly rows: AutomationRow[]; readonly full: boolean } {
   const given = spokenName(reference)
-  if (given === "") return []
-  const exact = rows.filter((row) => spokenName(row.name) === given)
-  if (exact.length > 0) return exact
+  if (given === "") return { rows: [], full: false }
+  const exact = rows.filter((row) => spokenName(nameOf(row)) === given)
+  if (exact.length > 0) return { rows: exact, full: true }
   const bare = withoutFiller(given)
-  const full = rows.filter((row) => withoutFiller(spokenName(row.name)) === bare)
-  return full.length > 0 || whole ? full : rows.filter((row) => ` ${spokenName(row.name)} `.includes(` ${bare} `))
+  const full = rows.filter((row) => withoutFiller(spokenName(nameOf(row))) === bare)
+  if (full.length > 0 || whole) return { rows: full, full: true }
+  return { rows: rows.filter((row) => ` ${spokenName(nameOf(row))} `.includes(` ${bare} `)), full: false }
+}
+
+export function namedAutomations(rows: readonly AutomationRow[], reference: string, whole = false): AutomationRow[] {
+  const literal = matchNamed(rows, (row) => row.name, reference, whole)
+  if (literal.full) return literal.rows
+  const folded = matchNamed(rows, (row) => foldLatinMarks(row.name), foldLatinMarks(reference), whole)
+  return folded.full || literal.rows.length === 0 ? folded.rows : literal.rows
 }
 
 effect function startPrompt(runtime: IAgentRuntime, row: AutomationRow): AutomationRun!! {
