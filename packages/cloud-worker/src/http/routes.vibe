@@ -190,7 +190,9 @@ export function sessionReply(context: RouteContext, reply: { readonly accessToke
 }
 
 export function baseType(contentType: string): string {
-  return (contentType.split(";")[0] ?? "").trim().toLowerCase()
+  return (contentType.replace(/[\u200b-\u200d\ufeff]/gu, "").split(";")[0] ?? "")
+    .trim()
+    .toLowerCase()
 }
 
 export effect function jsonBody<A>(context: Pick<RouteContext, "request">, schema: Schema.Codec<A>): A!Refused {
