@@ -9,7 +9,7 @@ import {
 } from "../gen/assistant__reminders.effect.vibe"
 import { namedCount } from "../gen/assistant__names.effect.vibe"
 import {
-  Facts, Model, Scheduler, SchedulerUnavailable, issueReminderPresentation, onAgent, presentOnce, readRecord, removeRecord, requestOf, writeRecord,
+  ClockFollowRefused, Facts, Model, Scheduler, SchedulerUnavailable, issueReminderPresentation, onAgent, presentOnce, readRecord, removeRecord, requestOf, writeRecord,
   type DeliveryAnswer, type OwnerRequest, type TaskRow, type TaskTrigger, type TaskVerb, type VerbAnswer,
 } from "./host.vibe"
 import { changeEscalation, changeIntensity, isIntensityName, noteOwnerAnswer, scheduleEscalation, type IntensityName } from "./escalation.vibe"
@@ -593,9 +593,19 @@ export effect function listReminders() {
 
 export effect function followReminderClock(zone: string, key: string) {
   const scheduler = try Scheduler
+  let firstFailure: unknown
   for (const task of try liveReminders()) {
-    if (task.trigger.kind === "cron" && task.trigger.tz !== zone) try scheduler.edit(task.taskId, { trigger: { ...task.trigger, tz: zone } }, `${key}:${task.taskId}`)
+    if (task.trigger.kind !== "cron" || task.trigger.tz === zone) continue
+    const trigger = task.trigger
+    const move = effect {
+      const answer = try scheduler.edit(task.taskId, { trigger: { ...trigger, tz: zone } }, `${key}:${task.taskId}`)
+      if (answer.kind !== "applied") throw new ClockFollowRefused({ reason: `reminder task ${task.taskId} was not moved to ${zone}` })
+      return undefined
+    }
+    const outcome = move catch (failed) => ({ failed })
+    if (outcome !== undefined && firstFailure === undefined) firstFailure = outcome.failed
   }
+  if (firstFailure !== undefined) throw firstFailure
 }
 
 const intensitySystem = [

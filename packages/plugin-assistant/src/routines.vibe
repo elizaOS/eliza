@@ -3,7 +3,7 @@ import { defineAction, defineProvider, stringToUuid, type Action, type ActionRes
 import type { AgentPlugin } from "@elizaos/agent-host"
 import { Machine, Rejected, canSnoozeOccurrence, routineNamed, snoozeOccurrence, stored, type DefinitionStatus, type Event, type MaybeRoutineActionDays, type MaybeRoutineActionWindows, type RoutineActionDay, type RoutineActionWindow, type Routines, ownerRoutinesAction as ownerRoutinesActionInstance, ownerRoutinesProvider as ownerRoutinesProviderInstance } from "../gen/assistant__routines.effect.vibe"
 import type { MaybeText, MaybeTexts } from "../gen/core__actionInput.effect.vibe"
-import { Facts, Scheduler, issueReminderPresentation, onAgent, presentOnce, presentWithReceipt, readRecord, requestOf, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
+import { ClockFollowRefused, Facts, Scheduler, issueReminderPresentation, onAgent, presentOnce, presentWithReceipt, readRecord, requestOf, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
 import { noteOwnerAnswer, routineNudgeMinutes } from "./escalation.vibe"
 import { appliedReceipt, attributed, failedReceipt, forTheOwner, settledActionResult, unchangedReceipt } from "./replies.vibe"
 import { OccurrenceAnswer, RoutineCreate, RoutineRequest, RoutineUpdate } from "./requests.schema.vibe"
@@ -212,12 +212,22 @@ effect function answerOccurrence(routineId: string, answer: OccurrenceAnswer) {
 
 export effect function followRoutineClock(zone: string, key: string) {
   const scheduler = try Scheduler
+  let firstFailure: unknown
   for (const record of (try routineIndex()).routines) {
     for (const taskId of taskIdsOf(record)) {
-      const row = try scheduler.find(taskId)
-      if (row?.trigger.kind === "cron" && row.trigger.tz !== zone) try scheduler.edit(taskId, { trigger: { ...row.trigger, tz: zone } }, `${key}:${record.routineId}:${taskId}`)
+      const move = effect {
+        const row = try scheduler.find(taskId)
+        if (row?.trigger.kind === "cron" && row.trigger.tz !== zone) {
+          const answer = try scheduler.edit(taskId, { trigger: { ...row.trigger, tz: zone } }, `${key}:${record.routineId}:${taskId}`)
+          if (answer.kind !== "applied") throw new ClockFollowRefused({ reason: `routine task ${taskId} was not moved to ${zone}` })
+        }
+        return undefined
+      }
+      const outcome = move catch (failed) => ({ failed })
+      if (outcome !== undefined && firstFailure === undefined) firstFailure = outcome.failed
     }
   }
+  if (firstFailure !== undefined) throw firstFailure
 }
 
 export effect function deliverRoutine(task: TaskRow) {

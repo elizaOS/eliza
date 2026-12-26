@@ -2,7 +2,7 @@
 import { defineAction, defineProvider, stringToUuid, type Action, type ActionResult, type UUID } from "@elizaos/core"
 import { Machine, answerFresh, answeredRecently, canFireCheckin, cadenceSlots, checkinLogLimit, createGoalAdmitted, duplicatesGoal, goalListed, renameGoalAdmitted, reviewGroup, stored, type Cadence, type Event as GoalEvent, type Goal, type GoalActionCadence, type GoalActionStatus, type GoalStatus, type MaybeGoalActionCadence, type MaybeGoalActionProgress, type MaybeGoalActionStatus, type ReviewGroup, type ReviewState, ownerGoalsAction as ownerGoalsActionInstance, ownerGoalsProvider as ownerGoalsProviderInstance } from "../gen/assistant__goals.effect.vibe"
 import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
-import { Facts, Scheduler, SchedulerUnavailable, issueReminderPresentation, onAgent, presentOnce, readRecord, requestOf, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
+import { ClockFollowRefused, Facts, Scheduler, SchedulerUnavailable, issueReminderPresentation, onAgent, presentOnce, readRecord, requestOf, writeRecord, type DeliveryAnswer, type TaskRow } from "./host.vibe"
 import { appliedReceipt, attributed, failedReceipt, forTheOwner, settledActionResult, unchangedReceipt, type Attempt } from "./replies.vibe"
 import { noteOwnerAnswer } from "./escalation.vibe"
 import { liveReminders, namedAmong, reminderWhen } from "./reminders.vibe"
@@ -99,12 +99,22 @@ effect function reconcileTasks(record: GoalRecord, goal: Goal, key: string) {
 
 export effect function followGoalClock(zone: string, key: string) {
   const scheduler = try Scheduler
+  let firstFailure: unknown
   for (const { record } of try listGoals()) {
     for (const [slot, taskId] of Object.entries(record.tasks)) {
-      const row = try scheduler.find(taskId)
-      if (row?.trigger.kind === "cron" && row.trigger.tz !== zone) try scheduler.edit(taskId, { trigger: { ...row.trigger, tz: zone } }, `${key}:${record.goalId}:${slot}`)
+      const move = effect {
+        const row = try scheduler.find(taskId)
+        if (row?.trigger.kind === "cron" && row.trigger.tz !== zone) {
+          const answer = try scheduler.edit(taskId, { trigger: { ...row.trigger, tz: zone } }, `${key}:${record.goalId}:${slot}`)
+          if (answer.kind !== "applied") throw new ClockFollowRefused({ reason: `goal check-in ${taskId} was not moved to ${zone}` })
+        }
+        return undefined
+      }
+      const outcome = move catch (failed) => ({ failed })
+      if (outcome !== undefined && firstFailure === undefined) firstFailure = outcome.failed
     }
   }
+  if (firstFailure !== undefined) throw firstFailure
 }
 
 effect function syncDismissedCheckins(record: GoalRecord, event: GoalEvent) {
