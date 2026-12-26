@@ -1443,13 +1443,13 @@ module node {
       if (!Number.isSafeInteger(dimension) || dimension <= 0) {
         throw new ElizaError("Embedding dimension must be a positive integer", { code: "SQL_INVALID_DIMENSION" })
       }
-      this.embeddingDimension = dimension
       await this.requireOpen().query(
         `INSERT INTO eliza_sql_meta (tenant_id, agent_id, key, value)
          VALUES ($1, $2, 'embedding_dimension', $3)
          ON CONFLICT (tenant_id, agent_id, key) DO UPDATE SET value = EXCLUDED.value`,
         [this.actor.tenantId, this.actor.agentId, String(dimension)],
       )
+      this.embeddingDimension = dimension
     }
 
     async clearEmbeddingsOutsideActiveDimension(): Promise<UUID[]> {

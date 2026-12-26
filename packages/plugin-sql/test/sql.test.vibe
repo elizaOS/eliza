@@ -13,6 +13,9 @@ import {
   openEmbeddedPostgresAdapter,
   openPostgresAdapter,
   prepareEmbeddedPostgres,
+  prepareSqlClient,
+  SqlDatabaseAdapter,
+  type SqlQueryClient,
   sqlPlugin,
   sqlRecordVisible,
 } from "../src/index.vibe"
@@ -243,5 +246,64 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     const fromUrl = createPostgresClient("postgres://localhost:5432/eliza_test")
     assert.strictEqual(fromUrl.kind, "postgres")
     await fromUrl.close()
+  })
+})
+
+it.effect(`Prepare a client without pgvector when the vector extension is not required and keep the embedding dimension unset when persisting it fails (spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready")`, effect () => {
+  const ledgerRows: Array<{ readonly revision: number; readonly checksum: string }> = []
+  const policyParams: unknown[] = []
+  const execed: string[] = []
+  let client: SqlQueryClient
+  client = {
+    kind: "postgres",
+    query: async (sql: string, params?: readonly unknown[]) => {
+      if (sql.includes("INSERT INTO eliza_plugin_sql_migrations")) {
+        ledgerRows.push({ revision: params?.[0] as number, checksum: params?.[1] as string })
+        return { rows: [] }
+      }
+      if (sql.includes("eliza_plugin_sql_migrations")) return { rows: [...ledgerRows] }
+      if (sql.includes("pg_extension")) return { rows: [{ matched: 0 }] }
+      if (sql.includes("pg_class")) {
+        policyParams.push(params?.[0])
+        return { rows: [{ matched: 1 }] }
+      }
+      return { rows: [] }
+    },
+    exec: async (sql: string) => {
+      execed.push(sql)
+    },
+    transaction: async (fn: (tx: SqlQueryClient) => Promise<unknown>) => fn(client),
+    close: async () => {},
+  } as unknown as SqlQueryClient
+  const settled = try prepareSqlClient(
+    client,
+    ["ELIZA_AGENTS", " eliza_agents "],
+    [{ revision: 1, checksum: "c1", sql: "CREATE TABLE demo (id text)" }],
+    false,
+  )
+  try Effect.try(() => {
+    assert.strictEqual(settled.length, 1)
+    assert.deepStrictEqual(policyParams, [["eliza_agents"]])
+    assert.isFalse(execed.some((sql) => sql.includes("CREATE EXTENSION")))
+  })
+  const failing = {
+    kind: "postgres",
+    query: async () => {
+      throw new Error("insert failed")
+    },
+    exec: async () => {},
+    transaction: async (fn: (tx: SqlQueryClient) => Promise<unknown>) => fn(failing as unknown as SqlQueryClient),
+    close: async () => {},
+  } as unknown as SqlQueryClient
+  const adapter = new SqlDatabaseAdapter(failing, { tenantId: "tenant-1", agentId: AGENT_A }, false)
+  try tryPromise(async () => {
+    let rejected = false
+    try {
+      await adapter.ensureEmbeddingDimension(3)
+    } catch {
+      rejected = true
+    }
+    assert.isTrue(rejected)
+    assert.deepStrictEqual(await adapter.clearEmbeddingsOutsideActiveDimension(), [])
   })
 })

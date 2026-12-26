@@ -42,7 +42,7 @@ export service SqlMigrationStore {
   exclusive<A, E, R>(run: (transaction: MigrationTransaction) => A!E!R): A!(E | SqlMigrationFailed)!R
 }
 
-export effect function prepareSqlStore(desired: readonly SqlMigration[]) {
+export effect function prepareSqlStore(desired: readonly SqlMigration[], requireVector = true) {
   if (desired.some((migration, index) => migration.revision !== index + 1 || migration.checksum === "" || migration.sql === "")) {
     throw new SqlMigrationFailed({ reason: "invalid migration sequence" })
   }
@@ -56,7 +56,9 @@ export effect function prepareSqlStore(desired: readonly SqlMigration[]) {
       try transaction.apply(migration)
     }
     const settled = try transaction.ledger()
-    if (!sqlReady(settled, expected, try transaction.vectorInstalled(), try transaction.tenantPoliciesReady())) {
+    const vectorReady = requireVector ? try transaction.vectorInstalled() : true
+    const policiesReady = try transaction.tenantPoliciesReady()
+    if (!sqlReady(settled, expected, vectorReady, policiesReady)) {
       throw new SqlMigrationFailed({ reason: "schema, extension, or tenant policy is not ready" })
     }
     return settled
@@ -109,7 +111,7 @@ function clientTransaction(client: SqlQueryClient, tenantTables: readonly string
       return decoded[0]?.matched === 1
     },
     effect tenantPoliciesReady() {
-      const expected = [...new Set(tenantTables)]
+      const expected = [...new Set(tenantTables.map((table) => table.trim().toLowerCase()).filter((table) => table !== ""))]
       if (expected.length === 0) return true
       const result = try tryPromise({
         try: () => client.query(
@@ -143,7 +145,7 @@ export effect function prepareSqlClient(
         await tx.exec("CREATE TABLE IF NOT EXISTS eliza_plugin_sql_migrations (revision integer PRIMARY KEY, checksum text NOT NULL)")
         const transaction = clientTransaction(tx, tenantTables)
         const store: SqlMigrationStore.Shape = { exclusive: (run) => run(transaction) }
-        return await runPromise(Effect.provideService(prepareSqlStore(desired), SqlMigrationStore, store))
+        return await runPromise(Effect.provideService(prepareSqlStore(desired, ensureVectorExtension), SqlMigrationStore, store))
       }),
     catch: () => new SqlMigrationFailed({ reason: "SQL store preparation failed" }),
   })
