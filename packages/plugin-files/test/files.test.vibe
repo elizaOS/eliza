@@ -534,9 +534,14 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
       ]
       const read = try files.read("./notes//today.md")
       const binary = try files.read("notes/img.png", "base64")
+      try files.write("notes/today.md", "Hi")
+      const replaced = try files.read("notes/today.md")
+      const notes = try files.list("notes")
       const listed = try files.list("")
       try check(() => {
         assert.equal(read, "# Today")
+        assert.equal(replaced, "Hi")
+        assert.deepEqual([...notes].sort((a, b) => a.name.localeCompare(b.name)), [{ name: "img.png", type: "file" }, { name: "today.md", type: "file" }])
         assert.equal(binary, "iVBORw0KGgoAAAANSUhEUg==")
         assert.deepEqual(refusals.map((refusal) => refusal.reason), ["invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "outside_workspace", "outside_workspace", "invalid_path"])
         assert.deepEqual([...listed].sort((a, b) => a.name.localeCompare(b.name)), [{ name: "escape", type: "directory" }, { name: "notes", type: "directory" }])
