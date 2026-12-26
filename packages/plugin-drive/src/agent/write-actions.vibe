@@ -674,7 +674,7 @@ export const driveShareAction = defineAction(driveShare, {
       if (rawRole !== undefined && !validProposalRoles.has(rawRole)) {
         return { refused: "role must be reader, commenter, or writer." }
       }
-      const role = rawRole as DrivePermissionRole | undefined
+      const role = asked.accept ? rawRole as DrivePermissionRole | undefined : undefined
       const action = asked.accept ? "ACCEPT" : "DENY"
       const gate = await gateDriveWrite(tools, "OpHighRisk", asked, {
         operation: "resolve_access_proposal",
