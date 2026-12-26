@@ -1,0 +1,53 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Backend routing follows strict precedence while honoring operator allow-lists"
+import { assert, it } from "@effect/vitest"
+import { enforcePiProviderCredentialIsolation } from "../src/adapters.vibe"
+import { setOwnEnvEntry } from "../src/env-entries.vibe"
+import { forwardableSubAgentEnv } from "../src/security.vibe"
+
+const inheritedNames = ["__proto__", "constructor", "prototype", "toString", "hasOwnProperty", "valueOf", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__lookupGetter__"]
+
+it("lands every inherited name as an own enumerable entry", () => {
+  const record: Record<string, string> = {}
+  for (const name of inheritedNames) setOwnEnvEntry(record, name, `v-${name}`)
+  setOwnEnvEntry(record, "PATH", "/bin")
+  assert.deepStrictEqual(Object.keys(record).sort(), [...inheritedNames, "PATH"].sort())
+  for (const name of inheritedNames) {
+    assert.strictEqual(Object.hasOwn(record, name), true, name)
+    assert.strictEqual(record[name], `v-${name}`, name)
+  }
+  assert.strictEqual(Object.getPrototypeOf(record), Object.prototype)
+  assert.strictEqual(JSON.parse(JSON.stringify(record))["__proto__"], "v-__proto__")
+})
+
+it("overwrites an existing own entry under the exact name only", () => {
+  const record: Record<string, string> = {}
+  setOwnEnvEntry(record, "__proto__", "first")
+  setOwnEnvEntry(record, "__proto__", "second")
+  setOwnEnvEntry(record, " __proto__ ", "spaced")
+  setOwnEnvEntry(record, "__PROTO__", "upper")
+  assert.deepStrictEqual(Object.keys(record).sort(), [" __proto__ ", "__PROTO__", "__proto__"])
+  assert.strictEqual(record["__proto__"], "second")
+  assert.strictEqual(Object.getPrototypeOf(record), Object.prototype)
+})
+
+it("keeps a __proto__ host variable in the isolated Pi route environment", () => {
+  const sourceEnv = JSON.parse('{"__proto__":"host-value","PATH":"/bin","constructor":"c","CEREBRAS_API_KEY":"cb-live","ANTHROPIC_API_KEY":"ant-foreign"}') as Record<string, string>
+  const isolated = enforcePiProviderCredentialIsolation("cerebras-fast", sourceEnv)
+  assert.deepStrictEqual(Object.keys(isolated).sort(), ["CEREBRAS_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "PATH", "__proto__", "constructor"])
+  assert.strictEqual(isolated["__proto__"], "host-value")
+  assert.strictEqual(isolated.PATH, "/bin")
+  assert.strictEqual(isolated.constructor, "c")
+  assert.strictEqual(Object.hasOwn(isolated, "ANTHROPIC_API_KEY"), false)
+  assert.strictEqual(Object.getPrototypeOf(isolated), Object.prototype)
+})
+
+it("keeps a __proto__ override in the forwardable sub-agent environment", () => {
+  const overrides = JSON.parse('{"__proto__":"override-value","CUSTOM_FLAG":"1","GITHUB_TOKEN":"ghp_secret"}') as Record<string, string>
+  const forwarded = forwardableSubAgentEnv({ PATH: "/bin", GITHUB_TOKEN: "ghp_host" }, overrides)
+  assert.deepStrictEqual(Object.keys(forwarded).sort(), ["CUSTOM_FLAG", "PATH", "__proto__"])
+  assert.strictEqual(forwarded["__proto__"], "override-value")
+  assert.strictEqual(forwarded.CUSTOM_FLAG, "1")
+  assert.strictEqual(forwarded.PATH, "/bin")
+  assert.strictEqual(Object.hasOwn(forwarded, "GITHUB_TOKEN"), false)
+  assert.strictEqual(Object.getPrototypeOf(forwarded), Object.prototype)
+})

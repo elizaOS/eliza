@@ -1,0 +1,13 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Backend routing follows strict precedence while honoring operator allow-lists"
+// Environment records are rebuilt entry by entry from names the host or the
+// caller chose: the isolated Pi route environment, the forwardable sub-agent
+// environment and its overrides, and the adapter launch environment. A name
+// may literally be "__proto__" - it is a legal environment-variable name and
+// survives in the source record as an own entry - but a plain assignment
+// drops it instead of landing it, so the child process never receives the
+// variable the host set or the caller overrode. Every rebuilt environment
+// lands through this one writer, which always creates an own, enumerable
+// data entry under the exact name given.
+export function setOwnEnvEntry<T>(record: Record<string, T>, name: string, value: T): void {
+  Object.defineProperty(record, name, { value, enumerable: true, writable: true, configurable: true })
+}

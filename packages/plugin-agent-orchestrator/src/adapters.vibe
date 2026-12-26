@@ -56,6 +56,7 @@ import {
   type SubscriptionExecutionMode,
 } from "./types.vibe"
 import { launchSetting, subscriptionExecutionAuthorizationFromMetadata } from "./security.vibe"
+import { setOwnEnvEntry } from "./env-entries.vibe"
 
 export const KNOWN_ADAPTER_TYPES: ReadonlySet<KnownAdapterId> = new Set([
   "elizaos",
@@ -286,11 +287,11 @@ export function enforcePiProviderCredentialIsolation(
   for (const [key, value] of Object.entries(sourceEnv)) {
     if (value === undefined) continue
     if (PI_PROVIDER_CREDENTIAL_ENVS.includes(key) && key !== route.credentialEnv) continue
-    isolated[key] = value
+    setOwnEnvEntry(isolated, key, value)
   }
   const secret = sourceEnv[route.credentialEnv]
   if (secret) {
-    isolated[route.credentialEnv] = secret
+    setOwnEnvEntry(isolated, route.credentialEnv, secret)
     if (route.dialect === "anthropic-messages") {
       isolated.ANTHROPIC_BASE_URL = route.baseUrl
       isolated.ANTHROPIC_API_KEY = secret
@@ -570,7 +571,7 @@ export function adapterEnvironment(runtime: IAgentRuntime | undefined): Readonly
   const env = { ...readHostEnv() }
   for (const adapter of ORDERED_ADAPTER_IDS) {
     const key = `ELIZA_${adapter.toUpperCase().replaceAll("-", "_")}_ACP_COMMAND` as const
-    if (!env[key]?.trim()) env[key] = launchSetting(runtime, key)
+    if (!env[key]?.trim()) setOwnEnvEntry(env, key, launchSetting(runtime, key))
   }
   return env
 }

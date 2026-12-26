@@ -122,6 +122,7 @@ import {
   WorkspaceOperationError,
   type SubscriptionExecutionAuthorization,
 } from "./types.vibe"
+import { setOwnEnvEntry } from "./env-entries.vibe"
 
 export { randomHex }
 
@@ -203,10 +204,10 @@ export function forwardableSubAgentEnv(
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(sourceEnv)) {
     if (value === undefined || isDeniedSubAgentEnvKey(key)) continue
-    if (allowKeys.has(key)) out[key] = value
+    if (allowKeys.has(key)) setOwnEnvEntry(out, key, value)
   }
   for (const [key, value] of Object.entries(overrides)) {
-    if (!isDeniedSubAgentEnvKey(key)) out[key] = value
+    if (!isDeniedSubAgentEnvKey(key)) setOwnEnvEntry(out, key, value)
   }
   return out
 }
