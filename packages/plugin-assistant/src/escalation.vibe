@@ -63,7 +63,7 @@ export effect function changeEscalation(task: TaskRow, request: ReminderEscalati
     askedInApp: ascending(steps.filter((step) => step.channel === "in_app").map((step) => step.afterMinutes)),
     askedPush: ascending(steps.filter((step) => step.channel === "push").map((step) => step.afterMinutes)),
     replaceAll: request.replace === true,
-    askedQuiet: quietStart === undefined || quietEnd === undefined ? noQuiet : { tag: "QuietBetween", startMinute: quietStart, endMinute: quietEnd },
+    askedQuiet: quietStart === undefined || quietEnd === undefined || quietStart === quietEnd ? noQuiet : { tag: "QuietBetween", startMinute: quietStart, endMinute: quietEnd },
     quietGiven: quietHours !== undefined,
   })
   const zone = quietHours === undefined ? before?.quietZone ?? clock : clock
