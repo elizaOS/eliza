@@ -44,13 +44,17 @@ export service GraphStore {
 const GRAPH_CACHE_KEY = "eliza:relationships:graph"
 const decodeGraph = Schema.decodeUnknownOption(Schemas.RelationshipGraph)
 
-function snapshotFromGraph(graph: RelationshipGraph): GraphSnapshot {
+function copyGraph(graph: RelationshipGraph): RelationshipGraph {
   return {
-    entities: [...graph.entities],
-    edges: [...graph.edges],
-    identities: [...graph.identities],
+    entities: graph.entities.map((entity) => ({ ...entity })),
+    edges: graph.edges.map((edge) => ({ ...edge })),
+    identities: graph.identities.map((identity) => ({ ...identity })),
     revision: graph.revision,
   }
+}
+
+function snapshotFromGraph(graph: RelationshipGraph): GraphSnapshot {
+  return copyGraph(graph)
 }
 
 export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphStore.Shape {
@@ -64,7 +68,7 @@ export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphS
         throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
       }
       state = next
-      return state
+      return copyGraph(state)
     },
     effect merge(tenant: string, seenRevision: number, targetId: string, sourceIds: readonly string[], _edges: readonly GraphEdge[]) {
       if (state.revision !== seenRevision) return false
@@ -120,7 +124,7 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
         throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
       }
       try persist(next)
-      return next
+      return copyGraph(next)
     }),
     merge: (tenant, seenRevision, targetId, sourceIds, _edges) => lock.withPermits(1)(effect {
       const current = try load
