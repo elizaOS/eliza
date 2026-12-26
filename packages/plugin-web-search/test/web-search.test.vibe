@@ -462,6 +462,15 @@ describe("Authorized browser-first web search", () => {
                   readyState: "complete",
                   elements: snapshotLinks,
                 },
+                {
+                  complete: true,
+                  frameId: 1,
+                  url: "https://ads.example/banner",
+                  title: "Advertisement",
+                  text: "Ad iframe text",
+                  readyState: "complete",
+                  elements: [],
+                },
               ],
             },
           },
@@ -479,8 +488,9 @@ describe("Authorized browser-first web search", () => {
 
     const res = await searchBrowserFirstWeb(runtime, "  train schedules  ")
     expect(res?.provider).toBe("browser")
-    const parsed = JSON.parse(res!.text) as { query: string; results: Array<{ url: string; title: string }>; browser: { tabId: string } }
+    const parsed = JSON.parse(res!.text) as { query: string; answer?: string; results: Array<{ url: string; title: string }>; browser: { tabId: string } }
     expect(parsed.query).toBe("train schedules")
+    expect(parsed.answer).toBe("Rail Schedules departure times")
     expect(parsed.browser.tabId).toBe("42")
     expect(parsed.results).toHaveLength(2)
     expect(parsed.results[0]).toMatchObject({ url: "https://rail.example/schedules", title: "Rail Schedules" })
