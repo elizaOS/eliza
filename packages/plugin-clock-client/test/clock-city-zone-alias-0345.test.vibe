@@ -1,0 +1,11 @@
+// spec/clock/world.md, "Story: Track times around the world"
+import { assert, it } from "@effect/vitest"
+import { cityForZone } from "../src/cities.vibe"
+
+it("a city is found by the time-zone alias its zone also answers to", () => {
+  assert.strictEqual(cityForZone("Asia/Calcutta", "Mumbai")?.city, "Mumbai")
+  assert.strictEqual(cityForZone("US/Eastern", "New York")?.city, "New York")
+  assert.strictEqual(cityForZone("Asia/Kolkata", "Mumbai")?.city, "Mumbai")
+  assert.strictEqual(cityForZone("America/St_Johns", "St Johns")?.city, "St. John's")
+  assert.strictEqual(cityForZone("Not/AZone", "Mumbai")?.city, "Mumbai")
+})
