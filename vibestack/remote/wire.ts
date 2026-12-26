@@ -228,9 +228,14 @@ function isRunRequest(run: unknown): run is RunRequest {
     && isRecord(run.needs) && isLifetime(run.needs.lifetime);
 }
 
+/** A ref under refs/vs/ git itself would accept: no empty, dot-led, dot-ended or .lock component, and no ".." anywhere. */
+const isVsRef = (ref: unknown): ref is string => typeof ref === "string" && ref.startsWith("refs/vs/")
+  && ref.split("/").every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".") && !part.endsWith(".lock")
+    && !part.includes("..") && /^[A-Za-z0-9._-]+$/.test(part));
+
 function toBox(frame: Record<string, unknown>): ToBox {
   if (frame.t === "start" && isRunRequest(frame.run)) return { t: "start", run: frame.run };
-  if (frame.t === "pushed" && isSha(frame.state) && typeof frame.ref === "string" && /^refs\/vs\/[A-Za-z0-9._/-]+$/.test(frame.ref)) return { t: "pushed", state: frame.state, ref: frame.ref };
+  if (frame.t === "pushed" && isSha(frame.state) && isVsRef(frame.ref)) return { t: "pushed", state: frame.state, ref: frame.ref };
   if (frame.t === "stdin" && typeof frame.data === "string") return { t: "stdin", data: frame.data };
   if (frame.t === "stdin-end") return { t: "stdin-end" };
   if (frame.t === "token" && (frame.token === null || typeof frame.token === "string")) return { t: "token", token: frame.token };
