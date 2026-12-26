@@ -51,13 +51,48 @@ export function modalityForModelType(
     : undefined
 }
 
-export const SECRET_SWAP_SKIP_MODEL_TYPES: ReadonlySet<string> = new Set([
+function createReadonlyModelTypeSet(
+  values: readonly string[],
+): ReadonlySet<string> {
+  const backing = new Set(values)
+  const view: ReadonlySet<string> = Object.freeze({
+    get size(): number {
+      return backing.size
+    },
+    has(value: string): boolean {
+      return backing.has(value)
+    },
+    forEach(
+      callbackfn: (value: string, value2: string, set: ReadonlySet<string>) => void,
+      thisArg?: unknown,
+    ): void {
+      for (const value of backing) {
+        callbackfn.call(thisArg, value, value, view)
+      }
+    },
+    entries(): SetIterator<[string, string]> {
+      return backing.entries()
+    },
+    keys(): SetIterator<string> {
+      return backing.keys()
+    },
+    values(): SetIterator<string> {
+      return backing.values()
+    },
+    [Symbol.iterator](): SetIterator<string> {
+      return backing[Symbol.iterator]()
+    },
+  })
+  return view
+}
+
+export const SECRET_SWAP_SKIP_MODEL_TYPES: ReadonlySet<string> = createReadonlyModelTypeSet([
   ModelType.TRANSCRIPTION,
   ModelType.AUDIO,
   ModelType.VIDEO,
 ])
 
-export const PII_SWAP_SKIP_MODEL_TYPES: ReadonlySet<string> = new Set([
+export const PII_SWAP_SKIP_MODEL_TYPES: ReadonlySet<string> = createReadonlyModelTypeSet([
   ModelType.TRANSCRIPTION,
   ModelType.AUDIO,
   ModelType.VIDEO,
@@ -67,7 +102,7 @@ export const PII_SWAP_SKIP_MODEL_TYPES: ReadonlySet<string> = new Set([
   ModelType.PII_SCRUB,
 ])
 
-export const LLM_MODE_OVERRIDE_MODEL_TYPES: ReadonlySet<string> = new Set([
+export const LLM_MODE_OVERRIDE_MODEL_TYPES: ReadonlySet<string> = createReadonlyModelTypeSet([
   ModelType.TEXT_NANO,
   ModelType.TEXT_SMALL,
   ModelType.TEXT_MEDIUM,
