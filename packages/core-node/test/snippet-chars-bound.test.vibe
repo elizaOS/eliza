@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSnippetChars } from "../src/media/fetch.vibe"
+
+it("NaN snippet maximum falls back to the default", () => {
+  assert.strictEqual(boundedSnippetChars(Number.NaN, 200), 200)
+  assert.strictEqual(boundedSnippetChars(Number.POSITIVE_INFINITY, 200), 200)
+  assert.strictEqual(boundedSnippetChars(undefined, 200), 200)
+  assert.strictEqual(boundedSnippetChars(50, 200), 50)
+})

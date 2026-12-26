@@ -191,11 +191,15 @@ function parseContentDispositionFileName(
   return undefined
 }
 
+export function boundedSnippetChars(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 effect function readErrorBodySnippet(
   res: Response,
   maxChars = 200,
 ) {
-  return Effect.catchDefect(snippetOf(res, maxChars), () => succeed(undefined)) catch () => undefined
+  return Effect.catchDefect(snippetOf(res, boundedSnippetChars(maxChars, 200)), () => succeed(undefined)) catch () => undefined
 }
 export const readErrorBodySnippetPromise = promised(readErrorBodySnippet)
 
