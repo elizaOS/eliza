@@ -1,0 +1,29 @@
+import { assert, it } from "@effect/vitest"
+import type { AppBlockerPlugin } from "@elizaos/capacitor-appblocker"
+import type { WebsiteBlockerPlugin } from "@elizaos/capacitor-websiteblocker"
+import { createNativeFocusBackend } from "../src/focus.vibe"
+
+it.effect("a focus block whose expiry is not a finite time is not applied", () =>
+  effect {
+    const durations: number[] = []
+    const app = {
+      blockApps: async (options: { readonly durationMinutes?: number }) => {
+        durations.push(options.durationMinutes ?? -1)
+        return { success: true, endsAt: null, blockedCount: 1 }
+      },
+    } as unknown as AppBlockerPlugin
+    const backend = createNativeFocusBackend(app, {} as WebsiteBlockerPlugin)
+    const block = (expiry: number) => ({
+      phase: "ApplyingBlock",
+      ownerId: "owner-1",
+      blockKind: "ApplicationBlock",
+      targets: ["com.slack"],
+      generation: 1,
+      expiry,
+    }) as never
+    assert.strictEqual(try backend.apply(block(Number.NaN)), false)
+    assert.strictEqual(try backend.apply(block(Number.POSITIVE_INFINITY)), false)
+    assert.strictEqual(try backend.apply(block(Number.NEGATIVE_INFINITY)), false)
+    assert.strictEqual(try backend.apply(block(60_000)), true)
+    assert.deepStrictEqual(durations, [1])
+  })
