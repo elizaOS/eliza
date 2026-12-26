@@ -6,6 +6,14 @@ import { type BackoffPolicy, computeBackoff, type RetryConfig, resolveRetryConfi
 import { acquirePermit, disposeTaskDrain, Semaphore, startTaskDrain, TaskDrain, updateTaskDrainInterval } from "./task-scheduling.vibe"
 import { asError } from "./errors.vibe"
 
+export function boundedBatchBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
+export function boundedBatchOptional(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) ? value : undefined
+}
+
 export interface DrainStats {
   batchSize: number
   remaining: number
@@ -211,13 +219,13 @@ export class BatchQueue<T> {
       batchSize: Number.isFinite(options.batchSize) ? Math.max(1, Math.floor(options.batchSize)) : 1,
       priorityQueue: new PriorityQueue<T>({
         getPriority: options.getPriority,
-        maxSize: options.maxSize,
+        maxSize: boundedBatchOptional(options.maxSize),
         onPressure: options.onPressure,
         onOverflowWarning: options.onOverflowWarning,
       }),
       batchProcessor: new BatchProcessor<T>({
-        maxParallel: options.maxParallel ?? 10,
-        maxRetriesAfterFailure: options.maxRetriesAfterFailure,
+        maxParallel: boundedBatchBound(options.maxParallel, 10),
+        maxRetriesAfterFailure: boundedBatchBound(options.maxRetriesAfterFailure, 3),
         retryPolicy: options.retryPolicy,
         process: options.process,
         onExhausted: options.onExhausted,
@@ -482,17 +490,17 @@ export class BatchProcessor<T> {
 
   constructor(options: BatchProcessorOptions<T>) {
     const resolved = resolveRetryConfig(
-      { attempts: (options.maxRetriesAfterFailure ?? 3) + 1, minDelayMs: 300, maxDelayMs: 30_000, jitter: 0 },
+      { attempts: boundedBatchBound(options.maxRetriesAfterFailure, 3) + 1, minDelayMs: 300, maxDelayMs: 30_000, jitter: 0 },
       options.retryPolicy,
     )
     this.state = {
       defaultMaxAttempts: resolved.attempts,
-      maxAttemptsCap: options.maxAttemptsCap,
+      maxAttemptsCap: boundedBatchOptional(options.maxAttemptsCap),
       policy: { initialMs: resolved.minDelayMs, maxMs: resolved.maxDelayMs, factor: 2, jitter: resolved.jitter },
       process: options.process,
       onExhausted: options.onExhausted,
       shouldRetry: options.shouldRetry ?? (() => true),
-      semaphore: new Semaphore(options.maxParallel),
+      semaphore: new Semaphore(boundedBatchBound(options.maxParallel, 10)),
     }
   }
 
