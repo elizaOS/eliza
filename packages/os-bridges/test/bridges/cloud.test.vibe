@@ -31,18 +31,21 @@ it.live('A cloud reply body that is not canonical base64 is a malformed reply, i
     { status: 200, grant: { id: "grant-1", size: 2, sha256: "0".repeat(64) } },
     { data: "AB=", done: true },
   )).request({ method: "GET", path })
-  const malformed = try promise(() => Promise.all(["A", "AB=", "ABC==", "ABCD=", "aGk", "AB==", "ABC="].map((body) => failure(() => read(body)))))
+  const malformed = try promise(() => Promise.all(["A", "AB=", "ABC==", "ABCD=", "aGk", "AB==", "ABC=", "AAB=", " aGVsbG8=", "aGVsbG8=\n"].map((body) => failure(() => read(body)))))
   const chunkMalformed = try failure(() => granted)
   const whole = try promise(() => read("aGVsbG8="))
   const empty = try promise(() => read(""))
   const oneByte = try promise(() => read("AA=="))
   const twoBytes = try promise(() => read("ABA="))
+  const oneByteBoundary = try promise(() => read("AQ=="))
+  const twoByteBoundary = try promise(() => read("AAA="))
+  const twoByteStep = try promise(() => read("AAE="))
   try Effect.try(() => {
     assert.deepStrictEqual(
       [...malformed, chunkMalformed].map((cause) => cause instanceof MalformedReply),
-      [true, true, true, true, true, true, true, true],
+      [true, true, true, true, true, true, true, true, true, true, true],
     )
     assert.deepStrictEqual([whole.status, [...whole.body], empty.status, empty.body.length], [200, [104, 101, 108, 108, 111], 200, 0])
-    assert.deepStrictEqual([[...oneByte.body], [...twoBytes.body]], [[0], [0, 16]])
+    assert.deepStrictEqual([[...oneByte.body], [...twoBytes.body], [...oneByteBoundary.body], [...twoByteBoundary.body], [...twoByteStep.body]], [[0], [0, 16], [1], [0, 0], [0, 1]])
   })
 })
