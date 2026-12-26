@@ -17,6 +17,7 @@ export interface GitHubDeviceFlowPublicStatus {
   readonly flowId: string
   readonly userCode: string
   readonly verificationUri: string
+  readonly verificationUriComplete?: string
   readonly phase: GithubDeviceState
   readonly expiresAt: number
   readonly nextPollAt: number
@@ -27,6 +28,7 @@ schema ProviderChallenge {
   readonly device_code: string
   readonly user_code: string
   readonly verification_uri: string
+  readonly verification_uri_complete?: string
   readonly expires_in: Schema.Int
   readonly interval: Schema.Int
 }
@@ -53,6 +55,15 @@ function verificationPage(uri: string): boolean {
   } catch { return false }
 }
 
+function completeVerificationPage(uri: string | undefined, userCode: string): string | undefined {
+  if (uri === undefined) return undefined
+  try {
+    const parsed = new URL(uri)
+    const codes = parsed.searchParams.getAll("user_code")
+    return parsed.protocol === "https:" && parsed.hostname === "github.com" && parsed.pathname === "/login/device" && !parsed.port && !parsed.hash && !parsed.username && !parsed.password && codes.length === 1 && codes[0] === userCode && [...parsed.searchParams.keys()].length === 1 ? uri : undefined
+  } catch { return undefined }
+}
+
 effect function githubDeviceForm(path: "/login/device/code" | "/login/oauth/access_token", form: URLSearchParams): unknown!GitHubDeviceConnectionFailed!HttpClient.HttpClient {
   const request = HttpClientRequest.post(`https://github.com${path}`).pipe(HttpClientRequest.acceptJson, HttpClientRequest.bodyText(form.toString(), "application/x-www-form-urlencoded"))
   const result = timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "15 seconds") catch effect () => { throw new GitHubDeviceConnectionFailed({ stage: "network" }) }
@@ -76,12 +87,13 @@ export effect function openGitHubDeviceFlow() {
   }
 }
 
-function recordPublicFlow(agentKey: string, userCode: string, verificationUri: string, state: GithubDeviceFlow): void {
+function recordPublicFlow(agentKey: string, userCode: string, verificationUri: string, verificationUriComplete: string | undefined, state: GithubDeviceFlow): void {
   if (state.phase === "GitHubDevicePending" || state.phase === "GitHubDevicePolling") {
     activeFlows.set(agentKey, {
       flowId: state.binding.flowId,
       userCode,
       verificationUri,
+      ...(verificationUriComplete === undefined ? {} : { verificationUriComplete }),
       phase: state.phase,
       expiresAt: state.expiresAt,
       nextPollAt: state.nextPollAt,
@@ -98,16 +110,18 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
   if (agentKey.trim() === "" || clientId === "") throw new GitHubDeviceConnectionFailed({ stage: "configuration" })
   const challenge = try Schema.decodeUnknownEffect(ProviderChallenge)(try githubDeviceForm("/login/device/code", new URLSearchParams({ client_id: clientId, scope: "repo read:user notifications" })))
   if (challenge.device_code === "" || challenge.user_code === "" || challenge.expires_in <= 0 || challenge.interval <= 0 || !verificationPage(challenge.verification_uri)) throw new GitHubDeviceConnectionFailed({ stage: "challenge" })
+  const verificationUriComplete = completeVerificationPage(challenge.verification_uri_complete, challenge.user_code)
   const deviceCode = Redacted.make(challenge.device_code)
   const binding = { flowId: try Effect.try(() => freshGitHubFlowId()), agentKey }
   const model = try openGitHubDeviceFlow()
   const now = try Clock.currentTimeMillis
   const started = try model.start(binding, now, now + challenge.expires_in * 1000, challenge.interval, From.deviceHost)
-  recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, started.state)
+  recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, verificationUriComplete, started.state)
   return {
     flowId: binding.flowId,
     userCode: challenge.user_code,
     verificationUri: challenge.verification_uri,
+    verificationUriComplete,
     expiresInSeconds: challenge.expires_in,
     effect poll(flowId: string, authenticatedAgent: string) {
       if (binding.flowId !== flowId || binding.agentKey !== authenticatedAgent) throw new GitHubDeviceConnectionFailed({ stage: "unknown-flow" })
@@ -115,7 +129,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
       const nowMs = try Clock.currentTimeMillis
       if (enabled(before, { type: "expireGitHubDevice", nowMs }, "GitHubDeviceHost")) {
         const expired = try model.expire(nowMs, From.deviceHost)
-        recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, expired.state)
+        recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, verificationUriComplete, expired.state)
       }
       const current = try model.state()
       if (current.phase === "GitHubDeviceExpired") return { status: "expired" as const }
@@ -124,7 +138,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
       const poll = { type: "pollGitHubDevice" as const, binding, nowMs }
       if (!enabled(current, poll, "GitHubDeviceHost")) return { status: "pending" as const, retryAfterSeconds: Math.max(1, Math.ceil((current.nextPollAt - nowMs) / 1000)) }
       const polled = try model.poll(binding, nowMs, From.deviceHost)
-      recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, polled.state)
+      recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, verificationUriComplete, polled.state)
       const response = (effect {
         const message = try githubDeviceForm("/login/oauth/access_token", new URLSearchParams({ client_id: clientId, device_code: Redacted.value(deviceCode), grant_type: "urn:ietf:params:oauth:grant-type:device_code" }))
         return try Schema.decodeUnknownEffect(ProviderObservation)(message)
@@ -162,7 +176,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
         observation = response === undefined ? "GitHubDeviceTransportFailure" : response.error === "authorization_pending" ? "GitHubDeviceStillPending" : response.error === "slow_down" ? "GitHubDeviceSlowDown" : response.error === "access_denied" ? "GitHubDeviceAccessDenied" : response.error === "expired_token" ? "GitHubDeviceCodeExpired" : "GitHubDeviceInvalid"
       }
       const done = try model.observe(binding, nowMs, observation, From.deviceAdapter)
-      recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, done.state)
+      recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, verificationUriComplete, done.state)
       if (done.state.phase === "GitHubDeviceComplete" && login) return { status: "complete" as const, login }
       if (done.state.phase === "GitHubDeviceDenied") return { status: "denied" as const }
       if (done.state.phase === "GitHubDeviceExpired") return { status: "expired" as const }
