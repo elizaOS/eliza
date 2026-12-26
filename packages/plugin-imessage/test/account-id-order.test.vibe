@@ -1,0 +1,96 @@
+// spec/imessage/index.md, "iMessage direct and group access differ, and passive connectors send no automatic reply"
+import { assert, it } from "@effect/vitest"
+import {
+  compareIMessageAccountIds,
+  listIMessageAccountIds,
+  resolveDefaultIMessageAccountId,
+} from "../src/accounts.vibe"
+
+function permutations<T>(rows: T[]): T[][] {
+  if (rows.length <= 1) return [rows]
+  return rows.flatMap((one, at) =>
+    permutations([...rows.slice(0, at), ...rows.slice(at + 1)]).map((rest) => [one, ...rest]))
+}
+
+function runtimeWithAccounts(ids: string[]) {
+  return {
+    character: {
+      settings: {
+        imessage: {
+          accounts: Object.fromEntries(ids.map((id) => [id, {}])),
+        },
+      },
+    },
+    getSetting: () => undefined,
+  } as never
+}
+
+// Ids the locale collator calls equal in pairs: composed vs decomposed
+// accents, Kelvin sign vs K, Ohm sign vs Omega, Angstrom sign vs A-ring.
+// All can be distinct config keys at once, and a locale-only comparator
+// keeps whichever order the config listed them in.
+const tied = ["K", "\u212a", "\u03a9", "\u2126", "\u00e9", "e\u0301"]
+const tiedPairs = [
+  ["e\u0301", "\u00e9"],
+  ["K", "\u212a"],
+  ["\u03a9", "\u2126"],
+  ["\u00c5", "\u212b"],
+  ["cafe\u0301", "caf\u00e9"],
+] as const
+
+it("lists collator-equal account ids the same however the config orders its keys", () => {
+  const orders = new Set(
+    permutations(tied).map((keys) => listIMessageAccountIds(runtimeWithAccounts(keys)).join("|")),
+  )
+  assert.strictEqual(orders.size, 1)
+})
+
+it("picks the same default account however the config orders collator-equal keys", () => {
+  for (const [first, second] of tiedPairs) {
+    const forward = resolveDefaultIMessageAccountId(runtimeWithAccounts([first, second]))
+    const reversed = resolveDefaultIMessageAccountId(runtimeWithAccounts([second, first]))
+    assert.strictEqual(forward, first)
+    assert.strictEqual(reversed, first)
+  }
+  const defaults = new Set(
+    permutations(tied).map((keys) => resolveDefaultIMessageAccountId(runtimeWithAccounts(keys))),
+  )
+  assert.strictEqual(defaults.size, 1)
+})
+
+it("puts exactly one of two collator-equal ids first, by exact id", () => {
+  for (const [first, second] of tiedPairs) {
+    assert.strictEqual(first.localeCompare(second), 0)
+    assert.strictEqual(Math.sign(compareIMessageAccountIds(first, second)), -1)
+    assert.strictEqual(Math.sign(compareIMessageAccountIds(second, first)), 1)
+  }
+  for (const first of tied) {
+    for (const second of tied) {
+      if (first === second) continue
+      assert.notStrictEqual(compareIMessageAccountIds(first, second), 0)
+      assert.strictEqual(
+        Math.sign(compareIMessageAccountIds(first, second)),
+        -Math.sign(compareIMessageAccountIds(second, first)),
+      )
+    }
+    assert.strictEqual(compareIMessageAccountIds(first, first), 0)
+  }
+})
+
+it("keeps locale order where the collator decides, and the default id still wins", () => {
+  assert.deepStrictEqual(listIMessageAccountIds(runtimeWithAccounts(["work", "personal"])), [
+    "personal",
+    "work",
+  ])
+  assert.deepStrictEqual(listIMessageAccountIds(runtimeWithAccounts(["banana", "apple"])), [
+    "apple",
+    "banana",
+  ])
+  assert.deepStrictEqual(listIMessageAccountIds(runtimeWithAccounts(["B", "a"])), ["a", "B"])
+  assert.strictEqual(
+    resolveDefaultIMessageAccountId(runtimeWithAccounts(["work", "default", "personal"])),
+    "default",
+  )
+  assert.deepStrictEqual(listIMessageAccountIds(runtimeWithAccounts([])), ["default"])
+  assert.deepStrictEqual(listIMessageAccountIds(runtimeWithAccounts(["only"])), ["only"])
+})
