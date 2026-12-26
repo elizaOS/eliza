@@ -1,0 +1,98 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
+import { assert, it } from "@effect/vitest"
+import {
+  signalAccountClient,
+  type SignalAccountFailure,
+  type SignalAccountReply,
+  type SignalAccountTransport,
+} from "../src/index.vibe"
+
+const row = (chat: string, extra: Record<string, unknown> = {}) => ({
+  chat, title: chat === "aci:alice" ? "Alice" : "Bob", kind: "DirectChat", unread: 1,
+  pinned: false, muted: false, archived: false, blocked: false,
+  requestState: "Accepted", safetyState: "Verified", disappearingSeconds: 0,
+  isMember: true, isAdmin: false, adminOnly: false, ...extra,
+})
+const group = (extra: Record<string, unknown> = {}) => row("group:team1", {
+  title: "Team", kind: "GroupV2", unread: 0, isAdmin: true,
+  members: [{ aci: "aci:alice", role: "member" }], ...extra,
+})
+const msg = (extra: Record<string, unknown> = {}) => ({
+  id: 42, chat: "aci:alice", senderId: "aci:alice", timestamp: 42000,
+  text: "hello needle", out: false, reactions: [], ...extra,
+})
+const page = (chats: unknown[], cursor = "") => ({ chats, cursor, found: chats.length, unread: 1, requests: 0, now: 1000 })
+
+it.effect("Signal client adopts an answer only for the chat, page, message, group, upload, policy, or proposal asked for", effect () => {
+  const capture = (work: unknown!SignalAccountFailure) =>
+    Effect.match(work, { onFailure: (failure) => failure._tag, onSuccess: () => "OK" })
+  const clientFor = (body: unknown) => {
+    const transport: SignalAccountTransport = {
+      request: () => Effect.succeed<SignalAccountReply>({ status: 200, body }),
+    }
+    return signalAccountClient(transport)
+  }
+  const invalid = "SignalAccountInvalid"
+
+  assert.strictEqual(try capture(clientFor(page([row("aci:alice", { archived: true })])).chats({ filter: "all" })), invalid)
+  assert.strictEqual(try capture(clientFor(page([row("aci:alice", { unread: 0 })])).chats({ filter: "unread" })), invalid)
+  assert.strictEqual(try capture(clientFor(page([row("aci:bob")])).chats({ query: "alice" })), invalid)
+  assert.strictEqual(try capture(clientFor(page([row("aci:alice", { lastMessage: msg({ chat: "aci:bob" }) })])).chats({})), invalid)
+  assert.strictEqual(try capture(clientFor(page([row("aci:alice"), row("aci:bob", { pinned: true })])).chats({})), invalid)
+  assert.strictEqual(try capture(clientFor(page([row("aci:alice")], "p:1")).chats({ cursor: "p:1" })), invalid)
+  assert.strictEqual(try capture(clientFor(page([row("aci:alice"), row("aci:bob")])).chats({ limit: 1 })), invalid)
+  assert.strictEqual((try clientFor(page([row("aci:alice", { pinned: true, lastMessage: msg() })], "p:1")).chats({ filter: "unread", query: "ali" })).chats.length, 1)
+  assert.strictEqual((try clientFor(page([row("aci:alice", { archived: true })])).chats({ filter: "archived" })).chats.length, 1)
+
+  const history = (messages: unknown[], cursor = "") => ({ messages, cursor, unread: 1, readUpTo: 42 })
+  assert.strictEqual(try capture(clientFor(history([msg({ chat: "aci:bob" })])).history("aci:alice")), invalid)
+  assert.strictEqual(try capture(clientFor(history([msg({ deletedForMe: true })])).history("aci:alice")), invalid)
+  assert.strictEqual(try capture(clientFor(history([msg()], "p:1")).history("aci:alice", "p:1")), invalid)
+  assert.strictEqual((try clientFor(history([msg()], "42000")).history("aci:alice", undefined, 1)).messages.length, 1)
+  const search = (messages: unknown[], chats: unknown[], cursor = "") => ({ messages, chats, cursor })
+  assert.strictEqual(try capture(clientFor(search([msg({ text: "other" })], [row("aci:alice")])).search("needle")), invalid)
+  assert.strictEqual(try capture(clientFor(search([msg({ chat: "aci:bob" })], [row("aci:bob")])).search("needle", "aci:alice")), invalid)
+  assert.strictEqual(try capture(clientFor(search([msg()], [])).search("needle")), invalid)
+  assert.strictEqual((try clientFor(search([msg()], [row("aci:alice")], "p:1")).search(" NEEDLE ", "aci:alice")).messages.length, 1)
+
+  const sent = (extra: Record<string, unknown> = {}) => ({ outcome: "delivered", message: msg({ id: 43, senderId: "aci:self", text: "hi", out: true, ...extra }) })
+  assert.strictEqual(try capture(clientFor(sent({ chat: "aci:bob" })).send("aci:alice", "hi")), invalid)
+  assert.strictEqual(try capture(clientFor(sent({ text: "other" })).send("aci:alice", "hi")), invalid)
+  assert.strictEqual(try capture(clientFor({ outcome: "delivered" }).send("aci:alice", "hi")), invalid)
+  assert.strictEqual(try capture(clientFor(sent({ replyTo: 41 })).reply("aci:alice", 42, "hi")), invalid)
+  assert.strictEqual(try capture(clientFor(sent({ forwarded: false })).forward("aci:alice", "aci:alice", 42)), invalid)
+  assert.strictEqual(try capture(clientFor(sent({ id: 41, reactions: [{ emoji: "+1", count: 1, chosen: true }] })).react("aci:alice", 42, "+1")), invalid)
+  assert.strictEqual(try capture(clientFor(sent({ id: 42, reactions: [{ emoji: "+1", count: 1, chosen: true }] })).react("aci:alice", 42, "")), invalid)
+  assert.strictEqual(try capture(clientFor(sent({ id: 42 })).edit("aci:alice", 42, "changed")), invalid)
+  assert.strictEqual((try clientFor(sent({ attachments: [{ id: "att-1", mime: "image/png", size: 3 }] })).send("aci:alice", "hi", undefined, ["att-1"])).outcome, "delivered")
+  assert.strictEqual((try clientFor({ outcome: "not-delivered", reason: "offline" }).send("aci:alice", "hi")).outcome, "not-delivered")
+
+  assert.strictEqual(try capture(clientFor({ chat: "aci:bob", unread: 0, readUpTo: 42 }).markRead("aci:alice", 42)), invalid)
+  assert.strictEqual(try capture(clientFor({ chat: "aci:alice", unread: 2, readUpTo: 42 }).markRead("aci:alice", 42)), invalid)
+  assert.strictEqual((try clientFor({ chat: "aci:alice", unread: 3, readUpTo: 0 }).markRead("aci:alice", 42)).readUpTo, 0)
+  const safety = (extra: Record<string, unknown> = {}) => ({ chat: "aci:alice", digits60: "0".repeat(60), fingerprint: "fp", state: "Verified", ...extra })
+  assert.strictEqual(try capture(clientFor(safety({ chat: "aci:bob" })).safetyNumber("aci:alice")), invalid)
+  assert.strictEqual(try capture(clientFor(safety({ state: "Changed" })).verifySafetyNumber("aci:alice")), invalid)
+  assert.strictEqual((try clientFor(safety()).verifySafetyNumber("aci:alice")).state, "Verified")
+  assert.strictEqual(try capture(clientFor(group({ chat: "group:other" })).updateGroup("group:team1", { title: "Team" })), invalid)
+  assert.strictEqual(try capture(clientFor(group()).addGroupMembers("group:team1", ["aci:carol"])), invalid)
+  assert.strictEqual(try capture(clientFor(group()).removeGroupMember("group:team1", "aci:alice")), invalid)
+  assert.strictEqual((try clientFor(group({ members: [{ aci: "aci:alice", role: "member" }, { aci: "aci:carol", role: "member" }] })).addGroupMembers("group:team1", ["aci:carol"])).chat, "group:team1")
+  assert.strictEqual(try capture(clientFor({ chat: "group:other", inviteLink: "signal-group-abc", enabled: true, requiresApproval: false }).setGroupInviteLink("group:team1", { enabled: true })), invalid)
+  assert.strictEqual(try capture(clientFor({ chat: "group:team1", inviteLink: "", enabled: true, requiresApproval: false }).setGroupInviteLink("group:team1", { enabled: true })), invalid)
+  assert.strictEqual(try capture(clientFor({ chat: "aci:bob" }).front("aci:alice")), invalid)
+  try clientFor({ chat: "aci:alice" }).front("aci:alice")
+
+  const upload = { mime: "image/png" as const, base64: "aGVs bG8=", fileName: " pic.png ", voiceNote: true, caption: " cap " }
+  const receipt = { id: "att-1", mime: "image/png", base64: "aGVsbG8=", fileName: "pic.png", voiceNote: true, caption: "cap" }
+  assert.strictEqual(try capture(clientFor({ ...receipt, mime: "image/jpeg" }).uploadAttachment(upload)), invalid)
+  assert.strictEqual(try capture(clientFor({ ...receipt, base64: "aGVsbG8" }).uploadAttachment(upload)), invalid)
+  assert.strictEqual(try capture(clientFor({ ...receipt, id: " " }).uploadAttachment(upload)), invalid)
+  assert.strictEqual((try clientFor(receipt).uploadAttachment(upload)).id, "att-1")
+  const policy = { mode: "ProposalOnly" as const, autoChats: ["aci:alice"], allowAutoReact: false, undoWindowMs: 5000 }
+  assert.strictEqual(try capture(clientFor({ ...policy, autoChats: ["aci:bob"] }).updatePolicy(policy)), invalid)
+  assert.strictEqual((try clientFor(policy).updatePolicy(policy)).undoWindowMs, 5000)
+  assert.strictEqual(try capture(clientFor({ id: 8, told: "Delivered" }).approveProposal(7, 1)), invalid)
+  assert.strictEqual(try capture(clientFor({ id: 8, told: "Delivered" }).declineProposal(7)), invalid)
+  assert.strictEqual((try clientFor({ id: 7, told: "Delivered" }).undoAutoSend(7)).id, 7)
+})
