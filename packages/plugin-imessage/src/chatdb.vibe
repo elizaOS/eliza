@@ -703,11 +703,11 @@ export function parseChatsFromAppleScript(result: string): IMessageChat[] {
   if (listStyleMatches.length > 0) {
     for (const entry of listStyleMatches) {
       const chatIdentifier = entry[1] ?? ""
-      const displayName = entry[2]
+      const displayName = entry[2]?.trim() || undefined
       chats.push({
         chatId: chatIdentifier,
         chatType: chatIdentifier.includes(";+;") ? "group" : "direct",
-        displayName: displayName || undefined,
+        displayName,
         participants: [],
       })
     }
@@ -724,7 +724,7 @@ export function parseChatsFromAppleScript(result: string): IMessageChat[] {
     chats.push({
       chatId: chatIdentifier || "",
       chatType,
-      displayName: displayName || undefined,
+      displayName: displayName?.trim() || undefined,
       participants: [],
     })
   }
