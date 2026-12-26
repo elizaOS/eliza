@@ -1,0 +1,154 @@
+// spec/cloud/services/google/connection.md, "Story: Connect my Google account with the access I chose"; spec/cloud/services/google/connection.md, "The callback returns connected only with the grant stored, denied when the owner refused at Google, and failed otherwise, and an unconsumed attempt never returns to the app"
+import { assert, describe, it } from "@effect/vitest"
+import { landAccount } from "../src/identity/accounts.vibe"
+import { issueSession } from "../src/identity/sessions.vibe"
+import { decodeRegistration, disableClient, registerClient, updateClient } from "../src/native-clients/registry.vibe"
+import type { Tx } from "../src/store/connection.vibe"
+import { check, sql, testCloud, type TestCloud } from "./support/cloud.vibe"
+import { googleIdentityFake, visit } from "./support/google-identity-fake.ts"
+import { secrets } from "./support/profile.ts"
+
+const web = "https://www.staging.example.com"
+const connectReturn = `${web}/apps/native/google`
+const movedConnectReturn = `${web}/apps/native/google-v2`
+const native = {
+  clientId: "com.example.managed.browser",
+  environment: "staging" as const,
+  displayName: "Managed Browser App",
+  androidPackage: "com.example.managed.browser",
+  certFingerprints: ["E3:DC:37:EF:3F:94:F0:CB:F5:06:F2:6E:CD:F7:99:99:29:C2:B2:D0:53:D1:63:83:56:91:F7:C9:67:F6:7E:A5"],
+  signInReturn: `${web}/apps/native/sign-in`,
+  billingReturn: `${web}/apps/native/billing`,
+  connectReturn,
+  credentialTtlMs: 30 * 86_400_000,
+  nativeGoogle: true,
+  enabled: true
+}
+const googleScopeOrigin = "https://www.googleapis.com/auth/"
+const appState = "s".repeat(43)
+const redirectUrl = `${connectReturn}?state=${appState}`
+const person = { subject: "managed-browser-sub-1", email: "user@example.com", emailVerified: true, givenName: "Ada" }
+
+effect function openSession(cloud: TestCloud, email: string, now: number) {
+  return try cloud.inside(cloud.store.transaction(effect (tx: Tx) => {
+    const owner = try landAccount(tx, { method: "EmailSignIn", subject: email }, email, now)
+    const session = try issueSession(tx, { ...owner, assurance: "SingleFactor", accountCreated: owner.created, now })
+    return { ...owner, headers: { authorization: `Bearer ${session.accessToken}` } }
+  }))
+}
+
+describe("Managed Google browser connect client withdrawal during exchange", () => {
+  it.live("Disabling the native client during Google token exchange stores no grant and leaves no pending row", () => scoped(effect {
+    let onTokenExchange: (() => Promise<void>) | undefined
+    const google = try Effect.try(() => googleIdentityFake(secrets.GOOGLE_CLIENT_SECRET ?? ""))
+    const cloud = try testCloud({
+      mount: (fakes) => fakes.mount("/google/", async (request) => {
+        if (request.method === "POST" && request.path === "/token" && onTokenExchange !== undefined) {
+          const hook = onTokenExchange
+          onTokenExchange = undefined
+          await hook()
+        }
+        return google.handler(request)
+      })
+    })
+    const now = try Clock.currentTimeMillis
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => { try registerClient(tx, try decodeRegistration(native), now) }))
+    const caller = try openSession(cloud, "managed-disable@example.com", now)
+
+    try sync(() => {
+      google.signInAs(person)
+      google.managedScopes([`${googleScopeOrigin}userinfo.email`, `${googleScopeOrigin}gmail.readonly`])
+    })
+
+    const begun = try cloud.call("/api/v1/eliza/google/connect/initiate", {
+      json: { side: "owner", capabilities: ["google.gmail.triage"], redirectUrl },
+      headers: caller.headers
+    })
+    try check(() => assert.strictEqual(begun.status, 200))
+    const authUrl = (begun.body as { readonly authUrl: string }).authUrl
+    const provider = try tryPromise(() => visit(authUrl))
+    const callbackUrl = new URL(provider.location)
+
+    onTokenExchange = async () => {
+      await Effect.runPromise(cloud.inside(cloud.store.transaction((tx: Tx) => disableClient(tx, native.clientId, now + 1000))))
+    }
+
+    const answer = try tryPromise(() => visit(`${cloud.url}${callbackUrl.pathname}${callbackUrl.search}`))
+    const rows = try sql(cloud, "SELECT key, status, subject, tokens FROM google_connections WHERE user_id = $1", [caller.userId])
+    const status = try cloud.call("/api/v1/eliza/google/status", { headers: caller.headers })
+    try check(() => assert.deepStrictEqual({
+      callbackStatus: answer.status,
+      rows: rows.length,
+      connected: (status.body as { readonly connected: boolean }).connected
+    }, {
+      callbackStatus: 400,
+      rows: 0,
+      connected: false
+    }))
+  }), 120_000)
+
+  it.live("Updating connectReturn during Google token exchange neither overwrites an existing grant nor stores new scopes", () => scoped(effect {
+    let onTokenExchange: (() => Promise<void>) | undefined
+    const google = try Effect.try(() => googleIdentityFake(secrets.GOOGLE_CLIENT_SECRET ?? ""))
+    const cloud = try testCloud({
+      mount: (fakes) => fakes.mount("/google/", async (request) => {
+        if (request.method === "POST" && request.path === "/token" && onTokenExchange !== undefined) {
+          const hook = onTokenExchange
+          onTokenExchange = undefined
+          await hook()
+        }
+        return google.handler(request)
+      })
+    })
+    const now = try Clock.currentTimeMillis
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => { try registerClient(tx, try decodeRegistration(native), now) }))
+    const caller = try openSession(cloud, "managed-update@example.com", now)
+
+    const initialScopes = [`${googleScopeOrigin}userinfo.email`, `${googleScopeOrigin}gmail.readonly`]
+    try sync(() => {
+      google.signInAs(person)
+      google.managedScopes(initialScopes)
+    })
+    const first = try cloud.call("/api/v1/eliza/google/connect/initiate", {
+      json: { side: "owner", capabilities: ["google.gmail.triage"], redirectUrl },
+      headers: caller.headers
+    })
+    const firstProvider = try tryPromise(() => visit((first.body as { readonly authUrl: string }).authUrl))
+    const firstCb = new URL(firstProvider.location)
+    const firstAnswer = try tryPromise(() => visit(`${cloud.url}${firstCb.pathname}${firstCb.search}`))
+    try check(() => assert.strictEqual(firstAnswer.status, 302))
+    const before = (try sql(cloud, "SELECT key, status, granted_scopes, tokens FROM google_connections WHERE user_id = $1", [caller.userId]))[0]
+
+    try sync(() => {
+      google.managedScopes([...initialScopes, `${googleScopeOrigin}calendar.readonly`])
+    })
+    const second = try cloud.call("/api/v1/eliza/google/connect/initiate", {
+      json: { side: "owner", capabilities: ["google.gmail.triage", "google.calendar.read"], redirectUrl },
+      headers: caller.headers
+    })
+    const secondProvider = try tryPromise(() => visit((second.body as { readonly authUrl: string }).authUrl))
+    const secondCb = new URL(secondProvider.location)
+
+    onTokenExchange = async () => {
+      await Effect.runPromise(cloud.inside(cloud.store.transaction(effect (tx: Tx) => {
+        try updateClient(tx, try decodeRegistration({ ...native, connectReturn: movedConnectReturn }), now + 2000)
+      })))
+    }
+
+    const secondAnswer = try tryPromise(() => visit(`${cloud.url}${secondCb.pathname}${secondCb.search}`))
+    const afterRows = try sql(cloud, "SELECT key, status, granted_scopes, tokens FROM google_connections WHERE user_id = $1 ORDER BY key", [caller.userId])
+    try check(() => assert.deepStrictEqual({
+      callbackStatus: secondAnswer.status,
+      rowCount: afterRows.length,
+      sameKey: afterRows[0]?.key === before?.key,
+      sameTokens: afterRows[0]?.tokens === before?.tokens,
+      sameScopes: afterRows[0]?.granted_scopes
+    }, {
+      callbackStatus: 400,
+      rowCount: 1,
+      sameKey: true,
+      sameTokens: true,
+      sameScopes: before?.granted_scopes
+    }))
+  }), 120_000)
+})
