@@ -181,7 +181,7 @@ export effect function observeWakeTranscript(lease: () => WakeLease, forward: Ev
       const report = parsed.value
       const observation: WakeObservation = report.isFinal ? "FinalWakeTranscript" : "InterimWakeTranscript"
       if (mayReportWakeObservation(lease(), leaseId, observation)) {
-        forward({ ...report, segments: report.segments.map((segment) => ({ ...segment })) })
+        forward({ ...report, transcript: report.transcript.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, ""), segments: report.segments.map((segment) => ({ ...segment, text: segment.text.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "") })) })
       }
     })), (listener) => effect {
       retired = true
