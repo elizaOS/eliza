@@ -1,6 +1,18 @@
 // spec/reminders/lists.md, "Story: Import saved reminder lists into the agent"; spec/reminders/lists.md, "The saved document is imported once, exactly, and never over the current lists"; spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy"
 import { assert, it } from "@effect/vitest"
-import { remindersStoreId, remindersStoreText, remindersStoreDelivery, remindersStoreDirectory, remindersStoreOwner, remindersStoreValue } from "../src/store.vibe"
+import { ReminderRecords, reminderRecordsStore, remindersStore, remindersStoreId, remindersStoreText, remindersStoreDelivery, remindersStoreDirectory, remindersStoreOwner, remindersStoreValue } from "../src/store.vibe"
+import { createItem, emptyReminders } from "../src/document.vibe"
+
+module node {
+  import { mkdtempSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  /** @throws {never} */
+  export function scratch(): string {
+    return mkdtempSync(join(tmpdir(), "reminders-blank-store-"))
+  }
+}
+import { scratch } from node
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(remindersStoreText("\u200b"), undefined)
@@ -86,4 +98,39 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(remindersStoreId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
   assert.strictEqual(remindersStoreId("a\u200Bb"), undefined)
   assert.strictEqual(remindersStoreId("\uFE0F"), undefined)
+})
+
+it.effect("whitespace-padded ids round-trip through the delivery records and the stash", () => effect {
+  const dir = scratch()
+  const row = { ownerId: " owner-1 ", reminderId: " rem-padded ", scheduledAt: 1000, escalationAt: 2000, deliveryStatus: "ReminderPending" as const, attempt: 0 }
+  const result = try effect {
+    provide reminderRecordsStore(dir) {
+      const records = try ReminderRecords
+      const inserted = try records.insertMissing(row)
+      const duplicate = try records.insertMissing({ ...row, ownerId: "owner-1", reminderId: "rem-padded" })
+      const idsPadded = try records.idsForOwner(" owner-1 ")
+      const idsPlain = try records.idsForOwner("owner-1")
+      const pending = (try records.pendingForOwner(" owner-1 ")).map((entry) => ({ ownerId: entry.ownerId, reminderId: entry.reminderId }))
+      return { inserted, duplicate, idsPadded, idsPlain, pending }
+    }
+  }
+  const store = remindersStore({ stateDirectory: dir })
+  const item = createItem(emptyReminders(1000), 1000, { id: " rem-stash ", title: "Take pills" }).value
+  try store.stash(item)
+  const stashedPlain = try store.stashed("rem-stash")
+  const stashedPadded = try store.stashed(" rem-stash ")
+  try Effect.try(() => assert.deepStrictEqual(
+    { records: result, stashedPlainId: stashedPlain?.id, stashedPaddedId: stashedPadded?.id },
+    {
+      records: {
+        inserted: true,
+        duplicate: false,
+        idsPadded: ["rem-padded"],
+        idsPlain: ["rem-padded"],
+        pending: [{ ownerId: "owner-1", reminderId: "rem-padded" }],
+      },
+      stashedPlainId: "rem-stash",
+      stashedPaddedId: "rem-stash",
+    },
+  ))
 })

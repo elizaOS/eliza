@@ -331,19 +331,22 @@ export function reminderRecordsStore(stateDirectory: string): Layer.Layer<Remind
     idsForOwner: (ownerId) => lock.withPermits(1)(effect {
       if (remindersStoreOwner(ownerId) === undefined) return []
       const rows = try loadDeliveries()
-      return rows.filter((row) => remindersStoreDelivery(row) && row.ownerId === ownerId.trim()).map((row) => row.reminderId)
+      return rows.filter((row) => remindersStoreDelivery(row) && row.ownerId.trim() === ownerId.trim()).map((row) => row.reminderId.trim())
     }),
     insertMissing: (row) => lock.withPermits(1)(effect {
       if (!remindersStoreDelivery(row)) return false
+      const stored = { ...row, ownerId: row.ownerId.trim(), reminderId: row.reminderId.trim() }
       const rows = try loadDeliveries()
-      if (rows.some((existing) => existing.ownerId === row.ownerId && existing.reminderId === row.reminderId)) return false
-      try saveDeliveries([...rows, row])
+      if (rows.some((existing) => existing.ownerId.trim() === stored.ownerId && existing.reminderId.trim() === stored.reminderId)) return false
+      try saveDeliveries([...rows, stored])
       return true
     }),
     pendingForOwner: (ownerId) => lock.withPermits(1)(effect {
       if (remindersStoreOwner(ownerId) === undefined) return []
       const rows = try loadDeliveries()
-      return rows.filter((row) => remindersStoreDelivery(row) && row.ownerId === ownerId.trim() && (row.deliveryStatus === "ReminderPending" || row.deliveryStatus === "ReminderSnoozed"))
+      return rows
+        .filter((row) => remindersStoreDelivery(row) && row.ownerId.trim() === ownerId.trim() && (row.deliveryStatus === "ReminderPending" || row.deliveryStatus === "ReminderSnoozed"))
+        .map((row) => ({ ...row, ownerId: row.ownerId.trim(), reminderId: row.reminderId.trim() }))
     }),
   })
 }
@@ -424,15 +427,16 @@ export function remindersStore(options: RemindersStoreOptions): RemindersStore {
   }
 
   function stash(item: ReminderItem): void {
-    if (remindersStoreExactId(item.id) === undefined || remindersStoreValue(item.title) === undefined) return
-    deleted.delete(item.id)
-    deleted.set(item.id, item)
+    const id = remindersStoreExactId(item.id)
+    if (id === undefined || remindersStoreValue(item.title) === undefined) return
+    deleted.delete(id)
+    deleted.set(id, { ...item, id })
     for (const id of [...deleted.keys()].slice(0, Math.max(0, deleted.size - stashLimit))) deleted.delete(id)
   }
 
   function remember(before: RemindersSnapshot, after: RemindersSnapshot): void {
-    const remaining = new Set(after.items.map((item) => item.id))
-    for (const item of before.items) if (!remaining.has(item.id)) stash(item)
+    const remaining = new Set(after.items.map((item) => item.id.trim()))
+    for (const item of before.items) if (!remaining.has(item.id.trim())) stash(item)
   }
 
   effect function change<A>(work: (document: RemindersSnapshot, now: number) => Changed<A>): A!RemindersUnavailable {
