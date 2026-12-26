@@ -1,0 +1,27 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments"
+import { assert, it } from "@effect/vitest"
+import { mcpListServerId, mcpListServerText } from "../src/client.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(mcpListServerText("\u200b"), undefined)
+  assert.strictEqual(mcpListServerText("\u2800"), undefined)
+  assert.strictEqual(mcpListServerText("\uFFFC"), undefined)
+  assert.strictEqual(mcpListServerText("\u{16FE4}"), undefined)
+  assert.strictEqual(mcpListServerText("\u11A7"), undefined)
+  assert.strictEqual(mcpListServerText("\u11FF"), undefined)
+  assert.strictEqual(mcpListServerText("\u0301"), undefined)
+  assert.strictEqual(mcpListServerText("\uFFFF"), undefined)
+  assert.strictEqual(mcpListServerText("\uD800"), undefined)
+  assert.strictEqual(mcpListServerText("\uE000"), undefined)
+  assert.strictEqual(mcpListServerText("\u0378"), undefined)
+  assert.strictEqual(mcpListServerText("e\u0301"), "e\u0301")
+  assert.strictEqual(mcpListServerText("report\u200b"), "report")
+  assert.strictEqual(mcpListServerText("Ana \u0301"), "Ana")
+})
+
+it("list or call no MCP tools for a blank-rendering server id", () => {
+  assert.strictEqual(mcpListServerId("server-1"), "server-1")
+  assert.strictEqual(mcpListServerId("\u200b"), undefined)
+  assert.strictEqual(mcpListServerId("server\u200b-1"), undefined)
+  assert.strictEqual(mcpListServerId("server-1 \u0301"), undefined)
+})
