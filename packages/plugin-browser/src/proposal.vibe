@@ -4,14 +4,12 @@ import { decodeBrowserPage, type BrowserPage, type CheckedOperation, type Device
 import type { DeviceProposalFamily, DeviceTurn, Grounding, NegotiatedDevice, ProposalForm, ProposalText } from "@elizaos/agent-host"
 import { refusalReply, type BrowserRefusal, type RefusalReply } from "../gen/browser__control.effect.vibe"
 import { openBound, opensInNewTab } from "../gen/browser__requestGrounding.effect.vibe"
-import { BROWSER_HISTORY_ACTIONS, BROWSER_RELOAD_WITHHELD_REFUSAL, browserCloseAnswer, browserControlBound, browserControlCapabilityAvailable, browserHistoryHome, besideBrowserOpen, browserWithheldReload, browserNavigationAvailable, browserReopenRefused, type BrowserControlOperation, type BrowserControlType, browserDestinationMatches, browserSearchQueryMatches, containsWebAddress, directBrowserDestination, directBrowserSearchQuery, directBrowserSiteSearch, groundBrowserDestination, groundBrowserSearchQuery, reviewableBrowserDestination, spokenBrowserOpen, typedBrowserWords } from "@elizaos/plugin-browser-client"
+import { BROWSER_HISTORY_ACTIONS, BROWSER_OPERATION_TYPES, BROWSER_RELOAD_WITHHELD_REFUSAL, browserCloseAnswer, browserControlBound, browserControlCapabilityAvailable, browserHistoryHome, besideBrowserOpen, browserWithheldReload, browserNavigationAvailable, browserReopenRefused, type BrowserControlOperation, type BrowserControlType, browserDestinationMatches, browserSearchQueryMatches, containsWebAddress, directBrowserDestination, directBrowserSearchQuery, directBrowserSiteSearch, groundBrowserDestination, groundBrowserSearchQuery, reviewableBrowserDestination, spokenBrowserOpen, typedBrowserWords } from "@elizaos/plugin-browser-client"
 import { browserContext } from "./native-browser.vibe"
 
-type BrowserProposalType = "browser_navigate" | BrowserControlType
+type BrowserProposalType = (typeof BROWSER_OPERATION_TYPES)[number]
 
-export const BROWSER_PROPOSAL_TYPES: readonly BrowserProposalType[] = [
-  "browser_navigate", "browser_search", "browser_tab_new", "browser_tab_switch", "browser_tab_close", "browser_tabs_show", "browser_find", "browser_history",
-]
+export const BROWSER_PROPOSAL_TYPES: readonly BrowserProposalType[] = [...BROWSER_OPERATION_TYPES]
 
 const NAVIGATE_GUIDANCE = 'browser_navigate: open an https URL now when owner asks to open/visit a typed address (spoken "dot" -> "."), an exact carried browserPage link url, or a named site\'s known https URL (links & untyped URLs require review). Use this, not open_view browser/VIEWS/browser_tab_new. Never for deferred, hypothetical, questioned, past, reported, or negated mentions; never claim page loaded or content.'
 const NEW_TAB_GUIDANCE = 'Open a URL in a new tab ("make a new tab and go to example.com") with one browser_navigate newTab=true, never browser_tab_new before it.'

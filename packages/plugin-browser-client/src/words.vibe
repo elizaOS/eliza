@@ -1,0 +1,101 @@
+// spec/browser/control.md, "Story: Propose a Browser control in my own words"; spec/browser/control.md, "Story: Offer only the Browser controls my phone negotiated"; spec/browser/control.md, "A control is reviewed only on the unlocked phone, and closing a tab always waits for that review"
+//
+// One reader for the words a Browser operation names. The control
+// type was matched exactly against "browser_search",
+// "browser_tab_new", "browser_tab_switch", "browser_tab_close",
+// "browser_tabs_show", "browser_find" and "browser_history", the
+// navigate type exactly against "browser_navigate", and a history
+// action exactly against "back", "forward", "reload" and "stop" --
+// so a proposal naming "Browser_Tab_Close", "browser-tab-close" or
+// "browserTabClose" was refused as naming no control at all, and a
+// history move naming "Reload." was refused instead of moving the
+// tab it named. Words are folded for case, camel-case humps,
+// padding, separators, trailing stops and fullwidth spellings
+// before the table lookup; invisible characters neither hide a
+// word nor invent one. Only a spelling of a word already named
+// reads as that word: no synonym or plural is widened in ("close",
+// "tabs_show", "go_back" and "refresh" still name nothing), a
+// negated or unknown word still names nothing, and a body naming
+// an unknown type or action is left exactly as written so it is
+// refused exactly as before. What an operation may then do is
+// unchanged: each control still needs its negotiated capability,
+// and closing a tab still waits for its review.
+
+export const BROWSER_CONTROL_TYPES = ["browser_search", "browser_tab_new", "browser_tab_switch", "browser_tab_close", "browser_tabs_show", "browser_find", "browser_history"] as const
+
+export type BrowserControlType = (typeof BROWSER_CONTROL_TYPES)[number]
+
+export const BROWSER_NAVIGATE_TYPE = "browser_navigate" as const
+
+export const BROWSER_OPERATION_TYPES = [BROWSER_NAVIGATE_TYPE, ...BROWSER_CONTROL_TYPES] as const
+
+export type BrowserOperationType = (typeof BROWSER_OPERATION_TYPES)[number]
+
+export const BROWSER_HISTORY_ACTIONS = ["back", "forward", "reload", "stop"] as const
+
+export type BrowserHistoryAction = (typeof BROWSER_HISTORY_ACTIONS)[number]
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldBrowserWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+function tableOf<T extends string>(words: readonly T[]): ReadonlyMap<string, T> {
+  return new Map(words.map((word) => [foldBrowserWord(word), word] as const))
+}
+
+const controlWords = tableOf(BROWSER_CONTROL_TYPES)
+const operationWords = tableOf(BROWSER_OPERATION_TYPES)
+const historyWords = tableOf(BROWSER_HISTORY_ACTIONS)
+
+export function readBrowserControlType(value: unknown): BrowserControlType | null {
+  return controlWords.get(foldBrowserWord(value)) ?? null
+}
+
+export function readBrowserOperationType(value: unknown): BrowserOperationType | null {
+  return operationWords.get(foldBrowserWord(value)) ?? null
+}
+
+export function readBrowserHistoryAction(value: unknown): BrowserHistoryAction | null {
+  return historyWords.get(foldBrowserWord(value)) ?? null
+}
+
+// A Browser operation body with its type -- and, for a history
+// move, its action -- written the canonical way, so a proposal
+// naming "Browser_Tab_Close" or a history move naming "Reload."
+// reaches the same parse, the same negotiated-capability check
+// and, for a close, the same review as the exact spelling. A body
+// naming no known type or action is returned untouched and
+// refused exactly as before.
+export function withCanonicalBrowserWords(body: unknown): unknown {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return body
+  const record = body as Record<string, unknown>
+  const type = readBrowserOperationType(record.type)
+  const action = type === "browser_history" ? readBrowserHistoryAction(record.action) : null
+  if ((type === null || type === record.type) && (action === null || action === record.action)) return body
+  return {
+    ...record,
+    ...(type === null ? {} : { type }),
+    ...(action === null ? {} : { action }),
+  }
+}
