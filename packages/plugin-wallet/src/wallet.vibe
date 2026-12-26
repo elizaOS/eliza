@@ -607,10 +607,13 @@ function walletSpend(base: WalletCustody) {
     let spentToday = 0n
     let reservedToday = 0n
     let autonomousTradesToday = 0
+    const evmToken = (value: string) => /^0x[0-9a-fA-F]{40}$/.test(value)
+    const sameAsset = (rowAsset: string) => rowAsset === asset ||
+      (net.family === "EvmWallet" && evmToken(rowAsset) && evmToken(asset) && rowAsset.toLowerCase() === asset.toLowerCase())
     for (const row of rows) {
       if (row.reservedAt < dayStart) continue
       if (row.autonomous === true) autonomousTradesToday += 1
-      if (row.family !== net.name || row.chainId !== net.chainId || row.asset !== asset || row.status === "failed") continue
+      if (row.family !== net.name || row.chainId !== net.chainId || !sameAsset(row.asset) || row.status === "failed") continue
       const amount = try parseAtomic(row.atomicUnits, "A journaled spend amount could not be read.")
       globalUsed += amount
       if ((row.service ?? defaultService) === service) {
