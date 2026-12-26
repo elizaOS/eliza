@@ -314,4 +314,35 @@ final class OnDeviceIntelligenceTests: XCTestCase {
         XCTAssertEqual(sMid.delta, "")
         XCTAssertEqual(sMid.nextEmitted, "The slow brown fox jumps")
     }
+
+    func testParseToolCallResponseFindsEmbeddedJSONAfterProseBraces() {
+        let allowed = [IntelligenceToolDefinition(name: "notes_create", parametersJSON: "{}")]
+        let parsed = OnDeviceIntelligence.parseToolCallResponse(
+            #"Sure {draft} {"tool_calls":[{"name":"notes_create","arguments":{"title":"x"}}]}"#,
+            allowedTools: allowed
+        )
+        XCTAssertEqual(parsed.toolCalls.count, 1)
+        XCTAssertEqual(parsed.toolCalls.first?.name, "notes_create")
+        XCTAssertFalse(parsed.needsRetry)
+        // Unclosed prose brace before the envelope must not swallow it.
+        let unclosed = OnDeviceIntelligence.parseToolCallResponse(
+            #"Sure {draft: {"tool_calls":[{"name":"notes_create","arguments":{"title":"x"}}]}"#,
+            allowedTools: allowed
+        )
+        XCTAssertEqual(unclosed.toolCalls.count, 1)
+        XCTAssertEqual(unclosed.toolCalls.first?.name, "notes_create")
+        // Balanced prose wrapper around the envelope must not swallow it.
+        let wrapped = OnDeviceIntelligence.parseToolCallResponse(
+            #"Sure {note: {"tool_calls":[{"name":"notes_create","arguments":{"title":"x"}}]}}"#,
+            allowedTools: allowed
+        )
+        XCTAssertEqual(wrapped.toolCalls.count, 1)
+        XCTAssertEqual(wrapped.toolCalls.first?.name, "notes_create")
+        // Brace-heavy prose terminates without a spurious envelope.
+        let braceHeavy = OnDeviceIntelligence.parseToolCallResponse(
+            String(repeating: "{", count: 5000),
+            allowedTools: allowed
+        )
+        XCTAssertTrue(braceHeavy.toolCalls.isEmpty)
+    }
 }
