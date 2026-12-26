@@ -1,0 +1,10 @@
+// spec/core/receiptBindings.md, "Distinct bindings retain exact ordered receipt IDs and text"
+import { assert, it } from "@effect/vitest"
+import { bindEffectDelivery, effectDeliveryBindingProvesApplication } from "../src/runtime/effect-delivery.vibe"
+
+it("a blank receipt id proves no application", () => {
+  assert.strictEqual(effectDeliveryBindingProvesApplication(bindEffectDelivery({ text: "done", effectReceiptIds: [""] }, "done", [""], true)), false)
+  assert.strictEqual(effectDeliveryBindingProvesApplication(bindEffectDelivery({ text: "done", effectReceiptIds: ["  "] }, "done", ["  "], true)), false)
+  assert.strictEqual(effectDeliveryBindingProvesApplication(bindEffectDelivery({ text: "done", effectReceiptIds: ["receipt-1"] }, "done", ["receipt-1"], true)), true)
+  assert.strictEqual(effectDeliveryBindingProvesApplication(bindEffectDelivery({ text: "done", effectReceiptIds: [] }, "done", [], true)), false)
+})
