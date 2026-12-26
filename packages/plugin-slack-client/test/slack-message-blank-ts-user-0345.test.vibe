@@ -1,0 +1,14 @@
+// spec/slack/activity.md, "Each section lists the conversations it names"
+import { assert, it } from "@effect/vitest"
+import { SlackMessageWire } from "../src/wire.schema.vibe"
+
+it("no Slack message is shown stamped or authored by blanks", () => {
+  const message = { ts: "1700000000.000100", user: "U1", userName: "Ada", text: "hello", replyCount: 0, reactions: [], edited: false, own: false }
+  const decode = Schema.decodeUnknownOption(SlackMessageWire)
+  assert.isTrue(Option.isNone(decode({ ...message, ts: "" })))
+  assert.isTrue(Option.isNone(decode({ ...message, ts: "   " })))
+  assert.isTrue(Option.isNone(decode({ ...message, user: "" })))
+  assert.isTrue(Option.isNone(decode({ ...message, user: "\t" })))
+  assert.isTrue(Option.isSome(decode(message)))
+  assert.isTrue(Option.isSome(decode({ ...message, userName: "", text: "" })))
+})
