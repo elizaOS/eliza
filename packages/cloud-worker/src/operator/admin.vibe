@@ -151,9 +151,9 @@ effect function carryOut(handler: OperatorCommandHandler, flags: OperatorFlags, 
     if (verdict.tag === "Refused") return outcomeOf(verdict, [])
     return outcomeOf(verdict, try handler.run(tx, flags, now, verdict.tag, document))
   }
-  while (true) {
+  for (let attempt = 1; ; attempt += 1) {
     const outcome = store.transaction(run) catch effect (failure) => {
-      if (failure._tag !== "GrantRevocationMoved") throw failure
+      if (failure._tag !== "GrantRevocationMoved" || attempt >= 10) throw failure
       return undefined
     }
     if (outcome !== undefined) return outcome
