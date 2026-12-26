@@ -1,0 +1,72 @@
+// spec/health/index.md, "HEALTH_SUMMARY reads sleep, screen, and activity intervals for the owner"
+import { assert, describe, it } from "@effect/vitest"
+import type { UUID } from "@elizaos/core"
+import { createHealthPlugin } from "../src/index.vibe"
+
+const ownerId: UUID = "00000000-0000-4000-8000-0000000000aa"
+
+module node {
+  import { AgentRuntime, type UUID } from "@elizaos/core"
+
+  export class CacheBackedRuntime extends AgentRuntime {
+    readonly #cache = new Map<string, unknown>()
+
+    constructor(adminOwnerId: UUID) {
+      super({
+        character: {
+          name: "HealthDisposeTestAgent",
+          bio: ["Health dispose test agent"],
+          settings: { ELIZA_ADMIN_ENTITY_ID: adminOwnerId },
+        },
+      })
+    }
+
+    override getCache<T>(key: string): Promise<T | undefined> {
+      return Promise.resolve(this.#cache.get(key) as T | undefined)
+    }
+
+    override setCache<T>(key: string, value: T): Promise<boolean> {
+      this.#cache.set(key, value)
+      return Promise.resolve(true)
+    }
+
+    override deleteCache(key: string): Promise<boolean> {
+      return Promise.resolve(this.#cache.delete(key))
+    }
+  }
+
+  export function makeRuntime(adminOwnerId: UUID): AgentRuntime {
+    return new CacheBackedRuntime(adminOwnerId)
+  }
+}
+import { makeRuntime } from node
+
+describe("Health plugin lifecycle (spec/health/index.md, \"HEALTH_SUMMARY reads sleep, screen, and activity intervals for the owner\")", () => {
+  it.effect("Stops serving health routes once the started runtime is disposed", () => effect {
+    const runtime = try Effect.try(() => makeRuntime(ownerId))
+    const replacement = try Effect.try(() => makeRuntime(ownerId))
+    const plugin = createHealthPlugin()
+    const summaryRoute = plugin.routes.find((route) => route.path === "/api/health/summary")
+    const query = new Map([["fromMs", "0"], ["untilMs", "1000"]])
+
+    const beforeInit = try tryPromise(() => summaryRoute!.handler({ parameters: new Map(), query, body: undefined }))
+    if (plugin.init !== undefined) try tryPromise(() => Promise.resolve(plugin.init!({}, runtime)))
+    const whileStarted = try tryPromise(() => summaryRoute!.handler({ parameters: new Map(), query, body: undefined }))
+    if (plugin.dispose !== undefined) try tryPromise(() => Promise.resolve(plugin.dispose!(runtime)))
+    const afterDispose = try tryPromise(() => summaryRoute!.handler({ parameters: new Map(), query, body: undefined }))
+
+    if (plugin.init !== undefined) try tryPromise(() => Promise.resolve(plugin.init!({}, replacement)))
+    if (plugin.dispose !== undefined) try tryPromise(() => Promise.resolve(plugin.dispose!(runtime)))
+    const afterStaleDispose = try tryPromise(() => summaryRoute!.handler({ parameters: new Map(), query, body: undefined }))
+    if (plugin.dispose !== undefined) try tryPromise(() => Promise.resolve(plugin.dispose!(replacement)))
+    const afterReplacementDispose = try tryPromise(() => summaryRoute!.handler({ parameters: new Map(), query, body: undefined }))
+
+    try Effect.try(() => {
+      assert.strictEqual(beforeInit.status, 503)
+      assert.strictEqual(whileStarted.status, 200)
+      assert.strictEqual(afterDispose.status, 503)
+      assert.strictEqual(afterStaleDispose.status, 200)
+      assert.strictEqual(afterReplacementDispose.status, 503)
+    })
+  })
+})
