@@ -1,0 +1,42 @@
+// spec/core/integrationTelemetry.md, "Expected fallback paths use information severity under the default policy"
+import { assert, describe, it } from "@effect/vitest"
+import { createIntegrationTelemetrySpan } from "../src/integration-observability.vibe"
+
+describe("createIntegrationTelemetrySpan finite fields", () => {
+  it("records no non-finite duration, timeout, or status as JSON null", () => {
+    const lines: string[] = []
+    const sink = {
+      info: (message: string) => lines.push(message),
+      warn: (message: string) => lines.push(message),
+    }
+    let tick = 0
+    const span = createIntegrationTelemetrySpan(
+      { boundary: "cloud", operation: "probe", timeoutMs: Number.POSITIVE_INFINITY },
+      { now: () => (tick++ === 0 ? 0 : Number.NaN), sink },
+    )
+    span.success({ statusCode: Number.NaN })
+    assert.strictEqual(lines.length, 1)
+    const event = JSON.parse(lines[0].replace("[integration] ", ""))
+    assert.strictEqual(event.durationMs, 0)
+    assert.notProperty(event, "timeoutMs")
+    assert.notProperty(event, "statusCode")
+  })
+
+  it("keeps finite duration, timeout, and status", () => {
+    const lines: string[] = []
+    const sink = {
+      info: (message: string) => lines.push(message),
+      warn: (message: string) => lines.push(message),
+    }
+    let tick = 0
+    const span = createIntegrationTelemetrySpan(
+      { boundary: "cloud", operation: "probe", timeoutMs: 500 },
+      { now: () => (tick++ === 0 ? 100 : 175), sink },
+    )
+    span.success({ statusCode: 200 })
+    const event = JSON.parse(lines[0].replace("[integration] ", ""))
+    assert.strictEqual(event.durationMs, 75)
+    assert.strictEqual(event.timeoutMs, 500)
+    assert.strictEqual(event.statusCode, 200)
+  })
+})
