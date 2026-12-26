@@ -285,6 +285,7 @@ interface SpeakerBuffer {
   lastAudioTimestampMs: number
   idleSubmitted: boolean
   capSubmittedSamples: number
+  lastSubmittedSamples: number
   flushAfterCap: boolean
   generation: number
   lastConfirmedText: string
@@ -349,6 +350,7 @@ export class SpeakerStreamManager {
       lastAudioTimestampMs: now,
       idleSubmitted: false,
       capSubmittedSamples: 0,
+      lastSubmittedSamples: 0,
       flushAfterCap: false,
       generation: 0,
       lastConfirmedText: "",
@@ -550,7 +552,10 @@ export class SpeakerStreamManager {
       buffer.flushAfterCap = true
       return
     }
-    if (buffer.lastTranscript) {
+    if (
+      buffer.lastTranscript &&
+      (buffer.inFlight || this.unconfirmedSamples(buffer) <= buffer.lastSubmittedSamples)
+    ) {
       this.emitSegment(buffer, buffer.lastTranscript, [])
       this.fullReset(buffer)
       return
@@ -637,6 +642,7 @@ export class SpeakerStreamManager {
       dstOffset += chunk.length - start
     }
     buffer.inFlight = true
+    buffer.lastSubmittedSamples = unconfirmed
     this.submitGeneration.set(buffer.speakerKey, buffer.generation)
     try {
       this.onSegmentReady(buffer.speakerKey, buffer.speakerName, combined, purpose, buffer.generation)
@@ -679,6 +685,7 @@ export class SpeakerStreamManager {
     buffer.lastTranscript = ""
     buffer.confirmCount = 0
     buffer.lastWords = []
+    buffer.lastSubmittedSamples = 0
     buffer.windowStartMs = this.now()
   }
 
@@ -715,6 +722,7 @@ export class SpeakerStreamManager {
     buffer.lastAudioTimestampMs = this.now()
     buffer.idleSubmitted = false
     buffer.capSubmittedSamples = 0
+    buffer.lastSubmittedSamples = 0
     buffer.flushAfterCap = false
     buffer.generation += 1
   }

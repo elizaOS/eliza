@@ -345,6 +345,41 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.try(() => assert.ok((repeated[1]?.startMs ?? 0) > (repeated[0]?.startMs ?? 0)))
       repeatManager.removeAll()
 
+      const tailConfirmed: string[] = []
+      const tailReady: Array<{ purpose: string; len: number }> = []
+      const tailManager = new SpeakerStreamManager({
+        minAudioDurationSec: 1,
+        maxBufferDurationSec: 30,
+        confirmThreshold: 2,
+        sampleRate: 1000,
+        now: () => 1000,
+      })
+      tailManager.onSegmentReady = (_key, _name, audio, purpose) => {
+        tailReady.push({ purpose, len: audio.length })
+      }
+      tailManager.onSegmentConfirmed = (ev) => {
+        tailConfirmed.push(ev.text)
+      }
+      tailManager.addSpeaker("s1", "Alice")
+      tailManager.feedAudio("s1", new Float32Array(1500))
+      tailManager.tickSpeaker("s1")
+      tailManager.handleTranscriptionResult("s1", "We agreed to ship on Friday", undefined, undefined, 0)
+      tailManager.feedAudio("s1", new Float32Array(1000))
+      try Effect.tryPromise(() => tailManager.flushSpeaker("s1"))
+      try Effect.try(() => assert.strictEqual(tailConfirmed.length, 0))
+      try Effect.try(() => assert.strictEqual(tailReady.length, 2))
+      try Effect.try(() => assert.strictEqual(tailReady[1]?.purpose, "final"))
+      try Effect.try(() => assert.strictEqual(tailReady[1]?.len, 2500))
+      tailManager.handleTranscriptionResult(
+        "s1",
+        "We agreed to ship on Friday and notify support",
+        undefined,
+        undefined,
+        0,
+      )
+      try Effect.try(() => assert.deepStrictEqual(tailConfirmed, ["We agreed to ship on Friday and notify support"]))
+      tailManager.removeAll()
+
       try Effect.try(() => assert.strictEqual(isHallucination("Thanks for watching!"), true))
       try Effect.try(() => assert.strictEqual(isHallucination("ok"), true))
       try Effect.try(() => assert.strictEqual(isHallucination("we ship now we ship now we ship now"), true))
