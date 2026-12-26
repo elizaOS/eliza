@@ -1,0 +1,37 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import { parseAndValidateCharacter, validateCharacter } from "../src/character-schema.vibe"
+
+it.effect("rejects non-JSON passthrough values in character settings instead of smuggling them into settings.extra", effect () => {
+  const withNaN = validateCharacter({
+    name: "TestAgent",
+    settings: { customThreshold: Number.NaN },
+  })
+  const withFn = validateCharacter({
+    name: "TestAgent",
+    settings: { customCallback: () => "nope" },
+  })
+  const withInfinity = validateCharacter({
+    name: "TestAgent",
+    settings: { nested: { cap: Number.POSITIVE_INFINITY } },
+  })
+
+  assert.strictEqual(withNaN.success, false)
+  assert.strictEqual(withFn.success, false)
+  assert.strictEqual(withInfinity.success, false)
+})
+
+it.effect("merges valid JSON passthrough settings into settings.extra while stripping defaultMaxTokens", effect () => {
+  const parsed = parseAndValidateCharacter(
+    '{"name":"TestAgent","settings":{"defaultMaxTokens":4096,"extra":{"existing":1},"customFlag":true,"nested":{"tags":["a","b"]}}}',
+  )
+  assert.strictEqual(parsed.success, true)
+  const settings = parsed.data?.settings as Record<string, unknown> | undefined
+  assert.strictEqual(settings !== undefined, true)
+  assert.strictEqual("defaultMaxTokens" in settings!, false)
+  assert.deepStrictEqual(settings?.extra, {
+    existing: 1,
+    customFlag: true,
+    nested: { tags: ["a", "b"] },
+  })
+})
