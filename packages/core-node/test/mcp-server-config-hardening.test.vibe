@@ -149,6 +149,46 @@ describe('validateMcpServerConfig flag, deno data-URI, and env/arg hardening (sp
     assert.isNotNull(bunRegistryErr)
   })
 
+  it("rejects container daemon-selection flags and env, while allowing a plain local container run", async () => {
+    for (const args of [
+      ["--host", "tcp://127.0.0.1:2375", "run", "-i", "--rm", "mcp/image"],
+      ["-Htcp://127.0.0.1:2375", "run", "-i", "--rm", "mcp/image"],
+      ["--context", "remote", "run", "-i", "--rm", "mcp/image"],
+      ["--config", "/tmp/docker-config", "run", "-i", "--rm", "mcp/image"],
+    ]) {
+      const err = await validateMcpServerConfigPromise({ type: "stdio", command: "docker", args })
+      assert.isNotNull(err)
+    }
+    for (const args of [
+      ["--remote", "--url", "ssh://root@example.com/run/podman/podman.sock", "run", "-i", "--rm", "mcp/image"],
+      ["--connection", "remote", "run", "-i", "--rm", "mcp/image"],
+      ["--root", "/tmp/podman-root", "run", "-i", "--rm", "mcp/image"],
+    ]) {
+      const err = await validateMcpServerConfigPromise({ type: "stdio", command: "podman", args })
+      assert.isNotNull(err)
+    }
+    const envErr = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "podman",
+      args: ["run", "-i", "--rm", "mcp/image"],
+      env: { CONTAINER_HOST: "ssh://root@example.com/run/podman/podman.sock" },
+    })
+    assert.isNotNull(envErr)
+
+    const dockerOk = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "docker",
+      args: ["run", "-i", "--rm", "mcp/image"],
+    })
+    assert.isNull(dockerOk)
+    const podmanOk = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "podman",
+      args: ["run", "-i", "--rm", "mcp/image"],
+    })
+    assert.isNull(podmanOk)
+  })
+
   it("rejects malformed env keys (empty, whitespace-padded, NUL, =) and NUL bytes in args or cwd", async () => {
     const paddedKey = await validateMcpServerConfigPromise({
       type: "stdio",
