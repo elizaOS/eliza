@@ -219,7 +219,12 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
       cursors.delete(accountId)
       turns.delete(accountId)
       for (const key of [...seen.keys()]) if (key.startsWith(`${accountId}:`)) seen.delete(key)
-      for (const key of [...noticed.keys()]) if (key.startsWith(`${accountId}:`)) noticed.delete(key)
+      for (const notice of [...noticed.values()]) {
+        if (notice.accountId !== accountId) continue
+        noticed.delete(`${notice.accountId}:${notice.channel}`)
+        try ports.withdraw(slackConversationNotices(notice.accountId, notice.channel))
+      }
+      if (shown !== undefined && shown.accountId === accountId) shown = undefined
       try ports.workspaces.forget(accountId)
     },
     tick,
