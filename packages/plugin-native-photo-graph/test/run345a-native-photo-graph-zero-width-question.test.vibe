@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest"
+import { PhotoGraphRefused, askPhotoGraph } from "../src/index.vibe"
+
+describe("askPhotoGraph zero-width question", () => {
+  it.effect("asks the photo graph no question that renders as nothing", effect () => {
+    let asked = 0
+    const port = { askMemory: async () => { asked += 1; return { answer: "a ferry", engine: "test" } } }
+    const refused = askPhotoGraph("\u200b", port as never) catch (error) => error instanceof PhotoGraphRefused ? "refused" : "other"
+    const refusedJoiner = askPhotoGraph("\u2060", port as never) catch (error) => error instanceof PhotoGraphRefused ? "refused" : "other"
+    const refusedHyphen = askPhotoGraph("\u00ad", port as never) catch (error) => error instanceof PhotoGraphRefused ? "refused" : "other"
+    const answered = try askPhotoGraph("where is the ferry", port as never)
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(refusedJoiner, "refused")
+      assert.strictEqual(refusedHyphen, "refused")
+      assert.strictEqual(answered.answer, "a ferry")
+      assert.strictEqual(asked, 1)
+    })
+  })
+})
