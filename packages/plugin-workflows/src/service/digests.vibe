@@ -32,6 +32,12 @@ effect function nativeSelection(value: unknown): HostedNativeSelection!WorkflowR
   }
 }
 
+function boundedDigestView<T>(rows: readonly T[], rank: (row: T) => number, stamp: (row: T) => number): T[] {
+  if (rows.length <= 1000) return [...rows]
+  const kept = new Set([...rows].sort((left, right) => rank(left) - rank(right) || stamp(right) - stamp(left)).slice(0, 1000))
+  return rows.filter((row) => kept.has(row))
+}
+
 function digestSources(service: WorkflowService) {
   const { host, store, owner, lock, now, db } = service
 
@@ -42,7 +48,10 @@ function digestSources(service: WorkflowService) {
   }
 
   effect function sources() {
-    return { sources: (try db(store.sources(owner))).map(({ text: _text, ...metadata }) => metadata) }
+    const at = try now
+    const rank = (source: DigestSourceRecord) => digestSourceState(source, at) === "current" ? 0 : digestSourceState(source, at) === "expired" ? 1 : 2
+    const kept = boundedDigestView(try db(store.sources(owner)), rank, (source) => parseDigestTimestamp(source.observedAt) || 0)
+    return { sources: kept.map(({ text: _text, ...metadata }) => metadata) }
   }
 
   effect function saveSource(input: unknown) {
@@ -123,8 +132,10 @@ export function hostedDigests(service: WorkflowService) {
   effect function loops() {
     const all = try db(store.sources(owner))
     const at = try now
+    const definitions = (try digestDefinitions()).filter(({ spec }) => spec.manualOnly !== true)
+    const rank = ({ row, spec }: (typeof definitions)[number]) => row.lifecycleState.removed ? 2 : row.admission.active && spec.enabled ? 0 : 1
     return {
-      loops: (try digestDefinitions()).filter(({ spec }) => spec.manualOnly !== true).map(({ row, spec }) => {
+      loops: boundedDigestView(definitions, rank, ({ row }) => Date.parse(row.updatedAt) || 0).map(({ row, spec }) => {
         const source = all.find((candidate) => candidate.id === spec.sourceId)
         return {
           id: row.id, versionId: versionId(row.admission.version), name: row.name, spec, active: row.admission.active, removed: row.lifecycleState.removed,
