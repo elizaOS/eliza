@@ -19,6 +19,7 @@ import {
   createDecisionModelsPlugin,
   createTypeSafeJevAdapter,
   decideWithFailOpen,
+  encodeDecisionImages,
   resolveCloudflareClefOptions,
   resolveTypeSafeJevOptions,
   validateDecisionParams,
@@ -563,6 +564,23 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
 
     const loopbackOrigin = try validateOriginUrl("http://127.0.0.1:8787/", "test")
     assert.strictEqual(loopbackOrigin, "http://127.0.0.1:8787")
+  })
+
+  it.live("admits unpadded and URL-safe base64 image data, normalized to canonical padded base64 (spec/core/models.md, \"Admission checks the complete request without changing its source bytes\")", () => effect {
+    const encoded = try encodeDecisionImages([
+      { mediaType: "image/png", data: "+/8" },
+      { mediaType: "image/png", data: "-_8" },
+      { mediaType: "image/png", data: `data:image/png;base64,${ONE_PIXEL_PNG_BASE64.replace(/=+$/, "")}` },
+    ], "test", 32, 16 * 1024 * 1024)
+    assert.deepStrictEqual(encoded.map((img) => [img.base64, img.decodedBytes]), [
+      ["+/8=", 2],
+      ["+/8=", 2],
+      [ONE_PIXEL_PNG_BASE64, 68],
+    ])
+    for (const data of ["A", "AB=", "AB=C", "ABCD="]) {
+      const exit = try Effect.exit(encodeDecisionImages([{ mediaType: "image/png", data }], "test", 32, 16 * 1024 * 1024))
+      assert.isTrue(Exit.isFailure(exit))
+    }
   })
 
   it.live("calibrated mock is deterministic and supports custom resolver overrides", () => effect {

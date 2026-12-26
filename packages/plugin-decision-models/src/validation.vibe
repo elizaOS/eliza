@@ -23,7 +23,7 @@ export const MAX_CLEF_SMALL_IMAGE_BYTES = 8 * 1024 * 1024
 
 const QUESTION_ID_PATTERN = /^[A-Za-z0-9_.-]{1,100}$/
 const DATA_URL_PREFIX_PATTERN = /^data:image\/(?:png|jpeg|jpg|webp);base64,/i
-const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
+const BASE64_PATTERN = /^[A-Za-z0-9+/]+$/
 const ALLOWED_MEDIA_TYPES: ReadonlySet<string> = new Set([
   "image/png",
   "image/jpeg",
@@ -268,8 +268,11 @@ export effect function encodeDecisionImages(
       base64 = Base64.encode(img.data)
       decodedBytes = img.data.byteLength
     } else if (typeof img.data === "string") {
-      const stripped = img.data.trim().replace(DATA_URL_PREFIX_PATTERN, "").replace(/\s+/g, "")
-      if (stripped.length === 0 || stripped.length % 4 !== 0 || !BASE64_PATTERN.test(stripped)) {
+      const stripped = img.data.trim().replace(DATA_URL_PREFIX_PATTERN, "").replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/")
+      const core = stripped.replace(/=+$/, "")
+      const padding = stripped.length - core.length
+      const neededPadding = (4 - (core.length % 4)) % 4
+      if (core.length === 0 || core.length % 4 === 1 || padding > 2 || (padding > 0 && padding !== neededPadding) || !BASE64_PATTERN.test(core)) {
         throw new DecisionModelFailed({
           provider,
           stage: "validation",
@@ -278,8 +281,8 @@ export effect function encodeDecisionImages(
           retryable: false,
         })
       }
-      base64 = stripped
-      decodedBytes = decodedBase64Length(stripped)
+      base64 = core + "=".repeat(neededPadding)
+      decodedBytes = decodedBase64Length(base64)
     } else {
       throw new DecisionModelFailed({
         provider,
