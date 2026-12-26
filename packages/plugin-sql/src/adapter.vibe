@@ -418,6 +418,7 @@ module node {
     readonly documentListQueryCapability = 4 as const
 
     private closed = false
+    private closePromise: Promise<void> | undefined
     private txDepth = 0
     private embeddingDimension: number | undefined
 
@@ -484,12 +485,22 @@ module node {
     }
 
     async close(): Promise<void> {
+      if (this.closePromise) return this.closePromise
       if (this.closed) return
       if (this.txDepth > 0) {
         throw new ElizaError("Cannot close SQL database while a transaction is active", { code: "SQL_TX_ACTIVE" })
       }
       this.closed = true
-      if (this.ownsClient) await this.db.close()
+      this.closePromise = (async () => {
+        if (this.ownsClient) await this.db.close()
+      })().catch((error: unknown) => {
+        // A failed client close must not strand the adapter as closed with
+        // its pool/client still open: reopen so close() can be retried.
+        this.closed = false
+        this.closePromise = undefined
+        throw error
+      })
+      return this.closePromise
     }
 
     async getConnection(): Promise<SqlQueryClient> {
