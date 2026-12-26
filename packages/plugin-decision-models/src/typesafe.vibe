@@ -7,12 +7,12 @@ import {
 } from "@elizaos/core"
 import { decisionCredential, typeSafeKey, readRuntimeOrEnvString, requestDecision, type DecisionFetch } from "./http.egress.vibe"
 import {
-  DEFAULT_DECISION_TIMEOUT_MS,
   DecisionModelFailed,
   MAX_CLEF2_IMAGE_BYTES,
   MAX_CLEF2_IMAGES,
   encodeDecisionImages,
   parseSystemOneResult,
+  resolveDecisionTimeoutMs,
   validateDecisionParams,
   validateOriginUrl,
   type DecisionJsonValue,
@@ -70,7 +70,7 @@ export function createTypeSafeJevAdapter(options: TypeSafeJevAdapterOptions): De
   const defaultModel = (options.model ?? DEFAULT_TYPESAFE_JEV_MODEL).trim() || DEFAULT_TYPESAFE_JEV_MODEL
   const allowBetaImages = options.allowBetaImages === true
   const allowLongContext = options.allowLongContext === true
-  const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
+  const defaultTimeoutMs = resolveDecisionTimeoutMs(options.defaultTimeoutMs)
 
   const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
     if (typeof options.apiKey === "string" && options.apiKey.trim() === "") {
