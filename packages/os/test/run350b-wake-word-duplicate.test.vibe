@@ -1,0 +1,6 @@
+import { assert, it } from "@effect/vitest"
+import { wakeWords } from "../src/image/listener-admission.vibe"
+
+it("Each wake word enrols once however often it is listed", () => {
+  assert.deepStrictEqual(wakeWords(["hey", "hey", "yo"]), [{ tag: "WakeWord", word: "hey" }, { tag: "WakeWord", word: "yo" }])
+})
