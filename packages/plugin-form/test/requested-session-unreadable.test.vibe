@@ -1,0 +1,43 @@
+// spec/form/index.md, "Story: Complete a form across several turns"
+import { assert, it } from "@effect/vitest"
+import type { Memory, State, UUID } from "@elizaos/core"
+import { formCancelAction, FormService } from "../src/index.vibe"
+
+module node {
+  import { AgentRuntime, type IAgentRuntime, type UUID } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeFormStubRuntime(
+    entries: Map<string, unknown>,
+    getSvc: (name: string) => unknown,
+  ): IAgentRuntime {
+    const runtime = new AgentRuntime({ agentId: "00000000-0000-4000-8000-000000000001" as UUID, character: { name: "FormTest", bio: [] }, logLevel: "fatal" })
+    runtime.getCache = async <T,>(k: string) => entries.get(k) as T | undefined
+    runtime.setCache = async <T,>(k: string, v: T) => { entries.set(k, v); return true }
+    runtime.getService = (<T,>(name: string) => (getSvc(name) ?? null) as T | null)
+    runtime.getServiceLoadPromise = (<T,>(name: string) => Promise.resolve(getSvc(name) as T))
+    return runtime
+  }
+}
+import { makeFormStubRuntime } from node
+
+it.effect("Refuse a requested form session that cannot be read instead of throwing (spec/form/index.md, \"Story: Complete a form across several turns\")", effect () => {
+  const ownerId = "00000000-0000-4000-8000-0000000000aa"
+  const entries = new Map<string, unknown>([[`form:${ownerId.length}:${ownerId}:s-bad`, { bad: true }]])
+  let activeService: FormService | null = null
+  const runtime = makeFormStubRuntime(entries, (name) => (name === FormService.serviceType ? activeService : null))
+  const formService = new FormService(runtime, { getCache: (k) => runtime.getCache(k), setCache: (k, v) => runtime.setCache(k, v), now: sync(() => 1_700_000_000_000) })
+  activeService = formService
+  const msg: Memory = {
+    content: { text: "cancel that form", source: "client_chat" },
+    agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+    roomId: "00000000-0000-4000-8000-0000000000bb" as UUID,
+    entityId: ownerId as UUID,
+    id: "00000000-0000-4000-8000-000000000099" as UUID,
+  }
+  const emptyState: State = { text: "", values: {}, data: {} }
+  const cancelled = try promise(() => formCancelAction.handler(runtime, msg, emptyState, { parameters: { sessionId: "s-bad" } }, undefined))
+  try Effect.try(() => {
+    assert.strictEqual(cancelled.success, false)
+  })
+})
