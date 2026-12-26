@@ -120,6 +120,7 @@ function classifyConfirmationReply(message: Memory): ConfirmationReply {
     return "negative"
   }
   if (/[?？¿]/u.test(text)) return "unclear"
+  if (words.length === 0 && /[\u{1F44D}\u2705\u{1F197}]/u.test(text)) return "affirmative"
 
   let i = 0
   while (i < words.length) {
