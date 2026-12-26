@@ -716,7 +716,10 @@ function safeJsonPreview(value: unknown, maxLength: number): string | null {
     return String(value)
   }
   try {
-    return normalizePlaintext(JSON.stringify(value), maxLength) || null
+    const serialized = JSON.stringify(value)
+    return serialized === undefined
+      ? null
+      : normalizePlaintext(serialized, maxLength) || null
   } catch {
     return normalizePlaintext(String(value), maxLength) || null
   }
@@ -741,9 +744,11 @@ function parseTrajectoryStepsJson(value: unknown): {
   }
   try {
     const parsed = JSON.parse(value) as unknown
-    return Array.isArray(parsed)
-      ? { steps: parsed as TrajectoryStepRecord[], invalid: false }
-      : { steps: [], invalid: true }
+    if (!Array.isArray(parsed)) return { steps: [], invalid: true }
+    const steps = parsed.filter(
+      (step): step is TrajectoryStepRecord => isRecord(step),
+    )
+    return { steps, invalid: steps.length !== parsed.length }
   } catch {
     return { steps: [], invalid: true }
   }
@@ -760,7 +765,9 @@ function collectTrajectorySteps(
   const nestedSteps = record !== input && Array.isArray(record.steps)
     ? (record.steps as TrajectoryStepRecord[])
     : []
-  return [...directSteps, ...nestedSteps, ...jsonSteps]
+  return [...directSteps, ...nestedSteps, ...jsonSteps].filter(
+    (step): step is TrajectoryStepRecord => isRecord(step),
+  )
 }
 
 function collectLlmCalls(
@@ -770,8 +777,12 @@ function collectLlmCalls(
   const direct = Array.isArray(input.llmCalls) ? input.llmCalls : []
   return [
     ...(direct as TrajectoryLlmCallRecord[]),
-    ...steps.flatMap((step) => step.llmCalls ?? []),
-  ]
+    ...steps.flatMap((step) =>
+      Array.isArray(step.llmCalls) ? step.llmCalls : [],
+    ),
+  ].filter(
+    (call): call is TrajectoryLlmCallRecord => isRecord(call),
+  )
 }
 
 function collectProviderAccesses(
@@ -783,15 +794,21 @@ function collectProviderAccesses(
     : []
   return [
     ...(direct as TrajectoryProviderAccessRecord[]),
-    ...steps.flatMap((step) => step.providerAccesses ?? []),
-  ]
+    ...steps.flatMap((step) =>
+      Array.isArray(step.providerAccesses) ? step.providerAccesses : [],
+    ),
+  ].filter(
+    (access): access is TrajectoryProviderAccessRecord => isRecord(access),
+  )
 }
 
 function collectTrajectoryEvents(
   input: Record<string, unknown>,
 ): TrajectoryPlaintextEvent[] {
   return Array.isArray(input.events)
-    ? (input.events as TrajectoryPlaintextEvent[])
+    ? (input.events as TrajectoryPlaintextEvent[]).filter(
+      (event): event is TrajectoryPlaintextEvent => isRecord(event),
+    )
     : []
 }
 

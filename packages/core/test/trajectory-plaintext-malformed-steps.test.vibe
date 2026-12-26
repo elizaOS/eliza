@@ -1,0 +1,42 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { trajectoryToPlaintext } from "../src/activity-plaintext.vibe"
+
+describe("trajectory plaintext malformed persisted steps", () => {
+  it("skips non-record steps and calls instead of throwing, and flags the malformed data", () => {
+    const text = trajectoryToPlaintext({
+      id: "traj-1",
+      status: "completed",
+      stepsJson: JSON.stringify([
+        null,
+        "junk",
+        {
+          llmCalls: [
+            null,
+            { callId: "call-1", purpose: "plan", provider: "p", model: "m" },
+          ],
+          providerAccesses: [null, { providerName: "search" }],
+        },
+      ]),
+    } as never)
+
+    assert.include(text, "Trajectory traj-1 (completed)")
+    assert.include(
+      text,
+      "Trajectory steps unavailable: persisted data is malformed.",
+    )
+    assert.include(text, "LLM call call-1: plan p/m")
+    assert.include(text, "- search")
+  })
+
+  it("renders events and previews that are not JSON values without throwing", () => {
+    const text = trajectoryToPlaintext({
+      id: "traj-2",
+      status: "completed",
+      events: [null, { type: "tool_result", name: "lookup", result: () => 1 }],
+    } as never)
+
+    assert.include(text, "Trajectory traj-2 (completed)")
+    assert.include(text, "- lookup completed")
+  })
+})
