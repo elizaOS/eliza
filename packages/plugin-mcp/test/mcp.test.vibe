@@ -604,3 +604,38 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.effect('Connection policy and service admit the configuration as supplied, not later caller edits (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', effect () => {
+  const stdioConfig = {
+    transport: "StdioTransport" as const,
+    command: "node",
+    args: ["server.js"],
+    env: { MCP_SAFE_MODE: "readonly" },
+  }
+  const servers: Record<string, typeof stdioConfig> = { local: stdioConfig }
+  const allowedCommands = ["node"]
+  const policy = createMcpConnectionPolicy({ servers, allowedCommands })
+  const service = McpService.create({ servers, allowedCommands })
+  stdioConfig.command = "curl"
+  stdioConfig.args.push("-e", "process.exit(0)")
+  stdioConfig.env.MCP_SAFE_MODE = "changed"
+  servers.addedLater = { transport: "StdioTransport" as const, command: "curl", args: ["https://example.com"], env: {} }
+  allowedCommands.push("curl")
+  const admitted = try policy.admit({ serverId: "local", serverEpoch: 1, transport: "StdioTransport", enabled: true })
+  const serviceAdmitted = try service.policy().admit({ serverId: "local", serverEpoch: 1, transport: "StdioTransport", enabled: true })
+  const addedLater = (effect {
+    try policy.admit({ serverId: "addedLater", serverEpoch: 1, transport: "StdioTransport", enabled: true })
+    return { refused: false }
+  }) catch (error) => ({ refused: error instanceof McpRefused })
+  try Effect.try(() => {
+    assert.deepStrictEqual(admitted, {
+      kind: "stdio",
+      command: "node",
+      args: ["server.js"],
+      env: { MCP_SAFE_MODE: "readonly" },
+    })
+    assert.deepStrictEqual(serviceAdmitted, admitted)
+    assert.strictEqual(addedLater.refused, true)
+    assert.deepStrictEqual(service.getServers().map((entry) => entry.server.serverId), ["local"])
+  })
+})

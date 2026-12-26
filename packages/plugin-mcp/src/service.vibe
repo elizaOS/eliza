@@ -2,7 +2,7 @@
 import { defineProvider, Service, serviceKey, serviceOf, type IAgentRuntime, type Plugin, type Provider, type ProviderResult } from "@elizaos/core"
 import { mcpServersProvider, mcpServiceSpec, type McpServer } from "../gen/mcp.effect.vibe"
 import { callMcpTool, listMcpTools } from "./client.vibe"
-import { createMcpConnectionPolicy, McpConnectionPolicy, McpRefused, McpUnavailable, type McpConnectionPolicyOptions, type McpServerConfig } from "./policy.vibe"
+import { createMcpConnectionPolicy, McpConnectionPolicy, McpRefused, McpUnavailable, snapshotMcpServers, type McpConnectionPolicyOptions, type McpServerConfig } from "./policy.vibe"
 import { isSchemaNode } from "./schema.vibe"
 
 export type McpServerConnectionStatus = "disconnected" | "connected" | "error"
@@ -43,7 +43,7 @@ function parseServerConfig(raw: unknown): McpServerConfig | undefined {
   const serverEpoch = typeof raw.serverEpoch === "number" && Number.isSafeInteger(raw.serverEpoch) && raw.serverEpoch > 0 ? raw.serverEpoch : 1
   if (raw.transport === "StdioTransport" || raw.type === "stdio") {
     if (typeof raw.command !== "string" || raw.command.trim() === "") return undefined
-    const args = Array.isArray(raw.args) && raw.args.every((item): item is string => typeof item === "string") ? raw.args : []
+    const args = Array.isArray(raw.args) && raw.args.every((item): item is string => typeof item === "string") ? [...raw.args] : []
     const env: Record<string, string> = {}
     if (isSchemaNode(raw.env)) {
       for (const [k, v] of Object.entries(raw.env)) {
@@ -94,7 +94,7 @@ export class McpService extends Service {
     super(runtime)
     this.customPolicy = options?.policy
     this.policyOptions = {
-      ...(options?.allowedCommands === undefined ? {} : { allowedCommands: options.allowedCommands }),
+      ...(options?.allowedCommands === undefined ? {} : { allowedCommands: [...options.allowedCommands] }),
       ...(options?.approvedFetch === undefined ? {} : { approvedFetch: options.approvedFetch }),
       ...(options?.allowLocalHttp === undefined ? {} : { allowLocalHttp: options.allowLocalHttp }),
     }
@@ -113,8 +113,14 @@ export class McpService extends Service {
   }
 
   configure(servers: Readonly<Record<string, McpServerConfig>>, options?: Omit<McpConnectionPolicyOptions, "servers">): void {
-    this.serversConfig = { ...servers }
-    if (options !== undefined) this.policyOptions = { ...this.policyOptions, ...options }
+    this.serversConfig = snapshotMcpServers(servers)
+    if (options !== undefined) {
+      this.policyOptions = {
+        ...this.policyOptions,
+        ...options,
+        ...(options.allowedCommands === undefined ? {} : { allowedCommands: [...options.allowedCommands] }),
+      }
+    }
     for (const existingId of [...this.entries.keys()]) {
       if (!Object.hasOwn(this.serversConfig, existingId)) this.entries.delete(existingId)
     }
@@ -138,15 +144,15 @@ export class McpService extends Service {
     return [...this.entries.values()].map((entry) => ({
       server: { ...entry.server },
       status: entry.status,
-      tools: [...entry.tools],
+      tools: entry.tools.map((tool) => ({ ...tool })),
       reconnectAttempts: entry.reconnectAttempts,
       ...(entry.lastError === undefined ? {} : { lastError: entry.lastError }),
     }))
   }
 
   getTools(serverId?: string): readonly McpDiscoveredTool[] {
-    if (serverId !== undefined) return [...(this.entries.get(serverId)?.tools ?? [])]
-    return [...this.entries.values()].flatMap((entry) => entry.tools)
+    if (serverId !== undefined) return (this.entries.get(serverId)?.tools ?? []).map((tool) => ({ ...tool }))
+    return [...this.entries.values()].flatMap((entry) => entry.tools.map((tool) => ({ ...tool })))
   }
 
   async connect(serverId: string): Promise<McpServerSnapshot | undefined> {
@@ -261,11 +267,18 @@ export const mcpProvider: Provider = defineProvider(mcpServersProvider, {
 })
 
 export function createMcpPlugin(options?: McpServiceOptions): Plugin {
-  const configuredService = options === undefined
+  const snapshot = options === undefined
+    ? undefined
+    : {
+        ...options,
+        ...(options.servers === undefined ? {} : { servers: snapshotMcpServers(options.servers) }),
+        ...(options.allowedCommands === undefined ? {} : { allowedCommands: [...options.allowedCommands] }),
+      }
+  const configuredService = snapshot === undefined
     ? McpService
     : class ConfiguredMcpService extends McpService {
       static override async start(runtime: IAgentRuntime): Promise<McpService> {
-        const service = new ConfiguredMcpService(runtime, options)
+        const service = new ConfiguredMcpService(runtime, snapshot)
         await service.connectAll()
         return service
       }

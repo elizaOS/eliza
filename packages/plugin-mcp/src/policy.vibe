@@ -162,8 +162,27 @@ export function validateMcpHttpUrl(rawUrl: string, allowLocalHttp = false): { re
   return { url: parsed }
 }
 
+export function snapshotMcpServerConfig(config: McpServerConfig): McpServerConfig {
+  return config.transport === "StdioTransport"
+    ? {
+        ...config,
+        ...(config.args === undefined ? {} : { args: [...config.args] }),
+        ...(config.env === undefined ? {} : { env: { ...config.env } }),
+      }
+    : { ...config }
+}
+
+export function snapshotMcpServers(
+  servers: Readonly<Record<string, McpServerConfig>>,
+): Record<string, McpServerConfig> {
+  return Object.fromEntries(
+    Object.entries(servers).map(([serverId, config]) => [serverId, snapshotMcpServerConfig(config)]),
+  )
+}
+
 export function createMcpConnectionPolicy(options: McpConnectionPolicyOptions): McpConnectionPolicy.Shape {
-  const allowedCommands = options.allowedCommands ?? DEFAULT_ALLOWED_STDIO_COMMANDS
+  const servers = snapshotMcpServers(options.servers)
+  const allowedCommands = options.allowedCommands === undefined ? DEFAULT_ALLOWED_STDIO_COMMANDS : [...options.allowedCommands]
   const approvedFetch = options.approvedFetch ?? defaultHttpFetch()
   const allowLocalHttp = options.allowLocalHttp === true
   return {
@@ -171,7 +190,7 @@ export function createMcpConnectionPolicy(options: McpConnectionPolicyOptions): 
       if (!connectionAllowed(server, true)) {
         throw new McpRefused({ serverId: server.serverId, reason: "server is disabled or invalid" })
       }
-      const config = Object.hasOwn(options.servers, server.serverId) ? options.servers[server.serverId] : undefined
+      const config = Object.hasOwn(servers, server.serverId) ? servers[server.serverId] : undefined
       if (config === undefined || config.enabled === false) {
         throw new McpRefused({ serverId: server.serverId, reason: "server is not configured or enabled" })
       }
