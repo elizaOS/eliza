@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedEvaluatorPriority } from "../src/conversation/turn-evaluators.vibe"
+
+it("NaN evaluator priority falls back to the default", () => {
+  assert.strictEqual(boundedEvaluatorPriority(Number.NaN), 100)
+  assert.strictEqual(boundedEvaluatorPriority(Number.POSITIVE_INFINITY), 100)
+  assert.strictEqual(boundedEvaluatorPriority(undefined), 100)
+  assert.strictEqual(boundedEvaluatorPriority(5), 5)
+})

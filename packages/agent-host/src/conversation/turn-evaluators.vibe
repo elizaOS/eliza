@@ -13,7 +13,7 @@ function inline(runtime: AgentRuntime, evaluator: RegisteredEvaluator): boolean 
 
 function byPriority<T extends { readonly name?: string; readonly priority?: number }>(entries: readonly T[]): T[] {
   return entries.map((entry, position) => ({ entry, position }))
-    .sort((a, b) => (a.entry.priority ?? defaultPriority) - (b.entry.priority ?? defaultPriority)
+    .sort((a, b) => boundedEvaluatorPriority(a.entry.priority) - boundedEvaluatorPriority(b.entry.priority)
       || (a.entry.name ?? "").localeCompare(b.entry.name ?? "") || a.position - b.position)
     .map(({ entry }) => entry)
 }
@@ -169,4 +169,8 @@ export async function runTurnEvaluators(runtime: AgentRuntime, message: Memory, 
       logger.warn({ src: "agent", evaluator: entry.evaluator.name, error: String(error) }, "A turn evaluator failed")
     }
   }
+}
+
+export function boundedEvaluatorPriority(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 100
 }
