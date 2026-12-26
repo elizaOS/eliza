@@ -36,10 +36,12 @@ effect function drainChatPreHandlers(
   registry: ChatPreHandlerRegistry,
   ctx: ChatPreHandlerContext,
 ): (ChatPreHandlerResult | null)!Foreign {
+  const abortSignal = ctx.abortSignal
+  const drainCtx: ChatPreHandlerContext = { ...ctx, abortSignal }
   for (const handler of registry.list()) {
-    try throwIfAborted(ctx.abortSignal)
-    const result = try foreign(() => handler.tryHandle(ctx))
-    try throwIfAborted(ctx.abortSignal)
+    try throwIfAborted(abortSignal)
+    const result = try foreign(() => handler.tryHandle(drainCtx))
+    try throwIfAborted(abortSignal)
     if (result) return result
   }
   return null
