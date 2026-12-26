@@ -109,7 +109,7 @@ export function claudeMdReads(project: string): "absent" | "reads" | "own" | "el
   const claude = path.join(project, "CLAUDE.md");
   const agents = path.join(project, "AGENTS.md");
   const entry = fs.lstatSync(claude, { throwIfNoEntry: false });
-  if (!entry) return "absent";
+  if (!entry || (!entry.isFile() && !entry.isSymbolicLink())) return "absent";
   const text = readText(claude);
   const agentsText = readText(agents);
   if (pointsTo(claude, agents) || (realPath(claude) !== undefined && realPath(claude) === realPath(agents)) || (text !== undefined && agentsText !== undefined && withoutMarkers(text) === withoutMarkers(agentsText))) return "reads";
