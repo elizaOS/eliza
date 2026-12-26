@@ -1,0 +1,12 @@
+// spec/os/browser/tabHost/reading.md, "A sensitive page refuses Ask and an unavailable isolated world opens an empty review"
+
+const readingRefusalCodes: ReadonlySet<string> = new Set([
+  "reading-unsupported",
+  "reading-not-ready",
+  "isolated-world-unavailable",
+  "sensitive-page",
+])
+
+export function readReadingRefusalCode(value: unknown): string | undefined {
+  return typeof value === "string" && readingRefusalCodes.has(value) ? value : undefined
+}
