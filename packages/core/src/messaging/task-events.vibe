@@ -16,6 +16,10 @@ import {
 } from "../../gen/core__taskEventReader.effect.vibe"
 import { own, type Owned } from "../owned.vibe"
 
+export function boundedTaskEventPollInterval(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export const TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,255}$/
 
 const OPAQUE_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,255}$/
@@ -380,7 +384,7 @@ export interface ReaderRuntime {
 }
 
 export effect function createReader(options: TaskEventReaderOptions, poll: () => void): ReaderRuntime!InvalidPollingInterval {
-  const interval = options.pollIntervalMs ?? 2000
+  const interval = boundedTaskEventPollInterval(options.pollIntervalMs, 2000)
   if (!Number.isSafeInteger(interval) || interval < 1 || interval > 2147483647) {
     throw new InvalidPollingInterval({ message: "Invalid task event polling interval" })
   }
