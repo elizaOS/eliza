@@ -3,6 +3,8 @@ import {
   defineAction,
   defineProvider,
   isAffirmativeConfirmationReply,
+  resolveCanonicalOwnerId,
+  validateUuid,
   Service,
   type IAgentRuntime,
   type IDatabaseAdapter,
@@ -299,10 +301,18 @@ function ownerOf(runtime: IAgentRuntime): string {
   return typeof configured === "string" && configured.trim() !== "" ? configured.trim() : runtime.agentId
 }
 
+function senderIsOwner(runtime: IAgentRuntime, entityId: string): boolean {
+  const listed = runtime.getSetting?.("ELIZA_OWNER_ID")
+  const configured = validateUuid(resolveCanonicalOwnerId(runtime)) ?? validateUuid(typeof listed === "string" ? listed.trim() : null)
+  return configured === null || configured === entityId
+}
+
 async function withOwnerTodos<R>(
   runtime: IAgentRuntime,
+  entityId: string,
   run: (service: TodosService, ownerId: string) => Promise<R>,
 ): Promise<R | { readonly refused: string }> {
+  if (!senderIsOwner(runtime, entityId)) return { refused: "Only the owner may use the to-do list." }
   const service = getService(runtime)
   if (!service) return { refused: "Todos service is unavailable." }
   return run(service, ownerOf(runtime))
@@ -310,7 +320,7 @@ async function withOwnerTodos<R>(
 
 async function runTodoTargetMutation(
   runtime: IAgentRuntime,
-  messageId: string | undefined,
+  message: { readonly id?: string; readonly entityId: string },
   actionTag: string,
   target: string,
   mutate: (ctx: {
@@ -324,10 +334,10 @@ async function runTodoTargetMutation(
   formatSuccess: (content: string) => string,
   suggestNearMiss = false,
 ) {
-  return withOwnerTodos(runtime, async (service, ownerId) => {
+  return withOwnerTodos(runtime, message.entityId, async (service, ownerId) => {
     const before = await runPromise(service.getState(ownerId))
     const { content, todoId } = parseTarget(target, before)
-    const key = `${messageId ?? "msg"}:${actionTag}:${todoId || content}`
+    const key = `${message.id ?? "msg"}:${actionTag}:${todoId || content}`
     const after = await mutate({ service, ownerId, before, content, todoId, key })
     if (after.lastOutcome === "Missed") {
       if (suggestNearMiss) {
@@ -352,9 +362,10 @@ export const todosAction = defineAction(todoActionInstance, {
     status: "Optional status filter (pending, in_progress, completed, cancelled).",
     confirmed: "Explicit owner confirmation when completing a previewed clear.",
   },
+  validate: (runtime, message) => Promise.resolve(senderIsOwner(runtime, message.entityId)),
   handle: {
     Create: (input, tools) =>
-      withOwnerTodos(tools.runtime, async (service, ownerId) => {
+      withOwnerTodos(tools.runtime, tools.message.entityId, async (service, ownerId) => {
         const content = input.content.trim()
         if (content === "") return { refused: "To-do content cannot be blank." }
         const key = `${tools.message.id ?? "msg"}:create:${content}`
@@ -368,7 +379,7 @@ export const todosAction = defineAction(todoActionInstance, {
     Start: (input, tools) =>
       runTodoTargetMutation(
         tools.runtime,
-        tools.message.id,
+        tools.message,
         "start",
         input.target,
         ({ service, ownerId, key, content, todoId }) => service.setStatus(ownerId, key, content, todoId, "TodoInProgress", Date.now()),
@@ -378,7 +389,7 @@ export const todosAction = defineAction(todoActionInstance, {
     Complete: (input, tools) =>
       runTodoTargetMutation(
         tools.runtime,
-        tools.message.id,
+        tools.message,
         "complete",
         input.target,
         ({ service, ownerId, key, content, todoId }) => service.setStatus(ownerId, key, content, todoId, "TodoCompleted", Date.now()),
@@ -387,7 +398,7 @@ export const todosAction = defineAction(todoActionInstance, {
     Cancel: (input, tools) =>
       runTodoTargetMutation(
         tools.runtime,
-        tools.message.id,
+        tools.message,
         "cancel",
         input.target,
         ({ service, ownerId, key, content, todoId }) => service.setStatus(ownerId, key, content, todoId, "TodoCancelled", Date.now()),
@@ -396,7 +407,7 @@ export const todosAction = defineAction(todoActionInstance, {
     Reopen: (input, tools) =>
       runTodoTargetMutation(
         tools.runtime,
-        tools.message.id,
+        tools.message,
         "reopen",
         input.target,
         ({ service, ownerId, key, content, todoId }) => service.setStatus(ownerId, key, content, todoId, "TodoPending", Date.now()),
@@ -407,7 +418,7 @@ export const todosAction = defineAction(todoActionInstance, {
       if (renamed === "") return Promise.resolve({ refused: "New to-do text cannot be blank." })
       return runTodoTargetMutation(
         tools.runtime,
-        tools.message.id,
+        tools.message,
         "rename",
         input.target,
         ({ service, ownerId, key, content, todoId }) => service.rename(ownerId, key, content, todoId, renamed),
@@ -417,14 +428,14 @@ export const todosAction = defineAction(todoActionInstance, {
     Delete: (input, tools) =>
       runTodoTargetMutation(
         tools.runtime,
-        tools.message.id,
+        tools.message,
         "delete",
         input.target,
         ({ service, ownerId, key, content, todoId }) => service.delete(ownerId, key, content, todoId),
         (content) => `Deleted "${content}".`,
       ),
     ListTodos: (input, tools) =>
-      withOwnerTodos(tools.runtime, async (service, ownerId) => {
+      withOwnerTodos(tools.runtime, tools.message.entityId, async (service, ownerId) => {
         const filter = input.status.tag === "SomeText" ? statusFilterOf(input.status.given) : { tag: "EveryTodo" as const }
         const rows = await service.list(ownerId, filter)
         const todos = rows.map((r) => r.value)
@@ -435,7 +446,7 @@ export const todosAction = defineAction(todoActionInstance, {
         }
       }),
     Clear: (input, tools) =>
-      withOwnerTodos(tools.runtime, async (service, ownerId) => {
+      withOwnerTodos(tools.runtime, tools.message.entityId, async (service, ownerId) => {
         const before = await runPromise(service.getState(ownerId))
         const key = `${tools.message.id ?? "msg"}:clear:${before.clearPreviewed ? "confirm" : "preview"}`
         if (!before.clearPreviewed) {
