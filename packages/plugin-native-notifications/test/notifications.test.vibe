@@ -166,3 +166,21 @@ it.effect(`Mirror withholds rows when paused or locked and refuses partial outpu
     atLimitReturnedRows: 100,
   })
 })
+
+it.effect('Mirror refuses to open or dismiss a row that is not actionable or names no live handle (spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current")', effect () => {
+  const { client, calls } = createFakeNotificationsBridge({ rows: [makeRow(1)] })
+  const context = { unlocked: true, foreground: true }
+  const refusedOpen = actOnMirroredNotification({ row: makeRow(1, { canOpen: false }), action: "open", context }, client) catch (error) =>
+    error instanceof MirrorActionRefused ? error.action : "unexpected"
+  const refusedDismiss = actOnMirroredNotification({ row: makeRow(1, { clearable: false }), action: "dismiss", context }, client) catch (error) =>
+    error instanceof MirrorActionRefused ? error.action : "unexpected"
+  const blankId = actOnMirroredNotification({ row: makeRow(1, { id: "  " }), action: "open", context }, client) catch (error) =>
+    error instanceof MirrorActionRefused ? error.action : "unexpected"
+  const blankRevision = actOnMirroredNotification({ row: makeRow(1, { revision: "" }), action: "dismiss", context }, client) catch (error) =>
+    error instanceof MirrorActionRefused ? error.action : "unexpected"
+  const opened = try actOnMirroredNotification({ row: makeRow(1), action: "open", context }, client)
+  try equal(
+    { refusedOpen, refusedDismiss, blankId, blankRevision, openedAction: opened.action, calls },
+    { refusedOpen: "open", refusedDismiss: "dismiss", blankId: "open", blankRevision: "dismiss", openedAction: "open", calls: { list: 0, open: 1, dismiss: 0 } },
+  )
+})
