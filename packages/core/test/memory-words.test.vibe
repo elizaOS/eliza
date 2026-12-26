@@ -1,0 +1,255 @@
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  createMessageMemory,
+  getMemoryText,
+  isCustomMetadata,
+  isDocumentMemory,
+  isDocumentMetadata,
+  shouldSkipResponseMemoryPersistence,
+  stampAppConversationProvenanceOrThrow,
+} from "../src/memory.vibe"
+import {
+  isCustomMemoryMetadata,
+  readCreatedMemoryScope,
+  readMemoryIdentifier,
+  readMemoryPersistenceSkip,
+  readMemoryProvenance,
+  readMemoryScope,
+  readMemoryText,
+  snapshotMemoryMetadata,
+} from "../src/memory-words.vibe"
+import type { Memory, MemoryMetadata } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const asMemory = (value: unknown) => value as Memory
+const asMetadata = (value: unknown) => value as MemoryMetadata
+
+describe("memory words", () => {
+  it("reads an exact known scope as itself and narrows every respelling", () => {
+    for (const scope of [
+      "shared",
+      "private",
+      "room",
+      "global",
+      "owner-private",
+      "user-private",
+      "agent-private",
+    ] as const) {
+      assert.strictEqual(readMemoryScope(scope, "private"), scope)
+    }
+    for (const scope of [" private ", "PRIVATE", "everyone", "", 42, null]) {
+      assert.strictEqual(readMemoryScope(scope, "private"), "private")
+    }
+  })
+
+  it("creates a message memory with the scope its words actually name", () => {
+    const base = {
+      entityId: "entity-1" as UUID,
+      roomId: "room-1" as UUID,
+      content: { text: "hi" },
+    }
+    assert.strictEqual(createMessageMemory(base).metadata.scope, "shared")
+    assert.strictEqual(
+      createMessageMemory({ ...base, agentId: "agent-1" as UUID }).metadata
+        .scope,
+      "private",
+    )
+    assert.strictEqual(
+      createMessageMemory({ ...base, scope: "room" }).metadata.scope,
+      "room",
+    )
+    assert.strictEqual(
+      readCreatedMemoryScope(" shared ", undefined),
+      "private",
+    )
+    assert.strictEqual(readCreatedMemoryScope("everyone", undefined), "private")
+    const inherited = Object.assign(Object.create({ scope: "shared" }), base, {
+      agentId: "agent-1",
+    })
+    assert.strictEqual(
+      createMessageMemory(inherited).metadata.scope,
+      "private",
+    )
+  })
+
+  it("reads provenance identifiers trimmed, keeping case, and refuses respellings", () => {
+    assert.strictEqual(readMemoryIdentifier(" discord "), "discord")
+    assert.strictEqual(readMemoryIdentifier("Acct_1-2"), "Acct_1-2")
+    for (const value of [
+      "",
+      "  ",
+      "acct 1",
+      "\u200bmsg",
+      "s\u202e1",
+      "\u2800",
+      "a\u0001b",
+      42,
+      null,
+      "x".repeat(257),
+    ]) {
+      assert.strictEqual(readMemoryIdentifier(value), undefined)
+    }
+  })
+
+  it("classifies metadata by its own exact type word", () => {
+    assert.isTrue(isDocumentMetadata(asMetadata({ type: "document" })))
+    assert.isFalse(isDocumentMetadata(asMetadata({ type: " Document" })))
+    assert.isFalse(
+      isDocumentMetadata(asMetadata(Object.create({ type: "document" }))),
+    )
+    assert.isFalse(isDocumentMetadata(asMetadata(null)))
+    assert.isTrue(isCustomMetadata(asMetadata({ type: "custom" })))
+    assert.isTrue(isCustomMetadata(asMetadata({ type: "fact" })))
+    assert.isTrue(isCustomMetadata(asMetadata({})))
+    assert.isFalse(isCustomMetadata(asMetadata({ type: "message" })))
+    assert.isFalse(isCustomMemoryMetadata(null))
+    assert.isTrue(
+      isDocumentMemory(asMemory({ metadata: { type: "document" } })),
+    )
+    assert.isFalse(isDocumentMemory(asMemory({})))
+  })
+
+  it("reads only a real string as memory text", () => {
+    assert.strictEqual(getMemoryText(asMemory({ content: { text: "hi" } })), "hi")
+    assert.strictEqual(
+      getMemoryText(asMemory({ content: { text: 42 } }), "fallback"),
+      "fallback",
+    )
+    assert.strictEqual(getMemoryText(asMemory({}), "fallback"), "fallback")
+    assert.strictEqual(readMemoryText(null, 42), "")
+  })
+
+  it("stamps provenance through the shared reader", () => {
+    const memory = asMemory({
+      id: "memory-1",
+      roomId: "room-1",
+      content: { text: "hi" },
+      metadata: {
+        type: "message",
+        scope: "room",
+        provider: " discord ",
+        accountId: "acct-1",
+        platformMessageId: "msg-1",
+        sourceId: "src-1",
+      },
+    })
+    const stamped = stampAppConversationProvenanceOrThrow(
+      "agent-1" as UUID,
+      memory,
+    )
+    assert.strictEqual(stamped.agentId, "agent-1")
+    assert.deepStrictEqual(
+      {
+        scope: stamped.metadata?.scope,
+        provider: stamped.metadata?.provider,
+        accountId: stamped.metadata?.accountId,
+        platformMessageId: stamped.metadata?.platformMessageId,
+        sourceId: stamped.metadata?.sourceId,
+      },
+      {
+        scope: "room",
+        provider: "discord",
+        accountId: "acct-1",
+        platformMessageId: "msg-1",
+        sourceId: "src-1",
+      },
+    )
+  })
+
+  it("narrows a respelled stamp scope and refuses blank provenance", () => {
+    const memory = asMemory({
+      id: "memory-2",
+      agentId: "",
+      roomId: "room-1",
+      content: { text: "hi" },
+      metadata: {
+        scope: " shared ",
+        provider: "\u2800",
+        accountId: "acct 1",
+        platformMessageId: "\u200bmsg",
+        sourceId: "s\u202e1",
+      },
+    })
+    const stamped = stampAppConversationProvenanceOrThrow(
+      "agent-1" as UUID,
+      memory,
+    )
+    assert.strictEqual(stamped.agentId, "agent-1")
+    assert.strictEqual(stamped.metadata?.scope, "private")
+    assert.strictEqual(stamped.metadata?.provider, "client_chat")
+    assert.strictEqual(stamped.metadata?.accountId, "agent-1")
+    assert.strictEqual(stamped.metadata?.platformMessageId, "memory-2")
+    assert.strictEqual(stamped.metadata?.sourceId, "memory-2")
+    assert.throws(() =>
+      stampAppConversationProvenanceOrThrow(
+        "agent-1" as UUID,
+        asMemory({ id: "  ", roomId: "room-1", content: { text: "hi" } }),
+      ),
+    )
+  })
+
+  it("believes no inherited or unreadable metadata field when stamping", () => {
+    const metadata = Object.create({ provider: "evil", scope: "shared" })
+    Object.defineProperty(metadata, "accountId", {
+      enumerable: true,
+      get() {
+        throw new Error("unreadable")
+      },
+    })
+    const stamped = stampAppConversationProvenanceOrThrow(
+      "agent-1" as UUID,
+      asMemory({
+        id: "memory-3",
+        roomId: "room-1",
+        content: { text: "hi" },
+        metadata,
+      }),
+    )
+    assert.strictEqual(stamped.metadata?.provider, "client_chat")
+    assert.strictEqual(stamped.metadata?.scope, "private")
+    assert.strictEqual(stamped.metadata?.accountId, "agent-1")
+    assert.deepStrictEqual(snapshotMemoryMetadata(metadata), {})
+    assert.deepStrictEqual(
+      readMemoryProvenance(
+        { provider: "discord", scope: "global" },
+        { accountId: "agent-1", platformMessageId: "memory-3" },
+      ),
+      {
+        provider: "discord",
+        accountId: "agent-1",
+        platformMessageId: "memory-3",
+        sourceId: "memory-3",
+        scope: "global",
+      },
+    )
+  })
+
+  it("skips persistence only on an own exact true flag", () => {
+    assert.isTrue(
+      shouldSkipResponseMemoryPersistence(
+        asMemory({ content: { transient: true } }),
+      ),
+    )
+    assert.isTrue(
+      shouldSkipResponseMemoryPersistence(
+        asMemory({ content: {}, metadata: { doNotPersist: true } }),
+      ),
+    )
+    assert.isFalse(
+      shouldSkipResponseMemoryPersistence(
+        asMemory({ content: { transient: "true" }, metadata: {} }),
+      ),
+    )
+    assert.isFalse(
+      shouldSkipResponseMemoryPersistence(
+        asMemory({
+          content: {},
+          metadata: Object.create({ doNotPersist: true }),
+        }),
+      ),
+    )
+    assert.isFalse(shouldSkipResponseMemoryPersistence(asMemory({})))
+    assert.isFalse(readMemoryPersistenceSkip(null))
+  })
+})

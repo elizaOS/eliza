@@ -1,6 +1,17 @@
 // spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
 import { ElizaError } from "./errors.vibe"
 import {
+  isCustomMemoryMetadata,
+  isMemoryMetadataType,
+  readCreatedMemoryScope,
+  readMemoryIdentifier,
+  readMemoryOwnField,
+  readMemoryPersistenceSkip,
+  readMemoryProvenance,
+  readMemoryText,
+  snapshotMemoryMetadata,
+} from "./memory-words.vibe"
+import {
   type CustomMetadata,
   type DescriptionMetadata,
   type DocumentMetadata,
@@ -23,7 +34,7 @@ export function createMessageMemory(params: {
   embedding?: number[]
   scope?: MemoryScope
 }): MessageMemory {
-  const { scope, ...memoryFields } = params
+  const { scope: _scope, ...memoryFields } = params
   const now = Date.now()
   return {
     ...memoryFields,
@@ -31,7 +42,10 @@ export function createMessageMemory(params: {
     metadata: {
       type: MemoryType.MESSAGE,
       timestamp: now,
-      scope: scope ?? (params.agentId ? "private" : "shared"),
+      scope: readCreatedMemoryScope(
+        readMemoryOwnField(params, "scope"),
+        readMemoryOwnField(params, "agentId"),
+      ),
     },
   }
 }
@@ -39,92 +53,80 @@ export function createMessageMemory(params: {
 export function isDocumentMetadata(
   metadata: MemoryMetadata,
 ): metadata is DocumentMetadata {
-  return metadata.type === MemoryType.DOCUMENT
+  return isMemoryMetadataType(metadata, MemoryType.DOCUMENT)
 }
 
 export function isFragmentMetadata(
   metadata: MemoryMetadata,
 ): metadata is FragmentMetadata {
-  return metadata.type === MemoryType.FRAGMENT
+  return isMemoryMetadataType(metadata, MemoryType.FRAGMENT)
 }
 
 export function isMessageMetadata(
   metadata: MemoryMetadata,
 ): metadata is MessageMetadata {
-  return metadata.type === MemoryType.MESSAGE
+  return isMemoryMetadataType(metadata, MemoryType.MESSAGE)
 }
 
 export function isDescriptionMetadata(
   metadata: MemoryMetadata,
 ): metadata is DescriptionMetadata {
-  return metadata.type === MemoryType.DESCRIPTION
+  return isMemoryMetadataType(metadata, MemoryType.DESCRIPTION)
 }
 
 export function isCustomMetadata(
   metadata: MemoryMetadata,
 ): metadata is CustomMetadata {
-  return (
-    metadata.type !== MemoryType.DOCUMENT
-    && metadata.type !== MemoryType.FRAGMENT
-    && metadata.type !== MemoryType.MESSAGE
-    && metadata.type !== MemoryType.DESCRIPTION
-  )
+  return isCustomMemoryMetadata(metadata)
 }
 
 export function isDocumentMemory(
   memory: Memory,
 ): memory is Memory & { metadata: DocumentMetadata } {
-  return (
-    memory.metadata !== undefined
-    && memory.metadata.type === MemoryType.DOCUMENT
-  )
+  return isMemoryMetadataType(readMemoryOwnField(memory, "metadata"), MemoryType.DOCUMENT)
 }
 
 export function isFragmentMemory(
   memory: Memory,
 ): memory is Memory & { metadata: FragmentMetadata } {
-  return (
-    memory.metadata !== undefined
-    && memory.metadata.type === MemoryType.FRAGMENT
-  )
+  return isMemoryMetadataType(readMemoryOwnField(memory, "metadata"), MemoryType.FRAGMENT)
 }
 
 export function getMemoryText(memory: Memory, defaultValue = ""): string {
-  return memory.content.text ?? defaultValue
+  return readMemoryText(memory, defaultValue)
 }
 
 export effect function stampAppConversationProvenance<T extends Memory>(
   agentId: UUID,
   memory: T,
 ): T!ElizaError {
-  if (!memory.id) {
+  const memoryId = readMemoryIdentifier(readMemoryOwnField(memory, "id"))
+  const stampedAgentId = readMemoryIdentifier(agentId)
+  if (!memoryId || !stampedAgentId) {
     throw new ElizaError("Conversation memory is missing its durable id", {
       code: "CONVERSATION_MEMORY_ID_MISSING",
-      context: { roomId: memory.roomId },
+      context: { roomId: readMemoryOwnField(memory, "roomId") },
     })
   }
-  const metadataRecord = memory.metadata
-      && typeof memory.metadata === "object"
-      && !Array.isArray(memory.metadata)
-    ? (memory.metadata as Record<string, unknown>)
-    : {}
-  const readMetadataString = (key: string): string | undefined => {
-    const value = metadataRecord[key]
-    return typeof value === "string" && value.trim() ? value : undefined
-  }
-  const provider = readMetadataString("provider") ?? "client_chat"
-  const accountId = readMetadataString("accountId") ?? agentId
-  const platformMessageId = readMetadataString("platformMessageId") ?? memory.id
+  const metadataRecord = snapshotMemoryMetadata(
+    readMemoryOwnField(memory, "metadata"),
+  )
+  const provenance = readMemoryProvenance(metadataRecord, {
+    accountId: stampedAgentId,
+    platformMessageId: memoryId,
+  })
 
-  memory.agentId ??= agentId
+  memory.agentId =
+    readMemoryIdentifier(readMemoryOwnField(memory, "agentId"))
+    ?? stampedAgentId
   memory.metadata = {
     ...metadataRecord,
     type: "message",
-    scope: memory.metadata?.scope ?? "private",
-    provider,
-    accountId,
-    platformMessageId,
-    sourceId: readMetadataString("sourceId") ?? platformMessageId,
+    scope: provenance.scope,
+    provider: provenance.provider,
+    accountId: provenance.accountId,
+    platformMessageId: provenance.platformMessageId,
+    sourceId: provenance.sourceId,
   } satisfies MessageMetadata
   return memory
 }
@@ -145,18 +147,5 @@ import { stampAppConversationProvenanceOrThrow } from edge
 export { stampAppConversationProvenanceOrThrow }
 
 export function shouldSkipResponseMemoryPersistence(memory: Memory): boolean {
-  const content = memory.content
-  const metadata = memory.metadata
-  return (
-    content.doNotPersist === true
-    || content.skipMemory === true
-    || content.transient === true
-    || (metadata != null
-      && "doNotPersist" in metadata
-      && metadata.doNotPersist === true)
-    || (metadata != null
-      && "skipMemory" in metadata
-      && metadata.skipMemory === true)
-    || (metadata != null && "transient" in metadata && metadata.transient === true)
-  )
+  return readMemoryPersistenceSkip(memory)
 }
