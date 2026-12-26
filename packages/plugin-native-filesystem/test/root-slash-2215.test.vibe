@@ -1,0 +1,47 @@
+// spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted"
+import { assert, it } from "@effect/vitest"
+import {
+  deleteDeviceFiles,
+  filesClient,
+  listDeviceFiles,
+  type ElizaFilesPlugin,
+} from "../src/index.vibe"
+
+it.effect("Works inside a granted root that is the filesystem root", effect () => {
+  const plugin: ElizaFilesPlugin = {
+    storageState: async () => ({
+      status: "ready",
+      access: "granted",
+      volumes: [{ id: "primary", name: "Internal", primary: true, free: 1000, total: 2000 }],
+    }),
+    storageRequestAccess: async () => ({ status: "ready", access: "granted" }),
+    storageList: async () => ({ status: "ready", entries: [], truncated: false }),
+    storageCategory: async () => ({ status: "ready", entries: [], count: 0, bytes: 0, truncated: false, folders: [] }),
+    storageQuery: async () => ({ status: "ready", entries: [] }),
+    storageReviewedIdentities: async () => ({ status: "ready", reviewed: [] }),
+    storageTransfer: async (input) => ({ status: "ready", outcomes: input.paths.map((path) => ({ path, status: "moved" as const, to: "/moved.txt" })) }),
+    storageRename: async (input) => ({ status: "ready", path: input.path }),
+    storageCreateFolder: async (input) => ({ status: "ready", path: `${input.parent}/${input.name}` }),
+    storageTrash: async (input) => ({ status: "ready", outcomes: input.paths.map((path) => ({ path, status: "trashed" as const, to: "trash:1" })) }),
+    storageTrashList: async () => ({ status: "ready", items: [] }),
+    storageRestore: async () => ({ status: "ready", outcomes: [] }),
+    storageEmptyTrash: async () => ({ status: "ready", count: 0 }),
+    storageShare: async () => ({ status: "opened", count: 1 }),
+    storageOpen: async () => ({ status: "opened", count: 1 }),
+    storageSelect: async () => ({ status: "selected", action: "files", selectionId: "sel-1", name: "notes.txt", mimeType: "text/plain", canRename: true }),
+    storageWatch: async () => ({ status: "ready" }),
+    storageUnwatch: async () => ({ status: "ready" }),
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+  const client = filesClient(plugin)
+  const listed = try listDeviceFiles({ rootPath: "/", path: "/Documents" }, client)
+  const deleted = try deleteDeviceFiles({ rootPath: "/", paths: ["/Documents/notes.txt"] }, client)
+  const deleteRoot = try deleteDeviceFiles({ rootPath: "/", paths: ["/"] }, client)
+  const emptyRoot = try listDeviceFiles({ rootPath: "", path: "/Documents" }, client)
+  const relativeTarget = try listDeviceFiles({ rootPath: "/", path: "Documents" }, client)
+  assert.strictEqual(listed.outcome, "FileApplied")
+  assert.strictEqual(deleted.outcome, "FileApplied")
+  assert.strictEqual(deleteRoot.outcome, "FileDenied")
+  assert.strictEqual(emptyRoot.outcome, "FileDenied")
+  assert.strictEqual(relativeTarget.outcome, "FileDenied")
+})
