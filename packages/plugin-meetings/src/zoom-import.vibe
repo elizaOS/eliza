@@ -196,7 +196,7 @@ export async function importZoomCloudMeeting(input: ZoomCloudImportInput): Promi
       },
     }
   })
-  const warnings = importWarnings(recordingFiles, downloaded)
+  const warnings = importWarnings(recordingFiles, downloaded, input.retainRecordings ?? true)
   const artifactRes = buildZoomSharedMeetingArtifact({
     requestedMeetingId: meetingId,
     meeting: { ...meeting, ...recordings },
@@ -402,7 +402,7 @@ function zoomFileTitle(file: ZoomRecordingFileResponse): string {
   return `${file.recording_type ?? "recording"}.${(file.file_extension ?? file.file_type ?? "bin").toLowerCase()}`
 }
 
-function importWarnings(listed: readonly ZoomRecordingFileResponse[], downloaded: readonly DownloadedFile[]): string[] {
+function importWarnings(listed: readonly ZoomRecordingFileResponse[], downloaded: readonly DownloadedFile[], retainRecordings: boolean): string[] {
   const warnings: string[] = []
   if (!listed.some((file) => zoomFileFormat(file)?.mimeType === "text/vtt")) {
     warnings.push("transcript_unavailable")
@@ -412,7 +412,7 @@ function importWarnings(listed: readonly ZoomRecordingFileResponse[], downloaded
       warnings.push(`expired_media_url:${file.id ?? file.recording_type ?? "unknown"}`)
     }
   }
-  if (!downloaded.some((file) => file.mimeType.startsWith("audio/"))) {
+  if (retainRecordings && !downloaded.some((file) => file.mimeType.startsWith("audio/"))) {
     warnings.push("audio_recording_unavailable")
   }
   return warnings
