@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { occurrencesOn } from "../src/when.vibe"
+
+describe("occurrencesOn zero-width timezone", () => {
+  it.effect("lists a cron workflow's occurrences in the timezone its zero-width characters hide", effect () => {
+    const zones: string[] = []
+    const nextCron = (_expression: string, after: number, timeZone: string) => {
+      zones.push(timeZone)
+      return timeZone === "Asia/Jakarta" ? after + 3_600_000 : undefined
+    }
+    const found = occurrencesOn(
+      { kind: "cron", expression: "0 * * * *", timeZone: "Asia/\u200bJakarta\u2066" },
+      "2026-12-20", "Asia/\u2069Jakarta\u206a\ufe0f", nextCron as never,
+    )
+    try Effect.try(() => {
+      assert.isTrue(found.times.length > 0)
+      assert.strictEqual(found.times[0], Date.parse("2026-12-19T17:00:00Z") - 1 + 3_600_000)
+      assert.isTrue(zones.every((zone) => zone === "Asia/Jakarta"))
+    })
+  })
+})
