@@ -337,6 +337,15 @@ export function resolveNamespace(
   return { namespace: safeDefault };
 }
 
+function withoutReservedHeaders(
+  extraHeaders: Readonly<Record<string, string>> | undefined,
+  reserved: readonly string[],
+): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(extraHeaders ?? {}).filter(([key]) => !reserved.includes(key.toLowerCase())),
+  );
+}
+
 /** Write a JSON response with CORS headers. */
 export function sendJson(
   res: ServerResponse,
@@ -347,8 +356,8 @@ export function sendJson(
   if (res.writableEnded || res.destroyed) return;
   res.writeHead(status, {
     ...CORS_HEADERS,
+    ...withoutReservedHeaders(extraHeaders, ["content-type"]),
     "content-type": "application/json; charset=utf-8",
-    ...extraHeaders,
   });
   res.end(JSON.stringify(data));
 }
@@ -363,8 +372,8 @@ export function sendHtml(
   if (res.writableEnded || res.destroyed) return;
   res.writeHead(status, {
     ...CORS_HEADERS,
+    ...withoutReservedHeaders(extraHeaders, ["content-type"]),
     "content-type": "text/html; charset=utf-8",
-    ...extraHeaders,
   });
   res.end(html);
 }
@@ -377,7 +386,7 @@ export function sendRedirect(
   status = 302,
 ): void {
   if (res.writableEnded || res.destroyed) return;
-  res.writeHead(status, { ...CORS_HEADERS, location, ...extraHeaders });
+  res.writeHead(status, { ...CORS_HEADERS, ...withoutReservedHeaders(extraHeaders, ["location"]), location });
   res.end();
 }
 
@@ -448,10 +457,10 @@ export async function sendSseStream(
   if (res.writableEnded || res.destroyed) return;
   res.writeHead(200, {
     ...CORS_HEADERS,
+    ...withoutReservedHeaders(options?.extraHeaders, ["content-type", "cache-control", "connection"]),
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-store",
     connection: "keep-alive",
-    ...options?.extraHeaders,
   });
   res.flushHeaders();
 
