@@ -40,6 +40,10 @@ const SummarizeBodySchema = Schema.Struct({
 })
 
 const decodePolicyPatch = Schema.decodeUnknownOption(PolicyPatchSchema, { onExcessProperty: "error" })
+
+export function normalizedOptedOutPackages(packages: readonly string[]): string[] {
+  return [...new Set(packages.map((entry) => entry.trim()))]
+}
 const decodeSummarizeBody = Schema.decodeUnknownOption(SummarizeBodySchema, { onExcessProperty: "error" })
 
 const refusalOf = (failure: { readonly _tag: string }) => match (failure._tag) {
@@ -65,10 +69,11 @@ export function notificationSummaryRoutes(summaries: NotificationSummaryCoordina
           throw new EndpointRefused({ status: 400, code: "invalid_notification_summary_policy" })
         }
         const packages = parsed.value.optedOutPackages
-        if (packages !== undefined && packages.some((entry) => !isValidPackageName(entry.trim()))) {
+        const normalized = packages === undefined ? undefined : normalizedOptedOutPackages(packages)
+        if (normalized !== undefined && normalized.some((entry) => !isValidPackageName(entry))) {
           throw new EndpointRefused({ status: 400, code: "invalid_opted_out_package" })
         }
-        const updated = try refusing(summaries.updatePolicy(parsed.value))
+        const updated = try refusing(summaries.updatePolicy(normalized === undefined ? parsed.value : { ...parsed.value, optedOutPackages: normalized }))
         return {
           done: updated.status,
           filed: try orDie(Effect.try(() => policyRoute.receipt("answered", updated.proof))),
