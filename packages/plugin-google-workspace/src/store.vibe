@@ -343,7 +343,11 @@ export class GoogleWorkspaceService extends Service {
       }
     }, FetchHttpClient.layer))
     const nowSec = Math.floor(Date.now() / 1000)
-    const nextExpiresAt = Math.max(entry.connection.expiresAt + 1, nowSec + Math.max(1, Math.floor(refreshed.expires_in)))
+    const refreshedExpiresAt = nowSec + Math.max(1, Math.floor(refreshed.expires_in))
+    if (refreshedExpiresAt < entry.connection.expiresAt) {
+      throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "OAuth refresh returned an access token that expires before the current token." })
+    }
+    const nextExpiresAt = Math.max(entry.connection.expiresAt + 1, refreshedExpiresAt)
     const next = await this.stepEntry(entry, { type: "refreshToken", ownerId, accountId, nextExpiresAt })
     entry.sealedAccess = sealGoogleSecret(Redacted.make(refreshed.access_token), key)
     if (refreshed.refresh_token !== undefined) {
