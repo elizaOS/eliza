@@ -1,5 +1,5 @@
 // spec/agent/schedule/triggers.md, "Story: Run a trigger now or on schedule without losing my edits"; spec/agent/schedule/triggers.md, "A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name"; spec/agent/schedule/triggers.md, "An edit, enable or removal is refused when it names a revision that has moved on"; spec/agent/schedule/triggers.md, "Enabling is refused past 100 active triggers, for a passed one-time trigger, and for an unsupported event"; spec/agent/schedule/triggers.md, "Run now starts one run of the saved trigger, even a disabled one, after any run in progress"; spec/agent/schedule/triggers.md, "The run history keeps the last 100 records"; spec/agent/access/routes.md, "A request matches a route by method, delivery, every segment and every query key"
-import { parseCronExpression } from "@elizaos/core"
+import { normalizeCronExpressionValue, parseCronExpression } from "@elizaos/core"
 import { runStatus, type RevisionCheck, type RunRecord, type RunSource, type RunStatus } from "../../gen/agent__schedule__triggers.effect.vibe"
 import type { LocalRoute } from "@elizaos/agent"
 import type { AgentModule, AgentPlugin, ModuleContext, ModuleFactory, ModuleRefused } from "../host/module.vibe"
@@ -123,7 +123,7 @@ type SentDraft = typeof CreateDraft.Type | typeof EditDraft.Type
 
 function draftOf(sent: SentDraft): TriggerDraft {
   const timing: TriggerTiming = "scheduledAtIso" in sent ? { kind: "once", at: Date.parse(sent.scheduledAtIso) }
-    : "cronExpression" in sent ? { kind: "cron", expression: sent.cronExpression.trim() }
+    : "cronExpression" in sent ? { kind: "cron", expression: normalizeCronExpressionValue(sent.cronExpression) ?? sent.cronExpression.trim() }
     : { kind: "event", eventKind: sent.eventKind.trim() }
   return {
     displayName: sent.displayName.trim(), instructions: sent.instructions.trim(), timezone: sent.timezone, timing,

@@ -1,5 +1,5 @@
 // spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/agent/schedule/triggers.md, "A new trigger is saved disabled, for a conversation that can take it, with a future first instant or an event name"; spec/agent/schedule/triggers.md, "Run now starts one run of the saved trigger, even a disabled one, after any run in progress"; spec/agent/schedule/triggers.md, "An edit, enable or removal is refused when it names a revision that has moved on"; spec/agent/schedule/scheduledTasks.md, "Fire now reports fired, skipped, failed or raced"
-import { parseCronExpression, type IAgentRuntime } from "@elizaos/core"
+import { normalizeCronExpressionValue, parseCronExpression, type IAgentRuntime } from "@elizaos/core"
 import {
   promptTriggersServiceType, scheduledTasksServiceType,
   type PromptTriggersApi, type SavedTrigger, type ScheduledTaskView, type ScheduledTasksApi, type TriggerDraft,
@@ -182,7 +182,10 @@ export interface PromptEdit {
 }
 
 export function normalizePromptCron(cron: string | undefined): string | undefined {
-  return cron?.trim().replace(/\s+/g, " ")
+  if (cron === undefined) return undefined
+  // Store the shared reader's canonical spelling; an unreadable value passes
+  // through collapsed so the caller refuses it in the owner's own words.
+  return normalizeCronExpressionValue(cron) ?? cron.trim().replace(/\s+/g, " ")
 }
 
 export effect function editPrompt(runtime: IAgentRuntime, row: AutomationRow, change: PromptEdit): AutomationChange!! {
@@ -248,7 +251,7 @@ function sameSchedule(saved: SavedTrigger, current: SavedTrigger): boolean {
 export effect function schedulePrompt(runtime: IAgentRuntime, draft: PromptDraft): ScheduledPrompt!! {
   const prompts = promptsOf(runtime)
   if (prompts === undefined) return { kind: "refused", code: "AUTOMATION_UNAVAILABLE", text: "Scheduled prompts are unavailable on this agent. Nothing was created." }
-  const expression = draft.cron.trim().replace(/\s+/g, " ")
+  const expression = normalizePromptCron(draft.cron) ?? ""
   if (parseCronExpression(expression) === null) {
     return { kind: "refused", code: "AUTOMATION_SCHEDULE_INVALID", text: `“${draft.cron}” is not a five-field cron expression (minute hour day-of-month month day-of-week). Nothing was created.` }
   }

@@ -1,0 +1,67 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import { normalizeCronExpressionValue, parseCronExpression } from "../src/services/trigger-scheduling.vibe"
+
+it('cron aliases read as the schedule they name (spec/core/services.md, "Story: Acquire a declared service")', () => {
+  assert.strictEqual(normalizeCronExpressionValue("@daily"), "0 0 * * *")
+  assert.strictEqual(normalizeCronExpressionValue(" @HOURLY "), "0 * * * *")
+  assert.strictEqual(normalizeCronExpressionValue("@weekly"), "0 0 * * 0")
+  assert.strictEqual(normalizeCronExpressionValue("@monthly"), "0 0 1 * *")
+  assert.strictEqual(normalizeCronExpressionValue("@yearly"), "0 0 1 1 *")
+  assert.strictEqual(normalizeCronExpressionValue("@annually"), "0 0 1 1 *")
+  assert.strictEqual(normalizeCronExpressionValue("@midnight"), "0 0 * * *")
+  assert.strictEqual(normalizeCronExpressionValue("@reboot"), undefined)
+  assert.deepStrictEqual([...(parseCronExpression("@daily")?.hour ?? [])], [0])
+})
+
+it('full month and weekday names and Sunday range ends read whole', () => {
+  assert.strictEqual(normalizeCronExpressionValue("0 9 * * Monday-Friday"), "0 9 * * 1-5")
+  assert.strictEqual(normalizeCronExpressionValue("0 9 * * fri-sun"), "0 9 * * 5-7")
+  assert.strictEqual(normalizeCronExpressionValue("0 9 * * 5-0"), "0 9 * * 5-7")
+  assert.strictEqual(normalizeCronExpressionValue("0 0 1 january *"), "0 0 1 1 *")
+  assert.strictEqual(normalizeCronExpressionValue("0 0 * september *"), "0 0 * 9 *")
+  assert.deepStrictEqual(
+    [...(parseCronExpression("0 9 * * fri-sun")?.dayOfWeek ?? [])].sort((a, b) => a - b),
+    [0, 5, 6],
+  )
+})
+
+it('padded, fullwidth, zero-width and punctuated spellings canonicalise', () => {
+  assert.strictEqual(normalizeCronExpressionValue("  00 09\t* * 01-05 "), "0 9 * * 1-5")
+  assert.strictEqual(normalizeCronExpressionValue("０ ９ ＊ ＊ １-５"), "0 9 * * 1-5")
+  assert.strictEqual(normalizeCronExpressionValue("0\u200b 9 * * 1-5"), "0 9 * * 1-5")
+  assert.strictEqual(normalizeCronExpressionValue("0, 30 9 * * mon, wed"), "0,30 9 * * 1,3")
+  assert.strictEqual(normalizeCronExpressionValue("0 9 * * 1 - 5"), "0 9 * * 1-5")
+  assert.strictEqual(normalizeCronExpressionValue("*/1 * * * *"), "* * * * *")
+  assert.strictEqual(normalizeCronExpressionValue("0 9 ? * mon"), "0 9 * * 1")
+  assert.strictEqual(parseCronExpression("0 9 ? * mon")?.dayOfMonthRestricted, false)
+  assert.strictEqual(parseCronExpression("0 9 1 * mon")?.dayOfMonthRestricted, true)
+})
+
+it('values naming no schedule stay refused', () => {
+  assert.strictEqual(normalizeCronExpressionValue("60 9 * * *"), undefined)
+  assert.strictEqual(normalizeCronExpressionValue("0 9 * * 8"), undefined)
+  assert.strictEqual(normalizeCronExpressionValue("0 9 * * funday"), undefined)
+  assert.strictEqual(normalizeCronExpressionValue("0 9 * *"), undefined)
+  assert.strictEqual(normalizeCronExpressionValue("0 0 9 * * *"), undefined)
+  assert.strictEqual(normalizeCronExpressionValue(""), undefined)
+  assert.strictEqual(normalizeCronExpressionValue(undefined), undefined)
+  assert.strictEqual(normalizeCronExpressionValue("constructor"), undefined)
+  assert.strictEqual(normalizeCronExpressionValue("0 9 * constructor *"), undefined)
+  assert.strictEqual(parseCronExpression("@reboot"), null)
+})
+
+it('already canonical expressions and stepped Sundays keep their meaning', () => {
+  assert.strictEqual(normalizeCronExpressionValue("15 14 1 * *"), "15 14 1 * *")
+  assert.strictEqual(normalizeCronExpressionValue("*/15 * * * *"), "*/15 * * * *")
+  assert.strictEqual(normalizeCronExpressionValue("0 9 * * 7"), "0 9 * * 0")
+  assert.strictEqual(normalizeCronExpressionValue("0 9 * * 7/2"), "0 9 * * 7/2")
+  assert.deepStrictEqual(
+    [...(parseCronExpression("0 9 * * 7/2")?.dayOfWeek ?? [])].sort((a, b) => a - b),
+    [0, 2, 4, 6],
+  )
+  assert.deepStrictEqual(
+    [...(parseCronExpression("*/15 * * * *")?.minute ?? [])].sort((a, b) => a - b),
+    [0, 15, 30, 45],
+  )
+})
