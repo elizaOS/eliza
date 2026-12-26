@@ -348,6 +348,29 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
       try Effect.try(() => assert.strictEqual(Exit.isFailure(earlyExpire), true))
     }
 
+    try formService.startSessionEffect(
+      { ownerId, sessionId: "s-first" },
+      { formId: "survey", visible: ["q1"], required: ["q1"], deadline: 9_000 },
+    )
+    try formService.startSessionEffect(
+      { ownerId, sessionId: "s-second" },
+      { formId: "intake", visible: ["name"], required: ["name"], deadline: 9_000 },
+    )
+    const ambiguousContext = try promise(() => formContextProvider.get(runtime, msg, emptyState))
+    const ambiguousSubmit = try promise(() => formSubmitAction.handler(runtime, msg, emptyState, { parameters: {} }, undefined))
+    const ambiguousCancel = try promise(() => formCancelAction.handler(runtime, msg, emptyState, { parameters: {} }, undefined))
+    const namedCancel = try promise(() => formCancelAction.handler(runtime, msg, emptyState, { parameters: { sessionId: "s-second" } }, undefined))
+    try Effect.try(() => {
+      assert.strictEqual(ambiguousContext.values?.hasActiveForm, true)
+      assert.strictEqual(ambiguousContext.values?.activeSessionId, "")
+      assert.strictEqual(ambiguousContext.text?.includes("Multiple active forms:"), true)
+      assert.strictEqual(ambiguousContext.text?.includes("s-first"), true)
+      assert.strictEqual(ambiguousContext.text?.includes("s-second"), true)
+      assert.strictEqual(ambiguousSubmit.success, false)
+      assert.strictEqual(ambiguousCancel.success, false)
+      assert.strictEqual(namedCancel.success, true)
+    })
+
     try Effect.try(() => {
       assert.strictEqual(formPlugin.name, "@elizaos/plugin-form")
       assert.strictEqual(formPlugin.services?.length, 1)
