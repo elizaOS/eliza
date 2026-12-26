@@ -38,6 +38,8 @@ const stories = {
   alarmAction: 'spec/clock/alarms.md, "CLOCK_ALARM creates, changes, rings off, deletes and lists my alarms for me"',
   timerAction: 'spec/clock/timers.md, "CLOCK_TIMER starts, pauses, resumes, extends, resets, cancels, dismisses and lists my timers for me"',
   worldAction: 'spec/clock/world.md, "CLOCK_WORLD tells me the time in a city and pins, unpins and lists my world cities for me"',
+  rezone: 'spec/clock/alarms.md, "An alarm waiting to ring moves to its wall time in the agent\'s new time zone"',
+  wake: 'spec/clock/alarms.md, "The agent wakes when an alarm comes due, when a ring times out, and when a held deletion\'s Undo window ends"',
 }
 
 const filed = (result: ActionResult) => result.effectReceipts?.map((receipt) => [receipt.operation, receipt.resource.kind, receipt.resource.id])
@@ -51,6 +53,7 @@ interface Agent {
   readonly withdrawn: string[]
   readonly published: string[]
   at(instant: number): void
+  setZone(zone: string): void
   act(name: string, parameters: Record<string, unknown>): Promise<ActionResult>
   context(): Promise<string>
   stop(): Promise<void>
@@ -60,6 +63,7 @@ const turn = { content: { text: "" } } as Memory
 
 async function startAgent(stateDirectory: string, importSnapshot?: string, start: number | "live" = morning, timeZone = "UTC"): Promise<Agent> {
   let now = start === "live" ? 0 : start
+  let zone = timeZone
   const posted: string[] = []
   const withdrawn: string[] = []
   const published: string[] = []
@@ -81,7 +85,7 @@ async function startAgent(stateDirectory: string, importSnapshot?: string, start
   }
   const notices = new RecordedNotices(runtime)
   const context: ModuleContext = { runtime, stateDirectory, timeZone, publishEvent: (stream: string) => published.push(stream) } as never
-  const factory = clockModuleWith({ importSnapshot, ...(start === "live" ? {} : { now: Effect.sync(() => now) }) })
+  const factory = clockModuleWith({ importSnapshot, zone: () => zone, ...(start === "live" ? {} : { now: Effect.sync(() => now) }) })
   const plugin = (await runPromise(Effect.provide(factory(context), NodeServices.layer))).plugin
   await plugin.init?.({}, runtime)
   const routes = plugin.routes ?? []
@@ -98,6 +102,7 @@ async function startAgent(stateDirectory: string, importSnapshot?: string, start
   return {
     phone, posted, withdrawn, published,
     at(instant) { now = instant },
+    setZone(next) { zone = next },
     async act(name, parameters) {
       const action = actions.find((a) => a.name === name)
       assert.isDefined(action, name)
@@ -464,4 +469,22 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   const again = await startAgent(dir)
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
+})
+
+journey(`An alarm whose wall time moves earlier in the agent's new time zone rings at the new time with nobody reading Clock (${stories.rezone}; ${stories.wake})`, async (dir) => {
+  const agent = await startAgent(dir, undefined, Date.UTC(2026, 11, 1, 6, 29, 59, 600), "UTC")
+  try {
+    const set = await run(agent.phone.alarm({ type: "create", hour: 7, minute: 30, daysMask: 0, snoozeMinutes: 10, vibrate: true, label: "", sound: "Radar" }))
+    assert.strictEqual(set.alarms.items[0]?.fireAt, Date.UTC(2026, 11, 1, 7, 30))
+    await runPromise(sleep("250 millis"))
+    agent.setZone("Europe/Berlin")
+    const moved = await run(agent.phone.snapshot())
+    assert.strictEqual(moved.alarms.items[0]?.fireAt, Date.UTC(2026, 11, 1, 6, 30))
+    agent.at(Date.UTC(2026, 11, 1, 6, 30))
+    for (let tries = 0; tries < 60 && agent.posted.length === 0; tries += 1) await runPromise(sleep("50 millis"))
+    assert.deepStrictEqual(agent.posted, ["clock:alarm:1"])
+    assert.strictEqual((await run(agent.phone.snapshot())).alarms.items[0]?.phase, "Ringing")
+  } finally {
+    await agent.stop()
+  }
 })

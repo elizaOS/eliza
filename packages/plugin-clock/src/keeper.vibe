@@ -189,15 +189,17 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
     }, followNotices()))
   }
 
+  effect function poked<A, E>(work: A!E) {
+    return try Effect.ensuring(work, Queue.offer(poke, undefined))
+  }
+
   effect function changing<E>(change: (at: Moment) => ClockSnapshot!E) {
-    const result = try settled(change)
-    try Queue.offer(poke, undefined)
-    return result
+    return try poked(settled(change))
   }
 
   const keeper: ClockKeeper = {
     moment,
-    snapshot: () => settled(snapshotAt),
+    snapshot: () => poked(settled(snapshotAt)),
     alarm: (intent) => changing(effect (at) => {
       const event = alarmEvent(intent, try alarms.get(), at)
       alarms.send(event) catch effect () => { throw new ClockChangeRefused({ kind: "alarm", event: event.type }) }
