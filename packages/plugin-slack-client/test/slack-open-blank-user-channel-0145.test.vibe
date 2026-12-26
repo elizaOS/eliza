@@ -1,0 +1,14 @@
+// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"
+import { assert, it } from "@effect/vitest"
+import { SlackOpenDirectWire, SlackOpenedWire } from "../src/wire.schema.vibe"
+
+it("no Slack direct message is opened for a blank user or into a blank channel", () => {
+  const open = Schema.decodeUnknownOption(SlackOpenDirectWire)
+  const opened = Schema.decodeUnknownOption(SlackOpenedWire)
+  assert.isTrue(Option.isNone(open({ user: "" })))
+  assert.isTrue(Option.isNone(open({ user: "   " })))
+  assert.isTrue(Option.isNone(opened({ channel: "" })))
+  assert.isTrue(Option.isNone(opened({ channel: "\t" })))
+  assert.isTrue(Option.isSome(open({ user: "U1" })))
+  assert.isTrue(Option.isSome(opened({ channel: "D1" })))
+})
