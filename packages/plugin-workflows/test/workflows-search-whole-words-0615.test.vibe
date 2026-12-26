@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { searchWorkflows, type WorkflowView } from "../src/request.vibe"
+
+const view = (id: string, name: string, description = ""): WorkflowView => ({
+  id, name, description, active: true, versionId: "v1", createdAt: "", updatedAt: "", removed: false, origin: "", steps: [],
+})
+
+it("a workflow search ranks by the whole words it holds, once each", () => {
+  const workflows = [view("a", "Start here"), view("b", "Art gallery"), view("c", "Well-known art")]
+  assert.deepStrictEqual(searchWorkflows(workflows, "art").map((workflow) => workflow.id), ["b", "c"])
+  assert.deepStrictEqual(searchWorkflows(workflows, "art art gallery").map((workflow) => workflow.id), ["b", "c"])
+  assert.deepStrictEqual(searchWorkflows(workflows, "known").map((workflow) => workflow.id), ["c"])
+})
