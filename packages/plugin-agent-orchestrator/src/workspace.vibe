@@ -668,7 +668,10 @@ export class CodingWorkspaceService extends Service {
       throw new WorkspaceOperationError({ workspaceId: repoInput, code: "GITHUB_RESPONSE_INVALID", reason: "GitHub answered the issue listing with something other than a list." })
     }
     const issues: GitHubIssueSummary[] = []
-    for (const row of rows) issues.push(try this.toIssueSummary(repoInput, row))
+    for (const row of rows) {
+      if (typeof row === "object" && row !== null && (row as Record<string, unknown>).pull_request != null) continue
+      issues.push(try this.toIssueSummary(repoInput, row))
+    }
     return issues
   }
 
