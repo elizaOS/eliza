@@ -114,8 +114,49 @@ export interface Variant {
 
 const roleOfGate: { readonly [K in "OWNER" | "ADMIN" | "MEMBER" | "GUEST"]: Role } = { OWNER: "Owner", ADMIN: "Admin", MEMBER: "User", GUEST: "Guest" }
 
+// eslint-disable-next-line no-control-regex
+export function kindText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+const KIND_FIELDS = new Set(["tag", "wire", "name", "kind", "status", "action", "spec", "effect", "step", "outcome", "operation", "id", "on"])
+
+export function kindValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && KIND_FIELDS.has(field) ? kindText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(kindValue(item, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = kindText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: kindValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
+    return plain
+  }
+  return value
+}
+
+export function kindName(value: unknown): string {
+  return typeof value === "string" ? kindText(value) : ""
+}
+
 export function snake(name: string): string {
-  return name.replace(/[A-Z]/g, (head, at: number) => `${at === 0 ? "" : "_"}${head.toLowerCase()}`)
+  return kindText(name).replace(/[A-Z]/g, (head, at: number) => `${at === 0 ? "" : "_"}${head.toLowerCase()}`)
 }
 
 function tagOf(ast: SchemaAST.AST): string | undefined {
@@ -259,6 +300,10 @@ interface WireOptions {
 }
 
 export function raw(variant: Variant, params: Record<string, unknown>, { allowEmptyText = [], preserveTextPresence = [], discriminator }: WireOptions = {}): unknown {
+  variant = { ...variant, tag: kindText(variant.tag), wire: kindText(variant.wire), fields: variant.fields.map((field) => ({ ...field, name: kindText(field.name) })) }
+  params = kindValue(params) as Record<string, unknown>
+  allowEmptyText = allowEmptyText.map((field) => kindText(field))
+  preserveTextPresence = preserveTextPresence.map((field) => kindText(field))
   const exact = discriminator !== undefined
   if (exact && Object.keys(params).some((key) => key !== discriminator && !variant.fields.some((field) => field.name === key))) return undefined
   if (variant.bare) return variant.tag
@@ -303,6 +348,11 @@ function applied(instance: Effecting, effect: string, resourceId: string, versio
 }
 
 export function receiptsOf(instance: Effecting, variant: Variant, filed: readonly Filed[], resourceId: string, resourceVersion: string | undefined, recorded?: readonly AppliedEffectReceipt[]): AppliedEffectReceipt[] | TypeError {
+  instance = kindValue(instance) as Effecting
+  variant = { ...variant, tag: kindText(variant.tag), wire: kindText(variant.wire), fields: variant.fields.map((field) => ({ ...field, name: kindText(field.name) })) }
+  filed = kindValue(filed) as Filed[]
+  resourceId = kindText(resourceId)
+  resourceVersion = resourceVersion === undefined ? undefined : kindText(resourceVersion)
   const due = instance.effects.filter((effect) => effect.on === variant.tag)
   const declared = filed.length === due.length && filed.every((receipt, at) => receipt.spec === instance.machine.spec && receipt.effect === due[at].name && receipt.step === (due[at].binding.tag === "Step" ? due[at].binding.value : null))
   if (!declared) return new TypeError(`${instance.name} ${variant.wire} must file ${due.map((effect) => effect.name).join(", ") || "nothing"}, each from its own step of ${instance.machine.spec}`)
