@@ -1084,3 +1084,21 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it('a staged loopback attachment past its TTL is no longer readable (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+  const api = createAndroidLoopbackSignalApi("http://127.0.0.1:9", TEST_TOKEN, 1_000)
+  const staged = await api.uploadAttachment("text/plain", Buffer.from("hello", "utf8").toString("base64"), "note.txt", undefined, new AbortController().signal)
+  const fresh = await api.getAttachment(staged.id, new AbortController().signal)
+  assert.strictEqual(fresh.id, staged.id)
+  const realNow = Date.now
+  let expiredError: unknown
+  try {
+    Date.now = () => realNow() + 16 * 60_000
+    await api.getAttachment(staged.id, new AbortController().signal)
+  } catch (err) {
+    expiredError = err
+  } finally {
+    Date.now = realNow
+  }
+  assert.ok(expiredError instanceof SignalWireError)
+})
