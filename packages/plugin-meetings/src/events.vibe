@@ -78,10 +78,11 @@ export class MeetingEventEmitter {
   }
 
   private broadcast(event: MeetingWsEvent): void {
-    const candidate: unknown = this.runtime.services?.get("connector-setup" as ServiceTypeName)?.[0] ?? null
-    const setup = candidate && typeof candidate === "object" && "broadcastWs" in candidate && typeof candidate.broadcastWs === "function"
-      ? (candidate as BroadcastLike)
-      : null
+    const candidates: readonly unknown[] = this.runtime.services?.get("connector-setup" as ServiceTypeName) ?? []
+    const setup = candidates.find(
+      (candidate): candidate is BroadcastLike =>
+        typeof candidate === "object" && candidate !== null && "broadcastWs" in candidate && typeof candidate.broadcastWs === "function",
+    ) ?? null
     if (!setup) {
       logger.debug({ type: event.type }, "[MeetingService] connector-setup service unavailable — WS event dropped")
       return
