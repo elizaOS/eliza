@@ -152,7 +152,7 @@ export function cityById(id: number): City | undefined {
   return byId.get(id)
 }
 
-const fold = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase()
+const fold = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toLowerCase().replace(/[-_\s]+/gu, " ").trim()
 
 const plain = (value: string) => fold(value).replace(/[.'’]/g, "")
 
@@ -166,7 +166,7 @@ export function cityForZone(timeZone: string, city = ""): City | undefined {
 export function findCity(query: string): City | undefined {
   const needle = fold(query)
   if (needle === "") return undefined
-  const exact = cities.find((entry) => fold(entry.city) === needle || plain(entry.city) === plain(query) || entry.timeZone.toLowerCase() === needle || entry.aliases.some((alias) => fold(alias) === needle))
+  const exact = cities.find((entry) => fold(entry.city) === needle || plain(entry.city) === plain(query) || fold(entry.timeZone) === needle || entry.aliases.some((alias) => fold(alias) === needle))
   if (exact !== undefined) return exact
   const named = cities.filter((entry) => {
     const name = fold(entry.city)
@@ -181,5 +181,5 @@ export function searchCities(query: string): readonly City[] {
   const plainNeedle = plain(query)
   return cities.filter((entry) =>
     fold(entry.city).includes(needle) || (plainNeedle !== "" && plain(entry.city).includes(plainNeedle)) || fold(entry.region).includes(needle)
-    || entry.timeZone.toLowerCase().includes(needle) || entry.aliases.some((alias) => fold(alias) === needle))
+    || fold(entry.timeZone).includes(needle) || entry.aliases.some((alias) => fold(alias) === needle))
 }
