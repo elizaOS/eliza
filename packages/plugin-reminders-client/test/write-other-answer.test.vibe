@@ -1,0 +1,40 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
+import { RemindersUnanswered, writeReminder, type ReminderItem, type ReminderList, type RemindersSnapshot } from "../src/index.vibe"
+
+const list: ReminderList = {
+  id: "default", name: "Reminders", color: "accent", icon: "list", isDefault: true,
+  order: 0, createdAtMs: 1700000000000, updatedAtMs: 1700000000000,
+}
+const otherItem: ReminderItem = {
+  id: "rem-2", listId: "default", title: "Other", notes: "", dueDate: null, dueMinute: null,
+  alertMinutes: null, recurrence: "none", priority: "none", flagged: false, subtasks: [],
+  completed: true, completedAtMs: 1700000002000, snoozedUntilMs: null, notifiedAtMs: null,
+  agentTaskId: null, revision: 3, createdAtMs: 1700000000000, updatedAtMs: 1700000002000,
+}
+const snapshot: RemindersSnapshot = {
+  version: 3, updatedAtMs: 1700000002000, lists: [list], items: [otherItem], deletedAgentTaskIds: [],
+}
+
+module node {
+  /** @throws {never} */
+  export function webResponse(status: number, payload: string): Response {
+    return new Response(payload, { status, headers: { "content-type": "application/json" } })
+  }
+}
+import { webResponse } from node
+
+it.effect("a write answer naming another reminder is refused whole", effect () => {
+  const client = HttpClient.make((request) =>
+    Effect.sync(() => HttpClientResponse.fromWeb(request, webResponse(200, JSON.stringify({ item: otherItem, snapshot })))),
+  ).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("http://agent.test")))
+  const failure = try effect {
+    provide HttpClient.HttpClient = client {
+      return try Effect.flip(writeReminder({ kind: "completeItem", id: "rem-1" }, "k-complete"))
+    }
+  }
+  try Effect.try(() => {
+    assert.instanceOf(failure, RemindersUnanswered)
+  })
+})
