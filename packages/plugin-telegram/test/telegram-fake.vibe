@@ -42,6 +42,7 @@ module fake {
     | {
       readonly kind: "webpage"
       readonly id: number
+      readonly pending?: boolean
       readonly url: string
       readonly displayUrl?: string
       readonly siteName?: string
@@ -67,7 +68,7 @@ module fake {
     readonly replyTo?: number
     editDate?: number
     reaction?: string
-    readonly media?: FakeMedia
+    media?: FakeMedia
     readonly entities?: readonly tl.TypeMessageEntity[]
     readonly replyMarkup?: tl.TypeReplyMarkup
   }
@@ -148,6 +149,7 @@ module fake {
     readonly webAppRequests: readonly WebAppRecord[]
     readonly loggedOut: number
     readonly asked: Map<string, number>
+    finishWebPagePreview(message: number): void
     deliver(chat: string, text: string, options?: {
       readonly mentioned?: boolean
       readonly from?: string
@@ -356,6 +358,12 @@ module fake {
 
     function rawMedia(media: FakeMedia, fresh: boolean): tl.TypeMessageMedia {
       if (media.kind === "webpage") {
+        if (media.pending === true) {
+          return {
+            _: "messageMediaWebPage",
+            webpage: { _: "webPagePending", id: Long.fromNumber(media.id), url: media.url, date: base },
+          }
+        }
         const photoRef = media.photo === undefined ? undefined : !fresh && media.photo.staleRef === true ? staleRef : freshRef
         const photo: tl.RawPhoto | undefined = media.photo === undefined
           ? undefined
@@ -1153,6 +1161,28 @@ module fake {
         messages.push(created)
         push(wrap([updateOf(created)]))
         return created.id
+      },
+      finishWebPagePreview(message) {
+        const found = messages.find((item) => item.id === message)
+        if (found === undefined || found.media?.kind !== "webpage" || found.media.pending !== true) throw new Error(`No pending web page preview on message ${message}`)
+        const media = { ...found.media, pending: false }
+        found.media = media
+        pts += 1
+        push(wrap([{
+          _: "updateWebPage",
+          webpage: {
+            _: "webPage",
+            id: Long.fromNumber(media.id),
+            url: media.url,
+            displayUrl: media.displayUrl ?? media.url,
+            hash: 1,
+            ...(media.siteName === undefined ? {} : { siteName: media.siteName }),
+            ...(media.title === undefined ? {} : { title: media.title }),
+            ...(media.description === undefined ? {} : { description: media.description }),
+          },
+          pts,
+          ptsCount: 1,
+        }]))
       },
       setBotCommands(chat, commands) { botCommandsByChat.set(chat, commands) },
       setBotCallbackReply(reply) { botCallbackReply = reply },

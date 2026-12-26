@@ -206,6 +206,41 @@ async function until(check: () => boolean): Promise<void> {
   assert.isTrue(check())
 }
 
+it.live('A link preview that finishes loading refreshes its conversation (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")', () => withAgent(async (agent, fake) => {
+  const { phone } = agent
+  assert.strictEqual((await signIn(phone)).auth.stage, "Authenticated")
+  const chatsHeard = () => agent.events.filter((event) => event.kind === "chats").length
+  const messagesHeard = () => agent.events.filter((event) => event.kind === "messages" && event.chat === "user:2001").length
+  const deliveredBefore = messagesHeard()
+  const preview = fake.deliver("user:2001", "Check https://news.example.test/post", {
+    media: {
+      kind: "webpage",
+      id: 7101,
+      pending: true,
+      url: "https://news.example.test/post",
+      displayUrl: "news.example.test/post",
+      siteName: "Example News",
+      title: "Link Card Preview",
+      description: "Rich Telegram link card",
+    },
+  })
+  await until(() => messagesHeard() > deliveredBefore)
+  const before = (await run(phone.history("user:2001", undefined, 20))).messages.find((message) => message.id === preview)
+  assert.isUndefined(before?.webPage)
+  const chatsBefore = chatsHeard()
+  const messagesBefore = messagesHeard()
+  fake.finishWebPagePreview(preview)
+  await until(() => chatsHeard() > chatsBefore && messagesHeard() > messagesBefore)
+  const after = (await run(phone.history("user:2001", undefined, 20))).messages.find((message) => message.id === preview)
+  assert.deepStrictEqual(after?.webPage, {
+    url: "https://news.example.test/post",
+    displayUrl: "news.example.test/post",
+    siteName: "Example News",
+    title: "Link Card Preview",
+    description: "Rich Telegram link card",
+  })
+}))
+
 it.live('Meet Telegram\'s flood wait while signing in, and be refused until it passes, with no Telegram action offered (spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/agent.md, "Story: Let the agent read and send my Telegram messages only as I allow")', () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
