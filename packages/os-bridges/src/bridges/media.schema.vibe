@@ -84,7 +84,7 @@ const itemFields = {
   path: Schema.optionalKey(Schema.String),
   takenAt: Schema.optionalKey(Size),
   dateTaken: Schema.optionalKey(Size),
-  bucket: Schema.optionalKey(Schema.String),
+  bucket: Schema.optionalKey(Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))),
   folder: Schema.optionalKey(Schema.String),
   taken: Schema.optionalKey(Size),
 }
