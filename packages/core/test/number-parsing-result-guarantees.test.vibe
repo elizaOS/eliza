@@ -1,0 +1,40 @@
+// spec/core/numbers.md, "Story: Reject malformed numeric boundary data explicitly"
+import { assert, it } from "@effect/vitest"
+import {
+  parseClampedFloat,
+  parseClampedInteger,
+  parseNonNegativeInteger,
+  parsePositiveFloat,
+  parsePositiveInteger,
+} from "../src/utils/number-parsing.vibe"
+
+it("number parsers never return a fallback or bound outside the result they name (spec/core/numbers.md, \"Story: Reject malformed numeric boundary data explicitly\")", () => {
+  assert.strictEqual(parsePositiveInteger("7", -5), 7)
+  assert.strictEqual(parsePositiveInteger("x", -5), undefined)
+  assert.strictEqual(parsePositiveInteger("", 1.5), undefined)
+  assert.strictEqual(parsePositiveInteger("0", 0), undefined)
+  assert.strictEqual(parsePositiveInteger("x", 3), 3)
+
+  assert.strictEqual(parseNonNegativeInteger("0", -1), 0)
+  assert.strictEqual(parseNonNegativeInteger("x", -1), undefined)
+  assert.strictEqual(parseNonNegativeInteger("", 2.5), undefined)
+  assert.strictEqual(parseNonNegativeInteger("x", 0), 0)
+
+  assert.strictEqual(parsePositiveFloat("1.5", { fallback: -1 }), 1.5)
+  assert.strictEqual(parsePositiveFloat("x", { fallback: -1 }), undefined)
+  assert.strictEqual(parsePositiveFloat("x", { fallback: 0.5, floor: true }), undefined)
+  assert.strictEqual(parsePositiveFloat("x", { fallback: 2.9, floor: true }), 2)
+
+  assert.strictEqual(parseClampedFloat("5", { min: 0, max: 10, fallback: 99 }), 5)
+  assert.strictEqual(parseClampedFloat("x", { min: 0, max: 10, fallback: 99 }), 10)
+  assert.strictEqual(parseClampedFloat("5", { min: Number.NaN, max: 10 }), 5)
+  assert.strictEqual(parseClampedFloat("5", { min: 10, max: 0 }), 5)
+  assert.strictEqual(parseClampedFloat("99", { min: 10, max: 0 }), 10)
+
+  assert.strictEqual(parseClampedInteger("0", { min: 0.5, max: 2.5 }), 1)
+  assert.strictEqual(parseClampedInteger("99", { min: 0.5, max: 2.5 }), 2)
+  assert.strictEqual(parseClampedInteger("x", { min: 0, max: 10, fallback: 99.5 }), 10)
+  assert.strictEqual(parseClampedInteger("x", { min: 0, max: 10, fallback: 5.5 }), 5)
+  assert.strictEqual(parseClampedInteger("5", { max: Number.NaN }), 5)
+  assert.strictEqual(parseClampedInteger("5", { min: 0.2, max: 0.8, fallback: 0 }), undefined)
+})
