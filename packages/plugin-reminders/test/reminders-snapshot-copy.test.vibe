@@ -1,0 +1,30 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { remindersStore } from "../src/store.vibe"
+import { createItem } from "../src/document.vibe"
+
+module node {
+  import { mkdtempSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  /** @throws {never} */
+  export function scratch(): string {
+    return mkdtempSync(join(tmpdir(), "reminders-copy-"))
+  }
+}
+import { scratch } from node
+
+it.effect("Mutating a read reminders snapshot does not change the kept document (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const store = remindersStore({ stateDirectory: scratch(), now: () => 1000 })
+  try store.change((document, now) => createItem(document, now, { id: "rem-1", title: "Water plants" }))
+  const snapshot = try store.read()
+  const mutable = snapshot as unknown as { items: unknown[]; lists: { name: string }[] }
+  mutable.items.length = 0
+  const firstList = mutable.lists[0]
+  if (firstList !== undefined) firstList.name = "Changed outside the store"
+  const reread = try store.read()
+  try Effect.try(() => {
+    assert.deepStrictEqual(reread.items.map((item) => item.title), ["Water plants"])
+    assert.notStrictEqual(reread.lists[0]?.name, "Changed outside the store")
+  })
+})
