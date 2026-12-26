@@ -201,6 +201,11 @@ export class TwitterPostService implements IPostService {
   ) {}
 
   async createPost(options: CreatePostOptions): Promise<Post> {
+    if (options.inReplyTo?.trim() && options.quotedPostId?.trim()) {
+      throw new ElizaError("X post cannot be both a reply and a quote; provide only one target", {
+        code: "X_POST_TARGET_AMBIGUOUS",
+      })
+    }
     const profile = await ensureHandleProfile(this.handle)
     const writeKind = options.quotedPostId
       ? "XQuotePost"
@@ -501,6 +506,18 @@ export class TwitterMessageService implements IMessageService {
   }
 
   async sendMessage(options: SendMessageOptions): Promise<Message> {
+    if (
+      options.type === MessageType.DIRECT_MESSAGE &&
+      typeof options.metadata?.participantId === "string" &&
+      options.metadata.participantId.trim().length > 0 &&
+      typeof options.metadata?.conversationId === "string" &&
+      options.metadata.conversationId.trim().length > 0
+    ) {
+      throw new ElizaError(
+        "X direct message cannot name both a participant and a conversation; provide only one target",
+        { code: "X_DM_TARGET_AMBIGUOUS" },
+      )
+    }
     const profile = await ensureHandleProfile(this.handle)
     if (options.type === MessageType.DIRECT_MESSAGE) {
       const recipient =
@@ -799,6 +816,11 @@ export class XService extends Service {
       readonly checkDuplicate?: boolean
     },
   ): Promise<Post> {
+    if (params.inReplyTo?.trim() && params.quotedPostId?.trim()) {
+      throw new ElizaError("X post cannot be both a reply and a quote; provide only one target", {
+        code: "X_POST_TARGET_AMBIGUOUS",
+      })
+    }
     const handle = await this.getAccountHandle(accountId)
     const profile =
       handle.profile ??
@@ -843,6 +865,14 @@ export class XService extends Service {
     readonly dryRun?: boolean
     readonly reason?: string
   }> {
+    if (params.participantId?.trim() && params.conversationId?.trim()) {
+      return {
+        ok: false,
+        messageIds: [],
+        reason:
+          "X direct message cannot name both a participant and a conversation; provide only one target",
+      }
+    }
     const handle = await this.getAccountHandle(accountId)
     const decision = xWriteDecision("XSendDm", handle.policy)
     if (decision === "XRejectWrite") {
