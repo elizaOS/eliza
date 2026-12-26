@@ -613,6 +613,9 @@ export interface CiCacheSyncResult {
   readonly trouble: string | null;
 }
 
+/** The exact Node the CI commands run under: the version a box names in its platform class, never the major alone. */
+export const ciNodeVersion = (): string => process.versions.node;
+
 export async function syncSpecCacheRemote(options: CiCacheSyncOptions): Promise<CiCacheSyncResult> {
   const [{ depotPaths }, { harvest, pullPool, seedPool }] = await Promise.all([
     import("./remote/depot.ts"),
@@ -626,7 +629,7 @@ export async function syncSpecCacheRemote(options: CiCacheSyncOptions): Promise<
   const paths = depotPaths(depot, repoKey);
   fs.mkdirSync(paths.pool, { recursive: true });
   const remote: PackRemote = { apiUrl, token, mode: action === "push" ? "rw" : "r", ...(slug ? { slug } : {}) };
-  const nodeVersion = process.versions.node.split(".")[0]!;
+  const nodeVersion = ciNodeVersion();
   let harvested = 0;
   let seeded = 0;
   if (action === "push") {
@@ -712,7 +715,7 @@ async function runCiCache(root: string, args: string[]): Promise<number> {
   } else {
     const { platformClass } = await import("./remote/packs.ts");
     const summary = action === "pull"
-      ? `pulled ${result.pulled} pack(s) (${result.pulledBytes} B), landed ${result.landed}, seeded ${result.seeded} (${platformClass(process.versions.node.split(".")[0]!)})`
+      ? `pulled ${result.pulled} pack(s) (${result.pulledBytes} B), landed ${result.landed}, seeded ${result.seeded} (${platformClass(ciNodeVersion())})`
       : `harvested ${result.harvested}, pushed ${result.pushed} pack(s) (${result.pushedBytes} B), merged ${result.merged}`;
     console.log(`ci cache ${action}: ${summary}${result.trouble ? ` [warning: ${result.trouble}]` : ""}`);
   }
