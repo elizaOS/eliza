@@ -84,12 +84,48 @@ export function isAllowedStdioCommand(command: string, allowedCommands: readonly
   return allowedCommands.some((allowed) => normalizeMcpCommand(allowed) === normalized)
 }
 
-function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<string>): string | undefined {
-  for (const arg of args) {
-    const trimmed = arg.trim()
+const CLUSTERED_INLINE_COMMAND: Readonly<Record<string, RegExp>> = {
+  python: /^-[bBdEiIOPqRstSuvx]*c/,
+  python3: /^-[bBdEiIOPqRstSuvx]*c/,
+  npx: /^-[yq]*c/,
+}
+
+// Options whose value is the next argument, so that value is not mistaken
+// for the script/package positional that ends interpreter-option parsing.
+const VALUE_TAKING_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = {
+  python: new Set(["-W", "-X", "--check-hash-based-pycs"]),
+  python3: new Set(["-W", "-X", "--check-hash-based-pycs"]),
+  npx: new Set(["-p", "--package", "--prefix", "--cache", "--registry", "--userconfig", "--globalconfig", "--loglevel", "--node-options", "-w", "--workspace"]),
+}
+
+const PYTHON_MODULE_FLAG = /^-[bBdEiIOPqRstSuvx]*m/
+const PYTHON_CLUSTERED_VALUE_FLAG = /^-[bBdEiIOPqRstSuvx]*[WX]$/
+const NPX_CLUSTERED_VALUE_FLAG = /^-[yq]*p$/
+
+function findBlockedFlag(command: string, args: readonly string[], blockedFlags: ReadonlySet<string>): string | undefined {
+  const clustered = CLUSTERED_INLINE_COMMAND[command]
+  // python/python3/npx only parse their own options before the script,
+  // module, package, `-` (stdin), or `--`; anything after that is forwarded
+  // to the script/package, so `-Ic` there is not an interpreter flag.
+  const positionAware = clustered !== undefined
+  const valueTaking = VALUE_TAKING_FLAGS_BY_COMMAND[command]
+  const isPython = command === "python" || command === "python3"
+  for (let index = 0; index < args.length; index++) {
+    const trimmed = args[index].trim()
+    if (positionAware) {
+      if (trimmed === "") continue
+      if (trimmed === "--" || trimmed === "-" || !trimmed.startsWith("-")) break
+    }
+    if (clustered !== undefined && clustered.test(trimmed)) return "-c"
     for (const flag of blockedFlags) {
       if (trimmed === flag || trimmed.startsWith(`${flag}=`)) return flag
       if (/^-[A-Za-z]$/.test(flag) && trimmed.startsWith(flag) && trimmed.length > flag.length) return flag
+    }
+    if (positionAware) {
+      if (isPython && PYTHON_MODULE_FLAG.test(trimmed)) break
+      if (valueTaking !== undefined && valueTaking.has(trimmed)) index++
+      else if (isPython && PYTHON_CLUSTERED_VALUE_FLAG.test(trimmed)) index++
+      else if (command === "npx" && NPX_CLUSTERED_VALUE_FLAG.test(trimmed)) index++
     }
   }
   return undefined
@@ -108,9 +144,12 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
     if (arg.includes("\0")) return "stdio arguments must not contain null bytes"
   }
   const normalized = normalizeMcpCommand(command)
-  const blockedFlags = BLOCKED_FLAGS_BY_COMMAND[normalized]
+  // Versioned spellings (python3.12) and the py launcher parse the same
+  // interpreter options as python/python3 if an operator allowlists them.
+  const policyCommand = /^python\d+(\.\d+)?$/.test(normalized) ? "python3" : normalized === "py" ? "python" : normalized
+  const blockedFlags = BLOCKED_FLAGS_BY_COMMAND[policyCommand]
   if (blockedFlags !== undefined) {
-    const matched = findBlockedFlag(args, blockedFlags)
+    const matched = findBlockedFlag(policyCommand, args, blockedFlags)
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
   }
   const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]

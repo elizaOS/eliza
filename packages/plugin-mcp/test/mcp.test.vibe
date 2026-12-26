@@ -17,6 +17,7 @@ import defaultMcpPlugin, {
   mcpToolParameters,
   projectMcpSchema,
   validateMcpHttpUrl,
+  validateStdioArgs,
 } from "../src/index.vibe"
 
 module node {
@@ -414,6 +415,21 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
       nodeEval: { transport: "StdioTransport", command: "node", args: ["-e", "process.exit(0)"] },
       nodeRequire: { transport: "StdioTransport", command: "node", args: ["--require=./hook.js", "server.js"] },
       pythonInline: { transport: "StdioTransport", command: "python3", args: ["-c", "print(1)"] },
+      pythonClusteredInline: { transport: "StdioTransport", command: "python3", args: ["-Ic", "print(1)"] },
+      pythonAttachedInline: { transport: "StdioTransport", command: "python3", args: ["-Icprint(1)"] },
+      pythonHashSeedInline: { transport: "StdioTransport", command: "python3", args: ["-Rc", "print(1)"] },
+      pythonTabInline: { transport: "StdioTransport", command: "python3", args: ["-tc", "print(1)"] },
+      npxClusteredCall: { transport: "StdioTransport", command: "npx", args: ["-yc", "echo hi"] },
+      npxQuietClusteredCall: { transport: "StdioTransport", command: "npx", args: ["-qc", "echo hi"] },
+      npxYesQuietClusteredCall: { transport: "StdioTransport", command: "npx", args: ["-yqc", "echo hi"] },
+      pythonModule: { transport: "StdioTransport", command: "python3", args: ["-Im", "my_server"] },
+      pythonWarningValue: { transport: "StdioTransport", command: "python3", args: ["-Wignore", "server.py"] },
+      pythonForwardedAfterScript: { transport: "StdioTransport", command: "python3", args: ["server.py", "-Ic"] },
+      pythonForwardedAfterDashDash: { transport: "StdioTransport", command: "python3", args: ["--", "-Ic"] },
+      pythonModuleForwarded: { transport: "StdioTransport", command: "python3", args: ["-Im", "my_server", "-Ic"] },
+      npxForwardedToPackage: { transport: "StdioTransport", command: "npx", args: ["some-pkg", "-yc"] },
+      pythonVersionedInline: { transport: "StdioTransport", command: "python3.12", args: ["-Ic", "print(1)"] },
+      pyInline: { transport: "StdioTransport", command: "py", args: ["-3", "-c", "print(1)"] },
       denoEval: { transport: "StdioTransport", command: "deno", args: ["eval", "1+1"] },
       disabledSrv: { transport: "StdioTransport", command: "node", args: ["server.js"], enabled: false },
       plainHttp: { transport: "HttpTransport", url: "http://mcp.example.com/rpc" },
@@ -436,6 +452,21 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
   const evalResult = try attempt("nodeEval", "StdioTransport")
   const requireResult = try attempt("nodeRequire", "StdioTransport")
   const pythonResult = try attempt("pythonInline", "StdioTransport")
+  const pythonClusteredResult = try attempt("pythonClusteredInline", "StdioTransport")
+  const pythonAttachedResult = try attempt("pythonAttachedInline", "StdioTransport")
+  const pythonHashSeedResult = try attempt("pythonHashSeedInline", "StdioTransport")
+  const pythonTabResult = try attempt("pythonTabInline", "StdioTransport")
+  const npxClusteredResult = try attempt("npxClusteredCall", "StdioTransport")
+  const npxQuietClusteredResult = try attempt("npxQuietClusteredCall", "StdioTransport")
+  const npxYesQuietClusteredResult = try attempt("npxYesQuietClusteredCall", "StdioTransport")
+  const pythonModuleResult = try attempt("pythonModule", "StdioTransport")
+  const pythonWarningResult = try attempt("pythonWarningValue", "StdioTransport")
+  const pythonForwardedResult = try attempt("pythonForwardedAfterScript", "StdioTransport")
+  const pythonDashDashResult = try attempt("pythonForwardedAfterDashDash", "StdioTransport")
+  const pythonModuleForwardedResult = try attempt("pythonModuleForwarded", "StdioTransport")
+  const npxForwardedResult = try attempt("npxForwardedToPackage", "StdioTransport")
+  const pythonVersionedResult = try attempt("pythonVersionedInline", "StdioTransport")
+  const pyInlineResult = try attempt("pyInline", "StdioTransport")
   const denoResult = try attempt("denoEval", "StdioTransport")
   const disabledResult = try attempt("disabledSrv", "StdioTransport")
   const flagDisabledResult = try attempt("safeHttps", "HttpTransport", false)
@@ -453,6 +484,24 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.strictEqual(evalResult.admitted, false)
     assert.strictEqual(requireResult.admitted, false)
     assert.strictEqual(pythonResult.admitted, false)
+    assert.strictEqual(pythonClusteredResult.admitted, false)
+    assert.strictEqual(pythonAttachedResult.admitted, false)
+    assert.strictEqual(pythonHashSeedResult.admitted, false)
+    assert.strictEqual(pythonTabResult.admitted, false)
+    assert.strictEqual(npxClusteredResult.admitted, false)
+    assert.strictEqual(npxQuietClusteredResult.admitted, false)
+    assert.strictEqual(npxYesQuietClusteredResult.admitted, false)
+    assert.strictEqual(pythonModuleResult.admitted, true)
+    assert.strictEqual(pythonWarningResult.admitted, true)
+    assert.strictEqual(pythonForwardedResult.admitted, true)
+    assert.strictEqual(pythonDashDashResult.admitted, true)
+    assert.strictEqual(pythonModuleForwardedResult.admitted, true)
+    assert.strictEqual(npxForwardedResult.admitted, true)
+    assert.strictEqual(pythonVersionedResult.admitted, false)
+    assert.strictEqual(pyInlineResult.admitted, false)
+    assert.ok(validateStdioArgs("python3.12", ["-Ic", "print(1)"]) !== undefined)
+    assert.strictEqual(validateStdioArgs("python3.12", ["server.py", "-Ic"]), undefined)
+    assert.ok(validateStdioArgs("py", ["-3", "-c", "print(1)"]) !== undefined)
     assert.strictEqual(denoResult.admitted, false)
     assert.strictEqual(disabledResult.admitted, false)
     assert.strictEqual(flagDisabledResult.admitted, false)
