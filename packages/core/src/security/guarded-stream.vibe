@@ -93,13 +93,41 @@ function isGroupSeparator(code: number): boolean {
   return code === 32 || code === 9 || code === 45
 }
 
+function readTokenKeys(tokenKeys: () => readonly string[]): string[] | null {
+  if (typeof tokenKeys !== "function") return null
+  let supplied: unknown
+  try {
+    supplied = tokenKeys()
+  } catch {
+    return null
+  }
+  if (!Array.isArray(supplied)) return null
+  const keys: string[] = []
+  for (let index = 0; index < supplied.length; index += 1) {
+    let key: unknown
+    try {
+      key = supplied[index]
+    } catch {
+      return null
+    }
+    if (typeof key === "string" && key.length > 0) keys.push(key)
+  }
+  return keys
+}
+
 export function findSafeCut(p: string, maxTokenLength: number, tokenKeys: () => readonly string[]): number {
+  if (typeof p !== "string" || p.length === 0) return 0
+  if (
+    typeof maxTokenLength !== "number"
+    || !Number.isFinite(maxTokenLength)
+    || maxTokenLength < 0
+  ) return 0
   const n = p.length
-  if (n === 0) return 0
-  let cut = n - maxTokenLength
+  let cut = n - Math.ceil(maxTokenLength)
   if (cut > n) cut = n
   if (cut <= 0) return 0
-  const keys = tokenKeys()
+  const keys = readTokenKeys(tokenKeys)
+  if (keys === null) return 0
   let openerSteps = 0
   let openerWalkBack = 0
   for (let iterations = 0; iterations < MAX_SAFE_CUT_STEPS; iterations += 1) {
@@ -342,19 +370,117 @@ function knownTokenCrossingStart(
   return result
 }
 
+
+export interface GuardedStreamSessionReader {
+  substitute(text: string): string
+  restore(text: string): string
+  state(): { maxTokenLength: number; keys: string[] } | null
+}
+
+function guardedField(value: unknown, key: string): unknown {
+  if (value === null || (typeof value !== "object" && typeof value !== "function")) return undefined
+  try {
+    return (value as Record<string, unknown>)[key]
+  } catch {
+    return undefined
+  }
+}
+
+function guardedEntryWord(entry: unknown, key: string): string | undefined {
+  if (entry === null || typeof entry !== "object") return undefined
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(entry, key)
+    return descriptor && "value" in descriptor && typeof descriptor.value === "string" && descriptor.value.length > 0
+      ? descriptor.value
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function readGuardedStreamSession(
+  value: unknown,
+  restoreKey: string,
+  tokenKey: string,
+): GuardedStreamSessionReader | null {
+  const substitute = guardedField(value, "substituteText")
+  const restore = guardedField(value, restoreKey)
+  if (typeof substitute !== "function" || typeof restore !== "function") return null
+  const call = (method: (...args: never[]) => unknown, text: string): unknown =>
+    (method as (text: string) => unknown).call(value, text)
+  return {
+    substitute: (text) => {
+      const result = call(substitute as (...args: never[]) => unknown, text)
+      return typeof result === "string" ? result : ""
+    },
+    restore: (text) => {
+      const result = call(restore as (...args: never[]) => unknown, text)
+      return typeof result === "string" ? result : text
+    },
+    state: () => {
+      const suppliedMax = guardedField(value, "maxTokenLength")
+      const suppliedEntries = guardedField(value, "entries")
+      if (
+        typeof suppliedMax !== "number"
+        || !Number.isFinite(suppliedMax)
+        || suppliedMax < 0
+        || !Array.isArray(suppliedEntries)
+      ) return null
+      const keys: string[] = []
+      let maxTokenLength = Math.ceil(suppliedMax)
+      for (let index = 0; index < suppliedEntries.length; index += 1) {
+        let entry: unknown
+        try {
+          entry = suppliedEntries[index]
+        } catch {
+          return null
+        }
+        for (const word of [guardedEntryWord(entry, "value"), guardedEntryWord(entry, tokenKey)]) {
+          if (word !== undefined) {
+            keys.push(word)
+            if (word.length > maxTokenLength) maxTokenLength = word.length
+          }
+        }
+      }
+      return { maxTokenLength, keys }
+    },
+  }
+}
+
+export function readGuardedStreamSessions(options: unknown): {
+  secret: GuardedStreamSessionReader | null
+  pii: GuardedStreamSessionReader | null
+} {
+  return {
+    secret: readGuardedStreamSession(guardedField(options, "secretSession"), "restoreUserReplyText", "placeholder"),
+    pii: readGuardedStreamSession(guardedField(options, "piiSession"), "restoreText", "surrogate"),
+  }
+}
+
+export effect function transformGuardedReaders(
+  secret: GuardedStreamSessionReader | null,
+  pii: GuardedStreamSessionReader | null,
+  raw: string,
+) {
+  if (typeof raw !== "string") return { safe: "", visible: "" }
+  let safe = raw
+  if (secret) {
+    safe = try Effect.try({ try: () => secret.substitute(raw), catch: (cause) => new Foreign({ cause }) })
+  }
+  if (pii) safe = pii.substitute(safe)
+  const restoredPii = pii ? pii.restore(safe) : safe
+  const visible = secret ? secret.restore(restoredPii) : restoredPii
+  return { safe, visible }
+}
+
 export effect function transformGuardedText(
   secretSession: SecretSwapSession | null,
   piiSession: PseudonymSession | null,
   raw: string,
 ) {
-  let safe = raw
-  if (secretSession) {
-    safe = try Effect.try({ try: () => secretSession.substituteText(raw), catch: (cause) => new Foreign({ cause }) })
-  }
-  if (piiSession) safe = piiSession.substituteText(safe)
-  const restoredPii = piiSession ? piiSession.restoreText(safe) : safe
-  const visible = secretSession ? secretSession.restoreUserReplyText(restoredPii) : restoredPii
-  return { safe, visible }
+  const secret = readGuardedStreamSession(secretSession, "restoreUserReplyText", "placeholder")
+  const pii = readGuardedStreamSession(piiSession, "restoreText", "surrogate")
+  return try transformGuardedReaders(secret, pii, raw)
 }
 
 module edge {
@@ -363,32 +489,34 @@ module edge {
     findSafeCut,
     type GuardedStreamOutput,
     type GuardedStreamScannerOptions,
+    type GuardedStreamSessionReader,
     NOTHING,
-    transformGuardedText,
+    readGuardedStreamSessions,
+    transformGuardedReaders,
   } from "./guarded-stream.vibe"
-  import type { PseudonymSession } from "./pii-pseudonymizer.vibe"
-  import type { SecretSwapSession } from "./secret-swap.vibe"
 
   export class GuardedStreamScanner {
     private pending = ""
-    private readonly secretSession: SecretSwapSession | null
-    private readonly piiSession: PseudonymSession | null
+    private readonly secret: GuardedStreamSessionReader | null
+    private readonly pii: GuardedStreamSessionReader | null
 
     /** @throws {never} */
     constructor(options: GuardedStreamScannerOptions) {
-      this.secretSession = options.secretSession ?? null
-      this.piiSession = options.piiSession ?? null
+      const sessions = readGuardedStreamSessions(options)
+      this.secret = sessions.secret
+      this.pii = sessions.pii
     }
 
     /** @throws {unknown} */
     push(chunk: string): GuardedStreamOutput {
-      if (!chunk) return NOTHING
+      if (typeof chunk !== "string" || chunk.length === 0) return NOTHING
       this.pending += chunk
-      const cut = findSafeCut(this.pending, this.maxTokenLength(), () => this.tokenKeys())
+      const retention = this.retention()
+      const cut = findSafeCut(this.pending, retention.maxTokenLength, () => retention.keys)
       if (cut <= 0) return NOTHING
       const raw = this.pending.slice(0, cut)
       this.pending = this.pending.slice(cut)
-      return runDetachedSync(transformGuardedText(this.secretSession, this.piiSession, raw))
+      return runDetachedSync(transformGuardedReaders(this.secret, this.pii, raw))
     }
 
     /** @throws {unknown} */
@@ -396,31 +524,20 @@ module edge {
       if (!this.pending) return NOTHING
       const raw = this.pending
       this.pending = ""
-      return runDetachedSync(transformGuardedText(this.secretSession, this.piiSession, raw))
+      return runDetachedSync(transformGuardedReaders(this.secret, this.pii, raw))
     }
 
-    private maxTokenLength(): number {
-      let max = 0
-      if (this.secretSession) {
-        max = Math.max(max, this.secretSession.maxTokenLength)
-      }
-      if (this.piiSession) max = Math.max(max, this.piiSession.maxTokenLength)
-      return max
-    }
-
-    private tokenKeys(): string[] {
+    private retention(): { maxTokenLength: number; keys: string[] } {
+      let maxTokenLength = 0
       const keys: string[] = []
-      if (this.secretSession) {
-        for (const entry of this.secretSession.entries) {
-          keys.push(entry.value, entry.placeholder)
-        }
+      for (const session of [this.secret, this.pii]) {
+        if (!session) continue
+        const state = session.state()
+        if (state === null) return { maxTokenLength: Number.POSITIVE_INFINITY, keys: [] }
+        if (state.maxTokenLength > maxTokenLength) maxTokenLength = state.maxTokenLength
+        keys.push(...state.keys)
       }
-      if (this.piiSession) {
-        for (const entry of this.piiSession.entries) {
-          keys.push(entry.value, entry.surrogate)
-        }
-      }
-      return keys
+      return { maxTokenLength, keys }
     }
   }
 }
