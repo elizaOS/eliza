@@ -48,6 +48,10 @@ const deviceStates: Readonly<Record<DeviceObservation["tag"], string>> = {
   OnAndroid: "device", InSideload: "sideload", InRecovery: "recovery", InBootloader: "bootloader", StillBooting: "booting", Unreachable: "absent",
 }
 
+export function otaValueWritten(value: string): boolean {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "").trim().length > 0
+}
+
 effect function parse(argv: readonly string[]) {
   const command = commands.get(argv[0] ?? "")
   if (command === undefined) throw new OtaRefused({ reason: "Choose check, apply, status, fallback, stock-archive, verify-stock, or retain-known-good" })
@@ -62,7 +66,7 @@ effect function parse(argv: readonly string[]) {
       continue
     }
     const value = argv[i + 1]
-    if ((!needs[command].includes(name) && !extra[command].includes(name)) || values.has(name) || value === undefined || value === "" || value.startsWith("--")) {
+    if ((!needs[command].includes(name) && !extra[command].includes(name)) || values.has(name) || value === undefined || !otaValueWritten(value) || value.startsWith("--")) {
       throw new OtaRefused({ reason: `Invalid, incomplete, or repeated option ${arg}` })
     }
     i++

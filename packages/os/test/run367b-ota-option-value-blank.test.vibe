@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { otaValueWritten } from "../src/image/ota-operator.vibe"
+
+it("No OTA option value renders as nothing", () => {
+  assert.isFalse(otaValueWritten("\u200b"))
+  assert.isFalse(otaValueWritten("\u2060"))
+  assert.isFalse(otaValueWritten("\u00ad"))
+  assert.isFalse(otaValueWritten("  "))
+  assert.isTrue(otaValueWritten("stable"))
+})
