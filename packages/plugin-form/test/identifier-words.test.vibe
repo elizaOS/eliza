@@ -1,0 +1,105 @@
+// spec/form/index.md, "Story: Complete a form across several turns"; spec/form/index.md, "External submission callbacks fire only for active registrations matching a submitted form"
+import { assert, describe, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { readFormIdentifierWord } from "../src/identifier-words.vibe"
+import { FormService, readForm, resolveFormDefinition, startFormSession } from "../src/index.vibe"
+
+function formService() {
+  const entries = new Map<string, unknown>()
+  return new FormService(undefined, {
+    getCache: async <T,>(key: string) => entries.get(key) as T | undefined,
+    setCache: async <T,>(key: string, value: T) => { entries.set(key, value); return true },
+    now: sync(() => 1_000),
+  })
+}
+
+describe("form identifier words", () => {
+  it("reads shipped form and callback identifiers exactly, case preserved", () => {
+    assert.strictEqual(readFormIdentifierWord("intake"), "intake")
+    assert.strictEqual(readFormIdentifierWord("cb-active"), "cb-active")
+    assert.strictEqual(readFormIdentifierWord("kv-intake"), "kv-intake")
+    assert.strictEqual(readFormIdentifierWord("Intake"), "Intake")
+  })
+
+  it("keeps the ASCII space/tab padding definitions and callbacks already accepted", () => {
+    assert.strictEqual(readFormIdentifierWord(" intake "), "intake")
+    assert.strictEqual(readFormIdentifierWord("\tcb-spaced\t"), "cb-spaced")
+  })
+
+  it("refuses respelled identifiers instead of cleaning them into another form", () => {
+    for (const value of ["\u00a0intake", "intake\ufeff", "\u2003intake", "intake\u3000", "intake\u200b", "intake\u202e", "int\u0085ake", "int\u0001ake", "int\take", "", " ", "\t", "\u00a0"]) {
+      assert.strictEqual(readFormIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readFormIdentifierWord(42), undefined)
+    assert.strictEqual(readFormIdentifierWord(null), undefined)
+    assert.strictEqual(readFormIdentifierWord(undefined), undefined)
+  })
+
+  it.effect("stores padded definition and callback identifiers clean, and refuses respelled ones", () => effect {
+    const service = formService()
+    const definition = try service.registerDefinitionEffect({
+      formId: " intake ",
+      controls: [{ name: "name", required: true }],
+    })
+    const respelledDefinition = try exit(resolveFormDefinition({
+      formId: "\u00a0intake",
+      controls: [{ name: "name", required: true }],
+    }))
+    const callback = try service.registerSubmissionCallbackEffect(" cb-spaced ", " intake ", () => {})
+    const respelledCallback = try exit(service.registerSubmissionCallbackEffect("cb-active\u200b", "intake", () => {}))
+    const respelledCallbackForm = try exit(service.registerSubmissionCallbackEffect("cb-other", "\u00a0intake", () => {}))
+    try Effect.try(() => {
+      assert.strictEqual(definition.formId, "intake")
+      assert.strictEqual(Exit.isFailure(respelledDefinition), true)
+      assert.strictEqual(service.getDefinition(" intake ")?.formId, "intake")
+      assert.strictEqual(service.getDefinition("\u00a0intake"), undefined)
+      assert.deepStrictEqual(callback, { callbackId: "cb-spaced", formId: "intake", active: true })
+      assert.strictEqual(Exit.isFailure(respelledCallback), true)
+      assert.strictEqual(Exit.isFailure(respelledCallbackForm), true)
+      assert.deepStrictEqual(service.listSubmissionCallbacks(" intake ").map((cb) => cb.callbackId), ["cb-spaced"])
+      assert.deepStrictEqual(service.listSubmissionCallbacks("\u00a0intake"), [])
+      assert.strictEqual(service.unregisterSubmissionCallback("cb-spaced\u200b"), false)
+      assert.strictEqual(service.listSubmissionCallbacks("intake")[0]?.active, true)
+      assert.strictEqual(service.unregisterSubmissionCallback(" cb-spaced "), true)
+      assert.strictEqual(service.listSubmissionCallbacks("intake")[0]?.active, false)
+    })
+  })
+
+  it.effect("starts padded form identifiers on the clean definition and refuses respelled starts", () => effect {
+    const service = formService()
+    try service.registerDefinitionEffect({
+      formId: "intake",
+      controls: [{ name: "name", required: true }],
+    })
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    const started = try service.startSessionEffect({ ownerId, sessionId: "s-1" }, { formId: " intake " })
+    const respelled = try exit(service.startSessionEffect({ ownerId, sessionId: "s-2" }, { formId: "intake\u200b" }))
+    const blank = try exit(service.startSessionEffect({ ownerId, sessionId: "s-3" }, { formId: "  " }))
+    try Effect.try(() => {
+      assert.strictEqual(started.session.formId, "intake")
+      assert.deepStrictEqual(started.session.visibleFields, ["name"])
+      assert.deepStrictEqual(started.session.requiredFields, ["name"])
+      assert.strictEqual(Exit.isFailure(respelled), true)
+      assert.strictEqual(Exit.isFailure(blank), true)
+    })
+    const read = try service.readSessionEffect({ ownerId, sessionId: "s-2" })
+    try Effect.try(() => assert.strictEqual(read.formPhase, "UnstartedForm"))
+  })
+
+  it.effect("reads the KeyValueStore helper form identifier through the same reader", () => effect {
+    provide KeyValueStore.layerMemory {
+      const ref = { ownerId: "person", sessionId: "kv-1" }
+      const started = try startFormSession(ref, { formId: " kv-intake ", fields: ["name"], required: ["name"], deadline: 5_000 })
+      const respelled = try exit(startFormSession(
+        { ownerId: "person", sessionId: "kv-2" },
+        { formId: "\u00a0kv-intake", fields: ["name"], required: ["name"], deadline: 5_000 },
+      ))
+      const read = try readForm(ref)
+      try Effect.try(() => {
+        assert.strictEqual(started.formId, "kv-intake")
+        assert.strictEqual(Exit.isFailure(respelled), true)
+        assert.strictEqual(read.formId, "kv-intake")
+      })
+    }
+  })
+})
