@@ -258,6 +258,9 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
           },
         }
       }
+      if (path === "/api/v1/eliza/google/drive/uploads/chunks" && method === "POST") {
+        return { complete: true, uploadedBytes: 5, file: null }
+      }
       if (path === "/api/v1/eliza/google/drive/files" && method === "POST") {
         return { file: { ...sampleFile, id: "shortcut_1", mimeType: DRIVE_MIME_TYPES.shortcut, shortcutDetails: { targetId: "file_123", targetMimeType: null } } }
       }
@@ -311,6 +314,35 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
 
   const shortcut = try client.createShortcut({ name: "Shortcut", targetId: "file_123" }, { grantId: "conn-1" })
   assert.equal(shortcut.mimeType, DRIVE_MIME_TYPES.shortcut)
+
+  const callsBeforeUploads = calls.length
+  const mismatchedUpload = try Effect.flip(client.uploadMultipart({
+    name: "hello.txt", mimeType: "text/plain", dataBase64: "aGVsbG8=", byteLength: 1,
+  }))
+  assert.equal(mismatchedUpload._tag, "DriveValidationFailed")
+  const mismatchedChunk = try Effect.flip(client.uploadResumableChunk({
+    sessionToken: "session_1", offset: 0, totalBytes: 5, chunkBytes: 5, dataBase64: "aA==",
+  }))
+  assert.equal(mismatchedChunk._tag, "DriveValidationFailed")
+  assert.equal(calls.length, callsBeforeUploads)
+  const zeroByteChunk = try client.uploadResumableChunk({
+    sessionToken: "session_1", offset: 5, totalBytes: 5, chunkBytes: 0, dataBase64: "", probe: true,
+  })
+  assert.equal(zeroByteChunk.complete, true)
+  const whitespaceChunk = try client.uploadResumableChunk({
+    sessionToken: "session_1", offset: 5, totalBytes: 5, chunkBytes: 0, dataBase64: "  \n", probe: true,
+  })
+  assert.equal(whitespaceChunk.uploadedBytes, 5)
+  assert.equal(calls.length, callsBeforeUploads + 2)
+  const zeroByteNonProbe = try Effect.flip(client.uploadResumableChunk({
+    sessionToken: "session_1", offset: 5, totalBytes: 5, chunkBytes: 0, dataBase64: "",
+  }))
+  assert.equal(zeroByteNonProbe._tag, "DriveValidationFailed")
+  const emptyMultipart = try Effect.flip(client.uploadMultipart({
+    name: "empty.txt", mimeType: "text/plain", dataBase64: "", byteLength: 1,
+  }))
+  assert.equal(emptyMultipart._tag, "DriveValidationFailed")
+  assert.equal(calls.length, callsBeforeUploads + 2)
 
   const badId = Effect.flip(client.getFile("../evil")) catch () => null
   assert.equal(badId?._tag, "DriveValidationFailed")
