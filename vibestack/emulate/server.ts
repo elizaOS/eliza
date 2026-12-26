@@ -1063,10 +1063,11 @@ export class FaultArmory {
     const remaining = rule.remaining ?? 1;
     const status = validateFaultStatus(rule.status);
     const headers = sanitizeHeadersRecord(rule.headers);
+    const scopedNamespace = rule.namespace ? sanitizeNamespace(rule.namespace) : undefined;
     const normalized: FaultRule = {
       method: rule.method?.toUpperCase(),
       path: rule.path,
-      namespace: rule.namespace ? sanitizeNamespace(rule.namespace) : undefined,
+      namespace: scopedNamespace === "*" ? undefined : scopedNamespace,
       status,
       retryAfter: rule.retryAfter,
       ...(headers ? { headers } : {}),
