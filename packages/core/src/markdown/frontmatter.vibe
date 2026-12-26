@@ -64,6 +64,44 @@ function preflightFrontmatter(
   return undefined
 }
 
+function hasCollidingJsKeys(node: unknown, seenNodes = new Set<unknown>()): boolean {
+  if (!node || typeof node !== "object") return false
+  if (seenNodes.has(node)) return false
+  seenNodes.add(node)
+  if (YAML.isMap(node)) {
+    const seenKeys = new Set<string>()
+    for (const pair of node.items) {
+      const keyObj = pair.key
+      const rawKey = YAML.isNode(keyObj) ? keyObj.toJSON() : keyObj
+      const jsKey = String(rawKey)
+      if (seenKeys.has(jsKey)) return true
+      seenKeys.add(jsKey)
+      if (hasCollidingJsKeys(pair.value, seenNodes)) return true
+    }
+    return false
+  }
+  if (YAML.isSeq(node)) {
+    for (const item of node.items) {
+      if (hasCollidingJsKeys(item, seenNodes)) return true
+    }
+  }
+  return false
+}
+
+function containsNulByte(value: unknown, seen = new Set<unknown>()): boolean {
+  if (typeof value === "string") return value.includes("\0")
+  if (!value || typeof value !== "object") return false
+  if (seen.has(value)) return false
+  seen.add(value)
+  if (Array.isArray(value)) {
+    return value.some((item) => containsNulByte(item, seen))
+  }
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (k.includes("\0") || containsNulByte(v, seen)) return true
+  }
+  return false
+}
+
 export function parseFrontmatterDocument(
   content: string,
   options: ParseFrontmatterDocumentOptions = {},
@@ -86,7 +124,9 @@ export function parseFrontmatterDocument(
   if (closingLine === -1) {
     return { kind: "invalid", code: "invalid-delimiter", body: document }
   }
-  const raw = lines.slice(1, closingLine).join("\n")
+  const yamlLines = lines.slice(1, closingLine)
+  const raw = yamlLines.join("\n")
+  const parseSource = yamlLines.length > 0 ? `${raw}\n` : raw
   const body = lines.slice(closingLine + 1).join("\n")
   if (raw.includes("\0")) {
     return { kind: "invalid", code: "nul-byte", body, raw }
@@ -97,11 +137,18 @@ export function parseFrontmatterDocument(
   }
   let parsed: unknown
   try {
-    const preflightError = preflightFrontmatter(raw, maxDepth)
+    const preflightError = preflightFrontmatter(parseSource, maxDepth)
     if (preflightError) {
       return { kind: "invalid", code: preflightError, body, raw }
     }
-    parsed = YAML.parse(raw, { maxAliasCount: 100, uniqueKeys: true })
+    const doc = YAML.parseDocument(parseSource, { uniqueKeys: true })
+    if (doc.errors.length > 0) {
+      return { kind: "invalid", code: "invalid-yaml", body, raw, cause: doc.errors[0] }
+    }
+    if (hasCollidingJsKeys(doc.contents)) {
+      return { kind: "invalid", code: "invalid-yaml", body, raw }
+    }
+    parsed = doc.toJS({ maxAliasCount: 100 })
   } catch (cause) {
     return { kind: "invalid", code: "invalid-yaml", body, raw, cause }
   }
@@ -110,6 +157,9 @@ export function parseFrontmatterDocument(
   }
   if (!isPlainObject(parsed)) {
     return { kind: "invalid", code: "invalid-root", body, raw }
+  }
+  if (containsNulByte(parsed)) {
+    return { kind: "invalid", code: "nul-byte", body, raw }
   }
   return { kind: "parsed", frontmatter: parsed, body, raw }
 }
