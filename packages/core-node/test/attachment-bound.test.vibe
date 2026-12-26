@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedAttachmentMaxBytes } from "../src/media/attachments.vibe"
+
+it("NaN attachment maximum falls back to the default cap", () => {
+  assert.strictEqual(boundedAttachmentMaxBytes(Number.NaN), 50 * 1024 * 1024)
+  assert.strictEqual(boundedAttachmentMaxBytes(Number.POSITIVE_INFINITY), 50 * 1024 * 1024)
+  assert.strictEqual(boundedAttachmentMaxBytes(undefined), 50 * 1024 * 1024)
+  assert.strictEqual(boundedAttachmentMaxBytes(1024), 1024)
+})

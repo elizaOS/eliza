@@ -72,13 +72,17 @@ export interface ResolvedAttachmentBytes {
   fileName?: string
 }
 
+export function boundedAttachmentMaxBytes(maxBytes: number | undefined): number {
+  return maxBytes !== undefined && Number.isFinite(maxBytes) ? maxBytes : DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES
+}
+
 effect function resolveAttachmentBytes(
   url: string,
   opts?: { maxBytes?: number },
 ) {
   const { buffer, contentType, fileName } = try fetchRemoteMedia({
     url,
-    maxBytes: opts?.maxBytes ?? DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES,
+    maxBytes: boundedAttachmentMaxBytes(opts?.maxBytes),
   })
   return {
     buffer,
