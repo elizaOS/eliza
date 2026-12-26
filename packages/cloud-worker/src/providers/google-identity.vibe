@@ -102,7 +102,11 @@ export effect function readIdToken(google: GoogleProfile, request: { readonly id
 }
 
 export function authorizeUrl(google: GoogleProfile, request: { readonly state: string; readonly challenge: string; readonly callback: string }): string {
-  return `${google.accountsUrl}?${new URLSearchParams({
+  const hash = google.accountsUrl.indexOf("#")
+  const head = hash === -1 ? google.accountsUrl : google.accountsUrl.slice(0, hash)
+  const fragment = hash === -1 ? "" : google.accountsUrl.slice(hash)
+  const joiner = head.includes("?") ? (head.endsWith("?") || head.endsWith("&") ? "" : "&") : "?"
+  return `${head}${joiner}${new URLSearchParams({
     client_id: google.clientId,
     redirect_uri: request.callback,
     response_type: "code",
@@ -111,7 +115,7 @@ export function authorizeUrl(google: GoogleProfile, request: { readonly state: s
     code_challenge: request.challenge,
     code_challenge_method: "S256",
     prompt: "select_account"
-  })}`
+  })}${fragment}`
 }
 
 export effect function exchangeGoogleCode(google: GoogleProfile, request: { readonly code: string; readonly verifier: string; readonly callback: string; readonly now: number }): CodeExchange!!(Deployment | HttpClient.HttpClient) {
