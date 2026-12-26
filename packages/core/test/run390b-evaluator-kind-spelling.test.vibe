@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { evaluatorKind, evaluatorText, evaluatorValue } from "../src/kinds/evaluator.vibe"
+
+it("An evaluator reads past its spelling", () => {
+  assert.strictEqual(evaluatorText(" summary\u2066 "), "summary")
+  assert.strictEqual(evaluatorKind({ ["kind\u2069"]: "summary\u206a" }), "summary")
+  assert.deepStrictEqual(evaluatorValue({ ["note\ufe0f"]: " kept\u2066\nline two\u200d " }), { note: " kept\u2066\nline two\u200d " })
+  assert.strictEqual(evaluatorKind({ kind: "unknown\u2066" }), "unknown")
+})

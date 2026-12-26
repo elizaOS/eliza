@@ -21,6 +21,44 @@ export type EvaluatorShell<B extends EvaluatorBound, P> = Omit<Evaluator<InputOf
   readonly keep: { readonly [V in TagOf<InputOf<B>>]: (value: ValueOf<InputOf<B>, V>, context: EvaluatorProcessorContext<InputOf<B>, P>) => Promise<Handled<FiledOn<B, V>> | undefined> }
 }
 
+// eslint-disable-next-line no-control-regex
+export function evaluatorText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
+}
+
+// Keys only: string values are payload and reach the reader byte-for-byte
+// (multi-line text, ZWNJ/ZWJ, variation selectors, padding), non-plain
+// values pass through untouched, and the exact spelling wins a key collision.
+export function evaluatorValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => evaluatorValue(item))
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    const plain: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const normalised = evaluatorText(key)
+      if (!Object.hasOwn(plain, normalised) || key === normalised) {
+        Object.defineProperty(plain, normalised, {
+          value: evaluatorValue(item), enumerable: true, writable: true, configurable: true,
+        })
+      }
+    }
+    return plain
+  }
+  return value
+}
+
+export function evaluatorKind(value: unknown): string {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return ""
+  // Only the kind key is located by spelling (exact spelling wins); the
+  // payload itself is never rebuilt to read the discriminator.
+  let found: unknown
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (evaluatorText(key) === "kind" && (found === undefined || key === "kind")) found = item
+  }
+  return typeof found === "string" ? evaluatorText(found) : ""
+}
+
 function described(schema: ActionParameterSchema): JSONSchema {
   return {
     ...(schema.type === undefined ? {} : { type: schema.type }),
@@ -30,14 +68,14 @@ function described(schema: ActionParameterSchema): JSONSchema {
 }
 
 function schemaOf(variants: readonly Variant[]): JSONSchema {
-  const names = [...new Set(variants.flatMap((v) => v.fields.map((f) => f.name)))].sort()
+  const names = [...new Set(variants.flatMap((v) => v.fields.map((f) => evaluatorText(f.name))))].sort()
   const tagged = variants.length > 1
-  const properties = Object.fromEntries(names.map((name) => [name, described(variants.flatMap((v) => v.fields).find((f) => f.name === name)!.schema)]))
+  const properties = Object.fromEntries(names.map((name) => [name, described(variants.flatMap((v) => v.fields).find((f) => evaluatorText(f.name) === name)!.schema)]))
   return {
     type: "object",
     additionalProperties: false,
-    properties: tagged ? { kind: { type: "string", enum: variants.map((v) => v.wire) }, ...properties } : properties,
-    required: [...(tagged ? ["kind"] : []), ...names.filter((name) => variants.every((v) => v.fields.some((f) => f.name === name && !f.optional)))],
+    properties: tagged ? { kind: { type: "string", enum: variants.map((v) => evaluatorText(v.wire)) }, ...properties } : properties,
+    required: [...(tagged ? ["kind"] : []), ...names.filter((name) => variants.every((v) => v.fields.some((f) => evaluatorText(f.name) === name && !f.optional)))],
   }
 }
 
@@ -45,8 +83,8 @@ function readerOf(variants: readonly Variant[], input: Schema.Decoder<unknown>):
   const tagged = variants.length > 1
   return (output) => {
     if (typeof output !== "object" || output === null || Array.isArray(output)) return null
-    const record = output as Record<string, unknown>
-    const variant = tagged ? variants.find((v) => v.wire === record.kind) : variants[0]
+    const record = evaluatorValue(output) as Record<string, unknown>
+    const variant = tagged ? variants.find((v) => evaluatorText(v.wire) === evaluatorKind(record)) : variants[0]
     if (variant === undefined) return null
     const decoded = Schema.decodeUnknownExit(input)(raw(variant, record, { discriminator: tagged ? "kind" : null }))
     return Exit.isSuccess(decoded) ? decoded.value : null
@@ -64,21 +102,24 @@ export function defineEvaluator<B extends EvaluatorBound, P = unknown>(
   const variants = variantsIn(bound.input.ast)
   const read = readerOf(variants, bound.input)
   const arms = keep as Readonly<Record<string, (value: unknown, context: EvaluatorProcessorContext<InputOf<B>, P>) => Promise<Handled<readonly Filed[]> | undefined>>>
+  // Built once at definition time, not on every process call.
+  const plainArms = Object.fromEntries(Object.entries(arms).map(([name, arm]) => [evaluatorText(name), arm]))
   const evaluator: Evaluator<InputOf<B>, P> = {
     ...rest,
-    name: instance.name,
+    name: evaluatorText(instance.name),
     schema: schemaOf(variants),
     parse: (output) => read(output) as InputOf<B> | null,
     processors: [{
-      name: instance.name,
+      name: evaluatorText(instance.name),
       process: async (context): Promise<ActionResult | undefined> => {
         const value: unknown = context.output
-        const tag = typeof value === "string" ? value : String(Reflect.get(value as object, "tag"))
-        const variant = variants.find((v) => v.tag === tag)
+        const rawTag = typeof value === "string" ? value : String(Reflect.get(value as object, "tag"))
+        const tag = evaluatorText(rawTag)
+        const variant = variants.find((v) => evaluatorText(v.tag) === tag)
         if (variant === undefined) return undefined
-        const done = await arms[tag](value, context)
+        const done = await plainArms[tag](value, context)
         if (done === undefined) return undefined
-        const { filed, committed, resourceId = instance.name, resourceVersion, ...result }: typeof done & { readonly resourceId?: string; readonly resourceVersion?: string } = done
+        const { filed, committed, resourceId = evaluatorText(instance.name), resourceVersion, ...result }: typeof done & { readonly resourceId?: string; readonly resourceVersion?: string } = done
         const effectReceipts = receiptsOf(instance, variant, filed, resourceId, resourceVersion, committed)
         if (effectReceipts instanceof TypeError) throw effectReceipts
         return { ...result, success: true, effectReceipts }
