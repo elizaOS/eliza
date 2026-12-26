@@ -75,13 +75,29 @@ export interface IMessageAutoEnableContext {
 
 function isFalseFlag(value: string | undefined): boolean {
   const normalized = value?.trim().toLowerCase()
-  return normalized === "0" || normalized === "false" || normalized === "no"
+  return (
+    normalized === "0" ||
+    normalized === "false" ||
+    normalized === "no" ||
+    normalized === "off" ||
+    normalized === "disabled"
+  )
+}
+
+function isTrueFlag(value: string | undefined): boolean {
+  const normalized = value?.trim().toLowerCase()
+  return (
+    normalized === "1" ||
+    normalized === "true" ||
+    normalized === "yes" ||
+    normalized === "on"
+  )
 }
 
 export function shouldEnableIMessage(ctx: IMessageAutoEnableContext): boolean {
   if (isFalseFlag(ctx.env.IMESSAGE_ENABLED)) return false
   if (ctx.env.IMESSAGE_TRANSPORT?.trim().toLowerCase() === "blooio") return true
-  if (ctx.env.IMESSAGE_ENABLED?.trim()) return true
+  if (isTrueFlag(ctx.env.IMESSAGE_ENABLED)) return true
   const connectors = ctx.config.connectors
   if (!connectors || typeof connectors !== "object" || Array.isArray(connectors)) return false
   const record = connectors as Record<string, unknown>
@@ -119,9 +135,9 @@ export function getMultiAccountConfig(runtime: IAgentRuntime): IMessageMultiAcco
 export function listIMessageAccountIds(runtime: IAgentRuntime): string[] {
   const accounts = getMultiAccountConfig(runtime).accounts
   if (!accounts || typeof accounts !== "object") return [DEFAULT_ACCOUNT_ID]
-  const ids = Object.keys(accounts).filter(Boolean)
+  const ids = [...new Set(Object.keys(accounts).map((id) => normalizeAccountId(id)))]
   if (ids.length === 0) return [DEFAULT_ACCOUNT_ID]
-  return ids.slice().sort((a, b) => a.localeCompare(b))
+  return ids.sort((a, b) => a.localeCompare(b))
 }
 
 export function resolveDefaultIMessageAccountId(runtime: IAgentRuntime): string {
@@ -131,7 +147,12 @@ export function resolveDefaultIMessageAccountId(runtime: IAgentRuntime): string 
 function getAccountConfig(runtime: IAgentRuntime, accountId: string): IMessageAccountConfig | undefined {
   const accounts = getMultiAccountConfig(runtime).accounts
   if (!accounts || typeof accounts !== "object") return undefined
-  return accounts[accountId]
+  if (accounts[accountId] !== undefined) return accounts[accountId]
+  const normalized = normalizeAccountId(accountId)
+  const key = Object.keys(accounts).find(
+    (candidate) => normalizeAccountId(candidate) === normalized,
+  )
+  return key === undefined ? undefined : accounts[key]
 }
 
 function filterDefined<T extends object>(obj: T): Partial<T> {
