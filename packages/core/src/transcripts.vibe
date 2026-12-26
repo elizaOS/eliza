@@ -205,7 +205,9 @@ export function transcriptDurationMs(
   segments: ReadonlyArray<TranscriptSegment>,
 ): number {
   let max = 0
-  for (const s of segments) if (s.endMs > max) max = s.endMs
+  for (const s of segments) {
+    if (Number.isFinite(s.endMs) && s.endMs > max) max = s.endMs
+  }
   return max
 }
 
@@ -262,12 +264,18 @@ effect function transcriptKnowledgeFragments(
           .filter((label): label is string => Boolean(label)),
       ),
     ]
+    let startMs = group[0].startMs
+    let endMs = group[0].endMs
+    for (let i = 1; i < group.length; i += 1) {
+      if (group[i].startMs < startMs) startMs = group[i].startMs
+      if (group[i].endMs > endMs) endMs = group[i].endMs
+    }
     fragments.push({
       text: lines.join("\n"),
       metadata: {
         segmentIds: group.map((segment) => segment.id),
-        startMs: Math.min(...group.map((segment) => segment.startMs)),
-        endMs: Math.max(...group.map((segment) => segment.endMs)),
+        startMs,
+        endMs,
         ...(speakerLabels.length > 0 ? { speakerLabels } : {}),
       },
     })
@@ -279,7 +287,7 @@ effect function transcriptKnowledgeFragments(
   for (const segment of segments) {
     const text = segment.text.trim()
     if (!text) continue
-    if (!segment.id) {
+    if (typeof segment.id !== "string" || !segment.id.trim()) {
       throw new MissingSegmentId({
         message: "transcriptKnowledgeFragments: a non-empty segment is missing a stable id",
       })
@@ -347,8 +355,11 @@ export const transcriptPreviewOrThrow = thrown(transcriptPreview)
 function summarizeMeetingMeta(
   metadata: Record<string, unknown> | undefined,
 ): TranscriptSummaryMeetingMeta {
-  const platform = typeof metadata?.platform === "string" ? metadata.platform : undefined
-  const participants = metadata?.participants
+  const rawPlatform = stringProp(metadata, "platform")?.trim()
+  const platform = rawPlatform ? rawPlatform : undefined
+  const participants = metadata && Object.hasOwn(metadata, "participants")
+    ? metadata.participants
+    : undefined
   const participantCount = Array.isArray(participants)
     ? participants.length
     : 0
@@ -361,7 +372,8 @@ function recordProp(
   metadata: Record<string, unknown> | undefined,
   key: string,
 ): Record<string, unknown> | undefined {
-  const value = metadata?.[key]
+  if (!metadata || !Object.hasOwn(metadata, key)) return undefined
+  const value = metadata[key]
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return undefined
   }
@@ -372,7 +384,8 @@ function stringProp(
   metadata: Record<string, unknown> | undefined,
   key: string,
 ): string | undefined {
-  const value = metadata?.[key]
+  if (!metadata || !Object.hasOwn(metadata, key)) return undefined
+  const value = metadata[key]
   return typeof value === "string" ? value : undefined
 }
 
@@ -380,7 +393,8 @@ function booleanProp(
   metadata: Record<string, unknown> | undefined,
   key: string,
 ): boolean | undefined {
-  const value = metadata?.[key]
+  if (!metadata || !Object.hasOwn(metadata, key)) return undefined
+  const value = metadata[key]
   return typeof value === "boolean" ? value : undefined
 }
 
@@ -397,10 +411,8 @@ function sharingState(
   key: keyof TranscriptCaptureSharingState,
 ): TranscriptSharingState | undefined {
   const flatKey = key === "sourceAudio" ? "sourceAudioSharingState" : `${key}SharingState`
-  return enumProp(
-    stringProp(metadata, flatKey) ?? stringProp(sharing, key),
-    TRANSCRIPT_SHARING_STATES,
-  )
+  return enumProp(stringProp(metadata, flatKey), TRANSCRIPT_SHARING_STATES)
+    ?? enumProp(stringProp(sharing, key), TRANSCRIPT_SHARING_STATES)
 }
 
 const SHARING_KEYS = [
@@ -421,33 +433,24 @@ export function transcriptCapturePrivacyState(
   const retention = recordProp(metadata, "retention")
   const sharing = recordProp(metadata, "sharing")
 
-  const captureMode = enumProp(
-    stringProp(metadata, "captureMode") ?? stringProp(capture, "mode"),
-    TRANSCRIPT_CAPTURE_MODES,
-  )
-  const consentState = enumProp(
-    stringProp(metadata, "consentState") ?? stringProp(consent, "state"),
-    TRANSCRIPT_CONSENT_STATES,
-  )
-  const policyState = enumProp(
-    stringProp(metadata, "policyState") ?? stringProp(policy, "state"),
-    TRANSCRIPT_POLICY_STATES,
-  )
-  const permissionState = enumProp(
-    stringProp(metadata, "permissionState") ?? stringProp(permission, "state"),
-    TRANSCRIPT_PERMISSION_STATES,
-  )
+  const captureMode = enumProp(stringProp(metadata, "captureMode"), TRANSCRIPT_CAPTURE_MODES)
+    ?? enumProp(stringProp(capture, "mode"), TRANSCRIPT_CAPTURE_MODES)
+  const consentState = enumProp(stringProp(metadata, "consentState"), TRANSCRIPT_CONSENT_STATES)
+    ?? enumProp(stringProp(consent, "state"), TRANSCRIPT_CONSENT_STATES)
+  const policyState = enumProp(stringProp(metadata, "policyState"), TRANSCRIPT_POLICY_STATES)
+    ?? enumProp(stringProp(policy, "state"), TRANSCRIPT_POLICY_STATES)
+  const permissionState = enumProp(stringProp(metadata, "permissionState"), TRANSCRIPT_PERMISSION_STATES)
+    ?? enumProp(stringProp(permission, "state"), TRANSCRIPT_PERMISSION_STATES)
   const sourceAudioDeleted = booleanProp(metadata, "sourceAudioDeleted")
     ?? booleanProp(retention, "sourceAudioDeleted")
     ?? false
-  const explicitRetentionState = enumProp(
-    stringProp(metadata, "retentionState") ?? stringProp(retention, "state"),
-    TRANSCRIPT_RETENTION_STATES,
-  )
+  const explicitRetentionState = enumProp(stringProp(metadata, "retentionState"), TRANSCRIPT_RETENTION_STATES)
+    ?? enumProp(stringProp(retention, "state"), TRANSCRIPT_RETENTION_STATES)
+  const hasAudioUrl = typeof transcript.audioUrl === "string" && transcript.audioUrl.trim().length > 0
   const retentionState = explicitRetentionState
     ?? (sourceAudioDeleted
       ? "audio_deleted_transcript_retained"
-      : transcript.audioUrl
+      : hasAudioUrl
       ? "audio_retained"
       : undefined)
 
@@ -478,6 +481,7 @@ export function transcriptCapturePrivacyState(
 }
 
 effect function summarizeTranscript(transcript: Transcript) {
+  const hasAudio = typeof transcript.audioUrl === "string" && transcript.audioUrl.trim().length > 0
   const summary: TranscriptSummary = {
     id: transcript.id,
     title: transcript.title,
@@ -487,10 +491,11 @@ effect function summarizeTranscript(transcript: Transcript) {
     status: transcript.status,
     source: transcript.source,
     preview: try transcriptPreview(transcript.segments),
-    hasAudio: Boolean(transcript.audioUrl),
+    hasAudio,
     ...(transcript.source === "meeting"
       ? { meeting: summarizeMeetingMeta(transcript.metadata) }
       : {}),
+    ...(transcript.redacted ? { redacted: true as const } : {}),
   }
   return summary
 }
@@ -518,11 +523,12 @@ export function activeWordIndex(
   words: ReadonlyArray<FlatTranscriptWord>,
   ms: number,
 ): number {
+  if (!Number.isFinite(ms)) return -1
   let lo = 0
   let hi = words.length - 1
   let found = -1
   while (lo <= hi) {
-    const mid = (lo + hi) >> 1
+    const mid = lo + Math.floor((hi - lo) / 2)
     if (words[mid].startMs <= ms) {
       found = mid
       lo = mid + 1

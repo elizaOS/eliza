@@ -1,0 +1,89 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  activeWordIndex,
+  summarizeTranscriptOrThrow,
+  type Transcript,
+  transcriptCapturePrivacyState,
+  transcriptDurationMs,
+  transcriptKnowledgeFragmentsOrThrow,
+} from "../src/transcripts.vibe"
+
+function makeTranscript(overrides: Partial<Transcript> = {}): Transcript {
+  return {
+    id: "tr-1",
+    title: "Weekly Sync",
+    createdAt: 1_700_000_000_000,
+    durationMs: 5_000,
+    segments: [
+      { id: "seg-1", startMs: 0, endMs: 2_000, text: "Hello team", words: [] },
+    ],
+    source: "meeting",
+    scope: "owner-private",
+    status: "ready",
+    speakerCount: 1,
+    ...overrides,
+  }
+}
+
+describe("transcripts hardening", () => {
+  it.live("preserves redacted flag and ignores blank audioUrl/platform in summarizeTranscript", () => effect {
+    const summary = try Effect.try(() =>
+      summarizeTranscriptOrThrow(
+        makeTranscript({
+          audioUrl: "   ",
+          redacted: true,
+          metadata: { platform: "   ", participants: ["a", "b"] },
+        }),
+      )
+    )
+    expect(summary.redacted).toBe(true)
+    expect(summary.hasAudio).toBe(false)
+    expect(summary.meeting).toEqual({ participantCount: 2 })
+  })
+
+  it.live("falls back to nested capture privacy fields when flat values are invalid and ignores blank audioUrl", () => effect {
+    const state = transcriptCapturePrivacyState(
+      makeTranscript({
+        audioUrl: "   ",
+        metadata: {
+          captureMode: "invalid-mode",
+          capture: { mode: "local_mic" },
+          consentState: "",
+          consent: { state: "granted" },
+          transcriptSharingState: "bogus",
+          sharing: { transcript: "restricted" },
+        },
+      }),
+    )
+    expect(state.captureMode).toBe("local_mic")
+    expect(state.consentState).toBe("granted")
+    expect(state.sharing.transcript).toBe("restricted")
+    expect(state.retentionState).toBeUndefined()
+  })
+
+  it.live("ignores non-finite segment endMs in transcriptDurationMs and non-finite ms in activeWordIndex", () => effect {
+    const dur = transcriptDurationMs([
+      { id: "s1", startMs: 0, endMs: Number.POSITIVE_INFINITY, text: "a", words: [] },
+      { id: "s2", startMs: 100, endMs: 1500, text: "b", words: [] },
+    ])
+    expect(dur).toBe(1500)
+
+    const words = [
+      { text: "hi", startMs: 0, endMs: 500, segmentIndex: 0, wordIndex: 0 },
+    ]
+    expect(activeWordIndex(words, Number.POSITIVE_INFINITY)).toBe(-1)
+    expect(activeWordIndex(words, Number.NaN)).toBe(-1)
+    expect(activeWordIndex(words, 250)).toBe(0)
+  })
+
+  it.live("rejects whitespace-only segment ids in transcriptKnowledgeFragments", () => effect {
+    const err = try Effect.flip(
+      Effect.try(() =>
+        transcriptKnowledgeFragmentsOrThrow([
+          { id: "   ", startMs: 0, endMs: 100, text: "hello", words: [] },
+        ])
+      ),
+    )
+    expect(String(err.cause)).toContain("missing a stable id")
+  })
+})
