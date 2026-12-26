@@ -97,6 +97,12 @@ describe("Deterministic chunking and BM25 + cosine retrieval (spec/knowledge/ind
     try Effect.try(() => {
       assert.strictEqual(scoreChunksBm25AndCosine("консенсус", russianChunks).length, 1)
     })
+    const greekChunks = chunkText("doc-greek", "Ο ΟΔΟΣ οδηγεί στην πόλη.")
+    try Effect.try(() => {
+      assert.deepStrictEqual(tokenizeText("ΟΔΟΣ"), ["οδοσ"])
+      assert.strictEqual(scoreChunksBm25AndCosine("οδοσ", greekChunks).length, 1)
+      assert.strictEqual(scoreChunksBm25AndCosine("ΟΔΟΣ", greekChunks).length, 1)
+    })
 
     const hybrid = scoreChunksBm25AndCosine("programming", hybridChunks, { queryEmbedding: [1, 0, 0] })
     try Effect.try(() => {
