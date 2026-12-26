@@ -1,0 +1,12 @@
+// spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"
+import { assert, it } from "@effect/vitest"
+import { htmlText } from "../src/google-read.vibe"
+
+it('HTML mail text reads numeric character references as the characters they name (spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose")', () => {
+  assert.equal(htmlText("<p>Caf&#233; &#8212; 5&#8364;</p>"), "Café — 5€")
+  assert.equal(htmlText("<p>&#x201C;Hi&#x201D;</p>"), "“Hi”")
+  assert.equal(htmlText("<p>Price &#128;5 &#150; today</p>"), "Price €5 – today")
+  assert.equal(htmlText("<p>Fish &amp; Chips &#39;ok&#39;</p>"), "Fish & Chips 'ok'")
+  assert.equal(htmlText("<p>&amp;#233;</p>"), "&#233;")
+  assert.equal(htmlText("<p>a&nbsp;&nbsp;b &lt;tag&gt;</p>"), "a b <tag>")
+})
