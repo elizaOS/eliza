@@ -1,0 +1,338 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+import { assert, it } from "@effect/vitest"
+import {
+  attestedAudienceViewerResolver,
+  audienceAdmissionGateFailure,
+  type DisclosureLevel,
+  disclosureSubjectRecord,
+  minDisclosureLevel,
+  resolveAudienceAdmission,
+} from "../src/access-control/audience-disclosure.vibe"
+import type { TrustedDeliveryAudience } from "../src/security/trusted-delivery-audience.vibe"
+import type { DisclosureSubject } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const AGENT_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const OWNER_ID = "22222222-2222-4222-8222-222222222222" as UUID
+const VIEWER_ID = "33333333-3333-4333-8333-333333333333" as UUID
+const ROOM_ID = "44444444-4444-4444-8444-444444444444" as UUID
+
+function makeAudience(
+  overrides: Record<string, unknown> = {},
+): TrustedDeliveryAudience {
+  return {
+    attestationId: "1:1",
+    kind: "group",
+    provenance: "canonical_room",
+    actorEntityId: OWNER_ID,
+    canonicalOwnerEntityId: OWNER_ID,
+    agentEntityId: AGENT_ID,
+    roomId: ROOM_ID,
+    participantEntityIds: [AGENT_ID, OWNER_ID, VIEWER_ID],
+    membershipVersion: "v1",
+    issuedAtMs: 1_000,
+    expiresAtMs: 61_000,
+    ...overrides,
+  } as unknown as TrustedDeliveryAudience
+}
+
+it.effect("minDisclosureLevel fails closed to none on unknown or prototype-key runtime levels (spec/core/authorization.md, \"Memory and artifact scopes preserve their distinct compatibility decisions\")", effect () => {
+  assert.strictEqual(minDisclosureLevel("full", "full"), "full")
+  assert.strictEqual(minDisclosureLevel("full", "redacted"), "redacted")
+  assert.strictEqual(minDisclosureLevel("redacted", "none"), "none")
+
+  assert.strictEqual(minDisclosureLevel("admin" as DisclosureLevel, "full"), "none")
+  assert.strictEqual(minDisclosureLevel("toString" as DisclosureLevel, "full"), "none")
+  assert.strictEqual(minDisclosureLevel("__proto__" as DisclosureLevel, "full"), "none")
+  assert.strictEqual(minDisclosureLevel("full", "bogus" as DisclosureLevel), "none")
+  assert.strictEqual(minDisclosureLevel(undefined as unknown as DisclosureLevel, "full"), "none")
+})
+
+it.effect("resolveAudienceAdmission rejects invisible, control, leading-combining, sparse, and array audience inputs plus corrupt subjects (spec/core/authorization.md, \"Story: Read only the authorized records\")", effect () => {
+  const roomSubject: DisclosureSubject = { scope: "room" }
+
+  for (const badId of ["   ", "\u200b", "\u2063", "\u2800", "\u3164", "\u0000", "\u0301", "\u0301user"]) {
+    const badAgent = resolveAudienceAdmission(
+      roomSubject,
+      makeAudience({ agentEntityId: badId, participantEntityIds: [VIEWER_ID] }),
+      () => "full",
+    )
+    assert.strictEqual(badAgent.level, "none")
+    assert.strictEqual(badAgent.perEntity.size, 0)
+
+    const badParticipant = resolveAudienceAdmission(
+      roomSubject,
+      makeAudience({ participantEntityIds: [AGENT_ID, badId, VIEWER_ID] }),
+      () => "full",
+    )
+    assert.strictEqual(badParticipant.level, "none")
+    assert.strictEqual(badParticipant.perEntity.size, 0)
+  }
+
+  const sparseParticipants = new Array<UUID>(2)
+  sparseParticipants[1] = VIEWER_ID
+  const sparseRes = resolveAudienceAdmission(
+    roomSubject,
+    makeAudience({ participantEntityIds: sparseParticipants }),
+    () => "full",
+  )
+  assert.strictEqual(sparseRes.level, "none")
+
+  const arrayAudience = resolveAudienceAdmission(
+    roomSubject,
+    [] as unknown as TrustedDeliveryAudience,
+    () => "full",
+  )
+  assert.strictEqual(arrayAudience.level, "none")
+
+  const corruptGrantsSubject = {
+    scope: "room",
+    grants: "not-an-array",
+  } as unknown as DisclosureSubject
+  const corruptSubjectRes = resolveAudienceAdmission(
+    corruptGrantsSubject,
+    makeAudience({ participantEntityIds: [AGENT_ID, VIEWER_ID] }),
+    () => "full",
+  )
+  assert.strictEqual(corruptSubjectRes.level, "none")
+  assert.deepStrictEqual(corruptSubjectRes.blockingEntityIds, [VIEWER_ID])
+
+  const blankScopedSubject = {
+    scope: "room",
+    scopedEntityId: "\u200b",
+  } as unknown as DisclosureSubject
+  const blankScopedRes = resolveAudienceAdmission(
+    blankScopedSubject,
+    makeAudience({ participantEntityIds: [AGENT_ID, VIEWER_ID] }),
+    () => "full",
+  )
+  assert.strictEqual(blankScopedRes.level, "none")
+})
+
+it.effect("attestedAudienceViewerResolver blocks OWNER escalation on undefined/invisible owner ids and fails closed without throwing on malformed inputs (spec/core/authorization.md, \"Story: Read only the authorized records\")", effect () => {
+  const ownerPrivate: DisclosureSubject = { scope: "owner-private" }
+
+  const missingOwnerField = attestedAudienceViewerResolver(
+    ownerPrivate,
+    makeAudience({ canonicalOwnerEntityId: undefined }),
+  )
+  assert.strictEqual(missingOwnerField(undefined as unknown as UUID), "none")
+  assert.strictEqual(missingOwnerField(VIEWER_ID), "none")
+
+  const blankOwner = attestedAudienceViewerResolver(
+    ownerPrivate,
+    makeAudience({ canonicalOwnerEntityId: "   " }),
+  )
+  assert.strictEqual(blankOwner("   " as UUID), "none")
+
+  const invisibleOwnerOnRoom = attestedAudienceViewerResolver(
+    { scope: "room" },
+    makeAudience({ canonicalOwnerEntityId: "\u200b" }),
+  )
+  assert.strictEqual(invisibleOwnerOnRoom(VIEWER_ID), "none")
+
+  const invalidScopeEvenForOwner = attestedAudienceViewerResolver(
+    { scope: "bogus" } as unknown as DisclosureSubject,
+    makeAudience(),
+  )
+  assert.strictEqual(invalidScopeEvenForOwner(OWNER_ID), "none")
+
+  const nullSubjectResolver = attestedAudienceViewerResolver(
+    null as unknown as DisclosureSubject,
+    makeAudience(),
+  )
+  assert.strictEqual(nullSubjectResolver(OWNER_ID), "none")
+
+  const nullAudienceResolver = attestedAudienceViewerResolver(
+    ownerPrivate,
+    null as unknown as TrustedDeliveryAudience,
+  )
+  assert.strictEqual(nullAudienceResolver(OWNER_ID), "none")
+
+  const validResolver = attestedAudienceViewerResolver(
+    { scope: "room" },
+    makeAudience({ canonicalOwnerEntityId: null }),
+  )
+  assert.strictEqual(validResolver("\u0000" as UUID), "none")
+  assert.strictEqual(validResolver("\u0301viewer" as UUID), "none")
+  assert.strictEqual(validResolver(VIEWER_ID), "full")
+})
+
+it.effect("audienceAdmissionGateFailure and disclosureSubjectRecord fail closed on malformed subjects and corrupt grants while preserving valid admissions (spec/core/authorization.md, \"Story: Read only the authorized records\")", effect () => {
+  const roomAudience = makeAudience({
+    canonicalOwnerEntityId: null,
+    participantEntityIds: [AGENT_ID, VIEWER_ID],
+  })
+  const ownerDmAudience = makeAudience({
+    kind: "direct",
+    participantEntityIds: [AGENT_ID, OWNER_ID],
+  })
+
+  const nullSubjectFailure = audienceAdmissionGateFailure(
+    null as unknown as DisclosureSubject,
+    ownerDmAudience,
+  )
+  assert.strictEqual(
+    typeof nullSubjectFailure === "string"
+      && nullSubjectFailure.includes("Audience-admission disclosure denied:"),
+    true,
+  )
+
+  const nonArrayGrantsFailure = audienceAdmissionGateFailure(
+    { scope: "room", grants: "not-an-array" } as unknown as DisclosureSubject,
+    roomAudience,
+  )
+  assert.strictEqual(
+    typeof nonArrayGrantsFailure === "string"
+      && nonArrayGrantsFailure.includes("Audience-admission disclosure denied:"),
+    true,
+  )
+
+  const bogusGrantModeFailure = audienceAdmissionGateFailure(
+    {
+      scope: "room",
+      grants: [{ entityId: VIEWER_ID, mode: "bogus" }],
+    } as unknown as DisclosureSubject,
+    roomAudience,
+  )
+  assert.strictEqual(
+    typeof bogusGrantModeFailure === "string"
+      && bogusGrantModeFailure.includes("Audience-admission disclosure denied:"),
+    true,
+  )
+
+  const sparseGrants = new Array<unknown>(2)
+  sparseGrants[1] = { entityId: VIEWER_ID, mode: "full" }
+  const sparseGrantsFailure = audienceAdmissionGateFailure(
+    { scope: "room", grants: sparseGrants } as unknown as DisclosureSubject,
+    roomAudience,
+  )
+  assert.strictEqual(
+    typeof sparseGrantsFailure === "string"
+      && sparseGrantsFailure.includes("Audience-admission disclosure denied:"),
+    true,
+  )
+
+  const badAudienceFailure = audienceAdmissionGateFailure(
+    { scope: "room" },
+    "not-an-audience" as unknown as TrustedDeliveryAudience,
+  )
+  assert.strictEqual(
+    typeof badAudienceFailure === "string"
+      && badAudienceFailure.includes("Audience-admission disclosure denied:"),
+    true,
+  )
+
+  assert.deepStrictEqual(
+    disclosureSubjectRecord(null as unknown as DisclosureSubject),
+    { scope: "owner-private" },
+  )
+  assert.deepStrictEqual(
+    disclosureSubjectRecord({
+      scope: "room",
+      grants: [{ entityId: VIEWER_ID, mode: "bogus" }],
+    } as unknown as DisclosureSubject),
+    { scope: "owner-private" },
+  )
+  assert.strictEqual(
+    typeof audienceAdmissionGateFailure(
+      {
+        scope: "room",
+        grants: [{ entityId: VIEWER_ID, mode: "full", grantedAtMs: -1 }],
+      },
+      roomAudience,
+    ),
+    "string",
+  )
+  assert.strictEqual(
+    typeof audienceAdmissionGateFailure(
+      {
+        scope: "room",
+        grants: [{ entityId: VIEWER_ID, mode: "full", grantedAtMs: Number.NaN }],
+      },
+      roomAudience,
+    ),
+    "string",
+  )
+
+  assert.strictEqual(
+    audienceAdmissionGateFailure({ scope: "owner-private" }, ownerDmAudience),
+    undefined,
+  )
+  const deniedOwnerPrivate = audienceAdmissionGateFailure(
+    { scope: "owner-private" },
+    makeAudience(),
+  )
+  assert.strictEqual(
+    typeof deniedOwnerPrivate === "string" && deniedOwnerPrivate.includes("capped at none"),
+    true,
+  )
+  assert.strictEqual(
+    audienceAdmissionGateFailure({ scope: "room" }, roomAudience),
+    undefined,
+  )
+  const redactedRoom = audienceAdmissionGateFailure(
+    {
+      scope: "room",
+      grants: [{ entityId: VIEWER_ID, mode: "redacted" }],
+    },
+    roomAudience,
+  )
+  assert.strictEqual(
+    typeof redactedRoom === "string" && redactedRoom.includes("capped at redacted"),
+    true,
+  )
+
+  const combiningValidId = "user-caf\u0065\u0301" as UUID
+  assert.strictEqual(
+    audienceAdmissionGateFailure(
+      { scope: "room" },
+      makeAudience({
+        canonicalOwnerEntityId: null,
+        participantEntityIds: [AGENT_ID, combiningValidId],
+      }),
+    ),
+    undefined,
+  )
+})
+
+it.effect("blank-rendering private-use, unassigned, surrogate, and default-ignorable entity ids fail closed (spec/core/authorization.md, \"Story: Read only the authorized records\")", effect () => {
+  const blankIds = [
+    "\uE000",
+    "\u{F0000}",
+    "\u0378",
+    "\u{E0000}",
+    "\uD800",
+    "\u{E0020}",
+    "\uFE0F",
+    "\u{1D159}",
+    "\u2800\u3164\uFFA0",
+  ] as readonly UUID[]
+
+  for (const blankId of blankIds) {
+    assert.deepStrictEqual(
+      disclosureSubjectRecord({
+        scope: "room",
+        scopedEntityId: blankId,
+      }),
+      { scope: "owner-private" },
+    )
+    assert.deepStrictEqual(
+      disclosureSubjectRecord({
+        scope: "room",
+        grants: [{ entityId: blankId, mode: "full" }],
+      }),
+      { scope: "owner-private" },
+    )
+    assert.strictEqual(
+      typeof audienceAdmissionGateFailure(
+        { scope: "room" },
+        makeAudience({
+          canonicalOwnerEntityId: null,
+          participantEntityIds: [AGENT_ID, blankId],
+        }),
+      ),
+      "string",
+    )
+  }
+})
