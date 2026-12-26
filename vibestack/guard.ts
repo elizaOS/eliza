@@ -547,6 +547,10 @@ interface FindTest { whole: boolean; pattern: RegExp }
  * after it keeps what it matches); any other test is taken to keep everything. Ignored files are left out but for those
  * the tools own, which `owned` asks for.
  */
+export function findDepthOf(raw: string): number | undefined {
+  return /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : undefined;
+}
+
 function findPaths(words: string[], dir: string, owned = false): string[] {
   let at = 1;
   while (/^-(?:[HLP]|O\d|D)$/.test(words[at] ?? "")) at += words[at] === "-D" ? 2 : 1;
@@ -565,8 +569,8 @@ function findPaths(words: string[], dir: string, owned = false): string[] {
     if (value === undefined) continue;
     if (kind) (filters[j + 2] === "-prune" && /^-o(?:r)?$/.test(filters[j + 3] ?? "") ? prunes : negated ? drops : branches.at(-1)!).push({ whole: kind[2] !== "name", pattern: globPattern(value, kind[1] ? "i" : "") });
     else if (word === "-type") type = negated ? undefined : value;
-    else if (word === "-mindepth") min = Number(value) || 0;
-    else if (word === "-maxdepth") max = Number(value) >= 0 ? Number(value) : Infinity;
+    else if (word === "-mindepth") min = findDepthOf(value) ?? 0;
+    else if (word === "-maxdepth") max = findDepthOf(value) ?? Infinity;
     else continue;
     j++;
   }

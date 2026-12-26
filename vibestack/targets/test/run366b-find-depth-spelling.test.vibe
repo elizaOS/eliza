@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { findDepthOf } from "../../guard.ts"
+
+it("Find depths read only as their spelling names", () => {
+  assert.strictEqual(findDepthOf("0x2"), undefined)
+  assert.strictEqual(findDepthOf("1.5"), undefined)
+  assert.strictEqual(findDepthOf("2"), 2)
+})
