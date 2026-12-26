@@ -34,7 +34,14 @@ interface ManagedServerEntry {
   status: McpServerConnectionStatus
   tools: McpDiscoveredTool[]
   reconnectAttempts: number
+  generation: number
   lastError?: string
+}
+
+function copyServerConfig(config: McpServerConfig): McpServerConfig {
+  return config.transport === "StdioTransport"
+    ? { ...config, args: config.args === undefined ? undefined : [...config.args], env: config.env === undefined ? undefined : { ...config.env } }
+    : { ...config }
 }
 
 function parseServerConfig(raw: unknown): McpServerConfig | undefined {
@@ -113,7 +120,7 @@ export class McpService extends Service {
   }
 
   configure(servers: Readonly<Record<string, McpServerConfig>>, options?: Omit<McpConnectionPolicyOptions, "servers">): void {
-    this.serversConfig = { ...servers }
+    this.serversConfig = Object.fromEntries(Object.entries(servers).map(([serverId, config]) => [serverId, copyServerConfig(config)]))
     if (options !== undefined) this.policyOptions = { ...this.policyOptions, ...options }
     for (const existingId of [...this.entries.keys()]) {
       if (!Object.hasOwn(this.serversConfig, existingId)) this.entries.delete(existingId)
@@ -126,6 +133,7 @@ export class McpService extends Service {
         status: "disconnected",
         tools: [],
         reconnectAttempts: prior?.reconnectAttempts ?? 0,
+        generation: (prior?.generation ?? 0) + 1,
       })
     }
   }
@@ -138,15 +146,15 @@ export class McpService extends Service {
     return [...this.entries.values()].map((entry) => ({
       server: { ...entry.server },
       status: entry.status,
-      tools: [...entry.tools],
+      tools: entry.tools.map((tool) => ({ ...tool })),
       reconnectAttempts: entry.reconnectAttempts,
       ...(entry.lastError === undefined ? {} : { lastError: entry.lastError }),
     }))
   }
 
   getTools(serverId?: string): readonly McpDiscoveredTool[] {
-    if (serverId !== undefined) return [...(this.entries.get(serverId)?.tools ?? [])]
-    return [...this.entries.values()].flatMap((entry) => entry.tools)
+    if (serverId !== undefined) return (this.entries.get(serverId)?.tools ?? []).map((tool) => ({ ...tool }))
+    return [...this.entries.values()].flatMap((entry) => entry.tools.map((tool) => ({ ...tool })))
   }
 
   async connect(serverId: string): Promise<McpServerSnapshot | undefined> {
@@ -158,6 +166,8 @@ export class McpService extends Service {
       delete entry.lastError
       return this.getServers().find((item) => item.server.serverId === serverId)
     }
+    entry.generation += 1
+    const generation = entry.generation
     const activePolicy = this.policy()
     const outcome = await runPromise(effect {
       return (effect {
@@ -170,6 +180,9 @@ export class McpService extends Service {
         reason: failure instanceof McpRefused ? failure.reason : failure instanceof McpUnavailable ? `${failure.operation} failed` : "connection failed",
       })
     })
+    if (this.entries.get(serverId) !== entry || entry.generation !== generation) {
+      return this.getServers().find((item) => item.server.serverId === serverId)
+    }
     if (outcome.ok) {
       entry.status = "connected"
       entry.tools = outcome.tools.map((tool) => ({
@@ -205,6 +218,7 @@ export class McpService extends Service {
   disconnect(serverId: string): void {
     const entry = this.entries.get(serverId)
     if (entry === undefined) return
+    entry.generation += 1
     entry.status = "disconnected"
     entry.tools = []
     delete entry.lastError
