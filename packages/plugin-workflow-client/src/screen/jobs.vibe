@@ -13,5 +13,5 @@ export function runJob<Ev, R>(key: string, work: void!!R): WorkflowsJob<Ev, R> {
 }
 
 export function declinedStatus(status: number): boolean {
-  return [400, 401, 403, 404, 409, 422].includes(status)
+  return [400, 401, 403, 404, 405, 409, 410, 413, 422].includes(status)
 }
