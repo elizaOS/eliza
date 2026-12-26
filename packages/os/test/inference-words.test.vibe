@@ -1,0 +1,35 @@
+// spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone"; spec/os/agentService/inference.md, "An embedding is answered only by the verified model assigned to embeddings, as a finite vector of its dimensions"
+import { assert, describe, it } from "@effect/vitest"
+import { isSpeechOperationWord, readInferenceChoiceWord, readInferenceWord } from "../src/inference/inference-words.vibe"
+
+describe("inference words", () => {
+  it("reads shipped pooling, space-model, mode, span-kind, source-kind and refusal-code words exactly", () => {
+    for (const word of ["ClsPooling", "MeanPooling", "LastTokenPooling", "BAAI/bge-small-en-v1.5", "recall_first", "argmax", "GIVEN_NAME", "pinned", "bundle", "UNAVAILABLE", "OP_REFUSED", "FAILED"]) {
+      assert.strictEqual(readInferenceWord(word), word, word)
+    }
+    assert.strictEqual(readInferenceChoiceWord("ClsPooling", ["ClsPooling", "MeanPooling", "LastTokenPooling"]), "ClsPooling")
+    assert.strictEqual(readInferenceChoiceWord("recall_first", ["recall_first", "argmax"]), "recall_first")
+    assert.strictEqual(readInferenceChoiceWord("pinned", ["pinned", "bundle"]), "pinned")
+  })
+
+  it("refuses padded, blank-rendering, bidi and invisible respellings instead of cleaning them", () => {
+    for (const value of ["", " ", " ClsPooling", "ClsPooling ", "\targmax", "ClsPooling\u200b", "\u200b", "\u00a0recall_first", "GIVEN_NAME\u202e", "BAAI/bge-small-en-v1.5\ufeff", "UNAVAILABLE\u200d", "pinned\u2060", "argmax\u0007", "argmax\u0085", "\ufeffargmax"]) {
+      assert.strictEqual(readInferenceWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readInferenceWord(42), undefined)
+    assert.strictEqual(readInferenceWord(null), undefined)
+    assert.strictEqual(readInferenceWord(undefined), undefined)
+    assert.strictEqual(readInferenceChoiceWord("clspooling", ["ClsPooling"]), undefined)
+    assert.strictEqual(readInferenceChoiceWord("recall-first", ["recall_first", "argmax"]), undefined)
+    assert.strictEqual(readInferenceChoiceWord("unknown", ["pinned", "bundle"]), undefined)
+  })
+
+  it("recognises speech operations however respelled, for keep-alive withholding only", () => {
+    for (const value of ["synthesize", "transcribe", " synthesize ", "Synthesize", "TRANSCRIBE", "synthesize\u200b", "\ufefftranscribe", "transcribe\u00a0"]) {
+      assert.strictEqual(isSpeechOperationWord(value), true, JSON.stringify(value))
+    }
+    for (const value of ["embed", "scanPii", "capabilities", "", " ", "synthesise", 42, null, undefined]) {
+      assert.strictEqual(isSpeechOperationWord(value), false, JSON.stringify(value))
+    }
+  })
+})

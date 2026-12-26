@@ -1,0 +1,39 @@
+// spec/os/agentService/inference.md, "Story: Embed, speak and transcribe on my phone through my app alone"; spec/os/agentService/inference.md, "An embedding is answered only by the verified model assigned to embeddings, as a finite vector of its dimensions"
+//
+// One shared reader for the inference words this package binds:
+// the embedding pooling and space-model words, the PII scan mode
+// and span-kind words, the model source-kind word and the host
+// refusal code. Each site used to accept these words on its own:
+// a respelled pooling word mapped to no pooling number and was
+// sent to the host as undefined, a respelled scan mode was
+// forwarded verbatim, a span kind carrying bidi or invisible
+// characters passed a trim check and was returned as a real kind,
+// a respelled refusal code was misclassified and interpolated
+// into the failure reason, and an invisible space-model word was
+// returned as the vector space it resembles. These are
+// identifiers, so they read exact-literal only: never trimmed,
+// case-folded or cleaned into the word they resemble. The speech
+// operation words are the one protective exception: recognising a
+// respelled synthesize/transcribe operation only withholds
+// keep-alive connection reuse, so that reader folds case, padding
+// and invisible characters and grants nothing. Model names, error
+// text, transcripts and span values are untouched.
+// eslint-disable-next-line no-control-regex -- Inference words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedInferenceCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+const refusedInferenceCharacters = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/g
+
+export function readInferenceWord(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "" || value !== value.trim()) return undefined
+  return refusedInferenceCharacter.test(value) ? undefined : value
+}
+
+export function readInferenceChoiceWord(value: unknown, choices: readonly string[]): string | undefined {
+  const word = readInferenceWord(value)
+  return word !== undefined && choices.includes(word) ? word : undefined
+}
+
+export function isSpeechOperationWord(value: unknown): boolean {
+  if (typeof value !== "string") return false
+  const folded = value.replace(refusedInferenceCharacters, "").trim().toLowerCase()
+  return folded === "synthesize" || folded === "transcribe"
+}

@@ -2,6 +2,7 @@
 module node {
   import { Buffer } from "node:buffer"
   import { connect, type Socket } from "node:net"
+  import { isSpeechOperationWord } from "./inference-words.vibe"
 
   export class HostUnreachable extends Error {}
 
@@ -19,7 +20,7 @@ module node {
 
   function isKeepAliveEligible(request: object): boolean {
     const op = (request as { readonly op?: unknown }).op
-    return op !== "synthesize" && op !== "transcribe"
+    return !isSpeechOperationWord(op)
   }
 
   function detachIdleConnection(key: string): Socket | undefined {
