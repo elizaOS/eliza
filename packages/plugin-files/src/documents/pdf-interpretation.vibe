@@ -46,8 +46,8 @@ const decodeSidecar = Schema.decodeUnknownEffect(Schema.fromJsonString(Sidecar))
 export effect function loadDocumentRuntime(pin: DocumentRuntimePin) {
   const files = try FileSystem.FileSystem
   const shaped = absolute(pin.path) && /^[a-f0-9]{40}$/.test(pin.expectedCommit) && pin.expectedCanvas.trim() !== ""
-  const sidecar = shaped ? try decodeSidecar(try files.readFileString(`${pin.path}.json`)) : undefined
-  const bytes = sidecar === undefined ? undefined : try files.readFile(pin.path)
+  const sidecar = shaped ? (effect { return try decodeSidecar(try files.readFileString(`${pin.path}.json`)) } catch () => undefined) : undefined
+  const bytes = sidecar === undefined ? undefined : (files.readFile(pin.path) catch () => undefined)
   const input = {
     absolutePath: absolute(pin.path), expectedCommitFormat: /^[a-f0-9]{40}$/.test(pin.expectedCommit), expectedCanvasNonblank: pin.expectedCanvas.trim() !== "",
     readableDecoded: sidecar !== undefined && bytes !== undefined, schema: sidecar?.schema ?? 0, taskCommitMatches: sidecar?.commit === pin.expectedCommit,
