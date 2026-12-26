@@ -50,11 +50,22 @@ function describeBlock(label: string, block: FocusBlock): string {
   return `- ${label}: idle`
 }
 
-function blockerEnv(options?: BlockerPluginOptions) {
+const defaultBlockerOptions: BlockerPluginOptions = {}
+const blockerEnvs = new WeakMap<BlockerPluginOptions, ReturnType<typeof makeBlockerEnv>>()
+
+function makeBlockerEnv(options: BlockerPluginOptions) {
   return Layer.merge(
-    Layer.succeed(FocusBackend, options?.backend ?? createNativeFocusBackend()),
-    Layer.succeed(KeyValueStore.KeyValueStore, options?.store ?? makeInMemoryStore()),
+    Layer.succeed(FocusBackend, options.backend ?? createNativeFocusBackend()),
+    Layer.succeed(KeyValueStore.KeyValueStore, options.store ?? makeInMemoryStore()),
   )
+}
+
+function blockerEnv(options: BlockerPluginOptions = defaultBlockerOptions) {
+  const existing = blockerEnvs.get(options)
+  if (existing !== undefined) return existing
+  const env = makeBlockerEnv(options)
+  blockerEnvs.set(options, env)
+  return env
 }
 
 export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
