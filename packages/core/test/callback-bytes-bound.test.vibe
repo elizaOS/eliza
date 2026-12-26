@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCallbackBytes } from "../src/messaging/interaction-serialize.vibe"
+
+it("NaN callback byte bound falls back to the default", () => {
+  assert.strictEqual(boundedCallbackBytes(Number.NaN, 64), 64)
+  assert.strictEqual(boundedCallbackBytes(Number.POSITIVE_INFINITY, 64), 64)
+  assert.strictEqual(boundedCallbackBytes(undefined, 64), 64)
+  assert.strictEqual(boundedCallbackBytes(32, 64), 32)
+})
