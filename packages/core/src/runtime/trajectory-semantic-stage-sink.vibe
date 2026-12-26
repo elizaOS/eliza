@@ -42,9 +42,27 @@ effect function reportStageFailure(
   error: unknown,
   trajectoryId: string,
   stage: RecordedStage,
-): void!Foreign {
-  try foreignSync(() => runtime.logger.warn?.({ error, trajectoryId, stageKind: stage.kind }, text))
-  try foreignSync(() => runtime.reportError(scope, error, { trajectoryId, stageKind: stage.kind, diagnosticOnly: true }))
+): void!! {
+  foreignSync(() => runtime.logger?.warn?.({ error, trajectoryId, stageKind: stage.kind }, text)) catch effect () => {}
+  foreignSync(() => runtime.reportError(scope, error, { trajectoryId, stageKind: stage.kind, diagnosticOnly: true })) catch effect () => {}
+}
+
+function attachRejectionReport(
+  maybePromise: unknown,
+  runtime: SemanticStageFanOutRuntime,
+  scope: string,
+  text: string,
+  trajectoryId: string,
+  stage: RecordedStage,
+): void {
+  if (maybePromise && (typeof maybePromise === "object" || typeof maybePromise === "function")) {
+    const thenFn = (maybePromise as { then?: unknown }).then
+    if (typeof thenFn === "function") {
+      void Promise.resolve(maybePromise).catch((error: unknown) =>
+        runDetached(reportStageFailure(runtime, scope, text, error, trajectoryId, stage)),
+      )
+    }
+  }
 }
 
 effect function recordSemanticStage(
@@ -52,23 +70,41 @@ effect function recordSemanticStage(
   runtime: SemanticStageFanOutRuntime,
   trajectoryId: string,
   stage: RecordedStage,
-): void!Foreign {
-  try foreignSync(() => {
-    void inner.recordStage(trajectoryId, stage).catch((error: unknown) => runDetached(reportStageFailure(
+): void!! {
+  foreignSync(() => {
+    const persisted: unknown = inner.recordStage(trajectoryId, stage)
+    attachRejectionReport(
+      persisted,
       runtime,
       "TrajectorySemanticStageSink.persistStage",
       "[TrajectoryRecorder] failed to persist stage file",
-      error,
       trajectoryId,
       stage,
-    )))
-  })
+    )
+  }) catch effect ({ cause }) => {
+    try reportStageFailure(
+      runtime,
+      "TrajectorySemanticStageSink.persistStage",
+      "[TrajectoryRecorder] failed to persist stage file",
+      cause,
+      trajectoryId,
+      stage,
+    )
+  }
   foreignSync(() => {
     const stepId = getTrajectoryContext()?.trajectoryStepId
-    if (!stepId) return
+    if (!stepId || stepId.trim().length === 0) return
     const dbLogger = serviceOf(runtime, trajectoriesStageLoggerKey)
     if (!dbLogger) return
-    dbLogger.logSemanticStage({ stepId, stage })
+    const mirrored: unknown = dbLogger.logSemanticStage({ stepId, stage })
+    attachRejectionReport(
+      mirrored,
+      runtime,
+      "TrajectorySemanticStageSink.recordStage",
+      "[TrajectoryRecorder] failed to mirror stage into database trajectory",
+      trajectoryId,
+      stage,
+    )
   }) catch effect ({ cause }) => {
     try reportStageFailure(
       runtime,

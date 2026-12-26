@@ -1,0 +1,156 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { foreign } from "../src/edge.vibe"
+import { withSemanticStageFanOut } from "../src/runtime/trajectory-semantic-stage-sink.vibe"
+import type { RecordedStage, TrajectoryRecorder } from "../src/runtime/trajectory-recorder.vibe"
+import { runWithTrajectoryContext } from "../src/trajectory-context.vibe"
+
+module node {
+  import type { RecordedStage, TrajectoryRecorder } from "../src/runtime/trajectory-recorder.vibe"
+  import { withSemanticStageFanOut } from "../src/runtime/trajectory-semantic-stage-sink.vibe"
+  import { runWithTrajectoryContext } from "../src/trajectory-context.vibe"
+
+  const sampleStage: RecordedStage = {
+    kind: "plan",
+    at: 1000,
+    data: { ok: true },
+  } as unknown as RecordedStage
+
+  function makeInner(recordStage: TrajectoryRecorder["recordStage"]): TrajectoryRecorder {
+    return {
+      startTrajectory: async () => "traj-1",
+      endTrajectory: async () => {},
+      load: async () => null,
+      list: async () => [],
+      recordStage,
+    } as unknown as TrajectoryRecorder
+  }
+
+  /** @throws {never} */
+  export async function runSyncThrowInnerScenario() {
+    const mirrored: Array<{ stepId: string; stage: RecordedStage }> = []
+    const reported: Array<{ scope: string; error: unknown }> = []
+    const runtime = {
+      getService: (name: string) => name === "trajectories" ? {
+        logSemanticStage: (params: { stepId: string; stage: RecordedStage }) => {
+          mirrored.push(params)
+        },
+      } : null,
+      reportError: (scope: string, error: unknown) => {
+        reported.push({ scope, error })
+      },
+      logger: { warn: () => {} },
+    }
+    const sink = withSemanticStageFanOut(
+      makeInner(() => {
+        throw new Error("sync disk boom")
+      }),
+      runtime,
+    )
+    await runWithTrajectoryContext({ trajectoryStepId: "step-1" }, () =>
+      sink.recordStage("traj-1", sampleStage),
+    )
+    return { mirroredCount: mirrored.length, reportedScopes: reported.map((r) => r.scope) }
+  }
+
+  /** @throws {never} */
+  export async function runThrowingLoggerScenario() {
+    const reported: Array<{ scope: string }> = []
+    const runtime = {
+      getService: (name: string) => name === "trajectories" ? {
+        logSemanticStage: () => {
+          throw new Error("db mirror boom")
+        },
+      } : null,
+      reportError: (scope: string) => {
+        reported.push({ scope })
+      },
+      logger: {
+        warn: () => {
+          throw new Error("logger broken")
+        },
+      },
+    }
+    const sink = withSemanticStageFanOut(
+      makeInner(async () => {}),
+      runtime,
+    )
+    await runWithTrajectoryContext({ trajectoryStepId: "step-2" }, () =>
+      sink.recordStage("traj-2", sampleStage),
+    )
+    return { reportedScopes: reported.map((r) => r.scope) }
+  }
+
+  /** @throws {never} */
+  export async function runAsyncMirrorRejectionScenario() {
+    const reported: Array<{ scope: string }> = []
+    const runtime = {
+      getService: (name: string) => name === "trajectories" ? {
+        logSemanticStage: () => Promise.reject(new Error("async mirror boom")),
+      } : null,
+      reportError: (scope: string) => {
+        reported.push({ scope })
+      },
+      logger: { warn: () => {} },
+    }
+    const sink = withSemanticStageFanOut(
+      makeInner(async () => {}),
+      runtime,
+    )
+    await runWithTrajectoryContext({ trajectoryStepId: "step-3" }, () =>
+      sink.recordStage("traj-3", sampleStage),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    return { reportedScopes: reported.map((r) => r.scope) }
+  }
+
+  /** @throws {never} */
+  export async function runWhitespaceStepIdScenario() {
+    let calls = 0
+    const runtime = {
+      getService: (name: string) => name === "trajectories" ? {
+        logSemanticStage: () => {
+          calls += 1
+        },
+      } : null,
+      reportError: () => {},
+      logger: { warn: () => {} },
+    }
+    const sink = withSemanticStageFanOut(
+      makeInner(async () => {}),
+      runtime,
+    )
+    await runWithTrajectoryContext({ trajectoryStepId: "   " }, () =>
+      sink.recordStage("traj-4", sampleStage),
+    )
+    return { calls }
+  }
+}
+
+import {
+  runAsyncMirrorRejectionScenario,
+  runSyncThrowInnerScenario,
+  runThrowingLoggerScenario,
+  runWhitespaceStepIdScenario,
+} from node
+
+it.live("sync throw in inner.recordStage reports persistStage failure without blocking DB stage mirroring", () => effect {
+  const res = try foreign(() => runSyncThrowInnerScenario())
+  assert.strictEqual(res.mirroredCount, 1)
+  assert.deepStrictEqual(res.reportedScopes, ["TrajectorySemanticStageSink.persistStage"])
+})
+
+it.live("reportStageFailure still calls runtime.reportError when logger.warn throws", () => effect {
+  const res = try foreign(() => runThrowingLoggerScenario())
+  assert.deepStrictEqual(res.reportedScopes, ["TrajectorySemanticStageSink.recordStage"])
+})
+
+it.live("async rejection from dbLogger.logSemanticStage is caught and reported instead of unhandled", () => effect {
+  const res = try foreign(() => runAsyncMirrorRejectionScenario())
+  assert.deepStrictEqual(res.reportedScopes, ["TrajectorySemanticStageSink.recordStage"])
+})
+
+it.live("whitespace-only trajectoryStepId does not invoke logSemanticStage", () => effect {
+  const res = try foreign(() => runWhitespaceStepIdScenario())
+  assert.strictEqual(res.calls, 0)
+})
