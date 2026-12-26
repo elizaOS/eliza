@@ -42,11 +42,14 @@ export interface ProtoPickDraft {
 
 const startupParams = new URLSearchParams(typeof location === "undefined" ? "" : location.search);
 const startupProto = startupParams.get("proto") || undefined;
-const startupView = (): StudioView => {
-  const raw = startupParams.get("view");
-  if (raw && (STUDIO_VIEWS as readonly string[]).includes(raw)) return raw as StudioView;
-  return startupProto ? "prototypes" : "specs";
+// eslint-disable-next-line no-control-regex
+export const cleanViewName = (value: string): string =>
+  value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+export const studioViewOf = (raw: string | null | undefined): StudioView | undefined => {
+  const clean = raw ? cleanViewName(raw) : "";
+  return (STUDIO_VIEWS as readonly string[]).includes(clean) ? (clean as StudioView) : undefined;
 };
+const startupView = (): StudioView => studioViewOf(startupParams.get("view")) ?? (startupProto ? "prototypes" : "specs");
 
 export interface EditableItem extends Item { key: number }
 let nextItemKey = 0;
@@ -161,7 +164,9 @@ export function toast(text: string, action?: { label: string; run: () => void })
 
 // --- view, theme and navigation helpers ------------------------------------------------------------------------
 
-export function setView(v: StudioView) {
+export function setView(input: StudioView) {
+  const v = studioViewOf(input);
+  if (!v) return;
   if ((v === "components" || v === "split") && !S.components) return;
   S.view = v;
   if (v === "prototypes" && S.selectedProto) S.protoFrameFile = S.selectedProto;
