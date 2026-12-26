@@ -2,7 +2,7 @@
 import { defineProvider, serviceOf, type IAgentRuntime, type Memory, type ProviderResult, type State } from "@elizaos/core"
 import { computerCapabilitiesProvider as capabilitiesInstance, computerStateProvider as stateInstance, sceneProvider as sceneInstance } from "../gen/computerUse__observation.effect.vibe"
 import { currentPlatform } from "./platform.vibe"
-import { serializeSceneForPrompt } from "./scene.vibe"
+import { scenePromptPayload } from "./scene.vibe"
 import { computerUseServiceKey, type ComputerUseService } from "./service.vibe"
 
 function getComputerUseService(runtime: IAgentRuntime): ComputerUseService | undefined {
@@ -100,18 +100,19 @@ export const sceneProvider = defineProvider(sceneInstance, {
       return { text: "", discoveryText: `Scene withheld: approval mode ${service.getApprovalSnapshot().mode} does not auto-approve screen reads.` }
     }
     const scene = await service.refreshScene("agent-turn")
-    const serialized = serializeSceneForPrompt(scene, {
+    const payload = scenePromptPayload(scene, {
       compact: true,
       maxOcrBoxes: 40,
       maxAxNodes: 40,
       maxApps: 12,
     })
+    const serialized = ["```json", JSON.stringify(payload), "```"].join("\n")
     const focused = scene.focused_window ? `${scene.focused_window.app}: ${scene.focused_window.title}` : "none"
     return {
       text: serialized,
       discoveryText: `Scene(focused=${focused}, apps=${scene.apps.length}, ax=${scene.ax.length}, ocr=${scene.ocr.length})`,
       referenceBodyDeferred: true,
-      data: { scene },
+      data: { scene: payload },
     }
   },
 })

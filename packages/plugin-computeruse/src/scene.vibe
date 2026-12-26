@@ -545,7 +545,7 @@ export interface SerializeOptions {
   readonly maxApps?: number
 }
 
-export function serializeSceneForPrompt(scene: Scene, options: SerializeOptions = {}): string {
+export function scenePromptPayload(scene: Scene, options: SerializeOptions = {}) {
   const focusedDisplay = scene.focused_window?.displayId ?? scene.displays[0]?.id ?? 0
   const focusedAx = scene.ax.filter((n) => n.displayId === focusedDisplay)
   const remainingAx = scene.ax.filter((n) => n.displayId !== focusedDisplay)
@@ -592,8 +592,13 @@ export function serializeSceneForPrompt(scene: Scene, options: SerializeOptions 
       actions: n.actions,
       displayId: n.displayId,
     })),
-    vlm_scene: scene.vlm_scene,
-    vlm_elements: scene.vlm_elements,
+    vlm_scene: secureFields.length > 0 && scene.vlm_scene !== null ? REDACTED_SECURE_FIELD : scene.vlm_scene,
+    vlm_elements: scene.vlm_elements.map((element) => ({
+      ...element,
+      label: secureFields.some((f) => f.displayId === element.displayId && boxesOverlap(f.bbox, element.bbox))
+        ? REDACTED_SECURE_FIELD
+        : element.label,
+    })),
     redactions: secureFields.map((field) => ({
       kind: "secure_field",
       bounds: field.bbox,
@@ -610,6 +615,11 @@ export function serializeSceneForPrompt(scene: Scene, options: SerializeOptions 
         }
       : {}),
   }
+  return payload
+}
+
+export function serializeSceneForPrompt(scene: Scene, options: SerializeOptions = {}): string {
+  const payload = scenePromptPayload(scene, options)
   return ["```json", JSON.stringify(payload, null, options.compact ? 0 : 2), "```"].join("\n")
 }
 
