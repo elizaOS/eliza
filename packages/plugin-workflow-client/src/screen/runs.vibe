@@ -33,7 +33,7 @@ export const workflowRunRefs = Layer.sync(WorkflowRunRefs, () => {
   const records = new Map<number, Anchored>()
   return {
     number: (owner: string, run: WorkflowRun) => sync(() => {
-      const key = `${owner}/${run.id}`
+      const key = JSON.stringify([owner, run.id])
       const number = ids.get(key) ?? ids.size + 1
       ids.set(key, number)
       records.set(number, { owner, run })
