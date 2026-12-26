@@ -18,6 +18,7 @@ module android {
     unreadable: string[]
     apps: LauncherApp[]
     dial: boolean
+    clockAction?: string
     holdLaunch: boolean
     held: ((refused: string | undefined) => void)[]
     listeners: ((change: LauncherAppsChange) => void)[]
@@ -143,7 +144,7 @@ module android {
       },
       openClock: async (request: { action: string }) => {
         phone.calls.push(`openClock:${request.action}`)
-        return { action: request.action, status: "opened", message: "Clock opened" }
+        return { action: phone.clockAction ?? request.action, status: "opened", message: "Clock opened" }
       },
       crashLog: async () => ({ entries: [], exitHistory: true }),
     }
@@ -217,11 +218,14 @@ it.live("Hand me to Android's own screens and apps (spec/os/android/system.md, \
   const bell = String.fromCharCode(7)
   const unreviewed = try promise(() => system.openClock({ action: "set", hour: 7, minute: 30, label: `Wake${bell}` }))
   const alarm = try promise(() => system.openClock({ action: "set", hour: 7, minute: 30, label: "Wake", days: [2, 4] }))
+  phone.clockAction = "dismiss"
+  const misdirected = try promise(() => system.openClock({ action: "set", hour: 7, minute: 30, label: "Wake", days: [2, 4] }))
+  phone.clockAction = undefined
   const browser = try promise(() => setup.open({ target: "BROWSER_APP", packageName: "org.example.browser" }))
   const defaults = try promise(() => setup.open({ target: "BROWSER_DEFAULTS" }))
 
   try Effect.try(() => assert.deepStrictEqual(
-    { wifi, mobile, dnd, unlisted, shade, dialer, work, personal, malformed, unreviewed, alarm, browser, defaults, receipt: [receiptOf(alarm.outcome).receiptKind, receiptOf(alarm.outcome).providerAccepted], calls: phone.calls },
+    { wifi, mobile, dnd, unlisted, shade, dialer, work, personal, malformed, unreviewed, alarm, misdirected, browser, defaults, receipt: [receiptOf(alarm.outcome).receiptKind, receiptOf(alarm.outcome).providerAccepted], calls: phone.calls },
     {
       wifi: { outcome: "Opened", page: "wifi", specific: true },
       mobile: { outcome: "Opened", page: "mobile", specific: false },
@@ -234,6 +238,7 @@ it.live("Hand me to Android's own screens and apps (spec/os/android/system.md, \
       malformed: { outcome: "Refused", refusal: "invalid" },
       unreviewed: { outcome: "Refused", status: "failed", message: "This Clock request is not one Android can review." },
       alarm: { outcome: "Opened", status: "opened", message: "Clock opened" },
+      misdirected: { outcome: "Refused", status: "unknown", message: "Android answered a different Clock request." },
       browser: { outcome: "Refused", status: "UNSUPPORTED_BROWSER" },
       defaults: { outcome: "Opened", status: "OPENED" },
       receipt: ["Preview", false],
@@ -244,6 +249,7 @@ it.live("Hand me to Android's own screens and apps (spec/os/android/system.md, \
         "openDefaultApp",
         "openAppInfo:org.example.notes",
         "openAppInfo:org.example.notes",
+        "openClock:set",
         "openClock:set",
         "setup:BROWSER_APP",
         "setup:BROWSER_DEFAULTS",
