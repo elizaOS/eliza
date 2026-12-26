@@ -1,0 +1,28 @@
+// spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities"; spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"; spec/workflow/admission.md, "Activation commits against the exact reviewed version and names the version it produced"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"; spec/workflow/authoring.md, "A draft uses the advertised operation catalog and only earlier step outputs"; spec/workflow/authoring.md, "A save receipt identifies the reviewed bytes and compiler"; spec/workflow/execution.md, "A wakeup reserves the earliest due attempt for a persisted run"; spec/workflow/execution.md, "Retirement releases host reservations without rewriting the terminal result"; spec/workflow/execution.md, "One unreadable run or schedule does not stop the recovery of the others"; spec/workflow/execution.md, "A stored run keeps its newest 200 progress events and every timer and approval event, and counts the ones it dropped"; spec/workflow/approvals.md, "One caller at a time holds the execution lock, and only the canonical decision is reported"; spec/workflow/approvals.md, "Device steps require the exact reviewed scope and enrolled device"; spec/workflow/schedule.md, "A fresh occurrence uses the current reviewed version and exact cron instant"; spec/workflow/schedule.md, "An inactive schedule never queues an occurrence"; spec/workflow/runScope.md, "A relative range resolves from the run's own day and needs a device that understands it"; spec/workflow/execution.md, "A worker that overruns its run, its check or its line is stopped"; spec/workflow/earlierStore.md, "The earlier workflow store is imported once, in one commit, and never again"; spec/workflow/budget.md, "Every model call is admitted only within remaining run and step ceilings"; spec/workflow/budget.md, "Fast evaluations and short step drafts route to the fast model tier"
+import { assert, it } from "@effect/vitest"
+import { workflowMetadataText, workflowServiceText } from "../src/service/workflows.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(workflowServiceText("\u200b"), undefined)
+  assert.strictEqual(workflowServiceText("\u11A7"), undefined)
+  assert.strictEqual(workflowServiceText("\u11FF"), undefined)
+  assert.strictEqual(workflowServiceText("\u0301"), undefined)
+  assert.strictEqual(workflowServiceText("\uFFFF"), undefined)
+  assert.strictEqual(workflowServiceText("\uD800"), undefined)
+  assert.strictEqual(workflowServiceText("\uE000"), undefined)
+  assert.strictEqual(workflowServiceText("\u0378"), undefined)
+  assert.strictEqual(workflowServiceText("e\u0301"), "e\u0301")
+  assert.strictEqual(workflowServiceText("report\u200b"), "report")
+})
+it("no workflow is renamed to a blank-rendering name or description", () => {
+  assert.strictEqual(workflowServiceText("\u2800"), undefined)
+  assert.strictEqual(workflowServiceText(" Morning digest\u200b "), "Morning digest")
+})
+
+it("the metadata decision refuses a blank name and empties a blank description", () => {
+  assert.strictEqual(workflowMetadataText("\u2800", "Weekly"), undefined)
+  assert.strictEqual(workflowMetadataText("", "Weekly"), undefined)
+  assert.deepStrictEqual(workflowMetadataText(" Morning digest\u200b ", "\u200b"), { name: "Morning digest", description: "" })
+  assert.deepStrictEqual(workflowMetadataText("Morning digest", " Weekly\u2800"), { name: "Morning digest", description: "Weekly" })
+  assert.strictEqual(workflowMetadataText("Morning digest", undefined), undefined)
+})
