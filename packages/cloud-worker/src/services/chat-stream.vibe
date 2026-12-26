@@ -20,12 +20,12 @@ const DeltaText = Schema.Struct({ delta: Schema.optionalKey(Schema.Struct({
 })) })
 const readDeltaText = Schema.decodeUnknownOption(DeltaText)
 
-function deliveredCharsOf(choice: unknown): number {
+export function deliveredCharsOf(choice: unknown): number {
   const read = readDeltaText(choice)
   if (read._tag === "None" || read.value.delta === undefined) return 0
   const { content, reasoning_content, reasoning, tool_calls } = read.value.delta
   const calls = (tool_calls ?? []).reduce((sum, call) => sum + (call.function?.name?.length ?? 0) + (call.function?.arguments?.length ?? 0), 0)
-  return (content?.length ?? 0) + (reasoning_content?.length ?? 0) + (reasoning?.length ?? 0) + calls
+  return (content?.length ?? 0) + Math.max(reasoning_content?.length ?? 0, reasoning?.length ?? 0) + calls
 }
 
 export error ProviderFaulted { refusal: Refusal; fault: ProviderFault }
