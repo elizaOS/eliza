@@ -1,0 +1,21 @@
+// spec/os/signIn/cloudRequests.md, "A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused"
+import { assert, it } from "@effect/vitest"
+import { cloudClient, type CloudPath } from "../../src/bridges/cloud.vibe"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+const cloudOf = (reply: Record<string, unknown>) => cloudClient({
+  request: async () => reply,
+  readGrant: async () => { throw new Error("no grant") },
+  cancel: async () => ({ cancelled: false }),
+  openExternal: async () => ({ opened: true }),
+} as never)
+const ask = (cloud: ReturnType<typeof cloudOf>) => cloud.request({ method: "GET", path: "/api/items" as CloudPath })
+
+it.live("no cloud reply is returned told to retry after a blank wait", () => effect {
+  for (const retryAfter of ["", "   "]) {
+    assert.strictEqual(try promise(() => failureOf(ask(cloudOf({ status: 429, body: "aGk=", retryAfter })))), "MalformedReply")
+  }
+  assert.strictEqual((try promise(() => ask(cloudOf({ status: 429, body: "aGk=", retryAfter: "30" })))).retryAfter, "30")
+  assert.strictEqual((try promise(() => ask(cloudOf({ status: 429, body: "aGk=" })))).status, 429)
+})
