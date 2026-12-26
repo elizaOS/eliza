@@ -90,12 +90,15 @@ module node {
       kind: "Admitted",
       context,
       async end(signal) {
+        if (signal.aborted) return refusal("TaskUnavailable")
         const received = binding.ports.choice === undefined ? undefined : await Effect.runPromise(Effect.tryPromise(
           () => Promise.resolve(binding.ports.choice?.(presentation, signal)),
         ), { signal }).catch(() => undefined)
         if (signal.aborted) return refusal("TaskUnavailable")
         const choice = choiceOf(received)
-        const ended = chatTaskEnd(presentation.taskId, presentation.epoch, before, await present(), choice?.offered ?? { tag: "NoChoice" })
+        const current = await present()
+        if (signal.aborted) return refusal("TaskUnavailable")
+        const ended = chatTaskEnd(presentation.taskId, presentation.epoch, before, current, choice?.offered ?? { tag: "NoChoice" })
         if (ended.tag === "ChatTaskChanged") return refusal("TaskStateConflict")
         const kept = ended.choices.length === 1 ? choice : undefined
         return {
