@@ -105,6 +105,13 @@ export function createComputerUseMcpServer(runner: ComputerUseCommandRunner): Co
     version: "4.0.0",
     async handleJsonRpc(request: JsonRpcRequest): Promise<JsonRpcResponse> {
       const id = request.id ?? null
+      if (request.method === "ping") {
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: {},
+        }
+      }
       if (request.method === "initialize") {
         return {
           jsonrpc: "2.0",
