@@ -39,6 +39,7 @@ export effect function reviewAppliedCandidateChallenge(bytes: Uint8Array, nowSec
       || (action !== "finish-superseded" && action !== "recover-withdrawn") || !name.test(product) || !name.test(device)
       || !/^[0-9a-f]{16}$/.test(deviceId) || !/^boot-[1-9][0-9]{0,9}$/.test(boot)
       || !fingerprint.test(sourceFingerprint) || !fingerprint.test(targetFingerprint) || sourceFingerprint === targetFingerprint
+      || sourceFingerprint === "-" || targetFingerprint === "-"
       || !digest.test(appliedSha256) || !digest.test(nonce) || engine !== "UPDATED_NEED_REBOOT"
       || !integer.test(appliedRaw) || !Number.isSafeInteger(appliedTimestamp)
       || !integer.test(expiresRaw) || !Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(nowSeconds)
@@ -53,7 +54,7 @@ export effect function reviewAppliedCandidateChallenge(bytes: Uint8Array, nowSec
     return { ...identity, action }
   }
   const timestamp = Number(offeredRaw)
-  if (!fingerprint.test(offeredFingerprint) || offeredFingerprint === targetFingerprint || offeredFingerprint === sourceFingerprint
+  if (!fingerprint.test(offeredFingerprint) || offeredFingerprint === "-" || offeredFingerprint === targetFingerprint || offeredFingerprint === sourceFingerprint
       || !digest.test(offeredDigest) || offeredDigest === appliedSha256 || !integer.test(offeredRaw)
       || !Number.isSafeInteger(timestamp) || timestamp <= appliedTimestamp) {
     throw new AppliedCandidateChallengeRefused({ reason: "A finish request must name a distinct and strictly newer successor" })
