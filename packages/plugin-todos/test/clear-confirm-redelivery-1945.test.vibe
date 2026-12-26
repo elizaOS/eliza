@@ -1,0 +1,63 @@
+// spec/assistant/todos.md, "A mutation is applied once per idempotency key"; spec/assistant/todos.md, "Clearing the list removes only the previewed items, and only after the owner confirms"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import { todosAction, TodosService } from "../src/index.vibe"
+
+const AGENT_ID = "00000000-0000-0000-0000-000000000601" as UUID
+const ROOM_ID = "00000000-0000-0000-0000-000000000602" as UUID
+const ENTITY_ID = "00000000-0000-0000-0000-000000000603" as UUID
+
+it.effect("Replay a redelivered clear confirmation instead of previewing a new clear", effect () => {
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: AGENT_ID,
+    getSetting: (key: string) => (key === "ELIZA_OWNER_ID" ? "owner-clear-replay" : null),
+  }) as IAgentRuntime
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000007${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+
+  try tryPromise(async () => {
+    await todosAction.handler(runtime, msg(10, "add milk"), undefined, {
+      parameters: { action: "create", content: "Buy milk" },
+    })
+    await todosAction.handler(runtime, msg(11, "add bread"), undefined, {
+      parameters: { action: "create", content: "Buy bread" },
+    })
+    const preview = await todosAction.handler(runtime, msg(12, "clear"), undefined, {
+      parameters: { action: "clear" },
+    })
+    assert.include(preview?.text ?? "", "Reply yes to confirm")
+
+    const confirmed = await todosAction.handler(runtime, msg(13, "yes"), undefined, {
+      parameters: { action: "clear", confirmed: true },
+    })
+    assert.isTrue(confirmed?.success)
+    assert.include(confirmed?.text ?? "", "Cleared 2")
+
+    await todosAction.handler(runtime, msg(14, "add eggs"), undefined, {
+      parameters: { action: "create", content: "Buy eggs" },
+    })
+
+    const redelivered = await todosAction.handler(runtime, msg(13, "yes"), undefined, {
+      parameters: { action: "clear", confirmed: true },
+    })
+    assert.isTrue(redelivered?.success)
+    assert.include(redelivered?.text ?? "", "Cleared your to-do list.")
+    assert.notInclude(redelivered?.text ?? "", "Reply yes to confirm")
+
+    const listed = await todosAction.handler(runtime, msg(15, "list"), undefined, {
+      parameters: { action: "list_todos" },
+    })
+    assert.include(listed?.text ?? "", "Buy eggs")
+
+    const nextPreview = await todosAction.handler(runtime, msg(16, "clear"), undefined, {
+      parameters: { action: "clear" },
+    })
+    assert.include(nextPreview?.text ?? "", "This clears 1 to-dos. Reply yes to confirm.")
+  })
+})
