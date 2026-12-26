@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { boundedStorageBound, boundedStorageLimit } from "../src/storage/index.vibe"
+
+it("NaN storage bounds fall back to the absent-bound defaults", () => {
+  assert.strictEqual(boundedStorageBound(Number.NaN, 0), 0)
+  assert.strictEqual(boundedStorageBound(Number.NaN, -Infinity), -Infinity)
+  assert.strictEqual(boundedStorageBound(undefined, 0), 0)
+  assert.strictEqual(boundedStorageBound(3, 0), 3)
+  assert.strictEqual(boundedStorageLimit(Number.NaN), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedStorageLimit(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedStorageLimit(undefined), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedStorageLimit(5), 5)
+})
