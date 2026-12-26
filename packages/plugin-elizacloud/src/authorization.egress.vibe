@@ -14,29 +14,34 @@ module node {
   }
 
   /** @throws {never} */
+  export function elizaCloudAuthorizedFetch(
+    key: Redacted.Redacted<SecretElizaCloudKey>,
+    baseFetch?: typeof globalThis.fetch,
+  ): typeof globalThis.fetch {
+    const send = baseFetch ?? globalThis.fetch
+    return (input, init) => {
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+      headers.set("authorization", `Bearer ${declassifyToElizaCloudAuthorization(Redacted.value(key))}`)
+      return input instanceof Request
+        ? send(new Request(input, { ...init, headers }))
+        : send(input, { ...init, headers })
+    }
+  }
+
+  /** @throws {never} */
   export function createElizaCloudClient(
     baseUrl: string,
     key: Redacted.Redacted<SecretElizaCloudKey>,
     baseFetch?: typeof globalThis.fetch,
   ): CloudClient {
-    const send = baseFetch ?? globalThis.fetch
     return createCloudClient({
       baseUrl,
       credential: () => undefined,
-      fetch: (input, init) => {
-        if (input instanceof Request) {
-          const headers = new Headers(input.headers)
-          headers.set("authorization", `Bearer ${declassifyToElizaCloudAuthorization(Redacted.value(key))}`)
-          return send(new Request(input, { ...init, headers }))
-        }
-        const headers = new Headers(init?.headers)
-        headers.set("authorization", `Bearer ${declassifyToElizaCloudAuthorization(Redacted.value(key))}`)
-        return send(input, { ...init, headers })
-      },
+      fetch: elizaCloudAuthorizedFetch(key, baseFetch),
     })
   }
 }
-export { createElizaCloudClient, elizaCloudKeyFingerprint } from node
+export { createElizaCloudClient, elizaCloudAuthorizedFetch, elizaCloudKeyFingerprint } from node
 
 export function elizaCloudAuthorized(
   request: HttpClientRequest.HttpClientRequest,
