@@ -24,9 +24,25 @@ const ZoneSeed = Schema.Literals(["UTC", "America/Los_Angeles", "America/New_Yor
 export const Instant = sampled(Schema.String.check(Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/), Schema.makeFilter(roundTrips)),
   between(0, lastInstant), instantText)
 
+const wireInstantPattern = /^(\d{4})-(\d{2})-(\d{2})(?:[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?([Zz]|[+-](\d{2}):(\d{2})))?$/
+
+function wireInstant(value: string, allowDateOnly: boolean): boolean {
+  const match = wireInstantPattern.exec(value)
+  if (match === null) return false
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const civil = new Date(0)
+  civil.setUTCFullYear(year, month - 1, day)
+  if (civil.getUTCFullYear() !== year || civil.getUTCMonth() !== month - 1 || civil.getUTCDate() !== day) return false
+  if (match[4] === undefined) return allowDateOnly
+  return Number(match[4]) <= 23 && Number(match[5]) <= 59 && Number(match[6] ?? 0) <= 59
+    && Number(match[8] ?? 0) <= 23 && Number(match[9] ?? 0) <= 59 && Number.isFinite(Date.parse(value))
+}
+
 export function sampledWireInstant(wire: Schema.Codec<string, string>, { allowDateOnly = true }: { readonly allowDateOnly?: boolean } = {}) {
   const formats = allowDateOnly ? ["Z", "+05:30", "-07:00", "date"] as const : ["Z", "+05:30", "-07:00"] as const
-  return sampled(wire, Schema.Struct({ instant: Instant, format: Schema.Literals(formats) }),
+  return sampled(wire.check(Schema.makeFilter((value: string) => wireInstant(value, allowDateOnly))), Schema.Struct({ instant: Instant, format: Schema.Literals(formats) }),
     ({ instant, format }) => format === "date" ? instant.slice(0, 10) : instant.slice(0, -1) + format)
 }
 
