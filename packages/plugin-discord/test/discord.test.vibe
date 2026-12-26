@@ -44,6 +44,7 @@ import {
   encodeCommandArgValue,
   executeGuildManagement,
   formatCoalescedDiscordMessages,
+  formatDiscordReactionEmoji,
   formatInboundEnvelope,
   generateAllInviteUrls,
   getDiscordActions,
@@ -1245,6 +1246,27 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       const asciiSummary = discordMessageAction.summarize?.({ success: true, text: "a".repeat(300) } as never, { action: "send", channelId: "1" } as never)
       assert.strictEqual(asciiSummary?.length, 160)
       assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
+    })
+  })
+
+  it.effect("Formats a reaction emoji identifier with its animated marker (spec/discord/index.md, \"Story: Keep Discord replies useful as the conversation moves on\")", () => effect {
+    const formatted = try Effect.try(() => [
+      formatDiscordReactionEmoji({ id: "123456789012345678", name: "wave", animated: true }),
+      formatDiscordReactionEmoji({ id: "123456789012345678", name: "wave", animated: false }),
+      formatDiscordReactionEmoji({ id: "123456789012345678", name: " wave " }),
+      formatDiscordReactionEmoji({ id: "123456789012345678", name: "" }),
+      formatDiscordReactionEmoji({ id: null, name: "👋" }),
+      formatDiscordReactionEmoji({ id: null, name: null }),
+    ])
+    try Effect.try(() => {
+      assert.deepStrictEqual(formatted, [
+        "a:wave:123456789012345678",
+        "wave:123456789012345678",
+        "wave:123456789012345678",
+        "123456789012345678",
+        "👋",
+        "",
+      ])
     })
   })
 })

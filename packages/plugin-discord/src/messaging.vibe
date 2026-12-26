@@ -250,9 +250,11 @@ export function resolveDiscordSystemLocation(guild: Pick<Guild, "name"> | null, 
   return cName ? `${gName} / #${cName}` : gName
 }
 
-export function formatDiscordReactionEmoji(emoji: { readonly id?: string | null; readonly name?: string | null }): string {
-  if (emoji.id && emoji.name) return `${emoji.name}:${emoji.id}`
-  return emoji.name ?? emoji.id ?? ""
+export function formatDiscordReactionEmoji(emoji: { readonly id?: string | null; readonly name?: string | null; readonly animated?: boolean | null }): string {
+  const name = emoji.name?.trim() ?? ""
+  const id = emoji.id?.trim() ?? ""
+  if (name && id) return `${emoji.animated ? "a:" : ""}${name}:${id}`
+  return name || id
 }
 
 export function formatMessageReactionEmoji(reaction: Pick<MessageReaction, "emoji">): string {
