@@ -1159,7 +1159,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       assert.include(read?.text ?? "", "the quiet discussion")
 
       const targets = await host.connectors.get("T1")?.resolveTargets?.("quiet", { runtime: host.runtime })
-      assert.ok(targets?.some((target) => target.target.channelId === "DQUIET"))
+      assert.deepEqual(targets?.filter((target) => target.target.channelId === "DQUIET").map((target) => [target.kind, target.label]), [["user", "Quiet Peer"]])
     })
   }))
 
