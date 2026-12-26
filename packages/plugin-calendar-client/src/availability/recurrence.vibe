@@ -42,7 +42,7 @@ function seriesStarts(series: CalendarRow) {
     span: stepDays * day,
     startAt(index: number): number | undefined {
       const date = addDaysToLocalDate(anchor, index * stepDays)
-      if (!civilDayAllowed(rule, weekdayOfLocalDate(date))) return undefined
+      if (index !== 0 && !civilDayAllowed(rule, weekdayOfLocalDate(date))) return undefined
       const at = index === 0 ? series.begin
         : (buildUtcDateFromLocalParts(zone, { ...date, hour: anchor.hour, minute: anchor.minute, second: anchor.second })?.getTime() ?? Number.NaN) + millis
       return !Number.isFinite(at) || (series.until !== undefined && at >= series.until) ? undefined : at
