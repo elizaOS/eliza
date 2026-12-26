@@ -19,6 +19,7 @@ import {
 import {
   NO_REQUEST_RETRY,
   SearchMode,
+  X_MAX_RESULTS_PER_PAGE,
   X_RECENT_SEARCH_MIN_RESULTS,
   X_USER_TWEETS_MIN_RESULTS,
   type DirectMessageEvent,
@@ -585,17 +586,24 @@ export class XApiClient {
   }
 
   async getTweetsV2(ids: readonly string[]): Promise<Tweet[]> {
-    if (ids.length === 0) return []
+    const uniqueIds = [...new Set(ids.map((id) => id.trim()).filter((id) => id.length > 0))]
+    if (uniqueIds.length === 0) return []
     try {
-      if (this.apiBaseUrl) {
-        const json = await this.httpCall(
-          "GET",
-          `/2/tweets?${this.buildTweetQueryParams({ ids: ids.join(",") })}`,
-        )
-        return [...mapTweetPage(json.data, json.includes, undefined, undefined).tweets]
+      const tweets: Tweet[] = []
+      for (let start = 0; start < uniqueIds.length; start += X_MAX_RESULTS_PER_PAGE) {
+        const batch = uniqueIds.slice(start, start + X_MAX_RESULTS_PER_PAGE)
+        if (this.apiBaseUrl) {
+          const json = await this.httpCall(
+            "GET",
+            `/2/tweets?${this.buildTweetQueryParams({ ids: batch.join(",") })}`,
+          )
+          tweets.push(...mapTweetPage(json.data, json.includes, undefined, undefined).tweets)
+        } else {
+          const res = await this.runSdk((sdk) => sdk.v2.tweets(batch, SDK_TWEET_OPTIONS))
+          tweets.push(...mapTweetPage(res.data, res.includes, undefined, undefined).tweets)
+        }
       }
-      const res = await this.runSdk((sdk) => sdk.v2.tweets([...ids], SDK_TWEET_OPTIONS))
-      return [...mapTweetPage(res.data, res.includes, undefined, undefined).tweets]
+      return tweets
     } catch (error) {
       throw new ElizaError("Failed to fetch tweets batch", { code: "X_TWEET_FETCH_FAILED", cause: error })
     }
