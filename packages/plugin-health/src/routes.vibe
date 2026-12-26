@@ -1,5 +1,5 @@
 // spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"; spec/health/index.md, "An inactivity signal does not count as active use"
-import { validHealthWindow, type HealthWindow, type ObservationKind } from "../gen/health.effect.vibe"
+import { intervalCoverage, validHealthWindow, type HealthWindow, type ObservationKind } from "../gen/health.effect.vibe"
 import { HealthConnector, summarizeIntervals, type IntervalSummary, type RuntimeHealthStore } from "./connectors.vibe"
 import { screenBreakdown, type RecordedScreenEvent, type ScreenTimeBreakdown } from "./signals.vibe"
 import { localDayWindow } from "./timezone.vibe"
@@ -213,15 +213,14 @@ export function healthRouteId(value: string | undefined): string | undefined {
 }
 
 export function healthRouteOwner(ownerId: string): string | undefined {
-  const trimmed = ownerId.trim()
-  return healthRouteId(trimmed) === trimmed ? trimmed : undefined
+  return healthRouteId(ownerId) === ownerId ? ownerId : undefined
 }
 
 export function healthRouteKind(kind: string): ObservationKind | undefined {
   return kind === "SleepInterval" || kind === "ScreenInterval" || kind === "ActivityInterval" ? kind : undefined
 }
 
-export function healthRouteSummary(ownerId: string, kind: ObservationKind, summary: IntervalSummary): IntervalSummary {
+export function healthRouteSummary(ownerId: string, kind: ObservationKind, window: HealthWindow, summary: IntervalSummary): IntervalSummary {
   const seen = new Set<string>()
   const observations = summary.observations.flatMap((item) => {
     const key = `${item.subjectId}\u0000${item.sourceId}\u0000${item.kind}\u0000${item.span.fromMs}\u0000${item.span.untilMs}`
@@ -229,7 +228,10 @@ export function healthRouteSummary(ownerId: string, kind: ObservationKind, summa
     seen.add(key)
     return item.subjectId === ownerId && healthRouteId(item.sourceId) === item.sourceId && item.kind === kind ? [item] : []
   })
-  return { observations, coveredMs: observations.length === summary.observations.length ? summary.coveredMs : 0 }
+  // Recompute coverage from the kept observations: dropping a duplicate
+  // or a blank-edged row must not zero the coverage that remains.
+  const spans = observations.map(({ span }) => span).sort((left, right) => left.fromMs - right.fromMs)
+  return { observations, coveredMs: intervalCoverage(spans, window) }
 }
 
 export function healthRouteSources(summaries: Readonly<Record<string, IntervalSummary>>): string[] {
@@ -248,16 +250,16 @@ export function healthRouteSources(summaries: Readonly<Record<string, IntervalSu
 export function healthRouteEvents(ownerId: string, events: readonly RecordedScreenEvent[]): RecordedScreenEvent[] {
   const seen = new Set<string>()
   return events.flatMap((event) => {
-    const key = `${event.subjectId}\u0000${event.sourceId}\u0000${event.fromMs}\u0000${event.untilMs}`
+    const key = `${event.subjectId}\u0000${event.sourceId}\u0000${event.fromMs}\u0000${event.untilMs}\u0000${event.platform ?? ""}\u0000${event.appId ?? ""}\u0000${event.bundleId ?? ""}`
     if (seen.has(key)) return []
     seen.add(key)
     if (event.subjectId !== ownerId || healthRouteId(event.sourceId) !== event.sourceId) return []
     if (event.platform !== undefined && event.platform !== "ios" && event.platform !== "android") return []
     const { appId: rawAppId, bundleId: rawBundleId, processName: rawProcessName, classification: rawClassification, ...rest } = event
-    const appId = rawAppId === undefined ? undefined : healthRouteText(rawAppId)
-    const bundleId = rawBundleId === undefined ? undefined : healthRouteText(rawBundleId)
-    const processName = rawProcessName === undefined ? undefined : healthRouteText(rawProcessName)
-    const classification = rawClassification === undefined ? undefined : healthRouteText(rawClassification)
+    const appId = rawAppId !== undefined && healthRouteId(rawAppId) === rawAppId ? rawAppId : undefined
+    const bundleId = rawBundleId !== undefined && healthRouteId(rawBundleId) === rawBundleId ? rawBundleId : undefined
+    const processName = rawProcessName !== undefined && healthRouteId(rawProcessName) === rawProcessName ? rawProcessName : undefined
+    const classification = rawClassification !== undefined && healthRouteId(rawClassification) === rawClassification ? rawClassification : undefined
     return [{
       ...rest,
       ...(appId === undefined ? {} : { appId }),
@@ -276,7 +278,7 @@ export function healthRouteBreakdown(ownerId: string, breakdown: ScreenTimeBreak
     ...breakdown,
     ownerId,
     activeObservations,
-    activeMs: activeObservations.length === breakdown.activeObservations.length ? breakdown.activeMs : 0,
+    activeMs: intervalCoverage(activeObservations.map(({ span }) => span).sort((left, right) => left.fromMs - right.fromMs), breakdown.window),
     sources: healthRouteSources({ screen: { observations: activeObservations, coveredMs: 0 } }),
   }
 }
@@ -355,7 +357,7 @@ export function summarizeHealthKinds(
     provide HealthConnector = store {
       const entries: Record<string, IntervalSummary> = {}
       for (const kind of visibleKinds) {
-        entries[kind] = healthRouteSummary(ownerId, kind, try summarizeIntervals(ownerId, window, kind))
+        entries[kind] = healthRouteSummary(ownerId, kind, window, try summarizeIntervals(ownerId, window, kind))
       }
       return entries
     }

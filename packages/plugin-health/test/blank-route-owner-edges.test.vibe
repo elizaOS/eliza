@@ -25,15 +25,16 @@ it("blank-rendering text reads as unset", () => {
 })
 
 it("serve no health route summary for a blank-rendering owner id", () => {
-  assert.strictEqual(healthRouteOwner(" owner-1 "), "owner-1")
+  assert.strictEqual(healthRouteOwner("owner-1"), "owner-1")
+  assert.strictEqual(healthRouteOwner(" owner-1 "), undefined)
   assert.strictEqual(healthRouteOwner("\u200bowner-1"), undefined)
   assert.strictEqual(healthRouteOwner("\u200b"), undefined)
   const span = { fromMs: 0, untilMs: 3600000 }
   const good = { subjectId: "owner-1", sourceId: "phone", kind: "SleepInterval", span }
-  assert.deepStrictEqual(healthRouteSummary("owner-1", "SleepInterval", { observations: [good, good, { ...good, sourceId: "\u200bwatch" }, { ...good, kind: "\u200bSleepInterval" }], coveredMs: 3600000 } as never), { observations: [good], coveredMs: 0 })
+  assert.deepStrictEqual(healthRouteSummary("owner-1", "SleepInterval", { fromMs: 0, untilMs: 3600000 }, { observations: [good, good, { ...good, sourceId: "\u200bwatch" }, { ...good, kind: "\u200bSleepInterval" }], coveredMs: 3600000 } as never), { observations: [good], coveredMs: 3600000 })
   assert.deepStrictEqual(healthRouteSources({ sleep: { observations: [good, { ...good, sourceId: "\u200bwatch" }], coveredMs: 0 } } as never), ["phone"])
-  const event = { subjectId: "owner-1", sourceId: "phone", fromMs: 0, untilMs: 1000, platform: "ios", appId: "\u200bapp\u200b", classification: "\u200b" }
-  assert.deepStrictEqual(healthRouteEvents("owner-1", [event, { ...event, sourceId: "watch", platform: "\u200bios" }] as never), [{ subjectId: "owner-1", sourceId: "phone", fromMs: 0, untilMs: 1000, platform: "ios", appId: "app" }])
+  const event = { subjectId: "owner-1", sourceId: "phone", fromMs: 0, untilMs: 1000, platform: "ios", appId: "\u200bapp\u200b", bundleId: "com.example.app", classification: "\u200b" }
+  assert.deepStrictEqual(healthRouteEvents("owner-1", [event, { ...event, sourceId: "watch", platform: "\u200bios" }] as never), [{ subjectId: "owner-1", sourceId: "phone", fromMs: 0, untilMs: 1000, platform: "ios", bundleId: "com.example.app" }])
   assert.deepStrictEqual(healthRouteWindow(new Map([["day", "\u200b"], ["fromMs", "0"], ["untilMs", "3600000"]])), { fromMs: 0, untilMs: 3600000 })
   assert.strictEqual(healthRouteWindow(new Map([["day", "2026-12-17"], ["timeZone", "\u200bUTC"]])), undefined)
   assert.deepStrictEqual(healthRouteWindow(new Map([["day", "2026-12-17"], ["timeZone", "\u200b"]])), healthRouteWindow(new Map([["day", "2026-12-17"]])))
@@ -82,3 +83,11 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(healthRouteText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
 healthRouteBreakdown, healthRouteEvents, healthRouteOwner, healthRouteSources, healthRouteSummary, healthRouteWindow
+;it("review follow-up: breakdown activeMs recomputes from kept observations", () => {
+  const span = { fromMs: 0, untilMs: 3600000 }
+  const good = { subjectId: "owner-1", sourceId: "phone", kind: "ScreenInterval", span }
+  const breakdown = { ownerId: "owner-1", window: span, activeMs: 3600000, activeObservations: [good, { ...good, sourceId: "\u200bwatch" }], signalCounts: {}, excludedCount: 0, sources: ["phone"] }
+  const visible = healthRouteBreakdown("owner-1", breakdown as never)
+  assert.deepStrictEqual(visible.activeObservations, [good])
+  assert.strictEqual(visible.activeMs, 3600000)
+})
