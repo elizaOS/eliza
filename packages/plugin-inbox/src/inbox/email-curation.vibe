@@ -231,6 +231,10 @@ function normalizedBody(candidate: EmailCurationCandidate): { readonly text: str
   return { text, hasBody: text.length > 0 }
 }
 
+function matchesConfiguredEmail(configured: string, sender: string): boolean {
+  return extractAsciiEmailAddress(configured) === sender
+}
+
 function resolveIdentity(
   candidate: EmailCurationCandidate,
   ctx?: EmailCurationIdentityContext,
@@ -241,16 +245,16 @@ function resolveIdentity(
   const sender = extractAsciiEmailAddress(candidate.fromEmail ?? candidate.from ?? "") ?? ""
   if (sender !== "") {
     for (const vip of ctx?.vipContacts ?? []) {
-      if (vip.emails.some((e) => e.toLowerCase() === sender)) {
+      if (vip.emails.some((e) => matchesConfiguredEmail(e, sender))) {
         return { kind: "vip", label: vip.name ?? sender, matchedBy: ["identityContext.vipContacts"], blockDelete: true, personId: vip.id ?? null }
       }
     }
     for (const person of ctx?.knownPeople ?? []) {
-      if (person.emails.some((e) => e.toLowerCase() === sender)) {
+      if (person.emails.some((e) => matchesConfiguredEmail(e, sender))) {
         return { kind: person.vip ? "vip" : "known_person", label: person.name ?? sender, matchedBy: ["identityContext.knownPeople"], blockDelete: person.blockDelete !== false, personId: person.id ?? null }
       }
     }
-    if ((ctx?.protectedSenders ?? []).some((s) => s.toLowerCase() === sender)) {
+    if ((ctx?.protectedSenders ?? []).some((s) => matchesConfiguredEmail(s, sender))) {
       return { kind: "protected_sender", label: sender, matchedBy: ["identityContext.protectedSenders"], blockDelete: true }
     }
     if (AUTOMATED_SENDER_RE.test(sender)) {
