@@ -1,0 +1,12 @@
+// spec/notes/organize.md, "A folder is named by a bounded name that is unique in the device's list"
+import { assert, it } from "@effect/vitest"
+import { noteFolderId } from "../src/organize.vibe"
+
+it('reads only a folder id the folder list could hold (spec/notes/organize.md, "A folder is named by a bounded name that is unique in the device\'s list")', () => {
+  assert.strictEqual(noteFolderId({ kind: "list", data: { folderId: "folder-1" } }), "folder-1")
+  assert.strictEqual(noteFolderId({ kind: "list", data: { folderId: "" } }), undefined)
+  assert.strictEqual(noteFolderId({ kind: "list", data: { folderId: "  " } }), undefined)
+  assert.strictEqual(noteFolderId({ kind: "list", data: { folderId: "a/b" } }), undefined)
+  assert.strictEqual(noteFolderId({ kind: "list", data: { folderId: " folder-1" } }), undefined)
+  assert.strictEqual(noteFolderId(undefined), undefined)
+})
