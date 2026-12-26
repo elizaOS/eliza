@@ -1220,3 +1220,42 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     }))
   }
 }, 60_000)
+
+it.live('Holdings read after an approved operation decision are not the pre-transfer cache (spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes")', () => effect {
+  provide NodeServices.layer {
+    const files = try acquireRelease(sync(() => scratch()), (made) => sync(() => made.remove()))
+    const chain = try acquireRelease(promise(() => startChain()), (running) => promise(() => running.close()))
+    let account = ""
+    const remoteSigner: RemoteSignerBackend = {
+      backend: "RemoteSigner",
+      account: () => Promise.resolve(account),
+      preflight: () => Promise.resolve({ allowed: true }),
+      quote: () => Promise.resolve({ maximumFee: "100000000000000" }),
+      sign: () => Promise.resolve({
+        operationRef: `0x${"c".repeat(64)}`,
+        broadcast: () => { chain.fund(account, -1000000000000000n); return Promise.resolve() },
+      }),
+      receipt: () => Promise.resolve("confirmed"),
+    }
+    const wallet = try openWallet({ ...hostOver(files, chain), remoteSigner })
+    const routes = walletPlugin(wallet, OWNER).routes ?? []
+    const made = try called<WalletStatus>(routes, "POST", "/api/wallet")
+    account = made.body.accounts.find((held) => held.family === "evm")?.address ?? ""
+    chain.fund(account, 10n ** 19n)
+    const nativeOf = (rows: readonly { readonly asset: string; readonly atomicUnits: string }[]) =>
+      rows.find((row) => row.asset === "native")?.atomicUnits
+    const before = nativeOf((try wallet.holdings()).holdings)
+    const review = try wallet.openOperationReview({
+      family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "GovernanceWrite", intentMode: "WalletExecution",
+      account, recipient: chain.recipient, asset: "native", atomicUnits: "1000000000000000",
+    })
+    const decided = try wallet.decideOperation(review.run.intent.intentId, {
+      decision: "approve", intentId: review.run.intent.intentId, commitment: review.run.intent.commitment,
+    })
+    const after = nativeOf((try wallet.holdings()).holdings)
+    try Effect.try(() => assert.deepStrictEqual(
+      { before, decided: decided.status, after },
+      { before: "10000000000000000000", decided: "submitted", after: "9999000000000000000" },
+    ))
+  }
+}, 60_000)
