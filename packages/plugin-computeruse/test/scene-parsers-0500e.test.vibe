@@ -1,0 +1,42 @@
+// spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"
+import { assert, describe, it } from "@effect/vitest"
+import { parseHyprlandClients, parseLinuxAtspiPayload, parseSwayTree } from "../src/index.vibe"
+
+describe('Linux scene parsers keep only nodes that can be on screen (spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded")', () => {
+  it('skips null entries, object titles and impossible geometry instead of crashing or grounding NaN boxes', () => {
+    assert.deepStrictEqual(parseHyprlandClients("[null]"), [])
+    assert.deepStrictEqual(parseLinuxAtspiPayload("[null]"), [])
+    assert.deepStrictEqual(
+      parseHyprlandClients(JSON.stringify([
+        { title: { x: 1 }, at: ["1e3", ""], size: [-800, null] },
+        { title: " Term ", at: [-1920, 0], size: [800, 600] },
+        { class: "firefox", at: [0, 0], size: [0, 600] },
+      ])),
+      [{ id: "a0-0", role: "window", label: "Term", bbox: [-1920, 0, 800, 600], actions: ["focus"], displayId: 0 }],
+    )
+    assert.deepStrictEqual(
+      parseSwayTree(JSON.stringify({
+        name: "root",
+        type: "root",
+        rect: { x: 0, y: 0, width: 100, height: 100 },
+        nodes: [
+          { name: "broken", type: { x: 1 }, rect: { x: "5", y: 0, width: -10, height: 10 }, nodes: [] },
+          { name: " editor ", rect: { x: 5, y: 5, width: 50, height: 50 }, nodes: [] },
+        ],
+      })).map((node) => [node.label, node.role, node.bbox]),
+      [["root", "root", [0, 0, 100, 100]], ["editor", "window", [5, 5, 50, 50]]],
+    )
+    assert.deepStrictEqual(
+      parseLinuxAtspiPayload(JSON.stringify([
+        { id: "a", role: "button", label: "Save", bbox: ["x", 0, -5, 0], actions: ["click"], displayId: 1.5 },
+        { id: "a", role: " button ", label: " Save ", bbox: [0, 0, 10, 10], actions: ["click", "click", " "], displayId: 1.5 },
+        { id: "a", role: "button", label: "Again", bbox: [20, 0, 10, 10], actions: [], displayId: 0 },
+        { id: "b", role: "", label: "", bbox: [40, 0, 10, 10], actions: [], displayId: -2 },
+      ])),
+      [
+        { id: "a", role: "button", label: "Save", bbox: [0, 0, 10, 10], actions: ["click"], displayId: 0 },
+        { id: "b", role: "unknown", label: "", bbox: [40, 0, 10, 10], actions: [], displayId: 0 },
+      ],
+    )
+  })
+})

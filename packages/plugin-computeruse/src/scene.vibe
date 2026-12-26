@@ -415,22 +415,45 @@ export function resolveAccessibilityProvider(scope?: object): AccessibilityProvi
   return new LinuxAccessibilityProvider()
 }
 
+const MAX_SCENE_NODES = 512
+
+function sceneRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+function sceneText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : ""
+}
+
+function sceneBox(x: unknown, y: unknown, width: unknown, height: unknown): [number, number, number, number] | undefined {
+  const box = [x, y, width, height]
+  if (!box.every((value) => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 100000)) return undefined
+  const [left, top, boxWidth, boxHeight] = box as [number, number, number, number]
+  return boxWidth > 0 && boxHeight > 0 ? [left, top, boxWidth, boxHeight] : undefined
+}
+
 export function parseHyprlandClients(jsonText: string): SceneAxNode[] {
   const parsed = parseJsonSafe(jsonText)
   if (!Array.isArray(parsed)) return []
-  return parsed.map((raw, idx) => {
-    const item = raw as Record<string, unknown>
-    const at = Array.isArray(item.at) ? item.at : [0, 0]
-    const size = Array.isArray(item.size) ? item.size : [0, 0]
-    return {
-      id: `a0-${idx}`,
+  const out: SceneAxNode[] = []
+  for (const raw of parsed) {
+    if (out.length >= MAX_SCENE_NODES) break
+    const item = sceneRecord(raw)
+    if (!item) continue
+    const at = Array.isArray(item.at) ? item.at : []
+    const size = Array.isArray(item.size) ? item.size : []
+    const bbox = sceneBox(at[0], at[1], size[0], size[1])
+    if (!bbox) continue
+    out.push({
+      id: `a0-${out.length}`,
       role: "window",
-      label: String(item.title ?? item.class ?? ""),
-      bbox: [Number(at[0] ?? 0), Number(at[1] ?? 0), Number(size[0] ?? 0), Number(size[1] ?? 0)],
+      label: sceneText(item.title) || sceneText(item.class),
+      bbox,
       actions: ["focus"],
       displayId: 0,
-    }
-  })
+    })
+  }
+  return out
 }
 
 export const MAX_SWAY_TREE_DEPTH = 32
@@ -438,9 +461,10 @@ export const MAX_SWAY_TREE_VISIT = 512
 
 export function parseSwayTree(jsonText: string): SceneAxNode[] {
   const parsed = parseJsonSafe(jsonText)
-  if (!parsed || typeof parsed !== "object") return []
+  const root = sceneRecord(parsed)
+  if (!root) return []
   const out: SceneAxNode[] = []
-  const stack: Array<{ readonly node: Record<string, unknown>; readonly depth: number }> = [{ node: parsed as Record<string, unknown>, depth: 0 }]
+  const stack: Array<{ readonly node: Record<string, unknown>; readonly depth: number }> = [{ node: root, depth: 0 }]
   let visited = 0
   while (stack.length > 0 && visited < MAX_SWAY_TREE_VISIT) {
     const current = stack.pop()
@@ -448,16 +472,19 @@ export function parseSwayTree(jsonText: string): SceneAxNode[] {
     visited += 1
     const { node, depth } = current
     if (depth > MAX_SWAY_TREE_DEPTH) continue
-    if (typeof node.name === "string" && node.name.trim().length > 0) {
-      const rect = (node.rect ?? {}) as Record<string, unknown>
-      out.push({
-        id: `a0-${out.length}`,
-        role: String(node.type ?? "window"),
-        label: node.name,
-        bbox: [Number(rect.x ?? 0), Number(rect.y ?? 0), Number(rect.width ?? 0), Number(rect.height ?? 0)],
-        actions: ["focus"],
-        displayId: 0,
-      })
+    if (typeof node.name === "string" && node.name.trim().length > 0 && out.length < MAX_SCENE_NODES) {
+      const rect = sceneRecord(node.rect) ?? {}
+      const bbox = sceneBox(rect.x, rect.y, rect.width, rect.height)
+      if (bbox) {
+        out.push({
+          id: `a0-${out.length}`,
+          role: sceneText(node.type) || "window",
+          label: node.name.trim(),
+          bbox,
+          actions: ["focus"],
+          displayId: 0,
+        })
+      }
     }
     const children = [...(Array.isArray(node.nodes) ? node.nodes : []), ...(Array.isArray(node.floating_nodes) ? node.floating_nodes : [])]
     for (let i = children.length - 1; i >= 0; i -= 1) {
@@ -473,20 +500,30 @@ export function parseSwayTree(jsonText: string): SceneAxNode[] {
 export function parseLinuxAtspiPayload(jsonText: string): SceneAxNode[] {
   const parsed = parseJsonSafe(jsonText)
   if (!Array.isArray(parsed)) return []
-  return parsed.map((raw, idx) => {
-    const rec = raw as Record<string, unknown>
-    const bbox = Array.isArray(rec.bbox) ? rec.bbox : [0, 0, 0, 0]
-    const actions = Array.isArray(rec.actions) ? rec.actions.filter((a): a is string => typeof a === "string") : []
-    const displayId = typeof rec.displayId === "number" ? rec.displayId : 0
-    return {
-      id: typeof rec.id === "string" ? rec.id : `a${displayId}-${idx}`,
-      role: typeof rec.role === "string" ? rec.role : "unknown",
-      label: typeof rec.label === "string" ? rec.label : "",
-      bbox: [Number(bbox[0] ?? 0), Number(bbox[1] ?? 0), Number(bbox[2] ?? 0), Number(bbox[3] ?? 0)],
+  const out: SceneAxNode[] = []
+  const seenIds = new Set<string>()
+  for (const raw of parsed) {
+    if (out.length >= MAX_SCENE_NODES) break
+    const rec = sceneRecord(raw)
+    if (!rec) continue
+    const rawBox = Array.isArray(rec.bbox) ? rec.bbox : []
+    const bbox = sceneBox(rawBox[0], rawBox[1], rawBox[2], rawBox[3])
+    if (!bbox) continue
+    const displayId = Number.isSafeInteger(rec.displayId) && (rec.displayId as number) >= 0 ? rec.displayId as number : 0
+    const id = sceneText(rec.id) || `a${displayId}-${out.length}`
+    if (seenIds.has(id)) continue
+    seenIds.add(id)
+    const actions = [...new Set((Array.isArray(rec.actions) ? rec.actions : []).map(sceneText).filter((action) => action !== ""))].slice(0, 16)
+    out.push({
+      id,
+      role: sceneText(rec.role) || "unknown",
+      label: sceneText(rec.label),
+      bbox,
       actions,
       displayId,
-    }
-  })
+    })
+  }
+  return out
 }
 
 export function joinAppsAndWindows(processes: readonly ProcessInfo[], windows: readonly WindowInfo[]): SceneApp[] {
