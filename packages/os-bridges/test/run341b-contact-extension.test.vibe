@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { dialableNumber, screenNumbers } from "../src/bridges/contacts.vibe"
+
+it("A contact number screens past its extension", () => {
+  assert.strictEqual(dialableNumber("+1 555 0100 ext 89"), "+15550100")
+  assert.strictEqual(dialableNumber("+1 555 0100 x89"), "+15550100")
+  assert.deepStrictEqual(screenNumbers(["+1 555 0100 ext 89"]), ["+15550100"])
+  assert.strictEqual(dialableNumber("+1 555 0100x89"), "+15550100")
+  assert.strictEqual(dialableNumber("+1 555 0100ext89"), "+15550100")
+  assert.strictEqual(dialableNumber("+1 555 0100 abc"), null)
+})

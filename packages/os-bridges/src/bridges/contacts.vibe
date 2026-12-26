@@ -136,6 +136,7 @@ const NOTE_CONTROL = /[^\P{Cc}\t\n\r]/u
 const CURSOR_MAX = 1024
 const DIAL_SEPARATORS = /[\s().-]/g
 const DIALABLE = /^\+?[0-9]{2,20}$/
+const DIAL_EXTENSION = /(?:(?<=\d)(?:ext\.?|extension|x)|\b(?:ext\.?|extension|x)|#)\s*\d+\s*$/i
 const PHOTO = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/
 const ONE_CONTACT: PageAsk = { queryLength: 0, hasNul: false, limit: 1 }
 const strict = { onExcessProperty: "error" } as const
@@ -318,7 +319,7 @@ export effect function parseContactRemove(value: unknown): ContactRemoveResult!M
 }
 
 export function dialableNumber(number: string): string | null {
-  const bare = number.replace(DIAL_SEPARATORS, "")
+  const bare = number.replace(DIAL_EXTENSION, "").replace(DIAL_SEPARATORS, "")
   return DIALABLE.test(bare) ? bare : null
 }
 
