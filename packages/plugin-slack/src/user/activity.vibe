@@ -38,6 +38,12 @@ function slackConversationNotices(accountId: string, channel: string): string {
 
 const noticeLength = 200
 
+export function slackMailboxStep(sent: number | undefined, received: number): "advance" | "reset" | "replay" | "invalid" {
+  if (!Number.isSafeInteger(received) || received < 0) return "invalid"
+  if (sent === undefined || received > sent) return "advance"
+  return received === sent ? "replay" : "reset"
+}
+
 export function slackNoticeBody(text: string): string {
   return truncateWellFormed(text, noticeLength)
 }
@@ -154,14 +160,23 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
   }
 
   effect function drain(accountId: string, url: string) {
+    const drained = new Set<string>()
     for (let read = 0; read < drainedPerTick; read++) {
       const cursor = cursors.get(accountId)
       const answer = try ports.accounts.withToken(accountId, (account) => Effect.map(slackJson(ports.web, url, cursor === undefined ? {} : { cursor }, account.token), (body) => ({ body, owner: account.userId })))
       const mailbox = Schema.decodeUnknownOption(Mailbox)(answer.body)
       if (mailbox._tag === "None") return
+      const step = slackMailboxStep(cursor, mailbox.value.cursor)
+      if (step === "invalid" || step === "replay") return
       cursors.set(accountId, mailbox.value.cursor)
       if (mailbox.value.events.length === 0) return
-      for (const item of mailbox.value.events) try arrived(accountId, answer.owner, item.event)
+      for (const item of mailbox.value.events) {
+        const key = `${item.event.channel}:${item.event.ts}`
+        if (drained.has(key)) continue
+        drained.add(key)
+        try arrived(accountId, answer.owner, item.event)
+      }
+      if (step === "reset") return
     }
   }
 

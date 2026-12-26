@@ -1,0 +1,16 @@
+// spec/slack/activity.md, "Story: Be told when someone needs me on Slack"
+import { assert, it } from "@effect/vitest"
+import { slackMailboxStep } from "../src/user/activity.vibe"
+
+it("a mailbox page advances, resets, replays, or is refused by its cursor", () => {
+  assert.strictEqual(slackMailboxStep(undefined, 0), "advance")
+  assert.strictEqual(slackMailboxStep(undefined, 15), "advance")
+  assert.strictEqual(slackMailboxStep(15, 16), "advance")
+  assert.strictEqual(slackMailboxStep(15, 15), "replay")
+  assert.strictEqual(slackMailboxStep(15, 3), "reset")
+  assert.strictEqual(slackMailboxStep(15, -1), "invalid")
+  assert.strictEqual(slackMailboxStep(undefined, -5), "invalid")
+  assert.strictEqual(slackMailboxStep(15, 1.5), "invalid")
+  assert.strictEqual(slackMailboxStep(15, Number.NaN), "invalid")
+  assert.strictEqual(slackMailboxStep(15, Number.POSITIVE_INFINITY), "invalid")
+})
