@@ -342,6 +342,12 @@ export class GoogleWorkspaceService extends Service {
         throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "OAuth refresh response failed schema validation." })
       }
     }, FetchHttpClient.layer))
+    if (refreshed.scope !== undefined) {
+      const refreshedScopes = parseGoogleScopes(refreshed.scope)
+      if (entry.connection.scopes.some((scope) => !refreshedScopes.includes(scope))) {
+        throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "OAuth refresh returned reduced scopes; reconnect the account." })
+      }
+    }
     const nowSec = Math.floor(Date.now() / 1000)
     const nextExpiresAt = Math.max(entry.connection.expiresAt + 1, nowSec + Math.max(1, Math.floor(refreshed.expires_in)))
     const next = await this.stepEntry(entry, { type: "refreshToken", ownerId, accountId, nextExpiresAt })
