@@ -327,7 +327,7 @@ export const driveReadAction = defineAction(driveRead, {
       const access = await ensureOwnerReadAccess(runtime, message, state, true, givenText(asked.accountId))
       if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
       const limit = clampLimit(givenInt(asked.limit))
-      const mimeType = givenText(asked.mimeType)
+      const mimeType = givenText(asked.mimeType)?.toLowerCase()
       const pageToken = givenText(asked.pageToken)
       const term = asked.query.trim()
       if (term === "") return { refused: "Provide a non-empty search query." }

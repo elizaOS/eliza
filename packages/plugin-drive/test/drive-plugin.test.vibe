@@ -387,6 +387,13 @@ it.effect(`Drive plugin registers drive context, excludes confirmed from every L
   assert.include(recent.text ?? "", "Q4 Plan")
   assert.notInclude(recent.text ?? "", "Ship Alpha Drive")
   assert.isFalse(server.state.calls.some((c) => c.path.includes("/content") || c.path.includes("/docs/")))
+
+  const mimeSearch = try promise(() => Promise.resolve(driveReadAction.handler(runtime, msg, {} as State, {
+    parameters: { action: "search_files", query: "Doc", mimeType: "TEXT/PLAIN" },
+  })))
+  assert.isTrue(mimeSearch?.success)
+  assert.isTrue(server.state.calls.some((c) => c.path.includes("mimeType=text%2Fplain")))
+  assert.isFalse(server.state.calls.some((c) => c.path.includes("mimeType=TEXT")))
 })
 
 it.effect(`Drive reads forward Range header, short-circuit 0-byte text files, enforce pre+post revocation, untrusted-data framing, and acknowledgeAbuse=false (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
