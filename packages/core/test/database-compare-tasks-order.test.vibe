@@ -1,0 +1,42 @@
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
+import { assert, describe, it } from "@effect/vitest"
+import { compareTasksForQuery } from "../src/database.vibe"
+import type { Task } from "../src/types/task.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+function makeTask(id: string, createdAt?: unknown): Task {
+  return {
+    id: id as UUID,
+    name: `task-${id}`,
+    description: "",
+    tags: [],
+    ...(createdAt !== undefined ? { createdAt: createdAt as number } : {}),
+  }
+}
+
+describe("compareTasksForQuery strict weak ordering with non-finite or null createdAt", () => {
+  it("places NaN, Infinity, and null createdAt after valid timestamps instead of breaking transitivity", () => {
+    const a = makeTask("00000000-0000-0000-0000-000000000001", 200)
+    const b = makeTask("00000000-0000-0000-0000-000000000002", Number.NaN)
+    const c = makeTask("00000000-0000-0000-0000-000000000003", 100)
+    const d = makeTask("00000000-0000-0000-0000-000000000004", null)
+    const e = makeTask("00000000-0000-0000-0000-000000000005", Number.NEGATIVE_INFINITY)
+    const f = makeTask("00000000-0000-0000-0000-000000000006")
+
+    // Transitivity: c (100) < a (200) < b (NaN)
+    assert.strictEqual(compareTasksForQuery(c, a), -1)
+    assert.strictEqual(compareTasksForQuery(a, b), -1)
+    assert.strictEqual(compareTasksForQuery(c, b), -1)
+    assert.strictEqual(compareTasksForQuery(b, c), 1)
+
+    // Null and -Infinity must not sort before finite timestamps
+    assert.strictEqual(compareTasksForQuery(c, d), -1)
+    assert.strictEqual(compareTasksForQuery(c, e), -1)
+    assert.strictEqual(compareTasksForQuery(a, d), -1)
+    assert.strictEqual(compareTasksForQuery(a, e), -1)
+
+    // All missing / non-finite createdAt values tie-break deterministically by id
+    const sorted = [f, d, b, a, e, c].sort(compareTasksForQuery).map((t) => t.id)
+    assert.deepStrictEqual(sorted, [c.id, a.id, b.id, d.id, e.id, f.id])
+  })
+})
