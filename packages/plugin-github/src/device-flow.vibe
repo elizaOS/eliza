@@ -4,6 +4,7 @@ import type { IAgentRuntime } from "@elizaos/core"
 import { fileReceipt, type Sender } from "../gen/_machine.ts"
 import { initial, machineOver, enabled, type GithubDeviceBinding, type GithubDeviceFlow, type GithubDeviceObservation, type GithubDeviceState } from "../gen/github__deviceFlow.effect.vibe"
 import * as From from "./senders.auth.vibe"
+import { readGitHubIdentifierWord, readGitHubVerificationPage } from "./identifier-words.vibe"
 
 module node {
   import { randomBytes } from "node:crypto"
@@ -43,14 +44,7 @@ schema GitHubIdentity {
 const activeFlows = new Map<string, GitHubDeviceFlowPublicStatus>()
 
 export function getGitHubDeviceFlowStatus(agentKey: string): GitHubDeviceFlowPublicStatus | undefined {
-  return activeFlows.get(agentKey)
-}
-
-function verificationPage(uri: string): boolean {
-  try {
-    const parsed = new URL(uri)
-    return parsed.protocol === "https:" && parsed.hostname === "github.com" && parsed.pathname === "/login/device" && !parsed.port && !parsed.search && !parsed.hash && !parsed.username && !parsed.password
-  } catch { return false }
+  return readGitHubIdentifierWord(agentKey, 256) === undefined ? undefined : activeFlows.get(agentKey)
 }
 
 effect function githubDeviceForm(path: "/login/device/code" | "/login/oauth/access_token", form: URLSearchParams): unknown!GitHubDeviceConnectionFailed!HttpClient.HttpClient {
@@ -93,11 +87,10 @@ function recordPublicFlow(agentKey: string, userCode: string, verificationUri: s
 }
 
 export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agentKey: string) {
-  const raw = runtime.getSetting("GITHUB_OAUTH_CLIENT_ID")
-  const clientId = typeof raw === "string" ? raw.trim() : ""
-  if (agentKey.trim() === "" || clientId === "") throw new GitHubDeviceConnectionFailed({ stage: "configuration" })
+  const clientId = readGitHubIdentifierWord(runtime.getSetting("GITHUB_OAUTH_CLIENT_ID"), 128)
+  if (readGitHubIdentifierWord(agentKey, 256) === undefined || clientId === undefined) throw new GitHubDeviceConnectionFailed({ stage: "configuration" })
   const challenge = try Schema.decodeUnknownEffect(ProviderChallenge)(try githubDeviceForm("/login/device/code", new URLSearchParams({ client_id: clientId, scope: "repo read:user notifications" })))
-  if (challenge.device_code === "" || challenge.user_code === "" || challenge.expires_in <= 0 || challenge.interval <= 0 || !verificationPage(challenge.verification_uri)) throw new GitHubDeviceConnectionFailed({ stage: "challenge" })
+  if (readGitHubIdentifierWord(challenge.device_code, 512) === undefined || readGitHubIdentifierWord(challenge.user_code, 64) === undefined || challenge.expires_in <= 0 || challenge.interval <= 0 || readGitHubVerificationPage(challenge.verification_uri) === undefined) throw new GitHubDeviceConnectionFailed({ stage: "challenge" })
   const deviceCode = Redacted.make(challenge.device_code)
   const binding = { flowId: try Effect.try(() => freshGitHubFlowId()), agentKey }
   const model = try openGitHubDeviceFlow()
@@ -133,8 +126,9 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
       let observation: GithubDeviceObservation
       let login: string | undefined
       let storageFailed = false
-      if (response?.access_token) {
-        const token = Redacted.make(response.access_token)
+      const accessToken = readGitHubIdentifierWord(response?.access_token, 512)
+      if (accessToken !== undefined) {
+        const token = Redacted.make(accessToken)
         const identity = (effect {
           const request = HttpClientRequest.get("https://api.github.com/user").pipe(HttpClientRequest.setHeaders({ Authorization: `Bearer ${Redacted.value(token)}`, Accept: "application/vnd.github+json", "User-Agent": "elizaos-github" }))
           const result = try timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "10 seconds")
@@ -143,8 +137,7 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
         }) catch () => undefined
         const awaiting = try model.state()
         if (awaiting.phase !== "GitHubDevicePolling" || awaiting.pollStartedAt !== nowMs) throw new GitHubDeviceConnectionFailed({ stage: "expired" })
-        const candidateLogin = identity?.login.trim()
-        login = candidateLogin ? candidateLogin : undefined
+        login = readGitHubIdentifierWord(identity?.login, 64)
         if (login) {
           const stored = (effect {
             try Effect.try(() => runtime.setSetting("GITHUB_USER_PAT", Redacted.value(token), true))

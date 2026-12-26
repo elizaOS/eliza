@@ -1,0 +1,84 @@
+// spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login"; spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"; spec/github/deviceFlow.md, "Story: Sign in to GitHub from the account setup screen"
+import { assert, describe, it } from "@effect/vitest"
+import { GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
+import { githubIdentifierWordsValid, readGitHubIdentifierWord, readGitHubLabelWord, readGitHubRepositoryWord, readGitHubVerificationPage } from "../src/identifier-words.vibe"
+
+module node {
+  import { Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+  import { AgentRuntime, type IAgentRuntime } from "@elizaos/core"
+
+  export function challengeApi(challenge: unknown) {
+    const client = HttpClient.make((request, _url) =>
+      Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(challenge), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }))))
+    return Layer.succeed(HttpClient.HttpClient, client)
+  }
+
+  export function identifierRuntime(clientId: string): IAgentRuntime {
+    return new AgentRuntime({ character: { name: "GitHubIdentifiers", bio: [] }, logLevel: "fatal", settings: { GITHUB_OAUTH_CLIENT_ID: clientId } })
+  }
+}
+import { challengeApi, identifierRuntime } from node
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function challengeJson(deviceCode: string, userCode: string, verificationUri = "https://github.com/login/device") {
+  return { device_code: deviceCode, user_code: userCode, verification_uri: verificationUri, expires_in: 900, interval: 5 }
+}
+
+describe(`GitHub identifier words (spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation")`, () => {
+  it.effect(`reads shipped identifier spellings unchanged and refuses padded, blank or respelled words instead of cleaning them`, effect {
+    for (const [word, limit] of [["alice", 39], ["@me", 64], ["client-id-123", 128], ["ABCD-1234", 64], ["dev-code-1", 512], ["octocat", 64], ["https://github.com/octo/projects/pull/7", 2048]] as const) {
+      try equal(readGitHubIdentifierWord(word, limit), word)
+    }
+    try equal(githubIdentifierWordsValid([["alice", 39], [undefined, 39]]), true)
+    try equal(githubIdentifierWordsValid([[" alice", 39]]), false)
+    for (const word of [" alice", "alice ", "\talice", "", " ", "   ", "ali\u200bce", "\u00a0alice", "alice\u202e", "ali\u0085ce", "\ufeffalice", "client-id-123\n", "ABCD\u00a0-1234"]) {
+      try equal(readGitHubIdentifierWord(word, 512), undefined)
+    }
+    try equal(readGitHubIdentifierWord("x".repeat(40), 39), undefined)
+    try equal(readGitHubIdentifierWord(42, 39), undefined)
+    try equal(readGitHubRepositoryWord("octo/projects"), { owner: "octo", name: "projects" })
+    for (const repo of [" octo/projects ", "\u00a0octo/projects\u00a0", "https://github.com/octo/projects", "HTTPS://GITHUB.COM/octo/projects.git/", "github.com/octo/projects", "octo/projects/", "octo/projects.git", "octo/pro\u200bjects", "octo", "octo/projects/extra", "octo/.."]) {
+      try equal(readGitHubRepositoryWord(repo), undefined)
+    }
+    try equal(readGitHubLabelWord("bug"), "bug")
+    try equal(readGitHubLabelWord("help wanted"), "help wanted")
+    for (const label of [" bug", "bug ", "help  wanted", "", "   ", "bu\u200bg", "\u00a0bug", "bug\u202e"]) {
+      try equal(readGitHubLabelWord(label), undefined)
+    }
+    try equal(readGitHubVerificationPage("https://github.com/login/device"), "https://github.com/login/device")
+    for (const uri of [" https://github.com/login/device ", "https://github\t.com/login/device", "https://GITHUB.COM/login/device", "https://github.com:443/login/device", "https://github.com/login/device?user_code=EVIL-1234"]) {
+      try equal(readGitHubVerificationPage(uri), undefined)
+    }
+  })
+
+  it.effect(`refuses a padded agent key or OAuth client identifier and a respelled device challenge before any flow is bound`, effect {
+    const runtime = identifierRuntime("client-id-123")
+    const cleanLayer = try Effect.try(() => challengeApi(challengeJson("dev-code-1", "ABCD-1234")))
+    const paddedAgent = try Effect.flip(Effect.provide(startGitHubDeviceConnection(runtime, " agent-1 "), cleanLayer))
+    const paddedClient = try Effect.flip(Effect.provide(startGitHubDeviceConnection(identifierRuntime(" client-id-123 "), "agent-1"), cleanLayer))
+    const respelledPageLayer = try Effect.try(() => challengeApi(challengeJson("dev-code-1", "ABCD-1234", "https://github.com:443/login/device")))
+    const respelledPage = try Effect.flip(Effect.provide(startGitHubDeviceConnection(runtime, "agent-1"), respelledPageLayer))
+    const paddedCodeLayer = try Effect.try(() => challengeApi(challengeJson(" dev-code-1 ", " ABCD-1234 ")))
+    const paddedCode = try Effect.flip(Effect.provide(startGitHubDeviceConnection(runtime, "agent-1"), paddedCodeLayer))
+    // Positive control: the clean agent key, client identifier and
+    // challenge start the flow and hand back the shipped user code.
+    const started = try Effect.provide(startGitHubDeviceConnection(runtime, "agent-1"), cleanLayer)
+    try Effect.try(() => {
+      assert.instanceOf(paddedAgent, GitHubDeviceConnectionFailed)
+      assert.strictEqual(paddedAgent.stage, "configuration")
+      assert.instanceOf(paddedClient, GitHubDeviceConnectionFailed)
+      assert.strictEqual(paddedClient.stage, "configuration")
+      assert.instanceOf(respelledPage, GitHubDeviceConnectionFailed)
+      assert.strictEqual(respelledPage.stage, "challenge")
+      assert.instanceOf(paddedCode, GitHubDeviceConnectionFailed)
+      assert.strictEqual(paddedCode.stage, "challenge")
+      assert.strictEqual(started.userCode, "ABCD-1234")
+      assert.strictEqual(started.verificationUri, "https://github.com/login/device")
+    })
+  })
+})
