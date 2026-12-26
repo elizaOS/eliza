@@ -208,3 +208,33 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     startedNormalized: true,
   })
 })
+
+it.effect('A locked active website block cannot be replaced by a shorter block, but an expired locked block can (spec/nativeWebsiteblocker/index.md, "See which websites my device is actually blocking")', effect () => {
+  const locked = createFakeWebsiteBlocker(makeStatus({
+    status: "active",
+    active: true,
+    blockedWebsites: ["social.example"],
+    canUnblockEarly: false,
+  }))
+  const replaceRefused = applyWebsiteBlock({ domains: ["other.example"], durationMinutes: 1 }, locked.port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+
+  const expired = createFakeWebsiteBlocker(makeStatus({
+    status: "active",
+    active: true,
+    blockedWebsites: ["social.example"],
+    endsAt: new Date(5 * 60000).toISOString(),
+    canUnblockEarly: false,
+  }))
+  try TestClock.adjust("5 minutes")
+  const afterExpiry = try applyWebsiteBlock({ domains: ["other.example"], durationMinutes: 1 }, expired.port)
+
+  try equal({
+    replaceRefused,
+    lockedStartCalls: locked.calls.filter((call) => call.startsWith("startBlock:")).length,
+    afterExpirySuccess: afterExpiry.success,
+  }, {
+    replaceRefused: "refused",
+    lockedStartCalls: 0,
+    afterExpirySuccess: true,
+  })
+})
