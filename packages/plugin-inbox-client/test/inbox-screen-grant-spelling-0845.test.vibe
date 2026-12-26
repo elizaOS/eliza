@@ -1,0 +1,17 @@
+// spec/inbox/screen/access.md, "A grant is the consent to read, to send and to change the mailbox that Google gave for one account"
+import { assert, it } from "@effect/vitest"
+import { accountGrantOf } from "../src/screen/operations.vibe"
+
+it("the screen grant counts capabilities however their names are spelled", () => {
+  const account = (grantedCapabilities: readonly string[]) => ({
+    configured: true,
+    connected: true,
+    reason: "",
+    connectionId: "grant-a",
+    grantedCapabilities,
+    label: "ana@example.com",
+  })
+  assert.deepEqual(accountGrantOf(account([" Google.Gmail.Triage ", "\tGOOGLE.GMAIL.SEND", "google.gmail.manage\n"])), { read: true, send: true, modify: true })
+  assert.deepEqual(accountGrantOf(account(["google.gmail.triage", "google.gmail.send", "google.gmail.mailbox"])), { read: true, send: true, modify: true })
+  assert.deepEqual(accountGrantOf(account(["google.gmail.unknown"])), { read: false, send: false, modify: false })
+})
