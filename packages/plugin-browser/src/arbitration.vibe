@@ -187,12 +187,19 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
     return selectActivePeer(lastPeer, ownedProfile, embeddedProfile)
   }
 
+  effect function readPeer(port: BrowserPeerPort): PeerReadResult!! {
+    const outcome = try Effect.exit(port.readCurrentPage())
+    if (Exit.isSuccess(outcome)) return outcome.value
+    if (Cause.hasInterruptsOnly(outcome.cause)) return try Effect.failCause(outcome.cause)
+    return { ok: false, errorKind: "UNAVAILABLE", errorCode: "UNAVAILABLE", message: "Browser peer read failed" }
+  }
+
   effect function readCurrentPage(): CurrentPageOutcome!! {
     const embeddedProfile = embeddedPort?.hasProfile() === true
     const ownedProfile = ownedPort?.hasProfile() === true
     let embeddedRead: PeerReadResult = { ok: false }
     if (embeddedProfile && embeddedPort !== undefined) {
-      embeddedRead = try embeddedPort.readCurrentPage()
+      embeddedRead = try readPeer(embeddedPort)
     }
     const route = routeCurrentPageRead({
       embeddedProfile,
@@ -216,7 +223,7 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
       return { kind: "page", peer: "EmbeddedPeer", page: embeddedRead.page ?? "" }
     }
     if (route === "ReadOwned" && ownedPort !== undefined) {
-      const ownedRead = try ownedPort.readCurrentPage()
+      const ownedRead = try readPeer(ownedPort)
       if (!ownedRead.ok) {
         return {
           kind: "error",

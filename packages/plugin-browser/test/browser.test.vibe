@@ -624,13 +624,15 @@ it.effect('Open on the screen the owner asked from an address their whole messag
 it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fences and peer revocation outcomes (spec/browser/arbitration.md, "Story: Follow the browser the person can see"; spec/browser/arbitration.md, "Story: Keep task binding authority on its original browser"; spec/browser/arbitration.md, "A trusted owned browser can participate on-device, and the visible WebView is read first"; spec/browser/arbitration.md, "An operation uses the target it found before awaiting a visibility read"; spec/browser/arbitration.md, "A delayed binding response cannot restore a superseded or revoked numeric epoch"; spec/browser/arbitration.md, "Bounded local records and malformed numbers do not substitute for peer authority"; spec/browser/arbitration.md, "Revocation keeps the local fence and forwards the peer outcomes")', effect () => {
   let embeddedPage: { readonly ok: boolean; readonly page?: string; readonly errorKind?: string; readonly errorCode?: string } = { ok: true, page: "https://shop.example/cart" }
   let ownedPage: { readonly ok: boolean; readonly page?: string; readonly errorKind?: string; readonly errorCode?: string } = { ok: true, page: "https://owned.example/" }
+  let embeddedReadFails = false
+  let ownedReadFails = false
   let embeddedRevoke = { accepted: true, kind: "", code: "" }
   let ownedRevoke = { accepted: false, kindPresent: true, kind: "UNCERTAIN_OUTCOME", code: "STALE_REF" }
   const ops: string[] = []
   let stopped = 0
   const embedded: BrowserPeerPort = {
     hasProfile: () => true,
-    readCurrentPage: () => Effect.sync(() => embeddedPage),
+    readCurrentPage: () => embeddedReadFails ? Effect.fail(new Error("embedded read transport failed")) : Effect.sync(() => embeddedPage),
     bind: () => Effect.succeed({ accepted: true }),
     runOperation: (key) => Effect.sync(() => { ops.push(`embedded:${key}`); return { accepted: true } }),
     revoke: () => Effect.sync(() => embeddedRevoke),
@@ -638,7 +640,7 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
   }
   const owned: BrowserPeerPort = {
     hasProfile: () => true,
-    readCurrentPage: () => Effect.sync(() => ownedPage),
+    readCurrentPage: () => ownedReadFails ? Effect.fail(new Error("owned read transport failed")) : Effect.sync(() => ownedPage),
     bind: () => Effect.succeed({ accepted: true }),
     runOperation: (key) => Effect.sync(() => { ops.push(`owned:${key}`); return { accepted: true } }),
     revoke: () => Effect.sync(() => ownedRevoke),
@@ -650,6 +652,13 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
   const propagated = try arbitrator.readCurrentPage()
   embeddedPage = { ok: false, errorKind: "UNAVAILABLE", errorCode: "UNAVAILABLE" }
   const fallbackRead = try arbitrator.readCurrentPage()
+  embeddedReadFails = true
+  const failedEmbeddedRead = try arbitrator.readCurrentPage()
+  embeddedReadFails = false
+  embeddedPage = { ok: false, errorKind: "UNAVAILABLE", errorCode: "UNAVAILABLE" }
+  ownedReadFails = true
+  const failedOwnedRead = try arbitrator.readCurrentPage()
+  ownedReadFails = false
   embeddedPage = { ok: true, page: "https://shop.example/cart" }
   const bound = try arbitrator.bindTask("task-1", "bind-1", 1)
   const sentSame = try arbitrator.dispatchOperation("task-1", "bind-1", { op: "click" })
@@ -684,6 +693,11 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
     assert.strictEqual(firstRead.kind === "page" ? firstRead.peer : "", "EmbeddedPeer")
     assert.strictEqual(propagated.kind, "error")
     assert.strictEqual(fallbackRead.kind === "page" ? fallbackRead.peer : "", "OwnedPeer")
+    assert.strictEqual(failedEmbeddedRead.kind, "page")
+    assert.strictEqual(failedEmbeddedRead.kind === "page" ? failedEmbeddedRead.peer : "", "OwnedPeer")
+    assert.strictEqual(failedOwnedRead.kind, "error")
+    assert.strictEqual(failedOwnedRead.kind === "error" ? failedOwnedRead.peer : "", "OwnedPeer")
+    assert.strictEqual(failedOwnedRead.kind === "error" ? failedOwnedRead.errorKind : "", "UNAVAILABLE")
     assert.strictEqual(bound.kind, "bound")
     assert.strictEqual(sentSame.kind, "sent")
     assert.strictEqual(staleSwitch.kind, "stale-ref")
