@@ -1,0 +1,14 @@
+// spec/telegram/account.md, "Story: Sign in to a Telegram account"
+import { assert, it } from "@effect/vitest"
+import { PersonWire } from "../src/wire.schema.vibe"
+
+it("no Telegram person is shown carrying a first or last name with surrounding whitespace", () => {
+  const decode = Schema.decodeUnknownOption(PersonWire)
+  assert.isTrue(Option.isNone(decode({ id: 123, firstName: " Ada" })))
+  assert.isTrue(Option.isNone(decode({ id: 123, firstName: "Ada " })))
+  assert.isTrue(Option.isNone(decode({ id: 123, firstName: "" })))
+  assert.isTrue(Option.isNone(decode({ id: 123, firstName: "Ada", lastName: " Lovelace" })))
+  assert.isTrue(Option.isNone(decode({ id: 123, firstName: "Ada", lastName: "" })))
+  assert.isTrue(Option.isSome(decode({ id: 123, firstName: "Ada", lastName: "Lovelace" })))
+  assert.isTrue(Option.isSome(decode({ id: 123, firstName: "Ada" })))
+})
