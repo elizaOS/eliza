@@ -20,7 +20,7 @@ object DnsPacketCodec {
         length: Int,
         expectedDnsAddress: Inet4Address,
     ): DnsQueryPacket? {
-        if (length < IPV4_HEADER_SIZE + UDP_HEADER_SIZE + 12) {
+        if (length < IPV4_HEADER_SIZE + UDP_HEADER_SIZE + 12 || length > packet.size) {
             return null
         }
 
@@ -32,6 +32,10 @@ object DnsPacketCodec {
 
         val protocol = packet[9].toInt() and 0xFF
         if (protocol != 17) {
+            return null
+        }
+
+        if (readUInt16(packet, 6) and 0x3FFF != 0) {
             return null
         }
 
@@ -123,11 +127,17 @@ object DnsPacketCodec {
         if (payload.size < 12) {
             return null
         }
+        if (payload[2].toInt() and 0x80 != 0 || readUInt16(payload, 4) != 1) {
+            return null
+        }
         var offset = 12
         val labels = mutableListOf<String>()
         while (offset < payload.size) {
             val length = payload[offset].toInt() and 0xFF
             if (length == 0) {
+                if (labels.isEmpty() || offset + 5 > payload.size) {
+                    return null
+                }
                 return labels.joinToString(".")
             }
             if (length and 0xC0 != 0 || offset + 1 + length > payload.size) {
