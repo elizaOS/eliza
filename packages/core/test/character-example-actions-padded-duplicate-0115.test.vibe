@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeCharacterMessageExamples } from "../src/utils/character-message-examples.vibe"
+
+it("keeps each character example action once, however it is padded", () => {
+  const groups = normalizeCharacterMessageExamples([
+    [{ name: "user", content: { text: "hi", actions: [" FOO ", "FOO", " BAR", "  "] } }],
+  ])
+  assert.deepStrictEqual(groups[0]?.examples[0]?.content.actions, ["FOO", "BAR"])
+})
