@@ -25,13 +25,15 @@ function makeInMemoryStore(): KeyValueStore.KeyValueStore {
 const refused = (text: string): Refused => ({ refused: text })
 
 function resolveOwnerId(runtime: IAgentRuntime, message: Memory): { readonly ownerId: string } | { readonly error: string } {
-  const canonical = resolveCanonicalOwnerId(runtime)
-  const caller = message.entityId === undefined || message.entityId === null ? "" : String(message.entityId)
-  if (canonical !== null && canonical !== "" && caller !== "" && caller !== canonical) {
+  const canonicalRaw = resolveCanonicalOwnerId(runtime)
+  const canonical = canonicalRaw === null ? null : canonicalRaw.trim()
+  const caller = message.entityId === undefined || message.entityId === null ? "" : String(message.entityId).trim()
+  if (canonical !== null && canonical !== "" && caller !== "" && caller.toLowerCase() !== canonical.toLowerCase()) {
     return { error: "Only the owner can manage focus blocks." }
   }
   const resolved = canonical !== null && canonical !== "" ? canonical : caller
-  if (resolved === "" || resolved === "device" || resolved === "scheduler") {
+  const foldedResolved = resolved.toLowerCase()
+  if (foldedResolved === "" || foldedResolved === "device" || foldedResolved === "scheduler") {
     return { error: "An owner identity is required to manage focus blocks." }
   }
   return { ownerId: resolved }

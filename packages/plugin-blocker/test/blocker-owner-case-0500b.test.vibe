@@ -1,0 +1,58 @@
+// spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid } from "@elizaos/core"
+import { createBlockerPlugin, type FocusBackend } from "../src/index.vibe"
+
+it.live('The owner manages focus blocks when the configured owner id and the message entity id differ only in letter case, and a guest is still refused (spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner")', effect () => {
+  let activeWebsites: readonly string[] = []
+  const backend: FocusBackend.Shape = {
+    effect apply(block) {
+      if (block.blockKind === "WebsiteBlock") activeWebsites = block.targets
+      return true
+    },
+    effect read(block) {
+      return block.blockKind === "WebsiteBlock" && activeWebsites.length === block.targets.length
+    },
+    effect clear(block) {
+      if (block.blockKind === "WebsiteBlock") activeWebsites = []
+      return true
+    },
+    effect installedApps() { return [] },
+  }
+  const plugin = createBlockerPlugin({ backend })
+  const ownerId = try Effect.try(() => stringToUuid("focus-owner-case"))
+  const guestId = try Effect.try(() => stringToUuid("focus-guest-case"))
+  const roomId = try Effect.try(() => stringToUuid("focus-room-case"))
+  const runtime = try Effect.try(() => new AgentRuntime({
+    character: { name: "Eliza", bio: [] },
+    settings: { OWNER_ENTITY_ID: ownerId.toUpperCase() },
+    plugins: [plugin],
+  }))
+  const enableAction = plugin.actions?.find((entry) => entry.name === "ENABLE_FOCUS_BLOCK")
+  const clearAction = plugin.actions?.find((entry) => entry.name === "CLEAR_FOCUS_BLOCK")
+  const statusProvider = plugin.providers?.find((entry) => entry.name === "FOCUS_STATUS")
+  if (enableAction === undefined || clearAction === undefined || statusProvider === undefined) {
+    try Effect.try(() => assert.fail("Expected blockerPlugin actions and provider"))
+    return
+  }
+  const ownerMessage = { entityId: ownerId, roomId, content: { text: "block social.example" } }
+  const upperOwnerMessage = { entityId: ownerId.toUpperCase() as typeof ownerId, roomId, content: { text: "block social.example" } }
+  const guestMessage = { entityId: guestId, roomId, content: { text: "block social.example" } }
+  const emptyState = { values: {}, data: {}, text: "" }
+  const enabled = try tryPromise(() => enableAction.handler(runtime, ownerMessage, emptyState, {
+    parameters: { blockKind: "website_block", targets: ["Social.Example"], durationMinutes: 15 },
+  }))
+  const status = try tryPromise(() => statusProvider.get(runtime, upperOwnerMessage, emptyState))
+  const guestRefused = try tryPromise(() => clearAction.handler(runtime, guestMessage, emptyState, {
+    parameters: { blockKind: "website_block" },
+  }))
+  const cleared = try tryPromise(() => clearAction.handler(runtime, upperOwnerMessage, emptyState, {
+    parameters: { blockKind: "website_block" },
+  }))
+  try Effect.try(() => {
+    assert.strictEqual(enabled?.success, true)
+    assert.strictEqual(status.values?.websitePhase, "Blocking")
+    assert.strictEqual(guestRefused?.success, false)
+    assert.strictEqual(cleared?.success, true)
+  })
+})
