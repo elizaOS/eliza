@@ -131,6 +131,10 @@ it.effect('Swabble refuses start without microphone grant or owner consent and b
   const noMicLease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: false, ownerEnabled: true }
 
   const deniedStart = startWakeListening(grantedLease, { config: { triggers: ["eliza"] } }, deniedMic.port) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+  const deniedSpeech = createFakeSwabble({ microphone: "granted", speechRecognition: "denied" })
+  const deniedSpeechStart = startWakeListening(grantedLease, { config: { triggers: ["eliza"] } }, deniedSpeech.port) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+  const unsupportedSpeech = createFakeSwabble({ microphone: "granted", speechRecognition: "not_supported" })
+  const unsupportedSpeechStart = startWakeListening(grantedLease, { config: { triggers: ["eliza"] } }, unsupportedSpeech.port) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
   const leaseNoMicStart = startWakeListening(noMicLease, { config: { triggers: ["eliza"] } }, createFakeSwabble().port) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
 
   const forwarded: SwabbleTranscriptEvent[] = []
@@ -153,6 +157,9 @@ it.effect('Swabble refuses start without microphone grant or owner consent and b
 
   try equal({
     deniedStart,
+    deniedSpeechStart,
+    unsupportedSpeechStart,
+    deniedSpeechCalls: deniedSpeech.calls,
     leaseNoMicStart,
     entryEvent: entry.eventName,
     deliveredActive,
@@ -161,6 +168,9 @@ it.effect('Swabble refuses start without microphone grant or owner consent and b
     missingRecognizer,
   }, {
     deniedStart: "refused",
+    deniedSpeechStart: "refused",
+    unsupportedSpeechStart: "refused",
+    deniedSpeechCalls: [],
     leaseNoMicStart: "refused",
     entryEvent: "transcript",
     deliveredActive: 2,
