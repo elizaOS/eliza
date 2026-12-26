@@ -1050,6 +1050,11 @@ it.effect('Dispatch paired-device browser commands once under the current grant,
   const recovered = try controller.recoverPendingEnqueue()
   persistOk = true
   const sent3 = try controller.dispatch({ subaction: "forward" }, 1, transport)
+  const staleStart = try controller.handleStartReceipt({ commandId: 1, signature: "start-sig", verified: true }, verifier)
+  const staleResult = try controller.handleResultEnvelope(
+    { commandId: 1, status: "StatusCompleted", httpStatus: 200, rawBody: '{"ok":true}', signature: "valid-sig", envelopeVerified: true },
+    verifier,
+  )
   const badSig = try controller.handleResultEnvelope(
     { commandId: 3, status: "StatusCompleted", httpStatus: 200, rawBody: '{"ok":true}', signature: "bad-sig", envelopeVerified: true },
     verifier,
@@ -1070,6 +1075,9 @@ it.effect('Dispatch paired-device browser commands once under the current grant,
     assert.strictEqual(blockedPending.ok, false)
     assert.strictEqual(recovered?.pendingEnqueue, false)
     assert.strictEqual(sent3.ok, true)
+    assert.strictEqual(staleStart?.phase, "RemoteEnqueued")
+    assert.strictEqual(staleResult.ok, false)
+    assert.strictEqual(staleResult.state.phase, "RemoteEnqueued")
     assert.strictEqual(badSig.ok, false)
     assert.strictEqual(badSig.state.phase, "RemoteNotVerified")
     assert.strictEqual(afterRevoke.ok, false)
