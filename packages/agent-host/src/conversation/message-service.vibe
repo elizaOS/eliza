@@ -199,8 +199,31 @@ function formatGroupStamp(at: number, zone: string): string {
   }
 }
 
-function formatGroupEnvelope(text: string, storedAt: number, zone: string, speaker: string, role: string, entityId: string): string {
-  return `[t=${formatGroupStamp(storedAt, zone)} | speaker=${speaker} | role=${role} | id=${entityId}] ${text}`
+function truncateCodeUnits(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value
+  let cut = maxLength
+  const tail = value.charCodeAt(cut - 1)
+  if (tail >= 0xD800 && tail <= 0xDBFF) cut -= 1
+  return value.slice(0, cut).trim()
+}
+
+function sanitizeEnvelopeField(value: string, fallback: string, maxLength = 128): string {
+  const cleaned = truncateCodeUnits(
+    value
+      .replace(/[\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]/gu, " ")
+      .replace(/[\[\]|=\uFF1D\uFF3B\uFF3D\uFF5C]/gu, " ")
+      .replace(/\s+/gu, " ")
+      .trim(),
+    maxLength,
+  )
+  return cleaned === "" ? fallback : cleaned
+}
+
+export function formatGroupEnvelope(text: string, storedAt: number, zone: string, speaker: string, role: string, entityId: string): string {
+  const safeSpeaker = sanitizeEnvelopeField(speaker, "unknown")
+  const safeRole = sanitizeEnvelopeField(role, "GUEST", 32)
+  const safeEntityId = sanitizeEnvelopeField(entityId, "unknown", 128)
+  return `[t=${formatGroupStamp(storedAt, zone)} | speaker=${safeSpeaker} | role=${safeRole} | id=${safeEntityId}] ${text}`
 }
 
 function isLocalChannelSource(source: string | undefined): boolean {
