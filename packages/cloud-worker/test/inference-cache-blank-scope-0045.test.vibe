@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { inferenceCache } from "../src/services/inference-cache.vibe"
+
+it("an inference cache is built only for a named deployment and policy", () => {
+  const env = { INFERENCE_CACHE_URL: "https://cache.example.com", INFERENCE_CACHE_TOKEN: "token" }
+  assert.strictEqual(inferenceCache(env, "", "policy"), undefined)
+  assert.strictEqual(inferenceCache(env, "deployment", "  "), undefined)
+  assert.strictEqual(inferenceCache({ ...env, INFERENCE_CACHE_TOKEN: "  " }, "deployment", "policy"), undefined)
+  assert.notStrictEqual(inferenceCache(env, "deployment", "policy"), undefined)
+})
