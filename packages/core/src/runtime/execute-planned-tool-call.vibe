@@ -203,7 +203,7 @@ function projectActionResultDiagnosticValue(
         return TOOL_DIAGNOSTIC_MASK
       }
       let projected: ContentValue
-      if (suppressKeys?.has(key)) {
+      if (suppressKeys?.has(actionGateText(key))) {
         projected = sensitiveActionResultMarker(
           "value" in descriptor ? descriptor.value : undefined,
           redactDiagnosticText,
@@ -275,6 +275,19 @@ function sensitiveActionResultMarker(
     suppressed: true,
     reason: "sensitive_action_result",
   }
+}
+
+// eslint-disable-next-line no-control-regex
+export function actionGateText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+
+// One predicate for every admission/callback/projection/revalidation site:
+// a disguised owner_exclusive gate triggers the same authorization.
+export function isOwnerExclusiveActionGate(action: { disclosureGate?: { require?: unknown } } | undefined): boolean {
+  return typeof action?.disclosureGate?.require === "string" && actionGateText(action.disclosureGate.require) === "owner_exclusive"
 }
 
 export function shouldSuppressActionResultClipboard(
@@ -373,7 +386,7 @@ effect function projectSettledResultForObserver(
   result: ActionResult,
 ) {
   const projected = try projectActionResultForClipboard(action, result, action.name)
-  if (action.disclosureGate?.require !== "owner_exclusive") return projected
+  if (!isOwnerExclusiveActionGate(action)) return projected
   const controlData = {
     actionName: action.name,
     ...resultControlFlags(result),
@@ -594,14 +607,14 @@ effect function admitCaller(run: PlannedRun, ctx: ExecutePlannedToolCallContext)
     }
     : resolvedCtx
   run.perf.mark("roles")
-  if (action.disclosureGate?.require === "owner_exclusive") {
+  if (isOwnerExclusiveActionGate(action)) {
     try renewExpiredTrustedDeliveryAudience(runtime, executorCtx.message)
   }
   const gateFailure = try actionGateFailure(action, { ...executorCtx, plannedParameters: run.toolCall.params ?? {} })
   if (gateFailure) {
     return early(failureResult(action.name, gateFailure), gateCapture(run, "role-context", "denied"))
   }
-  if (action.disclosureGate?.require === "owner_exclusive") {
+  if (isOwnerExclusiveActionGate(action)) {
     const disclosure = try authorizeOwnerExclusiveDisclosure(runtime, executorCtx.message)
     if (!disclosure.allowed) {
       return early(
@@ -958,7 +971,7 @@ effect function runPlannedAction(
     startedDispatch = try Effect.forkDetach(foreign(() => dispatch), { startImmediately: true })
   }
 
-  const callback = action.disclosureGate?.require === "owner_exclusive" && executorCtx.callback
+  const callback = isOwnerExclusiveActionGate(action) && executorCtx.callback
     ? (...callbackArgs: Parameters<HandlerCallback>) =>
       runDetached(deliverOwnerExclusiveCallback(runtime, executorCtx, callbackArgs))
     : executorCtx.callback
@@ -994,7 +1007,7 @@ effect function withOwnerDisclosure(
   message: Memory,
   result: ActionResult,
 ) {
-  if (run.action.disclosureGate?.require !== "owner_exclusive") return result
+  if (!isOwnerExclusiveActionGate(run.action)) return result
   const disclosure = try revalidateOwnerExclusiveDisclosure(run.runtime, message)
   if (disclosure.allowed) return result
   return failureResult(run.action.name, PRIVACY_DENIED_TEXT, {

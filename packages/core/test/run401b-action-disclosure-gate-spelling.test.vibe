@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { actionGateText, isOwnerExclusiveActionGate, shouldSuppressActionResultClipboard } from "../src/runtime/execute-planned-tool-call.vibe"
+
+it("An action gate reads past its spelling", () => {
+  assert.strictEqual(actionGateText(" owner_\u2066exclusive "), "owner_exclusive")
+  assert.strictEqual(actionGateText("da\u2069ta"), "data")
+  assert.strictEqual(shouldSuppressActionResultClipboard({ suppressActionResultClipboard: true }, {}), true)
+  assert.strictEqual(isOwnerExclusiveActionGate({ disclosureGate: { require: "owner_\u2066exclusive" } }), true)
+  assert.strictEqual(isOwnerExclusiveActionGate({ disclosureGate: { require: "public" } }), false)
+  assert.strictEqual(isOwnerExclusiveActionGate(undefined), false)
+  assert.strictEqual(actionGateText("val\ufe0fues"), "values")
+})
