@@ -948,4 +948,43 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
       assert.equal(typeof isBunRuntime(), "boolean")
     })
   })
+  it('resolves sendAndWait when the output goes quiet without a pattern match (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    const fake = makeFakeSpawn()
+    const clock = createFakeClock()
+    const bridge = new PtyConsoleBridge()
+    const store = new PtySessionStore(bridge, fake.resolver, { allowedRoot: fsTools.cwd(), idleTimeoutMs: 0 }, clock.schedule)
+    const info = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty = fake.ptys[0]
+    pty.onWrite = () => {
+      pty.emitData("working\n")
+    }
+    let settled = false
+    const quietPromise = store.sendAndWait(info.sessionId, "run\r", routeOperator, {
+      pattern: "DONE",
+      waitMs: 5_000,
+      idleMs: 200,
+    }).then((result) => {
+      settled = true
+      return result
+    })
+    clock.advance(199)
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    clock.advance(1)
+    const quiet = await quietPromise
+    expect(quiet?.matched).toBe(false)
+    expect(quiet?.timedOut).toBe(false)
+    expect(quiet?.output).toContain("working")
+
+    const silent = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const silentPromise = store.sendAndWait(silent.sessionId, "run\r", routeOperator, {
+      waitMs: 5_000,
+      idleMs: 200,
+    })
+    clock.advance(200)
+    const silentResult = await silentPromise
+    expect(silentResult?.matched).toBe(true)
+    expect(silentResult?.timedOut).toBe(false)
+    await store.stopAll()
+  })
 })
