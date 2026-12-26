@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedLeaseTtlMs } from "../src/sessions.vibe"
+
+it("boundedLeaseTtlMs reads a NaN or non-number TTL as the default instead of a lease that never expires", () => {
+  assert.strictEqual(boundedLeaseTtlMs(Number.NaN, 60_000), 60_000)
+  assert.strictEqual(boundedLeaseTtlMs("soon" as unknown as number, 60_000), 60_000)
+  assert.strictEqual(boundedLeaseTtlMs(undefined, 60_000), 60_000)
+  assert.strictEqual(boundedLeaseTtlMs(1, 60_000), 5_000)
+  assert.strictEqual(boundedLeaseTtlMs(Number.POSITIVE_INFINITY, 60_000), 3_600_000)
+})
