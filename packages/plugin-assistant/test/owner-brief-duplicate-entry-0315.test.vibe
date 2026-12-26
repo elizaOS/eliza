@@ -1,0 +1,26 @@
+// spec/assistant/ownerBrief.md, "Story: See a private brief assembled from my connected data"
+import { assert, it } from "@effect/vitest"
+import { BriefSources, ownerBrief } from "../src/owner-brief.vibe"
+
+it.effect("a brief lists each included entry once, however often its source repeats it", effect () => {
+  const item = { itemOwner: "owner", briefId: "event-1", source: "CalendarEntry", itemAt: 50, sourceReadable: true }
+  const other = { itemOwner: "owner", briefId: "mail-1", source: "InboxEntry", itemAt: 55, sourceReadable: true }
+  const sources = Layer.succeed(BriefSources, {
+    effect read() {
+      return [
+        { item, title: "Dentist" },
+        { item, title: "Dentist" },
+        { item: other, title: "Letter" },
+      ] as never
+    },
+  })
+  provide sources {
+    const brief = try ownerBrief({
+      briefOwner: "owner",
+      startsAt: 0,
+      endsAt: 60,
+      includedSources: new Set(["CalendarEntry", "InboxEntry"]),
+    } as never)
+    assert.deepStrictEqual(brief.map((entry) => entry.title), ["Dentist", "Letter"])
+  }
+})
