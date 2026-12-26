@@ -1,0 +1,14 @@
+// spec/elizaCloud/index.md, "The model request and readiness lookup use the same configured identity"
+import { assert, it } from "@effect/vitest"
+import { evaluateCloudTextReadiness, expandCatalogAliases, normalizeCloudModelIdentifier } from "../src/catalog.vibe"
+
+it("matches a colon-qualified catalog id against the slash-qualified configured model", () => {
+  assert.strictEqual(normalizeCloudModelIdentifier("openai::gpt-4.1"), "openai/gpt-4.1")
+  assert.strictEqual(normalizeCloudModelIdentifier("::gpt-4.1"), "gpt-4.1")
+  assert.strictEqual(normalizeCloudModelIdentifier("openai::"), "")
+  assert.deepStrictEqual(expandCatalogAliases(["openai::gpt-4.1-mini"]), ["openai/gpt-4.1-mini", "gpt-4.1-mini"])
+  assert.strictEqual(
+    evaluateCloudTextReadiness("CatalogSnapshot", ["openai::gpt-4.1-mini", "openai::gpt-4.1"], "openai/gpt-4.1-mini", "openai/gpt-4.1"),
+    "TextModelsAvailable",
+  )
+})
