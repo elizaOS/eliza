@@ -76,6 +76,15 @@ error SnapshotUnreadable { organizationId: string; problem: string }
 
 const accountStatuses: Readonly<Record<AccountStatus, SpecAccountStatus>> = { active: "Active", deleting: "Deleting", erased: "Erased" }
 
+export function accountStatusText(status: unknown): AccountStatus | undefined {
+  const spelled = typeof status === "string" ? status.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase() : ""
+  return spelled === "active" || spelled === "deleting" || spelled === "erased" ? spelled : undefined
+}
+
+export function grantRevokedText(revoked: unknown): boolean {
+  return revoked === true || revoked === 1 || (typeof revoked === "string" && ["true", "1", "yes"].includes(revoked.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase()))
+}
+
 const wireAccountStatuses: Readonly<Record<SpecAccountStatus, AccountStatus | null>> = { Unopened: null, Active: "active", Deleting: "deleting", Erased: "erased" }
 
 const controlActions: Readonly<Record<ControlAction, WireControlAction>> = { CancelAction: "cancel", UndoAction: "undo", NoAction: "none" }
@@ -115,7 +124,7 @@ effect function grantView(tx: Tx, organizationId: string, now: number): (Snapsho
     family,
     effectiveFrom: toInt(row.effective_from),
     effectiveUntil: row.effective_until === null ? null : toInt(row.effective_until),
-    revoked: row.revoked === true
+    revoked: grantRevokedText(row.revoked)
   }
 }
 
@@ -166,7 +175,8 @@ effect function readBilling(tx: Tx, caller: { readonly userId: string; readonly 
   const organizationId = caller.organizationId
   const { funds, revision, period } = try readSpendableFunding(tx, organizationId, now, cache)
   const status = toText((try tx.query("SELECT status FROM accounts WHERE key = $1 AND organization_id = $2", [caller.userId, organizationId]))[0]?.status)
-  const account = status === "active" || status === "deleting" || status === "erased" ? accountStatuses[status] : undefined
+  const spelled = accountStatusText(status)
+  const account = spelled === undefined ? undefined : accountStatuses[spelled]
   const policy = try readPolicyRead(tx, organizationId)
   const read: BillingRead = account === undefined || policy.tag === "PolicyUnreadable"
     ? { tag: "BillingUnreadable" }
