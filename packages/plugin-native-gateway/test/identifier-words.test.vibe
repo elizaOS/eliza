@@ -1,0 +1,230 @@
+// spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies"; spec/nativeGateway/index.md, "Discovery does not create a connected gateway"
+import { assert, it } from "@effect/vitest"
+import type { PluginListenerHandle } from "@capacitor/core"
+import {
+  GatewaySessionRefused,
+  confirmGatewayHandshake,
+  connectGatewayEndpoint,
+  discoverGateways,
+  gatewayMachine,
+  listDiscoveredGateways,
+  observeGatewayEvents,
+  openManagedGatewaySession,
+  type GatewayDiscoveryEvent,
+  type GatewayEndpoint,
+  type GatewayErrorEvent,
+  type GatewayEvent,
+  type GatewayPlugin,
+  type GatewayStateEvent,
+} from "../src/index.vibe"
+import { gatewayIdentifierWordsValid, readGatewayIdentifierWord } from "../src/identifier-words.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+interface GatewayListenerMap {
+  gatewayEvent: GatewayEvent
+  stateChange: GatewayStateEvent
+  error: GatewayErrorEvent
+  discovery: GatewayDiscoveryEvent
+}
+
+type GatewaySubscription = {
+  [K in keyof GatewayListenerMap]: [name: K, fn: (event: GatewayListenerMap[K]) => void]
+}[keyof GatewayListenerMap]
+
+function makeFakeGatewayPort(overrides: {
+  endpoint?: GatewayEndpoint
+  sessionId?: string
+} = {}) {
+  let activeUrl: string | null = null
+  let activeSession: string | null = null
+  let connects = 0
+  let sends = 0
+  let disconnects = 0
+  let listeners = 0
+  let listener: ((event: GatewayEvent) => void) | undefined
+  const endpoint: GatewayEndpoint = overrides.endpoint ?? {
+    stableId: "gw-1",
+    name: "Local Eliza",
+    host: "127.0.0.1",
+    port: 3000,
+    tlsEnabled: false,
+    isLocal: true,
+  }
+  async function addListener(...args: GatewaySubscription): Promise<PluginListenerHandle> {
+    listeners += 1
+    if (args[0] === "gatewayEvent") {
+      listener = args[1]
+    }
+    return {
+      remove: async () => {
+        listener = undefined
+      },
+    }
+  }
+  const port: GatewayPlugin = {
+    async startDiscovery() {
+      return { gateways: [endpoint], status: "scanning" }
+    },
+    async stopDiscovery() {
+      return undefined
+    },
+    async getDiscoveredGateways() {
+      return { gateways: [endpoint], status: "ready" }
+    },
+    async connect(options) {
+      connects += 1
+      activeUrl = options.url
+      activeSession = overrides.sessionId ?? `sess-${options.url}`
+      return { connected: true, sessionId: activeSession }
+    },
+    async disconnect() {
+      disconnects += 1
+      activeUrl = null
+      activeSession = null
+    },
+    async isConnected() {
+      return { connected: activeSession !== null }
+    },
+    async send(options) {
+      sends += 1
+      return { ok: true, payload: { echoed: options.method } }
+    },
+    async getConnectionInfo() {
+      return { url: activeUrl, sessionId: activeSession, protocol: 1, role: "owner" }
+    },
+    addListener,
+    async removeAllListeners() {
+      listener = undefined
+    },
+  }
+  return {
+    port,
+    emitGatewayEvent: (event: GatewayEvent) => listener?.(event),
+    hijackSession: (url: string, sessionId: string) => {
+      activeUrl = url
+      activeSession = sessionId
+    },
+    counts: () => ({ connects, sends, disconnects, listeners }),
+  }
+}
+
+it.effect('Gateway identifier words read exact-literal only (spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies")', effect () => {
+  try equal(readGatewayIdentifierWord("wss://gw-a.local", 2048), "wss://gw-a.local")
+  try equal(readGatewayIdentifierWord("sess-wss://gw-a.local", 512), "sess-wss://gw-a.local")
+  try equal(readGatewayIdentifierWord("gw-1", 512), "gw-1")
+  try equal(readGatewayIdentifierWord("127.0.0.1", 1024), "127.0.0.1")
+  try equal(readGatewayIdentifierWord("status", 256), "status")
+  try equal(gatewayIdentifierWordsValid([["gw-1", 512], [undefined, 256]]), true)
+  try equal(gatewayIdentifierWordsValid([[" gw-1", 512]]), false)
+  for (const word of [" wss://gw-a.local", "wss://gw-a.local ", "\twss://gw-a.local", "", " ", "   ", "wss://gw\u200b-a.local", "\u00a0wss://gw-a.local", "wss://gw\u00a0-a.local", "wss://gw-a.local\u202e", "wss://gw-a.local\u0085", "\ufeffwss://gw-a.local", "wss://gw\t-a.local", "wss://gw\n-a.local", " status", "sess 1"]) {
+    try equal(readGatewayIdentifierWord(word, 2048), undefined)
+  }
+  try equal(readGatewayIdentifierWord("x".repeat(257), 256), undefined)
+  try equal(readGatewayIdentifierWord(42, 256), undefined)
+})
+
+it.effect('Gateway endpoint, session, method and event words refuse padded or respelled spellings before any native call (spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies")', effect () => {
+  const fake = makeFakeGatewayPort()
+  const received: string[] = []
+  provide gatewayMachine() {
+    const paddedConnect = connectGatewayEndpoint(" wss://gw-a.local ") catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+    const respelledConfirm = confirmGatewayHandshake("wss://gw\u200b-a.local", 1, true) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+    const paddedObserve = observeGatewayEvents(" wss://gw-a.local ", 1, () => undefined, fake.port) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+    const paddedOpen = Effect.scoped(openManagedGatewaySession({ url: " wss://gw-a.local " }, fake.port)) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+    const tabOpen = Effect.scoped(openManagedGatewaySession({ url: "wss://gw\t-a.local" }, fake.port)) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+    const countsAfterRefusals = fake.counts()
+
+    let paddedMethod = ""
+    let paddedCurrent = ""
+    let cleanReplyOk = false
+    let sessionId = ""
+    try Effect.scoped(effect {
+      const session = try openManagedGatewaySession({ url: "wss://gw-a.local" }, fake.port)
+      sessionId = session.sessionId
+      try observeGatewayEvents("wss://gw-a.local", session.generation, (ev) => {
+        received.push(ev.event)
+      }, fake.port)
+      fake.emitGatewayEvent({ event: "tick", seq: 1 })
+      fake.emitGatewayEvent({ event: " tick ", seq: 2 })
+      fake.emitGatewayEvent({ event: "tick\u200b", seq: 3 })
+      const refusedMethod = session.send({ method: " status " }) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+      paddedMethod = typeof refusedMethod === "string" ? refusedMethod : "unexpected"
+      const reply = try session.send({ method: "status" })
+      cleanReplyOk = reply.ok
+      fake.hijackSession(" wss://gw-a.local ", session.sessionId)
+      const refusedCurrent = session.send({ method: "status" }) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+      paddedCurrent = typeof refusedCurrent === "string" ? refusedCurrent : "unexpected"
+    })
+
+    try equal({
+      paddedConnect,
+      respelledConfirm,
+      paddedObserve,
+      paddedOpen,
+      tabOpen,
+      countsAfterRefusals,
+      sessionId,
+      received,
+      paddedMethod,
+      cleanReplyOk,
+      paddedCurrent,
+      counts: fake.counts(),
+    }, {
+      paddedConnect: "refused",
+      respelledConfirm: "refused",
+      paddedObserve: "refused",
+      paddedOpen: "refused",
+      tabOpen: "refused",
+      countsAfterRefusals: { connects: 0, sends: 0, disconnects: 0, listeners: 0 },
+      sessionId: "sess-wss://gw-a.local",
+      received: ["tick"],
+      paddedMethod: "refused",
+      cleanReplyOk: true,
+      paddedCurrent: "refused",
+      counts: { connects: 1, sends: 1, disconnects: 0, listeners: 1 },
+    })
+  }
+})
+
+it.effect('Gateway blank-ish or respelled session identifiers and respelled discovery names are refused (spec/nativeGateway/index.md, "Discovery does not create a connected gateway")', effect () => {
+  const blankSession = makeFakeGatewayPort({ sessionId: "   " })
+  const respelledSession = makeFakeGatewayPort({ sessionId: "sess\u200b-1" })
+  const respelledStable = makeFakeGatewayPort({
+    endpoint: { stableId: "gw\u200b-1", name: "Local Eliza", host: "127.0.0.1", port: 3000, tlsEnabled: false, isLocal: true },
+  })
+  const paddedHost = makeFakeGatewayPort({
+    endpoint: { stableId: "gw-1", name: "Local Eliza", host: " gw-a.local ", port: 3000, tlsEnabled: false, isLocal: true },
+  })
+  const clean = makeFakeGatewayPort()
+  provide gatewayMachine() {
+    const blankRefused = Effect.scoped(openManagedGatewaySession({ url: "wss://gw-a.local" }, blankSession.port)) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+    const respelledRefused = Effect.scoped(openManagedGatewaySession({ url: "wss://gw-b.local" }, respelledSession.port)) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+    const stableRefused = discoverGateways({ timeout: 500 }, respelledStable.port) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+    const hostRefused = listDiscoveredGateways(paddedHost.port) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+    const wideAreaRefused = discoverGateways({ wideAreaDomain: " example.com " }, clean.port) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "other"
+    const discovered = try discoverGateways({ timeout: 500 }, clean.port)
+    const listed = try listDiscoveredGateways(clean.port)
+    try equal({
+      blankRefused,
+      respelledRefused,
+      stableRefused,
+      hostRefused,
+      wideAreaRefused,
+      discoveredStableId: discovered.gateways[0]?.stableId,
+      listedHost: listed.gateways[0]?.host,
+      blankDisconnects: blankSession.counts().disconnects,
+      respelledDisconnects: respelledSession.counts().disconnects,
+    }, {
+      blankRefused: "refused",
+      respelledRefused: "refused",
+      stableRefused: "refused",
+      hostRefused: "refused",
+      wideAreaRefused: "refused",
+      discoveredStableId: "gw-1",
+      listedHost: "127.0.0.1",
+      blankDisconnects: 1,
+      respelledDisconnects: 1,
+    })
+  }
+})
