@@ -209,6 +209,22 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
       }
     })
   })
+  it('Read a YouTube Music page as the supported video page it is (spec/video/index.md, "Story: Read metadata and captions from a video")', async () => {
+    await usingOversizedAudio(async (requests) => {
+      const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+      const service = await VideoService.start(runtime)
+      try {
+        const url = "https://music.youtube.com/watch?v=fixture"
+        const result = await service.transcribe(url).catch((failure: unknown) => failure)
+        assert.deepStrictEqual([requests, result instanceof VideoFailure && result.reason], [["/clip"], "Video media could not be downloaded."])
+        const runState = await service.getRunState(url, "BuildTranscript", "text")
+        assert.strictEqual(runState?.phase, "VideoJobFailed")
+      } finally {
+        await service.stop()
+        await runtime.stop()
+      }
+    })
+  })
 })
 
 describe('Transcribe a video and reuse only completed work (spec/video/index.md, "Story: Transcribe a video and reuse only completed work")', () => {
