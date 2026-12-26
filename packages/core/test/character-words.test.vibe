@@ -1,0 +1,54 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, describe, it } from "@effect/vitest"
+import { characterWordPattern, readCharacterWord } from "../src/character-words.vibe"
+import { characterSchema, contentSchema, mediaSchema, secretsSchema, settingsSchema } from "../src/character-schema.vibe"
+
+describe("character words", () => {
+  it("reads shipped character identifier words exactly, case preserved", () => {
+    for (const value of ["@elizaos/plugin-sql", "REPLY", "DOCUMENTS", "discord", "client_chat", "eliza_ai", "DISCORD_API_TOKEN", "messageHandlerTemplate", "gpt-5-mini", "media-1", "café"]) {
+      assert.strictEqual(readCharacterWord(value), value)
+      assert.isTrue(characterWordPattern.test(value), value)
+    }
+  })
+
+  it("refuses identifier words that render as nothing or carry invisible characters", () => {
+    for (const value of ["\u2800", "\ufe0f", "\u034f", "\u115f", "\u3164", "\ue000", "\u0378", "\u200b", "REPLY\u2800", "sql\ue000", "a\u202eb", "a\u0001b", "", " discord", "discord ", "client chat", "DISCORD_API_TOKEN\u00a0", " ", "\u00a0"]) {
+      assert.strictEqual(readCharacterWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(characterWordPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readCharacterWord(42), undefined)
+    assert.strictEqual(readCharacterWord(null), undefined)
+    assert.strictEqual(readCharacterWord(undefined), undefined)
+  })
+
+  it("admits a shipped-shape character and refuses respelled identifier fields", () => {
+    const character = {
+      name: "Eliza", username: "eliza_ai",
+      templates: { messageHandlerTemplate: "{{system}}" },
+      plugins: ["@elizaos/plugin-sql"],
+      secrets: { DISCORD_API_TOKEN: "token" },
+      settings: { shouldRespondModel: "gpt-5-mini", extra: { CUSTOM_FLAG: true } },
+      messageExamples: [{ name: "{{name1}}", content: { text: "hi", actions: ["REPLY"], providers: ["DOCUMENTS"], source: "discord", target: "client_chat", attachments: [{ id: "media-1", url: "https://example.com/a.png" }] } }],
+    }
+    assert.isTrue(characterSchema.safeParse(character).success)
+    for (const patch of [
+      { username: " eliza_ai" }, { plugins: ["\u2800"] }, { plugins: ["@elizaos/plugin-sql "] },
+      { templates: { " messageHandlerTemplate": "x" } },
+      { secrets: { "DISCORD_API_TOKEN\u00a0": "token" } },
+      { settings: { shouldRespondModel: "gpt-5-mini\u200b" } },
+      { settings: { extra: { " CUSTOM_FLAG": true } } },
+    ]) {
+      assert.isFalse(characterSchema.safeParse({ ...character, ...patch }).success, JSON.stringify(patch))
+    }
+    assert.isTrue(contentSchema.safeParse({ actions: ["REPLY"], providers: ["DOCUMENTS"], source: "discord", target: "client_chat" }).success)
+    for (const patch of [{ actions: ["REPLY\u2800"] }, { providers: [""] }, { source: " discord" }, { target: "client chat" }]) {
+      assert.isFalse(contentSchema.safeParse(patch).success, JSON.stringify(patch))
+    }
+    assert.isTrue(mediaSchema.safeParse({ id: "media-1", url: "https://example.com/a.png" }).success)
+    assert.isFalse(mediaSchema.safeParse({ id: "\u2800", url: "https://example.com/a.png" }).success)
+    assert.isTrue(secretsSchema.safeParse({ DISCORD_API_TOKEN: "token" }).success)
+    assert.isFalse(secretsSchema.safeParse({ " DISCORD_API_TOKEN": "token" }).success)
+    assert.isTrue(settingsSchema.safeParse({ shouldRespondModel: "gpt-5-mini" }).success)
+    assert.isFalse(settingsSchema.safeParse({ shouldRespondModel: " gpt-5-mini" }).success)
+  })
+})
