@@ -224,6 +224,30 @@ function parseRetryAfterHeaderMs(headers: Record<string, string>): number | unde
   return at === undefined ? undefined : Math.max(0, at - now)
 }
 
+export function oauthRateLimitResetMs(headers: Headers, nowMs: number): number {
+  const fallback = nowMs + 60_000
+  const resetMs = (name: string): number | undefined => {
+    const raw = headers.get(name)?.trim() ?? ""
+    if (!/^\d+$/.test(raw)) return undefined
+    const ms = Number(raw) * 1000
+    return Number.isSafeInteger(ms) && ms > nowMs && ms <= nowMs + 8 * 24 * 60 * 60 * 1000 ? ms : undefined
+  }
+  const rejectedStatus = (name: string): boolean => {
+    const status = headers.get(name)?.trim().toLowerCase() ?? ""
+    return status === "rejected" || status === "exceeded" || status === "rate_limited"
+  }
+  const windows = ["5h", "7d", "7d_sonnet", "7d_opus"]
+  const rejected = windows.filter((window) => rejectedStatus(`anthropic-ratelimit-unified-${window}-status`))
+  if (rejected.length > 0 || rejectedStatus("anthropic-ratelimit-unified-status")) {
+    const candidates = [
+      ...rejected.map((window) => resetMs(`anthropic-ratelimit-unified-${window}-reset`)),
+      resetMs("anthropic-ratelimit-unified-reset"),
+    ].filter((value): value is number => value !== undefined)
+    return candidates.length > 0 ? Math.max(...candidates) : fallback
+  }
+  return resetMs("anthropic-ratelimit-unified-5h-reset") ?? fallback
+}
+
 function collectResponseHeaders(headers: Headers): Record<string, string> {
   const out: Record<string, string> = {}
   headers.forEach((value, key) => {
