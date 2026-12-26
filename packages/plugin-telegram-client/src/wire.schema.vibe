@@ -222,8 +222,9 @@ export const MessageWire = Schema.Struct({
   replyMarkup: Schema.optionalKey(ReplyMarkupWire),
 })
 
+const ChatTitleText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
 export const ChatWire = Schema.Struct({
-  chat: PeerKeyWire, title: Text, kind: ConversationSchemas.ChatKind, username: Schema.optionalKey(Text),
+  chat: PeerKeyWire, title: ChatTitleText, kind: ConversationSchemas.ChatKind, username: Schema.optionalKey(Text),
   photoVersion: Schema.optionalKey(PhotoVersionWire),
   unread: Count, mentions: Count, pinned: Schema.Boolean, archived: Schema.Boolean, muteUntil: Count, canPost: Schema.Boolean,
   readInboxMaxId: Count, lastMessage: Schema.optionalKey(MessageWire),
