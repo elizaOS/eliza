@@ -94,6 +94,7 @@ export effect function prepareWalletOperationRun(
   wallTime: number,
 ) {
   if (!validWalletIntent(intent)) return undefined
+  if (quoteUntil < wallTime) return undefined
   if (!freshWalletQuote(quote.observedAt, wallTime) || !walletQuoteMatches(intent, quote, wallTime)) return undefined
   provide machine() {
     const run = (try Machine).send({ type: "prepareWallet", intent, quoteUntil }) catch () => undefined
