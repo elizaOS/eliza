@@ -136,9 +136,11 @@ module node {
   function parseSseData(body: string): string[] {
     const events: string[] = []
     let data: string[] | undefined
+    let eventType = ""
     const flush = () => {
-      if (data) events.push(data.join("\n"))
+      if (data && (eventType === "" || eventType === "message")) events.push(data.join("\n"))
       data = undefined
+      eventType = ""
     }
     for (const line of body.split(/\r\n|\r|\n/)) {
       if (line === "") {
@@ -148,9 +150,13 @@ module node {
       if (line.startsWith(":")) continue
       const colon = line.indexOf(":")
       const field = colon === -1 ? line : line.slice(0, colon)
-      if (field !== "data") continue
       let value = colon === -1 ? "" : line.slice(colon + 1)
       if (value.startsWith(" ")) value = value.slice(1)
+      if (field === "event") {
+        eventType = value
+        continue
+      }
+      if (field !== "data") continue
       data ??= []
       data.push(value)
     }
