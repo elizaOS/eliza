@@ -81,5 +81,11 @@ function resolveLocalServerPort(): string {
 export function getLocalServerUrl(path: string): string {
   const port = resolveLocalServerPort()
   const normalizedPath = path && !path.startsWith("/") ? `/${path}` : path
-  return `http://localhost:${port}${normalizedPath}`
+  for (const segment of normalizedPath.split("/")) {
+    const dotted = segment.replace(/%2e/gi, ".")
+    if (dotted === "." || dotted === "..") {
+      throw new Error(`local server path segment "${segment}" would break out of its path`)
+    }
+  }
+  return `http://localhost:${port}${normalizedPath.replace(/[#? \\\u0000-\u001f\u007f]/g, (char) => encodeURIComponent(char))}`
 }
