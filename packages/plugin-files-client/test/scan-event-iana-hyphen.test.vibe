@@ -1,0 +1,17 @@
+// spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device's zone or in one explicit zone it converts from"
+import { assert, it } from "@effect/vitest"
+import { suggestScanEventDetails } from "../src/documents/scan-event.vibe"
+
+it('a scanned start in a hyphenated IANA zone converts from that zone (spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device\'s zone or in one explicit zone it converts from")', () => {
+  const context = { now: new Date(Date.UTC(2026, 11, 23, 12, 0, 0)), timeZone: "UTC" }
+  const concert = suggestScanEventDetails("Concert\nJanuary 15, 2027\n7:00 PM America/Port-au-Prince", context)
+  assert.strictEqual(concert.sourceZone, "America/Port-au-Prince")
+  assert.strictEqual(concert.fields.date, "2027-01-16")
+  assert.strictEqual(concert.fields.time, "00:00")
+  const labelled = suggestScanEventDetails("Concert\nJanuary 15, 2027\n7:00 PM\nTime zone: America/Port-au-Prince", context)
+  assert.strictEqual(labelled.fields.date, "2027-01-16")
+  assert.strictEqual(labelled.fields.time, "00:00")
+  const etc = suggestScanEventDetails("Concert\nJanuary 15, 2027\n7:00 PM Etc/GMT+5", context)
+  assert.strictEqual(etc.fields.date, "2027-01-16")
+  assert.strictEqual(etc.fields.time, "00:00")
+})
