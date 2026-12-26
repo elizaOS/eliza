@@ -1,0 +1,317 @@
+// spec/core/connectorSources.md, "Owner registration merges aliases and replaces only supplied metadata fields"; spec/core/connectorSources.md, "Removing an owner rebuilds aliases and metadata from surviving owners"
+//
+// One shared reader for the core connector source words: the canonical
+// source token, its aliases and owner, the source kind and passive
+// flag, the identity metadata mapping and the world-id metadata keys,
+// as registration, lookup, passive checks and source-filter expansion
+// read them.
+//
+// The decoding follows what each word can do. The passive flag is a
+// confirmation, so it reads exactly: only the exact boolean confirms
+// it, and a stringly or numeric spelling ("false", "true", 1) stays
+// unconfirmed instead of being folded into one. Descriptive config
+// words read trimmed and repaired: a source token or alias is
+// lowercased with control, bidi and invisible characters removed, an
+// owner or metadata field name keeps its case under the same repair,
+// and a source kind written " Passive " names the passive kind.
+// Separator spellings are not folded into one another: "chat_app"
+// and "chat-app" stay different tokens, because no shipped producer
+// writes one for the other. Lists read array-only, except that a
+// bare string plainly naming one alias, one world key or one filter
+// source reads as that one entry instead of crashing or being
+// iterated character by character.
+//
+// Each site used to read these words bare. A non-string canonical,
+// owner or alias, a null metadata record, a bare-string alias list
+// or a throwing metadata getter crashed registration. A blank alias
+// was stored and expanded a source filter to the empty string, an
+// alias carrying invisible characters was stored apart from its
+// plain spelling, and a padded or invisible-spelled owner could not
+// be unregistered by its plain name. A cased or padded passive kind
+// read as active while an invalid kind was stored raw, and
+// isPassive: "false" or 1 read truthy and marked the source passive.
+// An unregistered source reported an empty metadata record instead
+// of null, the identity mapping and world keys were aliased so a
+// caller mutating them after registration rewrote the registry, and
+// duplicate, control-carrying and huge metadata field names were
+// kept. A bare-string source filter expanded character by
+// character and a non-iterable filter crashed.
+//
+// Every word now reads once, from a snapshot of its own record, so an
+// unreadable field reads as absent instead of throwing, a field
+// supplied with an unreadable value clears the owner's prior value
+// for that field (the supplied-field contract), and no registered
+// metadata aliases the caller's arrays or records.
+import { isObjectRecord } from "./utils/type-guards.vibe"
+import { toWellFormedUnicode } from "./utils/unicode.vibe"
+
+const CONNECTOR_WORD_MAX_CHARS = 256
+const CONNECTOR_LIST_MAX_ENTRIES = 512
+const CONNECTOR_RECORD_MAX_KEYS = 512
+
+const CONNECTOR_INVISIBLE_ALL = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu
+const CONNECTOR_CONTROL = /\p{Cc}/u
+const CONNECTOR_CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u
+const CONNECTOR_WHITESPACE = /\s/u
+
+export type ConnectorSourceKindWord = "passive" | "active"
+
+export interface ConnectorIdentityMappingWords {
+  userIdField: string
+  nameField?: string
+}
+
+// A metadata patch as supplied: each has* flag distinguishes a field
+// the caller supplied (whose unreadable value clears the owner's
+// prior value) from a field the caller omitted (which keeps it).
+export interface ConnectorSourceMetadataWords {
+  aliases: string[]
+  hasSourceKind: boolean
+  sourceKind?: ConnectorSourceKindWord
+  hasIsPassive: boolean
+  isPassive?: boolean
+  hasIdentityMetadataMapping: boolean
+  identityMetadataMapping?: ConnectorIdentityMappingWords
+  hasWorldIdMetadataKeys: boolean
+  worldIdMetadataKeys?: string[]
+}
+
+export interface ConnectorSourceDefinitionWords {
+  source: string
+  metadata: ConnectorSourceMetadataWords
+}
+
+function defineOwn(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    configurable: true,
+    enumerable: true,
+    value,
+    writable: true,
+  })
+}
+
+// Reads each own enumerable field of a record exactly once. A field
+// whose getter throws reads as absent, a "__proto__" field is kept
+// as an own key rather than setting the snapshot's prototype, and a
+// value that is not a record at all reads as an empty record, so a
+// string or array in a record's place cannot spread index keys.
+export function snapshotConnectorRecord(
+  value: unknown,
+): Record<string, unknown> {
+  const snapshot: Record<string, unknown> = {}
+  if (!isObjectRecord(value)) return snapshot
+  let keys: string[]
+  try {
+    keys = Object.keys(value)
+  } catch {
+    return snapshot
+  }
+  for (const key of keys.slice(0, CONNECTOR_RECORD_MAX_KEYS)) {
+    try {
+      const field: unknown = value[key]
+      if (field !== undefined || Object.prototype.hasOwnProperty.call(value, key)) {
+        defineOwn(snapshot, key, field)
+      }
+    } catch {
+      // An unreadable field reads as absent.
+    }
+  }
+  return snapshot
+}
+
+function repairWord(value: string): string {
+  return toWellFormedUnicode(value.replace(CONNECTOR_INVISIBLE_ALL, "")).trim()
+}
+
+function readCleanToken(value: unknown, foldCase: boolean): string | undefined {
+  if (typeof value !== "string") return undefined
+  // Invisible format characters repair away, but a control character
+  // inside the word refuses it: "a\nb" is not the field "ab".
+  if (CONNECTOR_CONTROL.test(value.trim())) return undefined
+  const repaired = repairWord(value)
+  const token = foldCase ? repaired.toLowerCase() : repaired
+  if (
+    token.length === 0
+    || token.length > CONNECTOR_WORD_MAX_CHARS
+    || CONNECTOR_WHITESPACE.test(token)
+    || CONNECTOR_CONTROL_OR_FORMAT.test(token)
+  ) {
+    return undefined
+  }
+  return token
+}
+
+// Canonical source tokens and aliases: trimmed, repaired and
+// lowercased, beside the exact spelling. A token carrying whitespace
+// or a control or format character inside is not that token.
+export function readConnectorSourceToken(
+  value: unknown,
+): string | undefined {
+  return readCleanToken(value, true)
+}
+
+// Owner names keep their case: an owner is the plugin that
+// registered the source, and unregistering reads the name through
+// the same repair, so a padded or invisible-spelled owner still
+// removes exactly its own contributions.
+export function readConnectorOwner(value: unknown): string | undefined {
+  return readCleanToken(value, false)
+}
+
+// Metadata field names keep their case ("fromId", "discordServerId")
+// under the same repair.
+export function readConnectorFieldName(
+  value: unknown,
+): string | undefined {
+  return readCleanToken(value, false)
+}
+
+// Descriptive config word: a kind written with padding or different
+// case names the same kind. Anything else names no kind.
+export function readConnectorSourceKind(
+  value: unknown,
+): ConnectorSourceKindWord | undefined {
+  if (typeof value !== "string") return undefined
+  if (CONNECTOR_CONTROL.test(value.trim())) return undefined
+  const kind = repairWord(value).toLowerCase()
+  return kind === "passive" || kind === "active" ? kind : undefined
+}
+
+// Confirmation word: only the exact boolean confirms.
+export function readConnectorConfirmation(
+  value: unknown,
+): boolean | undefined {
+  return typeof value === "boolean" ? value : undefined
+}
+
+function readWordList(
+  value: unknown,
+  read: (entry: unknown) => string | undefined,
+): string[] {
+  const entries: unknown[] = Array.isArray(value)
+    ? value.slice(0, CONNECTOR_LIST_MAX_ENTRIES)
+    : typeof value === "string"
+      ? [value]
+      : []
+  const words: string[] = []
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    const word = read(entry)
+    if (word !== undefined && !seen.has(word)) {
+      seen.add(word)
+      words.push(word)
+    }
+  }
+  return words
+}
+
+export function readConnectorAliases(value: unknown): string[] {
+  return readWordList(value, readConnectorSourceToken)
+}
+
+export function readConnectorFieldNames(value: unknown): string[] {
+  return readWordList(value, readConnectorFieldName)
+}
+
+export function readConnectorIdentityMapping(
+  value: unknown,
+): ConnectorIdentityMappingWords | undefined {
+  const record = snapshotConnectorRecord(value)
+  const userIdField = readConnectorFieldName(record.userIdField)
+  if (userIdField === undefined) return undefined
+  const nameField = readConnectorFieldName(record.nameField)
+  return { userIdField, ...(nameField ? { nameField } : {}) }
+}
+
+function hasSupplied(
+  record: Record<string, unknown>,
+  key: string,
+): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key)
+}
+
+export function snapshotConnectorSourceMetadata(
+  value: unknown,
+): ConnectorSourceMetadataWords {
+  const record = snapshotConnectorRecord(value)
+  const hasSourceKind = hasSupplied(record, "sourceKind")
+  const hasIsPassive = hasSupplied(record, "isPassive")
+  const hasIdentityMetadataMapping = hasSupplied(
+    record,
+    "identityMetadataMapping",
+  )
+  const hasWorldIdMetadataKeys = hasSupplied(record, "worldIdMetadataKeys")
+  return {
+    aliases: readConnectorAliases(record.aliases),
+    hasSourceKind,
+    ...(hasSourceKind
+      ? { sourceKind: readConnectorSourceKind(record.sourceKind) }
+      : {}),
+    hasIsPassive,
+    ...(hasIsPassive
+      ? { isPassive: readConnectorConfirmation(record.isPassive) }
+      : {}),
+    hasIdentityMetadataMapping,
+    ...(hasIdentityMetadataMapping
+      ? {
+          identityMetadataMapping: readConnectorIdentityMapping(
+            record.identityMetadataMapping,
+          ),
+        }
+      : {}),
+    hasWorldIdMetadataKeys,
+    ...(hasWorldIdMetadataKeys
+      ? {
+          worldIdMetadataKeys: readConnectorFieldNames(
+            record.worldIdMetadataKeys,
+          ),
+        }
+      : {}),
+  }
+}
+
+export function snapshotConnectorSourceDefinition(
+  value: unknown,
+): ConnectorSourceDefinitionWords | undefined {
+  const record = snapshotConnectorRecord(value)
+  const source = readConnectorSourceToken(record.source)
+  if (source === undefined) return undefined
+  return { source, metadata: snapshotConnectorSourceMetadata(record) }
+}
+
+// A source filter reads as the tokens it names: a bare string is
+// that one source, an iterable contributes its entries once each,
+// and anything else names no source instead of crashing.
+export function readConnectorSourceFilter(value: unknown): string[] {
+  if (typeof value === "string") {
+    const token = readConnectorSourceToken(value)
+    return token === undefined ? [] : [token]
+  }
+  if (
+    value === null
+    || value === undefined
+    || typeof value !== "object"
+    || typeof (value as Iterable<unknown>)[Symbol.iterator] !== "function"
+  ) {
+    return []
+  }
+  const tokens: string[] = []
+  const seen = new Set<string>()
+  try {
+    for (const entry of value as Iterable<unknown>) {
+      if (tokens.length >= CONNECTOR_LIST_MAX_ENTRIES) break
+      const token = readConnectorSourceToken(entry)
+      if (token !== undefined && !seen.has(token)) {
+        seen.add(token)
+        tokens.push(token)
+      }
+    }
+  } catch {
+    // A filter that stops mid-iteration keeps the tokens already read.
+  }
+  return tokens
+}
