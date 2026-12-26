@@ -337,12 +337,23 @@ export class ComputerUseSessionManager {
   private nextEventId = 1
   private readonly defaultLeaseTtlMs: number
   private readonly maxEvents: number
+  private readonly maxSessions: number
   private readonly now: () => number
 
-  constructor(options: { readonly defaultLeaseTtlMs?: number; readonly maxEvents?: number; readonly now?: () => number } = {}) {
+  constructor(options: { readonly defaultLeaseTtlMs?: number; readonly maxEvents?: number; readonly maxSessions?: number; readonly now?: () => number } = {}) {
     this.defaultLeaseTtlMs = options.defaultLeaseTtlMs ?? 300_000
     this.maxEvents = options.maxEvents ?? 200
+    this.maxSessions = Number.isSafeInteger(options.maxSessions) && (options.maxSessions ?? 0) > 0 ? options.maxSessions! : 128
     this.now = options.now ?? (() => Date.now())
+  }
+
+  private makeRoomForSession(): boolean {
+    if (this.sessions.size < this.maxSessions) return true
+    for (const [id, rec] of this.sessions) {
+      if (this.sessions.size < this.maxSessions) break
+      if (rec.machine.status === "Closed" || rec.machine.status === "Stopping") this.sessions.delete(id)
+    }
+    return this.sessions.size < this.maxSessions
   }
 
   getMachineState(sessionId: string): SessionMachine | undefined {
@@ -351,6 +362,9 @@ export class ComputerUseSessionManager {
 
   stepMachine(sessionId: string, event: SessionEvent): { readonly accepted: boolean; readonly state: SessionMachine } {
     let record = this.sessions.get(sessionId)
+    if (!record && !this.makeRoomForSession()) {
+      return { accepted: false, state: initialSessionMachine }
+    }
     if (!record) {
       const ts = new Date(this.now()).toISOString()
       record = {
@@ -376,6 +390,9 @@ export class ComputerUseSessionManager {
   }
 
   create(input: CreateComputerUseSessionInput, targetBound = false): ComputerUseSessionSnapshot {
+    if (!this.makeRoomForSession()) {
+      throw new ComputerUseSessionError({ code: "invalid_transition", message: "Computer-use session limit reached" })
+    }
     const id = nextUniqueId("cus")
     const ownerId = (input.ownerId ?? LOCAL_HOST_PRINCIPAL).trim() || LOCAL_HOST_PRINCIPAL
     const nowMs = this.now()
