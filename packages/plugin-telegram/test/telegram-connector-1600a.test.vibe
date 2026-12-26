@@ -1,0 +1,34 @@
+// spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing"
+import { assert, it } from "@effect/vitest"
+import { registerTelegramAccountConnector } from "../src/account/connector.vibe"
+
+it.effect("reads the number of messages the connector limit names, and no chat it does not name", () => effect {
+  const reads: Array<readonly [string, string, number]> = []
+  const account = {
+    chats: () => Effect.succeed({ chats: [], cursor: "" }),
+    history: (chat: string, cursor: string, limit: number) => {
+      reads.push(["history", chat, limit])
+      return Effect.succeed({ messages: [], cursor: "" })
+    },
+    search: (query: string, chat: string, cursor: string, limit: number) => {
+      reads.push(["search", chat, limit])
+      return Effect.succeed({ messages: [], chats: [], cursor: "" })
+    },
+  }
+  let registered: { fetchMessages: (context: unknown, params: unknown) => Promise<unknown>; searchMessages: (context: unknown, params: unknown) => Promise<unknown> } | undefined
+  const runtime = {
+    agentId: "00000000-0000-4000-8000-0000000000aa",
+    registerMessageConnector: (connector: typeof registered) => { registered = connector },
+  }
+  try Effect.try(() => registerTelegramAccountConnector(runtime as never, account as never, "1001:personal"))
+  const connector = registered
+  if (connector === undefined) throw new Error("connector was not registered")
+  const fetched = try promise(() => connector.fetchMessages({}, { target: { channelId: " user:2001 " }, limit: 2.9 }))
+  const blank = try promise(() => connector.fetchMessages({}, { target: { channelId: "  " }, limit: 5 }))
+  const searched = try promise(() => connector.searchMessages({}, { query: "hello", target: { channelId: "user:2001" }, limit: 0.5 }))
+  const unnamed = try promise(() => connector.searchMessages({}, { query: "hello", target: {}, limit: 5 }))
+  try Effect.try(() => {
+    assert.deepStrictEqual([fetched, blank, searched, unnamed], [[], [], [], []])
+    assert.deepStrictEqual(reads, [["history", "user:2001", 2], ["search", "user:2001", 1]])
+  })
+})
