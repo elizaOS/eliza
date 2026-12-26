@@ -15,7 +15,7 @@ module node {
 
   /** @throws {never} */
   export function executableExists(binary: string, env: Readonly<Record<string, string | undefined>>): boolean {
-    const dirs = path.isAbsolute(binary) ? [""] : (env.PATH ?? "").split(path.delimiter).filter((dir) => path.isAbsolute(dir))
+    const dirs = path.isAbsolute(binary) || binary.includes("/") || binary.includes("\\") ? [""] : (env.PATH ?? "").split(path.delimiter).filter((dir) => path.isAbsolute(dir))
     const extensions = process.platform === "win32" && !path.extname(binary) ? (env.PATHEXT ?? ".EXE;.CMD").split(";") : [""]
     return dirs.some((dir) => extensions.some((extension) => {
       const candidate = path.join(dir, binary + extension)
