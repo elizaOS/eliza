@@ -140,7 +140,8 @@ public class ElizaTasksPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func cancelAll(_ call: CAPPluginCall) {
-        BGTaskScheduler.shared.cancelAllTaskRequests()
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshIdentifier)
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.processingIdentifier)
         let defaults = UserDefaults.standard
         defaults.set(false, forKey: Self.refreshScheduledKey)
         defaults.set(false, forKey: Self.processingScheduledKey)
@@ -232,6 +233,7 @@ public class ElizaTasksPlugin: CAPPlugin, CAPBridgedPlugin {
 
         let firedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
         persistWake(kind: "processing", firedAtMs: firedAtMs)
+        UserDefaults.standard.set(false, forKey: Self.processingScheduledKey)
 
         emitWake(
             kind: "processing",
