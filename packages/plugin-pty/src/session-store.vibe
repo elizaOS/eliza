@@ -288,6 +288,8 @@ module node {
 
   export class PtySessionStore {
     private readonly sessions = new Map<string, LiveSession>()
+    private readonly pendingStarts = new Set<Promise<PtySessionInfo>>()
+    private stoppingAll: Promise<void> | undefined
     private resolvedSpawn: PtySpawn | null = null
     private poolState: PtyPool
     private readonly scheduleTimer: (delayMs: number, run: () => void) => PtyTimerHandle
@@ -359,6 +361,17 @@ module node {
     }
 
     async start(spec: PtySpawnSpec): Promise<PtySessionInfo> {
+      while (this.stoppingAll) await this.stoppingAll.catch(() => undefined)
+      const run = this.startNow(spec)
+      this.pendingStarts.add(run)
+      try {
+        return await run
+      } finally {
+        this.pendingStarts.delete(run)
+      }
+    }
+
+    private async startNow(spec: PtySpawnSpec): Promise<PtySessionInfo> {
       this.assertGeometry(spec.cols ?? DEFAULT_COLS, spec.rows ?? DEFAULT_ROWS, { command: spec.command })
       this.assertCapacity()
       let placement = await this.placeCwd(spec.cwd)
@@ -517,8 +530,20 @@ module node {
     }
 
     async stopAll(): Promise<void> {
-      const ids = [...this.sessions.keys()]
-      await Promise.all(ids.map((id) => this.stop(id, routeOperator)))
+      if (this.stoppingAll) return this.stoppingAll
+      const run = (async () => {
+        while (this.pendingStarts.size > 0) {
+          await Promise.allSettled([...this.pendingStarts])
+        }
+        const ids = [...this.sessions.keys()]
+        await Promise.all(ids.map((id) => this.stop(id, routeOperator)))
+      })()
+      this.stoppingAll = run
+      try {
+        await run
+      } finally {
+        if (this.stoppingAll === run) this.stoppingAll = undefined
+      }
     }
 
     /** @throws {never} */
