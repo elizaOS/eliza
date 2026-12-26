@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedAccountUpdatedAt } from "../src/connectors/account-manager.vibe"
+
+it("NaN account updated time falls back to the finite side", () => {
+  assert.strictEqual(boundedAccountUpdatedAt(Number.NaN, 123), 123)
+  assert.strictEqual(boundedAccountUpdatedAt(456, Number.POSITIVE_INFINITY), 456)
+  assert.strictEqual(boundedAccountUpdatedAt(Number.NaN, Number.NaN), 0)
+  assert.strictEqual(boundedAccountUpdatedAt(100, 200), 200)
+})

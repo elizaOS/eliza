@@ -443,7 +443,7 @@ function mergeStoredAndProviderAccount(
     ownerBindingId: stored.ownerBindingId ?? providerAccount.ownerBindingId,
     ownerIdentityId: stored.ownerIdentityId ?? providerAccount.ownerIdentityId,
     createdAt: stored.createdAt,
-    updatedAt: Math.max(stored.updatedAt, providerAccount.updatedAt),
+    updatedAt: boundedAccountUpdatedAt(stored.updatedAt, providerAccount.updatedAt),
     metadata: {
       ...(cloneMetadata(providerAccount.metadata) ?? {}),
       ...(cloneMetadata(stored.metadata) ?? {}),
@@ -2209,4 +2209,10 @@ function resolveAccountIdFromParameters(
   }
   const value = context.parameters[policy.accountIdParam]
   return typeof value === "string" && value.trim() ? value.trim() : undefined
+}
+
+export function boundedAccountUpdatedAt(a: number, b: number): number {
+  const left = typeof a === "number" && Number.isFinite(a) ? a : undefined
+  const right = typeof b === "number" && Number.isFinite(b) ? b : undefined
+  return left === undefined ? (right ?? 0) : right === undefined ? left : Math.max(left, right)
 }
