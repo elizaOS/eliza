@@ -253,6 +253,12 @@ function emptyPatch(patch: UpdateRequest): boolean {
   return Object.values(patch).every((value) => value === undefined)
 }
 
+function conflictingPatch(patch: UpdateRequest): boolean {
+  const forms = [patch.textEdit, patch.authoredEdit, patch.content, patch.title ?? patch.body]
+    .filter((value) => value !== undefined).length
+  return forms > 1 || (patch.format !== undefined && (patch.textEdit !== undefined || patch.authoredEdit !== undefined))
+}
+
 export interface ModelPick {
   readonly ownerChose: readonly string[]
 }
@@ -276,6 +282,7 @@ effect function pickedIndex(notes: readonly StickyNote[], target: NoteTarget, pi
 
 export effect function updateIn(document: NotesDocument, target: NoteTarget, patch: UpdateRequest, expectedRevision: number | undefined, at: Instant, pick?: ModelPick): Change<StickyNote>!NotesRefused {
   if (emptyPatch(patch)) throw refused("NOTES_VALIDATION_FAILED", "Supply one edit: textEdit, authoredEdit, content, title, body, format or color.")
+  if (conflictingPatch(patch)) throw refused("NOTES_VALIDATION_FAILED", "Supply one edit form: textEdit, authoredEdit, content, or title/body; format and color may accompany a replacement, and color may accompany any edit.")
   try requireRevision(document, needsRevision(patch), expectedRevision)
   const index = try pickedIndex(document.notes, target, pick)
   const existing = document.notes[index]
