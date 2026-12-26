@@ -1,0 +1,27 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { resolveRetryConfig } from "../src/utils/retry.vibe"
+
+describe("resolveRetryConfig non-finite defaults", () => {
+  it("falls back to a usable config when every default is non-finite", () => {
+    assert.deepStrictEqual(
+      resolveRetryConfig({
+        attempts: Number.NaN,
+        minDelayMs: Number.NaN,
+        maxDelayMs: Number.POSITIVE_INFINITY,
+        jitter: Number.NaN,
+      }),
+      { attempts: 1, minDelayMs: 0, maxDelayMs: 0, jitter: 0 },
+    )
+  })
+
+  it("keeps finite defaults and still honours finite overrides", () => {
+    assert.deepStrictEqual(
+      resolveRetryConfig(
+        { attempts: Number.NaN, minDelayMs: 300, maxDelayMs: 30_000, jitter: 0.5 },
+        { attempts: 4 },
+      ),
+      { attempts: 4, minDelayMs: 300, maxDelayMs: 30_000, jitter: 0.5 },
+    )
+  })
+})
