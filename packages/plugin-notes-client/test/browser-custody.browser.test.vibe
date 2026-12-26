@@ -24,11 +24,27 @@ module browser {
     })
   }
   /** @throws {never} */
+  export function seedDeletedAudio(database: string, ownerDigest: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const opened = indexedDB.open(database, 1)
+      opened.onupgradeneeded = () => opened.result.createObjectStore("audio", { keyPath: "audioId" })
+      opened.onerror = () => reject(opened.error)
+      opened.onsuccess = () => {
+        const tx = opened.result.transaction("audio", "readwrite")
+        tx.oncomplete = () => { opened.result.close(); resolve() }
+        tx.onabort = () => { opened.result.close(); reject(tx.error) }
+        tx.objectStore("audio").add({ audioId: "deleted-capture", noteId: "deleted-note", durationMs: 1000,
+          bytes: Uint8Array.from([3, 5, 7]).buffer, mimeType: "audio/webm", transcript: "", createdAt: 1, deletedAt: 0,
+          recordingSave: { ownerDigest, folderId: null, phase: "committed" } })
+      }
+    })
+  }
+  /** @throws {never} */
   export async function bytes(clip: Blob): Promise<number[]> {
     return Array.from(new Uint8Array(await clip.arrayBuffer()))
   }
 }
-import { bytes, fragment, seedInstalledAudio, unique } from browser
+import { bytes, fragment, seedDeletedAudio, seedInstalledAudio, unique } from browser
 
 describe("Browser Notes custody", () => {
   it("Recovers durable parts and gives their exact note the same bytes once", async () => {
@@ -99,5 +115,13 @@ describe("Browser Notes custody", () => {
     await expect(reopened.purgeCommittedAudio({ ...erase, operationId: unique() })).rejects.toMatchObject({ reason: "unavailable" })
     await expect(reopened.retainPendingAudio(audioId, { ownerDigest: owner, folderId: null },
       { blob: fragment([1, 2, 3]), durationMs: 1000 }, "")).rejects.toMatchObject({ reason: "binding" })
+  })
+
+  it("Refuses audio whose deletedAt is zero instead of returning it", async () => {
+    const owner = "c".repeat(64)
+    const databaseName = "audio-deleted-" + unique()
+    await seedDeletedAudio(databaseName, owner)
+    const store = createNotesAudioStore({ databaseName })
+    await expect(store.audioRecord("deleted-capture", owner)).rejects.toEqual(new NotesAudioRefused({ reason: "unavailable" }))
   })
 })
