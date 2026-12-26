@@ -119,10 +119,15 @@ function parseFlags(args: readonly string[]): ParsedFlags {
       if (eq >= 0) {
         const key = stripped.slice(0, eq);
         const val = stripped.slice(eq + 1);
-        if (!VALUE_FLAGS.has(key)) {
+        if (BOOLEAN_FLAGS.has(key)) {
+          if (val === "true") booleans.add(key);
+          else if (val === "false") booleans.delete(key);
+          else throw new CliUsageError(`--${key} expects true or false (got ${val})`);
+        } else if (!VALUE_FLAGS.has(key)) {
           throw new CliUsageError(`unknown option: --${key}`);
+        } else {
+          pushValue(key, val);
         }
-        pushValue(key, val);
       } else if (VALUE_FLAGS.has(stripped)) {
         const next = args[i + 1];
         if (next === undefined) throw new CliUsageError(`--${stripped} requires a value`);
@@ -458,7 +463,8 @@ export async function runEmulateCommand(
     else err(message);
     return exitCode;
   };
-  const wantsJson = rest.includes("--json");
+  const wantsJson = [...rest].reverse().find((arg) => arg === "--json" || arg.startsWith("--json=")) !== undefined &&
+    [...rest].reverse().find((arg) => arg === "--json" || arg.startsWith("--json=")) !== "--json=false";
 
   let parsed: ParsedFlags;
   try {
