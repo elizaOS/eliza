@@ -364,6 +364,47 @@ export function scriptOf(tool: Tool, args: readonly string[]): string | null {
   return pnpmScript(args).name;
 }
 
+
+/** The argument naming the program an invocation runs: after `exec`/`dlx`, the script of a `run`, or the file a runtime is handed. */
+function invokedIndex(tool: Tool, args: readonly string[]): number {
+  let at = -1;
+  if (tool === "pnpm") {
+    const command = pnpmSubcommand(args);
+    if (command.name === "exec" || command.name === "dlx") {
+      at = args.findIndex((arg, i) => i > command.index && !arg.startsWith("-"));
+    } else {
+      at = pnpmScript(args).index;
+    }
+  } else if (tool === "vsr") {
+    at = args.length && !args[0]!.startsWith("-") ? 0 : -1;
+  } else {
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] === "-p" || args[i] === "--package") i++;
+      else if (!args[i]!.startsWith("-")) { at = i; break; }
+    }
+  }
+  if (at >= 0 && args[at]!.split("/").at(-1) === "env") {
+    let command = -1;
+    for (let i = at + 1; i < args.length; i++) {
+      const arg = args[i]!;
+      if (arg === "-S" || arg === "--split-string" || arg.startsWith("--split-string=")) break;
+      if (ENV_VALUE_FLAGS.has(arg)) i++;
+      else if (arg === "--") { command = i + 1 < args.length ? i + 1 : -1; break; }
+      else if (!arg.startsWith("-") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg)) { command = i; break; }
+    }
+    at = command;
+  }
+  const program = at >= 0 ? args[at]!.split("/").at(-1)!.replace(/\.(?:ts|js|mjs|cjs)$/, "") : "";
+  if (program !== "node" && program !== "bun" && program !== "tsx" && program !== "ts-node") return at;
+  for (let i = at + 1; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "-e" || arg === "--eval" || arg === "-p" || arg === "--print") return -1;
+    if (["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions"].includes(arg)) i++;
+    else if (!arg.startsWith("-")) return i;
+  }
+  return -1;
+}
+
 /** Pure. Decides where one shimmed invocation runs, given the project's requirements lookup. */
 export function route(tool: Tool, args: readonly string[], needsFor: (script: string | null) => Requirements): Route {
   if (tool === "pnpm") {
@@ -374,8 +415,10 @@ export function route(tool: Tool, args: readonly string[], needsFor: (script: st
   }
   if (tool === "vsr" && (args.length === 0 || args[0] === "--help" || args[0] === "-h")) return { where: "runner", command: "help", args: [] };
   if (tool === "vsr" && isRunnerCommand(args[0])) return { where: "runner", command: args[0], args: args.slice(1) };
-  // Managing remote runs (`pnpm exec vibestack remote enable`) and this machine's checkouts (`worktrees`, `clean`) always happens here.
-  if (args.some((arg, i) => /(?:^|\/)(?:vibestack|spec)(?:\.ts|\.js)?$/.test(arg) && LOCAL_COMMANDS.has(args[i + 1] ?? ""))) return { where: "local" };
+  // Managing remote runs (`pnpm exec vibestack remote enable`) and this machine's checkouts (`worktrees`, `clean`) always happens here:
+  // only when vibestack/spec is the program invoked, not an argument some other program is handed.
+  const invoked = invokedIndex(tool, args);
+  if (invoked >= 0 && /(?:^|\/)(?:vibestack|spec)(?:\.ts|\.js)?$/.test(args[invoked]!) && LOCAL_COMMANDS.has(args[invoked + 1] ?? "")) return { where: "local" };
   const script = scriptOf(tool, args);
   if (needsFor(script).local) return { where: "local" };
   const argv = tool === "pnpx" ? ["pnpm", "dlx", ...args] : tool === "vsr" ? [...args] : [tool, ...args];
