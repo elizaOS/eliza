@@ -58,6 +58,8 @@ function trimmed(raw: string): string {
 }
 
 export function extractMailLinks(text: string, maxLinks = 50): { readonly links: GmailLink[]; readonly omitted: number } {
+  // Non-finite bounds keep their old meaning: Infinity is unbounded, NaN (and -Infinity) keeps none.
+  const bound = maxLinks === Number.POSITIVE_INFINITY ? Number.POSITIVE_INFINITY : Number.isFinite(maxLinks) ? Math.max(0, Math.floor(maxLinks)) : 0
   const links: GmailLink[] = []
   const seen = new Set<string>()
   let omitted = 0
@@ -66,7 +68,7 @@ export function extractMailLinks(text: string, maxLinks = 50): { readonly links:
     const link = safeMailLink({ href: raw, text: raw })
     if (link !== null && !seen.has(link.href)) {
       seen.add(link.href)
-      if (links.length < maxLinks) links.push(link)
+      if (links.length < bound) links.push(link)
       else omitted += 1
     }
   }

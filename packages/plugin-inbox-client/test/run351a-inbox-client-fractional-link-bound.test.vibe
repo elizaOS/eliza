@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { extractMailLinks } from "../src/mailbox/links.vibe"
+
+describe("extractMailLinks fractional bound", () => {
+  it.effect("keeps no more mail links than a fractional bound names", effect () => {
+    const text = "https://a.example/1 https://b.example/2 https://c.example/3"
+    try Effect.try(() => {
+      assert.strictEqual(extractMailLinks(text, 1.5).links.length, 1)
+      assert.strictEqual(extractMailLinks(text, 1.5).omitted, 2)
+      assert.strictEqual(extractMailLinks(text, 2).links.length, 2)
+      assert.strictEqual(extractMailLinks(text, Number.POSITIVE_INFINITY).links.length, 3)
+      assert.strictEqual(extractMailLinks(text, Number.POSITIVE_INFINITY).omitted, 0)
+      assert.strictEqual(extractMailLinks(text, Number.NaN).links.length, 0)
+      assert.strictEqual(extractMailLinks(text, Number.NaN).omitted, 3)
+      assert.strictEqual(extractMailLinks(text, -1).links.length, 0)
+    })
+  })
+})
