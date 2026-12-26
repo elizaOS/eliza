@@ -101,7 +101,7 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 }
 
 function normalizeHost(host: string): string {
-  return host.trim().toLowerCase()
+  return host.trim().toLowerCase().replace(/\.$/, "")
 }
 
 function normalizeSha256(value: string): string {
@@ -125,12 +125,13 @@ export function validateOtaUrl(
     problems.push("URL is malformed")
     return problems
   }
-  const loopback = isLoopbackHost(parsed.host)
+  const host = normalizeHost(parsed.host)
+  const loopback = isLoopbackHost(host)
   const schemeAllowed = parsed.protocol === "https" || (parsed.protocol === "http" && allowLoopbackHttp && loopback)
   if (!schemeAllowed) {
     problems.push(`URL must use https (got ${parsed.protocol})`)
   }
-  if (!allowed.has(parsed.host)) {
+  if (!allowed.has(host)) {
     problems.push(`URL host ${parsed.host} is not in allowedHosts`)
   }
   return problems

@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { validateOtaUrl } from "../src/release/manifest.vibe"
+
+it("An ota host is accepted with its root dot", () => {
+  assert.deepStrictEqual(validateOtaUrl("https://example.com./app.apk", ["example.com"]), [])
+  assert.deepStrictEqual(validateOtaUrl("https://example.com/app.apk", ["example.com."]), [])
+  assert.isAbove(validateOtaUrl("https://other.example.net/app.apk", ["example.com"]).length, 0)
+  assert.isAbove(validateOtaUrl("https://example.com../app.apk", ["example.com"]).length, 0)
+  assert.isAbove(validateOtaUrl("https://localhost../app.apk", ["localhost"]).length, 0)
+})
