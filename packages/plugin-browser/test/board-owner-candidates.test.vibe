@@ -1,0 +1,28 @@
+import { assert, it } from "@effect/vitest"
+import { makeWebsiteGoalCoordinator } from "../src/website-goal.vibe"
+
+it.effect("other owners' newer answers do not spend the board candidate limit and evict the owner's answer", () => effect {
+  const coordinator = try makeWebsiteGoalCoordinator()
+  const request = "Check the shipping status for order 42"
+  const contract = coordinator.interpretGoal(request, {
+    segments: [{ text: request, role: "requirement", kind: "read", condition: "Shipping status is shown" }],
+  })
+  const review = coordinator.reviewCompletion(
+    contract!,
+    [{ id: "current", text: "Order 42: Delivered Tuesday" }],
+    { requirements: { g1: { status: "supported", quotes: [{ sourceId: "current", text: "Delivered Tuesday" }] } } },
+    1,
+  )
+  const answer = coordinator.buildObservedAnswer(contract!, review, "https://shop.example/orders/42", "Order 42: Delivered Tuesday")
+  const clock = 10_000_000_000
+  const task = { taskStatus: "active", taskRevision: 3, taskEpoch: 2 }
+  try coordinator.saveResult({ ownerId: "owner-1", taskId: "task-42", task, answer: answer!, revision: 3, epoch: 2, observedAt: clock, clock })
+  for (let i = 0; i < 24; i++) {
+    try coordinator.saveResult({ ownerId: "owner-2", taskId: `task-${100 + i}`, task, answer: answer!, revision: 3, epoch: 2, observedAt: clock + i + 1, clock: clock + i + 1 })
+  }
+  const board = try coordinator.listBoard("owner-1", new Map([["task-42", task]]), new Set(), clock + 100)
+  try Effect.try(() => {
+    assert.strictEqual(board.length, 1)
+    assert.strictEqual(board[0]?.taskId, "task-42")
+  })
+})
