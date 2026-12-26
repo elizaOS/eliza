@@ -95,7 +95,8 @@ export function imageSourceForWire(
       data: uint8ToBase64(input),
     }
   }
-  const match = DATA_IMAGE_RE.exec(input)
+  const trimmed = input.trim()
+  const match = DATA_IMAGE_RE.exec(trimmed)
   if (match) {
     return {
       type: "base64",
@@ -103,13 +104,13 @@ export function imageSourceForWire(
       data: stripBase64Whitespace(match[2]),
     }
   }
-  if (isHttpUrl(input)) {
-    return { type: "url", url: input }
+  if (isHttpUrl(trimmed)) {
+    return { type: "url", url: trimmed }
   }
   return {
     type: "base64",
     media_type: normalizeImageMediaType(mediaType),
-    data: stripBase64Whitespace(input),
+    data: stripBase64Whitespace(trimmed),
   }
 }
 
