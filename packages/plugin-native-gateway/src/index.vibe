@@ -130,8 +130,23 @@ export effect function receiveGatewayEvent(input: unknown) {
   }
 }
 
+function usableGatewayPort(port: number | undefined): boolean {
+  return port === undefined || (Number.isSafeInteger(port) && port >= 1 && port <= 65535)
+}
+
+function withoutUnusableGateways<A extends { readonly port: number; readonly gatewayPort?: number; readonly canvasPort?: number }>(
+  result: { readonly gateways: readonly A[]; readonly status: string },
+) {
+  return {
+    ...result,
+    gateways: result.gateways.filter((gateway) =>
+      usableGatewayPort(gateway.port) && usableGatewayPort(gateway.gatewayPort) && usableGatewayPort(gateway.canvasPort)),
+  }
+}
+
 export effect function discoverGateways(options?: GatewayDiscoveryOptions, port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  const result = try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  return withoutUnusableGateways(result)
 }
 
 export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
@@ -139,7 +154,8 @@ export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
 }
 
 export effect function listDiscoveredGateways(port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
+  const result = try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
+  return withoutUnusableGateways(result)
 }
 
 export effect function observeGatewayEvents(
