@@ -1,0 +1,121 @@
+// spec/core/serviceBuilder.md, "Story: Build independent service classes from a mutable builder"
+//
+// One shared reader for the service words: the type a built
+// service is registered and looked up under, the capability
+// description it advertises, the start and stop callbacks it
+// runs, and the definition object those words arrive in.
+//
+// The decoding follows what each word can do. A service type is
+// an identifier, so it reads trimmed, keeping case, while a type
+// that renders as nothing or carries whitespace, control, bidi
+// or invisible characters inside it is refused, not rewritten
+// into a different service. A description is prose, so it reads
+// trimmed with its inner spacing kept, and only a real string
+// with something visible in it counts. A callback counts only
+// when it is a real function. Fields read from a definition's
+// own fields only, so an inherited or unreadable field is not
+// believed and cannot crash the read.
+//
+// Each site used to read these words bare. A padded, blank,
+// invisible, internal-whitespace or non-string type built
+// verbatim, so the service registered under a type no plain
+// lookup names, and a symbol type crashed the missing-start
+// message. A non-string, blank or invisible description became
+// the capability description verbatim, and a junk description,
+// start or stop overwrote a good one. A truthy non-function
+// start fell through to an untyped TypeError instead of the
+// missing-start error, and a truthy non-function stop crashed
+// stop(). A null definition crashed, inherited definition
+// fields were believed, and a throwing definition getter
+// crashed the read.
+
+const SERVICE_TYPE_MAX_CHARS = 256
+
+// A word must show something: a type made only of marks, format
+// characters or invisible fillers renders as nothing.
+const SERVICE_WORD_INVISIBLE_ONLY =
+  /^[\p{M}\p{C}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]*$/u
+const SERVICE_TYPE_FORBIDDEN =
+  /[\s\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]/u
+const SERVICE_DESCRIPTION_FORBIDDEN =
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\p{Cf}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]/u
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/** A definition's own field, or undefined when absent, inherited or unreadable. */
+export function readServiceOwnField(
+  record: unknown,
+  key: string,
+): unknown {
+  if (!isRecord(record)) return undefined
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key)
+    if (!descriptor || !("value" in descriptor)) return undefined
+    return descriptor.value
+  } catch {
+    return undefined
+  }
+}
+
+/** The type a service is registered under, trimmed and keeping case. */
+export function readServiceTypeWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || trimmed.length > SERVICE_TYPE_MAX_CHARS
+    || SERVICE_WORD_INVISIBLE_ONLY.test(trimmed)
+    || SERVICE_TYPE_FORBIDDEN.test(trimmed)
+  ) {
+    return undefined
+  }
+  return trimmed
+}
+
+/** A description reads trimmed; blank or invisible prose is none. */
+export function readServiceDescriptionWord(
+  value: unknown,
+): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  if (
+    trimmed.length === 0
+    || SERVICE_WORD_INVISIBLE_ONLY.test(trimmed)
+    || SERVICE_DESCRIPTION_FORBIDDEN.test(trimmed)
+  ) {
+    return undefined
+  }
+  return trimmed
+}
+
+/** A start or stop callback counts only when it is a real function. */
+export function readServiceCallback<T>(value: unknown): T | undefined {
+  return typeof value === "function" ? (value as T) : undefined
+}
+
+/** The service words a definition carries, each read once. */
+export function readServiceDefinitionWords<TStart, TStop>(
+  definition: unknown,
+): {
+  serviceType: string | undefined
+  description: string | undefined
+  start: TStart | undefined
+  stop: TStop | undefined
+} {
+  return {
+    serviceType: readServiceTypeWord(
+      readServiceOwnField(definition, "serviceType"),
+    ),
+    description: readServiceDescriptionWord(
+      readServiceOwnField(definition, "description"),
+    ),
+    start: readServiceCallback<TStart>(
+      readServiceOwnField(definition, "start"),
+    ),
+    stop: readServiceCallback<TStop>(
+      readServiceOwnField(definition, "stop"),
+    ),
+  }
+}
