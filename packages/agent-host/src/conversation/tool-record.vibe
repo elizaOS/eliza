@@ -211,13 +211,19 @@ export function compactToolSearchContent(content: string, maxBytes = maxToolSear
   const record = parsed as Record<string, unknown>
   if (Array.isArray(record.results)) {
     const compactResults = compactSearchEntries(record.results)
-    const compact = JSON.stringify({
+    const render = (results: Record<string, unknown>[]) => JSON.stringify({
       ...(typeof record.query === "string" ? { query: record.query } : {}),
       ...(typeof record.kind === "string" ? { kind: record.kind } : {}),
       count: typeof record.count === "number" ? record.count : compactResults.length,
       compacted: true,
-      results: compactResults,
+      results,
     })
+    let kept = compactResults
+    let compact = render(kept)
+    while (kept.length > 0 && utf8ByteLength(compact) > maxBytes) {
+      kept = kept.slice(0, -1)
+      compact = render(kept)
+    }
     return utf8ByteLength(compact) < utf8ByteLength(content) ? compact : content
   }
   const data = typeof record.data === "object" && record.data !== null && !Array.isArray(record.data)
@@ -233,23 +239,31 @@ export function compactToolSearchContent(content: string, maxBytes = maxToolSear
     const query = typeof data?.query === "string" ? data.query : typeof textRecord?.query === "string" ? textRecord.query : undefined
     const kind = typeof data?.kind === "string" ? data.kind : typeof textRecord?.kind === "string" ? textRecord.kind : undefined
     const count = typeof data?.count === "number" ? data.count : typeof textRecord?.count === "number" ? textRecord.count : compactResults.length
-    const compactBody = {
-      ...(query === undefined ? {} : { query }),
-      ...(kind === undefined ? {} : { kind }),
-      count,
-      compacted: true,
-      results: compactResults,
+    const render = (results: Record<string, unknown>[]) => {
+      const compactBody = {
+        ...(query === undefined ? {} : { query }),
+        ...(kind === undefined ? {} : { kind }),
+        count,
+        compacted: true,
+        results,
+      }
+      return JSON.stringify({
+        ...record,
+        text: JSON.stringify(compactBody),
+        ...(data === undefined ? {} : {
+          data: {
+            ...(data.readOnlyOperation === true ? { readOnlyOperation: true } : {}),
+            ...compactBody,
+          },
+        }),
+      })
     }
-    const compact = JSON.stringify({
-      ...record,
-      text: JSON.stringify(compactBody),
-      ...(data === undefined ? {} : {
-        data: {
-          ...(data.readOnlyOperation === true ? { readOnlyOperation: true } : {}),
-          ...compactBody,
-        },
-      }),
-    })
+    let kept = compactResults
+    let compact = render(kept)
+    while (kept.length > 0 && utf8ByteLength(compact) > maxBytes) {
+      kept = kept.slice(0, -1)
+      compact = render(kept)
+    }
     return utf8ByteLength(compact) < utf8ByteLength(content) ? compact : content
   }
   return content
