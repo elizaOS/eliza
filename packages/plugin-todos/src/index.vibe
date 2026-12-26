@@ -199,7 +199,7 @@ export effect function confirmClearTodos(ownerId: string, key: string, affirmed:
 
 function parseTarget(target: string, state: Todos): { readonly content: string; readonly todoId: number } {
   const trimmed = target.trim()
-  const refMatch = /^t-(\d+)$/u.exec(trimmed)
+  const refMatch = /^t-(\d+)$/iu.exec(trimmed)
   if (refMatch) {
     const parsed = Number(refMatch[1])
     if (Number.isSafeInteger(parsed) && parsed > 0) return { content: `t-${parsed}`, todoId: parsed }
