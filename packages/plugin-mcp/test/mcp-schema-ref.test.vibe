@@ -1,0 +1,34 @@
+// spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"
+import { assert, it } from "@effect/vitest"
+import { mcpToolParameters } from "../src/schema.vibe"
+
+it('a parameter written as a local $ref keeps the shape it names (spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth")', () => {
+  const [address, label, tree, external] = mcpToolParameters({
+    type: "object",
+    $defs: {
+      Address: { type: "object", description: "Where to send it", properties: { street: { type: "string" }, zip: { $ref: "#/$defs/Zip" } }, required: ["street"] },
+      Zip: { type: "string" },
+      Node: { type: "object", properties: { value: { type: "string" }, child: { $ref: "#/$defs/Node" } }, required: ["value"] },
+    },
+    properties: {
+      address: { $ref: "#/$defs/Address" },
+      label: { $ref: "#/$defs/Zip", description: "Printed label" },
+      tree: { $ref: "#/$defs/Node" },
+      external: { $ref: "https://example.com/schemas.json#/Thing" },
+    },
+    required: ["address"],
+  })
+  assert.deepStrictEqual(address?.schema, {
+    type: "object",
+    properties: { street: { type: "string" }, zip: { type: "string" } },
+    required: ["street"],
+    additionalProperties: true,
+  })
+  assert.strictEqual(address?.description, "Where to send it")
+  assert.strictEqual(address?.required, true)
+  assert.deepStrictEqual(label?.schema, { type: "string" })
+  assert.strictEqual(label?.description, "Printed label")
+  assert.strictEqual(tree?.schema.type, "object")
+  assert.ok(Array.isArray(tree?.schema.properties?.child?.anyOf))
+  assert.ok(Array.isArray(external?.schema.anyOf))
+})
