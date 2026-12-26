@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedAvailabilityPauseMs } from "../src/client/availability-review.vibe"
+
+it("NaN availability pause falls back to no pause", () => {
+  assert.strictEqual(boundedAvailabilityPauseMs(Number.NaN), 0)
+  assert.strictEqual(boundedAvailabilityPauseMs(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedAvailabilityPauseMs(undefined), 0)
+  assert.strictEqual(boundedAvailabilityPauseMs(300), 300)
+  assert.strictEqual(boundedAvailabilityPauseMs(0), 0)
+})

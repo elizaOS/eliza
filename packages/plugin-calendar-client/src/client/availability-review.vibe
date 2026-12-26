@@ -47,7 +47,7 @@ error ReviewStopped { outcome: AvailabilityOutcome }
 error ContextChanged
 
 export effect function abortablePause(milliseconds: number): void!! {
-  try sleep(Duration.millis(milliseconds))
+  try sleep(Duration.millis(boundedAvailabilityPauseMs(milliseconds)))
 }
 
 function label(value: unknown, fallback: string): string {
@@ -154,4 +154,8 @@ export effect function executeCalendarAvailability(provider: AvailabilityProvide
     when ReviewStopped: error.outcome;
     default: failed("The phone, calendars or connection changed before this availability check finished.");
   }
+}
+
+export function boundedAvailabilityPauseMs(milliseconds: number | undefined): number {
+  return typeof milliseconds === "number" && Number.isFinite(milliseconds) ? milliseconds : 0
 }
