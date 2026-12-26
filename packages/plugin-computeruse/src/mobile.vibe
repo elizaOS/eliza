@@ -1,5 +1,6 @@
 // spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
 import type { SceneAxNode } from "./types.vibe"
+import { compareComputerUseName } from "./name-order.vibe"
 
 export const ANDROID_BRIDGE_JS_NAME = "__ELIZA_ANDROID_COMPUTERUSE__"
 export const ANDROID_DEFAULT_FPS = 2
@@ -234,7 +235,7 @@ export function unregisterOcrProvider(name: string, scope?: object): void {
 export function listOcrProviders(scope?: object): OcrProvider[] {
   const providers = scope ? mobileStateByScope.get(scope)?.ocrProviders : undefined
   if (!providers) return []
-  return [...providers.values()].sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name))
+  return [...providers.values()].sort((a, b) => b.priority - a.priority || compareComputerUseName(a.name, b.name))
 }
 
 export function selectOcrProvider(scope?: object): OcrProvider | undefined {
