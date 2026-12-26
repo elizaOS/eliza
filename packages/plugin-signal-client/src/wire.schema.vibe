@@ -96,8 +96,10 @@ export const SignalMessageWire = Schema.Struct({
   forwarded: Schema.optionalKey(Schema.Boolean),
 })
 
+const MemberText = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""))
+
 export const SignalGroupMemberWire = Schema.Struct({
-  aci: Text,
+  aci: MemberText,
   name: Schema.optionalKey(Text),
   phone: Schema.optionalKey(Text),
   role: Schema.Literals(["member", "admin"]),
