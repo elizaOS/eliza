@@ -733,6 +733,15 @@ export function sanitizeObservationForPlanner(
   };
 }
 
+// A word the snapshot carries (a control consequence, a dark-pattern
+// kind) reads a label table only when the table itself names it: an
+// inherited Object member name ("constructor", "toString",
+// "__proto__" and their kin) is an unlisted word like any other, so
+// the caller's fallback for unlisted words stays reachable instead
+// of a function or the prototype object rendering in its place.
+const readLabelWord = (table, word) =>
+  Object.hasOwn(table, word) ? table[word] : undefined;
+
 const COMPACT_CONSEQUENCE = {
   observe: "obs",
   navigate: "nav",
@@ -771,7 +780,7 @@ const controlNavSignature = (c) =>
 
 const formatControlLine = (c, pageOrigin, tableCoveredRefs) => {
   const kind = compactControlKind(c);
-  const cons = COMPACT_CONSEQUENCE[c.consequence] ?? c.consequence ?? "nav";
+  const cons = readLabelWord(COMPACT_CONSEQUENCE, c.consequence) ?? c.consequence ?? "nav";
   const parts = [`${c.ref} ${kind}[${cons}]`];
   if (c.label) parts.push(`"${c.label}"`);
   const flags = [];
@@ -3468,7 +3477,7 @@ const formatDarkPatternBadge = (darkPatterns) => {
   if (!Array.isArray(darkPatterns) || darkPatterns.length === 0) return undefined;
   const first = darkPatterns[0];
   const kind = typeof first === "string" ? first : first?.kind;
-  return DARK_PATTERN_LABELS[kind] ?? (kind ? `Trap: ${kind}` : undefined);
+  return readLabelWord(DARK_PATTERN_LABELS, kind) ?? (kind ? `Trap: ${kind}` : undefined);
 };
 
 const calmActionTag = (actionKind) => {
