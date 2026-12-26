@@ -1153,12 +1153,14 @@ function httpChatMethods(ctx: HttpServiceCtx): Pick<
       })
     },
     search(text, chat, cursor, limit) {
-      const needle = text.toLowerCase()
+      const needle = text.trim().toLowerCase()
+      if (needle === "") return Promise.resolve({ messages: [], chats: [], cursor: "" })
       const hits: SignalMessage[] = []
       for (const [chatId, rows] of state.messages.entries()) {
         if (chat !== "" && chatId !== chat) continue
         for (const msg of rows) if (msg.deletedForMe !== true && msg.text.toLowerCase().includes(needle)) hits.push(msg)
       }
+      hits.sort((a, b) => b.timestamp - a.timestamp || b.id - a.id)
       const page = paginateSlice(hits, cursor, limit)
       const matchedChats = [...new Set(page.items.map((m) => m.chat))].flatMap((id) => { const f = state.chats.get(id); return f === undefined ? [] : [f] })
       return Promise.resolve({ messages: page.items, chats: matchedChats, cursor: page.cursor })
