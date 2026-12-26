@@ -79,7 +79,7 @@ import {
   slashRoleAllowed,
   type SlashCommandRole,
 } from "./commands.vibe"
-import { DiscordGroupCoordinator } from "./coordination.vibe"
+import { DiscordGroupCoordinator, getGroupCoordinationConfig } from "./coordination.vibe"
 import {
   executeGuildManagement,
   requiredDiscordPermissionForOperation,
@@ -691,7 +691,7 @@ export class DiscordService extends Service {
   readonly sessions = new DiscordSessionController()
   readonly drainRegistry: DiscordTurnDrainRegistry = createTurnDrainRegistry()
   readonly turnTracker = new DiscordTurnStateTracker()
-  readonly coordinator = new DiscordGroupCoordinator()
+  readonly coordinator: DiscordGroupCoordinator
   readonly dmRegistry: DmChannelRegistry
   readonly voice: VoiceManager
   readonly attachments: AttachmentManager
@@ -704,6 +704,9 @@ export class DiscordService extends Service {
 
   constructor(runtime?: IAgentRuntime) {
     super(runtime)
+    this.coordinator = new DiscordGroupCoordinator(
+      runtime ? getGroupCoordinationConfig(runtime).botReplyBudget : undefined,
+    )
     this.dmRegistry = new DmChannelRegistry()
     this.voice = new VoiceManager(runtime as IAgentRuntime)
     this.attachments = new AttachmentManager(runtime as IAgentRuntime)
