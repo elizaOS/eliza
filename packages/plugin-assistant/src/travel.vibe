@@ -89,7 +89,7 @@ function travelPrompt(text: string, today: string | undefined): string {
 }
 
 const navigationHomePhrasePattern = /\b(?:go|going|take\s+me|bring\s+me|get\s+me|head(?:ing)?|navigat(?:e|ing)|driv(?:e|ing)|walk(?:ing)?|bik(?:e|ing)|cycl(?:e|ing)|directions?(?:\s+to)?|route(?:\s+to)?|way)\s+(?:back\s+home|home\s+now)\b/giu
-const travelCuePattern = /\b(?:travel(?:l?ing|ed|s)?|trip|vacation|holiday|flight|flying|flew|away|out\s+of\s+(?:town|office)|ooo|i['\u2019]?m\s+out|out\s+for\s+a\s+while|back\s+(?:home|in\s+(?:town|the\s+office)|from)|returned|returning|home\s+now|leaving\s+for|heading\s+(?:to|out)|abroad|overseas)\b/iu
+const travelCuePattern = /\b(?:travel(?:l?ing|l?ed|s)?|trip|vacation(?:ing|ed|s)?|holiday|flight|flying|flew|away|out\s+of\s+(?:town|office)|ooo|i['\u2019]?m\s+out|out\s+for\s+a\s+while|back\s+(?:home|in\s+(?:town|the\s+office)|from)|returned|returning|home\s+now|leaving\s+for|heading\s+(?:to|out)|abroad|overseas)\b/iu
 
 function hasOwnerTravelCue(text: string): boolean {
   return travelCuePattern.test(text.replace(navigationHomePhrasePattern, " "))
