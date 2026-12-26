@@ -1,0 +1,14 @@
+// spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"
+import { assert, it } from "@effect/vitest"
+import { relationshipsContextProvider, RelationshipsService } from "../src/index.vibe"
+
+it("a runtime that cannot answer scopes the graph by the agent", async () => {
+  const unreadable = { agentId: "agent-1415", getSetting: () => { throw new Error("down") } } as never
+  void new RelationshipsService(unreadable)
+  const context = await relationshipsContextProvider.get(unreadable, {} as never, { values: {}, data: {}, text: "" })
+  assert.strictEqual(context.text, "")
+  const unconfigured = { agentId: "agent-1415", getSetting: () => "" } as never
+  void new RelationshipsService(unconfigured)
+  const blank = await relationshipsContextProvider.get(unconfigured, {} as never, { values: {}, data: {}, text: "" })
+  assert.strictEqual(blank.text, "")
+})
