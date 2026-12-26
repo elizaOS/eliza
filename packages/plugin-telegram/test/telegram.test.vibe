@@ -5,6 +5,7 @@ import { admitRoute, turnNotes, type ModuleContext } from "@elizaos/agent-host"
 import { chatListScreen, conversationScreen, MessageMediaDataWire, telegramAccountClient, telegramAccountEvent, telegramMediaMaxBytes, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
 import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, mtcuteTelegram, telegramAccountModuleWith, verifyTelegramWebhookSecret } from "../src/index.vibe"
 import { host as telegramHostSender } from "../src/senders.auth.vibe"
+import { extractReplyMarkup } from "../src/account/rich-content.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 
@@ -1002,4 +1003,20 @@ it.effect('Bot API webhook secret verification, monotonic offset deduplication, 
   assert.isTrue(try registry.step("cred-1", { type: "terminateTelegramPoller", claim: firstClaim! }, telegramHostSender))
   const secondClaim = try registry.claim("cred-1", { instanceId: "p-2", ownerId: "owner", accountId: "bot", mode: "TelegramStandalone" }, telegramHostSender)
   try Effect.try(() => assert.strictEqual(secondClaim?.generation, 2))
+})
+
+it.effect('Copy and user-profile inline buttons survive account message extraction (spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")', () => effect {
+  try Effect.try(() => {
+    const markup = extractReplyMarkup({
+      _: "replyInlineMarkup",
+      rows: [{ _: "keyboardButtonRow", buttons: [
+        { _: "keyboardInlineButton", text: "Copy code", type: { _: "inlineButtonTypeCopy", copyText: "PROMO-2026" } },
+        { _: "keyboardInlineButton", text: "Profile", type: { _: "inlineButtonTypeUserProfile", userId: 424242 } },
+      ] }],
+    } as never)
+    assert.deepStrictEqual(markup, { kind: "inline", rows: [[
+      { kind: "copy", text: "Copy code", copyText: "PROMO-2026" },
+      { kind: "userProfile", text: "Profile", userId: 424242 },
+    ]] })
+  })
 })
