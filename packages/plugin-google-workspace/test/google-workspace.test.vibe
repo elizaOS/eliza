@@ -357,4 +357,26 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(badRes.status, 403)
       })
   }))
+
+  it.live('keeps a connected account when a reconnect authorize endpoint is invalid', () => withLoopbackWorkspace(({ server, svc }) => effect {
+      const started = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", { redirectUri: "http://127.0.0.1/callback", scopes: ["GmailRead"] }))
+      const connected = try tryPromise(() => svc.completeConnect(OWNER_ID, "work", { state: started.state, code: "auth-code-123", redirectUri: "http://127.0.0.1/callback" }))
+      try Effect.try(() => {
+        assert.strictEqual(connected.phase, "Connected")
+        assert.strictEqual(connected.credentialEpoch, 2)
+      })
+      svc.setEndpoints({ oauthAuthorizeUrl: "not a url" })
+      const refused = (tryPromise({
+        try: () => svc.beginConnect(OWNER_ID, "work", { redirectUri: "http://127.0.0.1/callback", scopes: ["GmailRead"] }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.strictEqual(refused, "refused")
+        assert.strictEqual(svc.currentConnection(OWNER_ID, "work").phase, "Connected")
+        assert.strictEqual(svc.currentConnection(OWNER_ID, "work").credentialEpoch, 2)
+        assert.strictEqual(svc.listConnectedAccounts(OWNER_ID).length, 1)
+        assert.isDefined(svc.resolveAuthorizedToken(OWNER_ID, "work", 2, ["GmailRead"]))
+      })
+      svc.setEndpoints(loopbackEndpoints(server.origin))
+  }))
 })
