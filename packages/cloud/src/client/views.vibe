@@ -9,6 +9,7 @@ import {
 } from "../../gen/cloud__client.effect.vibe"
 import type { Micros, Millis } from "../../gen/cloud__shared__types.effect.vibe"
 import { CloudError, type CloudFailure } from "./errors.vibe"
+import { identifierWordPattern } from "./identifier-words.vibe"
 
 export type { PlanAdmission, PlanView }
 export { planAdmission }
@@ -16,7 +17,7 @@ export { planAdmission }
 const millis = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const micros = Schema.Int
 const revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-const id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
+const id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.isPattern(identifierWordPattern))
 
 const wirePlanKeySchema = Schema.Literals(["free", "plus_monthly", "pro_monthly"])
 const paidWirePlanKeySchema = Schema.Literals(["plus_monthly", "pro_monthly"])

@@ -1,0 +1,22 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"; spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"
+import { assert, describe, it } from "@effect/vitest"
+import { identifierWordPattern, readIdentifierWord } from "../src/client/identifier-words.vibe"
+
+describe("cloud identifier words", () => {
+  it("reads shipped snapshot, grant, subscription, command and entitlement identifiers exactly, case preserved", () => {
+    for (const value of ["grant-1", "sub_ABC123", "cmd-0001", "quote_9", "sess-42", "plus_monthly", "acct-owner-1", "org-1", "key-2026-01", "00000000-0000-0000-0000-000000000301", "café-1"]) {
+      assert.strictEqual(readIdentifierWord(value), value)
+      assert.isTrue(identifierWordPattern.test(value), value)
+    }
+  })
+
+  it("refuses respelled identifiers instead of reading them as another account, grant or command", () => {
+    for (const value of ["\u200b", " grant-1", "grant-1 ", "grant 1", "\u00a0grant-1", "grant-1\ufeff", "\u2003sub_1", "sub_1\u3000", "ada\u200b", "org\u202e1", "a\u0085da", "a\u0001da", "a\u007fda", "", " ", "\u00a0"]) {
+      assert.strictEqual(readIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(identifierWordPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readIdentifierWord(42), undefined)
+    assert.strictEqual(readIdentifierWord(null), undefined)
+    assert.strictEqual(readIdentifierWord(undefined), undefined)
+  })
+})
