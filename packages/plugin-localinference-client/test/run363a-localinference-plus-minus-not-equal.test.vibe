@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { spokenForm } from "../src/screen/speech-text.vibe"
+
+describe("spokenForm plus-minus and not-equal signs", () => {
+  it.effect("says a plus-minus or not-equal sign in words", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(spokenForm("It is 5 ± 2."), "It is 5 plus or minus 2.")
+      assert.strictEqual(spokenForm("x ≠ y"), "x is not equal to y")
+    })
+  })
+})
