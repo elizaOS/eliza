@@ -1,0 +1,27 @@
+// spec/x/threads.md, "Duplicate detection catches exact repeats and 90% word-overlap posts while page limits stay within endpoint bounds"
+import { assert, it } from "@effect/vitest"
+import { isDuplicateTweetText, xDuplicateText } from "../src/limits-and-text.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(xDuplicateText("\u200b"), undefined)
+  assert.strictEqual(xDuplicateText("\u2800"), undefined)
+  assert.strictEqual(xDuplicateText("\uFFFC"), undefined)
+  assert.strictEqual(xDuplicateText("\u{16FE4}"), undefined)
+  assert.strictEqual(xDuplicateText("\u11A7"), undefined)
+  assert.strictEqual(xDuplicateText("\u11FF"), undefined)
+  assert.strictEqual(xDuplicateText("\u0301"), undefined)
+  assert.strictEqual(xDuplicateText("\uFFFF"), undefined)
+  assert.strictEqual(xDuplicateText("\uD800"), undefined)
+  assert.strictEqual(xDuplicateText("\uE000"), undefined)
+  assert.strictEqual(xDuplicateText("\u0378"), undefined)
+  assert.strictEqual(xDuplicateText("e\u0301"), "e\u0301")
+  assert.strictEqual(xDuplicateText("report\u200b"), "report")
+  assert.strictEqual(xDuplicateText("Ana \u0301"), "Ana")
+})
+
+it("call no blank-rendering post a duplicate", () => {
+  assert.strictEqual(isDuplicateTweetText("\u200b", ["\u200b", "hello world"]), false)
+  assert.strictEqual(isDuplicateTweetText("hello world", ["\u11A7", "hello world"]), true)
+  assert.strictEqual(isDuplicateTweetText("hello world", ["\u200b"]), false)
+  assert.strictEqual(isDuplicateTweetText("hello\u200bworld", ["helloworld"]), true)
+})
