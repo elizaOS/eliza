@@ -851,11 +851,15 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const route = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk" })
   const secondRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 2 })
   const thirdRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 3 })
+  const bodiesBeforeInvalidRoutes = bodies.length
   const fractionalRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 2.5 })
   const zeroRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 0 })
   const negativeRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: -1 })
   const nanRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: NaN })
   const stringRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: "2" })
+  const invalidRouteCalls = bodies.length - bodiesBeforeInvalidRoutes
+  const fromHereSecondRoute = try act("MAPS_ROUTE", recent, { destination: "Coit Tower", useCurrentLocation: true, travelMode: "walk", routeIndex: 2 })
+  const fromHereThirdRoute = try act("MAPS_ROUTE", recent, { destination: "Coit Tower", useCurrentLocation: true, travelMode: "walk", routeIndex: 3 })
   const emptyRoutes = linkFake()
   const noRoutesLink: MapsCloudLink = {
     async request(request) {
@@ -930,6 +934,9 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     negativeRoute: [negativeRoute.success, negativeRoute.text, (negativeRoute.data as { readonly code?: string }).code],
     nanRoute: [nanRoute.success, nanRoute.text, (nanRoute.data as { readonly code?: string }).code],
     stringRoute: [stringRoute.success, stringRoute.text, (stringRoute.data as { readonly code?: string }).code],
+    invalidRouteCalls,
+    fromHereSecondRoute: [fromHereSecondRoute.success, (fromHereSecondRoute.data as { readonly routeIndex?: number }).routeIndex, (fromHereSecondRoute.data as { readonly durationSeconds?: number }).durationSeconds, (fromHereSecondRoute.text ?? "").includes("24 min")],
+    fromHereThirdRoute: [fromHereThirdRoute.success, fromHereThirdRoute.text, (fromHereThirdRoute.data as { readonly code?: string }).code],
     noRoute: [noRoute.success, noRoute.text, (noRoute.data as { readonly code?: string }).code],
     noRouteIndexed: [noRouteIndexed.success, noRouteIndexed.text, (noRouteIndexed.data as { readonly code?: string }).code],
     routeCased: [routeCased.success, (routeCased.data as { readonly travelMode?: string }).travelMode, routeUnsupportedCased.success, (routeUnsupportedCased.data as { readonly code?: string }).code],
@@ -975,11 +982,14 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     route: [true, true, true, [["No live traffic."]]],
     secondRoute: [true, 2, true, false],
     thirdRoute: [false, "Route 3 is not available; this trip has only 2 routes.", "unsupported"],
-    fractionalRoute: [false, "Route 2.5 is not available; this trip has only 2 routes.", "unsupported"],
-    zeroRoute: [false, "Route 0 is not available; this trip has only 2 routes.", "unsupported"],
-    negativeRoute: [false, "Route -1 is not available; this trip has only 2 routes.", "unsupported"],
-    nanRoute: [false, "Route NaN is not available; this trip has only 2 routes.", "unsupported"],
-    stringRoute: [false, "Route \"2\" is not available; this trip has only 2 routes.", "unsupported"],
+    fractionalRoute: [false, "Route 2.5 is not available; routeIndex must be a whole number starting at 1 (1 = recommended).", "unsupported"],
+    zeroRoute: [false, "Route 0 is not available; routeIndex must be a whole number starting at 1 (1 = recommended).", "unsupported"],
+    negativeRoute: [false, "Route -1 is not available; routeIndex must be a whole number starting at 1 (1 = recommended).", "unsupported"],
+    nanRoute: [false, "Route NaN is not available; routeIndex must be a whole number starting at 1 (1 = recommended).", "unsupported"],
+    stringRoute: [false, "Route \"2\" is not available; routeIndex must be a whole number starting at 1 (1 = recommended).", "unsupported"],
+    invalidRouteCalls: 0,
+    fromHereSecondRoute: [true, 2, 1440, true],
+    fromHereThirdRoute: [false, "Route 3 is not available; this trip has only 2 routes.", "unsupported"],
     noRoute: [false, "Maps got an answer it couldn't use. Try again in a moment.", "invalid-response"],
     noRouteIndexed: [false, "Maps got an answer it couldn't use. Try again in a moment.", "invalid-response"],
     routeCased: [true, "walk", false, "unsupported"],
