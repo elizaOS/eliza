@@ -243,6 +243,18 @@ function loadAllRecords(root: string): Array<{ readonly filePath: string; readon
   return items.sort((a, b) => a.record.service.localeCompare(b.record.service));
 }
 
+/** True when a tracked process still matches the manifest entry it would be reused for. */
+export function emulatorRecordMatchesEntry(
+  record: Pick<ManagedEmulatorProcess, "startCommand" | "baseUrlEnv" | "port">,
+  entry: Pick<EmulatorEntry, "startCommand" | "baseUrlEnv" | "port">,
+): boolean {
+  return (
+    record.startCommand === entry.startCommand
+    && record.baseUrlEnv === entry.baseUrlEnv
+    && record.port === entry.port
+  );
+}
+
 async function startSingleEmulator(
   resolvedRoot: string,
   entry: EmulatorEntry,
@@ -254,11 +266,20 @@ async function startSingleEmulator(
   }
   const pidPath = pidFileFor(resolvedRoot, entry.service);
   const existing = readProcessRecord(pidPath);
-  if (existing && isPidAlive(existing.pid)) {
-    const healthy = await probeReadiness(existing.port, existing.healthPath, fetchImpl);
-    return { ...existing, running: true, healthy, alreadyRunning: true };
+  if (existing && isPidAlive(existing.pid) && emulatorRecordMatchesEntry(existing, entry)) {
+    const healthy = await probeReadiness(entry.port, entry.healthPath, fetchImpl);
+    const url = urlForEntry(entry);
+    return {
+      ...existing,
+      ...(entry.healthPath ? { healthPath: entry.healthPath } : {}),
+      ...(url ? { url } : {}),
+      running: true,
+      healthy,
+      alreadyRunning: true,
+    };
   }
   if (existing) {
+    if (isPidAlive(existing.pid)) await terminatePid(existing.pid, 1_500);
     fs.rmSync(pidPath, { force: true });
   }
 
