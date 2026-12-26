@@ -10,6 +10,7 @@ import {
   decodeGoogleFitPayload,
   decodeHealthConnectPayload,
   healthPlugin,
+  healthRoutes,
   healthSummaryAction,
   healthSummaryProvider,
   inMemoryHealthConnectorLayer,
@@ -413,6 +414,13 @@ describe("Health connectors, interval summaries, and screen-time classification 
       query: new Map(),
       body: { provider: "unknown", payload: {} },
     }))
+    const variantIngest = try tryPromise(() => ingestRoute!.handler({
+      parameters: new Map(),
+      query: new Map(),
+      body: { provider: " Apple-Health ", payload: { samples: [{ type: "HKCategoryTypeIdentifierSleepAnalysis", value: "asleepCore", startDate: Date.UTC(2026, 2, 15, 1, 0, 0), endDate: Date.UTC(2026, 2, 15, 8, 30, 0), sourceName: "Apple Watch" }] } },
+    }))
+    const brokenRoutes = healthRoutes(async () => { throw new Error("store unavailable") })
+    const brokenReplies = try tryPromise(() => Promise.all(brokenRoutes.map((route) => route.handler({ parameters: new Map(), query: new Map(), body: undefined }))))
     const summaryReply = try tryPromise(() => summaryRoute!.handler({
       parameters: new Map(),
       query: new Map([["day", "2026-03-15"], ["timeZone", "UTC"]]),
@@ -463,6 +471,8 @@ describe("Health connectors, interval summaries, and screen-time classification 
     try Effect.try(() => {
       assert.strictEqual(ingestReply.status, 201)
       assert.strictEqual(badIngest.status, 400)
+      assert.strictEqual(variantIngest.status, 201)
+      assert.deepStrictEqual(brokenReplies.map((reply) => reply.status), [503, 503, 503])
       assert.strictEqual(summaryReply.status, 200)
       assert.strictEqual(screenReply.status, 200)
       assert.strictEqual(badWindowReply.status, 400)
