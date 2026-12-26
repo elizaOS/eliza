@@ -1,0 +1,60 @@
+// spec/core/taskDrain.md, "Story: Reconcile a reusable drain and retire its persisted task"
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import { TaskDrain } from "../src/utils/task-scheduling.vibe"
+
+describe("TaskDrain disposal", () => {
+  it("does not drain through the registered worker after disposal", async () => {
+    let calls = 0
+    let execute: ((runtime: IAgentRuntime) => Promise<unknown>) | undefined
+    const taskId = "00000000-0000-4000-8000-0000000000e1" as UUID
+    const runtime = {
+      agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+      registerTaskWorker: (worker: { execute: (runtime: IAgentRuntime) => Promise<unknown> }) => {
+        execute = worker.execute
+      },
+      getTasksByName: async () => [],
+      createTask: async () => taskId,
+      deleteTask: async () => undefined,
+    } as unknown as IAgentRuntime
+    const drain = new TaskDrain({
+      taskName: "DISPOSED_WORKER_DRAIN",
+      intervalMs: 5_000,
+      onDrain: async () => {
+        calls += 1
+        return 1
+      },
+    })
+    await drain.start(runtime)
+    assert.isDefined(execute)
+    await drain.dispose(runtime)
+    await execute?.(runtime)
+    assert.strictEqual(calls, 0)
+  })
+
+  it("does not write a new interval after disposal", async () => {
+    let updates = 0
+    const taskId = "00000000-0000-4000-8000-0000000000e2" as UUID
+    const runtime = {
+      agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+      registerTaskWorker: () => undefined,
+      getTasksByName: async () => [],
+      createTask: async () => taskId,
+      getTask: async () => ({ metadata: { updateInterval: 5_000, baseInterval: 5_000 } }),
+      updateTask: async () => {
+        updates += 1
+      },
+    } as unknown as IAgentRuntime
+    const drain = new TaskDrain({
+      taskName: "DISPOSED_INTERVAL_DRAIN",
+      intervalMs: 5_000,
+      onDrain: async () => undefined,
+    })
+    await drain.start(runtime)
+    await drain.dispose(runtime)
+    await drain.updateInterval(runtime, 9_000)
+    assert.strictEqual(updates, 0)
+    assert.strictEqual(drain.getIntervalMs(), 5_000)
+  })
+})

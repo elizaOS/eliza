@@ -133,6 +133,7 @@ function matchesTask(state: DrainState, t: Task, agentId: string): boolean {
 }
 
 effect function drainOnce(state: DrainState, onDrain: NonNullable<TaskDrainOptions["onDrain"]>, rt: IAgentRuntime) {
+  if (state.disposed) return undefined
   const processed = try foreign<number | void>(() => onDrain(rt))
   if (state.idleIntervalMs === undefined || typeof processed !== "number") return undefined
   return { nextInterval: processed > 0 ? state.intervalMs : state.idleIntervalMs }
@@ -187,6 +188,7 @@ effect function ensureTask(drain: TaskDrain, runtime: IAgentRuntime) {
 
 export effect function updateTaskDrainInterval(drain: TaskDrain, runtime: IAgentRuntime, newIntervalMs: number) {
   const state = drain.state
+  if (state.disposed) return
   state.intervalMs = newIntervalMs
   const taskId = state.taskId
   if (!taskId || typeof runtime.getTask !== "function" || typeof runtime.updateTask !== "function") return
