@@ -252,7 +252,7 @@ export effect function followListedWorkflow(owner: number, row: number): void!!(
     try ignore(machine.send({ type: "closeWorkflow" }))
     return
   }
-  if (row !== held.target) try ignore(machine.send({ type: "selectWorkflow", row }))
+  if (row !== (try machine.get()).target) try ignore(machine.send({ type: "selectWorkflow", row }))
   if ((try machine.get()).target === row) try ignore(machine.send({ type: "readWorkflow" }))
 }
 
