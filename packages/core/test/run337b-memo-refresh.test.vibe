@@ -1,0 +1,23 @@
+import { assert, it } from "@effect/vitest"
+import { SingleFlightMemo } from "../src/runtime/single-flight-memo.vibe"
+
+it("A refreshed entry is not the next evicted, and zero capacity keeps nothing", () => {
+  const memo = new SingleFlightMemo<string>(60_000, 2)
+  memo.put("a", undefined, Promise.resolve("a1"))
+  memo.put("b", undefined, Promise.resolve("b"))
+  memo.put("a", undefined, Promise.resolve("a2"))
+  memo.put("c", undefined, Promise.resolve("c"))
+  assert.strictEqual(memo.peek("a") !== null, true)
+  assert.strictEqual(memo.peek("b"), null)
+  const raced = new SingleFlightMemo<string>(60_000, 2)
+  let rejectFirst: (error: Error) => void = () => {}
+  const first = new Promise<string>((_resolve, reject) => { rejectFirst = reject })
+  raced.put("a", undefined, first)
+  raced.put("a", undefined, Promise.resolve("a2"))
+  const settled = first.catch(() => undefined)
+  rejectFirst(new Error("stale"))
+  const none = new SingleFlightMemo<string>(60_000, 0)
+  none.put("a", undefined, Promise.resolve("a"))
+  assert.strictEqual(none.peek("a"), null)
+  return settled.then(() => raced.peek("a")?.promise).then((value) => assert.strictEqual(value, "a2"))
+})
