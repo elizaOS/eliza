@@ -20,6 +20,29 @@ export error ActionJournalRefused { reason: string }
 
 export const nativeActionJournalMachine = machine
 
+function durableJournalPayload(
+  value: Readonly<Record<string, unknown>>,
+): Record<string, unknown> | undefined {
+  try {
+    const text = JSON.stringify(value, (_key, nested: unknown) => {
+      if (
+        nested === undefined ||
+        typeof nested === "bigint" ||
+        typeof nested === "function" ||
+        typeof nested === "symbol" ||
+        (typeof nested === "number" && !Number.isFinite(nested))
+      ) {
+        throw new TypeError("Journal payload is not durable JSON.")
+      }
+      return nested
+    })
+    if (text === undefined) return undefined
+    return JSON.parse(text) as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+}
+
 const terminalToBridgeStatus = {
   JournalSucceeded: "succeeded",
   JournalFailed: "failed",
@@ -37,6 +60,12 @@ export effect function reserveJournalEntry(
   client?: ActionJournalClient,
   record: Readonly<Record<string, unknown>> = {},
 ) {
+  const durableRecord = durableJournalPayload(record)
+  if (durableRecord === undefined) {
+    throw new ActionJournalRefused({
+      reason: `Cannot reserve proposal "${held.proposalId}" in scope "${held.ownerScope}" with a record that is not durable JSON.`,
+    })
+  }
   const journal = try Machine
   const next = journal.send({ type: "reserve", held }) catch effect (error) => {
     throw new ActionJournalRefused({
@@ -49,7 +78,7 @@ export effect function reserveJournalEntry(
       proposalId: held.proposalId,
       operationId: held.operationId,
       operationHash: held.operationHash,
-      record,
+      record: durableRecord,
     }))
   }
   return next
@@ -77,6 +106,12 @@ export effect function finishJournalEntry(
   client?: ActionJournalClient,
   result?: Readonly<Record<string, unknown>>,
 ) {
+  const durableResult = result === undefined ? undefined : durableJournalPayload(result)
+  if (result !== undefined && durableResult === undefined) {
+    throw new ActionJournalRefused({
+      reason: `Cannot finish proposal "${receipt.reserved.proposalId}" with a result that is not durable JSON.`,
+    })
+  }
   const journal = try Machine
   const next = journal.send({ type: "finish", receipt }) catch effect (error) => {
     throw new ActionJournalRefused({
@@ -89,7 +124,7 @@ export effect function finishJournalEntry(
       proposalId: receipt.reserved.proposalId,
       status: terminalToBridgeStatus[receipt.terminal],
       summary: receipt.summaryDigest,
-      ...(result === undefined ? {} : { result }),
+      ...(durableResult === undefined ? {} : { result: durableResult }),
     }))
   }
   return next
