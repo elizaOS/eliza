@@ -25,6 +25,7 @@ const JOIN_ERROR_STATUS: Record<MeetingJoinError["code"], number> = {
   already_joined: 409,
   invalid_duration_cap: 400,
   insufficient_credits: 402,
+  service_stopping: 503,
 }
 
 const param = (input: RouteInput, name: string) => input.parameters.get(name) ?? ""
