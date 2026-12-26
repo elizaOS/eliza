@@ -46,7 +46,9 @@ export function faultBody({ refusal, fault }: ProviderFaulted) {
 type ChatSettlement = Exclude<Settlement, { readonly kind: "release" }>
 
 export function completionSettlement(actual: number | undefined): ChatSettlement {
-  return actual === undefined ? { kind: "unknown" } : { kind: "known", actual }
+  return actual !== undefined && Number.isFinite(actual) && actual >= 0
+    ? { kind: "known", actual }
+    : { kind: "unknown" }
 }
 
 export function meteredChatStream({ upstream, publicModelId, quoted, holdKey, price, finishHold, includeUsage, verifiedUsage }: {
