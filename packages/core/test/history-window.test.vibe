@@ -1,6 +1,6 @@
 // spec/core/context.md, "Story: Keep a long conversation within reach on a host with no reviewer"; spec/core/context.md, "A host with no reviewer defers old history by position, in fixed steps from a user message"
 import { assert, it } from "@effect/vitest"
-import { renderContextObject, searchHistory, segmentBlock, windowHistory, type ContextEvent } from "../src/index.vibe"
+import { compactHistory, renderContextObject, searchHistory, segmentBlock, windowHistory, type ContextEvent } from "../src/index.vibe"
 
 interface Row {
   readonly id: string
@@ -106,5 +106,24 @@ it(`An earlier message is read with its local date and minute, its year when tha
     repeatedHour: [
       "[message_at=11-01 01:30-04:00] user: First 1:30.", "[message_at=11-01 01:30-05:00] user: Second 1:30.", "[message_at=11-01 02:30] user: 2:30.", "[message_at=03-08 03:30] user: 3:30.",
     ],
+  })
+})
+
+it('A compaction highlight is cut whole at its limit, never through a surrogate pair (spec/core/context.md, "A host compacts old history in token-budgeted blocks while keeping standing instructions and recent messages verbatim")', () => {
+  const result = compactHistory([
+    { id: "m0", fromUser: true, text: `${"x".repeat(179)}\u{1f600}tail` },
+    { id: "m1", fromUser: false, text: "Noted." },
+    { id: "m2", fromUser: true, text: "Recent question." },
+    { id: "m3", fromUser: false, text: "Recent answer." },
+  ], { compactThresholdTokens: 1, keepRecentTokens: 0 })
+  const loneSurrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
+  assert.deepStrictEqual({
+    compacted: result.compacted,
+    highlights: result.checkpoint?.highlights,
+    summaryHasLoneSurrogate: loneSurrogate.test(result.summary ?? ""),
+  }, {
+    compacted: true,
+    highlights: [`user: ${"x".repeat(179)}`, "assistant: Noted."],
+    summaryHasLoneSurrogate: false,
   })
 })
