@@ -775,12 +775,16 @@ const GITHUB_CRED_SCRIPT = "#!/bin/sh\n[ \"$1\" = get ] || exit 0\nprintf 'usern
 
 /** Scopes the client's GitHub token strictly to https://github.com via an atomically-installed credential helper. */
 export function githubCredConfig(token: string | null, rootDir = ROOT): { readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> } {
-  if (!token) return { args: [], env: {} };
+  // The helper prints the token as one `password=` line of git's credential
+  // protocol, so a token carrying whitespace (a newline above all) would
+  // inject further protocol fields; padding from a copy-paste is trimmed.
+  const clean = token?.trim();
+  if (!clean || /\s/.test(clean)) return { args: [], env: {} };
   const helper = path.join(rootDir, "github-cred.sh");
   const existing = (() => { try { return fs.readFileSync(helper, "utf8"); } catch { return ""; } })();
   if (existing !== GITHUB_CRED_SCRIPT) writeAtomically(helper, GITHUB_CRED_SCRIPT, { mode: 0o700 });
   const quoted = `'${helper.replaceAll("'", `'\\''`)}'`;
-  return { args: ["-c", `credential.https://github.com.helper=!${quoted}`], env: { VS_GIT_TOKEN: token } };
+  return { args: ["-c", `credential.https://github.com.helper=!${quoted}`], env: { VS_GIT_TOKEN: clean } };
 }
 
 // ------------------------------------------------------------- setup
