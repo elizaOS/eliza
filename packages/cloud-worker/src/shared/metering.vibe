@@ -83,9 +83,26 @@ export type HoldTicket = {
   | { readonly replayed: false; readonly lane: FundingLane }
 )
 
+function renderHoldPart(value: string): string {
+  let rendered = ""
+  let run = ""
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    const lone = (code >= 0xd800 && code <= 0xdbff && !(value.charCodeAt(index + 1) >= 0xdc00 && value.charCodeAt(index + 1) <= 0xdfff))
+      || (code >= 0xdc00 && code <= 0xdfff && !(value.charCodeAt(index - 1) >= 0xd800 && value.charCodeAt(index - 1) <= 0xdbff))
+    if (lone) {
+      rendered += `${encodeURIComponent(run)}%u${code.toString(16).toUpperCase().padStart(4, "0")}`
+      run = ""
+    } else {
+      run += value.charAt(index)
+    }
+  }
+  return rendered + encodeURIComponent(run)
+}
+
 export function renderHoldKey(owner: Pick<HoldOwner, "organizationId">, key: HoldKey): string {
   const part = key.part.tag === "WholeRequest" ? "request" : [key.part.direction, key.part.window].join("-")
-  return [owner.organizationId, serviceName(key.service), key.caller, key.requestId, part].map(encodeURIComponent).join("/")
+  return [owner.organizationId, serviceName(key.service), key.caller, key.requestId, part].map(renderHoldPart).join("/")
 }
 
 function serviceName(service: HoldKey["service"]) {
