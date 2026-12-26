@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { readBoundedRuntimeReply } from "../src/client/index.vibe"
+
+it("readBoundedRuntimeReply parses a small reply and refuses an oversized one", async () => {
+  assert.deepStrictEqual(await readBoundedRuntimeReply(new Response('{"ok":true}')), { ok: true })
+  let refused = false
+  try {
+    await readBoundedRuntimeReply(new Response("x".repeat(16_777_217)))
+  } catch {
+    refused = true
+  }
+  assert.strictEqual(refused, true)
+})

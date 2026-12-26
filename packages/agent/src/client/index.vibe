@@ -53,6 +53,32 @@ module node {
     }
   }
 
+  const RUNTIME_REPLY_MAX_BYTES = 16_777_216
+
+  export async function readBoundedRuntimeReply(response: Response): Promise<unknown> {
+    const reader = response.body?.getReader()
+    if (reader === undefined) throw new Error("runtime reply has no readable body")
+    const chunks: Uint8Array[] = []
+    let size = 0
+    try {
+      for (;;) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        size += chunk.value.byteLength
+        if (size > RUNTIME_REPLY_MAX_BYTES) {
+          await reader.cancel().catch(() => undefined)
+          throw new Error("runtime reply too large")
+        }
+        chunks.push(chunk.value)
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    const bytes = new Uint8Array(size)
+    chunks.reduce((offset, chunk) => { bytes.set(chunk, offset); return offset + chunk.length }, 0)
+    return JSON.parse(new TextDecoder().decode(bytes)) as unknown
+  }
+
   const Phase = { stopped: "Stopped", starting: "Starting", running: "Running" } as const
   const decodeStatus = Schema.decodeUnknownSync(Schema.Struct({
     available: Schema.Boolean,
@@ -376,7 +402,7 @@ module node {
           if (url.origin !== httpOrigin) throw new Error("InvalidPath")
           const response = await fetch(url, { method, signal: deadline, credentials: "omit", redirect: "manual", ...httpInit(input) })
           const data: unknown = response.status === 204 ? null
-            : await response.json().catch((error: unknown) => {
+            : await readBoundedRuntimeReply(response).catch((error: unknown) => {
               if (response.ok) throw error
               return null
             })
@@ -522,7 +548,7 @@ module node {
   }
 }
 
-export { createRuntimeJsonClient, RuntimeRequestError, type RuntimeClientOptions, type RuntimeJsonBridge, type RuntimeJsonResponse, type RuntimeRequestHeaders, type RuntimeStatus, type RuntimeStream, type RuntimeStreamFrame } from node
+export { createRuntimeJsonClient, readBoundedRuntimeReply, RuntimeRequestError, type RuntimeClientOptions, type RuntimeJsonBridge, type RuntimeJsonResponse, type RuntimeRequestHeaders, type RuntimeStatus, type RuntimeStream, type RuntimeStreamFrame } from node
 export { DeviceExecution, NOT_DISPATCHED, type ApproveResult, type DeviceAgent, type DeviceClaim, type DeviceExecutionPorts, type DeviceJournal, type DeviceProposal, type DeviceReceipt, type DeviceReview, type DeviceReviewEvidence, type ExecutorCall, type JournalEntry, type JournalIdentity, type RecoverResult, type ReviewResult, type ScreenCheck } from "./device-execution.vibe"
 export { readReplyStream, actionIntent, REPLY_STREAM_PROTOCOL, type ReplyOutcome, type ReplyStreamHooks, type StreamedReply } from "./stream-reader.vibe"
 export type { ShownStep } from "./reply-frame.schema.vibe"
