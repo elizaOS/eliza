@@ -34,14 +34,23 @@ export function buildVoiceGatePrompt(
   character: IAgentRuntime["character"],
   rawText: string,
 ): string {
-  const name = character?.name?.trim() || "the assistant"
+  const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim()
+  const name = oneLine(
+    typeof character?.name === "string" ? character.name : "",
+  ) || "the assistant"
   const bio = Array.isArray(character?.bio)
-    ? character.bio.filter((b) => typeof b === "string" && b.trim())
+    ? character.bio
+      .filter((b): b is string => typeof b === "string")
+      .map(oneLine)
+      .filter((b) => b.length > 0)
     : []
   const style = [
     ...(character?.style?.all ?? []),
     ...(character?.style?.chat ?? []),
-  ].filter((s) => typeof s === "string" && s.trim())
+  ]
+    .filter((s): s is string => typeof s === "string")
+    .map(oneLine)
+    .filter((s) => s.length > 0)
 
   return joinLines(
     `You are ${name}. Rewrite the message below so it reads as if you, a real person, wrote it yourself in your own natural voice. It must sound human, never like a canned system string.`,
