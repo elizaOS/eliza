@@ -48,7 +48,7 @@ module capacitor {
       if (typeof expectedCredentialId !== "string" || !expectedCredentialId.trim()) {
         throw Object.assign(new CapacitorException("Invalid reviewed credential"), { code: "invalid-input" })
       }
-      return plugin.signOut({ environment, expectedCredentialId })
+      return plugin.signOut({ environment, expectedCredentialId: expectedCredentialId.trim() as typeof expectedCredentialId })
     }
   }
 
