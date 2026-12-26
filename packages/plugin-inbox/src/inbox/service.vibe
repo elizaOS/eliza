@@ -66,6 +66,10 @@ function toCurationCandidate(message: InboundMessage): EmailCurationCandidate {
   }
 }
 
+export function boundedInboxExampleLimit(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 10
+}
+
 export class InboxService extends Service {
   static override serviceType = "inbox"
   override capabilityDescription = "Cross-channel inbox triage queue, email curation, and owner feedback"
@@ -98,7 +102,7 @@ export class InboxService extends Service {
     if (messages.length === 0) return { triaged: [] }
     if (this.agentRuntime === undefined) return { triaged: [] }
     const config = opts.config ?? loadInboxTriageConfig(this.agentRuntime)
-    const examples = opts.classifyOnly ? [] : this.repository.getExamples(opts.exampleLimit ?? 10)
+    const examples = opts.classifyOnly ? [] : this.repository.getExamples(boundedInboxExampleLimit(opts.exampleLimit))
     const results = try classifyMessages(this.agentRuntime, messages, {
       config,
       examples,
