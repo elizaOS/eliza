@@ -189,6 +189,24 @@ describe(`List pull requests and triage notifications under the selected account
 })
 
 describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
+  it.effect(`A pull request author that is not a GitHub login is refused before any search (spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login")`, () => effect {
+    const api = try Effect.try(() => githubApi({ "GET /user": { login: "octo" } }))
+    const runtime = try ownerRuntime()
+    const dashes = try run(runtime, turn("00000000-0000-4000-8000-000000000028", "list pull requests by --"), { parameters: { action: "pr_list", author: "--" } }, api.layer)
+    const leading = try run(runtime, turn("00000000-0000-4000-8000-000000000029", "list pull requests by -octo"), { parameters: { action: "pr_list", author: "-octo" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({
+      dashes: outcome(dashes),
+      leading: outcome(leading),
+      sent: api.sent.map(entry => entry.url),
+    }, {
+      dashes: { success: false, text: "Name a GitHub login without query modifiers." },
+      leading: { success: false, text: "Name a GitHub login without query modifiers." },
+      sent: ["https://api.github.com/user", "https://api.github.com/user"],
+    }))
+  })
+})
+
+describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
   it.effect(`Notification triage follows pages past the first fifty unread notifications (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => effect {
     const notice = (id: number) => ({ id: String(id), reason: "mention", subject: { title: `Notice ${id}`, type: "Issue" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" })
     const api = try Effect.try(() => githubApi({
