@@ -192,7 +192,10 @@ export function currentGitHubCredentialEpoch(runtime: IAgentRuntime, account: "u
 }
 
 effect function configuredOwner(runtime: IAgentRuntime, message: Memory) {
-  const confirmed = Effect.try(() => validateUuid(resolveCanonicalOwnerId(runtime)) === message.entityId) catch () => false
+  const confirmed = Effect.try(() => {
+    const configured = validateUuid(resolveCanonicalOwnerId(runtime))
+    return configured !== null && configured.toLowerCase() === String(message.entityId).toLowerCase()
+  }) catch () => false
   return confirmed
 }
 
