@@ -907,13 +907,13 @@ module node {
     async clearEmbeddingsOutsideActiveDimension(): Promise<Core.UUID[]> {
       if (this.embeddingDimension === undefined) return []
       const db = this.openDb()
-      const rows = db.prepare("SELECT id, embedding, data FROM eliza_memories WHERE embedding IS NOT NULL").all()
-      const update = db.prepare("UPDATE eliza_memories SET embedding = NULL, data = ? WHERE id = ?")
+      const rows = db.prepare("SELECT id, embedding, data FROM eliza_memories WHERE agent_id = ? AND embedding IS NOT NULL").all(this.agentId)
+      const update = db.prepare("UPDATE eliza_memories SET embedding = NULL, data = ? WHERE id = ? AND agent_id = ?")
       const removed: Core.UUID[] = []
       for (const row of rows) {
         if (decodeJson<number[]>(row.embedding).length === this.embeddingDimension) continue
         const id = String(row.id) as Core.UUID
-        update.run(JSON.stringify({ ...decodeJson<Core.Memory>(row.data), embedding: undefined }), id)
+        update.run(JSON.stringify({ ...decodeJson<Core.Memory>(row.data), embedding: undefined }), id, this.agentId)
         removed.push(id)
       }
       return removed
@@ -1129,6 +1129,7 @@ module node {
     async getPairingRequests(queries: Core.PairingRequestQuery[]): Promise<Core.PairingRequestsResult> {
       const stmt = this.openDb().prepare("SELECT data FROM eliza_pairing_requests WHERE channel = ? AND agent_id = ? ORDER BY created_at ASC")
       return queries.map((q) => {
+        this.assertAgent(q.agentId)
         let records = stmt.all(q.channel, q.agentId).map((row) => {
           const raw = decodeJson<Omit<Core.PairingRequest, "createdAt" | "lastSeenAt"> & { createdAt: string; lastSeenAt: string }>(row.data)
           return { ...raw, createdAt: new Date(raw.createdAt), lastSeenAt: new Date(raw.lastSeenAt) }
@@ -1145,6 +1146,7 @@ module node {
     async getPairingAllowlists(queries: Core.PairingAllowlistQuery[]): Promise<Core.PairingAllowlistsResult> {
       const stmt = this.openDb().prepare("SELECT data FROM eliza_pairing_allowlist WHERE channel = ? AND agent_id = ? ORDER BY created_at ASC")
       return queries.map((q) => {
+        this.assertAgent(q.agentId)
         const records = stmt.all(q.channel, q.agentId).map((row) => {
           const raw = decodeJson<Omit<Core.PairingAllowlistEntry, "createdAt"> & { createdAt: string }>(row.data)
           return { ...raw, createdAt: new Date(raw.createdAt) }
