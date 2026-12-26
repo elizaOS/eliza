@@ -1941,3 +1941,13 @@ it.effect('Stale evaluator evidence prepares an audit and retires affected reduc
       ["kept", "kept", "kept", [turn.id], "Reminder", "Check passport — reply done", undefined, undefined])
   }
 })
+
+it.effect('A brief with every section left out asks no model to write from nothing (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask")', effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    for (const section of ["calendar", "todos", "goals", "routines", "reminders"]) try recalibrateBrief("recalibrate", section)
+    seen.answers.push("An invented brief.")
+    const brief: ActionResult = try composeBrief("compose_evening", undefined)
+    try equal([brief.success, brief.data?.outcome, seen.prompts.length], [false, "BRIEF_ALL_SECTIONS_HIDDEN", 0])
+  }
+})
