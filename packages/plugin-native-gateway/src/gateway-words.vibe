@@ -1,0 +1,218 @@
+// spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies"
+
+// One exact-literal reader for the native gateway reply word family: the
+// words inside discovery results (endpoint stable ids, names, hosts,
+// optional LAN/tailnet hosts, TLS fingerprints, ports and the discovery
+// status), gateway events (event names and sequence numbers), connect
+// replies (session ids), connection info (urls and session ids) and send
+// replies (error codes and messages). The shipped native producers send a
+// stable id built from the service type, domain and trimmed service name, a
+// resolved host, a positive resolved port, a human discovery status
+// ("Discovering..." / "Discovery stopped"), a UUID session id and error
+// codes such as NOT_CONNECTED, none of them blank or padded. A naming word
+// is therefore read as written: blank, padded or invisible-carrying
+// spellings are refused instead of being cleaned, and non-strings are
+// never coerced. Descriptive words (display names, the discovery status,
+// error messages and the connection url the caller itself supplied) may
+// carry spaces, so they must merely say something and carry no invisible
+// characters; they are returned exactly as written, never trimmed into a
+// different word. Ports must be ports and sequence numbers must count.
+
+import type {
+  GatewayDiscoveryResult,
+  GatewayEndpoint,
+  GatewayEvent,
+  GatewaySendResult,
+} from "./native-contract.vibe"
+
+const INVISIBLE = /[\u200b-\u200d\u2060\ufeff\u202a-\u202e\u2066-\u2069]/
+
+export interface GatewayConnectedReply {
+  readonly connected: boolean
+  readonly sessionId?: string
+}
+
+export interface GatewayConnectionInfo {
+  readonly url: string | null
+  readonly sessionId: string | null
+}
+
+// A word that names an endpoint, a host, a session, an event or an error.
+// Internal spaces survive (a stable id embeds the service name), but the
+// word may not be blank, padded or invisible-carrying.
+export function namingWord(word: unknown): string | undefined {
+  if (typeof word !== "string") return undefined
+  if (word === "" || word.trim() !== word) return undefined
+  if (INVISIBLE.test(word)) return undefined
+  return word
+}
+
+// A word that describes rather than names: a display name, the discovery
+// status, an error message, or the url exactly as the caller supplied it.
+export function descriptiveWord(word: unknown): string | undefined {
+  if (typeof word !== "string") return undefined
+  if (word.trim() === "") return undefined
+  if (INVISIBLE.test(word)) return undefined
+  return word
+}
+
+export function portWord(word: unknown): number | undefined {
+  if (typeof word !== "number") return undefined
+  if (!Number.isInteger(word) || word < 1 || word > 65535) return undefined
+  return word
+}
+
+export function seqWord(word: unknown): number | undefined {
+  if (typeof word !== "number") return undefined
+  if (!Number.isSafeInteger(word) || word < 0) return undefined
+  return word
+}
+
+// Records are read field by field, each field once through its own
+// descriptor, so an array carrying reply fields or a flipping getter
+// cannot split the verdict by read order.
+function recordField(value: unknown, field: string): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
+  const descriptor = Object.getOwnPropertyDescriptor(value, field)
+  if (descriptor === undefined || !("value" in descriptor)) return undefined
+  return descriptor.value
+}
+
+function accessorField(value: unknown, field: string): boolean {
+  if (!isRecord(value)) return false
+  const descriptor = Object.getOwnPropertyDescriptor(value as object, field)
+  return descriptor !== undefined && !("value" in descriptor)
+}
+
+function isRecord(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+export function readGatewayEndpoint(value: unknown): GatewayEndpoint | undefined {
+  if (!isRecord(value)) return undefined
+  const stableId = namingWord(recordField(value, "stableId"))
+  const name = descriptiveWord(recordField(value, "name"))
+  const host = namingWord(recordField(value, "host"))
+  const port = portWord(recordField(value, "port"))
+  const tlsEnabled = recordField(value, "tlsEnabled")
+  const isLocal = recordField(value, "isLocal")
+  if (stableId === undefined || name === undefined || host === undefined || port === undefined) return undefined
+  if (typeof tlsEnabled !== "boolean" || typeof isLocal !== "boolean") return undefined
+  const endpoint: GatewayEndpoint = { stableId, name, host, port, tlsEnabled, isLocal }
+  if (accessorField(value, "lanHost")) return undefined
+  const lanHostRaw = recordField(value, "lanHost")
+  if (lanHostRaw !== undefined) {
+    const lanHost = namingWord(lanHostRaw)
+    if (lanHost === undefined) return undefined
+    endpoint.lanHost = lanHost
+  }
+  if (accessorField(value, "tailnetDns")) return undefined
+  const tailnetDnsRaw = recordField(value, "tailnetDns")
+  if (tailnetDnsRaw !== undefined) {
+    const tailnetDns = namingWord(tailnetDnsRaw)
+    if (tailnetDns === undefined) return undefined
+    endpoint.tailnetDns = tailnetDns
+  }
+  if (accessorField(value, "gatewayPort")) return undefined
+  const gatewayPortRaw = recordField(value, "gatewayPort")
+  if (gatewayPortRaw !== undefined) {
+    const gatewayPort = portWord(gatewayPortRaw)
+    if (gatewayPort === undefined) return undefined
+    endpoint.gatewayPort = gatewayPort
+  }
+  if (accessorField(value, "canvasPort")) return undefined
+  const canvasPortRaw = recordField(value, "canvasPort")
+  if (canvasPortRaw !== undefined) {
+    const canvasPort = portWord(canvasPortRaw)
+    if (canvasPort === undefined) return undefined
+    endpoint.canvasPort = canvasPort
+  }
+  if (accessorField(value, "tlsFingerprintSha256")) return undefined
+  const tlsFingerprintRaw = recordField(value, "tlsFingerprintSha256")
+  if (tlsFingerprintRaw !== undefined) {
+    const tlsFingerprintSha256 = namingWord(tlsFingerprintRaw)
+    if (tlsFingerprintSha256 === undefined) return undefined
+    endpoint.tlsFingerprintSha256 = tlsFingerprintSha256
+  }
+  return endpoint
+}
+
+export function readGatewayDiscovery(value: unknown): GatewayDiscoveryResult | undefined {
+  if (!isRecord(value)) return undefined
+  const status = descriptiveWord(recordField(value, "status"))
+  const rawGateways = recordField(value, "gateways")
+  if (status === undefined || !Array.isArray(rawGateways)) return undefined
+  const gateways: GatewayEndpoint[] = []
+  const seen = new Set<string>()
+  for (const raw of rawGateways) {
+    const endpoint = readGatewayEndpoint(raw)
+    if (endpoint === undefined) return undefined
+    if (seen.has(endpoint.stableId)) return undefined
+    seen.add(endpoint.stableId)
+    gateways.push(endpoint)
+  }
+  return { gateways, status }
+}
+
+export function readGatewayEvent(value: unknown): GatewayEvent | undefined {
+  if (!isRecord(value)) return undefined
+  const event = namingWord(recordField(value, "event"))
+  if (event === undefined) return undefined
+  const read: GatewayEvent = { event }
+  if (accessorField(value, "payload") || accessorField(value, "seq")) return undefined
+  const payload = recordField(value, "payload")
+  if (payload !== undefined) read.payload = payload as GatewayEvent["payload"]
+  const seqRaw = recordField(value, "seq")
+  if (seqRaw !== undefined) {
+    const seq = seqWord(seqRaw)
+    if (seq === undefined) return undefined
+    read.seq = seq
+  }
+  return read
+}
+
+export function readGatewayConnected(value: unknown): GatewayConnectedReply | undefined {
+  if (!isRecord(value)) return undefined
+  const connected = recordField(value, "connected")
+  if (typeof connected !== "boolean") return undefined
+  if (accessorField(value, "sessionId")) return undefined
+  const sessionRaw = recordField(value, "sessionId")
+  if (sessionRaw === undefined) return connected ? undefined : { connected }
+  const sessionId = namingWord(sessionRaw)
+  if (sessionId === undefined) return undefined
+  return { connected, sessionId }
+}
+
+export function readGatewayConnectionInfo(value: unknown): GatewayConnectionInfo | undefined {
+  if (!isRecord(value)) return undefined
+  const urlRaw = recordField(value, "url")
+  const sessionRaw = recordField(value, "sessionId")
+  if (urlRaw === undefined || sessionRaw === undefined) return undefined
+  const url = urlRaw === null ? null : descriptiveWord(urlRaw)
+  const sessionId = sessionRaw === null ? null : namingWord(sessionRaw)
+  if (url === undefined || sessionId === undefined) return undefined
+  return { url, sessionId }
+}
+
+export function readGatewayReply(value: unknown): GatewaySendResult | undefined {
+  if (!isRecord(value)) return undefined
+  const ok = recordField(value, "ok")
+  if (typeof ok !== "boolean") return undefined
+  const read: GatewaySendResult = { ok }
+  if (accessorField(value, "payload") || accessorField(value, "error")) return undefined
+  const payload = recordField(value, "payload")
+  if (payload !== undefined) read.payload = payload as GatewaySendResult["payload"]
+  const errorRaw = recordField(value, "error")
+  if (errorRaw !== undefined) {
+    if (!isRecord(errorRaw)) return undefined
+    const code = namingWord(recordField(errorRaw, "code"))
+    const message = descriptiveWord(recordField(errorRaw, "message"))
+    if (code === undefined || message === undefined) return undefined
+    const error: NonNullable<GatewaySendResult["error"]> = { code, message }
+    if (accessorField(errorRaw, "details")) return undefined
+    const details = recordField(errorRaw, "details")
+    if (details !== undefined) error.details = details as NonNullable<GatewaySendResult["error"]>["details"]
+    read.error = error
+  }
+  return read
+}
