@@ -1,0 +1,11 @@
+import { assert, describe, it } from "@effect/vitest"
+import { dayWords } from "../src/when.vibe"
+
+describe("dayWords impossible day", () => {
+  it.effect("says no other day for a day the named month does not have", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(dayWords("2026-02-30"), "2026-02-30")
+      assert.strictEqual(dayWords("2026-02-28"), "Sat, Feb 28")
+    })
+  })
+})
