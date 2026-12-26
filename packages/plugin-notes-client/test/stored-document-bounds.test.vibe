@@ -1,0 +1,32 @@
+// spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"
+import { assert, it } from "@effect/vitest"
+import { StoredDocument, noteLimits } from "../src/index.vibe"
+
+const note = (index: number) => ({
+  id: `note-${index}`,
+  title: "Shopping",
+  body: "milk",
+  color: "yellow",
+  createdAt: "2026-12-01T00:00:00.000Z",
+  updatedAt: "2026-12-01T00:00:00.000Z",
+})
+
+const documentWith = (notes: ReturnType<typeof note>[], creations: Record<string, string>) => ({
+  schemaVersion: 1,
+  revision: 1,
+  notes,
+  trash: [],
+  creations,
+  recordingCleanup: [],
+})
+
+it("bounds a stored notes document by the same limit as its trash and cleanup lists", () => {
+  const decode = Schema.decodeUnknownOption(StoredDocument)
+  assert.strictEqual(decode(documentWith([note(1)], { "creation-1": "note-1" }))._tag, "Some")
+  const manyNotes = Array.from({ length: noteLimits.notes + 1 }, (_, index) => note(index))
+  assert.strictEqual(decode(documentWith(manyNotes, {}))._tag, "None")
+  const manyCreations = Object.fromEntries(
+    Array.from({ length: noteLimits.notes + 1 }, (_, index) => [`creation-${index}`, "note-1"]),
+  )
+  assert.strictEqual(decode(documentWith([note(1)], manyCreations))._tag, "None")
+})
