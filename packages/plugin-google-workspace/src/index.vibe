@@ -389,7 +389,8 @@ export const googleWorkspaceRoutes: readonly GoogleWorkspaceRoute[] = [
         return { status: 503, body: { error: "Google Chat verification key is not configured." } }
       }
       const rawBody = typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {})
-      const header = req.headers?.["x-google-chat-signature"]
+      const headerEntry = Object.entries(req.headers ?? {}).find(([name]) => name.toLowerCase() === "x-google-chat-signature")
+      const header = headerEntry?.[1]
       const signature = typeof header === "string" ? header : Array.isArray(header) ? (header[0] ?? "") : ""
       const verified = await runPromise(
         Effect.exit(verifyGoogleChatWebhook(parseChatBinding(runtime), rawBody, signature, chatKey)),
