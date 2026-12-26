@@ -1,0 +1,53 @@
+// spec/calendar/actions.md, "Story: Ask when I am free and get openings from my real calendar"; spec/calendar/actions.md, "A period is free only when no blocking event overlaps it"
+import { assert, it } from "@effect/vitest"
+import { allDayDates } from "../src/plugin/free-time.vibe"
+import type { CalendarEvent } from "@elizaos/plugin-calendar-client"
+
+function allDayEvent(startAt: string, endAt: string, timezone: string | null): CalendarEvent {
+  return {
+    id: "event-1",
+    externalId: "event-1",
+    agentId: "agent-1",
+    provider: "google",
+    side: "owner",
+    calendarId: "calendar-1",
+    title: "Holiday",
+    description: "",
+    location: "",
+    status: "confirmed",
+    startAt,
+    endAt,
+    isAllDay: true,
+    timezone,
+    htmlLink: null,
+    conferenceLink: null,
+    organizer: null,
+    attendees: [],
+    metadata: {},
+    syncedAt: "2025-12-01T00:00:00.000Z",
+    updatedAt: "2025-12-01T00:00:00.000Z",
+  }
+}
+
+const ymd = (date: { readonly year: number; readonly month: number; readonly day: number } | undefined) =>
+  date === undefined ? undefined : [date.year, date.month, date.day]
+
+it('an all-day event east of UTC keeps its local first day when its end is not a local midnight (spec/calendar/actions.md, "A period is free only when no blocking event overlaps it")', () => {
+  // 2025-12-31T15:00Z is 1 Jan 00:00 in Asia/Tokyo; the end is 2 Jan 12:00 JST.
+  const event = allDayEvent("2025-12-31T15:00:00.000Z", "2026-01-02T03:00:00.000Z", "Asia/Tokyo")
+  const dates = allDayDates(event, Date.parse(event.startAt), Date.parse(event.endAt))
+  assert.deepStrictEqual(ymd(dates?.first), [2026, 1, 1])
+  assert.deepStrictEqual(ymd(dates?.until), [2026, 1, 3])
+
+  // The same start with an end exactly at local midnight names the same first day.
+  const midnightEnd = allDayEvent("2025-12-31T15:00:00.000Z", "2026-01-01T15:00:00.000Z", "Asia/Tokyo")
+  const midnightDates = allDayDates(midnightEnd, Date.parse(midnightEnd.startAt), Date.parse(midnightEnd.endAt))
+  assert.deepStrictEqual(ymd(midnightDates?.first), [2026, 1, 1])
+  assert.deepStrictEqual(ymd(midnightDates?.until), [2026, 1, 2])
+
+  // Without a zone the UTC dates still name the span.
+  const zoneless = allDayEvent("2026-01-01T00:00:00.000Z", "2026-01-03T00:00:00.000Z", null)
+  const zonelessDates = allDayDates(zoneless, Date.parse(zoneless.startAt), Date.parse(zoneless.endAt))
+  assert.deepStrictEqual(ymd(zonelessDates?.first), [2026, 1, 1])
+  assert.deepStrictEqual(ymd(zonelessDates?.until), [2026, 1, 3])
+})
