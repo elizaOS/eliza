@@ -983,6 +983,10 @@ function globToRegExp(pattern: string): RegExp {
   let out = "^";
   for (let i = 0; i < pattern.length; i += 1) {
     const ch = pattern[i]!;
+    if (ch === "/" && pattern.slice(i) === "/**") {
+      out += "(?:/.*)?";
+      break;
+    }
     if (ch === "*") {
       if (pattern[i + 1] === "*") {
         if (pattern[i + 2] === "/") {
