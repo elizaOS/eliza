@@ -1,0 +1,302 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"; spec/core/authorization.md, "Memory and artifact scopes enforce their distinct access rules"
+//
+// One shared reader for the artifact-disclosure family: the disclosure
+// level word, the share grants and room snapshot a record carries,
+// the access-context words a requester presents, the variant URL a
+// level may disclose, and the audience members a delivery must clear.
+// Resolving a disclosure, selecting its URL and admitting an audience
+// all read through here, so a word accepted at one seam is the same
+// word at every seam.
+//
+// Disclosure words are authorisation words, so they read exactly as
+// shipped: only an exact "full" discloses in full, only an exact
+// "redacted" discloses the redacted variant, and anything else --
+// padded, capitalised, blank or not a string -- discloses nothing
+// instead of falling through to the full variant. The owner flag is
+// granting, so only an exact `true` owns; a string "false" a config
+// layer handed over no longer reads as ownership. A matching grant
+// whose mode is anything other than an exact "full" caps the
+// disclosure at redacted, as before.
+//
+// Every record, context, grant list and audience is read once and
+// materialised into a plain snapshot, so an accessor cannot present
+// one requester to the grant check and another to the scope ladder,
+// or answer "full" to one viewer and "redacted" to the next. A grant
+// list that is present but unreadable -- not an array, or too long
+// to read whole -- is reported as unreadable rather than iterated
+// as characters or read as a partial prefix that could miss a
+// redacted cap. Junk grant entries name nobody and are skipped.
+
+import type { ArtifactRoomSnapshot, MemoryScope } from "../types/memory.vibe"
+import type { UUID } from "../types/primitives.vibe"
+import { validateUuid } from "../utils/uuid.vibe"
+import { isMemoryScope } from "./memory-scope.vibe"
+
+export type DisclosureLevelWord = "full" | "redacted" | "none"
+
+const LEVEL_RANK: Readonly<Record<DisclosureLevelWord, number>> = Object.freeze({
+  none: 0,
+  redacted: 1,
+  full: 2,
+})
+
+const MAX_GRANTS = 4096
+const MAX_SNAPSHOT_ENTITIES = 4096
+const MAX_AUDIENCE_MEMBERS = 4096
+// Characters that render as nothing: C0/C1 controls, soft hyphen,
+// combining grapheme joiner, Arabic letter mark, Hangul fillers,
+// Mongolian vowel separators, zero-width and bidi controls, word
+// joiners and interlinear annotation anchors, and the BOM.
+const RENDERS_AS_NOTHING =
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb]/g
+
+function readField(value: unknown, key: string): unknown {
+  if (!value || typeof value !== "object") return undefined
+  try {
+    return (value as Record<string, unknown>)[key]
+  } catch {
+    return undefined
+  }
+}
+
+function hasVisibleText(value: unknown): value is string {
+  return typeof value === "string"
+    && value.replace(RENDERS_AS_NOTHING, "").trim().length > 0
+}
+
+export function readDisclosureLevel(value: unknown): DisclosureLevelWord {
+  return value === "full" || value === "redacted" ? value : "none"
+}
+
+export function minDisclosureLevelWord(
+  a: unknown,
+  b: unknown,
+): DisclosureLevelWord {
+  const left = readDisclosureLevel(a)
+  const right = readDisclosureLevel(b)
+  return LEVEL_RANK[left] <= LEVEL_RANK[right] ? left : right
+}
+
+export interface GrantWords {
+  readonly entityId: unknown
+  readonly mode: unknown
+}
+
+export interface GrantListWords {
+  readonly grants: readonly GrantWords[]
+  readonly unreadable: boolean
+}
+
+export function readGrantListWords(value: unknown): GrantListWords {
+  if (!Array.isArray(value) || value.length > MAX_GRANTS) {
+    return { grants: [], unreadable: true }
+  }
+  const grants: GrantWords[] = []
+  for (let index = 0; index < value.length; index += 1) {
+    let entry: unknown
+    try {
+      entry = value[index]
+    } catch {
+      continue
+    }
+    if (!entry || typeof entry !== "object") continue
+    grants.push({
+      entityId: readField(entry, "entityId"),
+      mode: readField(entry, "mode"),
+    })
+  }
+  return { grants, unreadable: false }
+}
+
+export interface ArtifactRecordWords {
+  readonly scope: unknown
+  readonly scopedEntityId: string | undefined
+  readonly grantList: GrantListWords
+  readonly grantsUnreadable: boolean
+}
+
+export function readArtifactRecordWords(value: unknown): ArtifactRecordWords {
+  const scope = readField(value, "scope")
+  const scopedEntityId = readField(value, "scopedEntityId")
+  const declared = readField(value, "grants")
+  // An explicit grant list, even an empty one, takes precedence over
+  // the share fallback; only an absent list falls back, as shipped.
+  const grantList = declared !== undefined && declared !== null
+    ? readGrantListWords(declared)
+    : (() => {
+      const share = readField(value, "share")
+      const fallback = readField(share, "grants")
+      return fallback === undefined || fallback === null
+        ? { grants: [], unreadable: false }
+        : readGrantListWords(fallback)
+    })()
+  return {
+    scope,
+    scopedEntityId: typeof scopedEntityId === "string" ? scopedEntityId : undefined,
+    grantList,
+    grantsUnreadable: readField(value, "grantsUnreadable") === true,
+  }
+}
+
+export interface AccessContextWords {
+  readonly present: boolean
+  readonly requesterEntityId: unknown
+  readonly role: unknown
+  readonly isOwner: boolean
+}
+
+export function readAccessContextWords(value: unknown): AccessContextWords {
+  return {
+    present: value !== undefined && value !== null,
+    requesterEntityId: readField(value, "requesterEntityId"),
+    role: readField(value, "role"),
+    isOwner: readField(value, "isOwner") === true,
+  }
+}
+
+export interface ShareMetadataWords {
+  readonly grants: unknown
+  readonly roomSnapshot: unknown
+}
+
+export function readShareMetadataWords(value: unknown): ShareMetadataWords {
+  const share = readField(value, "share")
+  if (!share || typeof share !== "object") {
+    return { grants: undefined, roomSnapshot: undefined }
+  }
+  return {
+    grants: readField(share, "grants"),
+    roomSnapshot: readField(share, "roomSnapshot"),
+  }
+}
+
+export function readRoomSnapshotWords(
+  value: unknown,
+): ArtifactRoomSnapshot | undefined {
+  if (!value || typeof value !== "object") return undefined
+  const roomId = validateUuid(readField(value, "roomId"))
+  if (!roomId) return undefined
+  const atMs = readField(value, "atMs")
+  if (typeof atMs !== "number" || !Number.isFinite(atMs)) return undefined
+  const entityIds = readField(value, "entityIds")
+  if (!Array.isArray(entityIds) || entityIds.length > MAX_SNAPSHOT_ENTITIES) {
+    return undefined
+  }
+  const members: UUID[] = []
+  const seen = new Set<string>()
+  for (let index = 0; index < entityIds.length; index += 1) {
+    let entry: unknown
+    try {
+      entry = entityIds[index]
+    } catch {
+      return undefined
+    }
+    const entityId = validateUuid(entry)
+    if (!entityId) return undefined
+    if (seen.has(entityId)) continue
+    seen.add(entityId)
+    members.push(entityId)
+  }
+  return { roomId, entityIds: members, atMs }
+}
+
+export interface MemoryArtifactWords {
+  readonly scope: MemoryScope
+  readonly scopedEntityId: UUID | undefined
+  readonly metadata: unknown
+}
+
+export function readMemoryArtifactWords(value: unknown): MemoryArtifactWords {
+  const metadata = readField(value, "metadata")
+  const usable = metadata && typeof metadata === "object" ? metadata : undefined
+  const scope = readField(usable, "scope")
+  const scopedEntityId = validateUuid(readField(usable, "scopedToEntityId"))
+    ?? validateUuid(readField(usable, "addedBy"))
+    ?? validateUuid(readField(value, "entityId"))
+    ?? undefined
+  return {
+    scope: isMemoryScope(scope) ? scope : "owner-private",
+    scopedEntityId,
+    metadata: usable,
+  }
+}
+
+export interface DisclosedUrlWords {
+  readonly disclosure: Exclude<DisclosureLevelWord, "none">
+  readonly url: string
+  readonly redacted: boolean
+}
+
+export function readDisclosedUrlWords(
+  disclosure: unknown,
+  urls: unknown,
+): DisclosedUrlWords | null {
+  const level = readDisclosureLevel(disclosure)
+  if (level === "none") return null
+  const url = readField(urls, level === "redacted" ? "redactedUrl" : "fullUrl")
+  if (!hasVisibleText(url)) return null
+  return { disclosure: level, url, redacted: level === "redacted" }
+}
+
+export interface SubjectWords {
+  readonly usable: boolean
+  readonly scope: unknown
+  readonly scopedEntityId: string | undefined
+  readonly grantList: GrantListWords
+  readonly hasGrants: boolean
+}
+
+export function readSubjectWords(value: unknown): SubjectWords {
+  const scope = readField(value, "scope")
+  const scopedEntityId = readField(value, "scopedEntityId")
+  const declared = readField(value, "grants")
+  return {
+    usable: !!value && typeof value === "object" && isMemoryScope(scope),
+    scope,
+    scopedEntityId: typeof scopedEntityId === "string" ? scopedEntityId : undefined,
+    grantList: declared === undefined || declared === null
+      ? { grants: [], unreadable: false }
+      : readGrantListWords(declared),
+    hasGrants: declared !== undefined && declared !== null,
+  }
+}
+
+export interface AudienceWords {
+  readonly agentEntityId: unknown
+  readonly canonicalOwnerEntityId: unknown
+  readonly members: readonly string[] | null
+}
+
+export function readAudienceWords(value: unknown): AudienceWords {
+  const agentEntityId = readField(value, "agentEntityId")
+  const canonicalOwnerEntityId = readField(value, "canonicalOwnerEntityId")
+  const participantEntityIds = readField(value, "participantEntityIds")
+  let members: string[] | null = null
+  if (
+    Array.isArray(participantEntityIds)
+    && participantEntityIds.length <= MAX_AUDIENCE_MEMBERS
+    && hasVisibleText(agentEntityId)
+  ) {
+    const seen = new Set<string>()
+    const collected: string[] = []
+    let readable = true
+    for (let index = 0; index < participantEntityIds.length; index += 1) {
+      let entry: unknown
+      try {
+        entry = participantEntityIds[index]
+      } catch {
+        readable = false
+        break
+      }
+      if (!hasVisibleText(entry)) {
+        readable = false
+        break
+      }
+      if (entry === agentEntityId || seen.has(entry)) continue
+      seen.add(entry)
+      collected.push(entry)
+    }
+    members = readable ? collected : null
+  }
+  return { agentEntityId, canonicalOwnerEntityId, members }
+}
