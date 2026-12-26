@@ -4,6 +4,7 @@ import { readSecretSetting, type ElizaError, type IAgentRuntime, type Memory, ty
 import {
   ELIZA_CLOUD_SMART_MODEL,
   buildElizaCodeCerebrasSpec,
+  bunTruePtySpawn,
   PtyConsoleBridge,
   PtyService,
   PtySessionStore,
@@ -947,5 +948,39 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
       assert.equal(probe.stubbornStopped, true)
       assert.equal(typeof isBunRuntime(), "boolean")
     })
+  })
+})
+
+describe("Bun PTY spawn handle", () => {
+  it('bounds pre-listener output, flushes the decoder on exit, and refuses writes without a terminal (spec/pty/policy.md, "Sessions respect capacity, unique ids, and safe stop semantics")', async () => {
+    const globalRecord = globalThis as { Bun?: unknown }
+    const priorBun = globalRecord.Bun
+    let dataCallback: ((terminal: unknown, bytes: Uint8Array) => void) | undefined
+    let resolveExited: ((code: number) => void) | undefined
+    const exited = new Promise<number>((resolve) => { resolveExited = resolve })
+    globalRecord.Bun = {
+      spawn: (_cmd: string[], opts: { terminal: { data: (terminal: unknown, bytes: Uint8Array) => void } }) => {
+        dataCallback = opts.terminal.data
+        return { pid: 4242, terminal: undefined, exited, kill: () => {} }
+      },
+    }
+    try {
+      const handle = bunTruePtySpawn("sh", [], {})
+      assert.throws(() => handle.write("ls\n"), /no terminal to write to/)
+      assert.throws(() => handle.resize(80, 24), /no terminal to resize/)
+      dataCallback?.(undefined, new TextEncoder().encode("x".repeat(300_000)))
+      dataCallback?.(undefined, new Uint8Array([0x41, 0xc3]))
+      const received: string[] = []
+      handle.onData((text) => received.push(text))
+      const exitSeen = new Promise<number>((resolve) => handle.onExit((event) => resolve(event.exitCode)))
+      resolveExited?.(0)
+      assert.equal(await exitSeen, 0)
+      const joined = received.join("")
+      assert.equal(joined.length, 262_144 + 1)
+      assert.equal(joined.endsWith("A\uFFFD"), true)
+    } finally {
+      if (priorBun === undefined) delete globalRecord.Bun
+      else globalRecord.Bun = priorBun
+    }
   })
 })
