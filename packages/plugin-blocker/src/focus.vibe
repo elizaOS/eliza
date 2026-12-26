@@ -53,11 +53,28 @@ export function createNativeFocusBackend(app: AppBlockerPlugin = AppBlocker, web
 
 const foldCase = (id: string) => id.toLowerCase()
 
+function stripPortSuffix(host: string): string {
+  let current = host
+  for (;;) {
+    const bracket = current.indexOf("]:")
+    if (current.startsWith("[") && bracket >= 0) {
+      current = current.slice(0, bracket + 1)
+      continue
+    }
+    const colon = current.lastIndexOf(":")
+    if (colon < 0) return current
+    const before = current.slice(0, colon)
+    if (!before.includes(".") && before.includes(":")) return current
+    current = before
+  }
+}
+
 function canonicalWebsiteDomain(target: string): string {
   const withoutScheme = target.trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//u, "").replace(/^\/\//u, "").replace(/^https?:/u, "")
   const authority = withoutScheme.split(/[/?#]/u)[0] ?? ""
-  const host = authority.slice(authority.lastIndexOf("@") + 1)
-  return host.replace(/:\d+$/u, "").replace(/\.$/u, "")
+  const rawHost = authority.slice(authority.lastIndexOf("@") + 1).replace(/[\u3002\uFF0E\uFF61]/gu, ".")
+  const host = rawHost.startsWith("*.") ? rawHost.slice(2) : rawHost
+  return stripPortSuffix(host).replace(/\.$/u, "")
 }
 
 function requestedTargets(blockKind: BlockKind, targets: readonly string[]): readonly string[] {
