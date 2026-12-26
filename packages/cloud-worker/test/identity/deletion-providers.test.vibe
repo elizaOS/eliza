@@ -7,6 +7,7 @@ import { type Deployment, deploymentLayer, parseProfile } from "@elizaos/cloud"
 import { Store, migrate, storeLayer } from "../../src/store/store.vibe"
 import { startFakeServer, type FakeServer } from "../support/fakes.ts"
 import { deletionProviders } from "../support/fakes/deletion.ts"
+import { issueAccess } from "../support/fakes/google.ts"
 import { secrets, testProfile } from "../support/profile.ts"
 
 interface Small {
@@ -89,6 +90,44 @@ describe("Deletion provider steps (spec/cloud/identity/deletion.md, \"Story: Del
       cancelCalls: 1,
       keptBefore: { kind: "applied", value: { tag: "NothingSeen" } }, revokeLost: "unknown", revokedAtGoogle: true, revokeSeen: { kind: "applied", value: { tag: "EffectSeen" } },
       revokeAgain: { kind: "applied", value: undefined }, unreadable: { kind: "refused", code: "SealingFailed" }, revokeCalls: 2, keptRevoked: false
+    }))
+  }))
+
+  it.live("Access-token-only layered Google connections do not falsely report EffectSeen on lookup and revoke via accessToken", () => scoped(effect {
+    const providers = try Effect.try(() => deletionProviders())
+    const cloud = try smallCloud(providers)
+    const now = try Clock.currentTimeMillis
+    const refresh = try Effect.try(() => providers.grant("subject-access-only"))
+    const accessToken = try Effect.try(() => issueAccess(providers.google, refresh))
+    const accessOnlySealed = try cloud.inside(sealTokens({ refreshToken: "", accessToken, expiresAt: now + 3_600_000 }))
+    const accessOnlyConn = { kind: "layered", sealed: accessOnlySealed } as const
+    const emptySealed = try cloud.inside(sealTokens({ refreshToken: "", accessToken: "", expiresAt: now }))
+    const emptyConn = { kind: "layered", sealed: emptySealed } as const
+
+    const lookupBefore = try cloud.inside(lookUpGoogle(accessOnlyConn))
+    const revokedBefore = try Effect.try(() => providers.revoked(refresh))
+    const revokeResult = try cloud.inside(revokeGoogle(accessOnlyConn))
+    const revokedAfter = try Effect.try(() => providers.revoked(refresh))
+    const revokeAgain = try cloud.inside(revokeGoogle(accessOnlyConn))
+    const emptyLookup = try cloud.inside(lookUpGoogle(emptyConn))
+    const emptyRevoke = try cloud.inside(revokeGoogle(emptyConn))
+
+    try Effect.try(() => assert.deepStrictEqual({
+      lookupBefore,
+      revokedBefore,
+      revokeResult,
+      revokedAfter,
+      revokeAgain,
+      emptyLookupKind: emptyLookup.kind,
+      emptyRevoke
+    }, {
+      lookupBefore: { kind: "applied", value: { tag: "NothingSeen" } },
+      revokedBefore: false,
+      revokeResult: { kind: "applied", value: undefined },
+      revokedAfter: true,
+      revokeAgain: { kind: "applied", value: undefined },
+      emptyLookupKind: "unknown",
+      emptyRevoke: { kind: "refused", code: "SealingFailed" }
     }))
   }))
 })
