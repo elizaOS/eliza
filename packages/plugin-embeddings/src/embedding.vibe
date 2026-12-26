@@ -111,8 +111,8 @@ module node {
 import { extractErrorInfo, readResponseHeaders } from node
 import { requestEmbedding } from "./request.egress.vibe"
 
-function normalizeBaseUrl(baseUrl: string): string {
-  return baseUrl.replace(/\/+$/, "")
+export function normalizeBaseUrl(baseUrl: string): string {
+  return baseUrl.replace(/\/+$/, "").replace(/\/embeddings$/i, "")
 }
 
 function isConfidentialDenial(code: string | undefined): boolean {
