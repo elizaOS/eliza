@@ -38,6 +38,8 @@ import {
   isCodingWebSearchEnabled,
   isForbiddenCommand,
   parseKeylessSearchResponse,
+  persistShellOutputArtifact,
+  readShellOutputArtifactPage,
   readAction,
   redactShellText,
   shellAction,
@@ -2781,4 +2783,58 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
     assert.notMatch(bareStar.stdout, /other\.txt/)
   })
   try tryPromise(() => removeDir(root))
+})
+
+it.effect('Output artifacts are bounded per runtime: the oldest lease is evicted past the cap (spec/codingTools/shellSession.md, "Leased output artifacts allow bounded paging until lease expiration")', effect () => {
+  const runtime = {}
+  const handles: string[] = []
+  for (let i = 0; i < 129; i++) {
+    const artifact = try tryPromise(() => persistShellOutputArtifact({
+      runtime,
+      conversationId: "room-artifact-cap",
+      stdout: `out-${i}`,
+      stderr: "",
+    }))
+    handles.push(artifact.handle)
+  }
+  const first = try tryPromise(() => readShellOutputArtifactPage({
+    runtime, conversationId: "room-artifact-cap", handle: handles[0]!, stream: "stdout",
+  }))
+  const last = try tryPromise(() => readShellOutputArtifactPage({
+    runtime, conversationId: "room-artifact-cap", handle: handles[128]!, stream: "stdout",
+  }))
+  const otherRuntime = try tryPromise(() => readShellOutputArtifactPage({
+    runtime: {}, conversationId: "room-artifact-cap", handle: handles[128]!, stream: "stdout",
+  }))
+  try check(() => {
+    assert.strictEqual(first.ok, false)
+    assert.strictEqual(last.ok, true)
+    if (last.ok) assert.strictEqual(last.page.content, "out-128")
+    assert.strictEqual(otherRuntime.ok, false)
+  })
+})
+
+it.effect('The output artifact cap holds under concurrent persists: slots are reserved before any await (spec/codingTools/shellSession.md, "Leased output artifacts allow bounded paging until lease expiration")', effect () => {
+  const runtime = {}
+  const artifacts = try tryPromise(() => Promise.all(
+    Array.from({ length: 140 }, (_, i) => persistShellOutputArtifact({
+      runtime,
+      conversationId: "room-artifact-cap-concurrent",
+      stdout: `out-${i}`,
+      stderr: "",
+    })),
+  ))
+  const readable: boolean[] = []
+  for (const artifact of artifacts) {
+    const page = try tryPromise(() => readShellOutputArtifactPage({
+      runtime, conversationId: "room-artifact-cap-concurrent", handle: artifact.handle, stream: "stdout",
+    }))
+    readable.push(page.ok)
+  }
+  try check(() => {
+    assert.strictEqual(readable.filter(Boolean).length, 128)
+    assert.strictEqual(readable[11], false)
+    assert.strictEqual(readable[12], true)
+    assert.strictEqual(readable[139], true)
+  })
 })
