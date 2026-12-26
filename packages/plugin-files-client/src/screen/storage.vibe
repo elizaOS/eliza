@@ -1,5 +1,5 @@
 // spec/files/screen/index.md, "Story: Browse my storage"; spec/files/screen/trash.md, "Story: Delete into the Trash"; spec/files/screen/change.md, "Story: Change my files"
-import type { CategoryFolder, ElizaFilesPlugin, FileOutcomeRow, FilesCategory, StorageEntry, TrashEntry } from "@elizaos/os-bridges"
+import type { CategoryFolder, ElizaFilesPlugin, FileOutcomeRow, FilesCategory, StorageEntry, StorageVolume, TrashEntry } from "@elizaos/os-bridges"
 import * as Browser from "../../gen/files__screen.effect.vibe"
 import type { Count, Event, Tally, Volume } from "../../gen/files__screen.effect.vibe"
 import { type Filter, type Where, everything, inDates, ofKind } from "../../gen/files__screen__search.effect.vibe"
@@ -127,6 +127,29 @@ effect function groupsFor(ticket: number, entries: ReadonlyArray<StorageEntry>, 
   })))
 }
 
+function byCodeUnit(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+// The primary volume leads; every other volume ties on that alone, so
+// ordering by primary only left the rest in whatever order the host
+// happened to list them — and handle numbers are handed out in that
+// order on a fresh device. Break the tie by the volume's own name and
+// id (code-unit order, so it cannot drift with locale), then size, so
+// the same volumes always show, and are numbered, the same way.
+export function storageVolumesInOrder(volumes: ReadonlyArray<StorageVolume>): StorageVolume[] {
+  return [...volumes].sort((a, b) => {
+    if (a.primary !== b.primary) return a.primary ? -1 : 1
+    const byName = byCodeUnit(a.name, b.name)
+    if (byName !== 0) return byName
+    const byId = byCodeUnit(a.id, b.id)
+    if (byId !== 0) return byId
+    if (Number.isFinite(a.total) && Number.isFinite(b.total) && a.total !== b.total) return b.total - a.total
+    if (Number.isFinite(a.free) && Number.isFinite(b.free) && a.free !== b.free) return b.free - a.free
+    return 0
+  })
+}
+
 // spec/files/screen/index.md, "The top shows each volume with a storage bar that is never fuller than the volume, or says the storage is unavailable"
 effect function measured(ticket: number): Event!!(FilesScreenHost | FileHandles) {
   return effect {
@@ -134,7 +157,7 @@ effect function measured(ticket: number): Event!!(FilesScreenHost | FileHandles)
     if (state.status !== "ready") return { type: "storageRead", ticket, ok: false, volumes: [], tally: Browser.untallied }
     const numbered = try FileHandles
     const volumes: Volume[] = []
-    for (const volume of [...(state.volumes ?? [])].sort((a, b) => Number(b.primary) - Number(a.primary))) {
+    for (const volume of storageVolumesInOrder(state.volumes ?? [])) {
       const id = try numbered.of({ volume: volume.id, path: "" })
       try numbered.name(id, volume.name)
       volumes.push({ id, used: Math.max(0, Math.trunc(volume.total - volume.free)), total: Math.max(0, Math.trunc(volume.total)) })

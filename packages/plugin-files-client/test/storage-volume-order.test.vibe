@@ -1,0 +1,69 @@
+// spec/files/screen/index.md, "The top shows each volume with a storage bar that is never fuller than the volume, or says the storage is unavailable"
+import { assert, it } from "@effect/vitest"
+import type { StorageVolume } from "@elizaos/os-bridges"
+import { storageVolumesInOrder } from "../src/screen/storage.vibe"
+
+const volume = (id: string, name: string, primary: boolean, free = 10, total = 100): StorageVolume =>
+  ({ id, name, primary, free, total })
+
+function permutations(rows: StorageVolume[]): StorageVolume[][] {
+  if (rows.length <= 1) return [rows]
+  return rows.flatMap((row, at) =>
+    permutations([...rows.slice(0, at), ...rows.slice(at + 1)]).map((rest) => [row, ...rest]))
+}
+
+const ids = (rows: ReadonlyArray<StorageVolume>): string[] => rows.map((row) => row.id)
+
+it("measured volumes keep one order however the host lists them", () => {
+  const volumes = [
+    volume("primary", "Internal storage", true, 50, 100),
+    volume("usb-2", "USB drive", false, 10, 64),
+    volume("sd-1", "SD card", false, 20, 128),
+    volume("sd-0", "SD card", false, 5, 32),
+  ]
+  // Primary first, then name, then id — for every host listing. Handle
+  // numbers are handed out in this order, so they are stable too.
+  for (const listing of permutations(volumes)) {
+    assert.deepStrictEqual(ids(storageVolumesInOrder(listing)), ["primary", "sd-0", "sd-1", "usb-2"])
+  }
+  // The host's own array is left alone.
+  const listing = [volume("usb-2", "USB drive", false), volume("primary", "Internal storage", true)]
+  storageVolumesInOrder(listing)
+  assert.deepStrictEqual(ids(listing), ["usb-2", "primary"])
+})
+
+it("primary still leads, and name/id break every remaining tie", () => {
+  // A primary volume leads even when a non-primary name sorts earlier.
+  assert.deepStrictEqual(ids(storageVolumesInOrder([
+    volume("aaa", "Aardvark", false),
+    volume("zzz", "Zebra", true),
+  ])), ["zzz", "aaa"])
+  // No primary at all: name, then id.
+  assert.deepStrictEqual(ids(storageVolumesInOrder([
+    volume("b", "Same", false),
+    volume("a", "Same", false),
+    volume("c", "Alpha", false),
+  ])), ["c", "a", "b"])
+  // Two primaries tie-break the same way, ahead of non-primaries.
+  assert.deepStrictEqual(ids(storageVolumesInOrder([
+    volume("p2", "Beta", true),
+    volume("p1", "Alpha", true),
+    volume("x", "Aaa", false),
+  ])), ["p1", "p2", "x"])
+  // Code-unit order, not locale order, so it cannot drift by device.
+  assert.deepStrictEqual(ids(storageVolumesInOrder([
+    volume("a", "apple", false),
+    volume("z", "Zebra", false),
+  ])), ["z", "a"])
+  // A repeated id and name still orders by size; NaN sizes fall through
+  // to the name/id order instead of poisoning the comparison.
+  assert.deepStrictEqual(storageVolumesInOrder([
+    volume("sd", "SD", false, 90, 100),
+    volume("sd", "SD", false, 10, 200),
+  ]).map((row) => row.total), [200, 100])
+  assert.deepStrictEqual(ids(storageVolumesInOrder([
+    volume("b", "Beta", false, Number.NaN, Number.NaN),
+    volume("a", "Alpha", false, Number.NaN, Number.NaN),
+  ])), ["a", "b"])
+  assert.deepStrictEqual(storageVolumesInOrder([]), [])
+})
