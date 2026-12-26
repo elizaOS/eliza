@@ -1,0 +1,32 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/coordination.md, "Disconnecting an account disables only the fingerprinted token"
+
+/**
+ * One exact-literal reader for every record keyed by a Discord account id:
+ * the configured accounts, the token pool and the disabled-account policy.
+ * Only an own entry under the exact (already normalised) account id counts,
+ * so an inherited name such as "constructor" or "__proto__" is an unknown
+ * account, never a configured one, and writing such an id stores an own
+ * entry instead of mutating the record's prototype and losing the entry.
+ */
+export function readDiscordAccountEntry<T>(
+  record: Readonly<Record<string, T>> | undefined,
+  accountId: string,
+): T | undefined {
+  return record !== undefined && Object.hasOwn(record, accountId)
+    ? record[accountId]
+    : undefined
+}
+
+export function writeDiscordAccountEntry<T>(
+  record: Record<string, T>,
+  accountId: string,
+  entry: T,
+): Record<string, T> {
+  Object.defineProperty(record, accountId, {
+    value: entry,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  })
+  return record
+}

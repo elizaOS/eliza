@@ -1,0 +1,53 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/coordination.md, "Disconnecting an account disables only the fingerprinted token"
+import { assert, it } from "@effect/vitest"
+import { readDiscordAccountEntry, writeDiscordAccountEntry } from "../src/account-records.vibe"
+import {
+  isDiscordAccountDisabledByPolicy,
+  persistDiscordAccountDisabled,
+  readDiscordAccountPolicy,
+  resolveDiscordAccount,
+  resolveDiscordToken,
+} from "../src/accounts.vibe"
+
+it("Account-keyed Discord records claim only their own exact entries (spec/discord/coordination.md, \"Disconnecting an account disables only the fingerprinted token\")", () => {
+  const accounts = { default: { token: "tok-default" }, main: { token: "tok-main" } }
+  assert.strictEqual(readDiscordAccountEntry(accounts, "main")?.token, "tok-main")
+  assert.strictEqual(readDiscordAccountEntry(accounts, "default")?.token, "tok-default")
+  for (const unknown of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf", "missing", ""]) {
+    assert.strictEqual(readDiscordAccountEntry(accounts, unknown), undefined)
+    assert.strictEqual(readDiscordAccountEntry(undefined, unknown), undefined)
+  }
+  const pool: Record<string, string> = {}
+  writeDiscordAccountEntry(pool, "__proto__", "tok-proto")
+  writeDiscordAccountEntry(pool, "constructor", "tok-ctor")
+  assert.strictEqual(readDiscordAccountEntry(pool, "__proto__"), "tok-proto")
+  assert.strictEqual(readDiscordAccountEntry(pool, "constructor"), "tok-ctor")
+  assert.deepStrictEqual(Object.keys(pool).sort(), ["__proto__", "constructor"])
+  assert.strictEqual(JSON.parse(JSON.stringify(pool))["__proto__"], "tok-proto")
+})
+
+it.effect("A prototype-named Discord account resolves no token and a disabled __proto__ account stays disabled (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", effect () => {
+  const runtime = {
+    character: { settings: { discord: { accounts: { main: { token: "tok-main" } } } } },
+    getSetting: (key: string) => key === "DISCORD_BOT_TOKENS" ? "main:tok-pool" : undefined,
+    getSecret: () => undefined,
+  } as never
+  assert.strictEqual(resolveDiscordToken(runtime, "main").token, "tok-main")
+  for (const unknown of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+    const resolved = resolveDiscordToken(runtime, unknown)
+    assert.strictEqual(resolved.token, "")
+    assert.strictEqual(resolved.source, "none")
+    assert.strictEqual(resolveDiscordAccount(runtime, unknown).enabled, false)
+  }
+  const cache = new Map<string, unknown>()
+  const cacheRuntime = {
+    getCache: async (key: string) => cache.get(key),
+    setCache: async (key: string, value: unknown) => { cache.set(key, JSON.parse(JSON.stringify(value))); return true },
+  }
+  const entry = try promise(() => persistDiscordAccountDisabled(cacheRuntime, { accountId: "__proto__", token: "tok-proto" }, 1700000000000))
+  const policy = try promise(() => readDiscordAccountPolicy(cacheRuntime))
+  assert.deepStrictEqual(Object.keys(policy), ["__proto__"])
+  assert.strictEqual(isDiscordAccountDisabledByPolicy(policy, { accountId: "__proto__", token: "tok-proto" }), true)
+  assert.strictEqual(isDiscordAccountDisabledByPolicy(policy, { accountId: "constructor", token: "tok-proto" }), false)
+  assert.strictEqual(entry.disabledAt, 1700000000000)
+})

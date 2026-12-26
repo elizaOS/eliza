@@ -9,6 +9,7 @@ import {
 import type { Client as DiscordJsClient } from "discord.js"
 import { discordApiToken, Schemas, type SecretDiscordToken } from "../gen/discord.effect.vibe"
 import { accountDisabledByTokenPolicy } from "../gen/discord__coordination.effect.vibe"
+import { readDiscordAccountEntry, writeDiscordAccountEntry } from "./account-records.vibe"
 import { fingerprintDiscordToken } from "./login.egress.vibe"
 import { readEnvValue, sha256Hex } from "./native.vibe"
 import {
@@ -109,7 +110,7 @@ function readTokenPoolSetting(runtime: IAgentRuntime): Readonly<Record<string, s
       for (const [key, val] of Object.entries(parsed)) {
         if (typeof val === "string") {
           const tok = normalizeDiscordToken(val)
-          if (tok) result[normalizeAccountId(key)] = tok
+          if (tok) writeDiscordAccountEntry(result, normalizeAccountId(key), tok)
         }
       }
       return result
@@ -123,7 +124,7 @@ function readTokenPoolSetting(runtime: IAgentRuntime): Readonly<Record<string, s
     if (idx <= 0) continue
     const id = normalizeAccountId(segment.slice(0, idx))
     const tok = normalizeDiscordToken(segment.slice(idx + 1))
-    if (tok) result[id] = tok
+    if (tok) writeDiscordAccountEntry(result, id, tok)
   }
   return result
 }
@@ -138,13 +139,14 @@ export function resolveDiscordToken(
 ): DiscordTokenResolution {
   const normalizedId = normalizeAccountId(accountId)
   const multi = getMultiAccountConfig(runtime)
-  const accountCfg = multi.accounts?.[normalizedId]
+  const accountCfg = readDiscordAccountEntry(multi.accounts, normalizedId)
   const accountToken = normalizeDiscordToken(accountCfg?.token)
   if (accountToken) return { token: accountToken, secretToken: toSecretDiscordToken(accountToken), source: "config" }
 
   const poolTokens = readTokenPoolSetting(runtime)
-  if (poolTokens[normalizedId]) {
-    const tok = poolTokens[normalizedId]
+  const poolToken = readDiscordAccountEntry(poolTokens, normalizedId)
+  if (poolToken) {
+    const tok = poolToken
     return { token: tok, secretToken: toSecretDiscordToken(tok), source: "env" }
   }
 
@@ -191,7 +193,7 @@ export function resolveDiscordAccount(
 ): ResolvedDiscordAccount {
   const normalizedId = normalizeAccountId(accountId)
   const multi = getMultiAccountConfig(runtime)
-  const perAccount = multi.accounts?.[normalizedId]
+  const perAccount = readDiscordAccountEntry(multi.accounts, normalizedId)
   const mergedConfig: DiscordAccountConfig = {
     ...multi,
     ...(perAccount ?? {}),
@@ -354,7 +356,7 @@ export async function readDiscordAccountPolicy(
         severity: "fatal",
       })
     }
-    policy[normalizeAccountId(accountId)] = entry
+    writeDiscordAccountEntry(policy, normalizeAccountId(accountId), entry)
   }
   return policy
 }
@@ -370,7 +372,7 @@ export async function persistDiscordAccountDisabled(
     tokenFingerprint: account.secretToken ? fingerprintDiscordToken(account.secretToken) : discordTokenFingerprint(account.token),
     disabledAt: now,
   }
-  policy[accountId] = entry
+  writeDiscordAccountEntry(policy, accountId, entry)
   const saved = await runtime.setCache(DISCORD_ACCOUNT_POLICY_CACHE_KEY, policy)
   if (!saved) {
     throw new ElizaError("Failed to persist the Discord account policy", {
@@ -386,7 +388,7 @@ export function isDiscordAccountDisabledByPolicy(
   policy: DiscordAccountPolicy,
   account: Pick<ResolvedDiscordAccount, "accountId" | "token" | "secretToken">,
 ): boolean {
-  const entry = policy[normalizeAccountId(account.accountId)]
+  const entry = readDiscordAccountEntry(policy, normalizeAccountId(account.accountId))
   if (!entry) return false
   const currentFingerprint = account.secretToken ? fingerprintDiscordToken(account.secretToken) : discordTokenFingerprint(account.token)
   return accountDisabledByTokenPolicy(true, entry.tokenFingerprint, currentFingerprint)
