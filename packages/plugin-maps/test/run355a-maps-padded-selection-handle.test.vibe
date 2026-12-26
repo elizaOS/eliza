@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isMapsSelectionHandle } from "../src/routing.vibe"
+
+describe("isMapsSelectionHandle padding", () => {
+  it.effect("reads the selection handle its padding names", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(isMapsSelectionHandle(" maps_12345678-1234-1234-1234-123456789abc "), true)
+      assert.strictEqual(isMapsSelectionHandle(" place-1 "), false)
+      assert.strictEqual(isMapsSelectionHandle(undefined), false)
+    })
+  })
+})
