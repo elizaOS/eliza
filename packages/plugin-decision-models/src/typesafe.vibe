@@ -67,7 +67,8 @@ function attachMissingImageRefs(state: DecisionJsonValue, missingRefs: readonly 
 export function createTypeSafeJevAdapter(options: TypeSafeJevAdapterOptions): DecisionModel {
   const redactedKey = typeof options.apiKey === "string" ? Redacted.make(options.apiKey.trim()) : options.apiKey
   const rawBaseUrl = options.baseUrl ?? DEFAULT_TYPESAFE_BASE_URL
-  const defaultModel = (options.model ?? DEFAULT_TYPESAFE_JEV_MODEL).trim() || DEFAULT_TYPESAFE_JEV_MODEL
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const defaultModel = (options.model ?? DEFAULT_TYPESAFE_JEV_MODEL).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() || DEFAULT_TYPESAFE_JEV_MODEL
   const allowBetaImages = options.allowBetaImages === true
   const allowLongContext = options.allowLongContext === true
   const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
@@ -84,7 +85,8 @@ export function createTypeSafeJevAdapter(options: TypeSafeJevAdapterOptions): De
     }
     const baseUrl = try validateOriginUrl(rawBaseUrl, TYPESAFE_DECISION_PROVIDER)
     try validateDecisionParams(params, TYPESAFE_DECISION_PROVIDER)
-    const modelName = (params.model ?? defaultModel).trim() || defaultModel
+    // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+    const modelName = (params.model ?? defaultModel).replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() || defaultModel
     const encodedImages = try encodeDecisionImages(params.images, TYPESAFE_DECISION_PROVIDER, MAX_CLEF2_IMAGES, MAX_CLEF2_IMAGE_BYTES)
 
     const extraHeaders: Record<string, string> = {}
