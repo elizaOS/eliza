@@ -1,0 +1,16 @@
+// spec/localInference/speechRoute.md, "A hold belongs to the key that failed, lapses at its time, and lifts when the device cannot speak"
+import { assert, it } from "@effect/vitest"
+import { serviceLimitOf } from "../src/speech-route.vibe"
+
+it.effect('speech is held only until a limit instant that can hold (spec/localInference/speechRoute.md, "A hold belongs to the key that failed, lapses at its time, and lifts when the device cannot speak")', effect () => {
+  assert.deepStrictEqual(
+    serviceLimitOf({ kind: "rate-limited", retryAfterMs: Number.NaN, observedAt: 1000 }, 1000),
+    { tag: "LimitedUntil", untilMs: 61000 },
+  )
+  assert.deepStrictEqual(
+    serviceLimitOf({ resetsAt: Number.POSITIVE_INFINITY, retryAfterMs: 5000, observedAt: 1000 }, 1000),
+    { tag: "LimitedUntil", untilMs: 6000 },
+  )
+  assert.deepStrictEqual(serviceLimitOf({ retryAfterMs: -5, observedAt: 1000 }, 1000), { tag: "LimitedUntilCleared" })
+  assert.deepStrictEqual(serviceLimitOf({ retryAfterMs: 5000, observedAt: 1000 }, 1000), { tag: "LimitedUntil", untilMs: 6000 })
+})
