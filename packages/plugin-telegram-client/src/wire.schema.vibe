@@ -106,7 +106,7 @@ export const ReplyMarkupWire = Schema.Union([
   }),
   Schema.Struct({
     kind: Schema.Literal("keyboard"),
-    rows: Schema.Array(Schema.Array(Text)),
+    rows: Schema.Array(Schema.Array(Schema.String.check(Schema.isMinLength(1), Schema.isTrimmed()))),
     resize: Schema.optionalKey(Schema.Boolean),
     singleUse: Schema.optionalKey(Schema.Boolean),
     selective: Schema.optionalKey(Schema.Boolean),
