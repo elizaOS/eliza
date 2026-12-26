@@ -254,10 +254,16 @@ function labeledValuesFromNativeRows(
   rows: unknown,
 ): Array<{ readonly label: string | null; readonly value: string }> {
   if (!Array.isArray(rows)) return []
+  const seen = new Set<string>()
+  const keyOf = (value: string): string => {
+    const digits = value.replace(/\D/g, "")
+    return /^[+()\-.\s\d]+$/.test(value) && digits.length >= 7 ? `${value.trimStart().startsWith("+") ? "+" : ""}${digits}` : value
+  }
   return rows.flatMap((entry) => {
     if (!isRecord(entry)) return []
     const value = stringField(entry, "value")
-    if (!value) return []
+    if (!value || seen.has(keyOf(value))) return []
+    seen.add(keyOf(value))
     const label = stringField(entry, "label")
     return [{ label: label || null, value }]
   })
