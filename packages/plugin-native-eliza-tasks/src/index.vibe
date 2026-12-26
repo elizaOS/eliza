@@ -98,8 +98,11 @@ export effect function scheduleTaskWake(
     platformAccepted: reply.scheduled,
     alsoProcessing,
   }) catch effect () => {
+    const namedReason = reply.reason?.trim()
     throw new TaskScheduleRefused({
-      reason: reply.reason ?? "Platform refused background task schedule request.",
+      reason: namedReason === undefined || namedReason === ""
+        ? "Platform refused background task schedule request."
+        : namedReason,
     })
   }
   return { reply, schedule }

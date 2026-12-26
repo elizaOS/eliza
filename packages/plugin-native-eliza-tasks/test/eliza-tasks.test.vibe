@@ -16,7 +16,7 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?: boolean; cancelled?: boolean; cancelThrows?: boolean } = {}) {
+function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?: boolean; cancelled?: boolean; cancelThrows?: boolean; reason?: string | null } = {}) {
   let listener: ((event: ElizaTasksWakeEvent) => void) | undefined
   let removed = 0
   let cancelCalls = 0
@@ -28,7 +28,7 @@ function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?:
         scheduled,
         identifier: processingScheduled === false ? "ai.eliza.tasks.processing" : "ai.eliza.tasks.refresh",
         earliestBeginAtMs: scheduled ? 2_000 : null,
-        reason: scheduled ? null : "BGTaskScheduler refused",
+        reason: scheduled ? null : (options.reason === undefined ? "BGTaskScheduler refused" : options.reason),
         ...(processingScheduled === undefined ? {} : { processingScheduled, processingReason: processingScheduled ? null : "processing refused" }),
       }
     },
@@ -201,6 +201,21 @@ it.effect('A failed or refused platform cancellation keeps both wake slots pendi
       retriedCancelled: true,
       afterRetryRefresh: 0,
       afterRetryProcessing: 0,
+    })
+  }
+})
+
+it.effect('A refused schedule names its refusal, never a blank reason (spec/nativeElizaTasks/index.md, "Story: Schedule a background wake without stacking duplicate requests")', effect () => {
+  const { port: blankPort } = makeFakeTasksPort({ scheduled: false, reason: "   " })
+  const { port: paddedPort } = makeFakeTasksPort({ scheduled: false, reason: "  BGTaskScheduler refused  " })
+
+  provide elizaTasksMachine() {
+    const blank = scheduleTaskWake({ earliestBeginSec: 30 }, blankPort) catch (error) => error instanceof TaskScheduleRefused ? error.reason : "other"
+    const padded = scheduleTaskWake({ earliestBeginSec: 30 }, paddedPort) catch (error) => error instanceof TaskScheduleRefused ? error.reason : "other"
+
+    try equal({ blank, padded }, {
+      blank: "Platform refused background task schedule request.",
+      padded: "BGTaskScheduler refused",
     })
   }
 })
