@@ -7,6 +7,7 @@ import {
   type SlackRunCommandRequest, type SlackSearchPage, type SlackSectionName, type SlackSendOutcome, type SlackSendRequest, type SlackSignInRequest, type SlackSignInStart,
   type SlackUploadFileRequest, type SlackUploadedFileView, type SlackUserView,
 } from "./wire.schema.vibe"
+import { readSlackAnswerWords } from "./words.vibe"
 
 export error SlackAgentFailed { status: number; code: string; message: string }
 
@@ -70,7 +71,7 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
           ? new SlackAgentFailed({ status: response.status, code: failure.value.error.code, message: failure.value.error.message })
           : unreadable(response.status)
       }
-      return Schema.decodeUnknownEffect(schema)(json) catch effect () => { throw unreadable(response.status) }
+      return Schema.decodeUnknownEffect(schema)(readSlackAnswerWords(json)) catch effect () => { throw unreadable(response.status) }
     }
     provide http {
       return try exchange
