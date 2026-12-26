@@ -246,8 +246,12 @@ effect function version(raw: Record<string, unknown>, contract: string): void!El
   if (raw.contractVersion !== PROVIDER_INTEGRATION_CONTRACT_VERSION) throw invalid(`${contract} has an unsupported contract version.`, { contract })
 }
 
+export function boundedProviderStringLength(maxLength: number): number {
+  return Number.isFinite(maxLength) ? maxLength : 256
+}
+
 effect function nonEmptyString(value: unknown, field: string, maxLength = 256): string!ElizaError {
-  if (typeof value !== "string" || value.trim().length === 0 || value.length > maxLength) {
+  if (typeof value !== "string" || value.trim().length === 0 || value.length > boundedProviderStringLength(maxLength)) {
     throw invalid(`${field} must be a bounded non-empty string.`, { field })
   }
   return value.trim()
