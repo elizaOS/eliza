@@ -32,25 +32,79 @@ export effect function currentJournalEntry() {
   return try journal.get()
 }
 
+// Reservations are serialized process-wide: the durable check-and-reserve
+// below awaits before the local machine leaves Vacant, so two competing
+// reserveJournalEntry calls on one vacant machine could otherwise both
+// reserve durably and leave the refused proposal stored (reserved entries
+// are exempt from durable eviction). Holding the permit across the whole
+// check, durable reserve, and local transition means the loser observes the
+// winner's Reserved entry and is refused before any durable write.
+const reserveLock = Semaphore.makeUnsafe(1)
+
 export effect function reserveJournalEntry(
   held: Reservation,
   client?: ActionJournalClient,
   record: Readonly<Record<string, unknown>> = {},
 ) {
+  return try reserveLock.withPermits(1)(reserveJournalEntrySerialized(held, client, record))
+}
+
+effect function reserveJournalEntrySerialized(
+  held: Reservation,
+  client?: ActionJournalClient,
+  record: Readonly<Record<string, unknown>> = {},
+) {
   const journal = try Machine
-  const next = journal.send({ type: "reserve", held }) catch effect (error) => {
-    throw new ActionJournalRefused({
-      reason: `Cannot reserve proposal "${held.proposalId}" in scope "${held.ownerScope}" from phase ${error.state.tag}.`,
-    })
-  }
-  if (client !== undefined) {
-    try tryPromise(() => client.reserve({
+  const current = try journal.get()
+  const fresh = current.tag !== "Reserved" && current.tag !== "Applying" && current.tag !== "Terminal"
+  const valid = held.ownerScope !== "" && held.proposalId !== "" && held.operationId !== "" &&
+    held.operationHash !== "" && held.recordDigest !== ""
+  if (client !== undefined && fresh && valid) {
+    const existing = try tryPromise(() => client.get({ scope: held.ownerScope, proposalId: held.proposalId }))
+    if (existing !== null && existing.phase !== "reserved") {
+      throw new ActionJournalRefused({
+        reason: `Proposal "${held.proposalId}" in scope "${held.ownerScope}" is already ${existing.phase} in the durable journal and cannot be reserved again.`,
+      })
+    }
+    const reply = try tryPromise(() => client.reserve({
       scope: held.ownerScope,
       proposalId: held.proposalId,
       operationId: held.operationId,
       operationHash: held.operationHash,
       record,
     }))
+    if (reply.entry.phase !== "reserved") {
+      throw new ActionJournalRefused({
+        reason: `Proposal "${held.proposalId}" in scope "${held.ownerScope}" is already ${reply.entry.phase} in the durable journal and cannot be reserved again.`,
+      })
+    }
+  }
+  const next = journal.send({ type: "reserve", held }) catch effect (error) => {
+    throw new ActionJournalRefused({
+      reason: `Cannot reserve proposal "${held.proposalId}" in scope "${held.ownerScope}" from phase ${error.state.tag}.`,
+    })
+  }
+  if (client !== undefined && !(fresh && valid)) {
+    // Replay of a local entry (e.g. a restored Reserved snapshot): the local
+    // transition above already refused any held reservation that does not
+    // match, so this durable reserve cannot store a competing proposal.
+    // Validate the reply instead of discarding it: if another writer has
+    // since moved the durable entry past the local phase, returning the
+    // local entry would let the caller apply an operation that is already
+    // applying or finished durably.
+    const reply = try tryPromise(() => client.reserve({
+      scope: held.ownerScope,
+      proposalId: held.proposalId,
+      operationId: held.operationId,
+      operationHash: held.operationHash,
+      record,
+    }))
+    if ((next.tag === "Reserved" && reply.entry.phase !== "reserved") ||
+      (next.tag === "Applying" && reply.entry.phase === "terminal")) {
+      throw new ActionJournalRefused({
+        reason: `Proposal "${held.proposalId}" in scope "${held.ownerScope}" is already ${reply.entry.phase} in the durable journal and cannot be reserved again.`,
+      })
+    }
   }
   return next
 }
