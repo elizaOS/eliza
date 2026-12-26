@@ -6,10 +6,16 @@ const unasked = new Set(["a", "an", "the", "my", "our", "your", "his", "her", "t
   "was", "what", "what's", "whats", "when", "where", "which", "any", "event", "events", "calendar"])
 const denseScript = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 const folded = (text: string) => text.normalize("NFKC").toLowerCase().trim()
-const latinFolded = (text: string) => text.normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().trim()
-const words = (text: string, norm: (s: string) => string) => norm(text).split(/[^\p{L}\p{N}'’]+/u).map((word) => word.replace(/^['’]+|['’]+$/gu, "")).filter((word) => word !== "")
+const latinLetters: Record<string, string> = { "ø": "o", "æ": "ae", "ß": "ss", "đ": "d", "ł": "l", "þ": "th", "œ": "oe", "ð": "d" }
+const latinFolded = (text: string) => text.normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().trim().replace(/[øæßđłþœð]/gu, (letter) => latinLetters[letter] ?? letter)
+const words = (text: string, norm: (s: string) => string) => norm(text).split(/[^\p{L}\p{N}'’]+/u).map((word) => word.replace(/['’]s$/u, "").replace(/^['’]+|['’]+$/gu, "")).filter((word) => word !== "")
+
+const invariant = new Set(["news", "lens", "series", "species", "chaos", "status", "canvas", "gas", "atlas", "alias", "bias", "analysis", "basis", "crisis", "thesis", "diagnosis", "octopus", "virus", "focus", "cactus", "bus"])
 
 function forms(word: string): readonly string[] {
+  // Words whose final s is not a plural must not stem into a different word:
+  // "news" is not the plural of "new", nor "status" of "statu".
+  if (invariant.has(word)) return [word]
   const found = new Set([word])
   if (word.length > 3 && word.endsWith("ies")) found.add(`${word.slice(0, -3)}y`)
   if (word.length > 4 && word.endsWith("es")) found.add(word.slice(0, -2))

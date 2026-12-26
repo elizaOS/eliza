@@ -1,0 +1,54 @@
+import { assert, describe, it } from "@effect/vitest"
+import { lookupMatches } from "../src/plugin/lookup.vibe"
+
+const event = (title: string) => ({
+  title,
+  description: "",
+  location: "",
+  attendees: [],
+  startAt: "2026-03-09T12:00:00Z",
+  endAt: "2026-03-09T13:00:00Z",
+})
+const titles = (query: string, ...names: string[]) =>
+  lookupMatches(names.map(event) as never, query).map((found) => found.title)
+
+describe("calendar lookup word normalisation", () => {
+  it.effect("does not stem invariant-s words into different words", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(titles("news", "New dentist"), [])
+      assert.deepStrictEqual(titles("news", "News briefing"), ["News briefing"])
+      assert.deepStrictEqual(titles("status", "Status review"), ["Status review"])
+      assert.deepStrictEqual(titles("appointments", "Dentist appointment"), ["Dentist appointment"])
+      assert.deepStrictEqual(titles("classes", "Yoga class"), ["Yoga class"])
+      assert.deepStrictEqual(titles("buses", "Bus to town"), ["Bus to town"])
+      assert.deepStrictEqual(titles("chaos", "Chao"), [])
+      assert.deepStrictEqual(titles("chaos", "Chaos theory"), ["Chaos theory"])
+      assert.deepStrictEqual(titles("photos", "Photo walk"), ["Photo walk"])
+      assert.deepStrictEqual(titles("areas", "Area map"), ["Area map"])
+      assert.deepStrictEqual(titles("menus", "Menu plan"), ["Menu plan"])
+      assert.deepStrictEqual(titles("taxis", "Taxi rank"), ["Taxi rank"])
+      assert.deepStrictEqual(titles("visas", "Visa office"), ["Visa office"])
+      assert.deepStrictEqual(titles("status", "Statu"), [])
+      assert.deepStrictEqual(titles("canvas", "Canva"), [])
+    })
+  })
+
+  it.effect("matches a possessive to the plain name", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(titles("ana's birthday", "Ana birthday"), ["Ana birthday"])
+      assert.deepStrictEqual(titles("ana’s", "Ana"), ["Ana"])
+      assert.deepStrictEqual(titles("dentist", "Dentist's appointment"), ["Dentist's appointment"])
+    })
+  })
+
+  it.effect("folds Latin letters that do not decompose", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(titles("soren", "Søren"), ["Søren"])
+      assert.deepStrictEqual(titles("strasse", "Straße"), ["Straße"])
+      assert.deepStrictEqual(titles("lodz", "Łódź"), ["Łódź"])
+      assert.deepStrictEqual(titles("aesop", "Æsop"), ["Æsop"])
+      assert.deepStrictEqual(titles("cafe", "Café"), ["Café"])
+      assert.deepStrictEqual(titles("soren", "Soren", "Søren"), ["Soren"])
+    })
+  })
+})
