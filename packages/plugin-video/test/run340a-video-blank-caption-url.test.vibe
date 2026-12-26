@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { pinVideoCaption } from "../src/index.vibe"
+
+describe("pinVideoCaption blank url", () => {
+  it("reads no caption track at an address that names nothing", () => {
+    const pinned = pinVideoCaption({
+      id: "fixture", title: "Offline video",
+      subtitles: { en: [{ ext: "srt", url: "   " }, { ext: "srt", url: "\u200b" }, { ext: "srt", url: "\u2800" }, { ext: "srt", url: "https://example.test/en.srt" }] },
+    })
+    assert.deepStrictEqual(pinned, { sourceUrl: "https://example.test/en.srt", formatKind: "Srt" })
+    const padded = pinVideoCaption({
+      id: "fixture", title: "Offline video",
+      subtitles: { en: [{ ext: "srt", url: "\u200bhttps://example.test/en.srt\u2060" }] },
+    })
+    assert.deepStrictEqual(padded, { sourceUrl: "https://example.test/en.srt", formatKind: "Srt" })
+  })
+})
