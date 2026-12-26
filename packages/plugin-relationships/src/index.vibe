@@ -142,10 +142,16 @@ export function makeDatabaseGraphStoreLayer(adapter: GraphCacheAdapter, cacheKey
   return Layer.succeed(GraphStore, makeDatabaseGraphStore(adapter, cacheKey))
 }
 
+function canonicalIdentitySource(source: string): string {
+  return source.trim().toLowerCase()
+}
+
 export effect function resolveIdentity(tenant: string, source: string, identity: string) {
-  if (tenant === "" || source === "" || identity === "") return undefined
+  const canonical = canonicalIdentitySource(source)
+  if (tenant === "" || canonical === "" || identity === "") return undefined
   const graph = try (try GraphStore).snapshot(tenant)
-  const matching = findIdentity(graph.identities, tenant, source, identity)
+  const spellings = [...new Set(graph.identities.map((claim) => claim.identitySource).filter((stored) => canonicalIdentitySource(stored) === canonical))]
+  const matching = spellings.flatMap((spelling) => findIdentity(graph.identities, tenant, spelling, identity))
   return matching.length === 1 ? matching[0] : undefined
 }
 
@@ -167,7 +173,7 @@ export effect function addGraphRelationship(edge: GraphEdge) {
 
 export effect function recordGraphIdentity(claim: GraphIdentity) {
   const store = try GraphStore
-  return try store.mutate({ type: "recordIdentity", claim })
+  return try store.mutate({ type: "recordIdentity", claim: { ...claim, identitySource: canonicalIdentitySource(claim.identitySource) } })
 }
 
 export effect function mergeEntities(tenant: string, targetId: string, sourceIds: readonly string[]) {
