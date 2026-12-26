@@ -1,0 +1,28 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, describe, it } from "@effect/vitest"
+import { ipv6Valid } from "../src/security/pii-detectors.vibe"
+
+describe("ipv6Valid compressed forms", () => {
+  it("accepts a single explicit group beside the compression", () => {
+    assert.isTrue(ipv6Valid("2001::"))
+    assert.isTrue(ipv6Valid("fe80::"))
+    assert.isTrue(ipv6Valid("::ffff"))
+    assert.isTrue(ipv6Valid("2001:db8::1"))
+  })
+
+  it("still rejects the unspecified and loopback addresses in any spelling", () => {
+    assert.isFalse(ipv6Valid("::"))
+    assert.isFalse(ipv6Valid("::1"))
+    assert.isFalse(ipv6Valid("::0001"))
+    assert.isFalse(ipv6Valid("0::"))
+    assert.isFalse(ipv6Valid("0::1"))
+    assert.isFalse(ipv6Valid("0:0:0:0:0:0:0:0"))
+    assert.isFalse(ipv6Valid("0:0:0:0:0:0:0:01"))
+  })
+
+  it("still rejects malformed addresses and MAC addresses", () => {
+    assert.isFalse(ipv6Valid("2001:::1"))
+    assert.isFalse(ipv6Valid("2001:db8:85a3:8d3:1319:8a2e:370:7334:extra"))
+    assert.isFalse(ipv6Valid("aa:bb:cc:dd:ee:ff"))
+  })
+})

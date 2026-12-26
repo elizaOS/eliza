@@ -92,14 +92,6 @@ export function ipv4Valid(value: string): boolean {
 export function ipv6Valid(value: string): boolean {
   if (!value.includes(":")) return false
   const lower = value.toLowerCase()
-  if (
-    lower === "::"
-    || lower === "::1"
-    || lower === "0:0:0:0:0:0:0:0"
-    || lower === "0:0:0:0:0:0:0:1"
-  ) {
-    return false
-  }
   if (/^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$/.test(lower)) return false
   const halves = lower.split("::")
   if (halves.length > 2) return false
@@ -109,9 +101,19 @@ export function ipv6Valid(value: string): boolean {
   if (halves.length === 1) {
     if (groups.length !== 8) return false
   } else {
-    if (groups.length < 2 || groups.length > 7) return false
+    if (groups.length < 1 || groups.length > 7) return false
   }
-  return groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))
+  if (!groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))) return false
+  const expanded = halves.length === 1
+    ? groups.map((group) => Number.parseInt(group, 16))
+    : [
+        ...left.map((group) => Number.parseInt(group, 16)),
+        ...Array.from({ length: 8 - groups.length }, () => 0),
+        ...right.map((group) => Number.parseInt(group, 16)),
+      ]
+  const unspecified = expanded.every((group) => group === 0)
+  const loopback = expanded.slice(0, 7).every((group) => group === 0) && expanded[7] === 1
+  return !unspecified && !loopback
 }
 
 export function ibanValid(value: string): boolean {
