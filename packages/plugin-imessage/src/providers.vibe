@@ -66,7 +66,7 @@ export const imessageContextProvider: Provider = defineProvider(imessageContext,
     const service = serviceOf(runtime, imessageServiceKey)
     if (!service) return { text: "" }
     const status = service.getStatus()
-    const contacts = service.getContacts()
+    const contacts = await service.getContactsLoaded()
     const chats = status.chatDbAvailable ? await service.getChats() : []
     const seenChats = new Set<string>()
     const boundedChats: Array<{
