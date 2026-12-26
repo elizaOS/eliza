@@ -1,0 +1,46 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, describe, it } from "@effect/vitest"
+import { decodeHealthConnectPayload } from "../src/index.vibe"
+
+describe("Health Connect steps records (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => {
+  it.effect("Counts no activity interval for a steps record whose count is zero", () => effect {
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const decoded = try decodeHealthConnectPayload("owner-1", {
+      stepsRecords: [
+        {
+          startTime: t0,
+          endTime: t0 + hour,
+          count: 0,
+          metadata: { dataOrigin: { packageName: "com.example.fitness" } },
+        },
+        {
+          startTime: t0 + hour,
+          endTime: t0 + 2 * hour,
+          count: "0",
+          metadata: { dataOrigin: { packageName: "com.example.fitness" } },
+        },
+        {
+          startTime: t0 + 2 * hour,
+          endTime: t0 + 3 * hour,
+          count: 750,
+          metadata: { dataOrigin: { packageName: "com.example.fitness" } },
+        },
+        {
+          startTime: t0 + 3 * hour,
+          endTime: t0 + 4 * hour,
+          metadata: { dataOrigin: { packageName: "com.example.fitness" } },
+        },
+      ],
+    })
+
+    try Effect.try(() => {
+      assert.strictEqual(decoded.observations.length, 2)
+      assert.ok(decoded.observations.every((item) => item.kind === "ActivityInterval"))
+      assert.deepStrictEqual(
+        decoded.observations.map((item) => item.span.fromMs),
+        [t0 + 2 * hour, t0 + 3 * hour],
+      )
+    })
+  })
+})
