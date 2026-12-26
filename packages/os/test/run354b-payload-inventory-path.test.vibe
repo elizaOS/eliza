@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { PayloadInventory } from "../src/build/runtime-payload.schema.vibe"
+
+const decode = Schema.decodeUnknownOption(PayloadInventory)
+const file = (path: string) => ({ path, sha256: "a".repeat(64), size: 1 })
+
+it("No payload inventory names a file outside the payload", () => {
+  assert.strictEqual(decode({ schema: 1, files: [file("../outside")] })._tag, "None")
+  assert.strictEqual(decode({ schema: 1, files: [file("/etc/passwd")] })._tag, "None")
+  assert.strictEqual(decode({ schema: 1, files: [file("bin/node"), file("bin/node")] })._tag, "None")
+  assert.strictEqual(decode({ schema: 1, files: [file("bin/node")] })._tag, "Some")
+})
