@@ -151,6 +151,13 @@ export effect function createSlackInbound(runtime: IAgentRuntime, config: SlackI
   }
 }
 
+export function slackSendDestination(target: Pick<TargetInfo, "channelId" | "threadId">): { readonly channelId: string; readonly threadId: string | undefined } | undefined {
+  const channelId = target.channelId?.trim() ?? ""
+  if (channelId === "") return undefined
+  const threadId = target.threadId?.trim()
+  return { channelId, threadId: threadId === "" ? undefined : threadId }
+}
+
 export effect function connectSlackAccount(runtime: IAgentRuntime, config: SlackConnection) {
   const app = try Effect.try({ try: () => slackApp(config.botToken, config.appToken), catch: () => new SlackRequestFailed({ stage: "client" }) })
   const writer = try Effect.try({ try: () => slackWriter(config.botToken, { retryConfig: slackWriteRetries }), catch: () => new SlackRequestFailed({ stage: "client" }) })
@@ -160,11 +167,13 @@ export effect function connectSlackAccount(runtime: IAgentRuntime, config: Slack
   const active = try Ref.make(true)
 
   effect function send(target: TargetInfo, content: Content): SendHandlerOutcome!SlackRequestFailed {
-    if (target.accountId !== undefined && target.accountId !== installation.accountId || !(try Ref.get(active))) return { kind: "not_delivered", code: "SLACK_ACCOUNT_GONE", message: "The selected Slack account is no longer active." }
+    if (target.accountId !== undefined && target.accountId.trim() !== installation.accountId || !(try Ref.get(active))) return { kind: "not_delivered", code: "SLACK_ACCOUNT_GONE", message: "The selected Slack account is no longer active." }
     const text = content.text?.trim() ?? ""
     const attachments = content.attachments ?? []
-    if ((text === "" && attachments.length === 0) || target.channelId === undefined || attachments.length > 10 || attachments.some(attachment => attachment.url.trim() === "")) return { kind: "not_delivered", code: "SLACK_INVALID_CONTENT", message: "Slack needs a channel and text or attachments." }
-    const channelId = target.channelId
+    const destination = slackSendDestination(target)
+    if ((text === "" && attachments.length === 0) || destination === undefined || attachments.length > 10 || attachments.some(attachment => attachment.url.trim() === "")) return { kind: "not_delivered", code: "SLACK_INVALID_CONTENT", message: "Slack needs a channel and text or attachments." }
+    const channelId = destination.channelId
+    const threadId = destination.threadId
     const parts: string[] = []
     let block = ""
     for (const unit of text) {
@@ -176,17 +185,16 @@ export effect function connectSlackAccount(runtime: IAgentRuntime, config: Slack
     const ids: string[] = []
     for (const part of parts) {
       if (!(try Ref.get(active))) break
-      const response = tryPromise(() => writer.chat.postMessage({ channel: channelId, text: part, unfurl_links: false, unfurl_media: false, ...(target.threadId ? { thread_ts: target.threadId } : {}) })) catch () => undefined
+      const response = tryPromise(() => writer.chat.postMessage({ channel: channelId, text: part, unfurl_links: false, unfurl_media: false, ...(threadId ? { thread_ts: threadId } : {}) })) catch () => undefined
       if (response === undefined || typeof response.ts !== "string" || response.ts === "") { observed.push({ tag: "SlackPartUnknown" }); break }
       ids.push(response.ts)
       observed.push({ tag: "SlackPartAccepted", receiptId: response.ts })
     }
     if (ids.length === parts.length) for (const attachment of attachments) {
       if (!(try Ref.get(active))) break
-      const media = tryPromise(signal => fetchRemoteMedia({ url: attachment.url, maxBytes: 20 * 1024 * 1024, signal })) catch () => undefined
+      const media = tryPromise(signal => fetchRemoteMedia({ url: attachment.url.trim(), maxBytes: 20 * 1024 * 1024, signal })) catch () => undefined
       if (media === undefined) { observed.push({ tag: "SlackPartRefused" }); continue }
-      const upload = { channel_id: channelId, file: media.buffer, filename: media.fileName ?? attachment.filename ?? "attachment" }
-      const threadId = target.threadId
+      const upload = { channel_id: channelId, file: media.buffer, filename: media.fileName?.trim() || attachment.filename?.trim() || "attachment" }
       const uploaded = tryPromise(() => threadId
         ? writer.files.uploadV2({ ...upload, thread_ts: threadId })
         : writer.files.uploadV2(upload)) catch () => undefined
