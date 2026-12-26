@@ -1,0 +1,25 @@
+// spec/agent/host/launch.md, "Text goes to the owner's cloud account, the owner's own key, or nowhere"
+import { assert, it } from "@effect/vitest"
+import { backendOf } from "../src/host/launch.vibe"
+
+it("reads a cloud origin however its host or default port is spelled, and admits no base url carrying credentials or a query", () => {
+  assert.deepStrictEqual(
+    backendOf({ backend: "cloud", cloudBaseUrl: "https://CLOUD.example:443", smallModel: "", largeModel: "", imageModel: "" }),
+    { tag: "CloudBackend", baseUrl: "https://CLOUD.example:443", baseUrlShape: "HttpsOrigin", smallModel: "", largeModel: "", imageModel: "" },
+  )
+  for (const ownKeyBaseUrl of [
+    "https://user:secret@own.example/v1",
+    "https://own.example/v1?api-version=1",
+    "https://own.example/v1#fragment",
+    " https://own.example/v1",
+  ]) {
+    assert.deepStrictEqual(
+      backendOf({ backend: "own-key", ownKeyBaseUrl, ownKeySmall: "small", ownKeyLarge: "large" }),
+      { tag: "OwnKeyBackend", baseUrl: ownKeyBaseUrl, baseUrlShape: "NotHttps", smallModel: "small", largeModel: "large" },
+    )
+  }
+  assert.deepStrictEqual(
+    backendOf({ backend: "own-key", ownKeyBaseUrl: "https://own.example/v1", ownKeySmall: "small", ownKeyLarge: "large" }),
+    { tag: "OwnKeyBackend", baseUrl: "https://own.example/v1", baseUrlShape: "HttpsWithPath", smallModel: "small", largeModel: "large" },
+  )
+})
