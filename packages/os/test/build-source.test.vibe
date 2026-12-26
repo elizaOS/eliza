@@ -11,6 +11,16 @@ import {
 } from "../src/build/source-integrity.vibe"
 import { commitTree, git, readTree, scratch, scratchRepo, writeTree, type Tree } from "./support/scratch.vibe"
 
+module node {
+  import { relative } from "node:path"
+
+  /** @throws {never} */
+  export function relativeToCwd(target: string): string {
+    return relative(process.cwd(), target)
+  }
+}
+import { relativeToCwd } from node
+
 const PINNED: Tree = {
   "package.json": JSON.stringify({ name: "pinned", workspaces: ["packages/*"] }),
   "turbo.json": JSON.stringify({ tasks: { build: { outputs: ["dist/**", "*.tgz"] }, "other#test": { outputs: ["coverage/**"] } } }),
@@ -106,6 +116,8 @@ it.effect("Build only from the committed tree I pinned: a cache seeds the source
 
     const seeded = try prepareCommittedSource({ repository: upstream.root, cache: cache.root, destination: path.join(work, "seeded"), pin: upstream.commit, allowances: ALLOWANCES, stage: stage("out/agent.js") })
     const fetched = try prepareCommittedSource({ repository: upstream.root, cache: stale.root, destination: path.join(work, "fetched"), pin: upstream.commit, allowances: ALLOWANCES, stage: stage("out/agent.js") })
+    const seededRelative = try prepareCommittedSource({ repository: upstream.root, cache: relativeToCwd(cache.root), destination: path.join(work, "seeded-relative"), pin: upstream.commit, allowances: ALLOWANCES, stage: stage("out/agent.js") })
+    const fetchedRelative = try prepareCommittedSource({ repository: relativeToCwd(upstream.root), destination: path.join(work, "fetched-relative"), pin: upstream.commit, allowances: ALLOWANCES, stage: stage("out/agent.js") })
     const strayStage = (prepareCommittedSource({ repository: upstream.root, destination: path.join(work, "stray"), pin: upstream.commit, allowances: ALLOWANCES, stage: stage("outside.js") }) catch (error) => error._tag === "WorkspaceRefused" ? `${error.finding} ${error.path}` : error._tag)
     try writeTree(cache.root, { "packages/app/index.js": "export const answer = 0\n" })
     const drifted = (prepareCommittedSource({ repository: upstream.root, cache: cache.root, destination: path.join(work, "drifted"), pin: upstream.commit, allowances: ALLOWANCES, stage: stage("out/agent.js") }) catch (error) => error._tag)
@@ -115,6 +127,8 @@ it.effect("Build only from the committed tree I pinned: a cache seeds the source
     try Effect.try(() => {
       assert.deepStrictEqual(seeded, { commit: upstream.commit, origin: "FromCache", staged: "out/agent.js" })
       assert.deepStrictEqual(fetched, { commit: upstream.commit, origin: "FromCheckout", staged: "out/agent.js" })
+      assert.deepStrictEqual(seededRelative, { commit: upstream.commit, origin: "FromCache", staged: "out/agent.js" })
+      assert.deepStrictEqual(fetchedRelative, { commit: upstream.commit, origin: "FromCheckout", staged: "out/agent.js" })
       assert.strictEqual(strayStage, "UnexpectedExtra outside.js")
       assert.strictEqual(drifted, "CacheRefused")
       assert.strictEqual(seededHead, upstream.commit)

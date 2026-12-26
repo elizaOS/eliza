@@ -304,10 +304,11 @@ effect function fetchPinned(request: { readonly repository: string; readonly cac
   const path = try Path.Path
   const { repository, cache, destination } = request
   if (try readable(destination, files.exists(destination))) throw new DestinationOccupied({ destination })
-  const seedFrom = cache !== undefined && (try cacheAtPin(cache, pin)) ? cache : undefined
+  const seedFrom = cache !== undefined && (try cacheAtPin(cache, pin)) ? path.resolve(cache) : undefined
+  const source = seedFrom ?? ((try readable(destination, files.exists(repository))) ? path.resolve(repository) : repository)
   try readable(destination, files.makeDirectory(path.dirname(destination), { recursive: true }))
   try git(path.dirname(destination), ["init", "--quiet", path.basename(destination)])
-  try git(destination, ["fetch", "--quiet", "--depth=1", "--no-tags", seedFrom ?? repository, pin])
+  try git(destination, ["fetch", "--quiet", "--depth=1", "--no-tags", source, pin])
   if (seedFrom === undefined) {
     try git(destination, ["checkout", "--quiet", "--detach", pin])
     return "NoUsableCache" satisfies SeedFinding
