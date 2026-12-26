@@ -99,6 +99,12 @@ class CameraControlsInstrumentedTest {
         ready(scenario)
         val result = call(scenario, "startPreview", "{direction:'back',resolution:{width:640,height:480}}")
         assertTrue("Preview failed: $result", result.getBoolean("ok"))
+        // The receipt names the bound device by the id getDevices returns,
+        // not by direction, so it round-trips as a startPreview deviceId.
+        assertEquals(
+            Camera2CameraInfo.from(cameraInfo()).cameraId,
+            result.getJSONObject("value").getString("deviceId"),
+        )
         awaitState("Camera did not open") { cameraInfo().cameraState.value?.type == CameraState.Type.OPEN }
     }
     private fun emit(name: String, receipts: JSONArray) {
