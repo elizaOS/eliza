@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTimeoutSeconds } from "../src/guild-management.vibe"
+
+it("boundedTimeoutSeconds reads a NaN duration as the default instead of timing a member out for NaN seconds", () => {
+  assert.strictEqual(boundedTimeoutSeconds(Number.NaN), 300)
+  assert.strictEqual(boundedTimeoutSeconds(undefined), 300)
+  assert.strictEqual(boundedTimeoutSeconds(5), 10)
+  assert.strictEqual(boundedTimeoutSeconds(Number.POSITIVE_INFINITY), 28 * 86400)
+  assert.strictEqual(boundedTimeoutSeconds(3600), 3600)
+})
