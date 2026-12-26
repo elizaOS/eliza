@@ -369,8 +369,22 @@ const statusOf = { pause: "paused", resume: "active", archive: "archived" } as c
 const answeredWords = { complete: "Marked done", skip: "Skipped", snooze: "Snoozed", mute: "Muted", unmute: "Unmuted" } as const satisfies Record<OccurrenceAnswer["op"], string>
 
 export effect function namedRoutines(target: string) {
-  const name = target.trim().toLowerCase()
-  return (try routineIndex()).routines.filter((record) => record.routineId === target || record.title.trim().toLowerCase() === name)
+  const wordsOf = (value: string) => value.trim().toLowerCase().split(/\s+/u).filter((word) => word !== "")
+  const name = wordsOf(target).join(" ")
+  const routines = (try routineIndex()).routines
+  const same = routines.filter((record) => record.routineId === target || wordsOf(record.title).join(" ") === name)
+  if (same.length > 0 || name === "") return same
+  const asked = wordsOf(target)
+  return routines.filter((record) => {
+    const words = wordsOf(record.title)
+    let at = 0
+    for (const word of asked) {
+      const found = words.indexOf(word, at)
+      if (found < 0) return false
+      at = found + 1
+    }
+    return true
+  })
 }
 
 export effect function listRoutines() {

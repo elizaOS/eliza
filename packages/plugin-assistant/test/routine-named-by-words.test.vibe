@@ -1,0 +1,16 @@
+// spec/assistant/names.md, "A title that is the name wins, and otherwise the titles that hold the name's words are the candidates"
+import { assert, it } from "@effect/vitest"
+import { createRoutine, namedRoutines } from "../src/routines.vibe"
+import { ports, portsLayer } from "./support/ports.vibe"
+
+it.effect("A routine is named by the words its title holds, as goals and reminders are", effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    try createRoutine({ idempotencyKey: "brush", title: "Brush teeth", windows: ["morning"] })
+    try createRoutine({ idempotencyKey: "water", title: "Drink water", windows: ["morning"] })
+    assert.deepStrictEqual((try namedRoutines("brush")).map((record) => record.title), ["Brush teeth"])
+    assert.deepStrictEqual((try namedRoutines("teeth")).map((record) => record.title), ["Brush teeth"])
+    assert.deepStrictEqual((try namedRoutines("Brush teeth")).map((record) => record.title), ["Brush teeth"])
+    assert.deepStrictEqual(try namedRoutines("stretch"), [])
+  }
+})
