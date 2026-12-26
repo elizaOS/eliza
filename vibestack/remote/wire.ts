@@ -190,7 +190,7 @@ function numbered<F>(line: string, decode: (frame: Record<string, unknown>) => F
       if (isSeq(frame.followers)) return { t: "left", followers: frame.followers };
       throw new Error("bad left");
     case "down":
-      if (typeof frame.detail === "string") return { t: "down", detail: frame.detail };
+      if (typeof frame.detail === "string" && frame.detail.trim()) return { t: "down", detail: frame.detail };
       throw new Error("bad down");
     case "gone":
       if (frame.why === "unknown" || frame.why === "restarted") return { t: "gone", why: frame.why };
