@@ -259,8 +259,11 @@ export class AudioMonitor {
 
   push(chunk: Uint8Array): void {
     if (this.ended || chunk.byteLength === 0) return
-    this.chunks.push(chunk)
-    this.totalBytes += chunk.byteLength
+    const retained = Number.isFinite(this.maxBytes) && this.maxBytes > 0 && chunk.byteLength > this.maxBytes
+      ? chunk.slice(chunk.byteLength - Math.floor(this.maxBytes))
+      : chunk
+    this.chunks.push(retained)
+    this.totalBytes += retained.byteLength
     while (this.totalBytes > this.maxBytes && this.chunks.length > 0) {
       const dropped = this.chunks.shift()
       if (!dropped) break
