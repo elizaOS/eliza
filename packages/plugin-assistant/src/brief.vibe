@@ -64,12 +64,12 @@ effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zo
   const { from, until, startAt, endAt } = try daysOf(covers, now, zone)
   const todayStart = (try daysOf("PeriodToday", now, zone)).startAt
   const hidden = try hiddenSections()
-  const events = (try Calendar).events({ startAt, endAt, civilDays: { first: from, until } }) catch () => undefined
-  const list = currentTodos() catch () => undefined
-  const goals = listGoals() catch () => undefined
-  const routines = listRoutines() catch () => undefined
-  const reminders = liveReminders() catch () => undefined
-  const remindersDone = remindersDoneSince(todayStart) catch () => undefined
+  const events = hidden.has("calendar") ? undefined : (try Calendar).events({ startAt, endAt, civilDays: { first: from, until } }) catch () => undefined
+  const list = hidden.has("todos") ? undefined : currentTodos() catch () => undefined
+  const goals = hidden.has("goals") ? undefined : listGoals() catch () => undefined
+  const routines = hidden.has("routines") ? undefined : listRoutines() catch () => undefined
+  const reminders = hidden.has("reminders") ? undefined : liveReminders() catch () => undefined
+  const remindersDone = hidden.has("reminders") ? undefined : remindersDoneSince(todayStart) catch () => undefined
   const timeOf = (at: number) => wallText(at, zone)
   const eventLine = (event: CalendarEventFacts) =>
     `- ${event.title}, ${calendarTime(event, zone)}${event.location === undefined || event.location.trim() === "" ? "" : `, at ${event.location.trim()}`}`
