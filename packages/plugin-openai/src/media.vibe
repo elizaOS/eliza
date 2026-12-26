@@ -54,7 +54,10 @@ const LEADING_TITLE_LINE = /^\s*title\s*[:-]\s*(.*?)(?:\r?\n|$)/i
 const LEADING_DESCRIPTION_LABEL = /^\s*description\s*[:-]\s*/i
 
 const embeddingReplySchema = Schema.Struct({
-  data: Schema.NonEmptyArray(Schema.Struct({ embedding: Schema.Array(Schema.Number) })),
+  data: Schema.NonEmptyArray(Schema.Struct({
+    embedding: Schema.Array(Schema.Number),
+    index: Schema.optionalKey(Schema.Int),
+  })),
   usage: Schema.optionalKey(Schema.Struct({
     prompt_tokens: Schema.Int,
     total_tokens: Schema.Int,
@@ -142,6 +145,12 @@ export function handleTextEmbedding(
     })
     const parsed = decodeEmbeddingReply(raw) catch effect (cause) => {
       throw new OpenAiFailure({ reason: "OpenAI API returned invalid embedding response structure.", retryable: false, cause })
+    }
+    if (parsed.data.length !== 1 || (parsed.data[0].index !== undefined && parsed.data[0].index !== 0)) {
+      throw new OpenAiFailure({
+        reason: "OpenAI API returned an embedding reply that does not name the single requested input.",
+        retryable: false,
+      })
     }
     const vector = parsed.data[0].embedding
     if (!vector.every(Number.isFinite)) {
