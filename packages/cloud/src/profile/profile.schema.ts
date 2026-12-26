@@ -86,7 +86,13 @@ export const InferenceSettings = Schema.Struct({
     id: CatalogModel, provider: Identifier, upstreamModel: UpstreamModel, vision: Schema.Boolean,
     defaultMaxTokens: Schema.optionalKey(bounded(1, maxTokensPerSide)),
   })),
-});
+}).check(Schema.makeFilter((inference) => {
+  const providerIds = inference.providers.map((provider) => provider.id);
+  const modelIds = inference.models.map((model) => model.id);
+  return new Set(providerIds).size === providerIds.length
+    && new Set(modelIds).size === modelIds.length
+    && inference.models.every((model) => providerIds.includes(model.provider));
+}));
 
 const SpeechOperations = Schema.Struct({
   synthesis: Schema.Boolean,
