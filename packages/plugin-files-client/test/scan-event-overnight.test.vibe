@@ -1,0 +1,20 @@
+// spec/files/scan/event.md, "A start time is suggested only when every time printed agrees, in the device's zone or in one explicit zone it converts from"
+import { assert, it } from "@effect/vitest"
+import { suggestScanEventDetails } from "../src/documents/scan-event.vibe"
+
+it("suggests an overnight poster range with the end on the next day", () => {
+  const suggestion = suggestScanEventDetails("Rooftop Party\nJune 14, 2027\n9pm - 2am", {
+    now: new Date("2027-06-01T12:00:00Z"),
+    timeZone: "UTC",
+  })
+  assert.strictEqual(suggestion.fields.date, "2027-06-14")
+  assert.strictEqual(suggestion.fields.time, "21:00")
+  assert.strictEqual(suggestion.fields.minutes, 300)
+  assert.isTrue(suggestion.disclosures.some((line) => line.includes("next day")))
+  const sameDay = suggestScanEventDetails("Workshop\nJune 14, 2027\n9am - 5pm", {
+    now: new Date("2027-06-01T12:00:00Z"),
+    timeZone: "UTC",
+  })
+  assert.strictEqual(sameDay.fields.time, "09:00")
+  assert.strictEqual(sameDay.fields.minutes, 480)
+})
