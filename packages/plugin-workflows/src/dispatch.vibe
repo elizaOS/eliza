@@ -3,6 +3,15 @@ import { workflowUuid } from "@elizaos/plugin-workflow-client"
 import type { IAgentRuntime } from "@elizaos/core"
 import type { WorkflowRefused, WorkflowService } from "./service/workflows.vibe"
 
+module node {
+  import { createHash } from "node:crypto"
+
+  export function dispatchDigest(value: string): string {
+    return createHash("sha256").update(value).digest("hex")
+  }
+}
+import { dispatchDigest } from node
+
 export const WORKFLOW_DISPATCH_SERVICE_TYPE = "WORKFLOW_DISPATCH" as const
 
 export interface WorkflowDispatchResult {
@@ -58,7 +67,18 @@ function serviceRegistry(runtime: IAgentRuntime): RuntimeServiceRegistry | undef
 }
 
 function dispatchSubmissionId(idempotencyKey: string): string {
-  return `dispatch:${idempotencyKey}`.slice(0, 128)
+  const plain = `dispatch:${idempotencyKey}`
+  // A literal `sha256:<digest>` key would otherwise alias the hashed form of
+  // a long key, so route only that form through the hash as well. Every other
+  // short key keeps its existing plain id, preserving dedup against
+  // submissions already stored under it.
+  const aliasesHashedForm = /^sha256:[0-9a-f]{64}$/.test(idempotencyKey)
+  return plain.length <= 128 && !aliasesHashedForm ? plain : `dispatch:sha256:${dispatchDigest(idempotencyKey)}`
+}
+
+function generatedSubmissionId(workflowId: string, nowMs: number, uuid: string): string {
+  const plain = `dispatch:${workflowId}:${nowMs}:${uuid}`
+  return plain.length <= 128 ? plain : `dispatch:${uuid}`
 }
 
 function dispatchFailure(error: unknown): WorkflowDispatchResult {
@@ -88,7 +108,7 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
       const version = current.row.admission.version
       const submissionId = idempotencyKey !== undefined && idempotencyKey.trim() !== ""
         ? dispatchSubmissionId(idempotencyKey.trim())
-        : `dispatch:${workflowId}:${try Clock.currentTimeMillis}:${try workflowUuid()}`.slice(0, 128)
+        : generatedSubmissionId(workflowId, try Clock.currentTimeMillis, try workflowUuid())
       const input: Record<string, unknown> = {
         ...triggerData,
         ...(triggerChainDepth === undefined ? {} : { triggerChainDepth }),
