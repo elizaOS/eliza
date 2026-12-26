@@ -1,5 +1,6 @@
 // spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"; spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions"
 module node {
+  import { AsyncLocalStorage } from "node:async_hooks"
   import { randomUUID } from "node:crypto"
   import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite"
   import * as Core from "@elizaos/core"
@@ -139,6 +140,10 @@ module node {
 
     private closed = false
     private txDepth = 0
+    private txQueued = 0
+    private txQueue: Promise<void> = Promise.resolve()
+    private activeTx: object | undefined
+    private readonly txContext = new AsyncLocalStorage<object>()
     private embeddingDimension: number | undefined
 
     constructor(
@@ -252,7 +257,7 @@ module node {
 
     async close(): Promise<void> {
       if (this.closed) return
-      if (this.txDepth > 0) {
+      if (this.txDepth > 0 || this.txQueued > 0) {
         throw new Core.ElizaError("Cannot close SQLite database while a transaction is active", { code: "SQLITE_TX_ACTIVE" })
       }
       this.closed = true
@@ -264,6 +269,26 @@ module node {
     }
 
     async transaction<T>(callback: (tx: Core.IDatabaseAdapter<DatabaseSync>) => Promise<T>): Promise<T> {
+      const enclosing = this.txContext.getStore()
+      if (enclosing !== undefined && enclosing === this.activeTx) return this.runTransaction(callback)
+      this.txQueued += 1
+      const token = {}
+      const run = this.txQueue.then(() => this.txContext.run(token, async () => {
+        this.activeTx = token
+        try {
+          return await this.runTransaction(callback)
+        } finally {
+          if (this.activeTx === token) this.activeTx = undefined
+        }
+      }))
+      this.txQueue = run.then(
+        () => { this.txQueued -= 1 },
+        () => { this.txQueued -= 1 },
+      )
+      return run
+    }
+
+    private async runTransaction<T>(callback: (tx: Core.IDatabaseAdapter<DatabaseSync>) => Promise<T>): Promise<T> {
       const db = this.openDb()
       const depth = this.txDepth
       const savepoint = `eliza_sp_${depth}`
