@@ -1,0 +1,144 @@
+// spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once"; spec/x/threads.md, "Story: Skip duplicate autonomous posts and clamp X v2 page limits"
+import { assert, it } from "@effect/vitest"
+import { sealXCredential } from "../src/auth.vibe"
+import { XApiClient } from "../src/client.vibe"
+import { startLoopbackXServer, type RecordedXRequest } from "./support/x-loopback.ts"
+
+function mustSeal(raw: string) {
+  const sealed = sealXCredential(raw)
+  if (!sealed) {
+    return sealXCredential("fallback")!
+  }
+  return sealed
+}
+
+it.live(
+  'Adopt an X profile, post, page, list, or engagement answer only for the person, post, and operation that were asked for (spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once")',
+  () =>
+    effect {
+      let routes: Record<string, unknown> = {}
+      const server = try promise(() =>
+        startLoopbackXServer((req: RecordedXRequest) => ({
+          body: routes[`${req.method} ${req.path}`] ?? {},
+        })),
+      )
+      try ensuring(
+        effect {
+          const api = new XApiClient({
+            credentials: { kind: "oauth2", accessToken: mustSeal("tok") },
+            apiBaseUrl: server.baseUrl,
+            allowLoopback: true,
+          })
+          const tweet = (id: string) => ({ id, text: `post ${id}`, author_id: "700" })
+
+          routes = { "GET /2/users/by/username/alice": { data: { id: "700", username: "mallory" } } }
+          assert.strictEqual(try promise(() => api.getProfile("alice")), null)
+          routes = { "GET /2/users/by/username/alice": { data: { id: "999" } } }
+          assert.strictEqual(try promise(() => api.getProfile("alice")), null)
+          routes = { "GET /2/users/by/username/alice": { data: { id: "700", username: " alice " } } }
+          assert.strictEqual(try promise(() => api.getProfile("alice")), null)
+          routes = { "GET /2/users/by/username/Alice": { data: { id: "700", username: "alice", name: "Alice" } } }
+          assert.strictEqual((try promise(() => api.getProfile("Alice")))?.id, "700")
+
+          routes = { "GET /2/users/me": { data: { id: "600", username: "" } } }
+          assert.ok((try promise(() => api.me().catch((e: unknown) => e))) instanceof Error)
+          routes = { "GET /2/users/me": { data: { id: "600", username: "sec_x", name: "Sec X" } } }
+          assert.strictEqual((try promise(() => api.me())).username, "sec_x")
+
+          routes = { "GET /2/tweets/555": { data: tweet("556") } }
+          assert.strictEqual(try promise(() => api.getTweet("555")), null)
+          routes = { "GET /2/tweets/555": { data: tweet("555") } }
+          assert.strictEqual((try promise(() => api.getTweet("555")))?.id, "555")
+
+          routes = { "GET /2/tweets": { data: [tweet("1"), tweet("3")] } }
+          assert.ok((try promise(() => api.getTweetsV2(["1", "2"]).catch((e: unknown) => e))) instanceof Error)
+          routes = { "GET /2/tweets": { data: [tweet("1"), tweet("1")] } }
+          assert.ok((try promise(() => api.getTweetsV2(["1", "2"]).catch((e: unknown) => e))) instanceof Error)
+          routes = { "GET /2/tweets": { data: [tweet("3"), tweet("1")] } }
+          assert.deepStrictEqual(
+            (try promise(() => api.getTweetsV2(["1", "2", "3"]))).map((t) => t.id),
+            ["3", "1"],
+          )
+
+          routes = { "GET /2/users/700/tweets": { data: [tweet("1"), tweet("1")], meta: { result_count: 2 } } }
+          assert.ok((try promise(() => api.fetchUserTweetsPage("700", 5).catch((e: unknown) => e))) instanceof Error)
+          routes = { "GET /2/users/700/tweets": { data: [tweet("1")], meta: { result_count: 2 } } }
+          assert.ok((try promise(() => api.fetchUserTweetsPage("700", 5).catch((e: unknown) => e))) instanceof Error)
+          routes = {
+            "GET /2/users/700/tweets": {
+              data: [tweet("1"), tweet("2"), tweet("3"), tweet("4"), tweet("5"), tweet("6")],
+              meta: { result_count: 6 },
+            },
+          }
+          assert.ok((try promise(() => api.fetchUserTweetsPage("700", 5).catch((e: unknown) => e))) instanceof Error)
+          routes = { "GET /2/users/700/tweets": { meta: { result_count: 0 } } }
+          assert.deepStrictEqual((try promise(() => api.fetchUserTweetsPage("700", 5))).tweets, [])
+
+          let pageCalls = 0
+          server.setHandler((req: RecordedXRequest) => {
+            if (req.path === "/2/users/700/tweets") {
+              pageCalls += 1
+              return pageCalls === 1
+                ? { body: { data: [tweet("1")], meta: { result_count: 1, next_token: "cur-A" } } }
+                : { body: { data: [tweet("1")], meta: { result_count: 1 } } }
+            }
+            return { body: routes[`${req.method} ${req.path}`] ?? {} }
+          })
+          assert.ok((try promise(() => api.fetchUserTweetsPaginated("700").catch((e: unknown) => e))) instanceof Error)
+          server.setHandler((req: RecordedXRequest) => ({
+            body: routes[`${req.method} ${req.path}`] ?? {},
+          }))
+
+          routes = {
+            "GET /2/users/700/following": {
+              data: [{ id: "1", username: "a" }, { id: "1", username: "a" }],
+              meta: { result_count: 2 },
+            },
+          }
+          assert.ok((try promise(() => api.getFollowing("700", 50).catch((e: unknown) => e))) instanceof Error)
+          routes = { "GET /2/users/700/followers": { data: [{ username: "x" }], meta: { result_count: 1 } } }
+          assert.ok((try promise(() => api.getFollowers("700", 50).catch((e: unknown) => e))) instanceof Error)
+          routes = {
+            "GET /2/tweets/555/retweeted_by": {
+              data: [{ id: "1", username: "a" }, { id: "2", username: "b" }],
+              meta: { result_count: 2 },
+            },
+          }
+          assert.ok((try promise(() => api.getAllRetweeters("555", 1).catch((e: unknown) => e))) instanceof Error)
+          routes = { "GET /2/users/700/following": { meta: { result_count: 0 } } }
+          assert.deepStrictEqual(try promise(() => api.getFollowing("700", 50)), [])
+
+          routes = { "POST /2/users/600/following": { data: { following: false, pending_follow: false } } }
+          assert.ok((try promise(() => api.followUser("600", "700").catch((e: unknown) => e))) instanceof Error)
+          routes = { "POST /2/users/600/following": { data: { following: false, pending_follow: true } } }
+          try promise(() => api.followUser("600", "700"))
+          routes = { "POST /2/users/600/likes": { data: { liked: false } } }
+          assert.ok((try promise(() => api.likeTweet("600", "555").catch((e: unknown) => e))) instanceof Error)
+          routes = { "POST /2/users/600/likes": {} }
+          assert.ok((try promise(() => api.likeTweet("600", "555").catch((e: unknown) => e))) instanceof Error)
+          routes = { "POST /2/users/600/likes": { data: { liked: true } } }
+          try promise(() => api.likeTweet("600", "555"))
+          routes = { "DELETE /2/users/600/likes/555": { data: { liked: true } } }
+          assert.ok((try promise(() => api.unlikeTweet("600", "555").catch((e: unknown) => e))) instanceof Error)
+          routes = { "POST /2/users/600/retweets": { data: { retweeted: false } } }
+          assert.ok((try promise(() => api.retweet("600", "555").catch((e: unknown) => e))) instanceof Error)
+          routes = { "DELETE /2/users/600/retweets/555": { data: { retweeted: true } } }
+          assert.ok((try promise(() => api.unretweet("600", "555").catch((e: unknown) => e))) instanceof Error)
+          routes = { "DELETE /2/tweets/555": { data: { deleted: false } } }
+          assert.ok((try promise(() => api.deleteTweet("555").catch((e: unknown) => e))) instanceof Error)
+          routes = { "DELETE /2/tweets/555": { data: { deleted: true } } }
+          try promise(() => api.deleteTweet("555"))
+
+          routes = { "GET /2/dm_events": { data: [{ id: "1" }, { id: "1" }], meta: { result_count: 2 } } }
+          assert.ok((try promise(() => api.listDmEvents(50).catch((e: unknown) => e))) instanceof Error)
+          routes = { "GET /2/dm_events": { data: [{ id: "1" }, { id: "2" }], meta: { result_count: 2 } } }
+          assert.ok((try promise(() => api.listDmEvents(1).catch((e: unknown) => e))) instanceof Error)
+          routes = { "GET /2/dm_events": { data: [{ id: "1" }], meta: { result_count: 5 } } }
+          assert.ok((try promise(() => api.listDmEvents(50).catch((e: unknown) => e))) instanceof Error)
+          routes = { "GET /2/dm_events": { data: [{ id: "301", text: "hello" }] } }
+          assert.strictEqual((try promise(() => api.listDmEvents(50))).events[0]?.id, "301")
+        },
+        promise(() => server.close()),
+      )
+    },
+)
