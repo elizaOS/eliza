@@ -180,8 +180,12 @@ export function matchRoute(routes: ReadonlyArray<Route>, method: string, pathnam
   return { kind: "methodNotAllowed", allowed: matches.map((candidate) => candidate.route.method) }
 }
 
+export function boundedCloudJsonStatus(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export function json(body: unknown, options: { readonly status?: number; readonly headers?: Readonly<Record<string, string>> } = {}): HttpServerResponse.HttpServerResponse {
-  return HttpServerResponse.jsonUnsafe(body, { status: options.status ?? 200, headers: { "cache-control": "no-store", ...options.headers } })
+  return HttpServerResponse.jsonUnsafe(body, { status: boundedCloudJsonStatus(options.status, 200), headers: { "cache-control": "no-store", ...options.headers } })
 }
 
 export function sessionReply(context: RouteContext, reply: { readonly accessToken: string } | { readonly status: string }) {
