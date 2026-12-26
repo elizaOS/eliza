@@ -123,6 +123,10 @@ module node {
             : (m.content ?? []).map((part) => part.text ?? `[${part.type}]`).join(" ")).join(" | ") ?? ""
           const model = parsed.model ?? "gpt-4.1-mini"
           res.writeHead(200, { "content-type": "text/event-stream" })
+          if (prompt.includes("__empty_answer__")) {
+            res.end(`data: ${JSON.stringify({ id: "cmpl-empty", object: "chat.completion.chunk", created: 1700000000, model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`)
+            return
+          }
           const firstChunk = JSON.stringify({
             id: "cmpl-1",
             object: "chat.completion.chunk",
@@ -420,6 +424,21 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.strictEqual(refused, "refused")
         assert.isFalse(server.state.seenPaths.includes("/api/v1/embeddings"))
         assert.deepStrictEqual(server.state.embeddingDimensions, [])
+      })
+    }),
+  )
+
+  it.live('refuses an empty Cloud chat answer instead of returning it (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "eliza_secret_models_key",
+    }), (_server, runtime) => effect {
+      const refused = (tryPromise({
+        try: () => handleCloudTextSmall(runtime, { prompt: "__empty_answer__" }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.strictEqual(refused, "refused")
       })
     }),
   )
