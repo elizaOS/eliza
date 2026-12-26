@@ -1,0 +1,83 @@
+// spec/core/events.md, "Each emission captures its payload and allocates the next run sequence"; spec/core/events.md, "Original fanout precedes its diagnostic reports"
+import { assert, describe, it } from "@effect/vitest"
+import { AgentEventService } from "../src/services/agent-event.vibe"
+import type { AgentEventInput, AgentEventPayload } from "../src/types/agent-event.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+function createTestRuntime() {
+  const reported: Array<{ source: string; error: unknown; context?: Record<string, unknown> }> = []
+  const runtime = {
+    reportError(source: string, error: unknown, context?: Record<string, unknown>) {
+      reported.push({ source, error, context })
+    },
+  } as unknown as IAgentRuntime
+  return { runtime, reported }
+}
+
+describe("AgentEventService captured attribution and async listener isolation", () => {
+  it("attributes listener warning to the original runId, stream, and sessionKey when caller mutates event during observed callback", () => {
+    const { runtime, reported } = createTestRuntime()
+    const service = new AgentEventService(runtime)
+    const delivered: AgentEventPayload[] = []
+
+    service.subscribe((evt) => {
+      delivered.push(evt)
+      if (evt.runId === "run-a" && evt.stream === "lifecycle") {
+        assert.fail("boom-a")
+      }
+    })
+
+    const reusable: AgentEventInput = {
+      runId: "run-a",
+      stream: "lifecycle",
+      data: { type: "run_start" },
+      sessionKey: "sess-a",
+    }
+
+    service.emit(reusable, () => {
+      reusable.runId = "run-b"
+      reusable.stream = "error"
+      reusable.sessionKey = "sess-b"
+      service.emit({
+        runId: "run-b",
+        stream: "lifecycle",
+        data: { type: "run_start" },
+        sessionKey: "sess-b",
+      })
+    })
+
+    assert.strictEqual(reported.length, 1)
+    assert.strictEqual(reported[0]?.context?.runId, "run-a")
+    assert.strictEqual(reported[0]?.context?.stream, "lifecycle")
+
+    const warnings = delivered.filter(
+      (evt) => evt.stream === "error" && evt.data.code === "LISTENER_ERROR",
+    )
+    assert.strictEqual(warnings.length, 1)
+    assert.strictEqual(warnings[0]?.runId, "run-a")
+    assert.strictEqual(warnings[0]?.sessionKey, "sess-a")
+    assert.strictEqual(warnings[0]?.seq, 2)
+    assert.strictEqual(service.getCurrentSeq("run-b"), 1)
+  })
+
+  it("isolates rejected promises from async event and heartbeat listeners via reportError", async () => {
+    const { runtime, reported } = createTestRuntime()
+    const service = new AgentEventService(runtime)
+
+    service.subscribe((() => Promise.reject(new Error("async-event-failure"))) as unknown as (event: AgentEventPayload) => void)
+    service.subscribeHeartbeat((() => Promise.reject(new Error("async-heartbeat-failure"))) as unknown as Parameters<AgentEventService["subscribeHeartbeat"]>[0])
+
+    service.emitLifecycle("run-async", { type: "run_start" })
+    service.emitHeartbeat({ status: "sent" })
+
+    await Promise.resolve()
+    await Promise.resolve()
+
+    assert.strictEqual(reported.length, 2)
+    assert.strictEqual(reported[0]?.source, "AgentEventService.listener")
+    assert.strictEqual(reported[0]?.context?.runId, "run-async")
+    assert.strictEqual(reported[0]?.context?.stream, "lifecycle")
+    assert.strictEqual(reported[1]?.source, "AgentEventService.heartbeatListener")
+    assert.strictEqual(reported[1]?.context?.status, "sent")
+  })
+})
