@@ -388,11 +388,16 @@ public abstract class SpeechStreamBridgePlugin extends Plugin {
     return !own.closed.get();
   }
 
+  /** An explicit null minted token is no token: empty, so connect() reports misdirected. */
+  static String mintedToken(JSONObject minted) {
+    return minted.isNull("token") ? "" : minted.optString("token", "");
+  }
+
   private void connect(Session own, JSONObject minted) {
     String id = minted.optString("sessionId", "");
     if (CloudSpeechWire.uuid(id)) own.serverId = id;
     long expires = CloudSpeechWire.instant(minted.optString("expiresAt", "")), now = System.currentTimeMillis();
-    String token = minted.optString("token", ""), address = minted.optString("wsUrl", "");
+    String token = mintedToken(minted), address = minted.optString("wsUrl", "");
     if (own.serverId == null || minted.optInt("version", 0) != 1 || expires <= now || expires > now + CloudSpeechWire.MAX_WINDOW_MS
         || !address.equals(CloudSpeechWire.relayUrl(own.origin, own.serverId)) || token.isEmpty() || token.length() > CloudSpeechWire.MAX_TOKEN) {
       apply(own, new Event.Minted(CloudSpeechPolicy.MISDIRECTED), Why.code("connect"));
