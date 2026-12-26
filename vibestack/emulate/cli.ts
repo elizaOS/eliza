@@ -259,6 +259,11 @@ async function runVerifySubcommand(
   if (!service) throw new Error("verify requires --service <name>");
   if (!captureFlag) throw new Error("verify requires --capture <file|dir>");
   if (!emulatorUrl) throw new Error("verify requires --emulator-url <url>");
+  const rawExplicitPath = getFlag(parsed, "path");
+  const explicitPath = rawExplicitPath?.trim();
+  if (rawExplicitPath !== undefined && !explicitPath) {
+    throw new CliUsageError("--path must be a non-empty string");
+  }
 
   const captureAbs = path.resolve(resolvedRoot, captureFlag);
   const captureStat = fs.statSync(captureAbs, { throwIfNoEntry: false });
@@ -271,7 +276,6 @@ async function runVerifySubcommand(
     throw new Error(`No capture JSON files found in directory: ${captureFlag}`);
   }
 
-  const explicitPath = getFlag(parsed, "path");
   const explicitMethod = getFlag(parsed, "method");
   const headers = parseHeaderFlags(getAllFlags(parsed, "header"));
   const body = parseBodyFlag(getFlag(parsed, "body"));
