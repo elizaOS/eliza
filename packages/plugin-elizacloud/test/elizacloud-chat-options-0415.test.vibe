@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { validCloudChatOptions } from "../src/models.vibe"
+
+it("cloud chat options stay inside the ranges the request can carry", () => {
+  assert.strictEqual(validCloudChatOptions({}), true)
+  assert.strictEqual(validCloudChatOptions({ maxTokens: 128, temperature: 0.7, topP: 0.9, stopSequences: ["END"] }), true)
+  assert.strictEqual(validCloudChatOptions({ maxTokens: 0 }), false)
+  assert.strictEqual(validCloudChatOptions({ maxTokens: 1.5 }), false)
+  assert.strictEqual(validCloudChatOptions({ temperature: Number.NaN }), false)
+  assert.strictEqual(validCloudChatOptions({ temperature: 2.5 }), false)
+  assert.strictEqual(validCloudChatOptions({ topP: 1.5 }), false)
+  assert.strictEqual(validCloudChatOptions({ stopSequences: [""] }), false)
+})

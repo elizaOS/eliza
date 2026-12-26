@@ -139,7 +139,22 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
   return messages
 }
 
+export function validCloudChatOptions(params: {
+  readonly maxTokens?: number
+  readonly temperature?: number
+  readonly topP?: number
+  readonly stopSequences?: readonly string[]
+}): boolean {
+  return (params.maxTokens === undefined || (Number.isSafeInteger(params.maxTokens) && params.maxTokens > 0))
+    && (params.temperature === undefined || (Number.isFinite(params.temperature) && params.temperature >= 0 && params.temperature <= 2))
+    && (params.topP === undefined || (Number.isFinite(params.topP) && params.topP >= 0 && params.topP <= 1))
+    && (params.stopSequences === undefined || params.stopSequences.every((stop) => stop !== ""))
+}
+
 effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, params: GenerateTextParams): string!CloudModelFailed {
+  if (!validCloudChatOptions(params)) {
+    throw new CloudModelFailed({ stage: "request", status: 400, detail: "Chat options must name a positive token limit, a temperature in [0, 2], a top-p in [0, 1], and non-empty stop sequences." })
+  }
   const access = try requireCloudAccess(runtime)
   const [firstMessage, ...restMessages] = buildChatMessages(params)
   if (firstMessage === undefined) {
