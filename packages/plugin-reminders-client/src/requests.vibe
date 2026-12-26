@@ -31,6 +31,19 @@ function keyed(request: HttpClientRequest.HttpClientRequest, key: string, body?:
   return body === undefined ? marked : HttpClientRequest.bodyJsonUnsafe(marked, { ...body, idempotencyKey: key })
 }
 
+// A color/icon that cleans to empty is omitted, on create and update
+// alike: omission never clears a stored value, so an all-invisible
+// PATCH field leaves the existing colour/icon in place (no-clear
+// semantics, pinned in the test) rather than sending an empty string.
+function cleanedList(list: ReminderListFields): ReminderListFields {
+  const { color, icon, ...fields } = list
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleanColor = color?.replace(/[\^@-\^_\u007f-\^_\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() as ReminderListFields["color"]
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  const cleanIcon = icon?.replace(/[\^@-\^_\u007f-\^_\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() as ReminderListFields["icon"]
+  return { ...fields, ...(cleanColor ? { color: cleanColor } : {}), ...(cleanIcon ? { icon: cleanIcon } : {}) }
+}
+
 export function reminderWriteRequest(write: ReminderWrite, key: string): HttpClientRequest.HttpClientRequest {
   switch (write.kind) {
     case "createItem":
@@ -52,9 +65,9 @@ export function reminderWriteRequest(write: ReminderWrite, key: string): HttpCli
     case "deleteItem":
       return keyed(HttpClientRequest.delete(itemPath(write.id)), key)
     case "createList":
-      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/lists`), key, write.list)
+      return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/lists`), key, cleanedList(write.list))
     case "updateList":
-      return keyed(HttpClientRequest.patch(listPath(write.id)), key, write.list)
+      return keyed(HttpClientRequest.patch(listPath(write.id)), key, cleanedList(write.list))
     case "deleteList":
       return keyed(HttpClientRequest.delete(listPath(write.id), { urlParams: { mode: write.removal } }), key)
   }
