@@ -72,11 +72,60 @@ export const MessageEntityTypeWire = Schema.Literals([
   "customEmoji",
 ])
 
+module urlHost {
+  /** @throws {never} */
+  export function parseUrl(raw: string): URL | undefined {
+    try {
+      return new URL(raw)
+    } catch {
+      return undefined
+    }
+  }
+}
+import { parseUrl } from urlHost
+
+export const telegramMaxUrlLength = 2048
+
+export function parseTelegramUrl(raw: string): URL | undefined {
+  return parseUrl(raw)
+}
+
+export function isHttpsUrl(raw: string): boolean {
+  if (raw === "" || raw.length > telegramMaxUrlLength || /\s/.test(raw)) return false
+  const parsed = parseUrl(raw)
+  return parsed !== undefined && parsed.protocol === "https:" && parsed.hostname !== ""
+}
+
+export const HttpsUrlWire = Schema.String.check(
+  Schema.makeFilter(isHttpsUrl, {
+    expected: "an https URL with a hostname",
+    arbitraryConstraint: {
+      patterns: [{ source: "^https://[a-z]{3,8}\\.test/[a-z0-9._/-]{0,16}$", flags: "" }],
+    },
+  }),
+)
+
+const safeLinkProtocols: ReadonlySet<string> = new Set(["https:", "http:", "tg:", "mailto:"])
+
+const SafeLinkUrlWire = Schema.String.check(
+  Schema.makeFilter((raw) => {
+    if (raw === "" || raw.length > telegramMaxUrlLength || /\s/.test(raw)) return false
+    const parsed = parseUrl(raw)
+    if (parsed === undefined || !safeLinkProtocols.has(parsed.protocol)) return false
+    return (parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.hostname !== ""
+  }, {
+    expected: "a safe link URL",
+    arbitraryConstraint: {
+      patterns: [{ source: "^https://[a-z]{3,8}\\.test/[a-z0-9._/-]{0,16}$", flags: "" }],
+    },
+  }),
+)
+
 export const MessageEntityWire = Schema.Struct({
   type: MessageEntityTypeWire,
   offset: Count,
   length: Id,
-  url: Schema.optionalKey(Text),
+  url: Schema.optionalKey(SafeLinkUrlWire),
   language: Schema.optionalKey(Text),
   userId: Schema.optionalKey(Id),
   documentId: Schema.optionalKey(PhotoVersionWire),
@@ -123,39 +172,6 @@ export const ReplyMarkupWire = Schema.Union([
     placeholder: Schema.optionalKey(Text),
   }),
 ])
-
-module urlHost {
-  /** @throws {never} */
-  export function parseUrl(raw: string): URL | undefined {
-    try {
-      return new URL(raw)
-    } catch {
-      return undefined
-    }
-  }
-}
-import { parseUrl } from urlHost
-
-export const telegramMaxUrlLength = 2048
-
-export function parseTelegramUrl(raw: string): URL | undefined {
-  return parseUrl(raw)
-}
-
-export function isHttpsUrl(raw: string): boolean {
-  if (raw === "" || raw.length > telegramMaxUrlLength || /\s/.test(raw)) return false
-  const parsed = parseUrl(raw)
-  return parsed !== undefined && parsed.protocol === "https:" && parsed.hostname !== ""
-}
-
-export const HttpsUrlWire = Schema.String.check(
-  Schema.makeFilter(isHttpsUrl, {
-    expected: "an https URL with a hostname",
-    arbitraryConstraint: {
-      patterns: [{ source: "^https://[a-z]{3,8}\\.test/[a-z0-9._/-]{0,16}$", flags: "" }],
-    },
-  }),
-)
 
 export const BotCallbackDataWire = Schema.String.check(
   Schema.isMinLength(4),
