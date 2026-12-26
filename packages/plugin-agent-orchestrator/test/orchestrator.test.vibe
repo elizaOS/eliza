@@ -1,7 +1,7 @@
 // spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"; spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"; spec/agentOrchestrator/lanesAndRouting.md, "Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget"
 module node {
   import { execFileSync } from "node:child_process"
-  import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+  import { mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
   import { createServer } from "node:http"
   import * as os from "node:os"
   import * as path from "node:path"
@@ -74,6 +74,11 @@ module node {
   /** @throws {never} */
   export function removeTempDir(dir: string): void {
     rmSync(dir, { recursive: true, force: true })
+  }
+
+  /** @throws {never} */
+  export function listDirNames(dir: string): string[] {
+    return readdirSync(dir).sort()
   }
 
   /** @throws {never} */
@@ -205,7 +210,7 @@ module node {
     }
   }
 }
-import { createDeferredPrompt, initTempGitRepo, joinPath, makeBaseRuntime, makeJudgeBaseRuntime, makeTempDir, realPath, removeTempDir, replaceDirectoryWithLink, startFakeCerebras, workspaceGit, writeFakeAcpAgent, writeTempFile } from node
+import { createDeferredPrompt, initTempGitRepo, joinPath, listDirNames, makeBaseRuntime, makeJudgeBaseRuntime, makeTempDir, realPath, removeTempDir, replaceDirectoryWithLink, startFakeCerebras, workspaceGit, writeFakeAcpAgent, writeTempFile } from node
 import { assert, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { MESSAGE_SOURCE_SUB_AGENT, readSecretSetting, withActionGatePolicy, type IAgentRuntime, type Memory, type SecretSettingInput, type Service, type SettingInstance, type State, type UUID } from "@elizaos/core"
@@ -1424,6 +1429,11 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   const secretInNewFile = try Effect.flip(wsService.commitEffect(ws.id, "feat: add creds"))
   const wt = try wsService.provisionWorkspaceEffect({ repo: "local/demo", baseBranch: "main", branchName: "feat/wt", useWorktree: true, parentWorkspaceId: ws.id })
   try wsService.removeWorkspaceEffect(wt.id)
+  // A provision that fails after cloning (branchName already exists in the
+  // clone) must not strand the unregistered clone under the workspace root.
+  const failedProvision = try Effect.flip(wsService.provisionWorkspaceEffect({ repo: "local/demo", baseBranch: "main", branchName: "main", localSourcePath: repoDir }))
+  assert.strictEqual(failedProvision.code, "GIT_BRANCH_FAILED")
+  assert.deepStrictEqual(listDirNames(wsRoot), [ws.id])
   try wsService.removeWorkspaceEffect(ws.id)
   removeTempDir(repoDir)
   removeTempDir(wsRoot)

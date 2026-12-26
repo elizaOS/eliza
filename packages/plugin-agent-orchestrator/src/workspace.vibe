@@ -387,6 +387,34 @@ export class CodingWorkspaceService extends Service {
       try: () => ensureDirNode(this.rootDir),
       catch: () => new WorkspaceOperationError({ workspaceId: id, code: "MKDIR_FAILED", reason: "Unable to create workspace root." }),
     })
+    return try this.provisionIntoWorkspace(opts, id, targetPath, baseBranch, branchName) catch effect (err) => {
+      // A failed provision must not strand the clone/worktree it created:
+      // it is unregistered, so removeWorkspace can never reclaim it and it
+      // keeps counting against the disk budget. Cleanup is best-effort and
+      // never masks the original failure.
+      try this.discardProvisionedWorkspace(targetPath, opts.useWorktree && opts.parentWorkspaceId ? this.workspaces.get(opts.parentWorkspaceId)?.path : undefined)
+      throw err
+    }
+  }
+
+  private effect discardProvisionedWorkspace(targetPath: string, parentPath?: string) {
+    if (parentPath) {
+      tryPromise({ try: () => execGit(["worktree", "remove", "--force", targetPath], parentPath), catch: () => undefined }) catch () => undefined
+    }
+    tryPromise({ try: () => removeDirNode(targetPath), catch: () => undefined }) catch () => undefined
+    if (parentPath) {
+      tryPromise({ try: () => execGit(["worktree", "prune"], parentPath), catch: () => undefined }) catch () => undefined
+    }
+  }
+
+  private effect provisionIntoWorkspace(opts: {
+    readonly repo: string
+    readonly baseBranch?: string
+    readonly branchName?: string
+    readonly useWorktree?: boolean
+    readonly parentWorkspaceId?: string
+    readonly localSourcePath?: string
+  }, id: string, targetPath: string, baseBranch: string, branchName: string): WorkspaceResult!WorkspaceOperationError {
     if (opts.useWorktree && !opts.parentWorkspaceId) throw new WorkspaceOperationError({ workspaceId: id, code: "PARENT_NOT_FOUND", reason: "A worktree needs a parent workspace." })
     if (opts.useWorktree && opts.parentWorkspaceId) {
       const parent = this.workspaces.get(opts.parentWorkspaceId)
