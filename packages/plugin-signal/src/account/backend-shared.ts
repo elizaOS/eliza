@@ -120,6 +120,57 @@ export function normalizeWireChatId(raw: string): string {
   return `aci:${cleaned !== "" ? cleaned : "unknown"}`
 }
 
+const HTTP_DATE_PATTERNS = [
+  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/,
+  /^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/,
+  /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( \d|\d{2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/,
+] as const
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+function httpDateMs(value: string, nowMs: number): number | undefined {
+  for (const [index, pattern] of HTTP_DATE_PATTERNS.entries()) {
+    const matched = pattern.exec(value)
+    if (matched === null) continue
+    const weekday = matched[1] ?? ""
+    const day = Number(index === 2 ? matched[3] : matched[2])
+    const month = MONTH_NAMES.indexOf((index === 2 ? matched[2] : matched[3]) ?? "")
+    const rawYear = (index === 2 ? matched[7] : matched[4]) ?? ""
+    const hours = Number(index === 2 ? matched[4] : matched[5])
+    const minutes = Number(index === 2 ? matched[5] : matched[6])
+    const seconds = Number(index === 2 ? matched[6] : matched[7])
+    // RFC 9110 permits second 60 only as a leap second, 23:59:60.
+    const leapSecond = hours === 23 && minutes === 59 && seconds === 60
+    if (month < 0 || day < 1 || hours > 23 || minutes > 59 || (seconds > 59 && !leapSecond)) return undefined
+    let year = Number(rawYear)
+    if (rawYear.length === 2) {
+      const horizon = new Date(nowMs)
+      horizon.setUTCFullYear(horizon.getUTCFullYear() + 50)
+      year += Math.floor(horizon.getUTCFullYear() / 100) * 100
+      if (Date.UTC(year, month, day, hours, minutes, seconds) > horizon.getTime()) year -= 100
+    }
+    // Date.UTC rolls 23:59:60 to 00:00:00 the next day; validate the named
+    // calendar date and weekday at 23:59:59 so the roll cannot mask either.
+    const epochMs = Date.UTC(year, month, day, hours, minutes, seconds)
+    const parsed = new Date(leapSecond ? epochMs - 1000 : epochMs)
+    const valid = parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month && parsed.getUTCDate() === day
+      && DAY_NAMES[parsed.getUTCDay()] === weekday.slice(0, 3)
+    return valid && Number.isSafeInteger(epochMs) ? epochMs : undefined
+  }
+  return undefined
+}
+
+export function parseRetryAfterSeconds(raw: string | null, nowMs: number): number | undefined {
+  const value = raw?.trim() ?? ""
+  if (/^\d+$/.test(value)) {
+    const seconds = Number(value)
+    return Number.isSafeInteger(seconds) && seconds <= Math.floor(Number.MAX_SAFE_INTEGER / 1000) ? seconds : undefined
+  }
+  const atMs = httpDateMs(value, nowMs)
+  if (atMs === undefined) return undefined
+  return Math.max(0, Math.ceil((atMs - nowMs) / 1000))
+}
+
 export function troubleFromCause(cause: unknown): SignalTrouble {
   if (cause instanceof SignalWireError) {
     const seconds = "retryAfter" in cause && typeof (cause as { retryAfter?: unknown }).retryAfter === "number"

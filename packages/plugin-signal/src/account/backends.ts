@@ -34,6 +34,7 @@ import {
   normalizeAttachmentMime,
   normalizeWireChatId,
   paginateSlice,
+  parseRetryAfterSeconds,
   parseSignalServiceUrl,
   readBool,
   readNum,
@@ -236,7 +237,7 @@ function makeHttpContext(origin: string, timeoutMs: number, storage: SignalBacke
     const headers: Record<string, string> = { accept: "application/json" }
     if (body !== undefined) headers["content-type"] = "application/json"
     const response = await fetchWithAuth(method, path, headers, body === undefined ? undefined : JSON.stringify(body), signal)
-    const retryAfter = Number(response.headers.get("retry-after") ?? "0")
+    const retryAfter = parseRetryAfterSeconds(response.headers.get("retry-after"), Date.now())
     const bytes = await readBoundedBytes(response)
     const text = bytes.toString("utf8")
     let data: Record<string, unknown> = {}
@@ -253,13 +254,13 @@ function makeHttpContext(origin: string, timeoutMs: number, storage: SignalBacke
     if (response.status === 429) {
       throw Object.assign(
         new SignalWireError(429, "FLOOD_WAIT", "Too many requests. Try again shortly."),
-        { retryAfter: Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 30 },
+        { retryAfter: retryAfter !== undefined && retryAfter > 0 ? retryAfter : 30 },
       )
     }
     if (response.status === 409 && readStr(data, "code") === "mismatched_identity") {
       throw new SignalWireError(409, "SAFETY_NUMBER_CHANGED", "Safety number changed for this contact.")
     }
-    return { status: response.status, data, retryAfter: Number.isFinite(retryAfter) ? retryAfter : 0 }
+    return { status: response.status, data, retryAfter: retryAfter ?? 0 }
   }
 
   const requestBinary: HttpServiceCtx["requestBinary"] = async (path, signal) => {
