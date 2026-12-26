@@ -136,7 +136,7 @@ function insideOf(rows: readonly LibraryRow[], folderId: string, rowId: string):
 
 const isFolder = (rows: readonly LibraryRow[], id: string) => id === LIBRARY_ROOT || rows.some((row) => row.id === id && row.directory)
 const nameUsed = (rows: readonly LibraryRow[], folderId: string, name: string, except?: string) =>
-  rows.some((row) => row.parentId === folderId && row.id !== except && row.name === name)
+  rows.some((row) => row.parentId === folderId && row.id !== except && row.name.toLowerCase() === name.toLowerCase())
 
 export function insertPlan(entry: Omit<LibraryRow, "revision" | "createdAt" | "modifiedAt">, now: number) {
   return (rows: readonly LibraryRow[]): LibraryPlan | LibraryAnswer => {
