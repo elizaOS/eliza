@@ -176,7 +176,21 @@ export effect function stepCheckout(tx: Tx, organizationId: string, commandId: s
   return stepped.state
 }
 
+function matchesCheckoutSession(
+  session: StripeCheckoutSession,
+  expected: { readonly organizationId: string; readonly commandId: string; readonly customerId: string; readonly sessionId?: string },
+  live: boolean
+): boolean {
+  if (session.mode !== "subscription" || session.livemode !== live || session.customer !== expected.customerId) return false
+  if (expected.sessionId !== undefined && session.id !== expected.sessionId) return false
+  return session.client_reference_id === expected.commandId &&
+    session.metadata?.commandId === expected.commandId &&
+    session.metadata?.organizationId === expected.organizationId
+}
+
 export effect function applyCheckoutEvent(tx: Tx, session: StripeCheckoutSession, now: number) {
+  const live = (try Deployment).environment === "production"
+  if (session.mode !== "subscription" || session.livemode !== live) return undefined
   const commandId = session.metadata?.commandId
   const organizationId = session.metadata?.organizationId
   if (commandId === undefined || organizationId === undefined || session.client_reference_id !== commandId) return undefined
@@ -279,7 +293,7 @@ effect function openAnswer(stored: StoredCheckout, session: StripeCheckoutSessio
   }
   const billing = (try Deployment).settings.billing
   const clientSecret = session.client_secret ?? null
-  if (billing === undefined || clientSecret === null || session.amount_total === null) throw refused("ProviderInvalidResponse")
+  if (billing === undefined || clientSecret === null || session.amount_total === null || session.currency?.toLowerCase() !== "usd") throw refused("ProviderInvalidResponse")
   return {
     status: "open", commandId: stored.commandId, uiMode: "embedded", sessionId: session.id, clientSecret, publishableKey: billing.publishableKey,
     amountDueCents: session.amount_total, currency: "usd", interval: "month", expiresAt: state.sessionExpiresAt
@@ -314,7 +328,14 @@ effect function answerCheckout(stored: StoredCheckout, known: StripeCheckoutSess
   const fresh = known?.id === stored.state.sessionId && known.status === "open" ? known : undefined
   const seen = fresh === undefined ? try readSession(stored.state.sessionId) : { kind: "applied", value: fresh } as const
   if (seen.kind !== "applied") throw providerRefusal(seen, now)
-  if (seen.value.status === "open") return try openAnswer(stored, seen.value)
+  if (seen.value.status === "open") {
+    const live = (try Deployment).environment === "production"
+    const customerId = try store.transaction((tx) => pinnedCustomer(tx, stored.organizationId))
+    if (customerId === undefined || !matchesCheckoutSession(seen.value, {
+      organizationId: stored.organizationId, commandId: stored.commandId, customerId, sessionId: stored.state.sessionId
+    }, live)) throw refused("ProviderInvalidResponse")
+    return try openAnswer(stored, seen.value)
+  }
   const after = try store.transaction((tx) => applyCheckoutEvent(tx, seen.value, now))
   if (after === undefined || after.phase === "Open") throw unavailable(now)
   const current = { ...stored, state: after }
@@ -415,7 +436,8 @@ effect function confirmCheckout(caller: Signed, sessionId: string) {
   const now = try Clock.currentTimeMillis
   const seen = try readSession(sessionId)
   if (seen.kind !== "applied") throw providerRefusal(seen, now)
-  if (seen.value.metadata?.organizationId !== caller.organizationId) throw refused("NotFound")
+  const live = (try Deployment).environment === "production"
+  if (seen.value.id !== sessionId || seen.value.mode !== "subscription" || seen.value.livemode !== live || seen.value.metadata?.organizationId !== caller.organizationId) throw refused("NotFound")
   const state = try store.transaction((tx) => applyCheckoutEvent(tx, seen.value, now))
   const commandId = seen.value.metadata.commandId
   if (state === undefined || commandId === undefined) throw refused("NotFound")

@@ -1,0 +1,154 @@
+// spec/cloud/billing/checkout.md, "Story: Subscribe once, whichever screen or payer finishes it"
+import { assert, describe, it } from "@effect/vitest"
+import { readBackCheckouts } from "../src/billing/checkout-readback.vibe"
+import { signedCaller } from "./support/caller.vibe"
+import { check, sql, testCloud, type StripeFake } from "./support/cloud.vibe"
+import type { FakeAnswer, FakeRequest } from "./support/fakes.ts"
+import { createStripeFake } from "./support/fakes/stripe.ts"
+import { catalogPrices } from "./support/profile.ts"
+
+error TestFailure { message: string }
+
+schema CheckoutOpened { status: "open"; commandId: string; sessionId: string; checkoutUrl: string }
+schema EmbeddedOpened { status: "open"; uiMode: "embedded"; commandId: string; sessionId: string; clientSecret: string }
+
+function wrapStripe(base: StripeFake, transform: (request: FakeRequest, reply: FakeAnswer) => FakeAnswer): StripeFake {
+  return {
+    ...base,
+    handler: async (request) => {
+      const reply = await base.handler(request)
+      return reply === undefined ? undefined : transform(request, reply)
+    },
+  }
+}
+
+describe("Checkout session livemode, mode, and binding validation", () => {
+  it.live("rejects mismatched livemode and non-subscription mode in confirmCheckout and applyCheckoutEvent", () => scoped(effect {
+    const base = try sync(() => createStripeFake({ prices: catalogPrices }))
+    let tamper: "none" | "livemode" | "mode" = "none"
+    const stripe = wrapStripe(base, (request, reply) => {
+      if (request.method === "GET" && request.path.startsWith("/v1/checkout/sessions/") && tamper !== "none" && reply.status === 200 && reply.body && typeof reply.body === "object") {
+        const session = reply.body as Record<string, unknown>
+        return {
+          ...reply,
+          body: {
+            ...session,
+            status: "expired",
+            ...(tamper === "livemode" ? { livemode: true } : { mode: "payment" }),
+          },
+        }
+      }
+      return reply
+    })
+    const cloud = try testCloud({ stripe })
+    const owner = try signedCaller(cloud, "confirm-livemode-owner")
+    const open = try cloud.call("/api/v1/subscriptions/checkout", {
+      json: { planKey: "plus_monthly", idempotencyKey: "confirm-guard-1", presentation: "shared" },
+      headers: owner.headers,
+    })
+    if (open.status !== 200) throw new TestFailure({ message: `expected open 200, got ${open.status}` })
+    const started = try Schema.decodeUnknownEffect(CheckoutOpened)(open.body)
+
+    tamper = "livemode"
+    const wrongLivemode = try cloud.call("/api/v1/subscriptions/checkout/confirm", {
+      json: { sessionId: started.sessionId },
+      headers: owner.headers,
+    })
+
+    tamper = "mode"
+    const wrongMode = try cloud.call("/api/v1/subscriptions/checkout/confirm", {
+      json: { sessionId: started.sessionId },
+      headers: owner.headers,
+    })
+
+    const [row] = try sql(cloud, "SELECT status FROM checkouts WHERE key = $1", [started.commandId])
+    try check(() => {
+      assert.strictEqual(wrongLivemode.status, 404)
+      assert.strictEqual(wrongMode.status, 404)
+      assert.strictEqual(row?.status, "open")
+    })
+  }), 180_000)
+
+  it.live("refuses open checkout replay when retrieved Stripe session mismatches livemode, mode, owner binding, or currency", () => scoped(effect {
+    const base = try sync(() => createStripeFake({ prices: catalogPrices }))
+    let tamper: "none" | "livemode" | "mode" | "customer" | "currency" = "none"
+    const stripe = wrapStripe(base, (request, reply) => {
+      if (request.method === "GET" && request.path.startsWith("/v1/checkout/sessions/") && tamper !== "none" && reply.status === 200 && reply.body && typeof reply.body === "object") {
+        const session = reply.body as Record<string, unknown>
+        if (tamper === "livemode") return { ...reply, body: { ...session, livemode: true } }
+        if (tamper === "mode") return { ...reply, body: { ...session, mode: "payment" } }
+        if (tamper === "customer") return { ...reply, body: { ...session, customer: "cus_other_org" } }
+        if (tamper === "currency") return { ...reply, body: { ...session, currency: "eur" } }
+      }
+      return reply
+    })
+    const cloud = try testCloud({ stripe })
+    const owner = try signedCaller(cloud, "open-replay-owner")
+    const body = { planKey: "plus_monthly", idempotencyKey: "replay-guard-1", presentation: "embedded" }
+    const open = try cloud.call("/api/v1/subscriptions/checkout", { json: body, headers: owner.headers })
+    if (open.status !== 200) throw new TestFailure({ message: `expected embedded open 200, got ${open.status}` })
+    try Schema.decodeUnknownEffect(EmbeddedOpened)(open.body)
+
+    const replay = () => cloud.call("/api/v1/subscriptions/checkout", { json: body, headers: owner.headers })
+
+    tamper = "livemode"
+    const badLivemode = try replay()
+    tamper = "mode"
+    const badMode = try replay()
+    tamper = "customer"
+    const badCustomer = try replay()
+    tamper = "currency"
+    const badCurrency = try replay()
+
+    try check(() => {
+      assert.deepStrictEqual(
+        [badLivemode.status, badMode.status, badCustomer.status, badCurrency.status],
+        [502, 502, 502, 502]
+      )
+    })
+  }), 180_000)
+
+  it.live("ignores mismatched livemode and non-subscription sessions during active-account checkout read-back", () => scoped(effect {
+    const base = try sync(() => createStripeFake({ prices: catalogPrices }))
+    let tamper: "none" | "livemode" | "mode" = "none"
+    const stripe = wrapStripe(base, (request, reply) => {
+      if (request.method === "GET" && request.path.startsWith("/v1/checkout/sessions/") && tamper !== "none" && reply.status === 200 && reply.body && typeof reply.body === "object") {
+        const session = reply.body as Record<string, unknown>
+        return {
+          ...reply,
+          body: {
+            ...session,
+            status: "expired",
+            ...(tamper === "livemode" ? { livemode: true } : { mode: "payment" }),
+          },
+        }
+      }
+      return reply
+    })
+    const cloud = try testCloud({ stripe })
+    const owner = try signedCaller(cloud, "readback-guard-owner")
+    const open = try cloud.call("/api/v1/subscriptions/checkout", {
+      json: { planKey: "plus_monthly", idempotencyKey: "readback-guard-1", presentation: "shared" },
+      headers: owner.headers,
+    })
+    if (open.status !== 200) throw new TestFailure({ message: `expected open 200, got ${open.status}` })
+    const started = try Schema.decodeUnknownEffect(CheckoutOpened)(open.body)
+
+    const now = try Clock.currentTimeMillis
+    try sql(cloud, "UPDATE checkouts SET next_readback_at = 0 WHERE key = $1", [started.commandId])
+
+    tamper = "livemode"
+    try cloud.inside(readBackCheckouts(now))
+    const [afterLivemode] = try sql(cloud, "SELECT status FROM checkouts WHERE key = $1", [started.commandId])
+
+    try sql(cloud, "UPDATE checkouts SET next_readback_at = 0 WHERE key = $1", [started.commandId])
+    tamper = "mode"
+    try cloud.inside(readBackCheckouts(now + 1000))
+    const [afterMode] = try sql(cloud, "SELECT status FROM checkouts WHERE key = $1", [started.commandId])
+
+    try check(() => {
+      assert.strictEqual(afterLivemode?.status, "open")
+      assert.strictEqual(afterMode?.status, "open")
+    })
+  }), 180_000)
+})

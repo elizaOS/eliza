@@ -136,6 +136,10 @@ effect function resolveOpening(organizationId: string, commandId: string, state:
   const lookup = try providerReply(findCheckoutSession(customerId, commandId, { timeout: providerTimeout }))
   if (lookup.kind !== "applied") return
   const found = lookup.value
+  if (found !== undefined) {
+    const live = (try Deployment).environment === "production"
+    if (!matchesSession({ organizationId, customerId }, { kind: "node", commandId, sessionId: found.id }, found, live)) return
+  }
   try store.transaction(effect (tx: Tx) => {
     if (found === undefined) try settleLookup(tx, organizationId, commandId, now)
     else try applyCheckoutEvent(tx, found, now)
@@ -149,9 +153,12 @@ effect function readBackOpen(organizationId: string, commandId: string, state: C
     const live = (try tx.query(`SELECT EXISTS (SELECT 1 FROM accounts WHERE organization_id=$1
       AND (status='active' OR (key<>$2 AND status<>'erased'))) AS holds_billing`, [organizationId, state.receipt.session.owner.actorId]))[0]?.holds_billing
     const customerId = try pinnedCustomer(tx, organizationId)
+    const prod = (try Deployment).environment === "production"
     const read = effect {
       const report = try providerReply(retrieveCheckoutSession(state.sessionId, { timeout: providerTimeout }))
-      return report.kind === "applied" ? report.value : undefined
+      return report.kind === "applied" && customerId !== undefined &&
+        matchesSession({ organizationId, customerId }, { kind: "node", commandId, sessionId: state.sessionId }, report.value, prod)
+        ? report.value : undefined
     }
     const seen = live === false && customerId !== undefined
       ? try expireAndSee({ organizationId, customerId }, { kind: "node", commandId, sessionId: state.sessionId })
