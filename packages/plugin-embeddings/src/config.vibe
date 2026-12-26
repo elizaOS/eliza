@@ -133,7 +133,7 @@ export function getEmbeddingFallbackModel(runtime: IAgentRuntime): string {
 
 export function hasExplicitDimensions(runtime: IAgentRuntime): boolean {
   const value = getSetting(runtime, "EMBEDDING_DIMENSIONS")
-  return typeof value === "string" && value.trim().length > 0
+  return typeof value === "string" && value.replace(/[\s\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufffc\u{e0100}-\u{e01ef}]/gu, "") !== ""
 }
 
 export effect function resolveEmbeddingDimension(runtime: IAgentRuntime): VectorDimension!EmbeddingProviderFailed {

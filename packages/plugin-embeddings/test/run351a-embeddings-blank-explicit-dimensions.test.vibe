@@ -1,0 +1,13 @@
+import { assert, describe, it } from "@effect/vitest"
+import { hasExplicitDimensions } from "../src/config.vibe"
+
+describe("hasExplicitDimensions blank-rendering setting", () => {
+  it.effect("sends no explicit width for a dimensions setting that renders as nothing", effect () => {
+    const runtime = (value: string) => ({ getSetting: () => value })
+    try Effect.try(() => {
+      assert.strictEqual(hasExplicitDimensions(runtime("\u200b") as never), false)
+      assert.strictEqual(hasExplicitDimensions(runtime("\u2063\u2064\u00ad") as never), false)
+      assert.strictEqual(hasExplicitDimensions(runtime("1536") as never), true)
+    })
+  })
+})
