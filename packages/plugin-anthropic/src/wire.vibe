@@ -493,7 +493,17 @@ export function resolveSystemAndMessages(options: {
         wireMessages = converted
       }
     } else if (converted.length > 0) {
-      wireMessages = converted
+      wireMessages = attachments && attachments.length > 0
+        ? [...converted, { role: "user", content: attachments.map(attachmentToWireBlock) }]
+        : converted
+    } else if (attachments && attachments.length > 0) {
+      wireMessages = [{
+        role: "user",
+        content: [
+          ...(params.prompt?.trim() ? [{ type: "text", text: params.prompt }] : []),
+          ...attachments.map(attachmentToWireBlock),
+        ],
+      }]
     } else {
       wireMessages = [{ role: "user", content: params.prompt ?? "" }]
     }

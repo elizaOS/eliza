@@ -998,6 +998,19 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
         { type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjQ=" }, title: "doc.pdf" },
       ])
 
+      const messagesWithAttachmentReply = await handleTextSmall(rt, {
+        messages: [{ role: "user", content: "Read the attached PDF" }],
+        attachments: [
+          { mediaType: "application/pdf", data: "JVBERi0xLjQ=", filename: "doc.pdf" },
+        ],
+      })
+      assert.strictEqual(messagesWithAttachmentReply, "attachment-ok")
+      const messagesWithAttachmentContent = (server.requests.at(-1)?.json?.messages as Array<{ role: string; content: Array<Record<string, unknown>> }>)[0]?.content
+      assert.deepStrictEqual(messagesWithAttachmentContent, [
+        { type: "text", text: "Read the attached PDF" },
+        { type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjQ=" }, title: "doc.pdf" },
+      ])
+
       const emptyTurnsReply = await handleTextSmall(rt, {
         messages: [
           { role: "user", content: "First question" },
