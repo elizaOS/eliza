@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { detectLocaleFromText } from "../src/runtime/locale-detection.vibe"
+
+it("Halfwidth kana reads as Japanese", () => {
+  assert.strictEqual(detectLocaleFromText("ｺﾝﾆﾁﾊ"), "ja")
+  assert.strictEqual(detectLocaleFromText("こんにちは"), "ja")
+  assert.strictEqual(detectLocaleFromText("hello there"), null)
+})
