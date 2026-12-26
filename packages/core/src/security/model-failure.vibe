@@ -4,7 +4,6 @@ import { TrajectoryLimitExceeded } from "../runtime/limits.vibe"
 import { readActionFailureProvenance } from "../types/action-failure.vibe"
 import { ModelType } from "../types/model.vibe"
 import {
-  hasModelErrorCode,
   isModelCancellationError,
   isModelFundingAuthorityError,
   isProviderContextOverflowFailure,
@@ -31,20 +30,68 @@ type ErrorWithStatus = {
   error?: unknown
 }
 
+// eslint-disable-next-line no-control-regex
+export function failureText(value: string): string {
+  // Tab/newline become a separator space, never deleted into a merge:
+  // "rate\tlimit" still matches the rate-limit phrases.
+  return value.replace(/[\t\n\r\f\v]+/g, " ").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\^@-\^_\u007f-\^_]/gu, "").trim()
+}
+
+export function failureSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+}
+
+export function failureValue(value: unknown, seen: WeakSet<object> = new WeakSet()): unknown {
+  if (typeof value === "string") return failureText(value)
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try { return value.map((item) => failureValue(item, seen)) } finally { seen.delete(value) }
+  }
+  if (typeof value === "object" && value !== null) {
+    if (seen.has(value)) return null
+    seen.add(value)
+    try {
+      const plain: Record<string, unknown> = {}
+      if (value instanceof Error) {
+        plain.name = failureText(value.name)
+        plain.message = failureText(value.message)
+      }
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        const normalized = failureText(key)
+        if (key !== normalized && Object.prototype.hasOwnProperty.call(plain, normalized)) continue
+        Object.defineProperty(plain, normalized, { value: failureValue(item, seen), enumerable: true, writable: true, configurable: true })
+      }
+      return plain
+    } finally { seen.delete(value) }
+  }
+  return value
+}
+
+export function failureName(value: unknown): string {
+  return typeof value === "string" ? failureText(value) : ""
+}
+
 export const MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED = "MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED"
 
 function asErrorObject(error: unknown): ErrorWithStatus | null {
-  return typeof error === "object" && error !== null
-    ? (error as ErrorWithStatus)
-    : null
+  if (typeof error !== "object" || error === null) return null
+  if (error instanceof Error) {
+    const record = failureValue({ ...error }) as Record<string, unknown>
+    return { ...record, name: failureText(error.name), message: failureText(error.message) } as ErrorWithStatus
+  }
+  return failureValue(error) as ErrorWithStatus
 }
 
 function unwrapRetryError(error: unknown): unknown {
   const candidate = asErrorObject(error)
   if (!candidate) return error
-  if (candidate.lastError) return candidate.lastError
+  const raw = typeof error === "object" && error !== null ? error as Record<string, unknown> : {}
+  const rawValue = (key: string) => { const own = Object.keys(raw).find((name) => failureText(name) === key); return own === undefined ? undefined : raw[own] }
+  if (candidate.lastError) return rawValue("lastError") ?? candidate.lastError
   if (Array.isArray(candidate.errors) && candidate.errors.length > 0) {
-    return candidate.errors[candidate.errors.length - 1]
+    const rawErrors = rawValue("errors")
+    return Array.isArray(rawErrors) && rawErrors.length > 0 ? rawErrors[rawErrors.length - 1] : candidate.errors[candidate.errors.length - 1]
   }
   return error
 }
@@ -52,10 +99,7 @@ function unwrapRetryError(error: unknown): unknown {
 export function isModelProviderRetryBudgetExhaustedError(
   error: unknown,
 ): boolean {
-  return (
-    asErrorObject(unwrapRetryError(error))?.code
-    === MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED
-  )
+  return failureName(asErrorObject(unwrapRetryError(error))?.code) === MODEL_PROVIDER_RETRY_BUDGET_EXHAUSTED
 }
 
 function hasHttpStatus(error: unknown, statuses: readonly number[]): boolean {
@@ -65,28 +109,28 @@ function hasHttpStatus(error: unknown, statuses: readonly number[]): boolean {
 
 function extractErrorMessage(error: unknown): string | undefined {
   if (error instanceof Error) {
-    const message = error.message.trim()
+    const message = failureText(error.message)
     return message.length > 0 ? message : undefined
   }
   if (typeof error === "string") {
-    const message = error.trim()
+    const message = failureText(error)
     return message.length > 0 ? message : undefined
   }
   const candidate = asErrorObject(error)
   if (!candidate) return undefined
   const body = candidate.error
-  if (typeof body === "string" && body.trim().length > 0) {
-    return body.trim()
+  if (typeof body === "string" && failureText(body).length > 0) {
+    return failureText(body)
   }
   if (body !== null && typeof body === "object") {
     const nested = (body as { message?: unknown }).message
-    if (typeof nested === "string" && nested.trim().length > 0) {
-      return nested.trim()
+    if (typeof nested === "string" && failureText(nested).length > 0) {
+      return failureText(nested)
     }
   }
   const topLevel = (candidate as { message?: unknown }).message
-  if (typeof topLevel === "string" && topLevel.trim().length > 0) {
-    return topLevel.trim()
+  if (typeof topLevel === "string" && failureText(topLevel).length > 0) {
+    return failureText(topLevel)
   }
   return undefined
 }
@@ -99,11 +143,11 @@ export function describeModelCallError(error: unknown): string {
   if (message) return message
   if (status) return `HTTP ${status}`
   try {
-    const serialized = JSON.stringify(error)
+    const serialized = JSON.stringify(failureValue(error))
     if (serialized && serialized !== "{}") return serialized
   } catch {
   }
-  return String(error)
+  return failureText(String(error))
 }
 
 export function isRateLimitError(error: unknown): boolean {
@@ -111,7 +155,7 @@ export function isRateLimitError(error: unknown): boolean {
     return true
   }
   if (!(error instanceof Error)) return false
-  const haystack = `${error.name} ${error.message}`.toLowerCase()
+  const haystack = failureText(`${error.name} ${error.message}`).toLowerCase()
   return (
     haystack.includes("too many requests")
     || haystack.includes("rate limit")
@@ -138,7 +182,7 @@ const INSUFFICIENT_CREDITS_RE =
 const BILLING_KEYWORDS_RE = /\b(?:billing|quota|credits?|budget|spending|payment|subscription|plan limit)\b/i
 
 export function isInsufficientCreditsMessage(message: string): boolean {
-  return INSUFFICIENT_CREDITS_RE.test(message)
+  return INSUFFICIENT_CREDITS_RE.test(failureText(message))
 }
 
 export function isInsufficientCreditsError(error: unknown): boolean {
@@ -152,14 +196,14 @@ export function isInsufficientCreditsError(error: unknown): boolean {
   const errorBody = typeof candidate.error === "object" && candidate.error !== null
     ? (candidate.error as { type?: unknown; code?: unknown })
     : null
-  if (errorBody?.type === "insufficient_quota") return true
+  if (failureName(errorBody?.type) === "insufficient_quota") return true
   if (
     typeof errorBody?.code === "string"
     && isInsufficientCreditsMessage(errorBody.code)
   ) {
     return true
   }
-  const message = unwrapped instanceof Error ? unwrapped.message : ""
+  const message = unwrapped instanceof Error ? failureText(unwrapped.message) : ""
   if (isInsufficientCreditsMessage(message)) return true
   return hasHttpStatus(error, [429]) && BILLING_KEYWORDS_RE.test(message)
 }
@@ -169,7 +213,7 @@ export function isAuthError(error: unknown): boolean {
     return true
   }
   if (!(error instanceof Error)) return false
-  const haystack = `${error.name} ${error.message}`.toLowerCase()
+  const haystack = failureText(`${error.name} ${error.message}`).toLowerCase()
   return (
     haystack.includes("invalid or expired api key")
     || haystack.includes("authentication_required")
@@ -211,16 +255,16 @@ function failureClassOf(error: unknown): FailureClass {
 
   const localFailure = asErrorObject(unwrapped)
 
-  if (hasModelErrorCode(unwrapped, TRANSIENT_NETWORK_ERROR_CODES)) return "SocketRefused"
-  if (localFailure?.code === "LOCAL_INFERENCE_UNAVAILABLE") {
-    return localFailure.reason === "backend_unavailable" || localFailure.reason === "capability_unavailable"
+  if (TRANSIENT_NETWORK_ERROR_CODES.has(failureName(localFailure?.code))) return "SocketRefused"
+  if (failureName(localFailure?.code) === "LOCAL_INFERENCE_UNAVAILABLE") {
+    return failureName(localFailure.reason) === "backend_unavailable" || failureName(localFailure.reason) === "capability_unavailable"
       ? "LocalBackendAbsent"
       : "LocalRefusal"
   }
   if (isRateLimitError(error)) return "RateLimited"
   if (hasHttpStatus(error, [500, 502, 503, 504, 529])) return "ServerFailing"
   if (!(error instanceof Error)) return "UnclassedFailure"
-  const haystack = `${error.name} ${error.message}`.toLowerCase()
+  const haystack = failureText(`${error.name} ${error.message}`).toLowerCase()
   return (
     haystack.includes("timeout")
     || haystack.includes("timed out")
@@ -242,7 +286,7 @@ export function isModelProviderFallbackError(
   error: unknown,
   modelType?: string,
 ): boolean {
-  return failsOver(failureClassOf(error), modelType === ModelType.TEXT_TO_SPEECH)
+  return failsOver(failureClassOf(error), failureName(modelType) === ModelType.TEXT_TO_SPEECH)
 }
 
 export type StructuredFailureCause =
@@ -257,13 +301,13 @@ export function classifyStructuredFailureCause(
   error: unknown,
 ): StructuredFailureCause {
   if (error instanceof TrajectoryLimitExceeded) {
-    switch (error.kind) {
+    switch (failureText(error.kind) as typeof error.kind) {
       case "required_tool_misses":
         return "planner_exhaustion"
       case "unavailable_tool_calls":
         return "missing_capability"
       case "repeated_failures":
-        return error.failureProvenance?.kind ?? "planner_exhaustion"
+        return (failureName(error.failureProvenance?.kind) || "planner_exhaustion") as StructuredFailureCause
       case "tool_calls":
       case "memory_search_rounds":
       case "repeated_observations":
@@ -278,7 +322,7 @@ export function classifyStructuredFailureCause(
   }
 
   if (isProviderContextOverflowFailure(error)) return "context_overflow"
-  return readActionFailureProvenance(error)?.kind ?? "transient"
+  return (failureName(readActionFailureProvenance(error)?.kind) || "transient") as StructuredFailureCause
 }
 
 const FAILURE_PROMPT_CAUSE_LINES: Record<StructuredFailureCause, string[]> = {
@@ -323,10 +367,11 @@ const FAILURE_PROMPT_CAUSE_RETRY_RULE: Record<StructuredFailureCause, string> = 
 
 export function buildFailureReplyPrompt(
   recentMessages: string,
-  cause: StructuredFailureCause = "transient",
+  rawCause: StructuredFailureCause = "transient",
 ): string {
+  const cause = failureText(rawCause) as StructuredFailureCause
   return [
-    ...FAILURE_PROMPT_CAUSE_LINES[cause],
+    ...(FAILURE_PROMPT_CAUSE_LINES[cause] ?? FAILURE_PROMPT_CAUSE_LINES.transient),
     "",
     "Hard rules:",
     "- Stay in character. Keep your usual voice and tone.",
@@ -335,7 +380,7 @@ export function buildFailureReplyPrompt(
     "- Do not ask the user to perform the requested action themselves or report what they see; you did not execute it successfully.",
     "- The trajectory that would have GROUNDED the answer failed, so do not emit answer-shaped tokens from memory or context.",
     "- Do not provide a SHA, a count, a price, a date, a status, a file path, or a name as if it were verified.",
-    FAILURE_PROMPT_CAUSE_RETRY_RULE[cause],
+    FAILURE_PROMPT_CAUSE_RETRY_RULE[cause] ?? FAILURE_PROMPT_CAUSE_RETRY_RULE.transient,
     "- Do not paraphrase or echo the user's question as if you are about to answer it.",
     "- NEVER mention internal mechanism words such as: planner, action_planner,",
     "  XML, JSON, schema, structured output, model, retries, sonnet,",
@@ -346,7 +391,7 @@ export function buildFailureReplyPrompt(
     "- Return only the reply text. No labels, no XML, no JSON, no <think>.",
     "",
     "Recent Conversation:",
-    recentMessages,
+    failureSource(recentMessages),
     "",
     "Reply:",
   ].join("\n")
@@ -359,7 +404,8 @@ function stripLeadingCloseOnlyResidue(text: string): string {
   return open === null || close.start < open.start ? text.slice(close.end) : text
 }
 
-export function stripReasoningBlocks(raw: string): string {
+export function stripReasoningBlocks(rawValue: string): string {
+  const raw = failureSource(rawValue)
   const paired = stripPairedTagBlocks(raw, REASONING_TAG_ALTERNATION)
   const afterLeadingClose = stripLeadingCloseOnlyResidue(paired)
   const afterUnclosedSuffix = stripUnclosedTagSuffix(
