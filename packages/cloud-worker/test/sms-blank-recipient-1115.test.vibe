@@ -1,0 +1,22 @@
+// spec/cloud/identity/codeChallenges.md, "A challenge sends one code, only to an email address or to a phone in a country the deployment allows"
+import { assert, describe, it } from "@effect/vitest"
+import type { Refused } from "../src/http/refusal.vibe"
+import { deliverSms } from "../src/providers/sms.vibe"
+import { check, testCloud } from "./support/cloud.vibe"
+
+effect function refusalOf(sent: void!Refused) {
+  return sent catch (failure) => failure.refusal.code
+}
+
+describe("sms delivery recipient", () => {
+  it.live("delivers no SMS to a blank recipient or with a blank text", () => scoped(effect {
+    const cloud = try testCloud()
+    const blankRecipient = try refusalOf(cloud.inside(deliverSms({ to: "  ", text: "Your code is 111222." })))
+    const blankText = try refusalOf(cloud.inside(deliverSms({ to: "+15551234567", text: " " })))
+    try cloud.inside(deliverSms({ to: "+15551234567", text: "Your code is 111222." }))
+    try check(() => assert.deepStrictEqual(
+      [blankRecipient, blankText],
+      ["InvalidRequest", "InvalidRequest"],
+    ))
+  }))
+})
