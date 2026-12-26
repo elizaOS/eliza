@@ -1,0 +1,11 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { MessageWire } from "../src/wire.schema.vibe"
+
+it("no Telegram message is shown carrying an entities list naming no entities", () => {
+  const message = { id: 7, chat: "chat:42", date: 1700000000, text: "hi", out: true, mentioned: false, reactions: [] }
+  const decode = Schema.decodeUnknownOption(MessageWire)
+  assert.isTrue(Option.isNone(decode({ ...message, entities: [] })))
+  assert.isTrue(Option.isSome(decode({ ...message, entities: [{ type: "bold", offset: 0, length: 2 }] })))
+  assert.isTrue(Option.isSome(decode(message)))
+})
