@@ -1,0 +1,60 @@
+// spec/clock/index.md, "Story: Move between Clock tabs and sheets"; spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
+import { assert, it } from "@effect/vitest"
+import { decodeSnapshot } from "../src/index.vibe"
+
+const NOW = Date.UTC(2026, 11, 19, 3, 0)
+const alarm = (over: Record<string, unknown> = {}) => ({
+  id: 1, hour: 7, minute: 30, daysMask: 0, enabled: true, snoozeMinutes: 10, vibrate: true,
+  phase: "Idle", fireAt: NOW + 3_600_000, snoozeUntil: 0, missed: false, revision: 1, label: "Wake", sound: "Radar", ...over,
+})
+const noAlarm = {
+  id: 0, hour: 0, minute: 0, daysMask: 0, enabled: false, snoozeMinutes: 10, vibrate: true,
+  phase: "Idle", fireAt: 0, snoozeUntil: 0, missed: false, revision: 0, label: "", sound: "Radar",
+}
+const timer = (over: Record<string, unknown> = {}) => ({
+  id: 1, durationMs: 60_000, remainingMs: 60_000, status: "Ready",
+  startedAt: 0, endAt: 0, ringStartedAt: 0, revision: 1, label: "Tea", ...over,
+})
+const snap = (over: Record<string, unknown> = {}) => ({
+  now: NOW, zone: "Asia/Jakarta",
+  alarms: { issued: 1, items: [alarm()], hidden: noAlarm, hasHidden: false, undo: { holding: "Free", until: 0 } },
+  timers: { issued: 1, items: [timer()] },
+  world: { cities: [118] },
+  ...over,
+})
+const withAlarm = (a: Record<string, unknown>) => snap({
+  alarms: { issued: 1, items: [a], hidden: noAlarm, hasHidden: false, undo: { holding: "Free", until: 0 } },
+})
+const withTimer = (t: Record<string, unknown>) => snap({ timers: { issued: 1, items: [t] } })
+const withUndo = (hasHidden: boolean, undo: Record<string, unknown>, hidden: Record<string, unknown> = noAlarm) => snap({
+  alarms: { issued: 2, items: [alarm()], hidden, hasHidden, undo },
+})
+
+it.effect('Clock snapshot timer endpoints match the status they name (spec/clock/timers.md, "Story: Run multiple countdown timers")', () => effect {
+  const readyStart = try Effect.flip(decodeSnapshot(withTimer(timer({ startedAt: NOW }))))
+  const pausedEnd = try Effect.flip(decodeSnapshot(withTimer(timer({ status: "Paused", remainingMs: 30_000, endAt: NOW + 30_000 }))))
+  const runningFlat = try Effect.flip(decodeSnapshot(withTimer(timer({ status: "Running", startedAt: NOW, endAt: NOW }))))
+  const runningRing = try Effect.flip(decodeSnapshot(withTimer(timer({ status: "Running", startedAt: NOW, endAt: NOW + 60_000, ringStartedAt: NOW - 60_000 }))))
+  const ringingUnset = try Effect.flip(decodeSnapshot(withTimer(timer({ status: "Ringing", remainingMs: 0, startedAt: NOW - 60_000, endAt: NOW }))))
+  const ringingEarly = try Effect.flip(decodeSnapshot(withTimer(timer({ status: "Ringing", remainingMs: 0, startedAt: NOW - 60_000, endAt: NOW, ringStartedAt: NOW - 30_000 }))))
+  const ringingBackwards = try Effect.flip(decodeSnapshot(withTimer(timer({ status: "Ringing", remainingMs: 0, startedAt: NOW, endAt: NOW - 60_000, ringStartedAt: NOW - 60_000 }))))
+  const running = try decodeSnapshot(withTimer(timer({ status: "Running", startedAt: NOW, endAt: NOW + 60_000 })))
+  const pausedImported = try decodeSnapshot(withTimer(timer({ status: "Paused", remainingMs: 90_000 })))
+  const ringing = try decodeSnapshot(withTimer(timer({ status: "Ringing", remainingMs: 0, startedAt: NOW - 60_000, endAt: NOW, ringStartedAt: NOW })))
+  const ringingImported = try decodeSnapshot(withTimer(timer({ status: "Ringing", remainingMs: 0, ringStartedAt: NOW })))
+  const ready = try decodeSnapshot(snap())
+  try Effect.try(() => {
+    assert.strictEqual(readyStart.reason, "timers")
+    assert.strictEqual(pausedEnd.reason, "timers")
+    assert.strictEqual(runningFlat.reason, "timers")
+    assert.strictEqual(runningRing.reason, "timers")
+    assert.strictEqual(ringingUnset.reason, "timers")
+    assert.strictEqual(ringingEarly.reason, "timers")
+    assert.strictEqual(ringingBackwards.reason, "timers")
+    assert.strictEqual(running.timers.items[0]?.status, "Running")
+    assert.strictEqual(pausedImported.timers.items[0]?.remainingMs, 90_000)
+    assert.strictEqual(ringing.timers.items[0]?.ringStartedAt, NOW)
+    assert.strictEqual(ringingImported.timers.items[0]?.ringStartedAt, NOW)
+    assert.strictEqual(ready.timers.items[0]?.status, "Ready")
+  })
+})
