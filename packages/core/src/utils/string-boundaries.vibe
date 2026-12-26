@@ -1,13 +1,14 @@
 // spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
-import { highSurrogate, lowSurrogate } from "../../gen/core__unicode.effect.vibe"
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
+
+const graphemeList = (value: string): string[] =>
+  [...graphemes.segment(value)].map((part) => part.segment)
 
 export function trimStartCharacters(value: string, characters: string): string {
-  const accepted = new Set(characters)
+  const accepted = new Set(graphemeList(characters))
   let start = 0
-  while (start < value.length) {
-    const codePoint = value.codePointAt(start)
-    if (codePoint === undefined) break
-    const character = String.fromCodePoint(codePoint)
+  for (const character of graphemeList(value)) {
     if (!accepted.has(character)) break
     start += character.length
   }
@@ -22,12 +23,13 @@ export function trimBoundaryCharacters(
 }
 
 export function trimEndCharacters(value: string, characters: string): string {
-  const accepted = new Set(characters)
+  const accepted = new Set(graphemeList(characters))
+  const parts = graphemeList(value)
   let end = value.length
-  while (end > 0) {
-    const start = end > 1 && lowSurrogate(value.charCodeAt(end - 1)) && highSurrogate(value.charCodeAt(end - 2)) ? end - 2 : end - 1
-    if (!accepted.has(value.slice(start, end))) break
-    end = start
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const character = parts[index] ?? ""
+    if (!accepted.has(character)) break
+    end -= character.length
   }
   return end === value.length ? value : value.slice(0, end)
 }
