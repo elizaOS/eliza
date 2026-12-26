@@ -13,6 +13,7 @@ import {
   type SqliteSession,
 } from "../gen/sqlite.effect.vibe"
 import { SqliteDatabaseAdapter, SQLITE_CORE_SCHEMA_SQL } from "./adapter.vibe"
+export { readSqliteWord } from "./sqlite-words.vibe"
 
 export error SqliteFailure { reason: string }
 

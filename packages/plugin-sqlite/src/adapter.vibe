@@ -3,6 +3,7 @@ module node {
   import { randomUUID } from "node:crypto"
   import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite"
   import * as Core from "@elizaos/core"
+  import { readSqliteWord } from "./sqlite-words.vibe"
 
   export const SQLITE_CORE_SCHEMA_SQL = [
     "CREATE TABLE IF NOT EXISTS eliza_agents (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, data TEXT NOT NULL);",
@@ -56,6 +57,10 @@ module node {
   function patchRecord(source: Record<string, unknown>, patches: readonly Core.PatchOp[]): Record<string, unknown> {
     const draft = structuredClone(source)
     for (const patch of patches) {
+      const opWord = readSqliteWord(patch.op, ["set", "push", "remove", "increment"])
+      if (opWord === undefined) {
+        throw new Core.ElizaError(`Unknown patch op: ${String(patch.op)}`, { code: "SQLITE_INVALID_PATCH_OP" })
+      }
       const parts = patch.path.split(".").filter(Boolean)
       if (parts.length === 0) continue
       let cursor = draft
@@ -65,7 +70,7 @@ module node {
         cursor = cursor[part] as Record<string, unknown>
       }
       const field = parts[parts.length - 1]
-      switch (patch.op) {
+      switch (opWord) {
         case "set":
           cursor[field] = patch.value
           break
@@ -765,7 +770,11 @@ module node {
           ["created_at <= ?", params.end],
         ],
       )
-      const asc = params.orderDirection === "asc"
+      const orderDirection = params.orderDirection === undefined ? "desc" : readSqliteWord(params.orderDirection, ["asc", "desc"])
+      if (orderDirection === undefined) {
+        throw new Core.ElizaError(`Unknown order direction: ${String(params.orderDirection)}`, { code: "SQLITE_INVALID_ORDER" })
+      }
+      const asc = orderDirection === "asc"
       const sort = asc ? "ASC" : "DESC"
       const rows = this.openDb().prepare(`SELECT data FROM eliza_memories ${where} ORDER BY created_at ${sort}, id ${sort}`).all(...args)
       const allowedRooms = params.entityId !== undefined ? new Set(await this.getRoomsForParticipants([params.entityId])) : undefined
@@ -1129,6 +1138,10 @@ module node {
     async getPairingRequests(queries: Core.PairingRequestQuery[]): Promise<Core.PairingRequestsResult> {
       const stmt = this.openDb().prepare("SELECT data FROM eliza_pairing_requests WHERE channel = ? AND agent_id = ? ORDER BY created_at ASC")
       return queries.map((q) => {
+        const order = q.order === undefined ? "oldest" : readSqliteWord(q.order, ["oldest", "newest"])
+        if (order === undefined) {
+          throw new Core.ElizaError(`Unknown pairing order: ${String(q.order)}`, { code: "SQLITE_INVALID_ORDER" })
+        }
         let records = stmt.all(q.channel, q.agentId).map((row) => {
           const raw = decodeJson<Omit<Core.PairingRequest, "createdAt" | "lastSeenAt"> & { createdAt: string; lastSeenAt: string }>(row.data)
           return { ...raw, createdAt: new Date(raw.createdAt), lastSeenAt: new Date(raw.lastSeenAt) }
@@ -1137,7 +1150,7 @@ module node {
           const minMs = q.createdAfter.getTime()
           records = records.filter((rec) => rec.createdAt.getTime() > minMs)
         }
-        if (q.order === "newest") records.reverse()
+        if (order === "newest") records.reverse()
         return { channel: q.channel, agentId: q.agentId, requests: slicePage(records, q.offset, q.limit) }
       })
     }
@@ -1145,11 +1158,15 @@ module node {
     async getPairingAllowlists(queries: Core.PairingAllowlistQuery[]): Promise<Core.PairingAllowlistsResult> {
       const stmt = this.openDb().prepare("SELECT data FROM eliza_pairing_allowlist WHERE channel = ? AND agent_id = ? ORDER BY created_at ASC")
       return queries.map((q) => {
+        const order = q.order === undefined ? "oldest" : readSqliteWord(q.order, ["oldest", "newest"])
+        if (order === undefined) {
+          throw new Core.ElizaError(`Unknown pairing order: ${String(q.order)}`, { code: "SQLITE_INVALID_ORDER" })
+        }
         const records = stmt.all(q.channel, q.agentId).map((row) => {
           const raw = decodeJson<Omit<Core.PairingAllowlistEntry, "createdAt"> & { createdAt: string }>(row.data)
           return { ...raw, createdAt: new Date(raw.createdAt) }
         })
-        if (q.order === "newest") records.reverse()
+        if (order === "newest") records.reverse()
         return { channel: q.channel, agentId: q.agentId, entries: slicePage(records, q.offset, q.limit) }
       })
     }
@@ -1193,8 +1210,12 @@ module node {
     }
 
     async publishMessageContentSegments(input: Core.MessageContentPublicationParams): Promise<Core.MessageContentPublicationResult> {
+      const mode = readSqliteWord(input.mode, ["create", "replace"])
+      if (mode === undefined) {
+        throw new Core.ElizaError(`Unknown publication mode: ${String(input.mode)}`, { code: "SQLITE_INVALID_MODE" })
+      }
       return this.transaction(async () => {
-        const isCreate = input.mode === "create"
+        const isCreate = mode === "create"
         const targetId = isCreate ? input.parent.id : input.messageId
         this.assertAgent(isCreate ? input.parent.agentId : input.agentId)
         const [current] = await this.getMemoriesByIds([targetId], "messages")
