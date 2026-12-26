@@ -215,6 +215,10 @@ module walk {
         return `${emit(ctx, "[")}${body}${emit(ctx, "]")}`
       }
 
+      const prototype = inspect(ctx, "getPrototypeOf", () => Object.getPrototypeOf(value))
+      if (prototype !== null && prototype !== Object.prototype) {
+        ctx.options.onUnbounded({ nonPlainObject: true })
+      }
       const snapshot = ownEnumerableDataSnapshot(value, ctx)
       let body = ""
       for (let index = 0; index < snapshot.length; index += 1) {
