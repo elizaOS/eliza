@@ -1,0 +1,16 @@
+// spec/files/reviewedOperations.md, "A batch is undone in the reverse order it moved"
+import { assert, it } from "@effect/vitest"
+import { batchUndoSteps } from "../src/storage/batch.vibe"
+
+it.effect("regression", effect () => {
+  try Effect.try(() => {
+    const steps = batchUndoSteps({
+      stopped: "finished",
+      chunks: [{
+        outcome: "ChunkConfirmed", rows: [],
+        undo: { kind: "moveBack", moves: [{ from: "dest/a", to: "src" }, { from: "dest/a/b", to: "src/a" }] },
+      }],
+    })
+    assert.deepStrictEqual(steps.map((step) => step.kind === "move" ? step.from : step.kind), ["dest/a/b", "dest/a"])
+  })
+})
