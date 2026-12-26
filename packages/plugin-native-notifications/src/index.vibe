@@ -70,6 +70,9 @@ export effect function listMirroredNotifications(
   if (outcome !== "MirrorRows") {
     return { outcome, items: [], scope: listed.scope, totalRows: listed.items.length }
   }
+  if (listed.scope.trim() === "") {
+    return { outcome: "MirrorWithheld", items: [], scope: "", totalRows: 0 }
+  }
   const previewsEnabled = context.previewsEnabled !== false
   const items = listed.items.map((row) => {
     const access = context.rowAccess === undefined ? defaultRowAccess(row) : context.rowAccess(row)
