@@ -237,6 +237,7 @@ export const driveEditAction = defineAction(driveEdit, {
       const initialText = givenText(asked.initialText)
       const gate = await gateDriveWrite(tools, "OpMake", asked, {
         operation: "create_doc", highRisk: false, targetLabel: asked.title.trim(), summary: `Create Google Doc "${sanitizeDriveLabel(asked.title)}"`,
+        ...(initialText !== undefined ? { preview: initialText } : {}),
         details: { title: asked.title, ...(folderId ? { folderId } : {}) },
       })
       if (gate.kind === "stop") return gate.result
@@ -262,6 +263,7 @@ export const driveEditAction = defineAction(driveEdit, {
       const sheetTitles = givenTexts(asked.sheetTitles)
       const gate = await gateDriveWrite(tools, "OpMake", asked, {
         operation: "create_sheet", highRisk: false, targetLabel: asked.title.trim(), summary: `Create Google Sheet "${sanitizeDriveLabel(asked.title)}"`,
+        ...(sheetTitles && sheetTitles.length > 0 ? { preview: sheetTitles.join(", ") } : {}),
         details: { title: asked.title, ...(folderId ? { folderId } : {}) },
       })
       if (gate.kind === "stop") return gate.result
@@ -302,7 +304,7 @@ export const driveEditAction = defineAction(driveEdit, {
       if ("refused" in decoded) return decoded
       if (asked.requiredRevisionId.trim() === "") return { refused: "requiredRevisionId is required to edit a Google Doc safely." }
       const gate = await gateDriveWrite(tools, "OpChange", asked, {
-        operation: "edit_doc", highRisk: false, fileId: asked.fileId,
+        operation: "edit_doc", highRisk: false, fileId: asked.fileId, preview: asked.operationsJson,
         summary: `Apply ${decoded.value.length} edit operation(s) to Google Doc ${asked.fileId} (revision ${asked.requiredRevisionId})`,
       }, asked.fileId)
       if (gate.kind === "stop") return gate.result
@@ -321,7 +323,7 @@ export const driveEditAction = defineAction(driveEdit, {
       const rawOption = givenText(asked.valueInputOption)
       const valueInputOption = rawOption === "RAW" ? "RAW" : "USER_ENTERED"
       const gate = await gateDriveWrite(tools, "OpChange", asked, {
-        operation: "edit_sheet", highRisk: false, fileId: asked.fileId, range: asked.range,
+        operation: "edit_sheet", highRisk: false, fileId: asked.fileId, range: asked.range, preview: asked.valuesJson,
         summary: `Update Google Sheet ${asked.fileId} range ${asked.range} (${decoded.value.length} row(s), ${valueInputOption})`,
       }, asked.fileId)
       if (gate.kind === "stop") return gate.result
@@ -343,7 +345,7 @@ export const driveEditAction = defineAction(driveEdit, {
       const requiredRevisionId = asked.requiredRevisionId
       if (requiredRevisionId.trim() === "") return { refused: "requiredRevisionId is required to edit a Google Slides presentation safely." }
       const gate = await gateDriveWrite(tools, "OpChange", asked, {
-        operation: "edit_slide", highRisk: false, fileId: asked.fileId,
+        operation: "edit_slide", highRisk: false, fileId: asked.fileId, preview: asked.operationsJson,
         summary: `Apply ${decoded.value.length} edit operation(s) to Google Slides ${asked.fileId} (revision ${requiredRevisionId})`,
       }, asked.fileId)
       if (gate.kind === "stop") return gate.result
@@ -360,6 +362,7 @@ export const driveEditAction = defineAction(driveEdit, {
       const quoted = givenText(asked.quotedText)
       const gate = await gateDriveWrite(tools, "OpChange", asked, {
         operation: "add_comment", highRisk: false, fileId: asked.fileId, summary: `Add comment on file ${asked.fileId}`,
+        preview: quoted ? `${asked.content} (quoting: ${quoted})` : asked.content,
       }, asked.fileId)
       if (gate.kind === "stop") return gate.result
       const outcome = await gate.run((client, scope) =>

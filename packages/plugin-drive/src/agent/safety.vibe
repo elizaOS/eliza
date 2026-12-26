@@ -125,6 +125,7 @@ export interface DriveApprovalRequest extends DriveApprovalBinding {
   readonly highRisk: boolean
   readonly summary: string
   readonly fileName?: string
+  readonly preview?: string
   readonly details?: Readonly<Record<string, unknown>>
 }
 
@@ -139,6 +140,9 @@ export function buildDriveApprovalCard(request: DriveApprovalRequest, approvalDi
   if (request.publicBadge) lines.push("Audience: [PUBLIC LINK - ANYONE WITH THE LINK]")
   else if (request.targetLabel) lines.push(`Target: ${sanitizeDriveLabel(request.targetLabel)}`)
   if (request.role) lines.push(`Role: ${request.role}`)
+  if (request.preview !== undefined && request.preview.trim() !== "") {
+    lines.push(`Content: ${sanitizeDriveLabel(request.preview, 240)}`)
+  }
   const text = lines.join("\n")
   return {
     asked: text,
