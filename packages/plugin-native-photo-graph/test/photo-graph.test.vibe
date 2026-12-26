@@ -140,6 +140,8 @@ it.effect('Geofence candidate selection and arming never exceed the Apple 20-reg
 
   const cappedAtDefault = selectGeofenceCandidates(manyPlaces)
   const cappedAbovePlatformLimit = selectGeofenceCandidates(manyPlaces, 50)
+  const cappedFractional = selectGeofenceCandidates(manyPlaces, 2.5)
+  const cappedNaN = selectGeofenceCandidates(manyPlaces, Number.NaN)
   provide photoGraphMachine() {
     const armed = try armManagedPhotoGraphGeofences(port, 50)
 
@@ -147,6 +149,8 @@ it.effect('Geofence candidate selection and arming never exceed the Apple 20-reg
       maxGeofenceRegions,
       defaultCount: cappedAtDefault.length,
       platformCappedCount: cappedAbovePlatformLimit.length,
+      fractionalCount: cappedFractional.length,
+      nanCount: cappedNaN.length,
       armedOk: armed.ok,
       armedCount: armed.monitoredCount,
       armCalls: getArmCalls(),
@@ -154,6 +158,8 @@ it.effect('Geofence candidate selection and arming never exceed the Apple 20-reg
       maxGeofenceRegions: 20,
       defaultCount: 18,
       platformCappedCount: 20,
+      fractionalCount: 2,
+      nanCount: 18,
       armedOk: true,
       armedCount: 20,
       armCalls: 1,

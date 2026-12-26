@@ -94,6 +94,11 @@ export function filterUnindexedAssetIds(
   return pending
 }
 
+function normalizeGeofenceCap(configuredCap: number): number {
+  if (Number.isNaN(configuredCap)) return 18
+  return Math.min(Math.max(0, Math.floor(configuredCap)), maxGeofenceRegions)
+}
+
 export function selectGeofenceCandidates<
   T extends Pick<PhotoGraphRecord, "id" | "latitude" | "longitude">,
 >(places: readonly T[], configuredCap = 18): readonly T[] {
@@ -105,7 +110,7 @@ export function selectGeofenceCandidates<
     uniqueIds.add(id)
     eligible.push(place)
   }
-  const budget = geofenceBudgetCount(eligible.length, configuredCap)
+  const budget = geofenceBudgetCount(eligible.length, normalizeGeofenceCap(configuredCap))
   return eligible.slice(0, budget)
 }
 
@@ -200,7 +205,7 @@ export effect function listUpcomingDeadlines(withinDays = 45, port: PhotoGraphPl
 export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = PhotoGraph, configuredCap = 18) {
   const saved = try listSavedPlaces(port)
   const selected = selectGeofenceCandidates(saved.places, configuredCap)
-  const effectiveCap = Math.min(Math.max(0, configuredCap), maxGeofenceRegions)
+  const effectiveCap = normalizeGeofenceCap(configuredCap)
   const targetIds = new Set(selected.map((place) => place.id))
   const current = try currentPhotoGraphIndex()
   for (const existingId of current.monitoredRegions) {
