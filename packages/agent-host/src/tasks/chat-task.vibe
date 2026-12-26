@@ -55,10 +55,14 @@ module node {
 
   const refusal = (error: TaskError): ChatTaskRefusal => ({ kind: "Refused", status: httpStatus(error), error: taskCodes[error] })
 
+  export function widgetExpired(expiresAt: string, now: number = Date.now()): boolean {
+    return !(Date.parse(expiresAt) > now)
+  }
+
   function choiceOf(widget: unknown): { widget: TaskChoiceWidget; digest: string; offered: OfferedChoice } | undefined {
     try {
       validateTaskChoiceWidget(widget)
-      if (widget.state !== "pending" || Date.parse(widget.expiresAt) <= Date.now()) return undefined
+      if (widget.state !== "pending" || widgetExpired(widget.expiresAt)) return undefined
       return {
         widget, digest: hashStableJson(widget), offered: { tag: "Offered", taskId: widget.taskId, epoch: widget.epoch, widgetValid: true },
       }
