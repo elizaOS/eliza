@@ -15,6 +15,7 @@ import defaultMcpPlugin, {
   mcpServiceKey,
   mcpToolActions,
   mcpToolParameters,
+  parseMcpServersSetting,
   projectMcpSchema,
   validateMcpHttpUrl,
 } from "../src/index.vibe"
@@ -604,3 +605,24 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.effect('MCP servers setting keeps a __proto__ server id and env entry as recorded data (spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider")', effect () => {
+  const parsed = parseMcpServersSetting(JSON.stringify({
+    ["__proto__"]: { transport: "StdioTransport", command: "node", args: ["server.js"], env: { ["__proto__"]: "kept", SAFE: "1" } },
+    peer: { transport: "HttpTransport", url: "https://mcp.example.com/v1" },
+  }))
+  try Effect.try(() => {
+    assert.deepStrictEqual(Object.keys(parsed).sort(), ["__proto__", "peer"])
+    assert.strictEqual(Object.getPrototypeOf(parsed), Object.prototype)
+    const entry = parsed["__proto__"]
+    assert.strictEqual(entry?.transport, "StdioTransport")
+    if (entry?.transport === "StdioTransport") {
+      assert.strictEqual(entry.command, "node")
+      assert.deepStrictEqual(Object.keys(entry.env ?? {}).sort(), ["SAFE", "__proto__"])
+      assert.strictEqual(Object.getPrototypeOf(entry.env), Object.prototype)
+      assert.strictEqual(filterMcpEnv(entry.env ?? {}).blocked.includes("__proto__"), true)
+    }
+    const service = McpService.create({ servers: parsed })
+    assert.deepStrictEqual(service.getServers().map((snapshot) => snapshot.server.serverId).sort(), ["__proto__", "peer"])
+  })
+})

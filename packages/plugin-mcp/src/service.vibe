@@ -37,6 +37,10 @@ interface ManagedServerEntry {
   lastError?: string
 }
 
+function setOwnEntry<T>(record: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true })
+}
+
 function parseServerConfig(raw: unknown): McpServerConfig | undefined {
   if (!isSchemaNode(raw)) return undefined
   const enabled = typeof raw.enabled === "boolean" ? raw.enabled : true
@@ -47,7 +51,7 @@ function parseServerConfig(raw: unknown): McpServerConfig | undefined {
     const env: Record<string, string> = {}
     if (isSchemaNode(raw.env)) {
       for (const [k, v] of Object.entries(raw.env)) {
-        if (typeof v === "string") env[k] = v
+        if (typeof v === "string") setOwnEntry(env, k, v)
       }
     }
     return { transport: "StdioTransport", command: raw.command, args, env, enabled, serverEpoch }
@@ -75,7 +79,7 @@ export function parseMcpServersSetting(raw: unknown): Record<string, McpServerCo
   const servers: Record<string, McpServerConfig> = {}
   for (const [serverId, entry] of Object.entries(container)) {
     const parsed = parseServerConfig(entry)
-    if (parsed !== undefined) servers[serverId] = parsed
+    if (parsed !== undefined) setOwnEntry(servers, serverId, parsed)
   }
   return servers
 }
