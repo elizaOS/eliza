@@ -494,6 +494,10 @@ it.live('Sign in with a code and the two-factor password, browse and read, send 
     fake.deliver("user:2001", "Hello?")
     await until(() => heard("user:2001") > bo)
     assert.strictEqual(agent.posted.length, 2)
+    fake.deliver("user:777000", "Login code: 67890. Do not give this code to anyone.")
+    await until(() => agent.posted.length === 3)
+    assert.deepStrictEqual(agent.posted.slice(2).map((n) => [n.title, n.body, n.groupKey, n.deepLink]), [["Telegram", "[Telegram service message withheld]", "telegram:user:777000", "/telegram/chats/user:777000"]])
+    assert.notInclude(JSON.stringify(agent.posted), "67890")
 
     const today = await agent.act("TELEGRAM_READ_DAY", {})
     assert.deepStrictEqual([today.success, recapRows(today.data?.messages).some(({ out, text }) => !out && text === "Hello?")], [true, true])
