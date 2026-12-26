@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { readNativeLocale } from "../src/index.vibe"
+
+describe("readNativeLocale blank native locale", () => {
+  it.effect("reads no device locale from a native answer that renders as nothing", effect () => {
+    const blank = { getLocaleInfo: async () => ({ locale: "   ", hour24: true }) }
+    const padded = { getLocaleInfo: async () => ({ locale: " fr-FR ", hour24: true }) }
+    const fellBack = try readNativeLocale(blank as never, { fallbackLocale: "en-GB", fallbackHour24: false })
+    const zeroWidth = { getLocaleInfo: async () => ({ locale: "\u200b", hour24: true }) }
+    const fellBackZeroWidth = try readNativeLocale(zeroWidth as never, { fallbackLocale: "en-GB", fallbackHour24: false })
+    const native = try readNativeLocale(padded as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(fellBack, { locale: "en-GB", hour24: false, source: "web-fallback", nativeAvailable: false })
+      assert.deepStrictEqual(fellBackZeroWidth, { locale: "en-GB", hour24: false, source: "web-fallback", nativeAvailable: false })
+      assert.deepStrictEqual(native, { locale: "fr-FR", hour24: true, source: "native", nativeAvailable: true })
+    })
+  })
+})
