@@ -1,0 +1,21 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { createCalibratedMockDecisionModel } from "../src/mock.vibe"
+
+it('a mock decision scored at a non-finite temperature still holds probabilities (spec/core/models.md, "Admission checks the complete request without changing its source bytes")', async () => {
+  for (const temperature of [Number.NaN, Number.POSITIVE_INFINITY, -1]) {
+    const model = createCalibratedMockDecisionModel({ temperature })
+    const result = await model.decide({
+      state: "alpha",
+      questions: { pick: { type: "choice", instructions: "Pick one", criteria: { alpha: "alpha", beta: "beta" } } },
+    })
+    const answer = result.answers.pick
+    assert.strictEqual(answer?.type, "choice")
+    if (answer?.type === "choice") {
+      const probabilities = Object.values(answer.probabilities)
+      assert.isTrue(probabilities.every((value) => Number.isFinite(value)))
+      assert.closeTo(probabilities.reduce((sum, value) => sum + value, 0), 1, 0.00001)
+      assert.isTrue(Number.isFinite(answer.confidence))
+    }
+  }
+})
