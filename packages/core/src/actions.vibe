@@ -21,6 +21,41 @@ import {
 import { deepToWellFormedUnicode, toWellFormedUnicode } from "./utils/unicode.vibe"
 
 
+module node {
+  /** @throws {never} */
+  export function readOwnParam(
+    record: unknown,
+    key: string,
+  ): unknown {
+    if (typeof record !== "object" || record === null || Array.isArray(record)) {
+      return undefined
+    }
+    return Object.hasOwn(record, key)
+      ? (record as Record<string, unknown>)[key]
+      : undefined
+  }
+
+  /** @throws {never} */
+  export function defineOwnParam<T extends Record<string, unknown>>(
+    target: T,
+    key: string,
+    value: unknown,
+  ): void {
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+
+  /** @throws {never} */
+  export function createCycleSet(): WeakSet<object> {
+    return new WeakSet<object>()
+  }
+}
+import { createCycleSet, defineOwnParam, readOwnParam } from node
+
 export const composeActionExamples = (
   actionsData: Action[],
   count: number,
@@ -114,6 +149,7 @@ const formatSelectedExamples = (
       )
 
       const conversation = example
+        .filter((message) => message != null && typeof message.content?.text === "string")
         .map((message) => {
           let messageText = `${message.name}: ${message.content.text}`
 
@@ -136,6 +172,9 @@ const formatSelectedExamples = (
 function getExampleActionHints(example: ActionExample[]): string[] {
   const hints = new Set<string>()
   for (const message of example) {
+    if (!message || typeof message.content !== "object" || message.content === null) {
+      continue
+    }
     const content = message.content as {
       action?: unknown
       actions?: unknown
@@ -154,7 +193,10 @@ function getExampleActionHints(example: ActionExample[]): string[] {
   return [...hints]
 }
 
-function formatPromptScalar(value: unknown): string {
+function formatPromptScalar(
+  value: unknown,
+  seen: WeakSet<object> = createCycleSet(),
+): string {
   if (value == null) return "null"
   if (typeof value === "string") {
     return value
@@ -162,16 +204,22 @@ function formatPromptScalar(value: unknown): string {
   if (typeof value === "number" || typeof value === "boolean") {
     return String(value)
   }
-  if (Array.isArray(value)) {
-    return value
-      .map((item) => formatPromptScalar(item))
-      .filter(Boolean)
-      .join("|")
-  }
   if (typeof value === "object") {
-    return Object.entries(value as Record<string, unknown>)
-      .map(([key, entry]) => `${key}:${formatPromptScalar(entry)}`)
-      .join(",")
+    if (seen.has(value)) return "[Circular]"
+    seen.add(value)
+    try {
+      if (Array.isArray(value)) {
+        return value
+          .map((item) => formatPromptScalar(item, seen))
+          .filter(Boolean)
+          .join("|")
+      }
+      return Object.entries(value as Record<string, unknown>)
+        .map(([key, entry]) => `${key}:${formatPromptScalar(entry, seen)}`)
+        .join(",")
+    } finally {
+      seen.delete(value)
+    }
   }
   return String(value)
 }
@@ -269,34 +317,43 @@ export function formatActionParameters(parameters: ActionParameter[]): string {
     .join("; ")
 }
 
-function formatParameterType(schema: ActionParameterSchema): string {
-  if (schema.anyOf?.length) {
-    return `(${schema.anyOf.map(formatParameterType).join(" | ")})`
-  }
-  if (schema.oneOf?.length) {
-    return schema.oneOf.map(formatParameterType).join(" | ")
-  }
+function formatParameterType(
+  schema: ActionParameterSchema,
+  seen: WeakSet<object> = createCycleSet(),
+): string {
+  if (seen.has(schema)) return "circular"
+  seen.add(schema)
+  try {
+    if (schema.anyOf?.length) {
+      return `(${schema.anyOf.map((branch) => formatParameterType(branch, seen)).join(" | ")})`
+    }
+    if (schema.oneOf?.length) {
+      return schema.oneOf.map((branch) => formatParameterType(branch, seen)).join(" | ")
+    }
 
-  const primitiveType = schema.type
-  switch (primitiveType) {
-    case "string":
-      return "string"
-    case "number":
-      return schema.minimum !== undefined || schema.maximum !== undefined
-        ? `number [${schema.minimum ?? "∞"}-${schema.maximum ?? "∞"}]`
-        : "number"
-    case "boolean":
-      return "boolean"
-    case "array":
-      return schema.items
-        ? `array of ${formatParameterType(schema.items)}`
-        : "array"
-    case "object":
-      return "object"
-    case undefined:
-      return "unknown"
-    default:
-      return primitiveType
+    const primitiveType = schema.type
+    switch (primitiveType) {
+      case "string":
+        return "string"
+      case "number":
+        return schema.minimum !== undefined || schema.maximum !== undefined
+          ? `number [${schema.minimum ?? "∞"}-${schema.maximum ?? "∞"}]`
+          : "number"
+      case "boolean":
+        return "boolean"
+      case "array":
+        return schema.items
+          ? `array of ${formatParameterType(schema.items, seen)}`
+          : "array"
+      case "object":
+        return "object"
+      case undefined:
+        return "unknown"
+      default:
+        return primitiveType
+    }
+  } finally {
+    seen.delete(schema)
   }
 }
 
@@ -312,10 +369,10 @@ effect function validateActionParams(
   }
 
   for (const paramDef of action.parameters) {
-    const extractedValue = try coerceActionParamValue(
-      paramDef,
-      extractedParams ? extractedParams[paramDef.name] : undefined,
-    )
+    const rawValue = readOwnParam(extractedParams, paramDef.name) as
+      | ActionParameters[string]
+      | undefined
+    const extractedValue = try coerceActionParamValue(paramDef, rawValue)
 
     if (extractedValue === undefined || extractedValue === null) {
       if (paramDef.required) {
@@ -323,14 +380,14 @@ effect function validateActionParams(
           `Required parameter '${paramDef.name}' was not provided for action ${action.name}`,
         )
       } else if (paramDef.schema.default !== undefined) {
-        params[paramDef.name] = paramDef.schema.default
+        defineOwnParam(params, paramDef.name, paramDef.schema.default)
       }
     } else {
       const typeError = validateParamType(paramDef, extractedValue)
       if (typeError) {
         errors.push(typeError)
       } else {
-        params[paramDef.name] = extractedValue
+        defineOwnParam(params, paramDef.name, extractedValue)
       }
     }
   }
