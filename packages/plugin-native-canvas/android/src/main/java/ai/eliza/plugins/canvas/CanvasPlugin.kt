@@ -540,6 +540,7 @@ class CanvasPlugin : Plugin() {
             val targetView = resolveTarget(call, canvas, layerId) ?: return@runOnUiThread
             val drawCanvas = targetView.getDrawCanvas()
             val paint = Paint().apply { isAntiAlias = true }
+            applyPaintDrawOptions(paint, drawOpts)
             val saveCount = applyDrawOptions(drawCanvas, canvas, drawOpts)
 
             val rect = rectFromObject(rectObj)
@@ -613,6 +614,7 @@ class CanvasPlugin : Plugin() {
             val targetView = resolveTarget(call, canvas, layerId) ?: return@runOnUiThread
             val drawCanvas = targetView.getDrawCanvas()
             val paint = Paint().apply { isAntiAlias = true }
+            applyPaintDrawOptions(paint, drawOpts)
             val saveCount = applyDrawOptions(drawCanvas, canvas, drawOpts)
 
             val cx = centerObj.float("x")
@@ -687,6 +689,7 @@ class CanvasPlugin : Plugin() {
                 strokeWidth = strokeObj.float("width", 1f)
             }
             applyStrokeStyle(paint, strokeObj)
+            applyPaintDrawOptions(paint, drawOpts)
 
             drawCanvas.drawLine(
                 fromObj.float("x"),
@@ -733,6 +736,7 @@ class CanvasPlugin : Plugin() {
             val targetView = resolveTarget(call, canvas, layerId) ?: return@runOnUiThread
             val drawCanvas = targetView.getDrawCanvas()
             val paint = Paint().apply { isAntiAlias = true }
+            applyPaintDrawOptions(paint, drawOpts)
             val saveCount = applyDrawOptions(drawCanvas, canvas, drawOpts)
 
             val path = CanvasPath.buildPath(commands)
@@ -800,7 +804,7 @@ class CanvasPlugin : Plugin() {
             val drawCanvas = targetView.getDrawCanvas()
             val saveCount = applyDrawOptions(drawCanvas, canvas, drawOpts)
 
-            drawStyledText(drawCanvas, text, positionObj, styleObj)
+            drawStyledText(drawCanvas, text, positionObj, styleObj, drawOpts)
 
             restoreDrawOptions(drawCanvas, saveCount)
             targetView.commit()
@@ -810,7 +814,7 @@ class CanvasPlugin : Plugin() {
     }
 
     /** Keep standalone and batched text faithful to the same public style contract. */
-    private fun drawStyledText(drawCanvas: Canvas, text: String, positionObj: JSObject, styleObj: JSObject) {
+    private fun drawStyledText(drawCanvas: Canvas, text: String, positionObj: JSObject, styleObj: JSObject, drawOpts: JSObject? = null) {
         val fontSize = styleObj.float("size", 14f)
         val fontName = styleObj.getString("font") ?: "sans-serif"
         val align = styleObj.getString("align") ?: "left"
@@ -834,6 +838,8 @@ class CanvasPlugin : Plugin() {
                 else -> Paint.Align.LEFT
             }
         }
+
+        applyPaintDrawOptions(paint, drawOpts)
 
         var x = positionObj.float("x")
         var y = positionObj.float("y")
@@ -887,7 +893,7 @@ class CanvasPlugin : Plugin() {
             val saveCount = applyDrawOptions(drawCanvas, canvas, drawOpts)
 
             try {
-                drawStyledImage(drawCanvas, imageObj, imageString, destRectObj, srcRectObj)
+                drawStyledImage(drawCanvas, imageObj, imageString, destRectObj, srcRectObj, drawOpts)
             } catch (error: CanvasImageException) {
                 restoreDrawOptions(drawCanvas, saveCount)
                 call.reject(error.message, "INVALID_IMAGE", error)
@@ -910,7 +916,8 @@ class CanvasPlugin : Plugin() {
         imageObj: JSObject?,
         imageString: String?,
         destRectObj: JSObject,
-        srcRectObj: JSObject?
+        srcRectObj: JSObject?,
+        drawOpts: JSObject? = null
     ) {
         val encoded = imageObj?.getString("base64") ?: imageString
             ?.takeIf { it.startsWith("data:") && it.indexOf(',') > 0 }
@@ -930,7 +937,9 @@ class CanvasPlugin : Plugin() {
             }
             val destination = Rect(destRect.left.toInt(), destRect.top.toInt(),
                 destRect.right.toInt(), destRect.bottom.toInt())
-            drawCanvas.drawBitmap(bitmap, source, destination, null)
+            val imagePaint = Paint().apply { isAntiAlias = true }
+            applyPaintDrawOptions(imagePaint, drawOpts)
+            drawCanvas.drawBitmap(bitmap, source, destination, imagePaint)
         } finally {
             bitmap.recycle()
         }
@@ -989,6 +998,7 @@ class CanvasPlugin : Plugin() {
                 val drawCanvas = targetView.getDrawCanvas()
                 val drawOpts = drawOptsObj?.let { jsObjectFromJSON(it) }
                 val saveCount = applyDrawOptions(drawCanvas, canvas, drawOpts)
+                applyPaintDrawOptions(paint, drawOpts)
 
                 when (type) {
                     "rect" -> {
@@ -1113,7 +1123,7 @@ class CanvasPlugin : Plugin() {
                         val posJson = args.optJSONObject("position")
                         val styleJson = args.optJSONObject("style")
                         if (textStr.isNotEmpty() && posJson != null && styleJson != null) {
-                            drawStyledText(drawCanvas, textStr, jsObjectFromJSON(posJson), jsObjectFromJSON(styleJson))
+                            drawStyledText(drawCanvas, textStr, jsObjectFromJSON(posJson), jsObjectFromJSON(styleJson), drawOpts)
                         }
                     }
                     "image" -> {
@@ -1124,7 +1134,7 @@ class CanvasPlugin : Plugin() {
                                     args.optJSONObject("image")?.let { jsObjectFromJSON(it) },
                                     args.opt("image") as? String,
                                     jsObjectFromJSON(destination),
-                                    args.optJSONObject("srcRect")?.let { jsObjectFromJSON(it) })
+                                    args.optJSONObject("srcRect")?.let { jsObjectFromJSON(it) }, drawOpts)
                             } catch (error: CanvasImageException) {
                                 restoreDrawOptions(drawCanvas, saveCount)
                                 call.reject("Image command $i failed: ${error.message}", "INVALID_IMAGE", error,
@@ -1888,11 +1898,32 @@ class CanvasPlugin : Plugin() {
         canvas.restoreToCount(saveCount)
     }
 
+    private fun applyPaintDrawOptions(paint: Paint, options: JSObject?) {
+        if (options == null) return
+        options.getString("blendMode")?.let { mode ->
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                paint.blendMode = when (mode) {
+                    "multiply" -> BlendMode.MULTIPLY
+                    "screen" -> BlendMode.SCREEN
+                    "overlay" -> BlendMode.OVERLAY
+                    "darken" -> BlendMode.DARKEN
+                    "lighten" -> BlendMode.LIGHTEN
+                    "color-dodge" -> BlendMode.COLOR_DODGE
+                    "color-burn" -> BlendMode.COLOR_BURN
+                    else -> BlendMode.SRC_OVER
+                }
+            } else {
+                paint.xfermode = PorterDuffXfermode(blendModeFromString(mode))
+            }
+        }
+        applyShadow(paint, options.getJSObject("shadow"))
+    }
+
     // ---- Shadow ----
 
     private fun applyShadow(paint: Paint, shadowObj: JSObject?) {
         if (shadowObj == null) return
-        val blur = shadowObj.float("blur")
+        val blur = shadowObj.float("blur").coerceAtLeast(0f)
         val offsetX = shadowObj.float("offsetX")
         val offsetY = shadowObj.float("offsetY")
         val colorObj = shadowObj.getJSObject("color")
