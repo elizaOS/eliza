@@ -1,0 +1,20 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"; spec/knowledge/index.md, "Ownership is required for changes to a document or its audience"
+
+const knowledgeWords: ReadonlyMap<string, string> = new Map([
+  ["OwnerDocument", "OwnerDocument"],
+  ["PublicDocument", "PublicDocument"],
+  ["SharedDocument", "SharedDocument"],
+  ["false", "false"],
+  ["owner_scope", "OwnerDocument"],
+  ["public_scope", "PublicDocument"],
+  ["shared_scope", "SharedDocument"],
+  ["true", "true"],
+])
+
+export function readKnowledgeWord(value: string): string {
+  return knowledgeWords.get(value) ?? value
+}
+
+export function readKnowledgeFlag(value: string | undefined): boolean {
+  return value !== undefined && readKnowledgeWord(value) === "true"
+}
