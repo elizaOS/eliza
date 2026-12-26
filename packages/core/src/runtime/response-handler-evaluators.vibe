@@ -401,12 +401,16 @@ effect function recordEvaluatorFailure(
   ))
 }
 
+export function boundedResponseHandlerEvaluatorPriority(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 effect function runResponseHandlerEvaluators(args: ResponseHandlerEvaluatorsArgs): ResponseHandlerEvaluationRunResult!Foreign {
   const candidates = [
     ...(args.evaluators ?? []),
     ...(args.runtime.responseHandlerEvaluators ?? []),
   ].sort(
-    (a, b) => (a.priority ?? 100) - (b.priority ?? 100) || a.name.localeCompare(b.name),
+    (a, b) => boundedResponseHandlerEvaluatorPriority(a.priority, 100) - boundedResponseHandlerEvaluatorPriority(b.priority, 100) || a.name.localeCompare(b.name),
   )
   const result: ResponseHandlerEvaluationRunResult = {
     activeEvaluators: [],
