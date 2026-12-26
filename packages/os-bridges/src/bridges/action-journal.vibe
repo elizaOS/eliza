@@ -1,5 +1,5 @@
 // spec/os/android/deferredDeletion.md, "Story: Keep one winner between Undo and the provider"; spec/os/android/deferredDeletion.md, "An uncertain outcome is dismissed only by its owner and stays on record"; spec/os/android/deletionWindow.md, "The notice offers Undo only while Undo can still win, and never for an uncertain outcome"; spec/os/android/deletionWindow.md, "A record waiting in its window is hidden from its list only while queued with its clock intact"
-import { nativeCall, nativeReply, settled } from "./bridge.vibe"
+import { MalformedReply, nativeCall, nativeReply, settled } from "./bridge.vibe"
 import { DELETION_NOTICE_TEXT, UNDO_TOO_LATE, parseDeletionsPending, receiptPhase, recordKindOf, undoConfirmed } from "./deletion-window.vibe"
 import type {
   ActionJournalClient,
@@ -95,6 +95,20 @@ effect function checkTarget(target: ActionJournalTarget) {
   if (!isProposalId(target.proposalId)) throw new InvalidJournalRequest({ problem: "invalid-proposal" })
 }
 
+function sameResult(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) return false
+  if (Array.isArray(left) !== Array.isArray(right)) return false
+  const leftRecord = left as Record<string, unknown>
+  const rightRecord = right as Record<string, unknown>
+  const keysOf = (record: Record<string, unknown>) =>
+    Object.keys(record).filter((key) => Array.isArray(left) || record[key] !== undefined).sort()
+  const leftKeys = keysOf(leftRecord)
+  const rightKeys = keysOf(rightRecord)
+  return leftKeys.length === rightKeys.length
+    && leftKeys.every((key, index) => key === rightKeys[index] && sameResult(leftRecord[key], rightRecord[key]))
+}
+
 export function createActionJournalClient(plugin: ActionJournalPlugin = actionJournalPlugin()): ActionJournalClient {
   return {
     reserve: (input) => settled(effect {
@@ -109,7 +123,14 @@ export function createActionJournalClient(plugin: ActionJournalPlugin = actionJo
     }),
     finish: (input) => settled(effect {
       try checkTarget(input)
-      return (try nativeReply(PLUGIN, "finish", Stored, () => plugin.finish(input))).entry
+      const entry = (try nativeReply(PLUGIN, "finish", Stored, () => plugin.finish(input))).entry
+      if (entry.phase !== "terminal")
+        throw new MalformedReply({ plugin: PLUGIN, method: "finish", issue: "The journal entry is not terminal after finishing it" })
+      if (entry.status !== input.status || entry.summary !== input.summary)
+        throw new MalformedReply({ plugin: PLUGIN, method: "finish", issue: "The journal entry settled under a different status or summary" })
+      if (!sameResult(entry.result, input.result))
+        throw new MalformedReply({ plugin: PLUGIN, method: "finish", issue: "The journal entry holds a different result than the finish asked for" })
+      return entry
     }),
     get: (input) => settled(effect {
       try checkTarget(input)
