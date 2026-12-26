@@ -1,0 +1,37 @@
+// spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"
+import { assert, it } from "@effect/vitest"
+import {
+  observeCanvasTouch,
+  type CanvasFrame,
+  type CanvasPlugin,
+  type CanvasTouchEvent,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+it.effect('Touch events with no points, duplicate or malformed point ids, or impossible force are not forwarded (spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only")', effect () => {
+  let handler: ((event: CanvasTouchEvent) => void) | undefined
+  const port = {
+    addListener: async (name: string, fn: (event: CanvasTouchEvent) => void) => {
+      if (name === "touch") handler = fn
+      return { remove: async () => { handler = undefined } }
+    },
+  } as unknown as CanvasPlugin
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const touches: CanvasTouchEvent[] = []
+  try scoped(effect {
+    try observeCanvasTouch(() => frame, "drawing", (event) => { touches.push(event) }, port)
+    handler?.({ type: "start", touches: [{ id: 1, x: 10, y: 20, force: 0.5 }], timestamp: 500 })
+    handler?.({ type: "start", touches: [], timestamp: 516 })
+    handler?.({ type: "move", touches: [{ id: 1, x: 10, y: 20 }, { id: 1, x: 30, y: 40 }], timestamp: 532 })
+    handler?.({ type: "move", touches: [{ id: -1, x: 10, y: 20 }], timestamp: 548 })
+    handler?.({ type: "move", touches: [{ id: 1.5, x: 10, y: 20 }], timestamp: 564 })
+    handler?.({ type: "move", touches: [{ id: 2, x: 10, y: 20, force: Number.NaN }], timestamp: 580 })
+    handler?.({ type: "move", touches: [{ id: 2, x: 10, y: 20, force: 1.5 }], timestamp: 596 })
+    handler?.({ type: "end", touches: [{ id: 1, x: 12, y: 22 }], timestamp: 612 })
+  })
+  try equal(touches, [
+    { type: "start", touches: [{ id: 1, x: 10, y: 20, force: 0.5 }], timestamp: 500 },
+    { type: "end", touches: [{ id: 1, x: 12, y: 22 }], timestamp: 612 },
+  ])
+})
