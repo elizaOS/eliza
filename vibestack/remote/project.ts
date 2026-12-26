@@ -195,7 +195,7 @@ export function requirementsFor(layers: readonly RemoteProject[], script: string
     include: merged.include ?? DEFAULTS.include,
     outputs: merged.outputs ?? DEFAULTS.outputs,
     lazyOutputs: merged.lazyOutputs ?? DEFAULTS.lazyOutputs,
-    envNames: env.flatMap(([, name, value]) => (value === undefined ? [name!] : [])),
+    envNames: [...new Set(env.flatMap(([, name, value]) => (value === undefined && !env.some(([, other, otherValue]) => other === name && otherValue !== undefined) ? [name!] : [])))],
     envValues: Object.fromEntries(env.flatMap(([, name, value]) => (value === undefined ? [] : [[name!, value]]))),
     setup: merged.setup ?? DEFAULTS.setup,
     setupInputs: merged.setupInputs ?? DEFAULTS.setupInputs,
