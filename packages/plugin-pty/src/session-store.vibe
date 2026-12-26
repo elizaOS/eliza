@@ -661,7 +661,7 @@ module node {
 
     private handleExit(sessionId: string, exitCode: number | null): void {
       const session = this.sessions.get(sessionId)
-      if (!session) return
+      if (!session || session.info.exited) return
       session.idleTimer?.cancel()
       session.info.exited = true
       session.info.exitCode = exitCode
