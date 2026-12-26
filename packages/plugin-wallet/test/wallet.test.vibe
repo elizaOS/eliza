@@ -10,6 +10,7 @@ import type { ModuleContext } from "@elizaos/agent-host"
 import { openWallet, walletModule, walletPlugin, type RemoteSignerBackend, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
+import { jsonRpc } from "../src/rpc.vibe"
 import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
 import { startSolanaChain, type SolanaChain, type SolanaGateway, type TokenProgram } from "./support/solana-chain.ts"
 
@@ -1220,3 +1221,23 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     }))
   }
 }, 60_000)
+
+it('Read no wallet RPC result that answers a different request, carries no result, or arrives on a failed HTTP response (spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope")', async () => {
+  const realFetch = globalThis.fetch
+  const answers: Array<{ readonly status: number; readonly body: object }> = [
+    { status: 200, body: { jsonrpc: "2.0", id: 999, result: "0xdead" } },
+    { status: 200, body: { jsonrpc: "2.0", id: 1 } },
+    { status: 500, body: { jsonrpc: "2.0", id: 1, result: "0x1" } },
+    { status: 200, body: { jsonrpc: "2.0", id: 1, result: null } },
+  ]
+  try {
+    for (const [index, answer] of answers.entries()) {
+      globalThis.fetch = (async () => new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "content-type": "application/json" } })) as typeof fetch
+      const rpc = jsonRpc("https://rpc.example.invalid")
+      if (index < 3) await assert.rejects(rpc("eth_chainId", []))
+      else assert.strictEqual(await rpc("eth_chainId", []), null)
+    }
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})
