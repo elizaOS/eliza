@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { isExternalImageUrlSafe } from "../src/index.vibe"
+
+it("no external image is fetched from a port the URL does not name as HTTPS", () => {
+  assert.isFalse(isExternalImageUrlSafe("https://images.example.com:8443/chart.png"))
+  assert.isFalse(isExternalImageUrlSafe("https://images.example.com:22/chart.png"))
+  assert.isTrue(isExternalImageUrlSafe("https://images.example.com/chart.png"))
+  assert.isTrue(isExternalImageUrlSafe("https://images.example.com:443/chart.png"))
+  assert.isFalse(isExternalImageUrlSafe("http://images.example.com/chart.png"))
+})
