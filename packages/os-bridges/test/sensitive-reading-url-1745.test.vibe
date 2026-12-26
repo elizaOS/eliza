@@ -1,0 +1,17 @@
+// spec/os/browser/tabHost/reading.md, "A sensitive page refuses Ask and an unavailable isolated world opens an empty review"
+import { assert, it } from "@effect/vitest"
+import { sensitiveReadingUrl } from "../src/bridges/page-reading.vibe"
+
+it("a sensitive route is refused however its letters are spelled (spec/os/browser/tabHost/reading.md, \"A sensitive page refuses Ask and an unavailable isolated world opens an empty review\")", () => {
+  assert.deepStrictEqual(
+    [
+      "https://example.test/article",
+      "https://example.test/login",
+      "https://example.test/\uFF4C\uFF4F\uFF47\uFF49\uFF4E",
+      "https://example.test/log\u200Bin",
+      "https://example.test/%EF%BD%8C%EF%BD%8F%EF%BD%87%EF%BD%89%EF%BD%8E",
+      "https://example.test/designing-blogs",
+    ].map(sensitiveReadingUrl),
+    [false, true, true, true, true, false],
+  )
+})
