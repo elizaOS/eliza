@@ -102,6 +102,7 @@ module node {
         )
       }
       combined.addEventListener("abort", onAbort, { once: true })
+      if (combined.aborted) onAbort()
 
       child.stdout.on("data", (chunk: Buffer) => {
         stdoutBytes += chunk.byteLength
