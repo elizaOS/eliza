@@ -6,6 +6,7 @@ import { PdfExtractionFailed, PdfReadSession, PdfService, plugin, type PdfReadPa
 module node {
   interface PdfFixtureSpec {
     readonly pages: readonly (readonly string[])[]
+    readonly mediaBox?: readonly [number, number]
     readonly metadata?: {
       readonly title?: string
       readonly author?: string
@@ -56,7 +57,7 @@ module node {
           ].join("\n")
       const streamLength = Buffer.byteLength(commands, "utf8")
       objects.push(
-        `${pageObjNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjNum} 0 R >>\nendobj\n`,
+        `${pageObjNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${spec.mediaBox?.[0] ?? 612} ${spec.mediaBox?.[1] ?? 792}] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjNum} 0 R >>\nendobj\n`,
       )
       objects.push(
         `${contentObjNum} 0 obj\n<< /Length ${streamLength} >>\nstream\n${commands}\nendstream\nendobj\n`,
@@ -263,6 +264,36 @@ describe('Extract a complete document while active (spec/pdf/index.md, "Story: E
       await cancelSession.dispose()
       await failSession.dispose()
       await authFailSession.dispose()
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+  it('downscales a huge page instead of rendering unbounded pixels (spec/pdf/index.md, "Complete extraction visits every selected page in order")', async () => {
+    const pdf = buildMinimalPdf({ pages: [["Poster"]], mediaBox: [3000, 3000] })
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async () => ({ title: "Page", description: "Visual Poster" }),
+      "pdf-poster-test",
+    )
+    const service = await PdfService.start(runtime)
+    let pngWidth = 0
+    let pngHeight = 0
+    try {
+      const extracted = await service.extractCompleteDocument(pdf, {
+        ocrPage: async ({ pngBytes }) => {
+          const view = new DataView(pngBytes.buffer, pngBytes.byteOffset, pngBytes.byteLength)
+          pngWidth = view.getUint32(16)
+          pngHeight = view.getUint32(20)
+          return "OCR Poster"
+        },
+      })
+      assert.strictEqual(extracted.pages[0]?.width, 3000)
+      assert.strictEqual(extracted.pages[0]?.height, 3000)
+      assert.ok(pngWidth > 0 && pngWidth <= 4096, `png width ${pngWidth}`)
+      assert.ok(pngHeight > 0 && pngHeight <= 4096, `png height ${pngHeight}`)
+    } finally {
       await service.stop()
       await runtime.stop()
     }

@@ -171,8 +171,21 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page operations could not be read.", cause }),
           })
           hasVisualContent = operations.fnArray.some((code) => code === 83 || code === 85 || code === 86 || code === 87 || code === 88)
+          // Bound rendered pixels, not just scale: a poster/engineering
+          // page with a huge MediaBox at the default scale otherwise asks
+          // for a canvas of hundreds of megapixels (and a giant data URL
+          // for the vision model) even though downscaling would succeed.
+          const effectiveScale = viewport.width > 0 && viewport.height > 0 &&
+              Number.isFinite(viewport.width) && Number.isFinite(viewport.height)
+            ? Math.min(
+                scale,
+                4096 / viewport.width,
+                4096 / viewport.height,
+                Math.sqrt(16_777_216 / (viewport.width * viewport.height)),
+              )
+            : scale
           const image = try tryPromise({
-            try: () => renderPdfPage(document, pageNumber, scale),
+            try: () => renderPdfPage(document, pageNumber, effectiveScale),
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page rendering failed.", cause }),
           })
           if (typeof image !== "string" || !image.startsWith("data:image/")) throw new PdfExtractionFailed({ reason: "Rendered PDF page was not an image." })
