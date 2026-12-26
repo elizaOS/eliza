@@ -701,6 +701,10 @@ export function acceptWebSocket(
         offset = 10;
       }
 
+      if ((lenCode === 126 && payloadLen < 126) || (lenCode === 127 && payloadLen < 65_536)) {
+        failClose(1002, "non_minimal_length");
+        return;
+      }
       if (payloadLen > maxFrameBytes) {
         failClose(1009, "frame_too_large");
         return;
