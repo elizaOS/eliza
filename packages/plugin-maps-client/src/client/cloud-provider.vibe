@@ -129,7 +129,7 @@ function pauseOf(failure: CloudFailure, now: number): number {
 }
 
 const changed = () => new MapsFailure({ code: "cancelled", message: "Maps connection changed." })
-const placeIdPattern = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$/
+const placeIdPattern = /^[A-Za-z0-9][A-Za-z0-9:._/-]{0,511}$/
 
 function identities() {
   const numbers = new Map<string, number>()
