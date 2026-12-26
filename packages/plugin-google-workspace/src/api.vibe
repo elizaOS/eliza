@@ -37,9 +37,9 @@ export interface WorkspacePrincipal {
 }
 
 export type WorkspaceQuery =
-  | { readonly kind: "gmail"; readonly query: string }
-  | { readonly kind: "calendar"; readonly calendarId: string; readonly updatedMin?: string }
-  | { readonly kind: "drive"; readonly query: string }
+  | { readonly kind: "gmail"; readonly query: string; readonly pageToken?: string }
+  | { readonly kind: "calendar"; readonly calendarId: string; readonly updatedMin?: string; readonly pageToken?: string }
+  | { readonly kind: "drive"; readonly query: string; readonly pageToken?: string }
   | { readonly kind: "meet"; readonly meetingCode: string }
   | { readonly kind: "contacts"; readonly query: string }
 
@@ -329,9 +329,9 @@ function workspaceQueryTarget(
   endpoints: GoogleApiEndpoints,
 ): { readonly scope: GoogleScope; readonly url: string; readonly parameters: Record<string, string> } {
   switch (query.kind) {
-    case "gmail": return { scope: "GmailRead", url: `${endpoints.gmailBaseUrl}/gmail/v1/users/me/messages`, parameters: { q: query.query } }
-    case "calendar": return { scope: "CalendarRead", url: `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(query.calendarId)}/events`, parameters: query.updatedMin ? { updatedMin: query.updatedMin } : {} }
-    case "drive": return { scope: "DriveRead", url: `${endpoints.driveBaseUrl}/drive/v3/files`, parameters: { q: query.query } }
+    case "gmail": return { scope: "GmailRead", url: `${endpoints.gmailBaseUrl}/gmail/v1/users/me/messages`, parameters: { q: query.query, ...(query.pageToken ? { pageToken: query.pageToken } : {}) } }
+    case "calendar": return { scope: "CalendarRead", url: `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(query.calendarId)}/events`, parameters: { ...(query.updatedMin ? { updatedMin: query.updatedMin } : {}), ...(query.pageToken ? { pageToken: query.pageToken } : {}) } }
+    case "drive": return { scope: "DriveRead", url: `${endpoints.driveBaseUrl}/drive/v3/files`, parameters: { q: query.query, ...(query.pageToken ? { pageToken: query.pageToken } : {}) } }
     case "meet": return { scope: "MeetRead", url: `${endpoints.meetBaseUrl}/v2/spaces/${encodeURIComponent(query.meetingCode)}`, parameters: {} }
     case "contacts": return { scope: "ContactsRead", url: `${endpoints.peopleBaseUrl}/v1/people:searchContacts`, parameters: { query: query.query, readMask: "names,emailAddresses,phoneNumbers" } }
   }
