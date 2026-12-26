@@ -21,6 +21,56 @@ import {
 import { storyKey } from "../markdown.ts";
 import { Icon, IconButton, InspectorToggle, Tooltip, ViewportToggle } from "./text.tsx";
 
+// eslint-disable-next-line no-control-regex
+export function protoNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function protoNameSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "")
+}
+
+const protoNameValueIdFields = new Set(["vp", "mode", "viewport", "kind", "type", "source"])
+const protoNameValueSourceFields = new Set([])
+export function protoNameValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (typeof value === "string") {
+    if (protoNameValueIdFields.has(field)) return protoNameText(value)
+    if (protoNameValueSourceFields.has(field)) return protoNameSource(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(protoNameValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = protoNameText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) continue
+      const childField = typeof item === "string" && (protoNameValueIdFields.has(field) || protoNameValueSourceFields.has(field)) ? field : clean
+      const cleaned = protoNameValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+export function protoNameName(value: unknown): string {
+  return typeof value === "string" ? protoNameText(value) : ""
+}
+
 type NotesScope = "page" | "all";
 
 function AnchorPreview({ sel, txt }: { sel?: string; txt?: string }) {
@@ -33,7 +83,8 @@ function AnchorPreview({ sel, txt }: { sel?: string; txt?: string }) {
   );
 }
 
-function NoteComposer({ pick }: { pick: ProtoPickDraft }) {
+function NoteComposer({ pick: rawPick }: { pick: ProtoPickDraft }) {
+  const pick = protoNameValue(rawPick) as ProtoPickDraft;
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -112,7 +163,7 @@ function NoteComposer({ pick }: { pick: ProtoPickDraft }) {
 }
 
 function NoteCard({
-  note,
+  note: rawNote,
   pinNum,
   active,
   showFile,
@@ -122,6 +173,7 @@ function NoteCard({
   active: boolean;
   showFile: boolean;
 }) {
+  const note = protoNameValue(rawNote) as PrototypeNote;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(note.note);
   const [busy, setBusy] = useState(false);
@@ -396,12 +448,12 @@ function PrototypeToolbar({
               <button
                 key={m.id}
                 type="button"
-                aria-pressed={S.protoMode === m.id}
+                aria-pressed={protoNameText(S.protoMode) === m.id}
                 onClick={() => setProtoMode(m.id)}
                 className={cn(
                   focusRing,
                   "flex items-center gap-1 rounded-sm px-2 py-0.5 text-xs font-medium transition-colors duration-fast",
-                  S.protoMode === m.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  protoNameText(S.protoMode) === m.id ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {m.id === "comment" && <Icon name="comment" className="size-3" />}
@@ -411,7 +463,7 @@ function PrototypeToolbar({
           </div>
         </Tooltip>
 
-        <ViewportToggle viewport={S.protoViewport} onChange={setProtoViewport} />
+        <ViewportToggle viewport={protoNameText(S.protoViewport) as typeof S.protoViewport} onChange={setProtoViewport} />
 
         <IconButton name="refresh" label="Reload prototype" onClick={reloadPrototype} />
 
@@ -436,7 +488,7 @@ function PrototypeToolbar({
 
 export function Prototypes() {
   useStudio();
-  const snap = S.prototypes;
+  const snap = protoNameValue(S.prototypes) as typeof S.prototypes;
 
   if (!snap) {
     return (
@@ -496,7 +548,7 @@ export function Prototypes() {
             openTabUrl={openTabUrl}
             totalOpenNotes={snap.notes.length}
           />
-          <div className={cn("flex min-h-0 flex-1 flex-col overflow-auto", S.protoViewport === "mobile" && "p-4")}>
+          <div className={cn("flex min-h-0 flex-1 flex-col overflow-auto", protoNameText(S.protoViewport) === "mobile" && "p-4")}>
             <iframe
               key={frameKey}
               ref={attachProtoFrame}
@@ -505,7 +557,7 @@ export function Prototypes() {
               sandbox="allow-scripts allow-forms"
               className={cn(
                 "w-full flex-1 bg-card transition-all duration-fast",
-                S.protoViewport === "mobile" ? "mx-auto max-w-sm rounded-lg border border-border shadow-sm" : "border-0",
+                protoNameText(S.protoViewport) === "mobile" ? "mx-auto max-w-sm rounded-lg border border-border shadow-sm" : "border-0",
               )}
             />
           </div>
