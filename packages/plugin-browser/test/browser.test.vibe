@@ -671,6 +671,23 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
     try arbitrator.bindTask(`overflow-task-${i}`, `overflow-bind-${i}`, 0)
   }
   const bindingCount = (try arbitrator.bindingKeys()).length
+  const reboundOps: string[] = []
+  const reboundPort: BrowserPeerPort = {
+    hasProfile: () => true,
+    readCurrentPage: () => Effect.succeed({ ok: true, page: "https://shop.example/cart" }),
+    bind: () => Effect.succeed({ accepted: true }),
+    runOperation: (key) => Effect.sync(() => { reboundOps.push(key); return { accepted: true } }),
+    revoke: () => Effect.succeed({ accepted: true }),
+    stop: () => Effect.void,
+  }
+  const rebound = try makeBrowserArbitrator({ nativeHost: true, embeddedConstructor: true, trustValue: "trusted", owned: reboundPort, embedded: reboundPort })
+  try rebound.bindTask("task-a", "bind-shared", 1)
+  try rebound.bindTask("task-b", "bind-shared", 1)
+  const staleOwnerDispatch = try rebound.dispatchOperation("task-a", "bind-shared", { op: "click" }, { cleanup: true })
+  try rebound.revokeTask("task-a", "bind-shared", -1)
+  const reboundKeys = try rebound.bindingKeys()
+  const currentOwnerDispatch = try rebound.dispatchOperation("task-b", "bind-shared", { op: "click" }, { cleanup: true })
+  try rebound.stopAll()
   try arbitrator.stopAll()
   const afterStopBindings = (try arbitrator.bindingKeys()).length
   const afterStopFence = (try arbitrator.stateFor("task-1")).fence.revokedThrough
@@ -700,6 +717,10 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
     assert.strictEqual(overtakenBy?.boundPeer, "OwnedPeer")
     assert.strictEqual(finishedLate?.phase, "Overtaken")
     assert.strictEqual(bindingCount, 16)
+    assert.strictEqual(staleOwnerDispatch.kind, "stale-ref")
+    assert.strictEqual(currentOwnerDispatch.kind, "sent")
+    assert.deepStrictEqual(reboundOps, ["bind-shared"])
+    assert.deepStrictEqual(reboundKeys, ["bind-shared"])
     assert.strictEqual(afterStopBindings, 0)
     assert.strictEqual(afterStopFence, 2)
     assert.strictEqual(stopped, 2)
