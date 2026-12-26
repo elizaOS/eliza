@@ -1,0 +1,30 @@
+// spec/agent/voice/session.md, "A report is posted at most twice, the second 1,500 ms after a lost or missing answer, and its outcomes stay distinct"
+import { assert, it } from "@effect/vitest"
+import { createHeardReports } from "../src/voice/heard-reports.vibe"
+
+it("Rejects a heard report when the retry dispatch throws, instead of leaving it pending", async () => {
+  let now = 0
+  let dispatches = 0
+  const timers: Array<() => void> = []
+  const reports = createHeardReports({
+    heard: async () => ({ status: 0, body: null }),
+    clock: { now: () => now, after: (_ms: number, run: () => void) => { timers.push(run) } },
+    machine: {
+      read: () => ({ receipts: [{ reply: 1, attempts: dispatches, nothingHeard: true, phase: { tag: "ReportDue" } }] }),
+      send: (event: { type: string }) => {
+        if (event.type !== "dispatchHeard") return true
+        dispatches += 1
+        if (dispatches > 1) throw new Error("dispatch exploded")
+        return true
+      },
+    },
+  } as never)
+  const pending = reports.report({ reply: 1, conversationId: "c1", messageId: "m1", heardText: "", nothingHeard: true })
+  for (let round = 0; round < 20 && timers.length === 0; round += 1) await Promise.resolve()
+  assert.strictEqual(timers.length, 1)
+  now += 1500
+  timers[0]?.()
+  let rejected = ""
+  try { await pending } catch (cause) { rejected = cause instanceof Error ? cause.message : "other" }
+  assert.strictEqual(rejected, "dispatch exploded")
+})
