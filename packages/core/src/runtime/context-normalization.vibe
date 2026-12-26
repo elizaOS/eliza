@@ -25,6 +25,7 @@ export function normalizeContextId(context: string): AgentContext {
 
 export function expandContextAliases(context: AgentContext): AgentContext[] {
   const normalized = normalizeContextId(context)
+  if (normalized === "") return []
   return Object.hasOwn(CONTEXT_ALIASES, normalized) ? [...CONTEXT_ALIASES[normalized]] : [normalized]
 }
 

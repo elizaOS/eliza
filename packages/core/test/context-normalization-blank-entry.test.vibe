@@ -1,0 +1,25 @@
+// spec/core/contexts.md, "The first-party contexts are one closed list"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  expandContextAliases,
+  normalizeContextList,
+} from "../src/runtime/context-normalization.vibe"
+import type { AgentContext } from "../src/types/contexts.vibe"
+
+describe("blank context normalization", () => {
+  it("drops blank entries instead of keeping an empty context", () => {
+    assert.deepStrictEqual(
+      normalizeContextList(["", "   ", " Wallet "] as AgentContext[]),
+      ["wallet"],
+    )
+    assert.deepStrictEqual(normalizeContextList(["", "  "] as AgentContext[]), [])
+    assert.deepStrictEqual(expandContextAliases("   " as AgentContext), [])
+  })
+
+  it("still expands aliases and deduplicates", () => {
+    assert.deepStrictEqual(
+      normalizeContextList(["money", "FINANCE", "wallet"] as AgentContext[]),
+      ["finance", "wallet", "crypto"],
+    )
+  })
+})
