@@ -149,7 +149,7 @@ export function buildTriagePrompt(
   if (opts.examples && opts.examples.length > 0) {
     sections.push("", "Past corrections:")
     for (const ex of opts.examples.slice(0, 8)) {
-      sections.push(`- [${ex.source}] "${formatScalar(ex.snippet, 120)}" -> ${ex.ownerClassification ?? ex.classification}`)
+      sections.push(`- [${formatScalar(ex.source, 80).replace(/\s+/gu, "_")}] "${formatScalar(ex.snippet, 120)}" -> ${ex.ownerClassification ?? ex.classification}`)
     }
   }
   sections.push("", "Messages:")
@@ -159,7 +159,7 @@ export function buildTriagePrompt(
     if (msg.gmailLikelyReplyNeeded) hints.push("reply-likely")
     const hintText = hints.length > 0 ? ` hints=${hints.join(",")}` : ""
     sections.push(
-      `[${index}] src=${msg.source} ch="${formatScalar(msg.channelName, 80)}" type=${msg.channelType} from="${formatScalar(msg.senderName, 80)}"${hintText} text="${formatScalar(msg.text || msg.snippet, 240)}"`,
+      `[${index}] src=${formatScalar(msg.source, 80).replace(/\s+/gu, "_")} ch="${formatScalar(msg.channelName, 80)}" type=${msg.channelType} from="${formatScalar(msg.senderName, 80)}"${hintText} text="${formatScalar(msg.text || msg.snippet, 240)}"`,
     )
   }
   return sections.join("\n")
