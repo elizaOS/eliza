@@ -322,7 +322,12 @@ effect function readProbability(value: unknown, provider: string, context: strin
   return value
 }
 
-effect function readProbabilitiesMap(value: unknown, provider: string, questionId: string) {
+effect function readProbabilitiesMap(
+  value: unknown,
+  provider: string,
+  questionId: string,
+  expectedKeys: readonly string[],
+) {
   if (!isPlainRecord(value)) {
     throw new DecisionModelFailed({
       provider,
@@ -332,9 +337,41 @@ effect function readProbabilitiesMap(value: unknown, provider: string, questionI
       retryable: false,
     })
   }
+  const expected = new Set(expectedKeys)
   const out: Record<string, number> = Object.create(null)
+  let total = 0
   for (const [k, v] of Object.entries(value)) {
+    if (!expected.has(k)) {
+      throw new DecisionModelFailed({
+        provider,
+        stage: "response",
+        status: 502,
+        detail: `Answer "${questionId}" probabilities name an option the question never offered: "${k}".`,
+        retryable: false,
+      })
+    }
     out[k] = try readProbability(v, provider, `${questionId}.probabilities`)
+    total += out[k]
+  }
+  for (const key of expectedKeys) {
+    if (!Object.hasOwn(out, key)) {
+      throw new DecisionModelFailed({
+        provider,
+        stage: "response",
+        status: 502,
+        detail: `Answer "${questionId}" probabilities omit offered option "${key}".`,
+        retryable: false,
+      })
+    }
+  }
+  if (Math.abs(total - 1) > 0.01) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "response",
+      status: 502,
+      detail: `Answer "${questionId}" probabilities sum to ${total}, not 1.`,
+      retryable: false,
+    })
   }
   return out
 }
@@ -426,7 +463,7 @@ export effect function parseSystemOneResult(
       answers[id] = {
         type: "choice",
         choice: entry.choice,
-        probabilities: try readProbabilitiesMap(entry.probabilities, provider, id),
+        probabilities: try readProbabilitiesMap(entry.probabilities, provider, id, Object.keys(question.criteria)),
         confidence: try readProbability(entry.confidence, provider, `${id}.confidence`),
       }
     } else {
@@ -449,7 +486,12 @@ export effect function parseSystemOneResult(
         })
       }
       const legend: Record<string, DecisionJsonValue> = Object.create(null)
-      if (isPlainRecord(entry.legend)) {
+      const levelKeys = question.criteria.map((_, index) => String(index))
+      if (
+        isPlainRecord(entry.legend)
+        && Object.keys(entry.legend).length === levelKeys.length
+        && levelKeys.every((key) => Object.hasOwn(entry.legend as Record<string, unknown>, key))
+      ) {
         for (const [k, v] of Object.entries(entry.legend)) {
           legend[k] = v as DecisionJsonValue
         }
@@ -462,7 +504,7 @@ export effect function parseSystemOneResult(
         type: "score",
         score: entry.score,
         legend,
-        probabilities: try readProbabilitiesMap(entry.probabilities, provider, id),
+        probabilities: try readProbabilitiesMap(entry.probabilities, provider, id, levelKeys),
         confidence: try readProbability(entry.confidence, provider, `${id}.confidence`),
       }
     }
