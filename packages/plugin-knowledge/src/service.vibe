@@ -330,6 +330,9 @@ export class KnowledgeService extends Service {
 
   effect completeDocumentIndexEffect(docId: string, chunks: readonly KnowledgeChunk[]) {
     return try this.serial(effect {
+      if (chunks.length === 0) {
+        throw new DocumentStoreUnavailable({ reason: `Index completion for ${docId} supplied no chunks.` })
+      }
       const payload = try this.readPayload(docId)
       const machine = try this.machineFor(docId)
       const current = try machine.get()
