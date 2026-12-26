@@ -1,0 +1,92 @@
+// spec/agent/schedule/triggers.md, "An edit, enable or removal is refused when it names a revision that has moved on"
+import { assert, it } from "@effect/vitest"
+import type { ModuleContext } from "../src/host/module.vibe"
+import { triggersModule, type TriggerDraft, type TriggerPort } from "../src/schedule/trigger-routes.vibe"
+
+const routeInput = (parameters: ReadonlyMap<string, string>, query: ReadonlyMap<string, string>, body: unknown) => ({
+  parameters,
+  query,
+  headers: new Map<string, string>(),
+  body,
+  rawBodyBytes: 0,
+  signal: new AbortController().signal,
+})
+
+it.live('trigger routes require canonical decimal expectedRevision, trim deliveryConversationId, and reject JSON null execute bodies', effect () => {
+  const removed: unknown[] = []
+  const created: TriggerDraft[] = []
+  let executed = 0
+
+  const port: TriggerPort = {
+    list: () => succeed([]),
+    get: () => succeed(undefined),
+    create: (draft) => {
+      created.push(draft)
+      return succeed({
+        kind: "saved",
+        trigger: {
+          id: "t-1",
+          displayName: draft.displayName,
+          instructions: draft.instructions,
+          timezone: draft.timezone,
+          timing: draft.timing,
+          enabled: false,
+          revision: 1,
+          deliveryConversationId: draft.deliveryConversationId ?? "default",
+        },
+      })
+    },
+    edit: () => succeed({ kind: "notFound" }),
+    setEnabled: () => succeed({ kind: "notFound" }),
+    remove: (id, expected) => {
+      removed.push({ id, expected })
+      return succeed({ kind: "removed" })
+    },
+    runs: () => succeed(undefined),
+    runNow: () => {
+      executed += 1
+      return succeed({ kind: "notFound" })
+    },
+  }
+
+  const mod = try triggersModule(() => succeed({ port, plugin: {} }))({} as unknown as ModuleContext)
+  const routes = mod.plugin.routes ?? []
+  const del = routes.find((r) => r.method === "DELETE" && r.path === "/api/triggers/{id}")
+  const postCreate = routes.find((r) => r.method === "POST" && r.path === "/api/triggers")
+  const postExec = routes.find((r) => r.method === "POST" && r.path === "/api/triggers/{id}/execute")
+  assert.isDefined(del)
+  assert.isDefined(postCreate)
+  assert.isDefined(postExec)
+
+  // Non-canonical expectedRevision query strings must be rejected 400 invalid_trigger without calling port.remove
+  for (const bad of ["0x1", "1.0", "1e0", " 1 ", "+1", "0b1", "0o1", "01"]) {
+    const res = try Effect.promise(() => Promise.resolve(del!.handler(routeInput(new Map([["id", "t-1"]]), new Map([["expectedRevision", bad]]), undefined))))
+    assert.deepStrictEqual(res, { status: 400, body: { error: "invalid_trigger" } }, `expected 400 for expectedRevision=${JSON.stringify(bad)}`)
+  }
+  assert.strictEqual(removed.length, 0)
+
+  // Canonical positive decimal expectedRevision succeeds
+  const okDel = try Effect.promise(() => Promise.resolve(del!.handler(routeInput(new Map([["id", "t-1"]]), new Map([["expectedRevision", "2"]]), undefined))))
+  assert.deepStrictEqual(okDel, { status: 200, body: { ok: true } })
+  assert.deepStrictEqual(removed, [{ id: "t-1", expected: { tag: "AtRevision", revision: 2 } }])
+
+  // deliveryConversationId must be trimmed like displayName and instructions
+  const okCreate = try Effect.promise(() => Promise.resolve(postCreate!.handler(routeInput(new Map(), new Map(), {
+    kind: "prompt",
+    displayName: "  Morning  ",
+    instructions: "  Check news  ",
+    timezone: "UTC",
+    deliveryConversationId: "  conv-42  ",
+    wakeMode: "inject_now",
+    enabled: false,
+    triggerType: "cron",
+    cronExpression: "0 8 * * *",
+  }))))
+  assert.strictEqual((okCreate as { status: number }).status, 201)
+  assert.strictEqual(created[0]?.deliveryConversationId, "conv-42")
+
+  // Explicit JSON null body on /execute must return 400 invalid_trigger without calling port.runNow
+  const nullExec = try Effect.promise(() => Promise.resolve(postExec!.handler(routeInput(new Map([["id", "t-1"]]), new Map(), null))))
+  assert.deepStrictEqual(nullExec, { status: 400, body: { error: "invalid_trigger" } })
+  assert.strictEqual(executed, 0)
+})
