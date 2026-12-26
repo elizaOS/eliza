@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDiagnosticsLineCap, extractCompactFailureDiagnostics } from "../src/lib/security.vibe"
+
+it("a NaN diagnostics line cap reads as the default instead of collecting without bound", () => {
+  assert.strictEqual(boundedDiagnosticsLineCap(Number.NaN), 12)
+  assert.strictEqual(boundedDiagnosticsLineCap(undefined), 12)
+  assert.strictEqual(boundedDiagnosticsLineCap(3), 3)
+  assert.strictEqual(boundedDiagnosticsLineCap(Number.POSITIVE_INFINITY), 12)
+  assert.strictEqual(boundedDiagnosticsLineCap(Number.NEGATIVE_INFINITY), 12)
+  const output = Array.from({ length: 20 }, (_, i) => `Error: failure ${i}`).join("\n")
+  assert.strictEqual(extractCompactFailureDiagnostics(output, Number.NaN).length, 12)
+  assert.strictEqual(boundedDiagnosticsLineCap(0), 0)
+  assert.strictEqual(boundedDiagnosticsLineCap(-1), 12)
+  assert.strictEqual(boundedDiagnosticsLineCap(2.5), 12)
+  assert.strictEqual(extractCompactFailureDiagnostics(output, 0).length, 0)
+  assert.strictEqual(extractCompactFailureDiagnostics(output, 2.5).length, 12)
+})
