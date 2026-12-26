@@ -129,9 +129,9 @@ export function searchWorkflows<View extends WorkflowView>(workflows: readonly V
 
 function quoted(workflows: readonly WorkflowView[], timeZone: string): string {
   const counts = new Map<string, number>()
-  for (const workflow of workflows) counts.set(normalizeWorkflowName(workflow.name), (counts.get(normalizeWorkflowName(workflow.name)) ?? 0) + 1)
+  for (const workflow of workflows) counts.set(spokenName(workflow.name), (counts.get(spokenName(workflow.name)) ?? 0) + 1)
   return workflows.map((workflow) => {
-    if ((counts.get(normalizeWorkflowName(workflow.name)) ?? 0) < 2) return `“${workflow.name}”`
+    if ((counts.get(spokenName(workflow.name)) ?? 0) < 2) return `“${workflow.name}”`
     const when = createdOn(workflow.createdAt, timeZone)
     return `“${workflow.name}” (${workflow.active ? "on" : "off"}${when === undefined ? "" : `, created ${when}`})`
   }).join(", ")

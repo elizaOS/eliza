@@ -1,0 +1,22 @@
+// spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name"
+import { assert, it } from "@effect/vitest"
+import { resolveWorkflowReference, type WorkflowView } from "../src/request.vibe"
+import type { WorkflowService } from "../src/service/workflows.vibe"
+
+it.effect("workflows that share a spoken name are told apart when a reference matches both", effect () => {
+  const view = (id: string, name: string, active: boolean, createdAt: string): WorkflowView => ({
+    id, name, description: "", active, versionId: "v1", createdAt, updatedAt: createdAt, removed: false, origin: "view", steps: [],
+  })
+  const service = {
+    list: () => Effect.succeed([
+      view("one", "Check-in", true, "2026-01-01T09:00:00.000Z"),
+      view("two", "Check in", false, "2026-01-02T09:00:00.000Z"),
+    ]),
+  } as unknown as WorkflowService
+  const refused = try Effect.flip(resolveWorkflowReference(service, { workflowName: "check in" }, { op: "ReadReference", strict: false, timeZone: "UTC" }))
+  try Effect.try(() => {
+    assert.strictEqual(refused.code, "WORKFLOW_AMBIGUOUS")
+    assert.include(refused.text, "“Check-in” (on, created Jan 1, 9:00 AM)")
+    assert.include(refused.text, "“Check in” (off, created Jan 2, 9:00 AM)")
+  })
+})
