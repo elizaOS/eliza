@@ -7,7 +7,8 @@ import {
   type Event as BatchEvent,
 } from "../gen/computerUse__batching.effect.vibe"
 import { AppControlCoordinator, AppControlError } from "./app-control.vibe"
-import { ComputerUseApprovalManager, isApprovalMode } from "./approvals.vibe"
+import { ComputerUseApprovalManager, readApprovalMode } from "./approvals.vibe"
+import { readComputerUseParameters, readComputerUseWord } from "./command-words.vibe"
 import {
   appendNativeFile,
   base64ToBytes,
@@ -335,8 +336,10 @@ export class ComputerUseService extends Service {
       runtimesByService.set(this, runtime)
     }
     const envMode = getEnvValue("COMPUTER_USE_APPROVAL_MODE")
-    const approvalMode: ApprovalMode = options.config?.approvalMode
-      ?? (isApprovalMode(envMode) ? envMode : "smart_approve")
+    const approvalMode: ApprovalMode = readApprovalMode(options.config?.approvalMode)
+      ?? readApprovalMode(envMode)
+      ?? "smart_approve"
+    const brainImagePolicy = readComputerUseWord(options.config?.brainImagePolicy)
     this.computerConfig = {
       enabled: options.config?.enabled ?? getEnvValue("COMPUTER_USE_ENABLED") === "1",
       screenshotAfterAction: options.config?.screenshotAfterAction ?? getEnvValue("COMPUTER_USE_SCREENSHOT_AFTER_ACTION") !== "0",
@@ -345,7 +348,7 @@ export class ComputerUseService extends Service {
       browserHeadless: options.config?.browserHeadless ?? false,
       maxHistoryEntries: options.config?.maxHistoryEntries ?? 24,
       maxRetainedImages: options.config?.maxRetainedImages ?? 2,
-      brainImagePolicy: options.config?.brainImagePolicy ?? "on-escalation",
+      brainImagePolicy: brainImagePolicy === "always" || brainImagePolicy === "never" ? brainImagePolicy : "on-escalation",
       maxBatchSteps: options.config?.maxBatchSteps ?? initialBatchMachine.maxSteps,
     }
     this.approvals = new ComputerUseApprovalManager(this.computerConfig.approvalMode)
@@ -406,7 +409,7 @@ export class ComputerUseService extends Service {
   }
 
   setApprovalMode(mode: ApprovalMode): ApprovalSnapshot {
-    return this.approvals.setMode(mode)
+    return this.approvals.setMode(readApprovalMode(mode) ?? mode)
   }
 
   getApprovalSnapshot(): ApprovalSnapshot {
@@ -458,14 +461,19 @@ export class ComputerUseService extends Service {
   }
 
   async createSession(input: CreateComputerUseSessionInput): Promise<ComputerUseSessionSnapshot> {
-    const bound = this.boundTargets.has(input.target.kind)
-    if (input.target.kind !== "host" && !bound) {
+    const readKind = readComputerUseWord(input.target.kind)
+    const kind =
+      readKind === "host" || readKind === "browser" || readKind === "sandbox" || readKind === "remote_guest"
+        ? readKind
+        : input.target.kind
+    const bound = this.boundTargets.has(kind)
+    if (kind !== "host" && !bound) {
       throw new ComputerUseSessionError({
         code: "unsupported_target",
-        message: `No executor and frame provider are registered for ${input.target.kind} sessions`,
+        message: `No executor and frame provider are registered for ${kind} sessions`,
       })
     }
-    return this.sessionManager.create(input, bound)
+    return this.sessionManager.create({ ...input, target: { ...input.target, kind } }, bound)
   }
 
   listSessions(): ComputerUseSessionSnapshot[] {
@@ -501,7 +509,7 @@ export class ComputerUseService extends Service {
   }
 
   registerSessionTarget(kind: string, executor: ComputerUseSessionExecutor, frameProvider: ComputerUseSessionFrameProvider): void {
-    this.boundTargets.set(kind, { executor, frameProvider })
+    this.boundTargets.set(readComputerUseWord(kind), { executor, frameProvider })
   }
 
   async captureSessionFrame(sessionId: string, signal?: AbortSignal): Promise<ComputerUseSessionFrame> {
@@ -607,6 +615,7 @@ export class ComputerUseService extends Service {
   }
 
   async executeDesktopAction(params: DesktopActionParams, signal?: AbortSignal): Promise<ComputerActionResult> {
+    params = readComputerUseParameters(params as unknown as Record<string, unknown>) as unknown as DesktopActionParams
     if (params.action === "batch") {
       return this.executeDesktopBatch(params, signal)
     }
@@ -897,6 +906,7 @@ export class ComputerUseService extends Service {
   }
 
   async executeWindowAction(params: WindowActionParams, signal?: AbortSignal): Promise<WindowActionResult> {
+    params = readComputerUseParameters(params as unknown as Record<string, unknown>) as unknown as WindowActionParams
     const approvalError = await this.awaitApproval(params.action, params, signal)
     if (approvalError) {
       return { success: false, error: approvalError, errorCode: "approval_denied" }
@@ -982,6 +992,7 @@ export class ComputerUseService extends Service {
   }
 
   async executeBrowserAction(params: BrowserActionParams, signal?: AbortSignal): Promise<BrowserActionResult> {
+    params = readComputerUseParameters(params as unknown as Record<string, unknown>) as unknown as BrowserActionParams
     if (params.action === "execute") {
       const blocked = Effect.runSync(Effect.result(assertBrowserExecuteAllowed()))
       const reason = Result.isFailure(blocked) ? blocked.failure.reason : "browser_execute is disabled"
@@ -1197,6 +1208,7 @@ export class ComputerUseService extends Service {
   }
 
   async executeFileAction(params: FileActionParams, signal?: AbortSignal): Promise<FileActionResult> {
+    params = readComputerUseParameters(params as unknown as Record<string, unknown>) as unknown as FileActionParams
     const approvalError = await this.awaitApproval(`file_${params.action}`, params, signal)
     if (approvalError) {
       return { success: false, error: approvalError, errorCode: "approval_denied" }
@@ -1286,6 +1298,7 @@ export class ComputerUseService extends Service {
   }
 
   async executeTerminalAction(params: TerminalActionParams, signal?: AbortSignal): Promise<TerminalActionResult> {
+    params = readComputerUseParameters(params as unknown as Record<string, unknown>) as unknown as TerminalActionParams
     const approvalError = await this.awaitApproval(`terminal_${params.action}`, params, signal)
     if (approvalError) {
       return { success: false, error: approvalError, errorCode: "approval_denied" }
@@ -1344,6 +1357,8 @@ export class ComputerUseService extends Service {
     parameters: Record<string, unknown> = {},
     signal?: AbortSignal,
   ): Promise<ComputerUseResult> {
+    command = readComputerUseWord(command)
+    parameters = readComputerUseParameters(parameters)
     if (command === "list_apps" || command === "app_list_apps") {
       const approvalError = await this.awaitApproval("list_apps", parameters, signal)
       if (approvalError) return { success: false, error: approvalError, errorCode: "approval_denied" }
