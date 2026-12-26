@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDiscordProbeMaxBytes, boundedDiscordProbeTimeoutMs } from "../src/native.vibe"
+
+it("NaN probe bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedDiscordProbeTimeoutMs(Number.NaN), 15_000)
+  assert.strictEqual(boundedDiscordProbeTimeoutMs(50), 100)
+  assert.strictEqual(boundedDiscordProbeTimeoutMs(3000), 3000)
+  assert.strictEqual(boundedDiscordProbeMaxBytes(Number.NaN), 64 * 1024)
+  assert.strictEqual(boundedDiscordProbeMaxBytes(Number.POSITIVE_INFINITY), 64 * 1024)
+  assert.strictEqual(boundedDiscordProbeMaxBytes(1024), 1024)
+})
