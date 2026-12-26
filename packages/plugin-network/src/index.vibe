@@ -164,7 +164,8 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
   effect function updates() {
     const raw = try Schema.decodeUnknownEffect(UpdatesReceipt)(try postNetwork(options.service, "/internal/updates", turn.messageId, bound))
     const decoded = try Schema.decodeUnknownEffect(Schema.Array(Schemas.NetworkUpdate))(raw.items)
-    const items = networkUpdatesFor(turn.memberId, [...decoded])
+    const readable = networkUpdatesFor(turn.memberId, [...decoded]).filter(item => item.updateId.trim() !== "" && item.summary.trim() !== "")
+    const items = [...new Map(readable.map(item => [item.updateId, item])).values()]
     return {
       text: items.length === 0 ? "No new Network updates." : `Network updates:\n${items.map(item => `- ${item.summary}`).join("\n")}`,
       data: { count: items.length, updateIds: items.map(item => item.updateId) },
