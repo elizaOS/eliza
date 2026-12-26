@@ -157,6 +157,7 @@ export effect function changeAutomation(runtime: IAgentRuntime, row: AutomationR
   const refused = (code: string, text: string): AutomationChange => ({ applied: false, code, text: `${text} Nothing was ${done}.`, version: "" })
   if (row.kind === "task") return refused("AUTOMATION_CHANGE_IN_VIEW", `“${row.name}” is a ${row.label}, which chat cannot ${verb}; ${change === "switchOn" ? "it runs on its own schedule, and Workflows shows it" : "dismiss or skip it in Workflows"}.`)
   if (change === "switchOn" && row.on) return { applied: false, code: "AUTOMATION_ALREADY_ON", text: `“${row.name}” is already on. Nothing was changed.`, version: "" }
+  if (change === "switchOff" && !row.on) return { applied: false, code: "AUTOMATION_ALREADY_OFF", text: `“${row.name}” is already off. Nothing was changed.`, version: "" }
   const prompts = promptsOf(runtime)
   if (prompts === undefined) return refused("AUTOMATION_UNAVAILABLE", "Scheduled prompts are unavailable on this agent.")
   const expected = { tag: "AtRevision", revision: row.revision } as const
