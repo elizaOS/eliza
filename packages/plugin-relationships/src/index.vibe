@@ -104,10 +104,11 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
   }
 
   const persist = effect (next: RelationshipGraph) => {
-    try tryPromise({
+    const saved = try tryPromise({
       try: () => adapter.setCaches([{ key: cacheKey, value: next }]),
       catch: () => new RelationshipStoreFailure({ reason: "Failed to persist relationship graph to database cache" }),
     })
+    if (!saved) throw new RelationshipStoreFailure({ reason: "Failed to persist relationship graph to database cache" })
   }
 
   return {

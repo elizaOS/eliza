@@ -154,3 +154,19 @@ it.effect(`Serialize concurrent database graph mutations so neither update is lo
     assert.strictEqual(snap.revision, 2)
   })
 })
+
+it.effect(`Refuse a graph mutation the database cache declines to persist (spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges")`, effect () => {
+  const adapter: GraphCacheAdapter = {
+    getCaches: <T,>(_keys: string[]) => Promise.resolve(new Map<string, T>()),
+    setCaches: <T,>(_entries: Array<{ key: string; value: T }>) => Promise.resolve(false),
+  }
+  const store = makeDatabaseGraphStore(adapter, "test:graph-declined")
+  const refused = try Effect.flip(store.mutate({ type: "addEntity", space: "owner", entityId: "ada", entityName: "Ada" }))
+  const snap = try store.snapshot("owner")
+  try Effect.try(() => {
+    assert.strictEqual(refused._tag, "RelationshipStoreFailure")
+    assert.include(refused.reason, "persist")
+    assert.strictEqual(snap.entities.length, 0)
+    assert.strictEqual(snap.revision, 0)
+  })
+})
