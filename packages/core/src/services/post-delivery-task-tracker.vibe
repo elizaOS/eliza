@@ -15,6 +15,47 @@ interface TrackedPostDeliveryTask {
   readonly settled: Deferred.Deferred<void>
 }
 
+// eslint-disable-next-line no-control-regex
+export function deliveryText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+const DELIVERY_FIELDS = new Set(["kind", "roomId", "label"])
+
+export function deliveryValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && DELIVERY_FIELDS.has(field) ? deliveryText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(deliveryValue(item, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = deliveryText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: deliveryValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
+    return plain
+  }
+  return value
+}
+
+export function deliveryName(value: unknown): string {
+  return typeof value === "string" ? deliveryText(value) : ""
+}
+
 export type PostDeliveryTaskKind = "room-state" | "diagnostic"
 
 export type PostDeliveryTaskOptions =
@@ -57,10 +98,13 @@ export effect function roomDeliverySettlement(
   roomId: string,
   lease?: RoomHandlerLease,
 ) {
+  const rawRoomId = roomId
+  roomId = deliveryText(roomId)
   const boundary = deliveryByRuntimeRoom.get(runtime)?.get(roomId)
   if (!boundary) return succeed(true)
-  const owner = lease ?? runtime.roomHandlerQueue?.currentLease(roomId)
-  if (boundary.lease !== owner || !runtime.roomHandlerQueue?.ownsLease(roomId, owner)) throw leaseMismatch()
+  // The external queue may key leases by either spelling of the room id.
+  const owner = lease ?? runtime.roomHandlerQueue?.currentLease(roomId) ?? (rawRoomId === roomId ? undefined : runtime.roomHandlerQueue?.currentLease(rawRoomId))
+  if (boundary.lease !== owner || !(runtime.roomHandlerQueue?.ownsLease(roomId, owner) || (rawRoomId !== roomId && runtime.roomHandlerQueue?.ownsLease(rawRoomId, owner)))) throw leaseMismatch()
   return Deferred.await(boundary.delivered)
 }
 
@@ -75,7 +119,9 @@ effect function withRoomDeliverySettlement<T>(
   lease: RoomHandlerLease,
   deliver: () => Promise<T>,
 ) {
-  if (!runtime.roomHandlerQueue?.ownsLease(roomId, lease)) throw leaseMismatch()
+  const rawRoomId = roomId
+  roomId = deliveryText(roomId)
+  if (!(runtime.roomHandlerQueue?.ownsLease(roomId, lease) || (rawRoomId !== roomId && runtime.roomHandlerQueue?.ownsLease(rawRoomId, lease)))) throw leaseMismatch()
   const rooms = indexed(deliveryByRuntimeRoom, runtime, () => new Map())
   if (rooms.has(roomId)) {
     throw new ElizaError("A delivery boundary already owns this room", {
@@ -136,6 +182,8 @@ export effect function trackPostDeliveryTask(
   task: (signal: AbortSignal) => Promise<unknown>,
   options: PostDeliveryTaskOptions = { kind: "room-state" },
 ) {
+  label = deliveryText(label)
+  options = options.kind === undefined ? options : { ...options, kind: deliveryText(options.kind) as PostDeliveryTaskKind, ...((options as { roomId?: string }).roomId === undefined ? {} : { roomId: deliveryText((options as { roomId?: string }).roomId as string) }) } as PostDeliveryTaskOptions
   const quarantine = quarantineByRuntime.get(runtime)
   if (quarantine) {
     throw new ElizaError("Post-delivery work cannot start on a quarantined runtime", {
@@ -152,14 +200,14 @@ export effect function trackPostDeliveryTask(
       context: { label, explicitRoomId },
     })
   }
-  if (explicitRoomId && explicitLease && !runtime.roomHandlerQueue?.ownsLease(explicitRoomId, explicitLease)) {
+  if (explicitRoomId && explicitLease && !(runtime.roomHandlerQueue?.ownsLease(explicitRoomId, explicitLease) || runtime.roomHandlerQueue?.ownsLease(deliveryText(explicitRoomId), explicitLease))) {
     throw new ElizaError("Room-state post-delivery ownership capability is not live", {
       code: "POST_DELIVERY_ROOM_LEASE_MISMATCH",
       context: { label, roomId: explicitRoomId },
     })
   }
   const roomId = options.kind === "room-state"
-    ? (explicitRoomId ?? runtime.roomHandlerQueue?.currentOwnership()?.roomId)
+    ? deliveryName(explicitRoomId ?? runtime.roomHandlerQueue?.currentOwnership()?.roomId) || undefined
     : undefined
   if (options.kind === "room-state" && !roomId && runtime.roomHandlerQueue?.requiresExplicitOwnership()) {
     throw new ElizaError("Room-state post-delivery work requires explicit ownership in this runtime", {
@@ -202,7 +250,7 @@ export function pendingPostDeliveryTaskCount(runtime: TrackableRuntime): number 
 }
 
 export function pendingRoomPostDeliveryTaskCount(runtime: TrackableRuntime, roomId: string): number {
-  return pendingByRuntimeRoom.get(runtime)?.get(roomId)?.size ?? 0
+  return pendingByRuntimeRoom.get(runtime)?.get(deliveryText(roomId))?.size ?? 0
 }
 
 function settleBatch(batch: ReadonlyArray<TrackedPostDeliveryTask>) {
@@ -261,6 +309,7 @@ export function postDeliveryTaskQuarantineReason(runtime: TrackableRuntime): str
 }
 
 effect function drainRoomPostDeliveryTasks(runtime: TrackableRuntime, roomId: string) {
+  roomId = deliveryText(roomId)
   const quarantine = quarantineByRuntime.get(runtime)
   if (quarantine) throw quarantinedDrainError(runtime, quarantine.reason)
   let drained = 0

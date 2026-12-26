@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { deliveryText, pendingRoomPostDeliveryTaskCount, trackPostDeliveryTaskOrThrow, withRoomDeliverySettlementPromise } from "../src/services/post-delivery-task-tracker.vibe"
+
+it("Post-delivery work reads past its spelling", async () => {
+  assert.strictEqual(deliveryText(" room\u2066 "), "room")
+  const lease = { id: "lease" }
+  const runtime = { agentId: "agent", reportError: () => {}, roomHandlerQueue: { ownsLease: () => true, currentOwnership: () => undefined, requiresExplicitOwnership: () => false } }
+  void trackPostDeliveryTaskOrThrow(runtime as never, "save\u2069", () => new Promise(() => {}), { kind: "room-state\u206a", roomId: "room\ufe0f", roomHandlerLease: lease } as never)
+  assert.strictEqual(pendingRoomPostDeliveryTaskCount(runtime as never, "room\u2066"), 1)
+  assert.strictEqual(pendingRoomPostDeliveryTaskCount(runtime as never, "other"), 0)
+  const decoratedQueue = { agentId: "agent", reportError: () => {}, roomHandlerQueue: { ownsLease: (room: string) => room === "room\ufe0f", currentLease: (room: string) => room === "room\ufe0f" ? lease : undefined, currentOwnership: () => undefined, requiresExplicitOwnership: () => false } }
+  assert.strictEqual(await withRoomDeliverySettlementPromise(decoratedQueue as never, "room\ufe0f", lease as never, async () => "done"), "done")
+  const plainQueue = { agentId: "agent", reportError: () => {}, roomHandlerQueue: { ownsLease: (room: string) => room === "room", currentOwnership: () => undefined, requiresExplicitOwnership: () => false } }
+  void trackPostDeliveryTaskOrThrow(plainQueue as never, "save", () => new Promise(() => {}), { kind: "room-state", roomId: "room\ufe0f", roomHandlerLease: lease } as never)
+  assert.strictEqual(pendingRoomPostDeliveryTaskCount(plainQueue as never, "room"), 1)
+})
