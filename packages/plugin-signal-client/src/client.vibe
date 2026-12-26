@@ -43,6 +43,7 @@ import {
   type TransferMethod,
   type Transport,
 } from "./wire.schema.vibe"
+import { readSignalWord, readSignalWords } from "./words.vibe"
 
 export const signalAccountRoot = "/api/signal/account"
 export const signalAccountEvent = "signal:account"
@@ -233,7 +234,7 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
         message: Option.isSome(refusal) ? refusal.value.error.message : "",
       })
     }
-    return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new SignalAccountInvalid({ path }) })
+    return (Schema.decodeUnknownEffect(schema)(readSignalWords(reply.body)) catch effect () => { throw new SignalAccountInvalid({ path }) })
   }
   const encoded = (value: string) => encodeURIComponent(value)
   return {
@@ -251,7 +252,7 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     signOut: () => call(SignalStatusWire, "POST", "/sign-out", {}),
     updateProfile: (input) => call(SignalAccountProfileWire, "PATCH", "/profile", input),
     privacy: () => call(SignalPrivacySettingsWire, "GET", "/privacy"),
-    updatePrivacy: (input) => call(SignalPrivacySettingsWire, "PATCH", "/privacy", input),
+    updatePrivacy: (input) => call(SignalPrivacySettingsWire, "PATCH", "/privacy", readSignalWords(input)),
     updatePin: (input) => call(SignalPinStatusWire, "POST", "/pin", input),
     devices: () => Effect.map(call(SignalDevicesReplyWire, "GET", "/devices"), (reply) => reply.devices),
     linkCompanion: (uri, confirm = true) => call(SignalStatusWire, "POST", "/devices/link-companion", { uri, confirm }),
@@ -260,7 +261,7 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     unlinkDevice: (deviceId, confirm = true) => call(SignalStatusWire, "POST", "/devices/unlink", { deviceId, confirm }),
     confirmUnlinkDevice: () => call(SignalStatusWire, "POST", "/devices/unlink/confirm", {}),
     dismissUnlinkDevice: () => call(SignalStatusWire, "POST", "/devices/unlink/dismiss", {}),
-    chats: (asked) => call(SignalChatPageWire, "GET", `/chats${query({ filter: asked.filter, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
+    chats: (asked) => call(SignalChatPageWire, "GET", `/chats${query({ filter: asked.filter === undefined ? undefined : readSignalWord(asked.filter), query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
     createChat: (recipient, title) => call(SignalChatWire, "POST", "/chats/new", title === undefined ? { recipient } : { recipient, title }),
     pinChat: (chat, pinned) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin`, { pinned }),
     muteChat: (chat, muted, mutedUntil) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/mute`, mutedUntil === undefined ? { muted } : { muted, mutedUntil }),
@@ -269,7 +270,7 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     clearChat: (chat) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/clear`, {}),
     deleteChat: (chat) => call(SignalChangeWire, "DELETE", `/chats/${encoded(chat)}`),
     pinMessage: (chat, message, pinnedUntil) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin-message`, { message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) }),
-    respondRequest: (chat, decision) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/request`, { decision }),
+    respondRequest: (chat, decision) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/request`, { decision: readSignalWord(decision) }),
     setDisappearing: (chat, seconds) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/disappearing`, { seconds }),
     history: (chat, cursor, limit) => call(SignalMessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
     search: (text, chat, cursor, limit) => call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
@@ -281,7 +282,7 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     remove: (chat, message, forEveryone) => call(SignalChangeWire, "POST", "/delete", { chat, message, forEveryone }),
     markRead: (chat, upTo) => call(SignalReadWire, "POST", "/read", { chat, upTo }),
     effect sendTyping(chat, typing) { try call(Schema.Struct({ ok: Schema.Boolean }), "POST", "/typing", { chat, typing }) },
-    uploadAttachment: (input) => call(SignalAttachmentDataWire, "POST", "/attachments", input),
+    uploadAttachment: (input) => call(SignalAttachmentDataWire, "POST", "/attachments", readSignalWords(input)),
     getAttachment: (id) => call(SignalAttachmentDataWire, "GET", `/attachments/${encoded(id)}`),
     createGroup: (input) => call(SignalChatWire, "POST", "/groups", input),
     updateGroup: (id, input) => call(SignalChatWire, "PATCH", `/groups/${encoded(id)}`, input),
@@ -306,7 +307,7 @@ const ModuleFrame = Schema.Struct({ stream: Schema.Literal(signalAccountEvent), 
 
 export function readSignalAccountEvent(frame: unknown): SignalAccountEvent | undefined {
   const event = Schema.decodeUnknownOption(ModuleFrame)(frame)
-  return Option.isSome(event) ? Option.getOrUndefined(Schema.decodeUnknownOption(SignalAccountEventWire)(event.value.payload)) : undefined
+  return Option.isSome(event) ? Option.getOrUndefined(Schema.decodeUnknownOption(SignalAccountEventWire)(readSignalWords(event.value.payload))) : undefined
 }
 
 export function signalChatDeepLink(chat: string): string {

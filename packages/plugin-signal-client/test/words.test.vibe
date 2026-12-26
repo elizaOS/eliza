@@ -1,0 +1,112 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"
+import { assert, it } from "@effect/vitest"
+import {
+  readSignalAccountEvent, readSignalWord, readSignalWords, signalAccountClient, signalAccountEvent, SignalMessagePageWire,
+  type SignalAccountReply, type SignalFilter, type SignalUpdatePrivacyInput, type SignalUploadAttachmentInput,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words a Signal answer and request carry (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', () => effect {
+  for (const [written, word] of [
+    ["ALL", "all"],
+    ["UNREAD", "unread"],
+    ["DIRECT", "direct"],
+    ["GROUPS", "groups"],
+    ["REQUESTS", "requests"],
+    ["ARCHIVED", "archived"],
+    ["NOTE_TO_SELF", "note-to-self"],
+    ["IMAGE/JPEG", "image/jpeg"],
+    ["IMAGE/PNG", "image/png"],
+    ["IMAGE/WEBP", "image/webp"],
+    ["IMAGE/GIF", "image/gif"],
+    ["AUDIO/AAC", "audio/aac"],
+    ["AUDIO/OGG", "audio/ogg"],
+    ["VIDEO/MP4", "video/mp4"],
+    ["APPLICATION/PDF", "application/pdf"],
+    ["TEXT/PLAIN", "text/plain"],
+    ["APPLICATION/OCTET-STREAM", "application/octet-stream"],
+    ["SENDING", "sending"],
+    ["SENT", "sent"],
+    ["DELIVERED", "delivered"],
+    ["READ", "read"],
+    ["FAILED", "failed"],
+    ["MEMBER", "member"],
+    ["ADMIN", "admin"],
+    ["EVERYBODY", "everybody"],
+    ["CONTACTS", "contacts"],
+    ["NOBODY", "nobody"],
+    ["STATUS", "status"],
+    ["CHATS", "chats"],
+    ["MESSAGES", "messages"],
+    ["TYPING", "typing"],
+    ["SAFETY", "safety"],
+    ["DEVICES", "devices"],
+    ["POLICY", "policy"],
+    ["PROPOSAL", "proposal"],
+    ["ACCEPT", "accept"],
+    ["DELETE", "delete"],
+    ["BLOCK", "block"],
+  ]) assert.strictEqual(readSignalWord(written), word)
+  for (const word of ["rainbow", "dm", "not-delivered", "unknown", "DirectChat", "GroupChat", "Accepted", "Verified", ""]) assert.strictEqual(readSignalWord(word), word)
+  for (const word of ["all", "unread", "direct", "groups", "requests", "archived", "note-to-self", "image/jpeg", "image/png", "image/webp", "image/gif", "audio/aac", "audio/ogg", "video/mp4", "application/pdf", "text/plain", "application/octet-stream", "sending", "sent", "delivered", "read", "failed", "member", "admin", "everybody", "contacts", "nobody", "status", "chats", "messages", "typing", "safety", "devices", "policy", "proposal", "accept", "delete", "block"]) assert.strictEqual(readSignalWord(word), word)
+  assert.strictEqual(readSignalWord(undefined), "")
+  assert.strictEqual(readSignalWord(503), "")
+  assert.deepStrictEqual(readSignalWords({
+    filter: "NOTE_TO_SELF", title: "GROUPS", text: "DELIVERED", name: "Admin",
+    chat: { kind: "DirectChat", title: "ARCHIVED" },
+    attachment: { mime: "IMAGE/JPEG", fileName: "AUDIO/OGG" },
+    message: { receiptStatus: "DELIVERED", text: "READ" },
+    member: { role: "ADMIN", name: "MEMBER" },
+    privacy: { phoneNumberSharing: "NOBODY" },
+    outcome: "DELIVERED",
+  }), {
+    filter: "note-to-self", title: "GROUPS", text: "DELIVERED", name: "Admin",
+    chat: { kind: "DirectChat", title: "ARCHIVED" },
+    attachment: { mime: "image/jpeg", fileName: "AUDIO/OGG" },
+    message: { receiptStatus: "delivered", text: "READ" },
+    member: { role: "admin", name: "MEMBER" },
+    privacy: { phoneNumberSharing: "nobody" },
+    outcome: "DELIVERED",
+  })
+
+  const page = {
+    messages: [{
+      id: 42, chat: "aci:alice", senderId: "aci:alice", senderName: "Alice", timestamp: 1000,
+      text: "Hello from Signal", out: true, reactions: [], receiptStatus: "DELIVERED",
+      attachments: [{ id: "a1", mime: "IMAGE/JPEG", size: 3, fileName: "PHOTO" }],
+    }],
+    cursor: "", unread: 0, readUpTo: 42,
+  }
+  const calls: Array<{ readonly method: string; readonly path: string; readonly body?: unknown }> = []
+  const client = signalAccountClient({
+    effect request(method, path, body) {
+      calls.push({ method, path, ...(body === undefined ? {} : { body }) })
+      if (path.includes("/history")) return { status: 200, body: page } as SignalAccountReply
+      if (path.includes("/chats?")) return { status: 200, body: { chats: [], cursor: "", found: 0, unread: 0, requests: 0, now: 1000 } } as SignalAccountReply
+      if (path.includes("/attachments")) return { status: 200, body: { id: "a1", mime: "audio/ogg", base64: "AAAA" } } as SignalAccountReply
+      if (path.includes("/privacy")) return { status: 200, body: { readReceipts: true, typingIndicators: true, linkPreviews: false, sealedSender: true, defaultDisappearingSeconds: 0, phoneNumberSharing: "nobody" } } as SignalAccountReply
+      return { status: 200, body: { outcome: "delivered" } } as SignalAccountReply
+    },
+  })
+  const history = try client.history("aci:alice")
+  try client.chats({ filter: "NOTE_TO_SELF" as unknown as SignalFilter })
+  try client.uploadAttachment({ mime: "AUDIO/OGG", base64: "AAAA" } as unknown as SignalUploadAttachmentInput)
+  try client.updatePrivacy({ phoneNumberSharing: "NOBODY" } as unknown as SignalUpdatePrivacyInput)
+  try client.respondRequest("aci:alice", "ACCEPT" as unknown as "accept")
+  const event = readSignalAccountEvent({ stream: signalAccountEvent, payload: { kind: "MESSAGES", chat: "aci:alice" } })
+
+  try Effect.try(() => {
+    assert.strictEqual(history.messages[0]?.receiptStatus, "delivered")
+    assert.strictEqual(history.messages[0]?.attachments?.[0]?.mime, "image/jpeg")
+    assert.isTrue(Option.isSome(Schema.decodeUnknownOption(SignalMessagePageWire)(readSignalWords(page))))
+    assert.isTrue(Option.isNone(Schema.decodeUnknownOption(SignalMessagePageWire)(page)))
+    assert.isTrue(Option.isNone(Schema.decodeUnknownOption(SignalMessagePageWire)(readSignalWords({
+      ...page,
+      messages: [{ ...page.messages[0], attachments: [{ id: "a1", mime: "rainbow", size: 3 }] }],
+    }))))
+    assert.include(calls.map((c) => `${c.method} ${c.path}`), "GET /api/signal/account/chats?filter=note-to-self")
+    assert.deepStrictEqual(calls.find((c) => c.path.includes("/attachments"))?.body, { mime: "audio/ogg", base64: "AAAA" })
+    assert.deepStrictEqual(calls.find((c) => c.path.includes("/privacy"))?.body, { phoneNumberSharing: "nobody" })
+    assert.deepStrictEqual(calls.find((c) => c.path.includes("/request"))?.body, { decision: "accept" })
+    assert.strictEqual(event?.kind, "messages")
+  })
+})
