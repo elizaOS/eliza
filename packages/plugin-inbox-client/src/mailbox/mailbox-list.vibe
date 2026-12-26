@@ -145,6 +145,19 @@ export interface MailCaches {
   clear(): void!!
 }
 
+function byCodeUnit(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+// Saved rows stamped in the same millisecond order by key, then content, so which
+// tied rows survive the bounded caches never depends on saved-document order.
+function savedRowOrder(
+  left: { readonly key: string; readonly at: number },
+  right: { readonly key: string; readonly at: number },
+): number {
+  return left.at - right.at || byCodeUnit(left.key, right.key) || byCodeUnit(JSON.stringify(left), JSON.stringify(right))
+}
+
 export effect function mailCaches(): MailCaches!! {
   const lists = new Map<string, MailboxListSnapshot>()
   const bodies = new Map<string, MailBodyEntry>()
@@ -190,10 +203,10 @@ export effect function mailCaches(): MailCaches!! {
       return { entry, skipsRead: bodySkipsRead(entry.at, now) }
     },
     effect restore(restoredLists, restoredBodies, now) {
-      for (const row of restoredLists.toSorted((left, right) => left.at - right.at)) {
+      for (const row of restoredLists.toSorted(savedRowOrder)) {
         if (freshSaved(row.at, now) && listRememberAllowed(row.query, row.messages.length)) try keepLists(row)
       }
-      for (const entry of restoredBodies.toSorted((left, right) => left.at - right.at)) {
+      for (const entry of restoredBodies.toSorted(savedRowOrder)) {
         if (freshSaved(entry.at, now)) try keepBody(entry)
       }
     },
@@ -297,7 +310,7 @@ export function readSavedInboxSummary(raw: string, owner: string, hint: string |
   if (restored === null) return null
   const row = restored.lists
     .filter((list) => list.query === MAILBOX_FOLDER_QUERY.inbox && freshSaved(list.at, now) && list.messages.length <= 100)
-    .toSorted((left, right) => right.at - left.at)[0]
+    .toSorted((left, right) => savedRowOrder(right, left))[0]
   if (row === undefined) return null
   return {
     account: restored.chosen,
