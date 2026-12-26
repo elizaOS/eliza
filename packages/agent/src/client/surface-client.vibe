@@ -37,9 +37,14 @@ const errorCode = /^[A-Z_]{1,64}$/
 const maxMessageLength = 1024
 
 function field(cause: unknown, name: "code" | "message"): string | undefined {
-  if (typeof cause !== "object" || cause === null || !(name in cause)) return undefined
-  const value: unknown = Reflect.get(cause, name)
-  return typeof value === "string" ? value : undefined
+  if (typeof cause !== "object" || cause === null) return undefined
+  try {
+    if (!(name in cause)) return undefined
+    const value: unknown = Reflect.get(cause, name)
+    return typeof value === "string" ? value : undefined
+  } catch {
+    return undefined
+  }
 }
 
 function failed(code: string, message: string): Reply {
@@ -51,7 +56,7 @@ function refused(cause: unknown, canAffect: boolean): Reply {
   const message = field(cause, "message")
   return failed(
     code !== undefined && errorCode.test(code) ? code : canAffect ? "UNCERTAIN_OUTCOME" : "STALE_REF",
-    message !== undefined && message.length <= maxMessageLength ? message : "Surface command failed",
+    message !== undefined && message.trim().length > 0 && message.length <= maxMessageLength ? message : "Surface command failed",
   )
 }
 
