@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { interpretPdf } from "../src/documents/pdf-interpretation.vibe"
+
+describe("files zero-width pdf mime", () => {
+  it.effect("interprets the PDF document in the mime type its zero-width characters hide", effect () => {
+    const pdfBytes = new TextEncoder().encode("%PDF-1.4\n")
+    const ports = {
+      scope: () => ({ notAborted: true, ownerCurrent: true }),
+      lifecycle: () => undefined,
+      open: () => ({ pageCount: 1, page: async () => ({ nativeText: "Lease terms", operatorCount: 0 }) }),
+      render: async () => undefined,
+      describe: async () => "[BLANK PAGE]",
+    }
+    const read = try interpretPdf("application/\u200b\u2066\u2069\u206a\ufe0fpdf", pdfBytes, ports as never, 7,
+      (document) => document.pages.map((page) => page.text))
+    try Effect.try(() => assert.deepStrictEqual(read, ["Lease terms"]))
+  })
+})
