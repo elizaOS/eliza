@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRebootFixtureBound } from "../src/image/device.vibe"
+
+it("NaN reboot fixture deadlines fall back to the defaults", () => {
+  assert.strictEqual(boundedRebootFixtureBound(Number.NaN, 120000), 120000)
+  assert.strictEqual(boundedRebootFixtureBound(Number.NaN, 500), 500)
+  assert.strictEqual(boundedRebootFixtureBound(undefined, 500), 500)
+  assert.strictEqual(boundedRebootFixtureBound(250, 500), 250)
+})
