@@ -403,7 +403,7 @@ export default withWorkspaceBarrels(defineConfig(
             meta: { type: "problem", schema: [{ type: "object", properties: { left }, additionalProperties: false }] },
             create: (context) => {
               const found = []
-              const named = (node, name) => node.properties.some((property) => property.type === "Property" && !property.computed && property.key.type === "Identifier" && property.key.name === name)
+              const named = (node, name) => node.properties.some((property) => property.type === "Property" && (property.key.type === "Identifier" && !property.computed ? property.key.name : property.key.type === "Literal" ? property.key.value : undefined) === name)
               return {
                 ObjectExpression: (node) => { if (["method", "path", "handler"].every((name) => named(node, name))) found.push({ node, message: "Declare a route that drives a machine as an Endpoint instance in its spec and build it with localRoute or localRead of @elizaos/agent-host (std/kinds/endpoint.md)." }) },
                 "Program:exit": (node) => excess(context, node, found, "literal route"),
