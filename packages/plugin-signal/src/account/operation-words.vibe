@@ -1,0 +1,127 @@
+// spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"; spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"
+//
+// One reader for every operation word a Signal proposal is dispatched by.
+// The chat and group operations, the delete scope, the admin-only flag and
+// the disappearing timer were each read with exact matches only, so a word
+// written any other way was refused, or worse read as its opposite: an
+// admin-only flag of "on" turned admin-only off, a timer of "1h" turned
+// the timer off, and a delete scope of "Everyone" deleted only for the
+// owner. Words are folded for case, padding, separators, trailing stops
+// and fullwidth spellings before the table lookup; a word naming no
+// operation still names none, and invisible-character spellings name
+// nothing.
+
+function foldOperationWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'/.+!?]+/gu, "")
+}
+
+export type SignalChatOperation =
+  | "pin" | "unpin" | "mute" | "unmute" | "archive" | "unarchive"
+  | "accept" | "delete" | "block" | "unblock"
+
+// The canonical wire words, the action names they are proposed by
+// (AcceptReq, DeleteReq) and the plain names for the same operations.
+const CHAT_OPERATION_WORDS: Readonly<Record<string, SignalChatOperation>> = {
+  pin: "pin",
+  unpin: "unpin",
+  mute: "mute", silence: "mute",
+  unmute: "unmute", unsilence: "unmute",
+  archive: "archive",
+  unarchive: "unarchive",
+  accept: "accept", acceptreq: "accept", acceptrequest: "accept", approve: "accept",
+  delete: "delete", deletereq: "delete", deleterequest: "delete",
+  decline: "delete", reject: "delete",
+  block: "block",
+  unblock: "unblock",
+}
+
+export function readSignalChatOperation(value: unknown): SignalChatOperation | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = foldOperationWord(value)
+  return folded.length > 0 && Object.hasOwn(CHAT_OPERATION_WORDS, folded)
+    ? CHAT_OPERATION_WORDS[folded]
+    : undefined
+}
+
+export type SignalGroupOperation =
+  | "leave" | "rename" | "add" | "remove" | "promote" | "demote"
+  | "admin-only" | "create"
+
+// The canonical wire words, the action names they are proposed by
+// (CreateGroup, PromoteAdmin, SetAdminOnly) and the plain names.
+const GROUP_OPERATION_WORDS: Readonly<Record<string, SignalGroupOperation>> = {
+  leave: "leave", leavegroup: "leave",
+  rename: "rename", renamegroup: "rename",
+  add: "add", addmember: "add", addmembers: "add",
+  remove: "remove", removemember: "remove", removemembers: "remove",
+  promote: "promote", promoteadmin: "promote", makeadmin: "promote",
+  demote: "demote", demoteadmin: "demote", removeadmin: "demote",
+  adminonly: "admin-only", adminsonly: "admin-only", setadminonly: "admin-only",
+  create: "create", creategroup: "create", newgroup: "create",
+}
+
+export function readSignalGroupOperation(value: unknown): SignalGroupOperation | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = foldOperationWord(value)
+  return folded.length > 0 && Object.hasOwn(GROUP_OPERATION_WORDS, folded)
+    ? GROUP_OPERATION_WORDS[folded]
+    : undefined
+}
+
+// The delete scope is read only as everyone when it names everyone; any
+// other word keeps the narrower delete-for-the-owner reading, as before.
+const DELETE_FOR_EVERYONE_WORDS: Readonly<Record<string, boolean>> = {
+  everyone: true, everybody: true, all: true,
+  foreveryone: true, forall: true, allparticipants: true,
+}
+
+export function readSignalDeleteForEveryone(value: unknown): boolean {
+  if (typeof value !== "string") return false
+  const folded = foldOperationWord(value)
+  return folded.length > 0 && Object.hasOwn(DELETE_FOR_EVERYONE_WORDS, folded)
+}
+
+// One table for every word the admin-only flag is written with. A word
+// naming neither side still reads as off, as before.
+const ADMIN_ONLY_WORDS: Readonly<Record<string, boolean>> = {
+  "1": true, true: true, yes: true, on: true,
+  enable: true, enabled: true, activate: true, activated: true, active: true,
+  "0": false, false: false, no: false, off: false,
+  disable: false, disabled: false, deactivate: false, deactivated: false, inactive: false,
+}
+
+export function readSignalAdminOnlyFlag(value: unknown): boolean {
+  if (typeof value === "boolean") return value
+  if (typeof value !== "string") return false
+  const folded = foldOperationWord(value)
+  return folded.length > 0 && Object.hasOwn(ADMIN_ONLY_WORDS, folded) && ADMIN_ONLY_WORDS[folded]
+}
+
+export type SignalDisappearingTimer = 0 | 30 | 300 | 3600 | 86400 | 604800 | 2419200
+
+const DISAPPEARING_TIMERS: readonly number[] = [0, 30, 300, 3600, 86400, 604800, 2419200]
+
+const TIMER_UNIT_SECONDS: Readonly<Record<string, number>> = {
+  s: 1, sec: 1, secs: 1, second: 1, seconds: 1,
+  m: 60, min: 60, mins: 60, minute: 60, minutes: 60,
+  h: 3600, hr: 3600, hrs: 3600, hour: 3600, hours: 3600,
+  d: 86400, day: 86400, days: 86400,
+  w: 604800, week: 604800, weeks: 604800,
+}
+
+// The timer names one of the allowed durations, as plain seconds as
+// before or with its unit written out ("1h", "5 minutes", "1 week").
+// Anything naming no allowed duration still reads as no timer, as before.
+export function readSignalDisappearingTimer(value: unknown): SignalDisappearingTimer {
+  const allowed = (seconds: number): SignalDisappearingTimer =>
+    DISAPPEARING_TIMERS.includes(seconds) ? seconds as SignalDisappearingTimer : 0
+  if (typeof value === "number") return allowed(value)
+  if (typeof value !== "string") return 0
+  const text = value.normalize("NFKC").trim().toLowerCase()
+  if (text === "off" || text === "none" || text === "never") return 0
+  const plain = Number(text)
+  if (text !== "" && Number.isFinite(plain)) return allowed(plain)
+  const named = /^(\d+(?:\.\d+)?)\s*([a-z]+)$/u.exec(text)
+  if (named === null || !Object.hasOwn(TIMER_UNIT_SECONDS, named[2])) return 0
+  return allowed(Number(named[1]) * TIMER_UNIT_SECONDS[named[2]])
+}

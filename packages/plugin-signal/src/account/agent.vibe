@@ -67,6 +67,7 @@ import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import * as From from "../senders.auth.vibe"
 import type { SignalStoreCipher } from "./backends.ts"
 import type { SignalAccount, SignalAccountRefused } from "./service.vibe"
+import { readSignalAdminOnlyFlag, readSignalChatOperation, readSignalDeleteForEveryone, readSignalDisappearingTimer, readSignalGroupOperation } from "./operation-words.vibe"
 
 module policyFiles {
   import { randomBytes } from "node:crypto"
@@ -272,10 +273,9 @@ effect function dispatchOp(
     case "EditMsg":
       return map(account.edit(eff.chat, Math.max(1, eff.targetMsg), eff.text), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "DeleteMsg":
-      return map(account.remove(eff.chat, Math.max(1, eff.targetMsg), eff.text === "everyone"), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
+      return map(account.remove(eff.chat, Math.max(1, eff.targetMsg), readSignalDeleteForEveryone(eff.text)), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "SetTimer": {
-      const secs = Number(eff.text)
-      const timer: SignalDisappearingTimer = secs === 30 || secs === 300 || secs === 3600 || secs === 86400 || secs === 604800 || secs === 2419200 ? secs : 0
+      const timer: SignalDisappearingTimer = readSignalDisappearingTimer(eff.text)
       return map(account.setDisappearing(eff.chat, timer), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     }
     case "VerifySafety":
@@ -286,7 +286,7 @@ effect function dispatchOp(
       return map(account.unlinkDevice(eff.targetMsg, true), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
     case "ManageChat": {
       const sep = eff.text.indexOf(":")
-      const op = sep < 0 ? eff.text : eff.text.slice(0, sep)
+      const op = readSignalChatOperation(sep < 0 ? eff.text : eff.text.slice(0, sep))
       if (op === "pin") return map(account.pinChat(eff.chat, true), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
       if (op === "unpin") return map(account.pinChat(eff.chat, false), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
       if (op === "mute") return map(account.muteChat(eff.chat, true), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
@@ -301,14 +301,15 @@ effect function dispatchOp(
     }
     case "ManageGroup": {
       const cmd = parseGroupCommand(eff.text)
-      if (cmd.op === "leave") return map(account.leaveGroup(eff.chat), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "rename") return map(account.updateGroup(eff.chat, { title: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "add") return map(account.addGroupMembers(eff.chat, cmd.members), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "remove") return map(account.removeGroupMember(eff.chat, cmd.target), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "promote") return map(account.updateGroup(eff.chat, { promoteAdmin: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "demote") return map(account.updateGroup(eff.chat, { demoteAdmin: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "admin-only") return map(account.updateGroup(eff.chat, { adminOnly: cmd.target === "true" || cmd.target === "1" }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "create") return map(account.createGroup(cmd.target || "New Group", cmd.members, 0, false), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      const op = readSignalGroupOperation(cmd.op)
+      if (op === "leave") return map(account.leaveGroup(eff.chat), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
+      if (op === "rename") return map(account.updateGroup(eff.chat, { title: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      if (op === "add") return map(account.addGroupMembers(eff.chat, cmd.members), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      if (op === "remove") return map(account.removeGroupMember(eff.chat, cmd.target), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      if (op === "promote") return map(account.updateGroup(eff.chat, { promoteAdmin: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      if (op === "demote") return map(account.updateGroup(eff.chat, { demoteAdmin: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      if (op === "admin-only") return map(account.updateGroup(eff.chat, { adminOnly: readSignalAdminOnlyFlag(cmd.target) }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      if (op === "create") return map(account.createGroup(cmd.target || "New Group", cmd.members, 0, false), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
       return "not-delivered"
     }
     case "ChangePolicy": {
