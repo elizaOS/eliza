@@ -32,6 +32,8 @@ schema SearchPullRequestItem {
 }
 
 schema SearchPullRequests {
+  readonly total_count?: Schema.Int
+  readonly incomplete_results?: boolean
   readonly items: readonly SearchPullRequestItem[]
 }
 
@@ -231,12 +233,21 @@ effect function pullRequests(runtime: IAgentRuntime, message: Memory, input: Ext
   const state = input.state.tag === "SomeListedState" ? input.state.given === "Closed" ? "closed" : input.state.given === "All" ? "all" : "open" : "open"
   if (!validGitHubRead({ tag: "ListPrs", repoOwner: repo?.owner ?? "", repoName: repo?.name ?? "", author, prState: state === "open" ? "OpenPrs" : state === "closed" ? "ClosedPrs" : "AllPrs" }, me.login)) return failed("Name a GitHub repository or author to list pull requests.")
   const pulls: PullRequest[] = []
+  let searchTotal: number | undefined
+  let incomplete = false
   for (let page = 1; page <= 10; page += 1) {
-    const entries = author !== "" ? (try Schema.decodeUnknownEffect(SearchPullRequests)(try githubRequest(token, "GET", `/search/issues?${new URLSearchParams({ q: ["is:pr", state === "all" ? "" : `is:${state}`, repo === undefined ? "" : `repo:${repo.owner}/${repo.name}`, `author:${author}`].filter(part => part !== "").join(" "), per_page: "100", page: String(page) })}`))).items : repo === undefined ? [] : try Schema.decodeUnknownEffect(Schema.Array(PullRequest))(try githubRequest(token, "GET", `/repos/${repo.owner}/${repo.name}/pulls?state=${state}&per_page=100&page=${page}`))
+    const searched = author === "" ? undefined : try Schema.decodeUnknownEffect(SearchPullRequests)(try githubRequest(token, "GET", `/search/issues?${new URLSearchParams({ q: ["is:pr", state === "all" ? "" : `is:${state}`, repo === undefined ? "" : `repo:${repo.owner}/${repo.name}`, `author:${author}`].filter(part => part !== "").join(" "), per_page: "100", page: String(page) })}`))
+    if (searched !== undefined) {
+      searchTotal = searched.total_count
+      incomplete = incomplete || searched.incomplete_results === true
+    }
+    const entries = searched !== undefined ? searched.items : repo === undefined ? [] : try Schema.decodeUnknownEffect(Schema.Array(PullRequest))(try githubRequest(token, "GET", `/repos/${repo.owner}/${repo.name}/pulls?state=${state}&per_page=100&page=${page}`))
     pulls.push(...entries)
     if (entries.length < 100) break
   }
-  return { text: pulls.length === 0 ? "No matching pull requests." : pulls.map(pr => `- #${pr.number} ${pr.title} (${pr.state}) ${pr.html_url}`).join("\n"), data: { prs: pulls }, filed: [] } satisfies Handled<readonly []>
+  const truncated = pulls.length >= 1000 && (searchTotal === undefined || searchTotal > pulls.length)
+  const note = truncated ? searchTotal === undefined ? `\nShowing the first ${pulls.length} pull requests; there may be more.` : `\nShowing ${pulls.length} of ${searchTotal} pull requests.` : incomplete ? "\nGitHub reported these search results may be incomplete." : ""
+  return { text: pulls.length === 0 ? "No matching pull requests." : pulls.map(pr => `- #${pr.number} ${pr.title} (${pr.state}) ${pr.html_url}`).join("\n") + note, data: { prs: pulls, truncated, incomplete, ...(searchTotal === undefined ? {} : { totalCount: searchTotal }) }, filed: [] } satisfies Handled<readonly []>
 }
 
 export effect function githubChange(runtime: IAgentRuntime, message: Memory, input: Mutating, by: Adapter, callback: HandlerCallback | undefined) {
