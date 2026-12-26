@@ -828,7 +828,18 @@ it.effect(`Redact non-system inference text, retry only current quota refusals w
     { send: () => Effect.succeed({ kind: "ok", message: "{}" }) },
   )
 
+  const networkSession = try makeInferenceSession()
+  const networkOutcome = try networkSession.execute(
+    6,
+    () => Effect.succeed({ routeId: 1, endpoint: "https://api.example/v1", credential: "acct-token-1" }),
+    [{ role: "user", content: "Check page" }],
+    { isCancelled: () => Effect.succeed(false), isCurrent: () => Effect.succeed(true) },
+    { send: () => Effect.fail(new Error("network down")) },
+  )
+
   try Effect.try(() => {
+    assert.strictEqual(networkOutcome.state.phase, "Settled")
+    assert.strictEqual(networkOutcome.result, "ProviderUnavailable")
     assert.strictEqual(accountReads, 1)
     assert.strictEqual(outcome.result, "AcceptedObject")
     assert.deepStrictEqual(outcome.advice, { action: "click", ref: "b1" })
