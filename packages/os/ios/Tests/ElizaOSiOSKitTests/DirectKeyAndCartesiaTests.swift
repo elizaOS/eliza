@@ -1411,4 +1411,22 @@ final class DirectKeyAndCartesiaTests: XCTestCase {
 
         print("[LIVE_CEREBRAS_METRICS] model=\(activeModel) probeLatencyMs=\(probe.latencyMs) modelsCount=\(probe.models.count) homeLatencyMs=\(homeLatencyMs) timerLatencyMs=\(timerLatencyMs) homeCall=\(viewsCall?.name ?? "")(\(viewsCall?.argumentsJSON ?? "")) timerCall=\(timerCall?.name ?? "")(\(timerCall?.argumentsJSON ?? ""))")
     }
+
+
+    @MainActor
+    func testVoiceConfigRejectsForeignProviderKeyPrefixes() throws {
+        let secretStore = InMemoryDirectSecretStore()
+        let engine = OnDeviceVoiceEngine(
+            urlSession: MockDirectURLProtocol.makeSession(),
+            defaults: ephemeralDefaults,
+            secretStore: secretStore
+        )
+        XCTAssertThrowsError(
+            try engine.saveVoiceConfig(apiKey: "sk-ant-test-secret-1234567890", preferredProvider: "openai")
+        )
+        XCTAssertThrowsError(
+            try engine.saveVoiceConfig(apiKey: "sk-or-test-secret-1234567890", preferredProvider: "cartesia")
+        )
+        XCTAssertFalse(engine.getVoiceConfig().configured)
+    }
 }
