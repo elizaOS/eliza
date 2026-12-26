@@ -470,4 +470,47 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
       )
     })
   })
+  it.effect("Keeps KNOWLEDGE_CONTEXT counts and excerpts to the documents it listed (spec/knowledge/index.md, \"Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT\")", effect () => {
+    const { runtime, knowledgeService } = knowledgeRuntime()
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    const alpha = {
+      docId: "doc-alpha",
+      documentOwner: ownerId,
+      documentScope: "OwnerDocument" as const,
+      audience: [] as string[],
+      documentState: "ReadyDocument" as const,
+      title: "Alpha Handbook",
+    }
+    const beta = { ...alpha, docId: "doc-beta", title: "Beta Handbook" }
+    // Simulate a concurrent change between the provider's reads: the
+    // indexed-only list no longer sees alpha, and search surfaces beta,
+    // which was not in the listed documents.
+    knowledgeService.listDocuments = async (_viewerId, indexedOnly) => indexedOnly ? [] : [alpha]
+    knowledgeService.searchDocuments = async () => [
+      {
+        doc: beta,
+        chunk: { chunkId: "doc-beta#0", docId: "doc-beta", index: 0, text: "beta excerpt", tokens: ["beta"] },
+        score: 2,
+        bm25Score: 2,
+        cosineScore: 0,
+        pinned: false,
+      },
+      {
+        doc: alpha,
+        chunk: { chunkId: "doc-alpha#0", docId: "doc-alpha", index: 0, text: "alpha excerpt", tokens: ["alpha"] },
+        score: 1,
+        bm25Score: 1,
+        cosineScore: 0,
+        pinned: false,
+      },
+    ]
+    const context = try promise(() => knowledgeContextProvider.get(runtime, viewerMessage(ownerId, "handbook"), emptyState))
+    try Effect.try(() => {
+      assert.strictEqual(context.values?.knowledgeDocumentCount, 1)
+      assert.strictEqual(context.values?.readyKnowledgeCount, 1)
+      assert.strictEqual(context.values?.knowledgeHitCount, 1)
+      assert.include(context.text ?? "", "Alpha Handbook: alpha excerpt")
+      assert.notInclude(context.text ?? "", "Beta Handbook")
+    })
+  })
 })
