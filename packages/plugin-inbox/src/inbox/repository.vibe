@@ -21,12 +21,37 @@ export effect function triageQueueSession(): TriageQueueSession!! {
 
 const URGENCY_RANK: Readonly<Record<TriageUrgency, number>> = { high: 3, medium: 2, low: 1 }
 
+export function triageEntryOrder(
+  left: { readonly id: string; readonly urgency: TriageUrgency; readonly createdAt: string },
+  right: { readonly id: string; readonly urgency: TriageUrgency; readonly createdAt: string },
+): number {
+  const rankDiff = URGENCY_RANK[right.urgency] - URGENCY_RANK[left.urgency]
+  if (rankDiff !== 0) return rankDiff
+  const createdDiff = right.createdAt.localeCompare(left.createdAt)
+  if (createdDiff !== 0) return createdDiff
+  // createdAt is millisecond-granular (new Date().toISOString() in
+  // storeTriage), so a triage batch lands several same-urgency entries in
+  // one millisecond. Their ids are triage-<counter> from a per-store
+  // counter, unique in the entries map and increasing with arrival, so
+  // the later counter is the newer entry and lists first, matching the
+  // newest-first createdAt order above. Compare the counter numerically:
+  // triage-10 arrived after triage-2 even though it sorts before it as
+  // text. Ids without a counter (never minted by storeTriage) list after
+  // counted ones, by id, so the order stays total.
+  const leftCounter = /^triage-(\d+)$/.exec(left.id)?.[1]
+  const rightCounter = /^triage-(\d+)$/.exec(right.id)?.[1]
+  if (leftCounter !== undefined && rightCounter !== undefined) {
+    if (leftCounter.length !== rightCounter.length) return rightCounter.length - leftCounter.length
+    const counterDiff = rightCounter.localeCompare(leftCounter)
+    if (counterDiff !== 0) return counterDiff
+  } else if ((leftCounter === undefined) !== (rightCounter === undefined)) {
+    return leftCounter === undefined ? 1 : -1
+  }
+  return right.id.localeCompare(left.id)
+}
+
 function sortEntries(entries: readonly TriageEntry[]): TriageEntry[] {
-  return [...entries].sort((left, right) => {
-    const rankDiff = URGENCY_RANK[right.urgency] - URGENCY_RANK[left.urgency]
-    if (rankDiff !== 0) return rankDiff
-    return right.createdAt.localeCompare(left.createdAt)
-  })
+  return [...entries].sort(triageEntryOrder)
 }
 
 function isSnoozedActive(entry: TriageEntry, nowIso: string): boolean {
