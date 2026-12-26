@@ -4,7 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { NotificationService, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type NotificationInput } from "@elizaos/core"
 import type { ModuleContext } from "@elizaos/agent-host"
 import { cities, cityById, cityForZone, clockClient, deviceAlerts, findCity, searchCities, type ClockClient, type ClockFailure } from "@elizaos/plugin-clock-client"
-import { clockAlarmActionName, clockContextProviderName, clockModuleWith, clockTimerActionName, clockWorldActionName } from "../src/index.vibe"
+import { clockAlarmActionName, clockContextProviderName, clockModuleWith, clockTimerActionName, clockWorldActionName, openClockKeeper } from "../src/index.vibe"
 
 module host {
   import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -464,4 +464,28 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   const again = await startAgent(dir)
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
+})
+
+journey(`A Clock snapshot is a copy, so changing it changes nothing Clock keeps (${stories.manage}; ${stories.timers}; ${stories.world})`, async (dir) => {
+  const keeper = await runPromise(Effect.provide(openClockKeeper({
+    directory: `${dir}/clock`,
+    now: Effect.sync(() => morning),
+    zone: () => "UTC",
+    notices: { post: () => Effect.void, withdraw: () => Effect.void },
+  }), NodeServices.layer))
+  try {
+    await runPromise(keeper.alarm({ type: "create", hour: 7, minute: 30, daysMask: 0, snoozeMinutes: 10, vibrate: true, label: "Wake", sound: "Radar" }))
+    await runPromise(keeper.timer({ type: "create", durationMs: 5 * minute, autoStart: true, label: "Tea" }))
+    const snapshot = await runPromise(keeper.snapshot())
+    Object.assign(snapshot.alarms.items[0] ?? {}, { hour: 23, label: "Changed" })
+    Object.assign(snapshot.timers.items[0] ?? {}, { label: "Changed", status: "Ready" })
+    const cities = snapshot.world.cities as unknown as number[]
+    cities.push(118)
+    const again = await runPromise(keeper.snapshot())
+    assert.deepStrictEqual(again.alarms.items.map((alarm) => [alarm.hour, alarm.label]), [[7, "Wake"]])
+    assert.deepStrictEqual(again.timers.items.map((timer) => [timer.label, timer.status]), [["Tea", "Running"]])
+    assert.deepStrictEqual(again.world.cities, [])
+  } finally {
+    await runPromise(keeper.close())
+  }
 })
