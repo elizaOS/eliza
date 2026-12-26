@@ -4,7 +4,7 @@ export type { AndroidRoleName, AndroidRoleStatus, SystemStatus, AndroidRoleReque
 export type { SystemAuthority, SystemOperation } from "../gen/nativeSystem.effect.vibe"
 
 import { resetPlugin, reviewReset, System } from "@elizaos/os-bridges"
-import type { AndroidRoleName, DataResetPlugin, LaunchTarget, SystemClient, SystemSettingsPage } from "@elizaos/os-bridges"
+import type { AndroidRoleName, DataResetPlugin, LaunchTarget, SystemClient, SystemFacts, SystemSettingsPage } from "@elizaos/os-bridges"
 import { isSystemHandoff, mayUseSystemSurface, type SystemAuthority, type SystemOperation } from "../gen/nativeSystem.effect.vibe"
 
 export error SystemSurfaceRefused { operation: SystemOperation; authority: SystemAuthority }
@@ -88,13 +88,27 @@ export effect function launchNativeApp(
   return { target, handoff: isSystemHandoff("LaunchNativeApp") }
 }
 
+export function reportedSystemFacts(facts: SystemFacts): SystemFacts {
+  // batteryPercent is optional in SystemFacts: an answer outside the
+  // possible 0-100 range (or not finite, e.g. an unknown-level sentinel)
+  // is no reading at all, so omit it instead of reporting an impossible
+  // level. Other facts are reported as given.
+  const batteryPercent = facts.batteryPercent
+  if (batteryPercent === undefined || (Number.isFinite(batteryPercent) && batteryPercent >= 0 && batteryPercent <= 100)) {
+    return facts
+  }
+  const reported = { ...facts }
+  delete reported.batteryPercent
+  return reported
+}
+
 export effect function readNativeDeviceFacts(
   authority: SystemAuthority,
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "ReadDeviceFacts")
   const facts = try tryPromise(() => device.getSystemFacts())
-  return { facts, handoff: isSystemHandoff("ReadDeviceFacts") }
+  return { facts: reportedSystemFacts(facts), handoff: isSystemHandoff("ReadDeviceFacts") }
 }
 
 export effect function openNativeSystemSettings(

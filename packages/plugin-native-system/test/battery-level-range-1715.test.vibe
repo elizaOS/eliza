@@ -1,0 +1,31 @@
+// spec/nativeSystem/index.md, "Story: Follow the device's authority for system controls"; spec/nativeSystem/index.md, "Native availability and approval belong to the requested system surface"
+import { assert, it } from "@effect/vitest"
+import { readNativeDeviceFacts, reportedSystemFacts, type SystemAuthority } from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+const fullAuthority: SystemAuthority = {
+  registered: true,
+  foregroundOwner: true,
+  capabilityAllowed: true,
+  confirmedReset: true,
+}
+
+it('reports no battery level outside the possible range (spec/nativeSystem/index.md, "Story: Follow the device\'s authority for system controls")', () => {
+  assert.deepStrictEqual(reportedSystemFacts({ wifiEnabled: true, batteryPercent: 150, charging: false }), { wifiEnabled: true, charging: false })
+  assert.deepStrictEqual(reportedSystemFacts({ wifiEnabled: true, batteryPercent: -1, charging: false }), { wifiEnabled: true, charging: false })
+  assert.deepStrictEqual(reportedSystemFacts({ batteryPercent: Number.NaN }), {})
+  assert.deepStrictEqual(reportedSystemFacts({ batteryPercent: Number.POSITIVE_INFINITY }), {})
+  assert.deepStrictEqual(reportedSystemFacts({ batteryPercent: 0 }), { batteryPercent: 0 })
+  assert.deepStrictEqual(reportedSystemFacts({ batteryPercent: 88 }), { batteryPercent: 88 })
+  assert.deepStrictEqual(reportedSystemFacts({ batteryPercent: 100 }), { batteryPercent: 100 })
+  assert.deepStrictEqual(reportedSystemFacts({ wifiEnabled: true }), { wifiEnabled: true })
+})
+
+it.effect('device facts omit an impossible battery level and keep the other facts (spec/nativeSystem/index.md, "Story: Follow the device\'s authority for system controls")', effect () => {
+  const device = {
+    getSystemFacts: async () => ({ wifiEnabled: true, batteryPercent: 150, charging: false }),
+  }
+  const read = try readNativeDeviceFacts(fullAuthority, device as never)
+  try equal(read, { facts: { wifiEnabled: true, charging: false }, handoff: false })
+})
