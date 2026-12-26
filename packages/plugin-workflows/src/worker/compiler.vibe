@@ -89,7 +89,18 @@ module node {
       }))
     }
     const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }, fileName: "workflow.ts" }).outputText
-    if (/\bimport\s*\(|\brequire\s*\(|^\s*import\s|\bfrom\s*["']/m.test(js)) return refuse(["The compiled workflow still loads a module"])
+    const compiled = ts.createSourceFile("workflow.js", js, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS)
+    let loadsModule = false
+    const scanCompiled = (node: SyntaxNode): void => {
+      if (((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined)
+        || ts.isImportEqualsDeclaration(node)
+        || (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword
+          || ((ts.isIdentifier(node.expression) || ts.isPropertyAccessExpression(node.expression))
+            && ["require", "eval", "Function"].includes(ts.isIdentifier(node.expression) ? node.expression.text : node.expression.name.text))))) loadsModule = true
+      ts.forEachChild(node, scanCompiled)
+    }
+    scanCompiled(compiled)
+    if (loadsModule) return refuse(["The compiled workflow still loads a module"])
     return { ok: true, diagnostics: [], js, calls, compilerRevision }
   }
 }
