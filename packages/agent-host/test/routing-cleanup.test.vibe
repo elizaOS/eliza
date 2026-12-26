@@ -5,6 +5,7 @@ import { configurePlannerProfile, isSafeParallelReadCall, readTurnContext, type 
 import { executeToolSearch, maxSearchPayloadChars } from "../src/conversation/planner-profile.vibe"
 import { runTurnEvaluators } from "../src/conversation/turn-evaluators.vibe"
 import { compactToolSearchContent, maxToolSearchRecordBytes, recordedTurn, scrubToolRecord, toolRecordHolds, toolRecordOf } from "../src/conversation/tool-record.vibe"
+import { withCue } from "../src/conversation/reply-text.vibe"
 import { agendaOffer, mayAskForCalendarAgenda } from "../src/device-actions/agenda.vibe"
 import { deviceActionsModuleName } from "../src/device-actions/proposal/module.vibe"
 import { registerDeviceProposalFamily, type DeviceProposalFamily, type Grounding } from "../src/device-actions/proposal/registry.vibe"
@@ -350,6 +351,9 @@ it.effect(`compacts multi-KB tool_search schema dumps in persisted toolRecord wh
     assert.isTrue(toolRecordHolds(record, "secret-token-xyz"))
     assert.isDefined(scrubbed)
     assert.isFalse(toolRecordHolds(scrubbed, "secret-token-xyz"))
+    const cued = withCue({ name: "lookup", description: "Look up", parameters: { type: "object", properties: { cue: { type: "number" }, query: { type: "string" } }, required: ["cue", "query"] } })
+    assert.deepStrictEqual(cued.parameters?.required, ["cue", "query"])
+    assert.deepStrictEqual(cued.parameters?.properties?.cue, { type: "string", description: "Your [promise] cue, per the cue rule; empty on later calls." })
   })
 })
 
