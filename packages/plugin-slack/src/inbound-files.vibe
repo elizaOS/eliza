@@ -47,6 +47,9 @@ export effect function fetchSlackFileBytes(
   token: string | Redacted.Redacted<string>,
   options: FetchSlackFileOptions,
 ): SlackFileBytes!SlackFileDownloadFailed {
+  const maxBytes = options.maxBytes
+  const expectedMimeType = options.expectedMimeType
+  const fetchImpl = options.fetchImpl
   const parsed = URL.parse(url.trim())
   if (parsed === null) {
     throw new SlackFileDownloadFailed({
@@ -67,7 +70,7 @@ export effect function fetchSlackFileBytes(
     try: () =>
       fetchWithSsrfGuard({
         url: parsed.href,
-        fetchImpl: options.fetchImpl,
+        fetchImpl,
         timeoutMs: 30_000,
         maxRedirects: 5,
         init: { headers: { Authorization: `Bearer ${bearer}` } },
@@ -106,7 +109,7 @@ export effect function fetchSlackFileBytes(
       }
       const contentType = guarded.response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() || undefined
       const responseIsHtml = contentType === "text/html"
-      const expectsHtml = options.expectedMimeType?.trim().toLowerCase() === "text/html"
+      const expectsHtml = expectedMimeType?.trim().toLowerCase() === "text/html"
       if (responseIsHtml && !expectsHtml) {
         throw new SlackFileDownloadFailed({
           code: "SLACK_FILE_DOWNLOAD_UNAUTHORIZED",
@@ -115,7 +118,7 @@ export effect function fetchSlackFileBytes(
         })
       }
       const buffer = try tryPromise({
-        try: () => readResponseWithLimit(guarded.response, options.maxBytes),
+        try: () => readResponseWithLimit(guarded.response, maxBytes),
         catch: () =>
           new SlackFileDownloadFailed({
             code: "SLACK_FILE_TOO_LARGE",
@@ -130,7 +133,7 @@ export effect function fetchSlackFileBytes(
         responseIsHtml,
         expectsHtml,
         byteLength: buffer.byteLength,
-        maxBytes: options.maxBytes,
+        maxBytes,
       })
       if (!accepted) {
         throw new SlackFileDownloadFailed({

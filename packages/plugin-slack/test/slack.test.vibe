@@ -1695,4 +1695,28 @@ describe('Slack security hardening for webhooks and inbound file downloads (spec
     assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "forbidden"), "SLACK_FILE_DOWNLOAD_FAILED")
     assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "oversized", 16), "SLACK_FILE_TOO_LARGE")
   })
+
+  it.effect('keeps the Slack file byte limit and expected type as called when the fetch mutates the options (spec/slack/security.md, "Inbound Slack file downloads require HTTPS on an allowlisted Slack file host and reject HTML login pages")', effect () => {
+    const holder: { options?: { maxBytes: number; expectedMimeType: string | undefined } } = {}
+    const options = {
+      maxBytes: 16,
+      expectedMimeType: undefined as string | undefined,
+      fetchImpl: async (): Promise<Response> => {
+        if (holder.options !== undefined) {
+          holder.options.maxBytes = 1024
+          holder.options.expectedMimeType = "text/html"
+        }
+        return new Response(new Uint8Array(64), {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        })
+      },
+    }
+    holder.options = options
+    const code = try Effect.match(
+      fetchSlackFileBytes("https://files.slack.com/files-pri/T1-F1/report.png", "test-token", options),
+      { onFailure: (error) => error.code, onSuccess: () => "OK" as const },
+    )
+    assert.strictEqual(code, "SLACK_FILE_DOWNLOAD_UNAUTHORIZED")
+  })
 })
