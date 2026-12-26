@@ -202,11 +202,18 @@ export function sharedCacheOf(raw: unknown, source: string): Pick<MachineConfig,
  */
 export function boxHomeFiles(machine: Pick<MachineConfig, "homeFiles">, homeDir = home()): [string, Buffer][] {
   const resolvedHome = path.resolve(homeDir);
+  let realHome: string;
+  try { realHome = fs.realpathSync(resolvedHome); } catch { return []; }
   return machine.homeFiles.flatMap((file): [string, Buffer][] => {
     const normalized = file.replaceAll("\\", "/");
     if (!safePath(normalized)) return [];
     const full = path.resolve(resolvedHome, normalized);
     if (full !== resolvedHome && !full.startsWith(resolvedHome + path.sep)) return [];
+    // A symlink inside the home must not smuggle in a file outside it: the
+    // lexical check above cannot see where the link points.
+    let real: string;
+    try { real = fs.realpathSync(full); } catch { return []; }
+    if (real !== realHome && !real.startsWith(realHome + path.sep)) return [];
     let bytes: Buffer;
     try { bytes = fs.readFileSync(full); } catch { return []; }
     if (path.posix.normalize(normalized) !== TURBO_CACHE) return [[normalized, bytes]];
