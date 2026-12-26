@@ -64,7 +64,7 @@ module node {
     try {
       const parsed: unknown = JSON.parse(text)
       if (parsed && typeof parsed === "object" && "results" in parsed && Array.isArray(parsed.results)) {
-        return Math.max(1, parsed.results.length)
+        return parsed.results.length
       }
     } catch {
       return 1
@@ -104,7 +104,7 @@ export function canSearchInBrowser(options?: SearchOptions): boolean {
   return Object.entries(options).every(
     ([name, value]) =>
       value === undefined ||
-      name === "limit" ||
+      (name === "limit" && typeof value === "number" && Number.isSafeInteger(value) && value >= 0) ||
       name === "includeAnswer" ||
       (name === "offset" && value === 0) ||
       ((name === "type" || name === "topic") && value === "general") ||
@@ -197,14 +197,18 @@ function isGoogleHost(hostname: string): boolean {
 function extractResultLinks(page: PageFrame): Array<{ title: string; url: string }> {
   const links = new Map<string, { title: string; url: string }>()
   for (const element of page.elements) {
-    const heading = element.heading?.trim()
+    const heading = element.heading
+      ?.replace(/[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
     if (!element.href || !heading) continue
     let url = parseUrlSafe(element.href, page.url)
     if (!url) continue
     if ((url.protocol === "https:" || url.protocol === "http:") && isGoogleHost(url.hostname) && url.pathname === "/url") {
-      const destination = url.searchParams.get("q") ?? url.searchParams.get("url")
-      if (!destination) continue
-      url = parseUrlSafe(destination)
+      const named = url.searchParams.get("q")
+      const destination = named !== null && named.trim() !== "" ? named : url.searchParams.get("url")
+      if (!destination || destination.trim() === "") continue
+      url = parseUrlSafe(destination, url.href)
       if (!url) continue
     }
     const ok = usableCitation({
