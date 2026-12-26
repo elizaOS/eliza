@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest";
+import { Button, buttonNameText } from "../src/components/Button.tsx";
+
+it("A button reads past its spelling", () => {
+  assert.strictEqual(buttonNameText(" prim\u2066ary "), "primary");
+  assert.strictEqual(buttonNameText("but\u2069ton"), "button");
+  assert.strictEqual(buttonNameText("destruc\u206ative"), "destructive");
+  const child = { $$typeof: Symbol.for("react.element"), type: "span", props: { variant: "keep\u200cme" } };
+  const rendered = Button({ variant: "prim\u2066ary", type: "but\u200bton", children: child } as never) as { props: Record<string, unknown> };
+  assert.strictEqual(rendered.props.type, "button");
+  assert.strictEqual(String(rendered.props.className).includes("bg-primary"), true);
+  assert.strictEqual((rendered.props.children as { props: { children: unknown } }).props.children, child);
+});
