@@ -117,17 +117,21 @@ export interface ResolveIdentityDeliveryClaimRequest {
   connectorAccountId?: UUID
 }
 
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
 export function orderIdentityDeliveryClaims(
   claims: readonly IdentityClaim[],
 ): IdentityClaim[] {
-  const keyed = claims.map((claim) => ({
-    claim,
-    key: `${claim.connectorId}\u0000${claim.connectorAccountId}\u0000${
-      claim.handle ?? ""
-    }\u0000${claim.externalSubjectId}\u0000${claim.id}`,
-  }))
-  keyed.sort((left, right) => left.key.localeCompare(right.key))
-  return keyed.map((entry) => entry.claim)
+  return [...claims].sort(
+    (left, right) =>
+      compareCodeUnits(left.connectorId, right.connectorId)
+      || compareCodeUnits(left.connectorAccountId, right.connectorAccountId)
+      || compareCodeUnits(left.handle ?? "", right.handle ?? "")
+      || compareCodeUnits(left.externalSubjectId, right.externalSubjectId)
+      || compareCodeUnits(left.id, right.id),
+  )
 }
 
 export type IdentityDeliveryClaimResolution =
@@ -394,26 +398,57 @@ effect function resolveDeliveryClaim(
     reason,
   })
   const cluster = try foreign(() => getCluster(request.agentId, request.principalId))
-  if (!cluster) return noClaim(null, null, "principal_not_found")
+  if (!cluster || cluster.agentId !== request.agentId) return noClaim(null, null, "principal_not_found")
   const { canonicalPrincipalId, generation } = cluster
   const verified = cluster.claims.filter(
     (claim) =>
-      claim.status === "active"
+      claim.agentId === request.agentId
+      && claim.status === "active"
+      && claim.revokedAt === null
       && (claim.verification === "verified" || claim.verification === "owner_bound"),
   )
   if (verified.length === 0) return noClaim(canonicalPrincipalId, generation, "no_active_verified_claim")
-  const connectorId = request.connectorId?.trim().toLowerCase()
-  const connectorClaims = connectorId
-    ? verified.filter((claim) => claim.connectorId.trim().toLowerCase() === connectorId)
-    : verified
+  let connectorClaims: readonly IdentityClaim[]
+  if (request.connectorId !== undefined) {
+    const connectorId = typeof request.connectorId === "string"
+      ? request.connectorId.trim().toLowerCase()
+      : ""
+    if (!connectorId) return noClaim(canonicalPrincipalId, generation, "no_connector_claim")
+    connectorClaims = verified.filter(
+      (claim) => typeof claim.connectorId === "string" && claim.connectorId.trim().toLowerCase() === connectorId,
+    )
+  } else {
+    connectorClaims = verified
+  }
   if (connectorClaims.length === 0) return noClaim(canonicalPrincipalId, generation, "no_connector_claim")
-  const accountClaims = request.connectorAccountId
-    ? connectorClaims.filter((claim) => claim.connectorAccountId === request.connectorAccountId)
-    : connectorClaims
+  let accountClaims: readonly IdentityClaim[]
+  if (request.connectorAccountId !== undefined) {
+    const accountId = typeof request.connectorAccountId === "string"
+      ? request.connectorAccountId.trim().toLowerCase()
+      : ""
+    if (!accountId) return noClaim(canonicalPrincipalId, generation, "no_account_claim")
+    accountClaims = connectorClaims.filter(
+      (claim) => typeof claim.connectorAccountId === "string" && claim.connectorAccountId.trim().toLowerCase() === accountId,
+    )
+  } else {
+    accountClaims = connectorClaims
+  }
   if (accountClaims.length === 0) return noClaim(canonicalPrincipalId, generation, "no_account_claim")
-  const eligibleClaims = try foreign(() => filterEligible(request.agentId, accountClaims))
-  if (eligibleClaims.length === 0) return noClaim(canonicalPrincipalId, generation, "connector_account_ineligible")
-  const ordered = orderIdentityDeliveryClaims(eligibleClaims)
+  const allowedById = new Map<string, IdentityClaim>()
+  for (const c of accountClaims) {
+    if (!allowedById.has(c.id)) allowedById.set(c.id, c)
+  }
+  const rawEligible = try foreign(() => filterEligible(request.agentId, accountClaims))
+  const dedupedEligible: IdentityClaim[] = []
+  const seenEligible = new Set<string>()
+  for (const candidate of rawEligible) {
+    const canonical = allowedById.get(candidate.id)
+    if (!canonical || seenEligible.has(canonical.id)) continue
+    seenEligible.add(canonical.id)
+    dedupedEligible.push(canonical)
+  }
+  if (dedupedEligible.length === 0) return noClaim(canonicalPrincipalId, generation, "connector_account_ineligible")
+  const ordered = orderIdentityDeliveryClaims(dedupedEligible)
   const claim = ordered[0]
   if (ordered.length === 1 && claim) {
     return {
