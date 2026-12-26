@@ -55,10 +55,12 @@ extension GatewayPlugin {
         }
 
         let parameters = NWBrowser.Descriptor.bonjour(type: serviceType, domain: "local.")
-        browser = NWBrowser(for: parameters, using: .tcp)
+        let newBrowser = NWBrowser(for: parameters, using: .tcp)
+        browser = newBrowser
+        isDiscovering = true
 
-        browser?.browseResultsChangedHandler = { [weak self] results, changes in
-            guard let self = self else { return }
+        newBrowser.browseResultsChangedHandler = { [weak self] results, changes in
+            guard let self = self, self.browser === newBrowser else { return }
 
             for change in changes {
                 switch change {
@@ -72,21 +74,24 @@ extension GatewayPlugin {
             }
         }
 
-        browser?.stateUpdateHandler = { [weak self] state in
+        newBrowser.stateUpdateHandler = { [weak self] state in
+            guard let self = self, self.browser === newBrowser else { return }
             switch state {
             case .ready:
-                self?.isDiscovering = true
+                self.isDiscovering = true
             case .failed(let error):
                 print("[Gateway] Browser failed: \(error)")
-                self?.isDiscovering = false
+                self.isDiscovering = false
+                self.browser = nil
             case .cancelled:
-                self?.isDiscovering = false
+                self.isDiscovering = false
+                self.browser = nil
             default:
                 break
             }
         }
 
-        browser?.start(queue: .main)
+        newBrowser.start(queue: .main)
 
         // Return initial result after brief delay
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
