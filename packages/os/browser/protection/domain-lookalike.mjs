@@ -75,6 +75,10 @@ function oneEdit(a, b) {
  * @param {readonly string[]} knownSites Reviewed ASCII registrable reference domains.
  * @returns {{status:'lookalike',suggested:string,reason:'similar-domain'}|null}
  */
+export function knownSiteText(site) {
+  return site.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim().toLowerCase().replace(/\.+$/, "");
+}
+
 export function detectDomainLookalike(address, knownSites) {
   let host;
   try {
@@ -84,9 +88,7 @@ export function detectDomainLookalike(address, knownSites) {
   }
   const parsed = parse(host, options),
     domain = parsed.domain;
-  const sites = knownSites
-    .map((site) => site.trim().toLowerCase().replace(/\.+$/, ""))
-    .filter(Boolean);
+  const sites = knownSites.map(knownSiteText).filter(Boolean);
   if (!domain || sites.includes(domain)) return null;
   const normalizedHost = skeleton(host),
     normalized = skeleton(domain),

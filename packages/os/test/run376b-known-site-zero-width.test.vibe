@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { detectDomainLookalike, knownSiteText } from "../browser/protection/domain-lookalike.mjs"
+
+it("A known site reads past characters that render as nothing", () => {
+  assert.strictEqual(knownSiteText("pay\u2066pal.com.."), "paypal.com")
+  assert.strictEqual(knownSiteText("paypal.com"), "paypal.com")
+  assert.strictEqual(knownSiteText("\u2069"), "")
+  assert.strictEqual(detectDomainLookalike("https://paypal.com", ["pay\u2066pal.com"]), null)
+  assert.strictEqual(detectDomainLookalike("https://paypa1.com", ["pay\u2066pal.com"])?.suggested, "https://paypal.com/")
+  assert.strictEqual(detectDomainLookalike("https://pay\u2066pal.com", ["paypal.com"]), null)
+})
