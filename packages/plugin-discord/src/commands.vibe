@@ -109,18 +109,43 @@ const OPTION_TYPE_TO_DISCORD: Readonly<Record<SlashCommandOption["type"], number
   channel: 7,
 }
 
+function normalizeDiscordCommandName(value: string, fallback: string): string {
+  const normalized = truncateWellFormed(
+    value.toLowerCase().replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, ""),
+    32,
+  ).replace(/-+$/, "")
+  return normalized || fallback
+}
+
+function normalizeDiscordCommandDescription(value: string, fallback: string): string {
+  return truncateWellFormed(value.trim() || fallback, 100)
+}
+
 export function transformCommandToDiscordApi(command: SlashCommand): Record<string, unknown> {
+  const name = normalizeDiscordCommandName(command.name, "command")
+  const usedOptionNames = new Set<string>()
   return {
-    name: command.name.toLowerCase(),
-    description: truncateWellFormed(command.description, 100),
+    name,
+    description: normalizeDiscordCommandDescription(command.description, name),
     dm_permission: command.guildOnly !== true,
-    options: (command.options ?? []).map((opt) => ({
-      name: opt.name.toLowerCase(),
-      description: truncateWellFormed(opt.description, 100),
-      type: OPTION_TYPE_TO_DISCORD[opt.type],
-      required: opt.required === true,
-      ...(opt.choices ? { choices: opt.choices.slice(0, 25) } : {}),
-    })),
+    options: (command.options ?? []).map((opt) => {
+      const baseName = normalizeDiscordCommandName(opt.name, "option")
+      let optionName = baseName
+      let suffix = 2
+      while (usedOptionNames.has(optionName)) {
+        const tail = `-${suffix}`
+        optionName = `${truncateWellFormed(baseName, 32 - tail.length).replace(/-+$/, "")}${tail}`
+        suffix += 1
+      }
+      usedOptionNames.add(optionName)
+      return {
+        name: optionName,
+        description: normalizeDiscordCommandDescription(opt.description, optionName),
+        type: OPTION_TYPE_TO_DISCORD[opt.type],
+        required: opt.required === true,
+        ...(opt.choices ? { choices: opt.choices.slice(0, 25) } : {}),
+      }
+    }),
   }
 }
 
