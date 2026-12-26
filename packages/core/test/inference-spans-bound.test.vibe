@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedInferenceSpans } from "../src/inference-timing.vibe"
+
+it("NaN inference span cap falls back to the default", () => {
+  assert.strictEqual(boundedInferenceSpans(Number.NaN, 512), 512)
+  assert.strictEqual(boundedInferenceSpans(Number.POSITIVE_INFINITY, 512), 512)
+  assert.strictEqual(boundedInferenceSpans(undefined, 512), 512)
+  assert.strictEqual(boundedInferenceSpans(16, 512), 16)
+})
