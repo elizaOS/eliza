@@ -1,18 +1,58 @@
 // spec/core/messaging.md, "Story: Dispatch through a selected connector account"
 import type { Memory } from "../types/memory.vibe"
-import { asObjectRecordOrUndefined } from "../utils/type-guards.vibe"
+import {
+  asObjectRecordOrUndefined,
+  type UnknownRecord,
+} from "../utils/type-guards.vibe"
 
 const INTERNAL_BRIDGE_MESSAGE_SOURCES: ReadonlySet<string> = new Set([
   "acpx:sub-agent-router",
   "swarm_synthesis",
 ])
 
+// One shared reader for the whole internal-bridge family: the memory, its
+// content and the content metadata are each read once, as whole records, so
+// no seam can present one message to the source check and another to the
+// metadata check. Anything that is not a record -- a list, a function, a
+// primitive, a revoked proxy -- names no bridge mark, and a throwing
+// accessor reads as absent instead of crashing the caller.
+function readRecord(value: unknown): UnknownRecord | undefined {
+  try {
+    return asObjectRecordOrUndefined(value)
+  } catch {
+    return undefined
+  }
+}
+
+function readField(
+  record: UnknownRecord | undefined,
+  field: string,
+): unknown {
+  if (record === undefined) return undefined
+  try {
+    return record[field]
+  } catch {
+    return undefined
+  }
+}
+
 export function isInternalBridgeMessage(memory: Memory): boolean {
-  const source = typeof memory.content?.source === "string"
-    ? memory.content.source.trim()
-    : ""
-  if (INTERNAL_BRIDGE_MESSAGE_SOURCES.has(source)) {
+  const content = readRecord(readField(readRecord(memory), "content"))
+  if (content === undefined) return false
+
+  // The source stamp reads however it is cased or padded, as the trim
+  // already allowed; the literal itself is exact, so a respelled source
+  // (another separator, a space after the colon) stays an ordinary message.
+  const source = readField(content, "source")
+  if (
+    typeof source === "string" &&
+    INTERNAL_BRIDGE_MESSAGE_SOURCES.has(source.trim().toLowerCase())
+  ) {
     return true
   }
-  return asObjectRecordOrUndefined(memory.content?.metadata)?.subAgent === true
+
+  // The sub-agent mark is the exact boolean a producer stamps; a truthy
+  // spelling ("true", 1) is not the mark.
+  const metadata = readRecord(readField(content, "metadata"))
+  return readField(metadata, "subAgent") === true
 }

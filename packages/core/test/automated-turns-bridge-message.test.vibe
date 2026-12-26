@@ -1,0 +1,180 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, describe, it } from "@effect/vitest"
+import { isInternalBridgeMessage } from "../src/messaging/automated-turns.vibe"
+
+const memory = (content: unknown) => ({ content }) as never
+
+describe("internal bridge messages through one shared reader", () => {
+  it("keeps genuine bridge marks as a positive control", () => {
+    assert.strictEqual(
+      isInternalBridgeMessage(memory({ source: "acpx:sub-agent-router" })),
+      true,
+    )
+    assert.strictEqual(
+      isInternalBridgeMessage(memory({ source: "  swarm_synthesis  " })),
+      true,
+    )
+    assert.strictEqual(
+      isInternalBridgeMessage(
+        memory({ source: "telegram", metadata: { subAgent: true } }),
+      ),
+      true,
+    )
+    assert.strictEqual(
+      isInternalBridgeMessage(
+        memory({ source: "telegram", metadata: { subAgent: false } }),
+      ),
+      false,
+    )
+    assert.strictEqual(isInternalBridgeMessage(memory({ text: "hi" })), false)
+  })
+
+  it("hears the source stamp however it is cased or padded", () => {
+    assert.strictEqual(
+      isInternalBridgeMessage(memory({ source: "ACPX:SUB-AGENT-ROUTER" })),
+      true,
+    )
+    assert.strictEqual(
+      isInternalBridgeMessage(memory({ source: " Swarm_Synthesis " })),
+      true,
+    )
+    assert.strictEqual(
+      isInternalBridgeMessage(memory({ source: "\tAcPx:Sub-Agent-Router\n" })),
+      true,
+    )
+  })
+
+  it("keeps a respelled source or truthy spelling an ordinary message", () => {
+    for (const source of [
+      "swarm-synthesis",
+      "acpx/sub-agent-router",
+      "acpx: sub-agent-router",
+      "acpx:sub_agent_router",
+      "sub-agent-router",
+      "swarm_synthesis2",
+      "",
+      "   ",
+    ]) {
+      assert.strictEqual(isInternalBridgeMessage(memory({ source })), false)
+    }
+    for (const subAgent of ["true", 1, "yes", {}, []]) {
+      assert.strictEqual(
+        isInternalBridgeMessage(memory({ metadata: { subAgent } })),
+        false,
+      )
+    }
+  })
+
+  it("reads malformed messages as ordinary instead of crashing", () => {
+    for (const bad of [null, undefined, 42, "acpx:sub-agent-router", true]) {
+      assert.strictEqual(isInternalBridgeMessage(bad as never), false)
+    }
+    for (const content of [null, undefined, 42, "swarm_synthesis", true]) {
+      assert.strictEqual(isInternalBridgeMessage(memory(content)), false)
+    }
+    for (const source of [42, null, {}, [], true]) {
+      assert.strictEqual(isInternalBridgeMessage(memory({ source })), false)
+    }
+    for (const metadata of [null, 42, "subAgent", true]) {
+      assert.strictEqual(isInternalBridgeMessage(memory({ metadata })), false)
+    }
+  })
+
+  it("lets no list or function pose as the memory, content or metadata", () => {
+    const listContent: unknown[] & { source?: string } = []
+    listContent.source = "acpx:sub-agent-router"
+    assert.strictEqual(isInternalBridgeMessage(memory(listContent)), false)
+
+    const listMemory: unknown[] & { content?: unknown } = []
+    listMemory.content = { source: "acpx:sub-agent-router" }
+    assert.strictEqual(isInternalBridgeMessage(listMemory as never), false)
+
+    const functionContent = Object.assign(() => {}, {
+      source: "swarm_synthesis",
+    })
+    assert.strictEqual(isInternalBridgeMessage(memory(functionContent)), false)
+
+    const listMetadata: unknown[] & { subAgent?: boolean } = []
+    listMetadata.subAgent = true
+    assert.strictEqual(
+      isInternalBridgeMessage(memory({ metadata: listMetadata })),
+      false,
+    )
+  })
+
+  it("reads each seam once, so an accessor cannot flip between checks", () => {
+    let reads = 0
+    const flipping = {
+      get content() {
+        reads += 1
+        return reads === 1
+          ? { source: "telegram" }
+          : { metadata: { subAgent: true } }
+      },
+    }
+    assert.strictEqual(isInternalBridgeMessage(flipping as never), false)
+    assert.strictEqual(reads, 1)
+
+    let sourceReads = 0
+    const flippingSource = memory({
+      get source() {
+        sourceReads += 1
+        return sourceReads === 1 ? "telegram" : "acpx:sub-agent-router"
+      },
+      metadata: { subAgent: false },
+    })
+    assert.strictEqual(isInternalBridgeMessage(flippingSource), false)
+    assert.strictEqual(sourceReads, 1)
+  })
+
+  it("reads a throwing accessor or revoked proxy as no bridge mark", () => {
+    const throwingContent = {
+      get content(): never {
+        throw new Error("boom")
+      },
+    }
+    assert.strictEqual(isInternalBridgeMessage(throwingContent as never), false)
+    assert.strictEqual(
+      isInternalBridgeMessage(
+        memory({
+          get source(): never {
+            throw new Error("boom")
+          },
+        }),
+      ),
+      false,
+    )
+    assert.strictEqual(
+      isInternalBridgeMessage(
+        memory({
+          source: "telegram",
+          get metadata(): never {
+            throw new Error("boom")
+          },
+        }),
+      ),
+      false,
+    )
+    assert.strictEqual(
+      isInternalBridgeMessage(
+        memory({
+          metadata: {
+            get subAgent(): never {
+              throw new Error("boom")
+            },
+          },
+        }),
+      ),
+      false,
+    )
+
+    const { proxy, revoke } = Proxy.revocable({}, {})
+    revoke()
+    assert.strictEqual(isInternalBridgeMessage(proxy as never), false)
+    assert.strictEqual(isInternalBridgeMessage(memory(proxy)), false)
+    assert.strictEqual(
+      isInternalBridgeMessage(memory({ metadata: proxy })),
+      false,
+    )
+  })
+})
