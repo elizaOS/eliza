@@ -1248,3 +1248,37 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     })
   })
 })
+
+describe("Route Discord messages and commands through the account that received them (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => {
+  it.effect("Refuses message operations and invite urls naming a non-snowflake id (spec/discord/index.md, \"Discord messaging and server actions and providers declare their contexts, roles, and inputs\")", () => effect {
+    const baseRuntime = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const stubService = new DiscordService(baseRuntime)
+    let calls = 0
+    stubService.editConnectorMessage = async () => { calls += 1; return true }
+    stubService.deleteConnectorMessage = async () => { calls += 1; return true }
+    stubService.reactConnectorMessage = async () => { calls += 1; return true }
+    stubService.pinConnectorMessage = async () => { calls += 1; return true }
+    stubService.createConnectorThread = async () => { calls += 1; return { id: "800000000000000002", name: "thread" } }
+    const runtime = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" }, { discord: stubService })
+    const channelId = "800000000000000001"
+    const attempts = [
+      { op: "edit", channelId, messageId: "not-a-snowflake", text: "hi" },
+      { op: "delete", channelId, messageId: "123abc" },
+      { op: "react", channelId, messageId: "msg-1", emoji: "x" },
+      { op: "pin", channelId, messageId: " 12 34 " },
+      { op: "create_thread", channelId, name: "thread", messageId: "bad-id" },
+    ]
+    const results = []
+    for (const parameters of attempts) {
+      results.push(try promise(() => discordMessageAction.handler(runtime, makeMemory("msg"), {} as State, { parameters })))
+    }
+    const invite = try promise(() => discordSetupAction.handler(runtime, makeMemory("setup"), {} as State, { parameters: { op: "invite_urls", applicationId: "not-an-app" } }))
+    const goodInvite = try promise(() => discordSetupAction.handler(runtime, makeMemory("setup"), {} as State, { parameters: { op: "invite_urls" } }))
+    try Effect.try(() => {
+      assert.deepStrictEqual(results.map((result) => result.success), [false, false, false, false, false])
+      assert.strictEqual(calls, 0)
+      assert.isFalse(invite.success)
+      assert.isTrue(goodInvite.success)
+    })
+  })
+})
