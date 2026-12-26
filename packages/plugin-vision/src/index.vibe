@@ -421,6 +421,14 @@ export class VisionService extends Service {
     const addOutstanding = (delta: number) => {
       this.#outstandingDescriptions = Math.max(0, this.#outstandingDescriptions + delta)
     }
+    const probeResources = (): VisionResourceSnapshot | undefined => {
+      try {
+        const snapshot = resourceProbe()
+        return typeof snapshot?.memoryCritical === "boolean" && typeof snapshot?.modelAvailable === "boolean" ? snapshot : undefined
+      } catch {
+        return undefined
+      }
+    }
     return effect {
       const mode = visionMode(runtime)
       const camera = readSetting(runtime, "VISION_CAMERA_INPUT")
@@ -457,7 +465,10 @@ export class VisionService extends Service {
       }
 
       if (purpose === "DescribeScene") {
-        const snapshot = resourceProbe()
+        const snapshot = probeResources()
+        if (snapshot === undefined) {
+          throw new VisionRefused({ reason: "Scene description resource state could not be checked." })
+        }
         const allowed = visionDescriptionAllowed({
           memoryCritical: snapshot.memoryCritical,
           modelAvailable: snapshot.modelAvailable,
@@ -505,7 +516,11 @@ export class VisionService extends Service {
 
       let title = ocr
       if (purpose === "DescribeScene") {
-        const snapshot = resourceProbe()
+        const snapshot = probeResources()
+        if (snapshot === undefined) {
+          try failCurrent
+          throw new VisionRefused({ reason: "Scene description resource state could not be checked." })
+        }
         if (!visionDescriptionAllowed({
           memoryCritical: snapshot.memoryCritical,
           modelAvailable: snapshot.modelAvailable,
