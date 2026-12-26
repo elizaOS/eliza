@@ -38,8 +38,9 @@ export effect function fileArchive(files: readonly ArchiveFile[]): Blob!ArchiveR
   let offset = 0, centralSize = 0
   for (const file of files) {
     const path = file.path.endsWith("/") ? file.path.slice(0, -1) : file.path
-    if (!safePath(path) || paths.has(path)) throw refused("unsafe-path")
-    paths.add(path)
+    const key = path.normalize("NFC").toLowerCase()
+    if (!safePath(path) || paths.has(key)) throw refused("unsafe-path")
+    paths.add(key)
     const name = new TextEncoder().encode(file.path)
     if (name.length > 65535 || file.bytes.length > 0xffffffff) throw refused("too-large")
     const crc = crc32(file.bytes)
