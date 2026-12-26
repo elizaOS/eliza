@@ -115,14 +115,33 @@ export function stripSubjectReplyPrefixes(value: string): string {
   return value.slice(cursor)
 }
 
+function byCodeUnit(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+// An id names an item only within its platform (the dedupe key is
+// platform::id), so items received in the same millisecond on different
+// platforms tie on receivedAt and id alike. Break the tie by platform,
+// then id, then the rest of the item, so the merged order — and which
+// copy of a duplicated item dedupe keeps — never depends on the order
+// the platform fetches happened to land in.
+function inboxItemIdentity(item: InboxItem): string {
+  return JSON.stringify([
+    item.platform, item.id, item.threadKey ?? "", item.channel,
+    item.senderIdentifier ?? "", item.senderName, item.snippet,
+    item.receivedAt, item.threadTopic ?? "", item.deepLink ?? "",
+    item.unread === undefined ? "" : String(item.unread),
+  ])
+}
+
 export function compareInboxItemsByReceivedAt(a: InboxItem, b: InboxItem): number {
   const aTime = Date.parse(a.receivedAt)
   const bTime = Date.parse(b.receivedAt)
-  if (Number.isNaN(aTime) && Number.isNaN(bTime)) return a.id.localeCompare(b.id)
+  if (Number.isNaN(aTime) && Number.isNaN(bTime)) return byCodeUnit(inboxItemIdentity(a), inboxItemIdentity(b))
   if (Number.isNaN(aTime)) return 1
   if (Number.isNaN(bTime)) return -1
   if (bTime !== aTime) return bTime - aTime
-  return a.id.localeCompare(b.id)
+  return byCodeUnit(inboxItemIdentity(a), inboxItemIdentity(b))
 }
 
 function dedupeKey(item: InboxItem): string {
