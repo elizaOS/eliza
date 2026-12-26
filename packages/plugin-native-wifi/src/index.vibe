@@ -16,7 +16,7 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
   const capabilities = tryPromise(() => device.getCapabilities()) catch () => undefined
   if (capabilities !== undefined && !capabilities.approvedJoin && capabilities.internetPanel) {
     const panel = try tryPromise(() => device.openInternetPanel())
-    const receipt: ApprovedJoinResult = { status: "savedNetwork" }
+    const receipt: ApprovedJoinResult = { status: "unverified" }
     return { receipt, report: wifiJoinReport(network.ssid, panel === "Opened", { tag: "WifiNoAnswer" }) }
   }
   const receipt = try tryPromise(() => device.addNetworkWithApproval(network))
