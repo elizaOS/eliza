@@ -269,9 +269,9 @@ export function preserveSummaryText(text: string): string {
 }
 
 export function summarizeFileOperation(params: Record<string, unknown>): string | undefined {
-  const action = String(params.action ?? "").toLowerCase()
+  const action = String(params.action ?? "").trim().toLowerCase()
   const rawPath = params.file_path ?? params.path
-  const name = typeof rawPath === "string" ? basename(rawPath) : undefined
+  const name = typeof rawPath === "string" ? basename(rawPath.trim()) : undefined
   if (!name) return undefined
   if (action === "write" || action === "create") return `wrote ${name}`
   if (action === "edit") return `edited ${name}`
