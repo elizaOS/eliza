@@ -4,7 +4,7 @@ import { Schema } from "effect";
 const spoken = (minimum: number) => Schema.String.check(Schema.isMinLength(minimum), Schema.isMaxLength(5000));
 
 export const SynthesisBody = Schema.Struct({
-  text: spoken(1),
+  text: spoken(1).check(Schema.isPattern(/\S/)),
   previousText: Schema.optionalKey(spoken(0)),
   nextText: Schema.optionalKey(spoken(0)),
   voiceId: Schema.optionalKey(Schema.String),
