@@ -1,0 +1,26 @@
+// spec/core/authorization.md, "Memory and artifact scopes enforce their distinct access rules"
+import { assert, describe, it } from "@effect/vitest"
+import type { UUID } from "../src/types/primitives.vibe"
+import { scopedEntityIdFromMetadata } from "../src/access-control/memory-scope.vibe"
+
+const FALLBACK = "00000000-0000-4000-8000-000000000001" as UUID
+const SCOPED = "00000000-0000-4000-8000-000000000002" as UUID
+const ADDED_BY = "00000000-0000-4000-8000-000000000003" as UUID
+
+describe("scopedEntityIdFromMetadata", () => {
+  it("scopes a memory only to an entity id that is a uuid", () => {
+    assert.strictEqual(
+      scopedEntityIdFromMetadata({ scopedToEntityId: SCOPED, addedBy: ADDED_BY }, FALLBACK),
+      SCOPED,
+    )
+    assert.strictEqual(
+      scopedEntityIdFromMetadata({ scopedToEntityId: "", addedBy: ADDED_BY }, FALLBACK),
+      ADDED_BY,
+    )
+    assert.strictEqual(
+      scopedEntityIdFromMetadata({ scopedToEntityId: "not-a-uuid", addedBy: "also-not" }, FALLBACK),
+      FALLBACK,
+    )
+    assert.strictEqual(scopedEntityIdFromMetadata(undefined, FALLBACK), FALLBACK)
+  })
+})
