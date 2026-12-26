@@ -772,3 +772,64 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
   })
 })
+
+it.live("A partial mark-read keeps the chat notice until no unread remain", effect () => {
+  const tmp = tempDir()
+  const fake = createSignalFake()
+  const api = {
+    ...fake.api,
+    markRead: async (_chat: string, upTo: number) => upTo < 902 ? { unread: 1, readUpTo: upTo } : { unread: 0, readUpTo: upTo },
+  }
+  const posted: string[] = []
+  const withdrawn: string[] = []
+  const account = try openSignalAccount({
+    api,
+    sessionFile: tmp.file,
+    publish: () => undefined,
+    notices: {
+      available: () => true,
+      post: async (chat) => { posted.push(chat) },
+      withdraw: async (chat) => { withdrawn.push(chat) },
+    },
+  })
+  try account.registerStart("+15550100", "Sms")
+  const code = try Schema.decodeUnknownEffect(AccountSchemas.SecretVerifyCode)("123456")
+  try account.registerVerify(code)
+  const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
+  try account.registerProfilePin("Alice", pin, false)
+  try account.createChat("aci:alice", "Alice")
+  fake.injectInbound({
+    id: 901,
+    chat: "aci:alice",
+    senderId: "aci:alice",
+    senderName: "Alice",
+    timestamp: Date.now(),
+    text: "First unread",
+    out: false,
+    reactions: [],
+  })
+  fake.injectInbound({
+    id: 902,
+    chat: "aci:alice",
+    senderId: "aci:alice",
+    senderName: "Alice",
+    timestamp: Date.now(),
+    text: "Second unread",
+    out: false,
+    reactions: [],
+  })
+  try sleep("50 millis")
+  const partial = try account.markRead("aci:alice", 901)
+  try sleep("50 millis")
+  const withdrawnAfterPartial = [...withdrawn]
+  const full = try account.markRead("aci:alice", 902)
+  try sleep("50 millis")
+  try Effect.try(() => {
+    assert.ok(posted.includes("aci:alice"))
+    assert.strictEqual(partial.unread, 1)
+    assert.deepEqual(withdrawnAfterPartial, [])
+    assert.strictEqual(full.unread, 0)
+    assert.deepEqual(withdrawn, ["aci:alice"])
+  })
+  try Effect.try(() => tmp.cleanup())
+})
