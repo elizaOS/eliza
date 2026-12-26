@@ -1,0 +1,47 @@
+import { assert, describe, it } from "@effect/vitest"
+import type { UUID } from "@elizaos/core"
+import { createGoalsPlugin } from "../src/index.vibe"
+
+const ownerId = "00000000-0000-4000-8000-0000000000aa" as UUID
+
+module node {
+  import { AgentRuntime, type UUID } from "@elizaos/core"
+
+  export function makeRuntime(adminOwnerId: UUID): AgentRuntime {
+    const entries = new Map<string, unknown>()
+    const rt = new AgentRuntime({
+      character: { name: "GoalsTestAgent", bio: ["Goals test agent"], settings: { ELIZA_ADMIN_ENTITY_ID: adminOwnerId } },
+    })
+    rt.deleteCache = async (key: string) => entries.delete(key)
+    rt.getCache = async <T>(key: string) => entries.get(key) as T | undefined
+    rt.setCache = async <T>(key: string, value: T) => { entries.set(key, value); return true }
+    return rt
+  }
+}
+import { makeRuntime } from node
+
+describe("Goals plugin lifecycle", () => {
+  it.effect("serves goal routes only while its runtime is started", () => effect {
+    const runtime = try Effect.try(() => makeRuntime(ownerId))
+    const other = try Effect.try(() => makeRuntime(ownerId))
+    const plugin = createGoalsPlugin()
+    const route = plugin.routes.find((entry) => entry.path === "/api/goals")!
+    const input = { parameters: new Map(), query: new Map(), body: undefined }
+    const before = try promise(() => route.handler(input))
+    try promise(() => Promise.resolve(plugin.init!({}, runtime)))
+    const during = try promise(() => route.handler(input))
+    try promise(() => Promise.resolve(plugin.dispose!(other)))
+    const afterOther = try promise(() => route.handler(input))
+    try promise(() => Promise.resolve(plugin.dispose!(runtime)))
+    const after = try promise(() => route.handler(input))
+    try promise(() => Promise.resolve(plugin.init!({}, runtime)))
+    const restarted = try promise(() => route.handler(input))
+    try Effect.try(() => {
+      assert.strictEqual(before.status, 503)
+      assert.strictEqual(during.status, 200)
+      assert.strictEqual(afterOther.status, 200)
+      assert.strictEqual(after.status, 503)
+      assert.strictEqual(restarted.status, 200)
+    })
+  })
+})
