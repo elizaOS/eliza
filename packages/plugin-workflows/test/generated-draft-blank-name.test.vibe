@@ -1,0 +1,18 @@
+// spec/workflow/generated.md, "Story: Turn on generated code only after I review exactly what it does"
+import { assert, it } from "@effect/vitest"
+import { generatedWorkflows } from "../src/service/generated.vibe"
+import type { WorkflowService } from "../src/service/workflows.vibe"
+
+it.effect("a generated draft with a blank name keeps the fallback name instead of failing", effect () => {
+  const service = {
+    host: {
+      draft: () => Effect.succeed(JSON.stringify({ name: "  ", description: "", source: "export default async () => 1" })),
+    },
+    checkSource: () => Effect.succeed({ ok: true, diagnostics: [], js: "export default async () => 1", calls: [], compilerRevision: "test" }),
+    definitionOf: () => Effect.die(new Error("no existing workflow")),
+  } as unknown as WorkflowService
+  const drafted = try generatedWorkflows(service).draft({ prompt: "count to one" })
+  try Effect.try(() => {
+    assert.deepStrictEqual([drafted.name, drafted.ok, drafted.source], ["Workflow", true, "export default async () => 1"])
+  })
+})
