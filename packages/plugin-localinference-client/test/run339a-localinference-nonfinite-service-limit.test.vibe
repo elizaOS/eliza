@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { serviceLimitOf } from "../src/speech-route.vibe"
+
+describe("serviceLimitOf non-finite waits", () => {
+  it.effect("holds speech to no limit that never lapses", effect () => {
+    try Effect.try(() => {
+      assert.deepStrictEqual(serviceLimitOf({ retryAfterMs: Number.POSITIVE_INFINITY }, 1000), { tag: "NoServiceLimit" })
+      assert.deepStrictEqual(serviceLimitOf({ resetsAt: Number.POSITIVE_INFINITY }, 1000), { tag: "NoServiceLimit" })
+      assert.deepStrictEqual(serviceLimitOf({ retryAfterMs: -5 }, 1000), { tag: "NoServiceLimit" })
+      assert.deepStrictEqual(serviceLimitOf({ retryAfterMs: 5000, observedAt: 1000 }, 1000), { tag: "LimitedUntil", untilMs: 6000 })
+      assert.deepStrictEqual(serviceLimitOf({ observedAt: 1.7e308, retryAfterMs: 1.7e308 }, 1000), { tag: "NoServiceLimit" })
+      assert.deepStrictEqual(serviceLimitOf({ resetsAt: Number.MAX_VALUE }, 1000), { tag: "NoServiceLimit" })
+      assert.deepStrictEqual(serviceLimitOf({ kind: "rate-limited", observedAt: 1.7e308 }, 1000), { tag: "NoServiceLimit" })
+      assert.deepStrictEqual(serviceLimitOf({ resetsAt: 1000 + 86400000 }, 1000), { tag: "LimitedUntil", untilMs: 1000 + 86400000 })
+    })
+  })
+})
