@@ -316,7 +316,7 @@ export function fallbackMessageText(message: SlackMessageRecord): string {
     return fallback === "" ? [] : [fallback]
   })
   if (attachments.length > 0) return attachments.join("\n")
-  const files = (message.files ?? []).map((file) => (file.title ?? file.name ?? "").trim()).filter((name) => name !== "")
+  const files = (message.files ?? []).map((file) => (file.title ?? "").trim() || (file.name ?? "").trim()).filter((name) => name !== "")
   return files.length > 0 ? `[File: ${files.join(", ")}]` : direct
 }
 
@@ -384,12 +384,18 @@ function searchChannelName(
   return raw || channel.id
 }
 
-function slackPlain(text: string): string {
-  return decodeSlackText(text.replace(/<([^<>|]+)(?:\|([^<>]*))?>/g, (_whole, target: string, label: string | undefined) => label ?? target)).trim()
+export function slackPlain(text: string): string {
+  const token = /<(@[UW][A-Z0-9]+|#[CG][A-Z0-9]+|![a-z]+(?:\^[^\s<>|]+)?|https?:\/\/[^\s<>|]+|mailto:[^\s<>|]+)(?:\|([^<>]*))?>/g
+  return decodeSlackText(text.replace(token, (_whole, target: string, label: string | undefined) => label ?? target)).trim()
 }
 
-function seenOf(message: SlackMessageRecord, owner: string): SlackSeen {
-  return { ts: slackTsMicros(message.ts), fromOwner: message.user === owner, mentionsOwner: slackMentions(message.text ?? "", owner), system: slackIsSystem(message.subtype) }
+export function seenOf(message: SlackMessageRecord, owner: string): SlackSeen {
+  const attachmentText = (message.attachments ?? [])
+    .flatMap((item) => [item.pretext, item.title, item.text, item.fallback])
+    .filter((part): part is string => typeof part === "string" && part !== "")
+    .join("\n")
+  const haystack = [message.text ?? "", fallbackMessageText(message), attachmentText].join("\n")
+  return { ts: slackTsMicros(message.ts), fromOwner: message.user === owner, mentionsOwner: slackMentions(haystack, owner), system: slackIsSystem(message.subtype) }
 }
 
 const cursorPage = (cursor: string | undefined) => {
