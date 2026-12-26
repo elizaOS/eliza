@@ -813,6 +813,28 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       options: { mode: "join" },
       reply: async (text) => { replies.push(text) },
     }))
+    const voiceBogusSlash = try promise(() => handleSlashCommand("voice", {
+      runtime: slashRuntime,
+      accountId: "default",
+      userId: "123456789012345678",
+      username: "alice",
+      channelId: "333333333333333333",
+      guildId: "900000000000000001",
+      role: "USER",
+      options: { mode: "bogus", channel: "444444444444444444" },
+      reply: async (text) => { replies.push(text) },
+    }))
+    const transcribeBogusSlash = try promise(() => handleSlashCommand("transcribe", {
+      runtime: slashRuntime,
+      accountId: "default",
+      userId: "123456789012345678",
+      username: "alice",
+      channelId: "333333333333333333",
+      guildId: "900000000000000001",
+      role: "USER",
+      options: { mode: "bogus" },
+      reply: async (text) => { replies.push(text) },
+    }))
     const transcribeStartSlash = try promise(() => handleSlashCommand("transcribe", {
       runtime: slashRuntime,
       accountId: "default",
@@ -943,7 +965,10 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(operationToManagementKind("apply_template"), "DiscordApplyTemplate")
       assert.isFalse(pairUnavailable.success)
       assert.include(rateLimitedMsg, "Too many pairing attempts")
-      assert.isTrue(slashRes.handled && replies.length === 4)
+      assert.isTrue(slashRes.handled && replies.length === 6)
+      assert.include(voiceBogusSlash.reply, 'Voice mode must be "join" or "leave".')
+      assert.isFalse(discordSvcForSlash.voice.registry.isClaimed("900000000000000001", "444444444444444444"))
+      assert.include(transcribeBogusSlash.reply, 'Transcription mode must be "start" or "stop".')
       assert.include(voiceJoinSlash.reply, "Joined voice channel")
       assert.isTrue(discordSvcForSlash.voice.registry.isClaimed("900000000000000001", "333333333333333333"))
       assert.include(transcribeStartSlash.reply, "Started live transcription")

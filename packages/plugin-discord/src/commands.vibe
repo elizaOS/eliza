@@ -447,7 +447,8 @@ async function runGuildVoice(
 ): Promise<string> {
   const svc = getSlashDiscordService(ctx.runtime)
   if (!svc || !ctx.guildId) return "Discord voice service or guild context is unavailable."
-  return run(svc, ctx.guildId, String(ctx.options.channel ?? ctx.channelId), String(ctx.options.mode ?? defaultMode))
+  const mode = String(ctx.options.mode ?? defaultMode).trim().toLowerCase()
+  return run(svc, ctx.guildId, String(ctx.options.channel ?? ctx.channelId), mode)
 }
 
 function registerBuiltInSlashCommands(): void {
@@ -560,6 +561,9 @@ function registerBuiltInSlashCommands(): void {
       guildOnly: true,
       options: voiceModeOptions("join or leave voice", "join", "leave"),
       execute: (ctx) => runGuildVoice(ctx, "join", async (svc, guildId, voiceChannelId, mode) => {
+        if (mode !== "join" && mode !== "leave") {
+          return 'Voice mode must be "join" or "leave".'
+        }
         if (mode === "leave") {
           const left = await svc.voice.leaveChannel(ctx.accountId, guildId, voiceChannelId)
           return left ? `Left voice channel ${voiceChannelId}.` : `Not connected to voice channel ${voiceChannelId}.`
@@ -575,6 +579,9 @@ function registerBuiltInSlashCommands(): void {
       guildOnly: true,
       options: voiceModeOptions("start or stop transcription", "start", "stop"),
       execute: (ctx) => runGuildVoice(ctx, "start", async (svc, guildId, voiceChannelId, mode) => {
+        if (mode !== "start" && mode !== "stop") {
+          return 'Transcription mode must be "start" or "stop".'
+        }
         if (mode === "stop") {
           const entries = svc.voice.stopTranscription(ctx.accountId, guildId, voiceChannelId)
           return `Stopped live transcription (${entries.length} utterance(s) recorded).`
