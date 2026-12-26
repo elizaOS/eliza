@@ -346,11 +346,14 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
     const ambiguousToggle = await run({ op: "toggle_subtask", title: "Shop", subtaskTitle: "mil" })
     const toggled = await run({ op: "toggle_subtask", title: "Shop", subtaskTitle: "Milk" })
     const subtasks = ((toggled.data as { readonly item?: ReminderItem })?.item?.subtasks ?? []).map((sub) => ({ title: sub.title, done: sub.done }))
+    await run({ op: "add_subtask", title: "Shop", subtaskTitle: "Milk" })
+    const duplicateToggle = await run({ op: "toggle_subtask", title: "Shop", subtaskTitle: "Milk" })
     return {
       missingList: { success: missingList.success, text: missingList.text, receipts: missingList.effectReceipts },
       afterMissingCount: ((afterMissing.data as { readonly items: readonly ReminderItem[] }).items).length,
       created: created.success,
       ambiguousToggle: { success: ambiguousToggle.success, text: ambiguousToggle.text },
+      duplicateToggle: { success: duplicateToggle.success, text: duplicateToggle.text },
       toggled: { success: toggled.success, subtasks },
     }
   })
@@ -359,6 +362,7 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
     afterMissingCount: 0,
     created: true,
     ambiguousToggle: { success: false, text: 'That title matches 2 subtasks: "Almond milk", "Milk". Name the full title of the one you mean.' },
+    duplicateToggle: { success: false, text: 'That title matches 2 subtasks: "Milk", "Milk"; subtasks sharing one title cannot be told apart by title, so rename one first.' },
     toggled: {
       success: true,
       subtasks: [

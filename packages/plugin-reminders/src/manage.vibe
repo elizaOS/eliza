@@ -344,7 +344,9 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
       if (chosen === undefined) {
         const candidates = exactSubtasks.length > 1 ? exactSubtasks : partialSubtasks
         return candidates.length > 1
-          ? refused(`That title matches ${candidates.length} subtasks: ${candidates.map((sub) => `"${sub.title}"`).join(", ")}. Name the full title of the one you mean; subtasks sharing one title cannot be told apart by title, so rename one first.`)
+          ? refused(exactSubtasks.length > 1
+            ? `That title matches ${candidates.length} subtasks: ${candidates.map((sub) => `"${sub.title}"`).join(", ")}; subtasks sharing one title cannot be told apart by title, so rename one first.`
+            : `That title matches ${candidates.length} subtasks: ${candidates.map((sub) => `"${sub.title}"`).join(", ")}. Name the full title of the one you mean.`)
           : refused("No matching subtask found.")
       }
       return done(`Updated subtask on "${item.title}".`, try patchItem(book, item.id, { subtasks: item.subtasks.map((sub) => sub === chosen ? { ...sub, done: !sub.done } : sub) }))
