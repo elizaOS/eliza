@@ -91,6 +91,9 @@ The spec format, naming rules and everything the tools accept are in
 ## Pull requests
 
 - **Base.** Open contribution pull requests against `develop`.
+- **Intake.** Check the [submission rules](CONTRIBUTING.md#before-opening-a-pr)
+  before selecting work and again before opening a PR. Count drafts and
+  extend an existing PR for related fixes.
 - **Spec conformance.** Verify through the application's normal entry
   points that the top-level stories, rules, and Quint models are fully
   implemented and integrated. Every change must follow them exactly.

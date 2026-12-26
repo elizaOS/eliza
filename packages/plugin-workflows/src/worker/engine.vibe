@@ -110,9 +110,9 @@ module node {
           case "generateBatch": {
             const isBatch = request.kind === "generateBatch"
             if (isBatch && (request.requests.length === 0 || request.requests.length > 16)) throw new Error("A generateBatch call requires 1 to 16 prompts")
-            const singlePrompt = isBatch ? "" : request.prompt.slice(0, 16000)
+            const singlePrompt = isBatch ? "" : request.prompt
             const singleFast = !isBatch && request.fast === true
-            const batchRequests = isBatch ? request.requests.map((item) => ({ prompt: item.prompt.slice(0, 16000), ...(item.fast === true ? { fast: true } : {}) })) : []
+            const batchRequests = isBatch ? request.requests.map((item) => ({ prompt: item.prompt, ...(item.fast === true ? { fast: true } : {}) })) : []
             const { digest, entry } = await enter(call, isBatch ? ["generateBatch", call, batchRequests] : ["generate", call, singlePrompt, ...(singleFast ? [true] : [])])
             if (entry !== undefined) {
               if (isBatch) return Array.isArray(entry.value) ? value(entry.value) : { kind: "failed", message: "The text model could not draft this batch call" }

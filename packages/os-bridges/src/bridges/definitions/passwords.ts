@@ -34,6 +34,11 @@ export interface RedactKnownSecretsResult {
   replacementCount: number;
 }
 
+export interface RedactionPassage {
+  text: string;
+  source: "own-words" | "page";
+}
+
 export type PasswordAutofillSelection =
   | "this-app"
   | "other"
@@ -75,10 +80,9 @@ export interface PasswordSaveResult {
   length?: number;
 }
 
-export interface PasswordEditorInput {
-  entryId: string;
-  expectedRevision: number;
-}
+export type PasswordEditorInput =
+  | { entryId: string; expectedRevision: number }
+  | { draft: string };
 
 export type PasswordEditorResult =
   | { status: "saved"; id: string; revision: number }
@@ -115,6 +119,7 @@ export interface ElizaPasswordsPlugin {
   removeCard?(input: { id: string; expectedRevision?: number }): Promise<{ removed: true }>;
   matchingLogin?(input: { origin: string }): Promise<{ matched: boolean }>;
   redactKnownSecrets?(input: { text: string }): Promise<RedactKnownSecretsResult>;
+  redactKnownSecretsIn?(input: { passages: RedactionPassage[] }): Promise<{ passages: RedactKnownSecretsResult[] }>;
 }
 
 export interface PasswordExportResult {

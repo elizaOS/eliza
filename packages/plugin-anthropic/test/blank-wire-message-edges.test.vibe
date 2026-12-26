@@ -33,9 +33,15 @@ it("send no wire message with blank-rendering edges", () => {
   assert.strictEqual(anthropicWireIdentity("\u200btool-1"), undefined)
   assert.strictEqual(anthropicWireMediaType("image/png; charset=binary"), "image/png")
   assert.strictEqual(anthropicWireMediaType("\u200bimage/png"), undefined)
-  assert.strictEqual(anthropicWireFilename("\u200breport.pdf\u200b"), "report.pdf")
+  assert.strictEqual(anthropicWireFilename("report.pdf"), "report.pdf")
+  assert.strictEqual(anthropicWireFilename("\u200breport.pdf\u200b"), undefined)
   assert.strictEqual(anthropicWireFilename("\u200b"), undefined)
-  assert.deepStrictEqual(imageSourceForWire("\u200b", "\u200bimage/png"), { type: "base64", media_type: "image/png", data: "" })
+  assert.strictEqual(imageSourceForWire("\u200b", "image/png"), undefined)
+  assert.strictEqual(imageSourceForWire("aGVsbG8=", "\u200bimage/png"), undefined)
+  assert.strictEqual(imageSourceForWire("\u200baGVsbG8=", "image/png"), undefined)
+  assert.strictEqual(imageSourceForWire("data:image/png;base64,\u200b"), undefined)
+  assert.strictEqual(imageSourceForWire(new Uint8Array()), undefined)
+  assert.deepStrictEqual(imageSourceForWire("aGVsbG8=", "image/png"), { type: "base64", media_type: "image/png", data: "aGVsbG8=" })
   assert.deepStrictEqual(imageSourceForWire("https://example.com/a.png"), { type: "url", url: "https://example.com/a.png" })
 })
 
@@ -82,9 +88,11 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(anthropicWireText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
 anthropicWireBlockType, anthropicWireFilename, anthropicWireIdentity, anthropicWireMediaType, anthropicWireRole, imageSourceForWire
-;it("review follow-up: content text keeps plain whitespace, strips only blank-rendering edges", () => {
+;it("review follow-up: content text is exact or refused, never rewritten", () => {
   assert.strictEqual(anthropicWireContentText("  indented code\n"), "  indented code\n")
-  assert.strictEqual(anthropicWireContentText("\u200b  indented code  \u200b"), "  indented code  ")
+  assert.strictEqual(anthropicWireContentText("\u200b  indented code  \u200b"), undefined)
+  assert.strictEqual(anthropicWireContentText("report\u200b"), undefined)
+  assert.strictEqual(anthropicWireContentText("Ana \u0301"), undefined)
   assert.strictEqual(anthropicWireContentText("\u200b"), undefined)
   assert.strictEqual(anthropicWireContentText("   "), undefined)
   assert.strictEqual(anthropicWireContentText("report"), "report")

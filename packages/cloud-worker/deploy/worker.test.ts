@@ -442,6 +442,7 @@ test('records chat and speech before provider dispatch, and starts live speech w
         const received = await Promise.race([relay.until((frame) => frame.kind === "text" && frame.frame.t === "ready"),
           once(signal, "abort").then(() => { throw new Error("Timed out waiting for speech relay") })])
         const ready = received.some((frame) => frame.kind === "text" && frame.frame.t === "ready")
+        await expect.poll(() => speech.voice.connections.length, { timeout: 1000 }).toBe(2)
         expect({ ready, receiptsAtProviderStart: speech.receiptsAtProviderStart, providers: speech.voice.connections.length })
           .toEqual({ ready: true, receiptsAtProviderStart: [2, 2], providers: 2 })
         relay.send({ t: "prepare", id: "before-cutoff" })

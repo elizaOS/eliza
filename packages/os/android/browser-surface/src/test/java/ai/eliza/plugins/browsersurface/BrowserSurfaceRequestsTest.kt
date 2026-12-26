@@ -66,6 +66,33 @@ class BrowserSurfaceRequestsTest {
         assertEquals(1.0, BrowserSurfaceRequests.pageScale(0f, 2.625f), 0.0)
     }
 
+    // spec/os/browser/surface/pageRequests.md, "A window's page that needs another app or a refused sign-in is handed back to its opener"
+    @Test
+    fun aWaitingWindowLoadsOnlyWebPagesAndHandsTheRestToItsOpener() {
+        val signIn = "https://accounts.google.com/o/oauth2/v2/auth?client_id=test"
+        for ((held, live, target, load) in listOf(
+            listOf(true, true, "https://a.test/", BrowserPageHandoffs.WindowLoad.LOAD),
+            listOf(true, true, "about:blank", BrowserPageHandoffs.WindowLoad.LOAD),
+            listOf(true, true, "tel:+15550100", BrowserPageHandoffs.WindowLoad.HAND_BACK),
+            listOf(true, true, "javascript:alert(1)", BrowserPageHandoffs.WindowLoad.REFUSE),
+            listOf(true, false, signIn, BrowserPageHandoffs.WindowLoad.HAND_BACK),
+            listOf(false, true, signIn, BrowserPageHandoffs.WindowLoad.HAND_BACK),
+            listOf(false, false, signIn, BrowserPageHandoffs.WindowLoad.LOAD),
+            listOf(false, true, "tel:+15550100", BrowserPageHandoffs.WindowLoad.LOAD),
+        )) assertEquals("$held $live $target", load, BrowserPageHandoffs.windowLoad(held as Boolean, live as Boolean, target as String))
+    }
+
+    // spec/os/browser/surface/pageRequests.md, "A file a waiting window gets is asked for on its opener, or on the window once it is claimed"
+    @Test
+    fun aWaitingWindowsFileIsAskedForOnAShownOpenerOrKeptForTheClaim() {
+        for ((held, opener, started, file) in listOf(
+            listOf(true, true, false, BrowserPageHandoffs.WindowFile.ASK_OPENER),
+            listOf(true, false, false, BrowserPageHandoffs.WindowFile.ASK_ONCE_CLAIMED),
+            listOf(true, true, true, BrowserPageHandoffs.WindowFile.ASK_ONCE_CLAIMED),
+            listOf(false, true, false, BrowserPageHandoffs.WindowFile.ASK_HERE),
+        )) assertEquals("$held $opener $started", file, BrowserPageHandoffs.windowFile(held as Boolean, opener as Boolean, started as Boolean))
+    }
+
     @Test
     fun aSignInPageOpensInABrowserOtherThanThisApp() {
         val own = "com.example.consumer"
@@ -76,6 +103,60 @@ class BrowserSurfaceRequestsTest {
         assertEquals("org.mozilla.firefox", BrowserSurfaceRequests.identityBrowser(own, "android", listOf("org.mozilla.firefox")))
         assertNull(BrowserSurfaceRequests.identityBrowser(own, own, listOf(own)))
         assertNull(BrowserSurfaceRequests.identityBrowser(own, null, emptyList()))
+    }
+
+    // spec/os/browser/surface/pageRequests.md, "The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported"
+    @Test
+    fun theOtherBrowserIsTheDefaultThenOneThatOpensBesideTheAppAndNeverAWebViewShell() {
+        val own = "com.example.consumer"
+        val shell = BrowserSurfaceRequests.WEBVIEW_SHELL
+        val installed = listOf(own, shell, "org.mozilla.firefox", "com.android.chrome")
+        fun browser(default: String?, browsers: List<String> = installed) =
+            BrowserSurfaceRequests.identityBrowser(own, default, browsers, setOf(own, shell, "com.android.chrome"))
+        assertEquals("org.mozilla.firefox", browser("org.mozilla.firefox"))
+        assertEquals("com.android.chrome", browser("android"))
+        assertEquals("com.android.chrome", browser(shell))
+        assertEquals("org.mozilla.firefox", browser(null, listOf(shell, "org.mozilla.firefox")))
+        assertNull(browser(shell, listOf(own, shell)))
+    }
+
+    @Test
+    fun onlyAnUnblockedPageOutsideTheAppOpensInAnotherBrowser() {
+        val app = "https://localhost/"
+        fun openable(page: String?, insecure: String? = null, blocked: Boolean = false) =
+            BrowserSurfaceRequests.openableAddress(page, insecure, blocked, app)
+        assertEquals("https://shop.test/cart", openable("https://shop.test/cart"))
+        assertEquals("http://old.test/", openable("https://other.test/", insecure = "http://old.test/"))
+        for (page in listOf(null, "", "about:blank", "http://shop.test/", "https://localhost/home", "https://user:secret@shop.test/",
+                "https://shop.test/" + "a".repeat(BrowserExternalPage.MAX_PAGE), "javascript:alert(1)")) assertNull(page, openable(page))
+        assertNull(openable("https://shop.test/", blocked = true))
+        assertNull(openable("https://shop.test/", insecure = "http://old.test/", blocked = true))
+        assertNull(openable(null, insecure = "http://user:secret@old.test/"))
+    }
+
+    // spec/os/browser/surface/pageRequests.md, "Another app opens only for the held link I tapped, and for a refused sign-in page the website that asked opens in a full browser only when I choose"
+    @Test
+    fun onlyTheSignInPagesThatRefuseThisBrowserAreHandedOver() {
+        for (google in listOf("https://accounts.google.com/", "https://ACCOUNTS.google.com:443/o/oauth2/v2/auth?state={a|b}"))
+            assertEquals(google, "google", BrowserPageHandoffs.identityProvider(google))
+        for (facebook in listOf("https://www.facebook.com/dialog/oauth?client_id=1", "https://m.facebook.com/v19.0/dialog/oauth?state={\"a\":1}|2",
+                "https://facebook.com/V2.1/Dialog/OAuth/", "https://www.facebook.com/dialog/oauth"))
+            assertEquals(facebook, "facebook", BrowserPageHandoffs.identityProvider(facebook))
+        for (page in listOf("https://www.facebook.com/somepage", "https://www.facebook.com/", "https://www.facebook.com/login?next=/dialog/oauth",
+                "https://www.facebook.com/#/dialog/oauth", "https://notfacebook.com/dialog/oauth", "https://facebook.com.evil.test/dialog/oauth",
+                "https://accounts.google.com.evil.test/", "https://myaccounts.google.com/", "https://google.com/accounts", "https://evil.test/accounts.google.com",
+                "http://accounts.google.com/", "http://www.facebook.com/dialog/oauth", "https://user@accounts.google.com/", "about:blank", null))
+            assertNull(page, BrowserPageHandoffs.identityProvider(page))
+    }
+
+    // spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"
+    @Test
+    fun aFlaggedPageAndAnInsecureSiteSayWhyTheyStopped() {
+        fun failure(blocked: String? = null, flagged: Boolean = false, insecure: Boolean = false) =
+            BrowserSurfaceRequests.pageFailure("net::ERR_FAILED", blocked, flagged, insecure)
+        assertEquals(BrowserSurfaceRequests.FLAGGED_UNSAFE, failure("https://a.test/", flagged = true, insecure = true))
+        assertEquals(BrowserSurfaceRequests.INSECURE_ONLY, failure(insecure = true))
+        assertEquals("net::ERR_FAILED", failure())
     }
 
     private class Permission(val source: Any)

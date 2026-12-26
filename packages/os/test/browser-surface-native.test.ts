@@ -46,7 +46,7 @@ it('Answer current page requests only once, reject stale answers and respect the
   const key = "surfaces";
   const realm = { owner: "profile", session: "tab", epoch: 1 };
   const id = "t1";
-  const policy = { process: "IsolatedProcess", storage: { tag: "KeyedProfile", key: "account1" }, layer: "BelowHost", answersRequests: true, interceptsNavigation: false } as const;
+  const policy = { process: "IsolatedProcess", storage: { tag: "KeyedProfile", key: "account1" }, layer: "BelowHost", answersRequests: true, interceptsNavigation: false, loginFields: true, childWindows: true } as const;
   await page.dispatch(key, { type: "learnSupport", isolatedRenderer: true, multiProfile: true });
   await page.dispatch(key, { type: "reconcileOwner", realm, desiredIds: [] });
   await page.dispatch(key, { type: "createSurface", realm, id, policy, url: "https://example.test" });
@@ -68,4 +68,50 @@ it('Answer current page requests only once, reject stale answers and respect the
   expect((await page.observe(key)).requests.map((request) => request.status)).toEqual([
     { tag: "PermissionAnswered", answer: "Denied" }, { tag: "Saved" }, { tag: "Dispatched" }, { tag: "DialogCancelled" },
   ]);
+  await page.dispatch(key, { type: "pageAsks", id, kind: "BlockedSignIn" });
+  expect(await page.dispatch(key, { type: "openIdentityProvider", id, realm, request: 5, browser: "OpensBesideTheApp" })).toBe("accepted");
+  expect(await page.observeOutput?.(key)).toEqual([{ tag: "BrowserOpened", surface: id, href: "https://example.test", reportsClosing: true }]);
+  expect(await page.dispatch(key, { type: "openPageInBrowser", id, realm, browser: "OpensBesideTheApp" })).toBe("accepted");
+  expect(await page.dispatch(key, { type: "browserClosed", position: 2 })).toBe("refused");
+  for (const position of [1, 0]) {
+    expect(await page.dispatch(key, { type: "browserClosed", position })).toBe("accepted");
+    expect(await page.observeOutput?.(key)).toEqual([{ tag: "BrowserClosed", surface: id }]);
+  }
+  expect(await page.dispatch(key, { type: "browserClosed", position: 0 })).toBe("refused");
+  expect(await page.dispatch(key, { type: "openPageInBrowser", id, realm: { ...realm, session: "other" }, browser: "OpensBesideTheApp" })).toBe("refused");
+  await page.dispatch(key, { type: "openPageInBrowser", id, realm, browser: "NoOtherBrowser" });
+  expect((await page.observe(key)).browsers).toEqual([]);
+  await page.dispatch(key, { type: "openPageInBrowser", id, realm, browser: "OpensAsItsOwnApp" });
+  expect(await page.observeOutput?.(key)).toEqual([{ tag: "BrowserOpened", surface: id, href: "https://example.test", reportsClosing: false }]);
+  expect((await page.observe(key)).browsers).toEqual([]);
+  expect(await page.dispatch(key, { type: "browserClosed", position: 0 })).toBe("refused");
+  await page.dispatch(key, { type: "openPageInBrowser", id, realm, browser: "OpensBesideTheApp" });
+  await page.dispatch(key, { type: "destroySurface", id, realm });
+  await page.dispatch(key, { type: "browserClosed", position: 0 });
+  expect(await page.observeOutput?.(key)).toEqual([]);
+}, 180_000);
+
+it('Hold a tapped window for one claim under its opener’s options (spec/os/browser/surface/pageRequests.md, "Story: Open a window the page asks for, and come back from it"; spec/os/browser/surface/lifecycle.md, "Story: Keep the window a page opened as a page of its own")', async () => {
+  await using page = pageRequests;
+  await page.reset();
+  const key = "windows";
+  const realm = { owner: "profile", session: "tab", epoch: 1 };
+  const policy = { process: "IsolatedProcess", storage: { tag: "KeyedProfile", key: "account1" }, layer: "BelowHost", answersRequests: true, interceptsNavigation: false, loginFields: true, childWindows: true } as const;
+  await page.dispatch(key, { type: "learnSupport", isolatedRenderer: true, multiProfile: true });
+  await page.dispatch(key, { type: "reconcileOwner", realm, desiredIds: [] });
+  expect(await page.dispatch(key, { type: "createSurface", realm, id: "t1", policy: { ...policy, storage: { tag: "FreshProfile" } }, url: "https://example.test" })).toBe("refused");
+  await page.dispatch(key, { type: "createSurface", realm, id: "t1", policy, url: "https://example.test" });
+  expect(await page.dispatch(key, { type: "pageOpensWindow", id: "t1", tapped: true })).toBe("refused");
+  await page.dispatch(key, { type: "presentSurface", realm, id: "t1" });
+  expect(await page.dispatch(key, { type: "pageOpensWindow", id: "t1", tapped: false })).toBe("refused");
+  expect(await page.dispatch(key, { type: "pageOpensWindow", id: "t1", tapped: true })).toBe("accepted");
+  expect(await page.observeOutput?.(key)).toEqual([{ tag: "Asked", surface: "t1", request: 1, kind: "NewWindow" }]);
+  const claim = { type: "claimWindow", realm, opener: "t1", request: 1, id: "t2", policy } as const;
+  expect(await page.dispatch(key, { ...claim, policy: { ...policy, loginFields: false } })).toBe("refused");
+  expect(await page.dispatch(key, claim)).toBe("accepted");
+  expect(await page.dispatch(key, { ...claim, id: "t3" })).toBe("refused");
+  expect((await page.observe(key)).host.surfaces).toMatchObject([{ id: "t1", fromWindow: false }, { id: "t2", fromWindow: true, policy }]);
+  await page.dispatch(key, { type: "pageOpensWindow", id: "t1", tapped: true });
+  await page.dispatch(key, { type: "pageStarted", id: "t1", href: "https://example.test/next" });
+  expect(await page.dispatch(key, { ...claim, request: 2, id: "t3" })).toBe("refused");
 }, 180_000);

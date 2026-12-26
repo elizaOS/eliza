@@ -50,31 +50,84 @@ lemma NetworkLeapYearOfNatural(year: int)
   NetworkRemainderOfNatural(year, 400);
 }
 
+lemma NetworkNextFourthYear(year: int, fourth: int)
+  requires year >= 0
+  requires fourth == year + remainder_network(4 - remainder_network(year, 4), 4)
+  ensures year <= fourth <= year + 3 && fourth % 4 == 0
+{
+  NetworkRemainderOfNatural(year, 4);
+  NetworkRemainderOfNatural(4 - year % 4, 4);
+  var quarter := year / 4;
+  if year % 4 == 0 {
+    assert fourth == 4 * quarter;
+  } else {
+    assert fourth == 4 * (quarter + 1);
+  }
+}
+
+lemma NetworkYearAfterACenturyIsLeap(fourth: int)
+  requires fourth >= 0 && fourth % 4 == 0 && !networkLeapYear(fourth)
+  ensures networkLeapYear(fourth + 4)
+{
+  NetworkLeapYearOfNatural(fourth);
+  NetworkLeapYearOfNatural(fourth + 4);
+  var century := fourth / 100;
+  assert fourth == 100 * century;
+  assert fourth + 4 == 100 * century + 4;
+  assert (fourth + 4) % 100 == 4;
+  assert (fourth + 4) % 4 == 0;
+}
+
+lemma NetworkOnlyFourthYearsAreLeap(fourth: int, between: int)
+  requires between >= 0 && fourth % 4 == 0 && fourth - 4 < between < fourth + 4 && between != fourth
+  ensures !networkLeapYear(between)
+{
+  NetworkLeapYearOfNatural(between);
+  var quarter := fourth / 4;
+  assert fourth == 4 * quarter;
+  if between < fourth {
+    assert between == 4 * (quarter - 1) + (between - fourth + 4);
+  } else {
+    assert between == 4 * quarter + (between - fourth);
+  }
+  assert between % 4 != 0;
+  var hundreds := between / 400;
+  assert between % 400 == between - 400 * hundreds;
+  assert between % 400 != 0;
+}
+
+lemma NetworkFirstLeapYear(year: int)
+  requires year >= 0
+  ensures year <= networkLeapYearFrom(year) <= year + 7 && networkLeapYear(networkLeapYearFrom(year))
+{
+  var fourth := year + remainder_network(4 - remainder_network(year, 4), 4);
+  NetworkNextFourthYear(year, fourth);
+  if !networkLeapYear(fourth) {
+    NetworkYearAfterACenturyIsLeap(fourth);
+  }
+}
+
+lemma NetworkNoLeapYearBefore(year: int, between: int)
+  requires 0 <= year <= between < networkLeapYearFrom(year)
+  ensures !networkLeapYear(between)
+{
+  var fourth := year + remainder_network(4 - remainder_network(year, 4), 4);
+  NetworkNextFourthYear(year, fourth);
+  if between != fourth {
+    NetworkOnlyFourthYearsAreLeap(fourth, between);
+  }
+}
+
 lemma NetworkLeapYearFromIsTheFirst(year: int)
   requires year >= 0
   ensures year <= networkLeapYearFrom(year) <= year + 7 && networkLeapYear(networkLeapYearFrom(year))
   ensures forall between :: year <= between < networkLeapYearFrom(year) ==> !networkLeapYear(between)
 {
-  NetworkRemainderOfNatural(year, 4);
-  NetworkRemainderOfNatural(4 - year % 4, 4);
-  var fourth := year + (4 - year % 4) % 4;
-  assert fourth % 4 == 0;
-  assert (fourth + 4) % 4 == 0;
-  if fourth % 100 == 0 {
-    assert (fourth + 4) % 100 == 4;
-  }
-  NetworkLeapYearOfNatural(fourth);
-  NetworkLeapYearOfNatural(fourth + 4);
+  NetworkFirstLeapYear(year);
   forall between | year <= between < networkLeapYearFrom(year)
     ensures !networkLeapYear(between)
   {
-    NetworkLeapYearOfNatural(between);
-    if between < fourth {
-      assert between % 4 != 0;
-    } else if between > fourth {
-      assert between < fourth + 4;
-      assert between % 4 != 0;
-    }
+    NetworkNoLeapYearBefore(year, between);
   }
 }
 

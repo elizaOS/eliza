@@ -106,7 +106,9 @@ This record is the one owner of an account's identities and of the unique
 subject index. A proven address is kept on the identity row that proved it,
 so unlinking that identity releases the address in the same delete.
 `identity/signInMethods` checks the review, the step-up and the proof of the
-new identity, then applies `link` or `unlink` here. An identity held by
+new identity, then applies `link` or `unlink` here. A native Google connect
+on the Google mount applies `link` for the proven address of an account that
+has no Google identity (`federatedSignIn`). An identity held by
 another account answers `409 identity_in_use`; one this account already holds
 answers success and changes nothing; removing the last one answers `409
 last_method`.

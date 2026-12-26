@@ -112,7 +112,7 @@ public final class StorageCatalog {
   }
   String selection=selection(category);
   try(Cursor cursor=resolver.query(collection(category),new String[]{MediaStore.MediaColumns.SIZE},selection==null?VISIBLE:selection+" AND "+VISIBLE,selection==null?null:DOCUMENT_TYPES,null)){
-   if(cursor==null)throw new IllegalStateException("Media provider unavailable");
+   if(cursor==null)throw new java.io.IOException("Media provider unavailable");
    long bytes=0;while(cursor.moveToNext())if(!cursor.isNull(0))bytes+=Math.max(0,cursor.getLong(0));
    out.put("count",cursor.getCount());out.put("bytes",bytes);
   }

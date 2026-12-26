@@ -87,6 +87,14 @@ identity of a kind the account already holds, answers `409 identity_in_use`;
 one this account holds answers success and changes nothing. `LinkIdentity`
 is `accounts`' `link`, applied in the same transaction.
 
+One path outside this list also adds a method: a signed-in device that
+connects Google mail and calendar for its account's own proven address. It
+needs no review, because Google already signs in to that account by the same
+address. It links only a first Google identity, never one another account
+holds, and its answer says that a sign-in method was added
+([Google sign-in](./federatedSignIn.md)). The new method is in the next list,
+where the person can remove it.
+
 ```quint
 pure def phoneProof(c: C::Challenge, userId: str): LinkProof =
   if (C::provesPhoneFor(c, userId)) ProvenThisAttempt else Unproven({ refusal: C::verifyRefusal(c) })

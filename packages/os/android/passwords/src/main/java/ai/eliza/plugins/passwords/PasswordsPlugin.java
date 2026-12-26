@@ -37,6 +37,7 @@ import org.json.JSONObject;
 @CapacitorPlugin(name = "ElizaPasswords")
 public class PasswordsPlugin extends Plugin {
   private static final SecureRandom RANDOM = new SecureRandom();
+  private static final int MAX_PASSAGES = 200;
   private long unlockTicket;
   private View clipboardView;
   private final ViewTreeObserver.OnWindowFocusChangeListener clipboardFocus = focused -> {
@@ -207,7 +208,7 @@ public class PasswordsPlugin extends Plugin {
   private void showCardEditor(PluginCall call, long originalTicket, Object ownerMonitor,
       BooleanSupplier stillCurrent) {
     PasswordEditorPolicy.Request request;
-    try { request = PasswordEditorPolicy.admit(call.getData().keys(), call.getData().opt("entryId"), call.getData().opt("expectedRevision")); }
+    try { request = PasswordEditorPolicy.admit(call.getData().keys(), call.getData().opt("entryId"), call.getData().opt("expectedRevision"), call.getData().opt("draft")); }
     catch (IllegalArgumentException invalid) { call.reject("Editor does not accept draft fields", "invalid"); return; }
     PasswordVaultAccess access = vault(call); if (access == null) return;
     Activity activity = getActivity();
@@ -253,6 +254,38 @@ public class PasswordsPlugin extends Plugin {
       result.put("replacementCount", redacted.replacementCount());
       call.resolve(result);
     } catch (Exception failure) { fail(call, failure); }
+  }
+
+  // spec/os/android/passwords/vault.md, "Page text matches a saved secret exactly, and my own words also match it loosely near a password cue"
+  @PluginMethod public void redactKnownSecretsIn(PluginCall call) {
+    PasswordVaultAccess access = vault(call); if (access == null) return;
+    List<KnownSecretRedactor.Passage> passages = passages(call.getData().optJSONArray("passages"));
+    if (passages == null) { call.reject("Text is required", "invalid"); return; }
+    try {
+      JSArray out = new JSArray();
+      for (KnownSecretRedactor.RedactionResult redacted : access.redactKnownSecrets(access.ticket(), passages)) {
+        JSObject item = new JSObject();
+        item.put("redacted", redacted.redacted());
+        item.put("replacementCount", redacted.replacementCount());
+        out.put(item);
+      }
+      JSObject result = new JSObject();
+      result.put("passages", out);
+      call.resolve(result);
+    } catch (Exception failure) { fail(call, failure); }
+  }
+
+  private static List<KnownSecretRedactor.Passage> passages(JSONArray asked) {
+    if (asked == null || asked.length() == 0 || asked.length() > MAX_PASSAGES) return null;
+    List<KnownSecretRedactor.Passage> passages = new ArrayList<>();
+    for (int i = 0; i < asked.length(); i++) {
+      JSONObject item = asked.optJSONObject(i);
+      Object text = item == null ? null : item.opt("text"), source = item == null ? null : item.opt("source");
+      boolean ownWords = "own-words".equals(source);
+      if (!(text instanceof String) || !(ownWords || "page".equals(source))) return null;
+      passages.add(new KnownSecretRedactor.Passage((String) text, ownWords));
+    }
+    return passages;
   }
 
   /** Allowlisted metadata only; built field by field so a stored secret can never be copied out. */
@@ -320,7 +353,7 @@ public class PasswordsPlugin extends Plugin {
    */
   @PluginMethod public void openEditor(PluginCall call) {
     PasswordEditorPolicy.Request request;
-    try { request = PasswordEditorPolicy.admit(call.getData().keys(), call.getData().opt("entryId"), call.getData().opt("expectedRevision")); }
+    try { request = PasswordEditorPolicy.admit(call.getData().keys(), call.getData().opt("entryId"), call.getData().opt("expectedRevision"), call.getData().opt("draft")); }
     catch (IllegalArgumentException invalid) { call.reject("Editor does not accept draft fields", "invalid"); return; }
     PasswordVaultAccess access = vault(call); if (access == null) return;
     Activity activity = getActivity();
