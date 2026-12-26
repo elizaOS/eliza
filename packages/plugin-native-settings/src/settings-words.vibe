@@ -1,0 +1,49 @@
+// spec/nativeSettings/index.md, "Story: Adjust the device settings from the local overlay"; spec/nativeSettings/index.md, "A setting write is admitted by its current capability and valid level"
+
+const settingsWords: ReadonlyMap<string, string> = new Map([
+  ["accounts", "accounts"],
+  ["wifi", "wifi"],
+  ["bluetooth", "bluetooth"],
+  ["mobile", "mobile"],
+  ["airplane", "airplane"],
+  ["location", "location"],
+  ["display", "display"],
+  ["sound", "sound"],
+  ["battery", "battery"],
+  ["about", "about"],
+  ["developer", "developer"],
+  ["notifications", "notifications"],
+  ["privacy", "privacy"],
+  ["default_apps", "default-apps"],
+  ["defaultapps", "default-apps"],
+  ["dnd", "dnd"],
+  ["write_settings", "write-settings"],
+  ["writesettings", "write-settings"],
+  ["home", "home"],
+  ["reported", "reported"],
+  ["unknown", "unknown"],
+  ["failed", "failed"],
+  ["not_allowed", "not-allowed"],
+  ["notallowed", "not-allowed"],
+  ["opened", "Opened"],
+  ["music", "music"],
+  ["ring", "ring"],
+  ["alarm", "alarm"],
+  ["notification", "notification"],
+  ["system", "system"],
+  ["voice_call", "voiceCall"],
+  ["voicecall", "voiceCall"],
+])
+
+export function readSettingsWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return settingsWords.get(folded) ?? settingsWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
