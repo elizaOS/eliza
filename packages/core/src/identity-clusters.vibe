@@ -36,23 +36,36 @@ function getIdentityClusterResolver(
   return serviceOf(runtime, relationshipsServiceKey)
 }
 
+function normalizeRelatedEntityIds(entityId: UUID, related: unknown): UUID[] {
+  const out = new Set<UUID>([entityId])
+  if (Array.isArray(related)) {
+    for (const item of related) {
+      if (typeof item === "string" && item.trim().length > 0) {
+        out.add(item as UUID)
+      }
+    }
+  }
+  return Array.from(out)
+}
+
 effect function getRelatedEntityIds(
   runtime: IAgentRuntime,
   entityId: UUID,
 ) {
   const resolver = getIdentityClusterResolver(runtime)
-  if (!resolver?.getMemberEntityIds) {
+  if (!resolver || typeof resolver.getMemberEntityIds !== "function") {
     return [entityId]
   }
   const getMemberEntityIds = resolver.getMemberEntityIds.bind(resolver)
 
   const key = `identity-cluster:${runtime.agentId}:${entityId}`
-  return try foreign(() =>
+  const cached = try foreign(() =>
     memoizeTurnWork(key, () =>
       runDetached(effect {
         const relatedEntityIds = try foreign(() => getMemberEntityIds(entityId))
-        return Array.from(new Set([entityId, ...relatedEntityIds]))
+        return normalizeRelatedEntityIds(entityId, relatedEntityIds)
       })))
+  return [...cached]
 }
 
 export const getRelatedEntityIdsPromise = promised(getRelatedEntityIds)
@@ -88,10 +101,10 @@ effect function verifiedClusterIds(runtime: IAgentRuntime, entityId: UUID) {
   }
 
   const resolver = getIdentityClusterResolver(runtime)
-  if (!resolver?.getVerifiedMemberEntityIds) return [entityId]
+  if (!resolver || typeof resolver.getVerifiedMemberEntityIds !== "function") return [entityId]
   const getVerifiedMemberEntityIds = resolver.getVerifiedMemberEntityIds.bind(resolver)
   const relatedEntityIds = try foreign(() => getVerifiedMemberEntityIds(entityId))
-  return Array.from(new Set([entityId, ...relatedEntityIds]))
+  return normalizeRelatedEntityIds(entityId, relatedEntityIds)
 }
 
 export effect function getVerifiedRelatedEntityIds(
@@ -99,7 +112,8 @@ export effect function getVerifiedRelatedEntityIds(
   entityId: UUID,
 ) {
   const key = `verified-identity-cluster:${runtime.agentId}:${entityId}`
-  return try foreign(() => memoizeTurnWork(key, () => runDetached(verifiedClusterIds(runtime, entityId))))
+  const cached = try foreign(() => memoizeTurnWork(key, () => runDetached(verifiedClusterIds(runtime, entityId))))
+  return [...cached]
 }
 
 export const getVerifiedRelatedEntityIdsPromise = promised(getVerifiedRelatedEntityIds)
@@ -124,11 +138,12 @@ effect function resolvePrimaryEntityId(
   entityId: UUID,
 ) {
   const resolver = getIdentityClusterResolver(runtime)
-  if (!resolver?.resolvePrimaryEntityId) {
+  if (!resolver || typeof resolver.resolvePrimaryEntityId !== "function") {
     return entityId
   }
   const resolvePrimary = resolver.resolvePrimaryEntityId.bind(resolver)
-  return try foreign(() => resolvePrimary(entityId))
+  const resolved = try foreign(() => resolvePrimary(entityId))
+  return typeof resolved === "string" && resolved.trim().length > 0 ? resolved : entityId
 }
 
 export const resolvePrimaryEntityIdPromise = promised(resolvePrimaryEntityId)
