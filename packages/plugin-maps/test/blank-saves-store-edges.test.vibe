@@ -1,6 +1,6 @@
 // spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
 import { assert, it } from "@effect/vitest"
-import { mapsSavesId, mapsSavesText, mapsSavesOwner, mapsSavesReceipt, mapsSavesRoot, mapsSavesSavedPlace, mapsSavesSavedPlaces } from "../src/saves.vibe"
+import { mapsSavesChanges, mapsSavesId, mapsSavesText, mapsSavesOwner, mapsSavesReceipt, mapsSavesRoot, mapsSavesSavedPlace, mapsSavesSavedPlaces } from "../src/saves.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mapsSavesText("\u200b"), undefined)
@@ -30,11 +30,29 @@ it("list and remove no saved place with blank-rendering edges", () => {
   assert.strictEqual(mapsSavesRoot(" /tmp/maps "), "/tmp/maps")
   assert.strictEqual(mapsSavesRoot("/tmp/\u200b"), undefined)
   assert.strictEqual(mapsSavesRoot("\u200b"), undefined)
-  const saved = { id: "maps-place:1", ownerEntityId: "owner-1", place: { provider: "eliza-cloud", providerPlaceId: "place-1", name: "\u200bCafe\u200b", coordinates: { latitude: 1, longitude: 2 } }, label: "\u200bHome\u200b", createdAt: "2026-12-17T00:00:00.000Z", updatedAt: "2026-12-17T00:00:00.000Z" }
-  assert.deepStrictEqual(mapsSavesSavedPlace(saved as never)?.label, "Home")
-  assert.deepStrictEqual(mapsSavesSavedPlace(saved as never)?.place.name, "Cafe")
+  // Interior segments must be visible-exact, not merely non-blank.
+  assert.strictEqual(mapsSavesRoot("/tmp/\u200bmaps"), undefined)
+  assert.strictEqual(mapsSavesRoot("/tmp/maps\u200b"), undefined)
+  assert.strictEqual(mapsSavesRoot("/tmp/ maps"), undefined)
+  assert.strictEqual(mapsSavesRoot("/tmp/my maps"), "/tmp/my maps")
+  const saved = { id: "maps-place:1", ownerEntityId: "owner-1", place: { provider: "eliza-cloud", providerPlaceId: "place-1", name: "Cafe", coordinates: { latitude: 1, longitude: 2 } }, label: "Home", createdAt: "2026-12-17T00:00:00.000Z", updatedAt: "2026-12-17T00:00:00.000Z" }
+  // Stored rows come back verbatim; a blank-edged name/label refuses the
+  // row instead of being edge-cleaned on read.
+  assert.deepStrictEqual(mapsSavesSavedPlace(saved as never), saved)
+  assert.strictEqual(mapsSavesSavedPlace({ ...saved, label: "\u200bHome\u200b" } as never), undefined)
+  assert.strictEqual(mapsSavesSavedPlace({ ...saved, place: { ...saved.place, name: "\u200bCafe\u200b" } } as never), undefined)
   assert.strictEqual(mapsSavesSavedPlace({ ...saved, id: "\u200bmaps-place:1" } as never), undefined)
-  assert.deepStrictEqual(mapsSavesSavedPlaces("owner-1", [saved, saved, { ...saved, id: "maps-place:2", ownerEntityId: "\u200bowner-1" }] as never).map((place) => place.id), ["maps-place:1"])
+  // Load refuses whole rather than filtering: a duplicate, foreign-owner,
+  // or blank-edged row must not disappear from the loaded state that the
+  // next commit persists.
+  assert.deepStrictEqual(mapsSavesSavedPlaces("owner-1", [saved] as never)?.map((place) => place.id), ["maps-place:1"])
+  assert.strictEqual(mapsSavesSavedPlaces("owner-1", [saved, saved] as never), undefined)
+  assert.strictEqual(mapsSavesSavedPlaces("owner-1", [{ ...saved, id: "maps-place:2", ownerEntityId: "\u200bowner-1" }] as never), undefined)
+  assert.strictEqual(mapsSavesSavedPlaces("owner-1", [{ ...saved, id: "maps-place:2", ownerEntityId: "owner-2" }] as never), undefined)
+  const change = { key: "key-1", digest: "digest-1", mutationId: "mutation-1", committedAt: "2026-12-17T00:00:00.000Z", result: saved }
+  assert.deepStrictEqual(mapsSavesChanges("owner-1", [change] as never), [change])
+  assert.strictEqual(mapsSavesChanges("owner-1", [{ ...change, key: "\u200bkey-1" }] as never), undefined)
+  assert.strictEqual(mapsSavesChanges("owner-1", [{ ...change, result: { ...saved, ownerEntityId: "owner-2" } }] as never), undefined)
   assert.strictEqual(mapsSavesReceipt({ receiptId: "maps:save:1", operation: "\u200bmaps.saved-place.save", resource: { kind: "maps.saved-place", id: "maps-place:1" }, artifacts: [], idempotency: { key: "key-1", replayed: false }, observedAt: "2026-12-17T00:00:00.000Z", outcome: "applied" } as never), undefined)
 })
 
@@ -80,4 +98,3 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mapsSavesText("a\uFE0F\u0301\u034F"), "a\uFE0F")
   assert.strictEqual(mapsSavesText("e\u0301\uFE0F"), "e\u0301\uFE0F")
 })
-mapsSavesOwner, mapsSavesReceipt, mapsSavesRoot, mapsSavesSavedPlace, mapsSavesSavedPlaces

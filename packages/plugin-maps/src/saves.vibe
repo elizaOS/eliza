@@ -286,38 +286,53 @@ export function mapsSavesOwner(ownerEntityId: string): string | undefined {
 export function mapsSavesRoot(root: string): string | undefined {
   const trimmed = root.trim()
   if (mapsSavesText(trimmed) !== trimmed) return undefined
+  // Every segment must be visible-exact, not merely non-blank: an interior
+  // segment like "\u200bmaps" would otherwise be read and written under an
+  // invisible spelling of the directory.
   const segments = trimmed.split("/")
-  return segments.some((segment) => segment !== "" && segment !== "." && segment !== ".." && mapsSavesText(segment) === undefined)
+  return segments.some((segment) => segment !== "" && segment !== "." && segment !== ".." && mapsSavesText(segment) !== segment)
     ? undefined
     : trimmed
 }
 
+// Stored places are read back verbatim or not at all: edge-cleaning a
+// stored name/label, or filtering a row out on load, would let the next
+// commit persist that rewrite/deletion over the stored data. Any
+// non-exact, foreign-owner, or duplicate row therefore refuses the whole
+// load (existing data is not replaced) instead of being dropped.
 export function mapsSavesPlace(place: AgentPlaceRef): AgentPlaceRef | undefined {
   if (mapsSavesId(place.provider) !== place.provider) return undefined
   if (mapsSavesId(place.providerPlaceId) !== place.providerPlaceId) return undefined
-  const name = mapsSavesText(place.name)
-  if (name === undefined) return undefined
-  return { ...place, name }
+  if (mapsSavesText(place.name) !== place.name) return undefined
+  return place
 }
 
 export function mapsSavesSavedPlace(saved: AgentSavedPlace): AgentSavedPlace | undefined {
   if (mapsSavesId(saved.id) !== saved.id) return undefined
   if (mapsSavesId(saved.ownerEntityId) !== saved.ownerEntityId) return undefined
-  const place = mapsSavesPlace(saved.place)
-  const label = mapsSavesText(saved.label)
-  if (place === undefined || label === undefined) return undefined
+  if (mapsSavesPlace(saved.place) === undefined) return undefined
+  if (mapsSavesText(saved.label) !== saved.label) return undefined
   if (mapsSavesId(saved.createdAt) !== saved.createdAt || mapsSavesId(saved.updatedAt) !== saved.updatedAt) return undefined
-  return { ...saved, place, label }
+  return saved
 }
 
-export function mapsSavesSavedPlaces(ownerEntityId: string, savedPlaces: readonly AgentSavedPlace[]): AgentSavedPlace[] {
+export function mapsSavesSavedPlaces(ownerEntityId: string, savedPlaces: readonly AgentSavedPlace[]): AgentSavedPlace[] | undefined {
   const seen = new Set<string>()
-  return savedPlaces.flatMap((saved) => {
-    if (seen.has(saved.id)) return []
+  for (const saved of savedPlaces) {
+    if (seen.has(saved.id)) return undefined
     seen.add(saved.id)
-    const visible = mapsSavesSavedPlace(saved)
-    return visible === undefined || visible.ownerEntityId !== ownerEntityId ? [] : [visible]
-  })
+    if (mapsSavesSavedPlace(saved) === undefined || saved.ownerEntityId !== ownerEntityId) return undefined
+  }
+  return [...savedPlaces]
+}
+
+export function mapsSavesChanges(ownerEntityId: string, changes: readonly Change[]): Change[] | undefined {
+  for (const change of changes) {
+    if (mapsSavesSavedPlace(change.result) === undefined || change.result.ownerEntityId !== ownerEntityId) return undefined
+    if (mapsSavesId(change.key) !== change.key || mapsSavesId(change.digest) !== change.digest) return undefined
+    if (mapsSavesId(change.mutationId) !== change.mutationId || mapsSavesId(change.committedAt) !== change.committedAt) return undefined
+  }
+  return [...changes]
 }
 
 export function mapsSavesReceipt(receipt: AppliedEffectReceipt): AppliedEffectReceipt | undefined {
@@ -411,25 +426,20 @@ export function agentSaves(store: AgentSavedPlaceStore) {
     if (stored === undefined) return { revision: undefined, saves: { version: 1, ownerEntityId, savedPlaces: [], changes: [] } }
     const decoded = try mapError(decodeSaves(stored.text), () => storage("Saved places could not be read. Existing data has not been replaced."))
     if (decoded.ownerEntityId !== ownerEntityId) throw storage("Saved-place owner binding is invalid.")
-    const saves: Saves = {
-      ...decoded,
-      savedPlaces: mapsSavesSavedPlaces(ownerEntityId, decoded.savedPlaces),
-      changes: decoded.changes.flatMap((change) => {
-        const result = mapsSavesSavedPlace(change.result)
-        if (result === undefined || result.ownerEntityId !== ownerEntityId) return []
-        if (mapsSavesId(change.key) !== change.key || mapsSavesId(change.digest) !== change.digest) return []
-        if (mapsSavesId(change.mutationId) !== change.mutationId || mapsSavesId(change.committedAt) !== change.committedAt) return []
-        return [{ ...change, result }]
-      }),
-    }
-    return { revision: stored.revision, saves }
+    // Refuse the whole load rather than filtering rows out: save/remove
+    // commit the loaded state back, so a filtered load would persist the
+    // deletion of every row that failed the check.
+    if (mapsSavesSavedPlaces(ownerEntityId, decoded.savedPlaces) === undefined) throw storage("Saved places could not be read. Existing data has not been replaced.")
+    if (mapsSavesChanges(ownerEntityId, decoded.changes) === undefined) throw storage("Saved places could not be read. Existing data has not been replaced.")
+    return { revision: stored.revision, saves: decoded }
   }
 
   effect function save(ownerEntityId: string, place: AgentPlaceRef, label?: string, idempotencyKey?: string): SaveOutcome!MapsFailure {
     const name = label?.trim() || place.name
-    if (!boundedText(name, 120)) throw new MapsFailure({ code: "invalid-response", message: "A saved-place name is required." })
+    if (!boundedText(name, 120) || mapsSavesText(name) !== name) throw new MapsFailure({ code: "invalid-response", message: "A saved-place name is required." })
+    if (mapsSavesPlace(place) === undefined) throw new MapsFailure({ code: "invalid-response", message: "The saved place is invalid." })
     const explicit = idempotencyKey?.trim()
-    if (explicit !== undefined && (explicit === "" || explicit.length > 200)) throw new MapsFailure({ code: "invalid-response", message: "The idempotency key is invalid." })
+    if (explicit !== undefined && (explicit === "" || explicit.length > 200 || mapsSavesId(explicit) !== explicit)) throw new MapsFailure({ code: "invalid-response", message: "The idempotency key is invalid." })
     const digest = try mapError(tryPromise(() => sha256(JSON.stringify({ place, label: name }))), () => storage("Saved places could not be read."))
     const key = explicit ?? `maps-save:${digest}`
     const id = `maps-place:${try mapError(tryPromise(() => sha256(JSON.stringify([ownerEntityId, place.provider, place.providerPlaceId]))), () => storage("Saved places could not be read."))}`
