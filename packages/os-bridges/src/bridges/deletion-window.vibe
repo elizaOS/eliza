@@ -152,7 +152,7 @@ const WireEntry = Schema.Struct({
     threadId: Schema.optionalKey(Schema.Unknown),
   })),
   original: Schema.optionalKey(Titled),
-})
+}).check(Schema.makeFilter((entry) => entry.expiresAt === undefined || entry.deadline === undefined || entry.expiresAt === entry.deadline.expiresAt))
 schema WireOrigin { kind: "event" | "reminder"; id: string }
 const WirePending = Schema.Struct({ pending: Schema.Array(WireEntry), deletedNoteOrigins: Schema.optionalKey(Schema.Array(WireOrigin)) })
 const WireReceipt = Schema.Struct({ phase: Schema.Literals(WIRE_PHASES) })
