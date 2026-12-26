@@ -37,7 +37,7 @@ module node {
     }
     const target = path.join(current, parts[parts.length - 1] ?? "")
     const leaf = await lstat(target).catch(() => undefined)
-    return { target, facts: { realInside: inside(base, current), parentIsLink, parentIsFile, leafIsLink: leaf?.isSymbolicLink() === true } }
+    return { target, facts: { realInside: inside(base, current), parentIsLink, parentIsFile, leafIsLink: leaf?.isSymbolicLink() === true || (leaf?.isFile() === true && leaf.nlink > 1) } }
   }
 
   export async function readTarget(target: string, encoding: "utf8" | "base64"): Promise<string> {
@@ -50,6 +50,7 @@ module node {
       ? open(target, flags | constants.O_CREAT | constants.O_EXCL).catch((raced: unknown) => code(raced) === "EEXIST" ? open(target, flags) : Promise.reject(raced))
       : Promise.reject(error))
     try {
+      if ((await handle.stat()).nlink > 1) throw new Error("workspace write refuses a multiply-linked file")
       await handle.truncate(0)
       await handle.writeFile(content, encoding)
     } finally {
