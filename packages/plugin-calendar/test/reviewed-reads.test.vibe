@@ -38,6 +38,16 @@ it.effect('Share only the exact current Calendar information I reviewed (spec/ca
         operation: { type: "calendar_read_selected", target: { sourceId: selected.accountId, sourceRevision: selected.sourceRevision, eventId: selected.id, revision: selected.revision } }, record },
     })
     assert.strictEqual((try run({ ...read, name: "plumber" })).summary, "The selected event does not match the requested name. Nothing was shared or changed.")
+    const accented = { ...record, fields: { ...fields, title: "Café lunch" } }
+    controls.result = accented
+    assert.strictEqual((try run({ ...read, name: "cafe" })).status, "succeeded")
+    assert.strictEqual((try run({ ...read, name: "cafe lunch" })).status, "succeeded")
+    assert.strictEqual((try run({ ...read, name: "cafe dinner" })).summary, "The selected event does not match the requested name. Nothing was shared or changed.")
+    controls.result = { ...record, fields: { ...fields, title: "Straße run" } }
+    assert.strictEqual((try run({ ...read, name: "strasse" })).status, "succeeded")
+    controls.result = { ...record, fields: { ...fields, title: "Cafe lunch" } }
+    assert.strictEqual((try run({ ...read, name: "café" })).status, "succeeded")
+    controls.result = record
     const refusedSummary = "The event was not shared. Its selection, access or review changed; nothing was changed."
     controls.feedComplete = false
     assert.strictEqual((try run()).summary, refusedSummary)
