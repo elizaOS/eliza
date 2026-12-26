@@ -1,0 +1,67 @@
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
+import { assert, describe, it } from "@effect/vitest"
+import { mergeDbSettingsPromise } from "../src/provisioning.vibe"
+import type { Agent, Character } from "../src/types/agent.vibe"
+import type { IDatabaseAdapter } from "../src/types/database.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const agentId = "00000000-0000-4000-8000-000000000001" as UUID
+
+function adapterWith(agent: Agent): IDatabaseAdapter {
+  return {
+    getAgentsByIds: () => Promise.resolve([agent]),
+  } as unknown as IDatabaseAdapter
+}
+
+describe("mergeDbSettings", () => {
+  it("keeps database secrets when the stored agent has no settings", async () => {
+    const character: Character = {
+      name: "Agent",
+      settings: { secrets: { B: "character-settings-b", C: "character-settings-c" } },
+      secrets: { C: "character-top-c", D: "" },
+    }
+    const merged = await mergeDbSettingsPromise(
+      character,
+      adapterWith({
+        createdAt: 0,
+        updatedAt: 0,
+        secrets: { A: "db-a", B: "db-b" },
+      }),
+      agentId,
+    )
+    assert.deepStrictEqual(merged.secrets, {
+      A: "db-a",
+      B: "character-settings-b",
+      C: "character-top-c",
+    })
+    assert.deepStrictEqual(merged.settings?.secrets, merged.secrets)
+    assert.notStrictEqual(merged.settings?.secrets, merged.secrets)
+  })
+
+  it("applies one secret precedence and never lets an empty value erase a secret", async () => {
+    const character: Character = {
+      name: "Agent",
+      settings: { secrets: { C: "character-settings-c", D: "character-settings-d" } },
+      secrets: { D: "", E: "character-top-e" },
+    }
+    const merged = await mergeDbSettingsPromise(
+      character,
+      adapterWith({
+        createdAt: 0,
+        updatedAt: 0,
+        settings: {
+          secrets: { A: "db-settings-a", B: "db-settings-b", C: "db-settings-c" },
+        },
+        secrets: { B: "db-top-b", C: "db-top-c" },
+      }),
+      agentId,
+    )
+    assert.deepStrictEqual(merged.secrets, {
+      A: "db-settings-a",
+      B: "db-top-b",
+      C: "character-settings-c",
+      D: "character-settings-d",
+      E: "character-top-e",
+    })
+  })
+})
