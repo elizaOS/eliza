@@ -129,6 +129,24 @@ effect function machineOf(start: LocalModels) {
 
 const failed = (model: CatalogModel, reason: string) => new DownloadFailed({ model: model.name, reason })
 
+export const bundleManifestLimit = 1_048_576
+
+export function manifestTextWithinLimit(chunks: readonly Uint8Array[], limit: number = bundleManifestLimit): string | undefined {
+  const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0)
+  if (total > limit) return undefined
+  const bytes = new Uint8Array(total)
+  let at = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, at)
+    at += chunk.byteLength
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  } catch {
+    return undefined
+  }
+}
+
 effect function presence(fs: FileSystem.FileSystem, path: Path.Path, directory: string, list: readonly InstalledFile[]) {
   for (const file of list) {
     const info = try read(fs.stat(path.join(directory, file.path)))
@@ -163,7 +181,16 @@ effect function fetchPlan(http: HttpClient.HttpClient, model: CatalogModel) {
   if (source.kind === "pinned") return { files: source.files, evalsPassed: true }
   const response = (http.execute(HttpClientRequest.get(source.manifestUrl)) catch effect () => { throw failed(model, "the manifest is unreachable") })
   if (response.status !== 200) throw failed(model, `the manifest answered ${response.status}`)
-  const text = (response.text catch effect () => { throw failed(model, "the manifest did not arrive whole") })
+  const chunks: Uint8Array[] = []
+  let received = 0
+  Stream.runForEachWhile(response.stream, effect (chunk: Uint8Array) => {
+    received += chunk.byteLength
+    if (received > bundleManifestLimit) return false
+    chunks.push(chunk)
+    return true
+  }) catch effect () => { throw failed(model, "the manifest did not arrive whole") }
+  const text = manifestTextWithinLimit(chunks)
+  if (text === undefined) throw failed(model, "the manifest is larger than a bundle manifest may be")
   const manifest = (decodeManifest(text) catch effect () => { throw failed(model, "the manifest is malformed") })
   const digests = new Map<string, string>()
   for (const entry of Object.values(manifest.files).flat()) {

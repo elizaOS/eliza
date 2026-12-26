@@ -13,7 +13,7 @@ import { instances, modelOf } from "../gen/localInference__models.effect.vibe"
 import { curatedModels, type Catalog, type CatalogId } from "../src/catalog.vibe"
 import { embedText } from "../src/embeddings.vibe"
 import { EngineFailed, InferenceEngine, type InstalledModel, type PiiBatchScanRequest, type PiiDetectedSpan, type PiiScanRequest } from "../src/engine.vibe"
-import { openLocalModels, type LocalModelsApi } from "../src/models.vibe"
+import { bundleManifestLimit, manifestTextWithinLimit, openLocalModels, type LocalModelsApi } from "../src/models.vibe"
 import { createLocalPiiRecognizer, isLocalPiiEnabled, isLocalPiiLoaded, LOCAL_PII_REDACTION_ENABLED_SETTING, PII_ROUTER_ENABLED_SETTING, setLocalPiiEnabled } from "../src/pii.vibe"
 import { localInferencePlugin, localInferenceProvider } from "../src/plugin.vibe"
 import { endOfTurnPath, localInferenceRoutes } from "../src/routes.vibe"
@@ -890,4 +890,12 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
 
     try promise(() => Promise.resolve(plugin.dispose?.()))
   }
+})
+
+it.effect('A bundle manifest is read only within its bound (spec/localInference/models.md, "A download is installed only when every file matches its published digest")', effect () => {
+  const encoder = new TextEncoder()
+  assert.equal(manifestTextWithinLimit([encoder.encode("{\"id\":"), encoder.encode("\"run476\"}")], 16), "{\"id\":\"run476\"}")
+  assert.equal(manifestTextWithinLimit([encoder.encode("x".repeat(17))], 16), undefined)
+  assert.equal(manifestTextWithinLimit([new Uint8Array([0xff])], 16), undefined)
+  assert.isTrue(bundleManifestLimit >= 65_536)
 })
