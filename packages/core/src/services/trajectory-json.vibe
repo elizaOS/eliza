@@ -30,10 +30,41 @@ function sanitizeTrajectoryJsonValueInternal(
 
   if (value instanceof Date) return value.toJSON()
   if (value instanceof Error) {
-    return sanitizeTrajectoryJsonValueInternal(
-      { name: value.name, message: value.message, stack: value.stack },
-      state,
-    )
+    if (state.seen.has(value)) return "[Circular]"
+    state.seen.add(value)
+    const output: Record<string, JsonValue> = {}
+    defineOwnValue(output, "name", toWellFormedUnicode(value.name))
+    defineOwnValue(output, "message", toWellFormedUnicode(value.message))
+    if (value.stack !== undefined) {
+      defineOwnValue(output, "stack", toWellFormedUnicode(value.stack))
+    }
+    for (const [key, entry] of Object.entries(value)) {
+      if (
+        key === "name"
+        || key === "message"
+        || key === "stack"
+        || key === "cause"
+        || key === "errors"
+      ) {
+        continue
+      }
+      const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
+      if (sanitized !== undefined) defineOwnValue(output, key, sanitized)
+    }
+    const aggregateErrors = (value as { errors?: unknown }).errors
+    if (Array.isArray(aggregateErrors)) {
+      const sanitized = sanitizeTrajectoryJsonValueInternal(
+        aggregateErrors,
+        state,
+      )
+      if (sanitized !== undefined) defineOwnValue(output, "errors", sanitized)
+    }
+    if (value.cause !== undefined) {
+      const sanitized = sanitizeTrajectoryJsonValueInternal(value.cause, state)
+      if (sanitized !== undefined) defineOwnValue(output, "cause", sanitized)
+    }
+    state.seen.delete(value)
+    return output
   }
   if (value instanceof RegExp) {
     return toWellFormedUnicode(value.toString())
