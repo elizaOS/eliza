@@ -104,7 +104,7 @@ export effect function readCurrentDeviceLocation(client: LocationClient, options
       !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) {
     throw new NativeLocationRejected()
   }
-  return { ...reading, precise: reading.precise && grant === "PreciseLocation" }
+  return { ...reading, precise: reading.precise === true && grant === "PreciseLocation" }
 }
 
 export effect function watchDeviceLocation(
