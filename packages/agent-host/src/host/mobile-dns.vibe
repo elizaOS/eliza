@@ -15,8 +15,10 @@ module node {
     return process.platform === "android" ? "NativeAndroid" : "OtherMobile"
   }
 
+  const isLocalhostName = (hostname: string): boolean => hostname.toLowerCase().replace(/\.$/, "") === "localhost"
+
   function nameOf(hostname: string): LookupName {
-    return isIP(hostname) !== 0 ? "AddressLiteral" : hostname === "localhost" ? "LoopbackName" : "ExternalName"
+    return isIP(hostname) !== 0 ? "AddressLiteral" : isLocalhostName(hostname) ? "LoopbackName" : "ExternalName"
   }
 
   function explicitLookup(resolver: dns.Resolver): typeof dns.lookup {
@@ -24,7 +26,7 @@ module node {
       const answer = (typeof options === "function" ? options : callback) as Answer
       const all = typeof options === "object" && options !== null && "all" in options && options.all === true
       if (lookupRoute("OtherMobile", nameOf(hostname)) === "NoLookup") {
-        const address = hostname === "localhost" ? "127.0.0.1" : hostname
+        const address = isLocalhostName(hostname) ? "127.0.0.1" : hostname
         const family = isIP(address)
         answer(null, all ? [{ address, family }] : address, family)
         return
