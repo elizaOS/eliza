@@ -23,14 +23,14 @@ module node {
   function scrubbed(value: unknown, text: string): unknown {
     if (typeof value === "string") return value.replaceAll(text, privateNotice)
     if (Array.isArray(value)) return value.map((item) => scrubbed(item, text))
-    if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubbed(item, text)]))
+    if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key.replaceAll(text, privateNotice), scrubbed(item, text)]))
     return value
   }
 
   const holds = (value: unknown, text: string): boolean =>
     typeof value === "string" ? value.includes(text)
       : Array.isArray(value) ? value.some((item) => holds(item, text))
-      : value !== null && typeof value === "object" ? Object.values(value).some((item) => holds(item, text))
+      : value !== null && typeof value === "object" ? Object.entries(value).some(([key, item]) => key.includes(text) || holds(item, text))
       : false
 
   async function scrubLogs(adapter: IDatabaseAdapter, record: ConversationRecord, text: string): Promise<number> {
