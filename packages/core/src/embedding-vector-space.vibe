@@ -40,6 +40,14 @@ export effect function identifyEmbeddingVector(
     )
   }
   if (previous === undefined) {
+    if (!Object.isExtensible(vector)) {
+      throw new ElizaError(
+        "Embedding representation cannot be recorded on a non-extensible vector",
+        {
+          code: "EMBEDDING_SPACE_INVALID",
+        },
+      )
+    }
     Object.defineProperty(vector, representation, { value: spaceId })
   }
   return vector
