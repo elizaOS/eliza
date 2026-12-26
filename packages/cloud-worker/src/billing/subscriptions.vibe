@@ -216,7 +216,12 @@ export effect function observeSubscription(tx: Tx, organizationId: string) {
   const billing = deployment.settings.billing
   const wrong = (problem: string) => new ProviderSubscriptionInvalid({ organizationId, problem })
   if (billing === undefined) throw wrong("billing is unconfigured")
-  const customerId = toText((try tx.query("SELECT customer_id FROM subscriptions WHERE key = $1", [organizationId]))[0]?.customer_id)
+  const rows = try tx.query(
+    "SELECT customer_id FROM subscriptions WHERE key = $1 AND customer_id IS NOT NULL UNION SELECT customer_id FROM cloud_checkout_customers WHERE organization_id = $1 AND customer_id IS NOT NULL",
+    [organizationId]
+  )
+  if (rows.length > 1) throw wrong("inconsistent provider customer pin")
+  const customerId = toText(rows[0]?.customer_id)
   if (customerId === undefined) throw wrong("no provider customer is pinned")
   const key = try deployment.secret(billing.secretKeyEnv)
   const catalog = (plan: PaidPlanKey, binding: typeof billing.plans.plus_monthly) => ({
