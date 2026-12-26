@@ -105,10 +105,10 @@ export async function runTurnEvaluators(runtime: AgentRuntime, message: Memory, 
       batches.set(entry.modelType, [...(batches.get(entry.modelType) ?? []), entry])
     }
   }
-  const mergedResults = new Map<string, unknown>()
+  const mergedResults = new Map<PreparedEvaluator, unknown>()
   for (const [modelType, group] of batches) {
     if (signal.aborted) return
-    if (group.length < 2 || !isTextGenerationModelType(modelType)) continue
+    if (group.length < 2 || new Set(group.map((entry) => entry.evaluator.name)).size !== group.length || !isTextGenerationModelType(modelType)) continue
     if (group.some((entry) => entry.evaluator.schema === undefined)) continue
     const properties: Record<string, JSONSchema> = {}
     const required: string[] = []
@@ -148,7 +148,7 @@ export async function runTurnEvaluators(runtime: AgentRuntime, message: Memory, 
       const record = asRecord(answered)
       if (record !== undefined) {
         for (const entry of group) {
-          if (Object.hasOwn(record, entry.evaluator.name)) mergedResults.set(entry.evaluator.name, record[entry.evaluator.name])
+          if (Object.hasOwn(record, entry.evaluator.name)) mergedResults.set(entry, record[entry.evaluator.name])
         }
       }
     } catch (error: unknown) {
@@ -160,8 +160,8 @@ export async function runTurnEvaluators(runtime: AgentRuntime, message: Memory, 
     try {
       if (entry.resolved && entry.evaluator.resolveOutput !== undefined) {
         await applyEvaluatorOutput(entry, entry.evaluator.resolveOutput(entry.prompted), "resolved", signal)
-      } else if (mergedResults.has(entry.evaluator.name)) {
-        await applyEvaluatorOutput(entry, mergedResults.get(entry.evaluator.name), "model", signal)
+      } else if (mergedResults.has(entry)) {
+        await applyEvaluatorOutput(entry, mergedResults.get(entry), "model", signal)
       } else {
         await runSingleModel(runtime, entry, signal)
       }
