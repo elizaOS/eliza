@@ -86,10 +86,12 @@ effect function settled(plan: Machine.Shape, plugin: string) {
   return state
 }
 
-function adapterOwned(error: unknown): boolean {
+function adapterOwned(error: unknown, seen = new Set<object>()): boolean {
   if (typeof error !== "object" || error === null) return false
+  if (seen.has(error)) return false
+  seen.add(error)
   if ("_tag" in error && error._tag === "PluginAdapterRequiresReload") return true
-  return "cause" in error && adapterOwned(error.cause)
+  return "cause" in error && adapterOwned(error.cause, seen)
 }
 
 function ownedActions(runtime: AgentRuntime, name: string): string[] {
@@ -196,12 +198,13 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
     const failed = try orDie(plan.send({ type: "failSwap", restored }))
     return failed.swap.tag === "RetireForRecovery" ? { kind: "restart", cause: "AgentCrashed" } : { kind: "settled", outcome: failed.lastSwap }
   }
+  const swapLock = Semaphore.makeUnsafe(1)
   return {
     runtime,
     routesByPlugin,
     routes: () => routesOf(routesByPlugin),
     allowed,
-    swap: effect (reload: PluginReload): SwapResult!! => {
+    swap: (reload: PluginReload): SwapResult!! => swapLock.withPermits(1)(effect {
       const next = reload.plugin
       if (!isAgentPlugin(next)) return { kind: "notLoaded", cause: "NotAPlugin" }
       if (next.name !== reload.packageName) return { kind: "notLoaded", cause: "Renamed" }
@@ -233,7 +236,7 @@ effect function loadPlan(runtime: AgentRuntime, input: ComposeInput) {
       }
       logger.info({ src: "agent", agentId: runtime.agentId, plugin: next.name, outcome: settledPlan.lastSwap.tag }, "Plugin swapped")
       return { kind: "settled", outcome: settledPlan.lastSwap }
-    },
+    }),
     workerEnvironment: effect (offered: readonly ProcessValue[]) => {
       const next = plan.send({ type: "spawnWorker", offered: [...offered] }) catch effect (rejected) => {
         throw new WorkerNotVerified({ phase: rejected.state.phase })
