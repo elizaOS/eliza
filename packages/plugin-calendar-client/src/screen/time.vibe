@@ -89,7 +89,7 @@ export function localDateStart(iso: string): number {
 }
 
 export function plainHttps(url: string): boolean {
-  if (!URL.canParse(url)) return false
+  if (/[\s\u0000-\u001f\u007f\\]/.test(url) || !URL.canParse(url)) return false
   const parsed = new URL(url)
   return parsed.protocol === "https:" && parsed.username === "" && parsed.password === ""
 }
