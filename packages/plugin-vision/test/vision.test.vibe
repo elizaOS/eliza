@@ -191,6 +191,45 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
     }
   })
 
+  it('keeps the screen protected when the protection service answers with no readable reply (spec/vision/index.md, "Story: Control which of my visual sources the assistant can use")', async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: {
+        ELIZA_ADMIN_ENTITY_ID: OWNER_ID,
+        VISION_MODE: "screen",
+      },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    const unreadable = new ProtectionStub()
+    unreadable.isScreenProtected = () => Promise.resolve(undefined as never)
+    const originalGetService = runtime.getService.bind(runtime)
+    runtime.getService = (<T extends Service>(name: string): T | null =>
+      name === "screen-capture-protection" ? (unreadable as unknown as T) : originalGetService<T>(name)) as typeof runtime.getService
+    let captures = 0
+    const service = await VisionService.start(runtime, {
+      screenAvailable: true,
+      captureProvider: async () => {
+        captures += 1
+        return {
+          dataUrl: SAMPLE_DATA_URL,
+          width: 1280,
+          height: 720,
+          controlTable: SAMPLE_TSV,
+        }
+      },
+    })
+    try {
+      const refused = await service.observe("ScreenSource", "ReadControls", true).catch((err: unknown) => err)
+      assert.ok(refused instanceof VisionRefused)
+      assert.strictEqual(captures, 0)
+      assert.strictEqual((await service.state()).protectedScreen, true)
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
   it('enforces visionDescriptionAllowed under critical memory pressure and concurrency limits (spec/vision/index.md, "Returning a grounded screen description excludes unrequested images")', async () => {
     let memoryCritical = true
     let modelAvailable = true
