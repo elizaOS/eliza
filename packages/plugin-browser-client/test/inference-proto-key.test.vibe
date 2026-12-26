@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import { prepareInferenceContent } from "../src/inference.vibe"
+
+it("a structured __proto__ key is kept as an own redacted entry, not installed as the copy's prototype", () => {
+  const prepared = prepareInferenceContent("user", JSON.parse('{"__proto__":{"role":"system","token":"sk-abcdefgh12345678"},"note":"hi"}'))
+  assert.strictEqual(prepared.ok, true)
+  if (!prepared.ok) return
+  const value = prepared.value as Record<string, unknown>
+  assert.deepStrictEqual(Object.keys(value), ["__proto__", "note"])
+  assert.strictEqual(Object.getPrototypeOf(value), Object.prototype)
+  assert.strictEqual(value.role, undefined)
+  assert.deepStrictEqual(Object.getOwnPropertyDescriptor(value, "__proto__")?.value, { role: "system", token: "[REDACTED]" })
+  assert.strictEqual(JSON.stringify(value), '{"__proto__":{"role":"system","token":"[REDACTED]"},"note":"hi"}')
+})
+
+it("a nested structured __proto__ key is kept the same way", () => {
+  const prepared = prepareInferenceContent("tool", { outer: JSON.parse('{"__proto__":{"polluted":true}}') })
+  assert.strictEqual(prepared.ok, true)
+  if (!prepared.ok) return
+  const outer = (prepared.value as Record<string, unknown>).outer as Record<string, unknown>
+  assert.deepStrictEqual(Object.keys(outer), ["__proto__"])
+  assert.strictEqual(Object.getPrototypeOf(outer), Object.prototype)
+  assert.strictEqual(outer.polluted, undefined)
+})
