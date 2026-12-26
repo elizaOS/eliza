@@ -26,7 +26,7 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
       : (tryPromise(() => device.openInternetPanel()) catch () => "Refused" as const)
     return { receipt, report: wifiJoinReport(network.ssid, panel === "Opened", { tag: "WifiNoAnswer" }) }
   }
-  if (receipt.status !== "connected" && receipt.status !== "captivePortal") {
+  if (receipt.status !== "connected" && receipt.status !== "captivePortal" && receipt.status !== "unverified") {
     const disconnected = receipt.status === "declined" || receipt.status === "notConnected" || receipt.status === "wrongPassword"
     return { receipt, report: wifiJoinReport(network.ssid, false, disconnected ? { tag: "WifiDisconnected" } : { tag: "WifiNoAnswer" }) }
   }

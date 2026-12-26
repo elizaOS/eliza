@@ -1,0 +1,86 @@
+// spec/nativeWifi/index.md, "Story: See whether I joined the network I chose"; spec/nativeWifi/index.md, "A confirmed join names the same network and Android's observed link"
+import { assert, it } from "@effect/vitest"
+import {
+  joinNativeWifi,
+  wifiClient,
+  type ApprovedJoinResult,
+  type ConnectivityResult,
+  type WiFiPlugin,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function createFakeWifiBridge(options: {
+  readonly joinStatus?: ApprovedJoinResult["status"]
+  readonly connectivity?: ConnectivityResult
+} = {}) {
+  const calls = { addNetworkWithApproval: 0, getConnectivity: 0 }
+
+  const plugin: WiFiPlugin = {
+    checkPermissions: async () => ({ location: "granted" }),
+    requestPermissions: async () => ({ location: "granted" }),
+    getCapabilities: async () => ({ sdk: 34, approvedJoin: true, internetPanel: true }),
+    openInternetPanel: async () => {
+      return undefined
+    },
+    getWifiState: async () => ({ enabled: true, connected: true, rssi: -55 }),
+    getConnectedNetwork: async () => ({ network: null }),
+    listAvailableNetworks: async () => ({ networks: [] }),
+    connectToNetwork: async () => ({ success: true }),
+    disconnectFromNetwork: async () => ({ success: true }),
+    getConnectivity: async () => {
+      calls.getConnectivity += 1
+      return options.connectivity ?? { online: true, validated: true, captivePortal: false, ssid: "HomeWifi" }
+    },
+    addNetworkWithApproval: async () => {
+      calls.addNetworkWithApproval += 1
+      return { status: options.joinStatus ?? "connected" }
+    },
+  }
+
+  return { client: wifiClient(plugin), calls }
+}
+
+it.effect('An unverified join receipt is checked against the observed link instead of reported unverified unread (spec/nativeWifi/index.md, "A confirmed join names the same network and Android\'s observed link")', effect () => {
+  const joinedBridge = createFakeWifiBridge({
+    joinStatus: "unverified",
+    connectivity: { online: true, validated: true, captivePortal: false, ssid: "HomeWifi" },
+  })
+  const joined = try joinNativeWifi({ ssid: "HomeWifi" }, joinedBridge.client)
+
+  const portalBridge = createFakeWifiBridge({
+    joinStatus: "unverified",
+    connectivity: { online: true, validated: false, captivePortal: true, ssid: "CafeWifi" },
+  })
+  const portal = try joinNativeWifi({ ssid: "CafeWifi" }, portalBridge.client)
+
+  const otherNetworkBridge = createFakeWifiBridge({
+    joinStatus: "unverified",
+    connectivity: { online: true, validated: true, captivePortal: false, ssid: "NeighborWifi" },
+  })
+  const otherNetwork = try joinNativeWifi({ ssid: "HomeWifi" }, otherNetworkBridge.client)
+
+  const declinedBridge = createFakeWifiBridge({
+    joinStatus: "declined",
+    connectivity: { online: true, validated: true, captivePortal: false, ssid: "HomeWifi" },
+  })
+  const declined = try joinNativeWifi({ ssid: "HomeWifi" }, declinedBridge.client)
+
+  try equal({
+    joined: joined.report,
+    joinedReceipt: joined.receipt,
+    joinedConnectivityCalls: joinedBridge.calls.getConnectivity,
+    portal: portal.report,
+    otherNetwork: otherNetwork.report,
+    declined: declined.report,
+    declinedConnectivityCalls: declinedBridge.calls.getConnectivity,
+  }, {
+    joined: "WifiJoined",
+    joinedReceipt: { status: "unverified" },
+    joinedConnectivityCalls: 1,
+    portal: "WifiNeedsPortal",
+    otherNetwork: "WifiJoinUnverified",
+    declined: "WifiNotJoined",
+    declinedConnectivityCalls: 0,
+  })
+})
