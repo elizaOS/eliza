@@ -4,7 +4,7 @@ import type { ListenerStatus, ListenerStopReceipt } from "@elizaos/os-bridges"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   type CloudSignIn, ListenerPlace, type ListenerPlugin, type MicrophoneGrant, ReadAloud, TranscriptPrivacyView, VoiceDevice, VoiceListener,
-  VoiceRecorder, VoiceRoute, VoiceScreen, currentTranscriptPrivacy, keyNumber, listenerRunning, recordTranscriptConsent, redactStoredTranscript,
+  VoiceRecorder, VoiceRoute, VoiceScreen, accountEvent, currentTranscriptPrivacy, keyNumber, listenerRunning, recordTranscriptConsent, redactStoredTranscript,
   senseListener, shareRedactedWithMeeting, shareStoredTranscript, speakableText, spokenForm, storedVoice, takeCompleteSentences,
   transcriptPrivacy, voiceFollowers,
 } from "../src/index.vibe"
@@ -295,4 +295,33 @@ it.effect(`Manage transcript consent, redaction and grants on the client machine
       ["AudioVariant", "ConsentGranted", true, 3],
     ))
   }
+})
+
+it.effect(`A malformed account answer never signs the voice route in or out (spec/localInference/screen/index.md, "Signing in, out or to another account changes the route, invalidates warmup, and ends a running conversation")`, effect () => {
+  const signedOut = VoiceScreen.initial
+  const cloud = { ...signedOut, route: { ...signedOut.route, account: "CloudAccount", key: keyNumber("cloud-key-1") } }
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      accountEvent(cloud as never, { kind: "signed-in", credential: "cloud-key-1" } as never),
+      accountEvent(cloud as never, { kind: "SignedIn", credential: "cloud-key-1" } as never),
+      accountEvent(signedOut, null as never),
+      accountEvent(signedOut, { kind: "signedIn", credential: "" }),
+      accountEvent(signedOut, { kind: "signedIn", credential: "   " }),
+      accountEvent(signedOut, { kind: "signedIn", credential: "\u200B\uFEFF" }),
+      accountEvent(cloud as never, { kind: "signedIn", credential: " cloud-key-1 " }),
+      accountEvent(signedOut, { kind: "signedIn", credential: "cloud-key-1" }),
+      accountEvent(signedOut, { kind: "signedOut" }),
+    ],
+    [
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { type: "accountChanged", account: "CloudAccount", key: keyNumber("cloud-key-1") },
+      undefined,
+    ],
+  ))
 })
