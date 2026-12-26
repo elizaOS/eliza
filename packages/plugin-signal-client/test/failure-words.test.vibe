@@ -1,0 +1,65 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+import { assert, it } from "@effect/vitest"
+import {
+  readSignalFailureWord,
+  signalAccountClient,
+  signalFailureOf,
+  SignalAccountInvalid,
+  SignalAccountRefused,
+  SignalAccountUnreachable,
+  type SignalAccountReply,
+  type SignalAccountTransport,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words a Signal failure carries (spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests")', effect () => {
+  // A known failure word reads however it is written: case,
+  // camel-case humps, padding and separators all fold to the
+  // one canonical spelling the client knows.
+  for (const [written, word] of [
+    ["signal-signed-out", "SIGNAL_SIGNED_OUT"],
+    ["SignalSignedOut", "SIGNAL_SIGNED_OUT"],
+    [" SIGNAL SIGNED OUT ", "SIGNAL_SIGNED_OUT"],
+    ["signal_refused", "SIGNAL_REFUSED"],
+    ["SignalRefused", "SIGNAL_REFUSED"],
+    ["signal-account-unreachable", "SignalAccountUnreachable"],
+    ["SIGNAL_ACCOUNT_REFUSED", "SignalAccountRefused"],
+    [" signal account invalid ", "SignalAccountInvalid"],
+    ["Delivered", "delivered"],
+    ["NOT_DELIVERED", "not-delivered"],
+    ["not delivered", "not-delivered"],
+    [" Unknown ", "unknown"],
+  ] as const) {
+    assert.strictEqual(readSignalFailureWord(written), word, written)
+  }
+  // Exact canonical spellings, unknown words and non-words are
+  // read exactly as before: no synonym is widened in.
+  for (const word of ["SIGNAL_SIGNED_OUT", "SIGNAL_REFUSED", "SignalAccountUnreachable", "SignalAccountRefused", "SignalAccountInvalid", "delivered", "not-delivered", "unknown", "UNREACHABLE", "signed-out", "revoked", "offline", ""]) {
+    assert.strictEqual(readSignalFailureWord(word), word, word)
+  }
+  assert.strictEqual(readSignalFailureWord(undefined), "")
+  assert.strictEqual(readSignalFailureWord(401), "")
+  assert.strictEqual(readSignalFailureWord(null), "")
+
+  // A respelled signed-out refusal classifies as the revoked
+  // account it names, exactly as its exact spelling does; the
+  // other failure words keep their exact-spelling answers.
+  for (const code of ["SIGNAL_SIGNED_OUT", "signal-signed-out", "SignalSignedOut", " SIGNAL SIGNED OUT "]) {
+    assert.strictEqual(signalFailureOf(new SignalAccountRefused({ status: 401, code, message: "" })), "Revoked", code)
+  }
+  assert.strictEqual(signalFailureOf(new SignalAccountRefused({ status: 500, code: "SIGNAL_REFUSED", message: "" })), "Unreachable")
+  assert.strictEqual(signalFailureOf(new SignalAccountRefused({ status: 500, code: "some_other_code", message: "" })), "Unreachable")
+  assert.strictEqual(signalFailureOf(new SignalAccountUnreachable({ reason: "down" })), "Offline")
+  assert.strictEqual(signalFailureOf(new SignalAccountInvalid({ path: "/status" })), "Unreachable")
+
+  // The refusal the client hands back carries the canonical
+  // code, with the status untouched and an unknown code kept
+  // as written.
+  const refusing = (code: string): SignalAccountTransport => ({
+    request: () => Effect.succeed<SignalAccountReply>({ status: 401, body: { error: { code, message: "no" } } }),
+  })
+  const respelled = signalAccountClient(refusing("signal-signed-out")).status() catch (failure) => failure
+  assert.strictEqual("code" in respelled && respelled.code, "SIGNAL_SIGNED_OUT")
+  assert.strictEqual("status" in respelled && respelled.status, 401)
+  const unknown = signalAccountClient(refusing("some_other_code")).status() catch (failure) => failure
+  assert.strictEqual("code" in unknown && unknown.code, "some_other_code")
+})
