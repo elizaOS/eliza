@@ -565,7 +565,7 @@ lemma CreateSurfaceMidFacts(s: SurfaceCommands, realm: os__browser__surface__lif
   reveal inv, os__browser__surface__lifecycle_canCreateSurface, os__browser__surface__lifecycle_hasSurface, os__browser__surface__lifecycle_createSurface, os__browser__surface__lifecycle_alwaysIssuedOnce, keepValid;
   OneRecordBridge(s);
   var host := os__browser__surface__lifecycle_createSurface(s.host, realm, id, policy, url);
-  var newSurf := os__browser__surface__lifecycle_NativeSurface(id, realm, (s.host.issued + 1), policy, false, false, false, os__browser__surface__lifecycle_HostRect(0, 0, 0, 0), os__browser__surface__lifecycle_OuterClip(0, 0, 0, 0, 0, 0, 0, 0), [], os__browser__surface__lifecycle_Page(url, os__browser__surface__lifecycle_PageResult.PageLoading));
+  var newSurf := os__browser__surface__lifecycle_NativeSurface(id, realm, (s.host.issued + 1), policy, false, false, false, false, os__browser__surface__lifecycle_HostRect(0, 0, 0, 0), os__browser__surface__lifecycle_OuterClip(0, 0, 0, 0, 0, 0, 0, 0), [], os__browser__surface__lifecycle_Page(url, os__browser__surface__lifecycle_PageResult.PageLoading));
   AfterHostChangeBridge(host, s);
   var mid := afterHostChange(host, s);
   var keepC := (c: SurfaceControl) => (exists x :: x in host.surfaces && (x.gen == c.gen));
@@ -627,7 +627,7 @@ lemma createSurface_ensures(s: SurfaceCommands, realm: os__browser__surface__lif
     var host := os__browser__surface__lifecycle_createSurface(s.host, realm, id, policy, url);
     var mid := afterHostChange(host, s);
     var after := createSurface(s, realm, id, policy, url, origin, textZoom);
-    var newSurf := os__browser__surface__lifecycle_NativeSurface(id, realm, (s.host.issued + 1), policy, false, false, false, os__browser__surface__lifecycle_HostRect(0, 0, 0, 0), os__browser__surface__lifecycle_OuterClip(0, 0, 0, 0, 0, 0, 0, 0), [], os__browser__surface__lifecycle_Page(url, os__browser__surface__lifecycle_PageResult.PageLoading));
+    var newSurf := os__browser__surface__lifecycle_NativeSurface(id, realm, (s.host.issued + 1), policy, false, false, false, false, os__browser__surface__lifecycle_HostRect(0, 0, 0, 0), os__browser__surface__lifecycle_OuterClip(0, 0, 0, 0, 0, 0, 0, 0), [], os__browser__surface__lifecycle_Page(url, os__browser__surface__lifecycle_PageResult.PageLoading));
     var newCtrl := SurfaceControl((s.host.issued + 1), origin, Approval.NoApproval, HistoryObservation.NotObserved, false, textZoom, false, false);
     assert after.host == host && after.issued == s.issued && after.controls == mid.controls + [newCtrl] by {
       reveal afterHostChange;

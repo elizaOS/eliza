@@ -29,13 +29,14 @@ type Realm = { owner: str, session: str, epoch: int }
 type ProcessPolicy = IsolatedProcess | SharedProcess
 type SurfaceStorage = HostStorage | FreshProfile | KeyedProfile({ key: str })
 type SurfaceLayer = AboveHost | BelowHost
-type SurfacePolicy = { process: ProcessPolicy, storage: SurfaceStorage, layer: SurfaceLayer, answersRequests: bool, interceptsNavigation: bool }
+type SurfacePolicy = { process: ProcessPolicy, storage: SurfaceStorage, layer: SurfaceLayer, answersRequests: bool, interceptsNavigation: bool,
+  loginFields: bool, childWindows: bool }
 type HostRect = { x: int, y: int, width: int, height: int }
 type OuterClip = { x: int, y: int, width: int, height: int, topLeft: int, topRight: int, bottomRight: int, bottomLeft: int }
 type HostChrome = { x: int, y: int, width: int, height: int, cornerRadius: int }
 type PageResult = PageLoading | PageLoaded | PageFailed | PageBlocked | PageInsecure
 type Page = { href: str, result: PageResult }
-type NativeSurface = { id: str, realm: Realm, gen: int, policy: SurfacePolicy, presented: bool, paused: bool,
+type NativeSurface = { id: str, realm: Realm, gen: int, policy: SurfacePolicy, fromWindow: bool, presented: bool, paused: bool,
   hostRectsSet: bool, bounds: HostRect, clip: OuterClip, hostRects: List[HostChrome], page: Page }
 type DeviceSupport = SupportUnknown | Supports({ isolatedRenderer: bool, multiProfile: bool })
 type Keyboard = { visible: bool, height: int }
@@ -76,7 +77,8 @@ own needs WebView profiles: the surface is refused, never quietly shared.
 whether it has profiles and scripts in a world of their own, so a host can
 say before it opens a page that the device cannot.
 A keyed profile is shared only by the same owner and key (`profiles.md`),
-a fresh one by no one. The layer and flags are fixed for the surface's life.
+a fresh one by no one, so a fresh one is refused together with
+`childWindows`, whose windows share their opener's profile. The layer and flags are fixed for the surface's life.
 Creating a live surface again with the same policy keeps it and its page,
 and loads the address only when it is neither the one shown nor the one the
 app last asked for there (shell).
@@ -89,20 +91,21 @@ pure def honoured(support: DeviceSupport, policy: SurfacePolicy): bool = match s
   | SupportUnknown => false
   | Supports(d) => (policy.process == IsolatedProcess implies d.isolatedRenderer) and (policy.storage != HostStorage implies d.multiProfile)
 }
-pure def validStorage(policy: SurfacePolicy): bool = policy.storage != KeyedProfile({ key: "" })
+pure def validStorage(policy: SurfacePolicy): bool = policy.storage != KeyedProfile({ key: "" }) and not(policy.childWindows and policy.storage == FreshProfile)
 pure def canCreateSurface(s: SurfaceHost, realm: Realm, id: str, policy: SurfacePolicy, url: str): bool =
   admitsRealm(s, realm) and id != "" and not(hasSurface(s, id)) and honoured(s.support, policy) and validStorage(policy)
 pure def createSurface(s: SurfaceHost, realm: Realm, id: str, policy: SurfacePolicy, url: str): SurfaceHost =
-  { ...s, issued: s.issued + 1, surfaces: s.surfaces.append({ id: id, realm: realm, gen: s.issued + 1, policy: policy,
+  { ...s, issued: s.issued + 1, surfaces: s.surfaces.append({ id: id, realm: realm, gen: s.issued + 1, policy: policy, fromWindow: false,
     presented: false, paused: false, hostRectsSet: false, bounds: { x: 0, y: 0, width: 0, height: 0 },
     clip: { x: 0, y: 0, width: 0, height: 0, topLeft: 0, topRight: 0, bottomRight: 0, bottomLeft: 0 },
     hostRects: List(), page: { href: url, result: PageLoading } }) }
 pure def alwaysIsolationIsHonoured(s: SurfaceHost): bool = s.surfaces.every(x => honoured(s.support, x.policy) and validStorage(x.policy))
 pure def alwaysIssuedOnce(s: SurfaceHost): bool =
   s.issued >= 0 and s.surfaces.every(a => a.gen >= 1 and a.gen <= s.issued and s.surfaces.every(b => (a.id == b.id or a.gen == b.gen) implies a == b))
-pure val keyedPolicy: SurfacePolicy = { process: IsolatedProcess, storage: KeyedProfile({ key: "account1" }), layer: BelowHost, answersRequests: true, interceptsNavigation: false }
-pure val policyValues: Set[SurfacePolicy] = List(keyedPolicy, { ...keyedPolicy, storage: FreshProfile, layer: AboveHost },
-  { ...keyedPolicy, process: SharedProcess, storage: HostStorage, answersRequests: false, interceptsNavigation: true },
+pure val keyedPolicy: SurfacePolicy = { process: IsolatedProcess, storage: KeyedProfile({ key: "account1" }), layer: BelowHost, answersRequests: true, interceptsNavigation: false,
+  loginFields: true, childWindows: true }
+pure val policyValues: Set[SurfacePolicy] = List(keyedPolicy, { ...keyedPolicy, storage: FreshProfile, layer: AboveHost, childWindows: false },
+  { ...keyedPolicy, process: SharedProcess, storage: HostStorage, answersRequests: false, interceptsNavigation: true, loginFields: false, childWindows: false },
   { ...keyedPolicy, storage: KeyedProfile({ key: "" }) }).foldl(Set(), (acc, p) => acc.union(Set(p)))
 pure val urlValues = Set("", "https://example.test/")
 pure def sometimesIsolatedKeyedSurface(s: SurfaceHost): bool = s.surfaces.some(x => x.policy == keyedPolicy)
@@ -180,17 +183,101 @@ pure def drawsAt(x: NativeSurface, p: HostPoint): bool =
 pure def lawInputOnlyWhereThePageDrawsInsideItsClip(surface: NativeSurface, point: HostPoint): bool =
   (pageOwnsPoint(surface, point) implies drawsAt(surface, point)) and
   ((surface.clip.topLeft > 0 and point == { x: surface.clip.x, y: surface.clip.y }) implies not(pageOwnsPoint(surface, point)))
-pure val shownSurface: NativeSurface = { id: "t1", realm: appRealm, gen: 1, policy: keyedPolicy, presented: true, paused: false, hostRectsSet: true,
+pure val shownSurface: NativeSurface = { id: "t1", realm: appRealm, gen: 1, policy: keyedPolicy, fromWindow: false, presented: true, paused: false, hostRectsSet: true,
   bounds: { x: 0, y: 0, width: 100, height: 100 }, clip: { x: 0, y: 0, width: 100, height: 100, topLeft: 16, topRight: 16, bottomRight: 0, bottomLeft: 0 },
   hostRects: List({ x: 0, y: 80, width: 100, height: 20, cornerRadius: 8 }), page: { href: "https://example.test/", result: PageLoaded } }
 pure val surfaceValues: Set[NativeSurface] = List(shownSurface, { ...shownSurface, paused: true }, { ...shownSurface, hostRectsSet: false },
-  { ...shownSurface, policy: { ...keyedPolicy, layer: AboveHost } }).foldl(Set(), (acc, x) => acc.union(Set(x)))
+  { ...shownSurface, policy: { ...keyedPolicy, layer: AboveHost } }, { ...shownSurface, fromWindow: true }).foldl(Set(), (acc, x) => acc.union(Set(x)))
 pure val pointValues: Set[HostPoint] = List({ x: 0, y: 0 }, { x: 2, y: 2 }, { x: 50, y: 50 }, { x: 50, y: 90 }, { x: 120, y: 50 }).foldl(Set(), (acc, p) => acc.union(Set(p)))
 pure val boundsValues: Set[HostRect] = List({ x: 0, y: 0, width: 360, height: 640 }, { x: 0, y: 0, width: -1, height: 640 }).foldl(Set(), (acc, b) => acc.union(Set(b)))
 pure val clipValues: Set[OuterClip] = List(shownSurface.clip, { ...shownSurface.clip, width: 360, height: 640 }).foldl(Set(), (acc, c) => acc.union(Set(c)))
 pure val rectsValues: Set[List[HostChrome]] = Set(List(), shownSurface.hostRects)
 pure def sometimesPageTakesInput(s: SurfaceHost): bool = s.surfaces.some(x => takesInput(x))
 pure def sometimesShownPageAwaitsHostRects(s: SurfaceHost): bool = s.surfaces.some(x => x.presented and not(x.paused) and not(x.hostRectsSet))
+```
+
+## Story: Use my saved login on the page I can see
+
+> As the person, I want my password app to offer the login I saved for the
+> website in front of me, so that I sign in without typing, and no page I
+> cannot see is ever offered one.
+
+### A saved login is offered only on the shown, running page the engine committed over https
+
+A surface created with `loginFields` reports the focused username and
+password fields of its page to Android's password provider; without it
+nothing is reported. The option is fixed for the surface's life like its
+other flags, and it needs a WebView that attests each field's origin:
+on any other device the surface is created without saved logins, the answer
+of `createSurface` says so (`loginFields: false`), and nothing is ever
+filled. The page's WebView never reports the same fields itself, so a field
+is offered once. A login is offered only while the surface is live, shown,
+running and outside fullscreen, its page is loaded without error, and the
+address the engine committed is a secure web address of the field's own
+attested origin (`../../android/passwords/autofill.md` owns which fields and
+which origins). A page start, a move within the page, hiding, pausing,
+fullscreen, a failed or blocked load, a crash and closing each end the offer.
+A page that changes its own address, while it loads or later, stays the
+committed page at its new address on the same origin, so its fields can be
+offered again.
+A fill sets the fields' values and reports the input; it never submits,
+presses or opens anything. The temporary sign-in page keeps its own stricter
+rules (`../../index.md`) on the same path.
+
+```quint
+pure def offersLogin(surface: NativeSurface, address: WebAddress, attested: bool, fullscreen: bool): bool =
+  surface.policy.loginFields and attested and not(fullscreen) and surface.presented and not(surface.paused) and
+    surface.page == { href: address.href, result: PageLoaded } and isSecureWebAddress(address)
+pure def lawALoginIsOfferedOnlyOnTheShownPageCommittedOverHttps(surface: NativeSurface, address: WebAddress, attested: bool, fullscreen: bool): bool =
+  (offersLogin(surface, address, attested, fullscreen) implies
+    (surface.policy.loginFields and attested and surface.presented and address.scheme == HttpsScheme and not(address.userInfo))) and
+  ((fullscreen or surface.paused or surface.page.result != PageLoaded or surface.page.href != address.href) implies
+    not(offersLogin(surface, address, attested, fullscreen)))
+```
+
+## Story: Keep the window a page opened as a page of its own
+
+> As the person, I want a window I tapped open to stay connected to the page
+> I came from, so that a sign-in there can report back and I return to where
+> I was.
+
+### A page's window becomes a surface with its opener's whole policy, and only such a surface closes when its page closes itself
+
+`createSurface` with the `windowId` of a window that waits
+(`pageRequests.md`) makes that window, with its live link to its opener, a
+surface of its own. It takes the opener's policy whole, so the call may name
+none of its options: the same profile, never a fresh one, and the same layer,
+navigation guard, saved logins and windows of its own. It is hidden until it is presented, like any other.
+Every client, setting and refusal of an ordinary surface is on the window
+before it takes the page's contents, and its page control and login fields
+are installed before the engine shows its first document. A window may leave
+its opener's site only as an address the host approves. A page that closes
+its own window closes the surface, reported once as `surfaceClosed` with
+reason `page-closed`; any other surface stays when its page asks to close.
+
+```quint
+pure def mayOpenAs(surface: NativeSurface, realm: Realm, policy: SurfacePolicy): bool =
+  policy.childWindows and surface.realm == realm and surface.policy == policy
+pure def canOpenWindow(s: SurfaceHost, realm: Realm, opener: str, id: str, policy: SurfacePolicy): bool =
+  canCreateSurface(s, realm, id, policy, "") and s.surfaces.some(x => x.id == opener and mayOpenAs(x, realm, policy))
+pure def openWindow(s: SurfaceHost, realm: Realm, opener: str, id: str, policy: SurfacePolicy): SurfaceHost =
+  { ...s, issued: s.issued + 1, surfaces: s.surfaces.append({ id: id, realm: realm, gen: s.issued + 1, policy: policy, fromWindow: true,
+    presented: false, paused: false, hostRectsSet: false, bounds: { x: 0, y: 0, width: 0, height: 0 },
+    clip: { x: 0, y: 0, width: 0, height: 0, topLeft: 0, topRight: 0, bottomRight: 0, bottomLeft: 0 },
+    hostRects: List(), page: { href: "", result: PageLoading } }) }
+pure def canClosedByPage(s: SurfaceHost, id: str): bool = s.surfaces.some(x => x.id == id and x.fromWindow)
+pure def closedByPage(s: SurfaceHost, id: str): SurfaceChange =
+  { state: { ...s, surfaces: s.surfaces.select(x => x.id != id) },
+    out: s.surfaces.select(x => x.id == id).listMap(x => SurfaceClosed({ id: x.id, realm: x.realm })) }
+pure def lawAWindowSharesItsOpenersKeptProfile(surface: NativeSurface, realm: Realm, policy: SurfacePolicy): bool =
+  (mayOpenAs(surface, realm, policy) and validStorage(policy)) implies
+    (surface.policy.childWindows and policy.storage == surface.policy.storage and policy.storage != FreshProfile and surface.realm == realm)
+pure def alwaysAWindowIsOnAKeptProfile(s: SurfaceHost): bool =
+  s.surfaces.every(x => x.fromWindow implies (x.policy.childWindows and x.policy.storage != FreshProfile))
+pure def stepOnlyAWindowAPageOpenedClosesItself(before: SurfaceHost, via: str, after: SurfaceHost): bool =
+  via == "closedByPage" implies before.surfaces.every(x => x.fromWindow or after.surfaces.includes(x))
+pure val openerValues = Set("t1", "t2")
+pure def sometimesWindowOpened(s: SurfaceHost): bool = s.surfaces.some(x => x.fromWindow and s.surfaces.some(y => not(y.fromWindow) and y.policy == x.policy))
 ```
 
 ## Story: Hear once when a page closed by itself, and what it shows
@@ -204,7 +291,8 @@ pure def sometimesShownPageAwaitsHostRects(s: SurfaceHost): bool = s.surfaces.so
 When a page's renderer crashes or Android reclaims it, the surface is
 already closed and its id free when `surfaceCrashed` is sent; the app keeps
 running, and a later callback for that page reports nothing. A purge of a
-keyed profile, or of every profile, closes each surface on it and reports
+keyed profile, or of every profile, closes each surface on it, the windows
+its pages opened included, and reports
 `surfaceClosed` with reason `profile-purged`. Destroying or reconciling,
 which the renderer asked for, reports nothing.
 
@@ -230,7 +318,7 @@ pure def closureReported(n: SurfaceNotice, before: SurfaceHost, after: SurfaceHo
 }
 pure def stepClosedSurfaceIsReportedOnceAfterItCloses(before: SurfaceHost, via: str, after: SurfaceHost, out: List[SurfaceNotice]): bool =
   out.every(n => closureReported(n, before, after)) and
-    ((via == "rendererGone" or via == "keyedProfilePurged" or via == "allProfilesPurged") implies out.length() == before.surfaces.length() - after.surfaces.length())
+    ((via == "rendererGone" or via == "keyedProfilePurged" or via == "allProfilesPurged" or via == "closedByPage") implies out.length() == before.surfaces.length() - after.surfaces.length())
 pure val ownerValues = Set("app", "dock")
 pure val keyValues = Set("account1", "account2")
 ```

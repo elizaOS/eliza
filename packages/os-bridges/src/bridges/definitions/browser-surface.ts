@@ -45,23 +45,39 @@ interface SurfaceCreateBase extends SurfaceOwnerOptions {
   storage: SurfaceStorageSharing;
   interceptNavigation?: boolean;
   answersRequests?: boolean;
+  loginFields?: boolean;
+  childWindows?: boolean;
   profileKey?: string;
   layer?: SurfaceLayer;
   textZoom?: number;
 }
 
-export type CreateSurfaceOptions = SurfaceCreateBase &
-  (
-    | { purpose?: undefined }
-    | {
-        purpose: "manual-sign-in";
-        process: "isolated";
-        storage: "isolated";
-        profileKey?: never;
-        interceptNavigation?: false;
-        answersRequests?: false;
-      }
-  );
+export interface ClaimWindowOptions extends SurfaceOwnerOptions {
+  id: string;
+  windowId: string;
+  url?: string;
+  textZoom?: number;
+}
+
+export type CreateSurfaceOptions =
+  | ClaimWindowOptions
+  | (SurfaceCreateBase & { windowId?: never } & (
+        | { purpose?: undefined }
+        | {
+            purpose: "manual-sign-in";
+            process: "isolated";
+            storage: "isolated";
+            profileKey?: never;
+            interceptNavigation?: false;
+            answersRequests?: false;
+            loginFields?: false;
+            childWindows?: false;
+          }
+      ));
+
+export interface CreatedSurface {
+  loginFields: boolean;
+}
 
 export interface NavigationRequestedEvent extends SurfaceIdOptions {
   url: string;
@@ -69,6 +85,11 @@ export interface NavigationRequestedEvent extends SurfaceIdOptions {
   userGesture: boolean;
   method?: string;
   newWindow?: boolean;
+}
+
+export interface WindowRequestedEvent extends SurfaceIdOptions {
+  windowId: string;
+  url: string | null;
 }
 
 export interface DialogRequestedEvent extends SurfaceIdOptions {
@@ -170,7 +191,7 @@ export interface NavigationChangedEvent
     Partial<Omit<SurfaceState, keyof SurfaceOwnerOptions>> {}
 
 export interface SurfaceClosedEvent extends SurfaceIdOptions {
-  reason: "profile-purged";
+  reason: "profile-purged" | "page-closed" | "handed-back";
 }
 
 export interface KeyboardChangedEvent {
@@ -306,7 +327,7 @@ export interface ElizaSurfaceManagerPlugin {
     engine: "chromium";
     surface: "custom-tab";
   }>;
-  createSurface(options: CreateSurfaceOptions): Promise<void>;
+  createSurface(options: CreateSurfaceOptions): Promise<CreatedSurface>;
   setBounds(options: SetBoundsOptions): Promise<void>;
   setOcclusionRects(options: SetOcclusionRectsOptions): Promise<void>;
   navigate(options: NavigateOptions): Promise<void>;
@@ -439,6 +460,10 @@ export interface ElizaSurfaceManagerPlugin {
   addListener(
     eventName: "navigationRequested",
     listener: (event: NavigationRequestedEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: "windowRequested",
+    listener: (event: WindowRequestedEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: "dialogRequested",

@@ -277,6 +277,7 @@ const fixtures: Record<string, string> = {
     <main>
       <h1>Main Headline</h1>
       <input type="password" value="SuperSecret999">
+      <p>Your password is SuperSecret999</p>
       <shadow-card><span slot="projected">Projected slot balance $120</span></shadow-card>
       <iframe id="same-frame" src="/widgets-frame" style="width:300px;height:120px"></iframe>
       <iframe id="hidden-frame" src="/widgets-frame" style="display:none"></iframe>
@@ -914,6 +915,7 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     expect(result.text).toContain("Frame Billing Summary");
     expect(result.text).toContain("$89.00");
     expect(result.text).not.toContain("Hidden shadow text");
+    expect(result.text).toContain("Your password is [hidden]");
     expect(result.text).not.toContain("SuperSecret999");
     expect(result.text).not.toContain("Cross-origin secret text");
   });

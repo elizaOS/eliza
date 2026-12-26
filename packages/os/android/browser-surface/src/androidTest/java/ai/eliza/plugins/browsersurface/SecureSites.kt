@@ -99,15 +99,43 @@ internal class SecureSites(private val context: Context) : Closeable {
             "/nothing" -> "204 No Content" to ""
             "/leave" -> "302 Found\r\nLocation: $SIGN_IN" to ""
             "/insecure" -> "302 Found\r\nLocation: http://$host/insecure" to ""
+            "/login" -> "200 OK" to LOGIN
+            "/moving-login" -> "200 OK" to "$LOGIN<script>history.replaceState(null,'','/moved-login')</script>"
+            "/windows" -> "200 OK" to WINDOWS
+            "/window" -> "200 OK" to WINDOW
+            "/files" -> "200 OK" to FILES
+            "/statement" -> "200 OK\r\nContent-Disposition: attachment; filename=\"statement.pdf\"" to "%PDF-1.4"
+            "/ready" -> "200 OK" to "<!doctype html><title>Ready</title><script>onload=()=>setTimeout(()=>{location.href='/statement'},100)</script>"
+            "/start" -> "302 Found\r\nLocation: https://$host/window" to ""
             "/again" -> "200 OK" to "<!doctype html><script>onload=()=>setTimeout(()=>location.href='http://$host/again',200)</script>"
             else -> "200 OK" to "<!doctype html><meta name=viewport content=\"width=device-width\"><title>$host$path</title>" +
                 "<a href=\"$SIGN_IN\" style=\"position:fixed;inset:0\">sign in</a>"
         }
-        socket.getOutputStream().write(("HTTP/1.1 $status\r\nContent-Type: text/html\r\nContent-Length: ${body.length}\r\n" +
+        socket.getOutputStream().write(("HTTP/1.1 $status\r\nContent-Type: ${if (body.startsWith("%PDF")) "application/pdf" else "text/html"}\r\nContent-Length: ${body.length}\r\n" +
             "Connection: close\r\n\r\n$body").toByteArray())
     }
 
     companion object {
+        private const val LOGIN = "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Log in</title>" +
+            "<script>var submitted=0;function copy(){document.title=document.querySelector('p').textContent=[...document.forms[0].elements].map(e=>e.value).join(' ')}</script>" +
+            "<style>input{position:fixed;left:0;width:100%;height:30%}</style><p>Log in</p>" +
+            "<form onsubmit=\"submitted++;return false\" oninput=\"copy()\"><input name=username autocomplete=username style=\"top:0\">" +
+            "<input name=password type=password autocomplete=current-password style=\"top:30%\">" +
+            "<input name=code autocomplete=one-time-code style=\"top:60%\"></form>"
+        private const val WINDOWS = "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Windows</title>" +
+            "<style>a,button{position:fixed;left:0;width:100%;height:25%}</style><script>onmessage=e=>{document.title=e.data}</script>" +
+            "<button style=\"top:0\" onclick=\"window.open('https://login.site.test/window')\">sign in</button>" +
+            "<a style=\"top:25%\" target=_blank rel=noopener href=\"https://login.site.test/window\">apart</a>" +
+            "<button style=\"top:50%\" onclick=\"blank=window.open()\">blank</button>" +
+            "<button style=\"top:75%\" onclick=\"window.open('https://accounts.google.com/o/oauth2/v2/auth?client_id=test')\">provider</button>"
+        private const val FILES = "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Files</title>" +
+            "<style>a,button{position:fixed;left:0;width:100%;height:33%}</style>" +
+            "<a style=\"top:0\" target=_blank href=\"/statement\">statement</a>" +
+            "<a style=\"top:33%\" target=_blank href=\"/ready\">ready</a>" +
+            "<button style=\"top:66%\" onclick=\"window.open(window.next||'/start')\">start</button>"
+        private const val WINDOW = "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Window</title>" +
+            "<script>var early=confirm('early')+' '+window.open('/early');function finish(){opener.postMessage('signed in','*');close()}</script>" +
+            "<button onclick=\"finish()\">Finish</button>"
         const val SIGN_IN = "https://accounts.google.com/o/oauth2/v2/auth?client_id=test"
     }
 }

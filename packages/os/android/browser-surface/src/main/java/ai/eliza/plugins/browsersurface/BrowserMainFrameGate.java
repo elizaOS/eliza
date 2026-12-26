@@ -77,6 +77,10 @@ public final class BrowserMainFrameGate {
       committed = origin;
   }
 
+  public synchronized String committed() {
+    return committed;
+  }
+
   /** Whether a main-frame redirect to {@code url} continues the host's in-flight navigation. */
   public synchronized boolean redirect(String url) {
     String origin = BrowserWebOrigin.of(url);

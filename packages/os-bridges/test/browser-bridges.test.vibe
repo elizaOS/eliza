@@ -264,7 +264,7 @@ it.effect("A private tab's pages stay out of history and its pop-ups open in its
 const realm = { owner: "browser", session: "realm-1", epoch: 2 }
 const shown = { exists: true, foregrounded: true, currentUrl: "https://example.test/", process: "isolated" as const, storage: "isolated" as const, owner: realm.owner, session: realm.session, epoch: realm.epoch, title: "Example", canGoBack: false, canGoForward: false, progress: 100, pageError: null, securityBlocked: false, insecureOnly: false, textZoom: 150, muted: false }
 
-it.live("A surface answers only its owner's current realm, and its notices reach only that realm, once each (spec/os/browser/surface/pageRequests.md, \"The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported\"; spec/os/browser/surface/lifecycle.md, \"A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only\"; spec/os/browser/surface/lifecycle.md, \"A command applies only with the owner's current session and epoch, and reconciling an owner destroys every surface it does not list\"; spec/os/browser/surface/lifecycle.md, \"A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm\"; spec/os/browser/surface/lifecycle.md, \"A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model\"; spec/os/browser/surface/lifecycle.md, \"Each time the keyboard opens or closes it is reported once, with its height in host pixels\")", () => effect {
+it.live("A surface answers only its owner's current realm, and its notices reach only that realm, once each (spec/os/browser/surface/pageRequests.md, \"The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported\"; spec/os/browser/surface/lifecycle.md, \"A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only\"; spec/os/browser/surface/lifecycle.md, \"A command applies only with the owner's current session and epoch, and reconciling an owner destroys every surface it does not list\"; spec/os/browser/surface/lifecycle.md, \"A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm\"; spec/os/browser/surface/lifecycle.md, \"A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model\"; spec/os/browser/surface/lifecycle.md, \"Each time the keyboard opens or closes it is reported once, with its height in host pixels\"; spec/os/browser/surface/pageRequests.md, \"Story: Open a window the page asks for, and come back from it\")", () => effect {
   const device = surfaceDevice({ "browser-tab:a": shown, "browser-tab:b": "garbled" }, realm)
   const read = try tryPromise(() => surfaceState(realm, "browser-tab:a", device.plugin))
   const listed = try tryPromise(() => surfaceStates(realm, device.plugin))
@@ -282,6 +282,10 @@ it.live("A surface answers only its owner's current realm, and its notices reach
   emit(device, "navigationChanged", { id: "browser-tab:a" })
   emit(device, "surfaceCrashed", { ...identity, didCrash: true, url: "https://example.test/next" })
   emit(device, "surfaceCrashed", { ...identity, session: "realm-0", didCrash: false, url: null })
+  emit(device, "windowRequested", { ...identity, windowId: "w1", url: null })
+  emit(device, "windowRequested", { ...identity, session: "realm-0", windowId: "w2", url: null })
+  emit(device, "surfaceClosed", { ...identity, reason: "page-closed" })
+  emit(device, "surfaceClosed", { ...identity, reason: "unknown" })
   emit(device, "surfaceClosed", { ...identity, reason: "profile-purged" })
   emit(device, "browserClosed", identity)
   emit(device, "browserClosed", { ...identity, session: "realm-0" })
@@ -303,6 +307,8 @@ it.live("A surface answers only its owner's current realm, and its notices reach
         { kind: "navigation-changed", event: { ...identity, currentUrl: "http://old.test/", insecureOnly: true } },
         { kind: "navigation-changed", event: identity },
         { kind: "surface-crashed", event: { ...identity, didCrash: true, url: "https://example.test/next" } },
+        { kind: "window-requested", event: { ...identity, windowId: "w1", url: null } },
+        { kind: "surface-closed", event: { ...identity, reason: "page-closed" } },
         { kind: "surface-closed", event: { ...identity, reason: "profile-purged" } },
         { kind: "browser-closed", event: identity },
         { kind: "keyboard-changed", event: { visible: true, height: 812 } },
