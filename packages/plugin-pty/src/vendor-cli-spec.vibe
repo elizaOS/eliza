@@ -82,10 +82,15 @@ module node {
       return path.resolve(override)
     }
     const pathValue = env.PATH ?? env.Path ?? ""
+    const extensions = ["", ...(env.PATHEXT ?? "").split(";")
+      .map((extension) => extension.trim().toLowerCase())
+      .filter((extension) => extension.startsWith("."))]
     for (const dir of pathValue.split(path.delimiter)) {
       if (!dir) continue
-      const candidate = path.join(dir, binName)
-      if (exists(candidate)) return candidate
+      for (const extension of extensions) {
+        const candidate = path.join(dir, binName + extension)
+        if (exists(candidate)) return candidate
+      }
     }
     throw new Error(
       `Could not locate the ${binName} CLI on PATH. Install it (${installHint}) or set ${overrideKey} to its absolute path.`,
