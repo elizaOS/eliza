@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { textIncludesKeywordTerm } from "../src/i18n/keyword-matching.vibe"
+
+it("A dotted keyword matches only as a whole term", () => {
+  assert.strictEqual(textIncludesKeywordTerm("use node.js tonight", "node.js"), true)
+  assert.strictEqual(textIncludesKeywordTerm("anode.js tonight", "node.js"), false)
+  assert.strictEqual(textIncludesKeywordTerm("node.jsx tonight", "node.js"), false)
+  assert.strictEqual(textIncludesKeywordTerm("use .net tonight", ".net"), true)
+  assert.strictEqual(textIncludesKeywordTerm("asp.net tonight", ".net"), false)
+  assert.strictEqual(textIncludesKeywordTerm("node.js tonight", ".js"), false)
+})
