@@ -1179,6 +1179,31 @@ function parseTomlSectionStringArray(text: string, sectionRe: RegExp, key: strin
   return [];
 }
 
+function workspaceSegmentRegExp(part: string): RegExp | undefined {
+  if (!/[*?[]/.test(part)) return undefined;
+  let source = "^";
+  for (let i = 0; i < part.length; i++) {
+    const ch = part[i]!;
+    if (ch === "*") source += "[^/]*";
+    else if (ch === "?") source += "[^/]";
+    else if (ch === "[") {
+      let j = i + 1;
+      if (part[j] === "!" || part[j] === "^") j++;
+      if (part[j] === "]") j++;
+      while (j < part.length && part[j] !== "]") j++;
+      if (j >= part.length) source += "\\[";
+      else {
+        const cls = part.slice(i + 1, j);
+        const negated = cls.startsWith("!") || cls.startsWith("^");
+        const body = (negated ? cls.slice(1) : cls).replace(/\\/g, "\\\\").replace(/\]/g, "\\]");
+        source += `[${negated ? "^" : ""}${body}]`;
+        i = j;
+      }
+    } else source += ch.replace(/[.+^${}()|\\]/g, "\\$&");
+  }
+  return new RegExp(`${source}$`);
+}
+
 export function expandWorkspacePattern(root: string, pattern: string): string[] {
   const norm = pattern.trim().replaceAll("\\", "/").replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
   if (!norm) return [];
@@ -1194,8 +1219,8 @@ export function expandWorkspacePattern(root: string, pattern: string): string[] 
   let frontier = [""];
   for (const part of parts) {
     const next: string[] = [];
-    const hasWild = part.includes("*");
-    const re = hasWild ? new RegExp(`^${part.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*")}$`) : undefined;
+    const re = workspaceSegmentRegExp(part);
+    const hasWild = re !== undefined;
     for (const rel of frontier) {
       const base = rel ? path.resolve(rootAbs, rel) : rootAbs;
       if (!withinRoot(base)) continue;
