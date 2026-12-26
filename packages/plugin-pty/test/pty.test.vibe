@@ -949,3 +949,23 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     })
   })
 })
+
+describe("formatBoundedTail line cap", () => {
+  it('keeps the last maxLines lines when the output ends with a newline (spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds")', () => {
+    expect(formatBoundedTail("a\nb\nc\n", 16_000, 2)).toEqual({
+      text: "[Truncated 2 earlier chars]\nb\nc\n",
+      truncated: true,
+      omittedChars: 2,
+    })
+    expect(formatBoundedTail("a\nb\n", 16_000, 1)).toEqual({
+      text: "[Truncated 2 earlier chars]\nb\n",
+      truncated: true,
+      omittedChars: 2,
+    })
+    expect(formatBoundedTail("a\nb\nc", 16_000, 2)).toEqual({
+      text: "[Truncated 2 earlier chars]\nb\nc",
+      truncated: true,
+      omittedChars: 2,
+    })
+  })
+})
