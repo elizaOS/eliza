@@ -48,7 +48,7 @@ function appAllowsPreview(status: MirrorStatus, row: NoticeRow, previewsEnabled:
   if (!previewsEnabled) return false
   if (row.source === "own") return true
   const matched = status.apps.filter((app) => app.label === row.appLabel)
-  return matched.length > 0 && matched.every((app) => app.available && app.preview)
+  return matched.length > 0 && matched.every((app) => app.available === true && app.preview === true)
 }
 
 export function projectNoticePreview(row: NoticeRow, access: NoticeRowAccess, previewsEnabled: boolean): NoticeRow {
