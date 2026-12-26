@@ -1,0 +1,37 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  containsResourceAddress,
+  parseWebResourceAddress,
+} from "../src/utils/resource-address.vibe"
+
+describe("containsResourceAddress", () => {
+  it("does not count a non-web scheme parseWebResourceAddress rejects", () => {
+    assert.strictEqual(
+      parseWebResourceAddress("ftp://files.example.com/report"),
+      undefined,
+    )
+    assert.strictEqual(
+      containsResourceAddress("see ftp://files.example.com/report"),
+      false,
+    )
+    assert.strictEqual(containsResourceAddress("run javascript://alert"), false)
+  })
+
+  it("does not count a scheme with no host", () => {
+    assert.strictEqual(containsResourceAddress("broken https:// link"), false)
+    assert.strictEqual(containsResourceAddress("broken a:// link"), false)
+  })
+
+  it("still counts web addresses, including glued and punctuated ones", () => {
+    assert.strictEqual(
+      containsResourceAddress("see https://example.com/report."),
+      true,
+    )
+    assert.strictEqual(
+      containsResourceAddress("link:https://example.com/report"),
+      true,
+    )
+    assert.strictEqual(containsResourceAddress("visit example.com/report"), true)
+  })
+})
