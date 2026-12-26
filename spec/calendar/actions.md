@@ -79,8 +79,7 @@ asked words: the query's words without those that name no event ("a",
 A word is found in an event when its title, notes, place, or a guest's name
 or address holds it as written or as its singular or plural
 ("appointments" finds "appointment"); a word in Han, Hiragana, Katakana or
-Hangul script is also found inside a longer word. The whole query found in
-one of the fields finds every asked word. Both comparisons fold Latin
+Hangul script is also found inside a longer word. Both comparisons fold Latin
 accents. The answer is the events that hold the most asked words, and among
 them those whose titles hold the most. An event that holds none is never
 part of it. Events still tied are ranked again with accents preserved. If
