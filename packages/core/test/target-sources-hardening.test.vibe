@@ -1,0 +1,52 @@
+// spec/core/connectorRegistries.md, "Target sources replace in place and profile collisions preserve the incumbent"
+import { assert, it } from "@effect/vitest"
+import {
+  type TargetSource,
+  TargetSourceRegistryService,
+} from "../src/connectors/target-sources.vibe"
+
+it("TargetSourceRegistryService ignores invalid, inherited, getter-backed, or non-callable sources", () => {
+  const registry = new TargetSourceRegistryService()
+
+  registry.register(null as unknown as TargetSource)
+  registry.register(undefined as unknown as TargetSource)
+  registry.register({ platform: "slack" } as unknown as TargetSource)
+
+  const inherited = Object.assign(Object.create({ platform: "telegram" }), {
+    enumerate: async () => [],
+  }) as TargetSource
+  registry.register(inherited)
+
+  let reads = 0
+  const accessorSource = {
+    get platform() {
+      reads += 1
+      return "discord"
+    },
+    enumerate: async () => [],
+  } as TargetSource
+  registry.register(accessorSource)
+
+  assert.strictEqual(reads, 0)
+  assert.deepStrictEqual(registry.list(), [])
+})
+
+it("TargetSourceRegistryService handles non-string lookup/unregister safely and freezes list()", () => {
+  const registry = new TargetSourceRegistryService()
+  const valid: TargetSource = {
+    platform: "telegram",
+    enumerate: async () => [],
+  }
+  registry.register(valid)
+
+  assert.strictEqual(registry.get("telegram"), valid)
+  assert.strictEqual(registry.get(null as unknown as string), undefined)
+  assert.strictEqual(registry.get(123 as unknown as string), undefined)
+
+  registry.unregister(null as unknown as string)
+  assert.strictEqual(registry.get("telegram"), valid)
+
+  const listed = registry.list()
+  assert.strictEqual(Object.isFrozen(listed), true)
+  assert.deepStrictEqual(listed, [valid])
+})
