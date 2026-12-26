@@ -232,3 +232,29 @@ it.effect('Provider revision drift, user scope mismatch, missing owner review, o
     deniedCalls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
   })
 })
+
+it.effect('An edge that cannot name a pixel bound is refused before the native read instead of asking the device for an unbounded or impossible image (spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review")', effect () => {
+  const { client, calls } = createFakePhotosBridge()
+  const id = mediaId("photo42")
+  const zeroEdge = readReviewedMedia({ id, reviewed: reviewedFence, observed: { ...reviewedFence }, pixels: true, edge: 0 }, client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+  const negativeEdge = readReviewedMedia({ id, reviewed: reviewedFence, observed: { ...reviewedFence }, pixels: true, edge: -1 }, client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+  const fractionalEdge = readReviewedMedia({ id, reviewed: reviewedFence, observed: { ...reviewedFence }, pixels: true, edge: 1.5 }, client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+  const nanEdge = readReviewedMedia({ id, reviewed: reviewedFence, observed: { ...reviewedFence }, pixels: true, edge: Number.NaN }, client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+  const bounded = try readReviewedMedia({ id, reviewed: reviewedFence, observed: { ...reviewedFence }, pixels: true, edge: 400 }, client)
+
+  try equal({
+    zeroEdge,
+    negativeEdge,
+    fractionalEdge,
+    nanEdge,
+    boundedId: bounded.id,
+    readPermittedCalls: calls.readPermitted,
+  }, {
+    zeroEdge: "ReadMediaBytes",
+    negativeEdge: "ReadMediaBytes",
+    fractionalEdge: "ReadMediaBytes",
+    nanEdge: "ReadMediaBytes",
+    boundedId: id,
+    readPermittedCalls: 1,
+  })
+})

@@ -45,6 +45,9 @@ export effect function readReviewedMedia(
   device: PermittedPhotosClient = permittedPhotosClient(),
 ): MediaItem!(MediaSelectionRefused | Cause.UnknownError) {
   const operation: MediaOperation = input.operation ?? "ReadMediaBytes"
+  if (input.edge !== undefined && (!Number.isSafeInteger(input.edge) || input.edge < 1)) {
+    throw new MediaSelectionRefused({ operation, itemId: input.reviewed.itemId })
+  }
   const access = try tryPromise(() => device.libraryAccess())
   const stillPermitted = input.reviewed.itemId === input.id && libraryPermits(access)
   try requireMediaFence(input.reviewed, input.observed, operation, stillPermitted, false)
