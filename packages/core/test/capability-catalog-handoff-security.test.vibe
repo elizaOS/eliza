@@ -1,0 +1,94 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  capabilityHandoffTargetAgentId,
+  parsePersonalWorkspaceCapabilityHandoff,
+} from "../src/capability-catalog.vibe"
+
+function validHandoff() {
+  return {
+    version: 1 as const,
+    kind: "capability_handoff" as const,
+    capabilityId: "calendar" as const,
+    label: "Calendar",
+    availability: "needs_workspace" as const,
+    reason: "Personal workspace required for calendar access.",
+    currentTier: "shared" as const,
+    requiredTier: "personal" as const,
+    nextAction: "upgrade_workspace" as const,
+    requiresConfirmation: true as const,
+    cta: {
+      label: "Upgrade workspace",
+      href: "/cloud/agents/personal:agent_123",
+    },
+    continuation: {
+      clientMessageId: "msg-001",
+      originalIntent: "Schedule a meeting tomorrow at 10am",
+    },
+  }
+}
+
+it("fails closed when expectedAgentId is an empty or whitespace string instead of bypassing agent binding", () => {
+  const handoff = validHandoff()
+  assert.ok(parsePersonalWorkspaceCapabilityHandoff(handoff, "personal:agent_123"))
+  assert.strictEqual(parsePersonalWorkspaceCapabilityHandoff(handoff, ""), null)
+  assert.strictEqual(parsePersonalWorkspaceCapabilityHandoff(handoff, "   "), null)
+  assert.strictEqual(
+    parsePersonalWorkspaceCapabilityHandoff(handoff, "personal:other_agent"),
+    null,
+  )
+})
+
+it("rejects leading/trailing whitespace and CRLF in cta.href consistently with capabilityHandoffTargetAgentId", () => {
+  for (const paddedHref of [
+    " /cloud/agents/personal:agent_123",
+    "/cloud/agents/personal:agent_123\r\n",
+    "\t/cloud/agents/personal:agent_123\n",
+  ]) {
+    assert.strictEqual(capabilityHandoffTargetAgentId(paddedHref), null)
+    const handoff = validHandoff()
+    handoff.cta.href = paddedHref
+    assert.strictEqual(
+      parsePersonalWorkspaceCapabilityHandoff(handoff, "personal:agent_123"),
+      null,
+      JSON.stringify(paddedHref),
+    )
+  }
+})
+
+it("rejects control characters in label, cta.label, clientMessageId, reason, and originalIntent", () => {
+  const badLabel = validHandoff()
+  badLabel.label = "Calendar\r\nInjected"
+  assert.strictEqual(parsePersonalWorkspaceCapabilityHandoff(badLabel), null)
+
+  const badCta = validHandoff()
+  badCta.cta.label = "Upgrade\u0000now"
+  assert.strictEqual(parsePersonalWorkspaceCapabilityHandoff(badCta), null)
+
+  const badMsgId = validHandoff()
+  badMsgId.continuation.clientMessageId = "msg-1\nheader: forged"
+  assert.strictEqual(parsePersonalWorkspaceCapabilityHandoff(badMsgId), null)
+
+  const badReason = validHandoff()
+  badReason.reason = "Needs workspace\u0000extra"
+  assert.strictEqual(parsePersonalWorkspaceCapabilityHandoff(badReason), null)
+
+  const badIntent = validHandoff()
+  badIntent.continuation.originalIntent = "Book flight\u0000hidden"
+  assert.strictEqual(parsePersonalWorkspaceCapabilityHandoff(badIntent), null)
+})
+
+it("enforces an upper length bound on continuation.originalIntent instead of allowing unbounded payloads", () => {
+  const oversized = validHandoff()
+  oversized.continuation.originalIntent = "a".repeat(20_000)
+  assert.strictEqual(parsePersonalWorkspaceCapabilityHandoff(oversized), null)
+
+  const normal = validHandoff()
+  normal.continuation.originalIntent = "Schedule a team sync\nwith notes"
+  const parsed = parsePersonalWorkspaceCapabilityHandoff(normal, "personal:agent_123")
+  assert.ok(parsed)
+  assert.strictEqual(
+    parsed.continuation?.originalIntent,
+    "Schedule a team sync\nwith notes",
+  )
+})

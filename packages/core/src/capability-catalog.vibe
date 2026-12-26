@@ -124,13 +124,24 @@ function handoffRecord(value: unknown): Record<string, unknown> | null {
     : null
 }
 
-function boundedHandoffText(value: unknown, maximum: number): string | null {
+const MAX_HANDOFF_ORIGINAL_INTENT_LENGTH = 8_192
+const SINGLE_LINE_CONTROL_RE = /[\u0000-\u001f\u007f]/
+const MULTILINE_CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
+
+function boundedHandoffText(
+  value: unknown,
+  maximum: number,
+  allowNewlines = false,
+): string | null {
   if (typeof value !== "string") return null
+  const controlRe = allowNewlines ? MULTILINE_CONTROL_RE : SINGLE_LINE_CONTROL_RE
+  if (controlRe.test(value)) return null
   const trimmed = value.trim()
   return trimmed && trimmed.length <= maximum ? trimmed : null
 }
 
 export function capabilityHandoffTargetAgentId(href: string): string | null {
+  if (typeof href !== "string") return null
   const match = /^\/cloud\/agents\/([^/?#]+)$/.exec(href)
   if (!match) return null
   try {
@@ -176,20 +187,39 @@ export function parsePersonalWorkspaceCapabilityHandoff(
       return null
     }
     const label = boundedHandoffText(handoff.label, 120)
-    const reason = boundedHandoffText(handoff.reason, 500)
+    const reason = boundedHandoffText(handoff.reason, 500, true)
     const cta = handoffRecord(handoff.cta)
     const ctaLabel = boundedHandoffText(cta?.label, 120)
-    const href = boundedHandoffText(cta?.href, 512)
-    if (!label || !reason || !cta || !ctaLabel || !href) return null
-    const agentId = capabilityHandoffTargetAgentId(href)
-    if (!agentId || (expectedAgentId && agentId !== expectedAgentId)) return null
+    const rawHref = cta?.href
+    if (
+      !label
+      || !reason
+      || !cta
+      || !ctaLabel
+      || typeof rawHref !== "string"
+      || rawHref.length === 0
+      || rawHref.length > 512
+    ) {
+      return null
+    }
+    const agentId = capabilityHandoffTargetAgentId(rawHref)
+    if (!agentId) return null
+    if (expectedAgentId !== undefined && expectedAgentId !== null) {
+      if (typeof expectedAgentId !== "string" || expectedAgentId.length === 0 || agentId !== expectedAgentId) {
+        return null
+      }
+    }
     let originalIntent: string | null = null
     let clientMessageId: string | null = null
     if (Object.hasOwn(handoff, "continuation")) {
       const continuation = handoffRecord(handoff.continuation)
       if (!continuation) return null
       if (Object.hasOwn(continuation, "originalIntent")) {
-        originalIntent = boundedHandoffText(continuation.originalIntent, Infinity)
+        originalIntent = boundedHandoffText(
+          continuation.originalIntent,
+          MAX_HANDOFF_ORIGINAL_INTENT_LENGTH,
+          true,
+        )
         if (!originalIntent) return null
       }
       if (Object.hasOwn(continuation, "clientMessageId")) {
