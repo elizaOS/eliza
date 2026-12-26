@@ -1,0 +1,129 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import {
+  AudioRedactionVerifyUnavailableError,
+  findMissingSentinels,
+  findResidualPii,
+  judgeRedactedTranscriptOrThrow,
+  verifyAudioRedactionPromise,
+} from "../src/audio-redaction-verify.vibe"
+import { ElizaError } from "../src/errors.vibe"
+
+it.live(
+  "audio-redaction-verify rejects sparse expectations/transcribers, isolates audio buffers, and guards invalid inputs",
+  () =>
+    Effect.promise(async () => {
+      // 1. Sparse arrays in expectation must be rejected instead of bypassing .some() and throwing TypeError
+      const sparsePii = new Array<string>(2)
+      sparsePii[0] = "555-0199"
+      let caughtSparsePii: unknown
+      try {
+        judgeRedactedTranscriptOrThrow("whisper", "hello world", {
+          piiTexts: sparsePii,
+          sentinelTexts: ["hello"],
+        })
+      } catch (err) {
+        caughtSparsePii = err
+      }
+      assert.isTrue(caughtSparsePii instanceof ElizaError)
+      assert.strictEqual(
+        (caughtSparsePii as ElizaError).code,
+        "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID",
+      )
+
+      const sparseSentinels = new Array<string>(2)
+      sparseSentinels[0] = "hello"
+      let caughtSparseSentinel: unknown
+      try {
+        judgeRedactedTranscriptOrThrow("whisper", "hello world", {
+          piiTexts: ["555-0199"],
+          sentinelTexts: sparseSentinels,
+        })
+      } catch (err) {
+        caughtSparseSentinel = err
+      }
+      assert.isTrue(caughtSparseSentinel instanceof ElizaError)
+      assert.strictEqual(
+        (caughtSparseSentinel as ElizaError).code,
+        "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID",
+      )
+
+      // 2. Direct findResidualPii / findMissingSentinels tolerate sparse holes cleanly
+      assert.deepStrictEqual(findResidualPii("call 555 0199 now", sparsePii), ["555-0199"])
+      assert.deepStrictEqual(findMissingSentinels("hello world", sparseSentinels), [""])
+
+      // 3. Blank verifierId is rejected with ElizaError
+      let caughtBlankId: unknown
+      try {
+        judgeRedactedTranscriptOrThrow("   ", "hello world", {
+          piiTexts: ["555-0199"],
+          sentinelTexts: ["hello"],
+        })
+      } catch (err) {
+        caughtBlankId = err
+      }
+      assert.isTrue(caughtBlankId instanceof ElizaError)
+      assert.strictEqual(
+        (caughtBlankId as ElizaError).code,
+        "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID",
+      )
+
+      // 4. Sparse / malformed transcribers fail closed with AudioRedactionVerifyUnavailableError
+      const sparseTranscribers = new Array<any>(2)
+      sparseTranscribers[0] = {
+        id: "ok",
+        transcribe: async () => ({ text: "hello world" }),
+      }
+      let caughtSparseTranscriber: unknown
+      try {
+        await verifyAudioRedactionPromise(
+          sparseTranscribers,
+          { audio: new Uint8Array([1, 2, 3]), mimeType: "audio/wav" },
+          { piiTexts: ["555-0199"], sentinelTexts: ["hello"] },
+        )
+      } catch (err) {
+        caughtSparseTranscriber = err
+      }
+      assert.isTrue(caughtSparseTranscriber instanceof AudioRedactionVerifyUnavailableError)
+
+      let caughtBlankTranscriberId: unknown
+      try {
+        await verifyAudioRedactionPromise(
+          [{ id: "  ", transcribe: async () => ({ text: "hello world" }) }],
+          { audio: new Uint8Array([1, 2, 3]), mimeType: "audio/wav" },
+          { piiTexts: ["555-0199"], sentinelTexts: ["hello"] },
+        )
+      } catch (err) {
+        caughtBlankTranscriberId = err
+      }
+      assert.isTrue(caughtBlankTranscriberId instanceof AudioRedactionVerifyUnavailableError)
+
+      // 5. Mutating input.audio in one verifier does not corrupt the buffer seen by the next verifier
+      const originalBytes = new Uint8Array([10, 20, 30])
+      const observedSecond: number[] = []
+      const res = await verifyAudioRedactionPromise(
+        [
+          {
+            id: "mutator",
+            transcribe: async (inp) => {
+              inp.audio[0] = 99
+              inp.audio[1] = 88
+              return { text: "hello world" }
+            },
+          },
+          {
+            id: "observer",
+            transcribe: async (inp) => {
+              observedSecond.push(...inp.audio)
+              return { text: "hello world" }
+            },
+          },
+        ],
+        { audio: originalBytes, mimeType: "audio/wav" },
+        { piiTexts: ["555-0199"], sentinelTexts: ["hello"] },
+      )
+      assert.isTrue(res.ok)
+      assert.deepStrictEqual(observedSecond, [10, 20, 30])
+      assert.deepStrictEqual(Array.from(originalBytes), [10, 20, 30])
+    }),
+)
