@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRegistrySearchLimit, searchRegistryEntries } from "../src/catalog/runtime-kernel.vibe"
+
+it("a NaN registry search limit reads as no results instead of slicing to empty by accident", () => {
+  assert.strictEqual(boundedRegistrySearchLimit(Number.NaN), 0)
+  assert.strictEqual(boundedRegistrySearchLimit(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedRegistrySearchLimit(5), 5)
+  const entries = [{ name: "alpha", description: "alpha tool", topics: [], stars: 1 }]
+  assert.deepStrictEqual(searchRegistryEntries(entries, "alpha", Number.NaN), [])
+  assert.strictEqual(searchRegistryEntries(entries, "alpha", 5).length, 1)
+})

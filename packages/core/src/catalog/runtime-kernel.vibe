@@ -168,6 +168,10 @@ export interface RegistrySearchable {
   stars: number
 }
 
+export function boundedRegistrySearchLimit(limit: number): number {
+  return Number.isFinite(limit) ? limit : 0
+}
+
 export function searchRegistryEntries<T extends RegistrySearchable>(
   entries: Iterable<T>,
   query: string,
@@ -176,7 +180,7 @@ export function searchRegistryEntries<T extends RegistrySearchable>(
   extraTerms: (entry: T) => string[] = () => [],
 ): Array<{ entry: T; score: number }> {
   const normalizedQuery = query.trim().toLowerCase()
-  if (!normalizedQuery || limit <= 0) return []
+  if (!normalizedQuery || boundedRegistrySearchLimit(limit) <= 0) return []
   const terms = normalizedQuery.split(/\s+/).filter((term) => term.length > 1)
   const results: Array<{ entry: T; score: number }> = []
   for (const entry of entries) {
@@ -232,7 +236,7 @@ export function searchRegistryEntries<T extends RegistrySearchable>(
         || left.entry.name.localeCompare(right.entry.name)
       )
     })
-    .slice(0, limit)
+    .slice(0, boundedRegistrySearchLimit(limit))
 }
 
 export function isRegistryCacheFresh(
