@@ -236,19 +236,23 @@ describe('Transcribe a video and reuse only completed work (spec/video/index.md,
         assert.strictEqual(failedState?.artifactRef, "")
 
         await env.setFfmpegFail(false)
-        const downloaded = await service.downloadVideo(env.localClip)
-        assert.strictEqual(new TextDecoder().decode(downloaded), "fake-mp4-payload-bytes")
-        const dotDotDownloaded = await service.downloadVideo(env.dotDotClip)
-        assert.strictEqual(new TextDecoder().decode(dotDotDownloaded), "dot-dot-clip-bytes")
-
+        // Concurrent retries after the failed session: both callers race the
+        // retained session's dispose, the producer still runs once, and both
+        // callers receive copies of the same bytes.
         const [convertedA, convertedB] = await Promise.all([
           service.convertMedia(env.localClip, "wav"),
           service.convertMedia(env.localClip, "wav"),
         ])
         assert.deepStrictEqual(convertedA, convertedB)
+        assert.notStrictEqual(convertedA, convertedB)
         assert.strictEqual(new TextDecoder().decode(convertedA), "RIFFfake-mp4-payload-bytes")
         const callsAfterSingleFlight = await env.ffmpegCalls()
         assert.strictEqual(callsAfterSingleFlight, 2)
+
+        const downloaded = await service.downloadVideo(env.localClip)
+        assert.strictEqual(new TextDecoder().decode(downloaded), "fake-mp4-payload-bytes")
+        const dotDotDownloaded = await service.downloadVideo(env.dotDotClip)
+        assert.strictEqual(new TextDecoder().decode(dotDotDownloaded), "dot-dot-clip-bytes")
 
         const cachedConvert = await service.convertMedia(env.localClip, "wav")
         assert.deepStrictEqual(cachedConvert, convertedA)

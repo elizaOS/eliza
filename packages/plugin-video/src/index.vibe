@@ -394,6 +394,7 @@ export effect function transcribeVideo(runtime: IAgentRuntime, source: string) {
 
 export class VideoRunSession {
   readonly #runtime = ManagedRuntime.make(machine())
+  #disposePromise: Promise<void> | undefined
 
   state(): Promise<VideoRun> {
     return this.#runtime.runPromise(effect {
@@ -435,7 +436,8 @@ export class VideoRunSession {
   }
 
   dispose(): Promise<void> {
-    return this.#runtime.dispose()
+    this.#disposePromise ??= this.#runtime.dispose()
+    return this.#disposePromise
   }
 }
 
@@ -510,6 +512,8 @@ export class VideoService extends Service {
     const previous = this.#sessions.get(key)
     if (previous !== undefined) {
       await previous.dispose()
+      const raced = this.#inFlight.get(key)
+      if (raced !== undefined) return Uint8Array.from(await raced)
       this.#sessions.delete(key)
     }
     const session = new VideoRunSession()
