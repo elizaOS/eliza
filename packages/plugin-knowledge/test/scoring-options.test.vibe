@@ -1,0 +1,26 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, it } from "@effect/vitest"
+import { scoreChunksBm25AndCosine } from "../src/retrieval.vibe"
+
+it.effect('retrieval scoring falls back when its tuning options cannot hold (spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state")', effect () => {
+  const chunks = [
+    { chunkId: "a#0", docId: "a", index: 0, text: "Rust memory safety", tokens: ["rust", "memory", "safety"] },
+    { chunkId: "b#0", docId: "b", index: 0, text: "Garden tomatoes", tokens: ["garden", "tomatoes"] },
+  ]
+  const baseline = scoreChunksBm25AndCosine("memory", chunks)
+  for (const options of [
+    { k1: Number.NaN },
+    { k1: -1 },
+    { b: Number.POSITIVE_INFINITY },
+    { b: 2 },
+    { lexicalWeight: Number.NaN },
+    { lexicalWeight: -1 },
+    { semanticWeight: Number.NaN },
+  ]) {
+    const scored = scoreChunksBm25AndCosine("memory", chunks, options)
+    try Effect.try(() => {
+      assert.deepStrictEqual(scored.map((entry) => entry.chunk.docId), baseline.map((entry) => entry.chunk.docId))
+      assert.strictEqual(scored.every((entry) => Number.isFinite(entry.score) && entry.score > 0), true)
+    })
+  }
+})
