@@ -53,7 +53,16 @@ const decodeLedger = Schema.decodeUnknownOption(Schema.fromJsonString(LedgerSche
 
 export function readLedger(text: string | undefined): Ledger | undefined {
   const found = text === undefined ? undefined : Option.getOrUndefined(decodeLedger(text))
-  return found === undefined ? undefined : { ...found, kept: found.kept, incomingKept: found.incomingKept }
+  if (found === undefined) return undefined
+  const keptIds = [found.kept, found.incomingKept].flatMap((kept) => kept === undefined ? [] : [
+    ...kept.letters.map(({ message }) => message),
+    ...(kept.credential === undefined ? [] : [kept.credential]),
+  ])
+  const assigned = [
+    ...Object.values(found.accounts), ...Object.values(found.credentials), ...Object.values(found.messages),
+    ...Object.keys(found.cards).map(Number).filter(Number.isSafeInteger), ...keptIds,
+  ]
+  return assigned.some((id) => id >= found.next) ? undefined : { ...found, kept: found.kept, incomingKept: found.incomingKept }
 }
 
 const folderSearches: Readonly<Record<Folder, string>> = {
