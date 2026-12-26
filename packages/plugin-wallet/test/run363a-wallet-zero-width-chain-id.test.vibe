@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { networkPlan } from "../src/networks.vibe"
+
+describe("networkPlan zero-width chain id", () => {
+  it.effect("plans the network its chain id zero-width characters hide", effect () => {
+    const settings: Record<string, string> = {
+      WALLET_EVM_RPC_URL: "https://rpc.example",
+      WALLET_EVM_CHAIN_ID: "1\u200b",
+    }
+    const plan = networkPlan((key) => settings[key] ?? "", "EvmWallet")
+    try Effect.try(() => {
+      assert.strictEqual(plan?.chainId, "1")
+      assert.strictEqual(plan?.label, "Ethereum")
+      assert.isTrue((plan?.tokens.length ?? 0) > 0)
+      const planFor = (chainId: string) => networkPlan((key) => ({ WALLET_EVM_RPC_URL: "https://rpc.example", WALLET_EVM_CHAIN_ID: chainId } as Record<string, string>)[key] ?? "", "EvmWallet")
+      assert.strictEqual(planFor("1\u200c")?.label, "Ethereum")
+      assert.strictEqual(planFor("1\u200d")?.label, "Ethereum")
+      assert.strictEqual(planFor("\u200b\u200c"), undefined)
+    })
+  })
+})
