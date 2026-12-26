@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { shouldEnableIMessage } from "../src/accounts.vibe"
+
+describe("shouldEnableIMessage zero-width transport", () => {
+  it.effect("enables the iMessage connector its transport zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.isTrue(shouldEnableIMessage({ env: { IMESSAGE_TRANSPORT: "blo\u200boio" }, config: {} }))
+      assert.isTrue(shouldEnableIMessage({ env: { IMESSAGE_TRANSPORT: "blo\u2066oio\u2069\u206a\ufe0f" }, config: {} }))
+      assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_TRANSPORT: "native" }, config: {} }))
+    })
+  })
+})
