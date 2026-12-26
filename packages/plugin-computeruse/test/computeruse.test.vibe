@@ -670,6 +670,109 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const grounder = new OcrCoordinateGroundingActor()
       const grounded = try promise(() => grounder.ground({ scene, ref: "a0-1", instruction: "Save" }))
       try Effect.try(() => assert.deepStrictEqual({ x: grounded?.x, y: grounded?.y }, { x: 240, y: 316 }))
+
+      let defaultVisionCalls = 0
+      const defaultCaptureBrain = new Brain({
+        imagePolicy: "always",
+        invokeTextModel: async () => JSON.stringify({
+          scene_summary: "Text-only plan",
+          target_display_id: 0,
+          roi: [],
+          proposed_action: { kind: "finish", rationale: "Goal achieved" },
+        }),
+        invokeVisionModel: async () => {
+          defaultVisionCalls += 1
+          return JSON.stringify({
+            scene_summary: "Seen dialog",
+            target_display_id: 0,
+            roi: [],
+            proposed_action: { kind: "finish", rationale: "Goal achieved" },
+          })
+        },
+      })
+      const defaultCaptureReport = try promise(() =>
+        runComputerUseAgentLoop(runtime, { goal: "Click Save", maxSteps: 2, imagePolicy: "always" }, service, {
+          brain: defaultCaptureBrain,
+        }),
+      )
+      try Effect.try(() => {
+        assert.strictEqual(defaultCaptureReport.finished, true)
+        assert.strictEqual(defaultVisionCalls, 1)
+      })
+
+      let cacheTextCalls = 0
+      const cacheBrain = new Brain({
+        imagePolicy: "on-escalation",
+        invokeTextModel: async () => {
+          cacheTextCalls += 1
+          return JSON.stringify({
+            scene_summary: "Plan",
+            target_display_id: 0,
+            roi: [],
+            proposed_action: { kind: cacheTextCalls === 1 ? "type" : "finish", text: "hello", rationale: "Type hello" },
+          })
+        },
+      })
+      const cacheCapture = [{ displayId: 0, width: 1280, height: 720, scaleFactor: 1, pngBase64: pngA, capturedAt: Date.now() }]
+      try promise(() => cacheBrain.plan({ goal: "Type hello", scene, captures: cacheCapture }))
+      const typedScene = { ...scene, ax: scene.ax.map((node) => node.id === "a0-1" ? { ...node, label: "Save hello" } : node) }
+      const replanned = try promise(() => cacheBrain.plan({ goal: "Type hello", scene: typedScene, captures: cacheCapture }))
+      try Effect.try(() => {
+        assert.strictEqual(cacheTextCalls, 2)
+        assert.strictEqual(cacheBrain.getStats().cacheHits, 0)
+        assert.strictEqual(replanned.proposed_action.kind, "finish")
+      })
+
+      let loopTextCalls = 0
+      const loopBrain = new Brain({
+        imagePolicy: "on-escalation",
+        invokeTextModel: async () => {
+          loopTextCalls += 1
+          return JSON.stringify({
+            scene_summary: "Plan",
+            target_display_id: 0,
+            roi: [],
+            proposed_action: { kind: "type", text: "hello", rationale: "Type hello" },
+          })
+        },
+      })
+      const loopReport = try promise(() =>
+        runComputerUseAgentLoop(runtime, { goal: "Type hello", maxSteps: 4, imagePolicy: "on-escalation" }, service, {
+          brain: loopBrain,
+          captureAll: async () => cacheCapture,
+        }),
+      )
+      try Effect.try(() => {
+        assert.strictEqual(loopTextCalls, 1)
+        assert.ok(loopBrain.getStats().cacheHits >= 1)
+        assert.ok(loopReport.steps.length >= 2)
+      })
+
+      const failingCaptureService = new ComputerUseService(undefined, {
+        config: { approvalMode: "full_control" },
+        driver: makeFakeDriver(pngA, log),
+        sceneBuilder,
+      })
+      ;(failingCaptureService as unknown as { captureScreen: () => Promise<never> }).captureScreen =
+        async () => { throw new Error("tool_missing: screencapture") }
+      const failingCaptureBrain = new Brain({
+        imagePolicy: "always",
+        invokeTextModel: async () => JSON.stringify({
+          scene_summary: "Text-only plan",
+          target_display_id: 0,
+          roi: [],
+          proposed_action: { kind: "finish", rationale: "Goal achieved" },
+        }),
+      })
+      const failingCaptureReport = try promise(() =>
+        runComputerUseAgentLoop(runtime, { goal: "Click Save", maxSteps: 2, imagePolicy: "always" }, failingCaptureService, {
+          brain: failingCaptureBrain,
+        }),
+      )
+      try Effect.try(() => {
+        assert.strictEqual(failingCaptureReport.finished, true)
+        assert.ok(failingCaptureReport.steps[0]?.captureError?.includes("tool_missing"))
+      })
     },
   )
 

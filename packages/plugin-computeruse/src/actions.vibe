@@ -598,6 +598,7 @@ export interface ComputerUseAgentStepProgress {
   readonly rationale: string
   readonly rois: number
   readonly result: { readonly success: boolean; readonly error?: string }
+  readonly captureError?: string
 }
 
 export interface ComputerUseAgentReport {
@@ -610,7 +611,8 @@ export interface ComputerUseAgentReport {
 }
 
 export function formatComputerUseAgentProgress(progress: ComputerUseAgentStepProgress): string {
-  return `Step ${progress.step}: ${progress.actionKind} — ${progress.rationale} (${progress.result.success ? "ok" : progress.result.error ?? "failed"})`
+  const capture = progress.captureError ? ` [capture failed: ${progress.captureError}]` : ""
+  return `Step ${progress.step}: ${progress.actionKind} — ${progress.rationale} (${progress.result.success ? "ok" : progress.result.error ?? "failed"})${capture}`
 }
 
 export interface ComputerUseAgentDeps {
@@ -645,6 +647,27 @@ function serviceAsComputerInterface(service: ComputerUseService, signal?: AbortS
   }
 }
 
+async function defaultAgentCaptures(
+  service: ComputerUseService,
+): Promise<{ readonly captures: readonly DisplayCapture[]; readonly captureError?: string }> {
+  try {
+    const capture = await service.captureScreen()
+    const dimensions = service.getScreenDimensions()
+    return {
+      captures: [{
+        displayId: 0,
+        width: dimensions.width,
+        height: dimensions.height,
+        scaleFactor: 1,
+        pngBase64: capture.pngBase64,
+        capturedAt: Date.now(),
+      }],
+    }
+  } catch (err) {
+    return { captures: [], captureError: err instanceof Error ? err.message : String(err) }
+  }
+}
+
 export async function runComputerUseAgentLoop(
   runtime: IAgentRuntime,
   params: ComputerUseAgentParams,
@@ -654,7 +677,8 @@ export async function runComputerUseAgentLoop(
   const now = deps.now ?? (() => Date.now())
   const startedAt = now()
   const maxSteps = Math.max(1, Math.min(30, params.maxSteps ?? 10))
-  const brain = deps.brain ?? new Brain({ runtime, imagePolicy: params.imagePolicy ?? service.getConfig().brainImagePolicy })
+  const imagePolicy = params.imagePolicy ?? service.getConfig().brainImagePolicy
+  const brain = deps.brain ?? new Brain({ runtime, imagePolicy })
   const cascade = new Cascade({ brain, actor: getRegisteredActor(runtime) })
   const iface = deps.computerInterface ?? serviceAsComputerInterface(service, params.signal)
   const trajectorySink: Array<Record<string, unknown>> = []
@@ -699,9 +723,12 @@ export async function runComputerUseAgentLoop(
       return { goal: params.goal, steps, finished: false, reason: "approval_denied", error: failure.message, tokensSaved: brain.getStats().estimatedTokensSaved }
     }
     const scene = observed.value
+    const defaultCapture = deps.captureAll || imagePolicy === "never"
+      ? undefined
+      : await defaultAgentCaptures(service)
     let captures: readonly DisplayCapture[] = deps.captureAll
       ? await deps.captureAll()
-      : []
+      : defaultCapture?.captures ?? []
     for (const mw of middlewares) {
       if (mw.onCaptures) captures = mw.onCaptures(captures, step)
     }
@@ -748,6 +775,7 @@ export async function runComputerUseAgentLoop(
       rationale: proposed.rationale,
       rois: cascadeResult.rois.length,
       result: { success: dispatchRes.success, ...(dispatchRes.error ? { error: dispatchRes.error.message } : {}) },
+      ...(defaultCapture?.captureError ? { captureError: defaultCapture.captureError } : {}),
     }
     steps.push(progress)
     for (const mw of middlewares) {
