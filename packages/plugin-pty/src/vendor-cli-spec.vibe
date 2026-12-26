@@ -58,7 +58,7 @@ module node {
       args: [],
       cwd,
       env: {
-        ...(codexHome ? { CODEX_HOME: codexHome } : {}),
+        ...(codexHome ? { CODEX_HOME: path.resolve(codexHome) } : {}),
         ...(opts.extraEnv ?? {}),
       },
       label: "codex · interactive",

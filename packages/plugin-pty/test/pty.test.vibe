@@ -3,6 +3,7 @@ import { assert, afterEach, beforeEach, describe, expect, it, vi } from "@effect
 import { readSecretSetting, type ElizaError, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
 import {
   ELIZA_CLOUD_SMART_MODEL,
+  buildCodexCliSpec,
   buildElizaCodeCerebrasSpec,
   PtyConsoleBridge,
   PtyService,
@@ -417,6 +418,18 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     expect(info.sessionId).toMatch(/[0-9a-f-]{36}/)
     expect(info.exited).toBe(false)
     await store.stopAll()
+  })
+
+  it('resolves a relative Codex home against the caller, not the session cwd (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', async () => {
+    const relative = buildCodexCliSpec({
+      cwd: fsTools.path.join(fsTools.cwd(), "session-work"),
+      binPath: "/bin/codex",
+      codexHome: "accounts/codex-a1",
+    })
+    expect(relative.cwd).toBe(fsTools.path.resolve(fsTools.cwd(), "session-work"))
+    expect(relative.env?.CODEX_HOME).toBe(fsTools.path.resolve("accounts/codex-a1"))
+    const absolute = buildCodexCliSpec({ cwd: fsTools.cwd(), binPath: "/bin/codex", codexHome: "/accounts/codex-a1" })
+    expect(absolute.env?.CODEX_HOME).toBe("/accounts/codex-a1")
   })
 
   it('streams, buffers, isolates sessions, and routes bridge writeRaw and resize (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
