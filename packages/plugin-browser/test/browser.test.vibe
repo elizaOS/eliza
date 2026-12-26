@@ -651,6 +651,19 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
   embeddedPage = { ok: false, errorKind: "UNAVAILABLE", errorCode: "UNAVAILABLE" }
   const fallbackRead = try arbitrator.readCurrentPage()
   embeddedPage = { ok: true, page: "https://shop.example/cart" }
+  const blankOwned: BrowserPeerPort = {
+    hasProfile: () => true,
+    readCurrentPage: () => Effect.succeed({ ok: false, errorKind: "", errorCode: "  ", message: "" }),
+    bind: () => Effect.succeed({ accepted: true }),
+    runOperation: () => Effect.succeed({ accepted: true }),
+    revoke: () => Effect.succeed({ accepted: true }),
+    stop: () => Effect.void,
+  }
+  const blankOwnedArbitrator = try makeBrowserArbitrator({ nativeHost: false, embeddedConstructor: false, trustValue: "", owned: blankOwned })
+  const blankOwnedRead = try blankOwnedArbitrator.readCurrentPage()
+  embeddedPage = { ok: false, errorKind: "STALE_REF", errorCode: "", message: "   " }
+  const blankEmbeddedRead = try arbitrator.readCurrentPage()
+  embeddedPage = { ok: true, page: "https://shop.example/cart" }
   const bound = try arbitrator.bindTask("task-1", "bind-1", 1)
   const sentSame = try arbitrator.dispatchOperation("task-1", "bind-1", { op: "click" })
   embeddedPage = { ok: false, errorKind: "UNAVAILABLE", errorCode: "UNAVAILABLE" }
@@ -684,6 +697,8 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
     assert.strictEqual(firstRead.kind === "page" ? firstRead.peer : "", "EmbeddedPeer")
     assert.strictEqual(propagated.kind, "error")
     assert.strictEqual(fallbackRead.kind === "page" ? fallbackRead.peer : "", "OwnedPeer")
+    assert.deepStrictEqual(blankOwnedRead, { kind: "error", peer: "OwnedPeer", errorKind: "READ_FAILED", errorCode: "READ_FAILED", message: "Owned browser read failed" })
+    assert.deepStrictEqual(blankEmbeddedRead, { kind: "error", peer: "EmbeddedPeer", errorKind: "STALE_REF", errorCode: "READ_FAILED", message: "Embedded browser read failed" })
     assert.strictEqual(bound.kind, "bound")
     assert.strictEqual(sentSame.kind, "sent")
     assert.strictEqual(staleSwitch.kind, "stale-ref")

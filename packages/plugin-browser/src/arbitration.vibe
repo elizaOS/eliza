@@ -113,6 +113,10 @@ effect function probeRevokePeer(
   }
 }
 
+function readFieldOr(value: string | undefined, fallback: string): string {
+  return value !== undefined && value.trim().length > 0 ? value : fallback
+}
+
 function toRevokeDispatchOutcome(
   ownedEval: ArbitrationRevokePeer,
   embeddedEval: ArbitrationRevokePeer,
@@ -206,9 +210,9 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
       return {
         kind: "error",
         peer: "EmbeddedPeer",
-        errorKind: embeddedRead.errorKind ?? "READ_FAILED",
-        errorCode: embeddedRead.errorCode ?? "READ_FAILED",
-        message: embeddedRead.message ?? "Embedded browser read failed",
+        errorKind: readFieldOr(embeddedRead.errorKind, "READ_FAILED"),
+        errorCode: readFieldOr(embeddedRead.errorCode, "READ_FAILED"),
+        message: readFieldOr(embeddedRead.message, "Embedded browser read failed"),
       }
     }
     if (route === "EmbeddedPage") {
@@ -221,9 +225,9 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
         return {
           kind: "error",
           peer: "OwnedPeer",
-          errorKind: ownedRead.errorKind ?? "READ_FAILED",
-          errorCode: ownedRead.errorCode ?? "READ_FAILED",
-          message: ownedRead.message ?? "Owned browser read failed",
+          errorKind: readFieldOr(ownedRead.errorKind, "READ_FAILED"),
+          errorCode: readFieldOr(ownedRead.errorCode, "READ_FAILED"),
+          message: readFieldOr(ownedRead.message, "Owned browser read failed"),
         }
       }
       if (typeof ownedRead.page === "string" && ownedRead.page.length > 0) {
