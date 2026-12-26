@@ -39,7 +39,7 @@ export function sanitizeDriveLabel(value: string, maxChars = 160): string {
 }
 
 export function wrapUntrustedDriveData(source: string, content: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { readonly text: string; readonly truncated: boolean } {
-  const safeSource = sanitizeDriveLabel(source, 80).replaceAll('"', "'")
+  const safeSource = sanitizeDriveLabel(source, 80).replaceAll('"', "'").replace(/[<>]/g, "")
   const neutralized = content.replaceAll("<<<END_UNTRUSTED_DRIVE_DATA>>>", "[end-marker-escaped]")
   const bounded = truncateUtf8(neutralized, maxBytes)
   const suffix = bounded.truncated ? "\n[truncated to 64 KiB cap]" : ""
