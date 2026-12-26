@@ -36,7 +36,14 @@ effect function ensureSymlink(target: string, linkPath: string, type?: SymlinkTy
   const fs = try FileSystem.FileSystem
   const path = try Path.Path
   try fs.makeDirectory(path.dirname(linkPath), { recursive: true })
-  try foreign(() => symlink(target, linkPath, type))
+  try foreign(async () => {
+    try {
+      await symlink(target, linkPath, type)
+    } catch (error) {
+      if (typeof error !== "object" || error === null || !("code" in error) || error.code !== "EEXIST") throw error
+      if (await readlink(linkPath) !== target) throw error
+    }
+  })
 }
 
 module edge {
@@ -77,6 +84,7 @@ module node {
   export const unlink = fsp.unlink.bind(fsp)
   export const rmdir = fsp.rmdir.bind(fsp)
   export const symlink = fsp.symlink.bind(fsp)
+  export const readlink = fsp.readlink.bind(fsp)
 }
-import { readdir, readFile, rmdir, stat, symlink, unlink } from node
+import { readdir, readFile, readlink, rmdir, stat, symlink, unlink } from node
 export { readdir, readFile, rmdir, stat, unlink }
