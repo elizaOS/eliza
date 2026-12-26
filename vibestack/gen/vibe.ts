@@ -14,6 +14,16 @@ import { fail } from "./types.ts";
 
 export { ADAPTER };
 
+// eslint-disable-next-line no-control-regex
+export function adapterText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+// eslint-disable-next-line no-control-regex
+export function adapterSource(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\^@-\^H\u000b\^L\^N-\^_\u007f-\^_]/gu, "")
+}
+
 const RUNTIME = "adapter_runtime";
 const SCHEMAS = "Schemas";
 const STANDARD_SCHEMAS = "StandardSchemas";
@@ -294,6 +304,9 @@ function buildVibeTemplate(name: string, source: string, text: string): CachedTe
 }
 
 export function effectAdapterVibe(name: string, source: string, text: string, namespace: string): string {
+  name = adapterText(name);
+  namespace = adapterText(namespace);
+  text = adapterSource(text);
   const cacheKey = createHash("sha256").update(name).update("\0").update(source).update("\0").update(text).digest("hex");
   let entry = templateCache.get(cacheKey);
   if (entry === undefined) {
