@@ -1,0 +1,12 @@
+// spec/cloud/deployment.md, "Story: Serve the deployment from a Worker"
+import { assert, it } from "@effect/vitest"
+import { inferenceCache } from "../src/services/inference-cache.vibe"
+
+it("an inference cache whose token cannot be a bearer token is not configured", () => {
+  const url = "https://cache.example.com"
+  assert.strictEqual(inferenceCache({ INFERENCE_CACHE_URL: url, INFERENCE_CACHE_TOKEN: "   " }, "deployment", "policy"), undefined)
+  assert.strictEqual(inferenceCache({ INFERENCE_CACHE_URL: url, INFERENCE_CACHE_TOKEN: "two words" }, "deployment", "policy"), undefined)
+  assert.strictEqual(inferenceCache({ INFERENCE_CACHE_URL: url, INFERENCE_CACHE_TOKEN: "line\nbreak" }, "deployment", "policy"), undefined)
+  const configured = inferenceCache({ INFERENCE_CACHE_URL: url, INFERENCE_CACHE_TOKEN: "  token-value  " }, "deployment", "policy")
+  assert.isTrue(configured !== undefined && configured.prefix.startsWith("inference:{"))
+})
