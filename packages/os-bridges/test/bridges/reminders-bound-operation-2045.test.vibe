@@ -1,0 +1,33 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderBoundOperation, AndroidReminderScheduleInput, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no bound reminder operation is run under a blank or whitespace-carrying operation id or binding hash", () => effect {
+  const asked: string[] = []
+  const receipt = { status: "succeeded", result: { version: 1, sourceId: "s-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1", status: "completed", at: 1_700_000_000_000, kind: "reminder_complete" } }
+  const plugin = {
+    operateReminder: async (input: AndroidReminderBoundOperation) => { asked.push(input.operationId); return receipt },
+    reminderOperationReceipt: async (input: AndroidReminderBoundOperation) => { asked.push(input.operationId); return receipt },
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+  const operation = { type: "reminder_complete" as const, target: { sourceId: "s-1", sourceRevision: "sr-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1" } }
+
+  for (const bound of [
+    { operationId: "", bindingHash: "hash-1", operation },
+    { operationId: " op-1", bindingHash: "hash-1", operation },
+    { operationId: "op 1", bindingHash: "hash-1", operation },
+    { operationId: "op-1", bindingHash: "", operation },
+    { operationId: "op-1", bindingHash: "hash\tt1", operation },
+  ] as AndroidReminderBoundOperation[]) {
+    assert.strictEqual(try promise(() => failureOf(reminders.operate(bound))), "MalformedReply")
+    assert.strictEqual(try promise(() => failureOf(reminders.operationReceipt(bound))), "MalformedReply")
+  }
+  assert.deepStrictEqual(asked, [])
+
+  const plain = { operationId: "op-1", bindingHash: "hash-1", operation } as AndroidReminderBoundOperation
+  assert.deepStrictEqual(try promise(() => reminders.operate(plain)), receipt)
+  assert.deepStrictEqual(asked, ["op-1"])
+})
