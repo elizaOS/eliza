@@ -1,0 +1,19 @@
+// spec/maps/screen/index.md, "A query another app hands to Maps opens as a search, never over navigation"
+import { assert, it } from "@effect/vitest"
+import { MapsHandoff, mapsHandoff } from "../src/screen/handoff.vibe"
+
+it.effect("a query handed again while the same words are opening is handed out after the first settles (spec/maps/screen/index.md, \"A query another app hands to Maps opens as a search, never over navigation\")", effect () => {
+  provide mapsHandoff {
+    const handoff = try MapsHandoff
+    try handoff.hand("coffee")
+    assert.strictEqual(try handoff.handed(), "coffee")
+    try handoff.begin("coffee")
+    try handoff.hand("coffee")
+    assert.strictEqual(try handoff.handed(), "coffee")
+    try handoff.settle("coffee", true)
+    assert.strictEqual(try handoff.handed(), "coffee")
+    try handoff.begin("coffee")
+    try handoff.settle("coffee", true)
+    assert.strictEqual(try handoff.handed(), undefined)
+  }
+})

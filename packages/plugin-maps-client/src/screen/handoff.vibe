@@ -12,25 +12,32 @@ export service MapsHandoff {
 export const mapsHandoff = Layer.sync(MapsHandoff, () => {
   let pending: string | undefined
   let opening: string | undefined
+  let turns = 0
+  let pendingTurn = 0
+  let openingTurn = 0
   const listeners = new Set<() => void>()
   const wakeAll = () => { for (const wake of [...listeners]) wake() }
   return {
     hand: (query) => sync(() => {
       pending = query
+      pendingTurn = ++turns
       wakeAll()
     }),
     drop: () => sync(() => {
       pending = undefined
       wakeAll()
     }),
-    handed: () => sync(() => pending === opening ? undefined : pending),
+    handed: () => sync(() => pendingTurn === openingTurn ? undefined : pending),
     begin: (query) => sync(() => {
       opening = query
+      openingTurn = pendingTurn
       wakeAll()
     }),
     settle: (query, taken) => sync(() => {
+      const settledTurn = openingTurn
       opening = undefined
-      if (taken && pending === query) pending = undefined
+      openingTurn = 0
+      if (taken && pending === query && pendingTurn === settledTurn) pending = undefined
       wakeAll()
     }),
     wakes: Stream.callback<void>((queue) => Effect.asVoid(acquireRelease(
