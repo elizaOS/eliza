@@ -213,8 +213,7 @@ function summarizeRequest(req: unknown, callCount: number, turn: number): string
 function matchesStringOrRegExp(pattern: string | RegExp, value: string | undefined): boolean {
   if (value === undefined) return false;
   if (typeof pattern === "string") return value === pattern;
-  pattern.lastIndex = 0;
-  return pattern.test(value);
+  return new RegExp(pattern.source, pattern.flags).test(value);
 }
 
 /** Create a deterministic rule-table matcher for LLM/tool/API QA fixtures. */
