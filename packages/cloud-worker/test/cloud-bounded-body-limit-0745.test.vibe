@@ -1,0 +1,23 @@
+// spec/cloud/index.md, "Story: Connect Google mail and calendar"
+import { assert, it } from "@effect/vitest"
+import { ProviderBodyTooLarge, boundedBytes, boundedText } from "../src/providers/bounded-body.vibe"
+
+const responseOf = (text: string) => ({
+  headers: {},
+  stream: Stream.make(new TextEncoder().encode(text)),
+}) as never
+
+it.effect("a provider body is bounded only by a byte limit that can hold", () => effect {
+  const nanLimit = try Effect.flip(boundedBytes(responseOf("hello"), Number.NaN))
+  const infiniteLimit = try Effect.flip(boundedBytes(responseOf("hello"), Number.POSITIVE_INFINITY))
+  const negativeLimit = try Effect.flip(boundedBytes(responseOf("hello"), -1))
+  const within = try boundedText(responseOf("hello"), 5)
+  const over = try Effect.flip(boundedBytes(responseOf("hello"), 4))
+  try Effect.try(() => {
+    assert.instanceOf(nanLimit, ProviderBodyTooLarge)
+    assert.instanceOf(infiniteLimit, ProviderBodyTooLarge)
+    assert.instanceOf(negativeLimit, ProviderBodyTooLarge)
+    assert.strictEqual(within, "hello")
+    assert.instanceOf(over, ProviderBodyTooLarge)
+  })
+})
