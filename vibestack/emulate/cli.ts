@@ -147,6 +147,29 @@ function parseFlags(args: readonly string[]): ParsedFlags {
   return { positionals, booleans, values };
 }
 
+const SUBCOMMAND_FLAGS: Record<string, ReadonlySet<string>> = {
+  audit: new Set(["manifest", "json", "help"]),
+  status: new Set(["strict-verified", "manifest", "json", "help"]),
+  capture: new Set(["service", "url", "method", "header", "body", "out", "json", "help"]),
+  verify: new Set([
+    "service", "capture", "emulator-url", "path", "method", "header", "body",
+    "allow-extra-keys", "ignore-key", "manifest", "json", "help",
+  ]),
+  start: new Set(["service", "manifest", "timeout", "json", "help"]),
+  stop: new Set(["service", "timeout", "json", "help"]),
+  ps: new Set(["service", "json", "help"]),
+};
+
+function assertFlagsForSubcommand(subcommand: string, parsed: ParsedFlags): void {
+  const allowed = SUBCOMMAND_FLAGS[subcommand];
+  if (!allowed) return;
+  for (const flag of [...parsed.values.keys(), ...parsed.booleans]) {
+    if (!allowed.has(flag)) {
+      throw new CliUsageError(`unknown option for ${subcommand}: --${flag}`);
+    }
+  }
+}
+
 function getFlag(parsed: ParsedFlags, name: string): string | undefined {
   const list = parsed.values.get(name);
   return list && list.length > 0 ? list[list.length - 1] : undefined;
@@ -463,6 +486,7 @@ export async function runEmulateCommand(
   let parsed: ParsedFlags;
   try {
     parsed = parseFlags(rest);
+    assertFlagsForSubcommand(subcommand, parsed);
   } catch (error) {
     return fail(error, wantsJson, error instanceof CliUsageError ? 2 : 1);
   }
