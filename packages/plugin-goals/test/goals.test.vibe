@@ -246,6 +246,21 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
     })
   })
 
+  it.effect("Refuses a check-in whose timestamp or text cannot be read back (spec/goals/index.md, \"A goal's history is scoped to the exact owner and goal identifier\")", () => effect {
+    const runtime = try Effect.try(() => makeRuntime(ownerId))
+    const directory = try tryPromise(() => runtimeGoalDirectoryFor(runtime))
+    const refusedNaN = try directory.recordCheckin({ reviewOwner: ownerId, reviewGoal: "goal-piano", recordedAt: Number.NaN, reviewText: "Practiced" })
+    const refusedInfinite = try directory.recordCheckin({ reviewOwner: ownerId, reviewGoal: "goal-piano", recordedAt: Number.POSITIVE_INFINITY, reviewText: "Practiced" })
+    const refusedNegative = try directory.recordCheckin({ reviewOwner: ownerId, reviewGoal: "goal-piano", recordedAt: -1, reviewText: "Practiced" })
+    const refusedBlank = try directory.recordCheckin({ reviewOwner: ownerId, reviewGoal: "goal-piano", recordedAt: 5000, reviewText: "  " })
+    const recorded = try directory.recordCheckin({ reviewOwner: ownerId, reviewGoal: " goal-piano ", recordedAt: 5000, reviewText: " Practiced etude " })
+    const history = try directory.checkinsForOwner(ownerId, "goal-piano")
+    try Effect.try(() => {
+      assert.deepStrictEqual([refusedNaN, refusedInfinite, refusedNegative, refusedBlank, recorded], [false, false, false, false, true])
+      assert.deepStrictEqual(history.map((entry) => [entry.recordedAt, entry.reviewText]), [[5000, "Practiced etude"]])
+    })
+  })
+
   it.effect("Reports the goals overview as unavailable when stored goal rows are corrupt", () => effect {
     const runtime = try Effect.try(() => makeRuntime(ownerId))
     const ownerMsg = messageFrom(ownerId, "show my goals")
