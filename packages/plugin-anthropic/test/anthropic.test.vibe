@@ -395,6 +395,16 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
     await withClaudeFixture(async () => {
       const runtime = makeRuntime("http://127.0.0.1:1/v1", { ANTHROPIC_AUTH_MODE: "cli", ANTHROPIC_SMALL_MODEL: "claude-sonnet-5-5" })
       assert.strictEqual(await handleTextSmall(runtime, { prompt: "whole completion", model: "claude-sonnet-4.6", maxTokens: 128_000 }), "whole reply")
+      const cliAttachment = await handleTextSmall(runtime, {
+        prompt: "whole completion", model: "claude-sonnet-4.6", maxTokens: 128_000,
+        attachments: [{ mediaType: "image/png", data: "AQID" }],
+      }).then(() => undefined, (error: unknown) => error)
+      assert.match(String((cliAttachment as { message?: unknown })?.message ?? cliAttachment), /attachments and promptSegments are not supported/)
+      const cliSegments = await handleTextSmall(runtime, {
+        prompt: "whole completion", model: "claude-sonnet-4.6", maxTokens: 128_000,
+        promptSegments: [{ content: "segment only", stable: false }],
+      }).then(() => undefined, (error: unknown) => error)
+      assert.match(String((cliSegments as { message?: unknown })?.message ?? cliSegments), /attachments and promptSegments are not supported/)
       const aboveCapacity = await handleTextSmall(runtime, {
         prompt: "whole completion", model: "claude-sonnet-4.6", maxTokens: 128_001,
       }).then(() => undefined, (error: unknown) => error)

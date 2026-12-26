@@ -987,6 +987,15 @@ effect function inference(
           ? "NoAnthropicAuth"
           : "AnthropicApi"
 
+  if (
+    auth === "AnthropicCli"
+    && ((params.attachments?.length ?? 0) > 0 || (params.promptSegments?.length ?? 0) > 0)
+  ) {
+    throw new AnthropicFailed({
+      reason: "[Anthropic] attachments and promptSegments are not supported when ANTHROPIC_AUTH_MODE=cli.",
+    })
+  }
+
   const hasTools = (parsedTools?.length ?? 0) > 0
   const hasToolChoice = parsedToolChoice !== undefined
   const hasSchema = sanitizedResponseSchema !== undefined
