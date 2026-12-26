@@ -178,7 +178,7 @@ export function mapsService(link: MapsCloudLink) {
     const planned: Route[] = []
     for (const item of answer.routes) {
       const checked = try mapError(route(item, answer.providerId), unusable)
-      if (checked.mode !== mode) throw unusable()
+      if (checked.mode !== mode || !Number.isFinite(checked.fetchedAt) || checked.fetchedAt > (try Clock.currentTimeMillis)) throw unusable()
       planned.push(checked)
     }
     return { providerId: answer.providerId, attribution: answer.attribution, routes: planned }

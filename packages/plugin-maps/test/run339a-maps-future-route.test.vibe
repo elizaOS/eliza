@@ -1,0 +1,47 @@
+import { assert, describe, it } from "@effect/vitest"
+import { MapsFailure } from "@elizaos/plugin-maps-client"
+import { mapsService } from "../src/service.vibe"
+
+describe("mapsService routes fetchedAt", () => {
+  it.effect("plans no route fetched from the future", effect () => {
+    const ferry = { latitude: 37.7955, longitude: -122.3937 }
+    const tower = { latitude: 37.8024, longitude: -122.4058 }
+    const link = {
+      request: async () => ({
+        kind: "answered", status: 200,
+        body: {
+          providerId: "google", attribution: "Google Maps Platform via Eliza Cloud",
+          routes: [{
+            providerId: "google", id: "best", from: ferry, to: tower, mode: "walk",
+            geometry: [ferry, tower], distanceMeters: 1600, durationSeconds: 1200, steps: [],
+            attribution: "Google", fetchedAt: Date.now() + 3600000, traffic: "none",
+          }],
+        },
+      }),
+    }
+    const refused = mapsService(link as never).routes(ferry, tower, "walk", false) catch (error) =>
+      error instanceof MapsFailure ? "refused" : "unexpected"
+    try Effect.try(() => assert.strictEqual(refused, "refused"))
+  })
+
+  it.effect("plans no route fetched at an unreadable time", effect () => {
+    const ferry = { latitude: 37.7955, longitude: -122.3937 }
+    const tower = { latitude: 37.8024, longitude: -122.4058 }
+    const link = {
+      request: async () => ({
+        kind: "answered", status: 200,
+        body: {
+          providerId: "google", attribution: "Google Maps Platform via Eliza Cloud",
+          routes: [{
+            providerId: "google", id: "best", from: ferry, to: tower, mode: "walk",
+            geometry: [ferry, tower], distanceMeters: 1600, durationSeconds: 1200, steps: [],
+            attribution: "Google", fetchedAt: Number.NaN, traffic: "none",
+          }],
+        },
+      }),
+    }
+    const refused = mapsService(link as never).routes(ferry, tower, "walk", false) catch (error) =>
+      error instanceof MapsFailure ? "refused" : "unexpected"
+    try Effect.try(() => assert.strictEqual(refused, "refused"))
+  })
+})
