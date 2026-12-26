@@ -13,6 +13,9 @@ import {
   type PhotoAccess,
 } from "../gen/nativePhotoGraph.effect.vibe"
 import type { PhotoGraphPlugin, PhotoGraphRecord } from "./native-contract.vibe"
+import { readPhotoGraphIdentifierWord } from "./identifier-words.vibe"
+
+export { photoGraphIdentifierWordsValid, readPhotoGraphIdentifierWord } from "./identifier-words.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -82,11 +85,14 @@ export function filterUnindexedAssetIds(
   candidateIds: readonly string[],
   indexedIds: readonly string[],
 ): readonly string[] {
-  const seen = [...new Set(indexedIds.map((id) => id.trim()).filter((id) => id !== ""))]
+  const seen = [...new Set(indexedIds.flatMap((id) => {
+    const read = readPhotoGraphIdentifierWord(id)
+    return read === undefined ? [] : [read]
+  }))]
   const pending: string[] = []
   for (const rawId of candidateIds) {
-    const id = rawId.trim()
-    if (needsAssetOCR(id, seen)) {
+    const id = readPhotoGraphIdentifierWord(rawId)
+    if (id !== undefined && needsAssetOCR(id, seen)) {
       seen.push(id)
       pending.push(id)
     }
@@ -100,8 +106,8 @@ export function selectGeofenceCandidates<
   const uniqueIds = new Set<string>()
   const eligible: T[] = []
   for (const place of places) {
-    const id = place.id.trim()
-    if (id === "" || place.latitude === null || place.longitude === null || uniqueIds.has(id)) continue
+    const id = readPhotoGraphIdentifierWord(place.id)
+    if (id === undefined || place.latitude === null || place.longitude === null || uniqueIds.has(id)) continue
     uniqueIds.add(id)
     eligible.push(place)
   }
@@ -115,6 +121,9 @@ export effect function currentPhotoGraphIndex() {
 }
 
 export effect function indexPhotoGraphAsset(access: PhotoAccess, assetId: string) {
+  if (readPhotoGraphIdentifierWord(assetId) === undefined) {
+    throw new PhotoGraphRefused({ reason: `Asset "${assetId}" is invalid or already indexed.` })
+  }
   const index = try Machine
   return index.send({ type: "indexAsset", access, assetId }) catch effect () => {
     throw new PhotoGraphRefused({
@@ -126,6 +135,9 @@ export effect function indexPhotoGraphAsset(access: PhotoAccess, assetId: string
 }
 
 export effect function armPhotoGraphRegion(regionId: string) {
+  if (readPhotoGraphIdentifierWord(regionId) === undefined) {
+    throw new PhotoGraphRefused({ reason: `Cannot arm geofence region "${regionId}".` })
+  }
   const index = try Machine
   return index.send({ type: "armGeofence", regionId }) catch effect () => {
     throw new PhotoGraphRefused({
@@ -135,6 +147,9 @@ export effect function armPhotoGraphRegion(regionId: string) {
 }
 
 export effect function disarmPhotoGraphRegion(regionId: string) {
+  if (readPhotoGraphIdentifierWord(regionId) === undefined) {
+    throw new PhotoGraphRefused({ reason: `Cannot disarm geofence region "${regionId}".` })
+  }
   const index = try Machine
   return index.send({ type: "disarmGeofence", regionId }) catch effect () => {
     throw new PhotoGraphRefused({
@@ -204,7 +219,7 @@ export effect function armManagedPhotoGraphGeofences(port: PhotoGraphPlugin = Ph
   const targetIds = new Set(selected.map((place) => place.id))
   const current = try currentPhotoGraphIndex()
   for (const existingId of current.monitoredRegions) {
-    if (!targetIds.has(existingId)) {
+    if (!targetIds.has(existingId) && readPhotoGraphIdentifierWord(existingId) !== undefined) {
       try disarmPhotoGraphRegion(existingId)
     }
   }
