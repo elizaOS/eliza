@@ -54,6 +54,16 @@ object DnsPacketCodec {
 
         val dnsOffset = udpOffset + UDP_HEADER_SIZE
         val dnsPayload = packet.copyOfRange(dnsOffset, dnsOffset + udpLength - UDP_HEADER_SIZE)
+        if (dnsPayload.size < 12) {
+            return null
+        }
+        // Only a query carrying exactly one question can name what to block or
+        // forward; a response (QR set) or a header counting any other number
+        // of questions is not a query, whatever its first labels spell.
+        val flags = readUInt16(dnsPayload, 2)
+        if (flags and 0x8000 != 0 || readUInt16(dnsPayload, 4) != 1) {
+            return null
+        }
         val queryName = parseQueryName(dnsPayload) ?: return null
 
         return DnsQueryPacket(
@@ -128,7 +138,9 @@ object DnsPacketCodec {
         while (offset < payload.size) {
             val length = payload[offset].toInt() and 0xFF
             if (length == 0) {
-                return labels.joinToString(".")
+                // The question is only whole once QTYPE and QCLASS follow the
+                // terminating zero label.
+                return if (offset + 5 <= payload.size) labels.joinToString(".") else null
             }
             if (length and 0xC0 != 0 || offset + 1 + length > payload.size) {
                 return null
