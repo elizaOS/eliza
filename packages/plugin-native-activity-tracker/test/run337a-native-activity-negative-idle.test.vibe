@@ -1,0 +1,19 @@
+import { assert, describe, it } from "@effect/vitest"
+import { activityCollectorMachine, parseCollectorLine, startActivityCollector, stopActivityCollector } from "../src/index.vibe"
+
+describe("parseCollectorLine negative idle", () => {
+  it.effect("publishes no collector line from a negative idle time or instant", effect () => {
+    provide activityCollectorMachine() {
+      const started = try startActivityCollector("MacCollector", true)
+      const negativeIdle = try parseCollectorLine('{"ts":1714000000000,"event":"hid_idle","idleSeconds":-2}', started.generation)
+      const negativeInstant = try parseCollectorLine('{"ts":-1,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari"}', started.generation)
+      const valid = try parseCollectorLine('{"ts":1714000000000,"event":"hid_idle","idleSeconds":2}', started.generation)
+      try stopActivityCollector()
+      try Effect.try(() => {
+        assert.strictEqual(Option.isNone(negativeIdle), true)
+        assert.strictEqual(Option.isNone(negativeInstant), true)
+        assert.strictEqual(Option.isSome(valid), true)
+      })
+    }
+  })
+})
