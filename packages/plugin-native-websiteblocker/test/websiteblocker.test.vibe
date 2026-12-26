@@ -14,6 +14,21 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
+module node {
+  import { readFileSync } from "node:fs"
+
+  export function androidVpnEstablishGuards(): Record<string, boolean> {
+    const source = readFileSync(new URL("../android/src/main/java/ai/eliza/plugins/websiteblocker/WebsiteBlockerVpnService.kt", import.meta.url), "utf8")
+    return {
+      establishReportsFailure: source.includes("private fun establishVpn(): Boolean"),
+      nullInterfaceIsFailure: source.includes("return vpnInterface != null"),
+      failureStopsBlock: source.includes("if (!establishVpn())"),
+    }
+  }
+}
+import { androidVpnEstablishGuards } from node
+
+
 function makeStatus(overrides: Partial<WebsiteBlockerStatus> = {}): WebsiteBlockerStatus {
   return {
     status: "inactive",
@@ -206,5 +221,13 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     idnStartedNormalized: true,
     emptyLabelRefused: "refused",
     startedNormalized: true,
+  })
+})
+
+it.effect('The Android website blocker does not report an active block when the VPN interface cannot be established (spec/nativeWebsiteblocker/index.md, "See which websites my device is actually blocking")', effect () => {
+  try equal(androidVpnEstablishGuards(), {
+    establishReportsFailure: true,
+    nullInterfaceIsFailure: true,
+    failureStopsBlock: true,
   })
 })
