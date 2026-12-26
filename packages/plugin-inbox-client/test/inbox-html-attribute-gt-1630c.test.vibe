@@ -1,0 +1,10 @@
+// spec/inbox/display.md, "Story: Read mail without its links or pages acting on their own"
+import { assert, it } from "@effect/vitest"
+import { stripHtmlToPlainText } from "../src/index.vibe"
+
+it.effect('a greater-than sign inside a quoted attribute does not leak tag text into the preview (spec/inbox/display.md, "Story: Read mail without its links or pages acting on their own")', effect () => {
+  assert.equal(stripHtmlToPlainText('<p title="2 > 1">Budget approved</p>'), "Budget approved")
+  assert.equal(stripHtmlToPlainText("<a href='https://x.example/?a=1>b'>Open report</a> now"), "Open report now")
+  assert.equal(stripHtmlToPlainText('Line one<br data-note="a>b">Line two'), "Line one Line two")
+  assert.equal(stripHtmlToPlainText("<div>Hi <b>Ana</b> &amp; team</div>"), "Hi Ana & team")
+})
