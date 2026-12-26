@@ -1,6 +1,6 @@
 // spec/calendar/readClock.md, "A stated clock time is refused only where the owner's words give another"; spec/calendar/readClock.md, "The owner's words are read for a free-time window only to note one they seem to give otherwise"
 import { describe, expect, it } from "@effect/vitest"
-import { parseStatedClockTimes, windowWordsOf, zoneNamedIn } from "../src/index.vibe"
+import { parseExplicitLocalDate, parseStatedClockTimes, windowWordsOf, zoneNamedIn } from "../src/index.vibe"
 
 describe("parseStatedClockTimes", () => {
   it("reads word-clock endpoints on both sides of a range", () => {
@@ -52,6 +52,15 @@ describe("parseStatedClockTimes", () => {
     expect(parseStatedClockTimes("Sync 9:00am-101")).toEqual({ kind: "one", start: { hour: 9, minute: 0 } })
     expect(parseStatedClockTimes("Lunch at noon")).toEqual({ kind: "one", start: { hour: 12, minute: 0 } })
     expect(parseStatedClockTimes("Meet at 14:30")).toEqual({ kind: "one", start: { hour: 14, minute: 30 } })
+  })
+})
+
+describe("parseExplicitLocalDate numeric year", () => {
+  it("reads no three-digit year as a calendar year", () => {
+    const now = new Date("2026-12-19T12:00:00Z")
+    expect(parseExplicitLocalDate("meet 12/25/999", "UTC", now)).toBeUndefined()
+    expect(parseExplicitLocalDate("meet 12/25/26", "UTC", now)).toEqual({ year: 2026, month: 12, day: 25 })
+    expect(parseExplicitLocalDate("meet 12/25/2026", "UTC", now)).toEqual({ year: 2026, month: 12, day: 25 })
   })
 })
 
