@@ -1,5 +1,6 @@
 // spec/agent/voice/clientAudio.md, "Story: Record and play speech in the screen without losing a segment"
 import { assert, it } from "@effect/vitest"
+import { speechSegmentsWithSource } from "../src/voice/playback.vibe"
 
 error PlaybackTestFailed { step: string; cause: unknown }
 
@@ -89,4 +90,11 @@ it.live('Record and play speech in the screen without losing a segment (spec/age
       created: ["blob:speech-1", "blob:speech-2"], revoked: ["blob:speech-1", "blob:speech-2"],
     },
   })
+})
+
+it.live("A lowercase or uppercase title abbreviation does not split a speech segment", () => effect {
+  const texts = (source: string) => speechSegmentsWithSource(source).map((segment) => segment.text)
+  assert.deepStrictEqual(texts("meet dr. smith tomorrow. bring the files"), ["meet dr. smith tomorrow.", "bring the files"])
+  assert.deepStrictEqual(texts("meet DR. SMITH tomorrow. bring the files"), ["meet DR. SMITH tomorrow.", "bring the files"])
+  assert.deepStrictEqual(texts("that was the first. bring the files"), ["that was the first.", "bring the files"])
 })
