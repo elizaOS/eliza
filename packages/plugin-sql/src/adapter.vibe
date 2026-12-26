@@ -1454,22 +1454,16 @@ module node {
 
     async clearEmbeddingsOutsideActiveDimension(): Promise<UUID[]> {
       if (this.embeddingDimension === undefined) return []
-      const client = this.requireOpen()
-      const res = await client.query<ScopedDataRow<Memory> & { id: UUID; embedding: number[] }>(
-        "SELECT tenant_id, agent_id, id, embedding, data FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND embedding IS NOT NULL",
-        [this.actor.tenantId, this.actor.agentId],
+      const res = await this.requireOpen().query<{ id: UUID }>(
+        `UPDATE eliza_memories
+         SET embedding = NULL, data = data - 'embedding'
+         WHERE tenant_id = $1 AND agent_id = $2 AND embedding IS NOT NULL
+           AND (CASE WHEN jsonb_typeof(embedding) = 'array'
+                     THEN jsonb_array_length(embedding) ELSE -1 END) <> $3
+         RETURNING id`,
+        [this.actor.tenantId, this.actor.agentId, this.embeddingDimension],
       )
-      const cleared: UUID[] = []
-      for (const row of res.rows) {
-        if (row.embedding.length !== this.embeddingDimension) {
-          await client.query(
-            "UPDATE eliza_memories SET embedding = NULL, data = $1::jsonb WHERE tenant_id = $2 AND agent_id = $3 AND id = $4",
-            [JSON.stringify({ ...row.data, embedding: undefined }), this.actor.tenantId, this.actor.agentId, row.id],
-          )
-          cleared.push(row.id)
-        }
-      }
-      return cleared
+      return res.rows.map((row) => row.id)
     }
 
     async createRelationships(

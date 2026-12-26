@@ -15,6 +15,8 @@ import {
   prepareEmbeddedPostgres,
   sqlPlugin,
   sqlRecordVisible,
+  SqlDatabaseAdapter,
+  type SqlQueryClient,
 } from "../src/index.vibe"
 
 const AGENT_A = "00000000-0000-0000-0000-000000000101" as UUID
@@ -244,4 +246,65 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     assert.strictEqual(fromUrl.kind, "postgres")
     await fromUrl.close()
   })
+})
+
+it.effect(`Clearing stale-dimension embeddings never overwrites a memory corrected in between (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  const db = try tryPromise(() => PGlite.create({ extensions: { vector } }))
+  const baseClient = createPgliteClient(db)
+  const actor = { tenantId: "tenant-1", agentId: AGENT_A }
+  const writer = new SqlDatabaseAdapter(baseClient, actor, false)
+  let armed = false
+  const correct = async () => {
+    await writer.updateMemories([{ id: MEM_1, content: { text: "corrected" } }])
+    await writer.updateMemoryEmbedding({
+      id: MEM_1,
+      embedding: [0, 0, 0, 1],
+      expected: { agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, text: "corrected" },
+    })
+  }
+  const racingClient: SqlQueryClient = {
+    kind: "pglite",
+    query: async <T = Record<string, unknown>>(sql: string, params?: readonly unknown[]) => {
+      if (armed && sql.includes("eliza_memories")) {
+        armed = false
+        if (sql.trimStart().startsWith("UPDATE")) {
+          await correct()
+          return baseClient.query<T>(sql, params)
+        }
+        const result = await baseClient.query<T>(sql, params)
+        await correct()
+        return result
+      }
+      return baseClient.query<T>(sql, params)
+    },
+    exec: (sql: string) => baseClient.exec(sql),
+    transaction: (fn) => baseClient.transaction(fn),
+    close: () => baseClient.close(),
+  }
+  const adapter = try openPostgresAdapter({ connection: racingClient, actor })
+  try ensuring(tryPromise(async () => {
+    await writer.createMemories([
+      {
+        tableName: "messages",
+        memory: { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "original" }, embedding: [1, 0, 0], createdAt: 10 },
+      },
+      {
+        tableName: "messages",
+        memory: { id: MEM_2, agentId: AGENT_A, entityId: ENTITY_2, roomId: ROOM_1, worldId: WORLD_1, content: { text: "stale" }, embedding: [0, 1, 0], createdAt: 20 },
+      },
+    ])
+    await adapter.ensureEmbeddingDimension(4)
+    armed = true
+    const cleared = await adapter.clearEmbeddingsOutsideActiveDimension()
+    assert.deepStrictEqual(cleared, [MEM_2])
+    const [corrected] = await writer.getMemoriesByIds([MEM_1], "messages")
+    assert.strictEqual(corrected?.content.text, "corrected")
+    assert.deepStrictEqual(corrected?.embedding, [0, 0, 0, 1])
+    const [stale] = await writer.getMemoriesByIds([MEM_2], "messages")
+    assert.strictEqual(stale?.content.text, "stale")
+    assert.strictEqual(stale?.embedding, undefined)
+  }), orDie(tryPromise(async () => {
+    await adapter.close()
+    await baseClient.close()
+  })))
 })
