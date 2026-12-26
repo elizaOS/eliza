@@ -1,0 +1,44 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, it } from "@effect/vitest"
+import { goalUpsertId, goalUpsertText } from "../src/store.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(goalUpsertText("\u200b"), undefined)
+  assert.strictEqual(goalUpsertText("\u2800"), undefined)
+  assert.strictEqual(goalUpsertText("\uFFFC"), undefined)
+  assert.strictEqual(goalUpsertText("\u{16FE4}"), undefined)
+  assert.strictEqual(goalUpsertText("\u11A7"), undefined)
+  assert.strictEqual(goalUpsertText("\u11FF"), undefined)
+  assert.strictEqual(goalUpsertText("\u0301"), undefined)
+  assert.strictEqual(goalUpsertText("\uFFFF"), undefined)
+  assert.strictEqual(goalUpsertText("\uD800"), undefined)
+  assert.strictEqual(goalUpsertText("\uE000"), undefined)
+  assert.strictEqual(goalUpsertText("\u0378"), undefined)
+  assert.strictEqual(goalUpsertText("e\u0301"), "e\u0301")
+  assert.strictEqual(goalUpsertText("report\u200b"), "report")
+  assert.strictEqual(goalUpsertText("Ana \u0301"), "Ana")
+  assert.strictEqual(goalUpsertText("status"), "status")
+  assert.strictEqual(goalUpsertText("class"), "class")
+  assert.strictEqual(goalUpsertText("hello\u200b\u0301"), "hello")
+  assert.strictEqual(goalUpsertText("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
+  assert.strictEqual(goalUpsertText("\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"), "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}")
+})
+
+it("upsert no goal with a blank-rendering title", () => {
+  assert.strictEqual(goalUpsertText("Run a marathon"), "Run a marathon")
+  assert.strictEqual(goalUpsertText("\u200bRun a marathon"), "Run a marathon")
+  assert.strictEqual(goalUpsertText("\u200b"), undefined)
+  assert.strictEqual(goalUpsertId("goal-1"), "goal-1")
+  assert.strictEqual(goalUpsertId("goal\u200b-1"), undefined)
+})
+
+it("dangling selectors strip and visible grapheme extenders survive", () => {
+  assert.strictEqual(goalUpsertText("Buy milk \uFE0F"), "Buy milk")
+  assert.strictEqual(goalUpsertText("hello \u{E0100}"), "hello")
+  assert.strictEqual(goalUpsertText("\u2764\uFE0F"), "\u2764\uFE0F")
+  assert.strictEqual(goalUpsertText("\u1820\u180B"), "\u1820\u180B")
+  assert.strictEqual(goalUpsertText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(goalUpsertText("\u0628\u034F"), "\u0628\u034F")
+  assert.strictEqual(goalUpsertText("\u180B"), undefined)
+  assert.strictEqual(goalUpsertText("\u034F"), undefined)
+})
