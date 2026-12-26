@@ -216,6 +216,7 @@ function isSqlQueryClient(value: string | Pool | Client | SqlQueryClient): value
 }
 
 export effect function openPostgresAdapter(options: PostgresAdapterOptions) {
+  const ownsConnection = typeof options.connection === "string"
   const client = isSqlQueryClient(options.connection)
     ? options.connection
     : try Effect.try({
@@ -227,11 +228,11 @@ export effect function openPostgresAdapter(options: PostgresAdapterOptions) {
     const desired = options.migrations ?? [CORE_SCHEMA_MIGRATION]
     const tables = options.tenantTables ?? SQL_TENANT_TABLES
     try prepareSqlClient(client, tables, desired, options.ensureVectorExtension ?? true)
-    const adapter = try createAndInitSqlAdapter(client, options.actor, !isSqlQueryClient(options.connection))
+    const adapter = try createAndInitSqlAdapter(client, options.actor, ownsConnection)
     ready = true
     return adapter
   }, effect {
-    if (!ready && !isSqlQueryClient(options.connection)) {
+    if (!ready && ownsConnection) {
       tryPromise(() => client.close()) catch () => undefined
     }
   })
