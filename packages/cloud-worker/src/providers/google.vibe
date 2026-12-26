@@ -142,6 +142,10 @@ export effect function openTokens(sealed: string): GoogleTokens!SealingFailed!De
   return tokens
 }
 
+export function writtenGoogleToken(value: string): boolean {
+  return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0
+}
+
 export effect function refreshWith(refreshToken: string, clientId: string, clientSecret: string) {
   const google = try googleProfile()
   const answer = try tokenForm(google.tokenUrl, new URLSearchParams({
@@ -156,7 +160,7 @@ export effect function refreshWith(refreshToken: string, clientId: string, clien
   }
   if (answer.status < 200 || answer.status >= 300) throw failureOf(answer.status)
   const reply = decoded(TokenReply, answer.body)
-  if (reply === undefined || reply.access_token === "" || !(reply.expires_in > 0)) throw new InvalidResponse()
+  if (reply === undefined || !writtenGoogleToken(reply.access_token) || (reply.refresh_token !== undefined && !writtenGoogleToken(reply.refresh_token)) || !(reply.expires_in > 0)) throw new InvalidResponse()
   return reply
 }
 

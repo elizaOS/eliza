@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { writtenGoogleToken } from "../src/providers/google.vibe"
+
+it("No Google token renders as nothing", () => {
+  assert.isFalse(writtenGoogleToken("\u200b"))
+  assert.isTrue(writtenGoogleToken("ya29.token"))
+})
