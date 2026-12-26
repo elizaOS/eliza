@@ -47,7 +47,7 @@ export function addressFacts(input: string, fallback: DefaultProtocol): AddressF
     hostPort,
     schemeShaped,
     typedScheme: schemeOf(url),
-    dottedDomain: DOTTED_DOMAIN.test(text),
+    dottedDomain: DOTTED_DOMAIN.test(text) && (/^[a-z][a-z\d+.-]*:\/\//i.test(text) || !WHITESPACE.test(text)),
     localHost: LOCALHOST.test(text),
     protocolRelative,
     bracketed: text.startsWith("["),
