@@ -1,0 +1,50 @@
+// spec/core/models.md, "An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more"
+import { assert, it } from "@effect/vitest"
+import { runExtractorPipelinePromise } from "../src/actions/extractor-pipeline.vibe"
+
+module node {
+  import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+  export function failingExtractorRuntime(
+    original: Error,
+    calls: string[],
+    warnThrows: boolean,
+  ): IAgentRuntime {
+    const runtime = {
+      useModel: async () => {
+        throw original
+      },
+      reportError: () => {
+        calls.push("report")
+        throw new Error("report failed")
+      },
+      logger: {
+        warn: () => {
+          calls.push("warn")
+          if (warnThrows) throw new Error("warn failed")
+        },
+      },
+    }
+    return runtime as unknown as IAgentRuntime
+  }
+}
+import { failingExtractorRuntime } from node
+
+it("extractor failures propagate unchanged when error reporting itself throws (spec/core/models.md, \"An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more\")", async () => {
+  for (const warnThrows of [true, false]) {
+    const original = new Error("model unavailable")
+    const calls: string[] = []
+    let caught: unknown
+    try {
+      await runExtractorPipelinePromise({
+        runtime: failingExtractorRuntime(original, calls, warnThrows),
+        prompt: "extract the value",
+        parser: () => null,
+      })
+    } catch (error) {
+      caught = error
+    }
+    assert.strictEqual(caught, original)
+    assert.deepStrictEqual(calls, ["report", "warn"])
+  }
+})
