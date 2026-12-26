@@ -316,8 +316,8 @@ export function fallbackMessageText(message: SlackMessageRecord): string {
     return fallback === "" ? [] : [fallback]
   })
   if (attachments.length > 0) return attachments.join("\n")
-  const files = (message.files ?? []).map((file) => (file.title ?? file.name ?? "").trim()).filter((name) => name !== "")
-  return files.length > 0 ? `[File: ${files.join(", ")}]` : direct
+  const files = (message.files ?? []).map((file) => (file.title ?? "").trim() || (file.name ?? "").trim()).filter((name) => name !== "")
+  return files.length > 0 ? `[File: ${files.join(", ")}]` : direct.trim() === "" ? "" : direct
 }
 
 function messageUserName(message: SlackMessageRecord, people: UserDirectory): string {
