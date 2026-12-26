@@ -294,6 +294,9 @@ effect function releaseCommand(argv: readonly string[]) {
       const checkRange = found.switches.has("check-range")
       const allowLoopbackHttp = found.switches.has("allow-loopback-http")
       if (kind === "apk") {
+        for (const name of ["product", "device"]) {
+          if (found.values[name] !== undefined) throw new UsageError({ message: `--${name} does not belong to --kind apk` })
+        }
         const [signer = ""] = try required(found, "signer")
         const apkOptions = {
           manifestUrl,
@@ -310,6 +313,9 @@ effect function releaseCommand(argv: readonly string[]) {
         return command === "doctor" ? try otaDoctor({ apk: apkOptions }) : try verifyApkChannel(apkOptions)
       }
       if (kind === "os") {
+        for (const name of ["schema", "variant", "signer"]) {
+          if (found.values[name] !== undefined) throw new UsageError({ message: `--${name} does not belong to --kind os` })
+        }
         const [product = "", device = ""] = try required(found, "product", "device")
         const osOptions = {
           manifestUrl,
