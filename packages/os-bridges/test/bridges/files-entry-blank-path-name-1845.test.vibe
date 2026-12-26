@@ -1,0 +1,20 @@
+// spec/os/android/files/storage.md, "A row answers copied, moved or trashed only for an admitted row whose own write was acknowledged"
+import { assert, it } from "@effect/vitest"
+import { filesClient } from "../../src/bridges/files.vibe"
+import type { ElizaFilesPlugin } from "../../src/bridges/definitions/files.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no storage entry is listed at a blank path or name", () => effect {
+  let reply: unknown
+  const files = filesClient({ storageList: async () => reply } as unknown as ElizaFilesPlugin)
+  const entry = { path: "/docs/a.txt", name: "a.txt", directory: false, mimeType: "text/plain", size: 10, modified: 1 }
+  for (const bad of [{ ...entry, path: "" }, { ...entry, path: "   " }, { ...entry, name: "" }, { ...entry, name: "  " }]) {
+    reply = { status: "ready", entries: [bad] }
+    assert.strictEqual(try promise(() => failureOf(files.storageList({ path: "/docs" }))), "MalformedReply")
+  }
+  reply = { status: "ready", entries: [entry] }
+  assert.strictEqual((try promise(() => files.storageList({ path: "/docs" }))).entries?.[0]?.path, "/docs/a.txt")
+  reply = { status: "ready", entries: [] }
+  assert.strictEqual((try promise(() => files.storageList({ path: "/docs" }))).status, "ready")
+})
