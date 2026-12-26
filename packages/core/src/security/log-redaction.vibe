@@ -114,6 +114,8 @@ const QUOTED_CREDENTIAL_PROMPT_PREFIX_GUARD = String.raw`(?!(?:enter|type|input|
 const QUOTED_CREDENTIAL_SPACE_PREFIX_PATTERN = String.raw`(?:${QUOTED_CREDENTIAL_PROMPT_PREFIX_GUARD}[A-Za-z0-9]+\s(?:[A-Za-z0-9]+[_.\-]+)*(?:[A-Za-z0-9]+\s(?:[A-Za-z0-9]+[_.\-]+)*)?)?`
 const QUOTED_CREDENTIAL_KEY_BODY_PATTERN = String.raw`[_.\-]*(?:[A-Za-z0-9]+[_.\-]+)*(?:${QUOTED_CREDENTIAL_SPACE_PREFIX_PATTERN}[A-Za-z0-9]*${QUOTED_CREDENTIAL_NON_BARE_KEY_LEAF_PATTERN}|key)[_.\-]*`
 const ESCAPED_JSON_CREDENTIAL_PATTERN = String.raw`/(?<!\\)(\\{1,16})"${QUOTED_CREDENTIAL_KEY_BODY_PATTERN}\1"\s*[:=]\s*\1"((?:[^"\\]|\1\1\\\\|\1\1\\"|\1\\[^"\\])+)\1"/gi`
+const URL_USERINFO_PATTERN = String.raw`(?:[^\s/?#\\"'<>\x60[\]{}]|'(?![,;)\]}]|[:=]')|"(?![,;)\]}]|[:=]")|\x60(?![,;)\]}]|[:=]\x60))+`
+const URL_CREDENTIAL_REPLACE_RE = new RegExp(`^([a-z][a-z0-9+.-]*://)${URL_USERINFO_PATTERN}@$`, "i")
 
 export const SENSITIVE_ASSIGNMENT_PATTERNS: readonly string[] = [
   String
@@ -144,7 +146,7 @@ export const SENSITIVE_TEXT_PATTERNS: readonly string[] = [
     .raw`(?:Proxy-)?Authorization\s*[:=]\s*(?!(?:Basic|Bearer)(?:[ \t]|$))(${HTTP_TOKEN_PATTERN})[ \t]+((?=${HTTP_TOKEN_PATTERN}${HTTP_BWS_PATTERN}=)[^\r\n]+)(?=[\r\n]|$)`,
   String.raw`(?:Proxy-)?Authorization\s*[:=]\s*([A-Za-z0-9._~+/\-]{18,}={0,})(?=[\r\n]|$)`,
   String.raw`\bBearer\s+([A-Za-z0-9._~+/\-=]{17,}[A-Za-z0-9_~+/\-=])(?![A-Za-z0-9_~+/\-=])`,
-  String.raw`\b[a-z][a-z0-9+.-]*:\/\/([^\s/@]+)@`,
+  String.raw`\b[a-z][a-z0-9+.-]*:\/\/(${URL_USERINFO_PATTERN})@`,
   String
     .raw`-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?!-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S])+?(?:-----END [A-Z ]*PRIVATE KEY-----|(?=-----BEGIN [A-Z ]*PRIVATE KEY-----))|-----BEGIN [A-Z ]*PRIVATE KEY-----(?=-----BEGIN [A-Z ]*PRIVATE KEY-----)`,
   String.raw`\b(sk-[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])`,
@@ -209,7 +211,7 @@ export function redactSensitiveMatch(
   const token = filteredGroups[filteredGroups.length - 1] ?? match
 
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(match) && match.endsWith("@")) {
-    return match.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@$/i, "$1***@")
+    return match.replace(URL_CREDENTIAL_REPLACE_RE, "$1***@")
   }
   const masked = mask(token)
   if (token === match) {
