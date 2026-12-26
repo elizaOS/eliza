@@ -61,6 +61,10 @@ export interface LocalPiiController {
 const DEFAULT_NER_THRESHOLD = 0.35
 const DEFAULT_SCAN_MODE: PiiScanMode = "recall_first"
 
+function boundedThreshold(value: number | undefined, fallback: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback
+}
+
 function parseOptionalBoolean(value: unknown): boolean | undefined {
   if (typeof value === "boolean") return value
   if (typeof value !== "string") return undefined
@@ -147,8 +151,8 @@ export effect function scanPiiLocally(
       ...(router !== undefined ? { router } : {}),
       detector,
       text,
-      ...(options.routeThreshold !== undefined ? { routeThreshold: options.routeThreshold } : {}),
-      nerThreshold: options.nerThreshold ?? DEFAULT_NER_THRESHOLD,
+      ...(boundedThreshold(options.routeThreshold, undefined) !== undefined ? { routeThreshold: boundedThreshold(options.routeThreshold, undefined) } : {}),
+      nerThreshold: boundedThreshold(options.nerThreshold, DEFAULT_NER_THRESHOLD),
       mode: options.mode ?? DEFAULT_SCAN_MODE,
     })
     return { detector, result }
@@ -175,8 +179,8 @@ export effect function scanPiiBatchLocally(
         ...(router !== undefined ? { router } : {}),
         detector,
         texts,
-        ...(options.routeThreshold !== undefined ? { routeThreshold: options.routeThreshold } : {}),
-        nerThreshold: options.nerThreshold ?? DEFAULT_NER_THRESHOLD,
+        ...(boundedThreshold(options.routeThreshold, undefined) !== undefined ? { routeThreshold: boundedThreshold(options.routeThreshold, undefined) } : {}),
+        nerThreshold: boundedThreshold(options.nerThreshold, DEFAULT_NER_THRESHOLD),
         mode: options.mode ?? DEFAULT_SCAN_MODE,
       })
       return { detector, result }
@@ -187,8 +191,8 @@ export effect function scanPiiBatchLocally(
         ...(router !== undefined ? { router } : {}),
         detector,
         text,
-        ...(options.routeThreshold !== undefined ? { routeThreshold: options.routeThreshold } : {}),
-        nerThreshold: options.nerThreshold ?? DEFAULT_NER_THRESHOLD,
+        ...(boundedThreshold(options.routeThreshold, undefined) !== undefined ? { routeThreshold: boundedThreshold(options.routeThreshold, undefined) } : {}),
+        nerThreshold: boundedThreshold(options.nerThreshold, DEFAULT_NER_THRESHOLD),
         mode: options.mode ?? DEFAULT_SCAN_MODE,
       }))
     }
