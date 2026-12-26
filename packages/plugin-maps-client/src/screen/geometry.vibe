@@ -73,6 +73,18 @@ export function measured(p: Point, shape: RouteShape, step: number): Measured {
 }
 
 export function pointIn(text: string): Point | undefined {
+  const dms = /^\s*(\d{1,3})\u00b0\s*(\d{1,2})'\s*(\d{1,2}(?:\.\d+)?)"\s*([NS])\s*,\s*(\d{1,3})\u00b0\s*(\d{1,2})'\s*(\d{1,2}(?:\.\d+)?)"\s*([EW])\s*$/i.exec(text)
+  if (dms !== null) {
+    const latMinutes = Number(dms[2])
+    const latSeconds = Number(dms[3])
+    const lngMinutes = Number(dms[6])
+    const lngSeconds = Number(dms[7])
+    if (latMinutes >= 60 || latSeconds >= 60 || lngMinutes >= 60 || lngSeconds >= 60) return undefined
+    const lat = (Number(dms[1]) + latMinutes / 60 + latSeconds / 3600) * ((dms[4] ?? "").toUpperCase() === "S" ? -1 : 1)
+    const lng = (Number(dms[5]) + lngMinutes / 60 + lngSeconds / 3600) * ((dms[8] ?? "").toUpperCase() === "W" ? -1 : 1)
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined
+    return { lat: Math.round(lat * 1e6) || 0, lng: Math.round(lng * 1e6) || 0 }
+  }
   const found = /^\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*,\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*$/.exec(text)
   if (found === null) return undefined
   const lat = Number(found[1])
