@@ -30,6 +30,10 @@ export function truncateUtf8(text: string, maxBytes = DRIVE_MAX_TEXT_BYTES): { r
     if (encoder.encode(text.slice(0, mid)).length <= maxBytes) low = mid
     else high = mid - 1
   }
+  if (low > 0) {
+    const last = text.charCodeAt(low - 1)
+    if (last >= 0xd800 && last <= 0xdbff) low -= 1
+  }
   return { text: text.slice(0, low), truncated: true }
 }
 
