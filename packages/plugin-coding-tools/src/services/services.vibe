@@ -760,6 +760,7 @@ export class SessionCwdService extends Service {
   override capabilityDescription = "Tracks per-conversation working directory and git worktree stack."
 
   private worktrees = new Map<string, WorktreeSession>()
+  private worktreeQueues = new Map<string, Promise<void>>()
 
   static override async start(runtime: IAgentRuntime): Promise<SessionCwdService> {
     return new SessionCwdService(runtime)
@@ -832,6 +833,23 @@ export class SessionCwdService extends Service {
 
   worktreeDepth(conversationId: string): number {
     return this.sessionFor(conversationId).stack.length
+  }
+
+  async runWorktreeExclusive<T>(conversationId: string, run: () => Promise<T>): Promise<T> {
+    const previous = this.worktreeQueues.get(conversationId) ?? Promise.resolve()
+    const result = previous.then(run)
+    const tail = result.then(
+      () => undefined,
+      () => undefined,
+    )
+    this.worktreeQueues.set(conversationId, tail)
+    try {
+      return await result
+    } finally {
+      if (this.worktreeQueues.get(conversationId) === tail) {
+        this.worktreeQueues.delete(conversationId)
+      }
+    }
   }
 
   getWorktreeState(conversationId: string): WorktreeSession {

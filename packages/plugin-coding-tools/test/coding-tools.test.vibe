@@ -1319,6 +1319,46 @@ it.effect('WORKTREE enter and exit with real git repo, dynamic sandbox roots, an
   )
 })
 
+it.effect('WORKTREE concurrent exits of one conversation remove the worktree once and report the loser as no active worktree (spec/codingTools/worktree.md, "Story: Enter and exit git worktrees without losing the previous working directory")', effect () => {
+  const parent = try tryPromise(() => makeTempWorkspace("ct-wt-race-"))
+  const repo = joinFs(parent, "repo")
+  const wtDir = joinFs(parent, "wt-race")
+  const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: parent }))
+  const msg = makeMessage("room-wt-race")
+  try Effect.ensuring(
+    effect {
+      try tryPromise(() => writeDiskFile(joinFs(repo, "README.txt"), "hello\n"))
+      try check(() => initGitRepoSync(repo))
+      const cwdSvc = env.runtime.getService(SESSION_CWD_SERVICE) as SessionCwdService
+      cwdSvc.setCwd("room-wt-race", repo)
+      const entered = try tryPromise(() => worktreeAction.handler(env.runtime, msg, emptyState, {
+        action: "enter",
+        branch: "feature/race",
+        path: wtDir,
+      }))
+      assert.equal(entered.success, true)
+      const exits = try tryPromise(() => Promise.all([
+        worktreeAction.handler(env.runtime, msg, emptyState, { action: "exit", cleanup: true }),
+        worktreeAction.handler(env.runtime, msg, emptyState, { action: "exit", cleanup: true }),
+      ]))
+      const successes = exits.map((exit) => exit.success === true).sort()
+      const loser = exits.find((exit) => exit.success !== true)
+      try check(() => {
+        assert.deepEqual(successes, [false, true])
+        assert.match(loser?.text ?? "", /no active worktree/)
+        assert.notMatch(loser?.text ?? "", /still active/)
+        assert.equal(cwdSvc.getCwd("room-wt-race"), repo)
+        assert.equal(cwdSvc.worktreeDepth("room-wt-race"), 0)
+      })
+      assert.equal(try tryPromise(() => pathExists(wtDir)), false)
+    },
+    Effect.ignore(effect {
+      try tryPromise(() => env.stopAll())
+      try tryPromise(() => removeDir(parent))
+    }),
+  )
+})
+
 it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML readability, JSON extraction, prompt cache stability, and schema optimization targets (spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"; spec/codingTools/webGuard.md, "Public web requests require an active capability, HTTPS without credentials or private addresses, and bounded responses"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")', effect () => {
   const env = try tryPromise(() => createTestRuntime({}))
   const msg = makeMessage("room-web")
