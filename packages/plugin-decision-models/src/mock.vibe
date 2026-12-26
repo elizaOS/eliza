@@ -42,8 +42,40 @@ export interface CalibratedMockOptions {
 
 function tokenize(value: unknown): string[] {
   const text = typeof value === "string" ? value : JSON.stringify(value ?? "")
-  const raw = text.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []
-  return raw.filter((token) => !STOP_WORDS.has(token))
+  const tokens: string[] = []
+  let run = ""
+  let runKind: "word" | "cjk" | undefined
+  const flush = () => {
+    if (runKind === "cjk") {
+      const chars = Array.from(run)
+      if (chars.length === 2) tokens.push(run)
+      for (let index = 0; index + 1 < chars.length && chars.length > 2; index += 1) {
+        tokens.push(chars[index] + chars[index + 1])
+      }
+    } else if (runKind === "word" && Array.from(run).length >= 2 && !STOP_WORDS.has(run)) {
+      tokens.push(run)
+    }
+    run = ""
+    runKind = undefined
+  }
+  for (const char of text.toLowerCase()) {
+    const kind = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(char)
+      ? "cjk"
+      : /[\p{L}\p{N}]/u.test(char)
+        ? "word"
+        : undefined
+    if (kind === undefined) {
+      flush()
+    } else if (kind === runKind) {
+      run += char
+    } else {
+      flush()
+      run = char
+      runKind = kind
+    }
+  }
+  flush()
+  return tokens
 }
 
 function overlapScore(stateTokens: ReadonlySet<string>, targetTokens: readonly string[]): number {

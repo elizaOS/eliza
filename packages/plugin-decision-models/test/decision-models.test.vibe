@@ -605,6 +605,36 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
     }
   })
 
+  it.live("calibrated mock reads state and criteria written outside the Latin alphabet", () => effect {
+    const mock = createCalibratedMockDecisionModel()
+    const russian = try runAsync(() => mock.decide({
+      state: { message: "Пользователь оплатил счёт" },
+      questions: {
+        route: {
+          type: "choice",
+          instructions: "route",
+          criteria: { refunded: "вернул деньги", paid: "оплатил счёт" },
+        },
+      },
+    }))
+    const chinese = try runAsync(() => mock.decide({
+      state: { message: "用户已经付款" },
+      questions: {
+        route: {
+          type: "choice",
+          instructions: "route",
+          criteria: { unpaid: "尚未付款", paid: "已经付款" },
+        },
+      },
+    }))
+    if (russian.answers.route?.type === "choice" && chinese.answers.route?.type === "choice") {
+      assert.strictEqual(russian.answers.route.choice, "paid")
+      assert.strictEqual(chinese.answers.route.choice, "paid")
+    } else {
+      assert.fail("expected choice answers")
+    }
+  }))
+
   it.live("seals credential aliases and ignores character-controlled provider destinations", () => effect {
     const untrusted = "https://untrusted.invalid"
     const runtime = try Effect.try({
