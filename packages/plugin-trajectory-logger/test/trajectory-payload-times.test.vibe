@@ -1,0 +1,39 @@
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, type UUID } from "@elizaos/core"
+import { TrajectoryLoggerService, trajectoryLoggerPlugin } from "../src/index.vibe"
+
+it("stamps a trajectory with the RUN_STARTED and RUN_ENDED payload times (spec/trajectoryLogger/index.md, \"Story: Inspect the phases of an agent turn\")", async () => {
+  const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+  const service = await TrajectoryLoggerService.start(runtime)
+  const runStarted = trajectoryLoggerPlugin.events?.RUN_STARTED?.[0]
+  const runEnded = trajectoryLoggerPlugin.events?.RUN_ENDED?.[0]
+  assert.isDefined(runStarted)
+  assert.isDefined(runEnded)
+
+  const runId = "00000000-0000-4000-8000-000000000301" as UUID
+  const roomId = "00000000-0000-4000-8000-000000000401" as UUID
+  const entityId = "00000000-0000-4000-8000-000000000402" as UUID
+  const msgId = "00000000-0000-4000-8000-000000000403" as UUID
+
+  await runStarted!({ runtime, source: "chat", runId, messageId: msgId, roomId, entityId, startTime: 1000, status: "started" })
+  assert.strictEqual(service.getTrajectory(runId)?.startTime, 1000)
+
+  await runEnded!({ runtime, source: "chat", runId, messageId: msgId, roomId, entityId, startTime: 1000, endTime: 1200, duration: 200, status: "completed" })
+  assert.strictEqual(service.getTrajectory(runId)?.endTime, 1200)
+  const summary = service.listSummaries().find((item) => item.id === runId)
+  assert.strictEqual(summary?.durationMs, 200)
+  assert.strictEqual(summary?.createdAt, new Date(1000).toISOString())
+
+  const direct = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const before = Date.now()
+  direct.startTrajectory("agent-1", { trajectoryId: "turn-nan-times", startTime: Number.NaN })
+  await direct.endTrajectory("turn-nan-times", "completed", undefined, { endTime: Number.POSITIVE_INFINITY })
+  const after = Date.now()
+  const captured = direct.getTrajectory("turn-nan-times")
+  assert.isDefined(captured)
+  assert.isTrue(captured.startTime >= before && captured.startTime <= after)
+  assert.isTrue(captured.endTime !== null && captured.endTime >= before && captured.endTime <= after)
+
+  await service.stop()
+  await runtime.stop()
+})

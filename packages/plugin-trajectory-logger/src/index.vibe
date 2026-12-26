@@ -137,7 +137,7 @@ interface MutableTrajectory {
   readonly trajectoryId: string
   readonly agentId: string
   readonly source: string
-  readonly startTime: number
+  startTime: number
   endTime: number | null
   status: TrajectoryFinalStatus | "active"
   errored: boolean
@@ -257,6 +257,7 @@ export class TrajectoryLoggerService extends Service {
       readonly trajectoryId?: string
       readonly source?: string
       readonly metadata?: Record<string, unknown>
+      readonly startTime?: number
     },
   ): string {
     if (!this.enabled) return ""
@@ -266,6 +267,9 @@ export class TrajectoryLoggerService extends Service {
     if (!ok) return ""
     const item = this.activeMap.get(trajectoryId)
     if (item) {
+      if (typeof options?.startTime === "number" && Number.isFinite(options.startTime)) {
+        item.startTime = options.startTime
+      }
       if (options?.source) {
         this.activeMap.set(trajectoryId, { ...item, source: options.source, metadata: { ...(options.metadata ?? {}) } })
       } else if (options?.metadata) {
@@ -426,23 +430,31 @@ export class TrajectoryLoggerService extends Service {
     if (completed) completed.reward += reward
   }
 
-  private finishInternal(trajectoryId: string, status: TrajectoryFinalStatus): void {
+  private finishInternal(trajectoryId: string, status: TrajectoryFinalStatus, endTime?: number): void {
     const target = this.activeMap.get(trajectoryId)
     if (!target) return
     const errored = status === "error" || status === "timeout"
     if (!this.applySync({ type: "finishRun", runId: trajectoryId, errored })) return
     target.status = status
+    if (typeof endTime === "number" && Number.isFinite(endTime)) {
+      target.endTime = endTime
+    }
     for (const step of target.steps) {
       if (step.stepId) this.stepToTrajectory.delete(step.stepId)
     }
   }
 
-  endTrajectory(trajectoryId: string, status: TrajectoryFinalStatus = "completed", finalMetrics?: Record<string, unknown>): Promise<void> {
+  endTrajectory(
+    trajectoryId: string,
+    status: TrajectoryFinalStatus = "completed",
+    finalMetrics?: Record<string, unknown>,
+    options?: { readonly endTime?: number },
+  ): Promise<void> {
     const target = this.activeMap.get(trajectoryId)
     if (target && finalMetrics) {
       target.metadata = { ...target.metadata, finalMetrics }
     }
-    this.finishInternal(trajectoryId, status)
+    this.finishInternal(trajectoryId, status, options?.endTime)
     return Promise.resolve()
   }
 
@@ -642,6 +654,7 @@ export const trajectoryLoggerPlugin: TrajectoryLoggerPlugin = {
           service.startTrajectory(payload.runtime.agentId, {
             trajectoryId: payload.runId,
             source: payload.source ?? "run",
+            startTime: payload.startTime,
           })
         }
       },
@@ -651,7 +664,7 @@ export const trajectoryLoggerPlugin: TrajectoryLoggerPlugin = {
         const service = runtimeLoggers.get(payload.runtime)
         if (service) {
           const status: TrajectoryFinalStatus = payload.status === "timeout" ? "timeout" : payload.error !== undefined ? "error" : "completed"
-          await service.endTrajectory(payload.runId, status)
+          await service.endTrajectory(payload.runId, status, undefined, { endTime: payload.endTime })
         }
       },
     ],
