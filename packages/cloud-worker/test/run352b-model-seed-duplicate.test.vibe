@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { pricesFromSeed } from "../src/services/models.vibe"
+
+it.effect("No model price seeds twice in one seed", () => effect {
+  const seed = [{ modelId: "test-chat", inputPer1K: 100, outputPer1K: 200 }, { modelId: "test-chat", inputPer1K: 150, outputPer1K: 300 }]
+  const refused = try Effect.flip(pricesFromSeed({} as never, {} as never, seed))
+  try Effect.try(() => assert.ok(refused))
+})
