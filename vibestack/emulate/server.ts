@@ -1620,7 +1620,11 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
 
   const server = http.createServer((incoming, outgoing) => {
     void (async () => {
-      if ((incoming.method ?? "GET").toUpperCase() === "OPTIONS") {
+      if (
+        (incoming.method ?? "GET").toUpperCase() === "OPTIONS" &&
+        incoming.headers.origin !== undefined &&
+        incoming.headers["access-control-request-method"] !== undefined
+      ) {
         outgoing.writeHead(204, buildPreflightHeaders(incoming, config));
         outgoing.end();
         return;
