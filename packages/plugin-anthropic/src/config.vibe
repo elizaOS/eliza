@@ -178,8 +178,71 @@ export function resolveRequestedModelName(params: GenerateTextParams, fallback: 
     : fallback
 }
 
-function isAnthropicEffortLevel(value: string): value is AnthropicEffortLevel {
-  return (ANTHROPIC_EFFORT_LEVELS as readonly string[]).includes(value)
+function foldConfigWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'.!?]+/gu, "")
+}
+
+function readConfigWord<T extends string>(
+  table: Readonly<Record<string, T>>,
+  raw?: string | null,
+): T | undefined {
+  if (!raw) return undefined
+  const folded = foldConfigWord(raw)
+  return folded.length > 0 && Object.hasOwn(table, folded) ? table[folded] : undefined
+}
+
+// One table for every word an operator names an Anthropic effort level
+// with: the five canonical levels (low, medium, high, xhigh, max) and the
+// plain names for each (med, extra high, maximum). A word that names no
+// level reads as nothing and keeps the invalid-effort warning below.
+const ANTHROPIC_EFFORT_WORDS: Readonly<Record<string, AnthropicEffortLevel>> = {
+  low: "low",
+  medium: "medium", med: "medium", mid: "medium",
+  high: "high",
+  xhigh: "xhigh", extrahigh: "xhigh", veryhigh: "xhigh",
+  max: "max", maximum: "max",
+}
+
+export function readAnthropicEffortLevel(raw?: string | null): AnthropicEffortLevel | undefined {
+  return readConfigWord(ANTHROPIC_EFFORT_WORDS, raw)
+}
+
+// One table for every word an operator names an Anthropic auth mode with:
+// the three canonical modes (cli, oauth, apikey) and the plain names for
+// each (claude cli, command line, api key). A word that names no mode
+// reads as nothing and keeps the apikey fallback below.
+const ANTHROPIC_AUTH_WORDS: Readonly<Record<string, AnthropicAuthMode>> = {
+  cli: "cli", claudecli: "cli", commandline: "cli",
+  oauth: "oauth",
+  apikey: "apikey",
+}
+
+export function readAnthropicAuthMode(raw?: string | null): AnthropicAuthMode | undefined {
+  return readConfigWord(ANTHROPIC_AUTH_WORDS, raw)
+}
+
+// One table for every word an operator names the long prompt-cache ttl
+// with (1h, 1 hour, 60 minutes). A word that names no long ttl reads as
+// nothing and keeps the default ephemeral cache below.
+const ANTHROPIC_CACHE_TTL_WORDS: Readonly<Record<string, "1h">> = {
+  "1h": "1h", "1hour": "1h", "1hours": "1h", hour: "1h",
+  "60m": "1h", "60min": "1h", "60mins": "1h", "60minute": "1h", "60minutes": "1h",
+}
+
+export function readAnthropicCacheTtl(raw?: string | null): "1h" | undefined {
+  return readConfigWord(ANTHROPIC_CACHE_TTL_WORDS, raw)
+}
+
+// One table for every word an operator switches stream disabling on with
+// (1, true, yes, on, disabled). A word that names no switch-on reads as
+// nothing and keeps streaming on below.
+const ANTHROPIC_STREAM_OFF_WORDS: Readonly<Record<string, "off">> = {
+  "1": "off", true: "off", yes: "off", on: "off",
+  disable: "off", disabled: "off",
+}
+
+export function readAnthropicStreamDisabled(raw?: string | null): boolean {
+  return readConfigWord(ANTHROPIC_STREAM_OFF_WORDS, raw) === "off"
 }
 
 export function getAnthropicEffort(
@@ -189,15 +252,15 @@ export function getAnthropicEffort(
   const specificKey = modelSize === "small" ? "ANTHROPIC_EFFORT_SMALL" : "ANTHROPIC_EFFORT_LARGE"
   const raw = getRawSetting(runtime, specificKey) ?? getRawSetting(runtime, "ANTHROPIC_EFFORT")
   if (raw === undefined) return undefined
-  const normalized = raw.trim().toLowerCase()
-  if (!normalized) return undefined
-  if (!isAnthropicEffortLevel(normalized)) {
+  if (!raw.trim()) return undefined
+  const effort = readAnthropicEffortLevel(raw)
+  if (effort === undefined) {
     logger.warn(
       `[Anthropic] ignoring invalid effort ${JSON.stringify(raw)} (expected ${ANTHROPIC_EFFORT_LEVELS.join("|")})`,
     )
     return undefined
   }
-  return normalized
+  return effort
 }
 
 export function toSpecEffort(effort: AnthropicEffortLevel | undefined): AnthropicEffort {
@@ -316,21 +379,17 @@ export function getAnthropicModelOutputLimit(modelName: string): number | undefi
 }
 
 export function getAuthMode(runtime: IAgentRuntime): AnthropicAuthMode {
-  const mode = getRawSetting(runtime, "ANTHROPIC_AUTH_MODE")?.toLowerCase()
-  if (mode === "claude-cli" || mode === "cli") return "cli"
-  if (mode === "oauth") return "oauth"
-  return "apikey"
+  return readAnthropicAuthMode(getRawSetting(runtime, "ANTHROPIC_AUTH_MODE")) ?? "apikey"
 }
 
 export function getRuntimeCacheControl(runtime: IAgentRuntime): AnthropicCacheControl {
   const ttlSetting = getRawSetting(runtime, "ANTHROPIC_PROMPT_CACHE_TTL")
-  if (ttlSetting && ttlSetting.toLowerCase() === "1h") {
+  if (readAnthropicCacheTtl(ttlSetting) === "1h") {
     return { type: "ephemeral", ttl: "1h" }
   }
   return { type: "ephemeral" }
 }
 
 export function isStreamDisabledEnv(runtime: IAgentRuntime): boolean {
-  const raw = getRawSetting(runtime, "ELIZA_ANTHROPIC_DISABLE_STREAM")?.toLowerCase()
-  return raw === "1" || raw === "true"
+  return readAnthropicStreamDisabled(getRawSetting(runtime, "ELIZA_ANTHROPIC_DISABLE_STREAM"))
 }
