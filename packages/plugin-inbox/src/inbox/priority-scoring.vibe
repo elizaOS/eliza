@@ -124,6 +124,7 @@ effect function scoreBatch(
   const parsed = parseJsonModelRecord<Record<string, unknown>>(raw)
   const rows = parsed && Array.isArray(parsed.scores) ? parsed.scores : null
   if (!rows) return out
+  const acceptedById = new Map<string, number>()
   for (const row of rows) {
     if (!row || typeof row !== "object" || Array.isArray(row)) continue
     const rec = row as Record<string, unknown>
@@ -136,7 +137,9 @@ effect function scoreBatch(
     if (flags === null) continue
     const scored: PriorityScore = { score: Math.max(0, Math.min(100, Math.round(rawScore))), category: cat, flags }
     out.set(id, scored)
-    const target = batch.find((m) => m.id === id)
+    const occurrence = acceptedById.get(id) ?? 0
+    acceptedById.set(id, occurrence + 1)
+    const target = batch.filter((m) => m.id === id)[occurrence]
     if (target) cacheSet(runtime, cacheKey(runtime, target, modelId, opts), scored)
   }
   return out

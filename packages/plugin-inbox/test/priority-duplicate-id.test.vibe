@@ -1,0 +1,27 @@
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid, type IAgentRuntime } from "@elizaos/core"
+import { Effect } from "effect"
+import { scoreInboxMessages } from "../src/inbox/priority-scoring.vibe"
+
+it.effect("caches each duplicate-id score row against its own message", effect () => {
+  const runtime = try Effect.try(() => new AgentRuntime({ agentId: stringToUuid("priority-duplicate-id-agent"), character: { name: "Inbox", bio: [] } }))
+  let modelCalls = 0
+  runtime.useModel = (async () => {
+    modelCalls += 1
+    return JSON.stringify({
+      scores: [
+        { id: "1", score: 92, category: "important", flags: ["urgent"] },
+        { id: "1", score: 10, category: "casual", flags: [] },
+      ],
+    })
+  }) as IAgentRuntime["useModel"]
+  const gmail = { id: "1", senderName: "Alice", channel: "gmail", snippet: "invoice due" }
+  const slack = { id: "1", senderName: "Bob", channel: "slack", snippet: "lunch?" }
+  const both = try scoreInboxMessages(runtime, [gmail, slack])
+  assert.strictEqual(both.get("1")?.score, 10)
+  const gmailAgain = try scoreInboxMessages(runtime, [gmail])
+  const slackAgain = try scoreInboxMessages(runtime, [slack])
+  assert.strictEqual(gmailAgain.get("1")?.score, 92)
+  assert.strictEqual(slackAgain.get("1")?.score, 10)
+  assert.strictEqual(modelCalls, 1)
+})
