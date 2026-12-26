@@ -182,6 +182,7 @@ export function frameDhash(bytes: Uint8Array): bigint {
 
 export function hamming(left: bigint, right: bigint): number {
   let diff = left ^ right
+  if (diff < 0n) diff = -diff
   let count = 0
   while (diff !== 0n) {
     count += Number(diff & 1n)
