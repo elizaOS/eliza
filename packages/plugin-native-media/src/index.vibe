@@ -4,7 +4,7 @@ export type { MediaId, MediaRevision, MediaCursor, TrashConfirmation, EditSessio
 export type { MediaFence, MediaOperation } from "../gen/nativeMedia.effect.vibe"
 
 import { permittedPhotosClient, photosClient } from "@elizaos/os-bridges"
-import type { BatchReport, ChangedItem, EditReceipt, LibraryAccess, MediaId, MediaItem, MediaKind, MediaRevision, PermittedPhotosClient, PhotoEdit, PhotosClient, Reviewed } from "@elizaos/os-bridges"
+import type { BatchReport, ChangedItem, EditReceipt, KindAccess, LibraryAccess, MediaId, MediaItem, MediaKind, MediaRevision, PermittedPhotosClient, PhotoEdit, PhotosClient, Reviewed } from "@elizaos/os-bridges"
 import { mayUseMedia, type MediaFence, type MediaOperation } from "../gen/nativeMedia.effect.vibe"
 
 export error MediaSelectionRefused { operation: MediaOperation; itemId: string }
@@ -13,11 +13,17 @@ function validFenceIntegers(fence: MediaFence): boolean {
   return Number.isSafeInteger(fence.providerRevision) && Number.isSafeInteger(fence.accessEpoch)
 }
 
+function kindAccessGranted(access: KindAccess): boolean {
+  return access === "full" || access === "selected" || access === "owned"
+}
+
 function libraryPermits(access: LibraryAccess, kind?: MediaKind): boolean {
-  if (access.scope === "denied") return false
-  if (kind === "image") return access.images !== "denied"
-  if (kind === "video") return access.videos !== "denied"
-  return access.images !== "denied" || access.videos !== "denied"
+  const scopeGranted =
+    access.scope === "full" || access.scope === "partial" || access.scope === "selected" || access.scope === "owned"
+  if (!scopeGranted) return false
+  if (kind === "image") return kindAccessGranted(access.images)
+  if (kind === "video") return kindAccessGranted(access.videos)
+  return kindAccessGranted(access.images) || kindAccessGranted(access.videos)
 }
 
 effect function requireMediaFence(
