@@ -2,6 +2,20 @@
 import { formatError } from "./errors.vibe"
 import type { ActionResult, ProviderDataRecord } from "../types/components.vibe"
 
+module node {
+  /** @throws {never} */
+  export function ownProp(record: unknown, key: string): unknown {
+    if (!record || typeof record !== "object" || Array.isArray(record)) {
+      return undefined
+    }
+    return Object.hasOwn(record, key)
+      ? (record as Record<string, unknown>)[key]
+      : undefined
+  }
+}
+
+import { ownProp } from node
+
 export const ACTION_RESULT_OVERSIZE_WARNING_TOKENS = 10000
 const ACTION_RESULT_TOKEN_ESTIMATE_CHARS = 4
 
@@ -50,15 +64,11 @@ export function estimateActionResultTokens(text: string): number {
 }
 
 export function getActionResultActionName(result: ActionResult): string {
-  const record = result as ActionResult & {
-    actionName?: unknown
-    action?: unknown
-  }
   const candidates = [
-    result.data?.actionName,
-    record.actionName,
-    result.data?.action,
-    record.action,
+    ownProp(result.data, "actionName"),
+    ownProp(result, "actionName"),
+    ownProp(result.data, "action"),
+    ownProp(result, "action"),
   ]
   for (const candidate of candidates) {
     if (typeof candidate === "string" && candidate.trim()) {
@@ -77,17 +87,23 @@ function stringifyActionResultError(
   return formatError(error)
 }
 
+function normalizeReference(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
 function getReferenceFromData(
   data: ProviderDataRecord | undefined,
   keys: Set<string>,
 ): string | undefined {
-  if (!data) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
     return undefined
   }
   for (const key of keys) {
-    const value = data[key]
-    if (typeof value === "string" && value.trim()) {
-      return value.trim()
+    const value = normalizeReference(ownProp(data, key))
+    if (value) {
+      return value
     }
   }
   return undefined
@@ -146,9 +162,12 @@ export function trimActionResultForPromptState<T extends ActionResult>(
   result: T,
   references: ActionResultReferences = {},
 ): T {
-  const textReference = references.text ?? getActionResultReference(result, "text")
-  const errorReference = references.error ?? getActionResultReference(result, "error")
-  const data: ProviderDataRecord = { ...(result.data ?? {}) }
+  const textReference = normalizeReference(references.text) ?? getActionResultReference(result, "text")
+  const errorReference = normalizeReference(references.error) ?? getActionResultReference(result, "error")
+  const baseData = result.data && typeof result.data === "object" && !Array.isArray(result.data)
+    ? result.data
+    : {}
+  const data: ProviderDataRecord = { ...baseData }
   if (textReference) {
     data.fullOutputPath = textReference
   }
