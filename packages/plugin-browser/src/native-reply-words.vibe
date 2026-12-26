@@ -1,0 +1,29 @@
+// spec/browser/control.md, "Story: Tell me a Browser command was sent, never that the page finished"; spec/browser/control.md, "A history receipt proves dispatch only, and any other answer is a typed refusal or uncertain"; spec/browser/remoteControl.md, "A history command carries the observed tab and revision, and the renderer refuses a changed page"
+
+export const TYPED_REFUSAL_CODES = ["UNAVAILABLE", "UNSUPPORTED", "STALE_REF", "SESSION_GONE", "AUTH_REQUIRED", "POLICY_BLOCKED"] as const
+
+export type NativeRefusalCode = (typeof TYPED_REFUSAL_CODES)[number]
+
+const refusalCodes: ReadonlySet<string> = new Set(TYPED_REFUSAL_CODES)
+
+export function readNativeReplyFlag(value: unknown): boolean | undefined {
+  return value === true ? true : value === false ? false : undefined
+}
+
+export function readNativeRefusalCode(value: unknown): NativeRefusalCode | undefined {
+  return typeof value === "string" && refusalCodes.has(value) ? value as NativeRefusalCode : undefined
+}
+
+export interface NativeHistoryReplyWords {
+  readonly dispatched: boolean
+  readonly completed: boolean
+  readonly readbackAsked: boolean
+}
+
+export function readNativeHistoryReplyWords(dispatched: unknown, completed: unknown, requiresReadback: unknown): NativeHistoryReplyWords {
+  return {
+    dispatched: readNativeReplyFlag(dispatched) === true,
+    completed: readNativeReplyFlag(completed) === true,
+    readbackAsked: readNativeReplyFlag(requiresReadback) === true,
+  }
+}

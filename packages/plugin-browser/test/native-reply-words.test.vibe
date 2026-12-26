@@ -1,0 +1,21 @@
+// spec/browser/control.md, "Story: Tell me a Browser command was sent, never that the page finished"; spec/browser/control.md, "A history receipt proves dispatch only, and any other answer is a typed refusal or uncertain"
+import { assert, it } from "@effect/vitest"
+import { readNativeHistoryReplyWords, readNativeRefusalCode, readNativeReplyFlag } from "../src/index.vibe"
+
+it("One exact-literal reader for the native history reply words (spec/browser/control.md, \"A history receipt proves dispatch only, and any other answer is a typed refusal or uncertain\")", () => {
+  assert.deepStrictEqual(readNativeHistoryReplyWords(true, false, true), { dispatched: true, completed: false, readbackAsked: true })
+  assert.deepStrictEqual(readNativeHistoryReplyWords(true, undefined, true), { dispatched: true, completed: false, readbackAsked: true })
+  assert.deepStrictEqual(readNativeHistoryReplyWords(true, true, true), { dispatched: true, completed: true, readbackAsked: true })
+  for (const respelled of ["true", "false", "TRUE", "yes", 1, 0, null, {}, []]) {
+    assert.deepStrictEqual(readNativeHistoryReplyWords(respelled, respelled, respelled), { dispatched: false, completed: false, readbackAsked: false })
+    assert.strictEqual(readNativeReplyFlag(respelled), undefined)
+  }
+  assert.strictEqual(readNativeReplyFlag(true), true)
+  assert.strictEqual(readNativeReplyFlag(false), false)
+  for (const code of ["UNAVAILABLE", "UNSUPPORTED", "STALE_REF", "SESSION_GONE", "AUTH_REQUIRED", "POLICY_BLOCKED"] as const) {
+    assert.strictEqual(readNativeRefusalCode(code), code)
+  }
+  for (const unknown of ["unavailable", " UNAVAILABLE ", "CLICKED_SOMETHING", "__proto__", "constructor", "", undefined, null, 503]) {
+    assert.strictEqual(readNativeRefusalCode(unknown), undefined)
+  }
+})

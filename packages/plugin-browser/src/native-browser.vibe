@@ -4,6 +4,9 @@ import { deviceTurnFor } from "@elizaos/agent-host"
 import { defineAction, readViewInteractionClientId, serviceContractKey, serviceOf, type ContextDefinition, type Handled, type IAgentRuntime, type Memory, type Refused, type ViewDeclaration } from "@elizaos/core"
 import { browserAction as browserInstance, historyReport, type HistoryReceipt, type HistoryReport } from "../gen/browser__control.effect.vibe"
 import { BROWSER_RELOAD_WITHHELD_REFUSAL, browserCommandReloadRuns, browserHistoryHome, NATIVE_HISTORY_SUBACTIONS, field, observedNativeHistorySelection, record, type NativeHistorySelection, type NativeHistorySubaction } from "@elizaos/plugin-browser-client"
+import { readNativeHistoryReplyWords, readNativeRefusalCode, readNativeReplyFlag, TYPED_REFUSAL_CODES, type NativeRefusalCode } from "./native-reply-words.vibe"
+
+export { TYPED_REFUSAL_CODES }
 
 export const BROWSER_VIEW = { viewId: "browser", capability: "browser-command" } as const
 
@@ -19,9 +22,7 @@ export const browserView: ViewDeclaration = {
   capabilities: [{ id: BROWSER_VIEW.capability, description: "Go back, forward or reload the tab the turn observed." }],
 }
 
-export const TYPED_REFUSAL_CODES = ["UNAVAILABLE", "UNSUPPORTED", "STALE_REF", "SESSION_GONE", "AUTH_REQUIRED", "POLICY_BLOCKED"] as const
-
-export type BrowserFailureCode = (typeof TYPED_REFUSAL_CODES)[number] | "UNCERTAIN_OUTCOME"
+export type BrowserFailureCode = NativeRefusalCode | "UNCERTAIN_OUTCOME"
 
 export type BrowserViewWait =
   | { readonly kind: "Replied"; readonly reply: string; readonly answer: { readonly success: boolean; readonly result?: unknown; readonly error?: string } }
@@ -71,10 +72,6 @@ const browserCommandGrant: BrowserViewGrant = { roleAllowed: true, standard: fal
 const viewHostServiceType = "agent_view_host"
 const uncertainMessage = "The browser command may have run; read the same browser before retrying."
 
-function typedRefusal(code: unknown): code is (typeof TYPED_REFUSAL_CODES)[number] {
-  return TYPED_REFUSAL_CODES.some((known) => known === code)
-}
-
 type ReadReceipt = { readonly receipt: HistoryReceipt; readonly code: BrowserFailureCode; readonly message: string }
 
 const unanswered: HistoryReceipt = { delivered: true, answer: "AnswerMissing", typedCode: false, dispatched: false, completed: false, readbackAsked: false }
@@ -86,19 +83,19 @@ function receiptOf(wait: BrowserViewWait): ReadReceipt {
   if (!wait.answer.success) return { ...malformed, message: wait.answer.error ?? uncertainMessage }
   const envelope = record(wait.answer.result)
   if (envelope === undefined) return malformed
-  if (field(envelope, "ok") === false) {
-    const code = field(envelope, "code")
+  if (readNativeReplyFlag(field(envelope, "ok")) === false) {
+    const code = readNativeRefusalCode(field(envelope, "code"))
     const told = field(envelope, "message")
     return {
-      receipt: { ...unanswered, answer: "AnswerRefusal", typedCode: typedRefusal(code) },
-      code: typedRefusal(code) ? code : "UNCERTAIN_OUTCOME",
+      receipt: { ...unanswered, answer: "AnswerRefusal", typedCode: code !== undefined },
+      code: code ?? "UNCERTAIN_OUTCOME",
       message: typeof told === "string" ? told : "Native browser command failed.",
     }
   }
-  const data = field(envelope, "ok") === true ? record(field(envelope, "data")) : undefined
+  const data = readNativeReplyFlag(field(envelope, "ok")) === true ? record(field(envelope, "data")) : undefined
   if (data === undefined) return malformed
   return {
-    receipt: { ...unanswered, answer: "AnswerReceipt", dispatched: field(data, "dispatched") === true, completed: field(data, "completed") !== false, readbackAsked: field(data, "requiresReadback") === true },
+    receipt: { ...unanswered, answer: "AnswerReceipt", ...readNativeHistoryReplyWords(field(data, "dispatched"), field(data, "completed"), field(data, "requiresReadback")) },
     code: "UNCERTAIN_OUTCOME",
     message: "Native browser did not return an explicit dispatch receipt.",
   }
