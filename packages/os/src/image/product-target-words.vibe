@@ -1,0 +1,22 @@
+// spec/os/image/product.md, "Story: Compose my product from a pinned device profile"; spec/os/image/product.md, "A product targets a pinned Pixel (10a, 10, or Tablet) or Cuttlefish (x86_64 or arm64) profile, from the source profile pinned for it and a source verdict that admitted it"
+//
+// One shared reader for the product target tables bound from the
+// descriptor's target word, which composition does not mint: the
+// Pixel target table and the per-target descriptor key table.
+// Each site used to index its table directly, so a target word
+// naming an inherited Object member -- "constructor", "toString",
+// "__proto__" and their kin, all plain safe target words -- read
+// back as a function or the prototype object instead of as the
+// unlisted target it is: the descriptor gate let it through
+// instead of refusing the descriptor, the device profile came
+// back as a Pixel profile carrying a function where the pinned
+// Pixel target belongs, and the syntax check crashed calling
+// includes on the inherited value instead of refusing. A table
+// word reads only when the table itself names it, exact-literal:
+// never trimmed, case-folded or cleaned into the word it
+// resembles, and an inherited name is an unlisted target like
+// any other, so composition refuses it as unlisted.
+
+export function readProductTargetWord<Value>(table: Readonly<Record<string, Value>>, word: string): Value | undefined {
+  return Object.hasOwn(table, word) ? table[word] : undefined
+}
