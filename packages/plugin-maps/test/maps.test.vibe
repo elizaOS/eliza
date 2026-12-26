@@ -847,6 +847,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const old = messageWith({ latitude: here.latitude, longitude: here.longitude, capturedAt: now - 31 * 60_000 })
   const nearby = try act("MAPS_PLACE", recent, { query: "pharmacy", useCurrentLocation: true })
   const asked = try act("MAPS_PLACE", old, { query: "pharmacy", useCurrentLocation: true })
+  const longAsked = try act("MAPS_PLACE", old, { query: "x".repeat(200), useCurrentLocation: true })
   const nearBy = try act("MAPS_PLACE", messageWith({ latitude: here.latitude, longitude: here.longitude, capturedAt: now - 31 * 60_000 }, "pharmacy near by"), { query: "pharmacy", useCurrentLocation: true })
   const route = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk" })
   const secondRoute = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Coit Tower", travelMode: "walk", routeIndex: 2 })
@@ -921,6 +922,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     nearby: [nearby.success, (nearby.data as { readonly places: ReadonlyArray<{ readonly providerPlaceId: string }> }).places.map((item) => item.providerPlaceId)],
     searchedNear: (searched?.body as { readonly near?: unknown } | undefined)?.near, keyed: searched?.key,
     asked: [asked.success, (asked.data as { readonly state: string }).state, recognizedMapsCards(asked.text ?? "")[0]?.card.kind],
+    longAsked: [longAsked.success, recognizedMapsCards(longAsked.text ?? "")[0]?.card.kind, withoutMapsCards(longAsked.text ?? "").includes("MAPSCARD")],
     nearBy: [nearBy.success, nearByCard?.kind, nearByCard?.kind === "locate" ? nearByCard.query : undefined],
     route: [route.success, routeText.includes("Alternatives: 1. 20 min"), routeText.includes("Google Maps Platform via Eliza Cloud"), recognizedMapsCards(routeText).map((found) => found.card.kind === "route" ? found.card.warnings : found.card.kind)],
     secondRoute: [secondRoute.success, (secondRoute.data as { readonly routeIndex?: number }).routeIndex, (secondRoute.text ?? "").includes("24 min"), (secondRoute.text ?? "").includes("(recommended)")],
@@ -971,6 +973,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     nearby: [true, ["near", "far"]],
     searchedNear: { latitude: here.latitude, longitude: here.longitude }, keyed: true,
     asked: [false, "awaiting-location", "locate"],
+    longAsked: [false, "locate", false],
     nearBy: [false, "locate", "pharmacy"],
     route: [true, true, true, [["No live traffic."]]],
     secondRoute: [true, 2, true, false],

@@ -140,8 +140,20 @@ function cardShown(card: MapsCard | undefined): Pick<ActionResult, "userFacingTe
   return card === undefined ? {} : { userFacingText: serializeMapsCard(card), verifiedUserFacing: true }
 }
 
+function cardText(value: string, limit: number): string {
+  const cleaned = [...value].map((char) => {
+    const code = char.charCodeAt(0)
+    return code < 32 && char !== "\t" && char !== "\n" && char !== "\r" ? " " : char
+  }).join("")
+  return cleaned.length <= limit ? cleaned : `${cleaned.slice(0, limit - 1)}\u2026`
+}
+
 function locate(prompt: string, extra: { readonly query?: string; readonly destination?: MapsCardPlace; readonly travelMode?: TravelMode }, intent: "place-near" | "route-origin"): ActionResult {
-  return reply(false, prompt, { state: "awaiting-location" }, { kind: "locate", intent, prompt, ...extra })
+  const boundedPrompt = cardText(prompt, 500)
+  const { query, ...rest } = extra
+  const boundedQuery = query === undefined || query.trim() === "" ? undefined : cardText(query, 500)
+  return reply(false, boundedPrompt, { state: "awaiting-location" },
+    { kind: "locate", intent, prompt: boundedPrompt, ...rest, ...(boundedQuery === undefined ? {} : { query: boundedQuery }) })
 }
 
 effect function linked<A>(ports: MapsPluginPorts, runtime: IAgentRuntime, work: (service: MapsService) => A!Refusal): A!Refusal {
