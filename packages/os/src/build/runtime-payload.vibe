@@ -348,6 +348,8 @@ effect function consumerAssets(trees: readonly ExtraAssetTree[]) {
     seen.add(tree.name)
     const unsafe = tree.files.find((pin) => !safeRelative(pin.path))
     if (unsafe !== undefined) throw new PayloadInputInvalid({ reason: `Extra asset ${tree.name} pins an unsafe path ${JSON.stringify(unsafe.path)}` })
+    if (new Set(tree.files.map((pin) => pin.path)).size !== tree.files.length)
+      throw new PayloadInputInvalid({ reason: `Extra asset ${tree.name} pins a file more than once` })
     const names = try regularFiles(tree.dir)
     for (const name of names) {
       const bytes = try files.readFile(path.join(tree.dir, name))
