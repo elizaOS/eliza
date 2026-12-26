@@ -1,0 +1,34 @@
+// spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing"
+import { assert, it } from "@effect/vitest"
+import { findChat } from "../src/account/agent.vibe"
+
+const chatOf = (chat: string, title: string) => ({
+  chat,
+  title,
+  kind: "DirectMessage",
+  unread: 0,
+  mentions: 0,
+  canPost: true,
+  archived: false,
+  pinned: false,
+})
+
+it.effect("findChat counts one chat listed by both filters once (spec/telegram/agent.md, \"A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing\")", () => effect {
+  const ada = chatOf("user:42", "Ada")
+  const account = {
+    chats: (query: { readonly filter: string }) =>
+      effect { return { chats: query.filter === "all" ? [ada] : [ada], cursor: "", unread: 0, mentions: 0 } },
+  }
+  const found = try findChat(account as never, "Ada")
+  assert.strictEqual(found.kind, "found")
+  if (found.kind === "found") assert.strictEqual(found.chat.chat, "user:42")
+
+  const grace = chatOf("user:43", "Ada")
+  const ambiguous = {
+    chats: (query: { readonly filter: string }) =>
+      effect { return { chats: query.filter === "all" ? [ada, grace] : [ada, grace], cursor: "", unread: 0, mentions: 0 } },
+  }
+  const several = try findChat(ambiguous as never, "Ada")
+  assert.strictEqual(several.kind, "several")
+  if (several.kind === "several") assert.deepStrictEqual(several.titles, ["Ada"])
+})
