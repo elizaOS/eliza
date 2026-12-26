@@ -1,0 +1,117 @@
+// spec/kinds/agent.md, "An evaluator reads a finished turn into its input, and does what its effects name"
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { defineEvaluator } from "../src/kinds/evaluator.vibe"
+import type { JSONSchema } from "../src/types/schema.vibe"
+
+schema TitleVariant {
+  tag: "Title",
+  value: string,
+  language: string,
+}
+
+schema CountVariant {
+  tag: "Count",
+  value: number,
+}
+
+schema NoteVariant {
+  tag: "Note",
+  note: string,
+}
+
+schema FlagVariant {
+  tag: "Flag",
+  enabled: boolean,
+}
+
+function makeBound<S extends Schema.Decoder<unknown>>(input: S) {
+  return {
+    instance: {
+      name: "test-union-evaluator",
+      machine: { spec: "spec/kinds/agent.md" },
+      effects: [] as const,
+    },
+    input,
+    receipt: () => ({}),
+    debt: () => ({}),
+  } as const
+}
+
+function hasKindEnum(branch: JSONSchema, expected: string): boolean {
+  const kind = branch.properties?.kind
+  if (!kind || typeof kind !== "object") return false
+  const values = kind.enum
+  return Array.isArray(values) && values.some((v) => v === expected)
+}
+
+it('An evaluator union with conflicting field types advertises per-variant oneOf branches matching its parser (spec/kinds/agent.md, "An evaluator reads a finished turn into its input, and does what its effects name")', () => {
+  const firstOrder = Schema.Union([TitleVariant, CountVariant])
+  const reversedOrder = Schema.Union([CountVariant, TitleVariant])
+
+  for (const evaluator of [
+    defineEvaluator(makeBound(firstOrder), {
+      description: "union schema test",
+      shouldRun: async () => true,
+      prompt: () => "extract",
+      keep: {
+        Title: async () => undefined,
+        Count: async () => undefined,
+      },
+    }),
+    defineEvaluator(makeBound(reversedOrder), {
+      description: "union schema test reversed",
+      shouldRun: async () => true,
+      prompt: () => "extract",
+      keep: {
+        Title: async () => undefined,
+        Count: async () => undefined,
+      },
+    }),
+  ]) {
+    const schema = evaluator.schema
+    assert.isDefined(schema)
+    const branches = schema!.oneOf as readonly JSONSchema[] | undefined
+    assert.isArray(branches)
+    assert.strictEqual(branches!.length, 2)
+
+    const titleBranch = branches!.find((b) => hasKindEnum(b, "title"))
+    const countBranch = branches!.find((b) => hasKindEnum(b, "count"))
+    assert.isDefined(titleBranch)
+    assert.isDefined(countBranch)
+    assert.strictEqual(titleBranch!.properties?.value?.type, "string")
+    assert.strictEqual(countBranch!.properties?.value?.type, "integer")
+    assert.deepStrictEqual(titleBranch!.required, ["kind", "value", "language"])
+    assert.deepStrictEqual(countBranch!.required, ["kind", "value"])
+
+    const parse = evaluator.parse
+    assert.isDefined(parse)
+    assert.deepStrictEqual(parse!({ kind: "title", value: "hello", language: "en" }), {
+      tag: "Title",
+      value: "hello",
+      language: "en",
+    })
+    assert.deepStrictEqual(parse!({ kind: "count", value: 3 }), {
+      tag: "Count",
+      value: 3,
+    })
+    assert.isNull(parse!({ kind: "count", value: "3" }))
+    assert.isNull(parse!({ kind: "title", value: 3 }))
+  }
+})
+
+it('An evaluator union without conflicting field types preserves flat object schema (spec/kinds/agent.md, "An evaluator reads a finished turn into its input, and does what its effects name")', () => {
+  const input = Schema.Union([NoteVariant, FlagVariant])
+  const evaluator = defineEvaluator(makeBound(input), {
+    description: "flat schema test",
+    shouldRun: async () => true,
+    prompt: () => "extract",
+    keep: {
+      Note: async () => undefined,
+      Flag: async () => undefined,
+    },
+  })
+  assert.strictEqual(evaluator.schema?.type, "object")
+  assert.isUndefined(evaluator.schema?.oneOf)
+  assert.deepStrictEqual(evaluator.schema?.properties?.kind, { type: "string", enum: ["note", "flag"] })
+})
