@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeLanguage } from "../src/i18n/language.vibe"
+
+it("serves no simplified UI to a traditional Chinese language tag", () => {
+  assert.strictEqual(normalizeLanguage("zh-TW"), "en")
+  assert.strictEqual(normalizeLanguage("zh-Hant"), "en")
+  assert.strictEqual(normalizeLanguage("zh-HK"), "en")
+  assert.strictEqual(normalizeLanguage("zh-CN"), "zh-CN")
+  assert.strictEqual(normalizeLanguage("zh-Hans"), "zh-CN")
+  assert.strictEqual(normalizeLanguage("zh"), "zh-CN")
+})
