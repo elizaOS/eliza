@@ -1,4 +1,6 @@
 // spec/assistant/reminders.md, "The written reminder keeps the planned clock"; spec/assistant/scheduledDossiers.md, "Only the owner's own foreground or unlock activity is admitted, once per owner day"; spec/assistant/checkin.md, "A summary is stored only after the model returns text for the reported day"; spec/assistant/reminders.md, "A delay moves a waiting reminder to that long after the request, and anything else changes nothing"; spec/assistant/timezone.md, "A phone reminder or Clock alarm uses the zone the phone reported for this turn"
+import { parseClockTimeValue } from "@elizaos/core"
+
 module node {
   function offsetFormatter(zone: string): Intl.DateTimeFormat {
     return new Intl.DateTimeFormat("en-US", {
@@ -144,11 +146,8 @@ module node {
   }
 }
 
-const clockText = /^([01]\d|2[0-3]):([0-5]\d)$/u
-
 export function minuteOf(text: string): number | undefined {
-  const clock = clockText.exec(text.trim())
-  return clock === null ? undefined : Number(clock[1]) * 60 + Number(clock[2])
+  return parseClockTimeValue(text)?.minuteOfDay
 }
 
 export const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`

@@ -1,0 +1,66 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isClockTimeSpelling, normalizeClockTimeValue, parseClockTimeParts, parseClockTimeValue } from "../src/utils/clock-time.vibe"
+
+it('numeric spellings read as the minute they name (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(normalizeClockTimeValue("07:30"), "07:30")
+  assert.strictEqual(normalizeClockTimeValue(" 7:30 "), "07:30")
+  assert.strictEqual(normalizeClockTimeValue("21"), "21:00")
+  assert.strictEqual(normalizeClockTimeValue("0930"), "09:30")
+  assert.strictEqual(normalizeClockTimeValue("9.30"), "09:30")
+  assert.strictEqual(normalizeClockTimeValue("9:5"), "09:05")
+  assert.strictEqual(normalizeClockTimeValue("9:30:00"), "09:30")
+  assert.deepStrictEqual(parseClockTimeValue("23:59"), { hour: 23, minute: 59, second: 0, minuteOfDay: 1439 })
+})
+
+it('meridiem, oclock and word spellings read whole', () => {
+  assert.strictEqual(normalizeClockTimeValue("9am"), "09:00")
+  assert.strictEqual(normalizeClockTimeValue("9:30 p.m."), "21:30")
+  assert.strictEqual(normalizeClockTimeValue("12am"), "00:00")
+  assert.strictEqual(normalizeClockTimeValue("12pm"), "12:00")
+  assert.strictEqual(normalizeClockTimeValue("9 o'clock"), "09:00")
+  assert.strictEqual(normalizeClockTimeValue("noon"), "12:00")
+  assert.strictEqual(normalizeClockTimeValue("midnight"), "00:00")
+  assert.strictEqual(normalizeClockTimeValue("12 noon"), "12:00")
+})
+
+it('fullwidth and zero-width spellings canonicalise', () => {
+  assert.strictEqual(normalizeClockTimeValue("９:３０"), "09:30")
+  assert.strictEqual(normalizeClockTimeValue("9\u200b:30"), "09:30")
+  assert.strictEqual(normalizeClockTimeValue("\ufeff21:00"), "21:00")
+})
+
+it('times the day does not hold stay refused', () => {
+  assert.strictEqual(normalizeClockTimeValue("13pm"), undefined)
+  assert.strictEqual(normalizeClockTimeValue("0pm"), undefined)
+  assert.strictEqual(normalizeClockTimeValue("9:99pm"), undefined)
+  assert.strictEqual(normalizeClockTimeValue("9:60"), undefined)
+  assert.strictEqual(normalizeClockTimeValue("24:00"), undefined)
+  assert.strictEqual(normalizeClockTimeValue("9:30:45"), undefined)
+  assert.strictEqual(normalizeClockTimeValue("constructor"), undefined)
+  assert.strictEqual(normalizeClockTimeValue(""), undefined)
+  assert.strictEqual(normalizeClockTimeValue(undefined), undefined)
+})
+
+it('clock spellings are told apart from other text, and parts validate', () => {
+  assert.strictEqual(isClockTimeSpelling("13pm"), true)
+  assert.strictEqual(isClockTimeSpelling("2026-12-25"), false)
+  assert.strictEqual(isClockTimeSpelling(undefined), false)
+  assert.strictEqual(parseClockTimeParts("9", "30", "p.m.")?.minuteOfDay, 1290)
+  assert.strictEqual(parseClockTimeParts("13", "30", "pm"), undefined)
+  assert.strictEqual(parseClockTimeParts("21", undefined, undefined)?.minuteOfDay, 1260)
+})
+
+it('parts refuse empty and non-decimal string spellings', () => {
+  assert.strictEqual(parseClockTimeParts("", "30", undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("9", "", undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("", undefined, undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("  ", "30", undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("9", "  ", undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("0x10", "0x1e", undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("1e1", "30", undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("+9", "30", undefined), undefined)
+  assert.strictEqual(parseClockTimeParts("9", "30", undefined)?.minuteOfDay, 570)
+  assert.strictEqual(parseClockTimeParts("09", "05", undefined)?.minuteOfDay, 545)
+  assert.strictEqual(parseClockTimeParts(" 9 ", " 30 ", undefined)?.minuteOfDay, 570)
+})

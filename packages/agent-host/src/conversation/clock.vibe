@@ -1,5 +1,5 @@
 // spec/agent/conversation/planning.md, "Story: Ask what time it is and hear my own clock"; spec/agent/conversation/planning.md, "Each turn's model sees the clock of the phone's zone, else the launch zone, else the host's, and it is the owner's local time only from the phone or, for the owner, the launch"; spec/agent/conversation/planning.md, "A standalone answer to a current-time question that names a date, weekday or clock the clock did not observe is asked for again, and the clock's own reading is the last resort"; spec/agent/conversation/planning.md, "A reply that gives a just-changed calendar event a time range other than the one it got is asked for again, and the change's own words are the last resort"; spec/agent/conversation/planning.md, "A reply that repeats an earlier answer of the phone while this message's request still waits for the phone is asked for again, and the request's own words are the last resort"
-import type { ActionResult, Memory } from "@elizaos/core"
+import { parseClockTimeParts, type ActionResult, type Memory } from "@elizaos/core"
 import { answerRepeatsTheOld, clockSource, eventTimeIsUngrounded, eventTimeMatches, statedTimeIsUngrounded, type EventTimeClaim, type LocalClock, type StatedTime } from "../../gen/agent__conversation__planning.ts"
 import { knownZone, readTurnContext } from "@elizaos/agent"
 
@@ -81,9 +81,12 @@ function statedTimes(reply: string): StatedTime[] {
       tag: "StatedDay", month: monthNumber(found[1]), day: Number(found[2]), year: found[3] === undefined ? 0 : Number(found[3]),
     })),
     ...Array.from(reply.matchAll(weekday), (found): StatedTime => ({ tag: "StatedWeekday", weekday: weekdayNames.indexOf(found[1].toLowerCase()) })),
-    ...Array.from(reply.matchAll(clockTime), (found): StatedTime => ({
-      tag: "StatedClock", minuteOfDay: found[4] === undefined ? (Number(found[1]) % 12) * 60 + Number(found[2] ?? "0") + (/^p/i.test(found[3]) ? 720 : 0) : Number(found[4]) * 60 + Number(found[5]),
-    })),
+    ...Array.from(reply.matchAll(clockTime)).flatMap((found): StatedTime[] => {
+      const minuteOfDay = found[4] === undefined
+        ? parseClockTimeParts(found[1], found[2], found[3])?.minuteOfDay
+        : parseClockTimeParts(found[4], found[5], undefined)?.minuteOfDay
+      return minuteOfDay === undefined ? [] : [{ tag: "StatedClock", minuteOfDay }]
+    }),
     ...Array.from(reply.matchAll(dayMonth), (found): StatedTime => ({
       tag: "StatedDay", month: monthNumber(found[2]), day: Number(found[1]), year: found[3] === undefined ? 0 : Number(found[3]),
     })),
@@ -145,10 +148,7 @@ const coordinatedCalendarAction = new RegExp(String.raw`\b(?:and|but|then)[ \t]+
 const changeOperations: ReadonlySet<string> = new Set(["calendar.event.create", "calendar.event.update"])
 
 function minuteOf(hour: string | undefined, minute: string | undefined, half: string | undefined): number | undefined {
-  const h = Number(hour), m = Number(minute ?? "0")
-  if (!Number.isInteger(h) || !Number.isInteger(m) || m > 59) return undefined
-  if (half === undefined) return h <= 23 ? h * 60 + m : undefined
-  return h >= 1 && h <= 12 ? ((h % 12) + (/^p/i.test(half) ? 12 : 0)) * 60 + m : undefined
+  return parseClockTimeParts(hour, minute, half)?.minuteOfDay
 }
 
 interface StatedEventTime {
