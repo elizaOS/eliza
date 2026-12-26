@@ -28,7 +28,9 @@ it("return no parsed MCP server config with blank-rendering edges", () => {
   assert.strictEqual(mcpParseServersText("node"), "node")
   assert.strictEqual(mcpParseServersText("\u200b"), undefined)
   assert.strictEqual(mcpParseServersId("srv-1"), "srv-1")
-  assert.deepStrictEqual(parseMcpServersSetting({ a: { transport: "StdioTransport", command: "\u200bnode\u200b", args: [], env: {} }, b: { transport: "StdioTransport", command: "\u200b", args: [], env: {} }, c: { transport: "HttpTransport", url: "\u200bhttps://example.com\u200b" }, d: { transport: "HttpTransport", url: "\u200b" } }), { a: { transport: "StdioTransport", command: "node", args: [], env: {}, enabled: true, serverEpoch: 1 }, c: { transport: "HttpTransport", url: "https://example.com", enabled: true, serverEpoch: 1 } })
+  assert.deepStrictEqual(parseMcpServersSetting({ a: { transport: "StdioTransport", command: "\u200bnode\u200b", args: [], env: {} }, b: { transport: "StdioTransport", command: "\u200b", args: [], env: {} }, c: { transport: "HttpTransport", url: "\u200bhttps://example.com\u200b" }, d: { transport: "HttpTransport", url: "\u200b" } }), {})
+  assert.deepStrictEqual(parseMcpServersSetting({ ok: { transport: "StdioTransport", command: "node", args: ["--flag", ""], env: { TOKEN: "s3cret", EMPTY: "" } } }), { ok: { transport: "StdioTransport", command: "node", args: ["--flag", ""], env: { TOKEN: "s3cret", EMPTY: "" }, enabled: true, serverEpoch: 1 } })
+  assert.deepStrictEqual(parseMcpServersSetting({ badArg: { transport: "StdioTransport", command: "node", args: ["\u200b--flag"], env: {} }, badEnv: { transport: "StdioTransport", command: "node", args: [], env: { TOKEN: "s3cret\u2800" } }, badKey: { transport: "StdioTransport", command: "node", args: [], env: { "\u200bTOKEN": "s3cret" } }, "\u200bbadId": { transport: "HttpTransport", url: "https://example.com" } }), {})
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
@@ -75,7 +77,9 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
 })
 
 it("parsed stdio args and env carry no blank-rendering edges", () => {
-  assert.deepStrictEqual(mcpParseServersArgs(["\u200bserver.js\u200b", "\u200b", "", "--flag"]), ["server.js", "", "--flag"])
-  assert.deepStrictEqual(mcpParseServersEnv({ MODE: "\u200bprod\u200b", "\u200bTOKEN": "secret", BLANK: "\u200b", EMPTY: "" }), { MODE: "prod", EMPTY: "" })
-  assert.deepStrictEqual(parseMcpServersSetting({ a: { transport: "StdioTransport", command: "node", args: ["\u200bserver.js", "\u200b"], env: { "\u200bTOKEN": "secret", MODE: "prod" } } }), { a: { transport: "StdioTransport", command: "node", args: ["server.js"], env: { MODE: "prod" }, enabled: true, serverEpoch: 1 } })
+  assert.strictEqual(mcpParseServersArgs(["\u200bserver.js\u200b", "", "--flag"]), undefined)
+  assert.deepStrictEqual(mcpParseServersArgs(["server.js", "", "--flag"]), ["server.js", "", "--flag"])
+  assert.strictEqual(mcpParseServersEnv({ MODE: "\u200bprod\u200b", EMPTY: "" }), undefined)
+  assert.deepStrictEqual(mcpParseServersEnv({ MODE: "prod", EMPTY: "" }), { MODE: "prod", EMPTY: "" })
+  assert.deepStrictEqual(parseMcpServersSetting({ a: { transport: "StdioTransport", command: "node", args: ["\u200bserver.js"], env: { MODE: "prod" } } }), {})
 })

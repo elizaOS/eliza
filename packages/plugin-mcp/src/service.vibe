@@ -216,23 +216,29 @@ export function mcpParseServersId(value: string | undefined): string | undefined
   return trimmed.replace(MCP_PARSE_SERVERS_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
+function mcpParseServersExact(value: string): string | undefined {
+  return value === "" || mcpParseServersText(value) === value ? value : undefined
+}
+
 export function mcpParseServersArgs(args: readonly string[] | undefined): string[] | undefined {
   if (args === undefined) return undefined
-  return args.flatMap((arg) => {
-    if (arg === "") return [arg]
-    const visible = mcpParseServersText(arg)
-    return visible === undefined ? [] : [visible]
-  })
+  const out: string[] = []
+  for (const arg of args) {
+    const exact = mcpParseServersExact(arg)
+    if (exact === undefined) return undefined
+    out.push(exact)
+  }
+  return out
 }
 
 export function mcpParseServersEnv(env: Readonly<Record<string, string>> | undefined): Record<string, string> | undefined {
   if (env === undefined) return undefined
   const out: Record<string, string> = {}
   for (const [key, value] of Object.entries(env)) {
-    if (mcpParseServersId(key) !== key) continue
-    if (value === "") { out[key] = value; continue }
-    const visible = mcpParseServersText(value)
-    if (visible !== undefined) out[key] = visible
+    if (mcpParseServersId(key) !== key) return undefined
+    const exact = mcpParseServersExact(value)
+    if (exact === undefined) return undefined
+    out[key] = exact
   }
   return out
 }
@@ -240,14 +246,16 @@ export function mcpParseServersEnv(env: Readonly<Record<string, string>> | undef
 export function mcpParseServersConfig(config: McpServerConfig | undefined): McpServerConfig | undefined {
   if (config === undefined) return undefined
   if (config.transport === "StdioTransport") {
-    const command = mcpParseServersText(config.command)
-    if (command === undefined) return undefined
+    const command = mcpParseServersExact(config.command)
+    if (command === undefined || command === "") return undefined
     const args = mcpParseServersArgs(config.args)
+    if (config.args !== undefined && args === undefined) return undefined
     const env = mcpParseServersEnv(config.env)
+    if (config.env !== undefined && env === undefined) return undefined
     return { ...config, command, ...(args === undefined ? {} : { args }), ...(env === undefined ? {} : { env }) }
   }
-  const url = mcpParseServersText(config.url)
-  return url === undefined ? undefined : { ...config, url }
+  const url = mcpParseServersExact(config.url)
+  return url === undefined || url === "" ? undefined : { ...config, url }
 }
 
 function parseServerConfig(raw: unknown): McpServerConfig | undefined {
@@ -287,6 +295,7 @@ export function parseMcpServersSetting(raw: unknown): Record<string, McpServerCo
   const container = isSchemaNode(value.servers) ? value.servers : value
   const servers: Record<string, McpServerConfig> = {}
   for (const [serverId, entry] of Object.entries(container)) {
+    if (mcpParseServersId(serverId) !== serverId) continue
     const parsed = mcpParseServersConfig(parseServerConfig(entry))
     if (parsed !== undefined) servers[serverId] = parsed
   }
