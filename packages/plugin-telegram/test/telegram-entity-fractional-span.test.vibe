@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { extractEntities } from "../src/account/rich-content.vibe"
+
+it.effect("a message entity whose span is not whole is not extracted", () =>
+  effect {
+    const entities = extractEntities({
+      message: "hello world",
+      entities: [
+        { _: "messageEntityBold", offset: 0, length: 5 },
+        { _: "messageEntityItalic", offset: 0.5, length: 2 },
+        { _: "messageEntityCode", offset: 6, length: 2.5 },
+        { _: "messageEntityUnderline", offset: 6, length: 5 },
+      ],
+    } as never)
+    assert.deepStrictEqual(entities?.map((entity) => entity.type), ["bold", "underline"])
+  })
