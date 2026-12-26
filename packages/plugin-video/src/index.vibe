@@ -59,19 +59,24 @@ module node {
     return resolve(trimmed)
   }
 
+  export async function assertLocalPathWithinRoot(candidatePath: string, allowedRoot: string): Promise<string> {
+    const resolved = await realpath(candidatePath)
+    const root = await realpath(allowedRoot)
+    const rel = relative(root, resolved)
+    if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      throw new Error("Local video path is outside the allowed directory.")
+    }
+    return resolved
+  }
+
   export async function readLocalFileChecked(
     candidatePath: string,
     maxBytes: number,
     allowedRoot?: string,
   ): Promise<{ readonly sourceRef: string; readonly bytes: Uint8Array }> {
-    const resolved = await realpath(candidatePath)
-    if (allowedRoot !== undefined) {
-      const root = await realpath(allowedRoot)
-      const rel = relative(root, resolved)
-      if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-        throw new Error("Local video path is outside the allowed directory.")
-      }
-    }
+    const resolved = allowedRoot === undefined
+      ? await realpath(candidatePath)
+      : await assertLocalPathWithinRoot(candidatePath, allowedRoot)
     const info = await stat(resolved)
     if (!info.isFile()) throw new Error("Local video source must be a regular file.")
     if (info.size > maxBytes) throw new Error("Local video exceeds its byte budget.")
@@ -161,6 +166,7 @@ module node {
 }
 import {
   approvedVideoSource,
+  assertLocalPathWithinRoot,
   artifactCacheKey,
   audioFromVideo,
   convertMediaBytes,
@@ -486,6 +492,16 @@ export class VideoService extends Service {
     produce: () => Uint8Array!unknown!never,
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
+    if (this.#allowedLocalRoot !== undefined && approvedVideoSource(sourceRef) === undefined) {
+      const localPath = parseLocalVideoPath(sourceRef)
+      if (localPath !== undefined) {
+        try {
+          await assertLocalPathWithinRoot(localPath, this.#allowedLocalRoot)
+        } catch (cause) {
+          throw new VideoFailure({ reason: "Local video file could not be read.", cause })
+        }
+      }
+    }
     const key = artifactCacheKey(sourceRef, job, formatName)
     const inMemory = this.#committedBytes.get(key)
     if (inMemory !== undefined) return Uint8Array.from(inMemory)
