@@ -300,7 +300,7 @@ export type Route =
 const PNPM_LOCAL = new Set(["-v", "--version", "help", "-h", "--help", "config", "c", "get", "set", "store", "setup", "env",
   "self-update", "login", "logout", "adduser", "completion", "root", "bin", "server", "doctor"]);
 /** pnpm options that take a value, so the subcommand is found after them. */
-const PNPM_VALUE_FLAGS = new Set(["-C", "--dir", "--filter", "-F", "--workspace-dir", "--reporter", "--loglevel", "--filter-prod", "--test-pattern", "--changed-files-ignore-pattern"]);
+const PNPM_VALUE_FLAGS = new Set(["-C", "--dir", "--filter", "-F", "--workspace-dir", "--reporter", "--loglevel", "--filter-prod", "--test-pattern", "--changed-files-ignore-pattern", "--store-dir", "--global-dir", "--cache-dir", "--state-dir", "--use-node-version", "--node-linker", "--package-import-method", "--modules-dir", "--virtual-store-dir"]);
 
 /** vibestack commands about this machine: its remote runs, its worktrees, local devices and what fills its disk. */
 const LOCAL_COMMANDS = new Set(["remote", "worktrees", "clean", "device"]);
