@@ -504,14 +504,30 @@ interface PendingChannelBucket {
 
 const MAX_RECENT_UNADDRESSED_BUFFER = 50
 
+export function boundedDiscordDebounceMs(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 3_000
+}
+
+export function boundedDiscordMaxBatch(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.min(value, 50)) : 5
+}
+
+export function boundedDiscordBufferTtlMs(value: number | undefined, debounceMs: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(value, debounceMs) : Math.max(90_000, debounceMs)
+}
+
+export function boundedDiscordDraftMinIntervalMs(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(250, value) : 1_000
+}
+
 export function createChannelDebouncer(
   onFlush: DebouncerFlushCallback,
   options: ChannelDebouncerOptions = {},
 ): ChannelDebouncer {
-  const debounceMs = Math.max(0, options.debounceMs ?? 3_000)
-  const maxBatch = Math.max(1, Math.min(options.maxBatch ?? 5, 50))
+  const debounceMs = boundedDiscordDebounceMs(options.debounceMs)
+  const maxBatch = boundedDiscordMaxBatch(options.maxBatch)
   const bufferUnaddressed = options.shouldRespondOnlyToMentions === true && options.coalesceEnabled !== true
-  const bufferTtlMs = Math.max(options.bufferTtlMs ?? 90_000, debounceMs)
+  const bufferTtlMs = boundedDiscordBufferTtlMs(options.bufferTtlMs, debounceMs)
 
   const pending = new Map<string, PendingChannelBucket>()
   const recentUnaddressed = new Map<string, Array<{ readonly message: DiscordMessage; readonly at: number }>>()
@@ -731,7 +747,7 @@ export function createDraftStreamController(opts: {
   readonly editMessage: (messageId: string, text: string) => Promise<void>
   readonly minIntervalMs?: number
 }): DraftStreamController {
-  const minIntervalMs = Math.max(250, opts.minIntervalMs ?? 1_000)
+  const minIntervalMs = boundedDiscordDraftMinIntervalMs(opts.minIntervalMs)
   let messageId: string | undefined
   let lastEditAt = 0
   let latestText = ""
