@@ -15,7 +15,9 @@ function joinedBytes(chunks: ReadonlyArray<Uint8Array>, size: number): Uint8Arra
 }
 
 export effect function boundedBytes(response: HttpClientResponse.HttpClientResponse, maxBytes: number): Uint8Array!(ProviderBodyTooLarge | ProviderBodyUnavailable) {
-  const declared = Number(response.headers["content-length"] ?? "0")
+  const declaredText = response.headers["content-length"]
+  if (declaredText !== undefined && !/^\d+$/.test(declaredText.trim())) throw new ProviderBodyTooLarge()
+  const declared = Number(declaredText ?? "0")
   if (declared > maxBytes) throw new ProviderBodyTooLarge()
   const read = try Stream.runFoldEffect(
     Stream.mapError(response.stream, (): ProviderBodyTooLarge | ProviderBodyUnavailable => new ProviderBodyUnavailable()),
