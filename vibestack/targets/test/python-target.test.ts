@@ -1675,4 +1675,42 @@ describe("Mode-1 Python native emitter and TargetBackend", () => {
     expect(mypyArgs).toContain("--strict");
     expect(mypyArgs).toContain("gen");
   });
+
+  it.concurrent("decodes an empty record field from an empty wire object", async () => {
+    const md = [
+      "# Marker",
+      "",
+      "## Rules",
+      "",
+      "### Marker state",
+      "",
+      "```quint",
+      "type Marker = {}",
+      "type State = { marker: Marker, count: int }",
+      "pure val initial: State = { marker: {}, count: 0 }",
+      "pure def alwaysNonNeg(s: State): bool = s.count >= 0",
+      "pure def canBump(s: State): bool = true",
+      "pure def bump(s: State): State = { ...s, count: s.count + 1 }",
+      "```",
+      "",
+    ].join("\n");
+    const spec = parseSpec("", "spec/marker.md", md);
+    const specs = [spec];
+    const models = await compileSpecs(specs);
+    const ownerDir = makeTempDir("vs-py-marker-");
+    const owner = defaultPythonOwner();
+    writeEmittedFiles(ownerDir, {
+      root: ownerDir, ownerDir, namespace: "marker-py", owner, specs, models, needed: ["marker"],
+    });
+    const script = [
+      "import json",
+      "from gen import marker",
+      "assert marker.encode_state(marker.initial) == {'marker': {}, 'count': 0}",
+      "assert marker.parse_state({'marker': {}, 'count': 0}) == marker.initial",
+      "assert marker.parse_state(json.loads(json.dumps(marker.encode_state(marker.initial)))) == marker.initial",
+      "assert marker.parse_state({'marker': {'rogue': 1}, 'count': 0}) is None",
+      "print('ALL_OK')",
+    ].join("\n");
+    expect((await runPython(ownerDir, script)).trim()).toBe("ALL_OK");
+  });
 });
