@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { addressOf, boatProvider, boatTypeFor, findKey, jsonValues } from "../boat.ts";
 import { judge, keepOn, openJournal, PREPARE_MS, replaces, stallCpuMs, type JobClock, type Lifetime, type Replacing } from "../job.ts";
-import { withLock, withLockBy } from "../lock.ts";
+import { appendJsonlRotated, withLock, withLockBy, writeAtomically } from "../lock.ts";
 import { findWorktree, normalizeOrigin, readState } from "../machine.ts";
 import { sandboxOf } from "../box.ts";
 import { providerFor } from "../provider.ts";
@@ -268,6 +268,46 @@ describe("lock", () => {
     fs.writeFileSync(lock, "not a lock");
     await expect(withLock(lock, () => "ran")).rejects.toThrow();
   }, 60_000);
+
+  it("keeps an entry appended while another writer rotates the log it appends to", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-runs-log-"));
+    dirs.push(dir);
+    const file = path.join(dir, "runs.jsonl"), lock = path.join(dir, "runs-log.lock");
+    fs.writeFileSync(file, `${JSON.stringify({ run: "old" })}\n`.repeat(4));
+    // A rotation as appendJsonlRotated itself does one: read under the lock, then rename the kept lines over the file.
+    let read!: () => void;
+    const rotating = new Promise<void>((resolve) => { read = resolve; });
+    const rotation = withLock(lock, async () => {
+      const lines = fs.readFileSync(file, "utf8").trimEnd().split("\n");
+      read();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      writeAtomically(file, lines.slice(-2).join("\n") + "\n");
+    });
+    await rotating;
+    await Promise.all([rotation, appendJsonlRotated(file, { run: "new" }, lock, 1, 10)]);
+    expect(fs.readFileSync(file, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line).run)).toEqual(["old", "old", "new"]);
+  });
+
+  it("still appends the entry exactly once, unlocked, when the lock can never be taken", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-runs-log-"));
+    dirs.push(dir);
+    const file = path.join(dir, "runs.jsonl"), lock = path.join(dir, "runs-log.lock");
+    fs.writeFileSync(lock, "not a lock");
+    await appendJsonlRotated(file, { run: "new" }, lock);
+    expect(fs.readFileSync(file, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line).run)).toEqual(["new"]);
+  }, 60_000);
+
+  it("propagates an append failure inside the lock instead of retrying unlocked", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-runs-log-"));
+    dirs.push(dir);
+    const file = path.join(dir, "runs.jsonl"), lock = path.join(dir, "runs-log.lock");
+    // Serializing throws on the first attempt only: an unlocked retry would succeed and land the entry.
+    let attempts = 0;
+    const entry = { toJSON: () => { if (++attempts === 1) throw new Error("cannot serialize"); return { run: "new" }; } };
+    await expect(appendJsonlRotated(file, entry, lock)).rejects.toThrow("cannot serialize");
+    expect(attempts).toBe(1);
+    expect(fs.existsSync(file)).toBe(false);
+  });
 });
 
 describe("providers", () => {
