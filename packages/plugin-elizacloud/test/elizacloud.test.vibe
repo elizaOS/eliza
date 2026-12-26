@@ -225,6 +225,21 @@ async function createTestRuntime(settings: Record<string, string>) {
   return runtime
 }
 
+async function createRuntimeWithoutStartedService(settings: Record<string, string>) {
+  const runtime = new AgentRuntime({
+    character: {
+      name: "CloudTestAgent",
+      bio: ["Cloud test agent"],
+      settings: {
+        ELIZA_ADMIN_ENTITY_ID: OWNER_ID,
+        ...settings,
+      },
+    },
+  })
+  await runtime.registerPlugin(plugin)
+  return runtime
+}
+
 effect function withLoopbackCloud<A>(
   settings: (origin: string) => Record<string, string>,
   run: (server: Awaited<ReturnType<typeof startLoopbackCloud>>, runtime: AgentRuntime) => A!unknown,
@@ -423,4 +438,24 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       })
     }),
   )
+
+  it.live('keeps one connection service when account status runs before the service is started (spec/elizaCloud/index.md, "The Eliza Cloud service tracks connection state under eliza_cloud")', () => effect {
+    const server = try tryPromise(() => startLoopbackCloud())
+    return try ensuring(effect {
+      const runtime = try tryPromise(() => createRuntimeWithoutStartedService({
+        ELIZAOS_CLOUD_BASE_URL: server.origin,
+        ELIZAOS_CLOUD_API_KEY: "eliza_secret_unstarted_key",
+      }))
+      const status1 = try accountStatus(runtime)
+      const detached = try detachCloudAccount(runtime)
+      const status2 = try accountStatus(runtime)
+      try Effect.try(() => {
+        assert.strictEqual(status1.epoch, 1)
+        assert.strictEqual(detached.link.accountId, "")
+        assert.strictEqual(detached.link.epoch, 1)
+        assert.strictEqual(status2.epoch, 2)
+        assert.strictEqual(status2.readiness, "TextModelsAvailable")
+      })
+    }, promise(() => server.close()))
+  })
 })
