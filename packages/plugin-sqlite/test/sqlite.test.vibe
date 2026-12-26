@@ -164,3 +164,29 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
     })
   }
 })
+
+it.effect(`Refuse an invalid lease generation instead of reopening at generation 1 (spec/sqlite/index.md, "A file opens for its bound agent only under a current process lease")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("lease-generation.sqlite")
+      for (const generation of ["0", "2.5", "not-a-number", ""]) {
+        const refused = try exit(tryPromise(async () =>
+          await sqlitePlugin.adapter!(AGENT_A, {
+            SQLITE_DATABASE_PATH: databasePath,
+            SQLITE_LEASE_GENERATION: generation,
+          }),
+        ))
+        try Effect.try(() => assert.isTrue(Exit.isFailure(refused)))
+      }
+      const adapter = try tryPromise(async () =>
+        await sqlitePlugin.adapter!(AGENT_A, {
+          SQLITE_DATABASE_PATH: databasePath,
+          SQLITE_LEASE_GENERATION: "1",
+        }),
+      )
+      try ensuring(tryPromise(async () => {
+        assert.isTrue(await adapter.isReady())
+      }), orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})
