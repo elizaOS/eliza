@@ -1,0 +1,33 @@
+// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"
+import { assert, describe, it } from "@effect/vitest"
+import { readSafariStatus, type SafariExtensionPlugin } from "../src/index.vibe"
+
+const portWithCount = (capturedCount: number): SafariExtensionPlugin => ({
+  getStatus: async () => ({
+    ok: true,
+    engine: "test",
+    passiveCaptureEnabled: true,
+    overlayPillEnabled: false,
+    allowedDomains: [],
+    blockedDomains: [],
+    activeTabUrl: null,
+    activeTabTitle: null,
+    capturedCount,
+  }),
+  getCapturedPages: async () => ({ pages: [] }),
+  updatePolicy: async () => ({ ok: true }),
+  enqueueAction: async () => ({ ok: true, id: "a" }),
+  analyzeActiveTab: async () => ({ ok: true, answer: "", engine: "test" }),
+})
+
+describe("safari captured count", () => {
+  it.effect("reports a whole non-negative captured page count", effect () => {
+    const negative = try readSafariStatus(portWithCount(-3))
+    const fractional = try readSafariStatus(portWithCount(2.9))
+    const whole = try readSafariStatus(portWithCount(7))
+    try Effect.try(() => assert.deepStrictEqual(
+      [negative.capturedCount, fractional.capturedCount, whole.capturedCount],
+      [0, 2, 7],
+    ))
+  })
+})
