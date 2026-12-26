@@ -1,4 +1,5 @@
 // spec/core/authorization.md, "Memory and artifact scopes enforce their distinct access rules"
+import { parseEgressDisclosureSubject } from "../src/access-control/audience-egress.vibe"
 import { assert, it } from "@effect/vitest"
 import type { UUID } from "../src/types/primitives.vibe"
 import { type ArtifactDisclosureRecord, resolveArtifactDisclosure } from "../src/access-control/artifact-disclosure.vibe"
@@ -55,4 +56,31 @@ it.effect("An explicit empty artifact grant list takes precedence over fallback 
     ],
     ["full", "none", "full"],
   )
+})
+
+it.effect("parseEgressDisclosureSubject fails closed on arrays and ignores inherited prototype disclosure fields (spec/core/authorization.md, \"Memory and artifact scopes enforce their distinct access rules\")", effect () => {
+  const inherited = Object.create({
+    scope: "public",
+    scopedEntityId: OWNER_ID,
+    grants: [{ entityId: VIEWER_ID, mode: "full" }],
+  })
+  assert.deepStrictEqual(parseEgressDisclosureSubject(inherited), { scope: "owner-private" })
+
+  const arr = Object.assign([] as unknown[], {
+    scope: "public",
+    scopedEntityId: OWNER_ID,
+    grants: [{ entityId: VIEWER_ID, mode: "full" }],
+  })
+  assert.deepStrictEqual(parseEgressDisclosureSubject(arr), { scope: "owner-private" })
+
+  const own = parseEgressDisclosureSubject({
+    scope: "shared",
+    scopedEntityId: OWNER_ID,
+    grants: [{ entityId: VIEWER_ID, mode: "redacted" }],
+  })
+  assert.deepStrictEqual(own, {
+    scope: "shared",
+    scopedEntityId: OWNER_ID,
+    grants: [{ entityId: VIEWER_ID, mode: "redacted" }],
+  })
 })
