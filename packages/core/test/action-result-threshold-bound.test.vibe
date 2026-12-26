@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { ACTION_RESULT_OVERSIZE_WARNING_TOKENS, boundedActionResultThreshold, collectActionResultSizeWarnings } from "../src/utils/action-results.vibe"
+
+it("a NaN action result threshold falls back to the default instead of suppressing every warning", () => {
+  assert.strictEqual(boundedActionResultThreshold(Number.NaN), ACTION_RESULT_OVERSIZE_WARNING_TOKENS)
+  assert.strictEqual(boundedActionResultThreshold(Number.POSITIVE_INFINITY), ACTION_RESULT_OVERSIZE_WARNING_TOKENS)
+  assert.strictEqual(boundedActionResultThreshold(5), 5)
+  const warnings = collectActionResultSizeWarnings({ success: true, text: "x".repeat(80_000) }, Number.NaN)
+  assert.strictEqual(warnings.length, 1)
+  assert.strictEqual(warnings[0]?.thresholdTokens, ACTION_RESULT_OVERSIZE_WARNING_TOKENS)
+})
