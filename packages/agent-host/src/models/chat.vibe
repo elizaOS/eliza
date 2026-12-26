@@ -671,6 +671,10 @@ effect function serve(binding: Binding, handler: ChatHandler, endpoint: Endpoint
       try binding.refuseCall(started, refused, { tag: "CloudProviderIssue" })
       throw loggedRefusal(shellRefusalOf(failure.refusal), failure.refusal, handler, endpoint)
     }
+    if (failure instanceof StreamConsumerFailed) {
+      try binding.answerCall(started, refused)
+      throw failure.cause
+    }
     if (!(failure instanceof Refused)) throw failure
     try binding.refuseCall(started, refused, failure.cloud)
     const outageWait = outageRetryWait(failure.cloud, refused, callKey.outageWaited)
@@ -787,8 +791,18 @@ function sinkOf(params: GenerateTextParams): Sink {
   return onToolCalls === undefined ? params : { stream: params.stream, onStreamChunk: params.onStreamChunk, onToolCalls }
 }
 
+function pinnedToolName(choice: GenerateTextParams["toolChoice"]): string | undefined {
+  if (typeof choice !== "object" || choice === null) return undefined
+  if ("function" in choice && typeof choice.function === "object" && choice.function !== null && typeof choice.function.name === "string") {
+    return choice.function.name
+  }
+  return "name" in choice && typeof choice.name === "string" ? choice.name : undefined
+}
+
 function readingWritten(endpoint: Endpoint, handler: ChatHandler, params: GenerateTextParams): (answer: Answer) => Answer {
-  const tools = params.tools ?? []
+  const allTools = params.tools ?? []
+  const pinned = pinnedToolName(params.toolChoice)
+  const tools = pinned === undefined ? allTools : allTools.filter((tool) => tool.name === pinned)
   return (answer) => {
     const written = tools.length === 0 ? undefined : writtenCalls(answer.reply.text, tools)
     if (written === undefined || !writtenCallsRead(familyOf(endpoint.models[handler]), endpoint.reasoningHints, params.toolChoice !== "none", answer.reply.toolCalls.length, true)) return answer
