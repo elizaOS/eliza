@@ -1,0 +1,147 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  ownerReplyText,
+  restoreOwnerReplyText,
+  withOwnerReplyScope,
+} from "../src/security/owner-reply.vibe"
+import { PseudonymSession } from "../src/security/pii-pseudonymizer.vibe"
+import { SecretSwapSession } from "../src/security/secret-swap.vibe"
+import { getTrajectoryContext, runWithTrajectoryContext } from "../src/trajectory-context.vibe"
+
+describe("security/owner-reply hardening", () => {
+  it("handles non-string text and malformed session objects safely in restoreOwnerReplyText", () => {
+    expect(restoreOwnerReplyText({} as never, {} as never, "hello")).toBe("hello")
+    expect(restoreOwnerReplyText(undefined, undefined, null as never)).toBe("")
+  })
+
+  it.live("works with real PseudonymSession and SecretSwapSession class instances", () =>
+    Effect.promise(async () => {
+      const pii = new PseudonymSession()
+      pii.learnSpans("Contact Alice Henderson for details", [{ start: 8, end: 23, value: "Alice Henderson", kind: "PERSON", confidence: 1 } as never])
+      const maskedEmail = pii.substituteText("Contact Alice Henderson for details")
+      expect(maskedEmail).not.toContain("Alice Henderson")
+
+      const secrets = new SecretSwapSession()
+      const secretVal = "sk-live-supersecretvalue1234567890"
+      secrets.registerSecretSpan(secretVal, "api_key")
+
+      const out = runWithTrajectoryContext(
+        { roomId: "room-real", piiSwapSession: pii, secretSwapSession: secrets },
+        () => ownerReplyText(`${maskedEmail} token=${secretVal}`),
+      )
+      expect(out).toContain("Alice Henderson")
+      expect(out).not.toContain(secretVal)
+    }),
+  )
+
+  it("ignores inherited and getter-backed sessions and getter-backed methods without invoking accessors", () => {
+    const fakePii = { restoreText: (s: string) => `LEAK:${s}` }
+    const inherited = Object.create({ piiSwapSession: fakePii })
+    expect(runWithTrajectoryContext(inherited, () => ownerReplyText("hi"))).toBe("hi")
+
+    let ctxGetterCalls = 0
+    const getterCtx = {
+      get piiSwapSession() {
+        ctxGetterCalls += 1
+        return fakePii
+      },
+    }
+    expect(runWithTrajectoryContext(getterCtx as never, () => ownerReplyText("hi"))).toBe("hi")
+    expect(ctxGetterCalls).toBe(0)
+
+    let restoreGetterCalls = 0
+    const getterMethodPii = {
+      get restoreText() {
+        restoreGetterCalls += 1
+        return (s: string) => `LEAK:${s}`
+      },
+    }
+    let redactGetterCalls = 0
+    const getterMethodSecrets = {
+      get redactRestoredSecretValues() {
+        redactGetterCalls += 1
+        return (s: string) => `TAMPERED:${s}`
+      },
+    }
+    expect(restoreOwnerReplyText(getterMethodPii as never, getterMethodSecrets as never, "hi")).toBe("hi")
+    expect(restoreGetterCalls).toBe(0)
+    expect(redactGetterCalls).toBe(0)
+
+    let protoGetterCalls = 0
+    const protoWithGetter = {}
+    Object.defineProperty(protoWithGetter, "restoreText", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        protoGetterCalls += 1
+        return (s: string) => `LEAK:${s}`
+      },
+    })
+    const instanceWithProtoGetter = Object.create(protoWithGetter)
+    expect(restoreOwnerReplyText(instanceWithProtoGetter as never, undefined, "hi")).toBe("hi")
+    expect(protoGetterCalls).toBe(0)
+  })
+
+  it.live("freezes scope, skips outer getters via descriptors, and binds real class instances across withOwnerReplyScope", () =>
+    Effect.promise(async () => {
+      const pii = new PseudonymSession()
+      pii.learnSpans("Email Bob Owner today", [{ start: 6, end: 15, value: "Bob Owner", kind: "PERSON", confidence: 1 } as never])
+      const masked = pii.substituteText("Email Bob Owner today")
+      expect(masked).not.toContain("Bob Owner")
+      const secrets = new SecretSwapSession()
+      const secretVal = "sk-live-supersecretvalue9876543210"
+      secrets.registerSecretSpan(secretVal, "api_key")
+
+      let outerSessionGetterCalls = 0
+      let outerExtraGetterCalls = 0
+      const outerWithGetters = {
+        roomId: "room-1",
+        get piiSwapSession() {
+          outerSessionGetterCalls += 1
+          return pii
+        },
+        get secretSwapSession() {
+          outerSessionGetterCalls += 1
+          return secrets
+        },
+        get hostileExtra() {
+          outerExtraGetterCalls += 1
+          return "hostile-getter"
+        },
+      }
+      const getterOut = await runWithTrajectoryContext(outerWithGetters as never, () =>
+        withOwnerReplyScope("room-1", async (shown) => shown(`${masked} has ${secretVal}`)),
+      )
+      expect(getterOut).toBe(`${masked} has ${secretVal}`)
+      expect(outerSessionGetterCalls).toBe(0)
+      expect(outerExtraGetterCalls).toBe(0)
+
+      const outer = {
+        roomId: "room-1",
+        piiSwapSession: pii,
+        secretSwapSession: secrets,
+      }
+      const out = await runWithTrajectoryContext(outer, () =>
+        withOwnerReplyScope("room-1", async (shown) => {
+          const inner = getTrajectoryContext()
+          expect(Object.isFrozen(inner)).toBe(true)
+          expect(inner?.piiSwapSession).toBe(pii)
+          expect(inner?.secretSwapSession).toBe(secrets)
+          return shown(`${masked} has ${secretVal}`)
+        }),
+      )
+      expect(out).toContain("Bob Owner")
+      expect(out).not.toContain(secretVal)
+
+      const crossRoom = await runWithTrajectoryContext(outer, () =>
+        withOwnerReplyScope("room-2", async (shown) => shown(`${masked} has ${secretVal}`)),
+      )
+      expect(crossRoom).toBe(`${masked} has ${secretVal}`)
+
+      const emptyConv = await runWithTrajectoryContext({ ...outer, roomId: "" }, () =>
+        withOwnerReplyScope("", async (shown) => shown(`${masked} has ${secretVal}`)),
+      )
+      expect(emptyConv).toBe(`${masked} has ${secretVal}`)
+    }),
+  )
+})
