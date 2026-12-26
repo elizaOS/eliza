@@ -58,6 +58,10 @@ function isValidChunkLimit(maxChars: number): boolean {
   return Number.isInteger(maxChars) && maxChars >= 1 && maxChars <= MAX_MESSAGE_LENGTH
 }
 
+function isValidLineLimit(maxLines: number): boolean {
+  return Number.isInteger(maxLines) && maxLines >= 1
+}
+
 function parseFenceLine(line: string): OpenFence | null {
   const match = line.match(FENCE_RE)
   if (!match) return null
@@ -108,7 +112,7 @@ function splitSingleLongLine(line: string, budget: number): string[] {
 export function chunkDiscordText(text: string, opts: ChunkDiscordTextOpts = {}): string[] {
   const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS
   const maxLines = opts.maxLines ?? DEFAULT_MAX_LINES
-  if (!isValidChunkLimit(maxChars)) return []
+  if (!isValidChunkLimit(maxChars) || !isValidLineLimit(maxLines)) return []
 
   const clean = toWellFormedUnicode(text)
   if (clean.trim().length === 0) return []
@@ -190,9 +194,27 @@ export function chunkDiscordTextWithMode(text: string, opts: ChunkDiscordTextOpt
   const maxChars = opts.maxChars ?? DEFAULT_MAX_CHARS
   if (!isValidChunkLimit(maxChars)) return []
   const paragraphs = toWellFormedUnicode(text).split(/\n\n+/)
+  // A blank line inside a code fence is part of the code, not a paragraph
+  // break: paragraphs are packed as units that never end inside an open
+  // fence, so a fence spanning a blank line is not cut into a chunk that
+  // opens the fence and a chunk that starts mid-code without one.
+  const units: string[] = []
+  let unit = ""
+  let openFence: OpenFence | null = null
+  for (const para of paragraphs) {
+    unit = unit ? `${unit}\n\n${para}` : para
+    for (const line of para.split("\n")) {
+      openFence = advanceFenceState(line, openFence)
+    }
+    if (!openFence) {
+      units.push(unit)
+      unit = ""
+    }
+  }
+  if (unit) units.push(unit)
   const out: string[] = []
   let current = ""
-  for (const para of paragraphs) {
+  for (const para of units) {
     if (para.length > maxChars) {
       if (current) {
         out.push(...chunkDiscordText(current, opts))
