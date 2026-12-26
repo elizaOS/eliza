@@ -188,14 +188,15 @@ export function filterChatsPage(
 
 export function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.resolve()
+  const waitMs = Number.isNaN(ms) || ms <= 0 ? 0 : Math.min(Math.ceil(ms), 2_147_483_647)
+  if (waitMs === 0) return Promise.resolve()
   return new Promise((resolve) => {
-    const timer = AbortSignal.timeout(ms)
     const done = () => {
+      clearTimeout(timer)
       signal?.removeEventListener("abort", done)
-      timer.removeEventListener("abort", done)
       resolve()
     }
-    timer.addEventListener("abort", done, { once: true })
+    const timer = setTimeout(done, waitMs)
     signal?.addEventListener("abort", done, { once: true })
   })
 }
