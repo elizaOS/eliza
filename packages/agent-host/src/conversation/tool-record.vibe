@@ -103,7 +103,11 @@ const cutCopy = (value: string, said: string) =>
   (value.length <= maxRecordedValueChars && value.endsWith("\u2026") && said.startsWith(value.slice(0, -1)))
   || (said.length > maxRecordedValueChars && value === cutNested(said))
 const copies = (value: string, text: string) => plainOf(text) !== "" && (value.includes(plainOf(text)) || cutCopy(value, plainOf(text)))
-const withoutCopies = (value: string, text: string, notice: string) => cutCopy(value, plainOf(text)) ? notice : value.replaceAll(plainOf(text), notice)
+function withoutCopies(value: string, text: string, notice: string): string {
+  const needle = plainOf(text)
+  if (needle === "") return value
+  return cutCopy(value, needle) ? notice : value.replaceAll(needle, notice)
+}
 const formOf = (value: RecordedScalar) => typeof value === "string" ? value : JSON.stringify(value)
 
 function bounded(value: unknown, depth: number, budget: { left: number }, normalizeText: boolean): RecordedValue | undefined {

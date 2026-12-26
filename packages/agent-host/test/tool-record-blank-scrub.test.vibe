@@ -1,0 +1,22 @@
+import { assert, it } from "@effect/vitest"
+import { scrubToolRecord } from "../src/conversation/tool-record.vibe"
+
+it("scrubToolRecord leaves strings untouched when the target text is empty or whitespace-only", () => {
+  const stored = {
+    steps: [{ action: "SEND_MESSAGE", args: [["cue", "send hello"], ["body", "hello"]], outcome: "RecordedDone" }],
+    more: 0,
+    transcript: [{
+      content: "Sent it.",
+      toolCalls: [{ id: "tc-1", name: "SEND_MESSAGE", arguments: { body: "hello" } }],
+      toolResults: [{ toolCallId: "tc-1", name: "SEND_MESSAGE", content: "ok" }],
+    }],
+  }
+  for (const blank of ["", "   \t\n  "]) {
+    const scrubbed = scrubToolRecord(stored, blank, "[redacted]")
+    assert.isDefined(scrubbed)
+    assert.deepEqual(scrubbed?.steps[0]?.args, [["cue", "send hello"], ["body", "hello"]])
+    assert.strictEqual(scrubbed?.transcript?.[0]?.content, "Sent it.")
+    assert.deepEqual(scrubbed?.transcript?.[0]?.toolCalls[0]?.arguments, { body: "hello" })
+    assert.strictEqual(scrubbed?.transcript?.[0]?.toolResults[0]?.content, "ok")
+  }
+})
