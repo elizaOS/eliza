@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { relayAskAdmitted } from "../src/services/speech-relay.vibe"
+
+it("No speech relay session renders as nothing", () => {
+  assert.isFalse(relayAskAdmitted("\u200b", "websocket"))
+  assert.isTrue(relayAskAdmitted("session-1", " websocket "))
+})
