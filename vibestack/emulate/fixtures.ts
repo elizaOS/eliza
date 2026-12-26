@@ -597,7 +597,13 @@ function deterministicFrequency(transcript: string): number {
 /** Create a deterministic STT/TTS voice transcript map backed by WAV/PCM16 hashes and RIFF `ICMT` tags. */
 export function createVoiceTranscriptMap(initialTranscripts?: readonly string[]): VoiceTranscriptMap {
   const byTranscript = new Map<string, VoiceTranscriptEntry>();
-  const byHash = new Map<string, string>();
+  // A hash two transcripts share (one tone, two names) names neither: null, so transcribe does not
+  // answer with whichever registered last. The WAV still carries its own transcript tag.
+  const byHash = new Map<string, string | null>();
+  const remember = (hash: string, transcript: string) => {
+    const held = byHash.get(hash);
+    byHash.set(hash, held === undefined || held === transcript ? transcript : null);
+  };
 
   const register = (transcript: string, options?: Omit<WavFixtureOptions, "transcriptTag">): VoiceTranscriptEntry => {
     const toneOpts: WavFixtureOptions = {
@@ -614,8 +620,8 @@ export function createVoiceTranscriptMap(initialTranscripts?: readonly string[])
     const pcmHash = sha256Hex(pcm);
     const entry: VoiceTranscriptEntry = { transcript, wav, pcm, wavHash, pcmHash };
     byTranscript.set(transcript, entry);
-    byHash.set(wavHash, transcript);
-    byHash.set(pcmHash, transcript);
+    remember(wavHash, transcript);
+    remember(pcmHash, transcript);
     return entry;
   };
 
@@ -632,7 +638,8 @@ export function createVoiceTranscriptMap(initialTranscripts?: readonly string[])
     },
     transcribe(audio: Uint8Array): string | undefined {
       const hit = byHash.get(sha256Hex(audio));
-      if (hit !== undefined) return hit;
+      if (hit) return hit;
+      if (hit === null) return undefined;
       return extractWavTranscriptTag(audio);
     },
     entries(): readonly { readonly transcript: string; readonly wavHash: string; readonly pcmHash: string }[] {
