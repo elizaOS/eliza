@@ -1,0 +1,25 @@
+// spec/localInference/speechRoute.md, "A turn is heard only on the route admitted when it began"
+import { assert, describe, it } from "@effect/vitest"
+import { speakOnRoute, speechRouting, type MisroutedSpeech } from "../src/index.vibe"
+
+describe("stale heard callback", () => {
+  it.effect("refuses a previous turn's heard callback on the next turn's route", effect () => {
+    provide speechRouting() {
+      let staleHeard: (() => void!MisroutedSpeech) | undefined
+      const first = try speakOnRoute((_route, heard) => effect () => {
+        staleHeard = heard
+        try heard()
+        return "first"
+      })
+      assert.strictEqual(first, "first")
+      let staleOutcome: unknown = "accepted"
+      const second = try speakOnRoute((_route, heard) => effect () => {
+        staleOutcome = (staleHeard!() catch effect () => "refused")
+        try heard()
+        return "second"
+      })
+      assert.strictEqual(second, "second")
+      assert.strictEqual(staleOutcome, "refused")
+    }
+  })
+})
