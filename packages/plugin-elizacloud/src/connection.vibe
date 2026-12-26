@@ -12,6 +12,7 @@ import {
   type Event,
   type Machine,
 } from "../gen/elizaCloud.effect.vibe"
+import { readCloudIdentifierWord, readCloudLabelWord } from "./identifier-words.vibe"
 
 export error CloudConnectionRejected { reason: string }
 export error CloudFundingRefused { reason: string }
@@ -28,8 +29,8 @@ function isLoopbackHostname(hostname: string): boolean {
 }
 
 export function validateCloudOrigin(raw: string): ValidatedCloudOrigin {
-  const trimmed = raw.trim()
-  if (trimmed === "") return { origin: "", allowed: false }
+  const trimmed = readCloudLabelWord(raw)
+  if (trimmed === undefined) return { origin: "", allowed: false }
   try {
     const parsed = new URL(trimmed)
     const clean = parsed.username === "" && parsed.password === "" && parsed.search === "" && parsed.hash === "" && (parsed.pathname === "/" || parsed.pathname === "")
@@ -41,8 +42,8 @@ export function validateCloudOrigin(raw: string): ValidatedCloudOrigin {
 }
 
 export function parseSecureCheckoutUrl(raw: string): URL | undefined {
-  const trimmed = raw.trim()
-  if (trimmed === "") return undefined
+  const trimmed = readCloudLabelWord(raw)
+  if (trimmed === undefined) return undefined
   try {
     const parsed = new URL(trimmed)
     if (parsed.username !== "" || parsed.password !== "") return undefined
@@ -63,7 +64,7 @@ export interface FundingDestinationRequest {
 export effect function resolveCloudFundingUrl(link: CloudLink, request: FundingDestinationRequest): URL!CloudFundingRefused {
   const checked = validateCloudOrigin(request.originUrl)
   const parsed = parseSecureCheckoutUrl(request.checkoutUrl)
-  const secureCheckout = parsed !== undefined && checked.allowed
+  const secureCheckout = parsed !== undefined && checked.allowed && readCloudIdentifierWord(request.boundAccount) !== undefined
   if (!mayOpenCloudFunding(link, request.boundAccount, checked.origin, request.suppliedEpoch, secureCheckout) || parsed === undefined) {
     throw new CloudFundingRefused({ reason: "Cloud funding destination does not match the current authenticated connection." })
   }
@@ -157,11 +158,14 @@ export class ElizaCloudService extends Service {
       accountId,
       originId: validated.origin,
       epoch: nextEpoch,
-      originAllowed: validated.allowed,
+      originAllowed: validated.allowed && readCloudIdentifierWord(accountId) !== undefined,
     })
   }
 
   observe(accountId: string, originId: string, epoch: number, observation: CloudObservation): Promise<CloudView> {
+    if (readCloudIdentifierWord(accountId) === undefined || readCloudIdentifierWord(originId) === undefined) {
+      return Promise.resolve(this.view)
+    }
     return this.runTransition({
       type: "observeCloud",
       accountId,

@@ -1,0 +1,78 @@
+// spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin"; spec/elizaCloud/index.md, "Funding links are scoped to the current account and approved destination"; spec/elizaCloud/index.md, "The model request and readiness lookup use the same configured identity"
+//
+// One shared reader for the identifier words every plugin-elizacloud
+// site binds: the account id a connection attaches, observes and
+// funds against, the service origin and checkout destination words,
+// the catalog and configured model identifiers, the request model,
+// voice and image-size words, beside the descriptive setting words
+// they arrive through. Their producers issue them clean (shipped
+// spellings: "acct-owner-1", "https://api.elizaos.cloud",
+// "openai/gpt-4.1-mini", "gpt-4.1", "voice-1", "1024x1024"), and
+// clean words pass through unchanged. What was not shipped is
+// respelling: an NBSP-padded account, origin, checkout, catalog id,
+// configured or request model, voice, size or setting trimmed into
+// the clean word it aliases. Granting identifier words therefore
+// read exact-literal through this reader and a respelled word is
+// refused (or, for configured/request attribution words, falls
+// back) rather than cleaned into the clean word. Descriptive
+// setting, origin and checkout words keep only their shipped
+// ASCII-space padding; a respelled setting is preserved for the
+// identifier and origin readers to refuse instead of trimmed
+// clean. Catalog model identifiers keep their shipped ASCII-space
+// padding, provider-colon and case fold, with no other respelling
+// cleaned into the acted-on identifier. The media-type, image-url
+// and response-format words keep their own reader; prompt, system
+// and message text beyond these words is untouched.
+// eslint-disable-next-line no-control-regex -- Cloud identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+// eslint-disable-next-line no-control-regex -- Origin and checkout words keep only the shipped interior ASCII space; every other control or invisible character is refused.
+const refusedLabelCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readCloudIdentifierWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function hasCloudRefusedCharacter(value: string): boolean {
+  return refusedLabelCharacter.test(value)
+}
+
+// A descriptive setting word keeps only its shipped ASCII-space
+// padding. A respelled setting is preserved, not trimmed clean, so
+// the identifier, origin and numeric readers downstream refuse it
+// or fail loudly instead of acting on the word it aliases.
+export function readCloudSettingWord(value: unknown): string {
+  return typeof value === "string" ? value.replace(/^ +| +$/gu, "") : ""
+}
+
+// A configured or request identifier word keeps only its shipped
+// ASCII-space padding and then reads exact-literal: no other
+// respelling was shipped for it.
+export function readCloudConfigIdentifierWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string") return undefined
+  return readCloudIdentifierWord(value.replace(/^ +| +$/gu, ""), limit)
+}
+
+// A descriptive origin or checkout word keeps only its shipped
+// ASCII-space padding, with interior ASCII spaces kept for the URL
+// reader to judge; any other respelling is refused rather than
+// cleaned into the destination the adapter then acts on.
+export function readCloudLabelWord(value: unknown, limit = 8192): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/^ +| +$/gu, "")
+  if (folded === "" || folded.length > limit || refusedLabelCharacter.test(folded)) return undefined
+  return folded
+}
+
+// A catalog model identifier keeps its shipped ASCII-space padding,
+// provider-colon and case fold; a respelled identifier names no
+// model instead of aliasing the clean catalog entry.
+export function readCloudModelIdentifierWord(raw: string): string {
+  const trimmed = raw.replace(/^ +| +$/gu, "")
+  if (trimmed === "") return ""
+  const colonAt = trimmed.indexOf("::")
+  const withoutProviderColon = colonAt > 0 ? trimmed.slice(colonAt + 2).replace(/^ +| +$/gu, "") : trimmed
+  if (withoutProviderColon === "" || refusedIdentifierCharacter.test(withoutProviderColon)) return ""
+  return withoutProviderColon.toLowerCase()
+}

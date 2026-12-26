@@ -1,0 +1,59 @@
+// spec/elizaCloud/index.md, "Credential authority binds the exact owner and service origin"; spec/elizaCloud/index.md, "Funding links are scoped to the current account and approved destination"; spec/elizaCloud/index.md, "The model request and readiness lookup use the same configured identity"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  hasCloudRefusedCharacter,
+  readCloudConfigIdentifierWord,
+  readCloudIdentifierWord,
+  readCloudLabelWord,
+  readCloudModelIdentifierWord,
+  readCloudSettingWord,
+} from "../src/identifier-words.vibe"
+
+describe("cloud identifier words", () => {
+  it("reads account, origin, voice and size identifiers exact-literal only, with clean positive controls", () => {
+    for (const word of ["acct-owner-1", "https://api.elizaos.cloud", "voice-1", "1024x1024", "gpt-4.1"]) {
+      assert.strictEqual(readCloudIdentifierWord(word), word)
+    }
+    for (const word of [" acct-owner-1", "voice-1 ", "\u00a0gpt-4.1\u00a0", "\t1024x1024", "acct\n", "voi\u200bce-1", "", " "]) {
+      assert.strictEqual(readCloudIdentifierWord(word), undefined)
+    }
+    assert.strictEqual(readCloudIdentifierWord("x".repeat(201), 200), undefined)
+    assert.strictEqual(readCloudIdentifierWord(42), undefined)
+    assert.strictEqual(hasCloudRefusedCharacter("https://api.elizaos.cloud"), false)
+    assert.strictEqual(hasCloudRefusedCharacter("https://api\u200b.elizaos.cloud"), true)
+  })
+
+  it("keeps shipped ASCII-space padding on setting, origin and checkout words and preserves respelling for refusal", () => {
+    assert.strictEqual(readCloudSettingWord(" gpt-4.1 "), "gpt-4.1")
+    assert.strictEqual(readCloudSettingWord("https://api.elizaos.cloud"), "https://api.elizaos.cloud")
+    assert.strictEqual(readCloudSettingWord("\u00a0gpt-4.1\u00a0"), "\u00a0gpt-4.1\u00a0")
+    assert.strictEqual(readCloudSettingWord(42), "")
+    assert.strictEqual(readCloudSettingWord(undefined), "")
+    for (const word of ["https://api.elizaos.cloud", "https://checkout.example.com/pay"]) {
+      assert.strictEqual(readCloudLabelWord(word), word)
+    }
+    assert.strictEqual(readCloudLabelWord(" https://api.elizaos.cloud "), "https://api.elizaos.cloud")
+    for (const word of ["\u00a0https://api.elizaos.cloud\u00a0", "\thttps://checkout.example.com/pay", "https://api\u200b.elizaos.cloud", "https://api.elizaos.cloud\u202e", "\ufeffhttps://api.elizaos.cloud", "", "   "]) {
+      assert.strictEqual(readCloudLabelWord(word), undefined)
+    }
+  })
+
+  it("keeps shipped ASCII-space padding on configured and request identifiers and refuses respelling", () => {
+    assert.strictEqual(readCloudConfigIdentifierWord("gpt-4.1"), "gpt-4.1")
+    assert.strictEqual(readCloudConfigIdentifierWord(" gpt-4.1 "), "gpt-4.1")
+    assert.strictEqual(readCloudConfigIdentifierWord(" voice-1 "), "voice-1")
+    for (const word of ["\u00a0gpt-4.1\u00a0", "\tvoice-1", "gpt\u200b-4.1", "", "   ", undefined]) {
+      assert.strictEqual(readCloudConfigIdentifierWord(word), undefined)
+    }
+  })
+
+  it("keeps shipped catalog padding, provider-colon and case fold and refuses respelled catalog identifiers", () => {
+    assert.strictEqual(readCloudModelIdentifierWord("openai/gpt-4.1-mini"), "openai/gpt-4.1-mini")
+    assert.strictEqual(readCloudModelIdentifierWord(" GPT-4.1 "), "gpt-4.1")
+    assert.strictEqual(readCloudModelIdentifierWord("openai:: gpt-4.1"), "gpt-4.1")
+    assert.strictEqual(readCloudModelIdentifierWord("Anthropic/Claude-Sonnet-4-5"), "anthropic/claude-sonnet-4-5")
+    for (const word of ["\u00a0openai/gpt-4.1-mini\u00a0", "openai::\u00a0gpt-4.1", "gpt\u200b-4.1", "\tgpt-4.1", "", "   "]) {
+      assert.strictEqual(readCloudModelIdentifierWord(word), "")
+    }
+  })
+})

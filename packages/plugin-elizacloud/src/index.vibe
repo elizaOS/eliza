@@ -56,6 +56,8 @@ import {
   readCloudApiKey,
   resolveCloudBaseUrl,
 } from "./models.vibe"
+import { readCloudIdentifierWord } from "./identifier-words.vibe"
+export { hasCloudRefusedCharacter, readCloudConfigIdentifierWord, readCloudLabelWord, readCloudModelIdentifierWord, readCloudSettingWord } from "./identifier-words.vibe"
 
 export error CloudAccountUnavailable { reason: string }
 
@@ -136,7 +138,10 @@ export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: Clou
     const account = Schema.decodeUnknownEffect(ProfileBody)(profileRaw) catch effect () => {
       throw new CloudAccountUnavailable({ reason: "Cloud returned an unreadable account profile." })
     }
-    const accountId = account.data.id
+    const accountId = readCloudIdentifierWord(account.data.id)
+    if (accountId === undefined) {
+      throw new CloudAccountUnavailable({ reason: "Cloud returned an unreadable account profile." })
+    }
     const attached = try tryPromise({
       try: () => svc.attach(accountId, validated.origin),
       catch: () => new CloudAccountUnavailable({ reason: "Cloud connection could not be attached for this account." }),
@@ -179,6 +184,9 @@ export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: Clou
     try: () => client.account(),
     catch: () => new CloudAccountUnavailable({ reason: "Cloud account could not be read through the current connection." }),
   })
+  if (readCloudIdentifierWord(account.id) === undefined) {
+    throw new CloudAccountUnavailable({ reason: "Cloud account could not be read through the current connection." })
+  }
   const currentKeyAfterProfile = readCloudApiKey(runtime)
   if (currentKeyAfterProfile === undefined || elizaCloudKeyFingerprint(currentKeyAfterProfile) !== fingerprint) {
     throw new CloudAccountUnavailable({ reason: "The Cloud credential changed during the account request." })
@@ -303,6 +311,7 @@ export const elizaCloudPlugin: Plugin = plugin
 export default plugin
 
 export {
+  readCloudIdentifierWord,
   cloudConnectionMachine,
   CloudConnectionRejected,
   CloudFundingRefused,

@@ -18,6 +18,7 @@ import {
   resolveEffectiveCloudModels,
 } from "./catalog.vibe"
 import { getElizaCloudService, validateCloudOrigin } from "./connection.vibe"
+import { readCloudConfigIdentifierWord, readCloudIdentifierWord } from "./identifier-words.vibe"
 
 export error CloudModelFailed { stage: string; status: number; detail: string }
 
@@ -149,7 +150,7 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
   const [firstStop, ...restStop] = params.stopSequences ?? []
   const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
   const request: ChatRequest = {
-    model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
+    model: readCloudConfigIdentifierWord(params.model) ?? modelId,
     messages: [firstMessage, ...restMessages],
     ...(params.maxTokens === undefined ? {} : { max_tokens: params.maxTokens }),
     ...(params.temperature === undefined ? {} : { temperature: params.temperature }),
@@ -289,10 +290,11 @@ export function handleCloudImageGeneration(runtime: IAgentRuntime, params: Image
   return runPromise(effect {
     const access = try requireCloudAccess(runtime)
     const models = resolveEffectiveCloudModels(runtime)
+    const size = readCloudIdentifierWord(params.size)
     const payload = {
       model: models.image.modelId,
       prompt: params.prompt,
-      ...(params.size === undefined ? {} : { size: params.size }),
+      ...(size === undefined ? {} : { size }),
       ...(params.count === undefined ? {} : { n: params.count }),
     }
     const raw = try executeAuthorizedJson(`${access.origin}/api/v1/images/generations`, access.key, payload, false, "image", access.fetchFn)
@@ -318,8 +320,10 @@ export function handleCloudTextToSpeech(runtime: IAgentRuntime, params: TextToSp
   return runPromise(effect {
     const access = try requireCloudAccess(runtime)
     const text = typeof params === "string" ? params : params.text
-    const voice = (typeof params === "string" ? "" : params.voice?.trim() ?? "") || readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_VOICE")
-    const model = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_MODEL") || readCloudTextSetting(runtime, "TTS_MODEL")
+    const voice = (typeof params === "string" ? "" : readCloudConfigIdentifierWord(params.voice) ?? "")
+      || (readCloudConfigIdentifierWord(readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_VOICE")) ?? "")
+    const model = (readCloudConfigIdentifierWord(readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_MODEL")) ?? "")
+      || (readCloudConfigIdentifierWord(readCloudTextSetting(runtime, "TTS_MODEL")) ?? "")
     const speed = typeof params === "string" ? undefined : params.speed
     const payload = {
       text,

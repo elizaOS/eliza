@@ -1,6 +1,7 @@
 // spec/elizaCloud/index.md, "The model request and readiness lookup use the same configured identity"; spec/elizaCloud/index.md, "Only a loaded nonempty catalog establishes a missing model"
 import type { IAgentRuntime } from "@elizaos/core"
 import { cloudTextReadiness, effectiveCloudModel, type CatalogState, type EffectiveCloudModel, type TextReadiness } from "../gen/elizaCloud.effect.vibe"
+import { readCloudConfigIdentifierWord, readCloudModelIdentifierWord, readCloudSettingWord } from "./identifier-words.vibe"
 
 export const DEFAULT_CLOUD_BASE_URL = "https://api.elizaos.cloud"
 export const DEFAULT_CLOUD_SMALL_MODEL = "gpt-4.1-mini"
@@ -22,16 +23,15 @@ export interface EffectiveCloudModels {
 }
 
 export function readCloudTextSetting(runtime: IAgentRuntime, key: string): string {
-  const value = runtime.getSetting(key)
-  return typeof value === "string" ? value.trim() : ""
+  return readCloudSettingWord(runtime.getSetting(key))
+}
+
+function readCloudConfiguredModel(runtime: IAgentRuntime, key: string): string {
+  return readCloudConfigIdentifierWord(readCloudTextSetting(runtime, key)) ?? ""
 }
 
 export function normalizeCloudModelIdentifier(raw: string): string {
-  const trimmed = raw.trim()
-  if (trimmed === "") return ""
-  const colonAt = trimmed.indexOf("::")
-  const withoutProviderColon = colonAt > 0 ? trimmed.slice(colonAt + 2).trim() : trimmed
-  return withoutProviderColon.toLowerCase()
+  return readCloudModelIdentifierWord(raw)
 }
 
 export function expandCatalogAliases(identifiers: readonly string[]): string[] {
@@ -56,33 +56,33 @@ export function expandCatalogAliases(identifiers: readonly string[]): string[] {
 export function resolveEffectiveCloudModels(runtime: IAgentRuntime): EffectiveCloudModels {
   return {
     small: effectiveCloudModel(
-      readCloudTextSetting(runtime, "ELIZAOS_CLOUD_SMALL_MODEL"),
-      readCloudTextSetting(runtime, "SMALL_MODEL"),
+      readCloudConfiguredModel(runtime, "ELIZAOS_CLOUD_SMALL_MODEL"),
+      readCloudConfiguredModel(runtime, "SMALL_MODEL"),
       DEFAULT_CLOUD_SMALL_MODEL,
     ),
     large: effectiveCloudModel(
-      readCloudTextSetting(runtime, "ELIZAOS_CLOUD_LARGE_MODEL"),
-      readCloudTextSetting(runtime, "LARGE_MODEL"),
+      readCloudConfiguredModel(runtime, "ELIZAOS_CLOUD_LARGE_MODEL"),
+      readCloudConfiguredModel(runtime, "LARGE_MODEL"),
       DEFAULT_CLOUD_LARGE_MODEL,
     ),
     embedding: effectiveCloudModel(
-      readCloudTextSetting(runtime, "ELIZAOS_CLOUD_EMBEDDING_MODEL"),
-      readCloudTextSetting(runtime, "EMBEDDING_MODEL"),
+      readCloudConfiguredModel(runtime, "ELIZAOS_CLOUD_EMBEDDING_MODEL"),
+      readCloudConfiguredModel(runtime, "EMBEDDING_MODEL"),
       DEFAULT_CLOUD_EMBEDDING_MODEL,
     ),
     image: effectiveCloudModel(
-      readCloudTextSetting(runtime, "ELIZAOS_CLOUD_IMAGE_MODEL"),
-      readCloudTextSetting(runtime, "IMAGE_MODEL"),
+      readCloudConfiguredModel(runtime, "ELIZAOS_CLOUD_IMAGE_MODEL"),
+      readCloudConfiguredModel(runtime, "IMAGE_MODEL"),
       DEFAULT_CLOUD_IMAGE_MODEL,
     ),
     tts: effectiveCloudModel(
-      readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_MODEL"),
-      readCloudTextSetting(runtime, "TTS_MODEL"),
+      readCloudConfiguredModel(runtime, "ELIZAOS_CLOUD_TTS_MODEL"),
+      readCloudConfiguredModel(runtime, "TTS_MODEL"),
       DEFAULT_CLOUD_TTS_MODEL,
     ),
     transcription: effectiveCloudModel(
-      readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TRANSCRIPTION_MODEL"),
-      readCloudTextSetting(runtime, "TRANSCRIPTION_MODEL"),
+      readCloudConfiguredModel(runtime, "ELIZAOS_CLOUD_TRANSCRIPTION_MODEL"),
+      readCloudConfiguredModel(runtime, "TRANSCRIPTION_MODEL"),
       DEFAULT_CLOUD_TRANSCRIPTION_MODEL,
     ),
   }
