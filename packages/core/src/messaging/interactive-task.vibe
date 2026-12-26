@@ -372,9 +372,19 @@ effect function validateInteractiveTask(value: InteractiveTask): void!ElizaError
   }
   try id(auth.decisionId)
   try id(auth.policyRevision)
+  if (typeof auth.decidedAt !== "string") {
+    throw taskError("Invalid authorization time")
+  }
+  const decidedAtMs = Date.parse(auth.decidedAt)
+  const revokedAtMs = auth.revokedAt === null
+    ? null
+    : typeof auth.revokedAt === "string"
+    ? Date.parse(auth.revokedAt)
+    : Number.NaN
   if (
-    !Number.isFinite(Date.parse(auth.decidedAt))
-    || (auth.revokedAt !== null && !Number.isFinite(Date.parse(auth.revokedAt)))
+    !Number.isFinite(decidedAtMs)
+    || (revokedAtMs !== null
+      && (!Number.isFinite(revokedAtMs) || revokedAtMs < decidedAtMs))
   ) {
     throw taskError("Invalid authorization time")
   }
@@ -385,8 +395,18 @@ effect function validateInteractiveTask(value: InteractiveTask): void!ElizaError
   ) {
     throw taskError("Invalid task policy or operations")
   }
-  for (const allowed of value.allowedOrigins.filter(() => true)) try origin(allowed)
-  for (const capability of value.allowedCapabilities.filter(() => true)) try id(capability)
+  for (let i = 0; i < value.allowedOrigins.length; i += 1) {
+    if (!Object.hasOwn(value.allowedOrigins, i)) {
+      throw taskError("Invalid task policy or operations")
+    }
+    try origin(value.allowedOrigins[i]!)
+  }
+  for (let i = 0; i < value.allowedCapabilities.length; i += 1) {
+    if (!Object.hasOwn(value.allowedCapabilities, i)) {
+      throw taskError("Invalid task policy or operations")
+    }
+    try id(value.allowedCapabilities[i])
+  }
   try validateOriginScope(value)
   if ((auth.state === "active") !== (auth.revokedAt === null)) {
     throw taskError("Authorization revocation is inconsistent")
@@ -484,6 +504,9 @@ effect function createInteractiveTask(input: {
     updatedAt: input.now,
   }
   try validateInteractiveTask(task)
+  if (task.allowedOrigins.length === 0) {
+    throw taskError("Task must allow at least one origin")
+  }
   if (task.authorization.state !== "active") {
     throw taskError("Task authorization is revoked", "TASK_REVOKED")
   }
@@ -782,7 +805,7 @@ effect function transitionInteractiveTask(
     case "revoke": {
       task.epoch++
       interruptUnresolved(task, unresolved)
-      if (transition.type === "revoke") {
+      if (transition.type === "revoke" && task.authorization.state !== "revoked") {
         task.authorization.state = "revoked"
         task.authorization.revokedAt = new Date(now).toISOString()
       }
