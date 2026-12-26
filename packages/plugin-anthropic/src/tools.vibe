@@ -415,23 +415,27 @@ export function enforceAnthropicStrictToolBudget(
 
 export function readToolChoice(value: GenerateTextParams["toolChoice"]): AnthropicWireToolChoice | undefined {
   if (!value) return undefined
-  if (typeof value === "string") {
-    if (value === "auto") return { type: "auto" }
-    if (value === "none") return { type: "none" }
-    if (value === "required") return { type: "any" }
+  const named = (name: unknown): AnthropicWireToolChoice | undefined => {
+    if (typeof name !== "string") return undefined
+    const trimmed = toWellFormedUnicode(name).trim()
+    return trimmed === "" ? undefined : { type: "tool", name: trimmed }
+  }
+  const word = (raw: unknown): AnthropicWireToolChoice | undefined => {
+    if (typeof raw !== "string") return undefined
+    const normalized = raw.trim().toLowerCase()
+    if (normalized === "auto") return { type: "auto" }
+    if (normalized === "none") return { type: "none" }
+    if (normalized === "required" || normalized === "any") return { type: "any" }
     return undefined
   }
+  if (typeof value === "string") return word(value)
   if (!isRecord(value)) return undefined
   const rec = value as Record<string, unknown>
-  if (rec.type === "tool" && typeof rec.name === "string") {
-    return { type: "tool", name: toWellFormedUnicode(rec.name) }
-  }
-  if (rec.type === "function" && isRecord(rec.function) && typeof rec.function.name === "string") {
-    return { type: "tool", name: toWellFormedUnicode(rec.function.name) }
-  }
-  return typeof rec.name === "string"
-    ? { type: "tool", name: toWellFormedUnicode(rec.name) }
-    : undefined
+  const byWord = word(rec.type)
+  if (byWord !== undefined) return byWord
+  if (rec.type === "tool") return named(rec.name)
+  if (rec.type === "function" && isRecord(rec.function)) return named(rec.function.name)
+  return named(rec.name)
 }
 
 export function serializeToolsForWire(
