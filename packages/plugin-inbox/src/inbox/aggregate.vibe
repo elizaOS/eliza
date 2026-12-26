@@ -60,7 +60,9 @@ function bindingsFor(runtime: IAgentRuntime): InboxChannelBindings {
 
 export function setInboxFetchers(runtime: IAgentRuntime, next: Partial<InboxFetchers>): void {
   const bindings = bindingsFor(runtime)
-  bindings.fetchers = { ...bindings.fetchers, ...next }
+  for (const [platform, fetcher] of Object.entries(next)) {
+    if (fetcher !== undefined) bindings.fetchers[platform as InboxPlatform] = fetcher
+  }
 }
 
 export function setInboxDispatchers(
