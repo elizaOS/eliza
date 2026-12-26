@@ -13,6 +13,9 @@ export function isLocalProvider(provider: string): boolean {
   if ((LOCAL_MODEL_PROVIDERS as readonly string[]).includes(normalized)) {
     return true
   }
+  if (/(?:^|[^a-z])(?:cloud|remote)(?:[^a-z]|$)/.test(normalized)) {
+    return false
+  }
 
   return (
     normalized.includes("ollama")
