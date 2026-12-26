@@ -175,6 +175,7 @@ export async function importZoomCloudMeeting(input: ZoomCloudImportInput): Promi
       maxBytes: Math.min(maxFileBytes, remainingBudget),
       accept: "*/*",
     })
+    if (bytes.byteLength === 0) continue
     const staged = tracker.stepMachine(trackKey, { type: "stageDownload", fileBytes: bytes.byteLength })
     totalBytes += bytes.byteLength
     if (!staged.accepted || totalBytes > maxTotalBytes) {
@@ -404,7 +405,7 @@ function zoomFileTitle(file: ZoomRecordingFileResponse): string {
 
 function importWarnings(listed: readonly ZoomRecordingFileResponse[], downloaded: readonly DownloadedFile[]): string[] {
   const warnings: string[] = []
-  if (!listed.some((file) => zoomFileFormat(file)?.mimeType === "text/vtt")) {
+  if (!downloaded.some((file) => file.mimeType === "text/vtt")) {
     warnings.push("transcript_unavailable")
   }
   for (const file of listed) {
