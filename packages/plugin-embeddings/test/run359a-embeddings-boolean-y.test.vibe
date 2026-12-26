@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { getBooleanSetting } from "../src/config.vibe"
+
+describe("getBooleanSetting y spelling", () => {
+  it.effect("reads a boolean setting written as y", effect () => {
+    const runtime = (value: string) => ({ getSetting: () => value })
+    try Effect.try(() => {
+      assert.strictEqual(getBooleanSetting(runtime("y") as never, "EMBEDDING_FLAG", false), true)
+      assert.strictEqual(getBooleanSetting(runtime("n") as never, "EMBEDDING_FLAG", false), false)
+    })
+  })
+})
