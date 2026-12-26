@@ -26,6 +26,14 @@ const SENSITIVE_KEY_SUBSTRINGS: readonly string[] = [
   "credential",
   "authorization",
   "sessionkey",
+  "otpcode",
+  "totp",
+  "passcode",
+  "verificationcode",
+  "onetimecode",
+  "authcode",
+  "seedphrase",
+  "pincode",
   "webhook",
   "connectionstring",
   "cookie",
@@ -37,6 +45,9 @@ const SENSITIVE_KEY_EXACT: ReadonlySet<string> = new Set([
   "auth",
   "session",
   "dsn",
+  "otp",
+  "seed",
+  "pin",
 ])
 
 const NON_SECRET_KEY_METADATA_KEYS: ReadonlySet<string> = new Set([
