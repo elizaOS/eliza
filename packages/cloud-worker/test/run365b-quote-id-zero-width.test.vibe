@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { quoteIdWritten } from "../src/billing/commands.vibe"
+
+it("No reviewed undo is confirmed by a quote id that renders as nothing", () => {
+  assert.isFalse(quoteIdWritten("\u200b"))
+  assert.isTrue(quoteIdWritten("quote-1"))
+})
