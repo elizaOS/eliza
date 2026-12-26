@@ -739,6 +739,10 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
     assert.strictEqual(searchRes.success, true)
     assert.strictEqual(sendRes.success, true)
     assert.strictEqual(sendLocalBlocked.success, false)
+    const sendAmbiguous = await sendVirtual.handler(harness.runtime, dummyMsg, dummyState, {
+      parameters: { to: "+15551234567", chatId: "chat-123", text: "Hello!" },
+    })
+    assert.strictEqual(sendAmbiguous.success, false)
 
     const createdId = await addContact({ firstName: "Bob", lastName: "Jones", phones: [{ value: "+15557654321" }] })
     assert.isNotNull(createdId)
