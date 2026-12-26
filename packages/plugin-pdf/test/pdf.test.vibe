@@ -212,6 +212,26 @@ describe('Extract a complete document while active (spec/pdf/index.md, "Story: E
     }
   })
 
+  it('serializes concurrent extracts on one session so neither kills the other (spec/pdf/index.md, "Story: Extract a complete document while my request is active")', async () => {
+    const first = buildMinimalPdf({ pages: [["First document"]] })
+    const second = buildMinimalPdf({ pages: [["Second document"]] })
+    const runtime = new AgentRuntime({ enableAutonomy: false })
+    const service = await PdfService.start(runtime)
+    const session = new PdfReadSession()
+    try {
+      const [a, b] = await Promise.all([
+        service.extractText(first, { session }),
+        service.extractText(second, { session }),
+      ])
+      assert.ok(a.text.includes("First document"))
+      assert.ok(b.text.includes("Second document"))
+    } finally {
+      await session.dispose()
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
   it('transitions machine to PdfCancelled on abort and PdfRefused on authority or visual failure (spec/pdf/index.md, "Complete extraction visits every selected page in order"; spec/pdf/index.md, "Publication needs every page and current authority")', async () => {
     const pdf = buildMinimalPdf({
       pages: [["First"], ["Second"]],
