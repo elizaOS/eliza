@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { RoutesRequest } from "../src/services/maps.schema.ts"
+
+it("No maps departure reads at a date that does not exist", () => {
+  const decode = Schema.decodeUnknownOption(RoutesRequest)
+  const route = { from: { latitude: 0, longitude: 0 }, to: { latitude: 1, longitude: 1 }, mode: "drive" }
+  assert.strictEqual(decode({ ...route, departAt: "2026-02-31T00:00:00Z" })._tag, "None")
+  assert.strictEqual(decode({ ...route, departAt: "2026-02-28T00:00:00Z" })._tag, "Some")
+})
