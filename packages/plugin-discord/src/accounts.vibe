@@ -218,36 +218,38 @@ export function listEnabledDiscordAccounts(runtime: IAgentRuntime): ResolvedDisc
     .filter((acc) => acc.enabled)
 }
 
+function cleanSettingList(values: readonly string[]): string[] {
+  return Array.from(new Set(values.map((value) => value.trim()).filter((value) => value.length > 0)))
+}
+
 export function getDiscordSettings(
   runtime: IAgentRuntime,
   accountConfig?: DiscordAccountConfig,
 ): DiscordSettings {
   const multi = accountConfig ?? getMultiAccountConfig(runtime)
   const envChannels = parseStringListSetting(runtime.getSetting("CHANNEL_IDS") ?? readEnvValue("CHANNEL_IDS"))
-  const cfgChannels = [...(multi.allowedChannelIds ?? []), ...(multi.channelIds ?? [])]
-  const allowedChannelIds = cfgChannels.length > 0 ? cfgChannels : envChannels.length > 0 ? envChannels : undefined
+  const cfgChannels = cleanSettingList([...(multi.allowedChannelIds ?? []), ...(multi.channelIds ?? [])])
+  const cleanEnvChannels = cleanSettingList(envChannels)
+  const allowedChannelIds = cfgChannels.length > 0 ? cfgChannels : cleanEnvChannels.length > 0 ? cleanEnvChannels : undefined
 
   const envListen = parseStringListSetting(
     runtime.getSetting("DISCORD_LISTEN_CHANNEL_IDS") ?? readEnvValue("DISCORD_LISTEN_CHANNEL_IDS"),
   )
-  const listenChannelIds = (multi.listenChannelIds?.length ?? 0) > 0
-    ? [...(multi.listenChannelIds ?? [])]
-    : envListen.length > 0
-      ? envListen
-      : undefined
+  const cfgListen = cleanSettingList(multi.listenChannelIds ?? [])
+  const cleanEnvListen = cleanSettingList(envListen)
+  const listenChannelIds = cfgListen.length > 0 ? cfgListen : cleanEnvListen.length > 0 ? cleanEnvListen : undefined
 
   const envGuilds = parseStringListSetting(
     runtime.getSetting("DISCORD_GUILD_IDS") ?? readEnvValue("DISCORD_GUILD_IDS"),
   )
-  const guildIds = (multi.guildIds?.length ?? 0) > 0
-    ? [...(multi.guildIds ?? [])]
-    : envGuilds.length > 0
-      ? envGuilds
-      : undefined
+  const cfgGuilds = cleanSettingList(multi.guildIds ?? [])
+  const cleanEnvGuilds = cleanSettingList(envGuilds)
+  const guildIds = cfgGuilds.length > 0 ? cfgGuilds : cleanEnvGuilds.length > 0 ? cleanEnvGuilds : undefined
 
-  const dmAllowRaw = multi.dm?.allowFrom?.map(String) ?? parseStringListSetting(
+  const cfgDmAllow = cleanSettingList(multi.dm?.allowFrom?.map(String) ?? [])
+  const dmAllowRaw = cfgDmAllow.length > 0 ? cfgDmAllow : cleanSettingList(parseStringListSetting(
     runtime.getSetting("DISCORD_ALLOW_FROM") ?? readEnvValue("DISCORD_ALLOW_FROM"),
-  )
+  ))
 
   return {
     ...(allowedChannelIds ? { allowedChannelIds } : {}),

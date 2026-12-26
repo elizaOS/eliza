@@ -1,0 +1,33 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, it } from "@effect/vitest"
+import { getDiscordSettings } from "../src/index.vibe"
+
+const settings: Record<string, string> = {
+  CHANNEL_IDS: "123456789012345678, 123456789012345678",
+  DISCORD_LISTEN_CHANNEL_IDS: "223456789012345678",
+  DISCORD_GUILD_IDS: "323456789012345678",
+  DISCORD_ALLOW_FROM: "423456789012345678",
+}
+const runtime = { getSetting: (key: string) => settings[key] } as never
+
+it("lets no blank configured id list hide the env list it falls back to", () => {
+  const blank = getDiscordSettings(runtime, {
+    allowedChannelIds: ["", "  "],
+    listenChannelIds: [" "],
+    guildIds: [],
+    dm: { allowFrom: [] },
+  })
+  assert.deepStrictEqual(blank.allowedChannelIds, ["123456789012345678"])
+  assert.deepStrictEqual(blank.listenChannelIds, ["223456789012345678"])
+  assert.deepStrictEqual(blank.guildIds, ["323456789012345678"])
+  assert.deepStrictEqual(blank.dmAllowFrom, ["423456789012345678"])
+})
+
+it("reads a configured id list as the ids it names, trimmed and once each", () => {
+  const named = getDiscordSettings(runtime, {
+    allowedChannelIds: [" 523456789012345678 ", "523456789012345678", ""],
+    dm: { allowFrom: [" 623456789012345678", "623456789012345678"] },
+  })
+  assert.deepStrictEqual(named.allowedChannelIds, ["523456789012345678"])
+  assert.deepStrictEqual(named.dmAllowFrom, ["623456789012345678"])
+})
