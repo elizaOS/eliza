@@ -1,0 +1,44 @@
+// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { readFileSync } from "node:fs"
+  import { runInNewContext } from "node:vm"
+
+  type Listener = (message: unknown, sender: unknown, reply: (value: unknown) => void) => unknown
+
+  export async function activeTabSenderProbe(testUrl: string) {
+    const background = readFileSync(new URL("../extension/background.js", testUrl), "utf8")
+    let listener: Listener | undefined
+    let queries = 0
+    runInNewContext(background, {
+      browser: {
+        runtime: {
+          onMessage: { addListener(value: Listener) { listener = value } },
+          async sendNativeMessage() { return { ok: true } },
+        },
+        tabs: {
+          async query() { queries += 1; return [{ id: 7, url: "https://page.test/doc" }] },
+          async sendMessage() { return { url: "https://page.test/doc", title: "Doc" } },
+        },
+      },
+    })
+    const dispatch = (sender: unknown) =>
+      new Promise<unknown>((resolve) => { listener?.({ type: "get_active_tab_context" }, sender, resolve) })
+    const popup = await dispatch({})
+    const popupQueries = queries
+    const content = await dispatch({ tab: { id: 9 }, frameId: 0, url: "https://other.test/" })
+    return [popup, popupQueries, content, queries]
+  }
+}
+import { activeTabSenderProbe } from node
+
+it.effect('Only the popup may ask for the active tab snapshot, never a content script in another tab (spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains")', effect () => {
+  const result = try tryPromise(() => activeTabSenderProbe(import.meta.url))
+  try Effect.try(() => assert.deepStrictEqual(result, [
+    { ok: true, snapshot: { url: "https://page.test/doc", title: "Doc" } },
+    2,
+    { ok: false, error: "This page is unavailable to Eliza." },
+    2,
+  ]))
+})
