@@ -1120,7 +1120,10 @@ export function departure<S, E>(oracle: Oracle<S, E>, found: Found<E>, lines: un
     current = applied.after;
     if (Object.hasOwn(line, "out")) {
       if (!found.outputShape) return fail("this spec does not emit effects");
-      if (canonical(line.out, found.outputShape) !== canonical(applied.out, found.outputShape)) return fail("emitted effects differ from the spec");
+      let effectsDiffer: boolean;
+      try { effectsDiffer = canonical(line.out, found.outputShape) !== canonical(applied.out, found.outputShape); }
+      catch { effectsDiffer = true; }
+      if (effectsDiffer) return fail("emitted effects differ from the spec");
     }
     const filed = Object.hasOwn(line, "receipts") && receiptProblem(oracle, found, applied.event, applied.allowed, line.receipts);
     if (filed) return fail(filed);
