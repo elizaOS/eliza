@@ -102,14 +102,71 @@ function resolveSubaction(params: InboxActionParameters): InboxSubaction | null 
   return normalizeSubaction(params.action) ?? normalizeSubaction(params.subaction) ?? normalizeSubaction(params.op)
 }
 
+
+const INBOX_ACTION_BLANK_RENDERING =
+  /[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}]/gu
+const INBOX_ACTION_BLANK_EDGE =
+  /^[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\p{M}\s]+|[\p{Default_Ignorable_Code_Point}\u115F\u1160\u2800\u3164\uFFA0\uFFFC\u{16FE4}\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\uFFF9-\uFFFB\u{13430}-\u{1343F}\uFDD0-\uFDEF\uFFFE\uFFFF\u{1FFFE}\u{1FFFF}\u{2FFFE}\u{2FFFF}\u{3FFFE}\u{3FFFF}\u{4FFFE}\u{4FFFF}\u{5FFFE}\u{5FFFF}\u{6FFFE}\u{6FFFF}\u{7FFFE}\u{7FFFF}\u{8FFFE}\u{8FFFF}\u{9FFFE}\u{9FFFF}\u{AFFFE}\u{AFFFF}\u{BFFFE}\u{BFFFF}\u{CFFFE}\u{CFFFF}\u{DFFFE}\u{DFFFF}\u{EFFFE}\u{EFFFF}\u{FFFFE}\u{FFFFF}\u{10FFFE}\u{10FFFF}\s]+$/gu
+
+// Blank-rendering characters (zero-width, lone combining marks, Hangul/Braille
+// blank fillers, control or format controls, lone surrogates, private-use or
+// unassigned code points, noncharacters) name nothing here: a value made only
+// of them counted as given instead of reading as unset like an empty one.
+// Only an all-blank value reads as unset; blank edges are stripped and a
+// visible value is otherwise returned unmutated. Marks are stripped for the
+// emptiness test only, so base-plus-mark values stay visible.
+export function inboxActionText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const cleaned = value.trim().replace(INBOX_ACTION_BLANK_EDGE, "")
+  return cleaned.replace(INBOX_ACTION_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
+}
+
+// An identifier is opaque and compared exactly by its owner, so a value
+// carrying blank-rendering characters anywhere is refused rather than
+// rewritten: stripping "id\u200b1" to "id1" could name a different
+// identifier than the one given. A combining mark at the start has no base
+// character, so a mark-prefixed id is refused too; marks after a base stay
+// accepted. Only a clean, visible id is returned, trimmed of whitespace.
+export function inboxActionId(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.trim()
+  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
+  if (inboxActionText(trimmed) === undefined) return undefined
+  return trimmed.replace(INBOX_ACTION_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+}
+
+export function inboxEntryId(params: InboxActionParameters): string | null {
+  // A blank-rendering alias reads as unset, so resolution continues to the
+  // next alias that names an entry instead of masking it.
+  for (const raw of [params.entryId, params.id, params.messageId]) {
+    if (typeof raw !== "string") continue
+    const id = inboxActionId(raw)
+    if (id !== undefined) return id
+  }
+  return null
+}
+
 function parseEntryId(params: InboxActionParameters): string | null {
-  const raw = params.entryId ?? params.id ?? params.messageId
-  return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : null
+  return inboxEntryId(params)
+}
+
+// A reply body that renders blank is no reply: it must not be sent, and in
+// approve it must not silently fall back to the draft either — the caller
+// gave a body, it just names nothing. `given` distinguishes that from no
+// body at all, where the reviewed draft is the approved text.
+export function inboxReplyBody(params: InboxActionParameters): { readonly given: boolean; readonly body: string | null } {
+  let given = false
+  for (const raw of [params.body, params.text, params.draft]) {
+    if (typeof raw !== "string") continue
+    given = true
+    const body = inboxActionText(raw)
+    if (body !== undefined) return { given: true, body }
+  }
+  return { given, body: null }
 }
 
 function parseReplyBody(params: InboxActionParameters): string | null {
-  const raw = params.body ?? params.text ?? params.draft
-  return typeof raw === "string" && raw.trim() !== "" ? raw.trim() : null
+  return inboxReplyBody(params).body
 }
 
 function parseClassification(value: unknown): TriageClassification | null {
@@ -374,7 +431,9 @@ export effect function executeInboxQueueOperation(args: {
     }
     case "approve": {
       const { entry } = try requireQueueEntry(repo, args.params)
-      const explicitBody = parseReplyBody(args.params)
+      const explicit = inboxReplyBody(args.params)
+      if (explicit.given && explicit.body === null) throw new InboxQueueError({ status: 400, message: "reply body is required" })
+      const explicitBody = explicit.body
       if (args.authorization.kind === "route") {
         const body = explicitBody ?? entry.draftResponse ?? entry.suggestedResponse
         if (!body) throw new InboxQueueError({ status: 400, message: "approved entry has no draft or suggested response" })
@@ -473,7 +532,7 @@ async function handleReadFanout(
     : 25
   let query: string | undefined
   if (subaction === "search") {
-    const trimmed = typeof params.query === "string" ? params.query.trim() : ""
+    const trimmed = typeof params.query === "string" ? inboxActionText(params.query) ?? "" : ""
     if (trimmed.length === 0) {
       return { refused: "A non-empty query is required to search.", data: { subaction, error: "MISSING_QUERY" } }
     }
