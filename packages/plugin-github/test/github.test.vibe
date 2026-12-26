@@ -315,6 +315,35 @@ describe(`Review the exact GitHub operation before it changes a repository (spec
     ))
   })
 
+  it.effect(`Padded, duplicated, and blank label and assignee names are dispatched as the names meant (spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation")`, () => effect {
+    const api = try Effect.try(() => githubApi({
+      "POST /repos/octo/projects/issues/42/labels": [{ id: 501, name: "bug" }, { id: 502, name: "triage" }],
+      "POST /repos/octo/projects/issues/42/assignees": { id: 9002, number: 42, assignees: [{ login: "alice" }] },
+    }))
+    const runtime = try ownerRuntime()
+    const labeling = { parameters: { action: "issue_label", repo: "octo/projects", number: 42, labels: [" bug ", "BUG", "", " triage"] } }
+    try run(runtime, turn("00000000-0000-4000-8000-000000000080", "label issue 42"), labeling, api.layer)
+    const labelResult = try run(runtime, turn("00000000-0000-4000-8000-000000000081", "yes"), labeling, api.layer)
+    const assignment = { parameters: { action: "issue_assign", repo: "octo/projects", number: 42, assignees: [" alice ", "ALICE", ""] } }
+    try run(runtime, turn("00000000-0000-4000-8000-000000000082", "assign Alice to issue 42"), assignment, api.layer)
+    const assignResult = try run(runtime, turn("00000000-0000-4000-8000-000000000083", "yes"), assignment, api.layer)
+    try Effect.try(() => assert.deepStrictEqual(
+      {
+        label: { ...outcome(labelResult), data: labelResult.data },
+        assign: { ...outcome(assignResult), data: assignResult.data },
+        sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })),
+      },
+      {
+        label: { success: true, text: "Updated labels on #42.", data: { receiptId: 501, labels: ["bug", "triage"] } },
+        assign: { success: true, text: "GitHub confirmed the operation for #42.", data: { receiptId: 9002 } },
+        sent: [
+          { method: "POST", url: "https://api.github.com/repos/octo/projects/issues/42/labels", body: { labels: ["bug", "triage"] } },
+          { method: "POST", url: "https://api.github.com/repos/octo/projects/issues/42/assignees", body: { assignees: ["alice"] } },
+        ],
+      },
+    ))
+  })
+
   it.live(`issue_close, issue_reopen, and issue_comment execute over loopback HTTP after owner approval and file matching receipts (spec/github/index.md, "Story: Ask the agent to work on GitHub"; spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation"; spec/github/index.md, "GITHUB reads under the chosen account and changes a repository only once the owner approves")`, () => scoped(effect {
     const loopback = try acquireRelease(
       tryPromise((signal) =>

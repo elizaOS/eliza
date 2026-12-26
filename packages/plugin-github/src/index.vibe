@@ -130,17 +130,29 @@ type Mutating = Exclude<GithubActionInput, { readonly tag: "PrList" | "Notificat
 type Adapter = Sender<"GitHubAdapter">
 
 function given(value: MaybeText): string { return value.tag === "SomeText" ? value.given.trim() : "" }
-function names(value: MaybeNames): string[] { return value.tag === "SomeNames" ? [...value.given] : [] }
+function cleanNames(given: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const cleaned: string[] = []
+  for (const raw of given) {
+    const name = raw.trim()
+    const key = name.toLowerCase()
+    if (name === "" || seen.has(key)) continue
+    seen.add(key)
+    cleaned.push(name)
+  }
+  return cleaned
+}
+function names(value: MaybeNames): string[] { return value.tag === "SomeNames" ? cleanNames(value.given) : [] }
 function accountOf(value: MaybeAccountKind, otherwise: GitHubAccountKind): "user" | "agent" { return (value.tag === "SomeAccountKind" ? value.given : otherwise) === "UserAccount" ? "user" : "agent" }
 
 function mutationOf(input: Mutating): GitHubMutation {
   switch (input.tag) {
     case "IssueCreate": return { tag: "CreateIssue", title: input.title.trim(), body: given(input.body), labels: names(input.labels), assignees: names(input.assignees) }
-    case "IssueAssign": return { tag: "AssignIssue", issue: input.number, assignees: [...input.assignees] }
+    case "IssueAssign": return { tag: "AssignIssue", issue: input.number, assignees: cleanNames(input.assignees) }
     case "IssueClose": return { tag: "CloseIssue", issue: input.number }
     case "IssueReopen": return { tag: "ReopenIssue", issue: input.number }
     case "IssueComment": return { tag: "CommentIssue", issue: input.number, body: input.body.trim() }
-    case "IssueLabel": return { tag: "LabelIssue", issue: input.number, labels: [...input.labels] }
+    case "IssueLabel": return { tag: "LabelIssue", issue: input.number, labels: cleanNames(input.labels) }
     case "PrReview": return { tag: "ReviewPr", pullRequest: input.number, reviewKind: input.reviewAction, reviewBody: given(input.body) }
   }
 }
