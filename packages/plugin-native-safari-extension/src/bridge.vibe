@@ -144,8 +144,21 @@ export effect function readSafariStatus(port: SafariExtensionPlugin = SafariExte
 }
 
 export effect function updateSafariPolicy(policy: SafariPolicyUpdate, port: SafariExtensionPlugin = SafariExtension) {
-  const normalizedAllowed = policy.allowedDomains?.map(normalizeSafariDomain).filter((entry) => entry !== "")
-  const normalizedBlocked = policy.blockedDomains?.map(normalizeSafariDomain).filter((entry) => entry !== "")
+  const normalizedAllowed = policy.allowedDomains === undefined
+    ? undefined
+    : [...new Set(policy.allowedDomains.map(normalizeSafariDomain).filter((entry) => entry !== ""))]
+  const normalizedBlocked = policy.blockedDomains === undefined
+    ? undefined
+    : [...new Set(policy.blockedDomains.map(normalizeSafariDomain).filter((entry) => entry !== ""))]
+  if (normalizedAllowed !== undefined && normalizedBlocked !== undefined) {
+    const overlap = normalizedAllowed.find((entry) => domainMatchesPolicyList(entry, normalizedBlocked))
+    if (overlap !== undefined) {
+      throw new SafariActionRefused({
+        reason: `Domain "${overlap}" cannot be both allowed and blocked in the Safari policy.`,
+        domain: overlap,
+      })
+    }
+  }
   return try nativeReply("ElizaSafariExtension", "updatePolicy", SafariOkReplySchema, () => port.updatePolicy({
     ...(policy.passiveCaptureEnabled === undefined ? {} : { passiveCaptureEnabled: policy.passiveCaptureEnabled }),
     ...(policy.overlayPillEnabled === undefined ? {} : { overlayPillEnabled: policy.overlayPillEnabled }),
