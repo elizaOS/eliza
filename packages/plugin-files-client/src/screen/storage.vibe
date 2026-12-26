@@ -553,16 +553,58 @@ effect function volumesOf(): string[]!!FilesScreenHost {
   return named.length === 0 ? [primary] : named
 }
 
+function byCodeUnit(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+// Newest first is the whole order newerFirst knows: rows deleted in the
+// same instant (and unreadable rows, which tie with each other) kept
+// whatever order the host listed their volumes and rows in — and handle
+// numbers are handed out in that order. Break the tie by the row itself:
+// readable before unreadable, the primary volume first, then volume, id
+// and name (code-unit order, so it cannot drift with locale), then the
+// remaining record fields, so the same trash always shows, and is
+// numbered, the same way however the host lists it.
+export function trashRowsInOrder(
+  rows: ReadonlyArray<{ volume: string; item: TrashEntry }>,
+): { volume: string; item: TrashEntry }[] {
+  return [...rows].sort((a, b) => {
+    const byTime = newerFirst(a.item, b.item)
+    if (byTime !== 0) return byTime
+    const aUnreadable = a.item.unreadable === true
+    const bUnreadable = b.item.unreadable === true
+    if (aUnreadable !== bUnreadable) return aUnreadable ? 1 : -1
+    if ((a.volume === primary) !== (b.volume === primary)) return a.volume === primary ? -1 : 1
+    const byVolume = byCodeUnit(a.volume, b.volume)
+    if (byVolume !== 0) return byVolume
+    const byId = byCodeUnit(a.item.id, b.item.id)
+    if (byId !== 0) return byId
+    const byName = byCodeUnit(a.item.name, b.item.name)
+    if (byName !== 0) return byName
+    const byOrigin = byCodeUnit(a.item.unreadable ? "" : a.item.origin, b.item.unreadable ? "" : b.item.origin)
+    if (byOrigin !== 0) return byOrigin
+    const byMime = byCodeUnit(a.item.unreadable ? "" : a.item.mimeType, b.item.unreadable ? "" : b.item.mimeType)
+    if (byMime !== 0) return byMime
+    const aDirectory = a.item.unreadable ? false : a.item.directory
+    const bDirectory = b.item.unreadable ? false : b.item.directory
+    if (aDirectory !== bDirectory) return aDirectory ? 1 : -1
+    const aSize = a.item.unreadable ? 0 : a.item.size
+    const bSize = b.item.unreadable ? 0 : b.item.size
+    if (Number.isFinite(aSize) && Number.isFinite(bSize) && aSize !== bSize) return bSize - aSize
+    return 0
+  })
+}
+
 // spec/files/reviewedOperations.md, "A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied"
 effect function trashed(): Bin.Entry[]!FilesUnreachable!(FilesScreenHost | FileHandles | FilesTrashFacts) {
   const numbered = try FileHandles
-  const read: { volume: string; item: TrashEntry }[] = []
+  const collected: { volume: string; item: TrashEntry }[] = []
   for (const volume of try volumesOf()) {
     const reply = try storageCall("storageTrashList", (plugin) => plugin.storageTrashList({ volume }))
     if (reply.status !== "ready") throw new FilesUnreachable({ method: "storageTrashList", cause: reply.status })
-    for (const item of reply.items ?? []) read.push({ volume, item })
+    for (const item of reply.items ?? []) collected.push({ volume, item })
   }
-  read.sort((a, b) => newerFirst(a.item, b.item))
+  const read = trashRowsInOrder(collected)
   const handles = try numbered.many(read.flatMap(({ volume, item }) => [
     { volume, path: trashPath(item.id) }, { volume, path: item.unreadable ? "" : joinPath(item.origin, item.name) }, { volume, path: "" },
   ]))
