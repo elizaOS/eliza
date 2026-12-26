@@ -316,6 +316,8 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.deepStrictEqual(confirmedMailRecipient("ConfirmedContact", "ada@example.com", ["ada@example.com"]), { tag: "ChosenAddress", email: "ada@example.com" })
         assert.deepStrictEqual(confirmedMailRecipient("ConfirmedContact", "ada@example.com", ["spoof@evil.test"]), { tag: "AddressConflict" })
         assert.deepStrictEqual(confirmedMailRecipient("ConfirmedContact", "", ["ada@example.com"]), { tag: "NoAddress" })
+        assert.deepStrictEqual(confirmedMailRecipient("DirectAddress", "", ["ada@example.com, spoof@evil.test"]), { tag: "NoAddress" })
+        assert.deepStrictEqual(confirmedMailRecipient("ConfirmedContact", "ada@example.com, spoof@evil.test", []), { tag: "NoAddress" })
       })
       const conflictErr = Effect.provide(
         gmailSendMessage(
@@ -330,8 +332,22 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
           }),
         ),
       ) catch (err) => err._tag
+      const commaErr = Effect.provide(
+        gmailSendMessage(
+          { ownerId: OWNER_ID, accountId: "work", seenEpoch: 2 },
+          { claim: "DirectAddress", contactAddress: "", exactAddresses: ["ada@example.com, spoof@evil.test"], subject: "Test", body: "Body" },
+          loopbackEndpoints(server.origin),
+        ),
+        Layer.merge(
+          FetchHttpClient.layer,
+          Layer.succeed(WorkspaceCredentials, {
+            account: (ownerId, accountId) => succeed(svc.resolveAuthorizedToken(ownerId, accountId, 2, ["GmailWrite"])),
+          }),
+        ),
+      ) catch (err) => err._tag
       try Effect.try(() => {
         assert.strictEqual(conflictErr, "RecipientRefused")
+        assert.strictEqual(commaErr, "RecipientRefused")
         assert.strictEqual(server.state.sentMessages.length, 0)
       })
   }))
