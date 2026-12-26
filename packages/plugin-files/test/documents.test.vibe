@@ -138,7 +138,7 @@ it.effect('Download exactly the files I selected (spec/files/archive.md, "Story:
 
 const held = { ownerCurrent: true, notAborted: true, outboundAllowed: true, exactAuthority: true, ambientAttribution: false }
 
-function pdfPorts(pages: readonly Partial<ParsedPage>[], vision: readonly (string | undefined)[], scope = () => held): PdfPorts {
+function pdfPorts(pages: readonly Partial<ParsedPage>[], vision: readonly (string | undefined)[], scope = () => held, ocr?: PdfPorts["ocr"]): PdfPorts {
   const page = (n: number): ParsedPage => ({
     width: 612, height: 792, nativeText: "", nativePositionedText: [], operatorCount: 1, hasVisualContent: false,
     render: effect () => "data:image/png;base64,iVBORw0KGgo=", ...pages[n - 1],
@@ -150,6 +150,7 @@ function pdfPorts(pages: readonly Partial<ParsedPage>[], vision: readonly (strin
       if (answer === undefined) throw new PdfInterpretationFailed({ reason: "transcription-unavailable" })
       return answer
     },
+    ...(ocr === undefined ? {} : { ocr }),
     scope,
     lifecycle: effect () => {},
   }
@@ -163,6 +164,7 @@ it.effect('Interpret the complete attachment only while it is still authorized (
   const refusal = <A>(plan: A!PdfInterpretationFailed) => map(Effect.flip(plan), ({ reason, pageNumber }) => [reason, pageNumber])
   const mapper = effect () => "mapped"
   assert.deepEqual(try refusal(interpretPdf("application/pdf", pdfBytes, pdfPorts([{ nativeText: "x" }], ["[BLANK PAGE]"]), 1, mapper)), ["page-failed", 1])
+  assert.deepEqual(try refusal(interpretPdf("application/pdf", pdfBytes, pdfPorts([{ render: effect () => "data:image/png;base64,!!!not-base64!!!" }], ["[BLANK PAGE]"], () => held, effect () => ""), 1, mapper)), ["page-failed", 1])
   assert.deepEqual(try refusal(interpretPdf("application/pdf", pdfBytes, pdfPorts([{}, {}], ["ok", undefined]), 1, mapper)), ["transcription-unavailable", 2])
   assert.deepEqual(try refusal(interpretPdf("application/pdf", pdfBytes, pdfPorts([{}], ["ok"], () => ({ ...held, ownerCurrent: false })), 1, mapper)), ["owner-lost", undefined])
   assert.deepEqual(try refusal(interpretPdf("text/plain", pdfBytes, pdfPorts([{}], ["ok"]), 1, mapper)), ["unsupported", undefined])
