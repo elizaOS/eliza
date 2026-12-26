@@ -22,6 +22,8 @@ export interface GoalCache {
   getCache<T>(key: string): Promise<T | undefined>
   setCache<T>(key: string, value: T): Promise<boolean>
   deleteCache(key: string): Promise<boolean>
+  getCaches?<T>(keys: string[]): Promise<Map<string, T>>
+  deleteCaches?(keys: string[]): Promise<boolean>
 }
 
 export interface RuntimeGoalDirectory extends GoalDirectory.Shape {
@@ -38,6 +40,43 @@ const decodeRows = Schema.decodeUnknownOption(Schema.Array(Schemas.GoalViewRow))
 const decodeEntries = Schema.decodeUnknownOption(Schema.Array(Schemas.GoalReviewEntry))
 const rowsKey = (ownerId: string) => `goals:directory:${ownerId}:rows`
 const checkinsKey = (ownerId: string, goalId: string) => `goals:directory:${ownerId}:checkins:${goalId}`
+const canonicalOwnerId = (ownerId: string) => ownerId.toLowerCase()
+// Bounded legacy lookup: only the casings a configured owner id can actually
+// have been written under before canonicalisation (all-upper, the configured
+// form, and canonical lower-case last so it wins merges). Never enumerate
+// arbitrary mixed casings: that is exponential in the hex letters of a UUID.
+const ownerIdVariants = (ownerId: string): string[] => {
+  const canonical = canonicalOwnerId(ownerId)
+  return [...new Set([canonical.toUpperCase(), ownerId, canonical])]
+}
+const canonicalRow = (row: GoalViewRow): GoalViewRow => ({ ...row, ownerId: canonicalOwnerId(row.ownerId) })
+const canonicalEntry = (entry: GoalReviewEntry): GoalReviewEntry => ({ ...entry, reviewOwner: canonicalOwnerId(entry.reviewOwner) })
+
+function mergeRows(groups: readonly (readonly GoalViewRow[])[]): GoalViewRow[] {
+  const byGoalId = new Map<string, GoalViewRow>()
+  for (const group of groups) {
+    for (const row of group) byGoalId.set(row.goalId, canonicalRow(row))
+  }
+  return [...byGoalId.values()]
+}
+
+function mergeEntries(groups: readonly (readonly GoalReviewEntry[])[]): GoalReviewEntry[] {
+  const largestGroupByEntry = new Map<string, GoalReviewEntry[]>()
+  for (const group of groups) {
+    const groupByEntry = new Map<string, GoalReviewEntry[]>()
+    for (const entry of group) {
+      const canonical = canonicalEntry(entry)
+      const key = `${canonical.reviewGoal}:${canonical.recordedAt}:${canonical.reviewText}`
+      groupByEntry.set(key, [...(groupByEntry.get(key) ?? []), canonical])
+    }
+    for (const [key, entries] of groupByEntry) {
+      if (entries.length > (largestGroupByEntry.get(key)?.length ?? 0)) largestGroupByEntry.set(key, entries)
+    }
+  }
+  return [...largestGroupByEntry.values()]
+    .reduce<GoalReviewEntry[]>((merged, entries) => [...merged, ...entries], [])
+    .sort((left, right) => left.recordedAt - right.recordedAt)
+}
 
 function cacheFailure(operation: string, cause: unknown): GoalDirectoryFailed {
   const detail = cause instanceof Error ? cause.message : String(cause)
@@ -50,48 +89,105 @@ export function createMemoryGoalCache(): GoalCache {
     getCache: async <T>(key: string) => store.get(key) as T | undefined,
     setCache: async <T>(key: string, value: T) => { store.set(key, value); return true },
     deleteCache: async (key: string) => store.delete(key),
+    getCaches: async <T>(keys: string[]) =>
+      new Map(keys.filter((key) => store.has(key)).map((key) => [key, store.get(key) as T])),
+    deleteCaches: async (keys: string[]) => { for (const key of keys) store.delete(key); return true },
   }
 }
 
 export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirectory!! {
   const serialize = (try Semaphore.make(1)).withPermits(1)
+  const fetchKeys = async (keys: string[]): Promise<Map<string, unknown>> => {
+    if (cache.getCaches === undefined) {
+      return new Map(
+        await Promise.all(keys.map(async (key) => [key, await cache.getCache<unknown>(key)] as const)),
+      )
+    }
+    const found = new Map<string, unknown>()
+    for (let index = 0; index < keys.length; index += 512) {
+      const batch = await cache.getCaches<unknown>(keys.slice(index, index + 512))
+      for (const [key, value] of batch) found.set(key, value)
+    }
+    return found
+  }
+
+  const deleteKeys = async (keys: string[]): Promise<void> => {
+    if (keys.length === 0) return
+    if (cache.deleteCaches !== undefined) {
+      await cache.deleteCaches(keys)
+      return
+    }
+    await Promise.all(keys.map((key) => cache.deleteCache(key)))
+  }
+
+  const variantsToMigrate = (ownerId: string): string[] => {
+    const canonical = canonicalOwnerId(ownerId)
+    return ownerIdVariants(ownerId).filter((variant) => variant !== canonical)
+  }
 
   effect function readRows(ownerId: string): GoalViewRow[]!GoalDirectoryFailed {
-    const raw = try tryPromise({
-      try: () => cache.getCache<unknown>(rowsKey(ownerId)),
+    const variants = ownerIdVariants(ownerId)
+    const stored = try tryPromise({
+      try: () => fetchKeys(variants.map(rowsKey)),
       catch: (cause) => cacheFailure("read rows", cause),
     })
-    if (raw === undefined) return []
-    const decoded = decodeRows(raw)
-    if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored goals for owner "${ownerId}" are not valid goal rows.` })
-    return [...decoded.value]
+    const groups: GoalViewRow[][] = []
+    for (const variant of variants) {
+      const raw = stored.get(rowsKey(variant))
+      if (raw === undefined) continue
+      const decoded = decodeRows(raw)
+      if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored goals for owner "${variant}" are not valid goal rows.` })
+      groups.push([...decoded.value])
+    }
+    return mergeRows(groups)
   }
 
   effect function writeRows(ownerId: string, rows: readonly GoalViewRow[]): void!GoalDirectoryFailed {
+    const canonical = canonicalOwnerId(ownerId)
     const saved = try tryPromise({
-      try: () => cache.setCache(rowsKey(ownerId), [...rows]),
+      try: () => cache.setCache(rowsKey(canonical), rows.map(canonicalRow)),
       catch: (cause) => cacheFailure("write rows", cause),
     })
     if (!saved) throw new GoalDirectoryFailed({ reason: `Cache refused to persist goals for owner "${ownerId}".` })
+    try tryPromise({
+      try: () => deleteKeys(variantsToMigrate(ownerId).map(rowsKey)),
+      catch: (cause) => cacheFailure("migrate rows", cause),
+    })
   }
 
   effect function readEntries(ownerId: string, goalId: string): GoalReviewEntry[]!GoalDirectoryFailed {
-    const raw = try tryPromise({
-      try: () => cache.getCache<unknown>(checkinsKey(ownerId, goalId)),
+    const variants = ownerIdVariants(ownerId)
+    const stored = try tryPromise({
+      try: () => fetchKeys(variants.map((variant) => checkinsKey(variant, goalId))),
       catch: (cause) => cacheFailure("read check-ins", cause),
     })
-    if (raw === undefined) return []
-    const decoded = decodeEntries(raw)
-    if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored check-ins for goal "${goalId}" are not valid entries.` })
-    return [...decoded.value]
+    const groups: GoalReviewEntry[][] = []
+    for (const variant of variants) {
+      const raw = stored.get(checkinsKey(variant, goalId))
+      if (raw === undefined) continue
+      const decoded = decodeEntries(raw)
+      if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored check-ins for goal "${goalId}" are not valid entries.` })
+      groups.push([...decoded.value])
+    }
+    return mergeEntries(groups)
   }
 
   effect function writeEntries(ownerId: string, goalId: string, entries: readonly GoalReviewEntry[]): void!GoalDirectoryFailed {
+    const canonical = canonicalOwnerId(ownerId)
     const saved = try tryPromise({
-      try: () => cache.setCache(checkinsKey(ownerId, goalId), [...entries]),
+      try: () => cache.setCache(checkinsKey(canonical, goalId), entries.map(canonicalEntry)),
       catch: (cause) => cacheFailure("write check-ins", cause),
     })
     if (!saved) throw new GoalDirectoryFailed({ reason: `Cache refused to persist check-ins for goal "${goalId}".` })
+    try tryPromise({
+      try: () =>
+        deleteKeys(
+          variantsToMigrate(ownerId).map((variant) =>
+            checkinsKey(variant, goalId),
+          ),
+        ),
+      catch: (cause) => cacheFailure("migrate check-ins", cause),
+    })
   }
 
   return {
@@ -103,26 +199,29 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       if (ownerId === "" || goalId === "") return []
       return try readEntries(ownerId, goalId)
     },
-    insertMissing: (row) => serialize(effect {
+    insertMissing: (input) => serialize(effect {
+      const row = canonicalRow(input)
       if (row.ownerId === "" || row.goalId === "") return false
-      const existing = try readRows(row.ownerId)
+      const existing = try readRows(input.ownerId)
       const known = [...new Set(existing.map((goal) => goal.goalId))]
       if (!mayImportGoal(row, row.ownerId, known)) return false
-      try writeRows(row.ownerId, [...existing, row])
+      try writeRows(input.ownerId, [...existing, row])
       return true
     }),
-    upsertGoal: (row) => serialize(effect {
+    upsertGoal: (input) => serialize(effect {
+      const row = canonicalRow(input)
       if (row.ownerId === "" || row.goalId === "") throw new GoalDirectoryFailed({ reason: "Goal row requires ownerId and goalId." })
-      const existing = try readRows(row.ownerId)
+      const existing = try readRows(input.ownerId)
       const next = [...existing.filter((goal) => goal.goalId !== row.goalId), row]
-      try writeRows(row.ownerId, next)
+      try writeRows(input.ownerId, next)
       return row
     }),
-    recordCheckin: (entry) => serialize(effect {
+    recordCheckin: (input) => serialize(effect {
+      const entry = canonicalEntry(input)
       if (entry.reviewOwner === "" || entry.reviewGoal === "") return false
-      const existing = try readEntries(entry.reviewOwner, entry.reviewGoal)
+      const existing = try readEntries(input.reviewOwner, entry.reviewGoal)
       const next = [...existing, entry].sort((left, right) => left.recordedAt - right.recordedAt)
-      try writeEntries(entry.reviewOwner, entry.reviewGoal, next)
+      try writeEntries(input.reviewOwner, entry.reviewGoal, next)
       return true
     }),
   }
@@ -153,23 +252,28 @@ export function runtimeGoalDirectoryFor(runtime: IAgentRuntime): Promise<Runtime
   return created
 }
 
-export effect function listGoals(ownerId: string, filter: GoalViewFilter) {
-  if (ownerId === "") return []
+export effect function listGoals(inputOwnerId: string, filter: GoalViewFilter) {
+  if (inputOwnerId === "") return []
+  const ownerId = canonicalOwnerId(inputOwnerId)
   const directory = try GoalDirectory
-  return visibleGoals(try directory.listForOwner(ownerId), ownerId, filter)
+  return visibleGoals(try directory.listForOwner(inputOwnerId), ownerId, filter)
 }
 
-export effect function listGoalHistory(ownerId: string, goalId: string) {
-  if (ownerId === "" || goalId === "") return []
+export effect function listGoalHistory(inputOwnerId: string, goalId: string) {
+  if (inputOwnerId === "" || goalId === "") return []
+  const ownerId = canonicalOwnerId(inputOwnerId)
   const directory = try GoalDirectory
-  return checkinsFor(try directory.checkinsForOwner(ownerId, goalId), ownerId, goalId)
+  return checkinsFor(try directory.checkinsForOwner(inputOwnerId, goalId), ownerId, goalId)
 }
 
 export effect function importGoal(ownerId: string, row: GoalViewRow) {
   if (ownerId === "") return false
+  const inputOwnerId = ownerId
+  const canonicalId = canonicalOwnerId(inputOwnerId)
+  const canonicalGoalRow = canonicalRow(row)
   const directory = try GoalDirectory
-  const existing = try directory.listForOwner(ownerId)
+  const existing = try directory.listForOwner(inputOwnerId)
   const known = [...new Set(existing.map((goal) => goal.goalId))]
-  if (!mayImportGoal(row, ownerId, known)) return false
-  return try directory.insertMissing(row)
+  if (!mayImportGoal(canonicalGoalRow, canonicalId, known)) return false
+  return try directory.insertMissing({ ...canonicalGoalRow, ownerId: inputOwnerId })
 }
