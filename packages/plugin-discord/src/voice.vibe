@@ -210,6 +210,8 @@ export class DiscordVoiceTargetRegistry {
 export class DiscordVoiceTargetAudioSink implements IDiscordAudioSink {
   private status: DiscordAudioSinkStatus = "idle"
   private playSeq = 0
+  private activeSeq = 0
+  private activeLane: DiscordAudioLane | undefined
 
   constructor(
     readonly targetId: string,
@@ -232,19 +234,25 @@ export class DiscordVoiceTargetAudioSink implements IDiscordAudioSink {
     }
     this.status = "playing"
     this.playSeq += 1
-    const id = `${this.targetId}:play:${this.playSeq}`
+    const seq = this.playSeq
+    this.activeSeq = seq
+    this.activeLane = lane
+    const id = `${this.targetId}:play:${seq}`
     return {
       id,
       lane,
       stop: async () => {
-        await this.stop(lane)
+        if (this.activeSeq === seq) await this.stop(lane)
       },
     }
   }
 
-  async stop(_lane?: DiscordAudioLane): Promise<void> {
+  async stop(lane?: DiscordAudioLane): Promise<void> {
+    if (lane !== undefined && this.activeLane !== lane) return
     const key = `${this.guildId}:${this.channelId}`
     this.registry.stepMachine(key, { type: "stopPlayback", account: this.accountId })
+    this.activeSeq = 0
+    this.activeLane = undefined
     this.status = "stopped"
   }
 }

@@ -1,0 +1,19 @@
+// spec/discord/voice.md, "Story: Manage Discord voice claims, lane playback, and live transcription without leaks"
+import { assert, it } from "@effect/vitest"
+import { DiscordVoiceTargetAudioSink, DiscordVoiceTargetRegistry } from "../src/voice.vibe"
+
+it("A stale playback handle does not stop the lane that preempted it (spec/discord/voice.md, \"Story: Manage Discord voice claims, lane playback, and live transcription without leaks\")", async () => {
+  const registry = new DiscordVoiceTargetRegistry()
+  assert.strictEqual(registry.register({ targetId: "default:g1:v1", accountId: "default", guildId: "g1", channelId: "v1" }), true)
+  const sink = new DiscordVoiceTargetAudioSink("default:g1:v1", registry, "g1", "v1", "default")
+  const music = await sink.play("track.mp3", { lane: "music" })
+  const tts = await sink.play("hello", { lane: "tts" })
+  await music.stop()
+  assert.strictEqual(registry.list()[0]?.activeLane, "tts")
+  assert.strictEqual(sink.getStatus(), "playing")
+  await sink.stop("music")
+  assert.strictEqual(registry.list()[0]?.activeLane, "tts")
+  await tts.stop()
+  assert.strictEqual(registry.list()[0]?.activeLane, null)
+  assert.strictEqual(sink.getStatus(), "stopped")
+})
