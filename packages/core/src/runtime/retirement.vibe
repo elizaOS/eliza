@@ -30,6 +30,15 @@ effect function drainRetirement(ledger: RetirementLedger, beforeCloseOnly: boole
   }
 }
 
+function readOwnBooleanFlag(options: unknown, key: string): boolean {
+  if (!options || typeof options !== "object") return false
+  const descriptor = Object.getOwnPropertyDescriptor(options, key)
+  if (!descriptor || !("value" in descriptor) || typeof descriptor.value !== "boolean") {
+    return false
+  }
+  return descriptor.value
+}
+
 export class RuntimeRetirement {
   private readonly ledger: RetirementLedger = { pending: new Map(), failures: [] }
   private revision = 0
@@ -40,8 +49,12 @@ export class RuntimeRetirement {
 
   run<T>(
     operation: () => T | PromiseLike<T>,
-    { beforeClose = false }: { beforeClose?: boolean } = {},
+    options?: { beforeClose?: boolean },
   ): Promise<T> {
+    if (typeof operation !== "function") {
+      return Promise.reject(new TypeError("Retirement operation must be a function"))
+    }
+    const beforeClose = readOwnBooleanFlag(options, "beforeClose")
     const settled = Deferred.makeUnsafe<void>()
     this.ledger.pending.set(settled, { beforeClose })
     this.revision += 1
@@ -56,8 +69,9 @@ export class RuntimeRetirement {
   recordFailure(
     scope: string,
     cause: unknown,
-    { beforeClose = false }: { beforeClose?: boolean } = {},
+    options?: { beforeClose?: boolean },
   ): void {
+    const beforeClose = readOwnBooleanFlag(options, "beforeClose")
     this.ledger.failures.push({
       beforeClose,
       error: new ElizaError(`Runtime retirement failed during ${scope}`, {
@@ -68,11 +82,8 @@ export class RuntimeRetirement {
     })
   }
 
-  async drain({
-    beforeCloseOnly = false,
-  }: {
-    beforeCloseOnly?: boolean
-  } = {}): Promise<void> {
+  async drain(options?: { beforeCloseOnly?: boolean }): Promise<void> {
+    const beforeCloseOnly = readOwnBooleanFlag(options, "beforeCloseOnly")
     return runDetached(drainRetirement(this.ledger, beforeCloseOnly))
   }
 }

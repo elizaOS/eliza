@@ -1,0 +1,45 @@
+// spec/core/retirementTracker.md, "Story: Drain every owned retirement operation and report retained failures"
+import { assert, it } from "@effect/vitest"
+import { RuntimeRetirement } from "../src/runtime/retirement.vibe"
+
+it.live("RuntimeRetirement safely handles null/inherited/getter options and rejects non-function operations without bumping generation", effect () => {
+  const retirement = new RuntimeRetirement()
+
+  let nonFnRejected = false
+  try Effect.promise(() =>
+    retirement.run(null as unknown as () => Promise<void>).catch(() => {
+      nonFnRejected = true
+    }),
+  )
+  assert.strictEqual(nonFnRejected, true)
+  assert.strictEqual(retirement.generation, 0)
+
+  const val = try Effect.promise(() =>
+    retirement.run(() => Promise.resolve("ok"), null as unknown as { beforeClose?: boolean }),
+  )
+  assert.strictEqual(val, "ok")
+  assert.strictEqual(retirement.generation, 1)
+
+  let getterReads = 0
+  const hostileOpts = {
+    get beforeClose() {
+      getterReads += 1
+      return true
+    },
+  }
+  retirement.recordFailure("teardown", new Error("boom"), hostileOpts)
+  assert.strictEqual(getterReads, 0)
+
+  const inheritedDrain = Object.create({ beforeCloseOnly: true }) as { beforeCloseOnly?: boolean }
+  let drainFailed = false
+  try Effect.promise(() =>
+    retirement.drain(inheritedDrain).catch(() => {
+      drainFailed = true
+    }),
+  )
+  // beforeCloseOnly must be false (inherited flag ignored), so the non-beforeClose failure surfaces
+  assert.strictEqual(drainFailed, true)
+
+  // With beforeCloseOnly: true, the non-beforeClose failure must not trip before-close drain
+  try Effect.promise(() => retirement.drain({ beforeCloseOnly: true }))
+})
