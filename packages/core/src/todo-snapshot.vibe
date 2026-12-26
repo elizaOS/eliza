@@ -219,6 +219,20 @@ module contract {
     const completedAt = value.completedAt === null
       ? null
       : canonicalTimestamp(value.completedAt, `todos[${index}].completedAt`)
+    const createdAt = canonicalTimestamp(value.createdAt, `todos[${index}].createdAt`)
+    const updatedAt = canonicalTimestamp(value.updatedAt, `todos[${index}].updatedAt`)
+    if (Date.parse(updatedAt) < Date.parse(createdAt)) {
+      return invalid("TODO_SNAPSHOT_INVALID_TIMESTAMP", `todos[${index}].updatedAt must not precede its createdAt`)
+    }
+    if (value.status === "completed" && completedAt === null) {
+      return invalid("TODO_SNAPSHOT_COMPLETION_MISMATCH", `todos[${index}] is completed but carries no completedAt`)
+    }
+    if (value.status !== "completed" && completedAt !== null) {
+      return invalid("TODO_SNAPSHOT_COMPLETION_MISMATCH", `todos[${index}] carries a completedAt but is not completed`)
+    }
+    if (completedAt !== null && (Date.parse(completedAt) < Date.parse(createdAt) || Date.parse(completedAt) > Date.parse(updatedAt))) {
+      return invalid("TODO_SNAPSHOT_INVALID_TIMESTAMP", `todos[${index}].completedAt must fall between its createdAt and updatedAt`)
+    }
     return {
       sourceId: requiredUuid(value.sourceId, `todos[${index}].sourceId`),
       roomId: nullableUuid(value.roomId, `todos[${index}].roomId`),
@@ -229,8 +243,8 @@ module contract {
       parentSourceId: nullableUuid(value.parentSourceId, `todos[${index}].parentSourceId`),
       parentTrajectoryStepId: nullableString(value.parentTrajectoryStepId, `todos[${index}].parentTrajectoryStepId`),
       metadata: canonicalJsonValue(value.metadata, `todos[${index}].metadata`) as Record<string, TodoSnapshotJsonValue>,
-      createdAt: canonicalTimestamp(value.createdAt, `todos[${index}].createdAt`),
-      updatedAt: canonicalTimestamp(value.updatedAt, `todos[${index}].updatedAt`),
+      createdAt,
+      updatedAt,
       completedAt,
     }
   }
