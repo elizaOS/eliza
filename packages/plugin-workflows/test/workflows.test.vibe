@@ -2303,3 +2303,38 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     unfiltered: [true, ["Taco Night Prep"]],
   }))
 })
+
+it.live('Unregistering workflow dispatch leaves a replacement service registered', effect () => {
+  const services = new Map<string, unknown>()
+  const runtime = { services } as unknown as IAgentRuntime
+  const first = registerWorkflowDispatchService(runtime, () => undefined)
+  const replacementEntry = registerWorkflowDispatchService(runtime, () => undefined)
+  unregisterWorkflowDispatchService(runtime, first)
+  try check(() => assert.deepStrictEqual(services.get(WORKFLOW_DISPATCH_SERVICE_TYPE), [replacementEntry]))
+  unregisterWorkflowDispatchService(runtime, replacementEntry)
+  try check(() => assert.isFalse(services.has(WORKFLOW_DISPATCH_SERVICE_TYPE)))
+  const replacement = [{ execute: async () => ({ ok: true }), stop: async () => undefined, capabilityDescription: "replacement" }]
+  registerWorkflowDispatchService(runtime, () => undefined)
+  unregisterWorkflowDispatchService(runtime)
+  try check(() => assert.isFalse(services.has(WORKFLOW_DISPATCH_SERVICE_TYPE)))
+  const coRegistered = new Map<string, unknown>()
+  const coRuntime = { services: coRegistered } as unknown as IAgentRuntime
+  registerWorkflowDispatchService(coRuntime, () => undefined)
+  const ours = coRegistered.get(WORKFLOW_DISPATCH_SERVICE_TYPE) as unknown[]
+  coRegistered.set(WORKFLOW_DISPATCH_SERVICE_TYPE, [...ours, replacement[0]])
+  unregisterWorkflowDispatchService(coRuntime)
+  try check(() => assert.deepStrictEqual(coRegistered.get(WORKFLOW_DISPATCH_SERVICE_TYPE), replacement))
+  const blind = new Map<string, unknown>()
+  const blindRuntime = { services: { set: (type: string, entries: unknown) => blind.set(type, entries), delete: (type: string) => blind.delete(type) } } as unknown as IAgentRuntime
+  const blindFirst = registerWorkflowDispatchService(blindRuntime, () => undefined)
+  const blindSecond = registerWorkflowDispatchService(blindRuntime, () => undefined)
+  unregisterWorkflowDispatchService(blindRuntime, blindFirst)
+  try check(() => assert.deepStrictEqual(blind.get(WORKFLOW_DISPATCH_SERVICE_TYPE), [blindSecond]))
+  unregisterWorkflowDispatchService(blindRuntime, blindSecond)
+  try check(() => assert.isFalse(blind.has(WORKFLOW_DISPATCH_SERVICE_TYPE)))
+  const blindNoDelete = new Map<string, unknown>()
+  const blindNoDeleteRuntime = { services: { set: (type: string, entries: unknown) => blindNoDelete.set(type, entries) } } as unknown as IAgentRuntime
+  registerWorkflowDispatchService(blindNoDeleteRuntime, () => undefined)
+  unregisterWorkflowDispatchService(blindNoDeleteRuntime)
+  try check(() => assert.deepStrictEqual(blindNoDelete.get(WORKFLOW_DISPATCH_SERVICE_TYPE), []))
+})

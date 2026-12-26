@@ -36,6 +36,7 @@ interface WorkflowDispatchServiceEntry extends WorkflowDispatchService {
 
 interface RuntimeServiceRegistry {
   set(serviceType: string, services: WorkflowDispatchServiceEntry[]): void
+  get?(serviceType: string): unknown
   delete?(serviceType: string): boolean
 }
 
@@ -45,10 +46,16 @@ function serviceRegistry(runtime: IAgentRuntime): RuntimeServiceRegistry | undef
   const set: unknown = Reflect.get(services, "set")
   if (typeof set !== "function") return undefined
   const del: unknown = Reflect.get(services, "delete")
+  const get: unknown = Reflect.get(services, "get")
   return {
     set(serviceType, entries) {
       Reflect.apply(set, services, [serviceType, entries])
     },
+    ...(typeof get === "function" ? {
+      get(serviceType: string) {
+        return Reflect.apply(get, services, [serviceType])
+      },
+    } : {}),
     ...(typeof del === "function" ? {
       delete(serviceType: string) {
         return Boolean(Reflect.apply(del, services, [serviceType]))
@@ -134,16 +141,53 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
   }
 }
 
-export function registerWorkflowDispatchService(runtime: IAgentRuntime, resolveService: () => WorkflowService | undefined): void {
+export type WorkflowDispatchRegistration = WorkflowDispatchServiceEntry
+
+const registeredDispatchServices = new WeakMap<IAgentRuntime, Set<WorkflowDispatchServiceEntry>>()
+
+export function registerWorkflowDispatchService(runtime: IAgentRuntime, resolveService: () => WorkflowService | undefined): WorkflowDispatchRegistration | undefined {
   const dispatch = createWorkflowDispatchService(resolveService)
   const entry: WorkflowDispatchServiceEntry = {
     execute: (workflowId, payload, options) => dispatch.execute(workflowId, payload, options),
     stop: async () => undefined,
     capabilityDescription: "Executes reviewed workflows by id with durable idempotency deduplication.",
   }
-  serviceRegistry(runtime)?.set(WORKFLOW_DISPATCH_SERVICE_TYPE, [entry])
+  const registry = serviceRegistry(runtime)
+  if (registry === undefined) return undefined
+  registry.set(WORKFLOW_DISPATCH_SERVICE_TYPE, [entry])
+  const tracked = registeredDispatchServices.get(runtime) ?? new Set<WorkflowDispatchServiceEntry>()
+  tracked.add(entry)
+  registeredDispatchServices.set(runtime, tracked)
+  return entry
 }
 
-export function unregisterWorkflowDispatchService(runtime: IAgentRuntime): void {
-  serviceRegistry(runtime)?.delete?.(WORKFLOW_DISPATCH_SERVICE_TYPE)
+export function unregisterWorkflowDispatchService(runtime: IAgentRuntime, registration?: WorkflowDispatchRegistration): void {
+  const tracked = registeredDispatchServices.get(runtime)
+  if (registration !== undefined && !(tracked?.has(registration) ?? false)) return
+  const entry = registration ?? (tracked?.size === 1 ? [...tracked][0] : undefined)
+  if (entry === undefined) return
+  tracked?.delete(entry)
+  if (tracked?.size === 0) registeredDispatchServices.delete(runtime)
+  const registry = serviceRegistry(runtime)
+  if (registry === undefined) return
+  const get = registry.get
+  if (get === undefined) {
+    const remainingTracked = tracked === undefined ? [] : [...tracked]
+    if (remainingTracked.length === 0) {
+      if (registry.delete !== undefined) registry.delete(WORKFLOW_DISPATCH_SERVICE_TYPE)
+      else registry.set(WORKFLOW_DISPATCH_SERVICE_TYPE, [])
+    } else {
+      registry.set(WORKFLOW_DISPATCH_SERVICE_TYPE, remainingTracked)
+    }
+    return
+  }
+  const current: unknown = get(WORKFLOW_DISPATCH_SERVICE_TYPE)
+  if (!Array.isArray(current) || !current.includes(entry)) return
+  const remaining = current.filter((candidate) => candidate !== entry)
+  const del = registry.delete
+  if (remaining.length === 0 && del !== undefined) {
+    del(WORKFLOW_DISPATCH_SERVICE_TYPE)
+    return
+  }
+  registry.set(WORKFLOW_DISPATCH_SERVICE_TYPE, remaining as WorkflowDispatchServiceEntry[])
 }
